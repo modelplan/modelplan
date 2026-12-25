@@ -313,6 +313,14 @@ type ConsentGrantParams struct {
 	Deny             []string                  `json:"deny"`
 	Forget           []string                  `json:"forget,omitempty" null:"coalesced"`
 	Keychain         map[string]KeychainChoice `json:"keychain,omitempty" null:"coalesced"`
+	// Partial (partialGrantV1) saves every tool that can be admitted; the receipt names the others.
+	Partial bool `json:"partial,omitempty" null:"coalesced"`
+}
+
+// ConsentRefusal is one tool whose allowed scopes a partial grant did not save.
+type ConsentRefusal struct {
+	Tool   string `json:"tool" schema:"pattern=^[a-z0-9_-]+$,maxLength=64"`
+	Reason string `json:"reason" schema:"pattern=^(unknown_tool|unknown_scope|reader_unavailable|policy_pending|keychain_not_supported)$"`
 }
 
 // ConsentReceipt's response envelope carries the transaction's committed
@@ -324,6 +332,8 @@ type ConsentReceipt struct {
 	CommittedGeneration *uint64     `json:"committedGeneration" null:"coalesced"`
 	CleanupPending      []string    `json:"cleanupPending,omitempty" null:"coalesced"`
 	Code                ReceiptCode `json:"code"`
+	// Refused is set only for a partial grant. With nothing left to save, Committed is false and Code is "rejected".
+	Refused []ConsentRefusal `json:"refused,omitempty" null:"coalesced"`
 }
 
 type CredentialRequest struct {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanEngineClient
 
 /// FR-9-11 (owner-approved mock, D189): the first-run page's own copy, one string table for both languages.
 /// The large privacy promise and the FR-9-03 line stay in `FirstRunPage`; their wording is unchanged.
@@ -69,6 +70,28 @@ public enum FirstRunCopy {
     public static let needEngine = SettingsText("Your choices can be saved once the reader is ready.", "读取引擎就绪后才能保存选择。")
     public static let needOne = SettingsText("Tick at least one tool.", "至少勾选一个工具。")
     public static let rejected = SettingsText("Your choices couldn\u{2019}t be saved. Press Done again.", "选择没能保存，请再点一次\u{201C}完成\u{201D}。")
+    public static let notSaved = SettingsText("Not saved · tick to try again", "没能保存 · 勾选可重试")
+    /// Issue #2984: names each tool the engine did not save and why; the other choices are saved.
+    @MainActor static func refused(_ refusals: [FirstRunRefusal], savedOthers: Bool) -> SettingsText {
+        let lines = refusals.map { refusal -> SettingsText in
+            let name = SettingsScopeConsentView.toolName(refusal.tool), why = reason(refusal.reason)
+            return .init("\(name.english) wasn\u{2019}t saved: \(why.english).", "\(name.chinese) 没能保存：\(why.chinese)。")
+        }
+        return .init((lines.map(\.english) + (savedOthers ? ["Your other choices are saved."] : [])
+                        + ["Press Done to finish without it, or tick it to try again."]).joined(separator: " "),
+                     (lines.map(\.chinese) + (savedOthers ? ["其他选择已保存。"] : [])
+                        + ["点\u{201C}完成\u{201D}可先跳过，或重新勾选再试。"]).joined())
+    }
+    /// The engine's reason code in words. An unknown code is shown as it is, so that it can be reported.
+    static func reason(_ code: String) -> SettingsText {
+        switch code {
+        case "unknown_tool": return .init("it is no longer found on this Mac", "这台 Mac 上已找不到它")
+        case "reader_unavailable": return .init("ModelPlan can\u{2019}t read the installed version, and updating the tool may help", "ModelPlan 读不了本机安装的版本，更新该工具后可能可以读取")
+        case "policy_pending": return .init("reading it is not available yet", "暂未开放读取")
+        case "unknown_scope", "keychain_not_supported": return .init("this version of ModelPlan can\u{2019}t read it that way", "此版本的 ModelPlan 不支持这种读取方式")
+        default: return .init("the reader refused it (\(DiagnosticsLog.safeID(code)))", "读取引擎拒绝了它（\(DiagnosticsLog.safeID(code))）")
+        }
+    }
     // The menu bar while setup is not finished (E6).
     public static let menuSettingUp = SettingsText("ModelPlan is setting up\u{2026}", "ModelPlan 正在设置\u{2026}")
     public static let menuContinue = SettingsText("Continue Setup\u{2026}", "继续设置\u{2026}")

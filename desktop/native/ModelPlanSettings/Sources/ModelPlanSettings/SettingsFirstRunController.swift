@@ -288,7 +288,10 @@ import AppKit
             // first; if they cannot be sent the page stays open with them.
             if let entry = self.scopeConsentEntry, !(await entry.controller.commitFirstRunChoices()) {
                 guard self.active, self.generation == expectedGeneration else { return }
-                self.errorMessage = FirstRunCopy.rejected.value(self.editor.snapshot?.preferences.language ?? .fallback)
+                let refusals = entry.controller.firstRunRefusals
+                let message = refusals.isEmpty ? FirstRunCopy.rejected
+                    : FirstRunCopy.refused(refusals, savedOthers: entry.controller.firstRunSavedOthers)
+                self.errorMessage = message.value(self.editor.snapshot?.preferences.language ?? .fallback)
                 return
             }
             guard self.active, self.generation == expectedGeneration else { return }

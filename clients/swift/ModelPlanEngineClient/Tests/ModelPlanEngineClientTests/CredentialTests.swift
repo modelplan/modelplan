@@ -564,6 +564,24 @@ extension RealBinaryTests {
         try await assertNoCanary(home, probe: probe)
     }
 
+    /// One tool that the engine cannot admit (it is not on this Mac) does not lose the others, and the receipt names it.
+    func testRealPartialGrantSavesTheOthersAndNamesTheRefusedTool() async throws {
+        let home = try zcodeHome(), probe = EventProbe(), agent = SyntheticAgent(.success)
+        let client = try savedLoginClient(home, agent: agent, probe: probe)
+        let initial = try await client.start()
+        let missing = "kiro.runtime_usage", others = ["claude.local_history", "zai.local_history"]
+        let params = try WireConsentGrantParams(requestId: UUID().uuidString, expectStoreEpoch: initial.floor.storeEpoch, expectGeneration: initial.floor.generation,
+            consentTextVersion: 2, allow: others + [missing], deny: [], partial: true)
+        _ = try await client.grant(params, userAction: EngineUserAction(id: UUID()))
+        let receipt = await probe.grants().last
+        XCTAssertEqual(receipt?.receipt.committed, true)
+        XCTAssertEqual(receipt?.receipt.refused?.map { $0.tool + " " + $0.reason }, ["kiro unknown_tool"])
+        _ = try await client.consent()
+        let decisions = await recorded(probe)
+        for scope in others { XCTAssertEqual(decisions[scope], "allowed none", scope) }
+        XCTAssertNotEqual(decisions[missing]?.hasPrefix("allowed"), true, "a refused choice is never a grant")
+    }
+
     func testRealClaudeAndZCodeKeychainAllowsTogetherAskOnceEach() async throws {
         let home = try zcodeHome(), probe = EventProbe(), agent = SyntheticAgent(.success), action = EngineUserAction(id: UUID())
         let client = try savedLoginClient(home, agent: agent, probe: probe)

@@ -365,6 +365,10 @@ const CapabilityMemberRefresh = "memberRefreshV1"
 // engine that advertises it accepts that outcome and the unlock system signal.
 const CapabilityCredentialRecoveryV1 = "credentialRecoveryV1"
 
+// CapabilityPartialGrantV1 says that consent/grant takes `partial` (issue #2984): the choices that can be
+// admitted are saved and the receipt names each refused tool with its reason.
+const CapabilityPartialGrantV1 = "partialGrantV1"
+
 type memberRefreshContextKey struct{}
 
 func MemberRefreshEnabled(ctx context.Context) bool {

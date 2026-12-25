@@ -11,7 +11,7 @@ import ModelPlanWire
     private func controller(_ engine: ScopeConsentTestClient) -> ScopeConsentController {
         ScopeConsentController(commands: EngineClientScopeConsentCommands(client: engine, ready: { true }, makeGrant: { intent in
             try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic", expectGeneration: 1, consentTextVersion: 17,
-                      allow: intent.allowIDs, deny: intent.denyIDs, forget: intent.forgetIDs)
+                      allow: intent.allowIDs, deny: intent.denyIDs, forget: intent.forgetIDs, partial: intent.partial ? true : nil)
         }))
     }
     private func receipt(_ requestID: String, code: WireReceiptCode = .ok) throws -> EngineGrantResult {
@@ -37,19 +37,117 @@ import ModelPlanWire
         XCTAssertEqual(sent.first?.deny.contains(ScopeConsentFixtures.cursor), true)
     }
 
-    /// Issue #2984: whatever refuses Done, the log that the diagnostics export takes names it by one fixed code.
-    func testARefusedFirstRunLeavesItsCodeInTheDiagnosticsLog() async throws {
+    /// The codes of the refused saves in a log of this test alone, which is what the diagnostics export takes.
+    private func refusalCodes() -> () throws -> [String] {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("first-run-refusal-" + UUID().uuidString + ".log")
         let log = RotatingLogFile(url: url)
         DiagnosticsLog.shared.configure(app: log, engine: nil)
         addTeardownBlock { DiagnosticsLog.shared.configure(app: nil, engine: nil); try? FileManager.default.removeItem(at: url) }
-        func codes() throws -> [String] {
+        return {
             log.flush()
             let marker = " notice [consent] save failed error="
             return ((try? String(contentsOf: url, encoding: .utf8)) ?? "").split(separator: "\n").compactMap { line in
                 line.range(of: marker).map { String(line[$0.upperBound...]) }
             }
         }
+    }
+    /// The engine's answer to a partial grant that could not save the Cursor choice.
+    private func refusedCursor(_ requestID: String, savedOthers: Bool) throws -> EngineGrantResult {
+        let floor = EngineConsentFloor(storeEpoch: "synthetic", generation: savedOthers ? 2 : 1)
+        let receipt = try WireConsentReceipt(requestId: requestID, committed: savedOthers, committedGeneration: savedOthers ? 2 : nil,
+            code: savedOthers ? .ok : .rejected, refused: [try .init(tool: "cursor", reason: "reader_unavailable")])
+        return .init(receipt: receipt, committedAt: savedOthers ? floor : nil,
+                     delivery: .init(sessionID: "synthetic", floor: floor, revision: 1), supersededByLaterConsent: false)
+    }
+
+    /// Issue #2984: the engine saves the others and names one tool it could not. Done stays open and says which and why;
+    /// that tool is neither allowed nor refused, and the next Done finishes without it unless the user ticks it again.
+    func testOneRefusedToolIsNamedWhileTheOthersAreSaved() async throws {
+        let codes = refusalCodes(), engine = ScopeConsentTestClient(), directory = FileManager.default.temporaryDirectory.appendingPathComponent("partial-save-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let entry = ScopeConsentEntry(client: engine, ready: { true }, makeGrant: { intent in
+            try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic", expectGeneration: 1, consentTextVersion: 17,
+                      allow: intent.allowIDs, deny: intent.denyIDs, partial: intent.partial ? true : nil)
+        })
+        let controller = entry.controller, cursor = ScopeConsentFixtures.cursor
+        let editor = SettingsEditor(store: try SettingsStore(url: directory.appendingPathComponent("preferences.json")))
+        let page = SettingsFirstRunController(editor: editor, scopeConsentEntry: entry)
+        page.presence = FirstRunPresenceDetector(home: "/h", searchDirectories: []) { _ in false }
+        await page.prepare()
+        controller.receiveAcceptedFacts(try ScopeConsentFixtures.facts())
+        await engine.holdGrant()
+        page.doneButton.performClick(nil)
+        await engine.waitForGrantStart()
+        let first = await engine.recordedGrants()
+        let sent = try XCTUnwrap(first.last)
+        XCTAssertEqual(sent.partial, true); XCTAssertTrue(sent.allow.contains(cursor)); XCTAssertTrue(sent.allow.contains(ScopeConsentFixtures.gemini))
+        // The client's order: the clear for the new generation, the receipt, then the end of the request.
+        controller.clearAcceptedPrivateState()
+        let answer = try refusedCursor(sent.requestId, savedOthers: true)
+        controller.receiveAcceptedGrant(answer)
+        XCTAssertTrue(controller.takeCommittedFirstRunGrant(answer), "the saved choices start the import")
+        await engine.finishGrant()
+        await page.waitForCompletion()
+        let message = try XCTUnwrap(page.errorMessage)
+        XCTAssertTrue(message.contains("Cursor"), message)
+        let expected = FirstRunCopy.refused([.init(tool: "cursor", reason: "reader_unavailable")], savedOthers: true)
+        XCTAssertTrue([expected.english, expected.chinese].contains(message), message)
+        XCTAssertTrue(expected.english.contains(FirstRunCopy.reason("reader_unavailable").english)); XCTAssertTrue(expected.english.contains("other choices are saved"))
+        XCTAssertEqual(editor.snapshot?.preferences.onboarding.completed, false, "the page stays open")
+        XCTAssertEqual(try codes(), ["reader_unavailable tool=cursor"])
+        // The engine's new facts: Gemini is allowed, Cursor is as it was.
+        controller.receiveAcceptedFacts(try ScopeConsentFixtures.facts(grantedGemini: true))
+        XCTAssertFalse(controller.isAllowed(cursor)); XCTAssertFalse(controller.isFirstRunToolChosen("cursor"))
+        XCTAssertEqual(controller.firstRunToolStatus("cursor"), .notSaved); XCTAssertTrue(controller.firstRunCanFinish)
+        let rest = controller.firstRunChoiceIntent()
+        XCTAssertFalse(rest?.allowIDs.contains(cursor) ?? false, "not sent again on its own")
+        XCTAssertFalse(rest?.denyIDs.contains(cursor) ?? false, "not recorded as the user's refusal")
+        controller.chooseFirstRunTool("cursor", chosen: true)
+        XCTAssertTrue(try XCTUnwrap(controller.firstRunChoiceIntent()).allowIDs.contains(cursor), "a new tick tries again")
+    }
+
+    /// Issue #2984: when the one choice is refused nothing is saved: Done is free again and does not say otherwise.
+    func testARefusedOnlyChoiceSavesNothingAndLeavesDoneFree() async throws {
+        let codes = refusalCodes(), engine = ScopeConsentTestClient(), controller = controller(engine)
+        controller.receiveAcceptedFacts(try ScopeConsentFixtures.facts())
+        await engine.holdGrant()
+        let done = Task { await controller.commitFirstRunChoices() }
+        await engine.waitForGrantStart()
+        let sent = await engine.recordedGrants()
+        let answer = try refusedCursor(try XCTUnwrap(sent.last?.requestId), savedOthers: false)
+        controller.receiveAcceptedGrant(answer)
+        XCTAssertFalse(controller.takeCommittedFirstRunGrant(answer), "nothing was saved, so no import")
+        await engine.finishGrant()
+        let saved = await done.value
+        XCTAssertFalse(saved); XCTAssertFalse(controller.firstRunSavedOthers)
+        if case .idle = controller.phase {} else { XCTFail("no new facts follow, so nothing is waited for") }
+        XCTAssertFalse(FirstRunCopy.refused(controller.firstRunRefusals, savedOthers: false).english.contains("are saved"))
+        XCTAssertEqual(try codes(), ["reader_unavailable tool=cursor"])
+    }
+
+    /// Issue #2984: only first-run Done is saved in part. A permission changed in Settings is saved whole or not at all.
+    func testOnlyFirstRunDoneAsksForAPartialSave() async throws {
+        let engine = ScopeConsentTestClient(), controller = controller(engine)
+        controller.receiveAcceptedFacts(try ScopeConsentFixtures.facts())
+        XCTAssertEqual(controller.firstRunChoiceIntent()?.partial, true)
+        XCTAssertEqual(try XCTUnwrap(controller.requestToolChoice("gemini", on: true)).intent.partial, false)
+        // A factory that adds it to such a request is refused before anything is sent.
+        let widened = EngineClientScopeConsentCommands(client: engine, ready: { true }, makeGrant: { intent in
+            try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic", expectGeneration: 1, consentTextVersion: 17,
+                      allow: intent.allowIDs, deny: intent.denyIDs, partial: true)
+        })
+        do {
+            _ = try await widened.grant(.init(mutation: .allow(scopes: [ScopeConsentFixtures.cursor], keychain: [])), userAction: .init(id: UUID()))
+            XCTFail("a widened request was sent")
+        } catch { XCTAssertEqual(error as? ScopeConsentCommandFailure, .intentMismatch) }
+        let sent = await engine.recordedGrants()
+        XCTAssertTrue(sent.isEmpty)
+    }
+
+    /// Issue #2984: whatever refuses Done, the log that the diagnostics export takes names it by one fixed code.
+    func testARefusedFirstRunLeavesItsCodeInTheDiagnosticsLog() async throws {
+        let codes = refusalCodes()
         func done(_ controller: ScopeConsentController) async throws -> Bool {
             controller.receiveAcceptedFacts(try ScopeConsentFixtures.facts())
             controller.chooseFirstRunTool("cursor", chosen: false)

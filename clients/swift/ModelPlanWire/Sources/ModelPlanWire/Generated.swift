@@ -5781,6 +5781,7 @@ public struct WireConsentGrantParams: Codable, Sendable {
     public let `deny`: [String]
     public let `forget`: [String]?
     public let `keychain`: [String: WireKeychainChoice]?
+    public let `partial`: Bool?
     private enum CodingKeys: String, CodingKey {
         case `requestId`
         case `expectStoreEpoch`
@@ -5790,8 +5791,9 @@ public struct WireConsentGrantParams: Codable, Sendable {
         case `deny`
         case `forget`
         case `keychain`
+        case `partial`
     }
-    public init(`requestId`: String, `expectStoreEpoch`: String, `expectGeneration`: UInt64, `consentTextVersion`: Int, `allow`: [String], `deny`: [String], `forget`: [String]? = nil, `keychain`: [String: WireKeychainChoice]? = nil) throws {
+    public init(`requestId`: String, `expectStoreEpoch`: String, `expectGeneration`: UInt64, `consentTextVersion`: Int, `allow`: [String], `deny`: [String], `forget`: [String]? = nil, `keychain`: [String: WireKeychainChoice]? = nil, `partial`: Bool? = nil) throws {
         self.`requestId` = `requestId`
         self.`expectStoreEpoch` = `expectStoreEpoch`
         self.`expectGeneration` = `expectGeneration`
@@ -5800,6 +5802,7 @@ public struct WireConsentGrantParams: Codable, Sendable {
         self.`deny` = `deny`
         self.`forget` = `forget`
         self.`keychain` = `keychain`
+        self.`partial` = `partial`
         try validate()
     }
     public init(from decoder: Decoder) throws {
@@ -5812,6 +5815,7 @@ public struct WireConsentGrantParams: Codable, Sendable {
         self.`deny` = try c.decode([String].self, forKey: .`deny`)
         self.`forget` = try c.decodeIfPresent([String].self, forKey: .`forget`)
         self.`keychain` = try c.decodeIfPresent([String: WireKeychainChoice].self, forKey: .`keychain`)
+        self.`partial` = try c.decodeIfPresent(Bool.self, forKey: .`partial`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -5825,6 +5829,7 @@ public struct WireConsentGrantParams: Codable, Sendable {
         try c.encode(`deny`, forKey: .`deny`)
         try c.encodeIfPresent(`forget`, forKey: .`forget`)
         try c.encodeIfPresent(`keychain`, forKey: .`keychain`)
+        try c.encodeIfPresent(`partial`, forKey: .`partial`)
     }
     private func validate() throws {
         try WireValidation.identity(`requestId`)
@@ -5844,19 +5849,22 @@ public struct WireConsentReceipt: Codable, Sendable {
     public let `committedGeneration`: UInt64?
     public let `cleanupPending`: [String]?
     public let `code`: WireReceiptCode
+    public let `refused`: [WireConsentRefusal]?
     private enum CodingKeys: String, CodingKey {
         case `requestId`
         case `committed`
         case `committedGeneration`
         case `cleanupPending`
         case `code`
+        case `refused`
     }
-    public init(`requestId`: String, `committed`: Bool, `committedGeneration`: UInt64? = nil, `cleanupPending`: [String]? = nil, `code`: WireReceiptCode) throws {
+    public init(`requestId`: String, `committed`: Bool, `committedGeneration`: UInt64? = nil, `cleanupPending`: [String]? = nil, `code`: WireReceiptCode, `refused`: [WireConsentRefusal]? = nil) throws {
         self.`requestId` = `requestId`
         self.`committed` = `committed`
         self.`committedGeneration` = `committedGeneration`
         self.`cleanupPending` = `cleanupPending`
         self.`code` = `code`
+        self.`refused` = `refused`
         try validate()
     }
     public init(from decoder: Decoder) throws {
@@ -5866,6 +5874,7 @@ public struct WireConsentReceipt: Codable, Sendable {
         self.`committedGeneration` = try c.decodeIfPresent(UInt64.self, forKey: .`committedGeneration`)
         self.`cleanupPending` = try c.decodeIfPresent([String].self, forKey: .`cleanupPending`)
         self.`code` = try c.decode(WireReceiptCode.self, forKey: .`code`)
+        self.`refused` = try c.decodeIfPresent([WireConsentRefusal].self, forKey: .`refused`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -5876,11 +5885,41 @@ public struct WireConsentReceipt: Codable, Sendable {
         try c.encode(`committedGeneration`, forKey: .`committedGeneration`)
         try c.encodeIfPresent(`cleanupPending`, forKey: .`cleanupPending`)
         try c.encode(`code`, forKey: .`code`)
+        try c.encodeIfPresent(`refused`, forKey: .`refused`)
     }
     private func validate() throws {
         try WireValidation.identity(`requestId`)
         if committed && committedGeneration == nil { throw WireDecodeError.invalidAuthorization }
         guard code.isKnown else { throw WireDecodeError.invalidAuthorization }
+    }
+}
+
+public struct WireConsentRefusal: Codable, Sendable {
+    public let `tool`: String
+    public let `reason`: String
+    private enum CodingKeys: String, CodingKey {
+        case `tool`
+        case `reason`
+    }
+    public init(`tool`: String, `reason`: String) throws {
+        self.`tool` = `tool`
+        self.`reason` = `reason`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`tool` = try c.decode(String.self, forKey: .`tool`)
+        self.`reason` = try c.decode(String.self, forKey: .`reason`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`tool`, forKey: .`tool`)
+        try c.encode(`reason`, forKey: .`reason`)
+    }
+    private func validate() throws {
+        try WireValidation.identity(`tool`)
     }
 }
 

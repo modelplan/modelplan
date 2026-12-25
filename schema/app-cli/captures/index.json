@@ -2708,6 +2708,14 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "coalesced"
+        },
+        {
+          "field": "partial",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
         }
       ],
       "required": [
@@ -2738,12 +2746,29 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "coalesced"
+        },
+        {
+          "field": "refused",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
         }
       ],
       "required": [
         "requestId",
         "committed",
         "code"
+      ]
+    },
+    {
+      "file": "WireConsentRefusal.json",
+      "type": "WireConsentRefusal",
+      "optional": [],
+      "required": [
+        "tool",
+        "reason"
       ]
     },
     {

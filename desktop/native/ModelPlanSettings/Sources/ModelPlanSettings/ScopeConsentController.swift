@@ -47,6 +47,10 @@ public struct FirstRunTool: Sendable, Equatable {
     public var keyMissing: Bool = false
     public var canRead: Bool { detected && block == nil && !scopes.isEmpty }
 }
+/// Issue #2984: a tool whose first-run choice the engine did not save, with the engine's fixed reason code.
+public struct FirstRunRefusal: Sendable, Equatable {
+    public let tool: String, reason: String
+}
 /// D61: one quota window of a tool as the first-run page reads it out.
 public enum FirstRunReadingKind: Sendable, Equatable { case fiveHour, weekly }
 public struct FirstRunReading: Sendable, Equatable {
@@ -88,6 +92,13 @@ public struct FirstRunReading: Sendable, Equatable {
     private var firstRunOptInChoices: [String: Bool] = [:]
     /// HIST-IMP-03: the request ID of the first-run Done grant, until its receipt arrives.
     private var firstRunGrantRequestID: String?
+    /// #2984: what the last first-run Done could not save. Such a tool is shown unticked until the user ticks it
+    /// again; nothing is sent for it before that. A privacy clear keeps it: it comes with every committed grant.
+    public private(set) var firstRunRefusals: [FirstRunRefusal] = []
+    /// Whether that Done saved the other choices.
+    public private(set) var firstRunSavedOthers = false
+    /// The grant whose receipt says that nothing was saved.
+    private var uncommittedRequestID: String?
     private var rowCodes: [String: RowsCode] = [:]
     private var rowStates: [String: RowsState] = [:]
     private var rowReadings: [String: [FirstRunReading]] = [:]
@@ -114,7 +125,7 @@ public struct FirstRunReading: Sendable, Equatable {
     /// Presentation policy only; no grant, persistence, inspection or assumed restore.
     public func beginFirstRunDraft() -> Bool {
         guard case .idle=phase else { return false }
-        firstRunExplicitSelection=true;selectedIDs=[];firstRunToolChoices=[:];firstRunOptInChoices=[:];firstRunDraftStartedAt = clock();changed();return true
+        firstRunExplicitSelection=true;selectedIDs=[];firstRunToolChoices=[:];firstRunOptInChoices=[:];firstRunRefusals=[];firstRunDraftStartedAt = clock();changed();return true
     }
     public func endFirstRunDraft() { firstRunExplicitSelection=false }
     public var canRequestPlugin: Bool { commands.isReady && pluginToken == nil }
@@ -250,6 +261,9 @@ public struct FirstRunReading: Sendable, Equatable {
     }
     /// Correlated feedback only. M0 already decided whether the receipt is historical.
     public func receiveAcceptedGrant(_ value: EngineGrantResult) {
+        if !value.receipt.committed { uncommittedRequestID = value.receipt.requestId }
+        // Before the fence below: a committed grant clears the private views ahead of its own receipt.
+        if value.receipt.requestId == firstRunGrantRequestID { receiveFirstRunRefusals(value.receipt) }
         guard !value.supersededByLaterConsent, value.receipt.requestId == lastIntentRequestID else { return }
         switch value.receipt.code {
         case .cleanupPending: notice = .cleanupPending
@@ -260,6 +274,19 @@ public struct FirstRunReading: Sendable, Equatable {
         // No receipt field is copied into facts, selected scopes or permission badges.
         changed()
     }
+    private func receiveFirstRunRefusals(_ receipt: WireConsentReceipt) {
+        firstRunRefusals = (receipt.refused ?? []).map { FirstRunRefusal(tool: $0.tool, reason: $0.reason) }
+        firstRunSavedOthers = receipt.committed
+        guard !firstRunRefusals.isEmpty else { return }
+        for refusal in firstRunRefusals {
+            firstRunToolChoices[refusal.tool] = nil
+            firstRunOptInChoices = firstRunOptInChoices.filter { !$0.key.hasPrefix(refusal.tool + ".") }
+            logSaveRefusal(DiagnosticsLog.safeID(refusal.reason) + " tool=" + DiagnosticsLog.safeID(refusal.tool))
+        }
+        changed()
+    }
+    /// The engine did not save this tool's choice, and the user has not ticked it again since.
+    public func isFirstRunRefused(_ tool: String) -> Bool { firstRunRefusals.contains { $0.tool == tool } }
     public func receiveAcceptedDiagnostics(_ value: WireDiagnostics) {
         // Final copy allow-list: numeric summary only. No raw errors, identifiers, versions or timestamps.
         let uptime = value.uptimeSeconds >= 0 ? String(value.uptimeSeconds) : "unavailable"
@@ -480,6 +507,11 @@ public struct FirstRunReading: Sendable, Equatable {
             _ = try await commands.grant(value.intent, userAction: .init(id: UUID()))
             guard activeRequestToken == token else { return .sent }
             activeRequestToken = nil
+            if uncommittedRequestID == value.intent.requestID {
+                // The receipt came first and says that nothing was saved, so no new facts follow.
+                phase = .idle; notice = .requestFailed; changed()
+                return .rejected
+            }
             // Only accepted facts update permission state. Completion carries no such value.
             phase = acceptedFactsCallbackToken == factsAtDispatch ? .waitingForFacts : .idle; changed()
             return .sent
@@ -622,6 +654,7 @@ public struct FirstRunReading: Sendable, Equatable {
     public func isFirstRunToolChosen(_ tool: String) -> Bool {
         guard let entry = firstRunTools.first(where: { $0.tool == tool }), entry.canRead else { return false }
         if let choice = firstRunToolChoices[tool] { return choice }
+        if isFirstRunRefused(tool) { return false }
         if firstRunToolHasNothingToRead(tool) { return false }
         let states = entry.scopes.compactMap { id in facts?.scopes.first { $0.scope == id }?.state }
         return !states.allSatisfy { $0 == .denied }
@@ -685,6 +718,7 @@ public struct FirstRunReading: Sendable, Equatable {
     }
     public func chooseFirstRunTool(_ tool: String, chosen: Bool) {
         guard canMutate, firstRunTools.contains(where: { $0.tool == tool && $0.canRead }) else { return }
+        firstRunRefusals.removeAll { $0.tool == tool }
         firstRunToolChoices[tool] = chosen; changed()
     }
     /// G3-155: the tool's own opt-in path (ZCode's QR-code sign-in; D529: OpenCode's stored OpenCode Go key), when the
@@ -767,7 +801,8 @@ public struct FirstRunReading: Sendable, Equatable {
     public var firstRunChoiceSatisfied: Bool {
         guard !factsClearedSinceAccepted else { return false } // choices were reset with the facts: wait for new ones
         // A tool the engine says has nothing to read does not hold Done back when the user left it unticked.
-        let readable = firstRunTools.filter { $0.canRead && (!firstRunToolHasNothingToRead($0.tool) || firstRunToolChoices[$0.tool] != nil) }
+        // Nor does one the engine did not save: Done then finishes without it.
+        let readable = firstRunTools.filter { $0.canRead && !isFirstRunRefused($0.tool) && (!firstRunToolHasNothingToRead($0.tool) || firstRunToolChoices[$0.tool] != nil) }
         return readable.isEmpty || readable.contains { isFirstRunToolChosen($0.tool) }
     }
     /// The one grant Done sends: checked tools allowed, unchecked ones refused. A tool that cannot
@@ -777,7 +812,8 @@ public struct FirstRunReading: Sendable, Equatable {
     public func firstRunChoiceIntent() -> ScopeConsentIntent? {
         guard let facts else { return nil }
         var allow: [String] = [], deny: [String] = [], keychain: [String] = []
-        for entry in firstRunTools where entry.canRead {
+        // A tool the engine did not save is left as it is: shown unticked, which is not the user's refusal.
+        for entry in firstRunTools where entry.canRead && !isFirstRunRefused(entry.tool) {
             let chosen = isFirstRunToolChosen(entry.tool)
             for id in entry.scopes {
                 guard let scope = facts.scopes.first(where: { $0.scope == id }) else { continue }
@@ -796,7 +832,7 @@ public struct FirstRunReading: Sendable, Equatable {
         // after being allowed, it is refused. Untouched and not allowed, it stays as it is.
         // b8-owner-37: the tick also sends the path's Keychain choice; without it the engine kept the sign-in waiting
         // (keychain_unset) and Done read nothing. When the sign-in is the only route, the tool's tick stands for it.
-        for entry in firstRunTools where entry.canRead {
+        for entry in firstRunTools where entry.canRead && !isFirstRunRefused(entry.tool) {
             guard let optIn = firstRunOptIn(forTool: entry.tool) else { continue }
             let explicit = firstRunOptInChoices[optIn.scope]
             guard explicit != nil || savedLoginFollowsTool(entry.tool) else { continue }
@@ -807,10 +843,11 @@ public struct FirstRunReading: Sendable, Equatable {
             }
         }
         guard !allow.isEmpty || !deny.isEmpty else { return nil }
-        return .init(mutation: .choose(allow: allow, deny: deny, keychain: keychain))
+        return .init(mutation: .choose(allow: allow, deny: deny, keychain: keychain), partial: true)
     }
     /// Done's one consent request (owner 10-27: one first-run consent). Returns false when the request
-    /// was not sent or the engine rejected it, so the page stays open with the user's choices.
+    /// was not sent or the engine rejected it, so the page stays open with the user's choices. #2984: also false
+    /// when the engine saved the others but not every tool; `firstRunRefusals` then names those.
     public func commitFirstRunChoices() async -> Bool {
         guard !factsClearedSinceAccepted else { logSaveRefusal("factsCleared"); return false }
         guard facts != nil else { return true }
@@ -818,11 +855,11 @@ public struct FirstRunReading: Sendable, Equatable {
         guard let intent = firstRunChoiceIntent() else { return true }
         guard canMutate else { logSaveRefusal("notReady"); return false }
         let value = ScopeConsentConfirmation(id: UUID(), intent: intent)
-        firstRunGrantRequestID = intent.requestID
+        firstRunGrantRequestID = intent.requestID; firstRunRefusals = []; firstRunSavedOthers = false
         phase = .confirmation(value); changed()
         let attempt = await confirm(value.id)
         if attempt == .notSent { logSaveRefusal("notSent") }
-        return attempt == .sent
+        return attempt == .sent && firstRunRefusals.isEmpty
     }
     /// HIST-IMP-03: true once, for the committed receipt of the first-run Done grant. Ordinary
     /// Settings allow, revoke and forget receipts never start the first-run import.
@@ -858,7 +895,7 @@ public enum FirstRunEngineState: Equatable, Sendable { case starting, waiting(In
 /// One tool row of the scan. `reading` and `slowReading` carry the seconds waited; every other case is a result.
 public enum FirstRunToolStatus: Equatable, Sendable {
     case finding, waitingForEngine, reading(Int), slowReading(Int)
-    case read, readAfterDone, signInNeeded, unsupportedLogin, couldNotRead, notRead, notReadable
+    case read, readAfterDone, signInNeeded, unsupportedLogin, couldNotRead, notRead, notSaved, notReadable
     /// False while the row is still waiting for something; true for every result (a timeout counts: it never blocks).
     public var isSettled: Bool {
         switch self {
@@ -919,6 +956,7 @@ extension ScopeConsentController {
         if entry.block == .unsupportedLogin { return .unsupportedLogin }
         if entry.block == .notSignedIn { return .signInNeeded }
         if !entry.canRead { return .notReadable }
+        if isFirstRunRefused(tool) { return .notSaved }
         if !isFirstRunToolChosen(tool) { return .notRead }
         if rowReadings[tool]?.isEmpty == false || rowStates[tool] == .fresh || rowStates[tool] == .stale { return .read }
         if entry.promptsKeychain { return .readAfterDone }
