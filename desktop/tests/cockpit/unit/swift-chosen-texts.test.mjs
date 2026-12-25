@@ -80,7 +80,7 @@ test('one more text is red, with the line it is green, and a line with a wrong n
 
 test('a table member that hands back no words is no text, also a yes/no or a number the change declares (#3314)', t => {
   const table = 'desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/Words.swift';
-  const declared = 'enum AlertSentence {\n  static func gone() -> String { "" }\n  static func text() -> String { let open: Bool = true; return "" }\n}\n';
+  const declared = 'enum AlertSentence {\n  static func gone() -> String { "" }\n  static func text() -> String { let gone: Bool = true; return "" }\n}\n';
   const r = repo(t, { ...START, [table]: declared });
   const asks = r.branch({
     [table]: declared + 'extension AlertSentence {\n  public static func notOpen(_ code: String?) -> Bool { code == "}" }\n  static var left: Double? { nil }\n}\n',
