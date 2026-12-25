@@ -363,11 +363,23 @@ import XCTest
         let row = try XCTUnwrap(surface.rows.first)
         for chinese in [true, false] {
             let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "empty")
-            for text in [row.name, row.plan, row.value, surface.sentence, surface.note] {
+            for text in [row.name, row.plan, row.value] {
                 let line = try XCTUnwrap(drawn.lines.first { $0.text == (chinese ? text.zh : text.en) }, text.en)
                 XCTAssertFalse(line.cut, text.en)
             }
             for day in surface.days { XCTAssertFalse(texts(drawn).contains(chinese ? day.label.zh : day.label.en), day.label.en) }
+            // Row `no-tool` of desktop/tests/shared/states/glance.json. `visible_facts`: "Row link to add a tool". `zh`
+            // and `en`: that link and one second line. `hidden_elements`: "strip, columns". So these are all the words:
+            // the product name and the two keys on the hull, the title line, the row's add mark and its two lines. There
+            // is no conclusion, note, day or column word.
+            let words: [String] = [
+                "ModelPlan", chinese ? "提醒" : "Alerts", Self.panelWord(chinese),
+                chinese ? surface.title.zh : surface.title.en, chinese ? surface.range.zh : surface.range.en,
+                "+",
+                chinese ? "接入一个工具" : "Add a tool",
+                chinese ? "这台 Mac 上没有找到能读的工具" : "No tool that can be read was found on this Mac",
+            ]
+            XCTAssertEqual(texts(drawn), words)
         }
     }
 
