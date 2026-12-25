@@ -66,9 +66,6 @@ export function runnerOk(job, kind) {
   return false;
 }
 export const isHostedFallback = (leg, job) => !!leg?.hostedFallback && job?.name === leg.hostedFallback.job;
-// #3250: train.yml's plan job records the input owner_gui as this step, which every rerun of the run carries with it.
-export const OWNER_GUI_STEP = "Owner GUI legs requested";
-export const ownerGuiRequested = (jobs, policy = POLICY) => (jobs ?? []).some((j) => j.name === policy.planJob && (j.steps ?? []).some((s) => s.name === OWNER_GUI_STEP && s.conclusion === "success"));
 // What the owner Mac said about a leg in this run: whether it passed it, and a failure that no later owner pass cleared. A
 // job whose runner disappeared records no failed step, and a refusal at admission is no result.
 export function ownerRecord(leg, { jobs, sha, runAttempt, refused = () => false }) {
@@ -79,12 +76,6 @@ export function ownerRecord(leg, { jobs, sha, runAttempt, refused = () => false 
   const cleared = !!newest && passes.some((x) => at(x) > at(newest));
   return { passed: passes.length > 0, failure: cleared ? null : newest ?? null };
 }
-// #3250: the legs whose owner failure no rerun of this run can clear. Without owner_gui the rerun runs them hosted, and no
-// hosted pass replaces a test that failed on owner hardware.
-export const unclearableLegs = (context, policy = POLICY) => ownerGuiRequested(context.jobs, policy) ? []
-  : policy.legs.filter((l) => l.hostedFallback && !l.report && ownerRecord(l, context).failure).map((l) => l.key);
-export const noRerunReason = (keys) => "No rerun: " + keys.join(", ") + " failed on owner hardware, and a rerun of this train runs it on a hosted Mac, which cannot clear that failure. "
-  + "Fix it, or dispatch a train with owner_gui=true to run it on the owner Mac.";
 // #3053: whether a hosted job really ran its whole share. The fallback names one step that succeeds only after the job checked
 // that every class it owes the train ran and passed. No step, more than one, or any other conclusion proves nothing.
 export function hostedProven(leg, job) {
@@ -306,9 +297,6 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
   }
   // #2507: a pass with an owner leg that no Mac is known to have run is its own state. It never authorizes a build or moves green.
   if (v.state === "pass" && v.unproven.length) v.state = "deferred";
-  // With MAC_POOL_INVENTORY off a rerun goes to the owner Mac, as before #2507.
-  const kept = switchOn ? unclearableLegs(owned, policy).filter((key) => v.failed.some((f) => f.key === key)) : [];
-  if (kept.length) v.noRerun = noRerunReason(kept);
   return v;
 }
 
@@ -416,7 +404,7 @@ export function describe(e) {
   if (e.state === "deferred") return "hosted GUI fallback passed; owner evidence deferred: " + e.train.deferred.join(", ") + "; green unchanged" + reports;
   if (e.state === "pass") return "train run " + e.train.run + " attempt " + e.train.attempt + ": every required Mac leg green" + reports + (e.train.deferred?.length ? "; owed before a public release: " + e.train.deferred.join(", ") : "");
   const bad = [...e.train.failed, ...e.train.reasons.map((why) => ({ key: "train", cls: "missing", why }))];
-  return e.state + ": " + bad.slice(0, 3).map((f) => f.key + " " + f.cls).join(", ") + (bad.length > 3 ? " +" + (bad.length - 3) : "") + (e.train.noRerun ? "; no hosted rerun" : "") + reports;
+  return e.state + ": " + bad.slice(0, 3).map((f) => f.key + " " + f.cls).join(", ") + (bad.length > 3 ? " +" + (bad.length - 3) : "") + reports;
 }
 
 // What the hosted fallbacks of this train did not run, one line per item: the owner evidence a public release still needs.
@@ -437,10 +425,10 @@ export function owedText({ ok, owed }, { allowOwed = false, sha }) {
   const head = ok ? "Owner hardware evidence owed, not passed for this private owner build:" : allowOwed ? "Owner hardware evidence owed:" : "A public release needs this owner hardware evidence, which no owner run has passed:";
   return head + "\n" + owed.map((item) => "- " + (item.includes(OWNER_FAILED) ? "" : "NOT RUN ") + item).join("\n") + (allowOwed ? "" : "\n" + ownerGuiHint(sha));
 }
-// What the check run adds to the verdict: failed report measurements, and why no rerun is started.
+// What the check run adds to the verdict: failed report measurements.
 export function trainNotes(train) {
   const lines = (train.reports ?? []).map((r) => "- " + r.key + ": " + r.conclusion + " on " + r.runner + ", attempt " + r.attempt + (r.url ? ", " + r.url : ""));
-  return (lines.length ? "\n\nFailed measurement (a report: it fails no train):\n" + lines.join("\n") : "") + (train.noRerun ? "\n\n" + train.noRerun : "");
+  return lines.length ? "\n\nFailed measurement (a report: it fails no train):\n" + lines.join("\n") : "";
 }
 // The same, spelled out for the check run (#2507). Empty without one.
 export function deferredEvidence(e, git, policy = POLICY) {
