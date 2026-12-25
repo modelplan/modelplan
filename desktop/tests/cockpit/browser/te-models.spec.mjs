@@ -1327,12 +1327,12 @@ test('b15-owner-15 (D26 map3d19): the 3D view sets a small rocket on the top of 
   // The rocket stands on the top of the pole (no ring any more: the prototype has none).
   await expect(map.locator('circle.current')).toHaveCount(0);
   const tip = await map.locator('g.focus polyline.te-pole').evaluate(node => node.getAttribute('points').split(' ').pop().split(',').map(Number));
-  const at = (await map.locator('g.focus [data-role=te-rocket]').getAttribute('transform')).match(/translate\(([-\d.]+) ([-\d.]+)\)/).slice(1).map(Number);
+  const at = (await map.locator('[data-role=te-rocket].of-focus').getAttribute('transform')).match(/translate\(([-\d.]+) ([-\d.]+)\)/).slice(1).map(Number);
   expect(Math.abs(at[0] - tip[0])).toBeLessThan(.6);
   expect(Math.abs(at[1] - (tip[1] - 9))).toBeLessThan(.6);
   // White for the selected model, grey for the others.
   const ink = locator => locator.evaluate(node => getComputedStyle(node.querySelector('path')).stroke);
-  expect(await ink(map.locator('g.focus [data-role=te-rocket]'))).toBe(await map.locator('g.focus polyline').first().evaluate(node => getComputedStyle(node).stroke));
+  expect(await ink(map.locator('[data-role=te-rocket].of-focus'))).toBe(await map.locator('g.focus polyline').first().evaluate(node => getComputedStyle(node).stroke));
 });
 
 // Review CR-1863-3d: every plotted model draws a rocket at its current tier, also with no speed there (#3292).
@@ -3662,7 +3662,10 @@ test('#3292 the 3D ring of an unused reference level has a solid centre when tha
 });
 
 test('#3292 no 3D dot of a level with a speed is painted before a rocket whose box contains it', async ({ page }) => {
-  for (const state of [...speedCases, ...speedDetails]) {
+  // Sol's current level stands just below Luna's M, so Sol's rocket reaches over the selected model's dot.
+  const otherRocket = { name: 'other-rocket', change: ([luna, sol]) => Object.assign(sol.efforts[2],
+    { cost: luna.efforts[1].cost, time: luna.efforts[1].time, ability: luna.efforts[1].ability - 4 }) };
+  for (const state of [...speedCases, ...speedDetails, otherRocket]) {
     await openOwnerModels(page, speedFixture(state.change), 'night');
     const key = page.locator('[data-act=page3]');
     await key.press('Enter');
