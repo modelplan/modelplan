@@ -12,6 +12,7 @@ linkCompiledStudy();
 const compiled = '../../../cockpit/.tmp/compiled/src/';
 const { conclusions, quotaPace, value } = await import(compiled + 'skins/te/pages/quota.js');
 const { quotaRows } = await import(compiled + 'skins/te/quota.js');
+const { quotaRowsHTML } = await import(compiled + 'skins/te/pages/quota.js');
 const { teCopy, teCountdown } = await import(compiled + 'strings/te/common.js');
 const { teGapSpan, teWindowPeriod } = await import(compiled + 'strings/te/quota.js');
 const { usageNumber } = await import(compiled + 'skins/te/usage-data.js');
@@ -46,7 +47,7 @@ const display = ({ windows, failed, consent, stale, observed }) => {
     payAsYouGo: plan.some(window => window.full && window.remaining <= 0), order: '', cells: [{}, {}], windows: [] };
 };
 const row = (id, name, windows, fields = {}) => {
-  const stub = { id, row: { id, name: { en: name, zh: name } }, windows, failed: false, consent: false, stale: false, observed: now, account: { kind: 'subscription', valueState: 'current' }, ...fields };
+  const stub = { id, row: { id, name: { en: name, zh: name } }, windows, failed: false, consent: false, stale: false, observed: now, account: { kind: 'subscription', valueState: 'current', plan: { id: '', name: null } }, ...fields };
   return { display: display(stub), ...stub };
 };
 const five = wire('5h', 'session', 18_000, { en: '5 hours', zh: '5 小时' });
@@ -65,8 +66,8 @@ test('#1932: the All view keeps the run-out headline and the expired reading det
   const current = row('claude', 'Claude Code', [win(five, { runOut: now + HOUR, pace: 'tight' })]);
   const rows = [expired, current];
   const markup = conclusions(stub('en', rows), undefined, rows, now, false);
-  assert.match(markup, /^<h2[^>]*title="Claude Code 5-hour runs out ~13:00 \(at current pace\) · Readings[^"]*"[^>]*>.*<small> \(at current pace\)<\/small><\/h2>/);
-  assert.match(markup, /title="[^"]* · Readings are out of date · Updates after the next successful read\."/);
+  assert.match(markup, /^<h2[^>]*title="Claude Code 5-hour runs out ~13:00 \(at current pace\) · Kimi Code reading[^"]*"[^>]*>.*<small> \(at current pace\)<\/small><\/h2>/);
+  assert.match(markup, /title="[^"]* · Kimi Code reading is out of date · Updates after the next successful read\."/);
   assert.doesNotMatch(markup, /te-tape-note/);
 });
 
@@ -382,7 +383,7 @@ test('#2233: the next return within quota stays visible alongside an expired-rea
   const rows = [expired, metered, forecast];
   const markup = conclusions(stub('en', rows), undefined, rows, now, false);
   assert.match(markup, /title="Cursor back within quota 13:00 \(pay-as-you-go now\) · /);
-  assert.match(markup, /title="[^"]* · Readings are out of date · Updates after the next successful read\."/);
+  assert.match(markup, /title="[^"]* · Kimi Code reading is out of date · Updates after the next successful read\."/);
   assert.doesNotMatch(markup, /te-tape-note/);
 });
 
@@ -416,8 +417,107 @@ test('spec section 5: without a time every event kind reads as the preview text 
     'runs out (at current pace)', 'weekly resets', 'resets', 'announced reset (unconfirmed)', 'extra reset (confirmed)']);
   assert.deepEqual(texts('zh-CN'), ['恢复', '回到额度内（现在按量）', '周额用完（按当前速度）', '用完（按当前速度）',
     '周额重置', '重置', '官宣重置（待确认）', '额外重置（已确认）']);
+  // #2501: the short overage line states the same two facts as the full one.
+  assert.equal(teGlanceConclusion.en.overageShort('13:00'), 'back within quota 13:00 (PAYG now)');
+  assert.equal(teGlanceConclusion['zh-CN'].overageShort('13:00'), '13:00 回到额度内（现在按量）');
   // The live line keeps its time.
   assert.equal(teGlanceConclusion.en.reset('weekly', '13:00'), 'weekly resets 13:00');
   assert.equal(teGlanceConclusion['zh-CN'].reset('周', '13:00'), '周额 13:00 重置');
   assert.equal(teGlanceConclusion['zh-CN'].reset('', '13:00'), '13:00 重置');
+});
+
+// #2708: the engine's expiry notice, as Go sends it for a subscription whose reading was withdrawn for its age.
+const expiryNotice = { priority: 3, showWithAvailable: true, heading: { en: 'Readings are out of date', zh: '读数已过期' },
+  detail: { en: 'Updates after the next successful read.', zh: '下次成功读取后更新' } };
+const expiredRow = (id, name) => row(id, name, [], { stale: true, account: { kind: 'subscription', valueState: 'none', plan: { id: '', name: null } },
+  display: { state: 'stale', readingUsable: false, available: false, payAsYouGo: false, order: '', cells: [{}, {}], windows: [], availabilityNotice: expiryNotice } });
+const headingOf = markup => /<h2[^>]*>(.*?)<\/h2>/s.exec(markup)[1].replace(/<small class="te-conclusion-more">.*<\/small>/s, '').replace(/<[^>]*>/g, '');
+const deck = (locale, rows, selected, extra = {}) =>
+  conclusions(stub(locale, rows, { scope: selected?.id ?? 'all', ...extra }), selected, rows, now, false);
+
+test('#2708: the page of one expired subscription names it as out of date', () => {
+  for (const [locale, text] of [['en', 'Codex reading is out of date'], ['zh-CN', 'Codex 读数过期']]) {
+    const old = expiredRow('codex', 'Codex');
+    for (const rows of [[old], [old, other('claude', 'Claude Code')]]) assert.equal(headingOf(deck(locale, rows, old)), text);
+  }
+});
+
+test('#2708: the Glance names the out-of-date subscriptions, also when every reading is old', () => {
+  for (const [locale, one, two, general] of [
+    ['en', 'Codex reading is out of date', 'Codex, Claude Code readings are out of date', 'Readings are out of date'],
+    ['zh-CN', 'Codex 读数过期', 'Codex、Claude Code 读数过期', '读数已过期']]) {
+    const codex = expiredRow('codex', 'Codex'), claude = expiredRow('claude', 'Claude Code');
+    const glance = rows => deck(locale, rows, undefined, { glance: true });
+    assert.equal(headingOf(glance([codex])), one);
+    const both = glance([codex, claude]);
+    assert.equal(headingOf(both), two);
+    // A line too long for the Glance falls back to the engine's heading.
+    assert.ok(both.includes(`data-compact="${general}" title="${two}"`));
+    // Beside a usable reading a routine reset does not take the notice's place.
+    assert.equal(headingOf(glance([codex, other('cursor', 'Cursor')])), one);
+  }
+});
+
+test('#2708 D791: the All page puts a known return first and names the old subscriptions beside a usable reading', () => {
+  const codex = expiredRow('codex', 'Codex'), claude = expiredRow('claude', 'Claude Code');
+  const current = other('cursor', 'Cursor');
+  for (const [locale, named, general] of [['en', 'Codex reading is out of date', 'Readings are out of date'], ['zh-CN', 'Codex 读数过期', '读数已过期']]) {
+    assert.equal(headingOf(deck(locale, [codex, current])), named);
+    assert.equal(headingOf(deck(locale, [codex, claude])), general);
+  }
+  // A routine reset comes before the return in time; the return still leads, with the notice behind it.
+  const used = other('cursor', 'Cursor', { remaining: 0, reset: now + 30 * HOUR });
+  const routine = other('kimi', 'Kimi', { reset: now + 2 * HOUR });
+  const rows = [codex, used, routine];
+  for (const extra of [{}, { glance: true }]) assert.match(headingOf(deck('en', rows, undefined, extra)), /Cursor ?back /);
+  assert.match(deck('en', rows), /title="Cursor back [^"]* · Codex reading is out of date · Updates after the next successful read\."/);
+  // A return beyond the seven days of the engine's sentence does not.
+  used.windows[0].reset = now + 8 * 24 * HOUR;
+  assert.equal(headingOf(deck('en', rows)), 'Codex reading is out of date');
+});
+
+// Design review of #2785: a return or a run-out may lead the line, so the old row says itself that it is old.
+test('#2708: an expired row says when it was last read, in place of its plan, on the Deck and the Glance', () => {
+  const read = now - 3 * HOUR;
+  const plan = name => ({ id: name, name: { en: name, zh: name } });
+  const old = observed => ({ ...expiredRow('codex', 'Codex'), observed,
+    account: { kind: 'subscription', valueState: 'none', plan: plan('Pro') } });
+  const back = other('cursor', 'Cursor', { remaining: 0, reset: now + 30 * HOUR });
+  const runsOut = other('kimi', 'Kimi', { runOut: now + 2 * HOUR });
+  const filler = ['zai', 'grok', 'kiro'].map(id => other(id, id));
+  for (const [locale, at, never] of [['en', `Last read ${utc(read)}`, 'Out of date'], ['zh-CN', `上次 ${utc(read)}`, '读数过期']]) {
+    for (const lead of [back, runsOut]) {
+      for (const [observed, words] of [[read, at], [NaN, never]]) {
+        for (const rows of [[old(observed), lead], [old(observed), lead, ...filler]]) {
+          for (const glance of [false, true]) {
+            const markup = quotaRowsHTML(stub(locale, rows, { glance, model: undefined }), undefined, rows, now, false);
+            const dense = glance && rows.length > 4;
+            // From five rows the Glance has no second line: the same words in a tag behind the name, and for a screen reader.
+            const shown = dense ? `class="te-glance-read te-glance-expired"[^>]*>${words}</small><span class="te-glance-spoken">${words}<` : `>${words}</small>`;
+            assert.match(markup, new RegExp(shown), `${locale} ${glance ? 'Glance' : 'Deck'} ${rows.length}`);
+            assert.doesNotMatch(markup, />Pro</);
+          }
+        }
+      }
+    }
+  }
+});
+
+test('#2708: two subscriptions of one tool are told apart by their plan', () => {
+  const claude = (id, plan, expired) => ({ ...(expired ? expiredRow(id, 'Claude Code') : other(id, 'Claude Code')),
+    row: { id: 'claude', name: { en: 'Claude Code', zh: 'Claude Code' } },
+    account: { kind: 'subscription', valueState: expired ? 'none' : 'current', plan: { id: plan, name: { en: plan, zh: plan } } } });
+  for (const [locale, one, both] of [
+    ['en', 'Claude Code Max reading is out of date', 'Claude Code Max, Claude Code Pro readings are out of date'],
+    ['zh-CN', 'Claude Code Max 读数过期', 'Claude Code Max、Claude Code Pro 读数过期']]) {
+    for (const glance of [false, true]) {
+      const current = [claude('max', 'Max', true), claude('pro', 'Pro', false)];
+      assert.equal(headingOf(deck(locale, current, undefined, { glance })), one);
+      const old = [claude('max', 'Max', true), claude('pro', 'Pro', true)];
+      // Beside no usable reading the All view keeps the engine's unnamed heading; the Glance names both.
+      if (glance) assert.equal(headingOf(deck(locale, old, undefined, { glance })), both);
+      else assert.equal(headingOf(deck(locale, old, old[1])), one.replace('Max', 'Pro'));
+      if (!glance) assert.equal(headingOf(deck(locale, [...old, other('cursor', 'Cursor')])), both);
+    }
+  }
 });

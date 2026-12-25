@@ -646,6 +646,37 @@
         "glance-material-black-zh-CN-display.png"
       ],
       "verifier": null
+    },
+    "glance-face": {
+      "filter": "DesignCapture2970/testHostedDesignCapture2970GlanceFace",
+      "harnessFiles": [
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2970.swift"
+      ],
+      "swiftFlags": [],
+      "npmBuild": false,
+      "outputs": [
+        "glance-face-one-silver-en.png",
+        "glance-face-one-silver-zh.png",
+        "glance-face-one-black-en.png",
+        "glance-face-one-black-zh.png",
+        "glance-face-four-silver-en.png",
+        "glance-face-four-silver-zh.png",
+        "glance-face-four-black-en.png",
+        "glance-face-four-black-zh.png",
+        "glance-face-eight-silver-en.png",
+        "glance-face-eight-silver-zh.png",
+        "glance-face-eight-black-en.png",
+        "glance-face-eight-black-zh.png",
+        "glance-face-kept-silver-en.png",
+        "glance-face-kept-silver-zh.png",
+        "glance-face-kept-black-en.png",
+        "glance-face-kept-black-zh.png",
+        "glance-face-used-up-silver-en.png",
+        "glance-face-used-up-silver-zh.png",
+        "glance-face-used-up-black-en.png",
+        "glance-face-used-up-black-zh.png"
+      ],
+      "verifier": null
     }
   }
 }

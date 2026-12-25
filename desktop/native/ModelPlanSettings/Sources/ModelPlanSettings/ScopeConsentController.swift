@@ -91,6 +91,8 @@ public struct FirstRunReading: Sendable, Equatable {
     private var rowCodes: [String: RowsCode] = [:]
     private var rowStates: [String: RowsState] = [:]
     private var rowReadings: [String: [FirstRunReading]] = [:]
+    /// #2991: the engine's local usage state per tool; no entry for a tool whose figures come from the history ledgers.
+    private var rowLocalUsage: [String: String] = [:]
     private var observers: [UUID: @MainActor () -> Void] = [:]
     /// Owner 11-12 (first run v1): the scan the page shows while the reader starts and reads. The clock is
     /// injectable so tests move time without waiting.
@@ -277,6 +279,7 @@ public struct FirstRunReading: Sendable, Equatable {
         rowConsent = consents
         rowCodes = Dictionary(value.projection.rows.map { ($0.id, $0.reason.code) }, uniquingKeysWith: { first, _ in first })
         rowStates = Dictionary(value.projection.rows.map { ($0.id, $0.state) }, uniquingKeysWith: { first, _ in first })
+        rowLocalUsage = Dictionary(value.projection.rows.compactMap { row in row.localUsage.map { (row.id.lowercased(), $0) } }, uniquingKeysWith: { first, _ in first })
         var readings: [String: [FirstRunReading]] = [:]
         for row in value.projection.rows where row.kind == .tool {
             // The plan-wide windows the engine currently reads; the tightest one per period.
@@ -305,7 +308,7 @@ public struct FirstRunReading: Sendable, Equatable {
         firstRunEngineReadyAt = nil; firstRunToolRetryAt = [:]
         if facts != nil { factsClearedSinceAccepted = true }
         facts = nil; rowsSummary = nil; claudeRowState = nil; rowConsent = nil; keychainLater = false; selectedIDs = []; phase = .idle
-        firstRunToolChoices = [:]; firstRunOptInChoices = [:]; rowCodes = [:]; rowStates = [:]; rowReadings = [:]; changed()
+        firstRunToolChoices = [:]; firstRunOptInChoices = [:]; rowCodes = [:]; rowStates = [:]; rowReadings = [:]; rowLocalUsage = [:]; changed()
     }
     /// D41: Claude Code's saved-login path, when it is here and usable.
     private var claudeSavedLogin: WireConsentScope? {
@@ -509,7 +512,8 @@ public struct FirstRunReading: Sendable, Equatable {
     }
     /// b8-owner-56: usage history and sessions answer to their own scope, not to the quota row's consent. A scope the user
     /// explicitly refused is reported as its own part so Settings never calls it "Synced". Allowed and unset scopes add nothing
-    /// (an unset default-on scope on a healthy row is not a problem; macrev2-1462-4).
+    /// (an unset default-on scope on a healthy row is not a problem; macrev2-1462-4), unless the engine's row says that it does not
+    /// read the records without that permission (#2991).
     public var capabilityFacts: [String: [ReaderCapability: CapabilityFacts]] {
         var result: [String: [ReaderCapability: CapabilityFacts]] = [:]
         for scope in facts?.scopes ?? [] where scope.detected && !scope.retired {
@@ -520,6 +524,11 @@ public struct FirstRunReading: Sendable, Equatable {
                 default: break
                 }
             }
+        }
+        // #2991: a permission is not a reading. The engine says what its reader found, or that it may not read yet.
+        for (tool, state) in rowLocalUsage where result[tool]?[.history] == nil {
+            result[tool, default: [:]][.history] = state == "consent_required"
+                ? CapabilityFacts(state: .needsConsent, code: state) : CapabilityFacts(localUsage: state)
         }
         return result
     }

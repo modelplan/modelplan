@@ -853,3 +853,19 @@ func TestP234TuckedStripSaysUnreadRecords(t *testing.T) {
 		t.Errorf("next change %v", s.NextChangeAt)
 	}
 }
+
+// #2708: a reading that was withdrawn for its age is spoken as out of date, not as one that never came.
+func TestAnExpiredRowIsSpokenAsOutOfDate(t *testing.T) {
+	got := at(project(sub{tool: "codex", windows: []rows.WindowInput{five(42, -time.Minute)}}), now)
+	for name, c := range map[string]struct {
+		list []wire.SurfaceRow
+		want rows.Text
+	}{
+		"glance": {got.Glance.Rows, text("Codex，读数已过期，按回车打开完整面板并选中", "Codex, reading is out of date, Return opens the Deck on it")},
+		"widget": {got.Widget.Rows, text("Codex，读数已过期", "Codex, reading is out of date")},
+	} {
+		if len(c.list) == 0 || c.list[0].Spoken != c.want {
+			t.Errorf("%s rows = %+v, want the first spoken %+v", name, c.list, c.want)
+		}
+	}
+}
