@@ -2,12 +2,15 @@
 package quota
 
 import (
+	"encoding/json"
 	"math"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
 )
 
 // Several Claude Code sessions of one subscription feed one shared reading. Claude Code renders an
@@ -31,6 +34,8 @@ type ccSessionReading struct {
 	Since time.Time
 	// Unproven: first seen with numbers that could not be ordered against the shared reading.
 	Unproven bool
+	// Answered: Since is when a response brought these numbers, not merely when they were first seen.
+	Answered bool
 	Ref      string // the subscription they were reported under
 	Windows  []ccReportedUsage
 	// Endpoint is a one-way key of the custom endpoint they were reported on, "" for Claude's own. A
@@ -51,11 +56,14 @@ type ccReportedUsage struct {
 }
 
 // MarshalText: key|since|observed|subscription|endpoint|flags|kind=used@reset/usd/limit,... with times in Unix
-// milliseconds and resets in seconds, amounts only on a spend window; the only flag is u (Unproven).
+// milliseconds and resets in seconds, amounts only on a spend window; the flags are u (Unproven) and a (Answered).
 func (r ccSessionReading) MarshalText() ([]byte, error) {
 	flags := ""
 	if r.Unproven {
 		flags += "u"
+	}
+	if r.Answered {
+		flags += "a"
 	}
 	ws := make([]string, len(r.Windows))
 	for i, w := range r.Windows {
@@ -93,7 +101,7 @@ func (r *ccSessionReading) UnmarshalText(b []byte) error {
 		return nil
 	}
 	x := ccSessionReading{Key: f[0], Since: time.UnixMilli(since).UTC(), ObservedAt: time.UnixMilli(observed).UTC(), Ref: f[3], Endpoint: f[4],
-		Unproven: strings.Contains(f[5], "u")}
+		Unproven: strings.Contains(f[5], "u"), Answered: strings.Contains(f[5], "a")}
 	for _, w := range strings.Split(f[6], ",") {
 		if w == "" {
 			continue
@@ -312,6 +320,9 @@ type ccEvidence struct {
 	// reset it had; numbers from before the response do not bring it back.
 	Dropped      bool       `json:"dropped,omitempty"`
 	DroppedReset *time.Time `json:"droppedReset,omitempty"`
+	// AnsweredAt: when a response reported the numbers now shared; nil when they are only known from
+	// a session's first sight, which says nothing about their age.
+	AnsweredAt *time.Time `json:"answeredAt,omitempty"`
 }
 
 const (
@@ -463,15 +474,17 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 		repeat = false
 	}
 	fresh := mine != nil && !repeat
+	reading.Answered = fresh
 	if repeat { // also a render without windows: what the session reported before still stands
 		reading.Since, reading.Unproven, reading.Ref, reading.Windows = mine.Since, mine.Unproven, mine.Ref, mine.Windows
+		reading.Answered = mine.Answered
 	} else if slices.ContainsFunc(usage, func(u ccReportedUsage) bool { return !expired(u.ResetsAt, now) }) && mine == nil {
 		// One process can change its session id (/clear) and carry old numbers along. From a session
 		// not seen before, or no longer remembered, exactly another session's report is that report
 		// again. A known session's changed numbers are its own response, whatever others reported.
 		for _, r := range others {
 			if r.Endpoint == reading.Endpoint && r.repeats(usage, now) {
-				reading.Since, reading.Unproven, reading.Ref = r.Since, r.Unproven, r.Ref
+				reading.Since, reading.Unproven, reading.Ref, reading.Answered = r.Since, r.Unproven, r.Ref, r.Answered
 				repeat, fresh = true, false
 				break
 			}
@@ -676,6 +689,96 @@ func disputes(r ccSessionReading, shared []Window, ref string, now time.Time) bo
 		}
 	}
 	return false
+}
+
+// claudeSessionAnswers is what Claude Code's sessions proved for the subscription a saved-login
+// reading is of (#3166): the shared windows of Claude's own endpoint, while the account signed in
+// there is that one, each at the time of the response that reported it and never of a render. A
+// disputed window is returned marked: it decides nothing on screen, and a fall in it still brings
+// the next login read forward.
+func claudeSessionAnswers(p Paths, meta readerMetadata) []Window {
+	if p.Cache == "" || meta.AccountKey == "" || IdentityOff() {
+		return nil
+	}
+	b, status := readBounded(snapshotPath(p.Cache), 64<<10)
+	var s ccSnapshot
+	if status != "" || json.Unmarshal(b, &s) != nil || s.SchemaVersion != 1 {
+		return nil
+	}
+	admission := admissionFor(p)
+	state := admission.State()
+	if !state.Allows("claude", consent.Local, admission.Mode()) || !state.CaptureAllowed(s.Admission, consent.ScopeClaudeLocalHistory) {
+		return nil
+	}
+	id, pool := s.Identity, s.pool("")
+	if id == nil || pool.Ref == "" || pool.Ref != id.Ref || id.AccountKey != meta.AccountKey || id.OrganizationKey != meta.OrganizationKey {
+		return nil
+	}
+	var out []Window
+	for _, w := range pool.shared() {
+		if at := pool.Evidence[w.Kind].AnsweredAt; at != nil {
+			w.ObservedAt, w.ScopeKnown, w.fromSession, w.disputed = *at, true, true, pool.Conflict
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// planWideWindow: a limit of the whole plan, the only kind a session and the saved login both report.
+func planWideWindow(w Window) bool { return w.ScopeKnown && w.Limit == "" && len(w.ModelIDs) == 0 }
+
+// mergeClaudeAnswers is the one place that chooses between the two routes of a Claude subscription:
+// for one window the newest proven answer counts, up or down. A window only one route has stays,
+// except that a session's five-hour or weekly window the login reading lacks needs the newer answer:
+// an older one is what the login reading no longer reports. a.Windows must be the caller's own copy.
+func mergeClaudeAnswers(a *Account, answers []Window) {
+	for _, s := range answers {
+		if s.disputed {
+			continue
+		}
+		i := slices.IndexFunc(a.Windows, func(w Window) bool { return w.Kind == s.Kind && planWideWindow(w) })
+		switch {
+		case i >= 0:
+			if s.ObservedAt.After(quotaWindowObservedAt(a.Windows[i], a.ObservedAt)) {
+				a.Windows[i] = s
+			}
+		case s.Kind == "spend" || s.ObservedAt.After(a.ObservedAt):
+			a.Windows = append(a.Windows, s)
+		}
+	}
+}
+
+// fallAt (#3166): a session answered, after the login reading, with less used than it found in the
+// same cycle. The next login read is then due at the five-minute floor instead of after its interval
+// of up to 30 minutes. The floor and a later reservation still hold, and the read it brings is newer
+// than the answer, so one answer gives one early read.
+func (s *readerState) fallAt(p Paths, provider string) (time.Time, bool) {
+	if provider != "claude" || s.Failures != 0 || s.AttemptedAt.IsZero() {
+		return time.Time{}, false
+	}
+	fell := slices.ContainsFunc(s.Entries, func(e readerEntry) bool {
+		if e.Status != "ok" || e.Account == nil || !captureAllowed(p, provider, e.Admission, false) {
+			return false
+		}
+		return slices.ContainsFunc(claudeSessionAnswers(p, e.Metadata), func(w Window) bool {
+			return w.ObservedAt.After(e.AttemptedAt) && slices.ContainsFunc(e.Account.Windows, func(old Window) bool {
+				return old.Kind == w.Kind && planWideWindow(old) && old.UsedPercent != nil && w.UsedPercent != nil &&
+					*old.UsedPercent-*w.UsedPercent >= recentMinRise && sameOrUnknownCycle(old.ResetsAt, w.ResetsAt)
+			})
+		})
+	})
+	if !fell {
+		return time.Time{}, false
+	}
+	gate, err := loadReaderAttempt(p.Cache, provider)
+	if err != nil {
+		return time.Time{}, false
+	}
+	next := s.AttemptedAt.Add(5 * time.Minute)
+	if !gate.Equal(s.NextAttemptAt) && gate.After(next) {
+		next = gate
+	}
+	return next.UTC(), true
 }
 
 // trueSamples is w's history without the readings an idle session left in it. Within a cycle usage

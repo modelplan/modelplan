@@ -134,10 +134,14 @@ func keepSessions(prev *ccSnapshot, snap ccSnapshot) []ccSession {
 }
 
 type ccIdentity struct {
-	Ref        string    `json:"subscriptionRef"`
-	FileSize   int64     `json:"fileSize"`
-	FileTime   time.Time `json:"fileTime"`
-	ObservedAt time.Time `json:"observedAt"`
+	Ref string `json:"subscriptionRef"`
+	// AccountKey and OrganizationKey name the account as the saved-login reader keys it
+	// (readerMetadata): Ref is the status line's own reference and cannot be compared with its.
+	AccountKey      string    `json:"accountKey,omitempty"`
+	OrganizationKey string    `json:"organizationKey,omitempty"`
+	FileSize        int64     `json:"fileSize"`
+	FileTime        time.Time `json:"fileTime"`
+	ObservedAt      time.Time `json:"observedAt"`
 }
 
 // SessionKey is the one-way key for a Claude Code session id ("" for none).

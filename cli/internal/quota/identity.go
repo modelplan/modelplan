@@ -288,7 +288,7 @@ func claudeIdentity(cache string, prev *ccSnapshot, now time.Time) *ccIdentity {
 	if err != nil {
 		return nil
 	}
-	if prev != nil && prev.Identity != nil && prev.Identity.FileSize == fi.Size() && prev.Identity.FileTime.Equal(fi.ModTime().UTC()) {
+	if prev != nil && prev.Identity != nil && prev.Identity.AccountKey != "" && prev.Identity.FileSize == fi.Size() && prev.Identity.FileTime.Equal(fi.ModTime().UTC()) {
 		return prev.Identity
 	}
 	id, err := claudeAccount(file)
@@ -299,7 +299,9 @@ func claudeIdentity(cache string, prev *ccSnapshot, now time.Time) *ccIdentity {
 	if ref == "" {
 		return nil
 	}
-	return &ccIdentity{Ref: ref, FileSize: fi.Size(), FileTime: fi.ModTime().UTC(), ObservedAt: now.UTC().Truncate(time.Second)}
+	account, org, _ := strings.Cut(id, "/")
+	return &ccIdentity{Ref: ref, AccountKey: readerHash(cache, "claude:account", account), OrganizationKey: readerHash(cache, "claude:organization", org),
+		FileSize: fi.Size(), FileTime: fi.ModTime().UTC(), ObservedAt: now.UTC().Truncate(time.Second)}
 }
 
 // CodexSubscription: the reference of the account in the recent Codex account reading, "" when

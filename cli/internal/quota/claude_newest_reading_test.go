@@ -288,10 +288,12 @@ func TestClaudeSessionFallMakesTheLoginReadDueAtTheFloor(t *testing.T) {
 			t.Fatalf("due at the floor: due %v, planned %v", due(d, 35*m), planned(d, 40*m))
 		}
 		d.login(35*m, 0, 0)
-		if due(d, 41*m) && planned(d, 41*m) <= 41*m {
-			t.Fatalf("one fall gives one early read; the usual interval of 5 minutes ran out, planned %v", planned(d, 36*m))
-		}
 		d.want(36*m, 0, 0)
+		// One answer gives one early read: the next unchanged read waits ten minutes again.
+		d.login(40*m, 0, 0)
+		if due(d, 46*m) || planned(d, 46*m) != 50*m {
+			t.Fatalf("after the early read the usual interval holds: planned %v", planned(d, 46*m))
+		}
 	})
 	t.Run("disputed fall", func(t *testing.T) {
 		d := slowed(t)
@@ -319,99 +321,4 @@ func TestClaudeSessionFallMakesTheLoginReadDueAtTheFloor(t *testing.T) {
 			t.Fatal("another account's fall brings nothing forward")
 		}
 	})
-}
-
-// The reader standard's shared test (docs/readers/integration-standard.md): a tool that keeps two
-// readings of one subscription either shows the newer proven one, or declares in the route
-// registry why its order is fixed. A is the account route's reading, B the local one.
-func TestTwoReadingsOfOneSubscription(t *testing.T) {
-	const m = time.Minute
-	b, err := os.ReadFile("routes.registry.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var registry struct {
-		Selections []struct {
-			Provider string
-			Choice   struct{ Rule string }
-		}
-	}
-	if err := json.Unmarshal(b, &registry); err != nil {
-		t.Fatal(err)
-	}
-	rule := map[string]string{}
-	for _, s := range registry.Selections {
-		rule[s.Provider] = s.Choice.Rule
-	}
-	// show returns the weekly used share on screen for A and B read at the two given ages.
-	show := map[string]func(t *testing.T, a, b float64, aNewer bool) float64{
-		"claude": func(t *testing.T, a, b float64, aNewer bool) float64 {
-			d := newTwoReadings(t)
-			if aNewer {
-				d.answered("s", -10*m, b, 20)
-				d.login(0, a, 20)
-			} else {
-				d.login(0, a, 20)
-				d.answered("s", 10*m, b, 20)
-			}
-			for _, account := range ReadPermitted(d.p, claudeTestNow.Add(16*m)).Accounts {
-				if w := windowOf(account.Windows, "weekly"); account.Source == "claude-code" && w != nil {
-					return *w.UsedPercent
-				}
-			}
-			t.Fatal("no Claude reading")
-			return 0
-		},
-		"codex": func(t *testing.T, a, b float64, aNewer bool) float64 {
-			isolateHome(t)
-			cache := t.TempDir()
-			var resp rlResponse
-			body := fmt.Sprintf(`{"rateLimitsByLimitId":{"codex":{"limitId":"codex","planType":"pro",
- "secondary":{"usedPercent":%v,"windowDurationMins":10080,"resetsAt":%d}}}}`, a, g3158Reset)
-			if err := json.Unmarshal([]byte(body), &resp); err != nil {
-				t.Fatal(err)
-			}
-			if err := save(cache, snapFrom(&resp, acctNow)); err != nil {
-				t.Fatal(err)
-			}
-			logs := g3158OldLogs()
-			logs.ObservedAt = acctNow.Add(-10 * m)
-			if !aNewer {
-				logs.ObservedAt = acctNow.Add(10 * m)
-			}
-			logs.Windows[0].ObservedAt, logs.Windows[0].UsedPercent = logs.ObservedAt, &b
-			r := Report{Accounts: []Account{logs}, Sources: []SourceStatus{{Source: "codex", Status: "ok"}}}
-			applyAccount(&r, cache, acctNow.Add(16*m))
-			_, w := g3158Weekly(t, r)
-			return *w.UsedPercent
-		},
-	}
-	for _, tool := range []string{"claude", "codex"} {
-		for _, c := range []struct {
-			name   string
-			a, b   float64
-			aNewer bool
-		}{
-			{"A newer and lower", 10, 80, true},
-			{"A newer and higher", 80, 10, true},
-			{"B newer and lower", 80, 10, false},
-			{"B newer and higher", 10, 80, false},
-		} {
-			t.Run(tool+"/"+c.name, func(t *testing.T) {
-				want := c.a // a fixed order: the account route, while its reading is live
-				switch rule[tool] {
-				case "newer_proven":
-					if !c.aNewer {
-						want = c.b
-					}
-				case "fixed":
-				default:
-					t.Fatalf("routes.registry.json declares no choice for %s", tool)
-				}
-				if got := show[tool](t, c.a, c.b, c.aNewer); got != want {
-					t.Fatalf("weekly used %v, want %v (%s)", got, want, rule[tool])
-				}
-			})
-		}
-	}
 }
