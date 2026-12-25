@@ -454,6 +454,7 @@ import ModelPlanWire
         case .slowReading(let seconds): line(FirstRunCopy.readingSlow(seconds), id: prefix + "reads." + id)
         case .couldNotRead: line(FirstRunCopy.couldNotRead, id: prefix + "status." + id, color: UIToken.hintNormal)
         case .notRead: line(FirstRunCopy.notRead, id: prefix + "reads." + id)
+        case .notSaved: line(FirstRunCopy.notSaved, id: prefix + "status." + id, color: UIToken.hintNormal)
         case .read, .readAfterDone, .signInNeeded, .unsupportedLogin, .notReadable:
             // An unsupported login is not read at all, so its card says only why (D52). A supported tool
             // that is merely signed out still says what happens once the user signs in.
