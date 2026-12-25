@@ -7498,6 +7498,16 @@
           "maxItems": 8,
           "type": "array"
         },
+        "lanes": {
+          "items": {
+            "$ref": "#/$defs/SurfaceStripLane"
+          },
+          "maxItems": 4,
+          "type": "array"
+        },
+        "lanesRest": {
+          "$ref": "#/$defs/Text"
+        },
         "note": {
           "$ref": "#/$defs/Text"
         },
@@ -7525,6 +7535,9 @@
         },
         "sentence": {
           "$ref": "#/$defs/Text"
+        },
+        "single": {
+          "$ref": "#/$defs/SurfaceSingle"
         },
         "state": {
           "enum": [
@@ -7575,6 +7588,12 @@
     "SurfaceBand": {
       "additionalProperties": false,
       "properties": {
+        "time": {
+          "$ref": "#/$defs/Text"
+        },
+        "timeShort": {
+          "$ref": "#/$defs/Text"
+        },
         "until": {
           "format": "date-time",
           "type": "string"
@@ -7689,6 +7708,14 @@
     "SurfaceLane": {
       "additionalProperties": false,
       "properties": {
+        "announced": {
+          "items": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
         "bands": {
           "items": {
             "$ref": "#/$defs/SurfaceBand"
@@ -7706,6 +7733,26 @@
       "required": [
         "bands",
         "resets"
+      ],
+      "type": "object"
+    },
+    "SurfaceReserve": {
+      "additionalProperties": false,
+      "properties": {
+        "expiry": {
+          "$ref": "#/$defs/Text"
+        },
+        "name": {
+          "$ref": "#/$defs/Text"
+        },
+        "value": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "required": [
+        "name",
+        "value",
+        "expiry"
       ],
       "type": "object"
     },
@@ -7817,6 +7864,120 @@
         "emphasis",
         "peak",
         "spoken"
+      ],
+      "type": "object"
+    },
+    "SurfaceSingle": {
+      "additionalProperties": false,
+      "properties": {
+        "memberId": {
+          "type": "string"
+        },
+        "plan": {
+          "$ref": "#/$defs/Text"
+        },
+        "reserve": {
+          "$ref": "#/$defs/SurfaceReserve"
+        },
+        "windows": {
+          "items": {
+            "$ref": "#/$defs/SurfaceWindow"
+          },
+          "maxItems": 3,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "memberId",
+        "plan",
+        "windows"
+      ],
+      "type": "object"
+    },
+    "SurfaceStripLane": {
+      "additionalProperties": false,
+      "properties": {
+        "lane": {
+          "$ref": "#/$defs/SurfaceLane"
+        },
+        "memberId": {
+          "type": "string"
+        },
+        "name": {
+          "$ref": "#/$defs/Text"
+        },
+        "rowId": {
+          "type": "string"
+        },
+        "vendorKey": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "memberId",
+        "rowId",
+        "name",
+        "lane"
+      ],
+      "type": "object"
+    },
+    "SurfaceWindow": {
+      "additionalProperties": false,
+      "properties": {
+        "bar": {
+          "$ref": "#/$defs/SurfaceBar"
+        },
+        "detail": {
+          "$ref": "#/$defs/Text"
+        },
+        "emphasis": {
+          "enum": [
+            "value",
+            "detail",
+            "plan",
+            "none"
+          ],
+          "type": "string"
+        },
+        "mark": {
+          "enum": [
+            "none",
+            "question",
+            "warning",
+            "inverted"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "$ref": "#/$defs/Text"
+        },
+        "pace": {
+          "$ref": "#/$defs/Text"
+        },
+        "paceBasis": {
+          "$ref": "#/$defs/Text"
+        },
+        "period": {
+          "$ref": "#/$defs/Text"
+        },
+        "unit": {
+          "$ref": "#/$defs/Text"
+        },
+        "value": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "required": [
+        "name",
+        "value",
+        "unit",
+        "detail",
+        "period",
+        "pace",
+        "paceBasis",
+        "mark",
+        "emphasis"
       ],
       "type": "object"
     },

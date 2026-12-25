@@ -72,6 +72,9 @@ func Build(in Input) wire.Surfaces {
 	if len(list) > 0 && !slices.ContainsFunc(list, func(m member) bool { return m.tool != toolReading }) {
 		glance.Rows, glance.Days = []wire.SurfaceRow{}, []wire.SurfaceDay{}
 	}
+	if len(glance.Rows) > 0 && len(list) > 0 {
+		b.shape(&glance, list)
+	}
 	if len(list) == 0 {
 		b.emptyGlance(&glance)
 		widget.Rows = []wire.SurfaceRow{addRow(rows.Text{}, rows.Text{}, text("接入", "add"))}
@@ -375,12 +378,7 @@ func planLine(m member) rows.Text {
 	if m.api() {
 		return text("按量付费", "Pay as you go")
 	}
-	plan := rows.Text{}
-	// An unknown plan, or one that only says the name again ("Kimi Code / Kimi Code"), leaves the second line empty.
-	if name := m.account.Plan.Name; name != nil && !strings.EqualFold(strings.TrimSpace(name.ZH), strings.TrimSpace(m.name.ZH)) ||
-		name != nil && !strings.EqualFold(strings.TrimSpace(name.EN), strings.TrimSpace(m.name.EN)) {
-		plan = text(name.ZH, name.EN)
-	}
+	plan := planName(m)
 	if cards := m.account.ResetCards; cards != nil && cards.Count != nil && *cards.Count > 0 {
 		reserve := wordf("储备 %s", "res. %s", same(strconv.Itoa(*cards.Count)))
 		if plan == (rows.Text{}) {
@@ -389,6 +387,15 @@ func planLine(m member) rows.Text {
 		return plus(plan, same(" · "), reserve)
 	}
 	return plan
+}
+
+// planName is empty for an unknown plan and for one that only says the name again ("Kimi Code / Kimi Code").
+func planName(m member) rows.Text {
+	if name := m.account.Plan.Name; name != nil && !strings.EqualFold(strings.TrimSpace(name.ZH), strings.TrimSpace(m.name.ZH)) ||
+		name != nil && !strings.EqualFold(strings.TrimSpace(name.EN), strings.TrimSpace(m.name.EN)) {
+		return text(name.ZH, name.EN)
+	}
+	return rows.Text{}
 }
 
 func cause(m member) rows.Text {
@@ -660,6 +667,7 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 		}
 	}
 	long := func(m *member, w *rows.Window) rows.Text { _, words := m.words(*w); return words }
+	told, news := b.nextAnnouncement(list)
 	waiting := slices.IndexFunc(list, func(m member) bool { return m.State == rows.QuotaStateConsent })
 	metered := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return !m.api() || !m.Available })
 	room := slices.ContainsFunc(list, func(m member) bool { return !m.api() && m.Available })
@@ -677,6 +685,8 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 		return b.returns(back), rows.Text{}
 	case expired != (rows.Text{}):
 		return expired, updates
+	case told != nil:
+		return wordf("%s 官宣 %s 重置", "%s announced reset %s", told.name, b.announcedTime(news)), text("（待确认）", "(unconfirmed)")
 	case spent && !room && len(metered) > 0:
 		return plus(text("额度都用完了 · 按量可用：", "Quotas used up · pay-as-you-go: "), joinNames(metered, "、", ", ")), earliest()
 	case slices.ContainsFunc(list, member.keptAfterFailure) && !slices.ContainsFunc(list, func(m member) bool {

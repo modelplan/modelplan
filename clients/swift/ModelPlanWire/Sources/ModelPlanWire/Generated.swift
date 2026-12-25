@@ -8536,6 +8536,9 @@ public struct WireSurface: Codable, Sendable {
     public let `rows`: [WireSurfaceRow]
     public let `restRows`: [WireSurfaceRow]
     public let `days`: [WireSurfaceDay]
+    public let `single`: WireSurfaceSingle?
+    public let `lanes`: [WireSurfaceStripLane]?
+    public let `lanesRest`: RowsText?
     private enum CodingKeys: String, CodingKey {
         case `state`
         case `title`
@@ -8547,8 +8550,11 @@ public struct WireSurface: Codable, Sendable {
         case `rows`
         case `restRows`
         case `days`
+        case `single`
+        case `lanes`
+        case `lanesRest`
     }
-    public init(`state`: WireSurfaceState, `title`: RowsText, `range`: RowsText, `rangeDays`: Int? = nil, `columns`: WireSurfaceColumns? = nil, `sentence`: RowsText, `note`: RowsText, `rows`: [WireSurfaceRow], `restRows`: [WireSurfaceRow], `days`: [WireSurfaceDay]) throws {
+    public init(`state`: WireSurfaceState, `title`: RowsText, `range`: RowsText, `rangeDays`: Int? = nil, `columns`: WireSurfaceColumns? = nil, `sentence`: RowsText, `note`: RowsText, `rows`: [WireSurfaceRow], `restRows`: [WireSurfaceRow], `days`: [WireSurfaceDay], `single`: WireSurfaceSingle? = nil, `lanes`: [WireSurfaceStripLane]? = nil, `lanesRest`: RowsText? = nil) throws {
         self.`state` = `state`
         self.`title` = `title`
         self.`range` = `range`
@@ -8559,6 +8565,9 @@ public struct WireSurface: Codable, Sendable {
         self.`rows` = `rows`
         self.`restRows` = `restRows`
         self.`days` = `days`
+        self.`single` = `single`
+        self.`lanes` = `lanes`
+        self.`lanesRest` = `lanesRest`
         try validate()
     }
     public init(from decoder: Decoder) throws {
@@ -8575,6 +8584,12 @@ public struct WireSurface: Codable, Sendable {
         self.`rows` = try c.decode([WireSurfaceRow].self, forKey: .`rows`)
         self.`restRows` = try c.decode([WireSurfaceRow].self, forKey: .`restRows`)
         self.`days` = try c.decode([WireSurfaceDay].self, forKey: .`days`)
+        if c.contains(.`single`), try c.decodeNil(forKey: .`single`) { throw WireDecodeError.invalidIdentity }
+        self.`single` = try c.decodeIfPresent(WireSurfaceSingle.self, forKey: .`single`)
+        if c.contains(.`lanes`), try c.decodeNil(forKey: .`lanes`) { throw WireDecodeError.invalidIdentity }
+        self.`lanes` = try c.decodeIfPresent([WireSurfaceStripLane].self, forKey: .`lanes`)
+        if c.contains(.`lanesRest`), try c.decodeNil(forKey: .`lanesRest`) { throw WireDecodeError.invalidIdentity }
+        self.`lanesRest` = try c.decodeIfPresent(RowsText.self, forKey: .`lanesRest`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -8590,6 +8605,9 @@ public struct WireSurface: Codable, Sendable {
         try c.encode(`rows`, forKey: .`rows`)
         try c.encode(`restRows`, forKey: .`restRows`)
         try c.encode(`days`, forKey: .`days`)
+        try c.encodeIfPresent(`single`, forKey: .`single`)
+        try c.encodeIfPresent(`lanes`, forKey: .`lanes`)
+        try c.encodeIfPresent(`lanesRest`, forKey: .`lanesRest`)
     }
     private func validate() throws {
     }
@@ -8626,13 +8644,19 @@ public struct WireSurfaceAlias: Codable, Sendable {
 public struct WireSurfaceBand: Codable, Sendable {
     public let `usable`: Bool
     public let `until`: WireTimestamp?
+    public let `time`: RowsText?
+    public let `timeShort`: RowsText?
     private enum CodingKeys: String, CodingKey {
         case `usable`
         case `until`
+        case `time`
+        case `timeShort`
     }
-    public init(`usable`: Bool, `until`: WireTimestamp? = nil) throws {
+    public init(`usable`: Bool, `until`: WireTimestamp? = nil, `time`: RowsText? = nil, `timeShort`: RowsText? = nil) throws {
         self.`usable` = `usable`
         self.`until` = `until`
+        self.`time` = `time`
+        self.`timeShort` = `timeShort`
         try validate()
     }
     public init(from decoder: Decoder) throws {
@@ -8640,6 +8664,10 @@ public struct WireSurfaceBand: Codable, Sendable {
         self.`usable` = try c.decode(Bool.self, forKey: .`usable`)
         if c.contains(.`until`), try c.decodeNil(forKey: .`until`) { throw WireDecodeError.invalidIdentity }
         self.`until` = try c.decodeIfPresent(WireTimestamp.self, forKey: .`until`)
+        if c.contains(.`time`), try c.decodeNil(forKey: .`time`) { throw WireDecodeError.invalidIdentity }
+        self.`time` = try c.decodeIfPresent(RowsText.self, forKey: .`time`)
+        if c.contains(.`timeShort`), try c.decodeNil(forKey: .`timeShort`) { throw WireDecodeError.invalidIdentity }
+        self.`timeShort` = try c.decodeIfPresent(RowsText.self, forKey: .`timeShort`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -8647,6 +8675,8 @@ public struct WireSurfaceBand: Codable, Sendable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(`usable`, forKey: .`usable`)
         try c.encodeIfPresent(`until`, forKey: .`until`)
+        try c.encodeIfPresent(`time`, forKey: .`time`)
+        try c.encodeIfPresent(`timeShort`, forKey: .`timeShort`)
     }
     private func validate() throws {
     }
@@ -8847,19 +8877,24 @@ public enum WireSurfaceEmphasis: Codable, Sendable, Equatable {
 public struct WireSurfaceLane: Codable, Sendable {
     public let `bands`: [WireSurfaceBand]
     public let `resets`: [WireTimestamp]
+    public let `announced`: [WireTimestamp]?
     private enum CodingKeys: String, CodingKey {
         case `bands`
         case `resets`
+        case `announced`
     }
-    public init(`bands`: [WireSurfaceBand], `resets`: [WireTimestamp]) throws {
+    public init(`bands`: [WireSurfaceBand], `resets`: [WireTimestamp], `announced`: [WireTimestamp]? = nil) throws {
         self.`bands` = `bands`
         self.`resets` = `resets`
+        self.`announced` = `announced`
         try validate()
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.`bands` = try c.decode([WireSurfaceBand].self, forKey: .`bands`)
         self.`resets` = try c.decode([WireTimestamp].self, forKey: .`resets`)
+        if c.contains(.`announced`), try c.decodeNil(forKey: .`announced`) { throw WireDecodeError.invalidIdentity }
+        self.`announced` = try c.decodeIfPresent([WireTimestamp].self, forKey: .`announced`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -8867,6 +8902,7 @@ public struct WireSurfaceLane: Codable, Sendable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(`bands`, forKey: .`bands`)
         try c.encode(`resets`, forKey: .`resets`)
+        try c.encodeIfPresent(`announced`, forKey: .`announced`)
     }
     private func validate() throws {
     }
@@ -8900,6 +8936,39 @@ public enum WireSurfaceMark: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
     public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
 }
+public struct WireSurfaceReserve: Codable, Sendable {
+    public let `name`: RowsText
+    public let `value`: RowsText
+    public let `expiry`: RowsText
+    private enum CodingKeys: String, CodingKey {
+        case `name`
+        case `value`
+        case `expiry`
+    }
+    public init(`name`: RowsText, `value`: RowsText, `expiry`: RowsText) throws {
+        self.`name` = `name`
+        self.`value` = `value`
+        self.`expiry` = `expiry`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`name` = try c.decode(RowsText.self, forKey: .`name`)
+        self.`value` = try c.decode(RowsText.self, forKey: .`value`)
+        self.`expiry` = try c.decode(RowsText.self, forKey: .`expiry`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`name`, forKey: .`name`)
+        try c.encode(`value`, forKey: .`value`)
+        try c.encode(`expiry`, forKey: .`expiry`)
+    }
+    private func validate() throws {
+    }
+}
+
 public struct WireSurfaceRow: Codable, Sendable {
     public let `kind`: WireSurfaceRowKind
     public let `memberId`: String
@@ -9066,6 +9135,45 @@ public enum WireSurfaceRowKind: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
     public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
 }
+public struct WireSurfaceSingle: Codable, Sendable {
+    public let `memberId`: String
+    public let `plan`: RowsText
+    public let `windows`: [WireSurfaceWindow]
+    public let `reserve`: WireSurfaceReserve?
+    private enum CodingKeys: String, CodingKey {
+        case `memberId`
+        case `plan`
+        case `windows`
+        case `reserve`
+    }
+    public init(`memberId`: String, `plan`: RowsText, `windows`: [WireSurfaceWindow], `reserve`: WireSurfaceReserve? = nil) throws {
+        self.`memberId` = `memberId`
+        self.`plan` = `plan`
+        self.`windows` = `windows`
+        self.`reserve` = `reserve`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`memberId` = try c.decode(String.self, forKey: .`memberId`)
+        self.`plan` = try c.decode(RowsText.self, forKey: .`plan`)
+        self.`windows` = try c.decode([WireSurfaceWindow].self, forKey: .`windows`)
+        if c.contains(.`reserve`), try c.decodeNil(forKey: .`reserve`) { throw WireDecodeError.invalidIdentity }
+        self.`reserve` = try c.decodeIfPresent(WireSurfaceReserve.self, forKey: .`reserve`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`memberId`, forKey: .`memberId`)
+        try c.encode(`plan`, forKey: .`plan`)
+        try c.encode(`windows`, forKey: .`windows`)
+        try c.encodeIfPresent(`reserve`, forKey: .`reserve`)
+    }
+    private func validate() throws {
+    }
+}
+
 public enum WireSurfaceState: Codable, Sendable, Equatable {
     case `ready`
     case `loading`
@@ -9097,6 +9205,119 @@ public enum WireSurfaceState: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
     public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
 }
+public struct WireSurfaceStripLane: Codable, Sendable {
+    public let `memberId`: String
+    public let `rowId`: String
+    public let `vendorKey`: String?
+    public let `name`: RowsText
+    public let `lane`: WireSurfaceLane
+    private enum CodingKeys: String, CodingKey {
+        case `memberId`
+        case `rowId`
+        case `vendorKey`
+        case `name`
+        case `lane`
+    }
+    public init(`memberId`: String, `rowId`: String, `vendorKey`: String? = nil, `name`: RowsText, `lane`: WireSurfaceLane) throws {
+        self.`memberId` = `memberId`
+        self.`rowId` = `rowId`
+        self.`vendorKey` = `vendorKey`
+        self.`name` = `name`
+        self.`lane` = `lane`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`memberId` = try c.decode(String.self, forKey: .`memberId`)
+        self.`rowId` = try c.decode(String.self, forKey: .`rowId`)
+        if c.contains(.`vendorKey`), try c.decodeNil(forKey: .`vendorKey`) { throw WireDecodeError.invalidIdentity }
+        self.`vendorKey` = try c.decodeIfPresent(String.self, forKey: .`vendorKey`)
+        self.`name` = try c.decode(RowsText.self, forKey: .`name`)
+        self.`lane` = try c.decode(WireSurfaceLane.self, forKey: .`lane`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`memberId`, forKey: .`memberId`)
+        try c.encode(`rowId`, forKey: .`rowId`)
+        try c.encodeIfPresent(`vendorKey`, forKey: .`vendorKey`)
+        try c.encode(`name`, forKey: .`name`)
+        try c.encode(`lane`, forKey: .`lane`)
+    }
+    private func validate() throws {
+    }
+}
+
+public struct WireSurfaceWindow: Codable, Sendable {
+    public let `name`: RowsText
+    public let `value`: RowsText
+    public let `unit`: RowsText
+    public let `detail`: RowsText
+    public let `period`: RowsText
+    public let `pace`: RowsText
+    public let `paceBasis`: RowsText
+    public let `mark`: WireSurfaceMark
+    public let `emphasis`: WireSurfaceEmphasis
+    public let `bar`: WireSurfaceBar?
+    private enum CodingKeys: String, CodingKey {
+        case `name`
+        case `value`
+        case `unit`
+        case `detail`
+        case `period`
+        case `pace`
+        case `paceBasis`
+        case `mark`
+        case `emphasis`
+        case `bar`
+    }
+    public init(`name`: RowsText, `value`: RowsText, `unit`: RowsText, `detail`: RowsText, `period`: RowsText, `pace`: RowsText, `paceBasis`: RowsText, `mark`: WireSurfaceMark, `emphasis`: WireSurfaceEmphasis, `bar`: WireSurfaceBar? = nil) throws {
+        self.`name` = `name`
+        self.`value` = `value`
+        self.`unit` = `unit`
+        self.`detail` = `detail`
+        self.`period` = `period`
+        self.`pace` = `pace`
+        self.`paceBasis` = `paceBasis`
+        self.`mark` = `mark`
+        self.`emphasis` = `emphasis`
+        self.`bar` = `bar`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`name` = try c.decode(RowsText.self, forKey: .`name`)
+        self.`value` = try c.decode(RowsText.self, forKey: .`value`)
+        self.`unit` = try c.decode(RowsText.self, forKey: .`unit`)
+        self.`detail` = try c.decode(RowsText.self, forKey: .`detail`)
+        self.`period` = try c.decode(RowsText.self, forKey: .`period`)
+        self.`pace` = try c.decode(RowsText.self, forKey: .`pace`)
+        self.`paceBasis` = try c.decode(RowsText.self, forKey: .`paceBasis`)
+        self.`mark` = try c.decode(WireSurfaceMark.self, forKey: .`mark`)
+        self.`emphasis` = try c.decode(WireSurfaceEmphasis.self, forKey: .`emphasis`)
+        if c.contains(.`bar`), try c.decodeNil(forKey: .`bar`) { throw WireDecodeError.invalidIdentity }
+        self.`bar` = try c.decodeIfPresent(WireSurfaceBar.self, forKey: .`bar`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`name`, forKey: .`name`)
+        try c.encode(`value`, forKey: .`value`)
+        try c.encode(`unit`, forKey: .`unit`)
+        try c.encode(`detail`, forKey: .`detail`)
+        try c.encode(`period`, forKey: .`period`)
+        try c.encode(`pace`, forKey: .`pace`)
+        try c.encode(`paceBasis`, forKey: .`paceBasis`)
+        try c.encode(`mark`, forKey: .`mark`)
+        try c.encode(`emphasis`, forKey: .`emphasis`)
+        try c.encodeIfPresent(`bar`, forKey: .`bar`)
+    }
+    private func validate() throws {
+    }
+}
+
 public struct WireSurfaces: Codable, Sendable {
     public let `glance`: WireSurface
     public let `widget`: WireSurface

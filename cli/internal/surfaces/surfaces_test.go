@@ -182,6 +182,7 @@ func scenes() []scene {
 	failed := func(s sub, code string, age time.Duration) sub { s.failed, s.age = code, age; return s }
 	out := []scene{
 		{Name: "normal", input: []sub{codexOK, zcodeRisk, gravity, claudeOK}},
+		{Name: "one", input: []sub{codexOK}},
 		{Name: "used_up", input: []sub{codexOut, {tool: "claude", plan: "max", windows: []rows.WindowInput{five(0, 131*time.Minute), week(0, 140*hour)}}, {tool: "antigravity", plan: "pro", windows: []rows.WindowInput{week(0, 5*time.Minute)}}}},
 		{Name: "unreadable", input: []sub{failed(codexOK, "login_expired", 70*time.Minute), failed(claudeOK, "network", 11*hour)}},
 		{Name: "waiting", input: []sub{{tool: "codex", consent: rows.ConsentUnset}, {tool: "zai", consent: rows.ConsentUnset}, {tool: "antigravity", consent: rows.ConsentUnset}}},
