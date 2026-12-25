@@ -73,6 +73,15 @@ import XCTest
     page.titleDrag(.ended, point: drop)
   }
 
+  /// Center and Move to display fly an attached Deck to its new place (`keyDetachBurn`, also under Reduce Motion). Until it
+  /// lands the window is still near its attached place, so its frame then says nothing about where the command put it.
+  private func land(_ page: CockpitWindowController, _ message: String) throws {
+    let deadline = Date().addingTimeInterval(5)
+    while page.animation.isMoving, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+    XCTAssertFalse(page.animation.isMoving, "fixture: the Deck landed, \(message)")
+    XCTAssertEqual(try XCTUnwrap(page.window).frame, try XCTUnwrap(page.placement()).frame, "fixture: where the command put it, \(message)")
+  }
+
   /// "Place: one per display, changed only by dragging": Center, Move to display, the detach key and a close move or end the
   /// open Deck and write nothing.
   func testOnlyTheUsersDragChangesAPlace() throws {
@@ -264,6 +273,7 @@ import XCTest
         defer { page.discard() }
         page.open()
         run(page, b.frame)
+        try land(page, state)
         let before = try XCTUnwrap(page.window).frame
         XCTAssertFalse(page.isAttached, "fixture, \(state)")
         XCTAssertTrue(b.visibleFrame.contains(before), "fixture: on B, \(state)")
