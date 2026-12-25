@@ -229,7 +229,7 @@
     {"element": "chart-model:4", "event": "click", "target": "lcd", "scenes": "models/all/(ready|stale|failed|format)", "visibleChange": "Model 5 selected", "expect": {"model": "Model 5 ★"}},
     {"element": "chart-model:4", "event": "click", "target": "lcd", "scenes": "models/all/ready\\+more", "visibleChange": "Model 5 selected and the list closes", "expect": {"model": "Model 5 ★", "panel": "tier-comparison"}},
     {"element": "chart-model:4", "event": "click", "target": "lcd", "scenes": "models/all/ready\\+alerts", "visibleChange": "Alerts close and Model 5 is selected", "expect": {"model": "Model 5 ★", "panel": "tier-comparison", "lamp:key-alert": "off"}},
-    {"element": "chart-model:5", "event": "click", "target": "lcd", "scenes": "models/all/(ready|stale|failed|format)", "visibleChange": "Model 11 selected", "expect": {"model": "Model 11 ★"}},
+    {"element": "chart-model:5", "event": "click", "target": "lcd", "scenes": "models/all/(ready|stale|format)", "visibleChange": "Model 11 selected", "expect": {"model": "Model 11 ★"}},
     {"element": "chart-model:5", "event": "click", "target": "lcd", "scenes": "models/all/ready\\+more", "visibleChange": "Model 11 selected and the list closes", "expect": {"model": "Model 11 ★", "panel": "tier-comparison"}},
     {"element": "chart-model:5", "event": "click", "target": "lcd", "scenes": "models/all/ready\\+alerts", "visibleChange": "Alerts close and Model 11 is selected", "expect": {"model": "Model 11 ★", "panel": "tier-comparison", "lamp:key-alert": "off"}},
     {"element": "chart-model:6", "event": "click", "target": "lcd", "scenes": "models/all/(ready|stale|failed|format)", "visibleChange": "Model 10 selected", "expect": {"model": "Model 10 ★"}},

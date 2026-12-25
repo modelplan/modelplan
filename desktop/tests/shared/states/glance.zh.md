@@ -95,7 +95,6 @@
 - 不能出现：5h and week columns, 7-day range
 - 放不下时：Header 40 px: title from x 30, column words at x 150 and 246; a column word is left out if the title reaches it; plan at right edge gives way to column words.
 - 出处：design v5
-- 代码与设计不同处：Native Go rows on main have one window column (#2967, done on an unmerged branch).
 
 ## 9. second-column-mixed
 
@@ -215,7 +214,6 @@
 - 不能出现：whole row and lane
 - 放不下时：Nothing drawn.
 - 出处：decision (D942, D943)
-- 代码与设计不同处：Design shows "?" and cause; code shows "? 读不到".
 
 ## 19. failed-no-information-no-action
 
@@ -227,7 +225,6 @@
 - 不能出现：whole row and lane
 - 放不下时：Nothing drawn.
 - 出处：decision (D943)
-- 代码与设计不同处：Code keeps a "? 读不到" row.
 
 ## 20. all-failed-kept
 
@@ -239,7 +236,6 @@
 - 不能出现：run-out and reset conclusions
 - 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
 - 出处：design v5
-- 代码与设计不同处：Web main: same zh, en "Nothing can be read now" in the Glance but "Nothing can be read right now" on the Deck; Go adds "点它那一行看原因".
 
 ## 21. some-unreadable-rest-last
 
@@ -565,7 +561,6 @@
 - 不能出现：numbers, strip
 - 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
 - 出处：decision (owner 2026-12-24, quota table); coordinator 2026-12-24 (D946)
-- 代码与设计不同处：Design line is "找到 3 个工具，都还没读 / Found 3 tools, none read yet"; code shows a detection list.
 
 ## 48. consent-later
 
@@ -577,7 +572,6 @@
 - 不能出现：whole row
 - 放不下时：Nothing drawn.
 - 出处：decision (D943)
-- 代码与设计不同处：Design and code show a "等你同意" row.
 
 ## 动效（movements）
 
