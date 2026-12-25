@@ -157,7 +157,8 @@ export function paintNav(c: TE, selected: QuotaRow | undefined, maxPage: number)
   const close = c.get<HTMLButtonElement>('te-close'), all = c.get<HTMLButtonElement>('te-all');
   writeKey(close, icon(4) + print(c, close, { text: c.text('close'), icon: 'close' }).text);
   writeKey(all, print(c, all, { text: c.text('all') }).text, true);
-  all.setAttribute('aria-pressed', String(!selected));
+  // #2501: a managed subscription waiting for consent has no row, and its open review is not All.
+  all.setAttribute('aria-pressed', String(!selected && !pendingTools(c).some(tool => c.scope === 'consent:' + tool.id)));
   const pageKey = c.get<HTMLButtonElement>('te-next');
   pageKey.disabled = maxPage === 0;
   writeKey(pageKey, icon(5) + print(c, pageKey, { text: teShellKeyWords[c.appearance.locale].next, icon: 'next' }).text);
