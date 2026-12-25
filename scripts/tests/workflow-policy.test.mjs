@@ -1999,12 +1999,17 @@ test("test-build-walkthrough resolves its subject once to a full sha before any 
 });
 
 // #3091: the daily run walks one leg at a time, so it holds two hosted Macs at most (geometry runs beside it). A
-// dispatch is release evidence somebody waits for and is not limited.
-test("test-build-walkthrough: only the scheduled run is throttled (#3091)", { skip: !HAVE_YAML && "PyYAML unavailable" }, () => {
+// dispatch on main is release evidence somebody waits for and is not limited. One from another branch walks two (#3163).
+test("test-build-walkthrough: the scheduled run and a branch's dispatch are throttled, main's dispatch is not (#3091, #3163)", { skip: !HAVE_YAML && "PyYAML unavailable" }, () => {
   const parsed = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8"));
   assert.ok(parsed.doc, parsed.error ?? "no parsed document");
   const limit = parsed.doc.jobs.walkthrough.strategy["max-parallel"];
-  assert.equal(limit, "${{ github.event_name == 'schedule' && 1 || 256 }}", "256 is the most legs a matrix can have");
+  assert.equal(limit, "${{ github.event_name == 'schedule' && 1 || github.ref == 'refs/heads/main' && 256 || 2 }}");
+  // ==, && and || on these strings and numbers mean the same in a workflow expression and in JavaScript.
+  const legs = new Function("github", `return ${limit.slice(3, -2)}`);
+  for (const [event_name, ref, most] of [["schedule", "refs/heads/main", 1], ["workflow_dispatch", "refs/heads/main", 256],
+    ["workflow_dispatch", "refs/heads/claude/a-branch", 2], ["workflow_dispatch", "refs/heads/main-2", 2]])
+    assert.equal(legs({ event_name, ref }), most, `${event_name} on ${ref}; 256 is the most legs a matrix can have`);
   assert.equal(parsed.doc.jobs["notch-geometry"].needs, "resolve", "geometry runs beside the legs");
 });
 
