@@ -44,7 +44,7 @@ import ModelPlanWire
         case "schema_changed", "unknown_store_format": return t("格式变了", "New format")
         case "unsupported_login" where tool == SettingsConnectionTool.antigravity.rawValue: return t("服务还没核验", "Unverified")
         case "unsupported_login": return t("不支持这种登录", "Login type")
-        case "unsupported_client": return t("工具版本不支持", "Unsupported")
+        case "unsupported_client": return t("服务商不再支持", "Unsupported")
         case "option_rejected": return t("工具版本太旧", "Tool too old")
         case "keychain_unset", "keychain_unavailable", "keychain_not_found": return t("需钥匙串权限", "Keychain")
         case "keychain_denied": return t("钥匙串拒绝", "Access denied")

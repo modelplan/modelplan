@@ -176,7 +176,7 @@ import XCTest
         XCTAssertEqual(stopped, ["kiro", "kiro"])
         XCTAssertEqual(pressed, [.explain])
         XCTAssertEqual(shown, [], "there is no subscription to show or hide")
-        for id in ["subscriptions.added.note", "subscriptions.status.kiro"] {
+        for id in ["subscriptions.added.note", "subscriptions.states.kiro", "subscriptions.status.kiro"] {
             let line = try XCTUnwrap(find(view, id) as? SettingsHostedLabel, id)
             XCTAssertTrue(line.printsLikeWindow, id + " is printed as the window prints its rows")
         }

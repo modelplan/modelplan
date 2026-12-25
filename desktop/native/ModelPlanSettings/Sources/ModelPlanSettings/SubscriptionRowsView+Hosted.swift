@@ -38,7 +38,8 @@ extension SubscriptionRowsView {
             }
             line.append(NSAttributedString(string: part.words, attributes: plain))
         }
-        let field = NSTextField(wrappingLabelWithString: "")
+        let field = SettingsHostedLabel(wrappingLabelWithString: "")
+        field.printsLikeWindow = true
         field.attributedStringValue = line
         field.setAccessibilityIdentifier("subscriptions.states." + row.id)
         field.setAccessibilityLabel(parts.map(\.words).joined(separator: ", "))

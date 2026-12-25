@@ -70,7 +70,7 @@ enum FirstRunSaveError {
         if (error as? FoundationPreferenceError) == .engineOwnedConsent {
             return SettingsText("Change reading permissions on the Subscriptions page.", "读取权限请在“订阅”页里改。").value(language)
         }
-        return SettingsText("Could not save. Your choices are kept here; check the settings storage.", "没保存成功，你的选择还在这里。").value(language)
+        return SettingsText("Could not save. Your choices are kept here.", "没保存成功，你的选择还在这里。").value(language)
     }
 }
 public extension SettingsStore {

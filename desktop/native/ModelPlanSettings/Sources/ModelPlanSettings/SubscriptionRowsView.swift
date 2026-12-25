@@ -346,15 +346,15 @@ import AppKit
         let block = NSStackView(); block.orientation = .vertical; block.alignment = .leading; block.spacing = 2
         block.setAccessibilityIdentifier(prefix + "detailsBlock." + row.id)
         for cell in capability.cells {
-            let line = NSTextField(labelWithString: text(cell.capability.title) + " · " + text(cell.word))
+            let line = SettingsHostedLabel(labelWithString: text(cell.capability.title) + " · " + text(cell.word))
             line.font = .systemFont(ofSize: 11); line.textColor = .secondaryLabelColor; block.addArrangedSubview(line)
             configuration.look?.dress(line, .note)
         }
         if let diagnosis = capability.diagnosis {
-            let code = NSTextField(labelWithString: SettingsWords.text("Diagnosis: ", "诊断代码：", language) + diagnosis)
+            let code = SettingsHostedLabel(labelWithString: SettingsWords.text("Diagnosis: ", "诊断代码：", language) + diagnosis)
             code.font = .monospacedSystemFont(ofSize: 11, weight: .regular); code.textColor = .secondaryLabelColor
             code.isSelectable = true; code.setAccessibilityIdentifier(prefix + "diagnosis." + row.id); block.addArrangedSubview(code)
-            if let look = configuration.look { code.textColor = look.color(.note) }
+            if let look = configuration.look { code.textColor = look.color(.note); code.printsLikeWindow = true }
         }
         let diagnostics = SubscriptionCapabilities.diagnosticsText(tool: row.tool, status: capability)
         let copy = button(.init("Copy diagnostics", "复制诊断信息"), id: prefix + "copyDiagnostics." + row.id, enabled: true) {

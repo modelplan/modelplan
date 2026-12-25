@@ -534,6 +534,21 @@ import ModelPlanWire
         }
     }
 
+    /// The subscription's row explains this cause as the provider no longer serving the tool, so Diagnostics says the
+    /// same and blames no version.
+    func testDiagnosticsUnsupportedClientNamesTheProviderAndNoVersion() {
+        for tool in ["gemini", "codex"] {
+            let reader = SettingsSubscription(id: tool, name: .init(tool, tool), source: .unavailable,
+                                              causeCode: "unsupported_client", tool: tool)
+            let words = TEDiagnosticsSection.state(reader, hidden: false, language: .chinese)
+            XCTAssertEqual(words, "读不到 · 服务商不再支持", tool)
+            XCTAssertFalse(words.contains("版本"), tool)
+            let english = TEDiagnosticsSection.state(reader, hidden: false, language: .english)
+            XCTAssertEqual(english, "Can't read · Unsupported", tool)
+            XCTAssertFalse(english.localizedCaseInsensitiveContains("version"), tool)
+        }
+    }
+
     /// #3001: a connection that closed gave no cause, so Diagnostics does not say the service exited: not on a paused row,
     /// not on an unpaused one, and not in the recent refreshes, which word their reason the same way.
     func testDiagnosticsStatesNoCauseItDoesNotKnow() {

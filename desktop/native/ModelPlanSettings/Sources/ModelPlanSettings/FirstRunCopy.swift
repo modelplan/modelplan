@@ -47,7 +47,7 @@ public enum FirstRunCopy {
               "还没启动好（已等 \(seconds) 秒），比平时慢很多。可以继续等，也可以先关掉窗口，下次打开接着来。")
     }
     public static let engineFailed = SettingsText("ModelPlan could not start reading, so quota can\u{2019}t be read and your choices can\u{2019}t be saved yet.",
-                                                  "没能启动，暂时读不了额度，选择也保存不了。")
+                                                  "读取没能启动，暂时读不了额度，选择也保存不了。")
     public static let retry = SettingsText("Try again", "重试")
     public static let waitingForReader = SettingsText("Detected on this Mac · read once started", "本机已检测到 · 启动好后读取")
     public static let finding = SettingsText("Looking…", "正在查找…")
