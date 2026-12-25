@@ -2,10 +2,12 @@
 package surfaces
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
@@ -40,5 +42,24 @@ func TestGrantExpiresInTheGlance(t *testing.T) {
 		if row.Value.EN != "60" || len(row.Lane.Resets) != 1 || !row.Lane.Resets[0].Equal(now.Add(5*day)) || len(row.Lane.Bands) != 1 || !row.Lane.Bands[0].Usable {
 			t.Fatalf("grant at %v%% changed the plan row: %+v lane %+v", left, row, row.Lane)
 		}
+	}
+}
+
+// #3050: from five rows a spent grant still says when it lapses, never that anything comes back.
+func TestASpentGrantInADenseRowExpiresAndNeverComesBack(t *testing.T) {
+	spent := grant(0, 5*day)
+	spent.Limit, spent.Pool = "main", "main" // the account's own pool, so the grant fills the row's column
+	row := at(project(sixWith(sub{tool: "codex", windows: []rows.WindowInput{spent}})...), now).Glance.Rows
+	i := slices.IndexFunc(row, func(r wire.SurfaceRow) bool { return r.RowID == "codex" })
+	if len(row) != 6 || i < 0 || row[i].Long == nil {
+		t.Fatalf("the fixture draws no dense cell for the grant: %+v", row)
+	}
+	cell := row[i].Long
+	if strings.Contains(cell.Detail.ZH, "恢复") || strings.Contains(cell.Detail.EN, "back") {
+		t.Errorf("a grant is said to come back: %+v", cell.Detail)
+	}
+	// The window is no titled column, so its name stays in front of the long form.
+	if long, short := text("其他额度 · 5天后到期", "Other limit · expires in 5d"), text("5天后到期", "expires in 5d"); cell.Detail != long || cell.DetailShort != short {
+		t.Errorf("detail %+v, short %+v, want %+v / %+v", cell.Detail, cell.DetailShort, long, short)
 	}
 }

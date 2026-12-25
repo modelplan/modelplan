@@ -22,7 +22,7 @@ import ModelPlanWire
 
     static let size = TEGlanceGeometry.size
     // The same boxes as the plate of `TEGlanceBodyView`.
-    static let keys = [CGRect(x: 196, y: 20, width: 76, height: 24), CGRect(x: 280, y: 20, width: 76, height: 24)]
+    static let keys = TEGlanceGeometry.keys
     static let glass = CGRect(x: 10, y: 50, width: size.width - 20, height: size.height - 60)
     /// The approved screen inside the glass. Everything on it is placed in its own points.
     static let screen = CGRect(x: 12, y: 52, width: 344, height: 360)
