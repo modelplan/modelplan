@@ -10,6 +10,8 @@ public struct TESettingsRow {
   public var controls: [NSView]
   public var enabled: Bool
   public var indented: Bool
+  /// Controls whose enabled state the host sets itself; the row only disables them with the whole row.
+  public var hostEnabled: [NSView] = []
   /// Controls that stay usable while the row is not: the key that leads to what would make it usable.
   public var alwaysEnabled: [NSView]
   public enum NoteStyle { case regular, path, checking }
@@ -33,22 +35,30 @@ public struct TESettingsGroup {
   public var title: String
   public var rows: [TESettingsRow]
   let content: NSView?
+  /// The focusable views of a content block that has its own: they join the key loop after the page's rows.
+  let keyViews: (() -> [NSView])?
   let compact: Bool
+  /// A key on the group's title line, against the right edge. It needs a title.
+  let accessory: NSControl?
 
-  public init(id: String, title: String, rows: [TESettingsRow], compact: Bool = false) {
+  public init(id: String, title: String, rows: [TESettingsRow], compact: Bool = false, accessory: NSControl? = nil) {
     self.id = id
     self.title = title
     self.rows = rows
     self.compact = compact
+    self.accessory = accessory
     content = nil
+    keyViews = nil
   }
 
   /// A full-width block such as the About identity or a diagnostics display.
-  public init(id: String, title: String = "", content: NSView) {
+  public init(id: String, title: String = "", content: NSView, keyViews: (() -> [NSView])? = nil) {
     self.id = id
     self.title = title
     self.content = content
+    self.keyViews = keyViews
     compact = false
+    accessory = nil
     rows = []
   }
 }
@@ -96,6 +106,11 @@ public struct TESettingsGroup {
         addSubview(block)
         controlViews.append(block)
       }
+      if let accessory = group.accessory {
+        addSubview(accessory)
+        controlViews.append(accessory)
+        controls.append(accessory)
+      }
       for row in group.rows {
         for control in row.controls {
           addSubview(control)
@@ -125,7 +140,8 @@ public struct TESettingsGroup {
     }
   }
 
-  func invalidateRowSizes() {
+  /// A control or a content block changed size.
+  public func invalidateRowSizes() {
     dirty = true
     needsLayout = true
   }
@@ -190,10 +206,18 @@ public struct TESettingsGroup {
         }
         let title = attributed(group.title, size: P.groupSize, weight: P.groupWeight, lineHeight: P.groupHeight,
                                color: palette.ink2, tracking: P.groupTracking)
-        _ = makeLabel(title, frame: NSRect(x: left, y: y, width: width, height: P.groupHeight))
-        y += P.groupHeight + P.groupPadBottom
+        let key = group.accessory?.intrinsicContentSize ?? .zero
+        let line = max(P.groupHeight, key.height)
+        let titleWidth = width - (key.width > 0 ? key.width + P.rowGap : 0)
+        _ = makeLabel(title, frame: NSRect(x: left, y: y + (line - P.groupHeight) / 2, width: titleWidth, height: P.groupHeight))
+        group.accessory?.frame = NSRect(x: left + width - key.width, y: y + (line - key.height) / 2,
+                                        width: key.width, height: key.height)
+        y += line + P.groupPadBottom
       }
       if let block = group.content {
+        // A hosted block's height depends on the column's width, so it takes the width before it is asked.
+        block.setFrameSize(NSSize(width: width, height: block.frame.height))
+        block.layoutSubtreeIfNeeded()
         let height = block.intrinsicContentSize.height
         block.frame = NSRect(x: left, y: y, width: width, height: height)
         y += height
@@ -242,7 +266,7 @@ public struct TESettingsGroup {
       control.frame = NSRect(x: x, y: top + (rowHeight - size.height) / 2, width: size.width, height: size.height)
       x += size.width + P.controlGap
       let enabled = row.enabled || row.alwaysEnabled.contains { $0 === control }
-      (control as? NSControl)?.isEnabled = enabled
+      if !enabled || !row.hostEnabled.contains(where: { $0 === control }) { (control as? NSControl)?.isEnabled = enabled }
       (control as? TEWindowRocker)?.isEnabled = enabled
       if control is TEWindowReadout { control.alphaValue = row.enabled ? 1 : P.disabledControlOpacity }
     }
@@ -273,11 +297,15 @@ public struct TESettingsGroup {
     entryView = entry
     exitView = exit
     var previous = entry
-    for control in controls {
+    let blocks = groups.flatMap { $0.keyViews?() ?? [] }
+    for control in controls + blocks {
       previous?.nextKeyView = control
       previous = control
     }
     previous?.nextKeyView = exit
   }
+
+  /// Links again between the same neighbours, after a block redrew its controls.
+  public func relinkKeyViews() { linkKeyViews(after: entryView, before: exitView) }
 }
 #endif

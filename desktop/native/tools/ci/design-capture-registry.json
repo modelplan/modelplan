@@ -3,11 +3,11 @@
   "surfaces": [
     {
       "path": "desktop/native/ModelPlanSettings/Sources/",
-      "scenarios": ["settings-general", "2487-te-settings", "2417-settings-alerts"]
+      "scenarios": ["settings-general", "2487-te-settings", "2417-settings-alerts", "3151-te-settings-window"]
     },
     {
       "path": "desktop/native/ModelPlanTEShell/Sources/",
-      "scenarios": ["2487-te-deck", "2404-te-window-frames"]
+      "scenarios": ["2487-te-deck", "2404-te-window-frames", "3151-te-settings-window"]
     },
     {
       "path": "desktop/native/ModelPlanCockpitShell/Sources/",

@@ -1199,6 +1199,11 @@ test('D692: a consent state shows no quota and clear erases the previous deliver
   const row = page.getByRole('row').filter({ hasText: 'Pending Test' });
   await expect(row).toContainText(/waiting for consent|等你同意/i);
   await expect(row.locator('[data-role=quota-value]')).toHaveCount(0);
+  // #3329: this consent row, where the user decides, names the reading place.
+  expect(await receive('detected', { tools: [{ id: 'test-consent', name: 'Pending Test', detected: true, quotaLocations: ['runtime'] }] })).toBe(true);
+  const place = row.locator('.te-consent-link small');
+  await expect(place).toHaveText('The tool’s local runtime interface');
+  await expect(place).toBeVisible();
   await expect(page.locator('[data-role=quota-value]').first()).toBeVisible();
   await expect(page.locator('.te-reading .te-bar .lit').first()).toBeVisible();
   await page.locator('[data-role=te-dial]').press('ArrowLeft');

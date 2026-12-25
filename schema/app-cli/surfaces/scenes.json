@@ -1,4 +1,78 @@
 {
+  "noticeScenes": [
+    {
+      "name": "allowed_on",
+      "permission": "authorized",
+      "on": true,
+      "policy": {
+        "enabled": true,
+        "forecast": false,
+        "expiring": false,
+        "stale": false,
+        "hiddenSubscriptions": []
+      }
+    },
+    {
+      "name": "allowed_off",
+      "permission": "authorized",
+      "on": false,
+      "policy": {
+        "enabled": false,
+        "forecast": false,
+        "expiring": false,
+        "stale": false,
+        "hiddenSubscriptions": []
+      }
+    },
+    {
+      "name": "not_asked_on",
+      "permission": "notDetermined",
+      "on": true,
+      "policy": {
+        "enabled": true,
+        "forecast": false,
+        "expiring": false,
+        "stale": false,
+        "hiddenSubscriptions": []
+      }
+    },
+    {
+      "name": "not_asked_off",
+      "permission": "notDetermined",
+      "on": false,
+      "policy": {
+        "enabled": false,
+        "forecast": false,
+        "expiring": false,
+        "stale": false,
+        "hiddenSubscriptions": []
+      }
+    },
+    {
+      "name": "denied_on",
+      "permission": "denied",
+      "on": true,
+      "policy": {
+        "enabled": true,
+        "forecast": false,
+        "expiring": false,
+        "stale": false,
+        "hiddenSubscriptions": []
+      }
+    },
+    {
+      "name": "denied_off",
+      "permission": "denied",
+      "on": false,
+      "policy": {
+        "enabled": false,
+        "forecast": false,
+        "expiring": false,
+        "stale": false,
+        "hiddenSubscriptions": []
+      }
+    }
+  ],
   "now": "2026-12-15T02:30:00Z",
   "scenes": [
     {
