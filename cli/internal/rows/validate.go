@@ -185,7 +185,7 @@ func validateOutcome(tool string, name *Name, state State, reason Reason, step *
 	}
 	text := actionTexts[step.Action]
 	if reason.Code == CodeNoReader {
-		text = Text{EN: "Reader support is not available yet", ZH: "暂不支持此读取器"}
+		text = Text{EN: "ModelPlan cannot read this tool yet", ZH: "还读不了这个工具"}
 	}
 	if reason.Code == CodeNoManualReading {
 		text = Text{EN: "Add a manual reading in Settings", ZH: "在设置中填写手动读数"}

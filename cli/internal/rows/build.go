@@ -496,11 +496,11 @@ func NotSignedInText(nameEN, nameZH string) Text {
 var actionTexts = map[Action]Text{
 	ActionOpenSettingsConsent:  {EN: "Review reader consent in Settings", ZH: "在设置中检查读取授权"},
 	ActionOpenSettingsKeychain: {EN: "Allow Keychain for Claude Code in Settings", ZH: "在设置中允许 Claude Code 访问钥匙串"},
-	ActionOpenTool:             {EN: "Open the tool to renew its sign-in", ZH: "打开工具以更新登录"},
-	ActionInstallRuntime:       {EN: "Install the tool runtime", ZH: "安装工具运行时"},
-	ActionRefresh:              {EN: "Refresh when permitted", ZH: "在允许时刷新"},
-	ActionUpdateCLI:            {EN: "Update ModelPlan CLI", ZH: "更新 ModelPlan CLI"},
-	ActionNone:                 {EN: "Wait for the next available reading", ZH: "等待下一次可用读数"},
+	ActionOpenTool:             {EN: "Open the tool to renew its sign-in", ZH: "打开这个工具重新登录"},
+	ActionInstallRuntime:       {EN: "Install the tool runtime", ZH: "安装它需要的运行环境"},
+	ActionRefresh:              {EN: "Refresh later", ZH: "稍后再刷新"},
+	ActionUpdateCLI:            {EN: "Update ModelPlan", ZH: "更新 ModelPlan"},
+	ActionNone:                 {EN: "Wait for the next reading", ZH: "等下一次读取"},
 }
 
 func nextStep(in Input, c *candidate, outcome Outcome) *NextStep {
@@ -512,7 +512,7 @@ func nextStep(in Input, c *candidate, outcome Outcome) *NextStep {
 		step.Hint = toolHint(c.id, outcome.Code)
 	}
 	if outcome.Code == CodeNoReader {
-		step.Text = Text{EN: "Reader support is not available yet", ZH: "暂不支持此读取器"}
+		step.Text = Text{EN: "ModelPlan cannot read this tool yet", ZH: "还读不了这个工具"}
 	}
 	if c != nil {
 		if text, ok := toolStepText(c.id, outcome.Code); ok {
@@ -552,9 +552,9 @@ func nextStep(in Input, c *candidate, outcome Outcome) *NextStep {
 var summaryTexts = map[Code]Text{
 	CodeOK:             {EN: "Readings and actions are available", ZH: "读数或操作可用"},
 	CodeConsentChanged: {EN: "Consent changed; waiting for a stable snapshot", ZH: "授权已更改，等待稳定快照"},
-	CodeReadersOff:     {EN: "Tool readers are disabled", ZH: "工具读取器已停用"},
+	CodeReadersOff:     {EN: "Reading is off", ZH: "读取已关闭"},
 	CodeNoConsent:      {EN: "Choose tools to allow in Settings", ZH: "在设置中选择允许读取的工具"},
-	CodeNoDockRows:     {EN: "No Dock reading or available action yet", ZH: "尚无 Dock 读数或可用操作"},
+	CodeNoDockRows:     {EN: "No quota to show yet", ZH: "还没有可显示的额度"},
 }
 
 func summary(in Input, rows []Row, allowed, declared int) RowsSummary {
