@@ -881,10 +881,14 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				next = now.Add(antigravityRecheck) // not running is not a failure
 			}
 		}
+		// The reader-attempt file keeps the wait; a shared budget (Kimi) keeps only the floor and any
+		// Retry-After (#911), so that a signal or a requested refresh can end the wait (#3219).
+		budgetNext := now.Add(readerFloor)
 		if attempt := currentReaderAttempt(attemptCtx); n.BudgetPath != nil && attempt != nil {
 			next = laterRefreshTime(next, attempt.serverUntil)
+			budgetNext = laterRefreshTime(budgetNext, attempt.serverUntil)
 		}
-		if err := lease.budget.finish(next); err != nil {
+		if err := lease.budget.finish(budgetNext); err != nil {
 			return err
 		}
 		if openCodeGo {

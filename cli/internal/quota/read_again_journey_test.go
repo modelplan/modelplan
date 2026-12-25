@@ -164,6 +164,23 @@ func TestReadAgainCodex(t *testing.T) {
 		r.at(10)
 		r.wantRead("after signing in again")
 	})
+	t.Run("a new sign-in that is refused too keeps the normal back-off", func(t *testing.T) {
+		r := newReadAgainRig(t, "codex", "")
+		r.tool.Answer("signed-out")
+		r.tool.SignIn()
+		r.at(5)
+		r.wantRead("the new sign-in at the floor")
+		plan, err := quota.PlanScopeRefresh(r.tool.Paths(consent.Capture()), r.tool.Scope, r.clock())
+		if want := r.tool.Start.Add(35 * time.Minute); err != nil || plan.Early || !plan.At.Equal(want) {
+			t.Fatalf("the next automatic read is at %v, early %v (%v), want 30 minutes after the failure", plan.At.Sub(r.tool.Start), plan.Early, err)
+		}
+		for minute := time.Duration(10); minute < 35; minute += 6 {
+			r.at(minute)
+			r.wantNone("inside the back-off")
+		}
+		r.at(36)
+		r.wantRead("after the back-off")
+	})
 }
 
 func TestReadAgainAntigravity(t *testing.T) {

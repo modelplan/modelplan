@@ -2126,6 +2126,11 @@
         "behaviour": "a failed read keeps its back-off for automatic reads, and for a requested one when it stopped at the sign-in or Keychain; a returned network after a network failure or timeout, or a new sign-in after a failed one, ends it at the five-minute floor",
         "reason": "the failure back-off stays, and the Keychain is opened no more often than before; Pulse asks again on its next tick and at once when the network returns",
         "decision": "#3166, #3219"
+      },
+      {
+        "behaviour": "on the key, runtime and provider-file routes a 429 without a Retry-After holds a requested refresh and every signal for the whole back-off, not only to the five-minute floor",
+        "reason": "the provider said it is asked too often and named no time, so the careful wait stays",
+        "decision": "#3219"
       }
     ]
   },
