@@ -12,7 +12,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
-// Copilot journey: an invented `copilot` program answers the runtime's JSON-RPC calls. The program and
+// Copilot journey: an invented Copilot program answers the runtime's JSON-RPC calls. The program and
 // every answer are invented. Consent, pacing, storage, parsing and projection are the production reader's.
 //
 // An answer names no account, so the journey has no second sign-in.
