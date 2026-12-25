@@ -114,6 +114,25 @@ test("the count-only scenarios cover TE Quota and Glance together, Usage, Where 
   });
 });
 
+test("the mixed count scenario pictures Quota, Usage and Where from the mixed fixture, in both finishes and languages", () => {
+  const p = plan("Design-captures: 2400-te-mixed-counts", registry);
+  assert.equal(p.error, undefined);
+  const [s] = p.scenarios;
+  const harness = s.harnessFiles.map((file) => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")).join("\n");
+  assert.match(harness, new RegExp(`func ${s.filter.split("/")[1]}\\(\\).*edgeCaptures\\("mixed-counts"\\)`));
+  assert.match(harness, /"mixed-counts": "local-counts-mixed"/);
+  const body = harness.split('case "mixed-counts":')[1].split(/\n        (?:case|default)/)[0];
+  const images = [...body.matchAll(/image\("([\w-]+)"\)/g)].map((m) => m[1]);
+  assert.deepEqual(images, ["deck-mixed-quota", "deck-mixed-usage", "deck-mixed-where"]);
+  assert.deepEqual(s.outputs, ["manifest.json", "contact-sheet.html", ...images.flatMap((name) => ["silver", "black"].flatMap((finish) =>
+    ["en-US", "zh-CN"].map((locale) => `${name}-${finish}-${locale}.png`)))]);
+});
+
+test("the Where notices wait accepts the account line a full list states below the projects", () => {
+  const harness = fs.readFileSync(new URL("../../desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift", import.meta.url), "utf8");
+  assert.match(harness, /te-where-sessions\] \.te-muted, \[data-role=te-where-account\]'\)"\)\s+images\.append\(try await image\("where-notices"\)\)/);
+});
+
 test("the Glance material scenario captures both finishes and languages at 2x, and never the fallback plate", () => {
   const p = plan("Design-captures: 2981-te-glance-material", registry);
   assert.equal(p.error, undefined);
