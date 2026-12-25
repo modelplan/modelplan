@@ -136,6 +136,11 @@
         "DockAccessibilityFrameTests": "signature, Keychain or a system permission of the signed app"
       },
       "allowedSkips": {
+        "DesignCapture3048/testHostedDesignCapture3048CardSlide": {
+          "leg": "gui",
+          "reason": "requires the output directory set by the hosted design-captures workflow",
+          "ownMacSkipsToo": true
+        },
         "DesignCapture3051/testHostedDesignCapture3051WidgetStates": {
           "leg": "headless",
           "reason": "requires the output directory set by the hosted design-captures workflow"
