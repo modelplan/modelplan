@@ -94,19 +94,25 @@ final class TEDeckAluminiumTests: XCTestCase {
   func testCapPitchSlotAndShoulderAreTheSameOnAllFourSides() throws {
     let r = try renderer()
     for theme in TEShellScene.themes {
-      let scene = try TEShellScene.bundled(theme), width = try XCTUnwrap(scene.params["keySlot.width"])
+      let lit = try TEShellScene.bundled(theme), width = try XCTUnwrap(lit.params["keySlot.width"])
+      // The key shadow falls to the lower right and must darken those two sides. The slot is measured without it.
+      var uniforms = lit.uniforms
+      uniforms["uFinish820"] = [0] + (try XCTUnwrap(lit.uniforms["uFinish820"])).dropFirst()
+      let scene = TEShellScene(theme: lit.theme, source: lit.source, browser: lit.browser, size: lit.size, pixels: lit.pixels,
+                               dpr: lit.dpr, uniforms: uniforms, params: lit.params)
       for scale in [1, 2] {
         let name = "\(theme) \(scale)x"
         let measured = try TEDeckMeasure(r.render(scene, dpr: Double(scale)), scale: scale, scene: scene)
         XCTAssertEqual(measured.cap.w, 76, name)
         XCTAssertEqual(measured.cap.h, 40, name)
         XCTAssertEqual(measured.pitch, 48, name)
-        // The short shadow at the foot of the key darkens the mouth of the slot, alike on all four sides.
         for (side, value) in zip(TEDeckMeasure.sides, measured.slot) {
           XCTAssertGreaterThan(value, width - 0.05, "\(name) slot \(side)")
           XCTAssertLessThan(value, width + 0.25, "\(name) slot \(side)")
         }
-        XCTAssertLessThan(try XCTUnwrap(measured.slot.max()) - XCTUnwrap(measured.slot.min()), 0.08, "\(name): one slot width")
+        let spread = try XCTUnwrap(measured.slot.max()) - XCTUnwrap(measured.slot.min())
+        print("TESHELL-SLOT \(name) without the key shadow: spread \(String(format: "%.3f", spread)) \(measured.line)")
+        XCTAssertLessThan(spread, 0.08, "\(name): one slot width")
         // The shoulder is 0.8 pt and one soft pixel edge: one whole point at both scales.
         for (side, value) in zip(TEDeckMeasure.sides, measured.shoulder) { XCTAssertEqual(value, 1, "\(name) shoulder \(side)") }
       }
