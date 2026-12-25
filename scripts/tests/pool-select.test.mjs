@@ -165,7 +165,7 @@ test("#2430: live selection is off by default, and an untrusted event never read
   const { read: job } = doc("runner-inventory.yml").jobs;
   assert.match(job.if, /&& \(vars\.MAC_POOL_INVENTORY == 'on' \|\| startsWith\(github\.workflow_ref, 'modelplan\/modelplan\/\.github\/workflows\/runner-inventory-proof\.yml@'\)\) \}\}$/);
   assert.doesNotMatch(job.if, /pull_request|merge_group/);
-  for (const [name, source, picker, step] of [["desktop.yml", "gui-inventory", "gui-pool", "pick"], ["mac-compile.yml", "inventory", "plan", "pick"], ["nongui-pool.yml", "inventory", "pick", "pick"]]) {
+  for (const [name, source, picker, step] of [["desktop.yml", "gui-inventory", "gui-pool", "pick"], ["nongui-pool.yml", "inventory", "pick", "pick"]]) {
     const { jobs } = doc(name);
     assert.equal(jobs[source].uses, "./.github/workflows/runner-inventory.yml", name);
     assert.equal(jobs[source].secrets, undefined, name + ": no secret is passed along");
@@ -189,7 +189,7 @@ test("#2585: an inventory failure preserves a successful compile proof, but requ
     conclusion: conclusion === "failure" && failed["continue-on-error"] === true ? "success" : conclusion }, repo, sha, 7);
   assert.equal(decide({ ...base, label: "modelplan-compile", inventory: null, jobs: [] }).pool, "hosted");
   assert.equal(proof(inventoryJob, "failure"), null, "the hosted compile can vouch after the read fails");
-  for (const id of ["plan", "compile", "compile-hosted", "report"]) {
+  for (const id of ["plan", "compile", "report"]) {
     assert.equal(proof(jobs[id], "failure"), "the mac-compile run is failure", id);
     assert.equal(proof(jobs[id], "cancelled"), "the mac-compile run is cancelled", id);
   }
@@ -258,12 +258,14 @@ test("#2430: the proof workflow runs on main by hand and routes nothing", () => 
   assert.equal(jobs.preview.outputs, undefined);
 });
 
-test("#2430: a compile without a named pool goes through the selector, the sweep included", () => {
+test("#3032: no compile is routed automatically; the compile Macs take only a hand start that names them", () => {
   const { jobs, on, true: yamlOn } = parseWorkflowYaml(read(".github/workflows/mac-compile.yml")).doc;
-  assert.equal((on ?? yamlOn).workflow_dispatch.inputs.pool.default, "auto");
-  assert.match(jobs.plan.steps.find((s) => s.id === "pick").if, /steps\.pr\.outputs\.pool == 'auto'$/);
-  assert.match(jobs.inventory.if, /inputs\.pool == 'auto' && !inputs\.seed/);
-  assert.match(read("scripts/mac-compile/sweep.mjs"), /mac-compile\.yml\/dispatches", \{ ref: "main", inputs: \{ pr: String\(p\.number\), sha: head \} \}/);
+  assert.deepEqual(Object.keys(on ?? yamlOn), ["schedule", "workflow_dispatch"]);
+  assert.deepEqual((on ?? yamlOn).workflow_dispatch.inputs.pool.options, ["none", "owner"]);
+  assert.equal((on ?? yamlOn).workflow_dispatch.inputs.pool.default, "none");
+  assert.match(jobs.compile.if, /needs\.plan\.outputs\.pool == 'owner'/);
+  assert.match(jobs.plan.steps.find((s) => s.id === "pr").run, /\[ "\$POOL" = owner \] \|\| \{ echo "::error::[^\n]*exit 1; \}/);
+  assert.doesNotMatch(read(".github/workflows/mac-compile.yml"), /ci-pool\/select\.mjs|workflow_run/);
 });
 
 test("#2430: a standing variable cannot force the owner GUI pool", () => {
@@ -386,15 +388,6 @@ test("desktop.yml: gui-pool picks the pool, the three GUI jobs follow it, truste
   assert.match(job_(text, "gui-owner-unavailable"), /owner_admitted != 'true'/);
   assert.match(job_(text, "gui-owner-unavailable"), /exit 1/);
   assert.match(pool, /GUI_CLASSES: \$\{\{ needs\.gui-scope\.outputs\.classes \}\}/);
-});
-
-test("mac-compile.yml: plan selects the pool for workflow_run, a dispatch keeps its explicit pool", () => {
-  const text = read(".github/workflows/mac-compile.yml");
-  const plan = job_(text, "plan");
-  assert.match(plan, /node scripts\/ci-pool\/select\.mjs/);
-  assert.match(plan, /LABEL: modelplan-compile\n/);
-  assert.match(plan, /\n      actions: read\n/);
-  assert.match(plan, /github\.event_name == 'workflow_run'/);
 });
 
 const started = (minutesAgo, status = "completed") => ({ ...job(status, 90), started_at: new Date(now - minutesAgo * 60000).toISOString() });
@@ -683,9 +676,7 @@ test("selector keeps forced hosted on discovery failure and vetoes deferral for 
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const output = path.join(dir, "output");
   const env = { LABEL: L, OWNER_VALUE: "owner-mac", OWNER_GUI_ELIGIBLE: "true", OWNER_GUI_RUNNER_MODE: "self-hosted", FORCE: "hosted", OWN_RUN_ID: "99", EVENT_NAME: "merge_group", GUI_CLASSES: "full", GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_TOKEN: "synthetic-token" };
-  // The deferral scenario needs the hosted leg to do real work: a manifest without the hostedGuiLeg switch.
   const split = JSON.parse(fs.readFileSync(new URL("../../desktop/native/tools/ci/native-test-partition.json", import.meta.url), "utf8"));
-  delete split.hostedGuiLeg;
   env.PARTITION_MANIFEST = path.join(dir, "split-manifest.json");
   fs.writeFileSync(env.PARTITION_MANIFEST, JSON.stringify(split));
   const timestamp = Date.now();
@@ -778,7 +769,7 @@ test("a targeted partition migration requires the whole owner leg", async (t) =>
   assert.match(job_(desktop, "gui-owner-unavailable"), /partition_aligned != 'true'/);
 });
 
-test("hosted GUI leg disabled: every non-empty selection needs the owner leg, so no GUI class is left unrun (macrevb-1485-6)", () => {
+test("hosted GUI leg disabled in an older manifest: every non-empty selection needs the owner leg, so no GUI class is left unrun (macrevb-1485-6)", () => {
   const off = { hostedGuiLeg: "disabled", packages: { a: { ownerGui: ["S1GalleryTests"] } } };
   assert.equal(hostedGuiDisabled(off), true);
   assert.equal(hostedGuiDisabled({ packages: {} }), false);
@@ -787,14 +778,16 @@ test("hosted GUI leg disabled: every non-empty selection needs the owner leg, so
   assert.equal(ownerGuiNeeded("none", off), false, "nothing selected, nothing to run");
   assert.equal(ownerGuiNeeded("SettingsWindowHostTests", { packages: off.packages }), false, "switch absent: the old split");
   const real = JSON.parse(fs.readFileSync(new URL("../../desktop/native/tools/ci/native-test-partition.json", import.meta.url), "utf8"));
-  assert.equal(hostedGuiDisabled(real), true, "the repository manifest disables the hosted leg");
+  assert.equal(hostedGuiDisabled(real), false, "#3053: the repository manifest has no off switch");
 });
 
-test("hosted GUI leg disabled: the owner leg is never deferred to the nightly run (it is the only GUI coverage)", async (t) => {
+test("hosted GUI leg disabled in an older manifest: the owner leg is never deferred to the nightly run (it is the only GUI coverage)", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pool-select-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const output = path.join(dir, "output");
   const env = { LABEL: L, OWNER_VALUE: "owner-mac", OWNER_GUI_ELIGIBLE: "true", OWNER_GUI_RUNNER_MODE: "self-hosted", FORCE: "hosted", OWN_RUN_ID: "99", EVENT_NAME: "merge_group", GUI_CLASSES: "full", GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_TOKEN: "synthetic-token" };
+  env.PARTITION_MANIFEST = path.join(dir, "older-manifest.json");
+  fs.writeFileSync(env.PARTITION_MANIFEST, JSON.stringify({ hostedGuiLeg: "disabled", packages: { a: { ownerGui: ["S1GalleryTests"] } } }));
   const timestamp = Date.now();
   let jobsRead = false;
   t.mock.method(globalThis, "fetch", async (url) => {
@@ -843,7 +836,7 @@ const macPoolLabel = "modelplan-mac-nongui";
 const pooledMacFamilies = [
   ["u4b-engine-client.yml", "transport", "push"],
   ["u6-engine-store-core.yml", "sequences", "workflow_dispatch"],
-  ["desktop.yml", "native-headless", "pull_request"],
+  ["desktop.yml", "native-headless", "workflow_dispatch"],
 ];
 
 for (const [workflow, key, event] of pooledMacFamilies) {
@@ -944,4 +937,21 @@ test("#2459: train native-headless selects idle owner capacity and falls back on
   assert.match(headless, /needs: \[plan, nongui-pool\]/);
   assert.match(headless, /!cancelled\(\) && needs\.plan\.result == 'success'/);
   assert.match(headless, /fallback_attempt: .*needs\.nongui-pool\.result == 'success' && needs\.nongui-pool\.outputs\.pool == 'owner' && needs\.nongui-pool\.outputs\.attempt/);
+});
+
+test("#3053: a hosted-only dispatch asks for no owner GUI Mac, and only a dispatch can be one", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pool-select-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.mock.method(globalThis, "fetch", async () => ({ ok: false, status: 503 }));
+  const output = path.join(dir, "output"), gone = { at: Date.now(), pools: { [L]: { online: 0, idle: 0 } } };
+  const run = async (over) => {
+    fs.writeFileSync(output, "");
+    await main({ LABEL: L, OWNER_VALUE: "owner-mac", OWNER_GUI_ELIGIBLE: "true", OWNER_GUI_RUNNER_MODE: "self-hosted", FORCE: "hosted", OWN_RUN_ID: "99", EVENT_NAME: "workflow_dispatch", HOSTED_ONLY: "true", GUI_CLASSES: "full", GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_TOKEN: "synthetic-token", ...over });
+    const text = fs.readFileSync(output, "utf8");
+    return ["pool", "owner_gui", "owner_gone", "partition_aligned"].map((key) => new RegExp(`^${key}=(.*)$`, "m").exec(text)?.[1]);
+  };
+  assert.deepEqual(await run({}), ["hosted", "false", "false", "true"]);
+  assert.deepEqual(await run({ RUNNER_INVENTORY: JSON.stringify(gone) }), ["hosted", "false", "false", "true"], "an absent owner Mac is no failure of this run");
+  assert.deepEqual(await run({ HOSTED_ONLY: "false" }), ["hosted", "true", "false", "true"]);
+  for (const over of [{ EVENT_NAME: "merge_group" }, { EVENT_NAME: "schedule" }, { FORCE: "owner-mac" }]) assert.equal((await run(over))[1], "true", JSON.stringify(over));
 });

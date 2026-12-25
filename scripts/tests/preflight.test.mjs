@@ -522,7 +522,7 @@ function routeRepo(t) {
   t.after(() => { for (const d of [dir, bin]) rmSync(d, { recursive: true, force: true }); });
   const source = fileURLToPath(new URL("../../", import.meta.url));
   const copy = (path) => { mkdirSync(dirname(join(dir, path)), { recursive: true }); cpSync(join(source, path), join(dir, path), { recursive: true }); };
-  for (const path of ["scripts/preflight.mjs", "scripts/design-captures-plan.mjs", "desktop/native/tools/ci/design-capture-registry.json", "scripts/merge-gates", "scripts/ci-ok", "cli/internal/quota/routes.registry.json", "cli/go.mod",
+  for (const path of ["scripts/preflight.mjs", "scripts/approved-target.mjs", "scripts/design-captures-plan.mjs", "desktop/native/tools/ci/design-capture-registry.json", "scripts/merge-gates", "scripts/ci-ok", "cli/internal/quota/routes.registry.json", "cli/go.mod",
     ...new Set(routeContracts.flatMap(({ inputs }) => inputs))]) copy(path);
   for (const stub of ["scripts/check-source-policy.mjs", "scripts/changelog.mjs", "scripts/third-party-notices.py"]) writeFileSync(join(dir, stub), "");
   writeFileSync(join(bin, "go"), `#!/usr/bin/env node

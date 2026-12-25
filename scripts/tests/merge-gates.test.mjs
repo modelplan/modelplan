@@ -1091,6 +1091,8 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
   const git = (...args) => G.git(dir, args).trim();
   const posts = new Map(), statuses = new Map(), requests = [], conditional = [];
   let statusId = 0;
+  // #3032: heads whose change needs the Mac, with the pull request job's proof of their compile (setCompiled).
+  const compiled = new Map(), proofRun = (id) => [...compiled].find(([, run]) => run === id)?.[0];
   let reply, failOnce, holdWrite, releases = () => ({ nodes: [], pageInfo: { hasPreviousPage: false } });
   // GitHub's answer about all open PRs and the subjects' heads (waiting.mjs readPulls). setPulls(null) refuses it, a function changes it.
   const state = {};
@@ -1136,6 +1138,15 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
     if (path.endsWith("/status") && Array.isArray(data?.statuses)) {
       data = { ...data, statuses: data.statuses.map(({ creator, ...status }) => status) };
     }
+    const [, shaPath, plural] = /^\/commits\/([0-9a-f]{40})\/status(es)?$/.exec(path) ?? [];
+    if (compiled.has(shaPath)) {
+      const proof = { context: "mac-compile", state: "success" };
+      if (!plural) data = { ...data, statuses: [...(data?.statuses ?? []), proof] };
+      else data = [...data, { ...proof, creator: { login: "github-actions[bot]", id: 41898282 }, target_url: `https://github.com/modelplan/modelplan/actions/runs/${compiled.get(shaPath)}` }];
+    }
+    if (path === "/actions/workflows/mac-compile.yml/runs" && url.searchParams.has("status")) data = { workflow_runs: [] };
+    const proven = proofRun(Number(/^\/actions\/runs\/(\d+)$/.exec(path)?.[1]));
+    if (proven) data = run(R.MAC_PR_WORKFLOW, "success", compiled.get(proven), "completed", { head_sha: proven, repository: { full_name: "modelplan/modelplan" } });
     const etag = '"' + createHash("sha256").update(JSON.stringify(data ?? null)).digest("hex") + '"';
     const matched = data != null && data !== "rate limit" && req.headers["if-none-match"] === etag;
     if (req.headers["if-none-match"]) conditional.push({ path, matched });
@@ -1263,6 +1274,7 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
       summary: join(dir, "summary.md"),
       evaluationFile: join(dir, "last-evaluated.json"),
       setRefs: (next) => { active = next; }, intercept: (next) => { override = next; },
+      setCompiled: (...shas) => { for (const sha of shas) compiled.set(sha, 9000 + compiled.size); },
       setReleases: (next) => { releases = next; }, setFailOnce: (next) => { failOnce = next; },
       setPulls: (next) => { state.pulls = next; }, setHoldWrite: (next) => { holdWrite = next; } });
   } finally {
@@ -2181,14 +2193,14 @@ test("2311: repo-checks metadata events still revalidate the current head", asyn
 });
 
 test("#2802: a rebuilt list of 300 files classifies CI files from their patches, as the request and prepare scripts do", async () => {
-  await gateReplay(async ({ replay, headRun, posts, statuses, pulls, first, setRefs, intercept }) => {
+  await gateReplay(async ({ replay, headRun, posts, statuses, pulls, first, setRefs, intercept, setCompiled }) => {
     setRefs([]);
+    setCompiled(first);
     pulls.splice(1);
     const review = { user: { ...R.REVIEWER_APP }, state: "APPROVED", commit_id: first, submitted_at: "2026-12-23T01:00:00Z", body: `REVIEWER-APP: merge @ ${first} (ghclaude)` };
     intercept((path) => {
       if (path === "/issues/7/comments") return [];
       if (path === "/pulls/7/reviews") return [review];
-      if (path === `/commits/${first}/status`) return { statuses: [{ context: "mac-compile", state: "success" }] };
       if (path.startsWith("/compare/")) return { files: Array.from({ length: 300 }, (_, i) => file(`docs/${i}.md`)) };
     });
     const r = await replay(headRun, "workflow_run", undefined, undefined, { LOCAL_REVIEW_SCOPE: "off" });
@@ -3314,21 +3326,21 @@ test("D507 per tool: a mapped file needs its primary cited with the file as dest
   const wrong = ok(body("ccusage"), kimi);
   assert.equal(wrong.state, R.FAILURE);
   assert.match(wrong.why, /per-tool reference \(D507\): cli\/internal\/quota\/kimi\.go \(kimi\/quota or kimi\/credential\) needs a Ported from line with it as destination, citing CodexBar Sources\/CodexBarCore\/Providers\/Kimi/);
-  // codex quota: Pulse is primary, TokenMonitor the secondary; the secondary needs a deviation naming the primary
+  // codex quota: CodexBar is primary, Pulse the secondary (#3171); the secondary needs a deviation naming the primary
   const codex = ["cli/internal/quota/codexaccount.go"];
-  assert.equal(ok(body("Pulse", "none", codex), codex).state, R.SUCCESS);
-  const second = ok(body("TokenMonitor", "none", codex), codex);
+  assert.equal(ok(body("CodexBar", "none", codex), codex).state, R.SUCCESS);
+  const second = ok(body("Pulse", "none", codex), codex);
   assert.equal(second.state, R.FAILURE);
-  assert.match(second.why, /cites only the secondary: add a Deviations line naming Pulse and why/);
-  assert.equal(ok(body("TokenMonitor", "not Pulse's app-server probe because TokenMonitor retries the binary candidates", codex), codex).state, R.SUCCESS);
-  assert.equal(ok(body("TokenMonitor", "we keep the old retry because the binary may move", codex), codex).state, R.FAILURE, "the deviation must name the primary");
+  assert.match(second.why, /cites only the secondary: add a Deviations line naming CodexBar and why/);
+  assert.equal(ok(body("Pulse", "not CodexBar's sign-in fallback because Pulse treats 403 like 401", codex), codex).state, R.SUCCESS);
+  assert.equal(ok(body("Pulse", "we keep the old retry because the binary may move", codex), codex).state, R.FAILURE, "the deviation must name the primary");
   // Tokei is never a primary or secondary for code
   assert.equal(ok(body("Tokei"), kimi).state, R.FAILURE);
   // the vendor client is the primary for ZCode reset cards
   const reset = ["cli/internal/quota/zcode_reset.go"];
   assert.equal(ok(body("ZCode", "none", reset), reset).state, R.SUCCESS);
   assert.equal(ok(body("CodexBar", "none", reset), reset).state, R.FAILURE);
-  // a path in two aspects passes with either primary (claude credential agent: CodexBar, quota: Pulse)
+  // a path in two aspects passes (claude credential agent: credential and quota, both CodexBar)
   const agent = ["cli/internal/quota/claude_credential_agent.go"];
   assert.equal(ok(body("CodexBar", "none", agent), agent).state, R.SUCCESS);
   // 1410-8: evidence is per changed file: a citation naming another destination does not cover the file
@@ -3337,7 +3349,7 @@ test("D507 per tool: a mapped file needs its primary cited with the file as dest
   assert.match(other.why, /minimax\.go .* needs a Ported from line with it as destination/);
   assert.equal(ok(body("CodexBar", "none", [KIMI, "cli/internal/quota/minimax.go"]), [KIMI, "cli/internal/quota/minimax.go"]).state, R.SUCCESS);
   assert.equal(ok(body("CodexBar", "none", ["cli/internal/quota/unrelated.go"]), kimi).state, R.FAILURE, "the primary cited for an unrelated destination fails");
-  assert.equal(ok(body("CodexBar", "none", [KIMI, "cli/internal/quota/codexaccount.go"]), [KIMI, "cli/internal/quota/codexaccount.go"]).state, R.FAILURE, "codex quota needs Pulse for its own file");
+  assert.equal(ok(body("CodexBar", "none", [KIMI, "cli/internal/quota/kiro.go"]), [KIMI, "cli/internal/quota/kiro.go"]).state, R.FAILURE, "kiro quota needs Pulse for its own file");
   // an unknown tool (a new adapter) fails with the fixed message, even with a valid port block
   const fresh = ok(body("CodexBar", "none", ["cli/internal/quota/newtool.go"]), ["cli/internal/quota/newtool.go"]);
   assert.equal(fresh.state, R.FAILURE);
@@ -3353,6 +3365,8 @@ test("D507 per tool: a mapped file needs its primary cited with the file as dest
   const shared = ["cli/internal/quota/quota.go"];
   assert.equal(ok(body("CodexBar"), [...shared, "cli/internal/quota/newtool_test.go", "cli/internal/quota/AGENTS.md"]).state, R.SUCCESS);
   assert.equal(ok(`${body("CodexBar", "none", shared)}\nTool: kimi/quota`, shared).state, R.SUCCESS);
+  // two declared aspects with different primaries: either one passes
+  assert.equal(ok(`${body("Pulse", "none", shared)}\nTool: kimi/quota, kiro/quota`, shared).state, R.SUCCESS);
   assert.equal(ok(`${body("Pulse", "none", shared)}\nTool: kimi/quota`, shared).state, R.FAILURE, "the declared tool's primary is required");
   assert.equal(ok(`${body("CodexBar")}\nTool: kimi/quota`, shared).state, R.FAILURE, "and the shared file needs its own destination line");
   assert.match(ok(`${body("CodexBar", "none", shared)}\nTool: newtool/quota`, shared).why, /new adapter: add the tool's entry.*names no entry/);
@@ -3363,6 +3377,19 @@ test("D507 per tool: a mapped file needs its primary cited with the file as dest
   for (const tl of map.tools) for (const [name, a] of Object.entries(tl.aspects)) {
     assert.ok(map.repos[a.primary.app] && a.primary.app !== "Tokei", `${tl.tool}/${name} primary`);
     if (a.secondary) assert.ok(map.repos[a.secondary.app] && a.secondary.app !== "Tokei", `${tl.tool}/${name} secondary`);
+  }
+  // #3171: one subscription, one primary and one fixed secondary for the whole chain. Only an aspect that states a
+  // reason (another data source, or a red line) may follow another app.
+  const CHAINS = { codex: ["CodexBar", "Pulse"], claude: ["CodexBar", "Pulse"], zcode: ["TokenMonitor", "Pulse"], antigravity: ["TokenMonitor", "Pulse"], copilot: ["CodexBar", "Pulse"], kiro: ["Pulse", "CodexBar"] };
+  for (const [tool, [primary, secondary]] of Object.entries(CHAINS)) {
+    const tl = map.tools.find((t) => t.tool === tool);
+    assert.equal(tl.selection.app, primary, `${tool} selection`);
+    assert.equal(tl.aspects.quota.reason, undefined, `${tool}/quota is never a split`);
+    for (const [name, a] of Object.entries(tl.aspects)) {
+      if (a.reason !== undefined) { assert.ok(a.reason.length >= map.noneReasonMinLength, `${tool}/${name} reason`); continue; }
+      assert.equal(a.primary.app, primary, `${tool}/${name} primary`);
+      assert.equal(a.secondary?.app, secondary, `${tool}/${name} secondary`);
+    }
   }
   const tracked = execFileSync("git", ["ls-files", "cli/internal/quota", "cli/internal/detect", "cli/internal/localusage", "cli/internal/speed"], { cwd: root, encoding: "utf8" }).split("\n").filter(Boolean);
   for (const p of tracked.filter((f) => /\.go$/.test(f) && !/_test\.go$/.test(f))) {
@@ -3621,6 +3648,9 @@ test("D239: widget, menu-bar and native-shell PRs name an allowed reference (ref
   for (const p of [`${AI}CommunityMenuBar.swift`, `${AI}U6StatusItemFrameSampler.swift`, `${AI}HelpOverlayRouter.swift`, `${AI}DockHelpPresenter.swift`,
     "desktop/native/ModelPlanCockpitShell/Sources/ModelPlanCockpitShell/CockpitWindowState.swift",
     "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/CockpitWindowController.swift",
+    "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/CockpitWindowController+Window.swift",
+    "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/CockpitWindowController+LaunchRack.swift",
+    "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/CockpitWindowTypes.swift",
     "desktop/native/Sources/ModelPlanShell/SystemEvents.swift", "desktop/native/Sources/ModelPlanShell/StatusItemPlacement.swift",
     "desktop/native/Sources/ModelPlanCommunityHost/CommunityDelegate.swift", "desktop/native/Sources/ModelPlanCommunityHost/CommunityMenuBarPresentation.swift"]) assert.deepEqual(names(p), ["menu-bar and native shell"], p);
   for (const p of [`${AI}CommunityCockpitFactory.swift`, "desktop/native/ModelPlanSelection/Sources/a.swift", "docs/readers/integration-standard.md"]) assert.deepEqual(names(p), [], p);
@@ -4101,7 +4131,7 @@ test("macrevb-1311-1: an IMPORTANT PR is at least tier 1 (prReview); a NORMAL ti
   // macrevb-1311-4: every workflow that triggers, labels, dispatches or posts reviews or gate inputs is IMPORTANT
   for (const w of R.prPaths([file(".github/workflows/review-label.yml"), file(".github/workflows/pr-review.yml"), file(".github/workflows/pr-review-sol.yml"),
     file(".github/workflows/merge-gates.yml"), file(".github/workflows/merge-gates-probe.yml"), file(".github/workflows/mac-compile.yml"),
-    file(".github/workflows/mac-compile-trigger.yml"), file(".github/workflows/mac-compile-sweep.yml"), file(".github/workflows/trusted-mac.yml"),
+    file(".github/workflows/mac-compile-pr.yml"), file(".github/workflows/mac-compile-sweep.yml"), file(".github/workflows/trusted-mac.yml"),
     file(".github/workflows/data-sync.yml"), file(".github/workflows/post-merge-hosted.yml"), file(".github/workflows/ci.yml"), file(".github/workflows/repo-checks.yml"), file(".github/workflows/release.yml"),
     file(".github/workflows/macos-distribution.yml"), file(".github/workflows/u10-candidate.yml")]))
     assert.equal(R.prReview({ paths: [w] }).cls, R.IMPORTANT, w);
@@ -4150,7 +4180,7 @@ test("every other required workflow's script is classified or named as sampled t
   for (const p of sampled) assert.equal(R.auditGatePath(p), false, p);
   // Called by another script or by the train only, so the scan of the workflows does not find them (macrev2-1922-4).
   for (const p of ["scripts/visual-pack-format.mjs", "scripts/test-consent-engine.py", "desktop/native/tools/perf/perf_report.py"]) assert.equal(R.auditGatePath(p), true, p);
-  const required = new Set([...R.QUEUE_WORKFLOWS, ...R.RETRY_WORKFLOWS, ".github/workflows/review-label.yml", ".github/workflows/mac-compile-trigger.yml"]);
+  const required = new Set([...R.QUEUE_WORKFLOWS, ...R.RETRY_WORKFLOWS, ".github/workflows/review-label.yml", ".github/workflows/mac-compile-pr.yml", ".github/workflows/mac-compile-pr-job.yml"]);
   required.delete(".github/workflows/repo-checks.yml");
   assert.ok(required.has(".github/workflows/u10-candidate.yml"));
   assert.ok(scriptsOf(".github/workflows/u10-candidate.yml").includes("tools/u10/package_candidate.py"));
@@ -4352,14 +4382,16 @@ test("gui-pool: a hosted PR GUI run may skip native-owner-gui only when its reco
   assert.equal(R.guiPoolState([gjob("gui-scope"), gjob("native-owner-gui (macos-latest) / native-owner-gui (macos-latest)")], { ownerSkipped: true }).state, R.FAILURE, "the owner leg alone is not the GUI leg");
 });
 
-test("hosted GUI leg disabled: the gate counts no class as skippable and reads the repository manifest that way (macrevb-1485-6)", () => {
+test("hosted GUI leg disabled in an older manifest: the gate counts no class as skippable; the repository manifest names its owner classes (macrevb-1485-6, #3053)", () => {
   assert.equal(R.ownerGuiList({ hostedGuiLeg: "disabled", packages: { a: { ownerGui: ["X"] } } }), null, "unknown ownerGui: the pair stays required");
   assert.deepEqual(R.ownerGuiList({ packages: { a: { ownerGui: ["X"] }, b: {} } }), ["X"], "switch absent: the old list");
   const real = JSON.parse(readFileSync(new URL("../../desktop/native/tools/ci/native-test-partition.json", import.meta.url), "utf8"));
-  assert.equal(R.ownerGuiList(real), null);
+  assert.deepEqual(R.ownerGuiList(real), ["D41KeychainJourneyTests", "DockAccessibilityFrameTests"]);
   const noOwner = [gjob("gui-scope"), gjob("native-hosted (macos-15) / native-hosted-gui (macos-15)"), gjob("native-owner-gui (${{ matrix.os }})", "skipped")];
   const runs = [...greenCi, guiRun("success", 50, "completed", { jobs: noOwner, guiRecord: ringRecord, guiAbsent: "none" })];
-  assert.equal(evalGui({ runs, ownerGui: R.ownerGuiList(real) }).state, R.FAILURE, "a hosted-only run no longer covers the GUI classes");
+  assert.equal(evalGui({ runs, ownerGui: R.ownerGuiList({ ...real, hostedGuiLeg: "disabled" }) }).state, R.FAILURE, "a hosted leg that ran nothing covers no GUI class");
+  assert.match(ringRecord, /DockAccessibilityFrameTests/, "this record names an owner class");
+  assert.equal(evalGui({ runs, ownerGui: R.ownerGuiList(real) }).state, R.FAILURE, "so a run without the owner leg, also a gui_pool=hosted-only one (#3053), does not cover it");
 });
 
 test("D481: a ready PR whose paths map to GUI classes waits for an exact-head PR GUI run of them", () => {
@@ -6089,7 +6121,8 @@ test("#2526: an enforced designer wake withdraws its own PR first, then serves t
 });
 
 test("#2526: in shadow a designer event makes the writes of any ordinary comment", async () => {
-  await gateReplay(async ({ replay, pulls, statuses, requests, first, group, refs, setRefs, intercept, headRun }) => {
+  await gateReplay(async ({ replay, pulls, statuses, requests, first, group, refs, setRefs, intercept, headRun, setCompiled }) => {
+    setCompiled(first);
     setRefs(refs.slice(0, 1));
     pulls[0].changed_files = 1;
     const approval = comment(`Design-conformance review\nDESIGN: pass @ ${first}\nEVIDENCE: capture/123`);
@@ -6142,7 +6175,8 @@ test("#2526: only an enforced verdict replaces GitHub's patch of the pin file wi
 });
 
 test("#2526: designer comment creation, edit and deletion refresh the PR and its live queue group", async () => {
-  await gateReplay(async ({ replay, pulls, posts, first, group, refs, setRefs, intercept, headRun }) => {
+  await gateReplay(async ({ replay, pulls, posts, first, group, refs, setRefs, intercept, headRun, setCompiled }) => {
+    setCompiled(first);
     setRefs(refs.slice(0, 1));
     pulls[0].changed_files = 1;
     const approval = comment(`Design-conformance review\nDESIGN: pass @ ${first}\nEVIDENCE: capture/123`);
@@ -6169,7 +6203,8 @@ test("#2526: designer comment creation, edit and deletion refresh the PR and its
 
 test("#2526: a designer comment edit or deletion during publication voids the head and queue group", async () => {
   for (const queued of [false, true]) {
-    await gateReplay(async ({ replay, pulls, statuses, posts, first, group, refs, setRefs, intercept, headRun }) => {
+    await gateReplay(async ({ replay, pulls, statuses, posts, first, group, refs, setRefs, intercept, headRun, setCompiled }) => {
+      setCompiled(first);
       setRefs(queued ? refs.slice(0, 1) : []);
       pulls[0].changed_files = 1;
       const approval = comment(`Design-conformance review\nDESIGN: pass @ ${first}\nEVIDENCE: capture/123`);
@@ -6980,7 +7015,8 @@ test("#2737: a hostile title cannot make a replaced wake mean another subject th
 // so the drain reads the designer's comments of every pull request it serves.
 const designed = (sha, decision = "pass") => comment(`Design-conformance review\nDESIGN: ${decision} @ ${sha}\nEVIDENCE: capture/123`);
 // PR 7 changes official art; it, its group and the group stacked on it are green, and their CI does not change after that.
-const greenDesign = ({ state, statuses, pulls, setRefs, refs, base, first, second, group, descendant }) => {
+const greenDesign = ({ state, statuses, pulls, setRefs, refs, base, first, second, group, descendant, setCompiled }) => {
+  setCompiled(first);
   setRefs(refs.slice(0, 2));
   pulls[0].changed_files = 1;
   const at = new Date().toISOString();
@@ -8279,4 +8315,33 @@ test("#2791: the trusted account's change request, approval and dismissal start 
     assert.equal(probeIf(ev(action, state, APP_BOT.login, "NONE")), true, `${state} by the App`);
   }
   assert.equal(probeIf(ev("submitted", "commented", R.TRUSTED.login, "OWNER")), false, "a comment changes nothing");
+});
+
+test("#3032: the gate script reads the mac pr build-and-test job and the reviewer App's approval of a changed proof file", async () => {
+  const APP = { login: R.REVIEWER_APP.login, id: R.REVIEWER_APP.id, type: "Bot" };
+  for (const proof of [false, true]) {
+    await gateReplay(async ({ replay, posts, statuses, intercept, setCompiled, first }) => {
+      setCompiled(first);
+      let conclusion = "failure", reviews = [];
+      const mac = run(R.MAC_PR_WORKFLOW, "success", 9000, "completed", { head_sha: first, run_attempt: 1, display_title: `mac pr #7 @ ${first}` });
+      intercept((path, query) => {
+        if (path === "/actions/runs" && query.get("head_sha") === first) return { workflow_runs: [run(R.ANCHOR_WORKFLOW, "success", 20, "completed", { head_sha: first }), mac] };
+        if (path === "/actions/runs/9000/attempts/1/jobs") return { total_count: 1, jobs: [{ id: 1, run_id: 9000, head_sha: first, name: "mac / build", status: "completed", conclusion, run_attempt: 1, steps: [{ name: "Build", conclusion: "success" }] }] };
+        if (path === "/issues/7/comments") return [{ ...comment(v("merge", first, "macrev2")), created_at: "2026-11-04T00:00:00Z" }];
+        if (path === "/pulls/7/reviews") return reviews;
+        if (path.startsWith("/compare/") && path.endsWith(`...${first}`)) return { files: [file(proof ? "scripts/mac-compile/run.sh" : "desktop/native/Package.swift", { patch: "@@ -1 +1 @@\n-a\n+b" })] };
+      });
+      const judged = async () => {
+        const result = await replay();
+        assert.equal(result.code, 0, result.out);
+        return `${posts.get(first)} ${statuses.get(first)?.description}`;
+      };
+      assert.match(await judged(), /^failure .*mac build and tests failure at this head/);
+      conclusion = "success";
+      if (!proof) return assert.match(await judged(), /^success /);
+      assert.match(await judged(), /^pending .*needs the reviewer App's approval of this head/);
+      reviews = [{ id: 1, user: APP, state: "APPROVED", commit_id: first, submitted_at: "2026-11-04T01:00:00Z", body: `CODEX-TRANSLATOR: ${"f".repeat(64)}` }];
+      assert.match(await judged(), /^success /);
+    });
+  }
 });

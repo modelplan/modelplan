@@ -63,8 +63,8 @@ async function open(page, data, look) {
   await page.evaluate(() => document.fonts.ready.then(() => 0));
 }
 const words = {
-  en: { one: 'Allow history: Claude Code', two: 'Allow history: Codex, Claude Code', three: 'Allow history: 3 tools', six: 'Allow history: antigravity' },
-  'zh-CN': { one: '历史待授权：Claude Code', two: '历史待授权：Codex、Claude Code', three: '历史待授权：3 个工具', six: '历史待授权：antigravity' },
+  en: { one: 'Allow history: Claude Code', two: 'Allow history: Codex, Claude Code', three: 'Allow history: 3 tools', threeWide: 'Allow history: Claude Code, antigravity, copilot', six: 'Allow history: antigravity' },
+  'zh-CN': { one: '历史待授权：Claude Code', two: '历史待授权：Codex、Claude Code', three: '历史待授权：3 个工具', threeWide: '历史待授权：Claude Code、antigravity、copilot', six: '历史待授权：antigravity' },
 };
 /** The names as drawn: their own width, the room of their line, and what covers their middle. */
 const drawn = names => names.evaluate(node => {
@@ -89,12 +89,16 @@ for (const [locale, text] of Object.entries(words)) {
           expect(await drawn(names), label).toMatchObject({ seen: true });
         }
         await page.keyboard.press('Meta+3');
-        const more = page.locator('[data-role=te-where-more]');
-        await expect(more).toHaveClass(/te-where-more-narrow/);
-        await expect(more.locator('[data-role=te-history-waiting]')).toHaveText(want);
-        const where = await drawn(more.locator('[data-role=te-history-waiting]'));
+        // #2501: four rows leave the list no room for a name, so the waiting tools stand under the projects, inside the glass.
+        const line = page.locator('[data-role=te-where-waiting]');
+        // The line is the glass wide, so three names that Models has to count are still written whole here.
+        await expect(line.locator('[data-role=te-history-waiting]')).toHaveText(want === text.three ? text.threeWide : want);
+        const where = await drawn(line.locator('[data-role=te-history-waiting]'));
         expect(where.cut, want + ' Where').toBeLessThanOrEqual(0);
         expect(where.seen, want + ' Where').toBe(true);
+        const [own, glass, last] = await Promise.all([line, page.locator('[data-role=te-screen]'), page.locator('.te-where-projects li').last()].map(part => part.boundingBox()));
+        expect(own.y, want + ' Where below the projects').toBeGreaterThanOrEqual(last.y + last.height);
+        expect(own.y + own.height, want + ' Where inside the glass').toBeLessThanOrEqual(glass.y + glass.height);
       } finally { await page.close(); }
     }
   });
@@ -121,6 +125,42 @@ for (const [locale, text] of Object.entries(words)) {
           expect(at.slots, label).toBeGreaterThan(0);
           expect(Math.abs(at.left - 138), label + ' left ' + at.left).toBeLessThanOrEqual(1);
         }
+      } finally { await page.close(); }
+    }
+  });
+
+  test('#2991 the line under the Usage chart names the tools left out of the total and never cuts a name: ' + locale, async ({ browser }) => {
+    const en = locale === 'en', name = id => en ? 'Not counted: ' + id : '未计入：' + id;
+    for (const [states, want] of [
+      [{ antigravity: 'not_counted' }, name('antigravity')],
+      // One name too long for the line gives way to its number as well; the title keeps it.
+      [{ antigravity: 'not_counted', long: ' with a very long name that is much too long for the line under the chart' }, en ? 'Not counted: 1 tool' : '未计入：1 个工具'],
+      [{ antigravity: 'not_counted', grok: 'not_counted' }, name(en ? 'grok, antigravity' : 'grok、antigravity')],
+      // Two long names do not fit beside each other; their number does.
+      [{ antigravity: 'not_counted', grok: 'not_counted', long: ' with a very long name of its own' }, en ? 'Not counted: 2 tools' : '未计入：2 个工具'],
+      [{ antigravity: 'consent_required', grok: 'not_counted' }, (en ? 'Allow history: antigravity' : '历史待授权：antigravity') + ' · ' + name('grok')],
+    ]) for (const peak of [true, false]) {
+      const page = await browser.newPage({ timezoneId: 'UTC', viewport: { width: 580, height: 528 } });
+      try {
+        const data = sixData(peak), { long, ...tools } = states;
+        data.history.providerHistory = Object.entries(tools).map(([tool, availability]) => ({ tool, availability }));
+        // A tool that the totals leave out has no figure.
+        data.history.subscriptions = data.history.subscriptions.filter(entry => !tools[entry.sources[0].source]);
+        if (long) for (const row of data.projection.rows) if (tools[row.id]) row.name = { en: row.id + long, zh: row.id + long };
+        await open(page, data, { locale });
+        await page.keyboard.press('Meta+2');
+        await page.locator('[data-role=te-range-key]').nth(2).click();
+        const line = page.locator('[data-role=te-usage-waiting]');
+        await expect(line).toHaveText(want);
+        const full = Object.keys(tools).filter(id => tools[id] === 'not_counted').map(id => data.projection.rows.find(row => row.id === id).name.en);
+        await expect(line.locator('[data-role=te-usage-not-counted]')).toHaveAttribute('title', name(full.sort((a, b) => b.localeCompare(a)).join(en ? ', ' : '、')));
+        const at = await line.evaluate(node => {
+          const box = node.getBoundingClientRect(), glass = document.querySelector('[data-role=te-screen]').getBoundingClientRect();
+          const meets = other => { const b = other.getBoundingClientRect(); return b.width && b.height && b.left < box.right && b.right > box.left && b.top < box.bottom && b.bottom > box.top; };
+          return { cut: node.scrollWidth - node.clientWidth, inside: box.top >= glass.top && box.bottom <= glass.bottom && box.right <= glass.right,
+            covers: [...document.querySelectorAll('[data-role=te-usage-bar], .te-usage-slot > span, .te-usage-peak, [data-role=te-usage-rows] [role=row]')].filter(meets).length };
+        });
+        expect(at, want).toEqual({ cut: 0, inside: true, covers: 0 });
       } finally { await page.close(); }
     }
   });

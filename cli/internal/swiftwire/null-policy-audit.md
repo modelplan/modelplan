@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Optional wire null audit
 
-This inventory covers the 90 optional/nullable fields reachable from the production
+This inventory covers the 96 optional/nullable fields reachable from the production
 wire roots, including shared rows. It audits the consumer, not just Go's pointer
 representation. `null` tags describe the field's state model; required-key and
 outcome/authorization constraints apply separately. In particular, a required
@@ -45,7 +45,7 @@ schema/Swift rule before the operation can be consumed; rejected input leaves th
 operation available for a valid result. AccessToken is therefore forbidden-null.
 No credential content is logged or included in assertion messages.
 
-## Outputs (72 fields)
+## Outputs (78 fields)
 
 Evidence references name the producer and the production decoder consuming each
 field. `coalesced` means no third state is exposed: absence/null both produce the
@@ -73,6 +73,12 @@ containers and failure ID retain their required-key checks.
 | RowsProjection.Forecasts | forbidden | Omission means not negotiated; explicit null is rejected. |
 | RowsProjection.PublicationState | forbidden | The rows producer supplies the same negotiated cache status as cockpit details. Omission means the status is unavailable or was not negotiated. The generated rows decoder rejects explicit null, preserves future strings as `.unknown`, and drops a malformed non-string value so valid rows survive. A missing or unknown status supplies no evidence that the cache is current. |
 | RowsProjection.Unread | forbidden | Omission means not negotiated. A negotiated empty set contains `records: []`. |
+| RowsProjection.DesktopNotices | forbidden | Omission means the client did not negotiate `desktopNoticesV1` or has not sent `desktopNotices/configure`. A configured empty set (`[]`) cancels every earlier notice; explicit null is rejected. |
+| DesktopNotice.WindowID | forbidden | `desktopNoticeCandidates`: the extra-reset card ID or the quota window ID; omitted for a stale-data notice, which concerns the whole subscription. |
+| DesktopNotice.ExpiresAt | forbidden | `desktopNoticeCandidates`, `add`: the end of the notice's eligibility; omitted when the notice has no end. |
+| DesktopNotice.UsedPercent | forbidden | `desktopNoticeCandidates`: present only for forecast notices, from the shared pace rule. |
+| DesktopNotice.DaysBegun | forbidden | `desktopNoticeCandidates`: present only for weekly forecast notices. |
+| DesktopNotice.RunsOutAt | forbidden | `desktopNoticeCandidates`: present only for forecast notices with a trusted run-out time. |
 | CockpitCycleShare.Model | coalesced | Null means no verified publication ID; the local string never crosses. |
 | CockpitCycleShare.Effort | coalesced | Null means an unknown or default effort. |
 | CockpitForecast.RunsOutAt | coalesced | Null means no run-out before the reset is forecast; it is never a past or invented moment. |
@@ -164,6 +170,7 @@ containers and failure ID retain their required-key checks.
 | rows.Credits.DisplayUntil | forbidden | Same projection (Q1), `creditsDisplayUntil`: the balance's own retention ceiling, independent of every window; absent when unknown. |
 | rows.Account.NextChangeAt | forbidden | Same projection (Q1), `accountNextChange`: the earliest clock-only change of anything the account shows; the client asks for a new snapshot then. Absent when none is scheduled. |
 | rows.Row.QuotaDisplay | forbidden | [quota_display.go](../rows/quota_display.go), `attachQuotaDisplays` (Q2): the verdict of a row with no account; absent when the row has accounts, and without `quotaDisplayV1`. |
+| rows.Row.LocalUsage | forbidden | [history_state.go](../localusage/history_state.go), `UsageState` (#2991): absent for a tool whose figures come from the history ledgers, and without `localUsageV1`. Null is refused. |
 | rows.Account.QuotaDisplay | forbidden | Same projection (Q2): the account's verdict timeline, never empty; absent only without `quotaDisplayV1`. Null is refused. |
 | rows.Account.WidgetRefill | forbidden | [widget_refill.go](../appserver/widget_refill.go), `widgetRefills.apply` (P2-48): one confirmed refill of the shown window, a one-shot cue keyed by its observation time; absent without `widgetRefillV1` and whenever nothing was confirmed. Null is refused; a malformed cue is dropped and the bar is updated directly. |
 | rows.WidgetRefill.FromEmpty | forbidden | [widget_refill.go](../appserver/widget_refill.go): present only when the shown window reset and the display moved to another window. Omission means the fill starts from the bar as drawn; null is refused; a malformed value reads as absent. |

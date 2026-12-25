@@ -20,6 +20,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/digest"
+	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/logindex"
 	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/quota"
@@ -153,7 +154,7 @@ func NewSharedBackend(config SharedConfig) (*SharedBackend, error) {
 	return b, nil
 }
 func (b *SharedBackend) Capabilities() []string {
-	caps := []string{"rows", "consent", "credentials", "diagnostics", "refreshDecisionsV1", CapabilityWindowSources, CapabilityCockpitDetailsV1, CapabilityAccountTodayV1, CapabilityCockpitForecastV1, CapabilityForecastProducerV1, CapabilityCockpitHistoryV1, CapabilityCockpitModelsV1, CapabilityCockpitSessionsV1, CapabilityCockpitPeaksV1, CapabilityCockpitPeakCalendarV1, CapabilityCockpitPublicationStateV1, CapabilityCockpitVisibleScopeV1, CapabilityAPIAccountsV1, CapabilityWindowDeadlinesV1, CapabilityQuotaDisplayV1, CapabilityWidgetRefillV1, CapabilityWindowExpiryV1, CapabilityCredentialRecoveryV1}
+	caps := []string{"rows", "consent", "credentials", "diagnostics", "refreshDecisionsV1", CapabilityWindowSources, CapabilityCockpitDetailsV1, CapabilityAccountTodayV1, CapabilityCockpitForecastV1, CapabilityForecastProducerV1, CapabilityCockpitHistoryV1, CapabilityCockpitModelsV1, CapabilityCockpitSessionsV1, CapabilityCockpitPeaksV1, CapabilityCockpitPeakCalendarV1, CapabilityCockpitPublicationStateV1, CapabilityCockpitVisibleScopeV1, CapabilityAPIAccountsV1, CapabilityWindowDeadlinesV1, CapabilityQuotaDisplayV1, CapabilityWidgetRefillV1, CapabilityWindowExpiryV1, CapabilityLocalUsageV1, CapabilityCredentialRecoveryV1}
 	if b.config.ResetPublication != nil {
 		caps = append(caps, CapabilityResetEvents, CapabilityResetEventLinksV1)
 	}
@@ -379,10 +380,20 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 				// b8-owner-37/38: ZCode's own sign-in is the route and waits for its permission or Keychain
 				// choice, or ZCode keeps nothing readable. "No key" is not the cause there: as a veto it hid
 				// that state behind "No GLM key found" and the key form. The source's fixed cause stands.
-				if selected.Provider == "zai" && selected.Blocked == "no-key" && quota.ZCodeSignInIsTheCause(p) {
-					continue
+				// #3081: nor is it the cause when a file GLM could be read from is refused because of a link.
+				// A sign-in that still waits for its permission or Keychain choice keeps its own cause, and
+				// a subscription read before keeps its retained reading beside the skipped route's cause.
+				veto := selected.Blocked
+				if selected.Provider == "zai" && veto == "no-key" {
+					signIn := quota.ZCodeSignInIsTheCause(p)
+					waits := p.ZCodeLoginConsent || p.ZCodeLoginDenied || p.ZCodeKeychainPending != ""
+					if p.ZaiSourceLinked && !waits && !(signIn && in.ZaiSubscriptionEstablished) {
+						veto = "file-linked"
+					} else if signIn {
+						continue
+					}
 				}
-				in.Admissions = append(in.Admissions, rows.Admission{ToolID: selected.Provider, Veto: selected.Blocked})
+				in.Admissions = append(in.Admissions, rows.Admission{ToolID: selected.Provider, Veto: veto})
 			}
 		}
 	}
@@ -526,6 +537,11 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 	var todayDeadline time.Time
 	if !changed {
 		b.populateRefreshDeadlines(&projection, p, admission, scopes, in.Now)
+		for i := range projection.Rows {
+			if row := &projection.Rows[i]; row.Kind == rows.KindTool {
+				row.LocalUsage = localusage.UsageState(p.Cache, row.ID, scopes, admission, in.Now)
+			}
+		}
 		perf := b.perfMemo.Read(p.Cache, admission, in.Now)
 		if perf.OK && !perf.Ledger.Since.IsZero() {
 			attachAccountToday(&projection, report.Accounts, perf)

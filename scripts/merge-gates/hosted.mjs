@@ -20,6 +20,9 @@
 //  4. No job may depend on a table job (tests/merge-gates-hosted.test.mjs reads main's workflows): a required job
 //     that waited for a hosted leg could otherwise be not yet created when its run is judged.
 
+// Here, not in rules.mjs, so that hosted-retry.mjs can name it without an import cycle; rules.mjs exports it on.
+export const MAC_PR_WORKFLOW = ".github/workflows/mac-compile-pr.yml";
+
 export const HOSTED_RUNNER_GROUP = "GitHub Actions";
 
 // Every GitHub-hosted macOS job that PRs or merge groups start, by workflow and display name (as the jobs and
@@ -92,14 +95,12 @@ export const TRAIN_OWN_LEGS = Object.freeze([
 // this closed list, each with the reason neither Linux nor the main train can prove it before the merge. A new Mac job on a
 // pull_request that is in neither fails tests/merge-gates-hosted.test.mjs; add it to the table (or TRAIN_OWN_LEGS) first.
 export const PR_MAC_EXCEPTIONS = Object.freeze([
-  { workflow: ".github/workflows/desktop.yml", key: "native-headless",
-    why: "runs the app-integration tests against AppKit in a PR that changes Mac code (pr-scope); Linux has no AppKit and the train runs it only after the merge" },
+  { workflow: ".github/workflows/mac-compile-pr.yml", key: "mac",
+    why: "the one Mac job of a pull request head (#3032): it compiles, runs the app-integration tests against AppKit and captures the declared windows of the exact head; Linux has no AppKit" },
   { workflow: ".github/workflows/mac-compile-runner-smoke.yml", key: "smoke",
     why: "exercises the PR's own copy of scripts/mac-compile/run.sh; the compile Macs run main's trusted copy, so neither Linux nor the train sees an edit of it" },
   { workflow: ".github/workflows/macos-updater-compile.yml", key: "compile",
     why: "compiles the MODELPLAN_SPARKLE=1 updater path that no other workflow builds; only a PR touching those files starts it" },
-  { workflow: ".github/workflows/design-captures.yml", key: "design-captures",
-    why: "captures the exact head of a ready PR, or of a draft labelled pictures (#3044), through AppKit and ScreenCaptureKit on hosted macOS; the images support pre-merge design review" },
 ]);
 
 // A path that can change job names, runner labels or needs: edges. Any workflow, not only the table's: reusable

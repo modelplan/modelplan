@@ -45,9 +45,8 @@ export function select(c: TE, index: number) {
   const position = c.page * PAGE_SIZE + index;
   if (c.root.dataset.tourStep !== undefined && c.rows[position]?.consent) return;
   if (c.rows.every(row => row.consent)) {
-    if (c.managedSubscriptions) return;
     const tool = pendingTools(c)[position];
-    if (tool) c.act('consent-review:' + tool.id);
+    if (tool) c.act('consent-disclosure:' + tool.id);
     return;
   }
   const row = c.rows[position];
@@ -55,7 +54,7 @@ export function select(c: TE, index: number) {
   if (row.consent) { c.act('consent-review:' + row.row.id); return; }
   c.scope = row.id;
   if (c.root.dataset.tourStep === undefined) c.actions.action('scopeSelect', c.scope);
-  c.preview = null; c.more = false; c.alerts = false; c.modelID = ''; resetTape(c);
+  c.preview = null; c.more = false; c.alerts = false; resetTape(c);
   c.refresh();
 }
 export const dialModel = (c: TE) => c.models.find(entry => entry.model.id === c.modelID);
@@ -63,6 +62,7 @@ export const dialModel = (c: TE) => c.models.find(entry => entry.model.id === c.
 function previewEffort(c: TE, key: ModelKey | undefined, effort: string) {
   if (!key?.ladder?.efforts.includes(effort) || effort === (c.preview ?? key.base)) return;
   if (c.tapeDrag) return;
+  c.entryUntil = 0;
   c.clearModelComparison?.();
   if (c.tapeOffset) resetTape(c, true);
   // The native knob gives its own haptic.
@@ -96,11 +96,13 @@ export function allowsAction(c: TE, action: string | undefined, button?: HTMLEle
   return !owner || owner === 'alerts' &&
     (action === 'alerts' || action === 'reminder-retry' || action === 'reminder-settings' ||
       !c.glance && action !== undefined &&
-        (/^(?:[0-3]|all|next|page[0-3]|model3|quota-gap|chart-model:\d+)$/.test(action) || action.startsWith('consent-review:')));
+        (/^(?:[0-3]|all|next|page[0-3]|model3|quota-gap|chart-model:\d+)$/.test(action) ||
+          action.startsWith('consent-review:') || action.startsWith('consent-disclosure:')));
 }
 
 export function act(c: TE, action: string, button?: HTMLButtonElement) {
   if (!allowsAction(c, action, button)) return;
+  c.entryUntil = 0;
   const disabledKey = !c.glance && (action === 'next' ? c.get<HTMLButtonElement>('te-next') :
     /^[0-3]$/.test(action) ? c.subKeys[Number(action)] :
     /^model[0-3]$/.test(action) ? c.modelButtons[Number(action.slice(5))] : undefined);
@@ -120,6 +122,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     if (c.screenPage !== 0 && c.scope !== previous && !c.scope.startsWith('consent:')) wipePage(c, before);
     return;
   }
+  const disclosure = action.startsWith('consent-disclosure:');
   const previousPage = c.screenPage, previousScope = c.scope, previousRange = c.range, previousWireframe = c.pages.models.wireframe;
   if (action === 'close') {
     if (c.root.dataset.tourStep === undefined) moveForm(c, false);
@@ -135,7 +138,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     if (action === 'next') c.gap = null; else resetTape(c);
     c.scope = 'all';
     if (!c.glance && c.root.dataset.tourStep === undefined) c.actions.action('scopeSelect', 'all');
-    c.preview = null; c.more = false; c.alerts = false; c.modelID = '';
+    c.preview = null; c.more = false; c.alerts = false;
     if (action === 'next') {
       const count = c.rows.every(row => row.consent) ? pendingTools(c).length : c.rows.length;
       c.page = (c.page + 1) % Math.max(1, Math.ceil(count / PAGE_SIZE));
@@ -179,15 +182,12 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     if (tool && c.detected.some(item => item.id === tool && item.detected)) c.actions.action('openSettingsRow', tool);
     else c.actions.action('openSettingsSubscriptions');
   }
-  else if (action.startsWith('consent-settings:')) {
-    const id = action.slice('consent-settings:'.length);
-    if (!c.glance && c.scope === 'all' && pendingTools(c).some(tool => tool.id === id)) c.actions.action('openSettingsRow', id);
-  }
-  else if (action.startsWith('consent-review:')) {
-    const id = action.slice('consent-review:'.length);
+  else if (disclosure || action.startsWith('consent-review:')) {
+    const id = action.slice(action.indexOf(':') + 1);
     if (!pendingTools(c).some(tool => tool.id === id)) return;
-    if (c.managedSubscriptions) { c.actions.action('openSettingsRow', id); return; }
+    if (c.managedSubscriptions && !disclosure) { c.actions.action('openSettingsRow', id); return; }
     c.scope = 'consent:' + id;
+    c.consentFromKey = disclosure;
     // Entering a disclosure puts focus on its heading below.
     c.alertsOpener = undefined;
     resetTape(c); c.preview = null; c.more = false; c.alerts = false; c.modelID = '';
@@ -200,7 +200,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     const tool = consentTool(c);
     if (tool && tool.id === button?.dataset.tool) c.actions.action('glanceConsent', tool.id);
   }
-  else if (action === 'consent' && !c.glance) {
+  else if (action === 'consent' && !c.glance && !c.managedSubscriptions) {
     const tool = consentTool(c);
     const sources = button?.dataset.sources;
     if (tool && tool.id === button?.dataset.tool && sources && sources === consentSources(c, tool.id).join(',')) {
@@ -233,12 +233,14 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   }
   else if (action.startsWith('chart-model:')) {
     const entry = c.chartModels[Number(action.slice('chart-model:'.length))];
-    if (entry) { c.modelID = entry.model.id; c.alerts = false; c.more = false; c.preview = null; }
+    if (entry) { c.modelID = c.pickedModelID = entry.model.id; c.alerts = false; c.more = false; c.preview = null; }
   }
   else if (/^model[0-2]$/.test(action) || action.startsWith('extra:')) {
     const entry = c.models[action.startsWith('extra:') ? 3 + Number(action.slice(6)) : Number(action.slice(5))];
-    if (entry) { c.modelID = entry.model.id; c.more = false; c.preview = null; }
+    if (entry) { c.modelID = c.pickedModelID = entry.model.id; c.more = false; c.preview = null; }
   }
+  // #2119: opening Models makes an automatic choice again.
+  if (c.screenPage === 3 && previousPage !== 3 && !c.pickedModelID) c.modelID = '';
   keepTape(c);
   const before = snapshotGlass(c, action === 'next');
   c.refresh();
@@ -250,11 +252,14 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     c.screen.dataset.consent !== 'true'))) wipePage(c, before, action === 'next');
   if (action === 'alerts' && !c.alerts) {
     focusElement(c, c.get('te-alert'));
-  } else if (action.startsWith('consent-review:')) {
+  } else if (disclosure || action.startsWith('consent-review:')) {
     focusElement(c, c.lower.querySelector<HTMLElement>('[data-role=consent-title]'));
   } else if (dismissed) {
-    const link = '[data-act="consent-review:' + CSS.escape(dismissed.id) + '"]';
-    focusElement(c, c.top.querySelector<HTMLElement>(link) ?? c.get('te-all'));
+    const id = CSS.escape(dismissed.id);
+    const link = `[data-act="consent-review:${id}"], [data-act="consent-disclosure:${id}"]`;
+    // Back to the control that opened it: a row link opens Settings for managed subscriptions, so it must not inherit a key's focus.
+    const key = c.consentFromKey ? c.lower.querySelector<HTMLElement>('[data-act^="consent-disclosure:"]') : null;
+    focusElement(c, key ?? c.top.querySelector<HTMLElement>(link) ?? c.get('te-all'));
   }
 }
 
@@ -357,7 +362,7 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
       const primary = c.lower.querySelector<HTMLButtonElement>('[data-primary]');
       if (!primary?.dataset.act) return;
       if (!c.alerts && c.screen.dataset.consent === 'true' &&
-        primary.dataset.act !== 'subscriptions' && !primary.dataset.act.startsWith('consent-settings:')) return;
+        primary.dataset.act !== 'subscriptions' && !primary.dataset.act.startsWith('consent-disclosure:')) return;
       c.act(primary.dataset.act);
     }
   } else if (target.closest('[data-role=te-dial],[data-role=te-detent-key]') &&

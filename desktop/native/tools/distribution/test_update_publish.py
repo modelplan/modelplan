@@ -214,6 +214,42 @@ class CheckUpload(unittest.TestCase):
         with self.assertRaisesRegex(publish.PublishError, 'first-publication'):
             self.check(out, approved)
 
+    def test_3059_a_build_not_higher_than_the_channels_published_one_is_refused(self):
+        def check(build, channel):
+            return publish.check_build(build, channel, self.host.get, feed=FEED)
+        self.assertIsNone(check(1, 'beta'))  # Nothing published yet; check-upload still asks for --first-publication.
+        self.publish(*self.draft(10, 'stable'), first=('appcast.xml', 'appcast-beta.xml'))
+        self.publish(*self.draft(30, 'beta'))
+        for build, channel, newest in ((29, 'beta', 30), (30, 'beta', 30), (9, 'stable', 10), (10, 'stable', 10)):
+            with self.subTest(build=build, channel=channel), \
+                    self.assertRaisesRegex(publish.PublishError, f'build {build} is not higher than build {newest}'):
+                check(build, channel)
+        # Numbers, not text: 100 follows 30. A stable release may trail the live beta, as check-upload allows (#2817).
+        self.assertEqual((check(31, 'beta'), check(100, 'beta'), check(11, 'stable'), check(30, 'stable')), ('30', '30', '10', '10'))
+        self.host[BETA_FEED] = b'<rss/>'
+        with self.assertRaisesRegex(publish.PublishError, 'not a valid feed'):
+            check(100, 'beta')
+        for build in ('', '-1', 'x'):
+            with self.subTest(build=build), self.assertRaises((publish.PublishError, ValueError)):
+                check(build, 'stable')
+
+    def test_3059_the_check_build_command_reads_the_public_feed_and_an_unreadable_one_refuses(self):
+        import contextlib
+        original = publish.fetch_public; self.addCleanup(setattr, publish, 'fetch_public', original)
+        self.publish(*self.draft(30, 'beta'), first=('appcast-beta.xml',))
+        publish.fetch_public = self.host.get
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            publish.main(['check-build', '--build', '31', '--channel', 'beta'])
+        self.assertIn('higher than the published build 30', out.getvalue())
+        with self.assertRaisesRegex(publish.PublishError, 'not higher'):
+            publish.main(['check-build', '--build', '30', '--channel', 'beta'])
+
+        def down(url):
+            raise publish.PublishError(f'{url} could not be read (URLError)')
+        publish.fetch_public = down
+        with self.assertRaisesRegex(publish.PublishError, 'could not be read'):
+            publish.main(['check-build', '--build', '31', '--channel', 'beta'])
+
     def test_d770_the_stable_feed_never_offers_an_open_cockpit_build(self):
         """D770: only the beta channel package opens the cockpit entry; check-upload reads the approved archive's own
         Info.plist and refuses a stable release (appcast.xml) unless the entry is closed."""

@@ -43,10 +43,7 @@ import QuartzCore
 
     override func draw(_ dirtyRect: NSRect) {
         // Match the page's header and the two-point margin around its screen.
-        let keys: [CGRect] = [
-            CGRect(x: 196, y: 20, width: 76, height: 24),
-            CGRect(x: 280, y: 20, width: 76, height: 24),
-        ]
+        let keys = TEGlanceGeometry.keys
         let glass = CGRect(x: 10, y: 50, width: bounds.width - 20, height: bounds.height - 60)
         // The signed Glance body is taller than the square frozen material reference.
         if usesMaterial, let image = plate.image(size: bounds.size, radius: TEGlanceGeometry.cornerRadius, dark: finish == .black,
@@ -73,6 +70,7 @@ import QuartzCore
     func willShow(offersDeck: Bool, ready: @escaping @MainActor () -> Void)
     /// Glance went away (closed or handed to the Deck): the page forgets what it showed.
     func didHide()
+    func applySettings(_ value: SettingsApplication)
     /// The page's own entry actions (its 展开 / 到完整面板 key, its last Esc, ⌘W) go here: the entry state machine.
     var route: ((TEEntry) -> Void)? { get set }
     /// The app has a Glance (the TE skin): keep a loaded page for it.
@@ -81,6 +79,7 @@ import QuartzCore
 
 extension TEGlanceContent {
     func finishDidChange() {}
+    func applySettings(_ value: SettingsApplication) {}
 }
 
 /// Glance (速览): only draws and moves. Whether it shows is decided by `TEEntryCoordinator`; every press that should
@@ -100,6 +99,16 @@ extension TEGlanceContent {
         /// Calls `changed` whenever macOS switches between light and dark; the returned token keeps the watch alive.
         var observeSystemAppearance: @MainActor (@escaping @MainActor () -> Void) -> Any? = { changed in
             NSApplication.shared.observe(\.effectiveAppearance, options: [.new]) { _, _ in Task { @MainActor in changed() } }
+        }
+        /// #3054: the step that brings the app now in front there again; nil while ModelPlan itself is in front.
+        var otherAppInFront: @MainActor () -> (@MainActor () -> Void)? = {
+            guard let front = NSWorkspace.shared.frontmostApplication,
+                  front.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return nil }
+            return { front.activate() }
+        }
+        /// #3054: ModelPlan is in front with no window that takes keys. A window of its own the user went to keeps them.
+        var holdsKeyboardIdle: @MainActor () -> Bool = {
+            NSApplication.shared.isActive && NSApplication.shared.keyWindow == nil
         }
     }
     enum Phase: Equatable { case hidden, opening, open, closing }
@@ -135,6 +144,8 @@ extension TEGlanceContent {
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var drag: (start: CGPoint, dy: CGFloat, lifted: Bool)?
     private var appearanceWatch: Any?
+    /// #3054: brings back the app that had the keyboard when the Glance opened.
+    private var giveKeyboardBack: (@MainActor () -> Void)?
 
     init(environment: Environment) { self.environment = environment }
 
@@ -154,6 +165,8 @@ extension TEGlanceContent {
         if panel.frame != place.frame { panel.setFrame(place.frame, display: false) }
         if from == 0 { setPresentation(progress: 0) }
         mountContent()
+        // Opened again during its own close: the app found then still counts, unless another one is in front by now.
+        if let app = environment.otherAppInFront() { giveKeyboardBack = app } else if phase == .hidden { giveKeyboardBack = nil }
         panel.makeKeyAndOrderFront(nil)
         if let page = content?.view, page.superview === contentHost { panel.makeFirstResponder(page) }
         startWatching()
@@ -210,7 +223,20 @@ extension TEGlanceContent {
         animate(opening: false, from: currentProgress())
     }
 
+    func closeAtOnce() {
+        guard phase != .hidden else { return }
+        vanish()
+        returnKeyboard()
+        onClosed?()
+    }
+
     func handOffToDeck() {
+        vanish()
+        giveKeyboardBack = nil    // the Deck takes the keyboard
+    }
+
+    /// Off the screen without a movement; whatever still ran (an open, a close, a pull, the wait for the page) is void.
+    private func vanish() {
         let wasShown = phase != .hidden
         waitingForContent = nil
         stopWatching()
@@ -220,6 +246,15 @@ extension TEGlanceContent {
         panel?.orderOut(nil)
         setPresentation(progress: 0)
         if wasShown { content?.didHide() }
+    }
+
+    /// The panel never activates ModelPlan, so macOS hands the keys back by itself when it goes. Only when ModelPlan came to
+    /// the front meanwhile and has no window for the keys does the app that had them need this step. An app the user pressed
+    /// to close the Glance is in front already and stays there.
+    private func returnKeyboard() {
+        let back = giveKeyboardBack
+        giveKeyboardBack = nil
+        if environment.holdsKeyboardIdle() { back?() }
     }
 
     /// The presentation's progress (opacity), for an interrupted move.
@@ -286,6 +321,7 @@ extension TEGlanceContent {
             phase = .hidden
             panel?.orderOut(nil)
             content?.didHide()
+            returnKeyboard()
             onClosed?()
         case .hidden, .open: break
         }
@@ -336,11 +372,12 @@ extension TEGlanceContent {
                 let back = CABasicAnimation(keyPath: "sublayerTransform")
                 back.fromValue = NSValue(caTransform3D: (layer.presentation() ?? layer).sublayerTransform)
                 back.toValue = NSValue(caTransform3D: transform(scale: 1))
-                back.duration = environment.reduceMotion() ? 0 : Self.springBackSeconds * slowFactor
+                back.duration = Self.springBackSeconds * slowFactor
                 back.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
                 CATransaction.begin(); CATransaction.setDisableActions(true)
                 layer.sublayerTransform = transform(scale: 1)
-                layer.add(back, forKey: "te.glance.spring")
+                // Reduce Motion: no animation at all. One of 0 seconds would run for Core Animation's default 0.25.
+                if !environment.reduceMotion() { layer.add(back, forKey: "te.glance.spring") }
                 CATransaction.commit()
             }
             return true

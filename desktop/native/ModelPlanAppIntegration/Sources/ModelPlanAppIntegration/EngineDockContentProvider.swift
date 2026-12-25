@@ -563,6 +563,16 @@ public enum EngineDeadlineFacts {
                 runOutTimes: runOutTimes(member, forecasts: value.forecasts, now: context.now),
                 fullWindowIDs: fullWindowIDs(member, forecasts: value.forecasts))
             presentation.expiryTimes=expiries
+            presentation.mayRunOverWindowIDs = Set(account.windows.filter { $0.full == true }.map(\.id))
+            presentation.lastingWindowIDs = lastingWindowIDs(member, forecasts: value.forecasts, now: context.now)
+            presentation.payAsYouGo = account.kind == .api
+            if account.kind == .api, member.isStable, let ref = member.subscriptionRef, member.id == ref,
+               let figures = todayFigures?(ref), figures.tokens > 0 {
+                presentation.paidToday = figures.cost
+            }
+            if account.valueState == .current, let refill = account.widgetRefill, let at = date(refill.at) {
+                presentation.widgetRefill = TEWidgetRefillFact(windowID: refill.windowId, at: at, fromEmpty: refill.fromEmpty ?? false)
+            }
             let memberPeaks=EngineDockPeaks.forMember(rowID:member.rowID,wire:wirePeaks)
             presentation.peaks=memberPeaks.windows
             // b8-owner-65: every announced official reset of this member with a scheduled time, news or not (one post can
@@ -570,6 +580,7 @@ public enum EngineDeadlineFacts {
             let confirmedIDs = Set(memberEvents.filter { $0.status == "confirmed" }.compactMap(\.confirms))
             presentation.officialResets = Self.nextOfficialResets(memberEvents, excluding: confirmedIDs, cardOnly: cardOnlyEventID)
             presentation.hasPeakRules = memberPeaks.hasRules
+            presentation.needsUser = DockCellMustAct.needsUser(codes: ladderCodes, tool: row.id)
             reasons[member.id] = presentation
             if needsKeychain { reasons[member.id]?.actionLabel = english ? "Allow reading" : "允许读取" }
             // DOCK-3.8-53 (WP-15; was D87 slice 9's Settings link): any other named cause offers one more read.
@@ -703,6 +714,20 @@ public enum EngineDeadlineFacts {
             result[window.id] = min(result[window.id] ?? runsOut, runsOut)
         }
         return result
+    }
+    /// The producer's forecast for a current window that reaches its reset: a safe pace with no run-out moment. A window
+    /// the producer cannot judge has no forecast, so it is never in this set.
+    private func lastingWindowIDs(_ member: EngineAccountMember, forecasts: [WireCockpitForecast], now: Date) -> Set<String> {
+        guard let ref = member.subscriptionRef, member.isStable, member.id == ref, member.account.valueState == .current,
+              member.row.consent == .allowed || member.row.consent == .implicit || member.row.consent == .notRequired else { return [] }
+        var safe = Set<String>(), unsafe = Set<String>()
+        for forecast in forecasts where forecast.source == member.row.id && forecast.subscriptionRef == ref {
+            guard let window = member.account.windows.first(where: { $0.id == forecast.windowId && $0.current }),
+                  date(window.validUntil).map({ now < $0 }) ?? false else { continue }
+            let reaches = forecast.runsOutAt == nil && (forecast.pace == .onTrack || forecast.pace == .surplus || forecast.pace == .full)
+            if reaches { safe.insert(window.id) } else { unsafe.insert(window.id) }
+        }
+        return safe.subtracting(unsafe)
     }
     /// DOCK-3.2-50 / DOCK-3.3-09 (amended): a stale member keeps the number it last read for a window until that window
     /// resets. Only a stable member that is its own subscription (or a single unbound account), with a known reading time
@@ -873,13 +898,13 @@ public enum EngineDeadlineFacts {
         let name = member.name(english: english)
         if row.state == .stale || account.valueState == .retained,
            let failure = account.lastFailure,
-           let entry = ReaderCauseTable.entry(code: failure.code.rawValue, tool: row.id, toolName: name),
+           let entry = ReaderCauseTable.entry(code: ReaderCauseTable.outsideSettings(failure.code.rawValue), tool: row.id, toolName: name),
            let observed = date(account.observedAt) {
             return (ReaderCauseTable.staleLine(entry: entry, ageSeconds: Int(max(0, now.timeIntervalSince(observed))), language: language),
                     entry.action.value(language))
         }
         guard row.state == .failed || row.state == .needsAction,
-              let entry = ReaderCauseTable.entry(code: message(row, now: now).0.code.rawValue, tool: row.id, toolName: name) else { return nil }
+              let entry = ReaderCauseTable.entry(code: ReaderCauseTable.outsideSettings(message(row, now: now).0.code.rawValue), tool: row.id, toolName: name) else { return nil }
         return (entry.reason.value(language), entry.action.value(language))
     }
     private func message(_ row: RowsRow, now: Date) -> (RowsReason, RowsNextStep?) {

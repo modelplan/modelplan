@@ -32,16 +32,19 @@ import ModelPlanTEShell
             func red(_ image: NSBitmapImageRep, _ x: Int, _ y: Int) throws -> CGFloat {
                 try XCTUnwrap(image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent
             }
-            for (x, y) in [(100, 0), (0, 75), (100, 25)] {
+            let keys = TEGlanceGeometry.keys
+            let away = Int(keys[0].minX) / 2
+            for (x, y) in [(away, 0), (0, 75), (away, Int(keys[0].midY))] {
                 XCTAssertEqual(try red(actual, x, y), try red(reference, x, y), accuracy: 2.0 / 255, "\(finish)")
             }
-            // The wells end at y=46. The sample at y=47 measures the cast shadow on the hull.
-            let samples: [((Int, Int), (Int, Int), CGFloat)] = [
-                ((236, 45), (320, 45), 0.08),
-                ((273, 32), (357, 32), 0.08),
-                ((236, 47), (320, 47), 0.03),
-            ]
-            for (alert, expand, minimumShade) in samples {
+            // The wells end 2 points under the keys. The sample 3 under measures the cast shadow on the hull.
+            func points(_ key: CGRect) -> [(Int, Int)] {
+                [(Int(key.minX) + 40, Int(key.maxY) + 1),
+                 (Int(key.maxX) + 1, Int(key.midY)),
+                 (Int(key.minX) + 40, Int(key.maxY) + 3)]
+            }
+            let minimumShades: [CGFloat] = [0.08, 0.08, 0.03]
+            for ((alert, expand), minimumShade) in zip(zip(points(keys[0]), points(keys[1])), minimumShades) {
                 func relativeShade(_ sample: (Int, Int)) throws -> CGFloat {
                     let (x, y) = sample
                     return 1 - (try red(actual, x, y) / red(reference, x, y))
@@ -78,13 +81,15 @@ import ModelPlanTEShell
             body.finish = finish
             let actual = try bitmap { _ in body.draw(bounds) }
             let hull = try bitmap { TEGlancePlate.draw(in: $0, size: size, finish: finish) }
-            // The keys are x 180...256 and 264...340, y 12...36: row 36 is the first one under them.
-            for x in [218, 302] {
-                let shade = 1 - (try red(actual, x, 36) / red(hull, x, 36))
+            // A key's maxY is the first row under it.
+            for key in TEGlanceGeometry.keys {
+                let x = Int(key.midX), under = Int(key.maxY), face = Int(key.midY)
+                let shade = 1 - (try red(actual, x, under) / red(hull, x, under))
                 XCTAssertGreaterThan(shade, 0.08, "\(finish), under the key at x \(x)")
-                XCTAssertEqual(try red(actual, x, 24), try red(hull, x, 24), accuracy: 2.0 / 255, "\(finish), the page draws the key")
+                XCTAssertEqual(try red(actual, x, face), try red(hull, x, face), accuracy: 2.0 / 255, "\(finish), the page draws the key")
             }
-            XCTAssertEqual(try red(actual, 100, 36), try red(hull, 100, 36), accuracy: 2.0 / 255, "\(finish), away from the keys")
+            let away = Int(TEGlanceGeometry.keys[0].minX) / 2, row = Int(TEGlanceGeometry.keys[0].maxY)
+            XCTAssertEqual(try red(actual, away, row), try red(hull, away, row), accuracy: 2.0 / 255, "\(finish), away from the keys")
         }
     }
 

@@ -1446,6 +1446,70 @@
       ],
       "type": "object"
     },
+    "CockpitMainModel": {
+      "additionalProperties": false,
+      "properties": {
+        "basis": {
+          "type": "string"
+        },
+        "coverage": {
+          "type": "string"
+        },
+        "effort": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "recommended": {
+          "type": "boolean"
+        },
+        "sessionCount": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "tokenSessionCount": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "totalTokens": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "validUntil": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "windowSessionCount": {
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "model",
+        "name",
+        "effort",
+        "recommended",
+        "sessionCount",
+        "totalTokens",
+        "windowSessionCount",
+        "tokenSessionCount",
+        "basis",
+        "coverage",
+        "validUntil"
+      ],
+      "type": "object"
+    },
     "CockpitModelCost": {
       "additionalProperties": false,
       "properties": {
@@ -2392,6 +2456,9 @@
               "type": "null"
             }
           ]
+        },
+        "mainModel": {
+          "$ref": "#/$defs/CockpitMainModel"
         },
         "reportedModels": {
           "items": {
@@ -3613,6 +3680,115 @@
       ],
       "type": "object"
     },
+    "DesktopNotice": {
+      "additionalProperties": false,
+      "properties": {
+        "daysBegun": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "expiresAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "form": {
+          "enum": [
+            "deck",
+            "glance",
+            "diagnostics"
+          ],
+          "type": "string"
+        },
+        "id": {
+          "maxLength": 32,
+          "pattern": "^[a-f0-9]{32}$",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "forecast",
+            "expiring",
+            "stale"
+          ],
+          "type": "string"
+        },
+        "runsOutAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "subscriptionRef": {
+          "maxLength": 16,
+          "pattern": "^[a-f0-9]{16}$",
+          "type": "string"
+        },
+        "text": {
+          "$ref": "#/$defs/Text"
+        },
+        "textKey": {
+          "enum": [
+            "quotaTooFast",
+            "quotaNearlyOut",
+            "quotaFiveHourRunOut",
+            "extraResetExpiring",
+            "dataStale"
+          ],
+          "type": "string"
+        },
+        "usedPercent": {
+          "maximum": 100,
+          "minimum": 0,
+          "type": "number"
+        },
+        "windowId": {
+          "maxLength": 128,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "subscriptionRef",
+        "textKey",
+        "text",
+        "form"
+      ],
+      "type": "object"
+    },
+    "DesktopNoticeSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "expiring": {
+          "type": "boolean"
+        },
+        "forecast": {
+          "type": "boolean"
+        },
+        "hiddenSubscriptions": {
+          "items": {
+            "maxLength": 16,
+            "pattern": "^[a-f0-9]{16}$",
+            "type": "string"
+          },
+          "maxItems": 256,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "stale": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled",
+        "forecast",
+        "expiring",
+        "stale",
+        "hiddenSubscriptions"
+      ],
+      "type": "object"
+    },
     "Diagnostics": {
       "additionalProperties": false,
       "properties": {
@@ -3837,6 +4013,7 @@
             "cleanup_pending",
             "file_missing",
             "file_unreadable",
+            "file_linked",
             "parse_error",
             "schema_changed",
             "http_403",
@@ -5611,6 +5788,7 @@
             "cleanup_pending",
             "file_missing",
             "file_unreadable",
+            "file_linked",
             "parse_error",
             "schema_changed",
             "http_403",
@@ -5944,6 +6122,30 @@
             },
             "params": {
               "$ref": "#/$defs/CredentialResult"
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "id",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/RequestID"
+            },
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "method": {
+              "const": "desktopNotices/configure"
+            },
+            "params": {
+              "$ref": "#/$defs/DesktopNoticeSettings"
             }
           },
           "required": [
@@ -6910,6 +7112,10 @@
           ],
           "type": "string"
         },
+        "localUsage": {
+          "maxLength": 32,
+          "type": "string"
+        },
         "name": {
           "$ref": "#/$defs/Name"
         },
@@ -7021,6 +7227,13 @@
     "RowsProjection": {
       "additionalProperties": false,
       "properties": {
+        "desktopNotices": {
+          "items": {
+            "$ref": "#/$defs/DesktopNotice"
+          },
+          "maxItems": 128,
+          "type": "array"
+        },
         "forecasts": {
           "items": {
             "$ref": "#/$defs/CockpitForecast"
@@ -7201,6 +7414,7 @@
             "cleanup_pending",
             "file_missing",
             "file_unreadable",
+            "file_linked",
             "parse_error",
             "schema_changed",
             "http_403",
@@ -7612,6 +7826,10 @@
     "Surfaces": {
       "additionalProperties": false,
       "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
         "glance": {
           "$ref": "#/$defs/Surface"
         },
@@ -7669,6 +7887,10 @@
           },
           "maxItems": 256,
           "type": "array"
+        },
+        "at": {
+          "format": "date-time",
+          "type": "string"
         },
         "basis": {
           "enum": [

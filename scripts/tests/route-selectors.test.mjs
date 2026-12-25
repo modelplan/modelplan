@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { checkOffline, comparePin, extract, findSymbol, formatReport, loadReferenceMap, loadRegistry, pins, upstreamReport } from "../route-selectors.mjs";
+import { checkOffline, comparePin, extract, fetchRaw, findSymbol, formatReport, loadReferenceMap, loadRegistry, pins, upstreamReport, verifyPins, withPrimaries } from "../route-selectors.mjs";
 
 const swift = `struct A: ProviderFetchStrategy {
     func shouldFallback(on error: Error) -> Bool {
@@ -101,6 +101,24 @@ test("the registry and reference-map agree, and every pin is well formed", () =>
   for (const p of ["antigravity", "claude", "codex", "copilot", "cursor", "gemini", "grok", "kimi", "kiro", "minimax", "opencodego", "zai"]) assert.ok(providers.includes(p), p);
 });
 
+test("#3171: the registry takes each authority's app from the reference map", () => {
+  const reg = loadRegistry(), map = loadReferenceMap();
+  // Only the session-log route names its own app: the primary is declared once, in the map.
+  const own = [...reg.routes, ...reg.selections].filter((x) => x.authority?.app).map((x) => x.id ?? x.provider);
+  assert.deepEqual(own, ["codex.session_logs"]);
+  const full = withPrimaries(reg, map);
+  const app = (id) => full.routes.find((r) => r.id === id).authority.app;
+  assert.equal(app("claude.saved_login"), "CodexBar");
+  assert.equal(app("zcode.signin"), "Token Monitor", "the registry's spelling");
+  assert.equal(app("antigravity.local_history"), "ccusage", "a local-history route takes the local primary");
+  assert.equal(app("codex.session_logs"), "Tokei");
+  assert.equal(full.selections.find((s) => s.provider === "zai").authority.repo, "Javis603/token-monitor");
+  assert.equal(reg.routes.find((r) => r.id === "claude.saved_login").authority.app, undefined, "the source is not changed");
+  // Another primary in the map is another app for the same pins.
+  map.tools.find((t) => t.tool === "claude").aspects.quota.primary.app = "Pulse";
+  assert.equal(withPrimaries(reg, map).routes.find((r) => r.id === "claude.saved_login").authority.repo, "qunqin24/Pulse");
+});
+
 test("offline check catches drift between the files and bad entries", () => {
   const reg = loadRegistry(), map = loadReferenceMap();
   const codex = reg.selections.find((s) => s.provider === "codex");
@@ -118,9 +136,12 @@ test("offline check catches drift between the files and bad entries", () => {
   assert.match(p, /noSuchFunction not found/);
 });
 
+const reply = (status, body = "") => ({ status, ok: status >= 200 && status < 300, text: async () => body });
+// Files are keyed "owner/repo/ref/path", whichever of the two hosts is asked.
 const fakeGet = (files) => async (url) => {
-  const body = files[url.replace("https://raw.githubusercontent.com/", "")];
-  return body === undefined ? { status: 404, ok: false, text: async () => "" } : { status: 200, ok: true, text: async () => body };
+  const api = url.match(/^https:\/\/api\.github\.com\/repos\/([^/]+\/[^/]+)\/contents\/([^?]+)\?ref=(.+)$/);
+  const body = files[api ? `${api[1]}/${api[3]}/${api[2]}` : url.replace("https://raw.githubusercontent.com/", "")];
+  return body === undefined ? reply(404) : reply(200, body);
 };
 
 test("upstream JS comparison detects regex spacing and line terminators", async () => {
@@ -166,12 +187,119 @@ test("upstream comparison: unchanged, changed, moved and missing, and the report
   assert.equal(moved.changed, true);
   assert.equal(moved.incomplete, false);
   // macrevb-1503-4: a fetch failure makes the comparison incomplete, not drift.
-  const outage = await upstreamReport(reg, async () => ({ status: 503, ok: false, text: async () => "" }));
+  const outage = await upstreamReport(reg, async () => reply(503), { env: {}, sleep: async () => {} });
   assert.equal(outage.changed, false);
   assert.equal(outage.incomplete, true);
   const text = formatReport(moved);
   assert.match(text, /CHANGED/);
   assert.match(text, /- p: narrower \[D1\] privacy/);
+});
+
+// #3126: the two ways to read a pinned file. `answers` lists, per host, what each successive request gets: a status, a body
+// (200) or an Error that is thrown. No network and no timer: every request and every wait is only recorded.
+const API = "api.github.com", RAW = "raw.githubusercontent.com";
+function hosts(answers, env = {}) {
+  const calls = [], waits = [];
+  const get = async (url, init) => {
+    const host = new URL(url).host;
+    calls.push({ host, url, headers: init.headers });
+    const next = answers[host]?.shift();
+    assert.notEqual(next, undefined, "unexpected request to " + url);
+    if (next instanceof Error) throw next;
+    return typeof next === "number" ? reply(next) : reply(200, next);
+  };
+  const options = { env, sleep: async (ms) => { waits.push(ms); } };
+  return { calls, waits, get, options, read: () => fetchRaw("o/r", "a".repeat(40), "dir/a b.go", get, options) };
+}
+const asked = (h) => h.calls.map((c) => c.host);
+
+test("#3126: the GitHub API answers and the raw host is not asked", async () => {
+  const h = hosts({ [API]: ["body"] });
+  assert.equal(await h.read(), "body");
+  assert.deepEqual(h.calls.map((c) => c.url), [`https://api.github.com/repos/o/r/contents/dir/a%20b.go?ref=${"a".repeat(40)}`]);
+  assert.equal(h.calls[0].headers.accept, "application/vnd.github.raw+json");
+  assert.equal("authorization" in h.calls[0].headers, false, "no token in the environment, no authorization header");
+  assert.deepEqual(h.waits, []);
+});
+
+test("#3126: GITHUB_TOKEN or GH_TOKEN goes to api.github.com and never to the raw host", async () => {
+  for (const [env, want] of [[{ GITHUB_TOKEN: "t-one" }, "t-one"], [{ GH_TOKEN: "t-two\n" }, "t-two"], [{ GITHUB_TOKEN: "t-one", GH_TOKEN: "t-two" }, "t-one"]]) {
+    const h = hosts({ [API]: [403], [RAW]: [503, "body"] }, env);
+    assert.equal(await h.read(), "body");
+    assert.deepEqual(asked(h), [API, RAW, RAW]);
+    assert.equal(h.calls[0].headers.authorization, "Bearer " + want);
+    for (const c of h.calls.slice(1)) assert.doesNotMatch(JSON.stringify(c), /authorization|t-one|t-two/);
+  }
+});
+
+test("#3126: when the API does not answer, the raw URL does; only a 5xx is retried, once, after a wait", async () => {
+  for (const status of [401, 403, 429]) {
+    const h = hosts({ [API]: [status], [RAW]: ["body"] });
+    assert.equal(await h.read(), "body", "HTTP " + status);
+    assert.deepEqual(asked(h), [API, RAW]);
+    assert.deepEqual(h.waits, []);
+  }
+  const down = hosts({ [API]: [new Error("socket hang up")], [RAW]: ["body"] });
+  assert.equal(await down.read(), "body");
+  assert.deepEqual(asked(down), [API, RAW]);
+
+  const api5xx = hosts({ [API]: [502, "body"] });
+  assert.equal(await api5xx.read(), "body");
+  assert.deepEqual(asked(api5xx), [API, API]);
+  assert.equal(api5xx.waits.length, 1);
+  assert.ok(api5xx.waits[0] >= 1000, "a few seconds");
+
+  const both5xx = hosts({ [API]: [503, 503], [RAW]: [503, "body"] });
+  assert.equal(await both5xx.read(), "body");
+  assert.deepEqual(asked(both5xx), [API, API, RAW, RAW]);
+  assert.equal(both5xx.waits.length, 2);
+});
+
+test("#3126: when neither way reads the file it is an error, never missing or unchanged", async () => {
+  const h = hosts({ [API]: [429], [RAW]: [503, 503] });
+  await assert.rejects(h.read(), /raw\.githubusercontent\.com\/o\/r\/.*: HTTP 503 \(GitHub API first: HTTP 429\)/);
+  assert.deepEqual(asked(h), [API, RAW, RAW]);
+  const silent = hosts({ [API]: [new Error("x")], [RAW]: [new Error("socket hang up")] });
+  await assert.rejects(silent.read(), /socket hang up \(GitHub API first: no response\)/);
+
+  const src = "func f() {\n  return 1\n}\n";
+  const { lines, bodyHash } = extract(src, "x.go", "f");
+  const reg = { selections: [{ provider: "p", authority: { app: "CodexBar", repo: "o/r", commit: "a".repeat(40), functions: [{ path: "x.go", symbol: "f", lines, bodyHash }] } }] };
+  const outage = () => hosts({ [API]: [503, 503], [RAW]: [503, 503] });
+  const check = outage();
+  assert.match((await verifyPins(reg, check.get, check.options)).join("\n"), /could not fetch the pinned file/);
+  const weekly = outage();
+  const rep = await upstreamReport(reg, weekly.get, weekly.options);
+  assert.equal(rep.rows[0].result.state, "error");
+  assert.equal(rep.incomplete, true);
+
+  const differs = hosts({ [API]: [src.replace("1", "2")] });
+  assert.match((await verifyPins(reg, differs.get, differs.options)).join("\n"), /the pin does not match.*\(changed\)/, "a differing body from the API stays an error");
+});
+
+test("#3126: 404 is missing, from the API or from the raw URL", async () => {
+  const api = hosts({ [API]: [404] });
+  assert.equal(await api.read(), null);
+  assert.deepEqual(asked(api), [API], "the API's 404 is an answer");
+  const raw = hosts({ [API]: [403], [RAW]: [404] });
+  assert.equal(await raw.read(), null);
+  const pin = { repo: "o/r", path: "x.go", symbol: "f", bodyHash: "" };
+  const gone = hosts({ [API]: [404] });
+  assert.equal((await comparePin(pin, "HEAD", gone.get, gone.options)).state, "missing");
+});
+
+test("#3126: the token is in no error, result or report", async () => {
+  const token = "ghs_secretSECRET0123";
+  // fetch quotes a rejected header value in its error, so the API request's error text must not be passed on.
+  const quoting = new TypeError(`Headers.append: "Bearer ${token}" is an invalid header value.`);
+  const h = hosts({ [API]: [quoting], [RAW]: [403] }, { GITHUB_TOKEN: token });
+  const pin = { provider: "p", role: "authority", app: "CodexBar", repo: "o/r", commit: "a".repeat(40), path: "x.go", symbol: "f", lines: "1-1", bodyHash: "" };
+  const result = await comparePin(pin, "HEAD", h.get, h.options);
+  assert.equal(result.state, "error");
+  assert.match(result.detail, /GitHub API first: no response/);
+  assert.doesNotMatch(result.detail, new RegExp(token));
+  const report = formatReport({ rows: [{ ...pin, result }], deviations: [], changed: false });
+  assert.doesNotMatch(report, new RegExp(token));
 });
 
 test("D653 item 4: the weekly selector check runs --upstream and lands its findings in a routine issue", () => {

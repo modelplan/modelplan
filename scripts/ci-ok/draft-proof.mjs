@@ -55,16 +55,15 @@ export function matchingJobs({ total_count, jobs }) {
   });
 }
 
-export function findDraftProof({ api, repo, pr, base, routeBase, head, tree, revision, runNumber }) {
-  if (!positive(pr) || !positive(runNumber) || ![base, routeBase, head, tree, revision].every(sha)) return null;
+export function findDraftProof({ api, repo, pr, head, revision, runNumber }) {
+  if (!positive(pr) || !positive(runNumber) || ![head, revision].every(sha)) return null;
   try {
-    if (api("git/ref/heads/main").object?.sha !== base) return null;
     const runs = api(`actions/workflows/ci.yml/runs?event=pull_request&head_sha=${head}&per_page=100`).workflow_runs;
     const prior = runs.filter((run) => run.path === workflow && run.event === "pull_request"
       && run.head_repository?.full_name === repo && run.head_sha === head
       && positive(run.run_number) && run.run_number < runNumber
       && run.pull_requests?.some((pull) => pull.number === pr && pull.head?.sha === head
-        && pull.base?.ref === "main" && pull.base.sha === routeBase))
+        && pull.base?.ref === "main"))
       .sort((a, b) => b.run_number - a.run_number)[0];
     if (prior?.status !== "completed" || prior.conclusion !== "success"
       || !positive(prior.id) || !positive(prior.run_attempt)) return null;
@@ -76,9 +75,9 @@ export function findDraftProof({ api, repo, pr, base, routeBase, head, tree, rev
     if (refs?.length !== 1) return null;
     const merge = refs[0].sha;
     const commit = api(`git/commits/${merge}`);
-    // The merge parent, the base of the CLI route tests, can differ from the PR payload base. Both must match.
-    if (commit.sha !== merge || commit.tree?.sha !== tree || commit.parents?.length !== 2
-      || commit.parents[0].sha !== base || commit.parents[1].sha !== head) return null;
+    // #3198: main may have moved since the draft, so its side of the merge is not
+    // compared; the merge queue tests the merged result. The head side must match.
+    if (commit.sha !== merge || commit.parents?.length !== 2 || commit.parents[1].sha !== head) return null;
 
     const file = api(`contents/${workflow}?ref=${merge}`);
     if (file.type !== "file" || file.sha !== revision) return null;
@@ -102,11 +101,10 @@ function main() {
     if (event.action === "ready_for_review" && pr?.draft === false && pr.base?.ref === "main"
       && pr.head?.repo?.full_name === env.GITHUB_REPOSITORY && sha(env.GITHUB_SHA)
       && env.WORKFLOW_SHA === env.GITHUB_SHA && git("rev-parse", "HEAD") === env.GITHUB_SHA) {
-      const [base, head, ...extra] = git("rev-list", "--parents", "-n", "1", "HEAD").split(" ").slice(1);
+      const [, head, ...extra] = git("rev-list", "--parents", "-n", "1", "HEAD").split(" ").slice(1);
       if (head === pr.head.sha && extra.length === 0) {
-        proof = findDraftProof({ api, repo: env.GITHUB_REPOSITORY, pr: pr.number, base, routeBase: pr.base.sha, head,
-          tree: git("rev-parse", "HEAD^{tree}"), revision: git("rev-parse", `HEAD:${workflow}`),
-          runNumber: Number(env.GITHUB_RUN_NUMBER) });
+        proof = findDraftProof({ api, repo: env.GITHUB_REPOSITORY, pr: pr.number, head,
+          revision: git("rev-parse", `HEAD:${workflow}`), runNumber: Number(env.GITHUB_RUN_NUMBER) });
       }
     }
   } catch {

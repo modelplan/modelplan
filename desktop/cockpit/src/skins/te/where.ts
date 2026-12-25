@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { observedModelName } from '../../../shared/runtime/model-display.js';
-import { modelNameHTML, nameHTML } from './label.js';
+import { lastColumnHTML, modelNameHTML, nameHTML } from './label.js';
 import { providerCatalogue } from '../../../generated/providers.js';
 import type { WireCockpitData, WireCockpitUsageProject, WireCockpitUsageSession } from '../../../generated/wire.js';
 import type { Appearance } from '../../bridge.js';
@@ -29,6 +29,8 @@ const projectScopeCap = 128;
 
 // Four 48 px rows fill the upper area under the column header; the rest of the list scrolls (#2044).
 const rowsInView = 4;
+// The lower area has five project lines, y 280 to 344.
+const projectLines = 5;
 const listSelector = '[data-role=te-where-sessions]';
 
 /** A repaint replaces the list: keep its place and focus while it still shows the same scope. */
@@ -125,20 +127,21 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
       return [project.ref, { name: projectName(project.kind, project.label, false), tokens: project.tokens.total, sessions: project.sessions, span }];
     }));
   const partial = !scopedRanking && (!!selected || sessionList.some(session => !projectRows.has(groupingKey(session))));
-  if (partial) projectRows.clear();
-  const scoped = new Map<string, { name: string; tokens: number; sessions: number; span?: string }>();
+  const scoped = new Map<string, { name: string; tokens: number; sessions: number; lastObservedAt: number; span?: string }>();
   for (const session of partial ? sessionList : []) {
     const key = groupingKey(session);
+    const lastObservedAt = Date.parse(session.lastObservedAt);
     const entry = scoped.get(key) ?? {
       name: projectName(session.projectKind, session.projectLabel, session.projectState === 'hidden'), tokens: 0, sessions: 0,
+      lastObservedAt,
     };
     entry.tokens += session.tokens.total;
     entry.sessions++;
+    entry.lastObservedAt = Math.max(entry.lastObservedAt, lastObservedAt);
     scoped.set(key, entry);
   }
   const listedBySubscription = new Map<string, number>();
   let active = 0;
-  let timedRows = false;
   const count = (n: number) => (n === 1 ? words.oneSession : words.count).replace('{n}', String(n));
   const duration = (at: string, running: boolean) => {
     const minutes = Math.floor((now - Date.parse(at)) / 60_000);
@@ -156,30 +159,27 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     const title = appearance.showProjectNames && session.title ? session.title :
       projectName(session.projectKind, session.projectLabel, session.projectState === 'hidden');
     const elapsed = duration(running ? session.firstObservedAt : session.lastObservedAt, running);
-    timedRows ||= running && !!elapsed;
     const published = session.model && labels.get(session.model);
     const observed = observedModelName(published ? published.name : null, session.modelDisplay);
     const mark = effortMark(session.effort);
     const recommended = published && session.effort && session.effort === published.recommended;
     const model = (observed.kind === 'published' ? modelNameHTML(observed.name, modelNames) :
       observed.kind === 'unlisted' ? nameHTML(observed.name) + `<span>${html(words.unlistedModel)}</span>` :
-      nameHTML(words.unknownModel, 'span', 'te-muted')) + (mark === '—' || !published ? '' :
-      ` <span>${recommended ? '<i class="star">★</i>' : ''}${mark}</span>`);
-    return `<div class="te-where-session" role="row"><span role="rowheader">${nameHTML(title, 'b')}
-      <small class="te-where-tool">${selected || !row ? '' : brand(row)}${nameHTML(tool)}</small></span>
-      <small class="te-where-status" role="cell">${running ? '<i aria-hidden="true"></i>' + words.running +
-        (elapsed ? `<span>${html(elapsed)}</span>` : '') : elapsed ? html(words.last.replace('{at}', elapsed)) : '—'}</small>
+      nameHTML(words.unknownModel, 'span', 'te-muted')) + (!session.effort || !published ? '' :
+      ` <span>${recommended ? '<i class="star">★</i>' : ''}${html(mark)}</span>`);
+    return `<div class="te-where-session" role="row"><span role="rowheader">${selected || !row ? '' : brand(row)}${nameHTML(title, 'b')}
+      <small class="te-where-tool">${nameHTML(tool)}</small></span>
+      <small class="te-where-status${running ? ' te-where-running' : ''}" role="cell">${running ? words.running + '<i aria-hidden="true"></i>' +
+        (elapsed ? `<span>${html(elapsed)}</span>` : '') : elapsed ? html(words.last.replace('{at}', elapsed)) : ''}</small>
       <small class="te-where-model" role="cell">${model}</small><strong class="te-reading-clip" role="cell"
         data-reading="${html('where:' + range + ':' + session.sessionRef)}" data-reading-owner="${html(row?.id ?? 'unbound')}"
         ${!retained && (!row || !row.stale && !row.failed) ? `data-reading-value="${session.tokens.total}" data-reading-unit="${html(formatTokens.formatToParts(session.tokens.total).find(part => part.type === 'compact')?.value ?? '')}"` : ''}><span data-role="reading-number">${tokenHTML(session.tokens.total)}</span></strong></div>`;
   }).filter(Boolean);
   const sessions = listedRows.join('');
-  const projectReadings = scopedRanking ? (selection?.projects ?? []).map(project => ({
-    name: projectName(project.kind, project.label, false), tokens: project.tokens, sessions: project.sessions, span: '',
-  })) : [...projectRows.values(), ...scoped.values()];
-  const projects = projectReadings.sort(largest).map(project =>
-    `<li>${nameHTML(project.name, 'b')}<small>${html(count(project.sessions))}${project.span ? ` · ${html(project.span)}` : ''}</small>
-      <strong>${tokenHTML(project.tokens)}</strong></li>`);
+  const projectReadings = partial ? [...scoped.values()].sort((a, b) => largest(a, b) || b.lastObservedAt - a.lastObservedAt) :
+    (scopedRanking ? (selection?.projects ?? []).map(project => ({
+      name: projectName(project.kind, project.label, false), tokens: project.tokens, sessions: project.sessions, span: '',
+    })) : [...projectRows.values()]).sort(largest);
   const sessionCount = scopedRanking ? selection?.sessionCount ?? 0 : sessionList.length;
   const otherSessions = scopedRanking ? sessionCount > sessionList.length : !!usage?.otherSessions.count;
   let sessionNotice: string = otherSessions ? words.moreSessions : '';
@@ -197,6 +197,9 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     sessionNotice = countUnknown ? words.sessionsMayBeUnlisted : omitted === 0 ? '' :
       (omitted === 1 ? words.oneSessionNotListed : words.sessionsNotListed).replace('{n}', String(omitted));
   }
+  // #2501: what the 100 wide box at the list's foot can hold; the account sentences need the full line under the projects.
+  const listClause = sessionNotice;
+  let accountNotice: { line: string; full: string } | undefined;
   // #2610: with an account selected, only history from its tool's sources concerns it.
   const unbound = usage?.bindings?.filter(binding => binding.subscriptionRef === null &&
     (!selected || sessionTool(binding.source) === selected.row.id)) ?? [];
@@ -207,6 +210,8 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     // Imported history has tokens but no session identity, so it adds nothing to the count.
     const countLabel = n > 0 ? (n === 1 ? words.unboundOne : words.unboundCount).replace('{n}', String(n)) : '';
     const notice = [reason, countLabel, ...reasons].filter(Boolean).join(' · ');
+    // The line states the sentence and the count; the reasons are read on hover, so nothing is ever cut.
+    accountNotice = { line: [reason, countLabel].filter(Boolean).join(' · '), full: notice };
     sessionNotice = [sessionNotice, notice].filter(Boolean).join(' · ');
   } else if (!usage?.bindings && dated && !legacyCapped && !sessions && sessionCount === 0) {
     const bindings = usageSourceBindings(data, rows);
@@ -232,29 +237,61 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   const otherProjects = scopedRanking ? !!selection?.otherProjects : !legacyCapped && !!usage?.otherProjects.count;
   // The waiting tools come first in a notice and keep their own markup.
   const noticeHTML = (text: string) => waiting && text.startsWith(waiting) ? waitingHTML + html(text.slice(waiting.length)) : html(text);
-  const listedSubtotal = partial && projects.length > 0;
-  // The dated heading stays on one line: the count says "listed" itself instead of the longer words after it.
+  const listedSubtotal = partial && projectReadings.length > 0;
+  // Subtotals from the listed sessions cannot say how many projects are missing; the engine's own counts can.
+  const unlistedProjects = !otherProjects || partial ? 0 : scopedRanking ? selection!.otherProjects : usage!.otherProjects.count;
+  const projectTotal = projectReadings.length + unlistedProjects;
+  // The floating notice has no room for a tool's name: once rows fill the list, the waiting tools take a line under the
+  // projects, unless the projects' own empty sentence already names them.
+  const waitingLine = !!waiting && listedRows.length >= rowsInView &&
+    !(!projectTotal && !otherProjects && !legacyCapped && !historyNotice);
+  // Once rows fill the list, the account sentence stands there too.
+  const accountLine = listedRows.length >= rowsInView ? accountNotice : undefined;
+  const lines = projectLines - (otherProjects && partial ? 1 : 0) - (accountLine ? 1 : 0) - (waitingLine ? 1 : 0);
+  const shownProjects = projectReadings.length > lines || unlistedProjects ? projectReadings.slice(0, lines - 1) : projectReadings;
+  const rest = projectReadings.slice(shownProjects.length);
+  const projects = shownProjects.map(project =>
+    `<li>${nameHTML(project.name, 'b')}${project.span ? `<span>${html(project.span)}</span>` : ''}<small>${html(count(project.sessions))}</small>
+      <strong>${tokenHTML(project.tokens)}</strong></li>`);
+  const restCount = rest.length + unlistedProjects;
+  // The remainder's sessions and tokens are written only when every project in it was read.
+  if (restCount) projects.push(`<li class="te-where-rest">${nameHTML((restCount === 1 ? words.oneOtherProject : words.otherProjects).replace('{n}', String(restCount)), 'b')}${
+    unlistedProjects ? '' : `<small>${html(count(rest.reduce((sum, project) => sum + project.sessions, 0)))}</small>
+      <strong>${tokenHTML(rest.reduce((sum, project) => sum + project.tokens, 0))}</strong>`}</li>`);
+  // #2501: with sessions missing from the list, a count of the rows says "listed"; only a selected subscription's own tally
+  // is the total. A dated line says it too, so that it stays on one line without the longer words at the right edge.
   const showsDate = retained && !!usage;
-  const summaryCount = pagedAll && otherSessions || showsDate && listedSubtotal ?
+  const summaryCount = otherSessions && !scopedRanking || showsDate && listedSubtotal ?
     words.listedSessionCount.replace('{count}', count(sessionCount)) : count(sessionCount);
   // A zero is a record too: none is claimed beside a history notice or a waiting tool, or when the day of the records is unknown.
-  const uncounted = !!historyNotice && !listedRows.length && !projects.length || !usage && range !== 'today' && !counted ||
+  const uncounted = !!historyNotice && !listedRows.length && !projectReadings.length || !usage && range !== 'today' && !counted ||
     !!waiting && !sessionCount;
-  const summary = teRangeNames[appearance.locale][range] + (uncounted ? '' : words.countSeparator + summaryCount +
-    (active ? ' · ' + (selected ? words.activeCount : words.activeFirstCount).replace('{n}', String(active)) : ''));
-  const subtotalLabel = listedSubtotal && !showsDate ? `<span aria-hidden="true">${html(words.countSeparator + words.listed)}</span>` : '';
-  const retainedLabel = showsDate ? ` · <span data-role="te-where-retained">${html(teUsageWords[appearance.locale].asOf.replace('{date}',
-    new Date(deliveredAt).toLocaleDateString(appearance.locale, { year: 'numeric', month: 'short', day: 'numeric' })))}</span>` : '';
+  // The first line of the lower area states the page's answer; activity and provenance stand grey at the right edge.
+  const conclusion = teRangeNames[appearance.locale][range] + (uncounted ? '' : words.countSeparator + summaryCount +
+    (projectTotal ? ' · ' + (projectTotal === 1 ? words.oneProject : words.projectCount).replace('{n}', String(projectTotal)) : ''));
+  const activity = active ? (selected ? words.activeCount : words.activeFirstCount).replace('{n}', String(active)) : sessionList.length ? words.idle : '';
+  const subtotalLabel = listedSubtotal && !showsDate ? `<span aria-hidden="true">${activity ? ' · ' : ''}${html(words.listed)}</span>` : '';
+  // The date leads the grey part, so a long line cuts the activity, never the day of the figures; the hover keeps the year.
+  const asOf = (options: Intl.DateTimeFormatOptions) => html(teUsageWords[appearance.locale].asOf.replace('{date}',
+    new Date(deliveredAt).toLocaleDateString(appearance.locale, options)));
+  const retainedLabel = showsDate ? `<span data-role="te-where-retained" title="${asOf({ year: 'numeric', month: 'short', day: 'numeric' })}">${
+    asOf({ month: 'short', day: 'numeric' })}</span>${activity ? ' · ' : ''}` : '';
   // Unassigned rows are listed too, so count the rows drawn, not the subscriptions' tallies.
   const listed = listedRows.length;
   const overflow = listed > rowsInView;
-  const fixedNotice = listed >= rowsInView ? sessionNotice : '';
+  const fixedNotice = listed >= rowsInView ? listClause : '';
   const listNotice = listed < rowsInView ? sessionNotice : '';
   const scrollScope = JSON.stringify([range, selected?.id ?? visible.map(row => row.id)]);
-  // The floating notice never covers text of any session row (#2044): it keeps to the second line right of the tool name,
-  // and right of the Sessions column too when a running row writes its elapsed time there. A cut one is read on hover.
+  // The floating notice never covers text of any session row (#2044): it keeps to the second line of the last column, the only
+  // one empty there. A cut one is read on hover.
   // It is the list's last child, held at its foot, so the wheel over it still scrolls the rows.
-  const floating = fixedNotice ? `<div class="te-where-foot"><p class="te-muted te-where-more${timedRows ? ' te-where-more-narrow' : ''}" data-role="te-where-more" title="${html(fixedNotice)}">${noticeHTML(fixedNotice)}</p></div>` : '';
+  const floating = fixedNotice ? `<div class="te-where-foot"><p class="te-muted te-where-more" data-role="te-where-more" title="${html(fixedNotice)}">${html(fixedNotice)}</p></div>` : '';
+  // The lines under the projects stack up from the glass's foot, the waiting tools last.
+  const notes = [
+    otherProjects && partial ? `<p class="te-muted">${words.moreProjects}</p>` : '',
+    accountLine ? `<p class="te-muted" data-role="te-where-account" title="${html(accountLine.full)}">${html(accountLine.line)}</p>` : '',
+    waitingLine ? `<p class="te-muted" data-role="te-where-waiting">${waitingHTML}</p>` : '',
+  ].join('');
   return {
     header: overflow ? (marker: string) => `<span class="te-where-title-markers"><small data-role="te-where-position">1–${rowsInView} / ${listed}</small>${marker}</span>` : undefined,
     scopeLabel: pagedAll ? words.allCount.replace('{count}', String(rows.length)) : undefined,
@@ -262,11 +299,11 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
       ${listNotice || !sessions ? `<p class="te-muted${sessions ? '' : ' te-where-empty'}">${noticeHTML(
         (sessions ? listNotice : [historyNotice, listNotice].filter(Boolean).join(' · ')) || noRecords)}</p>` : ''}${floating}</div>`,
     lower: `<section class="te-where-projects" data-role="te-where-projects">
-      <h2${listedSubtotal ? ` aria-description="${words.listed}"` : ''}>${words.projects}<small>${html(summary)}${subtotalLabel}${retainedLabel}</small></h2>
+      <h2${listedSubtotal ? ` aria-description="${words.listed}"` : ''}>${html(conclusion)} <small>${retainedLabel}${html(activity)}${subtotalLabel}</small></h2>
       ${projects.length ? `<ul>${projects.join('')}</ul>` : otherProjects ? '' :
         `<p class="te-muted">${legacyCapped ? words.projectTotalsUnavailable : historyNotice ??
           (waiting ? waitingHTML : currentDay ? words.noProjects : words.noToday)}</p>`}
-      ${otherProjects ? `<p class="te-muted">${words.moreProjects}</p>` : ''}</section>`,
-    labels: `<div class="te-where-labels" aria-hidden="true"><span></span><small>${words.sessions}</small><small>${words.model}</small><small>${words.tokens}</small></div>`,
+      ${notes ? `<div class="te-where-notes">${notes}</div>` : ''}</section>`,
+    labels: `<div class="te-where-labels" aria-hidden="true"><span></span><small>${words.status}</small><small>${words.model}</small>${lastColumnHTML(words.tokens, overflow ? undefined : selected, appearance.locale)}</div>`,
   };
 }

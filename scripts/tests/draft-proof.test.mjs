@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import resultNames from "../ci-ok/results.json" with { type: "json" };
 import { findDraftProof, matchingJobs, queueOnlyJobs } from "../ci-ok/draft-proof.mjs";
 
@@ -13,7 +17,7 @@ const revision = "d".repeat(40);
 const merge = "e".repeat(40);
 const routeBase = "f".repeat(40);
 const pr = 42;
-const context = { repo, base, routeBase, head, tree, revision, pr, runNumber: 3 };
+const context = { repo, head, revision, pr, runNumber: 3 };
 const workflow = ".github/workflows/ci.yml";
 
 function fixture() {
@@ -55,12 +59,8 @@ test("a completed draft with the same proof is reusable when the route base diff
 });
 
 for (const [name, mismatch, unreadable] of [
-  ["tested tree", (f) => { f.commit.tree.sha = head; }, (f) => { delete f.commit.tree; }],
   ["workflow revision", (f) => { f.file.sha = head; }, (f) => { delete f.file.sha; }],
   ["applicable job set", (f) => { f.jobs[1].name = "other"; }, (f) => { f.jobs.pop(); }],
-  ["tested base", (f) => { f.commit.parents[0].sha = tree; }, (f) => { delete f.commit.parents[0].sha; }],
-  ["reported PR base", (f) => { f.run.pull_requests[0].base.sha = tree; }, (f) => { delete f.run.pull_requests[0].base.sha; }],
-  ["live main tip", (f) => { f.main.object.sha = tree; }, (f) => { delete f.main.object; }],
 ]) {
   test(`rerun when the ${name} differs or is unreadable`, () => {
     for (const alter of [mismatch, unreadable]) {
@@ -70,6 +70,108 @@ for (const [name, mismatch, unreadable] of [
     }
   });
 }
+
+// #3198: these four were refusals. Each only says where main stood, which no longer decides.
+for (const [name, mismatch, unreadable] of [
+  ["tested tree", (f) => { f.commit.tree.sha = head; }, (f) => { delete f.commit.tree; }],
+  ["tested base", (f) => { f.commit.parents[0].sha = tree; }, (f) => { delete f.commit.parents[0].sha; }],
+  ["reported PR base", (f) => { f.run.pull_requests[0].base.sha = tree; }, (f) => { delete f.run.pull_requests[0].base.sha; }],
+  ["live main tip", (f) => { f.main.object.sha = tree; }, (f) => { delete f.main.object; }],
+]) {
+  test(`reuse when the ${name} differs or is unreadable`, () => {
+    for (const alter of [mismatch, unreadable]) {
+      const prior = fixture();
+      alter(prior);
+      assert.equal(prior.prove(), 99);
+    }
+  });
+}
+
+// The script as ci.yml runs it: a real ready merge commit on a main that moved after the draft run.
+test("#3198: a moved base reuses the draft, another head does not", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "draft-proof-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const identity = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t",
+    GIT_COMMITTER_EMAIL: "t@example.com", GIT_CONFIG_GLOBAL: join(dir, "no-config"), GIT_CONFIG_NOSYSTEM: "1" };
+  const checkout = join(dir, "checkout");
+  mkdirSync(join(checkout, ".github/workflows"), { recursive: true });
+  const git = (...args) => execFileSync("git", args, { cwd: checkout, env: { ...process.env, ...identity }, encoding: "utf8" }).trim();
+  const commit = (path) => {
+    writeFileSync(join(checkout, path), `${path}\n`);
+    git("add", path);
+    git("commit", "-qm", path);
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "-q", "-b", "main");
+  const oldMain = commit(workflow);
+  git("switch", "-qc", "topic");
+  const topic = commit("topic");
+  const mergeOn = (main) => git("commit-tree", git("merge-tree", "--write-tree", main, topic), "-p", main, "-p", topic, "-m", "merge");
+  const tested = mergeOn(oldMain);
+  git("switch", "-q", "main");
+  const newMain = commit("moved");
+  const ready = mergeOn(newMain);
+  git("switch", "-q", "--detach", ready);
+
+  const jobs = fixture().jobs;
+  const run = { ...fixture().run, head_sha: topic,
+    pull_requests: [{ number: pr, head: { sha: topic }, base: { ref: "main", sha: oldMain } }],
+    referenced_workflows: [{ ref: `refs/pull/${pr}/merge`, path: `${repo}/.github/workflows/mac-tail.yml@${tested}`, sha: tested }] };
+  const responses = {
+    "git/ref/heads/main": { object: { sha: newMain } },
+    [`actions/workflows/ci.yml/runs?event=pull_request&head_sha=${topic}&per_page=100`]: { workflow_runs: [run] },
+    [`git/commits/${tested}`]: { sha: tested, parents: [{ sha: oldMain }, { sha: topic }], tree: { sha: git("rev-parse", `${tested}^{tree}`) } },
+    [`contents/${workflow}?ref=${tested}`]: { type: "file", sha: git("rev-parse", `${tested}:${workflow}`) },
+    "actions/runs/99/attempts/1/jobs?per_page=100": { total_count: jobs.length, jobs },
+  };
+  writeFileSync(join(dir, "responses.json"), JSON.stringify(responses));
+  writeFileSync(join(dir, "gh"), `#!${process.execPath}
+const answers = JSON.parse(require("node:fs").readFileSync(${JSON.stringify(join(dir, "responses.json"))}, "utf8"));
+const answer = answers[process.argv[3].slice(${JSON.stringify(`repos/${repo}/`)}.length)];
+if (!answer) process.exit(1);
+console.log(JSON.stringify(answer));
+`);
+  chmodSync(join(dir, "gh"), 0o755);
+
+  const lookup = (eventHead) => {
+    writeFileSync(join(dir, "event.json"), JSON.stringify({ action: "ready_for_review", pull_request: {
+      number: pr, draft: false, head: { sha: eventHead, repo: { full_name: repo } }, base: { ref: "main", sha: newMain } } }));
+    writeFileSync(join(dir, "output"), "");
+    execFileSync(process.execPath, [fileURLToPath(new URL("../ci-ok/draft-proof.mjs", import.meta.url))], {
+      cwd: checkout, stdio: "ignore", env: { ...process.env, ...identity, PATH: `${dir}${delimiter}${process.env.PATH}`,
+        GITHUB_EVENT_PATH: join(dir, "event.json"), GITHUB_OUTPUT: join(dir, "output"), GITHUB_REPOSITORY: repo,
+        GITHUB_SHA: ready, WORKFLOW_SHA: ready, GITHUB_RUN_NUMBER: "3" },
+    });
+    return readFileSync(join(dir, "output"), "utf8");
+  };
+  assert.equal(lookup(topic), "reuse=true\n");
+  assert.equal(lookup(oldMain), "reuse=false\n");
+});
+
+test("#3198: a failed, cancelled or skipped draft never reuses", () => {
+  for (const conclusion of ["failure", "cancelled", "skipped"]) {
+    for (const name of ["cli", "codex", "checks", "ci result"]) {
+      const prior = fixture();
+      prior.jobs.find((job) => job.name === name).conclusion = conclusion;
+      assert.equal(prior.prove(), null, `${name} ${conclusion}`);
+    }
+    const prior = fixture();
+    prior.run.conclusion = conclusion;
+    assert.equal(prior.prove(), null, `run ${conclusion}`);
+  }
+});
+
+test("#3198: a draft of another head never reuses", () => {
+  for (const [name, alter] of [
+    ["run head", (f) => { f.run.head_sha = tree; }],
+    ["reported PR head", (f) => { f.run.pull_requests[0].head.sha = tree; }],
+    ["tested merge head", (f) => { f.commit.parents[1].sha = tree; }],
+  ]) {
+    const prior = fixture();
+    alter(prior);
+    assert.equal(prior.prove(), null, name);
+  }
+});
 
 test("a green result cannot substitute for directly executed jobs or missing merge provenance", () => {
   const prior = fixture();

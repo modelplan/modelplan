@@ -69,8 +69,8 @@ class AcceptanceSeedTests(unittest.TestCase):
         self.assertEqual(tokens, [8000, 6000, 4000, 2000])
         self.assertEqual(sum(tokens), 20000)
         self.assertEqual({Path(rollout[0]["payload"]["cwd"]).name for rollout in rollouts}, {"Workshop"})
-        first = min(datetime.datetime.fromisoformat(rollout[0]["timestamp"]) for rollout in rollouts)
-        last = max(datetime.datetime.fromisoformat(rollout[-1]["timestamp"]) for rollout in rollouts)
+        first = min(datetime.datetime.fromisoformat(rollout[0]["timestamp"].replace("Z", "+00:00")) for rollout in rollouts)
+        last = max(datetime.datetime.fromisoformat(rollout[-1]["timestamp"].replace("Z", "+00:00")) for rollout in rollouts)
         self.assertEqual(last - first, datetime.timedelta(minutes=114))
         self.assertEqual(last, self.now - datetime.timedelta(minutes=5))
 
@@ -473,13 +473,16 @@ class DogfoodSeed(unittest.TestCase):
 
     def test_retarget_uses_the_te_page_and_tour_labels(self):
         chosen = {s["id"]: s for s in d.select_steps(self.STEPS, self.SEED, "zh-Hans")}
+        heading = {"within": "window:ModelPlan", "match": "role:AXHeading"}
         self.assertEqual(chosen["j-page-breakdown"]["checks"],
                          [{"on": "label:去向"}, {"opened": "label^:去向 · "},
                           {"nonblank": {"target": "label^:去向 · ",
                                         "orText": {"within": "window:ModelPlan", "match": "value:没有项目记录"}}},
-                          {"opened": {"within": "window:ModelPlan", "match": "title^:项目"}}])
-        self.assertEqual(chosen["j-page-subscription"]["checks"][-1],
-                         {"opened": {"within": "window:ModelPlan", "match": "title^:7天 · 每天"}})
+                          {"anyOf": [{"opened": {"within": heading, "match": "value~:个会话"}},
+                                     {"opened": {"within": "window:ModelPlan", "match": "value:没有项目记录"}}]}])
+        self.assertEqual(chosen["j-page-subscription"]["checks"][-2:],
+                         [{"opened": {"within": heading, "match": "title^:7天"}},
+                          {"absent": {"within": heading, "match": "value~:个会话"}}])
         self.assertEqual(chosen["j-alert-open"]["actions"][0]["target"],
                          {"within": w.DECK_WINDOW, "match": ["ax:key-alert", "label:提醒", "label^:提醒 · "]})
         self.assertEqual(chosen["settings-window"]["checks"][0], {"opened": "settings-window"})
@@ -1083,6 +1086,33 @@ class RecordedPageTrees(unittest.TestCase):
                 with self.subTest(leg=leg, page=page):
                     self.run_checks(step, recorded(leg, page), self.stats(leg, page))
 
+    @staticmethod
+    def new_page(page, title):
+        """The recorded trees show Usage and Where before the #2501 layout and stay as recorded. No tree of the new pages
+        exists yet (it takes a Mac), so this puts one new conclusion line, written by hand, into the recorded synthetic one."""
+        tree = recorded("syn", page)
+        heading = nodes_of(tree, "AXHeading")[0]
+        heading["title"] = title
+        heading["children"] = [dict(heading["children"][0], value=title)]
+        return tree
+
+    def test_the_new_conclusion_lines_prove_their_own_page(self):
+        stats = self.stats("syn", "usage")
+        for title in ("7 days 20M tokens", "7 days"):
+            usage = self.new_page("usage", title)
+            self.run_checks("j-page-subscription", usage, stats)
+            with self.assertRaises(w.WalkthroughError):
+                self.run_checks("j-page-effort", usage, stats, only=("absent",))
+        where = self.new_page("where", "7 days \u00b7 0 sessions")
+        self.run_checks("j-page-breakdown", where, self.stats("syn", "where"))
+        with self.assertRaises(w.WalkthroughError):
+            self.run_checks("j-page-effort", where, stats, only=("absent",))
+        # Where's line starts with the range too: its session count keeps it from passing for Usage.
+        nodes_of(where, "AXTable")[0]["label"] = nodes_of(recorded("syn", "usage"), "AXTable")[0]["label"]
+        with self.assertRaises(w.WalkthroughError) as raised:
+            self.run_checks("j-page-subscription", where, stats, only=("opened", "absent"))
+        self.assertIn("still on screen", str(raised.exception))
+
     def test_no_recorded_tree_carries_a_dom_value_so_no_step_may_ask_for_one(self):
         for leg in LEGS:
             for page in ("quota", *PAGE_STEPS):
@@ -1193,10 +1223,10 @@ class RecordedPageTrees(unittest.TestCase):
         """No zh leg has run: every zh witness word must be the string table's own text."""
         strings = ROOT.parents[2] / "cockpit/src/strings/te"
         zh = json.loads((ROOT / "seed-dogfood.json").read_text(encoding="utf-8"))["walk"]["targets"]["zh-Hans"]
-        source = {name: (strings / (name + ".ts")).read_text(encoding="utf-8") for name in ("usage", "where", "common")}
-        wanted = {  # witness target: (file, English entry, zh entry, the zh text the target starts or equals)
-            "title^:7 days · daily": ("usage", '"7d": "7 days · daily"', '"7d": "7天 · 每天"', "7天 · 每天"),
-            "title^:Projects": ("where", 'projects: "Projects"', 'projects: "项目"', "项目"),
+        source = {name: (strings / (name + ".ts")).read_text(encoding="utf-8") for name in ("where", "common")}
+        wanted = {  # witness target: (file, English entry, zh entry, the zh text the target starts, contains or equals)
+            "title^:7 days": ("common", "'7d': '7 days'", "'7d': '7天'", "7天"),
+            "value~: session": ("where", 'count: "{n} sessions"', 'count: "{n} 个会话"', "个会话"),
             "value:No projects recorded": ("where", 'noProjects: "No projects recorded"', 'noProjects: "没有项目记录"', "没有项目记录"),
             "value~:Compare only, nothing changes": ("common", 'compare: "Compare only, nothing changes', 'compare: "只是比较，不改任何设置', "只是比较，不改任何设置"),
         }
@@ -1207,7 +1237,7 @@ class RecordedPageTrees(unittest.TestCase):
         # The zh legs ask for Chinese words: no English witness text is left in the retargeted page steps.
         for step_id in PAGE_STEPS.values():
             retargeted = json.dumps(d.retarget(self.STEPS[step_id]["checks"], zh), ensure_ascii=False)
-            for english in ("daily", "Projects", "Compare only", "No projects recorded"):
+            for english in ("7 days", "session", "Compare only", "No projects recorded"):
                 self.assertNotIn(english, retargeted, step_id)
 
 

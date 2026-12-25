@@ -1,0 +1,1 @@
+The widget and its hover card use shorter, plainer words in Chinese and English. A forecast run-out now puts "!" beside the number instead of inverting it, one orange line marks the subscription in view, a cell lights up when pointed at, no card covers what the Deck already shows, the bar refills cell by cell after a reset, and the card drops its seven-day strip.

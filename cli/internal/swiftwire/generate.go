@@ -102,7 +102,7 @@ func load(root string) (*model, error) {
 			files = append(files, "reset_events.go")
 		}
 		if pkg == "wire" {
-			files = append(files, "cockpit.go", "cockpit_history.go", "results.go", "unread.go", "surfaces.go")
+			files = append(files, "cockpit.go", "cockpit_history.go", "results.go", "unread.go", "surfaces.go", "desktop_notices.go")
 		}
 		for _, file := range files {
 			f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, "cli/internal", dir, file), nil, 0)
@@ -592,6 +592,7 @@ func emitStruct(b *bytes.Buffer, d *declaration) {
         self.expiresAt = nil
         self.stateAfterExpiry = nil
         self.quotaDisplay = nil
+        self.localUsage = nil
         self.invalid = true
     }`)
 	}

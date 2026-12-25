@@ -147,7 +147,7 @@ const STATES = {
     check('the five-hour heading', async d => {
       await d.open(two());
       await d.reads(COLUMNS, words('current-all', d.locale)[1].split(' / ')[0]);
-    }, en(CHANGE)),
+    }),
     check('name, plan, both windows with bar and usage', async d => {
       await d.open(two());
       expect(await d.texts(NAMES)).toEqual(['Codex', 'Claude Code']);
@@ -189,9 +189,12 @@ const STATES = {
       await expect(d.page.locator('[data-role=te-quota-gap]')).toBeVisible();
     }),
     check('the usage row opens Usage', async d => {
-      await d.open(one());
-      await d.page.locator('[data-role=quota-home-single-usage] button').click();
-      await expect(d.page.locator(TITLE)).toContainText(usageWord(d.locale));
+      // #2501: the table's "today and 7-day usage" are two rows; each opens Usage.
+      for (const range of ['today', '7d']) {
+        await d.open(one());
+        await d.page.locator(`[data-role=quota-home-single-usage][data-range="${range}"] button`).click();
+        await expect(d.page.locator(TITLE)).toContainText(usageWord(d.locale));
+      }
     }),
   ],
   'conclusion-calm': [
@@ -211,7 +214,7 @@ const STATES = {
     check('window, estimated time and basis', async d => {
       await d.open(scene([runningOut(), sub('claude')], { forecasts: runOut }));
       await d.says(fill(words('conclusion-run-out', d.locale)[0], 'Codex'));
-    }, zh(CHANGE)),
+    }),
     check('"!" on the window, no calm sentence', async d => {
       await d.open(scene([runningOut(), sub('claude')], { forecasts: runOut }));
       await expect(d.page.locator('[data-reading$=":week"] .te-warning').first()).toHaveText('!');
@@ -382,7 +385,7 @@ const STATES = {
     check('a tool can be opened for review', async d => {
       await d.open(firstRun());
       expect(await d.page.locator('[data-act^="consent-review:"]').count()).toBeGreaterThan(0);
-    }, both(CHANGE)),
+    }),
     check('no quota numbers', async d => {
       await d.open(firstRun());
       await d.count('[data-role=quota-value]', 0);
@@ -440,10 +443,10 @@ const STATES = {
     check('the Subscriptions window says it is hidden', async d => {
       const row = await hiddenInWindow(d);
       expect(flat(await row.innerText())).toMatch(pattern(words('hidden-one', d.locale)[0]));
-    }, both(HIDDEN)),
+    }),
     check('it can be restored in the Subscriptions window', async d => {
       const row = await hiddenInWindow(d);
-      await row.getByRole('button').click();
+      await row.locator('.te-sub-row-action button').click();
       expect(await d.page.evaluate(() => window.sent)).toContainEqual({ action: 'manage', key: 'claude', value: 'restore' });
     }),
   ],
@@ -635,7 +638,7 @@ const STATES = {
     check('the line with the time', async d => {
       await d.open(nextReset('announced'));
       await d.says(words('announced-reset', d.locale)[0]);
-    }, zh(CHANGE)),
+    }),
     check('a mark on the lane, previous and next event', async d => {
       await d.open(nextReset('announced'));
       await d.count('.te-tape-announced', 1);
@@ -760,12 +763,11 @@ function someHidden() { return scene([sub('codex'), sub('claude', { never: true 
 function noneRead() { return scene([sub('codex', { never: true }), sub('claude', { never: true })]); }
 function unknownReturn() { return scene([sub('codex', { windows: [win('five', { left: 0, reset: null }), win('week')] })]); }
 function overage() { return sub('codex', { windows: [win('five', { left: 0, full: true }), win('week')] }); }
-/** The Subscriptions window with one hidden subscription, its list of hidden ones unfolded. */
+/** The Subscriptions window with one hidden subscription: #2413 keeps its row in the list, marked hidden. */
 async function hiddenInWindow(d) {
   await openSubscriptions(d.page, [panelTool('codex'), panelTool('claude', { dismissed: true, actions: ['restore'] })],
     d.locale, { expect });
-  await d.page.locator('details.te-sub-disclosure summary').first().click();
-  return d.page.locator('details.te-sub-disclosure .te-sub-manage-row').filter({ hasText: 'Claude Code' });
+  return d.page.locator('.te-sub-manage-row[data-hidden="true"]').filter({ hasText: 'Claude Code' });
 }
 
 /* ---------- the table's rows ---------- */
@@ -932,7 +934,8 @@ test('rule: a total agrees with the parts under it, or says what is missing', as
   expect(tokens).toHaveLength(2);
   expect(usage[2]).toContain('No record');
   await d.openRow();
-  const [, share, of] = (await d.glass()).match(/(\d+)% of (\d+) subscriptions/);
+  // #2501: the page has a Today row and a 7 days row; the amounts compared above are the seven days'.
+  const [, share, of] = (await d.texts('[data-role=quota-home-single-usage][data-range="7d"]')).join(' ').match(/(\d+)% of (\d+) subscriptions/);
   expect(Number(of)).toBe(tokens.length);
   expect(Math.abs(Number(share) - 100 * tokens[0] / (tokens[0] + tokens[1]))).toBeLessThanOrEqual(3);
 });
@@ -970,7 +973,7 @@ for (const locale of LOCALES) for (const [where, hide] of Object.entries(HIDING)
 
 for (const locale of LOCALES) test(`transition: the last visible subscription is hidden from the Subscriptions window (${locale})`, async ({ page }) => {
   await openSubscriptions(page, [panelTool('codex')], locale, { expect });
-  await page.locator('.te-sub-manage-row button').first().click();
+  await page.locator('.te-sub-manage-row .te-sub-summary').first().click();
   await page.getByRole('button', { name: { en: 'Hide', 'zh-CN': '隐藏' }[locale], exact: true }).click();
   expect(await page.evaluate(() => window.sent)).toContainEqual({ action: 'manage', key: 'codex', value: 'dismiss' });
 });

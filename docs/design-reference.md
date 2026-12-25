@@ -1,7 +1,10 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Design reference (#2640)
 
-One prototype is the reference for all Deck, Glance, card and widget work: **version 5**. Its file name, sha256 and approving issue are in
+**No prototype is the reference.** What counts for a product or design standard is in [the index](#index-of-standards). Version 5 is evidence
+for pages without a table; its values and nightly stay until those pages switch.
+
+The file name, sha256 and approving issue of version 5 are in
 [`desktop/tests/cockpit/fidelity/snapshot/source.json`](../desktop/tests/cockpit/fidelity/snapshot/source.json). The file is an unreleased
 design and is not in this repository. The fidelity snapshot and nightly, the prototype diff and the lamp capture tool refuse a file with
 another hash; the first three look for it in `TE_PROTO_DIR`.
@@ -29,21 +32,67 @@ a build is right. These still come from version 2:
 | Models page | #2098, on the grid of #2600 |
 | Which surface opens, where, Esc at the outermost level, dragging | #2624 |
 | Order of conclusions, empty and not-yet-allowed states, monthly-only quota, motion | #2607, second version |
+| Widget and hover card words in #2088 that the widget table replaced (struck: the cell word for waiting for consent, and the card sentences that differ) | `desktop/tests/shared/states/widget.json` |
 
 The contradictions that #2630 lists as decided override older rules too. Plate, keys, knob and edge are separate work (#2597); no page work
 changes them.
 
+## Index of standards
+
+One place per fact (#3052), each public standard once. The gate says what holds it:
+
+- **own pull request**: `checks` refuses a change of it together with product code (`scripts/approved-target.mjs`).
+- **tied by** a test: the test fails when what it covers drifts from the standard. One pull request may still change both, so whether such a
+  change was decided is for review.
+- **review only**: no automatic check holds it.
+
+| Fact | Place | Gate |
+|---|---|---|
+| Words, states, actions, movement | `desktop/tests/shared/states/*.json` | own pull request |
+| Look | approved pictures of a switched page: `desktop/official-visuals/cockpit-baselines/` ([none is switched yet](#what-the-cockpit-pictures-prove)) | own pull request |
+| Architecture, and where each fact lives | `docs/adr/`, this file | own pull request |
+| Values: timing, curves, thresholds, shader constants | `desktop/shared/te/params/params.json` | tied by `desktop/tests/cockpit/unit/te-params.test.mjs` |
+| Colour tokens, layout, maker colours, quota colour rule | `desktop/shared/ui-tokens.json`, `desktop/shared/te/layout/`, `desktop/cockpit/src/livery-table.ts` ([ADR 0007](adr/0007-maker-colours-one-table.md)), `scripts/quota-colour.mjs` | tied by `desktop/tests/cockpit/unit/d516-ui-tokens.test.mjs`, `desktop/tests/cockpit/unit/te-layout.test.mjs`, `desktop/tests/cockpit/unit/maker-colour-source.test.mjs`; the quota colour files by `scripts/quota-colour.mjs --check` |
+| Art and logos | `desktop/official-visuals/`, `desktop/shared/te/logo/manifest.json`, `desktop/third-party/dock-resources/Resources/Marks/` | logo masters and provider marks tied by `desktop/tests/cockpit/unit/te-layout.test.mjs` and `desktop/tests/cockpit/unit/provider-marks.test.mjs`; other art: review only |
+| String catalogues, glossary, surface names | `desktop/cockpit/shared/runtime/strings/`, `desktop/cockpit/src/strings/te/` (consent words: see their row); the glossary's banned variants are in its test | tied by `desktop/tests/cockpit/unit/d516-glossary.test.mjs`, `desktop/tests/cockpit/unit/host-strings.test.mjs`, `scripts/tests/desktop-surface-copy.test.mjs`; other wording: review only |
+| Sentence tables | `desktop/tests/shared/alert-sentences.json`, `desktop/tests/shared/run-out-wording.json`, `desktop/tests/shared/reader-causes.json` | tied by `desktop/tests/cockpit/unit/alr-50-alert-sentences.test.mjs`, `desktop/tests/cockpit/unit/d514-run-out.test.mjs`, `cli/internal/quota/g8_reader_causes_test.go`; native side `desktop/native/ModelPlanSettings/Tests/ModelPlanSettingsTests/AlertSentenceTableTests.swift`, `desktop/native/ModelPlanSettings/Tests/ModelPlanSettingsTests/RunOutWordingTests.swift`, `desktop/native/ModelPlanSettings/Tests/ModelPlanSettingsTests/G8ReaderCauseFixtureTests.swift` |
+| Rules shared by web and native: reserve expiry, seen subscriptions, direct reset | `desktop/tests/shared/reserve-expiry.json`, `desktop/tests/shared/seen-subscriptions.json`, `desktop/tests/shared/direct-reset-restart.json` | tied by `desktop/tests/cockpit/unit/reserve-expiry.test.mjs`, `desktop/tests/cockpit/unit/seen-subscriptions.test.mjs`, `desktop/tests/cockpit/unit/news-clock.test.mjs`; native side `desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/ReserveExpiryTests.swift`, `desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SeenSubscriptionsTests.swift`, `desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/D166ResetCreditTests.swift` |
+| Accessible names | `desktop/cockpit/src/a11y-labels.ts` (tape and session lamps), the expected list of the Deck's native keys in its test | tied by `desktop/tests/cockpit/unit/a11y-labels.test.mjs`, `desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/NativeDeckAccessibilityTreeTests.swift`; other names: review only |
+| Settings and menus | `desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/Catalogue.swift`, `desktop/native/ModelPlanAppIntegration/MENU_BAR.md` | Settings rows, their words and status menu order tied by `desktop/native/ModelPlanSettings/Tests/ModelPlanSettingsTests/SettingsCatalogueCopyTests.swift`, `desktop/native/ModelPlanSettings/Tests/ModelPlanSettingsTests/CatalogueTests.swift`, `desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/CommunityMenuBarTests.swift`; the rest: review only |
+| Consent and privacy texts | `cli/internal/consent/consent.go` (`Text`, `TextZH`, `TextVersion`), `desktop/cockpit/src/strings/te/consent.ts`, `docs/cli-consent.md` | review only |
+| Reader standard and routes | `docs/readers/integration-standard.md`, the reader cards in `docs/readers/`, `cli/internal/quota/routes.registry.json`, recorded responses in `cli/internal/quota/testdata/` | routes tied by `cli/internal/quota/d507_route_registry_test.go`; standard and cards: review only |
+| Adapter bar | level meanings `docs/adapters/README.md`, targets in `docs/adapters/levels.json` | levels tied by `scripts/tests/adapter-levels.test.mjs`; level meanings: review only |
+| Schemas | `schema/`, `data/schemas/` | `schema/` tied by `cli/internal/desktopcontract/contract_test.go`, `cli/internal/appcontract/contract_test.go`, `cli/internal/appserver/wireschema/schema_test.go`; `data/schemas/`: review only |
+| Product surfaces | `docs/product-surfaces.md` | review only |
+| Sound and haptics | the rule is in its test | tied by `scripts/tests/no-sound-haptics.test.mjs` |
+| Release rules | [`CONTRIBUTING.md`](../CONTRIBUTING.md) (release checks, releasing), `cli/internal/releaseguard/README.md` | the binary guard's wiring into the release build tied by `cli/internal/releaseguard/binary_test.go`; release notes and steps: review only |
+
+- A prototype is made for one choice and archived. Until a page has its table, the issue body holds the reconciled facts. What is still to do
+  is in the issue, too.
+- Approved pictures, state tables, ADRs and this file do not change together with product code: what ships or builds the app in `cli/`,
+  `clients/` and `desktop/`. Tests, their lists and folder READMEs may travel with them. One exception for product code: a table row
+  loses its `code_differs` mark and nothing else changes. `checks` enforces this on a pull request.
+- A pull request that changes only these names its decision issue in the body, and the reviewer App compares the two. It needs no Mac
+  job, capture or design round, and no `Decisions:` or `Supersedes:` line for what a table records (a removed decision test still does).
+- The void list above goes when its last reader is gone.
+
+## What the cockpit pictures prove
+
+The pictures in `desktop/official-visuals/cockpit-baselines/behaviour/quota/` are of the Deck's Quota page (#3018). Comparing them shows
+whether a WebKit render of that page on Linux arm64 still draws the same. The comparison is opt-in: no required check reads them, and the page
+is not switched, so they do not replace its design review. They are not owner-confirmed prototype fidelity, not a WKWebView baseline and not
+native acceptance. See [the folder's README](../desktop/official-visuals/cockpit-baselines/README.md).
+
 ## Working with it
 
-- An issue and its pull request name the approved scene. `Visual-change:` keeps the existing area names, and `Design-captures:` covers the
-  registered native scenarios.
+- `Visual-change:` keeps the existing area names, and `Design-captures:` covers the registered native scenarios.
 - A web-only change can build an older design without touching a recorded value, so no automatic check proves a change matches the
-  reference. The design review of the exact final head against the named scene is the check before merging; the nightly comparison is the
-  one after it.
+  standard. The design review of the exact final head against the facts in the index is the check before merging; the nightly
+  comparison is the one after it.
 - The nightly comparison keeps three things apart: planned differences (each with the issue that brings it, listed in
   `desktop/tests/cockpit/fidelity/planned-differences.json`), new differences, and missing or failed comparisons.
-- **The approved look is the page as it opens: its material `d26`.** The file also holds an older look, `d24`. Where the two differ, `d26`
+- **Version 5 is read from the page as it opens: its material `d26`.** The file also holds an older look, `d24`. Where the two differ, `d26`
   counts and a `d24` value proves nothing. The tools measure `d26`: boxes, printed text (colour, type, opacity) and behaviour from the page,
   the press and release times of the keys from its timing table. It draws the surfaces of the keys, the knob and the screen on a canvas, so
   their fill, border, corner and shadow have no computed style. Those are not recorded; compare them in pictures.
-- When the reference changes, open work is checked again.
+- When a standard changes, open work is checked again.

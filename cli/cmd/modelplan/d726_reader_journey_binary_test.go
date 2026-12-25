@@ -5,10 +5,12 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,10 +24,171 @@ import (
 )
 
 type journeyCase struct {
-	Fixture          string
-	Reader           string
-	Scope            string
+	Fixture string
+	Reader  string
+	Scope   string
+	journeyQuota
+	Steps []journeyStep
+	journeyRoute
+}
+
+// journeyQuota is what a reading must show. A case with one quota window names its number; a case with
+// several names every window by its role, so that each number must stand under its own window.
+type journeyQuota struct {
 	RemainingPercent *float64
+	Remaining        map[string]float64
+}
+
+func (q journeyQuota) valid() bool {
+	inRange := func(percent float64) bool { return percent >= 0 && percent <= 100 }
+	if q.RemainingPercent != nil {
+		return q.Remaining == nil && inRange(*q.RemainingPercent)
+	}
+	for _, percent := range q.Remaining {
+		if !inRange(percent) {
+			return false
+		}
+	}
+	return len(q.Remaining) > 0
+}
+
+// sameWindows: a later step may change the numbers, never which windows it has to show.
+func (q journeyQuota) sameWindows(other journeyQuota) bool {
+	return (q.Remaining == nil) == (other.Remaining == nil) &&
+		maps.EqualFunc(q.Remaining, other.Remaining, func(float64, float64) bool { return true })
+}
+
+func (q journeyQuota) shownBy(account rows.Account) bool {
+	if q.Remaining == nil {
+		return slices.ContainsFunc(account.Windows, func(w rows.Window) bool {
+			return w.RemainingPercent != nil && *w.RemainingPercent == *q.RemainingPercent
+		})
+	}
+	left := maps.Clone(q.Remaining)
+	for _, w := range account.Windows {
+		percent, ok := left[string(w.Role)]
+		if !ok || w.RemainingPercent == nil || *w.RemainingPercent != percent {
+			return false
+		}
+		delete(left, string(w.Role))
+	}
+	return len(left) == 0
+}
+
+// journeyStep is one later vendor answer. State is a row of the approved Quota page state table.
+type journeyStep struct {
+	Answer string
+	State  string
+	journeyQuota
+	LastFailure string
+	NewSignIn   bool
+	// Fallback: this step's answer must hand the read to the route the case otherwise bypasses (#3099).
+	Fallback bool
+	// Keychain is what the app hands over from this step on, when a sign-in changed the Keychain item.
+	Keychain string
+}
+
+// showsNoNumber: no reading of this route is still valid, so the row names the cause and no number is
+// left (#3099: the runtime a refused saved sign-in hands over to is another permission, and it does
+// not inherit that sign-in's reading, #1725).
+func (s journeyStep) showsNoNumber() bool { return s.State == "failed-no-valid-reading-must-act" }
+
+// journeyRow is the reader's row, nil when there is none.
+func journeyRow(all []rows.Row, reader string) *rows.Row {
+	for i := range all {
+		if all[i].ID == reader {
+			return &all[i]
+		}
+	}
+	return nil
+}
+
+// journeyRoute is how a route differs (#3099). Local: the reading comes from what is already on the
+// computer, so a step sends no request. NoAccount: what is read names no account. RefusedFirst: the
+// permission was refused before, so only the grant can start the first read. Omitted: the steps the
+// route does not have, each with why.
+type journeyRoute struct {
+	Local        bool
+	NoAccount    bool
+	RefusedFirst bool
+	Omitted      map[string]string
+}
+
+func (r journeyRoute) explains() bool {
+	for step, reason := range r.Omitted {
+		if !slices.Contains([]string{"keychain", "failure", "recovery", "change-of-sign-in"}, step) || strings.TrimSpace(reason) == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// journeyLines counts what a fixture recorded in one of its logs; none written yet is none.
+func journeyLines(t *testing.T, home, name string) int {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(home, name))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return bytes.Count(data, []byte("\n"))
+}
+
+// journeyCredentials: what the app would hand over for a route that needs the Keychain.
+var journeyCredentials = map[string]string{
+	"claude-keychain": "synthetic-d726-claude",
+	"zcode-signin":    "bW9kZWxwbGFuLWpvdXJuZXktc3ludGhldGljLWtleTE",
+}
+
+// journeyStatusline is what Claude Code holds when it renders its status line: the signed-in account
+// and the share of the week that is used. The local route has no vendor answer, so its step names one of
+// these; the native journey uses the same values.
+var journeyStatusline = map[string]struct {
+	account string
+	used    int
+}{
+	"":              {account: "journey-account", used: 45},
+	"other-sign-in": {account: "journey-account-b", used: 20},
+}
+
+// captureJourneyStatusline runs one render of the status line, as Claude Code does after a response.
+func captureJourneyStatusline(t *testing.T, binary, home, answer string) {
+	t.Helper()
+	line, ok := journeyStatusline[answer]
+	if !ok {
+		t.Fatalf("unknown status-line step %q", answer)
+	}
+	config := publicationJSON(t, map[string]any{"oauthAccount": map[string]any{"accountUuid": line.account, "organizationUuid": "journey-org"}})
+	if err := os.WriteFile(filepath.Join(home, ".claude.json"), config, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(binary, "statusline", "--offline", "--record-only")
+	cmd.Stdin = strings.NewReader(string(publicationJSON(t, map[string]any{
+		"session_id": "test-d726-statusline-" + line.account, "rate_limits": map[string]any{
+			"seven_day": map[string]any{"used_percentage": line.used, "resets_at": time.Now().Add(time.Hour).Unix()},
+		},
+	})))
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("statusline capture failed: %v %s", err, output)
+	}
+}
+
+// journeyTableStates reads the ids of the approved state table (#3016), so a step cannot name a state
+// that the table no longer has.
+func journeyTableStates(t *testing.T) map[string]bool {
+	t.Helper()
+	data, err := os.ReadFile("../../../desktop/tests/shared/states/quota.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var table []struct{ ID string }
+	if err := json.Unmarshal(data, &table); err != nil {
+		t.Fatal(err)
+	}
+	ids := make(map[string]bool)
+	for _, row := range table {
+		ids[row.ID] = true
+	}
+	return ids
 }
 
 func readerJourneyCases(t *testing.T) []journeyCase {
@@ -66,10 +229,22 @@ func readerJourneyCases(t *testing.T) []journeyCase {
 		t.Fatal("no registered routes have journeys")
 	}
 	cases = append(cases, registry.SupplementaryJourneys...)
-	seen := make(map[string]bool)
+	seen, states := make(map[string]bool), journeyTableStates(t)
 	for _, fixture := range cases {
+		for _, step := range fixture.Steps {
+			if step.Keychain != "" && journeyCredentials[fixture.Fixture] == "" {
+				t.Fatalf("%s: only a Keychain route hands over another value: %+v", fixture.Fixture, step)
+			}
+			numbered := step.valid() && step.sameWindows(fixture.journeyQuota)
+			if step.showsNoNumber() {
+				numbered = step.RemainingPercent == nil && step.Remaining == nil
+			}
+			if step.Answer == "" || !numbered || !states[step.State] || (step.LastFailure == "") != (step.State == "current-one") {
+				t.Fatalf("%s: invalid journey step: %+v", fixture.Fixture, step)
+			}
+		}
 		if fixture.Fixture == "" || fixture.Reader == "" || fixture.Scope == "" ||
-			fixture.RemainingPercent == nil || *fixture.RemainingPercent < 0 || *fixture.RemainingPercent > 100 || seen[fixture.Fixture] {
+			!fixture.valid() || !fixture.explains() || seen[fixture.Fixture] {
 			t.Fatalf("invalid or duplicate journey fixture: %+v", fixture)
 		}
 		seen[fixture.Fixture] = true
@@ -142,7 +317,7 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 			if tc.Fixture == "claude-statusline" {
 				grant.Deny = []string{consent.ScopeClaudeAccountUsageSavedLogin}
 			}
-			if tc.Fixture == "claude-file" {
+			if tc.Fixture == "claude-file" || tc.RefusedFirst {
 				denied := false
 				for _, scope := range facts.Data.Scopes {
 					if scope.Scope == tc.Scope && scope.State == "denied" {
@@ -150,10 +325,11 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 					}
 				}
 				if !denied {
-					t.Fatal("file journey must begin with saved-login access refused")
+					t.Fatalf("%s must begin with %s refused", tc.Fixture, tc.Scope)
 				}
 			}
-			if tc.Fixture == "claude-keychain" {
+			credential, needsKeychain := journeyCredentials[tc.Fixture]
+			if needsKeychain {
 				grant.Keychain = map[string]wire.KeychainChoice{tc.Scope: wire.KeychainAllow}
 			}
 			var receipt wire.Envelope[wire.ConsentReceipt]
@@ -163,48 +339,39 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 				t.Fatalf("grant did not commit a new consent generation: %s", reply)
 			}
 			if tc.Fixture == "claude-statusline" {
-				cmd := exec.Command(binary, "statusline", "--offline", "--record-only")
-				cmd.Stdin = strings.NewReader(string(publicationJSON(t, map[string]any{
-					"session_id": "test-d726-statusline", "rate_limits": map[string]any{
-						"seven_day": map[string]any{"used_percentage": 45, "resets_at": time.Now().Add(time.Hour).Unix()},
-					},
-				})))
-				if output, err := cmd.CombinedOutput(); err != nil {
-					t.Fatalf("statusline capture failed: %v %s", err, output)
+				captureJourneyStatusline(t, binary, home, "")
+			}
+			credentials := journeyCredentialReplies{value: credential}
+			if tc.Fixture == "zcode-signin" {
+				// The grant asks the app for the Keychain value itself and reads with the answer. A refresh
+				// sent while that question is open fails, and for ZCode that failure also holds back the
+				// grant's own read. So this journey answers first.
+				for deadline := time.Now().Add(5 * time.Second); len(credentials.answered) == 0 && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+					p.call("consent/get", map[string]any{})
+					credentials.answer(t, p)
 				}
 			}
 			refresh := p.call("refresh/request", wire.RefreshRequestParams{Scopes: []string{tc.Scope}})
 			var lastRows []rows.Row
 			deadline := time.Now().Add(8 * time.Second)
 			found := false
-			credentials := map[string]bool{}
 			for !found && time.Now().Before(deadline) {
 				var result wire.Envelope[wire.RowsSnapshot]
 				reply := p.call("rows/subscribe", map[string]any{})
 				if err := json.Unmarshal(reply["result"], &result); err != nil {
 					t.Fatalf("rows unavailable: %s", reply)
 				}
-				for _, request := range credentialRequestsIn(p) {
-					if tc.Fixture != "claude-keychain" || credentials[request.OperationID] {
-						continue
-					}
-					credentials[request.OperationID] = true
-					token, expires := "synthetic-d726-claude", time.Now().Add(time.Hour)
-					if reply := p.call("credentials/result", wire.CredentialResult{OperationID: request.OperationID,
-						Outcome: wire.OutcomeOK, AccessToken: &token, ExpiresAt: &expires}); reply["error"] != nil {
-						t.Fatalf("synthetic credential result rejected: %s", reply["error"])
-					}
-				}
+				credentials.answer(t, p)
 				lastRows = result.Data.Projection.Rows
 				for _, row := range lastRows {
 					if row.ID != tc.Reader {
 						continue
 					}
 					for _, account := range row.Accounts {
-						for _, w := range account.Windows {
-							if w.RemainingPercent != nil && *w.RemainingPercent == *tc.RemainingPercent && w.ResetsAt != nil {
-								found = true
-							}
+						// Only a window with its reset counts.
+						account.Windows = slices.DeleteFunc(slices.Clone(account.Windows), func(w rows.Window) bool { return w.ResetsAt == nil })
+						if tc.shownBy(account) {
+							found = true
 						}
 					}
 				}
@@ -216,20 +383,165 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 				t.Fatalf("%s: no published quota and reset. Request: %s. Rows: %+v", tc.Fixture, refresh, lastRows)
 			}
 			// The native journey uses this same log to detect requests after revocation.
-			if tc.Fixture != "claude-statusline" {
+			if !tc.Local {
 				data, err := os.ReadFile(filepath.Join(home, "journey-requests.log"))
 				if err != nil || bytes.Count(data, []byte("request\n")) == 0 {
 					t.Fatalf("%s: fixture request counter did not record the granted read: %v", tc.Fixture, err)
 				}
 			}
-			if tc.Fixture == "claude-keychain" && len(credentials) == 0 {
+			if journeyLines(t, home, "journey-fallback.log") != 0 {
+				t.Fatalf("%s: the first reading asked the route it has to bypass", tc.Fixture)
+			}
+			if needsKeychain && len(credentials.answered) == 0 {
 				t.Fatal("Keychain journey produced quota without a credential request")
 			}
 			if after := publication(); !reflect.DeepEqual(before, after) {
 				t.Fatal("local refresh changed the published ability, recommendation, tiers, resets, peaks or price")
 			}
+			p.stop(t)
+			previous := journeyReading(t, lastRows, tc.Reader)
+			if len(tc.Steps) > 0 && previous == nil {
+				t.Fatal("no first reading to continue from")
+			}
+			for _, step := range tc.Steps {
+				if step.Keychain != "" {
+					credential = step.Keychain
+				}
+				if !t.Run(step.Answer, func(t *testing.T) { previous = replayJourneyStep(t, binary, home, tc, credential, step, *previous) }) {
+					return // a later step builds on this one
+				}
+			}
 		})
 	}
+}
+
+// journeyCredentialReplies answers each app credential request once, as the app's Keychain read would.
+type journeyCredentialReplies struct {
+	value    string
+	answered map[string]bool
+}
+
+func (c *journeyCredentialReplies) answer(t *testing.T, p *queryBinary) {
+	t.Helper()
+	for _, request := range credentialRequestsIn(p) {
+		if c.value == "" || c.answered[request.OperationID] {
+			continue
+		}
+		if c.answered == nil {
+			c.answered = map[string]bool{}
+		}
+		c.answered[request.OperationID] = true
+		value, expires := c.value, time.Now().Add(time.Hour)
+		if reply := p.call("credentials/result", wire.CredentialResult{OperationID: request.OperationID,
+			Outcome: wire.OutcomeOK, AccessToken: &value, ExpiresAt: &expires}); reply["error"] != nil {
+			t.Fatalf("synthetic credential result rejected: %s", reply["error"])
+		}
+	}
+}
+
+// journeyReading is the reader's account that shows quota windows, nil when it shows none.
+func journeyReading(t *testing.T, all []rows.Row, reader string) *rows.Account {
+	t.Helper()
+	var found *rows.Account
+	for _, row := range all {
+		if row.ID != reader {
+			continue
+		}
+		for i := range row.Accounts {
+			if len(row.Accounts[i].Windows) == 0 {
+				continue
+			}
+			if found != nil {
+				t.Fatalf("%s shows two accounts with quota: %+v", reader, row.Accounts)
+			}
+			found = &row.Accounts[i]
+		}
+	}
+	return found
+}
+
+// replayJourneyStep opens the app server again after the reader's own waiting time, with the grant and
+// the readings of the step before, and waits for what the vendor's next answer must lead to.
+func replayJourneyStep(t *testing.T, binary, home string, tc journeyCase, credential string, step journeyStep, previous rows.Account) *rows.Account {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(home, "journey-next"), []byte(step.Answer), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// The local status-line step is a new render, and the app server reads what it saved.
+	if tc.Fixture == "claude-statusline" {
+		captureJourneyStatusline(t, binary, home, step.Answer)
+	}
+	requests := func() int { return journeyLines(t, home, "journey-requests.log") }
+	fallbacks := func() int { return journeyLines(t, home, "journey-fallback.log") }
+	before, fallbacksBefore := requests(), fallbacks()
+	// Only the user's request may read here. An engine read that started first would withhold this first
+	// failure (D202), and the request would then wait out the reader's floor, so no cause would ever show.
+	// A lost network holds the engine's own account reads and no requested one.
+	p := startQueryBinarySignals(t, 30*time.Second, binary, []string{"rows", "consent", "publication", "diagnostics", "refresh", "credentials"},
+		[]wire.SystemSignal{{Kind: wire.SignalNetworkLost}})
+	refresh := p.call("refresh/request", wire.RefreshRequestParams{Scopes: []string{tc.Scope}})
+	credentials := journeyCredentialReplies{value: credential}
+	kept := step.LastFailure != ""
+	var problem string
+	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(25 * time.Millisecond) {
+		var result wire.Envelope[wire.RowsSnapshot]
+		reply := p.call("rows/subscribe", map[string]any{})
+		if err := json.Unmarshal(reply["result"], &result); err != nil {
+			t.Fatalf("rows unavailable: %s", reply)
+		}
+		credentials.answer(t, p)
+		account := journeyReading(t, result.Data.Projection.Rows, tc.Reader)
+		if step.showsNoNumber() {
+			row := journeyRow(result.Data.Projection.Rows, tc.Reader)
+			if account == nil && row != nil && row.State == rows.StateNeedsAction && string(row.Reason.Code) == step.LastFailure &&
+				requests() > before && (fallbacks() > fallbacksBefore) == step.Fallback {
+				p.stop(t)
+				return &previous // the next step still continues from the last reading
+			}
+			problem = "the row must name the cause and keep no number"
+			continue
+		}
+		if account == nil {
+			problem = "no quota shown"
+			continue
+		}
+		sameSignIn := account.SubscriptionRef != nil && previous.SubscriptionRef != nil && *account.SubscriptionRef == *previous.SubscriptionRef
+		if step.NewSignIn && !sameSignIn && !step.shownBy(*account) && len(account.Windows) > 0 {
+			t.Fatalf("the new sign-in shows a number that is not its own: %+v", *account)
+		}
+		failure := ""
+		if account.LastFailure != nil {
+			failure = string(account.LastFailure.Code)
+		}
+		switch {
+		case !step.shownBy(*account):
+			problem = "wrong number"
+		case failure != step.LastFailure:
+			problem = "wrong cause " + failure
+		case kept && (account.ValueState != rows.ValueStateRetained || account.ObservedAt == nil || previous.ObservedAt == nil ||
+			!account.ObservedAt.Equal(previous.ObservedAt.Add(-testenv.JourneyPause))):
+			problem = "a kept reading must say that it is old and when it was read"
+		case !kept && account.ValueState != rows.ValueStateCurrent:
+			problem = "the new reading is not current"
+		case !tc.NoAccount && sameSignIn == step.NewSignIn:
+			problem = "wrong sign-in"
+		case tc.NoAccount && account.SubscriptionRef != nil:
+			problem = "a reading of this route must name no account"
+		case !tc.Local && requests() == before:
+			problem = "the reader sent no request"
+		case tc.Local && requests() != before:
+			problem = "the local route sent a request"
+		case (fallbacks() > fallbacksBefore) != step.Fallback:
+			problem = "the bypassed route was asked, or a hand-off to it did not happen"
+		case len(credentials.answered) == 0 && credentials.value != "":
+			problem = "no credential request"
+		default:
+			p.stop(t)
+			return account
+		}
+	}
+	t.Fatalf("%s (%s): %s. Request: %s. Account: %+v", step.Answer, step.State, problem, refresh, previous)
+	return nil
 }
 
 // Add publication-shape fixtures to the existing canonical test graph. The
@@ -245,4 +557,16 @@ func journeyPublication(envelope map[string]json.RawMessage) {
 	data["resets"] = json.RawMessage(`[{"id":"journey-reset","provider":"openai","eventType":"direct_reset_announced","publishedAt":"2026-12-11T08:00:00Z","status":"upstream-announced"}]`)
 	data["multipliers"] = json.RawMessage(`[{"ruleId":"journey-peak","provider":"zai","planIds":["synthetic-plan"],"multiplier":3,"startsAt":"2026-12-11T07:00:00Z","endsAt":"2026-12-11T09:00:00Z","priority":10,"status":"CONFIRMED"}]`)
 	envelope["data"], _ = json.Marshal(data)
+}
+
+// stop closes the session as the app does when it quits. The session's own cleanup still checks its end.
+func (p *queryBinary) stop(t *testing.T) {
+	t.Helper()
+	p.in.Close()
+	select {
+	case err := <-p.done:
+		p.done <- err
+	case <-time.After(3 * time.Second):
+		t.Fatal("app-server did not stop between two steps")
+	}
 }
