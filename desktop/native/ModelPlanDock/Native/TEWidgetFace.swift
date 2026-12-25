@@ -58,6 +58,8 @@ import AppKit
     var empty = TEWidgetEmpty.noSubscriptions
     /// The tiles drawn in place of this face's own; nil draws its own.
     var tiles: TEWidgetTiles?
+    /// Checks only: receives each string as the face paints it.
+    var onPaint: ((String) -> Void)?
 
     private let light = DockInstrumentView.teWidgetLegendInk
     private let muted = NSColor(srgbRed: 149 / 255, green: 149 / 255, blue: 146 / 255, alpha: 1)
@@ -568,12 +570,14 @@ import AppKit
                            ink: NSColor) -> CGFloat {
         let text = NSMutableAttributedString(string: value, attributes: [.font: typeface(size, .bold), .foregroundColor: ink])
         text.append(NSAttributedString(string: " " + suffix, attributes: [.font: typeface(unitSize, .medium), .foregroundColor: muted]))
+        onPaint?(text.string)
         text.draw(in: rect)
         return text.size().width
     }
 
     private func label(_ text: String, at rect: CGRect, size: CGFloat, ink: NSColor, weight: NSFont.Weight,
                        alignment: NSTextAlignment = .center, kern: CGFloat = 0) {
+        onPaint?(text)
         let style = NSMutableParagraphStyle()
         style.alignment = alignment
         style.lineBreakMode = .byTruncatingTail

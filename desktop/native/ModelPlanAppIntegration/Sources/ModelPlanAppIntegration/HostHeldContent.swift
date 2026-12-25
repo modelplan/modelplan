@@ -59,6 +59,9 @@ enum HostHeldContent {
             next.expiryTimes = row.expiryTimes.filter { shown.contains($0.key) && $0.value > now }
             next.officialResets = row.officialResets
             next.needsUser = row.needsUser
+            // How an account is paid and whether a window may run over are not currency claims: both stay.
+            next.payAsYouGo = row.payAsYouGo
+            next.mayRunOverWindowIDs = row.mayRunOverWindowIDs.intersection(shown)
             rows[input.id] = next
         }
         let snapshot = CommunityDockSnapshot(inputs: inputs, subscriptions: original.subscriptions,

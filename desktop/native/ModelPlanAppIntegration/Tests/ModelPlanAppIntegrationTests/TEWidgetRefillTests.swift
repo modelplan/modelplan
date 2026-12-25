@@ -239,6 +239,12 @@ import ModelPlanWire
 
     /// Through the normal entry: the engine's rows, the content provider and the host's own pass.
     func testTheEngineFactReachesTheWidgetAndPlaysOnlyWhileItIsShown() async throws {
+        // Hosted Macs run with Reduce Motion on, which lands the bar in one frame: answer `false` until the test ends.
+        let reduceMotion = try XCTUnwrap(class_getInstanceMethod(type(of: NSWorkspace.shared),
+            #selector(getter: NSWorkspace.accessibilityDisplayShouldReduceMotion)))
+        let off: @convention(block) (AnyObject) -> Bool = { _ in false }
+        let original = method_setImplementation(reduceMotion, imp_implementationWithBlock(off))
+        addTeardownBlock { @MainActor in _ = method_setImplementation(reduceMotion, original) }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-widget-refill-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
