@@ -203,7 +203,68 @@ func loadRouteRegistry(t *testing.T) routeRegistry {
 	if r.Schema != "modelplan-route-registry/1" || r.Decision != "D507" || len(r.Routes) == 0 {
 		t.Fatalf("schema %q decision %q routes %d", r.Schema, r.Decision, len(r.Routes))
 	}
+	fillPrimaries(t, &r)
 	return r
+}
+
+// fillPrimaries fills in the app and repository of each authority that names none: the primary is declared once, in
+// scripts/merge-gates/reference-map.json (the tool's quota primary; its local primary for a local-history route).
+// scripts/route-selectors.mjs withPrimaries does the same.
+func fillPrimaries(t *testing.T, r *routeRegistry) {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "..", "scripts", "merge-gates", "reference-map.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m struct {
+		Repos map[string]string `json:"repos"`
+		Tools []struct {
+			Tool    string `json:"tool"`
+			Aspects map[string]struct {
+				Primary struct {
+					App string `json:"app"`
+				} `json:"primary"`
+			} `json:"aspects"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatalf("reference-map.json: %v", err)
+	}
+	primary := func(tool, aspect string) (string, string) {
+		for _, tl := range m.Tools {
+			if tl.Tool == tool {
+				app := tl.Aspects[aspect].Primary.App
+				repo := strings.TrimPrefix(m.Repos[app], "https://github.com/")
+				if app == "TokenMonitor" { // the registry spells it with a space
+					app = "Token Monitor"
+				}
+				return app, repo
+			}
+		}
+		return "", ""
+	}
+	tools := map[string]string{}
+	for i := range r.Selections {
+		s := &r.Selections[i]
+		tool := s.Provider
+		if s.MapTool != "" {
+			tool = s.MapTool
+		}
+		tools[s.Provider] = tool
+		if a := s.Authority; a != nil && a.App == "" {
+			a.App, a.Repo = primary(tool, "quota")
+		}
+	}
+	for i := range r.Routes {
+		route := &r.Routes[i]
+		aspect := "quota"
+		if route.Status == "local" {
+			aspect = "local"
+		}
+		if a := route.Authority; a != nil && a.App == "" {
+			a.App, a.Repo = primary(tools[route.Reader], aspect)
+		}
+	}
 }
 
 func checkRegistryFiles(t *testing.T, where string, files []registryFile, repoRelative bool) {
