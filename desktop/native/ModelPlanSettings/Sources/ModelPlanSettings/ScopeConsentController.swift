@@ -114,6 +114,8 @@ public struct FirstRunReading: Sendable, Equatable {
     private var uncommittedRequestID: String?
     private var rowCodes: [String: RowsCode] = [:]
     private var rowStates: [String: RowsState] = [:]
+    /// #3001: how the last read of a paused tool ended.
+    private var rowLastCauses: [String: RowsCode] = [:]
     private var rowReadings: [String: [FirstRunReading]] = [:]
     /// #2991: the engine's local usage state per tool; no entry for a tool whose figures come from the history ledgers.
     private var rowLocalUsage: [String: String] = [:]
@@ -346,6 +348,7 @@ public struct FirstRunReading: Sendable, Equatable {
         rowConsent = consents
         rowCodes = Dictionary(value.projection.rows.map { ($0.id, $0.reason.code) }, uniquingKeysWith: { first, _ in first })
         rowStates = Dictionary(value.projection.rows.map { ($0.id, $0.state) }, uniquingKeysWith: { first, _ in first })
+        rowLastCauses = Dictionary(value.projection.rows.compactMap { row in row.reason.lastCause.map { (row.id, $0) } }, uniquingKeysWith: { first, _ in first })
         rowLocalUsage = Dictionary(value.projection.rows.compactMap { row in row.localUsage.map { (row.id.lowercased(), $0) } }, uniquingKeysWith: { first, _ in first })
         var readings: [String: [FirstRunReading]] = [:]
         for row in value.projection.rows where row.kind == .tool {
@@ -376,7 +379,7 @@ public struct FirstRunReading: Sendable, Equatable {
         if facts != nil { factsClearedSinceAccepted = true }
         facts = nil; rowsSummary = nil; claudeRowState = nil; rowConsent = nil; selectedIDs = []; phase = .idle
         if !firstRunAnsweredWithRefusal { firstRunToolChoices = [:]; firstRunOptInChoices = [:]; keychainLater = false }
-        rowCodes = [:]; rowStates = [:]; rowReadings = [:]; rowLocalUsage = [:]; changed()
+        rowCodes = [:]; rowStates = [:]; rowLastCauses = [:]; rowReadings = [:]; rowLocalUsage = [:]; changed()
     }
     /// D41: Claude Code's saved-login path, when it is here and usable.
     private var claudeSavedLogin: WireConsentScope? {
@@ -580,7 +583,7 @@ public struct FirstRunReading: Sendable, Equatable {
         var ids = Set(rowCodes.keys).union(rowStates.keys)
         if let rowConsent { ids.formUnion(rowConsent.keys) }
         var result: [String: ToolRowFacts] = [:]
-        for id in ids { result[id] = ToolRowFacts(consent: rowConsent?[id], state: rowStates[id], code: rowCodes[id]?.rawValue) }
+        for id in ids { result[id] = ToolRowFacts(consent: rowConsent?[id], state: rowStates[id], code: rowCodes[id]?.rawValue, lastCause: rowLastCauses[id]?.rawValue) }
         return result
     }
     /// b8-owner-56: usage history and sessions answer to their own scope, not to the quota row's consent. A scope the user
@@ -705,6 +708,10 @@ public struct FirstRunReading: Sendable, Equatable {
         // macrevb-1390-3: an allowed ZCode sign-in reads too (the row's Allow reading grants only that path), so the switch
         // shows On and its press sends Off, which refuses every allowed path including this one.
         return facts?.scopes.contains { $0.tool == tool && $0.scope == ZCodeSavedLogin.scope && !$0.retired && $0.state == .allowed } ?? false
+    }
+    /// #3001: something of this tool is read or allowed, so there is a permission for switching it off to refuse.
+    public func mayReadTool(_ tool: String) -> Bool {
+        isToolReading(tool) || (facts?.scopes.contains { $0.tool == tool && $0.state == .allowed } ?? false)
     }
     /// b8-owner-30: a tool that reads (its key or sign-in path is on) while its local-history path was never decided.
     /// The usage tab and the 7/30-day views come only from that path, and a tool row that shows On gives no other way
@@ -1047,8 +1054,9 @@ extension ScopeConsentController {
         firstRunToolRetryAt[tool] = clock(); onRetryTool?(tool); changed()
     }
     /// Test seam: put an engine row's state and readings in place without building a wire snapshot.
-    func setRowForTesting(_ tool: String, state: RowsState, readings: [FirstRunReading] = [], code: String? = nil) {
+    func setRowForTesting(_ tool: String, state: RowsState, readings: [FirstRunReading] = [], code: String? = nil, lastCause: String? = nil) {
         rowCodes[tool] = code.flatMap { RowsCode(rawValue: $0) }
+        rowLastCauses[tool] = lastCause.flatMap { RowsCode(rawValue: $0) }
         rowStates[tool] = state; rowReadings[tool] = readings.isEmpty ? nil : readings; changed()
     }
 }

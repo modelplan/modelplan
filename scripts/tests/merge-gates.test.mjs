@@ -1107,6 +1107,14 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
       ...Object.fromEntries([...query.matchAll(/(h\d+): object\(oid: "([0-9a-f]{40})"\)/g)].map(([, alias, sha]) => [alias, gateNode(sha)])),
       ...Object.fromEntries([...query.matchAll(/(p\d+): pullRequest\(number: (\d+)\)/g)].map(([, alias, n]) => [alias, pullNode(listed.find((p) => p.number === Number(n)))])) } } };
   };
+  // GitHub's counts for the pending heads (waiting.mjs lostPending): { sha: { runs, others } }, by default all finished. Unset: no answer.
+  const checksReply = ({ query }) => ({ data: { repository: Object.fromEntries([...query.matchAll(/(c\d+): object\(oid: "([0-9a-f]{40})"\)/g)].map(([, alias, sha]) => {
+    const { runs = { SUCCESS: 23, SKIPPED: 77 }, others = { SUCCESS: 1 } } = state.checks[sha] ?? {}, gate = statuses.get(sha);
+    const all = { ...others, ...(gate && { [gate.state.toUpperCase()]: (others[gate.state.toUpperCase()] ?? 0) + 1 }) };
+    const counts = (of) => Object.entries(of).map(([name, count]) => ({ state: name, count }));
+    return [alias, { status: { context: gate ? { state: gate.state.toUpperCase(), createdAt: gate.created_at ?? new Date().toISOString() } : null },
+      statusCheckRollup: { contexts: { checkRunCountsByState: counts(runs), statusContextCountsByState: counts(all) } } }];
+  })) } });
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost");
     const path = url.pathname.replace(/^\/repos\/modelplan\/modelplan/, "");
@@ -1133,6 +1141,7 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
       : path.endsWith("/statuses") ? [statuses.get(path.split("/")[2])].filter(Boolean)
       : query.includes("query Pulls") && !Object.hasOwn(state, "pulls") ? pullsReply(JSON.parse(query))
       : query.includes("query Pulls") ? state.pulls && { data: state.pulls(pullsReply(JSON.parse(query)).data) }
+      : state.checks && query.includes("query PendingChecks") ? checksReply(JSON.parse(query))
       : query.includes("query Releases") ? { data: { repository: { pullRequest: { releases: releases() } } } }
         : await reply(path, url.searchParams, req);
     if (path.endsWith("/status") && Array.isArray(data?.statuses)) {
@@ -1276,7 +1285,7 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
       setRefs: (next) => { active = next; }, intercept: (next) => { override = next; },
       setCompiled: (...shas) => { for (const sha of shas) compiled.set(sha, 9000 + compiled.size); },
       setReleases: (next) => { releases = next; }, setFailOnce: (next) => { failOnce = next; },
-      setPulls: (next) => { state.pulls = next; }, setHoldWrite: (next) => { holdWrite = next; } });
+      setPulls: (next) => { state.pulls = next; }, setChecks: (next) => { state.checks = next; }, setHoldWrite: (next) => { holdWrite = next; } });
   } finally {
     server.close();
     rmSync(dir, { recursive: true, force: true });
@@ -7499,6 +7508,128 @@ test("#2737: a lost or unreadable record of the waiting wakes evaluates and neve
       assert.match(next.out, /"everything":false/, "once per unnamed wake, not once per event");
     }
   });
+});
+
+// #3267: PR 8 and PR 9 are ready and their checks have ended, but no list ever shows a wake for them. PR 7 brings the event.
+const lostWake = (check) => drainReplay(async (fx) => {
+  fx.setRefs([]);
+  fx.setChecks({});
+  const pending = (sha, minutes) => fx.statuses.set(sha, { context: R.CONTEXT, state: R.PENDING, id: 1000 + minutes, created_at: fx.iso(minutes),
+    description: "waiting for mac-compile at this head", target_url: "https://github.com/modelplan/modelplan/actions/runs/1" });
+  const picked = ({ out }) => [...out.matchAll(/"pendingPr":(\d+)/g)].map(([, n]) => Number(n));
+  await check({ ...fx, pending, picked });
+});
+
+test("#3267 replay of #3231: a drain evaluates the ready PR whose last wake was never listed, after its own work", async (t) => {
+  await lostWake(async ({ go, state, posts, statuses, pending, picked, requests, first, second }) => {
+    // The drain before it had written "served through" past the lost wake.
+    assert.equal((await go(98)).code, 0);
+    const plain = requests.length;
+    pending(second, 71);
+    const result = await go(99);
+    assert.equal(result.code, 0, result.out);
+    assert.equal(statuses.get(second).state, R.SUCCESS, result.out);
+    assert.deepEqual([...posts.keys()].at(-1), second, "after the drain's own subject");
+    assert.deepEqual(picked(result), [8]);
+    t.diagnostic(`requests of a drain: ${plain} without a candidate, ${requests.length} with the evaluation of one`);
+    assert.ok(requests.length - plain <= 45, `${requests.length} requests, ${plain} without a candidate`);
+    // Green now: the next drain has no candidate and asks nothing more than before.
+    const next = await go(100);
+    assert.deepEqual(picked(next), [], next.out);
+    assert.ok(requests.length <= plain + 4, `${requests.length} requests, ${plain} in the first drain`);
+    assert.equal(statuses.get(first).state, R.SUCCESS);
+  });
+});
+
+test("#3267: a PR that waits for a real reason, or whose evaluation fails, does not keep a lost one from its turn", async () => {
+  for (const why of ["no verdict", "evaluation fails"]) await lostWake(async ({ go, state, statuses, pending, picked, base, second, other }) => {
+    pending(second, 90);
+    pending(other, 30);
+    if (why === "no verdict") state.comments[8] = [];
+    else state.override = (path) => (path === `/compare/${base}...${second}` ? null : undefined);
+    const drains = [await go(99), await go(100), await go(101)];
+    assert.deepEqual(drains.map(picked), [[8], [9], []], `${why}: one per drain, the longest pending first, and no head twice in 15 minutes`);
+    assert.deepEqual(drains.map(({ code }) => code), [0, 0, 0], "an extra evaluation never fails the run");
+    assert.deepEqual([statuses.get(second).state, statuses.get(other).state], [R.PENDING, R.SUCCESS], why);
+    // The memory is a notice of its own beside the one of the served wakes, handed on by a drain that picks nothing.
+    const notices = state.drains.map((drain) => drain.notices.find(({ title }) => title === W.PICKS_TITLE).message);
+    assert.ok(notices.every((message) => message.includes(`${second}=`)), notices.join("\n"));
+    // Without that memory the longest pending is picked again; nothing is lost.
+    state.annotations = state.drains.at(-1).notices.filter(({ title }) => title === W.PROGRESS_TITLE);
+    const forgot = await go(102);
+    assert.deepEqual(picked(forgot), [8], `${why}: ${forgot.out}`);
+  });
+});
+
+test("#3267: no evaluation is added for a PR that is not ready, still runs a check, or when time or budget is short", async () => {
+  for (const [why, change, env] of [
+    ["draft", ({ pulls }) => { pulls[1].draft = true; }],
+    ["hold", ({ pulls }) => { pulls[1].labels = [{ name: "hold" }]; }],
+    ["overlap", ({ pulls }) => { pulls[1].labels = [{ name: "overlap" }]; }],
+    ["a running check", ({ setChecks, second }) => setChecks({ [second]: { runs: { SUCCESS: 99, IN_PROGRESS: 1 } } })],
+    ["a queued required run without a job", ({ state, second }) => {
+      const open = run(R.ANCHOR_WORKFLOW, null, 8, "queued", { head_sha: second, event: "pull_request", head_repository: { full_name: R.REPO }, created_at: new Date().toISOString(), pull_requests: [{ number: 8 }] });
+      state.override = (path, query) => path === "/actions/runs" && query.get("head_sha") === second ? { workflow_runs: [open] } : path === "/actions/runs/8" ? open : undefined;
+    }],
+    ["the budget is short", ({ state }) => { state.override = (path) => (path === "/rate_limit" ? { resources: { core: { remaining: 900 } } } : undefined); }],
+    ["the counts are unreadable", ({ setChecks }) => setChecks(undefined)],
+    ["the open PRs are unreadable", ({ setPulls }) => setPulls(null)],
+    ["no time is left", ({ state, base, first }) => { state.override = async (path) => { if (path.startsWith(`/compare/${base}...${first}`)) await new Promise((ok) => setTimeout(ok, 50)); }; }, { GATE_DRAIN_MS: "1" }],
+  ]) await lostWake(async (fx) => {
+    fx.pending(fx.second, 71);
+    change(fx);
+    const result = await fx.go(99, { env });
+    assert.equal(result.code, 0, `${why}: ${result.out}`);
+    assert.equal(fx.posts.get(fx.first), R.SUCCESS, `${why}: the drain's own subject is served`);
+    assert.ok(!fx.posts.has(fx.second) && !fx.requests.some((path) => path.endsWith(`...${fx.second}`)), `${why}: ${result.out}`);
+  });
+});
+
+test("#3267: which pending PRs can be picked, and in which order", async () => {
+  const sha = (n) => n.toString(16).padStart(40, "0"), now = Date.parse("2026-12-25T12:00:00Z"), minutes = (n) => now - n * 60_000;
+  const pull = (number, over) => ({ number, state: "OPEN", isDraft: false, headRefOid: sha(number), isInMergeQueue: false, labels: { nodes: [] }, ...over });
+  const can = (over, { gate = "PENDING", subjects = [], picks = new Map() } = {}) =>
+    W.pendingPulls({ open: [pull(8, over)], gates: new Map([[sha(8), gate]]) }, subjects, picks, now).length === 1;
+  assert.equal(can(), true);
+  for (const over of [{ isDraft: true }, { state: "CLOSED" }, { isInMergeQueue: true }, { isInMergeQueue: undefined }, { labels: { nodes: [{ name: "hold" }] } }, { labels: { nodes: [{ name: "overlap" }] } }])
+    assert.equal(can(over), false, JSON.stringify(over));
+  for (const gate of ["SUCCESS", "FAILURE", "ERROR", "NONE"]) assert.equal(can({}, { gate }), false, gate);
+  for (const subject of [{ pr: 8 }, { head: sha(8) }]) assert.equal(can({}, { subjects: [subject] }), false, "this drain serves it already");
+  assert.equal(can({}, { subjects: [{ pr: 9 }, { head: sha(9) }, { group: sha(8) }] }), true);
+  assert.deepEqual([14, 15].map((n) => can({}, { picks: new Map([[sha(8), minutes(n)]]) })), [false, true]);
+  assert.deepEqual(W.pendingPulls(null, [], new Map()), []);
+
+  const pick = (commits, picks = new Map()) => W.lostPending({ graphql: async () => ({ repository: Object.fromEntries(commits.map((commit, i) => [`c${i}`, commit])) }) },
+    "modelplan/modelplan", commits.map((_, i) => pull(i + 1)), picks);
+  const commit = (since, { gate = "PENDING", runs = { SUCCESS: 2, SKIPPED: 5, QUEUED: 0 }, statuses = { PENDING: 1, SUCCESS: 1 } } = {}) => {
+    const counts = (of) => of && Object.entries(of).map(([state, count]) => ({ state, count }));
+    return { status: { context: gate && { state: gate, createdAt: new Date(minutes(since)).toISOString() } },
+      statusCheckRollup: { contexts: { checkRunCountsByState: counts(runs), statusContextCountsByState: counts(statuses) } } };
+  };
+  assert.equal((await pick([commit(5), commit(70), commit(20)])).number, 2, "longest pending first");
+  assert.equal((await pick([commit(5, { runs: { FAILURE: 1, CANCELLED: 1, TIMED_OUT: 1 } })])).number, 1, "a failed check has finished too");
+  for (const over of [...["QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "NEW_STATE"].map((state) => ({ runs: { SUCCESS: 9, [state]: 1 } })), { runs: {} }, { runs: null },
+    { statuses: { PENDING: 2 } }, { statuses: { PENDING: 1, EXPECTED: 1 } }, { statuses: null }, { gate: "SUCCESS", statuses: { SUCCESS: 2 } }, { gate: null }])
+    assert.equal(await pick([commit(70, over)]), undefined, JSON.stringify(over));
+  assert.equal(await pick([null]), undefined, "an unknown commit");
+  // Never picked goes first, however young; then the one whose turn is longest ago.
+  assert.equal((await pick([commit(300), commit(200), commit(1)], new Map([[sha(1), minutes(20)], [sha(2), minutes(40)]]))).number, 3);
+  assert.equal((await pick([commit(300), commit(200)], new Map([[sha(1), minutes(20)], [sha(2), minutes(40)]]))).number, 2);
+
+  // The notice: what the next drain reads, within the runner's limit, without heads that no open PR has any more.
+  const read = async (message) => (await W.waitingRuns({ pages: async (path) => ({ complete: true, items: path.includes("status=success") ? [{ id: 9, event: "workflow_run", updated_at: new Date(now).toISOString() }] : [] }),
+    runJobs: async () => [{ id: 9, name: "gates (event)" }],
+    all: async () => [{ title: W.PROGRESS_TITLE, message: `served through ${new Date(minutes(6)).toISOString()}, tries:` }, ...(message === undefined ? [] : [{ title: W.PICKS_TITLE, message }])] }, () => {}, now)).progress;
+  const picks = new Map(Array.from({ length: 500 }, (_, i) => [sha(i), minutes(i)])), open = [pull(3), pull(70)];
+  const notice = W.picksNotice(picks, null);
+  assert.ok(notice.length < 4096, String(notice.length));
+  assert.deepEqual([...(await read(notice)).picks], [...picks].slice(0, 60));
+  assert.deepEqual([...(await read(W.picksNotice(picks, { complete: true, open }))).picks.keys()], [sha(3), sha(70)]);
+  assert.equal((await read(W.picksNotice(picks, { complete: false, open }))).picks.size, 60, "an incomplete list drops nothing");
+  for (const message of [undefined, "", "picked: x", `picked: ${sha(1)}=now`]) {
+    const { through, picks: none } = await read(message);
+    assert.deepEqual([through, none.size], [minutes(6), 0], "an unreadable memory leaves the served wakes readable");
+  }
 });
 
 test("#2737: drained and individual evaluations end in the same state for every head and group", async (t) => {

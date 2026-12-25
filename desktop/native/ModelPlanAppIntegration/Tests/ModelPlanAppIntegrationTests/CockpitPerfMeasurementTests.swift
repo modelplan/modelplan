@@ -50,7 +50,7 @@ extension CommunityCockpitEntryTests {
 /// Same entry as the normal-entry tests: `EngineRowsEntry.make` with `cockpitEntryEnabled: true`, the production page
 /// factory and console, the real CLI app-server on a synthetic home with one seeded Codex subscription, and the real
 /// WKWebView page of the official owner-test package. Opens use the D695 Open Deck command, and count only after
-/// the TE quota screen shows a real reading. Detached cycles use the native attachment action.
+/// the TE quota screen shows a real reading. Detached cycles follow a real drag of the title strip.
 extension CommunityCockpitEntryTests {
     private final class PerfProbe {
         var made: [CockpitWindowController] = []
@@ -328,14 +328,15 @@ extension CommunityCockpitEntryTests {
         XCTAssertNotNil(processes.web, "the page's WebContent process is attributable")
         try await Self.perfClose(idlePage, probe)
 
-        // Detached: open attached, press the page's detach key, close; the next opens are detached.
+        // Detached: open attached, drag the title strip off the mark, close; the next opens are detached (#2624: a drag is
+        // the only move that is remembered).
         try await settle()
         let detachClick = ContinuousClock.now
         Self.openTEDeck(entry)
         for _ in 0..<1500 where probe.timed("open stage=animation-complete", after: detachClick) == nil { try await Task.sleep(for: .milliseconds(10)) }
         let detachPage = try XCTUnwrap(probe.made.last, "the cockpit is open to be detached")
         try await Task.sleep(for: .milliseconds(1500))
-        detachPage.verificationDetach()
+        try CockpitDetachedDeckTests.dragOffTheMark(detachPage)
         for _ in 0..<500 where detachPage.isAttached { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertFalse(detachPage.isAttached, "the cockpit is detached")
         try await Task.sleep(for: .seconds(2))

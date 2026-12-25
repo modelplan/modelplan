@@ -523,7 +523,7 @@ export const teParams = {
     tierDY: [0.1, 0.1, -10, 0.1, 0.1],
     exhaustedBrandOpacity: 0.52,
     emptyNumberOpacity: 0.35,
-    note: "D26 frozen prototype, P2-23 review 1, items 1-9. Icon paths from the prototype (PI21 and close/next/alert), transcribed as absolute coordinates per section A.2. Top-left origin, point units. Model SVG text inherits 0.22 pt letter spacing from .k7 in WebKit, with no additional tracking. The star path uses the reviewed radius and a quarter-point rounded edge to match the antialiased tips at 2x. Ink on the hull (silver range and tier; black brand, tier and current) follows the approved aluminium hull, read from its computed styles in WebKit.",
+    note: "D26 frozen prototype, P2-23 review 1, items 1-9. Icon paths from the prototype (PI21 and close/next/alert), transcribed as absolute coordinates per section A.2. Top-left origin, point units. Model SVG text inherits 0.22 pt letter spacing from .k7 in WebKit, with no additional tracking. The star path uses the reviewed radius and a quarter-point rounded edge to match the antialiased tips at 2x. Ink on the hull (silver range and tier; black brand, tier and current) follows the approved metal: the silver range and tier names are dark enough for the lower right of the plate, where the light is weakest.",
     brandBaseline: 43.24,
     brandTracking: 0.065,
     medium: 500,
@@ -567,12 +567,12 @@ export const teParams = {
     tierStarRadius: 5.26,
     silver: {
       brand: [65, 66, 68],
-      range: [74, 75, 77],
+      range: [54, 55, 58],
       grey: [244, 244, 240],
       nextDisabled: [140, 141, 143],
       page: [26, 26, 26],
       number: [236, 236, 232],
-      tier: [74, 75, 77],
+      tier: [54, 55, 58],
       current: [43, 44, 45],
     },
     black: {

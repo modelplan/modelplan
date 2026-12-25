@@ -5,17 +5,19 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/detect"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // #2986: a GLM key the provider refused (401 or 403) no longer hides a source that may work. The
-// verdict is kept for exactly the key that was refused, so a replaced key, a rewritten provider file or
-// another environment key is asked again. The refused key stays saved and is only passed over while another
+// verdict is kept for exactly the key that was refused, so a replaced key, a rewritten provider or settings
+// file or another environment key is asked again. The refused key stays saved and is only passed over while another
 // source the user allowed can be read; with none, it stays the route and reports its refusal.
 //
 // Token Monitor keeps a login's data when the API key fails (src/shared/providers/zai/limits.js@b16bdcb5,
@@ -66,10 +68,17 @@ func (r zaiRefusedKeys) pasted() bool {
 
 // providerFile: ZCode's provider file is the very revision whose key was refused. Metadata only.
 func (r zaiRefusedKeys) providerFile(path string) bool {
-	k, ok := r.Routes[routeZCodeProviderFile]
+	return r.file(routeZCodeProviderFile, path)
+}
+
+// claudeSettings: Claude Code's settings file is the very revision whose key was refused. Metadata only.
+func (r zaiRefusedKeys) claudeSettings(path string) bool { return r.file(routeZaiClaudeSettings, path) }
+
+func (r zaiRefusedKeys) file(route, path string) bool {
+	k, ok := r.Routes[route]
 	stamp := ""
 	if ok {
-		stamp = zcodeProviderRevision(path)
+		stamp = readerFileRevision(path)
 	}
 	return stamp != "" && k.Revision != "" && k.Revision == lookupReaderHash(r.cache, zaiRefusedDomain, path+"\x00"+stamp)
 }
@@ -94,9 +103,9 @@ func zaiKeyAttemptFor(p Paths, keyEnv string, generation uint64) zaiKeyAttempt {
 	switch a.route {
 	case routeZaiManualKey:
 		a.revision = manualKeyRevision(generation)
-	case routeZCodeProviderFile:
+	case routeZCodeProviderFile, routeZaiClaudeSettings:
 		g, _ := p.ReaderAccessGrant(zaiVendor)
-		if stamp := zcodeProviderRevision(g.ConfigSource.SettingsPath); stamp != "" {
+		if stamp := readerFileRevision(g.ConfigSource.SettingsPath); stamp != "" {
 			a.revision = readerHash(p.Cache, zaiRefusedDomain, g.ConfigSource.SettingsPath+"\x00"+stamp)
 		}
 	case routeZaiEnvKey:
@@ -192,8 +201,49 @@ func zaiRecordHoldsRoute(r consent.Record, refused zaiRefusedKeys, pasted func()
 	if !zaiRecordChoseSource(r) {
 		return false
 	}
+	if refused.claudeSettings(zaiChosenClaudeSettings(r)) {
+		return pasted()
+	}
 	envRefused := r.KeyEnv != "" && len(r.Profiles) == 0 && (r.Backend == "" || r.Backend == BackendNative) && refused.environment(os.Getenv(r.KeyEnv))
 	return !zaiStaleDefaultKeyEnv(r) && !envRefused || pasted()
+}
+
+// zaiClaudeSettingsPath is the one settings file the Claude Code source reads, "" when there is no such profile.
+func zaiClaudeSettingsPath() string {
+	profiles := claudeProfiles()
+	if len(profiles) != 1 {
+		return ""
+	}
+	return filepath.Join(profiles[0].Root, "settings.json")
+}
+
+// zaiChosenClaudeSettings is that file when the recorded GLM decision names it as the source, else "".
+func zaiChosenClaudeSettings(r consent.Record) string {
+	if r.Backend != BackendNative || r.KeyEnv != "" || len(r.Profiles) != 1 || r.Profiles[0] != toolid.ClaudeCodeSource {
+		return ""
+	}
+	return zaiClaudeSettingsPath()
+}
+
+// zaiClaudeKeyGivesWay: the chosen Claude Code settings key was refused and ModelPlan's own files name no other GLM
+// source beside that choice, so it no longer keeps the route from an allowed sign-in. `connect --profile claude-code`
+// writes a native entry without a variable: that entry is the choice itself. An unreadable file counts as another
+// source. Nothing of another tool is opened.
+func zaiClaudeKeyGivesWay(p Paths, state consent.State, refused zaiRefusedKeys) bool {
+	r, decided := state.Tools[zaiVendor]
+	if !decided || !r.Allowed || !refused.claudeSettings(zaiChosenClaudeSettings(r)) {
+		return false
+	}
+	entries, err := LoadConnections(p.ConnectionsFile)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if e.Provider == zaiVendor {
+			return e.Enabled && e.Backend == BackendNative && e.KeyEnv == ""
+		}
+	}
+	return !slices.Contains(legacyCodexBar(p.CodexBarFile), zaiVendor)
 }
 
 // zaiRefusedPastedBesideDefault: the only GLM choice on record is the pasted key's own (the app records the default
@@ -216,7 +266,14 @@ func passOverRefusedPastedKey(p *Paths, state consent.State, mode string) {
 	}
 	if g, ok := p.ReaderAccessGrant(zaiVendor); ok && g.ConfigSource != nil {
 		path := g.ConfigSource.SettingsPath
-		p.ZaiPastedKeyPassed = g.ConfigSource.Tool != zcodeFileTool || !zcodeProviderCachedKeyless(p.Cache, path) && !refused.providerFile(path)
+		switch g.ConfigSource.Tool {
+		case zcodeFileTool:
+			p.ZaiPastedKeyPassed = !zcodeProviderCachedKeyless(p.Cache, path) && !refused.providerFile(path)
+		case toolid.ClaudeCodeSource:
+			p.ZaiPastedKeyPassed = !refused.claudeSettings(path)
+		default:
+			p.ZaiPastedKeyPassed = true
+		}
 		return
 	}
 	r, decided := state.Tools[zaiVendor]
@@ -246,8 +303,8 @@ func zaiPassedKeyRetryAt(p Paths, budget readerAttempt) (time.Time, bool) {
 	switch budget.Route {
 	case zaiPastedKey:
 		passed = refused.pasted()
-	case zaiProviderFile:
-		passed = home != "" && refused.providerFile(ZCodeProviderConfig(home))
+	case zaiProviderFile: // ZCode's provider file and a Claude Code settings key share this source name
+		passed = home != "" && refused.providerFile(ZCodeProviderConfig(home)) || refused.claudeSettings(zaiClaudeSettingsPath())
 	case zaiDetectedKey:
 		_, passed = refused.Routes[routeZaiEnvKey]
 	}

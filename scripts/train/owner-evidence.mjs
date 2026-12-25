@@ -8,6 +8,7 @@
 //   - recovery: with an idle GUI Mac in the live inventory and no train waiting or running, a further full train on the newest
 //     main commit whose own train was deferred: two hours apart, at most MAX_RECOVERIES per commit, never after a failed
 //     train. A commit without a train is left to the three-hour cadence, which never repeats a commit.
+// It also keeps one issue for a failed performance measurement (#3250), which fails no train.
 // It never publishes a check, never moves green and authorizes nothing.
 //   node scripts/train/owner-evidence.mjs [--dry-run]   GITHUB_TOKEN (actions, issues: write), GITHUB_REPOSITORY,
 //   RUNNER_INVENTORY
@@ -32,6 +33,48 @@ const owed = (e) => (e?.train.deferred ?? []).length > 0;
 // commit. The hosted measurement is a report and covers its leg whatever it says.
 export const covers = (e) => OWNER_KEYS.every((key) => e.train.legs.some((l) => l.key === key && (l.report || l.conclusion === "success") && !(e.train.unproven ?? []).includes(key))
   && !e.train.failed.some((f) => f.key === key));
+
+export const REPORT_LABEL = "train-perf-failed";
+export const REPORT_RUNS = 3;
+const TOLD_RE = /<!-- train-report-failed run=(\d+) attempt=(\d+) -->/;
+
+// #3250: the newest failed measurement among the last finished trains is told in one issue, opened or updated in place. A
+// failure is told once: a closed issue stays closed until a newer one.
+export async function tellReports({ gh, order, runs, judge, repo, dryRun = false, say = () => {} }) {
+  let judged = 0, found = null;
+  for (const sha of order) {
+    const run = runs.get(sha);
+    if (run?.status !== "completed") continue;
+    const reports = (await judge(sha, run)).train.reports ?? [];
+    if (reports.length) { found = { sha, run: run.id, attempt: Math.max(...reports.map((r) => r.attempt)), reports }; break; }
+    if (++judged >= REPORT_RUNS) break;
+  }
+  if (!found) return null;
+  const issues = (await gh.all("/issues?state=all&labels=" + REPORT_LABEL, null, 100)).filter((i) => !i.pull_request && i.user?.id === BOT_ID).sort((a, b) => a.number - b.number);
+  const told = issues.some((i) => {
+    const m = TOLD_RE.exec(i.body ?? "");
+    return !!m && (Number(m[1]) > found.run || (Number(m[1]) === found.run && Number(m[2]) >= found.attempt));
+  });
+  if (told) return null;
+  const body = [
+    "The performance measurement of a main train failed. It is a report: it fails no train and holds `green` back from no commit. A public release still needs a passing measurement on owner hardware at its commit.",
+    "",
+    "- commit: [" + found.sha.slice(0, 12) + "](https://github.com/" + repo + "/commit/" + found.sha + "), train run " + found.run,
+    ...found.reports.map((r) => "- " + r.key + ": " + r.conclusion + " on " + r.runner + ", attempt " + r.attempt + (r.url ? ", [job](" + r.url + ")" : "")),
+    "",
+    "A later failure updates this issue. Close it once the failure is understood.",
+    "<!-- train-report-failed run=" + found.run + " attempt=" + found.attempt + " -->",
+  ].join("\n");
+  const open = issues.find((i) => i.state === "open");
+  say({ report: open?.number ?? "new", run: found.run, attempt: found.attempt });
+  if (dryRun) return found;
+  if (open) await gh.patch("/issues/" + open.number, { body });
+  else {
+    try { await gh.post("/labels", { name: REPORT_LABEL, color: "fbca04", description: "A main train's performance measurement failed; it fails no train" }); } catch { /* exists */ }
+    await gh.post("/issues", { title: "TRAIN-PERF-FAILED: the performance measurement failed on main", body, labels: [REPORT_LABEL] });
+  }
+  return found;
+}
 
 // Newest first, from main's head to green. Stops at the first deferral past the hold: nothing older changes the decision.
 // known: false when the walk hit its bound first, so "nothing outstanding" is not proved.
@@ -149,7 +192,9 @@ export async function runOwnerEvidence({ gh, git, inventory, repo, now = Date.no
   if (next.dispatch && (await gh.get("/git/ref/heads/main"))?.object?.sha !== head) next = { dispatch: false, why: "main moved: the next sweep reads the new head" };
   say({ recovery: next });
   if (next.dispatch && !dryRun) await gh.post(TRAINS + "/dispatches", { ref: "main" }, { retry: false });
-  return { found, candidates, dispatched: next.dispatch && !dryRun };
+  // Last: a failure to write this issue hides none of the duties above.
+  const report = await tellReports({ gh, order, runs, judge, repo, dryRun, say });
+  return { found, candidates, dispatched: next.dispatch && !dryRun, report };
 }
 
 if (import.meta.url === "file://" + process.argv[1]) {

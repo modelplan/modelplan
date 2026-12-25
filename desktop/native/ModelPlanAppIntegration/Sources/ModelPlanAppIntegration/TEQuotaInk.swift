@@ -4,7 +4,7 @@ import CoreText
 import ModelPlanTEShell
 import ModelPlanWire
 
-/// The ink of one drawing of the native Glance: text, marks, bars and lamps in top-left points. It decides no content.
+/// The ink of one drawing of the native Glance or of a tile of the medium widget: text, marks, bars and lamps in top-left points. It decides no content.
 /// Use it with a flipped graphics context, and once per drawing: `lines` lists the text it drew.
 @MainActor final class TEQuotaInk {
     /// One piece of text as drawn. `cut` means that an ellipsis stands for a part of it.
@@ -21,6 +21,8 @@ import ModelPlanWire
     static let light = rgb(240, 240, 236)
     static let muted = rgb(149, 149, 146)
     static let unlit = rgb(60, 60, 58)
+    /// The black of a tile's screen, for the gap beside the pace tick.
+    static let glass = rgb(9, 9, 9)
     static let rule = rgb(34, 34, 33)
     static let usable = rgb(233, 233, 229)
     static let retained = rgb(106, 106, 102)
@@ -48,9 +50,9 @@ import ModelPlanWire
     /// ellipsis, in the middle where both ends matter.
     @discardableResult
     func text(_ value: String, x: CGFloat, baseline: CGFloat, width: CGFloat, size: CGFloat, color: NSColor,
-              bold: Bool = false, align: Align = .left, cut: Cut = .end) -> CGFloat {
+              bold: Bool = false, align: Align = .left, cut: Cut = .end, kern: CGFloat = 0) -> CGFloat {
         guard width > 0, !value.isEmpty, let context = NSGraphicsContext.current?.cgContext else { return 0 }
-        let full = line(value, size: size, bold: bold, color: color)
+        let full = line(value, size: size, bold: bold, color: color, kern: kern)
         let fits = Self.width(full) <= width + 0.05
         let token = line("…", size: size, bold: bold, color: color)
         guard let shown = fits ? full : CTLineCreateTruncatedLine(full, Double(width), cut == .end ? .end : .middle, token) else { return 0 }
@@ -73,14 +75,15 @@ import ModelPlanWire
 
     private static func width(_ line: CTLine) -> CGFloat { CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) }
 
-    private func line(_ value: String, size: CGFloat, bold: Bool, color: NSColor) -> CTLine {
+    private func line(_ value: String, size: CGFloat, bold: Bool, color: NSColor, kern: CGFloat = 0) -> CTLine {
         let face = StaticDockPreviewHost.teWidgetFont(size, bold ? .bold : .medium)
         // The same Chinese faces as the Deck.
         let chinese = NSFontDescriptor(name: bold ? TEDesignParams.DeckPrint.semiboldFallback
                                                   : TEDesignParams.DeckPrint.mediumFallback, size: size)
         let font = NSFont(descriptor: face.fontDescriptor.addingAttributes([.cascadeList: [chinese]]), size: size) ?? face
-        return CTLineCreateWithAttributedString(NSAttributedString(string: value,
-            attributes: [.font: font, .foregroundColor: color]))
+        var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+        if kern != 0 { attributes[.kern] = kern }
+        return CTLineCreateWithAttributedString(NSAttributedString(string: value, attributes: attributes))
     }
 
     // MARK: Marks
@@ -92,15 +95,52 @@ import ModelPlanWire
     }
 
     /// The subscription's white mark, else the same monogram the card shows, at the size of its visible drawing.
-    func vendor(_ row: WireSurfaceRow, name: String, zaiMarkEnabled: Bool, center: CGPoint, side: CGFloat = 13) {
+    /// `byInk` sizes and centres what the image draws, not its box: some marks carry a margin of their own.
+    func vendor(_ row: WireSurfaceRow, name: String, zaiMarkEnabled: Bool, center: CGPoint, side: CGFloat = 13,
+                byInk: Bool = false, dimmed: Bool? = nil) {
         guard !row.rowId.isEmpty else { return }
         let image = StaticDockPreviewHost.teVendorMark(row.vendorKey ?? row.rowId, zaiMarkEnabled: zaiMarkEnabled)
             ?? StaticDockPreviewHost.cardMonogram(name)
-        let longest = max(image.size.width, image.size.height)
+        let inked = byInk ? Self.inkBounds(image, key: "\(row.vendorKey ?? row.rowId)|\(zaiMarkEnabled)|\(name)")
+                          : CGRect(x: 0, y: 0, width: 1, height: 1)
+        let longest = max(image.size.width * inked.width, image.size.height * inked.height)
         guard longest > 0 else { return }
         let size = CGSize(width: image.size.width * side / longest, height: image.size.height * side / longest)
-        image.draw(in: CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height),
-                   from: .zero, operation: .sourceOver, fraction: row.markDimmed ? 0.45 : 1, respectFlipped: true, hints: nil)
+        image.draw(in: CGRect(x: center.x - size.width * inked.midX, y: center.y - size.height * inked.midY,
+                              width: size.width, height: size.height),
+                   from: .zero, operation: .sourceOver, fraction: dimmed ?? row.markDimmed ? 0.45 : 1, respectFlipped: true, hints: nil)
+    }
+
+    private static var inks: [String: CGRect] = [:]
+
+    /// The part of the image that has ink, as fractions of its size from the top left; the whole image if it cannot be read.
+    private static func inkBounds(_ image: NSImage, key: String) -> CGRect {
+        if let known = inks[key] { return known }
+        let whole = CGRect(x: 0, y: 0, width: 1, height: 1), side = 72
+        let longest = max(image.size.width, image.size.height)
+        guard longest > 0, let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side,
+                  bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                  bytesPerRow: 0, bitsPerPixel: 0),
+              let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return whole }
+        let drawn = CGSize(width: image.size.width * CGFloat(side) / longest, height: image.size.height * CGFloat(side) / longest)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        context.cgContext.clear(CGRect(x: 0, y: 0, width: side, height: side))
+        image.draw(in: CGRect(origin: .zero, size: drawn), from: .zero, operation: .sourceOver, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+        var left = side, right = -1, top = side, bottom = -1
+        for y in 0..<side {
+            for x in 0..<side where (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.1 {
+                left = min(left, x); right = max(right, x); top = min(top, y); bottom = max(bottom, y)
+            }
+        }
+        guard right >= left, bottom >= top else { return whole }
+        // The bitmap's rows run from its top, and the image stands at its bottom.
+        let above = CGFloat(side) - drawn.height
+        let found = CGRect(x: CGFloat(left) / drawn.width, y: (CGFloat(top) - above) / drawn.height,
+                           width: CGFloat(right - left + 1) / drawn.width, height: CGFloat(bottom - top + 1) / drawn.height)
+        inks[key] = found
+        return found
     }
 
     /// Opens the Deck.
@@ -128,6 +168,56 @@ import ModelPlanWire
         let index = CGFloat((min(1, max(0, needle)) * 11).rounded())
         fill(CGRect(x: rect.minX + index * (cell + gap) + cell / 2 - 0.75, y: rect.minY - 2, width: 1.5, height: rect.height + 4),
              Self.light)
+    }
+
+    // MARK: Widget tile
+
+    /// The largest of `sizes` at which the words fit, set tighter at the smallest one: a word on a tile is never cut.
+    @discardableResult
+    func fitted(_ value: String, x: CGFloat, baseline: CGFloat, width room: CGFloat, sizes: [CGFloat], color: NSColor,
+                bold: Bool = false, align: Align = .left) -> CGFloat {
+        guard let smallest = sizes.last, !value.isEmpty, room > 0 else { return 0 }
+        let size = sizes.first { width(value, size: $0, bold: bold) <= room } ?? smallest
+        let natural = width(value, size: size, bold: bold)
+        let kern = natural > room ? (room - natural) / CGFloat(value.count) : 0
+        return text(value, x: x, baseline: baseline, width: room, size: size, color: color, bold: bold, align: align, kern: kern)
+    }
+
+    /// Twelve segments one point apart. The pace tick crosses them, 1.5 pt above and below, in their ink and with a dark
+    /// gap on each side. `fill` is the opacity of each lit segment while the bar fills after a reset. During a peak the
+    /// unlit segments are hatched.
+    func tileBar(lit: Int, needle: Double?, fill levels: [Double]? = nil, peak: Bool = false, in rect: CGRect, ink: NSColor) {
+        let gap: CGFloat = 1
+        let cell = (rect.width - 11 * gap) / 12
+        for index in 0..<12 {
+            let segment = CGRect(x: rect.minX + CGFloat(index) * (cell + gap), y: rect.minY, width: cell, height: rect.height)
+            fill(segment, levels == nil && index < lit ? ink : Self.unlit)
+            let level = levels.flatMap { $0.indices.contains(index) ? $0[index] : nil } ?? 0
+            if level > 0 {
+                ink.withAlphaComponent(CGFloat(level)).setFill()
+                segment.fill(using: .sourceOver)
+            }
+            if peak, levels == nil ? index >= lit : level <= 0 { hatch(segment) }
+        }
+        guard let needle, needle.isFinite else { return }
+        let x = min(max(rect.minX + rect.width * CGFloat(min(1, max(0, needle))) - 0.75, rect.minX), rect.maxX - 1.5)
+        let tick = CGRect(x: x, y: rect.minY - 1.5, width: 1.5, height: rect.height + 3)
+        fill(tick.insetBy(dx: -1, dy: 0), Self.glass)
+        fill(tick, ink)
+    }
+
+    private func hatch(_ rect: CGRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        context.saveGState()
+        context.clip(to: rect)
+        context.setStrokeColor(Self.light.withAlphaComponent(0.7).cgColor)
+        context.setLineWidth(0.75)
+        for x in stride(from: rect.minX - rect.height, to: rect.maxX, by: 2) {
+            context.move(to: CGPoint(x: x, y: rect.maxY))
+            context.addLine(to: CGPoint(x: x + rect.height, y: rect.minY))
+        }
+        context.strokePath()
+        context.restoreGState()
     }
 
     func lamp(center: CGPoint, lit: Bool, dark: Bool) {

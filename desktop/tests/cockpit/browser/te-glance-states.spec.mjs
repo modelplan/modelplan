@@ -159,6 +159,7 @@ const state = (id, ...checks) => { STATES[id] = checks; };
 const check = (name, run, differs = {}) => ({ name, run, differs });
 const both = by => ({ en: by, 'zh-CN': by });
 const FOLLOW_UP = 'follow-up of #3020';
+const PACE_FIRST = '#3260';
 
 state('top-key-full-panel',
   check('words', async (page, locale) => {
@@ -734,6 +735,9 @@ state('conclusion-run-out',
     const [line, pace] = fact('conclusion-run-out', locale, 0, named('Kimi')).split(/(?=\(|（)/);
     await says(conclusion(page), line);
     await expect(conclusion(page).locator('[data-role=glance-basis]')).toHaveText(pace);
+  }, both(PACE_FIRST)),
+  check('"!" on the row', async (page, locale) => {
+    await open(page, locale, runOut('Kimi'));
     await expect(rows(page).first().locator('.te-warning')).toHaveCount(1);
   }),
   check('no calm sentence', async (page, locale) => {
@@ -1113,7 +1117,13 @@ for (const [id, made] of [['all-hidden', allHidden], ['some-hidden-rest-empty', 
 }
 
 state('no-tool',
-  check('words', async (page, locale) => emptyScreen(page, locale, noTool(), 'no-tool'), both(FOLLOW_UP)),
+  check('words', async (page, locale) => {
+    const { receive } = await open(page, locale, noTool());
+    // The row's condition is a finished detection that found nothing; before one arrives nothing is known.
+    expect(await receive('detected', { tools: [{ id: 'codex', name: 'Codex', detected: false }], idle: true })).toBe(true);
+    await says(screen(page), ...facts('no-tool', locale));
+    await expect(rows(page)).toHaveCount(0);
+  }),
   check('no strip, no columns', async (page, locale) => {
     await noRowsOrStrip(page, locale, noTool());
     await expect(labels(page)).toHaveCount(0);
@@ -1159,7 +1169,7 @@ state('consent-first-run',
     const { receive } = await open(page, locale, firstRun());
     await detect(receive);
     await says(screen(page), fact('consent-first-run', locale));
-  }, both(FOLLOW_UP)),
+  }),
   check('tool rows waiting, each opening its consent', async (page, locale) => {
     const { receive } = await open(page, locale, firstRun());
     await detect(receive);
@@ -1167,7 +1177,7 @@ state('consent-first-run',
     await expect(waiting).toHaveCount(3);
     await waiting.nth(1).click();
     expect((await lastAction(page)).action).toBe('glanceConsent');
-  }, both(FOLLOW_UP)),
+  }),
   check('no numbers, no strip', async (page, locale) => {
     const { receive } = await open(page, locale, firstRun());
     await detect(receive);

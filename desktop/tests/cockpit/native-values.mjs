@@ -31,8 +31,8 @@ return lamps;`;
 
 /** SHA-256 of the native test fixtures that deck-click-list.spec.mjs runs. */
 export const deckClickFixtureHashes = {
-  'deck-click-list.json': '1b7139363b76d22e739b917757a782ee2e1f62f73b33bc22f0c034c3095b6585',
-  'deck-lcd-probe.js': 'e71a35915328a3744cdc5f12813a908738649bf0f732ee4f7ea07a0fbdb59dbe',
+  'deck-click-list.json': 'e9d985be3b116d48e6fa562e7d3de919e98f51a82ce8437dd26fdbff37cbb7b0',
+  'deck-lcd-probe.js': '3b87f8424fa43dddc40ee09d1aca348153422e05666008ce254cca9f62b83aeb',
 };
 
 /** `edgeCountsShown` of DesignCapture2487.swift, the script the count-only design captures wait with. */

@@ -146,6 +146,9 @@ type readerContext struct {
 type readerOutcome struct {
 	Entry      readerEntry
 	Invalidate bool
+	// Proven: a failed read whose changed login was proven to be the last reading's own account. The
+	// kept reading is bound to that login from now on.
+	Proven     *readerMetadata
 	RetryAfter time.Time
 	// Hidden: the account is hidden in the app; Entry only names it (hidden_account.go).
 	Hidden bool
@@ -270,6 +273,9 @@ func managedDue(p Paths, provider string, now time.Time) bool {
 	}
 	g, _ := readerAllowed(p, provider)
 	early := s.retryEarly(p, provider, g, now)
+	if !early && firstReadPaused(p.Cache, provider) && !s.signedInSince(p, provider, g) {
+		return false
+	}
 	return (early || !now.Before(s.deadline(p, now)) && readerAttemptDue(p.Cache, provider, now)) && nativeReaders[provider].budgetDue(p.Cache, now) && xSubscriptionDue(p.Cache, provider, now)
 }
 
@@ -395,6 +401,17 @@ func (s *readerState) earlyEligible(p Paths, provider string, g ReaderGrant) boo
 			return false
 		}
 	}
+	return s.signInChanged(p, provider, g, signInFailure)
+}
+
+// signedInSince: a new sign-in or grant since the last read, whatever that read failed with. It
+// ends the never-read pause (#3001) only: the read still waits for its deadline and Retry-After.
+func (s *readerState) signedInSince(p Paths, provider string, g ReaderGrant) bool {
+	return s.signInChanged(p, provider, g, func(string) bool { return true })
+}
+
+// signInChanged: another grant, or changed sign-in files of a profile whose failure counts.
+func (s *readerState) signInChanged(p Paths, provider string, g ReaderGrant, counts func(code string) bool) bool {
 	if s.GrantKey != "" && g.Generation != "" && s.GrantKey != readerHash(p.Cache, provider+":grant", g.Generation) {
 		return true
 	}
@@ -410,7 +427,7 @@ func (s *readerState) earlyEligible(p Paths, provider string, g ReaderGrant) boo
 	for _, profile := range profiles {
 		key := readerHash(p.Cache, provider+":profile", profile.Root+"\x00"+profile.AccountFile)
 		for _, e := range s.Entries {
-			if key != "" && e.ProfileKey == key && e.LoginStamp != "" && e.LastFailure != nil && signInFailure(e.LastFailure.Code) && loginStamp(provider, profile) != e.LoginStamp {
+			if key != "" && e.ProfileKey == key && e.LoginStamp != "" && e.LastFailure != nil && counts(e.LastFailure.Code) && loginStamp(provider, profile) != e.LoginStamp {
 				return true
 			}
 		}
@@ -507,6 +524,11 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	origState := cloneReaderState(s)
 	due := !now.Before(s.deadline(p, now)) && readerAttemptDue(p.Cache, provider, now)
 	early := !due && !localBackoffSpent && s.retryEarly(p, provider, g, now)
+	// #3001: paused automatic reading still runs for the user and for a new sign-in or grant.
+	keepPastReading(p.Cache, provider)
+	if !askedByUser(ctx) && !localBackoffSpent && firstReadPaused(p.Cache, provider) && !s.retryEarly(p, provider, g, now) && !s.signedInSince(p, provider, g) {
+		due, early = false, false
+	}
 	if s.unlockedSince(p) {
 		s.KeychainRetries = 0
 	}
@@ -721,6 +743,9 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	if e.Status != "ok" {
 		if !out.Invalidate && e.Account == nil && e.ErrorCode != "not_signed_in" {
 			e.Account, e.Metadata, e.Admission = previous.Account, previous.Metadata, previous.Admission
+			if out.Proven != nil && e.Account != nil {
+				e.Metadata = *out.Proven
+			}
 		}
 		if e.CredentialReadState == keychainTemporary {
 			s.KeychainRetries = min(s.KeychainRetries+1, keychainRetryLimit+1)
@@ -797,6 +822,9 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 			return err
 		}
 		round.Commit()
+		if !stop { // #3001: under the publication's fence, as the state is
+			noteFirstRead(p.Cache, provider, firstReadCode(e.Status, readerAttemptCode(e)))
+		}
 		return nil
 	}
 	if g.Publish != nil {
@@ -1176,6 +1204,15 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 			newest[key] = e.Account.ObservedAt
 		}
 	}
+	// Claude's status-line reading, held before a login reading takes its place below.
+	var line *Account
+	if provider == toolid.Claude {
+		for _, a := range r.Accounts {
+			if a.Source == toolid.ClaudeCodeSource && a.Via == "" {
+				line = &a
+			}
+		}
+	}
 	seen := map[string]bool{}
 	for _, e := range s.Entries {
 		st := SourceStatus{Beta: true, Source: "native:" + provider, Status: e.Status, Reason: e.Notice}
@@ -1213,9 +1250,12 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 			if !seen[key] && !a.ObservedAt.Before(newest[key]) {
 				seen[key] = true
 				if provider == "claude" {
+					if stand, ok := claudeStandIn(a, e, line, now); ok {
+						a = stand
+					}
 					kept := r.Accounts[:0]
 					for _, old := range r.Accounts {
-						if old.Source != "claude-code" || old.Via == "native" {
+						if old.Source != "claude-code" || old.Via == "native" || old.standsFor != "" {
 							kept = append(kept, old)
 						}
 					}

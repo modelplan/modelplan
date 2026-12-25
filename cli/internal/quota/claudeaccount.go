@@ -259,6 +259,7 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 	usable := func() bool { return claudeClock().UnixMilli() < oauth.ExpiresAt }
 	ctx = readers.WithLiveAdmission(ctx, usable)
 	cold := meta.CredentialKey != credentialKey || meta.AccountKey == "" || meta.VerifiedAt.After(r.Now) || r.Now.Sub(meta.VerifiedAt) >= 24*time.Hour
+	proven := false
 	var binding *Binding
 	if cold {
 		var profile claudeOAuthProfile
@@ -276,7 +277,10 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 			out.Invalidate = changed
 			return out
 		}
+		before := meta
 		meta = readerMetadata{CredentialKey: credentialKey, AccountKey: readerHash(r.Paths.Cache, "claude:account", account), OrganizationKey: readerHash(r.Paths.Cache, "claude:organization", org), VerifiedAt: r.Now.UTC(), Plan: claudePlan(oauth.SubscriptionType)}
+		proven = changed && meta.AccountKey != "" && meta.AccountKey == before.AccountKey &&
+			meta.OrganizationKey != "" && meta.OrganizationKey == before.OrganizationKey
 		if !IdentityOff() {
 			ref := assignSubscription(r.Paths.Cache, "claude-oauth", account+"\x00"+org, r.Now)
 			if ref != "" {
@@ -292,42 +296,56 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 		return hiddenOutcome(r, toolid.ClaudeCodeSource, binding, meta)
 	}
 	meta.FromKeychain = !fromFile
+	// The requests take time: a reading is only good while the login they were made with is still the
+	// saved one and the permission stands. Otherwise this is the outcome that discards it.
+	discarded := func() (readerOutcome, bool) {
+		notice := ""
+		if (fromFile || expiredFileKey != "") && !claudeGrantLive(r) {
+			// #2891: the file is opened again only while the permission stands.
+			notice = "Claude Code access changed during the read"
+		} else if fromFile && claudeFileCredentialKey(r.Profile.Root, r.Paths.Cache) != credentialKey {
+			// The saved login was replaced or removed: the reading belongs to the old account.
+			notice = "Claude Code sign-in changed during the read; refresh required"
+		} else if expiredFileKey != "" {
+			// The same for a new file login that arrived while the Keychain's login was read.
+			if key := claudeFileCredentialKey(r.Profile.Root, r.Paths.Cache); key != "" && key != expiredFileKey {
+				notice = "Claude Code sign-in changed during the read; refresh required"
+			}
+		}
+		if notice == "" {
+			return readerOutcome{}, false
+		}
+		out := claudeFailure("unavailable", notice)
+		out.Invalidate = true
+		return out, true
+	}
+	// #3220: the profile has just proven that the changed token belongs to the last reading's account
+	// and organization, so a failed usage read keeps that reading, bound to the proven login.
+	usageFailed := func(out readerOutcome) readerOutcome {
+		out.Invalidate = changed
+		if proven {
+			if _, gone := discarded(); !gone {
+				out.Invalidate, out.Proven = false, &meta
+			}
+		}
+		return out
+	}
 	var usage json.RawMessage
 	state, retry, code := claudeGet(ctx, c, "/api/oauth/usage", oauth.AccessToken, usable, &usage, r.Now)
 	if state != "" {
 		out := claudeFailure(state, claudeNextStep(state))
-		out.Invalidate = changed
 		out.Entry.ErrorCode = code
 		out.RetryAfter = retry
-		return out
+		return usageFailed(out)
 	}
 	reading := (claudeAdapter{}).ParseWindows(usage, r.Now)
 	if reading.Status != "ok" {
 		out := claudeFailure("unsupported_schema", "Claude usage is not supported yet")
-		out.Invalidate = changed
 		out.Entry.ErrorCode = reading.ErrorCode
-		return out
+		return usageFailed(out)
 	}
-	// #2891: the requests took time, so the file is opened again only while the permission stands.
-	if (fromFile || expiredFileKey != "") && !claudeGrantLive(r) {
-		out := claudeFailure("unavailable", "Claude Code access changed during the read", "other")
-		out.Invalidate = true
+	if out, gone := discarded(); gone {
 		return out
-	}
-	// The saved login may be replaced or removed while the requests run. A reading made with a
-	// login that is no longer the saved one belongs to the old account: discard it.
-	if fromFile && claudeFileCredentialKey(r.Profile.Root, r.Paths.Cache) != credentialKey {
-		out := claudeFailure("unavailable", "Claude Code sign-in changed during the read; refresh required")
-		out.Invalidate = true
-		return out
-	}
-	if expiredFileKey != "" {
-		// The same for a new file login that arrived while the Keychain's login was read.
-		if key := claudeFileCredentialKey(r.Profile.Root, r.Paths.Cache); key != "" && key != expiredFileKey {
-			out := claudeFailure("unavailable", "Claude Code sign-in changed during the read; refresh required")
-			out.Invalidate = true
-			return out
-		}
 	}
 	a := &Account{Source: "claude-code", Plan: meta.Plan, Via: "native", ObservedAt: r.Now.UTC(), Windows: reading.Windows, Subscription: binding}
 	// D99: the model access Claude Code itself cached locally; only that field, read-only, no extra request.
@@ -588,6 +606,36 @@ func claudeScopeModels(name string) []string {
 	return rows.SanitizeModelIDs([]string{strings.ToLower(name)})
 }
 
+// A limit the provider marks as spent is shown as used up, whatever its percentage says (#3180, on
+// Codex's two routes too, codexaccount.go); its reset time stays the provider's. Only a marker value
+// named here counts: an absent, unknown or differently shaped one changes nothing, and a window the
+// answer gave no percentage gets none.
+//
+// Matched (behaviour, no code): Pulse 8f56b6fc (Apache-2.0) Sources/Pulse/Providers/
+// ClaudeCodeUsageService.swift isSpent. The differences are recorded in routes.registry.json.
+
+// claudeSpent: a lock names its reason; of the severities only "critical" is above a warning.
+func claudeSpent(lockedReason, severity json.RawMessage) bool {
+	return markerWord(lockedReason) != "" || strings.EqualFold(markerWord(severity), "critical")
+}
+
+// markerWord is a marker's string, "" for any other shape.
+func markerWord(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return ""
+	}
+	return s
+}
+
+// markSpent shows a measured window as used up.
+func markSpent(w *Window) {
+	if w.UsedPercent != nil && *w.UsedPercent < 100 {
+		full := 100.0
+		w.UsedPercent = &full
+	}
+}
+
 func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, bool) {
 	if raw == nil {
 		return nil, false
@@ -612,6 +660,7 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 		seen[spec.key] = true
 	}
 	flatNames := map[string]string{}
+	locked := map[string]bool{} // plan-wide kinds the flat fields mark as spent
 	flat := make([]string, 0, len(raw))
 	for key := range raw {
 		if strings.HasPrefix(key, "seven_day_") && !seen[key] {
@@ -638,11 +687,17 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 			continue
 		}
 		var v struct {
-			Utilization *float64 `json:"utilization"`
-			ResetsAt    string   `json:"resets_at"`
+			Utilization  *float64        `json:"utilization"`
+			ResetsAt     string          `json:"resets_at"`
+			LockedReason json.RawMessage `json:"locked_reason"`
+			Severity     json.RawMessage `json:"severity"`
 		}
 		if json.Unmarshal(b, &v) != nil {
 			return nil, false
+		}
+		spent := claudeSpent(v.LockedReason, v.Severity)
+		if at := stamp(v.ResetsAt); spent && spec.label == "" && (at == nil || at.After(now)) {
+			locked[spec.kind] = true
 		}
 		// An entry without utilization is no measured window: a weekly-only plan reports its
 		// five_hour that way. It stays absent, judged by the response shape rather than the plan
@@ -661,6 +716,9 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 			continue
 		}
 		ws = append(ws, Window{Kind: spec.kind, Limit: spec.label, ScopeName: flatNames[spec.key], ModelIDs: spec.models, WindowMinutes: spec.minutes, UsedPercent: v.Utilization, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()})
+		if spent {
+			markSpent(&ws[len(ws)-1])
+		}
 	}
 	// The negotiated list can report plan-wide totals and scoped weekly limits.
 	if b, present := raw["limits"]; present && string(b) != "null" {
@@ -676,11 +734,13 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 		}
 		for _, e := range entries {
 			var v struct {
-				Kind     string   `json:"kind"`
-				Group    string   `json:"group"`
-				Percent  *float64 `json:"percent"`
-				ResetsAt string   `json:"resets_at"`
-				Scope    struct {
+				Kind         string          `json:"kind"`
+				Group        string          `json:"group"`
+				Percent      *float64        `json:"percent"`
+				ResetsAt     string          `json:"resets_at"`
+				LockedReason json.RawMessage `json:"locked_reason"`
+				Severity     json.RawMessage `json:"severity"`
+				Scope        struct {
 					Model struct {
 						ID          string `json:"id"`
 						DisplayName string `json:"display_name"`
@@ -696,6 +756,10 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 				continue
 			}
 			window := Window{Kind: "weekly", WindowMinutes: 10080, UsedPercent: v.Percent, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()}
+			spent := claudeSpent(v.LockedReason, v.Severity)
+			if spent {
+				markSpent(&window)
+			}
 			switch v.Kind {
 			case "session":
 				window.Kind, window.WindowMinutes = "five_hour", 300
@@ -717,6 +781,12 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 			}
 			name := claudeScopeName(label)
 			idSlug := claudeSlug(v.Scope.Model.ID)
+			// An entry for a flat window of the same name is skipped below; its mark is not.
+			for i := range ws {
+				if spent && label != "" && ws[i].Kind == "weekly" && strings.EqualFold(ws[i].Limit, name) {
+					markSpent(&ws[i])
+				}
+			}
 			if label == "" || claudeAllModels(claudeSlug(v.Scope.Model.DisplayName)) || claudeAllModels(idSlug) || have[strings.ToLower(name)] || idSlug != "" && have["id:"+idSlug] {
 				continue
 			}
@@ -777,6 +847,10 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 	}
 	for i := range ws {
 		ws[i].ScopeKnown = true
+		// A list total replaces the flat window above; the flat field's mark stays on it.
+		if ws[i].Limit == "" && locked[ws[i].Kind] {
+			markSpent(&ws[i])
+		}
 	}
 	// An unknown list or one with no measurable facts cannot replace a capture.
 	// Keep the old no-quota response for the legacy shape.

@@ -292,6 +292,10 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 				disable(wire.RefreshCooldown)
 			case plan.PolicyPending || !plan.Admitted || !allowed[scope]:
 				disable(wire.RefreshReadOnly)
+			case automatic && plan.Paused:
+				// Never read, five failures (#3001): only the user's own request starts it again.
+				scheduled.At = now.Add(quota.NativeEvery).UTC()
+				disable(wire.RefreshCooldown)
 			default:
 				key := refreshSource(scope)
 				s.mu.Lock()
@@ -600,10 +604,19 @@ func (s *RefreshScheduler) resetPacing(stamp Stamp) bool {
 	return true
 }
 
+// keychainScope: the saved logins whose grant asks the app for a Keychain value (credential_broker.go).
+func keychainScope(scope string) bool {
+	return scope == consent.ScopeClaudeAccountUsageSavedLogin || scope == consent.ScopeZaiAccountUsageSavedLogin
+}
+
+func keychainSignIn(source string) bool {
+	return source == refreshSource(consent.ScopeClaudeAccountUsageSavedLogin) || source == refreshSource(consent.ScopeZaiAccountUsageSavedLogin)
+}
+
 func (s *RefreshScheduler) pacingDeadline(source string, manual bool) (time.Time, wire.MemberRefreshReason) {
 	at, reason := s.autoNext[source], s.autoReason[source]
 	if manual {
-		if source == "claude" && reason == "" {
+		if keychainSignIn(source) && reason == "" {
 			// A requested read honors the active credential operation, while
 			// its quiet period is for automatic reads only.
 			return time.Time{}, ""
@@ -759,8 +772,10 @@ func (s *RefreshScheduler) run(job refreshJob) {
 		return
 	}
 	s.mu.Unlock()
-	if job.scope == consent.ScopeClaudeAccountUsageSavedLogin && s.config.CredentialHold != nil {
-		active, until := s.config.CredentialHold("claude")
+	// A read that began while the grant's question is open would find the provider's one operation
+	// taken, fail, and count as the attempt that holds back the grant's own read (#3068).
+	if keychainScope(job.scope) && s.config.CredentialHold != nil {
+		active, until := s.config.CredentialHold(refreshSource(job.scope))
 		s.mu.Lock()
 		if s.requested[job.key] {
 			delete(s.requested, job.key)

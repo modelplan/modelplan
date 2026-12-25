@@ -527,6 +527,7 @@ public enum RowsCode: Codable, Sendable, Equatable {
     case `consentChanged`
     case `noManualReading`
     case `noUsageWindows`
+    case `neverRead`
     case `consentRequired`
     case `consentDenied`
     case `consentOutdated`
@@ -593,6 +594,7 @@ public enum RowsCode: Codable, Sendable, Equatable {
         case "consent_changed": self = .`consentChanged`
         case "no_manual_reading": self = .`noManualReading`
         case "no_usage_windows": self = .`noUsageWindows`
+        case "never_read": self = .`neverRead`
         case "consent_required": self = .`consentRequired`
         case "consent_denied": self = .`consentDenied`
         case "consent_outdated": self = .`consentOutdated`
@@ -661,6 +663,7 @@ public enum RowsCode: Codable, Sendable, Equatable {
         case .`consentChanged`: return "consent_changed"
         case .`noManualReading`: return "no_manual_reading"
         case .`noUsageWindows`: return "no_usage_windows"
+        case .`neverRead`: return "never_read"
         case .`consentRequired`: return "consent_required"
         case .`consentDenied`: return "consent_denied"
         case .`consentOutdated`: return "consent_outdated"
@@ -1335,19 +1338,24 @@ public struct RowsQuotaWindowDisplay: Codable, Sendable {
 public struct RowsReason: Codable, Sendable {
     public let `code`: RowsCode
     public let `text`: RowsText
+    public let `lastCause`: RowsCode?
     private enum CodingKeys: String, CodingKey {
         case `code`
         case `text`
+        case `lastCause`
     }
-    public init(`code`: RowsCode, `text`: RowsText) throws {
+    public init(`code`: RowsCode, `text`: RowsText, `lastCause`: RowsCode? = nil) throws {
         self.`code` = `code`
         self.`text` = `text`
+        self.`lastCause` = `lastCause`
         try validate()
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.`code` = try c.decode(RowsCode.self, forKey: .`code`)
         self.`text` = try c.decode(RowsText.self, forKey: .`text`)
+        if c.contains(.`lastCause`), try c.decodeNil(forKey: .`lastCause`) { throw WireDecodeError.invalidIdentity }
+        self.`lastCause` = try? c.decodeIfPresent(RowsCode.self, forKey: .`lastCause`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -1355,6 +1363,7 @@ public struct RowsReason: Codable, Sendable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(`code`, forKey: .`code`)
         try c.encode(`text`, forKey: .`text`)
+        try c.encodeIfPresent(`lastCause`, forKey: .`lastCause`)
     }
     private func validate() throws {
     }

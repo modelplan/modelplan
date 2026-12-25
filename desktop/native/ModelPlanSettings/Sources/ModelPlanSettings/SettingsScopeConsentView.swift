@@ -658,23 +658,25 @@ import ModelPlanWire
     }
     /// The vendor's own mark, drawn in the label colour like the rest of the page; two letters
     /// when no checked mark is available (as on the Quota Gauges, G3-32).
-    private func markView(_ tool: String) -> NSView {
+    private func markView(_ tool: String) -> NSView { Self.markView(tool, image: markImage?(tool)) }
+    /// The mark a row draws: the app's artwork, or two letters where there is none. The paused rows' capture draws it too.
+    static func markView(_ tool: String, image: NSImage?) -> NSView {
         let view: NSView
-        if let image = markImage?(tool) {
+        if let image {
             // A template mark follows the label colour; a coloured one keeps its own colours.
             let imageView = NSImageView(image: image); imageView.imageScaling = .scaleProportionallyUpOrDown
             imageView.contentTintColor = image.isTemplate ? .labelColor : nil
             view = imageView
         } else {
-            let letters = NSTextField(labelWithString: String(Self.toolName(tool).english.prefix(2)))
+            let letters = NSTextField(labelWithString: String(toolName(tool).english.prefix(2)))
             letters.font = .systemFont(ofSize: 10, weight: .semibold); letters.alignment = .center
             letters.textColor = .secondaryLabelColor
             view = letters
         }
         view.setAccessibilityElement(false); view.setAccessibilityIdentifier("scope.mark." + tool)
         view.translatesAutoresizingMaskIntoConstraints = false
-        view.widthAnchor.constraint(equalToConstant: Self.markSize).isActive = true
-        view.heightAnchor.constraint(equalToConstant: Self.markSize).isActive = true
+        view.widthAnchor.constraint(equalToConstant: markSize).isActive = true
+        view.heightAnchor.constraint(equalToConstant: markSize).isActive = true
         return view
     }
     /// Display names follow the engine's row titles. Public for the cockpit's detection list (b8-owner-55).
@@ -1054,6 +1056,7 @@ import ModelPlanWire
         handlers.addKey = { [weak self] row in self?.openKeyEntry(row) }
         handlers.keyboardMoved = { [weak self] id in self?.keyboardRowID = id; self?.keyboardMoveAt = Date() }
         handlers.add = { [weak self] tool in _ = self?.controller.requestToolChoice(tool, on: true) }
+        handlers.stopReading = { [weak self] tool in _ = self?.controller.requestToolRevoke(tool) }
         handlers.toggleDetails = { [weak self] id in
             guard let self else { return }
             if !self.expandedDetails.insert(id).inserted { self.expandedDetails.remove(id) }
@@ -1074,7 +1077,8 @@ import ModelPlanWire
             notInstalledExpanded: notInstalledExpanded, notices: fixNotices, handlers: handlers, highlightedID: highlightedRowID,
             expandedDetails: expandedDetails,
             keyEntry: { [weak self] row in self?.rowKeyEntry(row) },
-            aliasField: { [weak self] row in self?.rowActions.aliasField?(row.id) }))
+            aliasField: { [weak self] row in self?.rowActions.aliasField?(row.id) },
+            mayRead: { [controller] tool in controller.mayReadTool(tool) }))
         rowsView = view
         addArrangedSubview(view)
         view.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
@@ -1143,7 +1147,7 @@ public struct SubscriptionRowsContext {
         let fieldSeparator: String = "\u{1F}", rowSeparator: String = "\u{1E}"
         var rows: [String] = []
         for sub in subscriptions {
-            let cause: String = sub.causeCode ?? ""
+            let cause: String = (sub.causeCode ?? "") + "/" + (sub.lastCauseCode ?? "")
             let stability: String = sub.isUnstable ? "u" : "s"
             let fields: [String] = [sub.id, sub.name.english, sub.plan, sub.vendor, sub.tool, sub.source.rawValue, cause, stability]
             rows.append(fields.joined(separator: fieldSeparator))
