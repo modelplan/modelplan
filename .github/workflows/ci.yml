@@ -386,6 +386,20 @@ jobs:
       - name: "skill: evals"
         if: ${{ !cancelled() }}
         run: python -m unittest discover -s skills/model-plan/evals -p 'test_*.py' -v
+      # #3053: pure Python checks (they read the cockpit's strings among others), so drafts and merge groups see a
+      # mismatch without a Mac. Without Go the walkthrough engine test would skip.
+      - uses: actions/setup-go@v5
+        if: ${{ !cancelled() }}
+        with:
+          go-version: "1.24"
+          cache-dependency-path: cli/go.sum
+      - name: "desktop: Verification Drive and Evidence Python checks"
+        if: ${{ !cancelled() }}
+        run: |
+          rc=0
+          python -m unittest discover -s desktop/native/verification -p 'test_*.py' || rc=1
+          python -m unittest discover -s desktop/native/verification/tests -p 'test_*.py' || rc=1
+          exit $rc
   # D547 (owner 2026-12-03): in a queue window only the last entry that needs the hosted macOS leg runs it; an earlier one waits
   # for that run (scripts/merge-gates/mac-tail.mjs, rules.mjs macCoverState re-verifies it). Keep the job id "mac-tail".
   mac-tail:

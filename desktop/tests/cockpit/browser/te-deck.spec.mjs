@@ -1816,7 +1816,7 @@ test('SOL-1715-3: an app-owned scope change closes a different subscription gap'
   await expect(page.getByRole('table')).toHaveAccessibleName(/Quota.*Claude Code/);
   await expect(page.locator('[data-role=te-quota-gap]')).toHaveCount(0);
   await expect(page.locator('.te-gap-reading[aria-pressed="true"]')).toHaveCount(0);
-  await expect(page.locator('.te-lower h2')).toHaveText(/^weekly resets \d\d:\d\d$/);
+  await expect(page.locator('.te-lower h2')).toHaveText(/^Weekly resets \d\d:\d\d$/);
   await expect(page.locator('.te-lower h2')).not.toContainText('Codex');
   await expect(page.locator('.te-lower [data-role=tape-lane]')).toHaveText(['5 hours', 'Week']);
 });
@@ -2163,8 +2163,8 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
         role: primary.role, durationSeconds: primary.durationSeconds, remainingPercent: 12,
         label: { en: 'Extra model capacity for extended workloads', zh: '专项型号可用额度适用于扩展工作负载' },
       });
-      // #2501: the column keeps a model's window only where the plan has none of that column's kind.
-      primary.role = ms <= 5 * 3_600_000 ? 'daily' : 'other';
+      // #2501, #3113: the column keeps a model's window only where the plan has no reading of that column's kind.
+      primary.remainingPercent = null;
       extra.resetsAt = extra.validUntil = new Date(now.valueOf() + ms).toISOString();
       expect(await receive('display', { data })).toBe(true);
       const line = page.locator('.te-top [data-lcd-key="0"] [data-reading$=":extra"] .te-label-reset');

@@ -44,6 +44,7 @@ jobs:
       mac: ${{ steps.plan.outputs.mac }}
       captures: ${{ steps.plan.outputs.captures }}
       p0: ${{ steps.plan.outputs.p0 }}
+      lane: ${{ steps.plan.outputs.lane }}
       plan: ${{ steps.plan.outputs.plan }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -75,9 +76,10 @@ jobs:
   mac:
     needs: plan
     if: ${{ needs.plan.outputs.mac == 'true' }}
-    # #3032: one of the four pull request Mac lanes; a priority:P0 pull request takes none (docs/mac-ci.md).
+    # #3032, #3163: one of the four pull request Mac lanes, the free one as plan read it; a priority:P0 pull request takes
+    # none, and anything but the four names takes the last lane (docs/mac-ci.md).
     concurrency:
-      group: ${{ needs.plan.outputs.p0 != 'true' && needs.plan.outputs.pr && ((endsWith(needs.plan.outputs.pr, '0') || endsWith(needs.plan.outputs.pr, '1')) && 'mac-pr-lane-0-3' || (endsWith(needs.plan.outputs.pr, '2') || endsWith(needs.plan.outputs.pr, '3')) && 'mac-pr-lane-2-3' || (endsWith(needs.plan.outputs.pr, '4') || endsWith(needs.plan.outputs.pr, '5') || endsWith(needs.plan.outputs.pr, '6')) && 'mac-pr-lane-4-6' || 'mac-pr-lane-7-9') || format('mac-outside-lanes-pr-{0}', github.run_id) }}
+      group: ${{ needs.plan.outputs.p0 == 'true' && format('mac-outside-lanes-pr-{0}', github.run_id) || contains(fromJSON('["mac-pr-lane-0-3","mac-pr-lane-2-3","mac-pr-lane-4-6","mac-pr-lane-7-9"]'), needs.plan.outputs.lane) && needs.plan.outputs.lane || 'mac-pr-lane-7-9' }}
       queue: max
       cancel-in-progress: false
     permissions:

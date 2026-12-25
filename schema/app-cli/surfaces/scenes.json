@@ -995,12 +995,12 @@
             }
           },
           "sentence": {
-            "en": "ZCode / GLM weekly runs out in 2d 5h",
-            "zh": "ZCode / GLM 周额约 2天5时后用完"
+            "en": "ZCode / GLM weekly runs out ~Thu 15:30",
+            "zh": "ZCode / GLM 周额约 四 15:30 用完"
           },
           "note": {
-            "en": "Estimate at the current pace",
-            "zh": "按当前速度估算"
+            "en": "(at current pace)",
+            "zh": "（按当前速度）"
           },
           "rows": [
             {
@@ -2410,8 +2410,8 @@
             }
           },
           "sentence": {
-            "en": "Antigravity weekly back in 5m",
-            "zh": "Antigravity 周额 5分后恢复"
+            "en": "Antigravity back 10:35",
+            "zh": "Antigravity 10:35 恢复"
           },
           "note": {
             "en": "",
@@ -3398,7 +3398,7 @@
                 "zh": "Claude Code"
               },
               "plan": {
-                "en": "Can't read · yesterday 23:30",
+                "en": "failed yesterday 23:30",
                 "zh": "读不到 · 昨天 23:30"
               },
               "label": {
@@ -4320,150 +4320,16 @@
             }
           },
           "sentence": {
-            "en": "Still reading",
-            "zh": "正在读取"
+            "en": "Reading quotas…",
+            "zh": "正在读取额度…"
           },
           "note": {
-            "en": "",
-            "zh": ""
+            "en": "Retries on its own if the reader restarts",
+            "zh": "读取服务重启时会自动重试"
           },
-          "rows": [
-            {
-              "kind": "reading",
-              "memberId": "",
-              "rowId": "claude",
-              "vendorKey": "claude",
-              "markDimmed": true,
-              "name": {
-                "en": "Claude Code",
-                "zh": "Claude Code"
-              },
-              "plan": {
-                "en": "reading",
-                "zh": "读取中"
-              },
-              "label": {
-                "en": "",
-                "zh": ""
-              },
-              "labelLong": {
-                "en": "",
-                "zh": ""
-              },
-              "value": {
-                "en": "",
-                "zh": ""
-              },
-              "unit": {
-                "en": "",
-                "zh": ""
-              },
-              "detail": {
-                "en": "",
-                "zh": ""
-              },
-              "mark": "none",
-              "emphasis": "none",
-              "peak": false,
-              "spoken": {
-                "en": "Claude Code, reading",
-                "zh": "Claude Code，读取中"
-              }
-            },
-            {
-              "kind": "reading",
-              "memberId": "",
-              "rowId": "codex",
-              "vendorKey": "openai",
-              "markDimmed": true,
-              "name": {
-                "en": "Codex",
-                "zh": "Codex"
-              },
-              "plan": {
-                "en": "reading",
-                "zh": "读取中"
-              },
-              "label": {
-                "en": "",
-                "zh": ""
-              },
-              "labelLong": {
-                "en": "",
-                "zh": ""
-              },
-              "value": {
-                "en": "",
-                "zh": ""
-              },
-              "unit": {
-                "en": "",
-                "zh": ""
-              },
-              "detail": {
-                "en": "",
-                "zh": ""
-              },
-              "mark": "none",
-              "emphasis": "none",
-              "peak": false,
-              "spoken": {
-                "en": "Codex, reading",
-                "zh": "Codex，读取中"
-              }
-            }
-          ],
+          "rows": [],
           "restRows": [],
-          "days": [
-            {
-              "label": {
-                "en": "Now",
-                "zh": "现在"
-              }
-            },
-            {
-              "at": "2026-12-16T04:00:00Z",
-              "label": {
-                "en": "Wed",
-                "zh": "三"
-              }
-            },
-            {
-              "at": "2026-12-17T04:00:00Z",
-              "label": {
-                "en": "Thu",
-                "zh": "四"
-              }
-            },
-            {
-              "at": "2026-12-18T04:00:00Z",
-              "label": {
-                "en": "Fri",
-                "zh": "五"
-              }
-            },
-            {
-              "at": "2026-12-19T04:00:00Z",
-              "label": {
-                "en": "Sat",
-                "zh": "六"
-              }
-            },
-            {
-              "at": "2026-12-20T04:00:00Z",
-              "label": {
-                "en": "Sun",
-                "zh": "日"
-              }
-            },
-            {
-              "at": "2026-12-21T04:00:00Z",
-              "label": {
-                "en": "Mon",
-                "zh": "一"
-              }
-            }
-          ]
+          "days": []
         },
         "widget": {
           "state": "loading",
@@ -4626,12 +4492,12 @@
             }
           },
           "sentence": {
-            "en": "No subscriptions yet",
-            "zh": "还没有订阅"
+            "en": "",
+            "zh": ""
           },
           "note": {
-            "en": "Add one in Subscriptions",
-            "zh": "在订阅管理里接入一家"
+            "en": "",
+            "zh": ""
           },
           "rows": [
             {
@@ -4640,12 +4506,12 @@
               "rowId": "",
               "markDimmed": false,
               "name": {
-                "en": "Add a subscription",
-                "zh": "接入订阅"
+                "en": "Add a tool",
+                "zh": "接入一个工具"
               },
               "plan": {
-                "en": "Settings › Subscriptions",
-                "zh": "在设置 › 订阅 里加"
+                "en": "No tool that can be read was found on this Mac",
+                "zh": "这台 Mac 上没有找到能读的工具"
               },
               "label": {
                 "en": "",
@@ -4671,62 +4537,13 @@
               "emphasis": "value",
               "peak": false,
               "spoken": {
-                "en": "Add a subscription",
-                "zh": "接入订阅"
+                "en": "Add a tool. No tool that can be read was found on this Mac",
+                "zh": "接入一个工具。这台 Mac 上没有找到能读的工具"
               }
             }
           ],
           "restRows": [],
-          "days": [
-            {
-              "label": {
-                "en": "Now",
-                "zh": "现在"
-              }
-            },
-            {
-              "at": "2026-12-16T04:00:00Z",
-              "label": {
-                "en": "Wed",
-                "zh": "三"
-              }
-            },
-            {
-              "at": "2026-12-17T04:00:00Z",
-              "label": {
-                "en": "Thu",
-                "zh": "四"
-              }
-            },
-            {
-              "at": "2026-12-18T04:00:00Z",
-              "label": {
-                "en": "Fri",
-                "zh": "五"
-              }
-            },
-            {
-              "at": "2026-12-19T04:00:00Z",
-              "label": {
-                "en": "Sat",
-                "zh": "六"
-              }
-            },
-            {
-              "at": "2026-12-20T04:00:00Z",
-              "label": {
-                "en": "Sun",
-                "zh": "日"
-              }
-            },
-            {
-              "at": "2026-12-21T04:00:00Z",
-              "label": {
-                "en": "Mon",
-                "zh": "一"
-              }
-            }
-          ]
+          "days": []
         },
         "widget": {
           "state": "empty",
@@ -5368,8 +5185,8 @@
             }
           },
           "sentence": {
-            "en": "No known changes in the next 7 days",
-            "zh": "7天内没有已知变化"
+            "en": "Too early to tell if it lasts",
+            "zh": "现在还看不出会不会提前用完"
           },
           "note": {
             "en": "",
@@ -7458,12 +7275,12 @@
             }
           },
           "sentence": {
-            "en": "ZCode / GLM weekly runs out in 2d 5h",
-            "zh": "ZCode / GLM 周额约 2天5时后用完"
+            "en": "ZCode / GLM weekly runs out ~Thu 15:30",
+            "zh": "ZCode / GLM 周额约 四 15:30 用完"
           },
           "note": {
-            "en": "Estimate at the current pace",
-            "zh": "按当前速度估算"
+            "en": "(at current pace)",
+            "zh": "（按当前速度）"
           },
           "rows": [
             {
@@ -8108,7 +7925,7 @@
                 "zh": ""
               },
               "detail": {
-                "en": "Balance",
+                "en": "balance",
                 "zh": "余额"
               },
               "mark": "none",
@@ -10477,12 +10294,12 @@
             }
           },
           "sentence": {
-            "en": "ZCode / GLM weekly runs out in 2d 5h",
-            "zh": "ZCode / GLM 周额约 2天5时后用完"
+            "en": "ZCode / GLM weekly runs out ~Thu 15:30",
+            "zh": "ZCode / GLM 周额约 四 15:30 用完"
           },
           "note": {
-            "en": "Estimate at the current pace",
-            "zh": "按当前速度估算"
+            "en": "(at current pace)",
+            "zh": "（按当前速度）"
           },
           "rows": [
             {
@@ -11050,7 +10867,7 @@
                 "zh": ""
               },
               "detail": {
-                "en": "Balance",
+                "en": "balance",
                 "zh": "余额"
               },
               "mark": "none",
@@ -12001,12 +11818,12 @@
             }
           },
           "sentence": {
-            "en": "Cursor monthly runs out in 3d 18h",
-            "zh": "Cursor 月额约 3天18时后用完"
+            "en": "Cursor monthly runs out ~Sat 04:30",
+            "zh": "Cursor 月额约 六 04:30 用完"
           },
           "note": {
-            "en": "Estimate at the current pace",
-            "zh": "按当前速度估算"
+            "en": "(at current pace)",
+            "zh": "（按当前速度）"
           },
           "rows": [
             {
@@ -13191,12 +13008,12 @@
             }
           },
           "sentence": {
-            "en": "Cursor monthly runs out in 3d 18h",
-            "zh": "Cursor 月额约 3天18时后用完"
+            "en": "Cursor monthly runs out ~Sat 04:30",
+            "zh": "Cursor 月额约 六 04:30 用完"
           },
           "note": {
-            "en": "Estimate at the current pace",
-            "zh": "按当前速度估算"
+            "en": "(at current pace)",
+            "zh": "（按当前速度）"
           },
           "rows": [
             {
@@ -14381,8 +14198,8 @@
             }
           },
           "sentence": {
-            "en": "No known changes in the next 7 days",
-            "zh": "7天内没有已知变化"
+            "en": "Too early to tell if it lasts",
+            "zh": "现在还看不出会不会提前用完"
           },
           "note": {
             "en": "",

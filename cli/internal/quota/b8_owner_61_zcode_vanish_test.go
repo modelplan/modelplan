@@ -121,6 +121,8 @@ func b861Quota(at time.Time) string {
 
 func TestZCodePastedKeyTimeoutKeepsDeckGlanceAndWidget(t *testing.T) {
 	h := newB121(t)
+	// A fixed clock: the surfaces say "yesterday" for a reading taken on an earlier UTC day.
+	h.t0 = time.Date(2026, 11, 21, 0, 5, 0, 0, time.UTC)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprintf(w, `{"success":true,"code":200,"data":{"limits":[{"type":"TOKENS_LIMIT","unit":3,"number":5,"percentage":25,"nextResetTime":%d},{"type":"TOKENS_LIMIT","unit":6,"number":1,"percentage":45,"nextResetTime":%d}]}}`,
 			h.t0.Add(5*time.Hour).UnixMilli(), h.t0.Add(7*24*time.Hour).UnixMilli())
@@ -179,7 +181,7 @@ func TestZCodePastedKeyTimeoutKeepsDeckGlanceAndWidget(t *testing.T) {
 			t.Errorf("%s: widget lost a window: %+v", step.name, widget)
 		}
 		read := h.t0.In(time.UTC).Format("15:04")
-		if step.failure != "" && (glance.Plan.EN != "Can't read · "+read || glance.Plan.ZH != "读不到 · "+read ||
+		if step.failure != "" && (glance.Plan.EN != "failed "+read || glance.Plan.ZH != "读不到 · "+read ||
 			!strings.Contains(widget.Spoken.EN, "can't read, last read "+read)) {
 			t.Errorf("timeout: surfaces must say the read failed and when the reading was taken: Glance %+v, widget %q", glance.Plan, widget.Spoken.EN)
 		}

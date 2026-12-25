@@ -54,7 +54,8 @@ func TestSurfacesRefuseUnknownPreferences(t *testing.T) {
 	for _, change := range [][2]string{
 		{`"glanceSlots":8`, `"glanceSlots":9`}, {`"glanceSlots":8`, `"glanceSlots":3`}, {`"basis":"remaining"`, `"basis":"left"`},
 		{`"Asia/Shanghai"`, `"Nowhere/Town"`}, {`"Asia/Shanghai"`, `""`}, {`"order":[]`, `"order":null`}, {`"order":[]`, `"order":[],"seen":null`},
-		{`"order":[]`, `"order":[],"path":"x"`}, {surfacesPreferences, ``}, {surfacesPreferences, `{}`},
+		{`"order":[]`, `"order":[],"path":"x"`}, {`"order":[]`, `"order":[],"at":null`}, {`"order":[]`, `"order":[],"at":"later"`},
+		{surfacesPreferences, ``}, {surfacesPreferences, `{}`},
 	} {
 		raw := strings.Replace(surfacesPreferences, change[0], change[1], 1)
 		if _, _, err := surfacesParams(json.RawMessage(raw)); !isProtocol(err, wire.CodeInvalidParams) {
@@ -63,6 +64,10 @@ func TestSurfacesRefuseUnknownPreferences(t *testing.T) {
 	}
 	if p, _, err := surfacesParams(json.RawMessage(strings.Replace(surfacesPreferences, `"order":[]`, `"order":[],"seen":[]`, 1))); err != nil || p.Seen == nil {
 		t.Errorf("an empty memory is a memory: %+v %v", p, err)
+	}
+	preview := strings.Replace(surfacesPreferences, `"order":[]`, `"order":[],"at":"2026-12-16T03:30:00Z"`, 1)
+	if p, _, err := surfacesParams(json.RawMessage(preview)); err != nil || p.At == nil {
+		t.Errorf("the time strip's instant: %+v %v", p, err)
 	}
 }
 
