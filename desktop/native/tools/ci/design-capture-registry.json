@@ -635,6 +635,35 @@
       ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
     },
+    "2400-te-mixed-counts": {
+      "filter": "G1SettingsJourneys/testHostedDesignCapture2400MixedCounts",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_TEST_ONLY_SPI"
+      ],
+      "npmBuild": true,
+      "outputs": [
+        "manifest.json",
+        "contact-sheet.html",
+        "deck-mixed-quota-silver-en-US.png",
+        "deck-mixed-quota-silver-zh-CN.png",
+        "deck-mixed-quota-black-en-US.png",
+        "deck-mixed-quota-black-zh-CN.png",
+        "deck-mixed-usage-silver-en-US.png",
+        "deck-mixed-usage-silver-zh-CN.png",
+        "deck-mixed-usage-black-en-US.png",
+        "deck-mixed-usage-black-zh-CN.png",
+        "deck-mixed-where-silver-en-US.png",
+        "deck-mixed-where-silver-zh-CN.png",
+        "deck-mixed-where-black-en-US.png",
+        "deck-mixed-where-black-zh-CN.png"
+      ],
+      "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+    },
     "2981-te-glance-material": {
       "filter": "G1SettingsJourneys/testHostedDesignCapture2487GlanceMaterial",
       "harnessFiles": [
