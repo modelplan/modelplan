@@ -43,9 +43,9 @@ identities fail closed. The renderer uses verified subscription references from 
 
 ## TE prototype fidelity harness (D815)
 
-Checks the TE skin against the approved design reference automatically ([docs/design-reference.md](../../docs/design-reference.md)). It reuses the D766 part map and scene fixtures (`tools/te-proto-diff-parts.json`, `tools/te-proto-diff-scenes.mjs`) and lives in `desktop/tests/cockpit/fidelity/`. It is opt-in: not part of `npm test`, not a required check.
+Compares the TE skin with the version 5 prototype. Version 5 is evidence for pages without a state table, not the measure: what counts is in the [index of standards](../../docs/design-reference.md#index-of-standards). It reuses the D766 part map and scene fixtures (`tools/te-proto-diff-parts.json`, `tools/te-proto-diff-scenes.mjs`) and lives in `desktop/tests/cockpit/fidelity/`. It is opt-in: not part of `npm test`, not a required check.
 
-The prototype is an unreleased design, so its snapshot HTML is gitignored. `snapshot/source.json` names the only approved file (version, file name, sha256, approving issue; no path); every tool looks it up in the directory you give and refuses another hash. One command snapshots it; then re-extract the tokens, which records the new hashes in `source.json`:
+The prototype is an unreleased design, so its snapshot HTML is gitignored. `snapshot/source.json` pins the one file the tools read (version, file name, sha256, the issue that pinned it; no path); every tool looks it up in the directory you give and refuses another hash. One command snapshots it; then re-extract the tokens, which records the new hashes in `source.json`:
 
 ```
 npm run fidelity:snapshot --prefix desktop/cockpit [-- <directory>]   # default: $TE_PROTO_DIR
@@ -61,7 +61,7 @@ All browser work goes through `/home/dev/.local/bin/heavy --exclusive` (D811/D81
 
 ## TE prototype diff (D766)
 
-`tools/te-proto-diff.mjs` renders the same named states in the approved prototype page and in the built TE cockpit (Playwright WebKit, silver and black, one language, default zh) and writes `.tmp/te-proto-diff/report.md` (+ `report.json`, images under `states/`):
+`tools/te-proto-diff.mjs` renders the same named states in the version 5 prototype page and in the built TE cockpit (Playwright WebKit, silver and black, one language, default zh) and writes `.tmp/te-proto-diff/report.md` (+ `report.json`, images under `states/`):
 
 - boxes and computed styles (colour, border, shadow, radius, font, opacity, outline) of every part in `tools/te-proto-diff-parts.json`, matched by selector on each side, without the fill, border, corner and shadow of the keys, the knob and the screen, which the reference draws on a canvas (the prototype has no stable ids, so each part names its prototype selector and its `data-role` on the build side);
 - the same styles under hover, press, focus (keys, knob, time slider) and for the selected key of each state;
@@ -72,9 +72,9 @@ All browser work goes through `/home/dev/.local/bin/heavy --exclusive` (D811/D81
 node tools/te-proto-diff.mjs [--proto <directory or file>] [--lang zh|en] [--themes silver,black] [--states quota-4plans,...] [--out <dir>] [--strict] [--no-build] [--dsf 1|2] [--trace]
 ```
 
-The prototype page is the approved reference, found in `--proto` or `$TE_PROTO_DIR`; without it the tool exits 3 with a SKIP line, and a file with another hash fails. `--strict` exits 1 on `DIFFERENT`. A loaded dev box needs several minutes for the full set; `--states` and `--themes` narrow it.
+The prototype page is the pinned version 5 file, found in `--proto` or `$TE_PROTO_DIR`; without it the tool exits 3 with a SKIP line, and a file with another hash fails. `--strict` exits 1 on `DIFFERENT`. A loaded dev box needs several minutes for the full set; `--states` and `--themes` narrow it.
 
-To add a part, add an entry to `te-proto-diff-parts.json` (`proto` and `impl` selectors, `states`, optional `interact` and `selected`). To add a state, add it to `STATES` in the tool. An unexplained difference is either a build defect to fix or a decision to record in `te-proto-diff-explained.json`; never delete a part to silence it.
+To add a part, add an entry to `te-proto-diff-parts.json` (`proto` and `impl` selectors, `states`, optional `interact` and `selected`). To add a state, add it to `STATES` in the tool. An unexplained difference is a lead, not a verdict: it is a build defect only where a standard in the index says the same; otherwise record the decision in `te-proto-diff-explained.json`; never delete a part to silence it.
 
 Lanes: it is an opt-in preflight step, `node scripts/preflight.mjs --te-proto-diff` (or `TE_PROTO_DIFF=1`; `=strict` also fails on `DIFFERENT`), run it on a TE visual PR and quote the verdict in the PR body. The report is written to `<git-common-dir>/preflight/te-proto-diff/`.
 
@@ -86,7 +86,7 @@ Renders the real TE web LCD in every state and asserts rules, instead of looking
 - Invariants: `audit/invariants.mjs` (`INVARIANTS`). `snapshot()` reads the page, `judge()` is pure and unit-tested (`unit/te-audit-invariants.test.mjs`).
 - Known bugs: `audit/known-bugs.json` marks a violation as expected, with a reference. The suite stays green; when a bug is fixed its entry must be deleted (a full run fails on an entry that no longer reproduces).
 - Per PR: `browser/te-audit-fast.spec.mjs` (silver, zh, eight scenarios) runs inside the WebKit shard with the rest of `browser/`. A new violation fails it.
-- Nightly: `node audit/nightly.mjs` (cron 11:00Z on the Linux box, no GitHub-hosted minutes) skips when main has no UI-path change, otherwise runs `run.mjs --full` under `heavy` and writes `nightly-sweep/<date>.md`, followed by the fidelity comparison with the approved reference (`TE_PROTO_DIR`): planned differences (each with its issue), new differences, and missing or failed comparisons. A missing comparison makes the run incomplete and the audited marker does not move.
+- Nightly: `node audit/nightly.mjs` (cron 11:00Z on the Linux box, no GitHub-hosted minutes) skips when main has no UI-path change, otherwise runs `run.mjs --full` under `heavy` and writes `nightly-sweep/<date>.md`, followed by the fidelity comparison with the version 5 prototype (`TE_PROTO_DIR`): planned differences (each with its issue), new differences, and missing or failed comparisons. A missing comparison makes the run incomplete and the audited marker does not move.
 - By hand: `heavy node desktop/tests/cockpit/audit/run.mjs [--fast|--full] [--scenarios a,b] [--out dir]`.
 
 

@@ -65,6 +65,7 @@
         "D380ZCodeKeychainJourneyTests",
         "D726ReaderRouteJourneys",
         "DesignCapture3051",
+        "DesktopNoticeClickTests",
         "DockCodexRuntimeRealServerTests",
         "DockFaceIdleBudgetTests",
         "DockHoverExplanationTests",
@@ -374,6 +375,10 @@
         "DockCodexRuntimeRealServerTests/testSameRuntimeMemberUpdatesTheOpenCard": {
           "leg": "headless",
           "reason": "requires the real synthetic-test CLI supplied and required by the U11 workflow"
+        },
+        "TEApprovedBehaviourTests/testWidgetDrawnOffScreenAtTwoTimesTakesTheTwoTimesPlate": {
+          "leg": "gui",
+          "reason": "requires a Metal device to draw the widget plate at 2x; skips only when no device is available"
         },
         "TEGeneralSectionTests/testCaptureGeneralWhenRequested": {
           "leg": "gui",

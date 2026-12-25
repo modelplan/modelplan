@@ -137,7 +137,7 @@ The CLI returns readings supported by the installed release. Today Claude Code q
 | `codex` | `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl` (default `~/.codex`) | Only the `token_count` → `rate_limits` readings (used %, window minutes, reset time, plan type: the latest per window, and the last hour's for the recent rate) and `turn_context` model/effort. Message content is never decoded |
 | `user` | `~/.config/modelplan/local.json` | Maintained by the user; schema below |
 
-`modelplan quota --refresh-account` adds `refresh {source, status, nextAt, reason}` for Codex: `refreshed`, `too_soon` (`nextAt` is when it can be asked again; `reason` names an earlier failure), `failed` or `not_allowed`. Without it nothing was asked. Other sources are not refreshed by this flag.
+`modelplan quota --refresh-account` adds `refresh {source, status, nextAt, reason}` for Codex: `refreshed`, `too_soon` (`nextAt` is when it can be asked again; `reason` names an earlier failure), `failed` or `not_allowed`. Without it nothing was asked. Without `--quiet` the flag also asks the allowed Claude, Cursor, Gemini, Grok and Kimi saved logins, each at most every five minutes and never before a provider's Retry-After; other sources are not refreshed by it.
 
 When reading is off, `sources` has one `readers` entry with status `off`: reason `reader-privacy` (`MODELPLAN_READERS` is off, or the consent record cannot be read) or `consent-newer` (a newer ModelPlan wrote the record; say the plugin or CLI needs updating). Neither means the user has no quota.
 

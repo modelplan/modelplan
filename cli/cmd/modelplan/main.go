@@ -66,8 +66,8 @@ const usage = `modelplan — ModelPlan thin client (read-only, anonymous)
   modelplan publication --json         verified public models, lineups and speed tiers; no personal data
   modelplan agent-quota --json         agent-facing quota facts from the app engine
   modelplan quota                      your own usage windows: this machine's logs, and Codex's own
-                                       account reading (--refresh-account asks it now; at most every
-                                       5 min in the background; MODELPLAN_CODEX_ACCOUNT=off to skip)
+                                       account reading (--refresh-account asks it and your saved logins now;
+                                       each at most every 5 min; MODELPLAN_CODEX_ACCOUNT=off skips Codex)
   modelplan detect [--json]            presence-only tool detection; no credentials or network
   modelplan consent --json             read shared consent and bilingual consent text
   modelplan consent grant --json       atomically apply a per-scope JSON request from stdin
@@ -281,7 +281,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	hook := fs.String("hook", "", "advise: run as a harness hook (claude-code); print only hints not shown before")
 	addSystem := fs.String("add-system", "", "advise --hook: a message for the user to show with the hints (a plugin's setup notice)")
 	addContext := fs.String("add-context", "", "advise --hook: context for the model to hand over with the hints")
-	refreshAccount := fs.Bool("refresh-account", false, "quota: ask Codex for the account's windows and reset credits now")
+	refreshAccount := fs.Bool("refresh-account", false, "quota: ask now for Codex's account windows and reset credits, and the saved-login readings")
 	remove := fs.Bool("remove", false, "declare: take the plan out of local.json")
 	backend := fs.String("backend", "native", "connect: native (this client's own reader) or codexbar")
 	region := fs.String("region", "", "connect: the provider's region (zai: global or bigmodel-cn)")
@@ -519,6 +519,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			refreshAccountLater(st)
 		}
 		if !c.offline {
+			// #3166: --refresh-account from a person or their agent asks the saved logins now, not
+			// only at their next rhythm; hooks and the app pass --quiet and keep the schedule.
+			if *refreshAccount && !*quiet {
+				refreshSavedLogins(st)
+			}
 			refreshNativeLater(st)
 		}
 		r := quota.ReadPermitted(quotaPaths(st), time.Now())
