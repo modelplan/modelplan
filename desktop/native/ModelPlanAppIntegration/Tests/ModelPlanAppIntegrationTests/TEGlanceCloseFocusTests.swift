@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import QuartzCore
 import XCTest
 import ModelPlanEngineClient
 import ModelPlanEngineStore
@@ -62,7 +63,7 @@ private actor WakingEngine: EngineClient {
         func hide() { isShowing = false }
         func requestClose() { isShowing = false }
     }
-    private let workspace = NotificationCenter(), lockEvents = NotificationCenter()
+    private let workspace = NotificationCenter(), local = NotificationCenter(), lockEvents = NotificationCenter()
     private var decks: [Deck] = []
 
     /// The packaged TE app with its lifecycle running and an engine that is ready.
@@ -90,7 +91,7 @@ private actor WakingEngine: EngineClient {
             app.removeStatusItem(); app.composition.dock.close()
             await app.composition.stop()
         }
-        app.startLifecycle(workspace: workspace, local: NotificationCenter(), lockEvents: lockEvents, displayIDs: { [1] },
+        app.startLifecycle(workspace: workspace, local: local, lockEvents: lockEvents, displayIDs: { [1] },
                            onConsole: { true }, displaysAsleep: { _ in false })
         await ready(app)
         app.teEntry.doubleClickMs = { 0 }    // every click below is a press of its own
@@ -167,6 +168,180 @@ private actor WakingEngine: EngineClient {
             try await Task.sleep(for: .milliseconds(1100))   // past the end the movement would have had
             XCTAssertEqual(glance.phase, .hidden, "a movement from before the sleep does not go on")
             XCTAssertFalse(app.teEntry.glanceOpen)
+        }
+    }
+
+    /// The engine restarts without a sleep: the Glance on screen stays.
+    func testAnEngineRestartLeavesTheGlanceOpen() async throws {
+        let (app, glance) = try await runningApp()
+        XCTAssertTrue(try click(app))
+        await settle(glance, .open)
+        local.post(name: .NSSystemClockDidChange, object: nil)
+        XCTAssertTrue(app.lifecyclePaused, "the restart withdraws the readings")
+        XCTAssertEqual(glance.phase, .open)
+        await ready(app)
+        XCTAssertEqual(glance.phase, .open)
+    }
+
+    // MARK: a row
+
+    func testARowOpensTheOneDeckAtItsSubscription() async throws {
+        let (app, glance) = try await runningApp()
+        var selected: [TEDeckScope] = []
+        app.selectTEDeckScope = { selected.append($0) }
+        app.teDeckScope = { selected.last ?? .all }
+        let main = try XCTUnwrap(NSScreen.main).frame
+        app.teEntry.handle(.markClick, display: main)
+        await settle(glance, .open)
+        glance.environment.route(.glanceOpenMember("a"))
+        XCTAssertEqual(glance.phase, .hidden, "the Glance goes")
+        XCTAssertEqual(selected, [.subscription("a")])
+        XCTAssertEqual(decks.map(\.shows), [1], "the Deck opens")
+        XCTAssertEqual(decks.first?.goesHome, 0)
+
+        // The Deck stands on another display: the same Deck comes over, no second one appears.
+        let far = CGRect(x: (NSScreen.screens.map(\.frame.maxX).max() ?? 0) + 100, y: 0, width: 1920, height: 1080)
+        app.statusDisplays = { StatusItemAnchor.Display.system() + [StatusItemAnchor.Display(frame: far, visibleFrame: far)] }
+        decks.first?.deckFrame = CGRect(x: far.minX + 100, y: 100, width: 580, height: 528)
+        app.teEntry.handle(.markClick, display: main)
+        await settle(glance, .open)
+        XCTAssertTrue(glance.offersDeck, "the Deck is open elsewhere")
+        glance.environment.route(.glanceOpenMember("b"))
+        await settle(glance, .hidden)
+        XCTAssertEqual(selected, [.subscription("a"), .subscription("b")])
+        XCTAssertEqual(decks.count, 1, "no second Deck")
+        XCTAssertEqual(decks.first?.goesHome, 1)
+        XCTAssertEqual(decks.first?.isShowing, true)
+    }
+
+    // MARK: the keyboard
+
+    private struct Window {
+        let glance: TEGlanceWindow, entry: TEEntryCoordinator
+    }
+    /// The Glance panel under the entry rule, with the app in front and ModelPlan's own state given by the test.
+    private func window(reduceMotion: Bool = false, front: @escaping @MainActor () -> (@MainActor () -> Void)? = { nil },
+                        idle: @escaping @MainActor () -> Bool = { false }) -> Window {
+        var environment = TEGlanceWindow.Environment()
+        environment.reduceMotion = { reduceMotion }
+        environment.anchor = { _, _ in CGRect(x: 1200, y: 958, width: 28, height: 24) }
+        environment.visibleFrame = { _ in CGRect(x: 0, y: 0, width: 1512, height: 958) }
+        environment.otherAppInFront = front
+        environment.holdsKeyboardIdle = idle
+        let glance = TEGlanceWindow(environment: environment)
+        let entry = TEEntryCoordinator(glanceAvailable: true, deckFacts: { .closed }, now: { 0 })
+        entry.performers.showGlance = { offers, display in glance.show(origin: .mark, offersDeck: offers, display: display) }
+        entry.performers.closeGlance = { glance.close() }
+        entry.performers.expandGlance = { _, _ in glance.handOffToDeck() }
+        glance.environment.route = { [weak entry] in _ = entry?.handle($0) }
+        glance.onClosed = { [weak entry] in entry?.glanceDidClose() }
+        return Window(glance: glance, entry: entry)
+    }
+    private func escape(_ glance: TEGlanceWindow) throws {
+        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: glance.panel?.windowNumber ?? 0, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+            isARepeat: false, keyCode: 53))
+        XCTAssertTrue(glance.key(event))
+    }
+    private func pressElsewhere(_ glance: TEGlanceWindow) throws {
+        glance.press(try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+    }
+
+    func testEveryCloseGivesTheKeyboardBackToTheAppThatHadIt() async throws {
+        var inFront: String? = "editor", activated: [String] = [], idle = true
+        let made = window(front: {
+            guard let name = inFront else { return nil }
+            return { activated.append(name) }
+        }, idle: { idle })
+        let glance = made.glance, entry = made.entry
+        let closes: [(String, @MainActor () throws -> Void)] = [
+            ("Escape", { try self.escape(glance) }),
+            ("a press elsewhere", { try self.pressElsewhere(glance) }),
+            ("the mark", { entry.handle(.markClick) }),
+            ("sleep or lock", { glance.closeAtOnce() }),
+        ]
+        for (name, close) in closes {
+            activated = []; inFront = "editor"; idle = true
+            entry.handle(.markClick)
+            await settle(glance, .open)
+            inFront = nil    // ModelPlan came to the front while the Glance was open
+            try close()
+            await settle(glance, .hidden)
+            XCTAssertEqual(activated, ["editor"], "\(name): the app from before has the keyboard again")
+            XCTAssertFalse(try XCTUnwrap(glance.panel).isKeyWindow, name)
+            XCTAssertFalse(entry.glanceOpen, name)
+
+            // The usual case: macOS has already given the keys to the app in front, so nothing is activated.
+            activated = []; inFront = "editor"; idle = false
+            entry.handle(.markClick)
+            await settle(glance, .open)
+            try close()
+            await settle(glance, .hidden)
+            XCTAssertEqual(activated, [], "\(name): no app is pulled over the one the user is in")
+        }
+        // ModelPlan itself was in front: the app of an earlier Glance is not brought up.
+        idle = true; inFront = nil
+        entry.handle(.markClick)
+        await settle(glance, .open)
+        try escape(glance)
+        await settle(glance, .hidden)
+        XCTAssertEqual(activated, [])
+        // The Deck takes the Glance's place and the keyboard with it.
+        inFront = "editor"
+        entry.handle(.markClick)
+        await settle(glance, .open)
+        entry.handle(.glanceToDeck)
+        XCTAssertEqual(glance.phase, .hidden)
+        XCTAssertEqual(activated, [])
+    }
+
+    // MARK: movement
+
+    /// The movements the panel really gets: it grows and fades in, shrinks and fades out; with Reduce Motion it only fades,
+    /// for the time in the state table. The two other times are in `MovementStateTableTests`, with their repair.
+    func testThePanelGrowsAndShrinksAndWithReduceMotionOnlyFades() async throws {
+        for reduce in [false, true] {
+            let glance = window(reduceMotion: reduce).glance
+            func movement(_ id: String, opening: Bool) throws {
+                let layer = try XCTUnwrap(glance.panel?.contentView?.layer)
+                let fade = try XCTUnwrap(layer.animation(forKey: "te.glance.opacity") as? CABasicAnimation, id)
+                let size = try XCTUnwrap(layer.animation(forKey: "te.glance.sublayerTransform") as? CABasicAnimation, id)
+                XCTAssertEqual(layer.opacity, opening ? 1 : 0, id)
+                let closed = try XCTUnwrap(((opening ? size.fromValue : size.toValue) as? NSValue)?.caTransform3DValue, id)
+                let open = try XCTUnwrap(((opening ? size.toValue : size.fromValue) as? NSValue)?.caTransform3DValue, id)
+                XCTAssertEqual(open.m11, 1, accuracy: 0.002, id)
+                guard reduce else { return XCTAssertEqual(closed.m11, TEGlanceMotion.closedScale, accuracy: 0.002, id) }
+                XCTAssertTrue(CATransform3DIsIdentity(closed) && CATransform3DIsIdentity(open), "\(id): Reduce Motion does not move or scale")
+                XCTAssertEqual(fade.duration, try MovementRow.named(id).reducedSeconds, accuracy: 0.002, id)
+            }
+            glance.show(origin: .mark, offersDeck: false, display: nil)
+            try movement("glance-open", opening: true)
+            await settle(glance, .open)
+            for _ in 0..<50 where glance.currentProgress() < 1 { try await Task.sleep(for: .milliseconds(10)) }
+            glance.close()
+            try movement("glance-close", opening: false)
+            await settle(glance, .hidden)
+        }
+    }
+
+    /// A pull that is too short goes back: with a movement, or with Reduce Motion at once.
+    func testWithReduceMotionAShortPullGoesBackWithoutMovement() async throws {
+        for reduce in [false, true] {
+            let glance = window(reduceMotion: reduce).glance
+            glance.show(origin: .mark, offersDeck: false, display: nil)
+            await settle(glance, .open)
+            let panel = try XCTUnwrap(glance.panel), layer = try XCTUnwrap(panel.contentView?.layer)
+            func drag(_ type: NSEvent.EventType, _ y: CGFloat) throws -> Bool {
+                glance.dragEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: CGPoint(x: 176, y: y), modifierFlags: [],
+                    timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)))
+            }
+            XCTAssertFalse(try drag(.leftMouseDown, 380))
+            XCTAssertTrue(try drag(.leftMouseDragged, 330))
+            XCTAssertTrue(try drag(.leftMouseUp, 330))
+            XCTAssertEqual(layer.animation(forKey: "te.glance.spring") == nil, reduce)
+            XCTAssertTrue(CATransform3DIsIdentity(layer.sublayerTransform), "at rest again")
+            glance.handOffToDeck()
         }
     }
 }

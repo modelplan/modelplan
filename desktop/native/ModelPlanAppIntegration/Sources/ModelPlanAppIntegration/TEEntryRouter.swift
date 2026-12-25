@@ -197,6 +197,8 @@ enum TESurfaceRule {
     func show(origin: TEEntryOrigin, offersDeck: Bool, display: CGRect?)
     /// Shrink back to where it came from; an interrupted open reverses from where it is.
     func close()
+    /// Gone without a movement (sleep, lock): a movement would stop with the Mac and go on after it wakes.
+    func closeAtOnce()
     /// Glance becomes the Deck: it leaves without its own close motion (the Deck's open motion takes over).
     func handOffToDeck()
     /// Glance went away by itself (click-away, Esc, its display removed): the coordinator forgets it.
