@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -24,7 +25,21 @@ type Grant struct {
 	Deny               []string          `json:"deny"`
 	Forget             []string          `json:"forget,omitempty"`
 	Keychain           map[string]string `json:"keychain,omitempty"`
+	// Partial saves the choices that can be admitted and names the tools that cannot in the
+	// receipt. Without it one such tool refuses the whole grant (#2984).
+	Partial bool `json:"partial,omitempty"`
 }
+
+// RefusedTool is one tool whose Allow was not recorded: none of its allowed scopes nor their
+// Keychain choices changed. Its Deny and Forget in the same grant still apply.
+type RefusedTool struct {
+	Tool   string `json:"tool"`
+	Reason string `json:"reason"`
+}
+
+// toolRefusals are the admission errors about one tool alone. Any other error is about the
+// whole request or the store, and a partial grant fails on it too.
+var toolRefusals = map[string]bool{"unknown_tool": true, "unknown_scope": true, "reader_unavailable": true, "policy_pending": true, "keychain_not_supported": true}
 
 type GrantReceipt struct {
 	Replayed            bool     `json:"-"`
@@ -35,6 +50,8 @@ type GrantReceipt struct {
 	CleanupPending      []string `json:"cleanupPending,omitempty"`
 	Code                string   `json:"code"`
 	CleanupError        string   `json:"cleanupError,omitempty"`
+	// Refused names the tools a partial grant left as they were, sorted by tool.
+	Refused []RefusedTool `json:"refused,omitempty"`
 }
 
 // GrantHooks belongs to the engine. Admit must return route metadata for an
@@ -129,10 +146,24 @@ func ApplyGrant(file string, grant Grant, hooks GrantHooks) (GrantReceipt, error
 			}
 		}
 		admitted := map[string]Record{}
+		refused := map[string]string{}
+		// refuse sets one tool aside in a partial grant; otherwise its error ends the grant.
+		refuse := func(id string, err error) error {
+			if !grant.Partial || !toolRefusals[err.Error()] {
+				return err
+			}
+			if tool := scopeTool(id); refused[tool] == "" {
+				refused[tool] = err.Error()
+			}
+			return nil
+		}
 		for _, id := range grant.Allow {
 			d, known := Definition(id)
 			if !known {
-				return errors.New("unknown_scope")
+				if err := refuse(id, errors.New("unknown_scope")); err != nil {
+					return err
+				}
+				continue
 			}
 			if s.Effective(os.Getenv("MODELPLAN_READERS")) == Off {
 				return errors.New("readers_off")
@@ -142,20 +173,47 @@ func ApplyGrant(file string, grant Grant, hooks GrantHooks) (GrantReceipt, error
 			}
 			r, err := hooks.Admit(d)
 			if err != nil {
-				return err
+				if err = refuse(id, err); err != nil {
+					return err
+				}
+				continue
 			}
 			admitted[id] = r
 		}
 		for id, choice := range grant.Keychain {
 			d, known := Definition(id)
 			if !known || !d.Keychain {
-				return errors.New("keychain_not_supported")
+				err := errors.New("keychain_not_supported")
+				if slices.Contains(grant.Allow, id) {
+					err = refuse(id, err)
+				}
+				if err != nil {
+					return err
+				}
+				continue
 			}
 			if choice == "allow" {
-				if _, ok := admitted[id]; !ok {
+				if _, ok := admitted[id]; !ok && (refused[d.Tool] == "" || !slices.Contains(grant.Allow, id)) {
 					return errors.New("invalid_request")
 				}
 			}
+		}
+		// A refused tool is refused whole: a record for one of its scopes would admit its
+		// undecided default readers (#924), which the user was told is not saved.
+		for _, id := range grant.Allow {
+			if tool := scopeTool(id); refused[tool] != "" {
+				delete(admitted, id)
+				delete(seen, id)
+			}
+		}
+		for tool, reason := range refused {
+			result.Refused = append(result.Refused, RefusedTool{Tool: tool, Reason: reason})
+		}
+		sort.Slice(result.Refused, func(i, j int) bool { return result.Refused[i].Tool < result.Refused[j].Tool })
+		if len(refused) > 0 && len(seen) == 0 {
+			// Nothing is left to save: no write, no new generation, no receipt to replay.
+			result.RequestID, result.StoreEpoch, result.Code = grant.RequestID, s.StoreEpoch, "rejected"
+			return ErrUnchanged
 		}
 		// The tool record a local-log grant writes would admit an undecided runtime reader
 		// (#924). Where it was not offered and not yet admitted, record it as off.
@@ -228,7 +286,7 @@ func ApplyGrant(file string, grant Grant, hooks GrantHooks) (GrantReceipt, error
 			}
 		}
 		generation := s.Generation + 1
-		result = GrantReceipt{RequestID: grant.RequestID, StoreEpoch: s.StoreEpoch, Committed: true, CommittedGeneration: &generation, Code: "ok"}
+		result = GrantReceipt{RequestID: grant.RequestID, StoreEpoch: s.StoreEpoch, Committed: true, CommittedGeneration: &generation, Code: "ok", Refused: result.Refused}
 		if len(cleanup) > 0 {
 			result.Code = "cleanup_pending"
 			result.CleanupError = "cleanup_incomplete"
@@ -347,6 +405,11 @@ func (a Admission) ScopeFacts(detected map[string]bool) []ScopeFact {
 		out = append(out, fact)
 	}
 	return out
+}
+
+func scopeTool(id string) string {
+	tool, _, _ := strings.Cut(id, ".")
+	return tool
 }
 
 // ReceiptKey is the persistent idempotency identity, including the reset epoch.
