@@ -241,12 +241,6 @@
     "shown": "yes",
     "mark": "question",
     "value": "66"
-   },
-   "pending": {
-    "value": {
-     "today": "",
-     "waitsFor": "the #3020 widget table is not implemented: the kept number should stand beside \"?\", and the widget draws \"?\" alone, also on the #2990 branch"
-    }
    }
   },
   {

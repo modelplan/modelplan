@@ -257,12 +257,6 @@
    "table": "widget:tile-no-consent",
    "want": {
     "shown": "no"
-   },
-   "pending": {
-    "shown": {
-     "today": "yes",
-     "waitsFor": "#2990: D943 lists a tool without permission in Settings only"
-    }
    }
   },
   {
