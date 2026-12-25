@@ -1076,7 +1076,9 @@ one runs, one waits, and a newer one replaces the waiting one. The run name hold
 list is the record of what waits: the running one lists the cancelled, failed and timed-out runs of the last two hours (`scripts/merge-gates/waiting.mjs`,
 `drain` in `evaluate.mjs`), reads all open PRs in one request per 100 and evaluates each subject once: first heads whose success must be withdrawn,
 then the head of the merge queue, then oldest first. A head that belongs only to draft, closed or replaced PRs and has no success needs no
-evaluation. A group that contains a subject's live head is evaluated with it. Each drain leaves a `merge-gates drain` notice on its job: the
+evaluation. A group that contains a subject's live head is evaluated with it. Last, within its time and budget, a drain evaluates one open PR
+whose wake may be lost (#3267): ready, without `hold` or `overlap`, not queued, every check finished, the gate pending longest. A
+`merge-gates pending picks` notice remembers these heads: one picked before goes behind the others and rests for 15 minutes. Each drain leaves a `merge-gates drain` notice on its job: the
 time up to which every wake is served, and the exceptions (#2823). The next drain starts there. It searches the listed successful and failed
 runs, newest first, for the last notice, at most 50 job reads, and logs how far it went (#2889). Without a readable notice it evaluates all
 of the two hours, and without a readable run list every open PR and live group. A cancelled run is therefore normal. Group creation
