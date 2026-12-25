@@ -236,8 +236,10 @@ test("#2740: only the expensive steps carry the guard; everything else runs on e
     [METADATA, EVERY_EVENT],
     ["CLI candidate pin: compare candidate or changed native pin to its release tag", EVERY_EVENT],
     ["PR-open gate lint: warn on missing design IDs or unlisted staging", EVERY_EVENT],
+    // #3314: judges the current body, and the merge group.
+    ["source-policy: Swift-chosen texts do not grow (#3314)", "${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}"],
     // #3094: judges the current body, and the merge group.
-    ["repair marks: none names this pull request (#3094)", "${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}"],
+    ["repair marks: none names this pull request (#3094)","${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}"],
   ]);
   // The guard is only ever false when a pull_request step said so: every other event has no proof output and runs in full.
   const notices = "steps.scope.outputs.notices == 'true'", pr = "github.event_name == 'pull_request'";

@@ -237,6 +237,17 @@ test("#2872: provider literal inputs run the inventory and shrink-only baseline 
   skipped(name, "cli/internal/quota/a.go", { goAvailable: false }, /go, which is not on PATH/);
 });
 
+test("#3314: Swift sources run the Swift-chosen texts check against the merge base, with the body draft", () => {
+  const name = "Swift-chosen texts";
+  selectsOnly(name, ["desktop/native/Sources/A/b.swift", "scripts/swift-texts.mjs", ".github/workflows/repo-checks.yml"],
+    ["README.md", "desktop/native/README.md", "desktop/cockpit/src/members.ts", "cli/internal/quota/a.go"]);
+  const c = step(name, "desktop/native/Sources/A/b.swift", { base: "abc123", bodyFile: "/tmp/body.md", goAvailable: false });
+  assert.deepEqual([c.cmd, ...c.args], ["node", "scripts/swift-texts.mjs"]);
+  assert.deepEqual(c.env, { SWIFT_TEXTS_BASE: "abc123", SWIFT_TEXTS_BODY_FILE: "/tmp/body.md" });
+  assert.deepEqual(step(name, "desktop/native/Sources/A/b.swift", { base: "abc123" }).env, { SWIFT_TEXTS_BASE: "abc123" });
+  assert.ok(workflowText("repo-checks.yml").includes(`${c.args.join(" ")} "$event"`), "repo-checks.yml runs the same script");
+});
+
 test("#2872: native test sources and the partition manifest run the partition check", () => {
   const name = "native test partition";
   selectsOnly(name, ["desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/XTests.swift",
