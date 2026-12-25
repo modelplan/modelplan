@@ -1032,14 +1032,17 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		for _, pending := range pendingRounds {
 			pending.round.Commit()
 		}
+		// #3001: counted under the same fence, so a consent reset cannot be followed by this write.
+		for _, r := range readings {
+			if !r.end.keyChanged && !dropped[r.provider] && r.outcome != nil {
+				noteFirstRead(p.Cache, r.provider, *r.outcome)
+			}
+		}
 		return nil
 	})
 	for _, r := range readings {
 		r.end.keyChanged = r.end.keyChanged || dropped[r.provider]
 		r.end.published = publishErr == nil && !r.end.keyChanged
-		if r.end.published && r.outcome != nil {
-			noteFirstRead(p.Cache, r.provider, *r.outcome)
-		}
 	}
 	settleReadings(publishErr)
 	if publishErr != nil {

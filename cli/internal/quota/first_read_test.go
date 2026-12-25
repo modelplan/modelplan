@@ -530,3 +530,60 @@ func TestForgettingCodexSavedSignInDropsTheRecord(t *testing.T) {
 		})
 	}
 }
+
+// A consent reset can land as soon as a publication releases its lock. Its erase must stay the last
+// word, so the read is counted inside the publication.
+func TestResetAfterThePublicationLeavesNoRecord(t *testing.T) {
+	p := grokTestPaths(t)
+	mode, hits := "limited", 0
+	grokTestServer(t, &mode, &hits)
+	p = g3103Desktop(t, "grok", p)
+	g := p.ReaderAccess.Grants["grok"]
+	publish := g.Publish
+	g.Publish = func(write func() error) error {
+		var err error
+		if publish != nil {
+			err = publish(write)
+		} else {
+			err = write()
+		}
+		if e := EraseAllReadSchedules(p.Cache); e != nil {
+			t.Fatal(e)
+		}
+		return err
+	}
+	p.ReaderAccess.Grants["grok"] = g
+	if err := refreshManaged(context.Background(), p, "grok", grokNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(firstReadPath(p.Cache, "grok")); hits != 1 || !os.IsNotExist(err) {
+		t.Fatalf("hits=%d, the record came back after the reset: %v", hits, err)
+	}
+}
+
+// An upgraded install may hold only quota history of a tool it read: that too keeps it from pausing.
+func TestQuotaHistoryOfAReadingNamesItsTool(t *testing.T) {
+	for _, c := range []struct {
+		source, tool string
+		read         bool
+	}{
+		{"native:kiro", "kiro", true},
+		{"codexbar:kiro", "kiro", true},
+		{"claude-code", "claude", true},
+		{"codex", "codex", true},
+		{"native:grok", "kiro", false},
+	} {
+		cache := t.TempDir()
+		ledger := filepath.Join(cache, "observed", "cycles.json")
+		if err := os.MkdirAll(filepath.Dir(ledger), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(ledger, []byte(`{"cycles":[{"source":"`+c.source+`"}]}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		keepPastReading(cache, c.tool)
+		if got := loadFirstRead(cache, c.tool).Read; got != c.read {
+			t.Fatalf("history of %s: %s read = %v", c.source, c.tool, got)
+		}
+	}
+}
