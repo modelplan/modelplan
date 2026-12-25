@@ -333,6 +333,8 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     const scoped = { ...ctx, ...extra, force: force && pr.number === only, trialEligible: await trialEligibility(gh, pr) };
     const trial = revoked.has(pr.number) ? { action: "none", why: "trial withdrawal already attempted" } : trialDecision(pr, scoped);
     if (trial) return { decision: trial, ready: false, judge: null, statuses: null, full: pr };
+    // A freeze withdraws an armed mirror like an own PR, so its admission is read before the early return (#3183).
+    if (releaseFreeze && pr.autoMergeRequest) scoped.mirrorHead = await admittedMirrorHead(gh, pr);
     // No expensive readiness reads for unverified stack state, closed or queued entries, or unarmed drafts.
     const unverifiedStack = !scoped.stackMember && (pr.stack !== null || pr.stackEntry !== null);
     if (releaseFreeze || pr.state !== "OPEN" || cheapNone(pr) || unverifiedStack || !SHA.test(pr.headRefOid))

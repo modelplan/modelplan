@@ -356,7 +356,7 @@ const syncLabels = [...readFileSync(new URL("../../.github/workflows/data-sync.y
   .match(/gh pr create .*/)[0].matchAll(/--label ([\w:-]+)/g)].map(m => m[1]);
 // One mirror as GitHub reports it. The gate status is what the merge gate itself answers for it, unless a test sets it.
 function mirror({ files = [{ filename: "data/manifest.json" }, { filename: "data/plans.json" }], ref = `data/sync-0.27.24-${runId}`,
-  headRepo = repo, live = head, verdict = true, ci = "success", gateState } = {}) {
+  headRepo = repo, live = head, verdict = true, ci = "success", gateState, over = {}, env = {} } = {}) {
   const rest = {
     "/pulls/7": { number: 7, state: "open", user: BOT, created_at: "2026-12-18T01:00:05Z", labels: [], changed_files: files.length, title: "Data", body: "",
       head: { sha: live, ref, repo: { full_name: headRepo } }, base: { ref: "main", sha: base, repo: { full_name: repo } } },
@@ -376,8 +376,8 @@ function mirror({ files = [{ filename: "data/manifest.json" }, { filename: "data
     { __typename: "CheckRun", name: "ci result", status: "COMPLETED", conclusion: ci.toUpperCase(), startedAt: timestamp, checkSuite: { app: { databaseId: 15368 } } }];
   const initial = pr({ author: { login: "github-actions" }, isCrossRepository: headRepo !== repo, headRepository: { nameWithOwner: headRepo }, mergeStateStatus: "CLEAN",
     labels: { nodes: syncLabels.map(name => ({ name })) },
-    commits: { nodes: [{ commit: { oid: head, committedDate: timestamp, statusCheckRollup: { contexts: { nodes: contexts, pageInfo: { hasNextPage: false } } } } }] } });
-  return land(initial, { rest, statuses: [{ ...gate, state: gateState }] });
+    commits: { nodes: [{ commit: { oid: head, committedDate: timestamp, statusCheckRollup: { contexts: { nodes: contexts, pageInfo: { hasNextPage: false } } } } }] }, ...over });
+  return land(initial, { rest, env, statuses: [{ ...gate, state: gateState }] });
 }
 
 test("#3183: an admitted data mirror is landed at its exact head, with the labels data-sync.yml gives it", async () => {
@@ -407,4 +407,12 @@ test("#3183: a data mirror without a verdict or with a failed check stays out", 
   const red = await mirror({ ci: "failure", gateState: "success" });
   assert.deepEqual(red.writes, []);
   assert.match(red.lines.join("\n"), /#7: none \(ci result is failure\)/);
+});
+
+test("#3183: a release freeze withdraws an armed data mirror once, and no other bot PR", async () => {
+  const armed = { over: { autoMergeRequest: { enabledAt: timestamp } }, env: { RELEASE_FREEZE: "on" } };
+  const { result, writes, lines } = await mirror(armed);
+  assert.deepEqual(writes, [["disarm", { id: "PR_7" }]], lines.join("\n"));
+  assert.equal(result.failed, 0);
+  assert.deepEqual((await mirror({ ...armed, ref: "claude/x", gateState: "success" })).writes, []);
 });
