@@ -3587,6 +3587,146 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
   }
 }
 
+// #3292 design review: states one step from the three above. Luna is the selected model, Sol the second; both were used at High.
+const speedDetails = [
+  { name: 'knob-no-speed', knob: 'xhigh', change: ([luna]) => { luna.efforts[3].time = null; } },
+  { name: 'no-pole', change: ([, sol]) => { sol.efforts = [sol.efforts[1]]; } },
+  { name: 'between-no-speed', change: ([, sol]) => { sol.efforts[0].time = null; sol.efforts[2].time = null; } },
+];
+
+/** The chart's points and rockets as painted: whether each centre pixel is its line colour or the screen. */
+async function paintedPoints(page) {
+  const chart = page.locator('[data-role=te-effort-map]');
+  await still(page);
+  await page.mouse.move(0, 0);
+  const circles = await chart.evaluate(svg => {
+    const rgb = value => value.match(/[\d.]+/g).slice(0, 3).map(Number);
+    const screen = rgb(getComputedStyle(svg.querySelector('[data-role=te-rocket]')).fill);
+    return [...svg.querySelectorAll('circle')].map(node => {
+      let alpha = 1;
+      for (let at = node; at !== svg; at = at.parentElement) alpha *= Number(getComputedStyle(at).opacity);
+      const box = node.getBoundingClientRect();
+      const line = rgb(getComputedStyle(node).color).map((value, index) => value * alpha + screen[index] * (1 - alpha));
+      return { x: Math.floor(box.x + box.width / 2), y: Math.floor(box.y + box.height / 2), line, screen,
+        open: node.classList.contains('no-speed'), title: node.parentElement.querySelector('title').textContent };
+    });
+  });
+  const image = decodePng(await page.screenshot({ scale: 'css' }));
+  return circles.map(circle => {
+    const pixel = [...image.data.subarray((circle.y * image.width + circle.x) * image.channels).subarray(0, 3)];
+    const is = colour => pixel.every((value, index) => Math.abs(value - colour[index]) <= 6);
+    return { title: circle.title, open: circle.open, solid: is(circle.line), hollow: is(circle.screen), pixel };
+  });
+}
+
+for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+  test(`#3292 3D fills every level with a speed and leaves only a level without one hollow, ${finish}`, async ({ page }) => {
+    for (const state of speedCases.filter(state => state.name !== 'no-speed')) {
+      await openOwnerModels(page, speedFixture(state.change), theme);
+      const key = page.locator('[data-act=page3]');
+      await key.press('Enter');
+      await key.press('Enter');
+      await expect(page.locator('[data-role=te-effort-map]')).toHaveAttribute('data-view', 'wireframe');
+      for (const knob of [null, 'low']) {
+        // Turned, the knob rings a level that has a speed.
+        if (knob) {
+          await detentKey(page, knob).click();
+          await expect(page.locator('[data-role=te-effort-map] circle.preview:not(.no-speed)')).toHaveCount(1);
+        }
+        const points = await paintedPoints(page);
+        const withSpeed = points.filter(point => !point.open);
+        expect(withSpeed.length).toBeGreaterThan(0);
+        expect(withSpeed.filter(point => !point.solid)).toEqual([]);
+        expect(points.filter(point => point.open && !point.hollow)).toEqual([]);
+      }
+    }
+  });
+}
+
+test('#3292 the 3D ring of an unused reference level has a solid centre when that level has a speed', async ({ page }) => {
+  // Model 4 was not used and has no recommended or starred level, so its ring marks a reference level.
+  const data = comparisonFixture(2);
+  const unused = data.details.publishedModels[3];
+  unused.recommended = '';
+  unused.efforts.forEach(level => { level.star = false; });
+  await openOwnerModels(page, data);
+  const key = page.locator('[data-act=page3]');
+  await key.press('Enter');
+  await chooseModel(page, 3);
+  await key.press('Enter');
+  const chart = page.locator('[data-role=te-effort-map]');
+  await expect(chart).toHaveAttribute('data-view', 'wireframe');
+  await expect(chart.locator('g.focus circle.unused')).toHaveCount(1);
+  const points = await paintedPoints(page);
+  expect(points.filter(point => !point.solid)).toEqual([]);
+});
+
+test('#3292 no 3D dot of a level with a speed is painted before a rocket whose box contains it', async ({ page }) => {
+  for (const state of [...speedCases, ...speedDetails]) {
+    await openOwnerModels(page, speedFixture(state.change), 'night');
+    const key = page.locator('[data-act=page3]');
+    await key.press('Enter');
+    await key.press('Enter');
+    const chart = page.locator('[data-role=te-effort-map]');
+    await expect(chart).toHaveAttribute('data-view', 'wireframe');
+    expect(await chart.evaluate(svg => [...svg.querySelectorAll('circle:not(.no-speed)')].flatMap(dot => {
+      const at = dot.getBoundingClientRect(), x = at.x + at.width / 2, y = at.y + at.height / 2;
+      return [...svg.querySelectorAll('[data-role=te-rocket]')].filter(rocket => {
+        const box = rocket.getBoundingClientRect();
+        return dot.compareDocumentPosition(rocket) & Node.DOCUMENT_POSITION_FOLLOWING &&
+          x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+      }).map(() => dot.parentElement.querySelector('title').textContent);
+    })), state.name).toEqual([]);
+  }
+});
+
+test('#3292 a 3D model with one published level, used at another, keeps a dot at its name and has no pole', async ({ page }) => {
+  await openOwnerModels(page, speedFixture(used => { used[1].efforts = [used[1].efforts[1]]; used.length = 2; }));
+  const key = page.locator('[data-act=page3]');
+  await key.press('Enter');
+  await key.press('Enter');
+  const chart = page.locator('[data-role=te-effort-map]');
+  await expect(chart).toHaveAttribute('data-view', 'wireframe');
+  const single = chart.locator('g.secondary');
+  await expect(single.locator('.model-name')).toHaveCount(1);
+  await expect(single.locator('circle')).toHaveCount(1);
+  await expect(single.locator('polyline.te-pole')).toHaveCount(0);
+  // No name stands in empty space: each has a dot, a line or a pole in its group.
+  expect(await chart.locator('.model-name').evaluateAll(names => names.filter(name =>
+    !name.parentElement.querySelector('circle, polyline:not(.te-label-leader)')).map(name => name.textContent))).toEqual([]);
+});
+
+for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+  for (const locale of ['en', 'zh-CN']) {
+    for (const state of speedDetails) {
+      test(`TE display visual evidence: Models 3D ${state.name} ${finish} ${locale}`, async ({ page }) => {
+        const out = process.env.COCKPIT_TE_VISUAL_OUT;
+        const receive = await openOwnerModels(page, speedFixture(state.change), theme);
+        expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
+        const key = page.locator('[data-act=page3]');
+        await key.press('Enter');
+        await key.press('Enter');
+        const chart = page.locator('[data-role=te-effort-map]');
+        await expect(chart).toHaveAttribute('data-view', 'wireframe');
+        if (state.knob) {
+          await detentKey(page, state.knob).click();
+          await expect(chart.locator('circle.preview.no-speed')).toHaveCount(1);
+        }
+        await expect(chart.locator('polyline.te-pole')).toHaveCount(state.name === 'no-pole' ? 2 : 3);
+        await expect(chart.locator('.model-name')).toHaveCount(3);
+        await still(page);
+        if (out) {
+          await mkdir(out, { recursive: true });
+          await page.mouse.move(0, 0);
+          await page.evaluate(() => document.fonts.ready);
+          await page.locator('[data-role=te-deck]').screenshot({
+            path: join(out, `models-3d-${state.name}-${finish}-${locale}-1x.png`), scale: 'device', animations: 'disabled' });
+        }
+      });
+    }
+  }
+}
+
 // Pictures for the second design review: the states one action past rest, and those it had no picture of.
 for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
   for (const locale of ['en', 'zh-CN']) {

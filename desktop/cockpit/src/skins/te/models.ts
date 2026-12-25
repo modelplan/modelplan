@@ -439,17 +439,18 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       const selectedPoint = !wireframe && focus && comparison.used.some(entry => entry.key === key && entry.point.effort === point.effort);
       const annotation = layout ? leaderHTML(layout) +
         label(layout.x, layout.y, caption, anchorHTML(layout) + ' data-role="te-tier-label"') : '';
-      // 3D keeps the tier points of the selected model only; its current tier is the pole, not a ring. A level with no
-      // published speed is an open mark, and one that no line reaches keeps its dot, whoever's model it is.
+      // 3D keeps the tier points of the selected model only; its current tier is the pole, not a ring. A level with a
+      // published speed is a solid dot, one without is an open mark, and one that no line reaches keeps its dot, whoever's model it is.
       const unused = point.effort === referenceEffort(key);
       const open = wireframe && point.speed === null;
-      const alone = wireframe && shown.length > 1 && point !== tip && !runs(shown).some(run => run.includes(point));
+      const alone = wireframe && point !== tip && !runs(shown).some(run => run.includes(point));
       if (wireframe && !focus && !unused && !open && !alone) return '';
       const ring = wireframe ? previewed || unused : current || previewed || unused;
       const said = open ? detail + ' · ' + words.noSpeed : detail;
+      const solid = wireframe && !open;
       return `<g ${focus ? levelPress(point.effort, detail) : ''}><title>${html(said)}</title>
         <circle cx="${number(x)}" cy="${number(y)}" r="${ring ? (wireframe ? 7 : 6.5) : open ? 3.5 : wireframe ? 2.2 : 2.7}"
-          class="${current && !wireframe ? 'current' : previewed ? 'preview' : unused ? 'unused' : selectedPoint ? 'used-model' : ''}${open ? ' no-speed' : ''}"${selectedPoint ? ' data-role="te-selected-used-point"' : ''}${previewed ? ' data-role="te-preview-point"' : ''}/>
+          class="${current && !wireframe ? 'current' : previewed ? 'preview' : unused ? 'unused' : selectedPoint ? 'used-model' : ''}${open ? ' no-speed' : solid && !ring ? ' solid' : ''}"${selectedPoint ? ' data-role="te-selected-used-point"' : ''}${previewed ? ' data-role="te-preview-point"' : ''}/>${solid && ring ? `<circle cx="${number(x)}" cy="${number(y)}" r="2.2" class="solid"/>` : ''}
         ${recommended ? '<g data-role="te-recommended-point">' : ''}${annotation}${recommended ? '</g>' : ''}</g>`;
     }).join('');
     const printed = !wireframe && focus ? selectedLabel : labels.get(key)!;
@@ -467,7 +468,8 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       <path d="M0-8.2C2.8-6.2 4.05-2.7 4.05 1.25V5.9H-4.05V1.25C-4.05-2.7-2.8-6.2 0-8.2Z"/>
       <path d="M-4.05 1.5-6.25 4.8V7L-4.05 6.1M4.05 1.5 6.25 4.8V7L4.05 6.1"/></g>` : '';
     const lines = runs(shown).map(run => path(run.map(point => at(point)))).join('');
-    return `<g class="${focus ? 'focus' : 'secondary'}">${pole}${lines}${nodes}${rocket}${name}</g>`;
+    // The rocket goes under the model's lines and points, so it hides no published level.
+    return `<g class="${focus ? 'focus' : 'secondary'}">${pole}${rocket}${lines}${nodes}${name}</g>`;
   }).join('');
   const levels = comparison.mode === 'levels';
   // The point of the model on the lit key is read, not pressed.

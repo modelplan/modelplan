@@ -856,6 +856,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-effort-map .te-rocket path { fill:inherit; stroke:inherit }
 .te-deck .te-effort-map circle.current { stroke:var(--te-accent); stroke-width:1.6 }
 .te-deck .te-effort-map circle.preview { stroke:var(--te-ink); stroke-width:2 }
+.te-deck .te-effort-map circle.solid { fill:currentColor }
 .te-deck .te-effort-map text { fill:var(--te-muted); font:500 11px var(--te-font) }
 .te-deck .te-effort-map text.model-name { fill:var(--te-ink); font-weight:700 }
 .te-deck .te-effort-map .focus text.model-name { fill:#f0f0ec }
