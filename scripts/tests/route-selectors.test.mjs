@@ -118,6 +118,21 @@ test("offline check catches drift between the files and bad entries", () => {
   assert.match(p, /noSuchFunction not found/);
 });
 
+test("#3166: the read rhythm is pinned, compared upstream and checked like a selection; each selection states its choice", () => {
+  const reg = loadRegistry(), map = loadReferenceMap();
+  const rhythm = pins(reg).filter((p) => p.provider === "rhythm");
+  assert.ok(rhythm.some((p) => p.app === "Pulse" && p.path.endsWith("AdaptiveRefresh.swift") && p.symbol === "AdaptiveRefresh.interval"));
+  reg.rhythm.ours = { ...reg.rhythm.ours, symbol: "noSuchInterval" };
+  reg.rhythm.authority.functions[0].bodyHash = "sha256:short";
+  delete reg.selections.find((s) => s.provider === "claude").choice;
+  const p = checkOffline(reg, map).join("\n");
+  assert.match(p, /rhythm: ours .*noSuchInterval not found/);
+  assert.match(p, /rhythm: Pulse function .* needs path, symbol, lines and a sha256 bodyHash/);
+  assert.match(p, /selection claude: no choice between two readings/);
+  delete reg.rhythm;
+  assert.match(checkOffline(reg, map).join("\n"), /has no rhythm/);
+});
+
 const reply = (status, body = "") => ({ status, ok: status >= 200 && status < 300, text: async () => body });
 // Files are keyed "owner/repo/ref/path", whichever of the two hosts is asked.
 const fakeGet = (files) => async (url) => {
