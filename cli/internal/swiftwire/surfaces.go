@@ -18,8 +18,8 @@ import (
 func surfaceSeed(t reflect.Type, now time.Time) (reflect.Value, bool) {
 	text := rows.Text{EN: "Weekly", ZH: "周"}
 	vendor, needle, second := "openai", 0.5, 7
-	band := wire.SurfaceBand{Usable: true, Until: &now}
-	lane := wire.SurfaceLane{Bands: []wire.SurfaceBand{band, {Usable: false}}, Resets: []time.Time{now}}
+	band := wire.SurfaceBand{Usable: true, Until: &now, Time: &text, TimeShort: &text}
+	lane := wire.SurfaceLane{Bands: []wire.SurfaceBand{band, {Usable: false}}, Resets: []time.Time{now}, Announced: []time.Time{now}}
 	label := wire.SurfaceDay{At: &now, Label: text}
 	cell := wire.SurfaceCell{Value: text, Unit: text, Detail: text, DetailShort: text, Mark: wire.SurfaceMarkWarning, Emphasis: wire.SurfaceEmphasisValue,
 		Bar: &wire.SurfaceBar{Lit: 7, Needle: &needle}}
@@ -27,9 +27,14 @@ func surfaceSeed(t reflect.Type, now time.Time) (reflect.Value, bool) {
 	row := wire.SurfaceRow{Kind: wire.SurfaceRowSubscription, MemberID: "0123456789abcdef", RowID: "codex", VendorKey: &vendor, Name: text, Plan: text, Label: text,
 		LabelLong: text, Value: text, Unit: text, Detail: text, Mark: wire.SurfaceMarkWarning, Emphasis: wire.SurfaceEmphasisValue,
 		Bar: &wire.SurfaceBar{Lit: 7, Needle: &needle}, Short: &cell, Long: &cell, SecondBar: &second, RunningUntil: &now, Spoken: text, Lane: &lane}
-	surface := wire.Surface{State: wire.SurfaceReady, Title: text, Range: text, RangeDays: &days, Columns: &columns, Sentence: text, Note: text, Rows: []wire.SurfaceRow{row}, RestRows: []wire.SurfaceRow{}, Days: []wire.SurfaceDay{label}}
+	reserve := wire.SurfaceReserve{Name: text, Value: text, Expiry: text}
+	window := wire.SurfaceWindow{Name: text, Value: text, Unit: text, Detail: text, Period: text, Pace: text, PaceBasis: text,
+		Mark: wire.SurfaceMarkWarning, Emphasis: wire.SurfaceEmphasisValue, Bar: cell.Bar}
+	single := wire.SurfaceSingle{MemberID: row.MemberID, Plan: text, Windows: []wire.SurfaceWindow{window}, Reserve: &reserve}
+	strip := wire.SurfaceStripLane{MemberID: row.MemberID, RowID: row.RowID, VendorKey: &vendor, Name: text, Lane: lane}
+	surface := wire.Surface{Single: &single, Lanes: &[]wire.SurfaceStripLane{strip}, LanesRest: &text, State: wire.SurfaceReady, Title: text, Range: text, RangeDays: &days, Columns: &columns, Sentence: text, Note: text, Rows: []wire.SurfaceRow{row}, RestRows: []wire.SurfaceRow{}, Days: []wire.SurfaceDay{label}}
 	alias := wire.SurfaceAlias{MemberID: row.MemberID, Alias: "Work"}
-	for _, value := range []any{row, cell, columns, surface, band, lane, label, alias, *row.Bar, wire.Surfaces{Glance: surface, Widget: surface, NextChangeAt: &now, At: &now},
+	for _, value := range []any{single, window, reserve, strip, row, cell, columns, surface, band, lane, label, alias, *row.Bar, wire.Surfaces{Glance: surface, Widget: surface, NextChangeAt: &now, At: &now},
 		wire.SurfacesQueryParams{Order: []string{row.MemberID}, Hidden: []string{}, Seen: &[]string{row.MemberID}, Aliases: []wire.SurfaceAlias{alias},
 			Basis: wire.SurfaceBasisRemaining, TimeZone: "Asia/Shanghai", GlanceSlots: 8, At: &now}} {
 		if reflect.TypeOf(value) == t {

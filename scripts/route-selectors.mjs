@@ -255,12 +255,30 @@ export function loadRegistry(path = REGISTRY) { return JSON.parse(readFileSync(p
 export function loadReferenceMap(path = REFERENCE_MAP) { return JSON.parse(readFileSync(path, "utf8")); }
 
 // The selections and the one read rhythm (#3166), which is pinned and compared the same way under the name "rhythm".
+// The rhythm belongs to no one tool, so its authorities name their own app.
 const pinned = (registry) => [...(registry.selections ?? []), ...(registry.rhythm ? [{ ...registry.rhythm, provider: "rhythm" }] : [])];
+
+// A copy of the registry with each authority's app and repo filled in. The primary is declared once, in reference-map.json:
+// the tool's quota primary (its local primary for a local-history route). An authority that states its own app keeps it.
+export function withPrimaries(registry, referenceMap = loadReferenceMap()) {
+  const full = structuredClone(registry);
+  const tools = new Map((referenceMap.tools ?? []).map((t) => [t.tool, t]));
+  const fill = (authority, tool, aspect) => {
+    const app = tools.get(tool)?.aspects?.[aspect]?.primary?.app;
+    if (!authority || authority.app || !app) return;
+    authority.app = Object.keys(MAP_APP).find((name) => MAP_APP[name] === app) ?? app;
+    authority.repo = referenceMap.repos?.[app]?.replace("https://github.com/", "");
+  };
+  const toolOf = (provider) => (full.selections ?? []).find((s) => s.provider === provider)?.mapTool ?? provider;
+  for (const r of full.routes ?? []) fill(r.authority, toolOf(r.reader), r.status === "local" ? "local" : "quota");
+  for (const s of full.selections ?? []) fill(s.authority, s.mapTool ?? s.provider, "quota");
+  return full;
+}
 
 // Every pinned reference function, as {provider, role, app, repo, commit, path, symbol, lines, bodyHash}.
 export function pins(registry) {
   const out = [];
-  for (const s of pinned(registry)) {
+  for (const s of pinned(withPrimaries(registry))) {
     const refs = [];
     if (s.authority) refs.push(["authority", s.authority]);
     for (const a of s.alsoCovered ?? []) refs.push(["alsoCovered", a]);
@@ -299,7 +317,7 @@ export function checkOffline(registry, referenceMap, readOurs = (p) => readFileS
   const problems = [];
   const routeIds = new Set((registry.routes ?? []).map((r) => r.id));
   const seen = new Set();
-  const sels = registry.selections ?? [];
+  const sels = withPrimaries(registry, referenceMap).selections ?? [];
   if (sels.length === 0) problems.push("routes.registry.json has no selections");
   if (!registry.rhythm) problems.push("routes.registry.json has no rhythm");
   else checkPinned(problems, "rhythm", registry.rhythm, readOurs);
@@ -418,13 +436,17 @@ export function formatReport(rep) {
 async function repin(registry, provider, get) {
   const s = provider === "rhythm" ? registry.rhythm : (registry.selections ?? []).find((x) => x.provider === provider);
   if (!s) throw new Error("no selection " + provider);
-  for (const a of [s.authority, ...(s.alsoCovered ?? [])].filter(Boolean)) {
-    const r = await get("https://api.github.com/repos/" + a.repo + "/commits/HEAD", { headers: { accept: "application/vnd.github.sha", "user-agent": "modelplan-route-selectors" } });
-    if (!r.ok) throw new Error(a.repo + " HEAD: HTTP " + r.status);
+  // Repositories come from the filled copy; only commits, lines and hashes are written back to the registry.
+  const full = provider === "rhythm" ? s : withPrimaries(registry).selections.find((x) => x.provider === provider);
+  const refs = (x) => [x.authority, ...(x.alsoCovered ?? [])].filter(Boolean);
+  for (const [i, a] of refs(s).entries()) {
+    const { repo, app } = refs(full)[i];
+    const r = await get("https://api.github.com/repos/" + repo + "/commits/HEAD", { headers: { accept: "application/vnd.github.sha", "user-agent": "modelplan-route-selectors" } });
+    if (!r.ok) throw new Error(repo + " HEAD: HTTP " + r.status);
     const head = (await r.text()).trim();
     for (const f of a.functions) {
-      const c = await comparePin({ ...f, repo: a.repo }, head, get);
-      if (c.state !== "unchanged" && c.state !== "changed") throw new Error(a.app + " " + f.symbol + ": " + c.state + " " + (c.detail ?? ""));
+      const c = await comparePin({ ...f, repo }, head, get);
+      if (c.state !== "unchanged" && c.state !== "changed") throw new Error(app + " " + f.symbol + ": " + c.state + " " + (c.detail ?? ""));
       f.lines = c.lines; f.bodyHash = c.bodyHash;
     }
     a.commit = head;

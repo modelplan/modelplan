@@ -1,0 +1,331 @@
+// SPDX-License-Identifier: MIT
+package surfaces
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/rows"
+)
+
+// #3140: the fields the Glance state table asks for, held to desktop/tests/shared/states/glance.json. The clock is that of
+// glance_table_test.go: Tuesday 10:30 in Shanghai.
+
+var friday2042 = 3*day + 10*hour + 12*time.Minute // 五 20:42
+
+func laneNames(t *testing.T, s wire.Surface) []string {
+	t.Helper()
+	if s.Lanes == nil {
+		t.Fatal("no lanes")
+	}
+	out := []string{}
+	for _, l := range *s.Lanes {
+		out = append(out, l.Name.EN)
+	}
+	return out
+}
+
+func restLine(s wire.Surface) rows.Text {
+	if s.LanesRest == nil {
+		return rows.Text{}
+	}
+	return *s.LanesRest
+}
+
+// bandTimes are the times a lane writes, full and short, "-" for a segment without one.
+func bandTimes(l wire.SurfaceLane) []string {
+	out := []string{}
+	for _, b := range l.Bands {
+		if b.Time == nil || b.TimeShort == nil {
+			out = append(out, "-")
+			continue
+		}
+		out = append(out, b.Time.ZH+" | "+b.TimeShort.ZH+" | "+b.Time.EN+" | "+b.TimeShort.EN)
+	}
+	return out
+}
+
+func announcedReset(tool string, after time.Duration) rows.ResetEvent {
+	at := now.Add(after)
+	return rows.ResetEvent{Version: 1, ID: "announced-" + tool, RowID: tool, Status: "announced", Kind: "direct_reset", PublishedAt: now.Add(-hour),
+		Schedule: &rows.ResetSchedule{Precision: "deadline", From: at, Through: at}, ExpiresAt: at.Add(day)}
+}
+
+func told(events ...rows.ResetEvent) func(*Input) {
+	return func(in *Input) { in.ResetEvents = events }
+}
+
+func TestGlanceTableOneSubscription(t *testing.T) {
+	want := tableFacts(t, "rows-1", "", "{名称}", "Codex", "{name}", "Codex", "{n}", "2", "exp. {t}", "exp. Dec 27", "{t}到期", "12月27日到期")
+	s := sub{tool: "codex", plan: "pro", reserve: 2, lapses: in(12 * day), windows: []rows.WindowInput{
+		judged(month(20, 9*day+hour)), judged(five(20, 4*hour)), runsOut(week(20, 4*day), friday1530+7*time.Minute)}}
+	glance := at(project(s), now).Glance
+	if glance.Title != want[0] {
+		t.Errorf("title %+v, want %+v", glance.Title, want[0])
+	}
+	single := glance.Single
+	if single == nil || len(single.Windows) != 3 || single.Reserve == nil {
+		t.Fatalf("single: %+v", single)
+	}
+	for i, w := range single.Windows {
+		if w.Name != choice(want[1], i) || w.Period != choice(want[2], i) {
+			t.Errorf("window %d: %+v / %+v, want %+v / %+v", i, w.Name, w.Period, choice(want[1], i), choice(want[2], i))
+		}
+		if w.Value != same("20") || w.Unit != same("%") || w.Bar == nil || w.Bar.Lit != 3 || w.Bar.Needle == nil {
+			t.Errorf("window %d: share %+v%+v, bar %+v", i, w.Value, w.Unit, w.Bar)
+		}
+	}
+	weekly, short, monthly := single.Windows[0], single.Windows[1], single.Windows[2]
+	if weekly.Detail != text("4天后", "in 4d") || short.Detail != text("4时后", "in 4h") || monthly.Detail != text("9天1时后", "in 9d 1h") {
+		t.Errorf("times: %+v / %+v / %+v", weekly.Detail, short.Detail, monthly.Detail)
+	}
+	// The run-out is written as the sentence writes it, its basis apart.
+	if weekly.Pace != text("约 五 15:30 用完", "runs out ~Fri 15:30") || weekly.PaceBasis != paceBasis || weekly.Mark != wire.SurfaceMarkWarning {
+		t.Errorf("run-out: %+v %+v %q", weekly.Pace, weekly.PaceBasis, weekly.Mark)
+	}
+	// 80 % used with 20 % of five hours gone, and with 70 % of the month gone: the words are the quota table's.
+	for _, w := range []wire.SurfaceWindow{short, monthly} {
+		if w.Pace != text("用得比时间快", "over pace") || w.PaceBasis != (rows.Text{}) || w.Mark != wire.SurfaceMarkNone {
+			t.Errorf("%s: pace %+v %+v %q", w.Name.EN, w.Pace, w.PaceBasis, w.Mark)
+		}
+	}
+	reserve := *single.Reserve
+	if got := joined(" ", reserve.Name, reserve.Value); got != want[3] || reserve.Expiry != want[4] {
+		t.Errorf("reserve: %+v / %+v, want %+v / %+v", got, reserve.Expiry, want[3], want[4])
+	}
+	if single.Plan == (rows.Text{}) || strings.Contains(single.Plan.EN, "res.") {
+		t.Errorf("plan in the header: %+v", single.Plan)
+	}
+	if got := laneNames(t, glance); !slices.Equal(got, []string{"Week", "5h", "Month"}) {
+		t.Errorf("lanes per window: %v", got)
+	}
+	lanes := *glance.Lanes
+	if got := bandTimes(lanes[0].Lane); !slices.Equal(got, []string{"五 15:30 | 15:30 | Fri 15:30 | 15:30", "六 10:30 | 10:30 | Sat 10:30 | 10:30", "-"}) {
+		t.Errorf("week lane: %q", got)
+	}
+	if got := drawn(&lanes[1].Lane); got != "+ | 4" {
+		t.Errorf("five-hour lane: %q", got)
+	}
+
+	// Used up, with a time, and without one.
+	for _, c := range []struct {
+		id    string
+		reset *time.Time
+	}{{"used-up", in(thursday1242)}, {"used-up-unknown-return", nil}} {
+		spent := five(0, hour)
+		spent.ResetsAt = c.reset
+		got := at(project(sub{tool: "codex", windows: []rows.WindowInput{spent, week(40, 4*day)}}), now).Glance.Single.Windows[1]
+		words := tableFacts(t, c.id, "", "{t}后恢复", "2天2时后恢复", "back in {t}", "back in 2d 2h")
+		if got.Value != words[0] || got.Detail != words[1] || got.Pace != (rows.Text{}) {
+			t.Errorf("%s: %+v / %+v / %+v", c.id, got.Value, got.Detail, got.Pace)
+		}
+	}
+}
+
+// The one subscription view is for a value that can be listed by window, and the reading of an old one stays grey.
+func TestTheSingleViewNeedsAReadableValue(t *testing.T) {
+	failed := codexOK
+	failed.failed, failed.age = string(rows.CodeLoginExpired), read0920
+	for name, subs := range map[string][]sub{
+		"two subscriptions": {codexOK, claudeOK}, "after a failed read": {failed}, "a prepaid balance": {wallet},
+		"waiting for consent": {{tool: "codex", consent: rows.ConsentUnset}}, "a count of MCP calls alone": {{tool: "zai", windows: []rows.WindowInput{mcp(5, 9*day)}}},
+	} {
+		if got := at(project(subs...), now).Glance; got.Single != nil || got.Title != text("额度 · 全部", "Quota · All") {
+			t.Errorf("%s: %+v %+v", name, got.Title, got.Single)
+		}
+	}
+	old := lasting("codex")
+	old.age = 45 * time.Minute
+	single := at(project(old), now).Glance.Single
+	if single == nil || single.Plan != text("45 分钟前", "45m ago") {
+		t.Fatalf("old: %+v", single)
+	}
+	for _, w := range single.Windows {
+		if w.Emphasis != wire.SurfaceEmphasisNone || w.Mark != wire.SurfaceMarkNone || w.Pace != (rows.Text{}) {
+			t.Errorf("old %s: %+v", w.Name.EN, w)
+		}
+	}
+}
+
+func TestGlanceTableFiveToEightRows(t *testing.T) {
+	title := tableFacts(t, "rows-5-8", "", "{n}", "6")[0]
+	rest := tableFacts(t, "rows-5-8", "", "{n}", "3")[1]
+	subs := []sub{}
+	for _, tool := range sixTools {
+		subs = append(subs, lasting(tool))
+	}
+	glance := at(project(subs...), now).Glance
+	if glance.Title != title || restLine(glance) != rest {
+		t.Errorf("%+v / %+v, want %+v / %+v", glance.Title, restLine(glance), title, rest)
+	}
+	if got := laneNames(t, glance); len(got) != 3 || got[0] != glance.Rows[0].Name.EN || got[2] != glance.Rows[2].Name.EN {
+		t.Errorf("three lanes in the order of the rows: %v", got)
+	}
+	// Four rows keep a lane each and say nothing about others.
+	four := at(project(subs[:4]...), now).Glance
+	if len(laneNames(t, four)) != 4 || four.LanesRest != nil || four.Title != text("额度 · 全部", "Quota · All") {
+		t.Errorf("four rows: %v %+v %+v", laneNames(t, four), four.LanesRest, four.Title)
+	}
+}
+
+func TestGlanceTableLanesRest(t *testing.T) {
+	facts := func(n, m int) []rows.Text {
+		return tableFacts(t, "lanes-rest", "", "{n}", strconv.Itoa(n), "{m}", strconv.Itoa(m))
+	}
+	six := func(change func(i int, s *sub)) wire.Surface {
+		subs := []sub{}
+		for i, tool := range sixTools {
+			s := lasting(tool)
+			change(i, &s)
+			subs = append(subs, s)
+		}
+		return at(project(subs...), now).Glance
+	}
+	if got, want := restLine(six(func(int, *sub) {})), facts(3, 0)[0]; got != want {
+		t.Errorf("all last: %+v, want %+v", got, want)
+	}
+	unjudged := six(func(i int, s *sub) {
+		if i == 5 {
+			s.windows = []rows.WindowInput{five(62, 3*hour), week(71, 4*day)}
+		}
+	})
+	if got, want := restLine(unjudged), facts(3, 2)[1]; got != want {
+		t.Errorf("some last: %+v, want %+v", got, want)
+	}
+	// Five run out: the three earliest have a lane, two more change.
+	changing := six(func(i int, s *sub) {
+		if i > 0 {
+			s.windows = []rows.WindowInput{runsOut(week(20, 5*day), time.Duration(100-i*10)*hour)}
+		}
+	})
+	if got, want := restLine(changing), facts(2, 0)[2]; got != want {
+		t.Errorf("more change: %+v, want %+v", got, want)
+	}
+	lanes := *changing.Lanes
+	if len(lanes) != 3 || lanes[0].RowID != changing.Rows[tableRow(changing, "zai")].RowID || !lanes[0].Lane.Bands[0].Until.Equal(now.Add(50*hour)) ||
+		!lanes[2].Lane.Bands[0].Until.Equal(now.Add(70*hour)) {
+		t.Errorf("the earliest first: %v", laneNames(t, changing))
+	}
+	// None of the rest is judged, or nothing is current: the table has no line for it.
+	none := six(func(i int, s *sub) { s.windows = []rows.WindowInput{week(71, 4*day)} })
+	stale := six(func(i int, s *sub) { s.age = 45 * time.Minute })
+	for name, s := range map[string]wire.Surface{"none judged": none, "nothing current": stale} {
+		if s.LanesRest != nil || s.Lanes == nil {
+			t.Errorf("%s: %+v", name, s.LanesRest)
+		}
+	}
+	if len(*stale.Lanes) != 0 {
+		t.Errorf("an old reading has no lane among three: %v", laneNames(t, stale))
+	}
+}
+
+func tableRow(s wire.Surface, tool string) int {
+	return slices.IndexFunc(s.Rows, func(row wire.SurfaceRow) bool { return row.RowID == tool })
+}
+
+func TestGlanceTableStrip(t *testing.T) {
+	today := tableFacts(t, "strip", "")[0]
+	spent := sub{tool: "codex", windows: []rows.WindowInput{five(0, 2*hour), week(60, 4*day)}}
+	out := sub{tool: "claude", windows: []rows.WindowInput{runsOut(week(20, 4*day), friday1530+7*time.Minute)}}
+	glance := at(project(spent, out), now).Glance
+	if d := glance.Days[0]; d.At != nil || d.Label != today {
+		t.Errorf("the line of now: %+v, want %+v", d.Label, today)
+	}
+	want := map[string][]string{
+		"codex":  {"12:30 | 12:30 | 12:30 | 12:30", "-"},
+		"claude": {"五 15:30 | 15:30 | Fri 15:30 | 15:30", "六 10:30 | 10:30 | Sat 10:30 | 10:30", "-"},
+	}
+	for _, lane := range *glance.Lanes {
+		if got := bandTimes(lane.Lane); !slices.Equal(got, want[lane.RowID]) {
+			t.Errorf("%s: %q, want %q", lane.RowID, got, want[lane.RowID])
+		}
+		if row := glance.Rows[tableRow(glance, lane.RowID)]; !slices.Equal(bandTimes(*row.Lane), want[lane.RowID]) {
+			t.Errorf("%s: the row's lane %q", lane.RowID, bandTimes(*row.Lane))
+		}
+	}
+	// A return past the strip is written on the open segment; a date stands for itself where no day tick names the day.
+	far := at(project(sub{tool: "cursor", windows: []rows.WindowInput{month(0, 31*day)}}, sub{tool: "grok", windows: []rows.WindowInput{month(0, 12*day)}}), now).Glance
+	if got := bandTimes((*far.Lanes)[0].Lane); !slices.Equal(got, []string{"1月15日 10:30 | 1月15日 | Jan 15 10:30 | Jan 15"}) {
+		t.Errorf("past the range: %q", got)
+	}
+	if got := bandTimes((*far.Lanes)[1].Lane); !slices.Equal(got, []string{"12月27日 10:30 | 12月27日 | Dec 27 10:30 | Dec 27", "-"}) {
+		t.Errorf("within thirty days: %q", got)
+	}
+	// An old reading keeps its bands and says no time.
+	old := spent
+	old.age = 45 * time.Minute
+	for _, lane := range *at(project(old, out), now).Glance.Lanes {
+		if lane.RowID == "codex" && !slices.Equal(bandTimes(lane.Lane), []string{"-", "-"}) {
+			t.Errorf("old: %q", bandTimes(lane.Lane))
+		}
+	}
+}
+
+func TestGlanceTableAnnouncedReset(t *testing.T) {
+	want := tableFacts(t, "announced-reset", "")[0]
+	want = text("Codex "+want.ZH, "Codex "+want.EN)
+	p := project(lasting("codex"), lasting("claude"))
+	event := announcedReset("codex", friday2042)
+	glance := at(p, now, told(event)).Glance
+	if got := line(glance); got != want || glance.Note.EN != "(unconfirmed)" {
+		t.Errorf("line: %+v / %+v, want %+v", got, glance.Note, want)
+	}
+	places := func(s wire.Surface, tool string) []time.Time {
+		return s.Rows[tableRow(s, tool)].Lane.Announced
+	}
+	if got := places(glance, "codex"); len(got) != 1 || !got[0].Equal(now.Add(friday2042)) {
+		t.Errorf("the mark: %v", got)
+	}
+	for _, lane := range *glance.Lanes {
+		if (len(lane.Lane.Announced) == 1) != (lane.RowID == "codex") {
+			t.Errorf("strip mark of %s: %v", lane.RowID, lane.Lane.Announced)
+		}
+	}
+	// A run-out ahead takes the line; the mark stays.
+	ahead := at(project(sub{tool: "codex", windows: []rows.WindowInput{runsOut(week(20, 4*day), friday1530)}}), now, told(event)).Glance
+	if !strings.Contains(ahead.Sentence.EN, "runs out") || len((*ahead.Lanes)[0].Lane.Announced) != 1 {
+		t.Errorf("behind a run-out: %+v %v", ahead.Sentence, (*ahead.Lanes)[0].Lane.Announced)
+	}
+	// A date has no time of day.
+	dated := event
+	dated.Schedule = &rows.ResetSchedule{Precision: "date", From: now.Add(3 * day), Through: now.Add(3 * day)}
+	if got := at(p, now, told(dated)).Glance.Sentence; got != text("Codex 官宣 五 重置", "Codex announced reset Fri") {
+		t.Errorf("date: %+v", got)
+	}
+	// An old reading keeps its mark and announces nothing.
+	stale := lasting("codex")
+	stale.age = 45 * time.Minute
+	kept := at(project(stale), now, told(event)).Glance
+	if strings.Contains(kept.Sentence.EN, "announced") || len(places(kept, "codex")) != 1 {
+		t.Errorf("old: %+v %v", kept.Sentence, places(kept, "codex"))
+	}
+	confirmed := rows.ResetEvent{ID: "done", RowID: "codex", Status: "confirmed", Confirms: event.ID, ExpiresAt: now.Add(day)}
+	banked, otherPlan, past, far := event, event, announcedReset("codex", -hour), announcedReset("codex", 9*day)
+	banked.Kind, otherPlan.PlanIDs = "reset_credit", []string{"another"}
+	for name, events := range map[string][]rows.ResetEvent{"confirmed": {event, confirmed}, "a banked reset": {banked}, "another plan": {otherPlan}, "past": {past}, "past the range": {far}} {
+		got := at(p, now, told(events...)).Glance
+		if strings.Contains(got.Sentence.EN, "announced") || len(places(got, "codex")) != 0 {
+			t.Errorf("%s: %+v %v", name, got.Sentence, places(got, "codex"))
+		}
+	}
+}
+
+func TestGlanceTablePrepaidBalanceHasNoLane(t *testing.T) {
+	row := tableFacts(t, "prepaid-balance", "")[0]
+	glance := at(project(wallet, codexOK, sub{tool: "zai", windows: []rows.WindowInput{mcp(5, 9*day)}}), now).Glance
+	for _, tool := range []string{"deepseek", "zai"} {
+		if got := glance.Rows[tableRow(glance, tool)].Lane; got != nil {
+			t.Errorf("%s has a lane: %+v", tool, got)
+		}
+	}
+	if got := laneNames(t, glance); !slices.Equal(got, []string{"Codex"}) {
+		t.Errorf("strip: %v", got)
+	}
+	if got := glance.Rows[tableRow(glance, "deepseek")].Detail; got.EN != strings.Fields(row.EN)[1] {
+		t.Errorf("the row stays: %+v", got)
+	}
+}

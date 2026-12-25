@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { checkOffline, comparePin, extract, fetchRaw, findSymbol, formatReport, loadReferenceMap, loadRegistry, pins, upstreamReport, verifyPins } from "../route-selectors.mjs";
+import { checkOffline, comparePin, extract, fetchRaw, findSymbol, formatReport, loadReferenceMap, loadRegistry, pins, upstreamReport, verifyPins, withPrimaries } from "../route-selectors.mjs";
 
 const swift = `struct A: ProviderFetchStrategy {
     func shouldFallback(on error: Error) -> Bool {
@@ -99,6 +99,24 @@ test("the registry and reference-map agree, and every pin is well formed", () =>
   assert.ok(pins(reg).length >= 12);
   const providers = reg.selections.map((s) => s.provider).sort();
   for (const p of ["antigravity", "claude", "codex", "copilot", "cursor", "gemini", "grok", "kimi", "kiro", "minimax", "opencodego", "zai"]) assert.ok(providers.includes(p), p);
+});
+
+test("#3171: the registry takes each authority's app from the reference map", () => {
+  const reg = loadRegistry(), map = loadReferenceMap();
+  // Only the session-log route names its own app: the primary is declared once, in the map.
+  const own = [...reg.routes, ...reg.selections].filter((x) => x.authority?.app).map((x) => x.id ?? x.provider);
+  assert.deepEqual(own, ["codex.session_logs"]);
+  const full = withPrimaries(reg, map);
+  const app = (id) => full.routes.find((r) => r.id === id).authority.app;
+  assert.equal(app("claude.saved_login"), "CodexBar");
+  assert.equal(app("zcode.signin"), "Token Monitor", "the registry's spelling");
+  assert.equal(app("antigravity.local_history"), "ccusage", "a local-history route takes the local primary");
+  assert.equal(app("codex.session_logs"), "Tokei");
+  assert.equal(full.selections.find((s) => s.provider === "zai").authority.repo, "Javis603/token-monitor");
+  assert.equal(reg.routes.find((r) => r.id === "claude.saved_login").authority.app, undefined, "the source is not changed");
+  // Another primary in the map is another app for the same pins.
+  map.tools.find((t) => t.tool === "claude").aspects.quota.primary.app = "Pulse";
+  assert.equal(withPrimaries(reg, map).routes.find((r) => r.id === "claude.saved_login").authority.repo, "qunqin24/Pulse");
 });
 
 test("offline check catches drift between the files and bad entries", () => {
