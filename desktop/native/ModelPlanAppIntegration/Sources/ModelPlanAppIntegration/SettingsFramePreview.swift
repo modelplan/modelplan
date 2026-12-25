@@ -17,16 +17,15 @@ import ModelPlanTEWindowLayout
     private let surface: TELayout.Surface
     private let editor: SettingsEditor
     private let titleHeight: CGFloat
-    private let openPane: ((String) -> Void)?
+    private let scopeConsent: ScopeConsentController?
     private(set) var section: TESettingsSection?
     private let measureCache: @Sendable () -> Int64?
     private var restoreObserver: NSObjectProtocol?
     private var closeObserver: NSObjectProtocol?
     private var editorObserver: UUID?
     private var english: Bool
-    private var selectedSection = "section-general"
     /// Opens subscription management; wired by the host (the Quota Bar order row leaves ordering there).
-    var onManageSubscriptions: (() -> Void)?
+    var onManageSubscriptions: ((String?) -> Void)?
 
     private static let sections = ["section-general": "general", "section-appearance": "appearance", "section-widget": "dock",
                                    "section-notify": "notifications", "section-subs": "subscriptions", "section-models": "models",
@@ -63,8 +62,8 @@ import ModelPlanTEWindowLayout
     /// Where the window is now; a rebuilt preview takes over this place.
     var windowFrame: CGRect { window.frame }
 
-    init(editor: SettingsEditor, presence: PulseDockPresence, replacing previousFrame: CGRect? = nil,
-         openPane: ((String) -> Void)? = nil,
+    init(editor: SettingsEditor, presence: PulseDockPresence, scopeConsent: ScopeConsentController? = nil,
+         replacing previousFrame: CGRect? = nil,
          measureCache: @escaping @Sendable () -> Int64? = { EngineAppCache.currentAppSize() }) throws {
         guard let url = TEWindowLayoutResource.url,
               let surface = try TELayout.decode(Data(contentsOf: url)).surfaces.first(where: { $0.id == "settings" }) else {
@@ -80,9 +79,9 @@ import ModelPlanTEWindowLayout
         self.editor = editor
         self.english = english
         self.presence = presence
-        self.openPane = openPane
+        self.scopeConsent = scopeConsent
         self.measureCache = measureCache
-        frame.onSelectSection = { [weak self] id in self?.handleSectionSelection(id) }
+        frame.onSelectSection = { [weak self] id in self?.select(id) }
         select("section-general")
         window.center()
         // Restore the previous place only when its title bar can still be reached.
@@ -108,28 +107,19 @@ import ModelPlanTEWindowLayout
         let nowEnglish = (editor.snapshot?.preferences ?? SettingsPreferences()).language == .english
         guard window.isVisible, finish != frame.finish || nowEnglish != english,
               let next = try? TEWindowFrame(surface: surface, finish: finish, navigationTitles: Self.names(english: nowEnglish)) else { return }
+        let selected = frame.selectedSection ?? "section-general"
         let bodyHeight = frame.bounds.height - titleHeight
         english = nowEnglish
         frame = next
         next.install(in: window, title: nowEnglish ? "Settings" : "设置")
-        next.onSelectSection = { [weak self] id in self?.handleSectionSelection(id) }
-        next.selectSection(selectedSection)
+        next.onSelectSection = { [weak self] id in self?.select(id) }
+        next.selectSection(selected)
         next.setBodyHeight(bodyHeight, reduceMotion: true)
-        select(selectedSection)
-    }
-
-    private func handleSectionSelection(_ id: String) {
-        if let pane = Self.sections[id], pane == "about" || pane == "diagnostics", let openPane {
-            frame.selectSection(selectedSection)
-            openPane(pane)
-            return
-        }
-        select(id)
+        select(selected)
     }
 
     /// P2-40 builds the pages one by one; a section without a page yet stays empty.
     func select(_ id: String) {
-        selectedSection = id
         frame.setLegend(Self.names(english: english)[id] ?? window.title)
         frame.layoutSubtreeIfNeeded()
         section = nil
@@ -142,9 +132,16 @@ import ModelPlanTEWindowLayout
         case "section-appearance":
             page = TEAppearanceSection(editor: editor, finish: frame.finish)
         case "section-widget":
-            page = TEQuotaBarSection(editor: editor, finish: frame.finish, manageSubscriptions: { [weak self] in self?.onManageSubscriptions?() })
+            page = TEQuotaBarSection(editor: editor, finish: frame.finish, manageSubscriptions: { [weak self] in self?.onManageSubscriptions?(nil) })
+        case "section-subs":
+            page = TESubscriptionsSection(editor: editor, finish: frame.finish, consent: scopeConsent,
+                                          manage: { [weak self] focus in self?.onManageSubscriptions?(focus) })
         case "section-models":
             page = TEModelsSection(editor: editor, finish: frame.finish)
+        case "section-diag":
+            page = TEDiagnosticsSection(editor: editor, finish: frame.finish)
+        case "section-about":
+            page = TEAboutSection(editor: editor, finish: frame.finish)
         case "section-privacy":
             page = TEPrivacySection(editor: editor, finish: frame.finish, measureCache: measureCache)
         default:
@@ -171,7 +168,11 @@ import ModelPlanTEWindowLayout
         }
     }
 
-    func show() {
+    func show(paneID: String? = nil) {
+        if let paneID, let key = Self.sections.first(where: { $0.value == paneID })?.key {
+            frame.selectSection(key)
+            select(key)
+        }
         window.orderFront(nil)
         presence.track(window)
         presence.apply()

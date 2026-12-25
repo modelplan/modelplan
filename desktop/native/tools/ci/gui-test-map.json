@@ -475,6 +475,7 @@
           "ProductionApplicationFactoryTests",
           "ProductionDockFactoryTests",
           "SettingsFrameWindowServerTests",
+          "TEGlanceMountTests",
           "ZaiMarkSwitchTests"
         ]
       }
@@ -548,6 +549,7 @@
           "DialogSheetTests",
           "FirstRunLaunchJourneyTests",
           "SET926CacheHintsJourneyTests",
+          "SettingsFrameWindowServerTests",
           "SettingsRecoveryNoticeTests",
           "TEGeneralSectionTests"
         ],
@@ -569,6 +571,17 @@
           "TEGlanceFinishTests",
           "TEGlanceMountTests",
           "TEGlanceWindowTests"
+        ]
+      }
+    },
+    {
+      "area": "te-glance-face",
+      "paths": [
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{TEGlanceFace,TEQuotaInk}.swift"
+      ],
+      "classes": {
+        "app-integration": [
+          "TEGlanceFaceTests"
         ]
       }
     }

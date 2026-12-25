@@ -92,14 +92,19 @@ async function openDeck(page, state) {
     } else expect(event, 'a press the shell answers without a message').toBe('none');
     await moveFocus();
   }
+  let entered = false;
   /** From anywhere to the scene, by the same clicks a user has. */
   async function enter(scene) {
     await input([commit('key-page-quota'), commit('key-all'), { ...commit('key-next'), bank2: true },
       { kind: 'slider', partId: 'range-lever', phase: 'committed', position: 0 },
       ...scene.page === 'alerts' ? [] : [commit('key-page-' + scene.page)],
-      ...scene.view === 'all' ? [] : [commit(scene.view.replace('tool', 'key-sub'))],
-      ...scene.page === 'alerts' ? [commit('key-alert')] : []]);
+      ...scene.view === 'all' ? [] : [commit(scene.view.replace('tool', 'key-sub'))]]);
     await moveFocus();
+    // #2119: the chosen model stays across page and subscription changes, so the way back also chooses the view's first
+    // model again. The first entry presses nothing, so what the page opens with is still checked.
+    if (entered && (await read()).shown['lamp:key-model-1'] === 'off') { await input([commit('key-model-1')]); await moveFocus(); }
+    entered = true;
+    if (scene.page === 'alerts') { await input([commit('key-alert')]); await moveFocus(); }
     for (const element of scene.open ?? []) {
       const base = scenes.find(item => item.id === [scene.page, scene.view, scene.state].join('/'));
       const row = rowsOf(base).find(item => item.element === element);
