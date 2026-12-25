@@ -15,12 +15,24 @@ import XCTest
     }
     private struct Picture { let lines: [TEQuotaInk.Line]; let bitmap: NSBitmapImageRep }
 
-    private static func fixture() throws -> Fixture {
+    private static func read(_ path: String) throws -> Data {
         var root = URL(fileURLWithPath: #filePath)
         for _ in 0..<6 { root.deleteLastPathComponent() }
+        return try Data(contentsOf: root.appendingPathComponent(path))
+    }
+
+    private static func fixture() throws -> Fixture {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return try decoder.decode(Fixture.self, from: Data(contentsOf: root.appendingPathComponent("schema/app-cli/surfaces/scenes.json")))
+        return try decoder.decode(Fixture.self, from: read("schema/app-cli/surfaces/scenes.json"))
+    }
+
+    /// The Glance of the scene that shows a row of desktop/tests/shared/states/glance.json. Go holds each row's scene to
+    /// what the row needs (cli/internal/surfaces); the pictures of the capture run are taken from the same list.
+    private static func shows(_ row: String) throws -> (WireSurface, Date) {
+        struct Reference: Decodable { let id: String; let scene: String }
+        let all = try JSONDecoder().decode([Reference].self, from: read("desktop/tests/shared/glance-scenes.json"))
+        return try glance(XCTUnwrap(all.first { $0.id == row }, row).scene)
     }
 
     /// `top-key-full-panel` in desktop/tests/shared/states/glance.json.
@@ -83,17 +95,17 @@ import XCTest
     }
 
     /// The twenty pictures of the design capture scenario `glance-face`
-    /// (desktop/native/tools/ci/design-capture-registry.json), from the scenes of these tests.
+    /// (desktop/native/tools/ci/design-capture-registry.json), from the scenes the state table names.
     static func drawCaptureScenes(into folder: URL) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let now = try fixture().now
         let states: [(String, WireSurface)] = [
-            // The first subscription of this scene is read, and the scene's conclusion holds for it alone as well.
-            ("one", try edited(glance("old").0) { $0 = Array($0.prefix(1)) }),
-            ("four", try glance("normal").0),
-            ("eight", try glance("eight").0),
-            ("kept", try mustAct(glance("unreadable").0)),
-            ("used-up", try glance("used_up").0),
+            ("one", try shows("rows-1").0),
+            ("four", try shows("conclusion-run-out").0),
+            ("eight", try shows("prepaid-balance").0),
+            // The engine does not deliver the "?" of this row yet (#2990), so it is put on the scene here.
+            ("kept", try mustAct(shows("failed-reading-user-must-act").0)),
+            ("used-up", try shows("used-up").0),
         ]
         for (state, surface) in states {
             for dark in [false, true] {
@@ -349,13 +361,27 @@ import XCTest
     func testEmptyOffersToAddOneAndDrawsNoStrip() throws {
         let (surface, now) = try Self.glance("empty")
         let row = try XCTUnwrap(surface.rows.first)
+        // Row `no-tool` of the state table: the add row alone, with no conclusion and no note.
+        XCTAssertEqual([surface.sentence.en, surface.sentence.zh, surface.note.en, surface.note.zh], ["", "", "", ""])
         for chinese in [true, false] {
             let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "empty")
-            for text in [row.name, row.plan, row.value, surface.sentence, surface.note] {
+            for text in [row.name, row.plan, row.value] {
                 let line = try XCTUnwrap(drawn.lines.first { $0.text == (chinese ? text.zh : text.en) }, text.en)
                 XCTAssertFalse(line.cut, text.en)
             }
             for day in surface.days { XCTAssertFalse(texts(drawn).contains(chinese ? day.label.zh : day.label.en), day.label.en) }
+            // Row `no-tool` of desktop/tests/shared/states/glance.json. `visible_facts`: "Row link to add a tool". `zh`
+            // and `en`: that link and one second line. `hidden_elements`: "strip, columns". So these are all the words:
+            // the product name and the two keys on the hull, the title line, the row's add mark and its two lines. There
+            // is no conclusion, note, day or column word.
+            let words: [String] = [
+                "ModelPlan", chinese ? "提醒" : "Alerts", Self.panelWord(chinese),
+                chinese ? surface.title.zh : surface.title.en, chinese ? surface.range.zh : surface.range.en,
+                "+",
+                chinese ? "接入一个工具" : "Add a tool",
+                chinese ? "这台 Mac 上没有找到能读的工具" : "No tool that can be read was found on this Mac",
+            ]
+            XCTAssertEqual(texts(drawn), words)
         }
     }
 

@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: MIT
+package surfaces
+
+import (
+	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/rows"
+)
+
+// The one subscription of the scene "one": three windows and a banked reset with its expiry.
+var codexAll = sub{tool: "codex", plan: "prolite", running: true, reserve: 1, lapses: in(12 * day),
+	windows: []rows.WindowInput{five(90, 2*hour), week(60, 3*day), month(20, 9*day+hour)}}
+
+// tableScenes are the states of the Glance state table that the drawing scenes do not show (#3141). Which row of the
+// table is drawn from which scene is written in desktop/tests/shared/glance-scenes.json.
+func tableScenes() []scene {
+	failed := func(s sub, code rows.Code, age time.Duration) sub { s.failed, s.age = string(code), age; return s }
+	aged := func(s sub, age time.Duration) sub { s.age = age; return s }
+	// gone: read three days ago, and every window it had has reset since.
+	gone := func(tool string, code rows.Code) sub {
+		return failed(sub{tool: tool, windows: []rows.WindowInput{five(62, -hour), week(71, -hour)}}, code, 3*day)
+	}
+	unreadable := func(tool string, code rows.Code) sub { return sub{tool: tool, never: true, failed: string(code)} }
+	noReturn := func(w rows.WindowInput) rows.WindowInput { w.ResetsAt = nil; return w }
+	paid := five(0, 2*hour)
+	paid.Forecast = &rows.WindowForecast{Pace: "full", Basis: "recent-rate"}
+	six := func(last sub) []sub {
+		out := []sub{}
+		for _, tool := range sixTools[:5] {
+			out = append(out, lasting(tool))
+		}
+		return append(out, last)
+	}
+	ref := func(n int) string { return []string{"0000000000000001", "0000000000000002"}[n] }
+	reset := func(id, status string, when time.Time) rows.ResetEvent {
+		return rows.ResetEvent{Version: 1, ID: id, RowID: "codex", Status: status, PublishedAt: now.Add(-time.Hour), ExpiresAt: when.Add(day),
+			Schedule: &rows.ResetSchedule{Precision: "deadline", From: when, Through: when}, Source: rows.ResetSource{Kind: "publication"}}
+	}
+	done := reset("confirmed", "confirmed", now.Add(-time.Hour))
+	done.ConfirmedAt, done.ConfirmedAtBasis, done.ExpiresAt = in(-time.Hour), "publication", now.Add(day)
+	two := []sub{lasting("codex"), lasting("claude")}
+
+	return []scene{
+		{Name: "calm", input: []sub{func() sub { s := lasting("codex"); s.plan, s.reserve = "prolite", 1; return s }(),
+			func() sub { s := lasting("claude"); s.plan = "max"; return s }()}},
+		{Name: "calm_six", input: six(lasting("zai"))},
+		{Name: "some_judged_six", input: six(sub{tool: "zai", windows: []rows.WindowInput{week(71, 4*day)}})},
+		{Name: "dense_old", input: append([]sub{aged(lasting("codex"), read0920)}, six(lasting("zai"))[1:]...)},
+		{Name: "failed_kept", input: []sub{failed(lasting("codex"), rows.CodeTimeout, read0920), lasting("claude")}},
+		{Name: "all_kept", input: []sub{failed(lasting("codex"), rows.CodeNetwork, read0920), failed(lasting("claude"), rows.CodeNetwork, read0920)}},
+		{Name: "sign_in_lost", input: []sub{gone("codex", rows.CodeLoginExpired), lasting("claude")}},
+		{Name: "causes", input: []sub{unreadable("zai", rows.CodeNetwork), unreadable("codex", rows.CodeLoginExpired),
+			unreadable("claude", rows.CodeHTTP403), unreadable("cursor", rows.CodeKeychainDenied)}},
+		{Name: "never_read", input: []sub{unreadable("codex", rows.CodeNetwork), lasting("claude")}},
+		{Name: "no_information", input: []sub{gone("codex", rows.CodeTimeout), lasting("claude")}},
+		{Name: "nothing_to_show", input: []sub{gone("codex", rows.CodeTimeout)}},
+		{Name: "some_unread", input: []sub{lasting("codex"), lasting("claude"), aged(lasting("gemini"), 45*time.Minute)}},
+		{Name: "used_up_unknown", input: []sub{{tool: "codex", windows: []rows.WindowInput{noReturn(five(0, hour)), week(40, 4*day)}}, lasting("claude")}},
+		{Name: "all_used_up_unknown", input: []sub{{tool: "codex", windows: []rows.WindowInput{noReturn(week(0, hour))}}, {tool: "claude", windows: []rows.WindowInput{noReturn(week(0, hour))}}}},
+		{Name: "overage", input: []sub{{tool: "cursor", windows: []rows.WindowInput{paid}}, lasting("claude")}},
+		{Name: "announced", input: two, ResetEvents: []rows.ResetEvent{reset("announced", "announced", now.Add(friday1530))}},
+		{Name: "confirmed_reset", input: two, ResetEvents: []rows.ResetEvent{done}},
+		// Two plans of one provider, so the widget's plan word tells them apart too (#2971).
+		{Name: "twins", input: []sub{func() sub { s := lasting("codex"); s.plan = "pro"; return s }(),
+			func() sub { s := lasting("codex"); s.plan = "prolite"; return s }(), lasting("claude")}},
+		{Name: "one_hidden", input: two, Hidden: []string{ref(1)}},
+		{Name: "all_hidden", input: two, Hidden: []string{ref(0), ref(1)}},
+		{Name: "hidden_and_nothing", input: []sub{lasting("codex"), gone("claude", rows.CodeTimeout)}, Hidden: []string{ref(0)}},
+		{Name: "readers_off", readersOff: true},
+		{Name: "consent_later", input: []sub{lasting("codex"), {tool: "claude", consent: rows.ConsentUnset}}},
+		{Name: "peak", input: two, peaks: []wire.CockpitPeak{{RowID: "codex", StartsAt: now.Add(-time.Hour), EndsAt: in(3 * hour), Status: "confirmed"}}},
+	}
+}
