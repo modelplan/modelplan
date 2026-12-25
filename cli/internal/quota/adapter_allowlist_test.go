@@ -11,8 +11,6 @@ import (
 // (#2109). The list may only shrink: a migrated route is deleted here in the same change, and a new route
 // starts with an adapter. Local history is host-owned (D825) and never gets a vendor adapter.
 var routesWithoutAdapter = map[string]string{
-	"codex.oauth":               "next slice",
-	"codex.app_server":          "next slice",
 	"codex.session_logs":        "host-owned local history",
 	"antigravity.local_history": "host-owned local history",
 	"gemini.saved_login":        "not migrated",
@@ -27,7 +25,7 @@ var routesWithoutAdapter = map[string]string{
 }
 
 // The length at this commit. Lower it with every migrated route; never raise it.
-const routesWithoutAdapterCount = 13
+const routesWithoutAdapterCount = 11
 
 func TestEveryRouteNamesItsAdapter(t *testing.T) {
 	if len(routesWithoutAdapter) != routesWithoutAdapterCount {
