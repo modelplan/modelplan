@@ -92,9 +92,20 @@ public struct FirstRunReading: Sendable, Equatable {
     private var firstRunOptInChoices: [String: Bool] = [:]
     /// HIST-IMP-03: the request ID of the first-run Done grant, until its receipt arrives.
     private var firstRunGrantRequestID: String?
-    /// #2984: what the last first-run Done could not save. Such a tool is shown unticked until the user ticks it
-    /// again; nothing is sent for it before that. A privacy clear keeps it: it comes with every committed grant.
+    /// #2984: what the last first-run Done could not save, for the page's message.
     public private(set) var firstRunRefusals: [FirstRunRefusal] = []
+    /// Every tool a first-run Done could not save. Such a tool is shown unticked until the user ticks it again; nothing
+    /// is sent for it before that. A privacy clear keeps it: it comes with every committed grant.
+    private var firstRunRefusedTools = Set<String>()
+    /// The answers that the first-run Done in flight took: the ticks on the page and what each tool was sent as.
+    private struct FirstRunDraft { var tools: [String: Bool], optIns: [String: Bool], keychainLater: Bool, sent: [String: Bool] }
+    private var firstRunSentDraft: FirstRunDraft?
+    /// Set when Done saved some tools and the page stays open for a refused one. From then on a privacy clear, which every
+    /// committed grant brings, keeps the user's answers.
+    private var firstRunPartlySaved = false
+    /// The choices such a Done saved, until the user changes one. The next Done does not send them again and does not undo
+    /// them; a decision made elsewhere since then stands.
+    private var firstRunSavedChoices: [String: Bool] = [:]
     /// Whether that Done saved the other choices.
     public private(set) var firstRunSavedOthers = false
     /// The grant whose receipt says that nothing was saved.
@@ -125,9 +136,10 @@ public struct FirstRunReading: Sendable, Equatable {
     /// Presentation policy only; no grant, persistence, inspection or assumed restore.
     public func beginFirstRunDraft() -> Bool {
         guard case .idle=phase else { return false }
-        firstRunExplicitSelection=true;selectedIDs=[];firstRunToolChoices=[:];firstRunOptInChoices=[:];firstRunRefusals=[];firstRunDraftStartedAt = clock();changed();return true
+        firstRunExplicitSelection=true;selectedIDs=[];firstRunToolChoices=[:];firstRunOptInChoices=[:];firstRunRefusals=[];firstRunRefusedTools=[];forgetFirstRunSave();firstRunDraftStartedAt = clock();changed();return true
     }
-    public func endFirstRunDraft() { firstRunExplicitSelection=false }
+    public func endFirstRunDraft() { firstRunExplicitSelection=false; forgetFirstRunSave() }
+    private func forgetFirstRunSave() { firstRunSentDraft = nil; firstRunPartlySaved = false; firstRunSavedChoices = [:] }
     public var canRequestPlugin: Bool { commands.isReady && pluginToken == nil }
     public func requestPluginInstall(_ tool: WirePluginTool) {
         guard canRequestPlugin, tool.isKnown else { return }
@@ -278,6 +290,8 @@ public struct FirstRunReading: Sendable, Equatable {
         firstRunRefusals = (receipt.refused ?? []).map { FirstRunRefusal(tool: $0.tool, reason: $0.reason) }
         firstRunSavedOthers = receipt.committed
         guard !firstRunRefusals.isEmpty else { return }
+        firstRunRefusedTools.formUnion(firstRunRefusals.map(\.tool))
+        if receipt.committed { keepFirstRunAnswers() }
         for refusal in firstRunRefusals {
             firstRunToolChoices[refusal.tool] = nil
             firstRunOptInChoices = firstRunOptInChoices.filter { !$0.key.hasPrefix(refusal.tool + ".") }
@@ -285,8 +299,22 @@ public struct FirstRunReading: Sendable, Equatable {
         }
         changed()
     }
+    /// The page stays open after a partial save, whose privacy clear dropped the user's answers. Puts them back: what was
+    /// saved is remembered as saved, what was not sent (a tool that could not be read) stays the user's answer, and an
+    /// answer given while the grant was in flight wins.
+    private func keepFirstRunAnswers() {
+        guard let draft = firstRunSentDraft else { return }
+        firstRunSentDraft = nil; firstRunPartlySaved = true
+        let newer = firstRunToolChoices.filter { draft.tools[$0.key] != $0.value }
+        let newerOptIns = firstRunOptInChoices.filter { draft.optIns[$0.key] != $0.value }
+        for (tool, chosen) in draft.sent where !isFirstRunRefused(tool) && newer[tool] == nil { firstRunSavedChoices[tool] = chosen }
+        firstRunToolChoices = draft.tools.filter { draft.sent[$0.key] == nil }.merging(newer) { _, new in new }
+        firstRunOptInChoices = draft.optIns.filter { choice in !firstRunSavedChoices.keys.contains { choice.key.hasPrefix($0 + ".") } }
+            .merging(newerOptIns) { _, new in new }
+        keychainLater = keychainLater || draft.keychainLater
+    }
     /// The engine did not save this tool's choice, and the user has not ticked it again since.
-    public func isFirstRunRefused(_ tool: String) -> Bool { firstRunRefusals.contains { $0.tool == tool } }
+    public func isFirstRunRefused(_ tool: String) -> Bool { firstRunRefusedTools.contains(tool) }
     public func receiveAcceptedDiagnostics(_ value: WireDiagnostics) {
         // Final copy allow-list: numeric summary only. No raw errors, identifiers, versions or timestamps.
         let uptime = value.uptimeSeconds >= 0 ? String(value.uptimeSeconds) : "unavailable"
@@ -343,8 +371,9 @@ public struct FirstRunReading: Sendable, Equatable {
         activeRequestToken = nil; inspectionToken = nil; diagnosticsToken = nil; diagnosticsSummary = nil;diagnosticsPresentation=nil; notice = .none
         firstRunEngineReadyAt = nil; firstRunToolRetryAt = [:]
         if facts != nil { factsClearedSinceAccepted = true }
-        facts = nil; rowsSummary = nil; claudeRowState = nil; rowConsent = nil; keychainLater = false; selectedIDs = []; phase = .idle
-        firstRunToolChoices = [:]; firstRunOptInChoices = [:]; rowCodes = [:]; rowStates = [:]; rowReadings = [:]; rowLocalUsage = [:]; changed()
+        facts = nil; rowsSummary = nil; claudeRowState = nil; rowConsent = nil; selectedIDs = []; phase = .idle
+        if !firstRunPartlySaved { firstRunToolChoices = [:]; firstRunOptInChoices = [:]; keychainLater = false }
+        rowCodes = [:]; rowStates = [:]; rowReadings = [:]; rowLocalUsage = [:]; changed()
     }
     /// D41: Claude Code's saved-login path, when it is here and usable.
     private var claudeSavedLogin: WireConsentScope? {
@@ -655,8 +684,9 @@ public struct FirstRunReading: Sendable, Equatable {
         guard let entry = firstRunTools.first(where: { $0.tool == tool }), entry.canRead else { return false }
         if let choice = firstRunToolChoices[tool] { return choice }
         if isFirstRunRefused(tool) { return false }
-        if firstRunToolHasNothingToRead(tool) { return false }
         let states = entry.scopes.compactMap { id in facts?.scopes.first { $0.scope == id }?.state }
+        if let saved = firstRunSavedChoices[tool] { return states.contains(.allowed) || (saved && !states.allSatisfy { $0 == .denied }) }
+        if firstRunToolHasNothingToRead(tool) { return false }
         return !states.allSatisfy { $0 == .denied }
     }
     /// Settings: a tool reads when any standard path of it is read (explicitly allowed or on by default).
@@ -718,7 +748,7 @@ public struct FirstRunReading: Sendable, Equatable {
     }
     public func chooseFirstRunTool(_ tool: String, chosen: Bool) {
         guard canMutate, firstRunTools.contains(where: { $0.tool == tool && $0.canRead }) else { return }
-        firstRunRefusals.removeAll { $0.tool == tool }
+        firstRunRefusedTools.remove(tool); firstRunSavedChoices[tool] = nil
         firstRunToolChoices[tool] = chosen; changed()
     }
     /// G3-155: the tool's own opt-in path (ZCode's QR-code sign-in; D529: OpenCode's stored OpenCode Go key), when the
@@ -734,7 +764,7 @@ public struct FirstRunReading: Sendable, Equatable {
         if let choice = firstRunOptInChoices[scope] { return choice }
         guard let entry = facts?.scopes.first(where: { $0.scope == scope }) else { return false }
         if entry.state == .allowed { return true }
-        return savedLoginFollowsTool(entry.tool) && isFirstRunToolChosen(entry.tool)
+        return firstRunSavedChoices[entry.tool] == nil && savedLoginFollowsTool(entry.tool) && isFirstRunToolChosen(entry.tool)
     }
     /// b8-owner-36/37: the engine's row for this tool says ZCode's QR-code sign-in is the route it would read and what it
     /// still waits for (its permission or its Keychain choice): no provider-file key took the route. Then the tool's own
@@ -800,6 +830,12 @@ public struct FirstRunReading: Sendable, Equatable {
     /// D61 (3): when any tool can be read, at least one must be ticked before Done.
     public var firstRunChoiceSatisfied: Bool {
         guard !factsClearedSinceAccepted else { return false } // choices were reset with the facts: wait for new ones
+        if firstRunPartlySaved {
+            // The rule held when Done saved the other choices, so nothing ticked is an answer now, unless the user has
+            // just unticked the last tool that is still allowed.
+            let open = firstRunTools.filter { $0.canRead && !isFirstRunRefused($0.tool) }
+            return open.contains { isFirstRunToolChosen($0.tool) } || !open.contains { $0.scopes.contains { isAllowed($0) } }
+        }
         // A tool the engine says has nothing to read does not hold Done back when the user left it unticked.
         // Nor does one the engine did not save: Done then finishes without it.
         let readable = firstRunTools.filter { $0.canRead && !isFirstRunRefused($0.tool) && (!firstRunToolHasNothingToRead($0.tool) || firstRunToolChoices[$0.tool] != nil) }
@@ -817,6 +853,8 @@ public struct FirstRunReading: Sendable, Equatable {
             let chosen = isFirstRunToolChosen(entry.tool)
             for id in entry.scopes {
                 guard let scope = facts.scopes.first(where: { $0.scope == id }) else { continue }
+                // Already saved: only a path that has no decision yet still takes the saved choice.
+                if let saved = firstRunSavedChoices[entry.tool], scope.state != .unset || saved != chosen { continue }
                 if chosen {
                     if scope.state != .allowed { allow.append(id) }
                     if scope.keychain == .unset, rowStates[scope.tool] != .fresh, !keychainLater {
@@ -835,7 +873,7 @@ public struct FirstRunReading: Sendable, Equatable {
         for entry in firstRunTools where entry.canRead && !isFirstRunRefused(entry.tool) {
             guard let optIn = firstRunOptIn(forTool: entry.tool) else { continue }
             let explicit = firstRunOptInChoices[optIn.scope]
-            guard explicit != nil || savedLoginFollowsTool(entry.tool) else { continue }
+            guard explicit != nil || (firstRunSavedChoices[entry.tool] == nil && savedLoginFollowsTool(entry.tool)) else { continue }
             if isFirstRunOptInChosen(optIn.scope), isFirstRunToolChosen(entry.tool) {
                 savedLoginAllow(optIn, allow: &allow, keychain: &keychain)
             } else if (explicit != nil || optIn.state == .allowed), optIn.state != .denied {
@@ -855,6 +893,9 @@ public struct FirstRunReading: Sendable, Equatable {
         guard let intent = firstRunChoiceIntent() else { return true }
         guard canMutate else { logSaveRefusal("notReady"); return false }
         let value = ScopeConsentConfirmation(id: UUID(), intent: intent)
+        let sent = firstRunTools.filter { $0.canRead && !isFirstRunRefused($0.tool) && firstRunSavedChoices[$0.tool] == nil }
+        firstRunSentDraft = FirstRunDraft(tools: firstRunToolChoices, optIns: firstRunOptInChoices, keychainLater: keychainLater,
+                                          sent: Dictionary(uniqueKeysWithValues: sent.map { ($0.tool, isFirstRunToolChosen($0.tool)) }))
         firstRunGrantRequestID = intent.requestID; firstRunRefusals = []; firstRunSavedOthers = false
         phase = .confirmation(value); changed()
         let attempt = await confirm(value.id)

@@ -107,6 +107,125 @@ import ModelPlanWire
         XCTAssertTrue(try XCTUnwrap(controller.firstRunChoiceIntent()).allowIDs.contains(cursor), "a new tick tries again")
     }
 
+    private typealias Path = (scope: String, tool: String, state: WireConsentState)
+    /// Accepted facts with these paths, all found on this Mac. Claude's saved login needs the Keychain, not decided yet.
+    private func facts(_ paths: [Path]) throws -> WireConsentFacts {
+        let scopes = try paths.map { path -> WireConsentScope in
+            try WireConsentScope(scope: path.scope, tool: path.tool, route: .savedLoginApi, detected: true, retired: false, state: path.state,
+                                 defaultCheck: false, keychain: path.tool == "claude" ? .unset : nil, cleanupPending: false)
+        }
+        return try WireConsentFacts(consentTextVersion: 17, scopes: scopes)
+    }
+    /// One first-run Done whose committed receipt names these refused tools, in the client's order: the clear for the new
+    /// generation, the receipt, the end of the request, then the new facts. Returns the request and whether Done finished.
+    private func partlySavedDone(_ controller: ScopeConsentController, _ engine: ScopeConsentTestClient, refused: [String],
+                                 then after: WireConsentFacts) async throws -> (sent: WireConsentGrantParams, finished: Bool) {
+        let before = await engine.recordedGrants()
+        await engine.holdGrant()
+        let done = Task { await controller.commitFirstRunChoices() }
+        var grants = before
+        for _ in 0..<500 {
+            grants = await engine.recordedGrants()
+            if grants.count > before.count { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(grants.count, before.count + 1, "Done sends one grant")
+        let sent = try XCTUnwrap(grants.last)
+        controller.clearAcceptedPrivateState()
+        let floor = EngineConsentFloor(storeEpoch: "synthetic", generation: 2)
+        let refusals = try refused.map { tool -> WireConsentRefusal in try WireConsentRefusal(tool: tool, reason: "reader_unavailable") }
+        let receipt = try WireConsentReceipt(requestId: sent.requestId, committed: true, committedGeneration: 2, code: .ok, refused: refusals)
+        controller.receiveAcceptedGrant(.init(receipt: receipt, committedAt: floor,
+                                              delivery: .init(sessionID: "synthetic", floor: floor, revision: 1), supersededByLaterConsent: false))
+        await engine.finishGrant()
+        let finished = await done.value
+        controller.receiveAcceptedFacts(after)
+        return (sent, finished)
+    }
+
+    /// Issue #2984: the user ticked only Cursor, which the engine refused. The page says that Done finishes without it, so
+    /// Done must be free although nothing is ticked, and it must not allow anything.
+    func testDoneFinishesWithoutTheRefusedToolWhenEveryOtherWasUnticked() async throws {
+        let engine = ScopeConsentTestClient(), controller = controller(engine), cursor = ScopeConsentFixtures.cursor, gemini = ScopeConsentFixtures.gemini
+        controller.receiveAcceptedFacts(try facts([(cursor, "cursor", .unset), (gemini, "gemini", .unset)]))
+        controller.chooseFirstRunTool("gemini", chosen: false)
+        let first = try await partlySavedDone(controller, engine, refused: ["cursor"], then: try facts([(cursor, "cursor", .unset), (gemini, "gemini", .denied)]))
+        XCTAssertEqual(first.sent.allow, [cursor]); XCTAssertEqual(first.sent.deny, [gemini]); XCTAssertFalse(first.finished)
+        XCTAssertFalse(controller.isFirstRunToolChosen("cursor")); XCTAssertFalse(controller.isFirstRunToolChosen("gemini"))
+        XCTAssertTrue(controller.firstRunCanFinish, "the page says that Done finishes without it")
+        let finished = await controller.commitFirstRunChoices()
+        XCTAssertTrue(finished)
+        let grants = await engine.recordedGrants()
+        XCTAssertEqual(grants.count, 1, "nothing is left to send, so no tool is allowed")
+    }
+
+    /// Issue #2984: "Later" on the Keychain question holds after a partial save; the next Done does not turn it into an allow.
+    func testKeychainLaterHoldsAfterAPartialSave() async throws {
+        let engine = ScopeConsentTestClient(), controller = controller(engine), cursor = ScopeConsentFixtures.cursor, claude = "claude.account_usage.saved_login"
+        controller.receiveAcceptedFacts(try facts([(claude, "claude", .unset), (cursor, "cursor", .unset)]))
+        XCTAssertTrue(controller.firstRunKeychainChoiceOpen)
+        controller.chooseKeychainLater()
+        let first = try await partlySavedDone(controller, engine, refused: ["cursor"], then: try facts([(claude, "claude", .allowed), (cursor, "cursor", .unset)]))
+        XCTAssertTrue(first.sent.allow.contains(claude)); XCTAssertNil(first.sent.keychain?[claude])
+        XCTAssertTrue(controller.isFirstRunToolChosen("claude"))
+        XCTAssertFalse(controller.firstRunKeychainChoiceOpen, "the question was answered with Later")
+        XCTAssertEqual(controller.firstRunChoiceIntent()?.keychainIDs ?? [], [], "no Keychain read without Allow")
+        controller.chooseFirstRunTool("claude", chosen: true)
+        XCTAssertEqual(controller.firstRunChoiceIntent()?.keychainIDs ?? [], [], "ticking the tool again is not Allow either")
+    }
+
+    /// Issue #2984: a tool that the user ticked although its row says there is nothing to read now stays saved: the next Done
+    /// does not revoke it.
+    func testTheNextDoneDoesNotRevokeAChoiceThatWasJustSaved() async throws {
+        let engine = ScopeConsentTestClient(), controller = controller(engine), cursor = ScopeConsentFixtures.cursor, gemini = ScopeConsentFixtures.gemini
+        controller.receiveAcceptedFacts(try facts([(cursor, "cursor", .unset), (gemini, "gemini", .unset)]))
+        controller.setRowForTesting("gemini", state: .failed, code: "login_expired")
+        XCTAssertFalse(controller.isFirstRunToolChosen("gemini"), "nothing to read: unticked until the user ticks it")
+        controller.chooseFirstRunTool("gemini", chosen: true)
+        let first = try await partlySavedDone(controller, engine, refused: ["cursor"], then: try facts([(cursor, "cursor", .unset), (gemini, "gemini", .allowed)]))
+        XCTAssertTrue(first.sent.allow.contains(gemini))
+        controller.setRowForTesting("gemini", state: .failed, code: "login_expired")
+        XCTAssertTrue(controller.isFirstRunToolChosen("gemini"), "still shown ticked")
+        XCTAssertEqual(controller.firstRunChoiceIntent()?.denyIDs ?? [], [])
+        // The user can still take it back, and then one tool must be ticked again (D61).
+        controller.chooseFirstRunTool("gemini", chosen: false)
+        XCTAssertEqual(controller.firstRunChoiceIntent()?.denyIDs, [gemini]); XCTAssertFalse(controller.firstRunCanFinish)
+    }
+
+    /// Issue #2984: what the page keeps never widens a consent. An answer that Done could not send stays the user's answer,
+    /// and a choice withdrawn elsewhere after the save is not sent again.
+    func testKeptAnswersNeverWidenAConsent() async throws {
+        let engine = ScopeConsentTestClient(), controller = controller(engine), cursor = ScopeConsentFixtures.cursor, gemini = ScopeConsentFixtures.gemini
+        let grok = "grok.account_usage.saved_login"
+        controller.receiveAcceptedFacts(try facts([(cursor, "cursor", .unset), (gemini, "gemini", .unset), (grok, "grok", .unset)]))
+        controller.chooseFirstRunTool("grok", chosen: false)
+        controller.setRowForTesting("grok", state: .failed, code: "not_signed_in") // not readable now, so Done leaves it out
+        let first = try await partlySavedDone(controller, engine, refused: ["cursor"], then: try facts([(cursor, "cursor", .unset), (gemini, "gemini", .allowed), (grok, "grok", .unset)]))
+        XCTAssertFalse(first.sent.allow.contains(grok)); XCTAssertFalse(first.sent.deny.contains(grok))
+        XCTAssertFalse(controller.isFirstRunToolChosen("grok"), "unticked by the user, and readable again")
+        XCTAssertFalse(controller.firstRunChoiceIntent()?.allowIDs.contains(grok) ?? false)
+        // Gemini is revoked elsewhere; the clear for that generation comes first.
+        controller.clearAcceptedPrivateState()
+        controller.receiveAcceptedFacts(try facts([(cursor, "cursor", .unset), (gemini, "gemini", .denied), (grok, "grok", .unset)]))
+        XCTAssertFalse(controller.isFirstRunToolChosen("gemini"))
+        XCTAssertEqual(controller.firstRunChoiceIntent()?.allowIDs ?? [], [], "a revoked consent stays revoked")
+    }
+
+    /// Issue #2984: trying one refused tool again leaves the other refused one as it was: not saved, and not sent.
+    func testRetryingOneRefusedToolKeepsTheOtherRefused() async throws {
+        let engine = ScopeConsentTestClient(), controller = controller(engine), cursor = ScopeConsentFixtures.cursor, gemini = ScopeConsentFixtures.gemini
+        let grok = "grok.account_usage.saved_login"
+        controller.receiveAcceptedFacts(try facts([(cursor, "cursor", .unset), (gemini, "gemini", .unset), (grok, "grok", .unset)]))
+        let after = try facts([(cursor, "cursor", .unset), (gemini, "gemini", .allowed), (grok, "grok", .unset)])
+        _ = try await partlySavedDone(controller, engine, refused: ["cursor", "grok"], then: after)
+        controller.chooseFirstRunTool("cursor", chosen: true)
+        let retry = try await partlySavedDone(controller, engine, refused: ["cursor"], then: after)
+        XCTAssertEqual(retry.sent.allow, [cursor])
+        XCTAssertEqual(controller.firstRunRefusals.map(\.tool), ["cursor"], "the page names what this Done could not save")
+        XCTAssertEqual(controller.firstRunToolStatus("grok"), .notSaved); XCTAssertEqual(controller.firstRunToolStatus("cursor"), .notSaved)
+        XCTAssertFalse(controller.firstRunChoiceIntent()?.allowIDs.contains(grok) ?? false)
+    }
+
     /// Issue #2984: when the one choice is refused nothing is saved: Done is free again and does not say otherwise.
     func testARefusedOnlyChoiceSavesNothingAndLeavesDoneFree() async throws {
         let codes = refusalCodes(), engine = ScopeConsentTestClient(), controller = controller(engine)
