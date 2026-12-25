@@ -1373,6 +1373,8 @@ button.te-first-open { cursor:pointer }
 
 .te-deck .te-effort-map circle.used-model { fill:currentColor }
 .te-deck .te-effort-map circle.unused-model { opacity:.65 }
+/* #3217: a model whose use is unknown is a broken ring; the whole ring says "not used". */
+.te-deck .te-effort-map circle.unknown-model { opacity:.65; stroke-dasharray:2 1.93 }
 /* #2098: the lit model is the larger solid point, white like its name; its cross splits stronger from cheaper. */
 .te-deck .te-effort-map .lit { color:var(--te-ink) }
 .te-deck .te-effort-map .lit circle.lit-model { fill:currentColor; opacity:1 }
@@ -1381,7 +1383,8 @@ button.te-first-open { cursor:pointer }
 .te-deck .te-effort-map .lit text.model-name,
 .te-deck .te-effort-map[data-view=ladder] .focus text.model-name { font-size:14px }
 /* #2098: a lit model that was not used is a ring like the other unused ones, only larger. */
-.te-deck .te-effort-map .lit circle.lit-model.unused-model { fill:var(--te-glass); stroke:#f0f0ec; stroke-width:1.6; opacity:1 }
+.te-deck .te-effort-map .lit circle.lit-model:is(.unused-model, .unknown-model) { fill:var(--te-glass); stroke:#f0f0ec; stroke-width:1.6; opacity:1 }
+.te-deck .te-effort-map .lit circle.lit-model.unknown-model { stroke-dasharray:3.6 3.63 }
 /* The points the lower half names are white, with their names. */
 .te-deck .te-effort-map g.answer.secondary { color:#f0f0ec; opacity:1 }
 .te-deck .te-effort-map g.answer.secondary circle { opacity:1 }

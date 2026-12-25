@@ -59,8 +59,9 @@ export function createModelsPage(): ModelsPage {
       // Unfolded, the levels of one model are a line, not rings.
       // Where history was read, a ring whose use a capped ranking hides does not stand for "not used".
       const unknown = new Set(read ? keys.filter(entry => entry.useUnknown).map(entry => entry.model.id) : []);
-      const rings = usage?.points.some(point => !point.used && !unknown.has(point.modelId) &&
-        (entry !== undefined || usage.mode !== 'levels' || point.modelId !== key!.model.id));
+      const unfilled = usage?.points.filter(point => !point.used &&
+        (entry !== undefined || usage.mode !== 'levels' || point.modelId !== key!.model.id)) ?? [];
+      const rings = unfilled.some(point => !unknown.has(point.modelId));
       const nothingUsed = usage?.mode === 'models' && !usage.usedCount && !unknown.size && (entry !== undefined || rings);
       // While a tool waits for history permission, All does not say that nothing was used (#2709).
       const note = !rings && !nothingUsed || nothingUsed && read && waiting.tools.size ? undefined : !read ? words.noHistory :
@@ -69,8 +70,9 @@ export function createModelsPage(): ModelsPage {
         `<h2>${unlistedNameHTML(key.model.name, marker)}</h2><p>${unlistedHTML(marker)}</p><p>${html(words.noScores)}</p>` :
         entry ?? compare(c, key, true, unscored ? words.noScores : map.hint));
       const count = v.models.filter(entry => !entry.unused && !entry.chartExcluded).length;
-      // The number counts used models: with an unused one drawn as a ring it says so, as the points no longer add up to it.
-      const ringed = map.wireframe ? !!key?.unused && !unknown.has(key.model.id) : rings;
+      // The number counts used models: with one not seen used drawn too, ringed or of unknown use, it says so, as the
+      // points no longer add up to it.
+      const ringed = map.wireframe ? !!key?.unused : unfilled.length > 0;
       // A used model with no published score has no point, so the count says how many the chart cannot draw.
       const unplotted = unscoredCount(v.models);
       const counted = unplotted ? words.usedCount(count - unplotted) + ' · ' + words.notScored(unplotted) :

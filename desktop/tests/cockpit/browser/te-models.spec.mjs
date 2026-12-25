@@ -2297,11 +2297,19 @@ test('#3217: in All, a tool whose history is not read has no model called unused
   const chart = page.locator('[data-role=te-effort-map]');
   const unread = data.details.subscriptions[1].reportedModels.map(id => data.details.publishedModels.find(model => model.id === id).name);
   await expect(chart.locator('.unused-model').first()).toBeAttached();
-  const titles = await chart.locator('g.secondary title').allTextContents();
-  const theirs = titles.filter(title => unread.includes(title.split(' · ')[0]));
+  const points = await chart.locator('circle').evaluateAll(nodes => nodes.map(node => {
+    const title = node.parentElement.querySelector('title').textContent;
+    return { model: title.split(' · ')[0], title, mark: node.classList[0], dashes: getComputedStyle(node).strokeDasharray };
+  }));
+  const theirs = points.filter(point => unread.includes(point.model));
   expect(theirs.length).toBeGreaterThan(0);
-  expect(theirs.filter(title => title.includes('Unused'))).toEqual([]);
-  expect(titles.some(title => title.includes('Unused'))).toBe(true);
+  expect(theirs.filter(point => point.title.includes('Unused'))).toEqual([]);
+  // Their points are broken rings; a whole ring stays the mark of a model the read tool did not use.
+  expect(theirs.filter(point => point.mark !== 'unknown-model' || point.dashes === 'none')).toEqual([]);
+  const idle = points.filter(point => point.title.includes('Unused'));
+  expect(idle.length).toBeGreaterThan(0);
+  expect(idle.filter(point => point.mark !== 'unused-model' || point.dashes !== 'none')).toEqual([]);
+  await expect(page.locator('[data-role=te-entry-note]')).toHaveText('○ not used');
 });
 
 test('model comparison: nine used and six unused cap the reference points and keep the ninth selectable', async ({ page }) => {
@@ -2333,7 +2341,11 @@ test('model comparison: nine used and six unused cap the reference points and ke
   await expect(page.locator('[data-role=te-model-count]')).toHaveText('用过 9 个');
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN', theme: 'day', reduceMotion: true, showAllModels: true })).toBe(true);
   await expect(chart.locator('.used-model, [data-role=te-selected-used-point]')).toHaveCount(9);
-  await expect(chart.locator('.unused-model')).toHaveCount(6);
+  // Five that a read tool offers and did not use; the one no tool offers is of unknown use, as other tool rows of this
+  // feed have no history read (#3217).
+  await expect(chart.locator('.unused-model')).toHaveCount(5);
+  await expect(chart.locator('.unknown-model')).toHaveCount(1);
+  await expect(chart.locator('[data-role=te-model-point]').filter({ hasText: outsideRoster.name }).locator('.unknown-model')).toHaveCount(1);
   await expect(chart.locator('[data-role=te-model-point]').filter({ hasText: outsideRoster.name })).toHaveCount(1);
   await expect(page.locator('[data-role=te-model-count]')).toHaveText('用过 9 个');
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN', theme: 'day', reduceMotion: true, showAllModels: false })).toBe(true);
@@ -3983,8 +3995,9 @@ for (const [input, cap] of [['otherModels', comparisons => { for (const scope of
     await expect(note).toHaveText('○ not used');
     expect(await read(cappedFeed(cap))).toEqual(complete);
     // Of the models left out, only the one the answers name is drawn.
-    await expect(chart.locator('g.answer[data-model-id="comparison-2"] circle.unused-model')).toHaveCount(1);
-    await expect(chart.locator('.unused-model')).toHaveCount(1);
+    await expect(chart.locator('g.answer[data-model-id="comparison-2"] circle.unknown-model')).toHaveCount(1);
+    await expect(chart.locator('.unknown-model')).toHaveCount(1);
+    await expect(chart.locator('.unused-model')).toHaveCount(0);
     await expect(note).toHaveCount(0);
     expect(await glassSays(page)).not.toMatch(/not used|unused/i);
     // Pointed at, it is compared without "not used"; pressed, it is lit and still not called that.

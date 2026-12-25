@@ -223,16 +223,16 @@ const mixed = () => {
     account: { subscriptionRef: ref, plan: { id: 'plus' } } }));
   return { data, rows };
 };
-const rendered = comparing => {
+const rendered = (comparing, { from = mixed(), locale = 'en', lit, showAll = false } = {}) => {
   // Names are measured on a canvas; without one the chart estimates their width.
   globalThis.document ??= { createElement: () => ({ getContext: () => null }) };
-  const { data, rows } = mixed();
+  const { data, rows } = from;
   const chartModels = modelKeys(data, rows, '30d', now, true, true, true, false, true);
-  const c = { preview: null, holdingDial: false, draggingDial: false, tapeHome: null, range: '30d', showAllModels: false,
+  const c = { preview: null, holdingDial: false, draggingDial: false, tapeHome: null, range: '30d', showAllModels: showAll,
     detected: [], modelComparison: comparing, chartModels, models: chartModels.filter(entry => !entry.unused),
-    appearance: { locale: 'en' }, text: id => id };
+    appearance: { locale }, text: id => id };
   const page = createModelsPage().render(c, { model: { data }, rows, selected: undefined, models: c.models, chartModels,
-    modelKey: c.models[0], preview: null, appearance: c.appearance, now, form: 'deck', range: '30d' });
+    modelKey: chartModels.find(entry => entry.model.id === lit) ?? c.models[0], preview: null, appearance: c.appearance, now, form: 'deck', range: '30d' });
   return { ...page, header: page.header('') };
 };
 
@@ -267,4 +267,42 @@ test('#3217: a read tool keeps its unused models, and one an unread tool offers 
   const marked = unreadUnknown(modelKeys(data, rows, '30d', now, true, true, true, false, true), data, rows, new Set());
   const unknown = Object.fromEntries(marked.filter(entry => entry.unused).map(entry => [entry.model.id, !!entry.useUnknown]));
   assert.deepEqual(unknown, { CodexIdle: false, Shared: true, ClaudeBetter: true, ClaudeCheaper: true });
+});
+
+/** The classes of each model's points on the chart, by model. */
+const marks = top => Object.fromEntries([...top.matchAll(/<title>([^<]*?) · [^<]*<\/title><circle class="([^"]*)"/g)]
+  .map(match => [match[1], match[2]]));
+const withIdle = () => {
+  const from = mixed();
+  from.data.details.publication.models.push(offeredModel('CodexIdle', 30, 1.5));
+  from.data.details.subscriptions[0].reportedModels.push('CodexIdle');
+  return from;
+};
+
+test('#3217: a point of unknown use has its own mark, lit or not, and only a model known unused has the ring', () => {
+  const resting = marks(rendered('', { from: withIdle(), showAll: true }).top);
+  assert.equal(resting.CodexIdle, 'unused-model');
+  assert.equal(resting.ClaudeBetter, 'unknown-model');
+  const { top, header } = rendered('', { from: withIdle(), lit: 'ClaudeBetter' });
+  assert.equal(marks(top).ClaudeBetter, 'unknown-model lit-model');
+  assert.match(header, /○ not used/);
+});
+
+test('#3217: the counter says "used" when a point of unknown use is drawn beside the used ones', () => {
+  const nine = () => {
+    const from = mixed();
+    const names = Array.from({ length: 9 }, (_, index) => 'Codex' + index);
+    from.data.details.publication.models = [...names.map((name, index) => offeredModel(name, 20 + index, 2 + index)),
+      ...from.data.details.publication.models.filter(model => model.id === 'ClaudeBetter')];
+    from.data.details.subscriptions[0].reportedModels = names;
+    from.data.details.subscriptions[1].reportedModels = ['ClaudeBetter'];
+    from.data.details.recentSessions = names.map((name, index) => ({
+      ...session(name, first, 'medium', '2026-11-04T12:00:00Z'), source: 'codex', sessionRef: 'a' + index, totalTokens: 10 }));
+    return from;
+  };
+  for (const [locale, words] of [['en', '9 used'], ['zh-CN', '用过 9 个']]) {
+    const { top, header } = rendered('', { from: nine(), locale });
+    assert.equal(marks(top).ClaudeBetter, 'unknown-model');
+    assert.match(header, new RegExp('data-role="te-model-count">' + words + '<'));
+  }
 });
