@@ -70,8 +70,6 @@ import QuartzCore
   public func detach() {
     parent?.removeChildWindow(self)
     orderOut(nil)
-    // A body that closed with a fade leaves the shadow at nothing; the next body placed here starts with all of it.
-    contentView?.layer?.opacity = 1
   }
 
   /// Fades with a body that fades inside its own panel.

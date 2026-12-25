@@ -2268,6 +2268,12 @@ struct DockHelpInteraction: Equatable {
         shadow.place(under: cardPanel, radius: Self.teCardRadius,
                      cast: .window(dark: Self.teWidgetIsDark(preferences.te.appearance, in: interactionView)))
         if opensDrawer { shadow.fade(to: 1, seconds: cardReducesMotion ? 0.15 : 0.18) }
+        else if let layer = shadow.contentView?.layer, layer.opacity != 1 {
+            // A closed drawer left the shadow faded out; a card placed without one, such as the reason card, has all of it.
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            layer.opacity = 1
+            CATransaction.commit()
+        }
     }
     private func orderOutDockPanel() {
         detachedShadow?.detach()
