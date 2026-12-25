@@ -149,6 +149,8 @@ import ModelPlanWire
                 let source = readRoute.flatMap { Self.localQuotaRoutes.contains($0) ? $0 : nil } ??
                     tool?.routes.first(where: Self.localQuotaRoutes.contains)
                 if tool?.block == .notSignedIn || ["login_expired", "not_signed_in", "http_401"].contains(fixCause) { status = "signed-out" }
+                // A paused row keeps its "failed" state, and with it "Try again" (#3001), whatever its last try said.
+                else if AlertSentence.notOpen(cause, tool: toolID) { status = "not-open" }
                 else if tool?.block == .unsupportedLogin || found?.source == .unavailable || found?.source == .readerDisabled ||
                             (!cause.isEmpty && found?.source == .stale) { status = "failed" }
                 else if reading { status = "reading" }
@@ -202,7 +204,7 @@ import ModelPlanWire
                            status: status, location: declared ? text("Manual reading", "手动填写") : localSource(toolID, route: source),
                            last: observed.map { TEDiagnosticsSection.readTime($0) } ?? "",
                            age: observed.map { CommunityObservationAge.cardText(observedAt: $0, now: Date(), english: language == .english) } ?? "",
-                           reason: cause, reasonLabel: label, activeRoute: activeRoute, localLocation: localLocation, metered: found?.payAsYouGo == true,
+                           reason: cause.isEmpty && tool?.block == .notSignedIn ? "not_signed_in" : cause, reasonLabel: label, activeRoute: activeRoute, localLocation: localLocation, metered: found?.payAsYouGo == true,
                            attached: attached, detected: tool?.detected == true, dismissed: isDismissed, hidden: isHidden, canChangeVisibility: canChangeVisibility,
                            isDeclared: declared, keyRefused: keyRefused, routes: routes, actions: actions, routeFacts: (controller.facts?.readerRoutes ?? []).filter { $0.scope.hasPrefix(toolID + ".") }.map { SettingsScopeConsentView.routeDiagnosticLine($0).value(language) })
             }

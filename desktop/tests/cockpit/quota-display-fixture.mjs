@@ -6,6 +6,10 @@ const MINUTE=60_000,HOUR=60*MINUTE,STALE=10*MINUTE;
 const ms=value=>value?Date.parse(value):NaN;
 const before=(at,value)=>!(ms(value)<=at); // an absent clock never passes
 
+/** The codes Go gives the class user_must_act (cli/internal/rows/mapping.go); q2-quota-display.test.mjs compares them. */
+export const USER_MUST_ACT=new Set(['login_expired','http_401','saved_key_refused','http_403','file_unreadable','file_linked','keychain_unset','keychain_denied',
+ 'keychain_canceled','keychain_not_found','keychain_unavailable','keychain_confirmation_needed']);
+
 // The headline (quota_headline.go).
 const PLAN_KEYS={session:['main','five_hour'],weekly:['main','weekly'],monthly:['main','monthly']};
 function cutMiddle(name){
@@ -39,6 +43,9 @@ function decide(row,account,forecasts,at){
  // A subscription's reading kept through a timeout is old, not failed, while the row is only stale.
  const timedOut=row.state==='stale'&&!!account.subscriptionRef&&account.valueState==='retained'&&account.lastFailure?.code==='timeout';
  const failed=!timedOut&&(['failed','needs_keychain','needs_action'].includes(row.state)||!!account.lastFailure&&account.lastFailure.code!=='ok');
+ // D943: with nothing for the user to do, a kept reading stays as an old one after any other failure too, but is not usable.
+ const cause=row.state!=='needs_keychain'&&account.lastFailure&&account.lastFailure.code!=='ok'?account.lastFailure.code:row.reason?.code;
+ const keptOld=failed&&!consent&&account.valueState==='retained'&&!USER_MUST_ACT.has(cause);
  const old=observed=>ms(observed)+STALE<=at,current=account.valueState==='current';
  const admitted=account.valueState==='retained'||!failed&&(row.state==='fresh'||row.state==='stale');
  const fresh=row.reason?.code!=='estimated'&&current&&before(at,account.freshUntil)&&!old(account.observedAt);
@@ -49,7 +56,7 @@ function decide(row,account,forecasts,at){
    shown:!consent&&admitted&&left!==null&&left!==undefined&&before(at,wire.displayUntil)};
   if(!w.shown)return {...w,left:Infinity,horizon:Infinity};
   const out=ms(forecast?.runsOutAt),reset=ms(wire.resetsAt);
-  w.state=failed?'failed':recentRetained&&!old(wire.observedAt)?'normal':
+  w.state=keptOld?'stale':failed?'failed':recentRetained&&!old(wire.observedAt)?'normal':
    !fresh||!wire.current||!(ms(wire.validUntil)>at)||old(wire.observedAt)?'stale':left<=0&&!full?'used_up':
    !full&&forecast?.basis!=='none'&&reset>at&&out>at&&out<reset?'runs_out':'normal';
   if(w.state==='runs_out')w.horizon=out;
@@ -65,10 +72,11 @@ function decide(row,account,forecasts,at){
  const balance=!consent&&before(at,account.credits?.displayUntil)?account.credits?.balance??null:null;
  const room=api?balance>0:plan.length>0&&hard.every(w=>w.left>0),payAsYouGo=api?room:plan.some(w=>w.full&&w.left<=0);
  const shown=windows.filter(w=>w.shown);
- const state=consent?'consent':failed?'failed':account.valueState==='none'||!shown.length&&balance===null?'none':!fresh&&!recentRetained?'stale':
+ const placeholder=account.route==='unknown'&&!!account.lastFailure;
+ const state=consent?'consent':keptOld&&(shown.length||balance!==null)?'stale':failed&&!keptOld&&(account.valueState!=='none'||placeholder)?'failed':account.valueState==='none'||!shown.length&&balance===null?'none':!fresh&&!recentRetained?'stale':
   api&&balance!==null&&!room?'used_up':limiting?.state??'normal';
  const age=at-ms(account.observedAt);
- const readingUsable=!['consent','failed','none'].includes(state)&&(fresh||age>=0&&age<=HOUR);
+ const readingUsable=!failed&&!['consent','none'].includes(state)&&(fresh||age>=0&&age<=HOUR);
  const short=w=>['session','daily'].includes(w.wire.role)||w.wire.role==='other'&&w.wire.durationSeconds!=null&&w.wire.durationSeconds<=86_400;
  const chosen=[true,false].map(group=>{
   const options=windows.filter(w=>short(w)===group),primary=options.filter(w=>w.plan).sort(rank)[0];

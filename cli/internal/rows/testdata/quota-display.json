@@ -8233,7 +8233,7 @@
    ]
   },
   {
-   "name": "after another failure the same reading reads as failed",
+   "name": "after another failure with nothing to do the same reading reads as old, and is not usable",
    "row": {
     "id": "zai",
     "kind": "",
@@ -8272,6 +8272,176 @@
     "freshUntil": "2026-12-15T09:00:00Z",
     "lastFailure": {
      "code": "network",
+     "at": "0001-01-01T00:00:00Z"
+    },
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 60,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": false,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": false,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [],
+   "display": [
+    {
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ],
+     "availabilityNotice": {
+      "priority": 2,
+      "heading": {
+       "en": "Quota availability is unknown",
+       "zh": "暂不清楚哪些订阅可用"
+      }
+     }
+    },
+    {
+     "from": "2026-12-15T10:00:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000030.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ],
+     "availabilityNotice": {
+      "priority": 2,
+      "heading": {
+       "en": "Quota availability is unknown",
+       "zh": "暂不清楚哪些订阅可用"
+      }
+     }
+    },
+    {
+     "from": "2026-12-18T08:00:00Z",
+     "state": "none",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": [],
+     "availabilityNotice": {
+      "priority": 2,
+      "heading": {
+       "en": "Quota availability is unknown",
+       "zh": "暂不清楚哪些订阅可用"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "after a refused key the same reading reads as failed",
+   "row": {
+    "id": "zai",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "stale",
+    "reason": {
+     "code": "stale_reading",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "api_key_api",
+    "subscriptionRef": "zai-subscription",
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "retained",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": {
+     "code": "http_401",
      "at": "0001-01-01T00:00:00Z"
     },
     "windows": [
@@ -8620,7 +8790,7 @@
    ]
   },
   {
-   "name": "a kept reading with no subscription reference reads as failed",
+   "name": "a kept reading with no subscription reference reads as old, and is not usable",
    "row": {
     "id": "claude",
     "kind": "",
@@ -8703,7 +8873,7 @@
    "forecasts": [],
    "display": [
     {
-     "state": "failed",
+     "state": "stale",
      "available": false,
      "payAsYouGo": false,
      "readingUsable": false,
@@ -8721,11 +8891,11 @@
      "windows": [
       {
        "id": "s",
-       "state": "failed"
+       "state": "stale"
       },
       {
        "id": "w",
-       "state": "failed"
+       "state": "stale"
       }
      ],
      "availabilityNotice": {
@@ -8738,7 +8908,7 @@
     },
     {
      "from": "2026-12-15T10:00:00Z",
-     "state": "failed",
+     "state": "stale",
      "available": false,
      "payAsYouGo": false,
      "readingUsable": false,
@@ -8756,7 +8926,7 @@
      "windows": [
       {
        "id": "w",
-       "state": "failed"
+       "state": "stale"
       }
      ],
      "availabilityNotice": {
@@ -8769,18 +8939,14 @@
     },
     {
      "from": "2026-12-18T08:00:00Z",
-     "state": "failed",
+     "state": "none",
      "available": false,
      "payAsYouGo": false,
      "readingUsable": false,
      "order": "000000000000000000.00",
      "cells": [
-      {
-       "windowId": "s"
-      },
-      {
-       "windowId": "w"
-      }
+      {},
+      {}
      ],
      "windows": [],
      "availabilityNotice": {

@@ -138,6 +138,7 @@ type Account struct {
 	WidgetRefill *WidgetRefill `json:"widgetRefill,omitempty" null:"forbidden"`
 
 	expiredQuotaReading bool `json:"-"` // The builder discarded a quota value at its display deadline.
+	keepsPlace          bool `json:"-"` // The placeholder of a subscription that was read before and needs the user (D943).
 }
 
 // WidgetRefill identifies a confirmed new reading for one quota window. Consumers

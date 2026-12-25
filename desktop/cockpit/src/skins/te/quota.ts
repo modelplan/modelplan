@@ -3,7 +3,7 @@ import { displayEffort, observedModelName } from '../../../shared/runtime/model-
 import type { WireAccount, WireCockpitData, WireCockpitEffortLadder, WireCockpitPublicationModel, WireCockpitUsageScopedModel,
   WireQuotaDisplay, WireRow, WireWindow } from '../../../generated/wire.js';
 import { teMonth } from '../../strings/te/quota.js';
-import { cockpitMembers, hidesExactly, memberOrder, unavailableZCodeMember } from '../../members.js';
+import { cockpitMembers, hidesExactly, isHiddenTool, memberOrder, unavailableMember } from '../../members.js';
 import { historyRunningUntil } from '../../session-activity.js';
 import { beforeDisplayDeadline, forecastPace, runOutMinutes, scopedWindow, withoutExpiredCredits } from '../../prototype-data-adapter.js';
 import { memberModelList } from '../../plan-models.js';
@@ -126,16 +126,23 @@ function planDisplay(display: WireQuotaDisplay, windows: readonly QuotaWindow[])
     availabilityNotice: available && !display.available ? undefined : display.availabilityNotice };
 }
 
+/** The account's last read failed. The wire also carries the code "ok" for a read that did not. */
+export const lastReadFailed = (account: WireAccount | undefined): boolean => (account?.lastFailure?.code ?? 'ok') !== 'ok';
+
 export function quotaRows(data: WireCockpitData, now: number, managedSubscriptions = false): QuotaRow[] {
-  const rows = cockpitMembers(data).map(({ key, row, account }) => quotaRow(data, key, row, account, now));
+  // D943: once a kept reading runs out after a failed read there is no number to show, so the place goes with it.
+  const rows = cockpitMembers(data).map(({ key, row, account }) => quotaRow(data, key, row, account, now))
+    .filter(({ row, account, display }) => !(display.state === 'none' && account?.quotaDisplay?.length &&
+      (lastReadFailed(account) || ['failed', 'needs_action', 'needs_keychain'].includes(row.state))));
   // The host's widget catalogue is the membership boundary. Pending tools belong in Subscriptions.
   if (managedSubscriptions) return rows.filter(({ row, account, consent, failed }) => {
+    if (account !== undefined && unavailableMember(account)) return true;
     if (consent || row.state === 'unsupported') return false;
     const hasReading = account?.valueState === 'current' || account?.valueState === 'retained';
     if (row.state === 'off') return row.reason.code === 'ok' && hasReading;
-    return !failed || hasReading || (account !== undefined && unavailableZCodeMember(row, account));
+    return !failed || hasReading;
   });
-  const consentRows = data.projection.rows.filter(row => quotaDisplay(row, undefined, now).state === 'consent' && !rows.some(member => member.row === row));
+  const consentRows = data.projection.rows.filter(row => !isHiddenTool(row.id) && quotaDisplay(row, undefined, now).state === 'consent' && !rows.some(member => member.row === row));
   const order = memberOrder();
   const positions = new Map(data.projection.rows.map((row, index) => [row.id, index]));
   const rank = (row: QuotaRow) => {
@@ -230,11 +237,6 @@ export const quotaCells = (row: QuotaRow) => ({
 /** A column of plan readings (0: the short one, 1: the long one) is titled only when one of these rows has a reading in it. */
 export const columnRead = (rows: readonly QuotaRow[], index: number, cells = displayCells) => rows.some(row =>
   !row.consent && row.account?.kind !== 'api' && (cells(row)[index]?.remaining ?? null) !== null);
-
-/** An all-failed conclusion can refer to grey readings only if one is still displayed. */
-export function hasRetainedQuota(rows: readonly QuotaRow[]): boolean {
-  return rows.some(row => row.account?.valueState === 'retained' && row.windows.some(window => window.remaining !== null));
-}
 
 /** A reading that still carries conclusions: not waiting, failed or old, and not a kept one. */
 export const readingCurrent = (row: QuotaRow): boolean =>

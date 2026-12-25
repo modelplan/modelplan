@@ -1229,7 +1229,11 @@ func applyNative(r *Report, p Paths, now time.Time) {
 		r.ZaiSubscriptionEstablished = !pending && len(zaiMembership(p.Cache, s, admission.State())) != 0
 	}
 	if r.ZaiSubscriptionEstablished {
-		r.Established = map[string]rows.Established{"zai": {SubscriptionRef: zaiEstablishedRef(p, s, now)}}
+		established := rows.Established{}
+		if ref := zaiEstablishedRef(p, s, now); ref != nil {
+			established.SubscriptionRefs = []string{*ref}
+		}
+		r.Established = map[string]rows.Established{"zai": established}
 	}
 	by := map[string]codexbarEntry{}
 	if s != nil {
@@ -1299,7 +1303,8 @@ func applyNative(r *Report, p Paths, now time.Time) {
 				Windows: append([]Window(nil), e.Windows...), Via: "native", Subscription: e.binding("api-key"),
 				ReportedModels: e.ReportedModels, RevisionWindows: revisionWindows, retained: true, Credits: bal, sourceDetail: nativeSourceDetail(x.Provider, e)}
 			r.Accounts = append(r.Accounts, account)
-		case !now.Before(e.ObservedAt.Add(nativeKeep)) && len(e.Windows) == 0 || e.ObservedAt.After(now.Add(5*time.Minute)):
+		case !now.Before(e.ObservedAt.Add(nativeKeep)) && len(e.Windows) == 0 && (e.Status == "ok" || e.ErrorCode == "") || e.ObservedAt.After(now.Add(5*time.Minute)):
+			// A failed read keeps its own cause however old the reading before it is: the cause decides the place (D943).
 			st.Status, st.Reason = "stale", quotaKeepReason()
 		case (e.Status == toolcli.RuntimeMissing || strings.HasPrefix(e.Error, toolcli.RuntimeMissing+":")) && (!stabilityReader(x.Provider) || len(e.Windows) == 0):
 			st.Status, st.Reason = toolcli.RuntimeMissing, toolcli.RuntimeNextStep

@@ -45,3 +45,12 @@ test('#3206: an overage with nothing left is used up, not lasting to its reset',
  const [first]=quotaTimeline(base.row,{...base.account,windows:[window]},forecasts,now);
  assert.deepEqual(first.headline?.text,{en:'Premium used up',zh:'Premium已用完'});
 });
+
+test('#3206: when the one reading failed, the Deck says that nothing can be read, not the kept headline',()=>{
+ const row=perModel();
+ const kept={...row,stale:true,failed:false,account:{...row.account,valueState:'retained',lastFailure:{code:'network'}},
+  display:{...row.display,state:'stale',readingUsable:false,available:false}};
+ const html=conclusions(page(kept,false),undefined,[kept],now,false);
+ assert.match(html,/Nothing can be read now/);
+ assert.doesNotMatch(html,/Pro 20% left/);
+});
