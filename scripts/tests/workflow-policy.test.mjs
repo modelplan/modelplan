@@ -2063,16 +2063,16 @@ function releaseWorld(t) {
   // (tested in test_update_publish.py): they record their arguments and answer as told.
   const bin = path.join(dir, "bin"), log = path.join(dir, "calls"), out = path.join(dir, "out");
   fs.mkdirSync(bin);
-  for (const tool of ["node", "python3"]) fs.writeFileSync(path.join(bin, tool), `#!/bin/sh\necho "${tool} $*" >> "${log}"\nexit "$${tool.toUpperCase()}_STATUS"\n`, { mode: 0o755 });
+  for (const tool of ["node", "python3"]) fs.writeFileSync(path.join(bin, tool), `#!/bin/sh\necho "${tool} $*" >> "${log}"\ncase "$1" in scripts/train/candidate-routes.mjs) exit "$ROUTES_STATUS";; esac\nexit "$${tool.toUpperCase()}_STATUS"\n`, { mode: 0o755 });
   const { doc } = parseWorkflowYaml(fs.readFileSync(MACOS_RELEASE_PATH, "utf8"));
   // The candidate job's run steps in order, with their own env bindings, until one fails, as the runner does.
-  const candidate = (sha, { head = three.merge, proof = 0, higher = 0, ownerTest = false, channel = "beta" } = {}) => {
+  const candidate = (sha, { head = three.merge, proof = 0, routes = 0, higher = 0, ownerTest = false, channel = "beta" } = {}) => {
     const value = { "${{ inputs.expected_sha }}": sha, "${{ inputs.channel }}": channel, "${{ inputs.owner_test }}": String(ownerTest), "${{ github.token }}": "synthetic", "${{ vars.MAC_POOL_INVENTORY }}": "on" };
     fs.writeFileSync(log, ""); fs.writeFileSync(out, "");
     let result = null, text = "";
     for (const step of doc.jobs.candidate.steps.filter((s) => s.run)) {
       const bound = Object.fromEntries(Object.entries(step.env ?? {}).map(([k, v]) => { assert.ok(v in value, v); return [k, value[v]]; }));
-      result = spawnSync("bash", ["-e", "-c", step.run], { cwd: dir, encoding: "utf8", env: { ...env, PATH: bin + ":" + env.PATH, NODE_STATUS: String(proof), PYTHON3_STATUS: String(higher), GITHUB_SHA: head, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: path.join(dir, "summary"), ...bound } });
+      result = spawnSync("bash", ["-e", "-c", step.run], { cwd: dir, encoding: "utf8", env: { ...env, PATH: bin + ":" + env.PATH, NODE_STATUS: String(proof), ROUTES_STATUS: String(routes), PYTHON3_STATUS: String(higher), GITHUB_SHA: head, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: path.join(dir, "summary"), ...bound } });
       text += result.stdout + result.stderr;
       if (result.status !== 0) break;
     }
@@ -2092,6 +2092,7 @@ test("#3059: a proven main commit behind the head is accepted and handed on; so 
     assert.equal(r.output, `sha=${merge}\n`);
     // The proof and the build number are those of the accepted commit, not of the head.
     assert.deepEqual(r.calls, [`node scripts/train/train.mjs verify --sha ${merge}`,
+      `node scripts/train/candidate-routes.mjs --sha ${merge}`,
       `python3 desktop/native/tools/distribution/update_publish.py check-build --build ${git("rev-list", "--count", merge)} --channel beta`]);
   }
   assert.ok(Number(git("rev-list", "--count", one.merge)) < Number(git("rev-list", "--count", three.merge)));
@@ -2125,6 +2126,21 @@ test("#3059: a main commit without full train proof is refused", { skip: !HAVE_Y
     assert.ok(!r.ok);
     assert.match(r.text, new RegExp(`::error::${merge} has no full train proof`));
     assert.deepEqual([r.calls.length, r.output], [1, ""]);
+  }
+});
+
+test("#3147: an unproven required route refuses a candidate on either channel, never an owner test build", { skip: !HAVE_YAML }, (t) => {
+  const { candidate, one } = releaseWorld(t);
+  for (const channel of ["beta", "stable"]) {
+    const r = candidate(one.merge, { routes: 1, channel });
+    assert.ok(!r.ok, channel);
+    assert.match(r.text, new RegExp(`::error::${one.merge} is no release candidate: a required subscription route has no proof`));
+    assert.deepEqual([r.calls.at(-1), r.output], [`node scripts/train/candidate-routes.mjs --sha ${one.merge}`, ""]);
+  }
+  for (const routes of [0, 1]) {
+    const owner = candidate(one.merge, { routes, ownerTest: true });
+    assert.ok(owner.ok, owner.text);
+    assert.equal(owner.output, `sha=${one.merge}\n`);
   }
 });
 

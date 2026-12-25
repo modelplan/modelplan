@@ -18,6 +18,7 @@ import { classifyOutcome, readOutcomes } from "../train/outcomes.mjs";
 import { evidence, RED_POLICY } from "../train/red.mjs";
 import { SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE, SHARED_MAC_LEGS, sharedMacMembers, stem } from "../train/shared-mac.mjs";
 import { reconcileTrain } from "../merge-gates/post-merge.mjs";
+import { candidateRoutes, JOURNEY_ACTION, JOURNEY_LEG, REGISTRY } from "../train/candidate-routes.mjs";
 
 const sha = (c) => c.repeat(40).slice(0, 40);
 const A = sha("a"), B = sha("b"), C = sha("c"), D = sha("d"), G0 = sha("0");
@@ -1613,4 +1614,61 @@ test("#2756: the last job is behind every other job, no job or leg depends on it
   assert.equal(job.steps.length, 1);
   assert.equal(job.steps[0].uses, undefined, "no checkout and no action");
   assert.doesNotMatch(job.steps[0].run, /node |scripts\/|git /);
+});
+
+// --- #3147: a release candidate needs every required route proven at its commit ------------------------------------------
+const ACTION = fs.readFileSync(new URL("../../" + JOURNEY_ACTION, import.meta.url), "utf8");
+const route = (id, over = {}) => ({ id, candidate: { required: true }, journey: { cases: [{ fixture: id }] }, ...over });
+const LEFT_OUT = route("c.history", { candidate: { required: false, reason: "no quota window" }, journey: { reason: "no card" } });
+const NO_CASE = { journey: { reason: "Needs an invented answer." } };
+// The routes at the candidate's commit A and on main, and what the train at A recorded.
+async function routesAt({ candidate = [route("a.login"), route("b.key"), LEFT_OUT], main = candidate, records = sharedJobs, over = {}, action = ACTION }) {
+  const r = run(A, over);
+  const gh = { all: async (path) => (/\/workflows\//.test(path) ? [r] : records(r)), get: async () => { throw new Error("HTTP 404"); } };
+  const show = (sha, path) => { assert.equal(sha, A); return { [REGISTRY]: JSON.stringify({ routes: candidate }), [JOURNEY_ACTION]: action }[path]; };
+  return candidateRoutes({ gh, git: { tree: () => null }, show, main: { routes: main }, sha: A });
+}
+
+test("#3147: a candidate passes when every required route has a case and the journeys ran green at its commit", async () => {
+  assert.deepEqual(await routesAt({}), { required: ["a.login", "b.key"], problems: [] });
+});
+
+test("#3147: each required route without a case is named, whatever the train proved", async () => {
+  const candidate = [route("a.login"), route("b.key", NO_CASE), route("d.empty", { journey: { cases: [] } }), route("e.unnamed", { journey: { cases: [{}] } }), LEFT_OUT];
+  assert.deepEqual((await routesAt({ candidate })).problems, ["b.key: no journey case", "d.empty: no journey case", "e.unnamed: no journey case"]);
+});
+
+test("#3147: only required: false with a reason leaves a route out", async () => {
+  for (const mark of [undefined, {}, { required: false }, { required: false, reason: " " }, { required: "false", reason: "text" }]) {
+    assert.deepEqual((await routesAt({ candidate: [route("a.login"), route("b.key", { ...NO_CASE, candidate: mark })] })).problems, ["b.key: no journey case"], JSON.stringify(mark));
+  }
+  assert.deepEqual((await routesAt({ candidate: [LEFT_OUT] })).problems, ["the registry requires no route"]);
+});
+
+test("#3147: main decides what is required, the candidate's own registry what ran", async () => {
+  const main = [route("a.login"), route("b.key"), route("n.new")];
+  assert.deepEqual((await routesAt({ candidate: [route("a.login"), route("b.key", { ...NO_CASE, candidate: LEFT_OUT.candidate }), route("g.gone", NO_CASE)], main })).problems,
+    ["b.key: no journey case", "g.gone: no journey case", "n.new: not in the candidate's registry"]);
+});
+
+test("#3147: a journey step that did not run green at the commit proves no route", async () => {
+  const change = (edit) => (r) => sharedJobs(r).map((j) => (j.name === SHARED_MAC_CHECKS ? edit(j, j.steps.findIndex((s) => s.name === SHARED_MAC_LEGS[JOURNEY_LEG].step)) : j));
+  const step = (conclusion) => change((j, i) => ({ ...j, steps: j.steps.with(i, { ...j.steps[i], conclusion }) }));
+  const cases = {
+    "skipped step": { records: step("skipped"), why: /did not pass: skipped/ },
+    "cancelled step": { records: step("cancelled"), why: /did not pass: cancelled/ },
+    "failed step": { records: (r) => sharedJobs(r, { fail: JOURNEY_LEG }), why: /did not pass: failure/ },
+    "missing step": { records: (r) => sharedJobs(r, { omit: JOURNEY_LEG }), why: /did not pass: skipped/ },
+    "no job": { records: (r) => sharedJobs(r).filter((j) => j.name !== SHARED_MAC_CHECKS), why: /did not pass: no job/ },
+    "another commit": { records: change((j) => ({ ...j, head_sha: B })), why: /did not pass: ran at/ },
+    "running train": { over: { status: "in_progress", conclusion: null }, why: /did not run: train run \d+ is in_progress/ },
+    "no train": { over: { head_branch: "topic" }, why: /did not run: not a main train run/ },
+    "a step without its check": { action: ACTION.replace(/^.*D726ReaderRouteJourneys testD726_.*$/m, ""), why: /does not check that the journeys ran/ },
+    "a commented check": { action: ACTION.replace(/^( *)(grep.*D726ReaderRouteJourneys testD726_)/m, "$1# $2"), why: /does not check that the journeys ran/ },
+  };
+  for (const [name, { why, ...world }] of Object.entries(cases)) {
+    const { problems } = await routesAt(world);
+    assert.deepEqual(problems.map((p) => p.split(":")[0]), ["a.login", "b.key"], name);
+    for (const p of problems) assert.match(p, why, name);
+  }
 });
