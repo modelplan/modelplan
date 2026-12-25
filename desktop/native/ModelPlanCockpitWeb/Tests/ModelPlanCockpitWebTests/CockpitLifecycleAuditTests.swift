@@ -539,30 +539,33 @@ import ModelPlanWire
     XCTAssertEqual(window.level, .normal, "a cold detached reopen does not float over other apps")
   }
 
-  /// Finding 4 (P2): the strip takes first responder on mouse-down; after the drag ends or is cancelled the page has
-  /// the keyboard again, so Esc reaches the page instead of the finished drag.
-  func testTheKeyboardReturnsToThePageAfterATitleDrag() throws {
+  /// Finding 4 (P2), #3302: the keyboard stays with the page before, during and after a drag, so Esc and the page's keys
+  /// always reach it; only while the button is held is Esc the drag's, and it puts the window back.
+  func testADragLeavesTheKeyboardWithThePage() throws {
     let page = try page(try bundle(), reduceMotion: true, icon: try menuBarIcon())
     page.prewarm(); detachSyntheticLoad(page)
     defer { page.discard() }
     let window = try XCTUnwrap(page.window)
     let web = try XCTUnwrap(page.verificationWebView)
     web.isHidden = false // a ready page shows its web view
-    let strip = try XCTUnwrap(page.verificationDragRegion as? CockpitTitleDrag)
+    XCTAssertTrue(window.makeFirstResponder(web))
+    let area = try XCTUnwrap(page.verificationDragRegion as? CockpitWindowDragArea)
     func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
-      try XCTUnwrap(NSEvent.mouseEvent(with: type, location: CGPoint(x: strip.frame.midX, y: strip.frame.midY), modifierFlags: [], timestamp: 0,
+      try XCTUnwrap(NSEvent.mouseEvent(with: type, location: CGPoint(x: area.frame.midX, y: area.frame.midY), modifierFlags: [], timestamp: 0,
         windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
     }
     func pageHasKeyboard() -> Bool { (window.firstResponder as? NSView)?.isDescendant(of: web) == true }
-    strip.mouseDown(with: try mouse(.leftMouseDown))
-    XCTAssertTrue(window.firstResponder === strip, "the strip holds the keyboard while it drags")
-    strip.mouseUp(with: try mouse(.leftMouseUp))
-    XCTAssertTrue(pageHasKeyboard(), "a finished drag gives the keyboard back to the page")
-    strip.mouseDown(with: try mouse(.leftMouseDown))
     let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
       context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
-    strip.keyDown(with: escape)
-    XCTAssertTrue(pageHasKeyboard(), "a cancelled drag gives it back too")
+    area.mouseDown(with: try mouse(.leftMouseDown))
+    XCTAssertTrue(pageHasKeyboard(), "a press takes no keyboard")
+    area.mouseUp(with: try mouse(.leftMouseUp))
+    XCTAssertTrue(pageHasKeyboard(), "nor does a finished drag")
+    area.mouseDown(with: try mouse(.leftMouseDown))
+    XCTAssertTrue(area.isDragging)
+    window.sendEvent(escape)
+    XCTAssertFalse(area.isDragging, "Esc ends the drag")
+    XCTAssertTrue(pageHasKeyboard(), "nor does a cancelled one")
     XCTAssertEqual(failures, [])
   }
 
