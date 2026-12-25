@@ -1066,10 +1066,15 @@ type roundReading struct {
 
 // received records what the read brought back. stopped: the consent change refused a dispatch, so the
 // error is not the provider's. Typed collectors return a failure without a code
-// when consent stops a read after dispatch. Their provider floors still apply.
+// when consent stops a read after dispatch. Their provider floors still apply,
+// except where the collector says how the discarded read ended.
 func (r *roundReading) received(ctx context.Context, e codexbarEntry, now time.Time, stopped bool) {
 	attempt := currentReaderAttempt(ctx)
 	r.end.serverWait = e.ErrorCode == "http_429" || attempt != nil && attempt.serverUntil.After(now)
+	if e.discarded != nil {
+		r.end.serverWait, r.end.failed = r.end.serverWait || e.discarded.serverWait, e.discarded.failed
+		return
+	}
 	stopped = stopped || e.ErrorCode != "" && errors.Is(ctx.Err(), context.Canceled) // a withdrawal cancels the read in flight
 	r.end.failed = e.Status != "ok" && e.ErrorCode != "consent_required" && !stopped
 }
@@ -1948,7 +1953,7 @@ func zcodeGenerationRetryAt(p Paths) (time.Time, bool) {
 	if s.Good == nil || attempted == "" || attempted == readerGenerationID(g.Generation) {
 		return time.Time{}, false
 	}
-	return s.AttemptAt.Add(zcodeGenerationRetryFloor).UTC(), true
+	return s.lastAttempt(p.Cache).Add(zcodeGenerationRetryFloor).UTC(), true
 }
 
 // zaiEstablishedRef (b8-owner-61 (1)): the verified reference of GLM's last reading, when it is still

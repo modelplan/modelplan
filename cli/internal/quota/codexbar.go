@@ -383,6 +383,8 @@ type codexbarEntry struct {
 	zcodeGeneration string
 	zcodeAccount    string // D632: the keyed account stamp the sign-in read resolved; never stored
 	zcodeMismatch   bool
+	// In memory only: how a read ended that a typed collector dropped on a consent change (zaiconfig_state.go).
+	discarded *readingEnd
 
 	Admission *consent.CaptureStamp `json:"admission,omitempty"`
 	// ReadingGeneration: keyed consent reading generation of a native reading (macrevb-1356-3).
