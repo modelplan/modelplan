@@ -76,6 +76,9 @@ One place per fact (#3052), each public standard once. The gate says what holds 
   automatic revert.
 - In the state tables a row that is right has no `code_differs` key at all: delete the key, do not set it to null.
   `scripts/approved-target.mjs` accepts the deletion, not a null.
+- A mark and the row's expected failure in its state spec go together. A mark without one, and an expected failure on a row without
+  the key, fail the unit test `desktop/tests/cockpit/unit/state-table-marks.test.mjs`. So a pull request that repairs a difference
+  deletes the key and the expected failure, and neither goes alone. `widget.json`, whose checks are native tests, is not judged.
 - A pull request that changes only these names its decision issue in the body, and the reviewer App compares the two. It needs no Mac
   job, capture or design round, and no `Decisions:` or `Supersedes:` line for what a table records (a removed decision test still does).
 - The void list above goes when its last reader is gone.

@@ -248,10 +248,10 @@ lacks or shares with the GUI Mac's session.
 
 ## Main train (D587 WP2)
 
-The protected-main `train-cadence.yml` dispatches `train.yml` if main has moved since the last train request. A
-successful `ci` run of a push to main starts it, and so does 17 minutes past every third UTC hour, because GitHub
-schedule delivery is unreliable (#2481, #2804). It can also be started manually. Every start reads main's current head.
-The train runs every leg on one commit at a time. Only main's protected ref joins the serialized train group.
+The protected-main `train-cadence.yml` dispatches `train.yml` if main has moved since the last train request. The
+`ci` run of a push to main starts it (that run skips every job while the train is on, #3336), and so does 17 minutes
+past every third UTC hour, because GitHub schedule delivery is unreliable (#2481, #2804). It can also be started
+manually. Every start reads main's current head. The train runs every leg on one commit at a time. Only main's protected ref joins the serialized train group.
 
 One admission rule (`recentTrain` in `scripts/train/cadence.mjs`) holds for every trigger and for a candidate
 reservation: no new train within three hours of the last one. A waiting request counts from when it was made, and a
@@ -300,6 +300,13 @@ only the macOS legs still assigned to it. The `universal-helper` workflow always
 supplies the pinned credential helper from a wholly green run. `post-merge-hosted.yml` reads the finished trains (with the
 train off: the push runs) and keeps one `post-merge-red` issue for these legs, plus `native-headless`, `transport` and
 `sequences`. A leg that ran on an owner Mac after hosted misses (D857, below) is read from that job.
+
+A merge group tests exactly the commit that lands, so a push to main starts no second test run (#3336). The Linux jobs
+of the workflows the merge group runs follow the same switch as the macOS legs: while the train is on, a push runs none
+of them. `repo-checks` is still to be decided in #3336. `u11-cockpit`, `official-visuals`, `transport-fuzz`,
+`u11a-aggregate` and `u14-harness` have no push trigger at all. `queue-parity.test.mjs` lists each push trigger that
+stays, with its reason. A commit that reaches main without the queue is seen in GitHub's activity list of `main`
+(`activity_type`), watched by the coordinator.
 
 The pinned `trusted-mac.yml` admits only `train.yml@refs/heads/main` on a protected
 ref for this (`TRAIN_MAC_CLAUSE` in `scripts/workflow-policy.mjs`), and each train leg's first step compares caller and
@@ -669,8 +676,9 @@ trusted `VISUAL-ACCEPT @ <head sha>` comment accepts that head.
 
 ### Every entry's own legs gate the head (gate-hole-1203)
 
-The ruleset's HEADGREEN grouping merges the whole batch as soon as the head commit's required `modelplan-gates` status is
-green; it never looks at the statuses of the entries below it. Each later entry's queue run is scoped against the previous
+The ruleset's grouping is ALLGREEN: the required `modelplan-gates` status must be green on every entry's queue commit.
+The rule below was written under HEADGREEN, which merged the whole batch on the head's status alone, and it stays: the
+head's status does not rest on the grouping setting. Each later entry's queue run is scoped against the previous
 entry (`merge_group.base_sha`), so the head's own runs only cover its own PR. On 2026-12-02 modelplan/modelplan#1394 sat
 below #1414 and #1430 with `cockpit-spi-tests` and `gui-defer` failed and `native-headless` cancelled, the head was green,
 and the batch merged. `evaluateGroup` now also judges every earlier entry's queue commit (`members`: its runs, jobs and GUI
@@ -685,9 +693,9 @@ Invariant: no merge with a failed or cancelled required leg.
 
 ### GUI leg for the group tail only (D488)
 
-The queue builds up to four groups at once (HEADGREEN), and each group commit contains every
+The queue builds up to four groups at once (ALLGREEN), and each group commit contains every
 group before it. Every group used to start its own GUI leg on the one GUI Mac, so the tail,
-whose result is the one that merges the batch, waited about 20 minutes behind each earlier
+whose run covers the whole batch, waited about 20 minutes behind each earlier
 entry. On 2026-11-28 one batch at 09:32Z took five GUI runs when one was needed.
 
 In a `merge_group` run that needs the GUI share, `desktop.yml`'s `gui-defer` job

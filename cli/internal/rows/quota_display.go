@@ -335,6 +335,7 @@ func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDi
 	expired := plan == 0 && expiredPlan ||
 		plan > 0 && out.State == QuotaStateStale && !out.ReadingUsable && a.ObservedAt != nil && at.Sub(*a.ObservedAt) > RetainedAvailability
 	out.AvailabilityNotice = quotaAvailabilityNotice(out, expired && !failed)
+	out.Headline = quotaHeadline(windows, a.ValueState == ValueStateCurrent, at)
 	out.Order = quotaOrder(out.PayAsYouGo, api, horizon, strength)
 	return out
 }

@@ -338,15 +338,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -623,15 +623,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -820,15 +820,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -1016,15 +1016,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -1069,12 +1069,12 @@
             }
           },
           "sentence": {
-            "en": "ZCode / GLM weekly runs out ~Thu 15:30",
-            "zh": "ZCode / GLM 周额约 四 15:30 用完"
+            "en": "At this pace, ZCode / GLM weekly runs out ~Thu 15:30",
+            "zh": "按当前速度，ZCode / GLM 每周额度约 四 15:30 用完"
           },
           "note": {
-            "en": "(at current pace)",
-            "zh": "（按当前速度）"
+            "en": "",
+            "zh": ""
           },
           "rows": [
             {
@@ -1193,7 +1193,7 @@
               },
               "plan": {
                 "en": "Pro 100 · res. 1",
-                "zh": "Pro 100 · 储备 1"
+                "zh": "Pro 100 · 可重置 1"
               },
               "label": {
                 "en": "7d",
@@ -1352,8 +1352,8 @@
               },
               "peak": false,
               "spoken": {
-                "en": "ZCode / GLM, weekly quota 56% left, runs out in 2d 5h, Return opens the Deck on it",
-                "zh": "ZCode / GLM，周额度剩 56%，预计 2天5时后用完，按回车打开完整面板并选中"
+                "en": "ZCode / GLM, weekly quota 56% left, at this pace runs out in 2d 5h, Return opens the Deck on it",
+                "zh": "ZCode / GLM，周额度剩 56%，按当前速度约 2天5时后用完，按回车打开完整面板并选中"
               },
               "lane": {
                 "bands": [
@@ -1626,7 +1626,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -1779,8 +1779,8 @@
               },
               "peak": false,
               "spoken": {
-                "en": "ZCode / GLM, weekly quota 56% left, runs out in 2d 5h",
-                "zh": "ZCode / GLM，周额度剩 56%，预计 2天5时后用完"
+                "en": "ZCode / GLM, weekly quota 56% left, at this pace runs out in 2d 5h",
+                "zh": "ZCode / GLM，周额度剩 56%，按当前速度约 2天5时后用完"
               }
             },
             {
@@ -2192,15 +2192,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -2265,7 +2265,7 @@
               },
               "plan": {
                 "en": "Pro 100 · res. 1",
-                "zh": "Pro 100 · 储备 1"
+                "zh": "Pro 100 · 可重置 1"
               },
               "label": {
                 "en": "mo",
@@ -2602,7 +2602,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -2950,15 +2950,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -3239,15 +3239,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -3386,15 +3386,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -3575,7 +3575,7 @@
               },
               "plan": {
                 "en": "Pro 100 · res. 1",
-                "zh": "Pro 100 · 储备 1"
+                "zh": "Pro 100 · 可重置 1"
               },
               "label": {
                 "en": "7d",
@@ -3920,7 +3920,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -4107,15 +4107,15 @@
             "reason": {
               "code": "stale_reading",
               "text": {
-                "en": "A retained reading is shown",
-                "zh": "正在显示保留的旧读数"
+                "en": "Showing the last reading",
+                "zh": "显示的是上次读到的数"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             },
             "accounts": [
@@ -4299,15 +4299,15 @@
             "reason": {
               "code": "stale_reading",
               "text": {
-                "en": "A retained reading is shown",
-                "zh": "正在显示保留的旧读数"
+                "en": "Showing the last reading",
+                "zh": "显示的是上次读到的数"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             },
             "accounts": [
@@ -4838,7 +4838,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -5330,7 +5330,7 @@
         "widget": {
           "state": "empty",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -5419,14 +5419,14 @@
               "code": "not_read_yet",
               "text": {
                 "en": "Waiting for the first reading",
-                "zh": "等待首次读取"
+                "zh": "还没读过"
               }
             },
             "nextStep": {
               "action": "none",
               "text": {
-                "en": "Wait for the next available reading",
-                "zh": "等待下一次可用读数"
+                "en": "Wait for the next reading",
+                "zh": "等下一次读取"
               }
             },
             "accounts": [
@@ -5495,14 +5495,14 @@
               "code": "not_read_yet",
               "text": {
                 "en": "Waiting for the first reading",
-                "zh": "等待首次读取"
+                "zh": "还没读过"
               }
             },
             "nextStep": {
               "action": "none",
               "text": {
-                "en": "Wait for the next available reading",
-                "zh": "等待下一次可用读数"
+                "en": "Wait for the next reading",
+                "zh": "等下一次读取"
               }
             },
             "accounts": [
@@ -5559,7 +5559,7 @@
             "code": "not_read_yet",
             "text": {
               "en": "Waiting for the first reading",
-              "zh": "等待首次读取"
+              "zh": "还没读过"
             }
           },
           "text": {
@@ -5606,7 +5606,7 @@
         "widget": {
           "state": "loading",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -5820,7 +5820,7 @@
         "widget": {
           "state": "empty",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -6147,15 +6147,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -6404,15 +6404,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -6769,7 +6769,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -7149,15 +7149,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -7434,15 +7434,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -7630,15 +7630,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -7826,15 +7826,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -8023,15 +8023,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -8219,15 +8219,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -8415,15 +8415,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -8534,15 +8534,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -8587,12 +8587,12 @@
             }
           },
           "sentence": {
-            "en": "ZCode / GLM weekly runs out ~Thu 15:30",
-            "zh": "ZCode / GLM 周额约 四 15:30 用完"
+            "en": "At this pace, ZCode / GLM weekly runs out ~Thu 15:30",
+            "zh": "按当前速度，ZCode / GLM 每周额度约 四 15:30 用完"
           },
           "note": {
-            "en": "(at current pace)",
-            "zh": "（按当前速度）"
+            "en": "",
+            "zh": ""
           },
           "rows": [
             {
@@ -8711,7 +8711,7 @@
               },
               "plan": {
                 "en": "Pro 100 · res. 1",
-                "zh": "Pro 100 · 储备 1"
+                "zh": "Pro 100 · 可重置 1"
               },
               "label": {
                 "en": "7d",
@@ -9029,8 +9029,8 @@
               },
               "peak": false,
               "spoken": {
-                "en": "ZCode / GLM, weekly quota 56% left, runs out in 2d 5h, Return opens the Deck on it",
-                "zh": "ZCode / GLM，周额度剩 56%，预计 2天5时后用完，按回车打开完整面板并选中"
+                "en": "ZCode / GLM, weekly quota 56% left, at this pace runs out in 2d 5h, Return opens the Deck on it",
+                "zh": "ZCode / GLM，周额度剩 56%，按当前速度约 2天5时后用完，按回车打开完整面板并选中"
               },
               "lane": {
                 "bands": [
@@ -9403,7 +9403,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -9647,8 +9647,8 @@
               },
               "peak": false,
               "spoken": {
-                "en": "ZCode / GLM, weekly quota 56% left, runs out in 2d 5h",
-                "zh": "ZCode / GLM，周额度剩 56%，预计 2天5时后用完"
+                "en": "ZCode / GLM, weekly quota 56% left, at this pace runs out in 2d 5h",
+                "zh": "ZCode / GLM，周额度剩 56%，按当前速度约 2天5时后用完"
               }
             },
             {
@@ -10052,15 +10052,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -10337,15 +10337,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -10534,15 +10534,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -10730,15 +10730,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -10926,15 +10926,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -11123,15 +11123,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -11319,15 +11319,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -11515,15 +11515,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -11634,15 +11634,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -11697,12 +11697,12 @@
             }
           },
           "sentence": {
-            "en": "ZCode / GLM weekly runs out ~Thu 15:30",
-            "zh": "ZCode / GLM 周额约 四 15:30 用完"
+            "en": "At this pace, ZCode / GLM weekly runs out ~Thu 15:30",
+            "zh": "按当前速度，ZCode / GLM 每周额度约 四 15:30 用完"
           },
           "note": {
-            "en": "(at current pace)",
-            "zh": "（按当前速度）"
+            "en": "",
+            "zh": ""
           },
           "rows": [
             {
@@ -11717,7 +11717,7 @@
               },
               "plan": {
                 "en": "Pro 100 · res. 1",
-                "zh": "Pro 100 · 储备 1"
+                "zh": "Pro 100 · 可重置 1"
               },
               "label": {
                 "en": "7d",
@@ -11876,8 +11876,8 @@
               },
               "peak": false,
               "spoken": {
-                "en": "ZCode / GLM, weekly quota 56% left, runs out in 2d 5h, Return opens the Deck on it",
-                "zh": "ZCode / GLM，周额度剩 56%，预计 2天5时后用完，按回车打开完整面板并选中"
+                "en": "ZCode / GLM, weekly quota 56% left, at this pace runs out in 2d 5h, Return opens the Deck on it",
+                "zh": "ZCode / GLM，周额度剩 56%，按当前速度约 2天5时后用完，按回车打开完整面板并选中"
               },
               "lane": {
                 "bands": [
@@ -12495,7 +12495,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -12601,8 +12601,8 @@
               },
               "peak": false,
               "spoken": {
-                "en": "ZCode / GLM, weekly quota 56% left, runs out in 2d 5h",
-                "zh": "ZCode / GLM，周额度剩 56%，预计 2天5时后用完"
+                "en": "ZCode / GLM, weekly quota 56% left, at this pace runs out in 2d 5h",
+                "zh": "ZCode / GLM，周额度剩 56%，按当前速度约 2天5时后用完"
               }
             },
             {
@@ -12859,15 +12859,15 @@
                 "zh": ""
               },
               "detail": {
-                "en": "low 18%",
-                "zh": "最低 18%"
+                "en": "least left 18%",
+                "zh": "最少剩 18%"
               },
               "mark": "inverted",
               "emphasis": "value",
               "peak": false,
               "spoken": {
-                "en": "2 more, lowest Cursor 18% left, some run out early, opens the Deck",
-                "zh": "其余 2 个，最低 Cursor 剩 18%，有的会提前用完，打开完整面板看它们"
+                "en": "2 more, Cursor has the least left: 18%, some run out early, opens the Deck",
+                "zh": "其余 2 个，Cursor 剩得最少：18%，有的会提前用完，打开完整面板看它们"
               }
             }
           ],
@@ -13067,15 +13067,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -13277,15 +13277,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -13330,12 +13330,12 @@
             }
           },
           "sentence": {
-            "en": "Cursor monthly runs out ~Sat 04:30",
-            "zh": "Cursor 月额约 六 04:30 用完"
+            "en": "At this pace, Cursor monthly runs out ~Sat 04:30",
+            "zh": "按当前速度，Cursor 月额度约 六 04:30 用完"
           },
           "note": {
-            "en": "(at current pace)",
-            "zh": "（按当前速度）"
+            "en": "",
+            "zh": ""
           },
           "rows": [
             {
@@ -13404,8 +13404,8 @@
               },
               "peak": false,
               "spoken": {
-                "en": "Cursor, monthly quota 18% left, runs out in 3d 18h, Return opens the Deck on it",
-                "zh": "Cursor，月额度剩 18%，预计 3天18时后用完，按回车打开完整面板并选中"
+                "en": "Cursor, monthly quota 18% left, at this pace runs out in 3d 18h, Return opens the Deck on it",
+                "zh": "Cursor，月额度剩 18%，按当前速度约 3天18时后用完，按回车打开完整面板并选中"
               },
               "lane": {
                 "bands": [
@@ -13650,7 +13650,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -13708,8 +13708,8 @@
               },
               "peak": false,
               "spoken": {
-                "en": "Cursor, monthly quota 18% left, runs out in 3d 18h",
-                "zh": "Cursor，月额度剩 18%，预计 3天18时后用完"
+                "en": "Cursor, monthly quota 18% left, at this pace runs out in 3d 18h",
+                "zh": "Cursor，月额度剩 18%，按当前速度约 3天18时后用完"
               }
             },
             {
@@ -14027,15 +14027,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -14224,15 +14224,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -14566,15 +14566,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -14619,12 +14619,12 @@
             }
           },
           "sentence": {
-            "en": "Cursor monthly runs out ~Sat 04:30",
-            "zh": "Cursor 月额约 六 04:30 用完"
+            "en": "At this pace, Cursor monthly runs out ~Sat 04:30",
+            "zh": "按当前速度，Cursor 月额度约 六 04:30 用完"
           },
           "note": {
-            "en": "(at current pace)",
-            "zh": "（按当前速度）"
+            "en": "",
+            "zh": ""
           },
           "rows": [
             {
@@ -14797,8 +14797,8 @@
               },
               "peak": false,
               "spoken": {
-                "en": "Cursor, monthly quota 18% left, runs out in 3d 18h, Return opens the Deck on it",
-                "zh": "Cursor，月额度剩 18%，预计 3天18时后用完，按回车打开完整面板并选中"
+                "en": "Cursor, monthly quota 18% left, at this pace runs out in 3d 18h, Return opens the Deck on it",
+                "zh": "Cursor，月额度剩 18%，按当前速度约 3天18时后用完，按回车打开完整面板并选中"
               },
               "lane": {
                 "bands": [
@@ -15066,7 +15066,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -15171,8 +15171,8 @@
               },
               "peak": false,
               "spoken": {
-                "en": "Cursor, monthly quota 18% left, runs out in 3d 18h",
-                "zh": "Cursor，月额度剩 18%，预计 3天18时后用完"
+                "en": "Cursor, monthly quota 18% left, at this pace runs out in 3d 18h",
+                "zh": "Cursor，月额度剩 18%，按当前速度约 3天18时后用完"
               }
             },
             {
@@ -15492,15 +15492,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -15683,15 +15683,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -16024,7 +16024,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -16403,15 +16403,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -16692,15 +16692,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -16889,15 +16889,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -17085,15 +17085,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -17138,12 +17138,12 @@
             }
           },
           "sentence": {
-            "en": "ZCode / GLM weekly runs out ~Thu 15:30",
-            "zh": "ZCode / GLM 周额约 四 15:30 用完"
+            "en": "At this pace, ZCode / GLM weekly runs out ~Thu 15:30",
+            "zh": "按当前速度，ZCode / GLM 每周额度约 四 15:30 用完"
           },
           "note": {
-            "en": "(at current pace)",
-            "zh": "（按当前速度）"
+            "en": "",
+            "zh": ""
           },
           "rows": [
             {
@@ -17262,7 +17262,7 @@
               },
               "plan": {
                 "en": "Pro 100 · res. 1",
-                "zh": "Pro 100 · 储备 1"
+                "zh": "Pro 100 · 可重置 1"
               },
               "label": {
                 "en": "7d",
@@ -17432,8 +17432,8 @@
               },
               "peak": false,
               "spoken": {
-                "en": "ZCode / GLM, weekly quota 44% used, runs out in 2d 5h, Return opens the Deck on it",
-                "zh": "ZCode / GLM，周额度已用 44%，预计 2天5时后用完，按回车打开完整面板并选中"
+                "en": "ZCode / GLM, weekly quota 44% used, at this pace runs out in 2d 5h, Return opens the Deck on it",
+                "zh": "ZCode / GLM，周额度已用 44%，按当前速度约 2天5时后用完，按回车打开完整面板并选中"
               },
               "lane": {
                 "bands": [
@@ -17718,7 +17718,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -17870,8 +17870,8 @@
               },
               "peak": false,
               "spoken": {
-                "en": "ZCode / GLM, weekly quota 44% used, runs out in 2d 5h",
-                "zh": "ZCode / GLM，周额度已用 44%，预计 2天5时后用完"
+                "en": "ZCode / GLM, weekly quota 44% used, at this pace runs out in 2d 5h",
+                "zh": "ZCode / GLM，周额度已用 44%，按当前速度约 2天5时后用完"
               }
             },
             {
@@ -18205,15 +18205,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -18511,6 +18511,14 @@
                         "en": "Updates after the next successful read.",
                         "zh": "下次成功读取后更新"
                       }
+                    },
+                    "headline": {
+                      "windowId": "monthly:2592000:mcp:main",
+                      "state": "stale",
+                      "text": {
+                        "en": "MCP was 5%",
+                        "zh": "MCP上次剩 5%"
+                      }
                     }
                   },
                   {
@@ -18547,15 +18555,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -18620,7 +18628,7 @@
               },
               "plan": {
                 "en": "Pro 100 · res. 1",
-                "zh": "Pro 100 · 储备 1"
+                "zh": "Pro 100 · 可重置 1"
               },
               "label": {
                 "en": "7d",
@@ -18913,7 +18921,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -19294,15 +19302,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -19569,15 +19577,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -19746,7 +19754,7 @@
               },
               "plan": {
                 "en": "Pro 100 · res. 1",
-                "zh": "Pro 100 · 储备 1"
+                "zh": "Pro 100 · 可重置 1"
               },
               "label": {
                 "en": "5h",
@@ -19934,7 +19942,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -20310,15 +20318,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -20576,15 +20584,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -20842,15 +20850,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -21108,15 +21116,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -21374,15 +21382,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -21640,15 +21648,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -22441,7 +22449,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -23003,15 +23011,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -23269,15 +23277,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -23535,15 +23543,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -23801,15 +23809,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -23993,15 +24001,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -24259,15 +24267,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -25036,7 +25044,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -25597,15 +25605,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -25629,15 +25637,15 @@
             "reason": {
               "code": "stale_reading",
               "text": {
-                "en": "A retained reading is shown",
-                "zh": "正在显示保留的旧读数"
+                "en": "Showing the last reading",
+                "zh": "显示的是上次读到的数"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             },
             "accounts": [
@@ -26063,15 +26071,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -26329,15 +26337,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -26595,15 +26603,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -26861,15 +26869,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -27662,7 +27670,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -28224,15 +28232,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -28256,15 +28264,15 @@
             "reason": {
               "code": "stale_reading",
               "text": {
-                "en": "A retained reading is shown",
-                "zh": "正在显示保留的旧读数"
+                "en": "Showing the last reading",
+                "zh": "显示的是上次读到的数"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             },
             "accounts": [
@@ -28792,7 +28800,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -28934,15 +28942,15 @@
             "reason": {
               "code": "stale_reading",
               "text": {
-                "en": "A retained reading is shown",
-                "zh": "正在显示保留的旧读数"
+                "en": "Showing the last reading",
+                "zh": "显示的是上次读到的数"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             },
             "accounts": [
@@ -29122,15 +29130,15 @@
             "reason": {
               "code": "stale_reading",
               "text": {
-                "en": "A retained reading is shown",
-                "zh": "正在显示保留的旧读数"
+                "en": "Showing the last reading",
+                "zh": "显示的是上次读到的数"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             },
             "accounts": [
@@ -29643,7 +29651,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -30019,15 +30027,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -30058,7 +30066,7 @@
               "action": "open_tool",
               "text": {
                 "en": "Open the tool to renew its sign-in",
-                "zh": "打开工具以更新登录"
+                "zh": "打开这个工具重新登录"
               },
               "hint": {
                 "signInCommand": "codex login",
@@ -30447,7 +30455,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -30549,8 +30557,8 @@
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             },
             "accounts": [
@@ -30624,7 +30632,7 @@
               "action": "open_tool",
               "text": {
                 "en": "Open the tool to renew its sign-in",
-                "zh": "打开工具以更新登录"
+                "zh": "打开这个工具重新登录"
               },
               "hint": {
                 "signInCommand": "codex login",
@@ -30770,15 +30778,15 @@
             "reason": {
               "code": "network",
               "text": {
-                "en": "The reader could not reach the provider",
-                "zh": "读取器无法连接服务商"
+                "en": "Cannot reach the provider",
+                "zh": "连不上服务商"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             },
             "accounts": [
@@ -31062,7 +31070,7 @@
         "widget": {
           "state": "unreadable",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -31470,15 +31478,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -31501,15 +31509,15 @@
             "reason": {
               "code": "network",
               "text": {
-                "en": "The reader could not reach the provider",
-                "zh": "读取器无法连接服务商"
+                "en": "Cannot reach the provider",
+                "zh": "连不上服务商"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             },
             "accounts": [
@@ -31891,7 +31899,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -32220,15 +32228,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -32251,15 +32259,15 @@
             "reason": {
               "code": "timeout",
               "text": {
-                "en": "The reader timed out",
-                "zh": "读取器超时"
+                "en": "Reading timed out",
+                "zh": "读取超时"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             },
             "accounts": [
@@ -32641,7 +32649,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -32735,15 +32743,15 @@
             "reason": {
               "code": "timeout",
               "text": {
-                "en": "The reader timed out",
-                "zh": "读取器超时"
+                "en": "Reading timed out",
+                "zh": "读取超时"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             },
             "accounts": [
@@ -32802,13 +32810,13 @@
           "reason": {
             "code": "no_dock_rows",
             "text": {
-              "en": "No Dock reading or available action yet",
-              "zh": "尚无 Dock 读数或可用操作"
+              "en": "No quota to show yet",
+              "zh": "还没有可显示的额度"
             }
           },
           "text": {
-            "en": "No Dock reading or available action yet",
-            "zh": "尚无 Dock 读数或可用操作"
+            "en": "No quota to show yet",
+            "zh": "还没有可显示的额度"
           },
           "nextStep": {
             "action": "open_settings_consent",
@@ -32847,7 +32855,7 @@
           },
           "note": {
             "en": "Add one in Subscriptions",
-            "zh": "在订阅管理里接入一家"
+            "zh": "在订阅管理里接入一个"
           },
           "rows": [
             {
@@ -32947,7 +32955,7 @@
         "widget": {
           "state": "empty",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -33270,15 +33278,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -33536,15 +33544,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -33568,15 +33576,15 @@
             "reason": {
               "code": "stale_reading",
               "text": {
-                "en": "A retained reading is shown",
-                "zh": "正在显示保留的旧读数"
+                "en": "Showing the last reading",
+                "zh": "显示的是上次读到的数"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             },
             "accounts": [
@@ -34250,7 +34258,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -34672,15 +34680,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -34925,15 +34933,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -35288,7 +35296,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -35576,15 +35584,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -35755,15 +35763,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -36060,7 +36068,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -36432,15 +36440,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -36619,15 +36627,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -36956,7 +36964,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -37331,15 +37339,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -37597,15 +37605,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -37988,7 +37996,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -38364,15 +38372,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -38630,15 +38638,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -39017,7 +39025,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -39393,15 +39401,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -39888,15 +39896,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -40376,7 +40384,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -40799,15 +40807,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -41065,15 +41073,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -41410,7 +41418,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -41739,15 +41747,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -42005,15 +42013,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -42067,7 +42075,7 @@
           },
           "note": {
             "en": "Add one in Subscriptions",
-            "zh": "在订阅管理里接入一家"
+            "zh": "在订阅管理里接入一个"
           },
           "rows": [
             {
@@ -42167,7 +42175,7 @@
         "widget": {
           "state": "empty",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -42255,15 +42263,15 @@
             "reason": {
               "code": "timeout",
               "text": {
-                "en": "The reader timed out",
-                "zh": "读取器超时"
+                "en": "Reading timed out",
+                "zh": "读取超时"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             },
             "accounts": [
@@ -42569,15 +42577,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -42630,7 +42638,7 @@
           },
           "note": {
             "en": "Add one in Subscriptions",
-            "zh": "在订阅管理里接入一家"
+            "zh": "在订阅管理里接入一个"
           },
           "rows": [
             {
@@ -42730,7 +42738,7 @@
         "widget": {
           "state": "empty",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -42805,13 +42813,13 @@
           "reason": {
             "code": "readers_off",
             "text": {
-              "en": "Tool readers are disabled",
-              "zh": "工具读取器已停用"
+              "en": "Reading is off",
+              "zh": "读取已关闭"
             }
           },
           "text": {
-            "en": "Tool readers are disabled",
-            "zh": "工具读取器已停用"
+            "en": "Reading is off",
+            "zh": "读取已关闭"
           },
           "nextStep": {
             "action": "open_settings_consent",
@@ -42901,7 +42909,7 @@
         "widget": {
           "state": "empty",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -43270,15 +43278,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -43612,7 +43620,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -43941,15 +43949,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -44207,15 +44215,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -44572,7 +44580,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {

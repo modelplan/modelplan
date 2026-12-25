@@ -152,7 +152,7 @@ import XCTest
             let deck = try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first)
             deck.place(in: CGRect(x: 14, y: 12, width: 290, height: 264), scale: 0.5)
             page.windowDidResize(Notification(name: NSWindow.didResizeNotification, object: window))
-            XCTAssertEqual(shadow.casts.map(\.shadowOpacity), theme == .night ? [0.34, 0.26] : [0.26, 0.22])
+            XCTAssertEqual(shadow.casts.map(\.shadowOpacity), theme == .night ? [0.48, 0.35] : [0.42, 0.30])
             let visibleHull = window.convertToScreen(deck.convert(deck.bounds, to: nil))
             XCTAssertNotEqual(visibleHull, window.frame)
             let path = try XCTUnwrap(shadow.casts.first?.shadowPath)

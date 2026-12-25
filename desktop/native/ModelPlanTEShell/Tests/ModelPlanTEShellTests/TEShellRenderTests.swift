@@ -57,7 +57,8 @@ final class TEShellRenderTests: XCTestCase {
   }
 
   /// Mean colour of small areas of the hull, knob ring, LCD frame and a key slot against the approved material reference of
-  /// each finish. The whole-image comparison stays in tools/compare.mjs.
+  /// each finish. The whole-image comparison stays in tools/compare.mjs. The silver plate below a key lies in the longer
+  /// cast shadow of #3291 and follows that instead.
   func testHullMaterialMatchesTheApprovedFinish() throws {
     let r = try renderer()
     // Device pixels of the canvas at DPR 2: x, y, width, height, then the mean R, G, B.
@@ -73,7 +74,7 @@ final class TEShellRenderTests: XCTestCase {
         ("lit left cut", [128, 700, 3, 16], [195.67, 196.6, 197.6]),
         ("shadowed bottom cut", [600, 1181, 16, 3], [141.42, 142.13, 142.9]),
         ("knob ring below the cap", [1118, 1120, 16, 6], [125.05, 125.7, 126.91]),
-        ("plate below a key", [188, 509, 32, 6], [209.08, 210.08, 211.08]),
+        ("plate below a key", [188, 509, 32, 6], [206.39, 207.37, 208.36]),
         ("LCD glass top", [736, 228, 64, 4], [56.94, 57.21, 57.48]),
         ("slider track top", [572, 164, 64, 4], [161.87, 162.88, 163.88]),
       ],

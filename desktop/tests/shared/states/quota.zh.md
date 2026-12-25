@@ -44,7 +44,6 @@
 - 操作：Name opens that subscription
 - 不能出现：calm sentence
 - 出处：design v5
-- 代码与设计不同处：Code on main differs: Chinese writes the weekday as "周五".
 
 ## 5. old
 
@@ -95,7 +94,6 @@
 - 操作：Handled in Subscriptions
 - 不能出现：whole row
 - 出处：decision (D943)
-- 代码与设计不同处：Code and prototype (lines 1558, 3709, 3734) still show "?" and a cause; D943 overrides them.
 
 ## 10. failed-no-information-no-action
 
@@ -127,7 +125,6 @@
 - 操作：none
 - 不能出现：whole row, "?" mark
 - 出处：decision (D943)
-- 代码与设计不同处：Code (never-read "?" mark) differs from D943.
 
 ## 13. consent-first-run
 
@@ -149,7 +146,6 @@
 - 操作：Allow in Subscriptions
 - 不能出现：whole row
 - 出处：decision (D943)
-- 代码与设计不同处：Prototype shows a "等你同意" row (lines 3707-3708) and consent page (2961-2965); read here as overridden by D943. Code still shows it.
 
 ## 15. no-permission-system
 
@@ -317,7 +313,6 @@
 - 操作：Previous / next event
 - 不能出现：none
 - 出处：design v5
-- 代码与设计不同处：Code on main differs: Chinese writes the weekday as "周五".
 
 ## 31. confirmed-reset
 
@@ -402,4 +397,3 @@
 - 操作：Row opens it
 - 不能出现：end of name; secondary grey text when no room
 - 出处：design v5
-- 代码与设计不同处：Code uses its own label cutting (label.ts); not compared pixel by pixel.
