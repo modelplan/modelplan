@@ -281,12 +281,19 @@ function scopeScript(text) {
   return body.join("\n");
 }
 const sh = (cwd, ...args) => spawnSync(args[0], args.slice(1), { cwd, encoding: "utf8" });
+const NO_PUSH_SAMPLE = {
+  "official-visuals.yml": "desktop/official-visuals/**",
+  "transport-fuzz.yml": "cli/internal/appserver/**",
+  "u11-cockpit.yml": "desktop/cockpit/**",
+  "u11a-aggregate.yml": "scripts/testdata/u11a/**",
+  "u14-harness.yml": "tools/u14/**",
+};
 test("scope steps: watched and producer policy diffs run, unwatched diffs skip, and an unreadable base fails", () => {
   const scopedProducers = new Set(Object.keys(resultNames).filter((path) => ![".github/workflows/ci.yml", ".github/workflows/repo-checks.yml"].includes(path)));
   for (const f of readdirSync(dir).filter((n) => n.endsWith(".yml"))) {
     const text = readFileSync(join(dir, f), "utf8");
-    // #3336: u11-cockpit has no push list; one of its watched paths stands in, so its scope step is still run.
-    const qp = queuePaths(text), paths = f === "u11-cockpit.yml" ? ["desktop/cockpit/**"] : pushPaths(text);
+    // #3336: these have no push list; one of their watched paths stands in, so their scope step is still run.
+    const qp = queuePaths(text), paths = NO_PUSH_SAMPLE[f] ? [NO_PUSH_SAMPLE[f]] : pushPaths(text);
     if (!qp || !paths.length) continue;
     const repo = mkdtempSync(join(tmpdir(), "scope-"));
     sh(repo, "git", "init", "-q"); sh(repo, "git", "config", "user.email", "t@example.com"); sh(repo, "git", "config", "user.name", "t");
@@ -529,29 +536,54 @@ test("D523: a group without mac-scope paths does not schedule claude-code-macos,
 });
 
 // ---- #3336: a merge group tests exactly the commit that lands, so a push run of the same workflow repeats it ----
-// Every workflow the group runs (ci.yml and what it calls) that still starts on a push to main, with why.
-const OPEN = "to be decided in #3336";
+// Every workflow the group runs (ci.yml and what it calls) that still starts on a push to main, with why. The push trigger of
+// all but the helper producer starts no job while MAIN_TRAIN is on (checked below); with it off, that run is the only one
+// after the merge (hosted.mjs PUSH_SKIP).
+const TRAIN_OFF = "no job while MAIN_TRAIN is on; with it off this push run is the Mac leg after the merge, read by post-merge.mjs";
+const OWN_OFF = "no job while MAIN_TRAIN is on; with it off this push run is the Mac leg after the merge (hosted.mjs TRAIN_OWN_LEGS)";
 export const PUSH_KEPT = Object.freeze({
-  "ci.yml": "train-cadence.yml starts a main train from its green push run (#2804)",
-  "desktop.yml": OPEN,
-  "dock-host-port.yml": OPEN,
-  "macos-distribution.yml": OPEN,
-  "official-dock.yml": OPEN,
-  "official-visuals.yml": OPEN,
-  "repo-checks.yml": OPEN,
-  "transport-fuzz.yml": OPEN,
-  "u10-candidate.yml": OPEN,
-  "u11-native.yml": OPEN,
-  "u11a-aggregate.yml": OPEN,
-  "u14-engine-drive.yml": OPEN,
-  "u14-harness.yml": OPEN,
-  "u14-macos.yml": OPEN,
-  "u4-swift-wire.yml": OPEN,
-  "u4b-engine-client.yml": OPEN,
-  "u6-engine-store-core.yml": OPEN,
-  "u7-credential-agent.yml": OPEN,
+  "ci.yml": "train-cadence.yml starts a main train from this run (#2804); no job while MAIN_TRAIN is on",
+  "desktop.yml": TRAIN_OFF,
+  "dock-host-port.yml": TRAIN_OFF,
+  "macos-distribution.yml": TRAIN_OFF,
+  "official-dock.yml": TRAIN_OFF,
+  "repo-checks.yml": "to be decided in #3336",
+  "u10-candidate.yml": TRAIN_OFF,
+  "u11-native.yml": TRAIN_OFF,
+  "u14-engine-drive.yml": TRAIN_OFF,
+  "u14-macos.yml": TRAIN_OFF,
+  "u4-swift-wire.yml": TRAIN_OFF,
+  "u4b-engine-client.yml": OWN_OFF,
+  "u6-engine-store-core.yml": OWN_OFF,
+  "u7-credential-agent.yml": TRAIN_OFF,
   "u7-helper-producer.yml": "supplies the pinned credential helper, and the pin needs a wholly green run (hosted.mjs keepsPush)",
-  "verification-pointer-helper.yml": OPEN,
+  "verification-pointer-helper.yml": TRAIN_OFF,
+});
+// The two entries whose push run still does work with the train on.
+const RUNS_WITH_TRAIN = new Set(["repo-checks.yml", "u7-helper-producer.yml"]);
+
+// The jobs a push to main can start. canRun lets a `!cancelled()` job outlive a need that cannot run; one whose condition
+// also asks for that need's success (desktop.yml's jobs behind gui-scope) cannot start either.
+export function pushJobs(file, text, train) {
+  const all = jobs(text);
+  for (const j of all.values()) if (j.ifExpr) j.ifExpr = j.ifExpr.replaceAll("vars.MAIN_TRAIN", `'${train}'`)
+    .replaceAll("github.workflow_ref", `'modelplan/modelplan/.github/workflows/${file}@refs/heads/main'`);
+  const can = new Map([...all.keys()].map((k) => [k, canRun(all, k, "push") !== false]));
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const [k, j] of all) if (can.get(k) && j.needs.some((n) => can.get(n) === false && new RegExp(`needs\\.${n}\\.result == 'success'`).test(j.ifExpr ?? ""))) {
+      can.set(k, false); changed = true;
+    }
+  }
+  return [...can].filter(([, v]) => v).map(([k]) => k);
+}
+
+test("#3336: a kept push trigger starts no job while the main train is on, and its jobs come back with it off", () => {
+  for (const file of Object.keys(PUSH_KEPT)) {
+    const text = readFileSync(join(dir, file), "utf8");
+    assert.notDeepEqual(pushJobs(file, text, "off"), [], `${file}: with the train off the push runs something`);
+    if (!RUNS_WITH_TRAIN.has(file)) assert.deepEqual(pushJobs(file, text, "on"), [], `${file}: a push repeats a job of the merge group`);
+  }
 });
 
 // read: file name -> workflow text.
