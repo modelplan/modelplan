@@ -35,6 +35,16 @@ test('a changed Deck click fixture reaches the browser spec through its hash', (
   }
 });
 
+test('no native Deck or Glance source asks for a hand pointer (#3302)', () => {
+  // The desktop widget (ModelPlanDock) joins with #3303.
+  const root = new URL('../../../native/', import.meta.url);
+  for (const folder of ['ModelPlanCockpitWeb/Sources/', 'ModelPlanTEShell/Sources/', 'ModelPlanAppIntegration/Sources/']) {
+    const files = readdirSync(new URL(folder, root), { recursive: true }).filter(name => name.endsWith('.swift'));
+    assert.ok(files.length > 5, folder);
+    for (const name of files) assert.doesNotMatch(native(folder + name), /\b(?:openHand|closedHand|pointingHand)\b/, folder + name);
+  }
+});
+
 test('a changed acceptance seed reaches the browser specs through its hash', () => {
   const text = native('verification/walkthrough/seed-acceptance.json');
   assert.equal(createHash('sha256').update(text).digest('hex'), acceptanceSeedHash, 'seed-acceptance.json changed: update its hash in native-values.mjs');

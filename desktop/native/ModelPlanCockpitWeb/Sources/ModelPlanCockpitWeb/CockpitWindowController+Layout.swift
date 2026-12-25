@@ -186,6 +186,7 @@ extension CockpitWindowController {
       },
       layoutPorthole: { porthole?.layoutChanged() },
       titleDrag: { dragRegion })
+    if let dragRegion, dragRegion.deck != nil { dragRegion.frame = fit.webFrame } // #3302: all of the native Deck
     updateDeckShadow()
     publishAppearance()
     if !self.animation.isMoving { refreshRack() }

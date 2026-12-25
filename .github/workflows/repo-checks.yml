@@ -350,6 +350,10 @@ jobs:
       - name: "source-policy: adapter levels inventory (D540)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/adapter-levels.test.mjs
+      # #3298: every test target of a Package.swift below desktop/native is run by some workflow. Head and base only.
+      - name: "source-policy: every Swift test target is run (#3298)"
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        run: node scripts/check-swift-test-targets.mjs && node --test scripts/tests/swift-test-targets.test.mjs
       # #2933: every pull request runs the whole cockpit unit suite here, and the WebKit job does not. Many of these tests read
       # files outside desktop/cockpit (native Swift text among them), which that job's watched paths miss. No browser.
       - name: "source-policy: cockpit unit tests (#2933)"
