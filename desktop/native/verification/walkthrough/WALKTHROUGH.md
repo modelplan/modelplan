@@ -79,7 +79,8 @@ itself (see `publication-fresh-profile` below). That is the only network use, an
 The Widget walk checks hover cards against their tiles’ accessibility frames, carries and snaps the widget by its
 painted body, and measures S/M/L tiles at 48/56/64 points. It captures the collapsed edge sliver separately, then
 hovers it to recover the previous placement. After the Deck closes, a click on the real menu-bar item opens Glance
-and the walk checks its localized Alerts label. The Widget top key opens
+and the walk checks its localized Alerts label and that the window has the size in `TEGlanceGeometry.swift`, read from the
+walkthrough's own checkout; the Swift tests of that file hold the approved numbers. The Widget top key opens
 the Deck for the guide, subscription selection, Today/7 days/30 days, Usage, Where, Models and Alerts. The walk drags the
 Deck away from the menu bar and back to its original frame and checks Command-A against both accessibility
 selection and the previous Deck crop. The dogfood profiles also scroll the effort knob to an actual preview. Command-comma opens Settings, and Manage opens Subscriptions for a separate window shot.
@@ -173,8 +174,9 @@ can inspect each evidence gap. The `notch-geometry` job is described below.
   turn per session. It waits for the app's recording ledger, records its `since` timestamp in the manifest and
   waits until every rewritten turn can start after that boundary and finish before the rewrite. Before opening the
   Deck, the runner watches for a counted session of every seeded live model at medium effort, each with the completion
-  time of its rewritten turn. The knob step presses the key of the first of those models that the Deck prints with that
-  effort, requires the display beside the knob to show it, and sends a scroll event across the Deck's detent threshold.
+  time of its rewritten turn. The knob step takes the first of those models that the run's own publication
+  (`modelplan publication --json --offline`) lists with that effort, presses its key, requires the display beside the knob
+  to show the published name with that effort, and sends a scroll event across the Deck's detent threshold.
   It requires that model's localized Preview label and a changed Deck capture. The step names no model: the live
   publication decides which models have effort levels, and the Deck selects the running one by itself (#2495).
 - A 30-day Codex history over four models and four project paths, imported before launch with

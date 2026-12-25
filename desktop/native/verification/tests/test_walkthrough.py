@@ -1362,6 +1362,24 @@ class Steps(unittest.TestCase):
         self.assertEqual(step["shot"]["window"], "ax:te.glance")
         self.assertIn({"absent": w.DECK_WINDOW}, step["checks"])
 
+    def test_glance_must_have_the_size_its_geometry_states(self):
+        check = next(c for s in self.STEPS if s["id"] == "glance-open" for c in s["checks"] if "frameSize" in c)
+        width, height = w.glance_size()
+        for size, status in (([width, height], True), ([width - 16, height - 28], False), ([width, height + 1], False)):
+            glance = {"windows": [{"id": "te.glance", "frame": [100, 30] + size, "children": []}]}
+            walk = walker(FakeHost(glance), self.out, [])
+            with self.subTest(size=size):
+                if status:
+                    walk.check(check, self.out, {})
+                else:
+                    with self.assertRaisesRegex(w.WalkthroughError, "te.glance measures"):
+                        walk.check(check, self.out, {})
+        line = "    static let size = CGSize(width: 10, height: 20)\n"
+        self.assertEqual(w.glance_size(line), [10, 20])
+        for source in ("", line + line, "    // static let size = CGSize(width: 10, height: 20)\n"):
+            with self.assertRaisesRegex(w.WalkthroughError, "expected once"):
+                w.glance_size(source)
+
     def test_the_first_reading_is_timed_from_the_hook_not_from_launch(self):
         tree = {"windows": [{"frame": [0, 0, 9, 9], "children": [{"id": "dock.subscription.0", "frame": [1, 1, 2, 2]}]}]}
         host = FakeHost(tree)
@@ -1675,6 +1693,27 @@ class NewChecks(unittest.TestCase):
                 if status == "fail":
                     self.assertIn("card shows 'A', expected 'B'", report["reason"])
 
+    @staticmethod
+    def published(name, efforts=("low", "medium", "high")):
+        """One model as `modelplan publication --json` writes it (testdata/contract-v1/F01-publication.json)."""
+        native = "-".join(["gpt", name.split()[0][4:], name.split()[1].lower()])
+        return {"id": native + "-published", "name": name, "harnessIds": {"codex": [native]}, "efforts": [{"effort": e} for e in efforts]}
+
+    def test_the_published_models_come_from_the_run_and_only_from_a_good_answer(self):
+        class Result:
+            def __init__(self, code, text):
+                self.returncode, self.stdout = code, text
+
+        contract = (ROOT.parents[3] / "testdata/contract-v1/F01-publication.json").read_text(encoding="utf-8")
+        models = w.published_models(Result(0, contract))
+        self.assertTrue(models)
+        two = next(m for m in models if len(m["efforts"]) > 1)
+        session = {"model": two["harnessIds"]["codex"][0], "effort": two["efforts"][0]["effort"]}
+        self.assertEqual(w.published_model(models, session), two)
+        self.assertIsNone(w.published_model(models, {**session, "effort": "unlisted"}))
+        for bad in (Result(3, contract), Result(0, ""), Result(0, "[]"), Result(0, "{}")):
+            self.assertEqual(w.published_models(bad), [])
+
     def test_knob_requires_the_seeded_models_preview_and_changed_pixels_in_both_languages(self):
         frame = [50, 30, 580, 528]
         windows = [{"id": 11, "bounds": frame, "onScreen": True}]
@@ -1686,20 +1725,22 @@ class NewChecks(unittest.TestCase):
         ):
             steps = d.select_steps(DogfoodSeed.STEPS, DogfoodSeed.SEED, language)
             step = next(s for s in steps if s["id"] == "deck-knob")
-            # The keys and the display as the runs of 2026-12-24 and 2026-12-25 recorded them: the later publication gives
-            # GPT-6.1 Sol no effort, and the Deck lights the running model by itself.
+            # The keys as the runs of 2026-12-24 and 2026-12-25 recorded them: the later one shows no effort for GPT-6.1 Sol.
             before = (("Sol 6.1 M", "GPT-6.1 Sol"), ("Sol 6.2 M", "GPT-6.2 Sol"), ("Astra 6.2 H", "GPT-6.2 Astra"))
             after = (("Sol 6.1 ", "GPT-6.1 Sol"), ("Sol 6.2 M", "GPT-6.2 Sol"), ("Astra 6.2 ", "GPT-6.2 Astra"))
-            only_old = (("Sol 6.1 M", "GPT-6.1 Sol"), ("Astra 6.2 H", "GPT-6.2 Astra"))
-            for keys, display, shown, changed, status in (
-                (before, "", "GPT-6.2 Sol", 0.1, "pass"), (after, "", "GPT-6.2 Sol", 0.1, "pass"),
-                (only_old, "", "GPT-6.1 Sol", 0.1, "pass"),
-                (after, "", "GPT-6.1 Sol", 0.1, "fail"),  # a preview of another model
-                (after, "", "GPT-6.2 Sol", 0, "fail"),    # nothing drawn differently
-                (after, "★", "GPT-6.2 Sol", 0.1, "fail"),  # a recommendation, not the observed effort
-                (after[:1] + after[2:], "", "GPT-6.1 Sol", 0.1, "fail"),  # no seeded model has an effort
+            sol61, sol62 = self.published("GPT-6.1 Sol"), self.published("GPT-6.2 Sol")
+            for keys, models, display, shown, changed, status in (
+                (before, [sol61, sol62], "", "GPT-6.2 Sol", 0.1, "pass"), (after, [sol62], "", "GPT-6.2 Sol", 0.1, "pass"),
+                (before, [sol61], "", "GPT-6.1 Sol", 0.1, "pass"),  # the next publication may drop the other one
+                (before[:1], [sol61, sol62], "", "GPT-6.1 Sol", 0.1, "pass"),  # the first one is under More
+                (after, [sol62], "", "GPT-6.1 Sol", 0.1, "fail"),  # a preview of another model
+                (after, [sol62], "", "GPT-6.2 Sol", 0, "fail"),  # nothing drawn differently
+                (after, [sol62], "★", "GPT-6.2 Sol", 0.1, "fail"),  # a recommendation, not the observed effort
+                (after, [sol61], "", "GPT-6.1 Sol", 0.1, "fail"),  # published with the effort, but the key lost it
+                (before, [], "", "GPT-6.2 Sol", 0.1, "fail"),  # the screen alone does not choose a model
+                (before, [self.published("GPT-6.2 Sol", ("medium",))], "", "GPT-6.2 Sol", 0.1, "fail"),  # nothing to turn to
             ):
-                with self.subTest(language=language, finish=finish, keys=keys, display=display, shown=shown, changed=changed):
+                with self.subTest(language=language, finish=finish, keys=keys, models=models, display=display, shown=shown, changed=changed):
                     names = [name for _, name in keys]
                     class KnobHost(FakeHost):
                         def helper(self, *args):
@@ -1720,7 +1761,7 @@ class NewChecks(unittest.TestCase):
                     ]}]}
                     host = KnobHost(tree, windows)
                     walk = walker(host, self.out, [step])
-                    walk.finish, walk.seed = finish, DogfoodSeed.SEED
+                    walk.finish, walk.seed, walk.published = finish, DogfoodSeed.SEED, models
                     walk.targets = d.targets_for(DogfoodSeed.SEED, language)
                     walk.statuses["j-page-effort"] = "pass"
                     walk.crops["j-page-effort"] = "models.crop.png"

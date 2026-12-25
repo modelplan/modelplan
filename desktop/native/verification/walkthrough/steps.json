@@ -2197,7 +2197,7 @@
     {
       "id": "glance-open",
       "title": "Open Glance from the menu-bar mark",
-      "expected": "The real status-item click opens the 352 × 396 Glance window and shows its web content.",
+      "expected": "The real status-item click opens the Glance window at the size the product states (TEGlanceGeometry.size) and shows its web content.",
       "actions": [
         {
           "op": "click",
@@ -2245,10 +2245,7 @@
         {
           "frameSize": {
             "target": "ax:te.glance",
-            "size": [
-              352,
-              396
-            ]
+            "size": "TEGlanceGeometry.size"
           }
         },
         {

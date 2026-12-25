@@ -188,6 +188,37 @@ def model_words(text):
     return sorted(set(re.split(r"[\s-]+", text.strip().lower())) - {"gpt"})
 
 
+def published_models(result):
+    """The models of `modelplan publication --json --offline`: the public data this run synced and the app shows."""
+    try:
+        return json.loads(result.stdout)["models"] if result.returncode == 0 else []
+    except (ValueError, KeyError, TypeError):
+        return []
+
+
+def published_model(models, session):
+    """The published model of a seeded session, when the publication has its effort and another one to turn to."""
+    for model in models:
+        ids = {model["id"]}.union(*(model.get("harnessIds") or {}).values())
+        if session["model"] in ids or model_words(model["name"]) == model_words(session["model"]):
+            efforts = {e["effort"] for e in model.get("efforts") or []}
+            return model if session.get("effort", "medium") in efforts and len(efforts) > 1 else None
+    return None
+
+
+# The one place the product takes Glance's size from (its Swift tests hold the approved numbers).
+GLANCE_GEOMETRY = Path(__file__).resolve().parents[2] / "ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEGlanceGeometry.swift"
+
+
+def glance_size(source=None):
+    """TEGlanceGeometry.size as [width, height], read from the source the app is built from."""
+    text = GLANCE_GEOMETRY.read_text(encoding="utf-8") if source is None else source
+    found = re.findall(r"^\s*static let size = CGSize\(width: (\d+), height: (\d+)\)\s*$", text, re.M)
+    if len(found) != 1:
+        raise WalkthroughError("TEGlanceGeometry.swift states its size %d times, expected once" % len(found))
+    return [int(n) for n in found[0]]
+
+
 def window_ids(windows):
     return {w["id"] for w in windows if w.get("onScreen")}
 
@@ -304,6 +335,7 @@ class Walkthrough:
         self.measures = {}
         self.expected_card = None
         self.knob_model = None
+        self.published = []  # the models of the run's own publication
         self.hover_tree = None
         self.facts = None
         self.ax_events = []  # slow-read events of the step being walked
@@ -726,32 +758,27 @@ class Walkthrough:
         self.host.helper("key", action["name"])
 
     def op_pressSeededModel(self, action):
-        """Press the key of a seeded live model that the Deck prints with its observed effort, and remember its name.
-        The public data decides which models still have effort levels, so the key is read from the screen: a seeded model
-        the publication no longer lists has a key without an effort and nothing for the knob to turn."""
-        effort = action["effort"]
+        """Press the key of the first seeded live model that the run's own publication lists with its observed effort.
+        The publication gives the name the Deck must show; a model it no longer lists has nothing for the knob to turn."""
+        effort, mark = action["effort"], EFFORT_MARKS[action["effort"]]
+        seeded = [s for s in self.seed.get("sessions", []) if s.get("live") and s.get("effort", "medium") == effort]
+        names = [m["name"] for m in (published_model(self.published, s) for s in seeded) if m]
+        if not names:
+            raise WalkthroughError("the run's publication (%d models) lists none of %s with %s and another effort"
+                                   % (len(self.published), ", ".join(s["model"] for s in seeded), effort))
         keys = [n for n in resolve_all(self.full_tree(), {"within": DECK_WINDOW, "match": "ax^:key-model-"}) if visible(n)]
-        for session in self.seed.get("sessions", []):
-            if not session.get("live") or session.get("effort", "medium") != effort:
-                continue
-            words = model_words(session["model"] + " " + EFFORT_MARKS[effort])
-            key = next((n for n in keys if model_words(str(n.get("label") or "")) == words), None)
+        for name in names:
+            key = next((n for n in keys if model_words(str(n.get("label") or "")) in (model_words(name), model_words(name + " " + mark))), None)
             if key is None:
-                continue
+                continue  # ranked behind the three keys, under More
+            if model_words(key["label"]) == model_words(name):
+                raise WalkthroughError("the key %r shows no effort, but the publication lists %s at %s" % (key["label"], name, effort))
             self.host.helper("click", *centre(key["frame"]))
-            deadline = self.host.now() + 5
-            while True:
-                # The display beside the knob writes the full name; a ★ there would be a recommendation, not an observed effort.
-                for node in resolve_all(self.tree(), {"within": DECK_WINDOW, "match": "label~:" + EFFORT_MARKS[effort]}):
-                    label = str(node.get("label") or node.get("title") or "")
-                    if visible(node) and not str(node.get("id") or "").startswith("key-") and model_words(label) == words:
-                        self.knob_model = label.rsplit(" ", 1)[0]
-                        self.measures["knobModel"] = self.knob_model
-                        return
-                if self.host.now() >= deadline:
-                    raise WalkthroughError("the knob's display does not show %s at %s" % (session["model"], effort))
-                self.host.sleep(0.25)
-        raise WalkthroughError("no model key shows a seeded model at %s: %s" % (effort, [n.get("label") for n in keys]))
+            self.knob_model = self.measures["knobModel"] = name
+            # The display beside the knob writes the full name; a ★ there would be a recommendation, not an observed effort.
+            self.await_target({"within": DECK_WINDOW, "match": "label:" + name + " " + mark}, 5)
+            return
+        raise WalkthroughError("no model key shows %s at %s: %s" % (" or ".join(names), effort, [n.get("label") for n in keys]))
 
     def knob_preview(self):
         """The knob's display while it previews another effort of the pressed model."""
@@ -925,8 +952,10 @@ class Walkthrough:
             record.setdefault("measures", {})["frame:" + target] = frame
             if kind == "sameFrame" and (self.remembered is None or any(abs(a - b) > 1 for a, b in zip(frame, self.remembered))):
                 raise WalkthroughError("frame %s differs from %s" % (frame, self.remembered))
-            if kind == "frameSize" and frame[2:] != value["size"]:
-                raise WalkthroughError("tile measures %s, expected %s" % (frame[2:], value["size"]))
+            if kind == "frameSize":
+                size = glance_size() if value["size"] == "TEGlanceGeometry.size" else value["size"]
+                if frame[2:] != size:
+                    raise WalkthroughError("%s measures %s, expected %s" % (target, frame[2:], size))
             if kind == "leftEdge" and abs(frame[0]) > 1:
                 raise WalkthroughError("the widget did not dock to the left edge: %s" % frame)
         if kind == "valueIs":
@@ -1547,6 +1576,8 @@ def run(args, host):
         # Announced and confirmed reset news on top of the real public data (info: a changed publication format skips it).
         detail = dogfood_seed.add_reset_events(home / "Library/Caches/modelplan", seed["resetEvents"], datetime.datetime.now(datetime.timezone.utc))
         checks.append({"check": "dogfood-reset-events", "status": "info", "detail": detail})
+    # Read after the reset news is added: this is the publication the app reads.
+    walkthrough.published = published_models(host.run([str(cli), "publication", "--json", "--offline"], env, timeout=60))
     if walk_config.get("brightDesktop"):
         walkthrough.op_brightDesktop({})  # the whole walk on a light desktop, like the owner's
     try:
