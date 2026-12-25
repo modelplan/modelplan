@@ -350,6 +350,9 @@ With the input `train-perf` runs on the owner GUI Mac, and hosted, with the budg
 unavailable. A rerun of only the failed jobs measures hosted too, so dispatch a new train instead. No automatic train sets
 the input, so owed budgets alone start no recovery train and no maintenance issue.
 
+`green` moves without an owner measurement, so a budget that fails in such a train may come from any merge since the last
+owner measurement, not only from the merges since `green`.
+
 A hosted `train-native` counts as passed only when its proof step (`hostedFallback.proof` in `policy.json`) succeeded, that is,
 every class of the hosted share ran and passed (#3053). Then `train-ok` is `success` and `green` moves, and the check lists what
 is owed. The owed evidence belongs to a release candidate, not to a train: `train.mjs verify` refuses a public release without
