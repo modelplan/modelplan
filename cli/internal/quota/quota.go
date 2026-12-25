@@ -449,8 +449,6 @@ type Paths struct {
 	// otherwise. It lets one Keychain read that failed temporarily before it go again early.
 	UnlockedAt time.Time
 	eraseGuard consent.EraseGuard // retry erasure fence, checked under the reader lock (macrevb-1218-5)
-	// savedLoginOnly: applyManaged leaves out what sessions answered, for the saved-login route's own diagnostics card.
-	savedLoginOnly bool
 }
 
 // Read gathers every available source and evaluates it at now.
@@ -752,13 +750,6 @@ func decideSessionReport(previous displayReading, attempt displayAttempt, now ti
 		}
 		if fresh {
 			ev.Since, ev.FirstSeen = seen, false // a new response vouches for the numbers it leaves unchanged too
-		}
-		var answered *time.Time // report.Since is seen for a new response
-		if report.Answered {
-			answered = &report.Since
-		}
-		if take || agree && answered != nil && (ev.AnsweredAt == nil || answered.After(*ev.AnsweredAt)) {
-			ev.AnsweredAt = answered
 		}
 		out.recent = nil
 		kept := out

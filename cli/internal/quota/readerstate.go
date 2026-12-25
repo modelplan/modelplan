@@ -290,14 +290,11 @@ func (s *readerState) retryEarly(p Paths, provider string, g ReaderGrant, now ti
 	return ok && !now.Before(next)
 }
 
-// earlyAt is when the read may go ahead of its own deadline, false when nothing ended that wait.
-// The plan and the locked read both ask it, so they admit the same read.
+// earlyAt is when the read may go ahead of its own failure deadline, false when nothing ended that
+// wait. The plan and the locked read both ask it, so they admit the same read.
 func (s *readerState) earlyAt(p Paths, provider string, g ReaderGrant) (time.Time, bool) {
 	if s.unlockedSince(p) {
 		return s.unlockNext(p.Cache, provider)
-	}
-	if next, ok := s.fallAt(p, provider); ok {
-		return next, true
 	}
 	next, ok := s.earlyNext(p.Cache, provider)
 	return next, ok && s.earlyEligible(p, provider, g)
@@ -852,7 +849,6 @@ func managedBlackboxCache(round *blackbox.Round, previous, published readerEntry
 // the reader report. Local statusline readings belong to their own scope.
 func managedProjectedCard(p Paths, provider string, now time.Time) (string, int) {
 	var r Report
-	p.savedLoginOnly = true
 	applyManaged(&r, p, provider, now)
 	for _, a := range r.Accounts {
 		if len(a.Windows) == 0 {
@@ -997,8 +993,6 @@ func AppendManagedRows(in *rows.Input, p Paths) {
 						f.FreshUntil = readerTime(a.ObservedAt.Add(staleAfter))
 						f.WithinFreshness = in.Now.Before(*f.FreshUntil)
 					}
-					a.Windows = slices.Clone(a.Windows)
-					mergeClaudeAnswers(a, claudeSessionAnswers(p, provider, e.Metadata))
 					in.Accounts = append(in.Accounts, managedRowsAccount(provider, joinKey, a, p.Cache, in.Now, in.IdentityOff))
 				}
 			}
@@ -1106,11 +1100,7 @@ func managedRowsAccount(provider, key string, a *Account, cache string, now time
 		if provider == "claude" && !displayWindowCurrent(w, a.ObservedAt, now) {
 			continue
 		}
-		source := rows.WindowSourceSavedLogin
-		if w.Origin == "local_history" { // a session's newer answer (mergeClaudeAnswers)
-			source = rows.WindowSourceLocalHistory
-		}
-		v := rows.WindowInput{Source: source, Kind: w.Kind, Limit: w.Limit, ModelIDs: w.ModelIDs, ScopeName: w.ScopeName, OtherModel: w.OtherModel, Pool: windowPool(a.Pool, w), ResetMode: w.ResetMode, OneTime: w.OneTime(), ExpiresAt: w.ExpiresAt, RemainingPercent: w.RemainingPercent, ResetsAt: w.ResetsAt, ObservedAt: readerTime(w.ObservedAt), Forecast: w.RunOutForecast(),
+		v := rows.WindowInput{Source: rows.WindowSourceSavedLogin, Kind: w.Kind, Limit: w.Limit, ModelIDs: w.ModelIDs, ScopeName: w.ScopeName, OtherModel: w.OtherModel, Pool: windowPool(a.Pool, w), ResetMode: w.ResetMode, OneTime: w.OneTime(), ExpiresAt: w.ExpiresAt, RemainingPercent: w.RemainingPercent, ResetsAt: w.ResetsAt, ObservedAt: readerTime(w.ObservedAt), Forecast: w.RunOutForecast(),
 			KeepUntil: retentionCeiling(quotaWindowObservedAt(w, a.ObservedAt))} // Q1: same ceiling visibleQuotaWindows applied above
 		if w.WindowMinutes > 0 && !w.DurationUnreported {
 			seconds := int64(w.WindowMinutes) * 60
@@ -1219,9 +1209,6 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 						a.Windows[i].ModelIDs = []string{"unknown"}
 					}
 				}
-			}
-			if !p.savedLoginOnly {
-				mergeClaudeAnswers(&a, claudeSessionAnswers(p, provider, e.Metadata))
 			}
 			a.expiredQuotaReading = expiredQuotaWindows(a.Windows, a.ObservedAt, now, a.Pool, true)
 			a.Windows = visibleQuotaWindows(a.Windows, a.ObservedAt, now)
