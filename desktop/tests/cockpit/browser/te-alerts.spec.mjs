@@ -404,3 +404,38 @@ for (const [locale, title, label] of [['en', 'All read', 'App update available']
     await expect(update).toHaveCount(0);
   });
 }
+
+test('D667: a visible non-key Deck reads the lamp from the engine display', async ({ page }) => {
+  const receive = await openReminders(page, reminderFixture());
+  const key = reminderKey(page);
+  const clear = reminderFixture();
+  clear.projection.unread.records = [];
+  expect(await receive('display', { data: clear })).toBe(true);
+  await expect(key).toHaveAttribute('data-unread', '0');
+  expect(await receive('shell', { ...shell, attached: false })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: false })).toBe(true);
+  expect(await receive('display', { data: reminderFixture() })).toBe(true);
+  await expect(key).toHaveAttribute('data-unread', '1');
+  expect(await receive('display', { data: clear })).toBe(true);
+  await expect(key).toHaveAttribute('data-unread', '0');
+  expect(await page.evaluate(() => window.sent.filter(message => message.type === 'action'))).toEqual([]);
+});
+
+test('F06: Alerts follows the shared news clock for a published reset', async ({ page }) => {
+  const data = reminderFixture();
+  const id = 'published-reset';
+  data.details.resetEvents = [{ version: 1, id, provider: 'openai', rowId: data.projection.rows[0].id, status: 'announced',
+    publishedAt: '2026-11-04T11:00:00Z', expiresAt: '2026-11-05T11:00:00Z',
+    source: { kind: 'publication', publicationId: '0123456789abcdef01234567' } }];
+  const receive = await openReminders(page, reminderFixture());
+  const news = until => receive('news', { items: [{ id, status: 'announced', untilUnixMs: until }] });
+  expect(await news(null)).toBe(true);
+  expect(await receive('display', { data })).toBe(true);
+  await reminderKey(page).press('Enter');
+  const reset = page.locator('[data-role=te-reminder-list] li[data-level=blue]');
+  await expect(reset).toHaveCount(0);
+  expect(await news(String(now.getTime() + 60_000))).toBe(true);
+  await expect(reset).toContainText(data.projection.rows[0].name.en);
+  expect(await news(null)).toBe(true);
+  await expect(reset).toHaveCount(0);
+});

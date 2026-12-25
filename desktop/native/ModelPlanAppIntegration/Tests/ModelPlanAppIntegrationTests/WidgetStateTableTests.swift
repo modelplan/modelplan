@@ -11,8 +11,8 @@ import ModelPlanWire
 /// Issue #3020: the native widget, its hover card and the auto-hide strip, put into states of
 /// desktop/tests/shared/states/widget.json through the normal entry (real store, real provider, real host). The words
 /// are read from the table. A row where main differs is a strict expected failure naming the change that repairs it.
-/// There is no native Glance face on main (the Glance window hosts the web page), so glance.json is covered by the
-/// browser spec te-glance-states.spec.mjs. Headless: no window.
+/// The Glance's table, glance.json, is not judged here: TEGlanceFaceTests draws the native face over the scenes its rows
+/// name (desktop/tests/shared/glance-scenes.json). Headless: no window.
 /// Reference: Pulse (qunqin24/Pulse) for the ring, the hover card and the auto-hide strip.
 @MainActor final class WidgetStateTableTests: XCTestCase {
     /// Wednesday 2037-12-23 10:40 local time, so the table's clock texts and weekdays are true.

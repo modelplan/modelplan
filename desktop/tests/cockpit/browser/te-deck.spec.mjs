@@ -1082,7 +1082,10 @@ for (const theme of ['day', 'night']) {
       const rangeKeys = [...root.querySelectorAll('[data-role=te-range-key]')].map(edges);
       const mark = root.querySelector('[data-role=wordmark]');
       const baseline = mark.ownerSVGElement.getBoundingClientRect().top + Number(mark.getAttribute('y'));
-      return { width, height, boxes, rangeKeys, wordmarkBottom: baseline - top };
+      const logo = root.querySelector('.te-brand').getBoundingClientRect();
+      const titleRow = { size: getComputedStyle(mark).fontSize, gap: mark.ownerSVGElement.getBoundingClientRect().left - logo.right,
+        above: logo.bottom - baseline };
+      return { width, height, boxes, rangeKeys, titleRow, wordmarkBottom: baseline - top };
     });
     expect([geometry.width, geometry.height]).toEqual([580, 528]);
     expect(geometry.boxes).toHaveLength(21);
@@ -1095,6 +1098,10 @@ for (const theme of ['day', 'night']) {
       expect(right).toBeCloseTo(188 + (index + 1) * 244 / 3, 1);
     }
     expect(geometry.wordmarkBottom).toBe(44);
+    // TE-D26-156: a 13 pt wordmark, 8 pt after the logo, its baseline 4 pt above the logo box.
+    expect(geometry.titleRow.size).toBe('13px');
+    expect(geometry.titleRow.gap).toBeCloseTo(8, 1);
+    expect(geometry.titleRow.above).toBeCloseTo(4, 1);
     const centers = role => deck.locator(role).evaluateAll(nodes => nodes.map(node => {
       const rect = node.getBoundingClientRect();
       return rect.top + rect.height / 2 - node.closest('#cockpit').getBoundingClientRect().top;
