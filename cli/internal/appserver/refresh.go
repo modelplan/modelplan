@@ -331,10 +331,18 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 					s.scheduled[key] = refreshJob{scope: scope, key: key, stamp: stamp, at: now}
 					enqueued = true
 					s.signal()
+				} else if _, queued := s.scheduled[key]; busy && !queued && !automatic {
+					// A read of this tool is running, or waits for the sign-in the app was asked for (#3344):
+					// that is the read this press asks for. Neither the attempt it reserved nor the end of its
+					// slot is a time at which anything is read.
+					scheduled.At, scheduled.DisabledReason = now.UTC(), nil
+					// The running job may be an automatic one that will be held. This request must not go with it.
+					s.requested[key] = true
 				} else if busy {
 					// A queued job moves up when its plan is now earlier, as after a new sign-in
 					// or grant (G3-103); the reply then follows the plan, not the old slot.
-					if job, queued := s.scheduled[key]; !queued || job.scope != scope || job.stamp != stamp || !s.advanceQueued(key, job, at, now) {
+					job := s.scheduled[key]
+					if !queued || job.scope != scope || job.stamp != stamp || !s.advanceQueued(key, job, at, now) {
 						if !until.After(now) {
 							until = now.Add(5 * time.Minute)
 						}
@@ -346,8 +354,6 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 					if job, queued := s.scheduled[key]; !automatic && queued {
 						job.automatic = false
 						s.scheduled[key] = job
-					} else if !automatic {
-						s.requested[key] = true
 					}
 				} else if len(s.pending) >= len(consent.Definitions()) || len(s.scheduled) >= len(consent.Definitions()) {
 					scheduled.At = now.Add(5 * time.Minute).UTC()

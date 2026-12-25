@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { pageId } from '../fixture.mjs';
+import { retryAnswers } from '../native-values.mjs';
 
 // D24 changes the DOM on pointer-down. Send the physical gesture to a verified on-screen hit target.
 async function clickControl(page, control) {
@@ -211,6 +212,42 @@ test('D712: English subscription actions fit and login help stays in the status 
     return box.height <= parseFloat(getComputedStyle(node).lineHeight) + 1 &&
       box.top > node.parentElement.getBoundingClientRect().top;
   })).toBe(true);
+});
+
+// #3344: the app writes the answer to Retry in one line under the row's state; no picture shows this line.
+test('every short answer to Retry fits the state column in both languages', async ({ page }) => {
+  const answers = retryAnswers.map(([en, zh]) => ({ en, 'zh-CN': zh }));
+  // The digits differ in width: every digit takes each place of the time once.
+  const times = [...'0123456789'].map(digit => `${digit}${digit}:${digit}${digit}`);
+  await page.setViewportSize({ width: 536, height: 448 });
+  await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
+  const overflow = (locale, status, notice) => page.evaluate(([locale, status, notice]) => {
+    const accepted = window.modelPlanTEPanel.receive({
+      version: 1, locale, theme: 'day', reduceMotion: true, appearance: 'system', motion: 'system',
+      contrast: false, channel: 'stable', canUpdate: false, keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3',
+      subscriptionTools: [{ id: 'kiro', name: 'Kiro', plan: '', last: '', location: '', status, reason: status === 'failed' ? 'rpc_error' : 'not_signed_in',
+        attached: true, routes: ['local'], actions: ['retry'], notice }],
+    });
+    const line = document.querySelector('.te-sub-status small[role=status]');
+    const text = document.createRange();
+    text.selectNodeContents(line);
+    const column = line.closest('.te-sub-status').getBoundingClientRect();
+    return { accepted, shown: line.textContent, lines: text.getClientRects().length,
+      over: text.getBoundingClientRect().right - column.right };
+  }, [locale, status, notice]);
+  await overflow('en', 'failed', 'Offline');
+  expect(await page.evaluate(async () => (await document.fonts.load("500 11px 'DM Sans'")).length)).toBeGreaterThan(0);
+  for (const locale of ['en', 'zh-CN']) for (const status of ['failed', 'signed-out']) {
+    for (const answer of answers) for (const time of answer[locale].includes('{at}') ? times : ['']) {
+      const text = answer[locale].replace('{at}', time);
+      const fit = await overflow(locale, status, text);
+      expect(fit, `${locale} ${status} "${text}"`).toMatchObject({ accepted: true, shown: text, lines: 1 });
+      expect(fit.over, `${locale} ${status} "${text}" past the column by`).toBeLessThanOrEqual(0);
+    }
+    // The long sentence of the native rows does not fit: this measurement can fail.
+    const long = locale === 'en' ? 'Asked too recently; it will retry on its own at 14:06' : '没有读取：读取服务没有回应，请再试一次';
+    expect((await overflow(locale, status, long)).over).toBeGreaterThan(0);
+  }
 });
 
 const zcode = {

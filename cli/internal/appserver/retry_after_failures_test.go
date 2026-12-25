@@ -3,10 +3,12 @@ package appserver
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -139,4 +141,153 @@ func writeRetryFile(t *testing.T, path, body string, mode os.FileMode) {
 	if err := os.WriteFile(path, []byte(body), mode); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// A press while the tool is being read asks for that read: the reply names no time (#3344). The read then fails, the
+// 30 seconds between two presses hold, and the first press after them reads.
+func TestAPressDuringAReadIsAnsweredWithThatRead(t *testing.T) {
+	const scope = consent.ScopeCodexRuntimeUsage
+	backend, paths, _ := refreshFixture(t, scope)
+	clock := &syntheticRefreshClock{now: time.Now()}
+	begun, release := make(chan struct{}, 4), make(chan struct{})
+	var reserved atomic.Pointer[time.Time]
+	s := NewRefreshScheduler(context.Background(), RefreshConfig{Backend: backend, Paths: paths, Now: clock.read,
+		Plan: func(_ quota.Paths, _ string, at time.Time) (quota.ScopeRefreshPlan, error) {
+			// Like the reader's own state: a read that began reserved the next attempts.
+			plan := quota.ScopeRefreshPlan{Admitted: true, BudgetKnown: true, At: at}
+			if last := reserved.Load(); last != nil {
+				manual := last.Add(30 * time.Second)
+				plan.At, plan.ManualAt = last.Add(5*time.Minute), &manual
+			}
+			return plan, nil
+		},
+		Run: func(ctx context.Context, _ quota.Paths, _ string, at time.Time) error {
+			reserved.Store(&at)
+			begun <- struct{}{}
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+			return errors.New("synthetic failure")
+		}})
+	defer s.Close()
+	press := func() wire.RefreshScheduled {
+		t.Helper()
+		got, _, err := s.Request(context.Background(), wire.RefreshRequestParams{Scopes: []string{scope}})
+		if err != nil || len(got) != 1 {
+			t.Fatal(got, err)
+		}
+		return got[0]
+	}
+	reads := func(step string) {
+		t.Helper()
+		select {
+		case <-begun:
+		case <-time.After(10 * time.Second):
+			t.Fatal(step + ": no read")
+		}
+	}
+	first := clock.read()
+	if got := press(); got.DisabledReason != nil {
+		t.Fatalf("the first press: %+v", got)
+	}
+	reads("the first press")
+	for i := 1; i <= 2; i++ {
+		clock.set(first.Add(time.Duration(i) * time.Second))
+		if got := press(); got.DisabledReason != nil || !got.At.Equal(clock.read()) {
+			t.Fatalf("press %d during the read names a time: %+v", i, got)
+		}
+	}
+	// Nobody pressed: an automatic request keeps the end of the slot.
+	if got, _, err := s.request(context.Background(), wire.RefreshRequestParams{Scopes: []string{scope}}, true); err != nil || got[0].DisabledReason == nil || !got[0].At.After(clock.read()) {
+		t.Fatalf("an automatic request during the read: %+v %v", got, err)
+	}
+	close(release)
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		s.mu.Lock()
+		_, busy := s.pending["codex"]
+		s.mu.Unlock()
+		if !busy {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the failed read kept its slot")
+		}
+	}
+	clock.set(first.Add(31 * time.Second))
+	if got := press(); got.DisabledReason != nil {
+		t.Fatalf("the next allowed press: %+v", got)
+	}
+	reads("the next allowed press")
+	if len(begun) != 0 {
+		t.Fatal("the presses during the read left a second read behind")
+	}
+}
+
+// A queued job keeps its real time: there the reply is a time at which the tool is read.
+func TestAPressBeforeAQueuedReadKeepsItsTime(t *testing.T) {
+	const scope = consent.ScopeCodexRuntimeUsage
+	backend, paths, _ := refreshFixture(t, scope)
+	clock := &syntheticRefreshClock{now: time.Now()}
+	due := clock.read().Add(20 * time.Second)
+	s := NewRefreshScheduler(context.Background(), RefreshConfig{Backend: backend, Paths: paths, Now: clock.read,
+		Plan: func(quota.Paths, string, time.Time) (quota.ScopeRefreshPlan, error) {
+			return quota.ScopeRefreshPlan{Admitted: true, BudgetKnown: true, At: due}, nil
+		},
+		Run: func(context.Context, quota.Paths, string, time.Time) error { return nil }})
+	defer s.Close()
+	for i := 1; i <= 2; i++ {
+		got, _, err := s.Request(context.Background(), wire.RefreshRequestParams{Scopes: []string{scope}})
+		if err != nil || got[0].DisabledReason == nil || *got[0].DisabledReason != wire.RefreshCooldown || !got[0].At.Equal(due) {
+			t.Fatalf("press %d: %+v %v, want %s", i, got, err, due)
+		}
+	}
+}
+
+// The app was asked for the sign-in and has not answered: the slot is busy with no job queued, as during a read. The
+// press is answered with the read that follows the sign-in, not with the end of the wait, when nothing is read.
+func TestAPressDuringACredentialWaitNamesNoTime(t *testing.T) {
+	const scope = consent.ScopeClaudeAccountUsageSavedLogin
+	backend, base, _ := refreshFixture(t, scope)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := func(a consent.Admission) quota.Paths {
+		p := base(a)
+		p.ReaderAccess = &quota.ReaderAccess{Grants: map[string]quota.ReaderGrant{"claude": {SavedLogin: true, Keychain: true, Generation: "synthetic",
+			Profiles: []quota.ReaderProfile{{Root: filepath.Join(home, ".claude")}}}}}
+		return p
+	}
+	clock := &syntheticRefreshClock{now: time.Now()}
+	var asked atomic.Int32
+	s := NewRefreshScheduler(context.Background(), RefreshConfig{Backend: backend, Paths: paths, Now: clock.read,
+		Plan: func(_ quota.Paths, _ string, at time.Time) (quota.ScopeRefreshPlan, error) {
+			return quota.ScopeRefreshPlan{Admitted: true, BudgetKnown: true, At: at}, nil
+		},
+		Run:               func(context.Context, quota.Paths, string, time.Time) error { return nil },
+		CredentialRequest: func(CredentialNeed) (string, error) { asked.Add(1); return "operation", nil }})
+	defer s.Close()
+	press := func(step string) {
+		t.Helper()
+		got, _, err := s.Request(context.Background(), wire.RefreshRequestParams{Scopes: []string{scope}})
+		if err != nil || got[0].DisabledReason != nil || !got[0].At.Equal(clock.read()) {
+			t.Fatalf("%s: %+v %v", step, got, err)
+		}
+	}
+	waits := func(want int32) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); asked.Load() != want; time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("the app was asked %d times, want %d", asked.Load(), want)
+			}
+		}
+	}
+	press("the first press")
+	waits(1)
+	press("a press during the wait")
+	waits(1)
+	clock.set(clock.read().Add(wire.RequestTimeout + time.Second))
+	press("a press after the wait")
+	waits(2)
 }

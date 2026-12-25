@@ -66,6 +66,50 @@ import XCTest
         XCTAssertEqual(notice?.stringValue, answer.text.english)
     }
 
+    /// Press the row's "Try again" in the real view while the engine answers that the next read waits: the sentence stands on that row.
+    private func pressAndExpectTheTime(_ controller: ScopeConsentController, _ subscriptions: [SettingsSubscription], tool: String, id: String) throws {
+        let scheduled = try entry(tool + ".account_usage", .cooldown)
+        let answer = try XCTUnwrap(RetryNotice.reply([scheduled], tool: tool, timeZone: try XCTUnwrap(TimeZone(identifier: "UTC"))))
+        let now = try XCTUnwrap(answer.until).addingTimeInterval(-240)
+        controller.clock = { now }
+        for language in [SettingsLanguage.english, .chinese] {
+            controller.setRetryNotice(nil, tool: tool)
+            let view = SettingsScopeConsentView(controller: controller, language: language, compactTools: true)
+            var asked: [String] = []
+            view.rowActions.retry = { asked.append($0); controller.setRetryNotice(answer, tool: $0) }
+            view.setSubscriptionRows(SubscriptionRowsContext(subscriptions: subscriptions, orderedIDs: subscriptions.map(\.id), hiddenIDs: [], canSave: true))
+            func notice() -> NSTextField? { views(view).first { $0.accessibilityIdentifier() == "subscriptions.notice." + id } as? NSTextField }
+            XCTAssertNil(notice(), "nothing was pressed yet")
+            let again = try XCTUnwrap(views(view).first { $0.accessibilityIdentifier() == "subscriptions.fix." + id } as? ConnectionButton)
+            XCTAssertEqual(again.title, language == .english ? "Try again" : "再试一次")
+            try XCTUnwrap(again.invoke)()
+            XCTAssertEqual(asked, [tool])
+            XCTAssertEqual(notice()?.stringValue, language == .english ? "Asked too recently; it will retry on its own at 14:06" : "刚问过，14:06 会自动重试")
+        }
+    }
+
+    /// A paused tool offers its cause's step first, here the sign-in, and "Try again" beside it: the press is answered too.
+    func testAPausedRowWhoseFirstStepIsASignInShowsTheAnswer() throws {
+        let controller = makeController()
+        controller.receiveAcceptedFacts(try ScopeConsentFixtures.facts())
+        let kiro = SettingsSubscription(id: "kiro#runtime_rpc", name: .init("Kiro", "Kiro"), vendor: "kiro", source: .unavailable, isUnstable: true,
+                                        causeCode: "never_read", tool: "kiro", lastCauseCode: "not_signed_in")
+        let row = try XCTUnwrap(SubscriptionRowModel.build(subscriptions: [kiro], orderedIDs: [kiro.id], hiddenIDs: [], tools: [], facts: [:],
+                                                           isReading: { _ in true }, name: { .init($0, $0) }).added.first)
+        XCTAssertEqual(row.causeFix?.action.english, "Sign in to kiro-cli")
+        XCTAssertTrue(row.offersRetry)
+        try pressAndExpectTheTime(controller, [kiro], tool: "kiro", id: kiro.id)
+    }
+
+    /// A tool that was found but is not added offers the same press from its own list.
+    func testARowThatIsNotAddedYetShowsTheAnswer() throws {
+        let controller = makeController()
+        controller.receiveAcceptedFacts(try ScopeConsentFixtures.facts())
+        XCTAssertFalse(controller.isToolReading("cursor"), "it stands under \"Detected, not added yet\"")
+        controller.setRowForTesting("cursor", state: .failed, code: "never_read", lastCause: "not_signed_in")
+        try pressAndExpectTheTime(controller, [], tool: "cursor", id: "cursor")
+    }
+
     func testTheNoticeEndsWithItsTime() {
         let controller = makeController()
         var now = Date(timeIntervalSince1970: 1_000)

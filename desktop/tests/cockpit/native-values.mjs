@@ -53,3 +53,13 @@ switch (state) {
     && all('[data-role=te-subscription]').every(key => key.disabled);
   default: return false;
 }`;
+
+/** RetryNotice's `short` answers, English and Chinese, in the order of the source; `{at}` stands for the time, HH:mm. */
+export const retryAnswers = [
+  ['No reply; try again', '没回应，请重试'],
+  ['Retries on its own', '稍后自动重试'],
+  ['Retries at {at}', '{at} 自动重试'],
+  ['Hidden', '已隐藏'],
+  ['Offline', '离线'],
+  ['Not allowed now', '现在不允许读取'],
+];

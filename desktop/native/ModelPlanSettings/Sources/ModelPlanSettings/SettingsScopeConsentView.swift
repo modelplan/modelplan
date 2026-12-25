@@ -1112,7 +1112,8 @@ import ModelPlanWire
             guard let self else { return }; self.notInstalledExpanded.toggle(); self.render()
         }
         var notices = fixNotices
-        for row in model.added where notices[row.id] == nil && row.withCapabilityFix.fix?.target == .retry {
+        // The tools that are found but not added offer the same press.
+        for row in model.added + model.detected where notices[row.id] == nil && row.offersRetry {
             notices[row.id] = controller.retryNotice(tool: row.tool)?.text
         }
         let view = SubscriptionRowsView(.init(
