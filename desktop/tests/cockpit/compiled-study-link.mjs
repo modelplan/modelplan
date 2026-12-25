@@ -1,4 +1,4 @@
-// Links cockpit/study and cockpit/shared next to the tsc output so compiled pages import the same plain-JS modules.
+// Links cockpit/shared next to the tsc output so compiled pages import the same plain-JS modules.
 // Cockpit unit files run as parallel node --test processes: an existsSync+symlinkSync pair lets two of them both see "missing",
 // and the loser dies at load with EEXIST. Create unconditionally and treat EEXIST as success (the link is the same one).
 import {symlinkSync} from 'node:fs';

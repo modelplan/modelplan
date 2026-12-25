@@ -47,14 +47,12 @@ jobs:
           scratch="$RUNNER_TEMP/rocket-widget"
           swift test list --package-path desktop/native/ModelPlanAppIntegration --scratch-path "$scratch" --jobs 2 \
             -Xswiftc -DMODELPLAN_TEST_ONLY_SPI > "$RUNNER_TEMP/rocket-widget-list.txt"
-          grep -q '^ModelPlanAppIntegrationTests\.FrozenRocketCockpitTests/' "$RUNNER_TEMP/rocket-widget-list.txt"
           python3 desktop/native/tools/ci/native_test_partition.py plan --package app-integration --leg rocket-report --rocket-frozen-ref origin/main \
             --list "$RUNNER_TEMP/rocket-widget-list.txt" --args "$RUNNER_TEMP/rocket-widget-args.txt" >> "$GITHUB_STEP_SUMMARY"
           selection=()
           while IFS= read -r argument; do selection+=("$argument"); done < "$RUNNER_TEMP/rocket-widget-args.txt"
-          # The named SPI suite runs in this report even when a branch is tested before its manifest entry lands.
           swift test --package-path desktop/native/ModelPlanAppIntegration --scratch-path "$scratch" --jobs 2 --skip-build \
-            -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --filter FrozenRocketCockpitTests "${selection[@]}" 2>&1 | tee "$RUNNER_TEMP/rocket-widget.log"
+            -Xswiftc -DMODELPLAN_TEST_ONLY_SPI "${selection[@]}" 2>&1 | tee "$RUNNER_TEMP/rocket-widget.log"
       - name: Keep the Rocket test log
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4

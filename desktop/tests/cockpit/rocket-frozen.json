@@ -1,47 +1,7 @@
 {
   "$comment": "D700/D709. Rocket-only cases are report-only. Mixed suites retain their behaviour checks. Trusted gates read this file from the base ref (main), never from the PR head: a new entry takes effect after its PR merges.",
-  "browserSpecs": [
-    "b13-hull-taper.spec.mjs",
-    "b7-closed-cap-inset.spec.mjs",
-    "b7-porthole-bright.spec.mjs",
-    "b7-rack-hull-edge.spec.mjs",
-    "b7-sweep-pager.spec.mjs",
-    "b8-closed-cap-joint.spec.mjs",
-    "b8-key-underline-contrast.spec.mjs",
-    "b8-owner-39-header-seam.spec.mjs",
-    "b8-owner-43-closed-open-seam.spec.mjs",
-    "c-fader-vendor-strip.spec.mjs",
-    "c-porthole-live.spec.mjs",
-    "c-porthole-still.spec.mjs",
-    "c-status-colour-contract.spec.mjs",
-    "ckp-fad-13.spec.mjs",
-    "ckp-shell-25-transparent.spec.mjs",
-    "cockpit-zoom-baseline.spec.mjs",
-    "col-2-1-18-livery.spec.mjs",
-    "d377-plugin-nozzles.spec.mjs",
-    "d454-engine-flames.spec.mjs",
-    "d454-flame-reserve.spec.mjs",
-    "d536-short-cockpit.spec.mjs",
-    "d68-hull-plates.spec.mjs",
-    "g3-102-close-key.spec.mjs",
-    "g3-108-shutter-motion.spec.mjs",
-    "g3-118-hull-joint-seam.spec.mjs",
-    "g3-162-shutter-hull-clip.spec.mjs",
-    "g3-39-shell-geometry.spec.mjs",
-    "g3-47-bell-states-and-tabs.spec.mjs",
-    "g3-53-shutter.spec.mjs",
-    "g3-65-side-walls.spec.mjs",
-    "g3-82-canopy-taper.spec.mjs",
-    "header-glyphs.spec.mjs",
-    "help-closed-shutter.spec.mjs",
-    "hull-silhouette-no-gap.spec.mjs",
-    "visual-capture.spec.mjs",
-    "visual-fixture.spec.mjs",
-    "visual-scenes.spec.mjs"
-  ],
   "nativeGuiClasses": [
     "app-integration:DockWorkingHostInjectionTests",
-    "app-integration:FrozenRocketCockpitTests",
     "app-integration:G390RingTimeDotTests",
     "app-integration:G3CardMarkAndGapTests",
     "app-integration:G3_125RingClosureTests",
@@ -66,25 +26,12 @@
     "widget-hover"
   ],
   "gates": {
-    "d489": {
-      "workflow": ".github/workflows/u11-cockpit.yml",
-      "job": "visual",
-      "scenes": [
-        "full-day-en",
-        "full-day-zh-CN",
-        "full-night-en",
-        "full-night-zh-CN"
-      ],
-      "areas": "desktop/tests/cockpit/visual-areas.json",
-      "policy": "D681 report-only for ordinary PRs; zero changed pixels required for a content/skin split"
-    },
     "officialDockGeometry": {
       "workflow": ".github/workflows/official-dock.yml",
       "policy": "Existing geometry check; scheduling is outside steps 1 and 2"
     }
   },
   "nativeGuiReasons": {
-    "app-integration:FrozenRocketCockpitTests": "D709: probes the archived Rocket hull, shutter, faders, alert lamp and plugin columns through the official test bundle.",
     "app-integration:G390RingTimeDotTests": "D709: checks the Rocket quota ring time dot, which the TE widget replaces.",
     "app-integration:G3CardMarkAndGapTests": "D709: checks the Rocket card mark, magnified ring, gap and arrow, which the TE widget card replaces.",
     "app-integration:G3_125RingClosureTests": "D709: checks the Rocket ring closure artwork, which the TE widget replaces.",

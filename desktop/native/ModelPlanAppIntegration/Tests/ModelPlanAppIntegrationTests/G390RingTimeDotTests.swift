@@ -75,18 +75,6 @@ import ModelPlanOfficialDock
         }
     }
 
-    /// CKP-FAD-19 (D150): the cockpit's quota-bar time dots and the ring's clock dots are the same white 80 %.
-    func testCockpitTimeDotsMatchTheRingClockInk() throws {
-        let css = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../../../cockpit/prototype/prototype-theme.css").standardizedFileURL
-        let text = try String(contentsOf: css, encoding: .utf8)
-        XCTAssertTrue(text.contains("--time-dot-on:rgba(255,255,255,.8)"), "cockpit --time-dot-on is white 80 %")
-        let geometry = try T2Geometry.make(subscriptions: [.init(id: "member-a")],
-            input: .init(coordinates: .init(edge: .right, width: 1470, height: 956, menuBarExclusion: 26), diameter: diameter))
-        let ink = try XCTUnwrap(T2DockSkin.make(geometry: geometry, rows: [], showsPercentages: true).palette["clock"])
-        XCTAssertEqual([ink.r, ink.g, ink.b], [1, 1, 1]); XCTAssertEqual(ink.a, 0.8, accuracy: 1e-9)
-    }
-
     // MARK: rendering
 
     private func reading() throws -> DockInstrumentReading {

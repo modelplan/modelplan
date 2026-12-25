@@ -56,12 +56,6 @@ import ModelPlanTEWindowLayout
     public static var verificationCockpitTrace: ((String) -> Void)?
     /// False measures the open without a prewarmed page, as before CKP-SHELL-20.
     static var verificationPrewarm = true
-    /// D709 report fixtures use the archived Rocket page in the pinned official bundle.
-    static var verificationFrozenRocket = false
-    /// SPI test apps can ask for the resource plugin (with a synthetic reader); every other test app leaves it out.
-    static var verificationResourcePlugin = false
-    /// The resource journey's synthetic reader (the installed app reads this Mac with SystemResourceReader).
-    static var verificationResourceReader: (() -> ResourceReader)?
     #endif
     public static func make(configuration: EngineClientConfiguration, settingsStore: SettingsStore,
                             createsNativePanels: Bool = true, bundleURL: URL = Bundle.main.bundleURL,
@@ -297,15 +291,9 @@ import ModelPlanTEWindowLayout
         application.resetCockpitPosition = { [weak owner] in owner?.currentPage?.resetPosition() }
         // macrevb-1096-9 (D324/D327): only the installed app samples this Mac. It asks for the resource plugin
         // (`installsResourcePlugin`, ModelPlanCommunityApp); every test or fixture app, with or without the SPI flag and
-        // with or without native panels, leaves it out (no SystemResourceReader, no ring in the Dock), unless an SPI test
-        // asks for the synthetic resource journey.
-        #if MODELPLAN_TEST_ONLY_SPI
-        let installsResources = installsResourcePlugin || verificationResourcePlugin
-        #else
-        let installsResources = installsResourcePlugin
-        #endif
+        // with or without native panels, leaves it out (no SystemResourceReader, no ring in the Dock).
         installCockpitPlugins(application: application, owner: owner, settingsStore: settingsStore,
-                              installsResources: installsResources, resourceReader: resourceReader)
+                              installsResources: installsResourcePlugin, resourceReader: resourceReader)
         return application
     }
     /// macrevc-844-1: the saved plugin choices reach every cockpit page, page edits are saved, and the page's running
@@ -337,11 +325,7 @@ import ModelPlanTEWindowLayout
                 application?.showConsole()
             }
             if installsResources {
-                #if MODELPLAN_TEST_ONLY_SPI
-                let reader: ResourceReader = resourceReader?() ?? verificationResourceReader?() ?? SystemResourceReader()
-                #else
                 let reader: ResourceReader = resourceReader?() ?? SystemResourceReader()
-                #endif
                 let sampler = ResourceSampler(reader: reader,
                                               reduceMotion: { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion })
                 let language: () -> ResourceLanguage = { [weak application] in
@@ -470,10 +454,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         // deck as the owner test build. A stable package keeps the entry closed, so it never reaches this page.
         let betaCockpit = app?.object(forInfoDictionaryKey: "ModelPlanCockpitEntryEnabled") as? Bool == true
             && app?.object(forInfoDictionaryKey: "ModelPlanUpdateChannel") as? String == "beta"
-        var skin: CockpitAppearance.Skin? = ownerTest || betaCockpit ? .teSystem : nil
-        #if MODELPLAN_TEST_ONLY_SPI
-        if CommunityCockpitApplicationFactory.verificationFrozenRocket { skin = nil }
-        #endif
+        let skin: CockpitAppearance.Skin? = ownerTest || betaCockpit ? .teSystem : nil
         ownerDeckSkin = skin
         appearance = .init(theme: .night, locale: .en, profile: .full, skin: skin ?? .graphite)
     }
