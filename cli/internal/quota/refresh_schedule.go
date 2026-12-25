@@ -65,6 +65,11 @@ func PlanScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 		if plan.Admitted {
 			reading := localusage.ReadHistoryCache(p.Cache, definition.Tool, access, now)
 			plan.At = laterRefreshTime(now, reading.NextAttemptAt)
+			if reading.OwnWait {
+				// The engine's own read does not take the place of one that is asked for (#3191).
+				manual := now.UTC()
+				plan.ManualAt = &manual
+			}
 		}
 		return plan, nil
 	case consent.Runtime:

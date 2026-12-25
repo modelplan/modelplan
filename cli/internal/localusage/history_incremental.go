@@ -58,6 +58,8 @@ type HistoryResult struct {
 	Rows            []HistoryRow `json:"rows"`
 	Unallocated     []HistoryRow `json:"unallocated"`
 	BytesRead       int64        `json:"bytesRead"`
+	// OwnWait: the wait in NextAttemptAt was left by a read the engine started by itself.
+	OwnWait bool `json:"-"`
 }
 type historyStored struct {
 	diagnosticSession string
@@ -136,7 +138,24 @@ type historyGate struct {
 	SchemaVersion int `json:"schemaVersion"`
 	At, Next      time.Time
 	Failures      int
+	// Own: the engine started the latest read by itself (OwnRead). An older reader ignores the field.
+	Own bool `json:"own,omitempty"`
 }
+
+type ownReadKey struct{}
+
+// OwnRead marks a read the engine starts by itself. The wait it leaves holds the engine's next read,
+// not a read someone asks for: that one goes at once and leaves its own wait (#3191).
+func OwnRead(ctx context.Context) context.Context {
+	return context.WithValue(ctx, ownReadKey{}, true)
+}
+
+func ownRead(ctx context.Context) bool {
+	own, _ := ctx.Value(ownReadKey{}).(bool)
+	return own
+}
+
+func (gate historyGate) holds(ctx context.Context) bool { return !gate.Own || ownRead(ctx) }
 
 func (gate *historyGate) fail(now time.Time, floor time.Duration, projection bool) {
 	gate.Failures = min(gate.Failures+1, 4)
@@ -293,7 +312,7 @@ func ReadHistoryCache(cache, tool string, a HistoryAccess, now time.Time) Histor
 	gatePath, _ := historyGatePaths(cache, tool)
 	var gate historyGate
 	historyLoad(gatePath, &gate, 4096)
-	r.NextAttemptAt = gate.Next
+	r.NextAttemptAt, r.OwnWait = gate.Next, gate.Own
 	by := map[string]*HistoryRow{}
 	cutoff := now.AddDate(0, 0, -35)
 	emit := func(entry historyStored) {
@@ -781,13 +800,15 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			return ReadHistoryCache(cache, tool, a, now)
 		}
 		attemptKey := cache + "/" + tool
-		if last, ok := historyAttempts.Load(attemptKey); ok && now.Sub(last.(time.Time)) < floor {
-			return ReadHistoryCache(cache, tool, a, now)
+		if gate.holds(ctx) {
+			if last, ok := historyAttempts.Load(attemptKey); ok && now.Sub(last.(time.Time)) < floor {
+				return ReadHistoryCache(cache, tool, a, now)
+			}
+			if now.Before(gate.Next) || now.Before(gate.At.Add(floor)) {
+				return ReadHistoryCache(cache, tool, a, now)
+			}
 		}
-		if now.Before(gate.Next) || now.Before(gate.At.Add(floor)) {
-			return ReadHistoryCache(cache, tool, a, now)
-		}
-		gate.At = now.UTC()
+		gate.At, gate.Own = now.UTC(), ownRead(ctx)
 		gate.Next = now.Add(floor).UTC()
 		if !historySave(gatePath, gate) {
 			return ReadHistoryCache(cache, tool, a, now)
