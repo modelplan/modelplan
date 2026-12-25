@@ -865,8 +865,7 @@
   },
   "window": {
    "fall.across": 0,
-   "fall.depth": 0,
-   "shadow.key.capHeight": 1.6
+   "fall.depth": 0
   }
  }
 }
