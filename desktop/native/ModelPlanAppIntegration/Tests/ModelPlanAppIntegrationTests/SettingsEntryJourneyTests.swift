@@ -79,6 +79,8 @@ import ModelPlanWire
 
         let owner = try XCTUnwrap(CommunityCockpitApplicationFactory.ownerForChecks)
         let deck = SharedEngineCockpitConsole(owner: owner, composition: app.composition, isForeground: { true }, activate: {})
+        // The console takes an intent only from a Deck that is up.
+        deck.wantsVisible = true
         let glance = TEGlancePageContent(owner: owner, coordinator: EngineCockpitCoordinator { _ in throw CockpitBridgeError.unavailable })
         let intents: [(CockpitIntent, String, String)] = [
             (.openSettings, "section-models", "Settings"),
