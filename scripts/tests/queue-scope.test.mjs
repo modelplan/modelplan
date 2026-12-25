@@ -249,7 +249,7 @@ const groupRun = (jobs, over = {}) => ({ id: 1, workflow_id: 1, path: CI, name: 
   conclusion: jobs.every((j) => ["success", "skipped"].includes(j.conclusion)) ? "success" : "failure", head_sha: G, run_attempt: 1, check_suite_id: 9,
   head_repository: { full_name: REPO }, head_branch: `gh-readonly-queue/main/pr-7-${QUEUE_BASE}`, created_at: new Date(T0 - 120000).toISOString(), updated_at: new Date(T0).toISOString(), jobs, ...over });
 const scopeOf = (on, { train = true } = {}) => ({ ...Object.fromEntries(DECISIONS.map((key) => [key, String(["ci-run", "repo-checks-run", ...on, ...(train ? ["desktop-train"] : [])].includes(key))])),
-  "desktop-hosted": String(on.includes("desktop-gui")), "desktop-headless": String(on.includes("desktop-gui")), "u11-cockpit-rocket_frozen_base": "a".repeat(40) });
+  "desktop-hosted": String(on.includes("desktop-gui")), "desktop-headless": String(on.includes("desktop-gui")) });
 const UNRELATED = scopeOf([]);
 const DESKTOP_CHANGE = scopeOf(["desktop-run", "desktop-smoke_mac"]);
 const PRODUCER = scopeOf(["desktop-run", "u11-cockpit-visual", ...LINUX.map((family) => `${family}-run`)]);
@@ -502,25 +502,6 @@ test("#2844 while one family's job runs again, no other missing Mac fails the gr
 
 test("#2844 the families of a shared run are the queue workflows", () => {
   assert.deepEqual([...Q.QUEUE_FAMILIES].sort(), [...FAMILIES].sort());
-});
-
-test("#2312 an earlier entry's visual evidence is found in its shared run, and never in an unproven or mixed one", { skip: !HAVE_YAML }, async () => {
-  const workflow = ".github/workflows/u11-cockpit.yml";
-  const read = (run, more = []) => Q.memberVisualRuns([run, ...more], { latest: [run, ...more], workflow, runJobs: async (r) => r.jobs });
-  const cockpit = (runs) => runs.filter((r) => r.path === workflow);
-  const run = groupRun(replay(PRODUCER));
-  const [found, ...rest] = cockpit(await read(run));
-  assert.equal(rest.length, 0);
-  assert.equal(found.id, run.id);
-  assert.equal(found.jobs.find((j) => j.name === "visual").conclusion, "success");
-  const stale = { ...run, jobs: run.jobs.map((j) => j.name === Q.SHARED_SCOPE_JOB ? { ...j, steps: j.steps.slice(1) } : j) };
-  assert.deepEqual(cockpit(await read(stale)), [], "no SHA record");
-  const own = { ...run, id: 2, path: workflow, jobs: [] };
-  assert.deepEqual(cockpit(await read(run, [own])), [], "both layouts on one commit");
-  assert.equal(cockpit(await read({ ...run, status: "in_progress", conclusion: null }))[0].status, "in_progress", "unfinished is not missing");
-  const old = { ...run, jobs: [{ name: "cli" }] };
-  assert.deepEqual(await read(old, [own]), [old, own], "an older group is read as before");
-  await assert.rejects(Q.memberVisualRuns([run], { latest: [run], workflow, runJobs: async () => { throw new Error("unreadable"); } }));
 });
 
 const later = "f".repeat(40);

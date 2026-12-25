@@ -332,8 +332,8 @@ export function prFormatReport(body, paths) {
     if (portTouch(paths)) needs.push("Ported from: (one '- <app>@<sha> <their path>:<fn> -> <our path>:<fn>' line per behaviour) and Deviations: none, or one line per deviation with its reason");
   }
   if (visualPathsChanged(paths)) {
-    needs.push("Visual-change: <area> (areas in desktop/tests/cockpit/visual-areas.json), or Visual-change: none");
-    if (body !== null && !parseVisualChange(body).present) fails.push("visual paths changed but the PR body has no Visual-change: line. Fix: add 'Visual-change: <area>' (areas in desktop/tests/cockpit/visual-areas.json) or 'Visual-change: none'.");
+    needs.push("Visual-change: <what changed>, or Visual-change: none");
+    if (body !== null && !parseVisualChange(body).present) fails.push("visual paths changed but the PR body has no Visual-change: line. Fix: add 'Visual-change: <what changed>' or 'Visual-change: none'.");
   }
   const captures = JSON.parse(readFileSync(new URL("../desktop/native/tools/ci/design-capture-registry.json", import.meta.url), "utf8"));
   if (missingDeclaration("", paths, captures)) needs.push("Design-captures: <id>[, <id>...] (docs/design-captures.md), or Visual-change: none");

@@ -40,7 +40,6 @@ jobs:
       u10-candidate-run: ${{ steps.scope.outputs.u10-candidate-run }}
       u11-cockpit-run: ${{ steps.scope.outputs.u11-cockpit-run }}
       u11-cockpit-visual: ${{ steps.scope.outputs.u11-cockpit-visual }}
-      u11-cockpit-rocket_frozen_base: ${{ steps.scope.outputs.u11-cockpit-rocket_frozen_base }}
       u11-native-run: ${{ steps.scope.outputs.u11-native-run }}
       u11a-aggregate-run: ${{ steps.scope.outputs.u11a-aggregate-run }}
       u14-engine-drive-run: ${{ steps.scope.outputs.u14-engine-drive-run }}
@@ -563,7 +562,6 @@ jobs:
     with:
       queue_run: ${{ needs.shared-queue-scope.outputs.u11-cockpit-run }}
       queue_visual: ${{ needs.shared-queue-scope.outputs.u11-cockpit-visual }}
-      queue_rocket_frozen_base: ${{ needs.shared-queue-scope.outputs.u11-cockpit-rocket_frozen_base }}
 
   u11-native:
     needs: shared-queue-scope

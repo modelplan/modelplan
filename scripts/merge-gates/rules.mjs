@@ -12,7 +12,6 @@
 
 import { isTarget } from "../approved-target.mjs";
 import { declares } from "../design-captures-plan.mjs";
-import { bindGroup, bindPr, VISUAL_WORKFLOW, parseVisualChange, pictureChanged, reportOnlyVisual, skinSplit, visualAccepted, visualState } from "./visual.mjs";
 import resultNames from "../ci-ok/results.json" with { type: "json" };
 import { HOSTED_RETRY_WORKFLOWS, HOSTED_WAIT, hostedRetryStop } from "./hosted-retry.mjs";
 import referenceMap from "./reference-map.json" with { type: "json" };
@@ -1475,13 +1474,12 @@ function readyOnlyPending(runs, pr) {
     && (run.display_title !== READY_PROOF_TITLE || run.status !== "completed" || run.conclusion !== "success"));
 }
 
-export function prPolicyRuns(runs, paths, { dataSync = false, base = "main", strictVisual = false } = {}) {
+export function prPolicyRuns(runs, paths, { dataSync = false, base = "main" } = {}) {
   if (dataSync || base !== "main" || touchesCiPolicy(paths) || paths.length >= FILE_LIST_LIMIT) return runs;
-  return runs.filter((run) => run.event !== "pull_request" || run.path === DESKTOP_WORKFLOW
-    || (strictVisual && run.path === VISUAL_WORKFLOW) || !Object.hasOwn(resultNames, run.path));
+  return runs.filter((run) => run.event !== "pull_request" || run.path === DESKTOP_WORKFLOW || !Object.hasOwn(resultNames, run.path));
 }
 
-export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex, admission = null, designMode = "shadow", filesComplete = true, claudeWait = null, reviews = [], macBuild = null }) {
+export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, decisionTests = false, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex, admission = null, designMode = "shadow", filesComplete = true, claudeWait = null, reviews = [], macBuild = null }) {
   const head = pr.head.sha;
   const connectorScope = connectorReviewScope(localScope, files);
   const highRisk = !connectorScope && codexAutoReview && highRiskLabel(pr.labels);
@@ -1576,7 +1574,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (gap) notes.push(gap);
   const body = bodyVerdict(pr, files, { portRefs, decisionTests, dataSync, items });
   for (const a of body.advisory) if (!notes.includes(a)) notes.push(a);   // the shared advisory output; the unreadable-Scenarios text may already be there
-  const extra = { designMode, designDecision, picture: pictureChanged(visual, head), tier, review: route.cls, design: design.touching ? design.surfaces : [], carried, ...(auto ? { autoCarried: auto.from } : {}), glmFallback: fb.used, notes };
+  const extra = { designMode, designDecision, tier, review: route.cls, design: design.touching ? design.surfaces : [], carried, ...(auto ? { autoCarried: auto.from } : {}), glmFallback: fb.used, notes };
   const say = (why) => [why, ...(auto ? [auto.why] : []), ...(notes.length ? [`info: ${notes.join("; ")}`] : [])].join("; ");
   if (pr.draft) return res(PENDING, say("draft"), extra);
   // D493: only for heads that contain the commit that added decision-tests.mjs (evaluate.mjs decides decisionTests).
@@ -1617,7 +1615,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (!extra.hostedExempt) notes.push("workflow change: hosted legs gate");
   // D481: a PR GUI run (a desktop dispatch titled "desktop PR GUI #<n> @ <sha>") is judged by prGuiState below, never by
   // ciState: as the newest desktop run at the head it would otherwise displace the PR's own pull_request desktop run.
-  const policyRuns = prPolicyRuns(runs, paths, { dataSync, base: pr.base.ref, strictVisual: skinSplit(pr) });
+  const policyRuns = prPolicyRuns(runs, paths, { dataSync, base: pr.base.ref });
   const required = dataSync ? [ANCHOR_WORKFLOW, DATA_SYNC.repoChecks] : policyRuns === runs ? [ANCHOR_WORKFLOW] : [];
   const ci = ciState(policyRuns.filter((r) => !isPrGuiRun(r)), statuses, { scope: prRunScope(pr), hosted: extra.hostedExempt, required });
   if (ci.info) notes.push(ci.info);
@@ -1632,17 +1630,6 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
     return res(PENDING, say("waiting for ready-only CI: " + readyPending.map((run) => resultNames[run.path]).join(", ")), { ...extra, checksInProgress });
   }
 
-  // D489: the full-cockpit visual diff of the head's U11 cockpit run, judged against the live Visual-change line and a trusted
-  // VISUAL-ACCEPT at this head (visual.mjs). extra.visual feeds the merge-group check.
-  const declared = parseVisualChange(pr.body);
-  // D681: ordinary PRs only report; a content/skin split PR (extra.visual.strict) must show zero pixel change.
-  extra.visual = { declared: declared.areas, present: declared.present, accepted: visualAccepted(items, head), strict: skinSplit(pr) };
-  const judged = visualState(visual, bindPr(head, extra.visual, visual?.expectedBase ?? null));
-  const vis = extra.visual.strict ? judged : reportOnlyVisual(judged);
-  if (vis?.note && vis.state !== FAILURE) notes.push(vis.note);
-  if (vis?.report) notes.push(vis.report);
-  if (vis?.state === FAILURE) return res(FAILURE, say(vis.why), extra);
-  if (vis && extra.visual.accepted && vis.outside.length) notes.push("VISUAL-ACCEPT");
   const guiClasses = dataSync ? [] : requiredGuiClasses(paths, guiMaps, { truncated: files.length >= FILE_LIST_LIMIT });
   if (guiClasses.length) extra.guiClasses = guiClasses;
   const gui = guiClasses.length ? prGuiState(runs, pr, guiClasses, requiredGuiClasses([], guiMaps, { truncated: true }), ownerGui) : null;
@@ -1667,8 +1654,6 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // The list is whole: evaluate.mjs reads a comparison past GitHub's cap from git, so a proof file cannot hide behind it.
   if (mac && paths.some((p) => MAC_PROOF_FILES.test(p)) && !appApprovedImportant(reviews, head))
     return res(PENDING, say("mac proof files changed: needs the reviewer App's approval of this head (important)"), extra);
-  // D489 R11: a report for another base than the current merge ref's waits for a U11 re-run.
-  if (vis?.state === PENDING) return res(PENDING, say(vis.why), extra);
   if (ci.state === PENDING) return res(PENDING, say(ci.why), { ...extra, checksInProgress: ci.checksInProgress });
   return res(SUCCESS, say(`tier ${tier}: gates pass${chain.length ? ` (carried ${chain.length})` : ""}`), extra);
 }
@@ -1812,9 +1797,6 @@ export function guiLegState(jobs, { cover = null, groupSha = null, runId = null,
 // green (coverGuiState); a main without this line makes gui-defer answer own=true, so no group skips native-headless
 // before main can verify its cover.
 export const GUI_COVER_MARKER = "D547-v1";
-// D489 rollout: the visual job (desktop/tests/cockpit/visual-diff.mjs) stays strict, failing on any changed pixel like the
-// retired baselines, until main's rules.mjs carries this exact line, i.e. until this evaluator judges its reports.
-export const VISUAL_DIFF_MARKER = "D489-v1";
 export const GUI_DEFER_JOB = "gui-defer";
 // Owner 2026-12-02 (gui-pool): in the merge queue native-owner-gui may be deferred to the nightly main GUI run when the owner
 // GUI Macs started no GUI job for 30 minutes. desktop.yml's gui-owner-deferral job (and its recording step) then runs in place
@@ -2107,9 +2089,6 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
   return ci;
 }
 
-// With ALLGREEN, earlier commits have their own required checks. Their own
-// visual evidence still matters because this commit's diff uses its immediate
-// queue base, which may already contain an earlier entry's visual change.
 // The native Linux checks are required on each group SHA. In train mode the
 // desktop native smoke is the only pre-merge Mac job; its scope and job evidence
 // still come from the exact group, independently of the Linux result.
@@ -2130,7 +2109,7 @@ export function queueNativeSmoke({ queueRuns, queueStatuses, groupSha, repo = RE
   return status;
 }
 
-export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now(), visual = null, visualRequired = false, members = [], queueMac = "legacy", mac = null, producer = null }) {
+export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now(), queueMac = "legacy", mac = null, producer = null }) {
   if (!steps.length) return { state: FAILURE, why: "no PR found in the merge group" };
   const macExempt = steps.every((s) => s.prResult?.hostedExempt === true);
   let pendingPr;
@@ -2151,31 +2130,14 @@ export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheck
   if (pendingAdmission) return pendingAdmission;
   const order = stackOrder(steps);
   if (order) return order;
-  const decls = (upto) => steps.slice(0, upto + 1).map((s) => ({ decl: s.prResult.visual }));
-  const memberState = (m, i) => {
-    const at = steps.findIndex((s) => s.sha && s.sha === m.sha);
-    const upto = decls(at >= 0 ? at : i);
-    const judged = visualState(m.visual ?? null, bindGroup(m.sha ?? null, upto), { required: !!m.visualRequired });
-    const vis = upto.some((d) => d.decl?.strict) ? judged : reportOnlyVisual(judged);
-    return vis?.state === FAILURE ? { state: FAILURE, why: vis.why } : { state: SUCCESS };
-  };
   const own = { queueRuns, queueStatuses, queueCheckRuns, desktopJobs, guiCover, groupSha, desktopRunId, repo, now, queueMac, macExempt };
   const legs = [
     ...(producer ? [{ name: "group", ...producer }] : []),
     { name: "group", ...(mac ?? queueCommitState(own)) },
-    ...members.map((m, i) => ({ name: `group member #${m.pr}`, ...memberState(m, i) })),
   ];
   const ci = legs.find((l) => l.state === FAILURE) ?? legs.find((l) => l.state !== SUCCESS);
   if (ci?.state === FAILURE) return { state: FAILURE, why: `${ci.name} ${ci.why}` };
   if (ci) return pendingPr ?? { state: PENDING, why: `${ci.name} ${ci.why}` };
-  // D489: the group commit's visual diff against the queue base may change only the areas its PRs declare (union), unless
-  // one of them carries a trusted VISUAL-ACCEPT at its head.
-  // The report must name this group commit and the run's merge_group.base_sha (visual.mjs bindGroup).
-  // visualRequired: the group changes a watched path against merge_group.base_sha (evaluate.mjs), so it needs that report.
-  // D681: report-only unless a PR of the group is a content/skin split (its decl.strict).
-  const judged = visualState(visual, bindGroup(groupSha, steps.map((s) => ({ decl: s.prResult.visual }))), { required: visualRequired });
-  const vis = steps.some((s) => s.prResult.visual?.strict) ? judged : reportOnlyVisual(judged);
-  if (vis?.state === FAILURE) return { state: FAILURE, why: `group ${vis.why}` };
   return pendingPr ?? { state: SUCCESS, why: `group of ${steps.length}: gates pass` };
 }
 

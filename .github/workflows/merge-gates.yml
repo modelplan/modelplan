@@ -115,7 +115,6 @@ concurrency:
     || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'REVIEW-TIER:')
     || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'VERIFIED:')
     || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'EVIDENCE-DEFERRED:')
-    || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'VISUAL-ACCEPT')
     || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'MAC-PIN-ALLOWED:'))))
     || (github.event_name == 'workflow_run' && github.event.action == 'completed'
     && (contains(fromJSON('["pull_request","pull_request_review","merge_group"]'), github.event.workflow_run.event)
@@ -148,7 +147,7 @@ jobs:
     #   reads markers on any line of a comment (VERDICT, VERDICT-CARRY, VERIFIED, EVIDENCE-DEFERRED), AUTO-VERIFIED (D97,
     #   first line; 'VERIFIED:' below matches it) and the designer's "Design-conformance review" header, so this matches
     #   the marker anywhere, not only at the start.
-    #   VISUAL-ACCEPT (D489, visual.mjs) is a line anywhere in the comment as well. MAC-PIN-ALLOWED binds approval to a workflow SHA.
+    #   MAC-PIN-ALLOWED binds approval to a workflow SHA.
     #   WP4b: the official Codex app's summary comment (its codex-review-state line, edited in place when a review completes)
     #   re-evaluates too; codex.mjs checks the author's login, id and type itself.
     #   contains() ignores case, a superset of the rules' case-sensitive markers. Any other comment cannot change
@@ -168,7 +167,6 @@ jobs:
       || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'REVIEW-TIER:')
       || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'VERIFIED:')
       || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'EVIDENCE-DEFERRED:')
-      || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'VISUAL-ACCEPT')
       || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'MAC-PIN-ALLOWED:'))))
       || (github.event_name == 'workflow_run' && github.event.action == 'completed'
       && (contains(fromJSON('["pull_request","pull_request_review","merge_group"]'), github.event.workflow_run.event)
