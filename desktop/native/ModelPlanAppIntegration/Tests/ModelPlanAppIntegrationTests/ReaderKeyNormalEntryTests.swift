@@ -423,7 +423,7 @@ private actor KeyEngine: EngineClient {
         XCTAssertEqual(try stored.preferences.presentedSubscriptionIDs([id]), [])
         XCTAssertNil(stored.preferences.te.dismissedSubscriptions)
         let managed = try XCTUnwrap(manager.snapshot()["subscriptionTools"] as? [[String: Any]])
-        XCTAssertEqual(managed.first?["actions"] as? [String], ["restore"])
+        XCTAssertEqual(managed.first?["actions"] as? [String], ["move", "alias", "restore"])
         XCTAssertTrue(entry.controller.isAllowed(scope.scope))
 
         manager.move(tool: id, to: other, window: window)
