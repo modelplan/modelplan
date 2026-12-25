@@ -1,5 +1,5 @@
 {
-  "revision": "2026-12-11.1",
+  "revision": "2026-12-11.2",
   "checkedAt": "2026-12-11",
   "records": [
     {
@@ -334,11 +334,15 @@
         ],
         "copilot": [
           "gemini-3.8-flash"
+        ],
+        "antigravity": [
+          "gemini-3.8-flash"
         ]
       },
       "sourceUrls": [
         "https://github.com/google-gemini/gemini-cli/blob/62bab5b232c15b925d31e655ce844ab939c882b7/packages/core/src/config/models.ts",
-        "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference"
+        "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference",
+        "https://antigravity.google/docs/models"
       ],
       "qualification": "Gemini CLI slug from its LATEST_GEMINI_FLASH_MODEL; Copilot slug from the Copilot CLI model list. Account, plan and rollout restrictions still apply.",
       "requiredEndpoints": {}
@@ -392,6 +396,73 @@
         "https://www.kimi.com/code/docs/en/"
       ],
       "qualification": "Kimi Code model ID k3.1-pro (the highspeed variant is not mapped); membership tier and context restrictions still apply.",
+      "requiredEndpoints": {}
+    },
+    {
+      "modelId": "glm-5.3-flash",
+      "sourceModelId": "zhipuai/glm-5.3-flash",
+      "harnessIds": {
+        "api": [
+          "glm-5.3-flash"
+        ],
+        "claude-code": [],
+        "codex": []
+      },
+      "sourceUrls": [
+        "https://docs.z.ai/guides/vlm/glm-5.3-flash"
+      ],
+      "qualification": "Z.ai API model code; available on the GLM Coding Plan. ZCode and Claude Code identifiers are not aliased yet.",
+      "requiredEndpoints": {}
+    },
+    {
+      "modelId": "auto:google:735e7f7bbe790ec7",
+      "sourceModelId": "google/gemini-4-hydrogen",
+      "harnessIds": {
+        "api": [],
+        "claude-code": [],
+        "codex": [],
+        "antigravity": [
+          "gemini-4-hydrogen"
+        ]
+      },
+      "sourceUrls": [
+        "https://antigravity.google/docs/models"
+      ],
+      "qualification": "Antigravity slug equals the lowercase hyphenated model name; account, plan and rollout restrictions still apply.",
+      "requiredEndpoints": {}
+    },
+    {
+      "modelId": "auto:google:523efdf07e580697",
+      "sourceModelId": "google/gemini-4-neon",
+      "harnessIds": {
+        "api": [],
+        "claude-code": [],
+        "codex": [],
+        "antigravity": [
+          "gemini-4-neon"
+        ]
+      },
+      "sourceUrls": [
+        "https://antigravity.google/docs/models"
+      ],
+      "qualification": "Antigravity slug equals the lowercase hyphenated model name; account, plan and rollout restrictions still apply.",
+      "requiredEndpoints": {}
+    },
+    {
+      "modelId": "auto:google:f83b6872695c3bdd",
+      "sourceModelId": "google/gemini-4-argon",
+      "harnessIds": {
+        "api": [],
+        "claude-code": [],
+        "codex": [],
+        "antigravity": [
+          "gemini-4-argon"
+        ]
+      },
+      "sourceUrls": [
+        "https://antigravity.google/docs/models"
+      ],
+      "qualification": "Antigravity slug equals the lowercase hyphenated model name; account, plan and rollout restrictions still apply.",
       "requiredEndpoints": {}
     }
   ]
