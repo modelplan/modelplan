@@ -560,25 +560,6 @@
       ],
       "verifier": null
     },
-    "3048-te-widget-card": {
-      "filter": "DesignCaptureWidget/testHostedDesignCapture3048WidgetCard",
-      "harnessFiles": [
-        "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift"
-      ],
-      "swiftFlags": [],
-      "npmBuild": false,
-      "outputs": [
-        "widget-card-first-silver-en-US.png",
-        "widget-card-first-silver-zh-CN.png",
-        "widget-card-first-black-en-US.png",
-        "widget-card-first-black-zh-CN.png",
-        "widget-card-second-silver-en-US.png",
-        "widget-card-second-silver-zh-CN.png",
-        "widget-card-second-black-en-US.png",
-        "widget-card-second-black-zh-CN.png"
-      ],
-      "verifier": null
-    },
     "2365-te-glance-fallback-plate": {
       "filter": "DesignCapture2365/testHostedDesignCapture2365GlanceFallbackPlate",
       "harnessFiles": [

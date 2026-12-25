@@ -2,7 +2,7 @@
 // The TE widget as the hosted app draws it, headless: its top lamp off, unread and with the Deck open (#2776), at rest
 // on an edge and away from every edge (#2794), its auto-hide strip at rest, with the keyboard, under the pointer and opened
 // (#2848), its face with 1, 3 and 8 subscriptions (#2088), and its used-up tile with and without the engine's return time
-// (#2850), and its hover card beside the first and the second cell (#3048). The engine's rows are synthetic. Staged by the Design-captures registry into the integration target. It compiles
+// (#2850). The engine's rows are synthetic. Staged by the Design-captures registry into the integration target. It compiles
 // against main; the one call that only #2776 has is behind a flag of that scenario.
 import AppKit
 import ImageIO
@@ -218,61 +218,6 @@ import ModelPlanWire
                 }
             }
         }
-    }
-
-    /// #3048: the hover card beside the cell it is open for, first and after it has gone to the next one. The host is
-    /// headless, so the card is drawn as the host laid it out, beside the widget with its top level with the cell's.
-    func testHostedDesignCapture3048WidgetCard() async throws {
-        let out = try output()
-        let wall = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
-        let rows = try syntheticRows(Tile.three, base: wall)
-        for finish in Self.finishes {
-            for (locale, language) in Self.locales {
-                let desk = Desk()
-                try await withRows(rows, count: Tile.three.count, wall: wall, appearance: finish.appearance,
-                                   language: language, desk: desk) { dock in
-                    let view = dock.dockView
-                    let frame = try XCTUnwrap(dock.edgePresentation?.paintedFrame)
-                    let ids = view.interactionTargets(edge: .right).map(\.id)
-                    XCTAssertEqual(ids.count, Tile.three.count, "No three cells")
-                    for (name, id) in zip(["first", "second"], ids) {
-                        let cell = try XCTUnwrap(view.interactionAnchor(id))
-                        desk.pointer = CGPoint(x: frame.minX + cell.midX, y: frame.maxY - cell.midY)
-                        let events = try XCTUnwrap(view.nozzleEventDelegate)
-                        for _ in 0..<200 where dock.card.isHidden
-                            || dock.interactionControllerForChecks?.presentation?.card.subscriptionID != id {
-                            events.hoverNozzle(id)
-                            try await Task.sleep(for: .milliseconds(20))
-                            dock.interactionControllerForChecks?.refresh()
-                        }
-                        XCTAssertEqual(dock.interactionControllerForChecks?.presentation?.card.subscriptionID, id, "No card")
-                        try write(try beside(dock.card, view, cell: cell),
-                                  to: out.appendingPathComponent("widget-card-\(name)-\(finish.name)-\(locale).png"))
-                    }
-                }
-            }
-        }
-    }
-
-    /// The widget on a plain ground with the card at its left, 2 pt apart, the card's top level with the cell's, 2x.
-    private func beside(_ card: DockCardView, _ widget: NSView, cell: CGRect) throws -> CGImage {
-        card.layoutSubtreeIfNeeded()
-        let size = card.bounds.size
-        let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2),
-            pixelsHigh: Int(size.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-        rep.size = size
-        card.cacheDisplay(in: card.bounds, to: rep)
-        let plate = try XCTUnwrap(rep.cgImage), face = try draw(widget, scale: 2)
-        let ground = CGSize(width: size.width + 2 + widget.bounds.width,
-                            height: max(widget.bounds.height, cell.minY + size.height))
-        let context = try bitmap(ground, scale: 2)
-        context.scaleBy(x: 2, y: 2)
-        context.setFillColor(CGColor(gray: 0.52, alpha: 1)); context.fill(CGRect(origin: .zero, size: ground))
-        context.draw(plate, in: CGRect(x: 0, y: ground.height - cell.minY - size.height, width: size.width, height: size.height))
-        context.draw(face, in: CGRect(x: size.width + 2, y: ground.height - widget.bounds.height,
-                                      width: widget.bounds.width, height: widget.bounds.height))
-        return try XCTUnwrap(context.makeImage())
     }
 
     /// What the widget says of one subscription.
