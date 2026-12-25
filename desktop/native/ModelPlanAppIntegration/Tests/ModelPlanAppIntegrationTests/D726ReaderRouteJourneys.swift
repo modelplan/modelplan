@@ -11,7 +11,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
     /// What the app would hand over for a route that needs the Keychain; the Go journey uses the same values.
     static let values = ["claude-keychain": "synthetic-d726-claude",
                          "zcode-signin": "bW9kZWxwbGFuLWpvdXJuZXktc3ludGhldGljLWtleTE"]
-    private let value: String
+    private var value: String
     private var requests = 0
 
     init(value: String) { self.value = value }
@@ -22,6 +22,9 @@ private actor JourneyCredentialAgent: CredentialAgent {
             accessToken: value,
             expiresAt: WireTimestamp(ISO8601DateFormatter().string(from: Date().addingTimeInterval(3600))))
     }
+
+    /// A sign-in changed the Keychain item.
+    func signIn(_ value: String) { self.value = value }
 
     func count() -> Int { requests }
 }
@@ -64,6 +67,8 @@ private actor JourneyCredentialAgent: CredentialAgent {
         /// clear by itself: it is withheld (D202), so the app shows the old reading without a cause. The
         /// cause after a request of the user is the Go journey's to check.
         let withheldOnStart: Bool?
+        /// What the app hands over from this step on, when a sign-in changed the Keychain item.
+        let keychain: String?
 
         var quota: Quota { Quota(percent: remainingPercent, byRole: remaining) }
     }
@@ -98,11 +103,18 @@ private actor JourneyCredentialAgent: CredentialAgent {
             let reader: String
             let scope: String
             let remainingPercent: Double
+            let steps: [Step]?
         }
 
         let routes: [Entry]
         let supplementaryJourneys: [Supplementary]
     }
+
+    /// What Claude Code holds when it renders its status line: the signed-in account and the share of the
+    /// week that is used. The Go journey uses the same values.
+    private static let statuslines: [String: (account: String, used: Int)] = [
+        "": ("journey-account", 45), "other-sign-in": ("journey-account-b", 20),
+    ]
 
     func testD726_NativeFixtureRegistryDecodesWithCoverageForEveryRoute() async throws {
         let registryURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -122,6 +134,11 @@ private actor JourneyCredentialAgent: CredentialAgent {
             for step in route.steps {
                 XCTAssertTrue(step.quota.isValid && step.remaining?.keys.sorted() == route.quota.byRole?.keys.sorted(),
                               route.id + " " + step.answer + " must show the windows of its case")
+                XCTAssertTrue(step.keychain == nil || JourneyCredentialAgent.values[route.id] != nil,
+                              route.id + " " + step.answer + " hands over a value without a Keychain route")
+                if route.id == "claude-statusline" {
+                    XCTAssertNotNil(Self.statuslines[step.answer], route.id + " has no status line for " + step.answer)
+                }
             }
         }
         struct TableRow: Decodable { let id: String }
@@ -154,7 +171,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
             (entry.journey.cases ?? []).map { $0.route(tool: entry.reader, scope: entry.scope) }
         }
         let supplementary = registry.supplementaryJourneys.map { entry in
-            Fixture(fixture: entry.fixture, remainingPercent: entry.remainingPercent, remaining: nil, steps: nil).route(tool: entry.reader, scope: entry.scope)
+            Fixture(fixture: entry.fixture, remainingPercent: entry.remainingPercent, remaining: nil, steps: entry.steps).route(tool: entry.reader, scope: entry.scope)
         }
         return registered + supplementary
     }
@@ -215,7 +232,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
                 try await wait(route, "saved-login scope revoked", in: application) {
                     controller.facts?.scopes.first { $0.scope == savedLogin }?.state == .denied
                 }
-                try await captureStatusline(launcher: launcher, environment: environment)
+                try await captureStatusline("", root: root, launcher: launcher, environment: environment)
             }
             // Match the binary journey: read the route after its grant and fixture setup are visible.
             // The ZCode grant reads by itself, and a refresh sent before its Keychain answer holds that read back.
@@ -234,6 +251,11 @@ private actor JourneyCredentialAgent: CredentialAgent {
                 let before = try XCTUnwrap(shownCard(route, in: application), route.id + " has no card to continue from")
                 await application.composition.stop()
                 application.composition.dock.close()
+                if let value = step.keychain { await agent?.signIn(value) }
+                // The local route has no vendor answer: its step is a new render, saved while the app is closed.
+                if route.id == "claude-statusline" {
+                    try await captureStatusline(step.answer, root: root, launcher: launcher, environment: environment)
+                }
                 // Before the start: the engine's own read may be the request that this step waits for.
                 let requestsBeforeStart = try fixtureRequestCount(in: root)
                 try step.answer.write(to: root.appendingPathComponent("journey-next"), atomically: true, encoding: .utf8)
@@ -319,7 +341,11 @@ private actor JourneyCredentialAgent: CredentialAgent {
             XCTAssertNil(shownCard(route, in: application)?.member.account.lastFailure, name)
         }
         let shown = try XCTUnwrap(shownCard(route, in: application), name)
-        XCTAssertGreaterThan(try fixtureRequestCount(in: root), requests, name + " must come from a new request")
+        if route.id == "claude-statusline" {
+            XCTAssertEqual(try fixtureRequestCount(in: root), requests, name + " is local and sends no request")
+        } else {
+            XCTAssertGreaterThan(try fixtureRequestCount(in: root), requests, name + " must come from a new request")
+        }
         XCTAssertEqual(application.composition.accountMembers.members.filter { $0.rowID == route.tool }.count, 1, name)
         let conclusion = shown.card.rows.first { $0.id == "te.conclusion" }?.value
         if step.lastFailure == nil {
@@ -423,7 +449,11 @@ private actor JourneyCredentialAgent: CredentialAgent {
         return path
     }
 
-    private func captureStatusline(launcher: URL, environment: [String: String]) async throws {
+    private func captureStatusline(_ answer: String, root: URL, launcher: URL,
+                                   environment: [String: String]) async throws {
+        let line = try XCTUnwrap(Self.statuslines[answer], "status line for " + answer)
+        try #"{"oauthAccount":{"accountUuid":"\#(line.account)","organizationUuid":"journey-org"}}"#
+            .write(to: root.appendingPathComponent(".claude.json"), atomically: true, encoding: .utf8)
         let child = Process(), input = Pipe()
         child.executableURL = launcher
         child.arguments = ["statusline", "--offline", "--record-only"]
@@ -433,7 +463,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
         child.standardInput = input
         try child.run()
         let reset = Int(Date().addingTimeInterval(6 * 3600).timeIntervalSince1970)
-        let body = #"{"session_id":"d726-statusline","rate_limits":{"seven_day":{"used_percentage":45,"resets_at":\#(reset)}}}"#
+        let body = #"{"session_id":"d726-statusline-\#(line.account)","rate_limits":{"seven_day":{"used_percentage":\#(line.used),"resets_at":\#(reset)}}}"#
         try input.fileHandleForWriting.write(contentsOf: Data(body.utf8))
         try input.fileHandleForWriting.close()
         let end = ContinuousClock.now + .seconds(8)

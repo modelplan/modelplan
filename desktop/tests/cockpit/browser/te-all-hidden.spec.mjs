@@ -95,7 +95,7 @@ for (const [locale, title] of Object.entries(COPY)) {
     };
     expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value), snapshot)).toBe(true);
     await expect(page.getByRole('heading', { name: title, exact: true })).toBeInViewport();
-    const restore = page.locator('[data-sub-action=restore]');
+    const restore = page.getByRole('checkbox', { checked: false });
     await expect(restore).toBeInViewport({ ratio: 1 });
     await restore.click();
     expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'codex', value: 'restore' });
@@ -138,10 +138,8 @@ for (const [locale, title] of Object.entries(COPY)) for (const form of ['deck', 
     const show = () => window_.evaluate(value => window.modelPlanTEPanel.receive(value), panelState());
     /** Presses the window's own key, then does the host's half for what the window asked. */
     const press = async (name, action) => {
-      const key = window_.locator(`[data-sub-action=${action}]:visible`);
-      if (action === 'dismiss') await window_.getByRole('button', { name: new RegExp(name) }).press('Enter');
-      else if (!await key.count()) await window_.locator('[data-panel=subscriptions] summary').press('Enter');
-      await (action === 'dismiss' ? key : window_.locator('.te-sub-manage-row', { hasText: name }).locator('[data-sub-action=restore]')).press('Enter');
+      const row = window_.locator('.te-sub-manage-row', { hasText: name });
+      await row.locator(`[role=checkbox][data-sub-action=${action}]`).press('Enter');
       const sent = await window_.evaluate(() => window.sent.at(-1));
       expect(sent).toEqual({ action: 'manage', key: name === 'Codex' ? ref : 'claude', value: action });
       if (action === 'dismiss') hidden.add(sent.key); else hidden.delete(sent.key);

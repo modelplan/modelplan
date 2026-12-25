@@ -10,6 +10,8 @@ import ModelPlanWire
 import ModelPlanDock
 import ModelPlanShell
 import ModelPlanResources
+import ModelPlanTEShell
+import ModelPlanTEWindowLayout
 
 /// Keep #332's single showConsole route and one protocol client/store.
 /// Clear the existing synchronous sinks first, then await WK clear/disposal,
@@ -195,10 +197,14 @@ import ModelPlanResources
                 guard let owner else { return nil }
                 owner.prepare()
                 await owner.awaitPreparedBundle()
-                guard let bundle = owner.verifiedBundle, bundle.edition == "official" else { return nil }
-                return TEAuxiliaryPanel(bundle: bundle)
+                guard let bundle = owner.verifiedBundle, bundle.edition == "official",
+                      let url = TEWindowLayoutResource.url, let data = try? Data(contentsOf: url),
+                      let surface = (try? TELayout.decode(data))?.surfaces.first(where: { $0.id == "subscriptions" }) else {
+                    return nil
+                }
+                SettingsFramePreview.configureTypography()
+                return TEAuxiliaryPanel(bundle: bundle, surface: surface)
             }
-            application.settingsHost.openTEPublicLink = { [weak application] in application?.openPublicURL($0) }
         }
         owner.checkTEUpdates = { [weak application] in application?.updateService?.checkNow() }
         owner.canCheckTEUpdates = { [weak application] in application?.updateService != nil }
@@ -556,6 +562,10 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             size:CockpitSize(snapshot.preferences.cockpitSize),memberOrder:snapshot.preferences.subscriptions.order,hiddenMembers:hiddenEntries(snapshot.preferences),skin:deckSkin(snapshot.preferences),teContrast:teFeel.contrast,teKeySounds:teFeel.keySounds,teSelfTest:teStartupWindow,teMotionOff:snapshot.preferences.motion == .off,teTour:usesTE && snapshot.preferences.onboarding.completed && teFeel.tourSeen != true,teCanUpdate:canCheckTEUpdates?() == true,teSteadyLamp:teFeel.runLamp == .steady)
         if let applied { appearance=cockpitAppearance(applied) }
     }
+    func applySettingsAppearance(_ value: SettingsApplication) {
+        appearance = cockpitAppearance(value)
+        coordinator?.updateAppearance(appearance)
+    }
     func cockpitAppearance(_ value: SettingsApplication) -> CockpitAppearance {
         let e=value.effective
         teFeel = value.snapshot.preferences.te
@@ -683,6 +693,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         coordinator.showGlance(offersDeck: offersDeck, drawn: ready)
     }
     func didHide() { shows += 1; coordinator?.hideGlance() }
+    func applySettings(_ value: SettingsApplication) { owner?.applySettingsAppearance(value) }
     func handle(_ intent: CockpitIntent) {
         switch intent {
         case .glanceToDeck: route?(.glanceToDeck)
@@ -965,8 +976,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     /// The page follows the committed settings live; a cockpit opened later starts from them.
     func applySettings(_ value: SettingsApplication) {
         appliedSettings=value
-        owner.appearance=owner.cockpitAppearance(value)
-        owner.coordinator?.updateAppearance(owner.appearance)
+        owner.applySettingsAppearance(value)
     }
     var isDetached: Bool { owner.shell.detached }
     var isAwayFromMark: Bool { owner.shell.detached || owner.shell.glanceGrown != nil }

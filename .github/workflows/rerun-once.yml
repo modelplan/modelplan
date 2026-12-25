@@ -4,7 +4,7 @@
 name: rerun once
 on:
   workflow_run:
-    workflows: [ci, desktop, "U11 cockpit web", "Official visual pack", "U11a aggregation", "U14 harness", "Transport fuzz", "repo checks", "Dock host port seam", "macOS distribution", "Official Dock geometry", "U10 candidate interface", "U11 native cockpit", "U14 engine Drive L1", "U14 macOS skeleton", "U4 Swift wire", "U4b engine client", "U6 engine store core", "U7 credential agent", "U7 prebuilt universal helper", "Verification pointer helper", "mac-compile runner smoke", "macOS updater compile"]
+    workflows: [ci, desktop, "U11 cockpit web", "Official visual pack", "U11a aggregation", "U14 harness", "Transport fuzz", "repo checks", "Dock host port seam", "macOS distribution", "Official Dock geometry", "U10 candidate interface", "U11 native cockpit", "U14 engine Drive L1", "U14 macOS skeleton", "U4 Swift wire", "U4b engine client", "U6 engine store core", "U7 credential agent", "U7 prebuilt universal helper", "Verification pointer helper", "mac-compile runner smoke", "macOS updater compile", "mac pr"]
     types: [completed]
 permissions:
   contents: read

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 export const teSubscriptionWords = {
   en: {
+    move: 'Reorder {name}', alias: 'Edit alias…', detected: 'Found on this Mac, not connected',
     title: 'Subscriptions', add: 'Add…', back: 'Back', local: 'Use local sign-in', key: 'Paste an API key',
     keyRefused: 'The saved key no longer works', replaceKey: 'Replace or remove key…',
     localName: 'Local sign-in', keyName: 'API key', addTitle: 'Add a subscription', pickOne: 'Pick a provider', connect: 'Add {name}',
@@ -11,8 +12,9 @@ export const teSubscriptionWords = {
     confirmKeyConsent: 'Confirm API key access', confirmStoreConsent: 'Confirm stored key access', confirmStoreDecline: 'Confirm refusal',
     history: 'Also read local history…', confirmHistory: 'Confirm local history access', historySource: 'History',
     historyDetails: 'Reads local session history on this Mac for Usage and the 7/30-day views',
-    revoke: 'Revoke all tool consent', remove: 'Remove', paths: 'Reading paths and Forget…', confirmRevoke: 'Confirm revocation for all accounts and paths', confirmRemove: 'Confirm removal',
-    dismiss: 'Hide', restore: 'Restore', dismissed: 'Hidden subscriptions', hidden: 'Hidden',
+    revoke: 'Revoke all tool consent', remove: 'Remove…', paths: 'Reading paths and Forget…', confirmRevoke: 'Confirm revocation for all accounts and paths', confirmRemove: 'Confirm removal',
+    dismiss: 'Hide', restore: 'Restore', dismissed: 'Hidden subscriptions',
+    hiddenNotRead: 'Hidden · reading paused', hiddenOnly: 'Hidden', show: 'Show', hideRow: 'Hide {name}', showRow: 'Show {name}',
     retry: 'Retry now', retryLogin: 'Retry', relogin: 'Sign in from Terminal first', permissions: 'Open System Settings', update: 'Check for updates',
     empty: 'No subscriptions yet', emptyHint: 'Use Add… above to connect one',
     allHidden: 'All subscriptions are hidden', allHiddenHint: 'Restore one to show it again',
@@ -28,6 +30,7 @@ export const teSubscriptionWords = {
     footer: 'Reads only quota endpoints · keeps windows, amounts and reset times on this Mac · uploads nothing · changes no tool settings',
   },
   'zh-CN': {
+    move: '调整 {name} 的顺序', alias: '编辑别名…', detected: '本机找到，还没接入',
     title: '订阅', add: '接入…', back: '返回', local: '用本机登录', key: '粘贴 API 密钥',
     keyRefused: '保存的密钥已失效', replaceKey: '更换或移除密钥…',
     localName: '本机登录', keyName: 'API 密钥', addTitle: '接入新订阅', pickOne: '选一家', connect: '接入 {name}',
@@ -38,8 +41,9 @@ export const teSubscriptionWords = {
     confirmKeyConsent: '确认读取 API 密钥', confirmStoreConsent: '确认读取已保存的密钥', confirmStoreDecline: '确认拒绝',
     history: '同时读取本机历史记录…', confirmHistory: '确认读取本机历史记录', historySource: '历史记录',
     historyDetails: '读取本机的会话历史，用于用量页和 7/30 天视图',
-    revoke: '撤销此工具的全部授权', remove: '移除', paths: '读取路径与忘记权限…', confirmRevoke: '确认撤销所有账号和路径的授权', confirmRemove: '确定移除？再按一次',
-    dismiss: '隐藏', restore: '恢复', dismissed: '已隐藏的订阅', hidden: '已隐藏',
+    revoke: '撤销此工具的全部授权', remove: '移除…', paths: '读取路径与忘记权限…', confirmRevoke: '确认撤销所有账号和路径的授权', confirmRemove: '确定移除？再按一次',
+    dismiss: '隐藏', restore: '恢复', dismissed: '已隐藏的订阅',
+    hiddenNotRead: '隐藏 · 不读', hiddenOnly: '已隐藏', show: '显示', hideRow: '隐藏 {name}', showRow: '显示 {name}',
     retry: '现在重试', retryLogin: '重试', relogin: '先去终端登录', permissions: '打开系统设置', update: '检查更新',
     empty: '还没有订阅', emptyHint: '按右上「接入…」加一家',
     allHidden: '订阅已全部隐藏', allHiddenHint: '恢复一个就会重新显示',

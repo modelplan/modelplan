@@ -5,6 +5,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -81,12 +83,47 @@ type journeyStep struct {
 	journeyQuota
 	LastFailure string
 	NewSignIn   bool
+	// Keychain is what the app hands over from this step on, when a sign-in changed the Keychain item.
+	Keychain string
 }
 
 // journeyCredentials: what the app would hand over for a route that needs the Keychain.
 var journeyCredentials = map[string]string{
 	"claude-keychain": "synthetic-d726-claude",
 	"zcode-signin":    "bW9kZWxwbGFuLWpvdXJuZXktc3ludGhldGljLWtleTE",
+}
+
+// journeyStatusline is what Claude Code holds when it renders its status line: the signed-in account
+// and the share of the week that is used. The local route has no vendor answer, so its step names one of
+// these; the native journey uses the same values.
+var journeyStatusline = map[string]struct {
+	account string
+	used    int
+}{
+	"":              {account: "journey-account", used: 45},
+	"other-sign-in": {account: "journey-account-b", used: 20},
+}
+
+// captureJourneyStatusline runs one render of the status line, as Claude Code does after a response.
+func captureJourneyStatusline(t *testing.T, binary, home, answer string) {
+	t.Helper()
+	line, ok := journeyStatusline[answer]
+	if !ok {
+		t.Fatalf("unknown status-line step %q", answer)
+	}
+	config := publicationJSON(t, map[string]any{"oauthAccount": map[string]any{"accountUuid": line.account, "organizationUuid": "journey-org"}})
+	if err := os.WriteFile(filepath.Join(home, ".claude.json"), config, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(binary, "statusline", "--offline", "--record-only")
+	cmd.Stdin = strings.NewReader(string(publicationJSON(t, map[string]any{
+		"session_id": "test-d726-statusline-" + line.account, "rate_limits": map[string]any{
+			"seven_day": map[string]any{"used_percentage": line.used, "resets_at": time.Now().Add(time.Hour).Unix()},
+		},
+	})))
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("statusline capture failed: %v %s", err, output)
+	}
 }
 
 // journeyTableStates reads the ids of the approved state table (#3016), so a step cannot name a state
@@ -149,6 +186,9 @@ func readerJourneyCases(t *testing.T) []journeyCase {
 	seen, states := make(map[string]bool), journeyTableStates(t)
 	for _, fixture := range cases {
 		for _, step := range fixture.Steps {
+			if step.Keychain != "" && journeyCredentials[fixture.Fixture] == "" {
+				t.Fatalf("%s: only a Keychain route hands over another value: %+v", fixture.Fixture, step)
+			}
 			if step.Answer == "" || !step.valid() || !step.sameWindows(fixture.journeyQuota) || !states[step.State] ||
 				(step.LastFailure == "") != (step.State == "current-one") {
 				t.Fatalf("%s: invalid journey step: %+v", fixture.Fixture, step)
@@ -250,15 +290,7 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 				t.Fatalf("grant did not commit a new consent generation: %s", reply)
 			}
 			if tc.Fixture == "claude-statusline" {
-				cmd := exec.Command(binary, "statusline", "--offline", "--record-only")
-				cmd.Stdin = strings.NewReader(string(publicationJSON(t, map[string]any{
-					"session_id": "test-d726-statusline", "rate_limits": map[string]any{
-						"seven_day": map[string]any{"used_percentage": 45, "resets_at": time.Now().Add(time.Hour).Unix()},
-					},
-				})))
-				if output, err := cmd.CombinedOutput(); err != nil {
-					t.Fatalf("statusline capture failed: %v %s", err, output)
-				}
+				captureJourneyStatusline(t, binary, home, "")
 			}
 			credentials := journeyCredentialReplies{value: credential}
 			if tc.Fixture == "zcode-signin" {
@@ -320,7 +352,10 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 				t.Fatal("no first reading to continue from")
 			}
 			for _, step := range tc.Steps {
-				if !t.Run(step.Answer, func(t *testing.T) { previous = replayJourneyStep(t, binary, home, tc, step, *previous) }) {
+				if step.Keychain != "" {
+					credential = step.Keychain
+				}
+				if !t.Run(step.Answer, func(t *testing.T) { previous = replayJourneyStep(t, binary, home, tc, credential, step, *previous) }) {
 					return // a later step builds on this one
 				}
 			}
@@ -375,13 +410,21 @@ func journeyReading(t *testing.T, all []rows.Row, reader string) *rows.Account {
 
 // replayJourneyStep opens the app server again after the reader's own waiting time, with the grant and
 // the readings of the step before, and waits for what the vendor's next answer must lead to.
-func replayJourneyStep(t *testing.T, binary, home string, tc journeyCase, step journeyStep, previous rows.Account) *rows.Account {
+func replayJourneyStep(t *testing.T, binary, home string, tc journeyCase, credential string, step journeyStep, previous rows.Account) *rows.Account {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(home, "journey-next"), []byte(step.Answer), 0600); err != nil {
 		t.Fatal(err)
 	}
+	// The local route sends nothing: its step is a new render, and the app server reads what it saved.
+	local := tc.Fixture == "claude-statusline"
+	if local {
+		captureJourneyStatusline(t, binary, home, step.Answer)
+	}
 	requests := func() int {
 		data, err := os.ReadFile(filepath.Join(home, "journey-requests.log"))
+		if errors.Is(err, fs.ErrNotExist) && local {
+			return 0
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -390,7 +433,7 @@ func replayJourneyStep(t *testing.T, binary, home string, tc journeyCase, step j
 	before := requests()
 	p := startQueryBinaryCaps(t, binary, []string{"rows", "consent", "publication", "diagnostics", "refresh", "credentials"})
 	refresh := p.call("refresh/request", wire.RefreshRequestParams{Scopes: []string{tc.Scope}})
-	credentials := journeyCredentialReplies{value: journeyCredentials[tc.Fixture]}
+	credentials := journeyCredentialReplies{value: credential}
 	kept := step.LastFailure != ""
 	var problem string
 	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(25 * time.Millisecond) {
@@ -425,8 +468,10 @@ func replayJourneyStep(t *testing.T, binary, home string, tc journeyCase, step j
 			problem = "the new reading is not current"
 		case sameSignIn == step.NewSignIn:
 			problem = "wrong sign-in"
-		case requests() == before:
+		case !local && requests() == before:
 			problem = "the reader sent no request"
+		case local && requests() != before:
+			problem = "the local route sent a request"
 		case len(credentials.answered) == 0 && credentials.value != "":
 			problem = "no credential request"
 		default:

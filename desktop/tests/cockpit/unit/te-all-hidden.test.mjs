@@ -19,12 +19,12 @@ const COPY = {
     empty: 'No subscriptions yet', add: 'Add one in Subscriptions',
     panelHint: 'Restore one to show it again', panelAdd: 'Use Add… above to connect one',
     some: 'No quota to show', check: 'Some are hidden. Check Subscriptions',
-    folded: 'Hidden subscriptions', status: 'Hidden', reading: 'Reading', line: 'Pro · Local sign-in', other: 'Team · API key' },
+    status: 'Hidden · reading paused', reading: 'Reading', line: 'Pro · Local sign-in', other: 'Team · API key' },
   'zh-CN': { hidden: '订阅已全部隐藏', restore: '在订阅管理里恢复显示', button: '订阅管理',
     empty: '还没有订阅', add: '在订阅管理里接入一家',
     panelHint: '恢复一个就会重新显示', panelAdd: '按右上「接入…」加一家',
     some: '没有额度可以显示', check: '有订阅已隐藏，到订阅管理里查看',
-    folded: '已隐藏的订阅', status: '已隐藏', reading: '读取中', line: 'Pro · 本机登录', other: 'Team · API 密钥' },
+    status: '隐藏 · 不读', reading: '读取中', line: 'Pro · 本机登录', other: 'Team · API 密钥' },
 };
 const now = Date.parse('2026-11-04T12:00:00Z');
 const members = cockpitMembers(capture(), true).map(member => member.key);
@@ -144,7 +144,8 @@ for (const [locale, words] of Object.entries(COPY)) {
         assert.equal(models(deck(locale, data(), { detected })), expected);
         const body = panel(locale, tools);
         assert.equal(body.includes(`<h2>${words.hidden}</h2>`), verdict === 'all');
-        assert.equal(body.includes(`<summary>${words.folded}</summary>`), verdict === 'some');
+        // The hidden entry is connected, so it keeps its row in the list, marked hidden.
+        assert.ok(body.includes(`data-hidden="true" data-sub-row="${members[0]}"`));
         assert.ok(!body.includes(words.empty));
       });
     });
@@ -153,11 +154,12 @@ for (const [locale, words] of Object.entries(COPY)) {
   test(`${locale}: a hidden row says it is hidden and carries its plan and sign-in route`, () => {
     const second = { ...hiddenCodex, id: 'codex#api_key', plan: 'Team', routes: ['local', 'key'], activeRoute: 'key' };
     const body = panel(locale, [hiddenCodex, second]);
-    const rows = body.split('<div class="te-sub-manage-row">').slice(1);
+    const rows = body.split('<div class="te-sub-manage-row"').slice(1);
     assert.equal(rows.length, 2);
     for (const [index, line] of [words.line, words.other].entries()) {
       assert.match(rows[index], new RegExp(`<small[^>]*>${line}</small>`));
-      assert.ok(rows[index].includes(`<span class="te-sub-status" data-state="hidden"><i aria-hidden="true">·</i><span>${words.status}</span></span>`));
+      assert.match(rows[index], /^ data-expanded="false" data-hidden="true"/);
+      assert.match(rows[index], new RegExp(`<span class="te-sub-status" data-state="reading"><span>${words.status}\\s*</span></span>`));
       assert.ok(!rows[index].includes(words.reading));
     }
   });
