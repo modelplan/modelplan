@@ -90,7 +90,9 @@ extension ProcessEngineClient {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         let payload = try? encoder.encode(grant)
         for (scope, var intent) in intents where intent.grant.requestId == receipt.data.requestId {
+            // A tool that a partial grant refused was not saved: its Keychain item is not read.
             guard receipt.data.committed, !historical,
+                  !(receipt.data.refused ?? []).contains(where: { scope.hasPrefix($0.tool + ".") }),
                   receipt.data.committedGeneration == receipt.consentGeneration,
                   intent.session == sessionID, intent.payload == payload,
                   intent.grant.expectStoreEpoch == receipt.storeEpoch,

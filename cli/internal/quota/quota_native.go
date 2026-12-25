@@ -106,6 +106,12 @@ type readerAdapter interface {
 // authorised for the one selected route, never for the vendor as a whole.
 type routeSelector interface{ SelectedRoute(Paths) string }
 
+// accountCollector is implemented by an adapter that owns its account snapshot, lock and read budget
+// instead of sharing the native cache: its Read returns nil and it has no nativeReaders entry.
+type accountCollector interface {
+	CollectAccount(context.Context, Paths, time.Time) error
+}
+
 type adapterTarget struct {
 	profiles []ReaderProfile
 	runtime  string
@@ -125,11 +131,17 @@ func registerReaderAdapter(adapter readerAdapter) {
 	if readerAdapters[vendor] != nil {
 		panic("duplicate reader adapter")
 	}
+	reader := adapter.Read()
+	if _, collects := adapter.(accountCollector); collects == (reader != nil) {
+		panic("reader adapter needs one collector")
+	}
 	if err := providers.Register(adapter); err != nil {
 		panic("invalid reader adapter routes: " + err.Error())
 	}
 	readerAdapters[vendor] = adapter
-	nativeReaders[vendor] = adapter.Read()
+	if reader != nil {
+		nativeReaders[vendor] = reader
+	}
 }
 
 // nativeReaders: the registry. A provider without one stays on CodexBar.

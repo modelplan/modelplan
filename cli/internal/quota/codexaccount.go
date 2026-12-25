@@ -9,6 +9,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/blackbox"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/readers"
+	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
@@ -786,6 +787,81 @@ func RefreshCodexAccount(ctx context.Context, cache, codex string, now time.Time
 	return refreshCodexAccount(ctx, ProductionWatchPaths(cache), func(context.Context) string { return codex }, now)
 }
 
+// The two Codex account routes (D825): one vendor, one row, one read budget. Ids are those of
+// routes.registry.json and the order is its selection order. The session logs are local history the
+// host owns, so they are no route of this adapter.
+const (
+	routeCodexOAuth     = "codex.oauth"
+	routeCodexAppServer = "codex.app_server"
+)
+
+type codexAdapter struct{}
+
+func init() { registerReaderAdapter(codexAdapter{}) }
+
+func (codexAdapter) Vendor() string { return toolid.Codex }
+
+func (codexAdapter) Routes() []contract.Route {
+	route := func(priority int, id string, extra ...string) contract.Route {
+		return contract.Route{Owner: toolid.Codex, ID: id, Permission: consent.ScopeCodexRuntimeUsage, AdditionalPermissions: extra,
+			Priority: priority, BudgetGroup: "codex.account", FallbackOn: []string{"missing_credential", "needs_refresh", "unauthorized", "forbidden"}}
+	}
+	return []contract.Route{
+		route(1, routeCodexOAuth, consent.ScopeCodexAccountUsageSavedLogin),
+		route(2, routeCodexAppServer),
+	}
+}
+
+// Detect finds nothing by itself: the sign-in is opened and the CLI looked for only at read time, once
+// the read is admitted and due.
+func (codexAdapter) Detect(context.Context) adapterTarget { return adapterTarget{} }
+func (codexAdapter) DiagnosticRoute() string              { return "app-server" }
+
+// Read is nil: Codex keeps its own snapshot, lock and budget (CollectAccount), not the native cache.
+func (codexAdapter) Read() *nativeReader { return nil }
+
+func (codexAdapter) CollectAccount(ctx context.Context, p Paths, now time.Time) error {
+	home, _ := os.UserHomeDir()
+	return refreshCodexAccount(ctx, p, codexDiscover(p.Cache, home), now)
+}
+
+// SelectedRoute names the route a read opens first under the caller's consent. Nothing is opened.
+func (codexAdapter) SelectedRoute(p Paths) string {
+	admission := admissionFor(p)
+	return codexFirstRoute(admission.State(), admission.Mode())
+}
+
+// codexFirstRoute is the first declared route whose own grants all stand, "" when none does.
+func codexFirstRoute(state consent.State, mode string) string {
+	for _, route := range providers.Routes(toolid.Codex) {
+		if routePermitted(route.ID, state, mode) {
+			return route.ID
+		}
+	}
+	return ""
+}
+
+// ParseWindows reads the answer of either route, the app-server's account/rateLimits/read result or the
+// wham/usage body, with the parsers of the live read. Every pool, the balance and the reset cards stay.
+func (codexAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+	failed := codexbarEntry{Provider: toolid.Codex, Status: "error", ErrorCode: "schema_changed", Error: "schema_changed", ObservedAt: now.UTC()}
+	var r rlResponse
+	if json.Unmarshal(raw, &r) != nil {
+		return failed
+	}
+	if r.RateLimits == nil && len(r.RateLimitsByLimitID) == 0 {
+		if r.RateLimitsByLimitID = codexUsageLimits(raw, now); r.RateLimitsByLimitID == nil {
+			return failed
+		}
+	}
+	s := snapFrom(&r, now)
+	e := codexbarEntry{Provider: toolid.Codex, Status: s.Status, Plan: s.Plan, Windows: s.Windows, Balance: s.Usage, ObservedAt: s.ObservedAt}
+	if s.Credits != nil && s.Credits.Count > 0 {
+		e.Cards = creditCards(s.Credits.Count, s.Credits.Expiries)
+	}
+	return e
+}
+
 // refreshCodexAccount resolves the Codex CLI (resolve) only after the off switch, the consent
 // admission, the lock, the budget and the fence have all let the read go ahead.
 func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.Context) string, now time.Time) error {
@@ -803,7 +879,8 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	}
 	defer admission()
 	state, mode := consent.Current()
-	if !state.Allows("codex", consent.Runtime, mode) {
+	first := codexFirstRoute(state, mode)
+	if first == "" {
 		blackboxSkip(ctx, cache, "codex", "none", "consent")
 		return errors.New("Codex reader not permitted")
 	}
@@ -1040,7 +1117,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	// macrev2-1493-1: only its own grant (codex.account_usage.saved_login, an extension of the
 	// runtime scope, never inherited from an older runtime-only allow) opens this route; the passive
 	// mode never allows a credential scope.
-	if routePermitted("codex.oauth", state, mode) {
+	if first == routeCodexOAuth {
 		octx, ocancel := context.WithTimeout(readers.WithLiveAdmission(ctx, func() bool {
 			if !consent.CurrentFence(state.Fence()) {
 				return false

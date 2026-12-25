@@ -3462,6 +3462,9 @@
           },
           "type": "object"
         },
+        "partial": {
+          "type": "boolean"
+        },
         "requestId": {
           "type": "string"
         }
@@ -3509,6 +3512,12 @@
             }
           ]
         },
+        "refused": {
+          "items": {
+            "$ref": "#/$defs/ConsentRefusal"
+          },
+          "type": "array"
+        },
         "requestId": {
           "type": "string"
         }
@@ -3549,6 +3558,25 @@
         "storeEpoch",
         "consentGeneration",
         "data"
+      ],
+      "type": "object"
+    },
+    "ConsentRefusal": {
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "pattern": "^(unknown_tool|unknown_scope|reader_unavailable|policy_pending|keychain_not_supported)$",
+          "type": "string"
+        },
+        "tool": {
+          "maxLength": 64,
+          "pattern": "^[a-z0-9_-]+$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool",
+        "reason"
       ],
       "type": "object"
     },

@@ -16,10 +16,10 @@ export function gitEnv(base = process.env) {
 let timeLimit = null;
 export const limitTime = (left) => { timeLimit = left; };
 
-export function git(cwd, args, { allowFail = false, negativeExit } = {}) {
+export function git(cwd, args, { allowFail = false, negativeExit, encoding = "utf8" } = {}) {
   try {
     // Replace refs and grafts would let a fetched ref rewrite a commit's parents or tree under every proof below.
-    return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 << 20,
+    return execFileSync("git", args, { cwd, encoding, stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 << 20,
       env: gitEnv(), ...(timeLimit && { timeout: timeLimit() }) });
   } catch (e) {
     if (allowFail || (negativeExit !== undefined && e.status === negativeExit)) return null;
