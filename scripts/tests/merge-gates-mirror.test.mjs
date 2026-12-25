@@ -2,7 +2,7 @@
 // #3183: a data mirror passes the merge gate because its data/ is byte for byte the published release, not because a model reviewed it.
 // Every case runs the real comparison on a real commit and hands its answer to the gate's own rules.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -40,17 +40,19 @@ const mirrored = (bundle = published) => ({ ...Object.fromEntries(bundle.files.m
 const serve = (bundle, calls = []) => async (url, options) => { calls.push([url, options]); return { ok: true, status: 200, json: async () => structuredClone(bundle) }; };
 
 const merge = (head, lane = "") => ({ id: 1, user: R.TRUSTED, body: `VERDICT: merge @ ${head}${lane && ` (${lane})`}`, created_at: "2026-12-18T02:00:00Z", updated_at: "2026-12-18T02:00:00Z" });
-// The gate's answer for one head. compare: false is the gate without the comparison.
+// The gate's answer for one head. compare: false is the gate without the comparison. at: look again at an earlier head.
+// history: the statuses on each head, newest first, as GitHub lists them.
 async function gate({ change = {}, bundle = published, fetcher = serve(bundle), version = VERSION, ref = `data/sync-${version}-${RUN}`, localScope = "off", labels = [],
-  codex = null, codexAutoReview = false, comments = () => [], checks = ["ci", "repo-checks"], compare = true, user = BOT } = {}) {
-  const head = commit({ ...mirrored(), ...change }, main);
+  codex = null, codexAutoReview = false, comments = () => [], checks = ["ci", "repo-checks"], compare = true, user = BOT, at = null, history = {} } = {}) {
+  const head = at ?? commit({ ...mirrored(), ...change }, main);
+  const gh = { all: async (path) => history[/^\/commits\/([0-9a-f]{40})\/statuses$/.exec(path)[1]] ?? [] };
   const pr = { number: 7, state: "open", draft: false, title: "Data", body: "", labels, user, created_at: "2026-12-18T01:00:05Z",
     head: { sha: head, ref, repo: { full_name: repo } }, base: { ref: "main", sha: main, repo: { full_name: repo } } };
   const files = git("diff", "--name-only", "--no-renames", main, head).split("\n").map((filename) => ({ filename }));
   const run = { id: RUN, path: R.DATA_SYNC.workflow, event: "schedule", head_branch: "main", head_sha: main, created_at: "2026-12-18T01:00:00Z", updated_at: "2026-12-18T01:02:00Z",
     repository: { full_name: repo }, head_repository: { full_name: repo } };
   const sync = { run, commit: { sha: head, author: BOT, parents: [{ sha: main }] } };
-  if (compare) sync.mirror = await readMirror({ cwd: dir, head, parent: main, version: R.mirrorVersion(pr), fetcher });
+  if (compare) sync.mirror = await readMirror({ cwd: dir, gh, head, parent: main, version: R.mirrorVersion(pr), fetcher });
   const runs = checks.map((name, i) => ({ id: i + 1, path: `.github/workflows/${name}.yml`, head_sha: head, event: "workflow_dispatch", head_branch: ref,
     head_repository: { full_name: repo }, pull_requests: [], status: "completed", conclusion: "success", created_at: "2026-12-18T01:03:00Z" }));
   return R.evaluatePr({ pr, items: R.feed(comments(head)), files, runs, statuses: [], verifiedEdge: () => false, conf: R.parseDesignConf(""), sync, localScope, codex, codexAutoReview });
@@ -121,4 +123,54 @@ test("an equal mirror still needs its checks and origin, and a block or a high-r
   assert.equal((await gate({ codex: { state: "block", why: "P1" } })).state, R.FAILURE);
   const risky = await gate({ localScope: "product", labels: [{ name: "high-risk" }], codexAutoReview: true });
   assert.notEqual(risky.state, R.SUCCESS, "a person asked for the two reviews");
+});
+
+const GATE = { login: "modelplan-gates[bot]", id: 364911924 };
+// A verdict as the gate publishes it.
+const status = (why, over = {}) => ({ context: R.CONTEXT, state: "success", creator: GATE, description: R.description(why), ...over });
+const newer = release(published.files, "1.2.4");
+
+test("#3322: a proven head keeps its proof after a newer release, and the source is not read again", async () => {
+  // Whatever the first verdict is, its status begins with the proof, so the 140 characters never cut it.
+  for (const first of [{}, { checks: [] }, { comments: (head) => [{ ...merge(head), body: `VERDICT: block @ ${head} (macrevb)` }] },
+    { localScope: "product", labels: [{ name: "high-risk" }], codexAutoReview: true }]) {
+    const before = await gate(first), calls = [];
+    // A later status without the proof, such as a hold, does not take the record away.
+    const history = { [before.head]: [status("#7 is draft, held, overlapping or closed", { state: "pending" }), status(before.why, { state: before.state })] };
+    const later = await gate({ ...first, at: before.head, history, fetcher: serve(newer, calls) });
+    assert.equal(later.state, before.state, later.why);
+    assert.deepEqual(calls, [], before.why);
+  }
+});
+
+test("#3322: a head the gate never proved stays red once a newer release is published", async () => {
+  const red = await gate({ bundle: newer });
+  const proof = "data/ is byte for byte release";
+  for (const history of [
+    {},
+    { [red.head]: [status(red.why, { state: "failure" })] },
+    { [red.head]: [status(`${proof} 1.2.2; tier 0: gates pass`), status(`${proof} 1.2.31; tier 0: gates pass`)] },
+    { [red.head]: [status(`changes requested by ${proof} 1.2.3; x`)] },
+    { [main]: [status(`${proof} 1.2.3; tier 0: gates pass`)] },
+  ]) {
+    const r = await gate({ at: red.head, history, bundle: newer });
+    assert.equal(r.state, R.FAILURE, r.why);
+    assert.match(r.why, /^data mirror not proven: .*open-data\.json now holds 1\.2\.4/);
+  }
+});
+
+test("#3322: the same text from another author or under another context is not believed", async () => {
+  const proven = await gate();
+  assert.equal(proven.state, R.SUCCESS, proven.why);
+  const at = proven.head, again = (over) => gate({ at, history: { [at]: [status(proven.why, over)] }, bundle: newer });
+  assert.equal((await again({})).state, R.SUCCESS, "the gate's own record holds");
+  for (const over of [{ creator: BOT }, { creator: R.TRUSTED }, { creator: { ...GATE, id: 5 } }, { creator: { ...GATE, login: "someone" } }, { creator: null }, { context: "repo gate" }]) {
+    const r = await again(over);
+    assert.equal(r.state, R.FAILURE, JSON.stringify(over));
+    assert.match(r.why, /now holds 1\.2\.4/);
+  }
+});
+
+test("#3322: the gate's evaluator hands the comparison its client, so it can read the record", () => {
+  assert.match(readFileSync(new URL("../merge-gates/evaluate.mjs", import.meta.url), "utf8"), /sync\.mirror = await readMirror\(\{ cwd, gh, head, /);
 });
