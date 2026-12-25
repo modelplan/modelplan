@@ -1,0 +1,1 @@
+A refresh while macOS is still asking for ZCode's Keychain access no longer leaves the row at "Keychain access is unavailable": it waits for the answer, and the first ZCode quota reading appears as soon as access is given.
