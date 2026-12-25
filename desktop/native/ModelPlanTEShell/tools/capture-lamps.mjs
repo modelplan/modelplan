@@ -7,8 +7,8 @@ import { pathToFileURL } from 'node:url';
 import { assertApproved } from '../../../tests/cockpit/fidelity/reference.mjs';
 const {webkit} = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || '../../../cockpit/node_modules/playwright');
 const [prototype,out]=process.argv.slice(2);
-if (!prototype || !out) throw new Error('usage: capture-lamps.mjs <approved reference file> <output directory>');
-const reference=assertApproved(prototype); // only the approved reference is captured (#2640)
+if (!prototype || !out) throw new Error('usage: capture-lamps.mjs <pinned prototype file> <output directory>');
+const reference=assertApproved(prototype); // only the pinned prototype is captured (#2640), as evidence, not the measure
 await mkdir(out,{recursive:true});
 const browser=await webkit.launch();
 const result=[];
