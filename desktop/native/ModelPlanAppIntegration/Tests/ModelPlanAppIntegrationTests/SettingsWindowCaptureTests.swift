@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: MIT
+import AppKit
+import XCTest
+import ModelPlanEngineClient
+import ModelPlanEngineStore
+import ModelPlanSettings
+import ModelPlanTEShell
+import ModelPlanWire
+@testable import ModelPlanAppIntegration
+
+/// Invented engine: the rows of one engine scene and synthetic consent facts. Nothing on this Mac is read.
+private actor SettingsSceneEngine: EngineClient {
+    nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { true }
+    let store: EngineStore, facts: WireConsentFacts, rows: WireRowsSnapshot
+    let context = EngineDeliveryContext(sessionID: "settings-scene", floor: .init(storeEpoch: "settings-scene", generation: 1), revision: 1)
+    init(store: EngineStore, facts: WireConsentFacts, rows: WireRowsSnapshot) {
+        self.store = store; self.facts = facts; self.rows = rows
+    }
+    func start() async throws -> EngineDeliveryContext {
+        await store.consume(.connection(.ready(context))); await store.consume(.context(context))
+        await store.consume(.consentChanged(.init(envelope: try .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch, consentGeneration: 1, data: facts), delivery: context)))
+        await store.consume(.rowsChanged(.init(envelope: try .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch, consentGeneration: 1, data: rows), delivery: context), invalidRowCount: 0))
+        return context
+    }
+    func stop() async {}
+    func retry() async throws -> EngineDeliveryContext { try await start() }
+    func subscribeRows(timeout: Duration?) async throws -> EngineRequestCompletion { .init(requestID: .string("scene-rows")) }
+    func consent(timeout: Duration?) async throws -> EngineRequestCompletion { .init(requestID: .string("scene-facts")) }
+    func grant(_ request: WireConsentGrantParams, userAction: EngineUserAction?, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func refresh(_ request: WireRefreshRequestParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func history(_ request: WireHistoryQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func cockpit(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func publication(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func pluginInstall(_ request: WirePluginInstallParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func diagnostics(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+}
+
+/// #3151: pictures of the new Settings window, opened as the app opens it: every section, the notifications section in
+/// each state of the engine's scenes, silver and black, English and Chinese. The window has one width and grows with its
+/// page, so each picture is at its smallest size. Every account, name and path is invented. Opt-in: the design capture
+/// 3151-te-settings-window (design-capture-pilot/DesignCapture3151.swift) sets TESETTINGS_WINDOW_OUTPUT.
+@MainActor final class SettingsWindowCaptureTests: XCTestCase {
+    private struct NoticeScene { let name, permission: String; let on: Bool }
+    private struct Scenes { let now: Date; let rows: WireRowsSnapshot; let tools: [String]; let notices: [NoticeScene] }
+
+    /// The sections other than notifications, by pane and by the key the window selects.
+    private static let sections = [("general", "section-general"), ("appearance", "section-appearance"),
+                                   ("dock", "section-widget"), ("subscriptions", "section-subs"), ("models", "section-models"),
+                                   ("privacy", "section-privacy"), ("diagnostics", "section-diag"), ("about", "section-about")]
+
+    private func schema(_ path: String) throws -> [String: Any] {
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<6 { root.deleteLastPathComponent() }
+        let data = try Data(contentsOf: root.appendingPathComponent("schema/app-cli/" + path))
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any], path)
+    }
+
+    /// The `normal` engine scene's rows in the captured snapshot's envelope, and the notification scenes.
+    private func engineScenes() throws -> Scenes {
+        let all = try schema("surfaces/scenes.json")
+        let scene = try XCTUnwrap((all["scenes"] as? [[String: Any]])?.first { $0["name"] as? String == "normal" })
+        let projected = try XCTUnwrap(scene["projection"] as? [String: Any])
+        var snapshot = try schema("captures/WireRowsSnapshot.json")
+        var projection = try XCTUnwrap(snapshot["projection"] as? [String: Any])
+        for key in ["rowsVersion", "rows", "rowsSummary"] { projection[key] = try XCTUnwrap(projected[key], key) }
+        snapshot["projection"] = projection
+        let tools = try XCTUnwrap(projected["rows"] as? [[String: Any]]).compactMap { $0["id"] as? String }
+        let notices = try XCTUnwrap(all["noticeScenes"] as? [[String: Any]]).map {
+            try NoticeScene(name: XCTUnwrap($0["name"] as? String), permission: XCTUnwrap($0["permission"] as? String),
+                            on: XCTUnwrap($0["on"] as? Bool))
+        }
+        let stamp = try XCTUnwrap(all["now"] as? String)
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: stamp))
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: snapshot))
+        return Scenes(now: now, rows: rows, tools: tools, notices: notices)
+    }
+
+    /// One allowed local-history scope for each tool the scene reads.
+    private func facts(tools: [String]) throws -> WireConsentFacts {
+        var object = try schema("captures/WireConsentFacts.json")
+        let base = try XCTUnwrap((object["scopes"] as? [[String: Any]])?.first)
+        object["scopes"] = tools.map { tool -> [String: Any] in
+            var scope = base
+            scope["scope"] = tool + ".local_history"; scope["tool"] = tool; scope["route"] = "local_log"
+            scope["state"] = "allowed"; scope["detected"] = true; scope["retired"] = false
+            scope["defaultCheck"] = true; scope["cleanupPending"] = false
+            scope.removeValue(forKey: "disabledReason"); scope.removeValue(forKey: "keychain")
+            return scope
+        }
+        return try WireDecoder.decode(WireConsentFacts.self, from: JSONSerialization.data(withJSONObject: object))
+    }
+
+    private func wait(_ what: String, _ condition: () -> Bool) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(5))
+        while !condition(), clock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(condition(), what)
+    }
+
+    /// The app on an invented profile, as its own launch builds it.
+    private func launch(_ scenes: Scenes, finish: TEWindowFrame.Finish, english: Bool) async throws -> EngineDockMenuApplication {
+        let profile = FileManager.default.temporaryDirectory.appendingPathComponent("settings-capture-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
+        let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile,
+                                                          preferredLanguages: [english ? "en-US" : "zh-CN"])
+        _ = try await store.update {
+            $0.onboarding.completed = true
+            $0.language = english ? .english : .chinese
+            $0.followsSystemLanguage = false
+            $0.te.appearance = finish == .black ? .night : .day
+            $0.motion = .on
+            $0.notifications.optedIn = true
+        }
+        let consent = try facts(tools: scenes.tools), rows = scenes.rows, now = scenes.now
+        let app = EngineRowsEntry.make(configuration: .init(
+                executableURL: URL(fileURLWithPath: "/Applications/ModelPlan.app/Contents/Helpers/modelplan"),
+                applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
+            settingsStore: store, createsNativePanels: false, dockEnvironment: normalEntryTestEnvironment,
+            deadlineNow: { now }, makeClient: { _, target in SettingsSceneEngine(store: target, facts: consent, rows: rows) },
+            activateSettings: {})
+        addTeardownBlock { @MainActor in
+            app.settingsHost.suspend()
+            await app.composition.stop()
+            app.composition.dock.close()
+        }
+        await app.prepare(); await app.composition.start()
+        try await wait("the invented consent facts arrive") { app.scopeConsentEntry.controller.facts != nil }
+        return app
+    }
+
+    /// The facts a test build lacks (version, helper path) and, when the app has published none, the scene's tools.
+    private func invent(_ app: EngineDockMenuApplication, _ scenes: Scenes, permission: String? = nil) async throws {
+        let editor = app.settingsHost.application.editor
+        var context = editor.context
+        context.about = SettingsAbout(appVersion: "1.0.0-beta.6", cliVersion: "0.5.31", cliState: .ready)
+        context.about.buildNumber = "214"
+        context.about.cliExecutablePath = "/Applications/ModelPlan.app/Contents/Helpers/modelplan"
+        if context.subscriptions.isEmpty {
+            context.subscriptions = scenes.tools.map {
+                let name = SettingsScopeConsentView.toolName($0)
+                return SettingsSubscription(id: $0, name: name, source: .fresh, tool: $0, observedAt: scenes.now)
+            }
+        }
+        if let permission {
+            context.notificationAuthorization = try XCTUnwrap(NotificationAuthorization(rawValue: permission), permission)
+            context.notificationServiceObserved = true
+            context.unavailableControls.removeValue(forKey: .notificationConsent)
+            context.observeNotificationDelivery(true)
+        }
+        editor.update(context: context)
+        await editor.reload()
+    }
+
+    /// Opens a section through the app's own entry and writes the whole window, title bar included, at 2x.
+    private func picture(_ app: EngineDockMenuApplication, pane: String, key: String, scenes: Scenes,
+                         permission: String? = nil, file: String, into folder: URL) async throws -> [String: Any] {
+        await app.settingsHost.present(paneID: pane, origin: .userInitiated)
+        try await invent(app, scenes, permission: permission)
+        let window = try XCTUnwrap(app.settingsHost.window, file)
+        let frame = try XCTUnwrap(window.contentView as? TEWindowFrame, "\(file): the new window")
+        XCTAssertEqual(frame.selectedSection, key, file)
+        // A page that measures itself in the background (the privacy cache) resizes the window once it has the number.
+        try await Task.sleep(for: .milliseconds(500))
+        frame.layoutSubtreeIfNeeded(); frame.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        let chrome = try XCTUnwrap(frame.superview, file)
+        let bounds = chrome.bounds
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width * 2),
+            pixelsHigh: Int(bounds.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        bitmap.size = bounds.size
+        chrome.cacheDisplay(in: bounds, to: bitmap)
+        let samples: [NSColor] = (1...9).flatMap { row -> [NSColor] in
+            (1...9).compactMap { column -> NSColor? in
+                bitmap.colorAt(x: bitmap.pixelsWide * column / 10, y: bitmap.pixelsHigh * row / 10)
+            }
+        }
+        XCTAssertTrue(samples.contains { $0 != samples.first }, "\(file) is blank")
+        try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent(file))
+        return ["file": file, "section": key, "windowSizePoints": ["width": Double(bounds.width), "height": Double(bounds.height)]]
+    }
+
+    func testCaptureSettingsWindowWhenRequested() async throws {
+        guard let destination = ProcessInfo.processInfo.environment["TESETTINGS_WINDOW_OUTPUT"] else {
+            throw XCTSkip("Set TESETTINGS_WINDOW_OUTPUT to capture the Settings window")
+        }
+        let folder = URL(fileURLWithPath: destination, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let application = NSApplication.shared
+        let appearance = application.appearance
+        defer { application.appearance = appearance }
+        let scenes = try engineScenes()
+        var images = [[String: Any]]()
+        for finish in TEWindowFrame.Finish.allCases {
+            application.appearance = NSAppearance(named: finish == .black ? .darkAqua : .aqua)
+            for english in [true, false] {
+                let suffix = "\(finish.rawValue)-\(english ? "en-US" : "zh-CN").png"
+                let app = try await launch(scenes, finish: finish, english: english)
+                for (pane, key) in Self.sections {
+                    images.append(try await picture(app, pane: pane, key: key, scenes: scenes,
+                        file: "settings-\(key.dropFirst("section-".count))-\(suffix)", into: folder))
+                }
+                for notice in scenes.notices {
+                    _ = try await app.settingsHost.application.editor.store.update { $0.notifications.optedIn = notice.on }
+                    images.append(try await picture(app, pane: "notifications", key: "section-notify", scenes: scenes,
+                        permission: notice.permission, file: "settings-notify-\(notice.name)-\(suffix)", into: folder))
+                }
+                app.settingsHost.suspend()
+            }
+        }
+        let manifest = try JSONSerialization.data(withJSONObject: ["captures": images], options: [.prettyPrinted, .sortedKeys])
+        try manifest.write(to: folder.appendingPathComponent("manifest.json"))
+    }
+}
