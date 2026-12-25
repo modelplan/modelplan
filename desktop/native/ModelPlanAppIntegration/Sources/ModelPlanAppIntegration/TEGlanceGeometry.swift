@@ -8,6 +8,8 @@ import Foundation
 enum TEGlanceGeometry {
     static let size = CGSize(width: 368, height: 424)
     static let cornerRadius: CGFloat = 12
+    /// The two function keys (Alerts, then the full panel) in top-left panel points; the plate draws their wells and shadows.
+    static let keys = [CGRect(x: 196, y: 20, width: 76, height: 24), CGRect(x: 280, y: 20, width: 76, height: 24)]
     /// placeCompact: the prototype's menu bar is 24 tall and Glance's top edge sits at 30.
     static let menuBarGap: CGFloat = 6
     /// placeCompact: kept 8 from the display's sides.

@@ -115,6 +115,8 @@ func b861Quota(at time.Time) string {
 
 func TestZCodePastedKeyTimeoutKeepsDeckGlanceAndWidget(t *testing.T) {
 	h := newB121(t)
+	// A fixed clock: the surfaces say "yesterday" for a reading taken on an earlier UTC day.
+	h.t0 = time.Date(2026, 11, 21, 0, 5, 0, 0, time.UTC)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprintf(w, `{"success":true,"code":200,"data":{"limits":[{"type":"TOKENS_LIMIT","unit":3,"number":5,"percentage":25,"nextResetTime":%d},{"type":"TOKENS_LIMIT","unit":6,"number":1,"percentage":45,"nextResetTime":%d}]}}`,
 			h.t0.Add(5*time.Hour).UnixMilli(), h.t0.Add(7*24*time.Hour).UnixMilli())
