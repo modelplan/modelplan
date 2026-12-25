@@ -39,8 +39,8 @@ sanitized capture remains available for history with its original age.
 
 The new login and legacy explicit-key routes share one persisted provider attempt
 gate across profiles, regions and processes. Neither source/account switches nor
-disconnect/reconnect bypass it. The login route has a five-minute floor, stable
-10/15/30-minute cadence and 10/20/40/60-minute error backoff plus Retry-After. The
+disconnect/reconnect bypass it. The login route has a five-minute floor, the shared
+read rhythm (claude-native-quota.md) and 10/20/40/60-minute error backoff plus Retry-After. The
 existing key route keeps its 10-minute cadence/30-minute error wait under the same
 minimum gate. The shared managed reservation in
 `observed/reader-attempts/kimi.json` and Kimi's cross-source reservation both

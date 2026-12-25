@@ -437,8 +437,11 @@ type Paths struct {
 	// (Keychain-bound) store, so it waits for a read to settle it.
 	ZCodeLoginRoute string
 	// ZCodeLoginSkipped: the fixed error code an established ZCode subscription reports when the
-	// sign-in route was skipped for this projection (file_missing, file_unreadable, other); "" otherwise.
+	// sign-in route was skipped for this projection (file_missing, file_unreadable, file_linked, other); "" otherwise.
 	ZCodeLoginSkipped string
+	// ZaiSourceLinked (#3081): a file GLM could be read from is reached through a link, so a missing key is
+	// not the cause to show.
+	ZaiSourceLinked bool
 	// ZaiPastedKeyPassed (#2986): the provider refused the pasted GLM key and this projection reads another
 	// allowed source instead; the key stays saved and is not read (passOverRefusedPastedKey).
 	ZaiPastedKeyPassed bool
@@ -448,7 +451,11 @@ type Paths struct {
 	// UnlockedAt: when the user last unlocked this Mac, as the app reported it to this process; zero
 	// otherwise. It lets one Keychain read that failed temporarily before it go again early.
 	UnlockedAt time.Time
-	eraseGuard consent.EraseGuard // retry erasure fence, checked under the reader lock (macrevb-1218-5)
+	// LookedAt and WokeAt: when the user last opened a view of these readings, and when this Mac
+	// last woke, as reported to this process; zero when unknown. With the local agent activity they
+	// set the read rhythm (#3166, refresh_schedule.go).
+	LookedAt, WokeAt time.Time
+	eraseGuard       consent.EraseGuard // retry erasure fence, checked under the reader lock (macrevb-1218-5)
 }
 
 // Read gathers every available source and evaluates it at now.

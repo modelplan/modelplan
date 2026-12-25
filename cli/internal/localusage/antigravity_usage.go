@@ -1420,7 +1420,7 @@ func ReadAntigravityCache(cache string, a HistoryAccess, now time.Time) Antigrav
 	if cache != "" {
 		historyLoad(gatePath, &g, 4096)
 	}
-	r.NextAttemptAt = g.Next
+	r.NextAttemptAt, r.OwnWait = g.Next, g.Own
 	r.NextStep = historyNext(antigravityTool, r.Availability)
 	return r
 }
@@ -1455,13 +1455,15 @@ func refreshAntigravity(ctx context.Context, home, cache string, a HistoryAccess
 		return ReadAntigravityCache(cache, a, now)
 	}
 	attemptKey := cache + "/" + antigravityTool
-	if last, ok := historyAttempts.Load(attemptKey); ok && now.Sub(last.(time.Time)) < 5*time.Minute {
-		return ReadAntigravityCache(cache, a, now)
+	if g.holds(ctx) {
+		if last, ok := historyAttempts.Load(attemptKey); ok && now.Sub(last.(time.Time)) < 5*time.Minute {
+			return ReadAntigravityCache(cache, a, now)
+		}
+		if now.Before(g.Next) || now.Before(g.At.Add(5*time.Minute)) {
+			return ReadAntigravityCache(cache, a, now)
+		}
 	}
-	if now.Before(g.Next) || now.Before(g.At.Add(5*time.Minute)) {
-		return ReadAntigravityCache(cache, a, now)
-	}
-	g.At, g.Next = now.UTC(), now.Add(5*time.Minute).UTC()
+	g.At, g.Next, g.Own = now.UTC(), now.Add(5*time.Minute).UTC(), ownRead(ctx)
 	if !historySave(gatePath, g) {
 		return ReadAntigravityCache(cache, a, now)
 	}

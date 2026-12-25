@@ -324,7 +324,7 @@ enum CommunityUnboundDockRows {
             }
             // D87 slice 4: the shared table names the cause and its one action; no lumped line.
             func causeResult(_ code: String?) -> (String, String)? {
-                guard let code, let entry = ReaderCauseTable.entry(code: code, tool: provider, toolName: title(provider, language)) else { return nil }
+                guard let code, let entry = ReaderCauseTable.entry(code: ReaderCauseTable.outsideSettings(code), tool: provider, toolName: title(provider, language)) else { return nil }
                 return (both(entry.reason.english, entry.reason.chinese), next(both(entry.action.english, entry.action.chinese)))
             }
             if current { return (both("Local account reading", "本地账户读数"), next(both("Check connected tools in Settings", "在设置检查已连接工具"))) }

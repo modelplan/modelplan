@@ -433,6 +433,9 @@ Scenes: `surfaces/scenes.json`, written by `go test ./internal/surfaces -args
 -update-surfaces`. Its `noticeScenes` are the states of the Settings
 notifications section: the macOS permission (`authorized`, `notDetermined`,
 `denied`), the user's switch, and the notice policy the app sends in that state.
+Which scene shows each row of the Glance state table, and what the
+engine still lacks there, is in `desktop/tests/shared/glance-scenes.json`;
+`go test ./internal/surfaces` holds the two together.
 
 ### Desktop notices (P2-41)
 

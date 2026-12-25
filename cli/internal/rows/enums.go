@@ -160,6 +160,7 @@ const (
 	CodeCleanupPending                 Code = "cleanup_pending"
 	CodeFileMissing                    Code = "file_missing"
 	CodeFileUnreadable                 Code = "file_unreadable"
+	CodeFileLinked                     Code = "file_linked" // #3081: the file is reached through a link and is refused
 	CodeParseError                     Code = "parse_error"
 	CodeSchemaChanged                  Code = "schema_changed"
 	CodeHTTP403                        Code = "http_403"
