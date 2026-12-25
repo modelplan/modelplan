@@ -437,8 +437,11 @@ type Paths struct {
 	// (Keychain-bound) store, so it waits for a read to settle it.
 	ZCodeLoginRoute string
 	// ZCodeLoginSkipped: the fixed error code an established ZCode subscription reports when the
-	// sign-in route was skipped for this projection (file_missing, file_unreadable, other); "" otherwise.
+	// sign-in route was skipped for this projection (file_missing, file_unreadable, file_linked, other); "" otherwise.
 	ZCodeLoginSkipped string
+	// ZaiSourceLinked (#3081): a file GLM could be read from is reached through a link, so a missing key is
+	// not the cause to show.
+	ZaiSourceLinked bool
 	// ZaiPastedKeyPassed (#2986): the provider refused the pasted GLM key and this projection reads another
 	// allowed source instead; the key stays saved and is not read (passOverRefusedPastedKey).
 	ZaiPastedKeyPassed bool
