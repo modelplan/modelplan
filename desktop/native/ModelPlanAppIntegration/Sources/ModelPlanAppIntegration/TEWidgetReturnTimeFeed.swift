@@ -3,6 +3,7 @@ import Foundation
 import ModelPlanDock
 import ModelPlanEngineClient
 import ModelPlanEngineStore
+import ModelPlanSettings
 import ModelPlanWire
 
 /// The times for a previewed instant, and whether the engine has answered for that instant.
@@ -21,7 +22,10 @@ typealias TEPreviewReturnTimes = (times: [String: TEWidgetReturnTime], answered:
     private let onChange: @MainActor () -> Void
     private var delivery: EngineDeliveryContext?
     private var rowsSequence: UInt64?
-    /// The members of the latest rows with a window at 0 %; nothing is asked while there are none.
+    /// The members of the latest rows, and the saved order and hidden choices of the widget.
+    private var catalogue = EngineAccountMemberCatalogue(rows: [])
+    private var subscriptions = DockSubscriptionPreferences()
+    /// The members with a window at 0 % that the widget shows, in its order; nothing is asked while there are none.
     private var members: [String] = []
     private var requestTask: Task<Void, Never>?
     private var wakeTask: Task<Void, Never>?
@@ -44,7 +48,17 @@ typealias TEPreviewReturnTimes = (times: [String: TEWidgetReturnTime], answered:
     func stop() {
         requestTask?.cancel(); wakeTask?.cancel()
         forgetPreview()
-        members = []; returnTimes = [:]
+        catalogue = .init(rows: []); members = []; returnTimes = [:]
+    }
+
+    /// The query follows the widget's order and hidden choices (#3170, #3158).
+    func configure(_ preferences: SettingsPreferences) {
+        guard preferences.subscriptions != subscriptions else { return }
+        subscriptions = preferences.subscriptions
+        let shown = Self.usedUpMembers(catalogue, subscriptions: subscriptions)
+        guard shown != members else { return }
+        members = shown
+        askForMembers()
     }
 
     /// The times for the instant the Deck's time strip previews; `members` are those used up or in paid use by then, and
@@ -75,14 +89,9 @@ typealias TEPreviewReturnTimes = (times: [String: TEWidgetReturnTime], answered:
         }
         guard current != delivery || rows.sequence != rowsSequence else { return }
         delivery = current; rowsSequence = rows.sequence
-        members = Self.usedUpMembers(rows.projection.rows)
-        if members.isEmpty {
-            requestTask?.cancel(); wakeTask?.cancel()
-            publish([:])
-        } else {
-            publish(returnTimes.filter { members.contains($0.key) })
-            ask()
-        }
+        catalogue = .init(rows: rows.projection.rows)
+        members = Self.usedUpMembers(catalogue, subscriptions: subscriptions)
+        askForMembers()
         // A preview's answer was for the earlier rows.
         if let previewAsked { askPreview(previewAsked) }
     }
@@ -115,12 +124,16 @@ typealias TEPreviewReturnTimes = (times: [String: TEWidgetReturnTime], answered:
         askLater(.seconds(max(1, next.timeIntervalSinceNow)))
     }
 
-    /// Members with a quota window at 0 %: only their tiles write a return time. They lead the query's order, so they
-    /// have a tile of their own even when others share "+N".
-    static func usedUpMembers(_ rows: [RowsRow]) -> [String] {
-        EngineAccountMemberCatalogue(rows: rows).members.filter { member in
+    /// Members with a quota window at 0 %, hidden ones left out, in the order the widget shows: only their tiles write a
+    /// return time. As in the widget, an unstable member has no saved choice.
+    private static func usedUpMembers(_ catalogue: EngineAccountMemberCatalogue,
+                                      subscriptions: DockSubscriptionPreferences) -> [String] {
+        let used = catalogue.members.filter { member in
             member.account.windows.contains { ($0.remainingPercent ?? 1) <= 0 }
         }.map(\.id)
+        let saved = DockSubscriptionPreferences(order: subscriptions.order.filter { !catalogue.unstableKeys.contains($0) },
+            hiddenIDs: subscriptions.hiddenIDs.subtracting(catalogue.unstableKeys))
+        return (try? saved.orderedIDs(in: used, visibleOnly: true)) ?? used
     }
 
     /// The times of the engine's widget form. A used-up tile is a dimmed mark over a bar (a waiting or failed tile has no
@@ -154,8 +167,18 @@ typealias TEPreviewReturnTimes = (times: [String: TEWidgetReturnTime], answered:
     private func drop() {
         requestTask?.cancel(); wakeTask?.cancel()
         forgetPreview()
-        members = []
+        catalogue = .init(rows: []); members = []
         publish([:])
+    }
+
+    private func askForMembers() {
+        if members.isEmpty {
+            requestTask?.cancel(); wakeTask?.cancel()
+            publish([:])
+        } else {
+            publish(returnTimes.filter { members.contains($0.key) })
+            ask()
+        }
     }
 
     private func ask() {
@@ -164,7 +187,8 @@ typealias TEPreviewReturnTimes = (times: [String: TEWidgetReturnTime], answered:
         guard !order.isEmpty else { return }
         requestTask = Task { [weak self] in
             do {
-                try await self?.send(Self.query(order: order))
+                guard let query = try self?.query(order: order) else { return }
+                try await self?.send(query)
             } catch {
                 guard !Task.isCancelled else { return }
                 self?.failed(error)
@@ -172,9 +196,12 @@ typealias TEPreviewReturnTimes = (times: [String: TEWidgetReturnTime], answered:
         }
     }
 
-    /// Only the values by member are read, so the display preferences that arrange rows stay out.
-    private nonisolated static func query(order: [String], at: WireTimestamp? = nil) throws -> WireSurfacesQueryParams {
-        try WireSurfacesQueryParams(order: order, hidden: [], aliases: [], basis: .remaining,
+    /// The engine writes at most eight widget rows, so it lists the members asked about, in this order, and hides every
+    /// other. Only the values by member are read, so aliases and the basis stay out.
+    private func query(order: [String], at: WireTimestamp? = nil) throws -> WireSurfacesQueryParams {
+        let asked = Set(order)
+        let others = catalogue.members.map(\.id).filter { !asked.contains($0) }
+        return try WireSurfacesQueryParams(order: order, hidden: Array(others.prefix(256)), aliases: [], basis: .remaining,
                                     timeZone: TimeZone.current.identifier, glanceSlots: 4, at: at)
     }
 
@@ -185,7 +212,8 @@ typealias TEPreviewReturnTimes = (times: [String: TEWidgetReturnTime], answered:
             while !Task.isCancelled {
                 do {
                     let at = try WireTimestamp(ISO8601DateFormatter().string(from: question.at))
-                    try await self?.send(Self.query(order: question.members, at: at))
+                    guard let query = try self?.query(order: question.members, at: at) else { return }
+                    try await self?.send(query)
                     return
                 } catch EngineClientError.localBusy {
                     // The open Deck's own queries take the same few places; the strip may rest here, so ask again.
