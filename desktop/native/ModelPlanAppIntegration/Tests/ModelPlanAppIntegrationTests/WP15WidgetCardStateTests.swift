@@ -760,6 +760,37 @@ actor WP15Engine: EngineClient {
         XCTAssertEqual(early.rows.first?.value, runOut.headline)
     }
 
+    /// #3206: with one quota per model and no plan window, the card says the engine's headline, not that nothing was read.
+    func testTECardSaysTheHeadlineAbovePerModelQuotaRows() async throws {
+        func window(_ id: String, _ remaining: Double) -> DockQuotaWindowInput {
+            var window = DockQuotaWindowInput(id: id, period: .week, label: id, remainingPercent: remaining,
+                resetsAt: base.addingTimeInterval(58 * 3600), durationSeconds: 604_800)
+            window.isGeneral = false
+            return window
+        }
+        func card(_ headline: DockHeadline?, remaining: Double = 20, state: DockDataState = .fresh) async throws -> DockCardContent {
+            var input = DockInstrumentInput(id: "models", name: "Models",
+                                            windows: [window("Flash", 80), window("Pro", remaining)])
+            input.dataState = state
+            input.headline = headline
+            return try await suppliedCard(DockContentRow(input: input, reason: "", nextStep: "", plan: "Pro"),
+                                          language: .english)
+        }
+        func said(_ text: String, kept: Bool = false, usedUp: Bool = false) -> DockHeadline {
+            DockHeadline(windowID: "Pro", text: text, kept: kept, usedUp: usedUp)
+        }
+        let current = try await card(said("Pro lasts to its reset"))
+        XCTAssertEqual(current.rows.first?.value, "Pro lasts to its reset")
+        XCTAssertEqual(current.rows.first { $0.id == "te.basis" }?.value.hasPrefix("quota left 20%"), true)
+        let spent = try await card(said("Pro used up", usedUp: true), remaining: 0)
+        XCTAssertEqual(spent.rows.first?.value, "Pro used up, back in 2d 10h")
+        let kept = try await card(said("Pro was 20%", kept: true), state: .stale)
+        XCTAssertEqual(kept.rows.first?.value, "Pro was 20%")
+        XCTAssertNil(kept.rows.first { $0.id == "te.basis" })
+        let none = try await card(nil)
+        XCTAssertEqual(none.rows.first?.value, "No quota reading")
+    }
+
     /// #2088 / #2392: the host's adapter rebuilds each row, and the widget reads these facts from the rebuilt one.
     func testTheRebuiltRowKeepsTheFactsTheWidgetReads() throws {
         let weekly = DockQuotaWindowInput(id: "weekly", period: .week, label: "Week", remainingPercent: nil,

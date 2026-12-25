@@ -11,7 +11,7 @@ import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
 import { unread } from '../overlays/empty.js';
 import { bar, keptAfterFailure, nothingReadable, observe, percent, rowBrand } from '../page.js';
 import type { TEPage } from '../page.js';
-import { columnRead, displayedWindow, hasRetainedQuota, isShort, lapsesAt, longColumn, monthlyQuota, PAGE_SIZE, planWide, quotaCells, stopsFirst } from '../quota.js';
+import { columnRead, displayedWindow, hasRetainedQuota, isShort, lapsesAt, longColumn, monthlyQuota, headlineOf, PAGE_SIZE, planWide, quotaCells, stopsFirst } from '../quota.js';
 import { renderHomeUsage } from '../quota-home-usage.js';
 import type { QuotaRow, QuotaWindow } from '../quota.js';
 import type { TE } from '../state.js';
@@ -241,11 +241,14 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const { current, next } = eventNeighbours(c);
   const locale = c.appearance.locale, words = teQuotaWords[locale], events = teGlanceConclusion[locale];
   const old = expiredRows(selected ? [selected] : c.rows);
-  const notice = selected ? old[0]?.display.availabilityNotice : c.rows.reduce<QuotaRow['display']['availabilityNotice']>((best, row) => {
+  const headline = headlineOf(selected ? [selected] : c.rows);
+  const found = selected ? old[0]?.display.availabilityNotice : c.rows.reduce<QuotaRow['display']['availabilityNotice']>((best, row) => {
     const candidate = row.consent ? undefined : row.display.availabilityNotice;
     return candidate && (candidate.showWithAvailable || !c.rows.some(item => item.display.available)) &&
       (!best || candidate.priority > best.priority) ? candidate : best;
   }, undefined);
+  // #3206: beside the headline only the expiry notice still counts; "availability unknown" would contradict it.
+  const notice = headline && !found?.showWithAvailable ? undefined : found;
   // #2708: one subscription's page names it; the All view names the old ones only beside a usable reading, as the engine does.
   const named = notice?.showWithAvailable &&
     (selected || c.rows.some(row => row.display.readingUsable && !old.includes(row)));
@@ -253,7 +256,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   // Keep the engine's expiry notice ahead of routine resets; a run-out or a return comes first, with the notice behind it.
   const event = c.tapeOffset ? current : !notice ? next : notice.showWithAvailable ? expiryLead(tapeEventList(c), now) :
     next?.kind === 'forecast' || next?.kind === 'overage' ? next : undefined;
-  const fallback = noticeHeading ?? (nothingReadable(c.rows) ? words.unreadNow : c.rows.every(row => row.failed) ?
+  const fallback = noticeHeading ?? (headline ? c.local(headline.text) : nothingReadable(c.rows) ? words.unreadNow : c.rows.every(row => row.failed) ?
     (hasRetainedQuota(c.rows) ? words.failedAll : c.text('cannotRead')) :
     c.rows.every(row => row.display.readingUsable && !row.display.available) ? events.unavailable :
       events.none(teRangeNames[locale][c.range], c.range === 'today'));

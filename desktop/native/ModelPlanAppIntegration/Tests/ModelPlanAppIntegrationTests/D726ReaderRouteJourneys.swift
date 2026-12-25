@@ -382,17 +382,23 @@ private actor JourneyCredentialAgent: CredentialAgent {
         if route.noAccount { XCTAssertNil(shown.member.subscriptionRef, name + " must name no account") }
         XCTAssertEqual(application.composition.accountMembers.members.filter { $0.rowID == route.tool }.count, 1, name)
         let conclusion = shown.card.rows.first { $0.id == "te.conclusion" }?.value ?? ""
-        // The language-server reply lists one quota per model and no plan-wide window. The card's headline speaks of
-        // plan-wide windows only, so on this route it names no window and no number; the rows carry them.
+        // The language-server reply lists one quota per model and no plan-wide window. The card's headline then speaks
+        // of the model with the least share left, under the name the engine gives it (#3206).
         let perModelOnly = route.id == "antigravity-language-server"
+        var leastName = "", leastLeft = 0
         if perModelOnly {
             XCTAssertTrue(shown.member.account.windows.allSatisfy { $0.modelScope != nil },
                           name + " is expected to read per-model windows only")
+            let least = try XCTUnwrap(shown.member.account.windows
+                .compactMap { window in window.remainingPercent.map { (window.label.en, $0) } }
+                .min { $0.1 < $1.1 }, name)
+            (leastName, leastLeft) = (least.0, Int(least.1.rounded()))
         }
         if step.lastFailure == nil {
             // A current reading says that quota is available or lasts, or, when it is used faster than its window
             // passes, when it runs out.
-            let current = perModelOnly ? "^No quota reading$"
+            let current = perModelOnly
+                ? "^(\(leastName) (lasts to its reset|\(leastLeft)% left)|! \(leastName) out ~.+ early)$"
                 : "^(Quota available|(5-hour|Weekly|Daily|Monthly|Extra) lasts to its reset"
                     + "|! (5-hour|Weekly|Daily|Monthly|Extra) out ~.+ early|Est\\. out in .+)$"
             XCTAssertNotNil(conclusion.range(of: current, options: .regularExpression),
@@ -401,7 +407,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
             // The table's facts for a kept reading (card-old): the old number under its window's name, and in the
             // header the time it was read.
             if perModelOnly {
-                XCTAssertEqual(conclusion, "Last reading", name)
+                XCTAssertEqual(conclusion, "\(leastName) was \(leastLeft)%", name)
             } else {
                 let kept = shown.member.account.windows.compactMap { window -> String? in
                     guard let row = shown.card.rows.first(where: { $0.id == "quota:" + window.id }),
