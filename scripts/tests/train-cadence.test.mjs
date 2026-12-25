@@ -13,6 +13,8 @@ import { parseWorkflowYaml } from "../workflow-policy.mjs";
 const A = "a".repeat(40), B = "b".repeat(40);
 const C = "c".repeat(40), D = "d".repeat(40), E = "e".repeat(40), F = "f".repeat(40);
 const dispatchOf = (sha) => ["/actions/workflows/train.yml/dispatches", { ref: "main", inputs: { expected_sha: sha } }];
+// #3250: a reservation's own train takes the owner GUI Mac; cadence never asks for it.
+const reservationOf = (sha) => ["/actions/workflows/train.yml/dispatches", { ref: "main", inputs: { expected_sha: sha, owner_gui: "true" } }];
 const now = Date.parse("2026-12-22T08:00:00Z");
 const run = (sha, status = "completed") => ({
   id: 1, head_sha: sha, path: ".github/workflows/train.yml", head_branch: "main",
@@ -64,7 +66,7 @@ test("changed main dispatches even while previous train is running", async () =>
 test("on-demand reservation dispatches current main while another train runs", async () => {
   const { gh, posts } = world({ runs: [run(A, "in_progress")] });
   assert.equal((await reserveCandidate({ gh, sha: B })).dispatch, true);
-  assert.deepEqual(posts, [["/actions/workflows/train.yml/dispatches", { ref: "main", inputs: { expected_sha: B } }]]);
+  assert.deepEqual(posts, [reservationOf(B)]);
   assert.equal((await reserveCandidate({ gh, sha: A })).run, null);
 });
 
@@ -104,28 +106,44 @@ test("reservation excludes mismatched expected SHA, including active raced runs"
     const wrong = { ...run(B, status), id: 2, display_title: "main train " + A, conclusion: status === "completed" ? "failure" : null };
     const { gh, posts } = world({ runs: [wrong] });
     assert.equal((await reserveCandidate({ gh, sha: B })).dispatch, true);
-    assert.deepEqual(posts, [["/actions/workflows/train.yml/dispatches", { ref: "main", inputs: { expected_sha: B } }]]);
+    assert.deepEqual(posts, [reservationOf(B)]);
   }
-  const valid = { ...run(B), id: 1, display_title: "main train " + B, conclusion: "failure" };
+  const valid = { ...run(A), id: 1, display_title: "main train " + A, conclusion: "failure" };
   const wrong = { ...valid, id: 2, display_title: "main train nonsense" };
   const { gh, posts } = world({ runs: [wrong, valid] });
-  assert.equal((await reserveCandidate({ gh, sha: B })).run, valid.id);
+  assert.equal((await reserveCandidate({ gh, sha: A })).run, valid.id);
   assert.deepEqual(posts, [["/actions/runs/1/rerun", {}]]);
 });
 
 
+test("#3250: at main's head a reservation starts its own owner_gui train; only an older candidate is rerun", async () => {
+  // A rerun of the head's cadence train would keep its inputs and measure hosted again.
+  const cadenceTrain = { ...run(B), id: 1, display_title: "main train " + B };
+  const head = world({ runs: [cadenceTrain] });
+  assert.equal((await reserveCandidate({ gh: head.gh, sha: B })).dispatch, true);
+  assert.deepEqual(head.posts, [reservationOf(B)]);
+  const older = world({ head: C, runs: [cadenceTrain] });
+  assert.equal((await reserveCandidate({ gh: older.gh, sha: B })).run, 1);
+  assert.deepEqual(older.posts, [["/actions/runs/1/rerun", {}]]);
+  // Main moves before the dispatch: nothing starts.
+  const moved = world({ runs: [cadenceTrain] });
+  moving(moved.gh, [B, C]);
+  assert.match((await reserveCandidate({ gh: moved.gh, sha: B })).why, /current main/);
+  assert.deepEqual(moved.posts, []);
+});
+
 test("reservation rechecks the requested SHA immediately before a rerun", async () => {
-  const valid = { ...run(B), id: 1, display_title: "main train " + B, conclusion: "failure" };
+  const valid = { ...run(A), id: 1, display_title: "main train " + A, conclusion: "failure" };
   const { gh, posts } = world({ runs: [valid] });
   const read = gh.pages;
   let reads = 0;
   gh.pages = async (path) => {
     if (path.includes("head_sha=") && ++reads === 2) {
-      return { complete: true, items: [{ ...valid, display_title: "main train " + A }] };
+      return { complete: true, items: [{ ...valid, display_title: "main train " + B }] };
     }
     return read(path);
   };
-  const result = await reserveCandidate({ gh, sha: B });
+  const result = await reserveCandidate({ gh, sha: A });
   assert.equal(result.run, null);
   assert.match(result.why, /window changed/);
   assert.deepEqual(posts, []);

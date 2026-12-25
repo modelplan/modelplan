@@ -23,7 +23,7 @@ import { isTestFile } from "./decision-tests.mjs";
 import { canHaveCapacityMiss, readHostedRetry } from "./hosted-retry.mjs";
 import { HOSTED_WORKFLOWS, touchesWorkflows } from "./hosted.mjs";
 import { TRAIN, queueMacMode, readQueueJobs, queueFamilyRun, queueFamilyRuns, queueRunSources, smokeRun, memberVisualRuns, SHARED_SCOPE_OUTPUTS, producerJobsState, touchesProducerScope } from "./queue-mac.mjs";
-import { DRAIN_MS, NOTHING_TO_DO, PROGRESS_TITLE, SERVE_TRIES, headOrPr, judge, progressNotice, readPulls, setTries, triesOf, waitingRuns, waitingSubjects } from "./waiting.mjs";
+import { DRAIN_MS, NOTHING_TO_DO, PICKS_TITLE, PROGRESS_TITLE, SERVE_TRIES, headOrPr, judge, lostPending, pendingPulls, picksNotice, progressNotice, readPulls, setTries, triesOf, waitingRuns, waitingSubjects } from "./waiting.mjs";
 import { groupRuns, headRuns, unfinishedRequired } from "./unfinished.mjs";
 import { VISUAL_JOB, VISUAL_WORKFLOW, queueBase, skinSplit, visualRequiredFromDiff } from "./visual.mjs";
 import { resolveCitations } from "./port-refs.mjs";
@@ -1255,9 +1255,30 @@ async function voidUnapprovedDesign(number) {
   if (gate?.state === SUCCESS || (await groupsForPrHead(pr.head.sha)).length) await voidHeadAndGroups(pr, "designer evidence changed; re-evaluation required", gate);
 }
 
+// #3267: after everything else, a drain evaluates one PR whose wake may be lost: ready, its checks finished, its gate pending
+// (waiting.mjs lostPending). It is the evaluation that a wake of this PR would get. Like the head group's serving it takes nothing
+// from the run's own work: it starts only within the drain's time and while the budget covers later work, and an error only ends it.
+async function servePending(subjects, pulls, picks, name, seen) {
+  const stopped = (why) => log({ warning: "pending PR not evaluated", why: String(why).slice(0, 200) });
+  try {
+    const candidates = pendingPulls(pulls, subjects, picks);
+    if (!candidates.length) return;
+    const budget = await gh.rateLimit();
+    if (!(budget?.remaining >= SERVE_MIN_REMAINING)) return stopped(`${budget?.remaining ?? "unknown"} requests left, ${SERVE_MIN_REMAINING} needed`);
+    const before = gh.stats.requests, pick = await lostPending(gh, repo, candidates, picks);
+    if (!pick) return;
+    // Noted before the evaluation, so one that fails gives way to the others too.
+    picks.set(pick.head, Date.now());
+    log({ pendingPr: pick.number, head: pick.head, since: new Date(pick.since).toISOString(), candidates: candidates.length });
+    // A queued workflow run without a job has no check run yet.
+    if (!await waitsForRequired(pick.head, headRuns)) await evaluatePrHeads(stopped, { pr: pick.number, open: pulls.open }, name, seen);
+    log({ pendingPrRequests: gh.stats.requests - before });
+  } catch (e) { stopped(e); }
+}
+
 // #2737: one run serves every ordinary wake that waits. The wakes were listed before any of their evidence is read here, so
 // one evaluation serves all runs of a subject, and a wake that arrives later is served by a later run. First the heads whose
-// success must be withdrawn, then the head group, then the rest, oldest first (#2823).
+// success must be withdrawn, then the head group, then the rest, oldest first (#2823), then one PR whose wake may be lost (#3267).
 async function drain(name, own) {
   // Tests shorten the limit; it can never grow.
   const until = Date.now() + Math.min(DRAIN_MS, Number(env.GATE_DRAIN_MS) || DRAIN_MS);
@@ -1269,7 +1290,7 @@ async function drain(name, own) {
     log({ warning: "waiting wakes unreadable", why: String(e).slice(0, 160) });
     return null;
   });
-  const { runs, progress } = listed ?? { runs: [], progress: { through: 0, tries: new Map() } };
+  const { runs, progress } = listed ?? { runs: [], progress: { through: 0, tries: new Map(), picks: new Map() } };
   const { all, subjects } = waitingSubjects(runs, progress, own);
   const pulls = await readPulls(batchGh, repo, subjects).catch((e) => log({ warning: "open PRs unreadable", why: String(e).slice(0, 160) }) ?? null);
   const left = new Set(subjects.flatMap((subject) => subject.runs));
@@ -1327,7 +1348,9 @@ async function drain(name, own) {
     const head = await serveHeadGroup(new Set(rest.map(({ group }) => group).filter(Boolean)));
     if (head) rest.unshift(...rest.splice(rest.findIndex(({ group }) => group === head), 1));
     await each(rest);
+    if (Date.now() <= until) await servePending(subjects, pulls, progress.picks, name, seen);
   } finally {
+    if (listed && progress.picks.size) console.log(`::notice title=${PICKS_TITLE}::${picksNotice(progress.picks, pulls)}`);
     if (listed) console.log(`::notice title=${PROGRESS_TITLE}::${progressNotice(progress, [...runs, own], [...left], listedAt)}`);
   }
 }

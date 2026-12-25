@@ -2,8 +2,9 @@
 # D587 WP2 (merge-pipeline-v3.md "Main train and build proof"): the Mac and GUI suites run here, after merge, on one main
 # commit at a time, after the merge queue. The pinned trusted-mac.yml admits exactly this workflow on main (TRAIN_MAC_CLAUSE in
 # scripts/workflow-policy.mjs) to the owner Macs. Native-headless restores the mac-compile seed there when the non-GUI
-# pool is available and falls back to GitHub-hosted macOS. The full GUI share and cockpit measurement use the GUI Mac;
-# while it is unavailable they fall back to hosted Macs and train-ok keeps the owner evidence outstanding (#2507).
+# pool is available and falls back to GitHub-hosted macOS. The full GUI share and cockpit measurement run on hosted Macs and
+# train-ok keeps the owner evidence outstanding (#2507). Only a train dispatched with owner_gui sends both GUI legs to the
+# owner GUI Mac, also in a rerun: for a commit that is to be released (#3250). A normal train never asks for that Mac.
 # Two hosted jobs share runners across the short checks and U10/U14 evidence. The remaining hosted jobs run separately. No pull
 # request or merge-group code reaches this workflow: it runs on a main dispatch only.
 # The Mac jobs defined here log the free disk of the workspace volume at their start and end (#2540). It is information only
@@ -29,6 +30,11 @@ on:
         description: Exact main SHA requested by cadence or candidate reservation
         type: string
         required: false
+      owner_gui:
+        description: Run both GUI legs on the owner GUI Mac instead of hosted Macs. For a commit that is to be released (CLI or app)
+        type: boolean
+        default: false
+        required: false
 permissions:
   contents: read
 concurrency:
@@ -51,59 +57,17 @@ jobs:
           [ -z "$EXPECTED_SHA" ] || [ "$GITHUB_SHA" = "$EXPECTED_SHA" ] || { echo "::error::main moved before dispatch"; exit 1; }
           echo "main train: commit $GITHUB_SHA, run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT ($EVENT); legs and runners are judged by train-ok.yml" | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # vars.MAC_POOL_INVENTORY not 'on': both GUI legs go straight to the owner GUI Mac, as before #2507. The rest applies with it on.
-  # #2507: decide where both GUI legs run before either asks for a runner (GitHub keeps a job for an owner Mac queued for up to 24
-  # hours). The live runner inventory (#2430) selects hosted at once for an
-  # unavailable pool and after five minutes for an occupied one. The choice counts only for the
-  # attempt that made it: a failed-jobs rerun does not run this job again, so its GUI legs go hosted.
-  gui-inventory:
-    needs: plan
-    if: ${{ vars.MAC_POOL_INVENTORY == 'on' }}
-    uses: ./.github/workflows/runner-inventory.yml
-    with:
-      wait_label: modelplan-mac-gui
-  gui-pool:
-    needs: [plan, gui-inventory]
-    if: ${{ !cancelled() && vars.MAC_POOL_INVENTORY == 'on' && needs.plan.result == 'success' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      pool: ${{ steps.pick.outputs.pool }}
-      attempt: ${{ github.run_attempt }}
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          ref: ${{ github.sha }}
-          sparse-checkout: scripts/ci-pool
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - id: pick
-        env:
-          LABEL: modelplan-mac-gui
-          RUNNER_INVENTORY: ${{ needs.gui-inventory.outputs.inventory }}
-          OWNER_GUI_ELIGIBLE: ${{ vars.MAC_CI_GUI == 'enabled' }}
-          OWNER_GUI_RUNNER_MODE: ${{ vars.MAC_CI_RUNNER_V2 }}
-          CAPACITY: ${{ vars.MAC_CI_GUI_CAPACITY || '1' }}
-          OWN_RUN_ID: ${{ github.run_id }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/ci-pool/select.mjs
-
   # Hosted: the native XCTests, Settings, Dock, AppKit, window/input and primitive checks, and every app-integration GUI class
   # except the ownerGui ones. The leg's last GUI step proves that all of them ran and passed; train-ok counts the hosted leg as
   # passed only with that step (#3053), and policy.json lists what stays owed before a public release.
   native:
     name: train-native
-    needs: [plan, gui-pool]
+    needs: plan
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
     uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@166ab3a817fcfd373c8c3564893a8f7fdfac1d98
     with:
-      task: ${{ (vars.MAC_POOL_INVENTORY != 'on' || (needs.gui-pool.result == 'success' && needs.gui-pool.outputs.pool == 'owner' && needs.gui-pool.outputs.attempt == github.run_attempt)) && 'native' || 'native-hosted-gui' }}
-      os: ${{ (vars.MAC_POOL_INVENTORY != 'on' || (needs.gui-pool.result == 'success' && needs.gui-pool.outputs.pool == 'owner' && needs.gui-pool.outputs.attempt == github.run_attempt)) && 'macos-latest' || 'macos-15' }}
+      task: ${{ inputs.owner_gui && 'native' || 'native-hosted-gui' }}
+      os: ${{ inputs.owner_gui && 'macos-latest' || 'macos-15' }}
       gui_classes: full
 
   nongui-pool:
@@ -126,19 +90,19 @@ jobs:
 
   perf:
     name: train-perf
-    needs: [plan, gui-pool]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (vars.MAC_POOL_INVENTORY != 'on' || (needs.gui-pool.result == 'success' && needs.gui-pool.outputs.pool == 'owner' && needs.gui-pool.outputs.attempt == github.run_attempt)) }}
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.result == 'success' && inputs.owner_gui }}
     uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@166ab3a817fcfd373c8c3564893a8f7fdfac1d98
     with:
       task: perf
       os: macos-latest
 
-  # The same WP-17 measurement as desktop.yml perf. A hosted VM is only indicative, so this job is a report: neither its budgets
-  # nor its result passes or fails the train (#3053), and the budgets stay owed owner evidence. It needs perf so that a failed-jobs rerun of an owner perf leg evaluates it again.
+  # The same WP-17 measurement as desktop.yml perf. A hosted VM is only indicative, and the budgets stay owed owner evidence.
+  # The measurement is a report on every pool (#3053, #3250): neither its budgets nor its result passes or fails the train. It needs perf so that start-train-ok waits for an owner measurement too.
   perf-hosted:
     name: train-perf-hosted
-    needs: [plan, gui-pool, perf]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && vars.MAC_POOL_INVENTORY == 'on' && !(needs.gui-pool.result == 'success' && needs.gui-pool.outputs.pool == 'owner' && needs.gui-pool.outputs.attempt == github.run_attempt) }}
+    needs: [plan, perf]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && !inputs.owner_gui }}
     runs-on: macos-15
     continue-on-error: true
     timeout-minutes: 45

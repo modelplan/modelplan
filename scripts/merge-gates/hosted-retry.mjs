@@ -243,9 +243,9 @@ export async function retryTrainAcquisition({ gh, dryRun = false, switchOn = tru
     history.set(job.id, job);
     byName.set(job.name, history);
   }
-  // #2751: a leg that an owner Mac refused at admission gets one hosted retry: the pool choice of train.yml counts only for the
-  // attempt that made it. Any later record of the leg, whatever its name or result, has used that retry. With
-  // MAC_POOL_INVENTORY off the leg would go back to the owner Mac, so nothing is retried.
+  // #2751: a leg that an owner Mac refused at admission gets one retry: the headless leg goes hosted then, a GUI leg of an
+  // owner_gui train goes to the owner Mac again (#3250). Any later record of the leg, whatever its name or result, has used
+  // that retry. With MAC_POOL_INVENTORY off nothing is retried.
   const policyLeg = (job) => switchOn && admissionRefused(job) && POLICY.legs.find((l) => l.job === job.name && l.runner !== "any");
   const retriedLater = (job, leg) => attempts.flat().some((x) => x.run_attempt > job.run_attempt
     && [leg.job, leg.job.split(" / ")[0], leg.hostedFallback?.job].includes(x.name));
