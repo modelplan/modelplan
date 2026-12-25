@@ -27761,6 +27761,7 @@
             },
             "vendorKey": "claude",
             "surfaces": [
+              "dock",
               "menu",
               "settings"
             ],
@@ -27782,14 +27783,8 @@
             },
             "accounts": [
               {
-                "resetCards": {
-                  "state": "unknown",
-                  "count": null,
-                  "truncated": false,
-                  "sources": []
-                },
                 "route": "unknown",
-                "subscriptionRef": null,
+                "subscriptionRef": "0000000000000003",
                 "accountLocator": null,
                 "plan": {
                   "id": "unknown"
@@ -27797,16 +27792,16 @@
                 "beta": false,
                 "credits": null,
                 "valueState": "none",
-                "observedAt": null,
+                "observedAt": "2026-12-12T02:30:00Z",
                 "freshUntil": null,
                 "lastFailure": {
                   "code": "http_403",
-                  "at": "2026-12-15T02:29:00Z"
+                  "at": "2026-12-15T02:30:00Z"
                 },
                 "windows": [],
                 "quotaDisplay": [
                   {
-                    "state": "none",
+                    "state": "failed",
                     "available": false,
                     "payAsYouGo": false,
                     "readingUsable": false,
@@ -27840,6 +27835,7 @@
             },
             "vendorKey": "openai",
             "surfaces": [
+              "dock",
               "menu",
               "settings"
             ],
@@ -27868,14 +27864,8 @@
             },
             "accounts": [
               {
-                "resetCards": {
-                  "state": "unknown",
-                  "count": null,
-                  "truncated": false,
-                  "sources": []
-                },
                 "route": "unknown",
-                "subscriptionRef": null,
+                "subscriptionRef": "0000000000000002",
                 "accountLocator": null,
                 "plan": {
                   "id": "unknown"
@@ -27883,16 +27873,16 @@
                 "beta": false,
                 "credits": null,
                 "valueState": "none",
-                "observedAt": null,
+                "observedAt": "2026-12-12T02:30:00Z",
                 "freshUntil": null,
                 "lastFailure": {
                   "code": "login_expired",
-                  "at": "2026-12-15T02:29:00Z"
+                  "at": "2026-12-15T02:30:00Z"
                 },
                 "windows": [],
                 "quotaDisplay": [
                   {
-                    "state": "none",
+                    "state": "failed",
                     "available": false,
                     "payAsYouGo": false,
                     "readingUsable": false,
@@ -27926,6 +27916,7 @@
             },
             "vendorKey": "cursor",
             "surfaces": [
+              "dock",
               "menu",
               "settings"
             ],
@@ -27947,14 +27938,8 @@
             },
             "accounts": [
               {
-                "resetCards": {
-                  "state": "unknown",
-                  "count": null,
-                  "truncated": false,
-                  "sources": []
-                },
                 "route": "unknown",
-                "subscriptionRef": null,
+                "subscriptionRef": "0000000000000004",
                 "accountLocator": null,
                 "plan": {
                   "id": "unknown"
@@ -27962,16 +27947,16 @@
                 "beta": false,
                 "credits": null,
                 "valueState": "none",
-                "observedAt": null,
+                "observedAt": "2026-12-12T02:30:00Z",
                 "freshUntil": null,
                 "lastFailure": {
                   "code": "keychain_denied",
-                  "at": "2026-12-15T02:29:00Z"
+                  "at": "2026-12-15T02:30:00Z"
                 },
                 "windows": [],
                 "quotaDisplay": [
                   {
-                    "state": "none",
+                    "state": "failed",
                     "available": false,
                     "payAsYouGo": false,
                     "readingUsable": false,
@@ -28032,8 +28017,8 @@
                   "truncated": false,
                   "sources": []
                 },
-                "route": "unknown",
-                "subscriptionRef": null,
+                "route": "saved_login_api",
+                "subscriptionRef": "0000000000000001",
                 "accountLocator": null,
                 "plan": {
                   "id": "unknown"
@@ -28041,7 +28026,7 @@
                 "beta": false,
                 "credits": null,
                 "valueState": "none",
-                "observedAt": null,
+                "observedAt": "2026-12-12T02:30:00Z",
                 "freshUntil": null,
                 "lastFailure": {
                   "code": "network",
@@ -28076,30 +28061,24 @@
           }
         ],
         "rowsSummary": {
-          "state": "empty",
+          "state": "ok",
           "reason": {
-            "code": "login_expired",
+            "code": "ok",
             "text": {
-              "en": "The saved sign-in has expired",
-              "zh": "已保存的登录已过期"
+              "en": "Readings and actions are available",
+              "zh": "读数或操作可用"
             }
           },
           "text": {
-            "en": "Codex: Open the tool to renew its sign-in",
-            "zh": "Codex：打开工具以更新登录"
+            "en": "Readings and actions are available",
+            "zh": "读数或操作可用"
           },
-          "nextStep": {
-            "action": "open_tool",
-            "text": {
-              "en": "Open the tool to renew its sign-in",
-              "zh": "打开工具以更新登录"
-            }
-          }
+          "nextStep": null
         }
       },
       "surfaces": {
         "glance": {
-          "state": "empty",
+          "state": "unreadable",
           "title": {
             "en": "Quota · All",
             "zh": "额度 · 全部"
@@ -28120,26 +28099,27 @@
             }
           },
           "sentence": {
-            "en": "No subscriptions yet",
-            "zh": "还没有订阅"
+            "en": "Nothing can be read now",
+            "zh": "现在都读不到"
           },
           "note": {
-            "en": "Add one in Subscriptions",
-            "zh": "在订阅管理里接入一家"
+            "en": "click its row for the reason",
+            "zh": "点它那一行看原因"
           },
           "rows": [
             {
-              "kind": "add",
-              "memberId": "",
-              "rowId": "",
+              "kind": "subscription",
+              "memberId": "0000000000000003",
+              "rowId": "claude",
+              "vendorKey": "claude",
               "markDimmed": false,
               "name": {
-                "en": "Add a subscription",
-                "zh": "接入订阅"
+                "en": "Claude Code",
+                "zh": "Claude Code"
               },
               "plan": {
-                "en": "Settings › Subscriptions",
-                "zh": "在设置 › 订阅 里加"
+                "en": "",
+                "zh": ""
               },
               "label": {
                 "en": "",
@@ -28150,8 +28130,8 @@
                 "zh": ""
               },
               "value": {
-                "en": "+",
-                "zh": "+"
+                "en": "The provider denied the request",
+                "zh": "服务商拒绝了请求"
               },
               "unit": {
                 "en": "",
@@ -28161,12 +28141,96 @@
                 "en": "",
                 "zh": ""
               },
-              "mark": "none",
+              "mark": "question",
               "emphasis": "value",
               "peak": false,
               "spoken": {
-                "en": "Add a subscription",
-                "zh": "接入订阅"
+                "en": "Claude Code, quota can't be read. The provider denied the request, Return opens the Deck on it",
+                "zh": "Claude Code，读不到额度。服务商拒绝了请求，按回车打开完整面板并选中"
+              }
+            },
+            {
+              "kind": "subscription",
+              "memberId": "0000000000000002",
+              "rowId": "codex",
+              "vendorKey": "openai",
+              "markDimmed": false,
+              "name": {
+                "en": "Codex",
+                "zh": "Codex"
+              },
+              "plan": {
+                "en": "",
+                "zh": ""
+              },
+              "label": {
+                "en": "",
+                "zh": ""
+              },
+              "labelLong": {
+                "en": "",
+                "zh": ""
+              },
+              "value": {
+                "en": "Sign-in expired",
+                "zh": "登录过期"
+              },
+              "unit": {
+                "en": "",
+                "zh": ""
+              },
+              "detail": {
+                "en": "",
+                "zh": ""
+              },
+              "mark": "question",
+              "emphasis": "value",
+              "peak": false,
+              "spoken": {
+                "en": "Codex, quota can't be read. Sign-in expired, Return opens the Deck on it",
+                "zh": "Codex，读不到额度。登录过期，按回车打开完整面板并选中"
+              }
+            },
+            {
+              "kind": "subscription",
+              "memberId": "0000000000000004",
+              "rowId": "cursor",
+              "vendorKey": "cursor",
+              "markDimmed": false,
+              "name": {
+                "en": "Cursor",
+                "zh": "Cursor"
+              },
+              "plan": {
+                "en": "",
+                "zh": ""
+              },
+              "label": {
+                "en": "",
+                "zh": ""
+              },
+              "labelLong": {
+                "en": "",
+                "zh": ""
+              },
+              "value": {
+                "en": "Keychain access was denied",
+                "zh": "钥匙串访问已拒绝"
+              },
+              "unit": {
+                "en": "",
+                "zh": ""
+              },
+              "detail": {
+                "en": "",
+                "zh": ""
+              },
+              "mark": "question",
+              "emphasis": "value",
+              "peak": false,
+              "spoken": {
+                "en": "Cursor, quota can't be read. Keychain access was denied, Return opens the Deck on it",
+                "zh": "Cursor，读不到额度。钥匙串访问已拒绝，按回车打开完整面板并选中"
               }
             }
           ],
@@ -28220,10 +28284,11 @@
                 "zh": "一"
               }
             }
-          ]
+          ],
+          "lanes": []
         },
         "widget": {
-          "state": "empty",
+          "state": "unreadable",
           "title": {
             "en": "Widget",
             "zh": "额度条"
@@ -28233,8 +28298,8 @@
             "zh": ""
           },
           "sentence": {
-            "en": "",
-            "zh": ""
+            "en": "Claude Code unreadable; Codex unreadable; Cursor unreadable",
+            "zh": "Claude Code 读不到；Codex 读不到；Cursor 读不到"
           },
           "note": {
             "en": "",
@@ -28242,29 +28307,30 @@
           },
           "rows": [
             {
-              "kind": "add",
-              "memberId": "",
-              "rowId": "",
-              "markDimmed": false,
+              "kind": "subscription",
+              "memberId": "0000000000000003",
+              "rowId": "claude",
+              "vendorKey": "claude",
+              "markDimmed": true,
               "name": {
-                "en": "",
-                "zh": ""
+                "en": "Claude Code",
+                "zh": "Claude Code"
               },
               "plan": {
                 "en": "",
                 "zh": ""
               },
               "label": {
-                "en": "add",
-                "zh": "接入"
+                "en": "",
+                "zh": ""
               },
               "labelLong": {
-                "en": "add",
-                "zh": "接入"
+                "en": "",
+                "zh": ""
               },
               "value": {
-                "en": "+",
-                "zh": "+"
+                "en": "—",
+                "zh": "—"
               },
               "unit": {
                 "en": "",
@@ -28274,12 +28340,96 @@
                 "en": "",
                 "zh": ""
               },
-              "mark": "none",
+              "mark": "question",
               "emphasis": "value",
               "peak": false,
               "spoken": {
-                "en": "Add a subscription",
-                "zh": "接入订阅"
+                "en": "Claude Code, quota can't be read. The provider denied the request",
+                "zh": "Claude Code，读不到额度。服务商拒绝了请求"
+              }
+            },
+            {
+              "kind": "subscription",
+              "memberId": "0000000000000002",
+              "rowId": "codex",
+              "vendorKey": "openai",
+              "markDimmed": true,
+              "name": {
+                "en": "Codex",
+                "zh": "Codex"
+              },
+              "plan": {
+                "en": "",
+                "zh": ""
+              },
+              "label": {
+                "en": "",
+                "zh": ""
+              },
+              "labelLong": {
+                "en": "",
+                "zh": ""
+              },
+              "value": {
+                "en": "—",
+                "zh": "—"
+              },
+              "unit": {
+                "en": "",
+                "zh": ""
+              },
+              "detail": {
+                "en": "",
+                "zh": ""
+              },
+              "mark": "question",
+              "emphasis": "value",
+              "peak": false,
+              "spoken": {
+                "en": "Codex, quota can't be read. Sign-in expired",
+                "zh": "Codex，读不到额度。登录过期"
+              }
+            },
+            {
+              "kind": "subscription",
+              "memberId": "0000000000000004",
+              "rowId": "cursor",
+              "vendorKey": "cursor",
+              "markDimmed": true,
+              "name": {
+                "en": "Cursor",
+                "zh": "Cursor"
+              },
+              "plan": {
+                "en": "",
+                "zh": ""
+              },
+              "label": {
+                "en": "",
+                "zh": ""
+              },
+              "labelLong": {
+                "en": "",
+                "zh": ""
+              },
+              "value": {
+                "en": "—",
+                "zh": "—"
+              },
+              "unit": {
+                "en": "",
+                "zh": ""
+              },
+              "detail": {
+                "en": "",
+                "zh": ""
+              },
+              "mark": "question",
+              "emphasis": "value",
+              "peak": false,
+              "spoken": {
+                "en": "Cursor, quota can't be read. Keychain access was denied",
+                "zh": "Cursor，读不到额度。钥匙串访问已拒绝"
               }
             }
           ],

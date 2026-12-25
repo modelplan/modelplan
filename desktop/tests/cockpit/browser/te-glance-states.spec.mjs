@@ -622,8 +622,8 @@ state('failed-no-valid-reading-must-act',
     await expect(rows(page)).toHaveCount(3);
   }));
 
-const CAUSES = ['network', 'login_expired', 'file_unreadable', 'keychain_denied'];
-const causes = () => scene(many(4, index => ({ failure: CAUSES[index], value: 'retained', observed: SEEN_1218,
+const CAUSES = ['login_expired', 'file_unreadable', 'keychain_denied'];
+const causes = () => scene(many(3, index => ({ failure: CAUSES[index], value: 'retained', observed: SEEN_1218,
   windows: expired() })));
 state('failed-cause-texts',
   check('the cause by type', async (page, locale) => {
@@ -631,7 +631,7 @@ state('failed-cause-texts',
     for (const [index, cause] of choices('failed-cause-texts', locale).entries()) await says(rows(page).nth(index), cause);
   }, both(FOLLOW_UP)),
   check('action', async (page, locale) => {
-    await open(page, locale, scene(many(4, index => ({ failure: CAUSES[index], value: 'retained', observed: SEEN_0920 }))));
+    await open(page, locale, scene(many(3, index => ({ failure: CAUSES[index], value: 'retained', observed: SEEN_0920 }))));
     await opensMember(page, rows(page).nth(2), 2);
   }));
 

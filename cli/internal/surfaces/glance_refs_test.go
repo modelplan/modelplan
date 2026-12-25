@@ -229,6 +229,7 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 		})
 	}
 	failedGone := func() glanceFact { f := gone("codex", "Codex"); f.name = "no row of the failed tool"; return f }
+	networkGone := func() glanceFact { f := gone("zai", "ZCode"); f.name = "no row of the network failure"; return f }
 
 	rows1, rows24, rows58, rows9 := words("rows-1", ""), words("rows-2-4", ""), words("rows-5-8", ""), words("rows-9-plus", "")
 	rest := words("lanes-rest", "")
@@ -380,12 +381,12 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 		},
 		"failed-cause-texts": {
 			fact("a \"?\" row for each cause", func(s scene) bool {
-				return len(listed(s)) == 4 && !slices.ContainsFunc(listed(s), func(r wire.SurfaceRow) bool { return r.Mark != wire.SurfaceMarkQuestion })
+				return len(listed(s)) == 3 && !slices.ContainsFunc(listed(s), func(r wire.SurfaceRow) bool { return r.Mark != wire.SurfaceMarkQuestion })
 			}),
-			said("the network cause", choice(causes, 0)),
-			said("the sign-in cause", choice(causes, 1)),
-			said("the permission cause", choice(causes, 2)),
-			said("the Keychain cause", choice(causes, 3)),
+			networkGone(),
+			said("the sign-in cause", choice(causes, 0)),
+			said("the permission cause", choice(causes, 1)),
+			said("the Keychain cause", choice(causes, 2)),
 		},
 		"failed-without-last-reading":     {failedGone()},
 		"failed-no-information-no-action": {failedGone()},

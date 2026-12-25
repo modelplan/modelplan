@@ -45,6 +45,7 @@ type sub struct {
 	consent    rows.Consent // default allowed
 	unread     bool         // allowed, never read
 	never      bool         // every attempt failed: nothing was ever read
+	before     bool         // the engine's record says it was read on this Mac before, which keeps its place (D943)
 	ref        string
 	key        bool // read with a pasted API key
 }
@@ -138,6 +139,12 @@ func project(subs ...sub) rows.Projection {
 		}
 		input.Profiles = append(input.Profiles, profile)
 		input.Accounts = append(input.Accounts, account)
+		if s.before {
+			if input.Established == nil {
+				input.Established = map[string]rows.Established{}
+			}
+			input.Established[s.tool] = rows.Established{SubscriptionRefs: []string{ref}, ReadAt: map[string]time.Time{ref: *observed}}
+		}
 	}
 	return rows.Build(input)
 }
@@ -309,7 +316,8 @@ func TestD826EveryRowHasOneMarkOfItsForm(t *testing.T) {
 			if row.Mark == wire.SurfaceMarkWarning {
 				t.Errorf("%s: the widget wrote \"!\" on %s", s.Name, row.Name.EN)
 			}
-			if row.Mark == wire.SurfaceMarkQuestion && (row.Value != rows.Text{} || row.Bar != nil || row.RunningUntil != nil) {
+			// tile-failed-must-act-no-reading of the widget table: where no reading still holds, a dash stands under the "?".
+			if row.Mark == wire.SurfaceMarkQuestion && (row.Value != rows.Text{} && row.Value != same("—") || row.Bar != nil || row.RunningUntil != nil) {
 				t.Errorf("%s: a failed tile shows more than \"?\": %+v", s.Name, row)
 			}
 		}
