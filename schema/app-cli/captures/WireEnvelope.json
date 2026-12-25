@@ -135,7 +135,8 @@
             "text": {
               "en": "synthetic",
               "zh": "synthetic"
-            }
+            },
+            "lastCause": "ok"
           },
           "nextStep": {
             "action": "open_settings_consent",
@@ -300,7 +301,8 @@
               "text": {
                 "en": "synthetic",
                 "zh": "synthetic"
-              }
+              },
+              "lastCause": "ok"
             },
             "nextStep": {
               "action": "open_settings_consent",
@@ -365,7 +367,8 @@
           "text": {
             "en": "synthetic",
             "zh": "synthetic"
-          }
+          },
+          "lastCause": "ok"
         },
         "text": {
           "en": "synthetic",

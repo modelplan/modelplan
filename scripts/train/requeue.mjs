@@ -61,7 +61,7 @@ export function requeuePlan({ runs, jobs, notes = new Map(), policy = POLICY }) 
 // An explicitly reserved release candidate may be older than the newest train. The normal
 // automatic retry rules remain separate. Claim the next pending slot behind an active
 // train, but never replace an existing waiting run.
-export function reservationPlan({ runs, sha, verdict, policy = POLICY }) {
+export function reservationPlan({ runs, sha, verdict, head, policy = POLICY }) {
   const train = trainRuns(runs, policy);
   if (!/^[0-9a-f]{40}$/.test(sha ?? "")) return { run: null, why: "a full candidate SHA is required" };
   const candidate = train.find((r) => matchesRequestedSha(r) && r.head_sha === sha);
@@ -69,6 +69,9 @@ export function reservationPlan({ runs, sha, verdict, policy = POLICY }) {
   if (candidate.status !== "completed") return { run: null, why: "candidate train is already active" };
   // #3053: a release candidate owes the owner evidence that a hosted Mac cannot give, so a pass that owes any may run again.
   if (verdict?.state === "pass" && !verdict.deferred?.length) return { run: null, why: "candidate already has full proof" };
+  // #3250: only a train with owner_gui brings that evidence, and a rerun keeps the inputs of its run. So main's head gets
+  // a train of its own; an older candidate can only be rerun.
+  if (sha === head) return { run: null, dispatch: true, sha };
   return { run: candidate.id, attempt: candidate.run_attempt, sha };
 }
 
@@ -94,20 +97,21 @@ export async function reserveCandidate({ gh, sha, dryRun = false, say = () => {}
     const carried = page.items.filter((job) => job.run_attempt < candidate.run_attempt);
     if (candidate.conclusion === "success" || onlyPublisherJobFailed(jobs)) verdict = await judgeTrain(gh, { run: candidate, jobs, sha, carried });
   }
-  const plan = reservationPlan({ runs, sha, verdict });
+  const head = (await gh.get("/git/ref/heads/main"))?.object?.sha;
+  const plan = reservationPlan({ runs, sha, verdict, head });
   say({ reservation: plan });
   if (!plan.run && !plan.dispatch) return plan;
-  if (plan.dispatch && (await gh.get("/git/ref/heads/main"))?.object?.sha !== sha)
-    return { run: null, why: "candidate without an original train must be current main" };
+  if (plan.dispatch && head !== sha) return { run: null, why: "candidate without an original train must be current main" };
   if (dryRun) return plan;
-  const fresh = reservationPlan({ runs: await read(), sha, verdict });
+  const fresh = reservationPlan({ runs: await read(), sha, verdict, head });
   if (fresh.run !== plan.run || fresh.attempt !== plan.attempt || fresh.dispatch !== plan.dispatch) return { run: null, why: "train window changed" };
   // #2804: a reservation asks for a full train, so cadence's admission rule holds it too.
   const last = await recentTrain(gh, now);
   if (last) return { run: null, why: "train " + last.id + " was requested within the last three hours" };
   if (plan.dispatch) {
     if ((await gh.get("/git/ref/heads/main"))?.object?.sha !== sha) return { run: null, why: "candidate without an original train must be current main" };
-    await gh.post(WORKFLOW_API + "/dispatches", { ref: "main", inputs: { expected_sha: sha } }, { retry: false });
+    // The dispatch API takes input values as strings.
+    await gh.post(WORKFLOW_API + "/dispatches", { ref: "main", inputs: { expected_sha: sha, owner_gui: "true" } }, { retry: false });
     return plan;
   }
   // Rerun all jobs from the original main event at its exact SHA. A fresh plan on

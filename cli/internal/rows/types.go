@@ -20,6 +20,9 @@ type Name struct {
 type Reason struct {
 	Code Code `json:"code"`
 	Text Text `json:"text"`
+	// LastCause (lastCauseV1, #3001) is how the last read of a paused never_read row ended: the client
+	// keeps that cause's own words and button. Absent on every other row.
+	LastCause Code `json:"lastCause,omitempty" null:"forbidden"`
 }
 
 type NextStep struct {

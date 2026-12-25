@@ -88,7 +88,7 @@ func TestDesktopJSONConsentSchedulesFirstNativeReadThenShowsValues(t *testing.T)
 		return nil
 	}
 	startDetached = func(args ...string) error {
-		if reflect.DeepEqual(args, []string{"quota", "--refresh-account", "--quiet"}) {
+		if reflect.DeepEqual(args, []string{"quota", "--refresh-account", "--quiet", "--scheduled"}) {
 			accountStarts++
 		} else {
 			t.Fatal("unexpected child", args)

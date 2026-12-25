@@ -246,6 +246,8 @@ struct DockHelpInteraction: Equatable {
     var teWidgetEntryRequested: ((String?, CGPoint) -> Bool)?
     /// #2624: the app's one entry decision: whether pointing at this cell opens its card. Nil (no app) opens it.
     var teCardAllowed: ((String) -> Bool)?
+    /// #2971: the engine's finished widget rows, which the medium face draws; nil while there are none to draw.
+    var teSurface: @MainActor () -> WireSurface? = { nil }
     /// #2850: the engine's return times of the used-up tiles, by subscription. Empty without an engine.
     var teReturnTimes: @MainActor () -> [String: TEWidgetReturnTime] = { [:] }
     /// The engine's times for the Deck's previewed instant; see `TEWidgetReturnTimeFeed.preview`.
@@ -764,6 +766,15 @@ struct DockHelpInteraction: Equatable {
         let backingScale: Int
         let preferences: Data?
         let returnTimes: [String: TEWidgetReturnTime]
+        /// A peak can start, end or arrive while the readings stay the same.
+        let peakIDs: Set<String>
+        let surface: Data?
+    }
+    /// The subscriptions in a confirmed peak with a known end at `time`: their bars are hatched.
+    private static func tePeakIDs(_ rows: [String: DockContentRow], at time: Date) -> Set<String> {
+        Set(rows.compactMap { (id, row) -> String? in
+            row.peaks.contains { !$0.tentative && $0.from <= time && ($0.to.map { time < $0 } ?? false) } ? id : nil
+        })
     }
     private static let passKeyEncoder: JSONEncoder = { let e = JSONEncoder(); e.outputFormatting = .sortedKeys; return e }()
     /// The last completed resting pass; nil once its face is retired or it fell back.
@@ -1293,6 +1304,13 @@ struct DockHelpInteraction: Equatable {
     let card = DockCardView(frame: .zero)
     private let cardChrome = NSView(frame: .zero), cardArrow = HostCardArrowView(frame: .zero)
     private var cardDrawerClose: Task<Void, Never>?
+    /// The card view's size as its content was laid out; the view itself is shorter or taller while the card moves.
+    private var cardSize = CGSize.zero
+    /// #3048: the open card on its way to another cell, and the task that steps it.
+    private var cardMove: DockWidgetCardMove?, cardMoveTask: Task<Void, Never>?
+    var cardMoveForChecks: DockWidgetCardMove? { cardMove }
+    /// The movement's clock; a check holds it still and steps the movement itself.
+    var cardMoveNow: () -> TimeInterval = CACurrentMediaTime
     /// The one side window the cards are shown in; nil until the first card.
     var cardPanelForChecks: NSPanel? { cardPanel }
     /// The card's pointer arrow polygon in screen coordinates while a native card panel is shown.
@@ -1397,6 +1415,10 @@ struct DockHelpInteraction: Equatable {
             view.onNozzlePosesChanged = { [weak self, weak view] in
                 guard let self, let view, view === self.interactionView else { return }
                 self.refreshCardPlacement()
+            }
+            view.teRestRequested = { [weak self, weak view] tile in
+                guard let self, let view, view === self.interactionView else { return false }
+                return self.openTEDeck(from: tile, in: view)
             }
         }
         sliver.onReveal = { [weak self] in self?.edge.reveal() }
@@ -1747,7 +1769,7 @@ struct DockHelpInteraction: Equatable {
         let passPreferences = preferences.withoutUnstableMemberChoices(next.subscriptions)
         contentMenuStatusLines = content.menuStatusLines
         contentEmptyText = content.emptyText
-        let key = next.subscriptions.map { "\($0.id)|\($0.name.english)|\($0.source)|\($0.isUnstable)|\($0.causeCode ?? "")" }.joined(separator: "\n")
+        let key = next.subscriptions.map { "\($0.id)|\($0.name.english)|\($0.source)|\($0.isUnstable)|\($0.causeCode ?? "")|\($0.lastCauseCode ?? "")" }.joined(separator: "\n")
         if carriedTo == nil, key != catalogueKey { catalogueKey = key; reportCatalogue(next.subscriptions) }
         guard passIsCurrent(generation) else { return }
         let byID = Dictionary(uniqueKeysWithValues: next.inputs.map { ($0.id, $0) })
@@ -1793,7 +1815,8 @@ struct DockHelpInteraction: Equatable {
             passKey = PassKey(rows: rows, refills: refills, catalogue: key, menuStatusLines: content.menuStatusLines, emptyText: content.emptyText,
                               notices: presentationNotices, display: display, backingScale: backingScale,
                               preferences: try? Self.passKeyEncoder.encode(passPreferences),
-                              returnTimes: teReturnTimes())
+                              returnTimes: teReturnTimes(), peakIDs: Self.tePeakIDs(next.presentationRows, at: now),
+                              surface: teSurface().flatMap { try? Self.passKeyEncoder.encode($0) })
             let keep = replacementRetained && !rows.isEmpty && lastAppearanceError == nil && passKey == lastPassKey
             replacementRetained = false
             if keep {
@@ -1855,12 +1878,7 @@ struct DockHelpInteraction: Equatable {
             let consent = Set(next.subscriptions.filter { $0.source == .denied }.map(\.id))
             let layout = TEWidgetLayout(side: side, count: samples.count, horizontal: horizontal)
             let dark = Self.teWidgetIsDark(oriented.te.appearance, in: view)
-            let peakIDs = Set(samples.compactMap { row -> String? in
-                guard next.presentationRows[row.subscriptionID]?.peaks.contains(where: { peak in
-                    !peak.tentative && peak.from <= displayTime && (peak.to.map { displayTime < $0 } ?? false)
-                }) == true else { return nil }
-                return row.subscriptionID
-            })
+            let peakIDs = Self.tePeakIDs(next.presentationRows, at: displayTime)
             let marks = Dictionary(uniqueKeysWithValues: samples.compactMap { row -> (String, NSImage)? in
                 guard let vendor = row.vendorResourceKey,
                       let mark = Self.teVendorMark(vendor, zaiMarkEnabled: view.zaiMarkEnabled) else { return nil }
@@ -1880,6 +1898,34 @@ struct DockHelpInteraction: Equatable {
                     returnTimes[row.subscriptionID] = left ? nil : time
                 }
             }
+            let needsUserIDs = Set(next.presentationRows.values.filter(\.needsUser).map { $0.input.id })
+            // #2971: the engine marks "?" on a stale row whose last read failed, not only on a failed row, and leaves the
+            // number out of both. The medium face adds the kept number to whichever tile has that mark.
+            let keptReadAt = Dictionary(uniqueKeysWithValues: samples.compactMap { row -> (String, Date)? in
+                guard row.remainingPercent != nil, let presentation = next.presentationRows[row.subscriptionID],
+                      presentation.cardReadingState == .errorLastGood || presentation.cardReadingState == .stale,
+                      let observed = presentation.cardObservedAt(selectedWindowID: row.selectedWindowID)
+                else { return nil }
+                return (row.subscriptionID, observed)
+            })
+            let paidToday = Dictionary(uniqueKeysWithValues: samples.compactMap { row in
+                next.presentationRows[row.subscriptionID]?.paidToday.map { (row.subscriptionID, $0) }
+            })
+            let planWords = TEWidgetCaption.planWords(samples.map { row in
+                let presented = next.presentationRows[row.subscriptionID]
+                return (id: row.subscriptionID, provider: row.vendorResourceKey,
+                        plan: presented?.payAsYouGo == true ? "API" : presented?.plan ?? "")
+            })
+            let empty = samples.isEmpty ? Self.teEmpty(statedEmptyReason) : .noSubscriptions
+            // #2971: at M the engine's rows are drawn while they describe exactly these tiles, for now and with numbers.
+            let drawn = oriented.size == .medium && tape == nil && oriented.showPercentages ? teSurface() : nil
+            let medium = drawn.flatMap {
+                TEWidgetMediumFace(surface: $0, readings: samples, layout: layout, empty: empty, now: displayTime,
+                                   chinese: oriented.language == .chinese, zaiMarkEnabled: view.zaiMarkEnabled,
+                                   retainedFailureReadAt: keptReadAt, needsUserIDs: needsUserIDs,
+                                   paidToday: paidToday.filter { !failed.contains($0.key) }, planWords: planWords,
+                                   walletAmounts: next.presentationRows.compactMapValues(\.walletAmount))
+            }
             try view.applyTEWidget(samples, layout: layout, dark: dark, locale: oriented.language.rawValue,
                                    marks: marks, topMark: Self.teWidgetTopMark, peakIDs: peakIDs,
                                    failedIDs: failed, consentIDs: consent, waitingIDs: waiting, now: displayTime,
@@ -1888,20 +1934,13 @@ struct DockHelpInteraction: Equatable {
                                    steadyLamp: oriented.te.runLamp == .steady,
                                    tapeTime: tape, hoveredID: cardID, font: Self.teWidgetFont, notices: presentationNotices,
                                    retainedFailureReadAt: retainedFailureReadAt,
-                                   needsUserIDs: Set(next.presentationRows.values.filter(\.needsUser).map { $0.input.id }),
-                                   paidToday: Dictionary(uniqueKeysWithValues: samples.compactMap { row in
-                                       next.presentationRows[row.subscriptionID]?.paidToday.map { (row.subscriptionID, $0) }
-                                   }),
-                                   planWords: TEWidgetCaption.planWords(samples.map { row in
-                                       let presented = next.presentationRows[row.subscriptionID]
-                                       return (id: row.subscriptionID, provider: row.vendorResourceKey,
-                                               plan: presented?.payAsYouGo == true ? "API" : presented?.plan ?? "")
-                                   }),
+                                   needsUserIDs: needsUserIDs,
+                                   paidToday: paidToday, planWords: planWords,
                                    refills: refills,
                                    playsRefills: view === dockView && isWidgetShown && !teWindowOpen && tape == nil
                                        && !changedWhilePressed && !edge.isBackgroundPressed,
                                    returnTimes: returnTimes,
-                                   empty: samples.isEmpty ? Self.teEmpty(statedEmptyReason) : .noSubscriptions)
+                                   empty: empty, tiles: medium?.tiles)
             var result = StaticDockGeometry(hoverRects: layout.tiles, consoleButton: layout.topKey)
             let scales = sliverParameters.sizeScales
             let scale = oriented.size == .small ? scales.small : oriented.size == .large ? scales.large : scales.medium
@@ -2160,6 +2199,17 @@ struct DockHelpInteraction: Equatable {
         closeHeldCardEverywhere()
         return true
     }
+    /// "+N" of the medium face takes the top key's entry (#2624): the Deck with every subscription, which holds the hidden ones.
+    private func openTEDeck(from tile: CGRect, in view: DockInstrumentView) -> Bool {
+        guard usesTEWidget, cockpitEntryEnabled, permitted, !retired, !retiring else { return false }
+        let frame = view.window.map { $0.convertToScreen(view.convert(tile, to: nil)) } ?? widgetScreenFrame
+        let point = frame.map { CGPoint(x: $0.midX, y: $0.midY) } ?? NSEvent.mouseLocation
+        guard teWidgetEntryRequested?(nil, point) == true else { return false }
+        closeHeldCardEverywhere()
+        // A list the other face left open has no press of its own any more.
+        if let controller = interactionController, controller.presentation?.overflowIDs.isEmpty == false { controller.toggleOverflow() }
+        return true
+    }
     private func nativeEdge(_ value: SettingsDockEdge) -> DockEdge {
         switch value { case .left: return .left; case .right: return .right; case .bottom: return .bottom; case .top: return .top }
     }
@@ -2259,7 +2309,9 @@ struct DockHelpInteraction: Equatable {
         detachedShadow = shadow
         shadow.place(under: panel, radius: 9, cast: .floatingWidget)
     }
-    private func placeCardShadow(opensDrawer: Bool) {
+    /// The card's shadow around the card's window where it is now. The TE card wears the shadow of the other TE
+    /// windows; any other card takes the window server's.
+    private func placeCardShadow() {
         guard let cardPanel else { return }
         cardPanel.hasShadow = !usesTEWidget
         guard usesTEWidget else { cardShadow?.detach(); return }
@@ -2267,13 +2319,13 @@ struct DockHelpInteraction: Equatable {
         cardShadow = shadow
         shadow.place(under: cardPanel, radius: Self.teCardRadius,
                      cast: .window(dark: Self.teWidgetIsDark(preferences.te.appearance, in: interactionView)))
-        if opensDrawer { shadow.fade(to: 1, seconds: cardReducesMotion ? 0.15 : 0.18) }
-        else if let layer = shadow.contentView?.layer, layer.opacity != 1 {
-            // A closed drawer left the shadow faded out; a card placed without one, such as the reason card, has all of it.
-            CATransaction.begin(); CATransaction.setDisableActions(true)
-            layer.opacity = 1
-            CATransaction.commit()
-        }
+    }
+    /// A closed drawer left the shadow faded out; a card placed without one, such as the reason card, has all of it.
+    private func showWholeCardShadow() {
+        guard usesTEWidget, let layer = cardShadow?.contentView?.layer, layer.opacity != 1 else { return }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        layer.opacity = 1
+        CATransaction.commit()
     }
     private func orderOutDockPanel() {
         detachedShadow?.detach()
@@ -3223,7 +3275,8 @@ struct DockHelpInteraction: Equatable {
             // The provider admits public reset events independently of the private quota read.
             ($0.kind == .notice && $0.id.hasPrefix("reset-event:")) || (!loading && !failed && $0.kind == .reserve)
         }
-        if !loading, !failed, let peak = row.peaks.first(where: {
+        // A kept reading of a failed read still has a hatched bar, so its card names the peak too.
+        if !loading, row.cardReadingState != .error, let peak = row.peaks.first(where: {
             !$0.tentative && $0.from <= at && ($0.to.map { at < $0 } ?? true)
         }) {
             footer.append(.init(id: "te.peak", kind: .reserve, label: english ? "Peak" : "高峰",
@@ -3446,6 +3499,7 @@ struct DockHelpInteraction: Equatable {
         var style = Self.prototypeCardStyle
         style.showsActions = purpose != .production
         do { try card.apply(content, style: style) } catch { dismissCard(); return }
+        cardSize = card.frame.size
         guard createsNativePanels else { return }
         placeCardPanel(Self.emptyCardID)
     }
@@ -3458,7 +3512,9 @@ struct DockHelpInteraction: Equatable {
               let content = supplied ?? interactionCardContent(id), content.subscriptionID == id,
               content.revision == (application?.snapshot.revision ?? 0) else { dismissCard(); return }
         if usesTEWidget, cardID != id, teCardAllowed?(id) == false { dismissCard(); return }
-        let opensDrawer = usesTEWidget && (cardID != id || cardPanel?.isVisible != true || cardDrawerClose != nil)
+        // #3048: only a card that was not open opens. An open one stays and moves to the new cell.
+        let opens = cardID == nil || cardID == Self.emptyCardID || cardPanel?.isVisible != true || cardDrawerClose != nil
+        let opensDrawer = usesTEWidget && opens, changesCell = usesTEWidget && !opens && cardID != id
         cardDrawerClose?.cancel()
         cardDrawerClose = nil
         cardPanel?.ignoresMouseEvents = false
@@ -3534,6 +3590,7 @@ struct DockHelpInteraction: Equatable {
             try card.apply(content, style: style, brandImage: cardBrandImage(id), enterDisabledReason: unavailable ? EngineRowsText.comingSoon.value(preferences.language) : nil,
                            cockpitGlyph: CockpitEntryGlyph.image)
         } catch { dismissCard(); return }
+        cardSize = card.frame.size
         // D376: a plugin card's right-click is "Turn Off <plugin>…"; a subscription card has no menu.
         card.menu = pluginCardMenu(id)
         if interactionController?.isActive != true { scheduleFallbackCardLeave() }
@@ -3543,7 +3600,7 @@ struct DockHelpInteraction: Equatable {
         interactionView.setHotNozzle(id, glow: CGColor(srgbRed: glow.red, green: glow.green, blue: glow.blue, alpha: glow.alpha),
                                      blur: QuotaWidgetCardMaterial.hotGlowBlur)
         guard createsNativePanels else { return }
-        placeCardPanel(id, opensDrawer: opensDrawer)
+        placeCardPanel(id, opensDrawer: opensDrawer, changesCell: changesCell)
     }
     /// Re-places a shown native card from its ring as painted now (prototype card.js refreshCardPlacement).
     private func refreshCardPlacement() {
@@ -3551,7 +3608,7 @@ struct DockHelpInteraction: Equatable {
               cardPanel?.isVisible == true else { return }
         placeCardPanel(id)
     }
-    private func placeCardPanel(_ id: String, opensDrawer: Bool = false) {
+    private func placeCardPanel(_ id: String, opensDrawer: Bool = false, changesCell: Bool = false) {
         if cardPanel == nil {
             let panel = makePanel(); cardPanel = panel
             NotificationCenter.default.addObserver(self, selector: #selector(cardKeyStateChanged(_:)), name: NSWindow.didBecomeKeyNotification, object: panel)
@@ -3564,25 +3621,79 @@ struct DockHelpInteraction: Equatable {
               let window = view.window else { dismissCard(); return }
         let anchor = window.convertToScreen(view.convert(local, to: nil))
         let actualEdge = edge.presentation?.placement?.edge ?? nativeEdge(preferences.dockEdge)
-        guard let frame = try? DockCardPlacement.frame(anchor: anchor, size: card.frame.size, edge: actualEdge,
+        guard let frame = try? DockCardPlacement.frame(anchor: anchor, size: cardSize, edge: actualEdge,
                                                       usable: screen.visibleFrame, gap: 2, alignTop: true) else { dismissCard(); return }
-        if card.superview !== cardChrome { card.removeFromSuperview(); cardChrome.addSubview(card) }
-        card.setFrameOrigin(.zero)
-        if cardChrome.bounds.size != frame.size { cardChrome.layer?.mask = nil }
-        cardChrome.frame = CGRect(origin: .zero, size: frame.size)
-        if cardPanel.contentView !== cardChrome { cardPanel.contentView = cardChrome }
-        cardPanel.setFrame(frame, display: true)
-        cardPanel.invalidateShadow()
+        // #3048: a changed cell moves the open card there; so does a new place for a card already on its way, from
+        // where it is now. Every other placement, and every one under Reduce Motion, is at once.
+        if !opensDrawer, cardPanel.isVisible, !cardReducesMotion, changesCell || cardMove != nil, frame != cardPanel.frame {
+            if cardMove?.to == frame { stepCardMove() } else { startCardMove(to: frame) }
+        } else {
+            stopCardMove()
+            showCardFrame(frame)
+        }
         if opensDrawer {
             openTECardDrawer(towardLeft: frame.midX < anchor.midX)
         }
         cardPanel.orderFrontRegardless()
-        // The TE card wears the shadow of the other TE windows; any other card takes the window server's.
-        placeCardShadow(opensDrawer: opensDrawer)
+        placeCardShadow()
+        if opensDrawer { openTECardShadow(towardLeft: frame.midX < anchor.midX) } else { showWholeCardShadow() }
         edge.refresh()
+    }
+    /// The card panel, its plate and its shadow at `frame`. The words stay at the plate's top.
+    private func showCardFrame(_ frame: CGRect) {
+        guard let cardPanel else { return }
+        if card.superview !== cardChrome { card.removeFromSuperview(); cardChrome.addSubview(card) }
+        if cardChrome.bounds.size != frame.size { cardChrome.layer?.mask = nil }
+        cardChrome.frame = CGRect(origin: .zero, size: frame.size)
+        card.frame = CGRect(origin: .zero, size: frame.size)
+        if cardPanel.contentView !== cardChrome { cardPanel.contentView = cardChrome }
+        cardPanel.setFrame(frame, display: true)
+        // In the same step, so the shadow is never at another place or size than the card. A card not on screen yet gets
+        // its shadow once it is.
+        if cardPanel.isVisible { placeCardShadow() }
+        card.needsDisplay = true
+        cardPanel.displayIfNeeded()
+        cardPanel.invalidateShadow()
+    }
+    private func startCardMove(to frame: CGRect) {
+        guard let cardPanel else { return }
+        cardMoveTask?.cancel()
+        cardMove = DockWidgetCardMove(from: cardPanel.frame, to: frame, start: cardMoveNow())
+        stepCardMove()
+        cardMoveTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(8))
+                guard !Task.isCancelled, let self, self.cardMove != nil else { return }
+                self.stepCardMove()
+            }
+        }
+    }
+    /// One frame of the movement; the last one ends it and lets the Dock read the card's resting place.
+    func stepCardMove() {
+        guard let move = cardMove else { return }
+        let now = cardMoveNow()
+        let done = cardReducesMotion || move.isDone(at: now)
+        showCardFrame(done ? move.to : move.frame(at: now))
+        if done { stopCardMove(); edge.refresh() }
+    }
+    private func stopCardMove() {
+        cardMoveTask?.cancel(); cardMoveTask = nil; cardMove = nil
     }
     private var cardReducesMotion: Bool {
         application?.effective.reduceMotion == true || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+    private var cardOpenSeconds: TimeInterval { cardReducesMotion ? 0.15 : 0.16 }
+    private static let cardOpenEasing = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
+    private static let cardCloseEasing = CAMediaTimingFunction(controlPoints: 0.4, 0, 1, 1)
+    /// The part of the card its drawer shows first: the 30 % beside the widget.
+    private static func cardRevealStart(_ size: CGSize, towardLeft: Bool) -> CGRect {
+        CGRect(x: towardLeft ? size.width * 0.7 : 0, y: 0, width: size.width * 0.3, height: size.height)
+    }
+    /// The shadow comes in with the drawer of `openTECardDrawer`, around the part of the card that shows.
+    private func openTECardShadow(towardLeft: Bool) {
+        guard usesTEWidget, let cardPanel else { return }
+        cardShadow?.fade(to: 1, seconds: cardOpenSeconds, timing: Self.cardOpenEasing,
+                         reveal: cardReducesMotion ? nil : Self.cardRevealStart(cardPanel.frame.size, towardLeft: towardLeft))
     }
     private func openTECardDrawer(towardLeft: Bool) {
         // D24 openCard19: 16 pt from the tile and a 70% edge clip, or a 150 ms opacity-only reveal.
@@ -3591,8 +3702,7 @@ struct DockHelpInteraction: Equatable {
         guard let root = cardChrome.layer, let face = card.layer else { return }
         root.mask = nil
         face.removeAllAnimations()
-        let duration = cardReducesMotion ? 0.15 : 0.18
-        let easing = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
+        let duration = cardOpenSeconds, easing = Self.cardOpenEasing
         let opacity = CABasicAnimation(keyPath: "opacity")
         opacity.fromValue = 0; opacity.toValue = 1
         opacity.duration = duration; opacity.timingFunction = easing
@@ -3607,8 +3717,7 @@ struct DockHelpInteraction: Equatable {
         clip.frame = bounds
         clip.path = CGPath(rect: bounds, transform: nil)
         root.mask = clip
-        let start = CGRect(x: towardLeft ? bounds.width * 0.7 : 0, y: 0,
-                           width: bounds.width * 0.3, height: bounds.height)
+        let start = Self.cardRevealStart(bounds.size, towardLeft: towardLeft)
         let reveal = CABasicAnimation(keyPath: "path")
         reveal.fromValue = CGPath(rect: start, transform: nil); reveal.toValue = clip.path
         reveal.duration = duration; reveal.timingFunction = easing
@@ -3618,25 +3727,27 @@ struct DockHelpInteraction: Equatable {
         guard cardDrawerClose == nil else { return }
         guard !cardReducesMotion, let cardPanel, cardPanel.isVisible, let face = card.layer,
               let widget = interactionView.window else { dismissCard(); return }
-        // D24 closeCard: 6 pt back toward the widget and a 120 ms fade after leaving the hover region.
+        // D24 closeCard: 6 pt back toward the widget and a fade after leaving the hover region; 110 ms (#3048).
+        stopCardMove()
         cardPanel.ignoresMouseEvents = true
         interactionView.setHotNozzle(nil)
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = face.presentation()?.opacity ?? 1; fade.toValue = 0
         let shift = CABasicAnimation(keyPath: "transform.translation.x")
-        shift.fromValue = 0; shift.toValue = cardPanel.frame.midX < widget.frame.midX ? 6 : -6
+        let slide: CGFloat = cardPanel.frame.midX < widget.frame.midX ? 6 : -6
+        shift.fromValue = 0; shift.toValue = slide
         let animation = CAAnimationGroup()
-        fade.duration = 0.12; shift.duration = 0.12
+        fade.duration = 0.11; shift.duration = 0.11
         animation.animations = [fade, shift]
-        animation.duration = 0.12
-        animation.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0, 1, 1)
+        animation.duration = 0.11
+        animation.timingFunction = Self.cardCloseEasing
         animation.fillMode = .forwards
         animation.isRemovedOnCompletion = false
         face.removeAllAnimations()
         face.add(animation, forKey: "te.drawer.close")
-        cardShadow?.fade(to: 0, seconds: 0.12)
+        cardShadow?.fade(to: 0, seconds: 0.11, timing: Self.cardCloseEasing, slide: slide)
         cardDrawerClose = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(120))
+            try? await Task.sleep(for: .milliseconds(110))
             guard !Task.isCancelled else { return }
             self?.dismissCard()
         }
@@ -3709,6 +3820,7 @@ struct DockHelpInteraction: Equatable {
         dismissCard()
     }
     private func dismissCard() {
+        stopCardMove()
         cardDrawerClose?.cancel(); cardDrawerClose = nil
         card.layer?.removeAllAnimations()
         cardChrome.layer?.mask = nil
