@@ -66,7 +66,9 @@ export function unreadableCause(code, tool = null) {
   return key ? both(key) : null;
 }
 /** A failure that means the subscription cannot be read (grey), not one still being read or with nothing to read. */
-export const isUnreadable = code => !!code && !NOT_UNREADABLE.has(code);
+export const isUnreadable = (code, tool = null) => !!code && !NOT_UNREADABLE.has(code) && !notOpen(code, tool);
+/** D943: the tool is only read while its app runs, and the app is not open. No error, no reminder: Settings says to open it. */
+export const notOpen = (code, tool = null) => !!code && unreadableCauseKey(code, tool) === 'causeNotRunning';
 
 export function alertSentence(input) {
   if (input.kind === 'unreadableMany') { const s = both('unreadMany', () => ({n: String(input.count)})); return {form: 'unreadableMany', text: s, short: s}; }

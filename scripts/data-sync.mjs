@@ -2,10 +2,14 @@
 // checked copy of the allowlisted files (https://modelplan.ai/open-data.json), one pull request per change.
 //   node scripts/data-sync.mjs [url|file] [--summary out.md]   write data/ from the export
 //   node scripts/data-sync.mjs --check                          data/ matches data/manifest.json (CI)
+//   node scripts/data-sync.mjs --held <version>                 the open mirror that holds that release, if any (data-sync.yml)
+//   node scripts/data-sync.mjs --close-overtaken <version> <url>  close the open mirrors of other releases (data-sync.yml)
+import { execFileSync } from "node:child_process";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { OWN, SOURCE, manifestOf, readme, sha256, validate } from "./merge-gates/open-data.mjs";
+import { dataSyncRunId, mirrorVersion } from "./merge-gates/rules.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const DATA = path.join(root, "data");
@@ -110,11 +114,25 @@ export async function check() {
   return manifest;
 }
 
+// #3322: the gate proves a mirror against the published release only, so one the source has moved past can never land.
+// The mirrors that count are the open data/sync- pull requests the workflow bot opened from this repository itself.
+const gh = (...args) => execFileSync("gh", args, { encoding: "utf8", maxBuffer: 1 << 28 });
+const openMirrors = repo => JSON.parse(gh("api", "--paginate", "--slurp", `repos/${repo}/pulls?state=open&per_page=100`)).flat()
+  .filter(pr => dataSyncRunId(pr) && pr.head.repo?.full_name === repo);
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   if (args[0] === "--check") {
     const m = await check();
     console.log(m.version ? `data/ matches the mirror of ModelPlan ${m.version} (${m.files.length} files)` : "data/ has not been synced yet");
+  } else if (args[0] === "--held") {
+    console.log(openMirrors(process.env.GITHUB_REPOSITORY).find(pr => mirrorVersion(pr) === args[1])?.number ?? "");
+  } else if (args[0] === "--close-overtaken") {
+    const [, version, url] = args;
+    for (const pr of openMirrors(process.env.GITHUB_REPOSITORY).filter(pr => mirrorVersion(pr) !== version)) {
+      gh("pr", "close", String(pr.number), "--comment", `Closed by data-sync: open-data.json now holds ${version}, so this mirror can no longer be proven; ${url} replaces it.`);
+      console.log(`closed overtaken #${pr.number}`);
+    }
   } else {
     const at = args.indexOf("--summary"), out = at >= 0 ? args.splice(at, 2)[1] : null;
     const result = await sync(args[0] ?? SOURCE);

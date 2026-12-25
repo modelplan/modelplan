@@ -13,6 +13,12 @@ public enum FirstRunCopy {
     /// D41: a tool whose login is in the Keychain; the row carries Allow and Later.
     public static let keychainLine = SettingsText("Login is in the Keychain; macOS will ask once. Choose \u{201C}Always Allow\u{201D}.",
                                                   "登录信息在钥匙串里，macOS 会问一次，请选\u{201C}始终允许\u{201D}。")
+    /// What a detected tool's card says about being read. Nil for a signed-out tool whose login would come from the
+    /// Keychain: its card says "not signed in", and "the login is in the Keychain" would contradict that (#2990).
+    static func readsLine(_ tool: FirstRunTool) -> SettingsText? {
+        guard tool.promptsKeychain else { return detected }
+        return tool.block == .notSignedIn ? nil : keychainLine
+    }
     public static let allow = SettingsText("Allow", "允许")
     public static let later = SettingsText("Later", "稍后")
     public static let smallPrint = SettingsText(

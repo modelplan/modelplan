@@ -3129,7 +3129,7 @@ for (const view of ['one model\'s levels', 'the unfolded model']) {
   });
 }
 
-test('#2887: the press area reaches past a level\'s point, the nearest mark wins, and the pointer says so', async ({ page }) => {
+test('#2887: the press area reaches past a level\'s point, the nearest mark wins, and the pointer stays an arrow (#3302)', async ({ page }) => {
   await openLevels(page);
   const chart = page.locator('[data-role=te-effort-map]');
   const rest = await levelState(page);
@@ -3138,17 +3138,18 @@ test('#2887: the press area reaches past a level\'s point, the nearest mark wins
   await endPreview(page);
   const beside = await besidePoint(page, chartLevel(page, 'low'));
   await page.mouse.move(beside.x, beside.y);
-  await expect(chart).toHaveCSS('cursor', 'pointer');
+  await expect(chart).toHaveAttribute('data-near-level');
+  await expect(chart).toHaveCSS('cursor', 'default');
   await page.mouse.click(beside.x, beside.y);
   expect(await levelState(page)).toEqual(low);
-  await expect(chartLevel(page, 'low').locator('circle')).toHaveCSS('cursor', 'pointer');
+  await expect(chartLevel(page, 'low').locator('circle')).toHaveCSS('cursor', 'default');
   await endPreview(page);
-  // Far from every level: no pointer, and a press does nothing.
+  // Far from every level: a press does nothing.
   const box = await chart.boundingBox();
   const corner = { x: box.x + box.width - 3, y: box.y + box.height - 3 };
   expect((await marksAround(page, corner.x, corner.y))[0].away).toBeGreaterThan(20);
   await page.mouse.move(corner.x, corner.y);
-  await expect(chart).not.toHaveCSS('cursor', 'pointer');
+  await expect(chart).not.toHaveAttribute('data-near-level');
   await page.mouse.click(corner.x, corner.y);
   expect(await levelState(page)).toEqual(rest);
 });
@@ -3164,7 +3165,7 @@ test('#2887: a press beside another model\'s point is not taken by a level', asy
   for (let index = 0; index < await others.count() && !beside; index++) beside = await besidePoint(page, others.nth(index)).catch(() => undefined);
   expect((await marksAround(page, beside.x, beside.y))[0].level).toBeNull();
   await page.mouse.move(beside.x, beside.y);
-  await expect(page.locator('[data-role=te-effort-map]')).not.toHaveCSS('cursor', 'pointer');
+  await expect(page.locator('[data-role=te-effort-map]')).not.toHaveAttribute('data-near-level');
   await page.mouse.click(beside.x, beside.y);
   expect(await levelState(page)).toEqual(previewing);
 });

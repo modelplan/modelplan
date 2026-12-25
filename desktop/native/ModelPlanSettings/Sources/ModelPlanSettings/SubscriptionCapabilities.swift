@@ -45,13 +45,14 @@ public struct CapabilityFacts: Equatable, Sendable {
 /// The three cells of one row, and for a tool with a problem the one second line, its one button and the diagnosis.
 public struct CapabilityStatus: Equatable, Sendable {
     public let cells: [CapabilityCell]
-    /// "额度暂时读不到 · 会自动重试"; nil when nothing is wrong (silence means fine, D522).
+    /// "额度暂时读不到 · 会自动重试"; nil when there is nothing to say (silence means fine, D522).
     public let line: SettingsText?
     /// The one button on the line, for the broken part only.
     public let fix: RowFixEntry?
     /// "kiro · schema_changed": shown in the expanded details and copied by "Copy diagnostics".
     public let diagnosis: String?
-    public var hasProblem: Bool { line != nil }
+    /// A tool that is not open has a line that says so, and no problem (D943).
+    public var hasProblem: Bool { line != nil && cells.contains(where: \.isProblem) }
 }
 
 public enum SubscriptionCapabilities {
@@ -189,7 +190,8 @@ public enum SubscriptionCapabilities {
         if off {
             note(.quota, state: .init("reading is off", "读取已关闭"), cause: nil, code: "reader_disabled", button: nil)
         }
-        let quotaKind: Kind = off ? .off : quotaCode == nil && !quotaStale
+        let notOpen = !quotaStale && AlertSentence.notOpen(canon, tool: id)
+        let quotaKind: Kind = off ? .off : notOpen ? .waiting : quotaCode == nil && !quotaStale
             ? (quotaWaiting ? .waiting : .ok(quotaAgeSeconds.map(age) ?? .init("Synced", "已同步")))
             : kind(code: quotaCode, stale: quotaStale)
         cells.append(cell(.quota, quotaKind))
@@ -217,15 +219,13 @@ public enum SubscriptionCapabilities {
                 let hint: SettingsText? = id == "antigravity" ? opensAutomatically : (cause ?? existingFix?.reason)
                 note(.quota, state: .init("reading is old", "读数过期"), cause: hint, code: canon,
                      button: id == "antigravity" ? nil : existingFix)
+            case .waiting where notOpen: line = cause
             case .ok, .off, .waiting, .unprovided, .unknown: break
             default:
                 if let canon, unparsable.contains(canon), !(id == "codex" && canon == "schema_changed"), !["zai", "zcode", "glm"].contains(id) {
                     // A retry cannot fix a changed format; the fix is a newer ModelPlan (D531).
                     note(.quota, state: .init("can't read", "读不到"), cause: unrecognised, code: canon,
                          button: .init(reason: unrecognised, action: checkUpdate, target: .checkUpdate))
-                } else if id == "antigravity", canon == "runtime_missing" {
-                    // Nothing to press: the reader works once the app is open.
-                    note(.quota, state: .init("can't read", "读不到"), cause: opensAutomatically, code: canon, button: nil)
                 } else {
                     note(.quota, state: .init("can't read", "读不到"), cause: cause ?? existingFix?.reason, code: canon, button: existingFix)
                 }

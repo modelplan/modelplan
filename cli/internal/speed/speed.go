@@ -67,6 +67,8 @@ type Cursor struct {
 	// Total: Codex's cumulative token usage at Offset, so a cumulative-only usage record read in a
 	// later run still has the baseline its request's delta is taken from.
 	Total *cxUsage `json:"total,omitempty"`
+	// Endpoint: where Claude Code's requests went at Offset, so a turn read in a later run still has it.
+	Endpoint ClaudeEndpoint `json:"endpoint,omitempty"`
 }
 
 // CountedRequest: a Claude Code request already counted, by a keyed hash of its id and the file
@@ -140,6 +142,8 @@ type turn struct {
 	mixed bool
 	cwd   string        // the working directory its log records, "" when none
 	np    nativeProject // the tool's own project, when its store names one
+	// endpoint: where a Claude Code turn's requests went, as its log records it.
+	endpoint ClaudeEndpoint
 }
 
 const (

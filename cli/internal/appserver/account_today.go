@@ -77,7 +77,7 @@ func attachAccountToday(projection *rows.Projection, accounts []quota.Account, p
 		if target == nil || target.Today != nil {
 			continue
 		}
-		stats := &rows.AccountToday{BindingBasis: rows.TodaySourceWideCurrentBinding, ObservedTotalTokens: total.TotalTokens}
+		stats := &rows.AccountToday{BindingBasis: rows.TodayBindingBasis(total.BindingBasis), ObservedTotalTokens: total.TotalTokens}
 		if total.OutputTokens > 0 {
 			value := total.OutputTokens
 			stats.ObservedOutputTokens = &value

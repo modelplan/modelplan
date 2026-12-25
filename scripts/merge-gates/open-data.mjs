@@ -4,6 +4,7 @@
 // only a few folders and because these rules decide what lands without a model's review.
 import { createHash } from "node:crypto";
 import { ensure, git } from "./git.mjs";
+import { CONTEXT } from "./rules.mjs";
 
 export const SOURCE = "https://modelplan.ai/open-data.json";
 // Written by data-sync.mjs, never by the export.
@@ -82,17 +83,28 @@ async function publishedRelease(fetcher) {
   }
 }
 
+// #3322: a head does not change, so its proof does not expire. The record is the gate App's own status on exactly that head: every
+// verdict on a proven head begins with the proof (rules.mjs), and the status history keeps it when later statuses follow.
+const GATE_BOT = Object.freeze({ login: "modelplan-gates[bot]", id: 364911924 });
+async function recorded(gh, head, proof) {
+  const history = await gh.all(`/commits/${head}/statuses`);
+  return history.some((s) => s.context === CONTEXT && s.creator?.login === GATE_BOT.login && s.creator.id === GATE_BOT.id
+    && s.description?.startsWith(`${proof};`));
+}
+
 // { state: "success" | "failure" | "pending", why } for an admitted data mirror (rules.mjs dataSyncProblem holds, so parent is the main
 // commit its run checked out). version: the one the branch names. Only success opens the gate: pending is a read to try again,
-// failure a mirror that is not the published release, or one whose release is no longer the published one.
-export async function readMirror({ cwd, head, parent, version, fetcher = fetch }) {
+// failure a mirror that is not the published release, or one whose release is no longer the published one and was never proven.
+export async function readMirror({ cwd, head, parent, version, gh = null, fetcher = fetch }) {
   if (!version) return { state: "failure", why: "the branch names no release version" };
+  const proof = `data/ is byte for byte release ${version}`;
+  if (gh && await recorded(gh, head, proof)) return { state: "success", why: proof };
   let bundle;
   try { bundle = await publishedRelease(fetcher); }
   catch (e) { return { state: "pending", why: `release ${version} cannot be read from open-data.json: ${String(e?.message || e).slice(0, 80)}` }; }
   if (bundle.version !== version) return { state: "failure", why: `release ${version} cannot be read: open-data.json now holds ${bundle.version}` };
   try {
     const why = mirrorProblem({ bundle, head: dataTree(cwd, head), parent: dataTree(cwd, parent) });
-    return why ? { state: "failure", why } : { state: "success", why: `data/ is byte for byte release ${version}` };
+    return why ? { state: "failure", why } : { state: "success", why: proof };
   } catch (e) { return { state: "pending", why: `data/ of the head cannot be read: ${String(e?.message || e).split("\n")[0].slice(0, 80)}` }; }
 }

@@ -86,6 +86,9 @@ func (s *RefreshScheduler) applySignal(signal wire.SystemSignal) {
 		}
 	case wire.SignalNetworkReturned:
 		s.networkLostAt = time.Time{}
+		if last := s.networkReturnedAt.Load(); last == nil || at.After(*last) {
+			s.networkReturnedAt.Store(&at)
+		}
 	case wire.SignalUnlock:
 		// Only a read that stopped at a temporarily unavailable Keychain goes early, and only once
 		// per unlock: the reader state decides that from the instant (quota.Paths.UnlockedAt). A

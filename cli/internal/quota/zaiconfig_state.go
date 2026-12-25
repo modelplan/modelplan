@@ -29,6 +29,9 @@ type ZaiConfigAccess struct {
 	// RereadOnMove (b8-owner-61): ZCode's own routes (sign-in, provider file) read at once when the
 	// generation moved since the last attempt; other configured sources keep their floor.
 	RereadOnMove bool
+	// SignedInAgain: the sign-in store was written after the last failed read, which releases an
+	// expired login for one automatic read (#3219).
+	SignedInAgain bool
 }
 
 // zaiConfigAfterAdmission is a test seam: it runs right after a read's final admission check.
@@ -366,7 +369,7 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 		lease.hold()
 	}
 
-	if !IsManualRefresh(ctx) && s.authenticationHeld(access.LoginGeneration) {
+	if !IsManualRefresh(ctx) && !access.SignedInAgain && s.authenticationHeld(access.LoginGeneration) {
 		return zaiConfigCachedEntryScope(s, now, access.LoginGeneration, zaiConfigScope(ctx))
 	}
 	s.AttemptAt = now.UTC()

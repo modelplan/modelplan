@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// b8-owner-61: an established subscription is always visible: a reading, a stale reading, or no reading with a reason.
+// b8-owner-61: an established subscription has its place with a reading, a stale reading, or "?" when the user must act (D943).
 // The engine half (cli/internal/quota/b8_owner_61_zcode_vanish_test.go) drives a good read, a sign-in change and a
 // failed read through the real reader and rows, and writes what the rows say at each step to
 // tests/shared/b8-owner-61-zcode-vanish.json. This half holds the cockpit members (tab, column, fader), the widget's
@@ -28,7 +28,7 @@ function data(step){
  row.id='zai';row.surfaces=step.dock?['dock','menu','settings']:['menu','settings'];row.reason={...row.reason,code:step.reason};
  row.accounts=step.accounts.map(f=>({...structuredClone(seed.accounts[0]),route:f.route,valueState:f.valueState,subscriptionRef:f.verified?REF:null,accountLocator:null,
   observedAt:f.valueState==='none'?null:at,freshUntil:f.valueState==='current'?new Date(now+3600000).toISOString():null,
-  lastFailure:f.lastFailure?{code:f.lastFailure,at}:null,windows:[],credits:null}));
+  quotaDisplay:undefined,lastFailure:f.lastFailure?{code:f.lastFailure,at}:null,windows:[],credits:null}));
  base.projection.rows=[row];
  base.subscriptions=row.accounts.filter(a=>a.subscriptionRef).map(a=>({subscriptionRef:a.subscriptionRef,accounts:[{tool:'zai',account:structuredClone(a)}]}));
  if(base.details){base.details.resetEvents=[];base.details.sessions=[];base.details.subscriptions=[];}
@@ -39,7 +39,7 @@ for(const sc of fixture.scenarios)for(const step of sc.steps)test(`b8-owner-61 $
  try{
   setSeenSubscriptions([]);
   const d=data(step),members=cockpitMembers(d);
-  assert.equal(members.length,step.accounts.length,'the subscription keeps its tab, column and fader');
+  assert.equal(members.length,step.accounts.length,'a tab, column and fader for each account the engine places');
   for(const m of members)assert.equal(seenMember(m),true,'the widget keeps its ring (same rule)');
   const grey=cautionItems(d,now,20).filter(i=>i.level==='grey');
   for(const m of members){
@@ -51,7 +51,7 @@ for(const sc of fixture.scenarios)for(const step of sc.steps)test(`b8-owner-61 $
 });
 
 test('b8-owner-61 a verified placeholder keeps the key its reading had',()=>{
- const steps=fixture.scenarios[0].steps,before=steps.find(s=>s.accounts[0].valueState==='current'),after=steps.find(s=>s.accounts[0].valueState==='none');
+ const steps=fixture.scenarios[0].steps,before=steps.find(s=>s.accounts[0]?.valueState==='current'),after=steps.find(s=>s.accounts[0]?.valueState==='none');
  assert.ok(before&&after);
  assert.deepEqual(cockpitMembers(data(after)).map(m=>m.key),cockpitMembers(data(before)).map(m=>m.key));
 });
