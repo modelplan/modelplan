@@ -11,6 +11,8 @@ Decided questions are not re-derived. Read the index in [docs/adr/README.md](doc
 
 Dependencies between issues are GitHub issue dependencies ("blocked by"), with sub-issues for breakdown. A stack of pull requests uses the real PR base. Do not record a dependency as a line in an issue or PR body: no workflow reads it.
 
+Every pull request belongs to exactly one issue, from the first draft push: `Closes #<n>` when it finishes the issue, `Part of #<n>, left: ...` when it does not; any other issue only with `Refs #<n>`. The issue is open, sits in an open milestone other than "Later", has a "Done when" with text and no open blocker. `checks` asks this on every pull request event and again in the merge queue. Before you start, ask it yourself: `GITHUB_TOKEN=... node scripts/approved-target.mjs --issue <n>` (#3052).
+
 ## Source, data, visual and license changes
 
 PR-body rules (Reference:, Ported from:, Deviations:, Decisions:/Supersedes:, Scenarios:) have one source, the code the merge gate runs. Write the PR body to `.pr-body.md` (gitignored) or set `PR_BODY_FILE`, then `node scripts/check-pr-body.mjs --body-file <file> [--base origin/main]` prints each problem with the exact fix.

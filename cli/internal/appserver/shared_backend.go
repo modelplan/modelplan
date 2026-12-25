@@ -154,7 +154,7 @@ func NewSharedBackend(config SharedConfig) (*SharedBackend, error) {
 	return b, nil
 }
 func (b *SharedBackend) Capabilities() []string {
-	caps := []string{"rows", "consent", "credentials", "diagnostics", "refreshDecisionsV1", CapabilityWindowSources, CapabilityCockpitDetailsV1, CapabilityAccountTodayV1, CapabilityCockpitForecastV1, CapabilityForecastProducerV1, CapabilityCockpitHistoryV1, CapabilityCockpitLocalCountsV1, CapabilityCockpitModelsV1, CapabilityCockpitSessionsV1, CapabilityCockpitPeaksV1, CapabilityCockpitPeakCalendarV1, CapabilityCockpitPublicationStateV1, CapabilityCockpitVisibleScopeV1, CapabilityAPIAccountsV1, CapabilityWindowDeadlinesV1, CapabilityQuotaDisplayV1, CapabilityWidgetRefillV1, CapabilityWindowExpiryV1, CapabilityLocalUsageV1, CapabilityCredentialRecoveryV1}
+	caps := []string{"rows", "consent", "credentials", "diagnostics", "refreshDecisionsV1", CapabilityWindowSources, CapabilityCockpitDetailsV1, CapabilityAccountTodayV1, CapabilityCockpitForecastV1, CapabilityForecastProducerV1, CapabilityCockpitHistoryV1, CapabilityCockpitLocalCountsV1, CapabilityCockpitModelsV1, CapabilityCockpitSessionsV1, CapabilityCockpitPeaksV1, CapabilityCockpitPeakCalendarV1, CapabilityCockpitPublicationStateV1, CapabilityCockpitVisibleScopeV1, CapabilityAPIAccountsV1, CapabilityWindowDeadlinesV1, CapabilityQuotaDisplayV1, CapabilityWidgetRefillV1, CapabilityWindowExpiryV1, CapabilityLocalUsageV1, CapabilityLastCauseV1, CapabilityCredentialRecoveryV1, CapabilityPartialGrantV1}
 	if b.config.ResetPublication != nil {
 		caps = append(caps, CapabilityResetEvents, CapabilityResetEventLinksV1)
 	}
@@ -323,7 +323,6 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 	if !changed && admission.Mode() != consent.Off {
 		quota.AppendManagedRows(&in, p)
 		report = quota.ReadPermitted(p, in.Now)
-		in.ZaiSubscriptionEstablished = report.ZaiSubscriptionEstablished
 		in.Established = report.Established
 		b.reported(report, in.Now)
 		projectionReport := report
@@ -387,7 +386,7 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 				if selected.Provider == "zai" && veto == "no-key" {
 					signIn := quota.ZCodeSignInIsTheCause(p)
 					waits := p.ZCodeLoginConsent || p.ZCodeLoginDenied || p.ZCodeKeychainPending != ""
-					if p.ZaiSourceLinked && !waits && !(signIn && in.ZaiSubscriptionEstablished) {
+					if p.ZaiSourceLinked && !waits && !(signIn && report.ZaiSubscriptionEstablished) {
 						veto = "file-linked"
 					} else if signIn {
 						continue
@@ -397,11 +396,15 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 			}
 		}
 	}
+	if !changed && admission.Mode() != consent.Off {
+		quota.AddReadBefore(&in, p.Cache)
+	}
 	// Implicit local permission becomes a candidate only when a real tool/source
 	// establishes it. A blank home must not acquire phantom Claude/Codex cards.
 	consents := in.Consents[:0]
 	for _, record := range in.Consents {
-		if record.State != rows.ConsentImplicit || detected[record.ToolID] || (record.ToolID == "zai" && in.ZaiSubscriptionEstablished) {
+		_, established := in.Established[record.ToolID]
+		if record.State != rows.ConsentImplicit || detected[record.ToolID] || established {
 			consents = append(consents, record)
 		}
 	}
@@ -409,7 +412,15 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 	if b.WithholdFailures != nil && !changed {
 		b.WithholdFailures(&in, p.Cache)
 	}
+	if !changed {
+		for i := range in.Catalogue {
+			in.Catalogue[i].NeverRead = quota.FirstReadPaused(p, in.Catalogue[i].ToolID)
+		}
+	}
 	projection := rows.Build(in)
+	if !changed && !b.config.ReadOnly && admission.Mode() != consent.Off {
+		quota.RememberReadBefore(p.Cache, projection, admission.Fence())
+	}
 	var resetEvents *[]rows.ResetEvent
 	var publicModels []digest.Model
 	var publicCheckedAt time.Time
@@ -608,7 +619,7 @@ func (b *SharedBackend) grant(ctx context.Context, p wire.ConsentGrantParams, cl
 			tools[tool.ProviderID] = tool
 		}
 	}
-	grant := consent.Grant{RequestID: p.RequestID, ExpectStoreEpoch: p.ExpectStoreEpoch, ExpectGeneration: p.ExpectGeneration, ConsentTextVersion: p.TextVersion, Allow: p.Allow, Deny: p.Deny, Forget: p.Forget, Keychain: keychain}
+	grant := consent.Grant{RequestID: p.RequestID, ExpectStoreEpoch: p.ExpectStoreEpoch, ExpectGeneration: p.ExpectGeneration, ConsentTextVersion: p.TextVersion, Allow: p.Allow, Deny: p.Deny, Forget: p.Forget, Keychain: keychain, Partial: p.Partial}
 	receipt, err := consent.ApplyGrant(consent.Path(), grant, consent.GrantHooks{Admit: func(definition consent.ScopeDefinition) (consent.Record, error) {
 		tool, ok := tools[definition.Tool]
 		if !ok {
@@ -646,6 +657,20 @@ func (b *SharedBackend) grant(ctx context.Context, p wire.ConsentGrantParams, cl
 		return GrantResult{}, grantError(err)
 	}
 	result := GrantResult{Stamp: Stamp{Epoch: receipt.StoreEpoch}, Receipt: wire.ConsentReceipt{RequestID: receipt.RequestID, Committed: receipt.Committed, CommittedGeneration: receipt.CommittedGeneration, CleanupPending: receipt.CleanupPending, Code: wire.ReceiptCode(receipt.Code)}}
+	for _, refusal := range receipt.Refused {
+		result.Receipt.Refused = append(result.Receipt.Refused, wire.ConsentRefusal{Tool: refusal.Tool, Reason: refusal.Reason})
+		// Nothing is read for a refused tool, its Keychain item included.
+		for scope := range keychain {
+			if definition, known := consent.Definition(scope); known && definition.Tool == refusal.Tool {
+				delete(keychain, scope)
+			}
+		}
+	}
+	if !receipt.Committed {
+		// Every choice was refused: the store is unchanged at the generation the grant named.
+		result.Stamp.Generation = p.ExpectGeneration
+		return result, nil
+	}
 	if receipt.CommittedGeneration != nil {
 		result.Stamp.Generation = *receipt.CommittedGeneration
 	}

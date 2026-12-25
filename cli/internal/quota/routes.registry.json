@@ -692,7 +692,8 @@
           "cli/internal/quota/antigravity_agy_test.go"
         ],
         "allowedDifferences": [
-          "The CLI is a fallback only after the runtime reader is unavailable; interactive turns are forbidden."
+          "The CLI is a fallback only after the runtime reader is unavailable; interactive turns are forbidden.",
+          "Order: the language server is asked first and the CLI only when it gives no figures, which is Pulse's order (D563), not a CLI-only read as in the primary reference; a CLI reading carries no plan name (#3172 G1)."
         ],
         "test": {
           "package": "./internal/quota",
@@ -891,6 +892,7 @@
           }
         ]
       },
+      "adapter": "codex",
       "reader": "codex",
       "scope": "codex.runtime_usage",
       "additionalPermissions": ["codex.account_usage.saved_login"],
@@ -899,7 +901,7 @@
       "ours": [
         {
           "path": "cli/internal/quota/codexaccount.go",
-          "lines": "781-1120",
+          "lines": "857-1197",
           "covers": "refreshCodexAccount: the source selection"
         }
       ],
@@ -978,10 +980,12 @@
         "inputs": [
           "cli/internal/quota/testdata/replay/codex.oauth/b9-owner-105-alpha-rpc.json",
           "cli/internal/quota/testdata/replay/codex.oauth/oauth-outage-no-runtime.json",
-          "cli/internal/quota/testdata/replay/codex.oauth/oauth-refused-uses-runtime.json"
+          "cli/internal/quota/testdata/replay/codex.oauth/oauth-refused-uses-runtime.json",
+          "cli/internal/quota/locked_limit_markers_test.go"
         ],
         "allowedDifferences": [
-          "Only the saved-login OAuth quota scope is consulted; no token renewal."
+          "Only the saved-login OAuth quota scope is consulted; no token renewal.",
+          "#3180: spend_control.reached or a known rate_limit_reached_type shows the fullest window as used up (Pulse@8f56b6fc, the secondary; CodexBar shows no such limit as spent); unlike Pulse limit_reached and allowed are not read. TestIssue3180CodexSavedSignInShowsASpentLimitAsSpent."
         ],
         "test": {
           "package": "./internal/quota",
@@ -1016,6 +1020,7 @@
           }
         ]
       },
+      "adapter": "codex",
       "reader": "codex",
       "scope": "codex.runtime_usage",
       "status": "unmigrated",
@@ -1038,10 +1043,12 @@
       "contract": {
         "symbol": "CodexCLIUsageStrategy.fetch",
         "inputs": [
-          "cli/internal/quota/codexaccount_test.go"
+          "cli/internal/quota/codexaccount_test.go",
+          "cli/internal/quota/locked_limit_markers_test.go"
         ],
         "allowedDifferences": [
-          "The runtime is admitted only for the fixed quota RPCs, and identity projection follows the local identity setting."
+          "The runtime is admitted only for the fixed quota RPCs, and identity projection follows the local identity setting.",
+          "#3180: spendControlReached, a known rateLimitReachedType or ordinaryUsageAllowed false shows the fullest window of a group as used up (Pulse@8f56b6fc, the secondary; CodexBar shows no such limit as spent). TestIssue3180CodexAppServerShowsASpentLimitAsSpent."
         ],
         "test": {
           "package": "./internal/quota",
@@ -1326,11 +1333,14 @@
       "contract": {
         "symbol": "fetchUsage",
         "inputs": [
-          "cli/internal/quota/claude_scoped_weekly_test.go"
+          "cli/internal/quota/claude_scoped_weekly_test.go",
+          "cli/internal/quota/locked_limit_markers_test.go"
         ],
         "allowedDifferences": [
           "The app's own credential agent handles Keychain consent without writing or renewing tokens.",
-          "No token cache, refresh or CLI delegation: CodexBar's own copy of the token is not taken."
+          "No token cache, refresh or CLI delegation: CodexBar's own copy of the token is not taken.",
+          "After a good read, a window of the same subscription that the answer no longer lists stays, marked old, until its reset or 24 hours; Pulse replaces the whole set. A partial answer should not blank a limit, so a withdrawn window is visible for that long (#3171 C13).",
+          "#3180: a limit with locked_reason or severity critical shows as used up (Pulse@8f56b6fc, the secondary; CodexBar shows no such limit as spent); unlike Pulse no other severity counts. TestIssue3180ClaudeSavedLoginShowsALockedLimitAsSpent."
         ],
         "test": {
           "package": "./internal/quota",
@@ -2115,9 +2125,14 @@
         "decision": "#3166"
       },
       {
-        "behaviour": "a failed read keeps its back-off for automatic reads, and for a requested one when it stopped at the sign-in or Keychain",
-        "reason": "the failure back-off stays, and the Keychain is opened no more often than before",
-        "decision": "#3166"
+        "behaviour": "a failed read keeps its back-off for automatic reads, and for a requested one when it stopped at the sign-in or Keychain; a returned network after a network failure or timeout, or a new sign-in after a failed one, ends it at the five-minute floor",
+        "reason": "the failure back-off stays, and the Keychain is opened no more often than before; Pulse asks again on its next tick and at once when the network returns",
+        "decision": "#3166, #3219"
+      },
+      {
+        "behaviour": "on the key, runtime and provider-file routes a 429 without a Retry-After holds a requested refresh and every signal for the whole back-off, not only to the five-minute floor",
+        "reason": "the provider said it is asked too often and named no time, so the careful wait stays",
+        "decision": "#3219"
       }
     ]
   },
@@ -2227,7 +2242,7 @@
     },
     {
       "provider": "claude",
-      "choice": "the saved-login reading first: it replaces the status line's whenever one exists; the status line's is shown while there is none. A newer status-line reading standing in after a failed login read, as Pulse has it, is #3166's separate change and not built",
+      "choice": "the saved-login reading first: it replaces the status line's whenever one exists; the status line's is shown while there is none. After a failed login read, a status-line reading of the same account that is newer than the retained login reading stands in whole, with its own time, until a login read succeeds (Pulse)",
       "order": [
         "claude.saved_login"
       ],
@@ -2251,7 +2266,9 @@
       "guards": [
         "TestClaudeFailuresRetainReadingAndBackoff",
         "TestClaudeKeychainLoginExpiringBetweenStagesSendsNoUsageRequest",
-        "TestClaudeAdmissionAndUnsupportedLoginsMakeNoRequests"
+        "TestClaudeAdmissionAndUnsupportedLoginsMakeNoRequests",
+        "TestIssue3232NewerStatusLineStandsInAfterFailedLoginRead",
+        "TestIssue3232RetainedLoginReadingStays"
       ],
       "authority": {
         "commit": "a26ca57b518667a659d69524c473af2735069612",
@@ -2316,6 +2333,21 @@
           "behaviour": "an expired token is not refreshed or delegated to the CLI (CodexBar delegates, Token Monitor refreshes and writes back)",
           "reason": "token write-back is out of v1; refreshed tokens never persist",
           "decision": "D563"
+        },
+        {
+          "behaviour": "the status line stands in only when its account and organization are proven to be the retained login reading's, so never with identity reading off (Pulse shows its captured file whoever wrote it)",
+          "reason": "one account's numbers must not be shown as another's",
+          "decision": "#3166"
+        },
+        {
+          "behaviour": "the status line stands in only when it is newer than the retained login reading (Pulse shows its captured reading whatever its age)",
+          "reason": "an older number must not replace a newer one",
+          "decision": "#3232"
+        },
+        {
+          "behaviour": "the stand-in keeps the login reading's subscription and plan (Pulse's captured reading names no plan)",
+          "reason": "the same verified account keeps one row and one quota history",
+          "decision": "#3232"
         }
       ]
     },

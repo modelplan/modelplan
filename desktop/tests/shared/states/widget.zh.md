@@ -189,7 +189,6 @@
 - 不能出现：No legend
 - 放不下时：No text.
 - 出处：design v5
-- 代码与设计不同处：main draws hatch lines across the whole bar, lit cells included.
 
 ## 16. tile-announced-reset
 
@@ -304,10 +303,10 @@
 - 要看到：One cell with "+"
 - 操作：Open add-a-subscription
 - 不能出现：All other cells
-- 放不下时：Number: S 40 / M 46 / L 52 pt, never cut. "接入" is dropped at S.
+- 放不下时：Number: S 40 / M 46 / L 52 pt, never cut. "接入 / Add" stays at S.
 - 出处：design v5; decision (D943)
 - 引擎场景：empty
-- 代码与设计不同处：main shows an empty ring or "—" cell with a reason card ("还没有订阅 / No subscriptions yet").
+- 代码与设计不同处：At S main draws "+" over "接入 / Add" when the engine lists no row, and "—" with no word when it lists rows but no tile and is not still reading (no consent, unreadable, no good reading); a card gives the reason ("还没有订阅 / No subscriptions yet" and others).
 
 ## 26. widget-all-hidden
 
@@ -329,10 +328,10 @@
 - 要看到：One cell, dimmed mark, three small squares
 - 操作：none
 - 不能出现：Number, bar
-- 放不下时：Foot word under number: S 40 / M 46 / L 52 pt. Word dropped at S.
+- 放不下时：Foot word under number: S 40 / M 46 / L 52 pt. "读取中 / Reading" stays at S.
 - 出处：design v5
 - 引擎场景：loading
-- 代码与设计不同处：main shows "—" with no word. Issue #2088 says dots.
+- 代码与设计不同处：At S main draws three round dots over "读取中 / Reading", with no mark.
 
 ## 28. card-current
 
@@ -775,7 +774,6 @@
 - 减弱时毫秒：150
 - 出处：#3048; #2607 motion table; approved motion values (#3020, 2026-12-24)
 - 测试：desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/CardMovementStateTableTests.swift :: testCardOpens
-- 由谁修复（预期失败）：#3048
 
 ### card-change-cell
 
@@ -787,7 +785,6 @@
 - 减弱时毫秒：0
 - 出处：#3048; approved motion values (#3020, 2026-12-24)
 - 测试：desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/CardMovementStateTableTests.swift :: testCardChangesCell
-- 由谁修复（预期失败）：#3048
 
 ### card-change-again
 
@@ -799,7 +796,6 @@
 - 减弱时毫秒：0
 - 出处：#3048; approved motion values (#3020, 2026-12-24)
 - 测试：desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/CardMovementStateTableTests.swift :: testCardChangesCellAgain
-- 由谁修复（预期失败）：#3048
 - 待定问题：On main no movement exists, so the test only sees that the opening plays again. #3048 has to add the check that the second movement starts from the presented frame.
 
 ### card-towards
@@ -821,7 +817,7 @@
 - 减弱时毫秒：150
 - 出处：#3048; #2607 motion table; approved motion values (#3020, 2026-12-24)
 - 测试：desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/CardMovementStateTableTests.swift :: testCardCloses
-- 由谁修复（预期失败）：#3048 (duration); follow-up of #3020 (Reduce Motion)
+- 由谁修复（预期失败）：follow-up of #3020 (Reduce Motion)
 - 待定问题：#2607 writes "fade 150, change at once"; #3048 says the card changes place and words without movement and does not speak of closing. Proposal: closing fades for 150 ms. 建议：减弱动态效果时，关闭用 150 毫秒淡出。
 
 ### widget-strip-reveal

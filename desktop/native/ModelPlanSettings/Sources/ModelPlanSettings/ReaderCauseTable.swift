@@ -38,6 +38,32 @@ public enum ReaderCauseTable {
     /// #3081: the refused-link sentence is Settings' own. A card or Dock row keeps the words of an unreadable file.
     public static func outsideSettings(_ code: String) -> String { code == "file_linked" ? "file_unreadable" : code }
 
+    /// #3001: causes that do not say why a tool never read. Only after one of these, or an unknown or missing cause, does the
+    /// paused line ask whether the subscription has ended (cli/internal/rows/mapping.go, `unexplainedCauses`).
+    static let unexplainedCauses: Set<String> = ["other", "closed", "rpc_error", "http_403", "parse_error", "no_usage_windows"]
+
+    /// #3001: the line of a tool that was never read and whose automatic reading is paused. It says that it is paused and
+    /// how the last try ended, in this table's words for that cause (cli/internal/rows/mapping.go, `neverReadReason`).
+    public static func neverRead(lastCause: String?, tool: String? = nil, toolName: String? = nil) -> SettingsText {
+        var english = "Never read successfully; automatic reading is paused.", chinese = "从未读取成功，已暂停自动读取。"
+        let code = lastCause.map { canonical($0) }.flatMap { $0.isEmpty || $0 == "never_read" ? nil : $0 }
+        let cause = code.flatMap { rowEntry(code: $0, tool: tool, toolName: toolName)?.reason }
+        if let cause {
+            // A paused row does not retry on its own.
+            var en = cause.english.replacingOccurrences(of: "; it will retry on its own", with: "")
+            let zh = cause.chinese.replacingOccurrences(of: "，稍后自动重试", with: "")
+            // Only a common word loses its capital inside the sentence; a product name keeps it.
+            if ["A ", "An ", "Can't ", "Install ", "No ", "Not ", "Reading ", "The ", "This "].contains(where: { en.hasPrefix($0) }) {
+                en = en.prefix(1).lowercased() + en.dropFirst()
+            }
+            english += " Last try: \(en)."; chinese += "上次尝试：\(zh)。"
+        }
+        if cause == nil || unexplainedCauses.contains(code ?? "") {
+            english += " No subscription any more?"; chinese += "订阅已经停了？"
+        }
+        return .init(english, chinese)
+    }
+
     private static func isGLM(_ tool: String?) -> Bool { ["zai", "zcode", "glm"].contains((tool ?? "").lowercased()) }
 
     public static func entry(code rawCode: String, tool: String? = nil, toolName: String? = nil) -> ReaderCauseEntry? {
@@ -58,8 +84,8 @@ public enum ReaderCauseTable {
             // G3 owner report 2026-11-26: Antigravity's reader needs no Node.js. It reads the running Antigravity app's own
             // language server (as CodexBar's AntigravityStatusProbe does), so this cause means the app is not open or its service was not found.
             if (tool ?? "").lowercased() == "antigravity" {
-                return .init(reason: .init("Antigravity is not running, or its local service was not found", "没有检测到运行中的 Antigravity"),
-                             action: .init("Open or restart Antigravity, then refresh", "打开或重启 Antigravity 后刷新"), target: .guidance)
+                return .init(reason: .init("Open Antigravity to read the quota", "打开 Antigravity 后读取额度"),
+                             action: .init("Open Antigravity", "打开 Antigravity"), target: .guidance)
             }
             return .init(reason: .init("Node.js is required", "需要 Node.js"),
                          action: .init("Install Node.js, then refresh", "安装 Node.js 后刷新"), target: .guidance)
@@ -83,8 +109,10 @@ public enum ReaderCauseTable {
         case "http_429":
             return .init(reason: .init("The provider is receiving too many requests; it will retry on its own", "服务商请求过于频繁，稍后自动重试"),
                          action: .init("No action needed; it retries on its own", "无需操作，会自动重试"), target: .guidance)
+        case "never_read":
+            return .init(reason: neverRead(lastCause: nil), action: .init("Try again, or switch it off", "再试一次，或关掉"), target: .guidance)
         case "closed":
-            return .init(reason: .init("The tool's background service closed unexpectedly", "工具后台服务意外退出"),
+            return .init(reason: .init("The quota could not be read; the reason is unknown", "读不到额度，原因未知"),
                          action: .init("It retries on its own; reopen the tool if it keeps failing", "会自动重试；若持续失败请重新打开该工具"), target: .guidance)
         case "unsupported_login" where (tool ?? "").lowercased() == "copilot":
             // G8: Copilot reports a signed-out tool as unsupported_login. It has no app of its own: sign in where it runs.

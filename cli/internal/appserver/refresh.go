@@ -109,7 +109,9 @@ type RefreshScheduler struct {
 	// lookedAt and wokeAt: the latest view or request of the user's and the latest reported wake,
 	// two signals of the read rhythm (#3166, read_rhythm.go); read without mu.
 	lookedAt, wokeAt atomic.Pointer[time.Time]
-	replanAsked      atomic.Bool // a view looked: the worker replans the queued reads
+	// networkReturnedAt: the latest reported return of the network (#3219); read without mu.
+	networkReturnedAt atomic.Pointer[time.Time]
+	replanAsked       atomic.Bool // a view looked: the worker replans the queued reads
 }
 
 func (s *RefreshScheduler) now() time.Time {
@@ -292,6 +294,10 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 				disable(wire.RefreshCooldown)
 			case plan.PolicyPending || !plan.Admitted || !allowed[scope]:
 				disable(wire.RefreshReadOnly)
+			case automatic && plan.Paused:
+				// Never read, five failures (#3001): only the user's own request starts it again.
+				scheduled.At = now.Add(quota.NativeEvery).UTC()
+				disable(wire.RefreshCooldown)
 			default:
 				key := refreshSource(scope)
 				s.mu.Lock()

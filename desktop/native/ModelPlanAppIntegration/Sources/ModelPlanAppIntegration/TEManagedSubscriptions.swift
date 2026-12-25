@@ -143,10 +143,14 @@ import ModelPlanWire
                 if key { routes.append("key") }
                 let status: String
                 let cause = found?.causeCode ?? ""
+                // #3001: a paused tool keeps the step of the cause its last read ended with.
+                let fixCause = cause == "never_read" ? found?.lastCauseCode ?? cause : cause
                 let readRoute = found?.readRoute
                 let source = readRoute.flatMap { Self.localQuotaRoutes.contains($0) ? $0 : nil } ??
                     tool?.routes.first(where: Self.localQuotaRoutes.contains)
-                if tool?.block == .notSignedIn || ["login_expired", "not_signed_in", "http_401"].contains(cause) { status = "signed-out" }
+                if tool?.block == .notSignedIn || ["login_expired", "not_signed_in", "http_401"].contains(fixCause) { status = "signed-out" }
+                // A paused row keeps its "failed" state, and with it "Try again" (#3001), whatever its last try said.
+                else if AlertSentence.notOpen(cause, tool: toolID) { status = "not-open" }
                 else if tool?.block == .unsupportedLogin || found?.source == .unavailable || found?.source == .readerDisabled ||
                             (!cause.isEmpty && found?.source == .stale) { status = "failed" }
                 else if reading { status = "reading" }
@@ -160,7 +164,7 @@ import ModelPlanWire
                 if controller.canMutate {
                     if status == "waiting" && !mayRead && local { actions.append("allow") }
                     let foundKey = ReaderKeyProvider(rawValue: toolID).map { entry.readerKeys?.offersFoundKey($0) == true } ?? false
-                    if key && (foundKey || !admitted.contains(where: { $0.route == .apiKeyApi }) || cause == "key_missing" || cause == "file_linked" || keyRefused) {
+                    if key && (foundKey || !admitted.contains(where: { $0.route == .apiKeyApi }) || fixCause == "key_missing" || fixCause == "file_linked" || keyRefused) {
                         actions.append("key")
                     }
                     if controller.undecidedHistoryScope(forTool: toolID) != nil { actions.append("history") }
@@ -173,10 +177,12 @@ import ModelPlanWire
                 if status == "signed-out" {
                     if controller.onRetryTool != nil { actions.append("retry") }
                 } else if status == "failed" {
-                    if cause == "file_unreadable" { actions.append("permissions") }
-                    else if ["schema_changed", "parse_error", "update_required"].contains(cause) {
+                    if fixCause == "file_unreadable" { actions.append("permissions") }
+                    else if ["schema_changed", "parse_error", "update_required"].contains(fixCause) {
                         if editor.context.capabilities.updateServiceAvailable { actions.append("update") }
                     } else if !cause.hasPrefix("keychain_") && cause != "saved_key_refused" && controller.onRetryTool != nil { actions.append("retry") }
+                    // #3001: "Try again" lifts the pause, whatever else the cause offers.
+                    if cause == "never_read", !actions.contains("retry"), controller.onRetryTool != nil { actions.append("retry") }
                 }
                 let canChangeVisibility = !declared && found?.isUnstable == false
                 let isHidden = canChangeVisibility && hidden.contains(rowID)
@@ -187,7 +193,8 @@ import ModelPlanWire
                 let observed = found?.observedAt
                 // The engine cannot know why the app gave no key; a build without a signature says who keeps it.
                 let signedAppKey = cause == "keychain_not_found" && ReaderKeyProvider(rawValue: toolID).map { entry.readerKeys?.leavesKeyToSignedApp($0) == true } ?? false
-                let label = signedAppKey ? ReaderKeyStatus.keptBySignedAppLine.value(language)
+                let label: String = signedAppKey ? ReaderKeyStatus.keptBySignedAppLine.value(language)
+                    : cause == "never_read" ? ReaderCauseTable.neverRead(lastCause: found?.lastCauseCode, tool: toolID, toolName: toolTitle(toolID)).value(language)
                     : ReaderCauseTable.entry(code: cause, tool: toolID)?.reason.value(language) ?? ""
                 let activeRoute = readRoute == .apiKeyApi ? "key" : source == nil ? nil : "local"
                 let alias = editor.snapshot?.preferences.subscriptionSettings[rowID]?.alias
@@ -197,7 +204,7 @@ import ModelPlanWire
                            status: status, location: declared ? text("Manual reading", "手动填写") : localSource(toolID, route: source),
                            last: observed.map { TEDiagnosticsSection.readTime($0) } ?? "",
                            age: observed.map { CommunityObservationAge.cardText(observedAt: $0, now: Date(), english: language == .english) } ?? "",
-                           reason: cause, reasonLabel: label, activeRoute: activeRoute, localLocation: localLocation, metered: found?.payAsYouGo == true,
+                           reason: cause.isEmpty && tool?.block == .notSignedIn ? "not_signed_in" : cause, reasonLabel: label, activeRoute: activeRoute, localLocation: localLocation, metered: found?.payAsYouGo == true,
                            attached: attached, detected: tool?.detected == true, dismissed: isDismissed, hidden: isHidden, canChangeVisibility: canChangeVisibility,
                            isDeclared: declared, keyRefused: keyRefused, routes: routes, actions: actions, routeFacts: (controller.facts?.readerRoutes ?? []).filter { $0.scope.hasPrefix(toolID + ".") }.map { SettingsScopeConsentView.routeDiagnosticLine($0).value(language) })
             }

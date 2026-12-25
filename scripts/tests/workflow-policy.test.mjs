@@ -10,6 +10,7 @@ import { stepRunHash, stepTimeoutProblems, stepsNeedingTimeout } from "../workfl
 import { AUTO_MERGE_PATH, GATES_APP_SECRETS, jobIfText } from "../workflow-policy.mjs";
 import { MACOS_RELEASE_PATH, RELEASE_ENVIRONMENTS, macosReleaseProblems, DESKTOP_PATH, desktopOwnerTestProblems } from "../workflow-policy.mjs";
 import { trainOkProblems } from "../workflow-policy.mjs";
+import { latestPerSha } from "../train/train.mjs";
 import { NATIVE_HEADLESS_ROUTE, TRAIN_FALLBACK_IF, TRAIN_FALLBACK_ROUTE, TRUSTED_MAC_PATH, trainFallbackProblems, trustedMacCaptureProblems, trustedMacPinProblems } from "../workflow-policy.mjs";
 import { compileResult } from "../mac-compile/result.mjs";
 import { compileRunProblem, GATES_APP_BOT } from "../pr-review/sol.mjs";
@@ -1357,7 +1358,11 @@ test("2422: required heavy families skip draft scope and rerun on ready (#3198: 
     if (["desktop", "u10-candidate"].includes(family)) {
       assert.equal(matches.test("desktop/native/Sources/ModelPlanShell/Example.swift"), true, family);
     }
-    assert.ok(doc.on.push.paths.length, family);
+    // #3336: U11 has no push run; QUEUE_PATHS alone is its path scope (merge-gates.test.mjs holds the watched list).
+    if (family === "u11-cockpit") {
+      assert.equal(doc.on.push, undefined, family);
+      assert.equal(matches.test("desktop/cockpit/src/example.ts"), true, family);
+    } else assert.ok(doc.on.push.paths.length, family);
     assert.equal(doc.on.merge_group, undefined, family);
     assert.equal(doc.on.workflow_call.inputs.queue_run.type, "string", family);
   }
@@ -2046,9 +2051,14 @@ function releaseWorld(t) {
   fs.mkdirSync(path.dirname(script), { recursive: true });
   fs.writeFileSync(script, "'sourceCommit': env.get('GITHUB_SHA')\n");
   git("add", "."); git("commit", "-qm", "old");
-  const old = git("rev-parse", "HEAD");
+  // The files never decide where the boundary lies: this older script already spells the argument, the boundary's does not
+  // spell it that way.
   fs.writeFileSync(script, "parser.add_argument('--source-commit')\n");
-  git("commit", "-qam", "supported");
+  git("commit", "-qam", "older than the boundary");
+  const old = git("rev-parse", "HEAD");
+  fs.writeFileSync(script, 'parser.add_argument("--source-commit")\n');
+  git("commit", "-qam", "release boundary");
+  const boundary = git("rev-parse", "HEAD");
   const pr = (n) => {
     git("checkout", "-qb", "pr" + n); git("commit", "-q", "--allow-empty", "-m", "change " + n);
     const own = git("rev-parse", "HEAD");
@@ -2067,7 +2077,8 @@ function releaseWorld(t) {
   const { doc } = parseWorkflowYaml(fs.readFileSync(MACOS_RELEASE_PATH, "utf8"));
   // The candidate job's run steps in order, with their own env bindings, until one fails, as the runner does.
   const candidate = (sha, { head = three.merge, proof = 0, routes = 0, higher = 0, ownerTest = false, channel = "beta" } = {}) => {
-    const value = { "${{ inputs.expected_sha }}": sha, "${{ inputs.version }}": "1.2.3-beta.6", "${{ inputs.channel }}": channel, "${{ inputs.owner_test }}": String(ownerTest), "${{ github.token }}": "synthetic", "${{ vars.MAC_POOL_INVENTORY }}": "on" };
+    // The workflow pins the boundary on this repository's main; the synthetic history has its own.
+    const value = { "7c612a8089397e0e79dd4187a0d972b497943f4d": boundary, "${{ inputs.expected_sha }}": sha, "${{ inputs.version }}": "1.2.3-beta.6", "${{ inputs.channel }}": channel, "${{ inputs.owner_test }}": String(ownerTest), "${{ github.token }}": "synthetic", "${{ vars.MAC_POOL_INVENTORY }}": "on" };
     fs.writeFileSync(log, ""); fs.writeFileSync(out, "");
     let result = null, text = "";
     for (const step of doc.jobs.candidate.steps.filter((s) => s.run)) {
@@ -2078,7 +2089,7 @@ function releaseWorld(t) {
     }
     return { ok: result.status === 0, text, calls: fs.readFileSync(log, "utf8").split("\n").filter(Boolean), output: fs.readFileSync(out, "utf8") };
   };
-  return { candidate, git, old, one, two, three, open, doc };
+  return { candidate, git, old, boundary, one, two, three, open, doc };
 }
 
 test("#3059: a proven main commit behind the head is accepted and handed on; so is the head", { skip: !HAVE_YAML }, (t) => {
@@ -2163,14 +2174,139 @@ test("#3059: a publishable build must be higher than the published one; an owner
   assert.equal(candidate(one.merge).calls[0], `node scripts/train/train.mjs verify --sha ${one.merge}`);
 });
 
-test("#3059: a main commit whose signing script cannot name its source commit is refused", { skip: !HAVE_YAML }, (t) => {
-  const { candidate, old } = releaseWorld(t);
+test("#3059: a main commit older than the release boundary is refused, whatever its files say", { skip: !HAVE_YAML }, (t) => {
+  const { candidate, old, boundary } = releaseWorld(t);
   const r = candidate(old);
   assert.ok(!r.ok);
-  assert.match(r.text, /predates --source-commit/);
+  assert.match(r.text, new RegExp(`::error::${old} is older than the release boundary ${boundary}`));
   assert.deepEqual([r.calls, r.output], [[], ""]);
-  // The marker the workflow looks for is really in the signing script.
+  const first = candidate(boundary);
+  assert.ok(first.ok, first.text);
+  assert.equal(first.output, `sha=${boundary}\n`);
+  // What the boundary stands for: the sign job hands the accepted commit to the signing script.
   assert.ok(fs.readFileSync("desktop/native/tools/distribution/developer_id.py", "utf8").includes("'--source-commit'"));
+});
+
+// #3059: the step right before the first key of sign and feed, run as written. The gh stand-in answers with the given runs
+// through the step's own --jq filter.
+function trainRecheck(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "release-recheck-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, "gh"), `#!/bin/sh\necho "$1 $2 $3" >> "${dir}/calls"\n[ -z "$GH_FAILS" ] || { echo "HTTP 502" >&2; exit 1; }\nexec jq -r "$4" "${dir}/runs.json"\n`, { mode: 0o755 });
+  const { jobs } = parseWorkflowYaml(fs.readFileSync(MACOS_RELEASE_PATH, "utf8")).doc;
+  return (id, runs, { accepted = "7/1", fails = false } = {}) => {
+    const steps = jobs[id].steps, at = steps.findIndex((s) => s.env?.ACCEPTED_TRAIN);
+    assert.ok(at >= 0, id + " checks the train proof again");
+    const step = steps[at];
+    assert.match(JSON.stringify(steps[at + 1].env), /secrets\./, id + ": right before the first key");
+    assert.doesNotMatch(JSON.stringify(steps.slice(0, at)), /secrets\./, id);
+    const value = { "${{ github.token }}": "synthetic", "${{ needs.candidate.outputs.sha }}": "a".repeat(40), "${{ needs.candidate.outputs.train }}": accepted };
+    const bound = Object.fromEntries(Object.entries(step.env).map(([k, v]) => { assert.ok(v in value, v); return [k, value[v]]; }));
+    fs.writeFileSync(path.join(dir, "runs.json"), JSON.stringify({ workflow_runs: runs }));
+    fs.writeFileSync(path.join(dir, "calls"), "");
+    const r = spawnSync("bash", ["-e", "-c", step.run], { cwd: dir, encoding: "utf8", env: { PATH: dir + ":" + process.env.PATH, GITHUB_REPOSITORY: "modelplan/modelplan", ...(fails ? { GH_FAILS: "1" } : {}), ...bound } });
+    assert.equal(fs.readFileSync(path.join(dir, "calls"), "utf8"), `api repos/modelplan/modelplan/actions/workflows/train.yml/runs?branch=main&head_sha=${"a".repeat(40)}&per_page=100 --jq\n`);
+    return { ok: r.status === 0, text: r.stdout + r.stderr };
+  };
+}
+const trainAt = (id, over = {}) => ({ id, run_attempt: 1, status: "completed", conclusion: "success", head_sha: "a".repeat(40), head_branch: "main", event: "workflow_dispatch",
+  path: ".github/workflows/train.yml", display_title: "main train " + "a".repeat(40), ...over });
+
+test("#3059: sign and feed refuse to use a key once the accepted train is no longer the newest at that commit", { skip: !HAVE_YAML }, (t) => {
+  const run = trainRecheck(t);
+  for (const id of ["sign", "feed"]) {
+    for (const runs of [[trainAt(7)], [trainAt(5, { conclusion: "failure" }), trainAt(7)], [trainAt(7, { display_title: undefined, event: "push", path: ".github/workflows/train.yml@refs/heads/main" })]]) {
+      const r = run(id, runs);
+      assert.ok(r.ok, id + " " + r.text);
+    }
+    for (const [why, runs, over, newest] of [
+      ["a newer train failed during the approval wait", [trainAt(9, { conclusion: "failure" }), trainAt(7)], {}, "9/1 completed"],
+      ["a newer train is still running", [trainAt(7), trainAt(9, { status: "in_progress", conclusion: null })], {}, "9/1 in_progress"],
+      ["the accepted run was started again", [trainAt(7, { run_attempt: 2, status: "queued" })], {}, "7/2 queued"],
+      ["a rerun of the accepted run has ended", [trainAt(7, { run_attempt: 2, conclusion: "failure" })], {}, "7/2 completed"],
+      ["no train is listed", [], {}, "none"],
+      ["no accepted train was handed on", [trainAt(7)], { accepted: "" }, "7/1 completed"],
+    ]) {
+      const r = run(id, runs, over);
+      assert.ok(!r.ok, id + ": " + why);
+      assert.ok(r.text.includes(`::error::the train proof of ${"a".repeat(40)} changed after it was accepted`), r.text);
+      assert.ok(r.text.includes(`the newest is now ${newest};`), why + ": " + r.text);
+      assert.ok(r.text.includes("nothing was signed; dispatch the release again with the newest proven commit"), r.text);
+    }
+    const unreadable = run(id, [trainAt(7)], { fails: true });
+    assert.ok(!unreadable.ok, id);
+    assert.match(unreadable.text, /HTTP 502/);
+  }
+});
+
+test("#3059: the recheck counts the same runs as train.mjs", { skip: !HAVE_YAML }, (t) => {
+  const run = trainRecheck(t);
+  for (const [why, over] of [
+    ["a dispatch that asked for another commit", { display_title: "main train " + "b".repeat(40) }],
+    ["another workflow", { path: ".github/workflows/desktop.yml" }],
+    ["another branch", { head_branch: "topic" }],
+    ["another event", { event: "pull_request" }],
+    ["a newer train of this commit", {}],
+  ]) {
+    const runs = [trainAt(9, { conclusion: "failure", ...over }), trainAt(7)];
+    const picked = latestPerSha(runs).get("a".repeat(40)).id;
+    assert.equal(picked, why === "a newer train of this commit" ? 9 : 7, why);
+    assert.equal(run("sign", runs).ok, picked === 7, why);
+  }
+});
+
+test("#3059: the candidate job checks out github.sha and every later job the accepted commit, each exactly once", { skip: !HAVE_YAML }, () => {
+  const real = fs.readFileSync(MACOS_RELEASE_PATH, "utf8");
+  // JSON is YAML: a changed document goes through the same parser as the real one, which alone gives no such finding.
+  const found = (doc) => macosReleaseProblems(JSON.stringify(doc), MACOS_RELEASE_PATH).filter((p) => p.endsWith("(#3059)"));
+  assert.deepEqual(found(parseWorkflowYaml(real).doc), []);
+  const refused = (change, want, why) => {
+    const doc = parseWorkflowYaml(real).doc;
+    change(doc.jobs);
+    assert.ok(found(doc).some((p) => want.test(p)), why);
+  };
+  const checkout = (job) => job.steps.findIndex((s) => /^actions\/checkout@/.test(s.uses ?? ""));
+  const own = /job candidate must check out github\.sha, once/;
+  for (const [why, change] of [
+    ["the raw input", (s) => { s.with.ref = "${{ inputs.expected_sha }}"; }],
+    ["no ref", (s) => { delete s.with.ref; }],
+    ["a branch", (s) => { s.with.ref = "main"; }],
+    ["another repository", (s) => { s.with.repository = "example/other"; }],
+  ]) refused((jobs) => change(jobs.candidate.steps[checkout(jobs.candidate)]), own, "candidate: " + why);
+  refused((jobs) => jobs.candidate.steps.splice(checkout(jobs.candidate), 1), own, "candidate: no checkout");
+  refused((jobs) => jobs.candidate.steps.splice(-1, 0, { uses: "actions/checkout@v4", with: { ref: "${{ inputs.expected_sha }}" } }), own, "candidate: a second checkout");
+  for (const id of ["build", "sign", "feed"]) {
+    const want = new RegExp(`job ${id} must check out exactly the accepted commit, once`);
+    refused((jobs) => jobs[id].steps.splice(checkout(jobs[id]), 1), want, id + ": no checkout");
+    refused((jobs) => jobs[id].steps.push(structuredClone(jobs[id].steps[checkout(jobs[id])])), want, id + ": a second checkout");
+  }
+});
+
+test("#3059: the policy keeps the second look at the train proof in front of every key", { skip: !HAVE_YAML }, () => {
+  const real = fs.readFileSync(MACOS_RELEASE_PATH, "utf8");
+  const before = /must check the train proof again right before its first secret/;
+  for (const id of ["sign", "feed"]) {
+    for (const [why, change, want = before] of [
+      ["removed", (steps, at) => steps.splice(at, 1)],
+      ["moved behind the first key", (steps, at) => steps.splice(at + 1, 0, ...steps.splice(at, 1))],
+      ["a step between it and the key", (steps, at) => steps.splice(at + 1, 0, { run: "sleep 3600" })],
+      ["may fail", (steps, at) => { steps[at]["continue-on-error"] = true; }],
+      ["may be skipped", (steps, at) => { steps[at].if = "${{ !inputs.owner_test }}"; }],
+      ["another run than the accepted one", (steps, at) => { steps[at].env.ACCEPTED_TRAIN = "7/1"; }],
+      ["another commit", (steps, at) => { steps[at].env.SOURCE_COMMIT = "${{ inputs.expected_sha }}"; }],
+      ["a script that always succeeds", (steps, at) => { steps[at].run = "true\n"; }],
+      ["a refusal that succeeds", (steps, at) => { const run = steps[at].run; steps[at].run = run.replace("exit 1;", "exit 0;"); assert.notEqual(steps[at].run, run); }],
+      ["a line ahead of the script", (steps, at) => { steps[at].run = "exit 0\n" + steps[at].run; }],
+      ["a key used after it failed", (steps, at) => { steps[at + 1].if = "${{ always() }}"; }, /may read no secret after a failed step/],
+    ]) {
+      const doc = parseWorkflowYaml(real).doc, steps = doc.jobs[id].steps;
+      change(steps, steps.findIndex((s) => s.env?.ACCEPTED_TRAIN));
+      assert.ok(macosReleaseProblems(JSON.stringify(doc), MACOS_RELEASE_PATH).some((p) => want.test(p)), id + ": " + why);
+    }
+  }
+  const unnamed = real.replace("        id: proof\n", "");
+  assert.notEqual(unnamed, real);
+  assert.ok(macosReleaseProblems(unnamed, MACOS_RELEASE_PATH).some((p) => /accepted train from the step that verifies it/.test(p)));
 });
 
 test("#3059: only the candidate job may run or name another commit than the accepted one", { skip: !HAVE_YAML }, () => {
@@ -2195,6 +2331,7 @@ test("#3059: only the candidate job may run or name another commit than the acce
     ["the workflow commit in the draft notes", real.replace("modelplan/modelplan $SOURCE_COMMIT, run", "modelplan/modelplan $GITHUB_WORKFLOW_SHA, run"), /may name no commit but the accepted one/],
     ["sign without the candidate", real.replace("needs: [candidate, build]\n", "needs: build\n"), /must need the candidate job/],
     ["the raw input as the output", real.replace("sha: ${{ steps.accept.outputs.sha }}", "sha: ${{ inputs.expected_sha }}"), /only the commit its last step accepted/],
+    ["no train in the output", real.replace("      train: ${{ steps.proof.outputs.train }}\n", ""), /and the train that proved it/],
     ["a check that may fail", real.replace("      - name: Require full train proof at the release commit\n", "      - name: Require full train proof at the release commit\n        continue-on-error: true\n"), /run every check and fail on each/],
     ["a check that may be skipped", real.replace("      - name: Require full train proof at the release commit\n", "      - name: Require full train proof at the release commit\n        if: ${{ !inputs.owner_test }}\n"), /run every check and fail on each/],
   ]) { assert.notEqual(text, real, why); assert.ok(macosReleaseProblems(text, MACOS_RELEASE_PATH).some((p) => want.test(p)), why); }

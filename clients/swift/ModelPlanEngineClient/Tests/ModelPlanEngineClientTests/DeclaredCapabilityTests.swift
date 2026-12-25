@@ -77,6 +77,19 @@ final class DeclaredCapabilityTests: XCTestCase {
         XCTAssertTrue(ProcessEngineClient.declaredCapabilities(withCredentials: true).contains(ProcessEngineClient.credentialRecovery))
     }
 
+    /// Issue #2984: an engine without the capability rejects the field, so it gets the same grant without it.
+    func testAPartialGrantIsAskedForOnlyWhereTheEngineTakesIt() throws {
+        XCTAssertTrue(ProcessEngineClient.declaredCapabilities(withCredentials: false).contains(ProcessEngineClient.partialGrant))
+        let scope = "claude.account_usage.saved_login"
+        let grant = try WireConsentGrantParams(requestId: "done", expectStoreEpoch: "epoch", expectGeneration: 3, consentTextVersion: 2,
+                                               allow: [scope], deny: ["zai.local_history"], keychain: [scope: .allow], partial: true)
+        XCTAssertEqual(try ProcessEngineClient.supported(grant, by: [ProcessEngineClient.partialGrant]).partial, true)
+        let whole = try ProcessEngineClient.supported(grant, by: [])
+        XCTAssertNil(whole.partial)
+        XCTAssertEqual(whole.requestId, "done"); XCTAssertEqual(whole.expectStoreEpoch, "epoch"); XCTAssertEqual(whole.expectGeneration, 3)
+        XCTAssertEqual(whole.allow, grant.allow); XCTAssertEqual(whole.deny, grant.deny); XCTAssertEqual(whole.keychain?[scope], .allow)
+    }
+
     func testDeclaredCapabilitiesHaveNoDuplicates() {
         let list = ProcessEngineClient.declaredCapabilities(withCredentials: true, withReaderKeys: true)
         XCTAssertEqual(list.count, Set(list).count)

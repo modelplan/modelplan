@@ -273,6 +273,9 @@ func managedDue(p Paths, provider string, now time.Time) bool {
 	}
 	g, _ := readerAllowed(p, provider)
 	early := s.retryEarly(p, provider, g, now)
+	if !early && firstReadPaused(p.Cache, provider) && !s.signedInSince(p, provider, g) {
+		return false
+	}
 	return (early || !now.Before(s.deadline(p, now)) && readerAttemptDue(p.Cache, provider, now)) && nativeReaders[provider].budgetDue(p.Cache, now) && xSubscriptionDue(p.Cache, provider, now)
 }
 
@@ -292,7 +295,23 @@ func (s *readerState) earlyAt(p Paths, provider string, g ReaderGrant) (time.Tim
 		return s.unlockNext(p.Cache, provider)
 	}
 	next, ok := s.earlyNext(p.Cache, provider)
-	return next, ok && s.earlyEligible(p, provider, g)
+	return next, ok && (s.earlyEligible(p, provider, g) || s.networkFailureEnded(p))
+}
+
+// networkFailureEnded: the newest attempt failed without a network that has since returned (#3219).
+// A rate limit keeps its own wait.
+func (s *readerState) networkFailureEnded(p Paths) bool {
+	ended := false
+	for _, e := range s.Entries {
+		if e.LastFailure == nil {
+			continue
+		}
+		if e.LastFailure.Code == "http_429" {
+			return false
+		}
+		ended = ended || e.AttemptedAt.Equal(s.AttemptedAt) && p.endsWait(s.AttemptedAt, e.LastFailure.Code, false)
+	}
+	return ended && s.Failures > 0
 }
 
 // keychainTemporary is the CredentialReadState of a temporary Keychain failure.
@@ -390,7 +409,7 @@ func (s *readerState) localFailure() bool {
 // earlyEligible is retryEarly without the five-minute floor, so the desktop scheduler can plan
 // the read at the floor instead of at the failure deadline (G3-103, #911).
 func (s *readerState) earlyEligible(p Paths, provider string, g ReaderGrant) bool {
-	if s.Failures == 0 || s.AttemptedAt.IsZero() {
+	if s.AttemptedAt.IsZero() {
 		return false
 	}
 	for _, e := range s.Entries {
@@ -398,6 +417,17 @@ func (s *readerState) earlyEligible(p Paths, provider string, g ReaderGrant) boo
 			return false
 		}
 	}
+	return s.Failures > 0 && s.signInChanged(p, provider, g, signInFailure) || s.signedInAfter(p, provider, g)
+}
+
+// signedInSince: a new sign-in or grant since the last read, whatever that read failed with. It
+// ends the never-read pause (#3001) only: the read still waits for its deadline and Retry-After.
+func (s *readerState) signedInSince(p Paths, provider string, g ReaderGrant) bool {
+	return s.signInChanged(p, provider, g, func(string) bool { return true })
+}
+
+// signInChanged: another grant, or changed sign-in files of a profile whose failure counts.
+func (s *readerState) signInChanged(p Paths, provider string, g ReaderGrant, counts func(code string) bool) bool {
 	if s.GrantKey != "" && g.Generation != "" && s.GrantKey != readerHash(p.Cache, provider+":grant", g.Generation) {
 		return true
 	}
@@ -413,7 +443,40 @@ func (s *readerState) earlyEligible(p Paths, provider string, g ReaderGrant) boo
 	for _, profile := range profiles {
 		key := readerHash(p.Cache, provider+":profile", profile.Root+"\x00"+profile.AccountFile)
 		for _, e := range s.Entries {
-			if key != "" && e.ProfileKey == key && e.LoginStamp != "" && e.LastFailure != nil && signInFailure(e.LastFailure.Code) && loginStamp(provider, profile) != e.LoginStamp {
+			if key != "" && e.ProfileKey == key && e.LoginStamp != "" && e.LastFailure != nil && counts(e.LastFailure.Code) && loginStamp(provider, profile) != e.LoginStamp {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// signedInAfter: the tool wrote the files that hold nothing but its sign-in after the newest read, be
+// it a good one or any failure (#3219). Claude Code's account file and Cursor's database change with
+// every use, so they count only for a failure at the sign-in (signInChanged).
+func (s *readerState) signedInAfter(p Paths, provider string, g ReaderGrant) bool {
+	n := nativeReaders[provider]
+	if n == nil || provider == toolid.Cursor {
+		return false
+	}
+	profiles := g.Profiles
+	if len(profiles) == 0 && n.Profiles != nil {
+		profiles = n.Profiles()
+	}
+	for _, profile := range profiles[:min(len(profiles), 16)] {
+		signIn := func(stamp string) string {
+			if profile.AccountFile != "" && n.LoginFiles != nil {
+				_, stamp, _ = strings.Cut(stamp, ";")
+			}
+			return stamp
+		}
+		key := readerHash(p.Cache, provider+":profile", profile.Root+"\x00"+profile.AccountFile)
+		for _, e := range s.Entries {
+			if key == "" || e.ProfileKey != key || !e.AttemptedAt.Equal(s.AttemptedAt) {
+				continue
+			}
+			before, after := signIn(e.LoginStamp), signIn(loginStamp(provider, profile))
+			if before != "" && after != "" && before != after {
 				return true
 			}
 		}
@@ -510,6 +573,11 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	origState := cloneReaderState(s)
 	due := !now.Before(s.deadline(p, now)) && readerAttemptDue(p.Cache, provider, now)
 	early := !due && !localBackoffSpent && s.retryEarly(p, provider, g, now)
+	// #3001: paused automatic reading still runs for the user and for a new sign-in or grant.
+	keepPastReading(p.Cache, provider)
+	if !askedByUser(ctx) && !localBackoffSpent && firstReadPaused(p.Cache, provider) && !s.retryEarly(p, provider, g, now) && !s.signedInSince(p, provider, g) {
+		due, early = false, false
+	}
 	if s.unlockedSince(p) {
 		s.KeychainRetries = 0
 	}
@@ -799,10 +867,21 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		return errors.New("reader consent changed")
 	}
 	publish := func() error {
+		// D943: before the state that says the login or grant changed, so no later read finds the old references.
+		// A read that succeeds says nothing of a change, so the account it names is compared with the one before.
+		otherAccount := e.Status == "ok" && previous.Metadata.AccountKey != "" && previous.Metadata.AccountKey != e.Metadata.AccountKey
+		if e.LoginChanged || e.GenerationChanged || otherAccount {
+			if err := forgetReadBeforeAccounts(p.Cache, rows.CanonicalTool(provider)); err != nil {
+				return err
+			}
+		}
 		if err := saveReaderState(p.Cache, s); err != nil {
 			return err
 		}
 		round.Commit()
+		if !stop { // #3001: under the publication's fence, as the state is
+			noteFirstRead(p.Cache, provider, firstReadCode(e.Status, readerAttemptCode(e)))
+		}
 		return nil
 	}
 	if g.Publish != nil {
@@ -1182,6 +1261,15 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 			newest[key] = e.Account.ObservedAt
 		}
 	}
+	// Claude's status-line reading, held before a login reading takes its place below.
+	var line *Account
+	if provider == toolid.Claude {
+		for _, a := range r.Accounts {
+			if a.Source == toolid.ClaudeCodeSource && a.Via == "" {
+				line = &a
+			}
+		}
+	}
 	seen := map[string]bool{}
 	for _, e := range s.Entries {
 		st := SourceStatus{Beta: true, Source: "native:" + provider, Status: e.Status, Reason: e.Notice}
@@ -1219,9 +1307,12 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 			if !seen[key] && !a.ObservedAt.Before(newest[key]) {
 				seen[key] = true
 				if provider == "claude" {
+					if stand, ok := claudeStandIn(a, e, line, now); ok {
+						a = stand
+					}
 					kept := r.Accounts[:0]
 					for _, old := range r.Accounts {
-						if old.Source != "claude-code" || old.Via == "native" {
+						if old.Source != "claude-code" || old.Via == "native" || old.standsFor != "" {
 							kept = append(kept, old)
 						}
 					}

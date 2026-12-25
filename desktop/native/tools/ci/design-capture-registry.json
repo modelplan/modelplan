@@ -3,11 +3,11 @@
   "surfaces": [
     {
       "path": "desktop/native/ModelPlanSettings/Sources/",
-      "scenarios": ["settings-general", "2487-te-settings", "2417-settings-alerts"]
+      "scenarios": ["settings-general", "2487-te-settings", "2417-settings-alerts", "3151-te-settings-window"]
     },
     {
       "path": "desktop/native/ModelPlanTEShell/Sources/",
-      "scenarios": ["2487-te-deck", "2404-te-window-frames"]
+      "scenarios": ["2487-te-deck", "2404-te-window-frames", "3151-te-settings-window"]
     },
     {
       "path": "desktop/native/ModelPlanCockpitShell/Sources/",
@@ -345,7 +345,11 @@
         "deck-models-no-chart-silver-en-US.png",
         "deck-models-no-chart-silver-zh-CN.png",
         "deck-models-no-chart-black-en-US.png",
-        "deck-models-no-chart-black-zh-CN.png"
+        "deck-models-no-chart-black-zh-CN.png",
+        "deck-models-mixed-history-silver-en-US.png",
+        "deck-models-mixed-history-silver-zh-CN.png",
+        "deck-models-mixed-history-black-en-US.png",
+        "deck-models-mixed-history-black-zh-CN.png"
       ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
     },
@@ -770,7 +774,15 @@
         "widget-medium-empty-silver-en.png",
         "widget-medium-empty-silver-zh.png",
         "widget-medium-empty-black-en.png",
-        "widget-medium-empty-black-zh.png"
+        "widget-medium-empty-black-zh.png",
+        "widget-medium-peak-silver-en.png",
+        "widget-medium-peak-silver-zh.png",
+        "widget-medium-peak-black-en.png",
+        "widget-medium-peak-black-zh.png",
+        "widget-medium-counted-used-silver-en.png",
+        "widget-medium-counted-used-silver-zh.png",
+        "widget-medium-counted-used-black-en.png",
+        "widget-medium-counted-used-black-zh.png"
       ],
       "verifier": null
     },
@@ -818,6 +830,18 @@
         "widget-states-kept-black-medium-zh-CN.png",
         "widget-states-kept-black-large-en-US.png",
         "widget-states-kept-black-large-zh-CN.png",
+        "widget-states-peak-silver-small-en-US.png",
+        "widget-states-peak-silver-small-zh-CN.png",
+        "widget-states-peak-silver-medium-en-US.png",
+        "widget-states-peak-silver-medium-zh-CN.png",
+        "widget-states-peak-silver-large-en-US.png",
+        "widget-states-peak-silver-large-zh-CN.png",
+        "widget-states-peak-black-small-en-US.png",
+        "widget-states-peak-black-small-zh-CN.png",
+        "widget-states-peak-black-medium-en-US.png",
+        "widget-states-peak-black-medium-zh-CN.png",
+        "widget-states-peak-black-large-en-US.png",
+        "widget-states-peak-black-large-zh-CN.png",
         "widget-states-empty-none-silver-small-en-US.png",
         "widget-states-empty-none-silver-small-zh-CN.png",
         "widget-states-empty-none-silver-medium-en-US.png",
@@ -1007,6 +1031,66 @@
         "card-states-empty-paused-black-en-US.png",
         "card-states-empty-paused-black-zh-CN.png",
         "states.json"
+      ],
+      "verifier": null
+    },
+    "3048-te-card-slide": {
+      "filter": "DesignCapture3048/testHostedDesignCapture3048CardSlide",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3048.swift"
+      ],
+      "swiftFlags": [],
+      "npmBuild": false,
+      "outputs": [
+        "card-slide-right-silver-en-US-1-open.png",
+        "card-slide-right-silver-en-US-2-just-changed.png",
+        "card-slide-right-silver-en-US-3-halfway.png",
+        "card-slide-right-silver-en-US-4-moved.png",
+        "card-slide-right-silver-zh-CN-1-open.png",
+        "card-slide-right-silver-zh-CN-2-just-changed.png",
+        "card-slide-right-silver-zh-CN-3-halfway.png",
+        "card-slide-right-silver-zh-CN-4-moved.png",
+        "card-slide-right-black-en-US-1-open.png",
+        "card-slide-right-black-en-US-2-just-changed.png",
+        "card-slide-right-black-en-US-3-halfway.png",
+        "card-slide-right-black-en-US-4-moved.png",
+        "card-slide-right-black-zh-CN-1-open.png",
+        "card-slide-right-black-zh-CN-2-just-changed.png",
+        "card-slide-right-black-zh-CN-3-halfway.png",
+        "card-slide-right-black-zh-CN-4-moved.png",
+        "card-slide-left-silver-en-US-1-open.png",
+        "card-slide-left-silver-en-US-2-just-changed.png",
+        "card-slide-left-silver-en-US-3-halfway.png",
+        "card-slide-left-silver-en-US-4-moved.png",
+        "card-slide-left-silver-zh-CN-1-open.png",
+        "card-slide-left-silver-zh-CN-2-just-changed.png",
+        "card-slide-left-silver-zh-CN-3-halfway.png",
+        "card-slide-left-silver-zh-CN-4-moved.png",
+        "card-slide-left-black-en-US-1-open.png",
+        "card-slide-left-black-en-US-2-just-changed.png",
+        "card-slide-left-black-en-US-3-halfway.png",
+        "card-slide-left-black-en-US-4-moved.png",
+        "card-slide-left-black-zh-CN-1-open.png",
+        "card-slide-left-black-zh-CN-2-just-changed.png",
+        "card-slide-left-black-zh-CN-3-halfway.png",
+        "card-slide-left-black-zh-CN-4-moved.png",
+        "card-slide-floating-silver-en-US-1-open.png",
+        "card-slide-floating-silver-en-US-2-just-changed.png",
+        "card-slide-floating-silver-en-US-3-halfway.png",
+        "card-slide-floating-silver-en-US-4-moved.png",
+        "card-slide-floating-silver-zh-CN-1-open.png",
+        "card-slide-floating-silver-zh-CN-2-just-changed.png",
+        "card-slide-floating-silver-zh-CN-3-halfway.png",
+        "card-slide-floating-silver-zh-CN-4-moved.png",
+        "card-slide-floating-black-en-US-1-open.png",
+        "card-slide-floating-black-en-US-2-just-changed.png",
+        "card-slide-floating-black-en-US-3-halfway.png",
+        "card-slide-floating-black-en-US-4-moved.png",
+        "card-slide-floating-black-zh-CN-1-open.png",
+        "card-slide-floating-black-zh-CN-2-just-changed.png",
+        "card-slide-floating-black-zh-CN-3-halfway.png",
+        "card-slide-floating-black-zh-CN-4-moved.png",
+        "frames.json"
       ],
       "verifier": null
     },

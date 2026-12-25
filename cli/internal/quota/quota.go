@@ -280,8 +280,12 @@ type Account struct {
 	sourceDetail string
 	// Expiry evidence for rows survives pruning and is internal to the report.
 	expiredQuotaReading bool
-	Harness             *Harness `json:"harness,omitempty"`
-	Windows             []Window `json:"windows"`
+	// signedInAs: the account a status-line reading names, as the saved-login reader keys it.
+	// standsFor: the profile whose retained login reading this one stands in for (#3232).
+	signedInAs claudeAccountKeys
+	standsFor  string
+	Harness    *Harness `json:"harness,omitempty"`
+	Windows    []Window `json:"windows"`
 	// RevisionWindows preserves the source facts behind clock-projected Windows.
 	// Snapshot revisions use these to remain stable when a reset hides a window.
 	RevisionWindows []Window `json:"-"`
@@ -455,7 +459,10 @@ type Paths struct {
 	// last woke, as reported to this process; zero when unknown. With the local agent activity they
 	// set the read rhythm (#3166, refresh_schedule.go).
 	LookedAt, WokeAt time.Time
-	eraseGuard       consent.EraseGuard // retry erasure fence, checked under the reader lock (macrevb-1218-5)
+	// NetworkReturnedAt: when the network last came back, as reported to this process; zero when
+	// unknown. It ends the wait after a network failure or a timeout (#3219, refresh_schedule.go).
+	NetworkReturnedAt time.Time
+	eraseGuard        consent.EraseGuard // retry erasure fence, checked under the reader lock (macrevb-1218-5)
 }
 
 // Read gathers every available source and evaluates it at now.

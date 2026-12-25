@@ -308,15 +308,8 @@ func codexOAuthRead(ctx context.Context, home string, now time.Time) (*rlRespons
 	if !r.loginCurrent() {
 		return nil, errCodexAccountChanged
 	}
-	main := whamUsageSnapshot(body, now, true)
-	if main == nil {
+	if r.RateLimitsByLimitID = codexUsageLimits(body, now); r.RateLimitsByLimitID == nil {
 		return r, codeError("schema_changed", "schema_changed")
-	}
-	r.RateLimitsByLimitID = map[string]*rlSnapshot{"codex": main}
-	for id, snap := range whamAdditional(body, now) {
-		if _, taken := r.RateLimitsByLimitID[id]; !taken {
-			r.RateLimitsByLimitID[id] = snap
-		}
 	}
 	// Reset cards (CodexBar CodexOAuthFetchStrategy.fetchResetCreditsIfRequested): a second request
 	// on the same host; its failure leaves the cards unknown and never fails the usage reading.
@@ -326,6 +319,22 @@ func codexOAuthRead(ctx context.Context, home string, now time.Time) (*rlRespons
 		return nil, err
 	}
 	return r, nil
+}
+
+// codexUsageLimits reads every pool of a wham/usage body, the main allowance (with plan and balance) and
+// the additional ones, keyed as the app-server keys rateLimitsByLimitId; nil when it has no main one.
+func codexUsageLimits(body []byte, now time.Time) map[string]*rlSnapshot {
+	main := whamUsageSnapshot(body, now, true)
+	if main == nil {
+		return nil
+	}
+	limits := map[string]*rlSnapshot{"codex": main}
+	for id, snap := range whamAdditional(body, now) {
+		if _, taken := limits[id]; !taken {
+			limits[id] = snap
+		}
+	}
+	return limits
 }
 
 // codexOAuthGet sends one GET with the saved sign-in (CodexBar CodexOAuthUsageFetcher fetchUsage and

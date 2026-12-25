@@ -20,6 +20,9 @@ type Name struct {
 type Reason struct {
 	Code Code `json:"code"`
 	Text Text `json:"text"`
+	// LastCause (lastCauseV1, #3001) is how the last read of a paused never_read row ended: the client
+	// keeps that cause's own words and button. Absent on every other row.
+	LastCause Code `json:"lastCause,omitempty" null:"forbidden"`
 }
 
 type NextStep struct {
@@ -135,6 +138,7 @@ type Account struct {
 	WidgetRefill *WidgetRefill `json:"widgetRefill,omitempty" null:"forbidden"`
 
 	expiredQuotaReading bool `json:"-"` // The builder discarded a quota value at its display deadline.
+	keepsPlace          bool `json:"-"` // The placeholder of a subscription that was read before and needs the user (D943).
 }
 
 // WidgetRefill identifies a confirmed new reading for one quota window. Consumers

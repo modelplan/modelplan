@@ -47,7 +47,10 @@ test('PA-10 keeps the last successful reading dated and never forecasts a failed
       await expect(lane.locator('.te-tape-retained')).toBeVisible();
       await expect(lane.locator('.te-tape-retained-reset')).toBeVisible();
 
-      Object.assign(account, { observedAt: null, valueState: 'none', windows: [] });
+      // D943: with no value left only a cause the user must act on keeps the place.
+      row.state = 'needs_action';
+      Object.assign(account, { route: 'unknown', observedAt: null, valueState: 'none', windows: [],
+        lastFailure: { code: 'login_expired', at: '2026-11-04T12:29:00Z' } });
       expect(await receive('display', { data })).toBe(true);
       await expect(screen).toContainText(/can't read/i);
       // With no last value the lane itself says so, in one line inside the strip.
@@ -117,7 +120,7 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) for 
       await page.getByRole('button', { name: locale === 'en' ? 'Quota' : '额度', exact: true }).click();
       await page.getByRole('button', { name: /Codex/ }).first().click();
       await expect(page.locator('.te-home-plan')).toHaveText(long);
-      await expect(page.locator('[data-role=te-screen]')).toContainText((locale === 'en' ? 'Last successful read ' : '上次成功 ') + when);
+      await expect(page.locator('[data-role=te-screen]')).toContainText((locale === 'en' ? 'last ok ' : '上次成功 ') + when);
 
       // Glance rows are as narrow.
       await page.goto('/?skin=te&form=glance&pageId=' + pageId);

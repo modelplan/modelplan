@@ -231,8 +231,15 @@ func pathThroughLink(path string) bool {
 // other chosen source takes precedence. Saved-login consent is off by default.
 // Discovery inspects only file metadata.
 func applyZCodeLogin(p *Paths, home string, state consent.State, mode string, configured bool) {
+	// #2986: a key the provider refused does not hide a sign-in that is allowed and can be read now. Without such
+	// a sign-in the key stays the route and its refusal the reason.
+	refused, claudeGivesWay := zaiRefusedKeys{}, false
+	if zcodeLoginReady(home, state, mode) {
+		refused = loadZaiRefusedKeys(p.Cache)
+		claudeGivesWay = zaiClaudeKeyGivesWay(*p, state, refused)
+	}
 	switch {
-	case configured:
+	case configured && !claudeGivesWay:
 		p.ZCodeLoginRoute = "configured_source"
 		return
 	case home == "":
@@ -259,24 +266,18 @@ func applyZCodeLogin(p *Paths, home string, state consent.State, mode string, co
 	// earlier ZCode must not hide the sign-in (G3-158).
 	keyAllowed := state.AllowsScope(consent.ScopeZaiAccountUsageAPIKey, mode)
 	staleProviderFile := false
-	// #2986: a key the provider refused does not hide a sign-in that is allowed and can be read now. Without such
-	// a sign-in the key stays the route and its refusal the reason.
-	refused := zaiRefusedKeys{}
-	if zcodeLoginReady(home, state, mode) {
-		refused = loadZaiRefusedKeys(p.Cache)
-	}
 	pasted := func() bool { return projectZaiManualKeyPresent(p.Cache) && !refused.pasted() }
 	if _, err := os.Lstat(ZCodeProviderConfig(home)); keyAllowed && !os.IsNotExist(err) {
 		g, granted := p.ReaderAccess.Grants["zai"]
 		if granted && g.ConfigSource != nil {
-			if g.ConfigSource.Tool != "zcode" || !zcodeProviderCachedKeyless(p.Cache, ZCodeProviderConfig(home)) && !refused.providerFile(ZCodeProviderConfig(home)) {
+			if !claudeGivesWay && (g.ConfigSource.Tool != "zcode" || !zcodeProviderCachedKeyless(p.Cache, ZCodeProviderConfig(home)) && !refused.providerFile(ZCodeProviderConfig(home))) {
 				p.ZCodeLoginRoute = "provider_key_route"
 				return
 			}
 			staleProviderFile = true
 		}
 	}
-	if g, granted := p.ReaderAccess.Grants["zai"]; keyAllowed && granted && g.ConfigSource != nil && !staleProviderFile {
+	if g, granted := p.ReaderAccess.Grants["zai"]; keyAllowed && granted && g.ConfigSource != nil && !staleProviderFile && !claudeGivesWay {
 		p.ZCodeLoginRoute = "configured_key_route"
 		return
 	}
@@ -284,7 +285,8 @@ func applyZCodeLogin(p *Paths, home string, state consent.State, mode string, co
 		p.ZCodeLoginRoute = "glm_decision"
 		return
 	}
-	if env := os.Getenv(nativeReaders["zai"].KeyEnv); keyAllowed && (env != "" && !refused.environment(env) || pasted()) {
+	// Beside a Claude Code choice the environment key is no route of its own.
+	if env := os.Getenv(nativeReaders["zai"].KeyEnv); keyAllowed && (env != "" && !refused.environment(env) && !claudeGivesWay || pasted()) {
 		p.ZCodeLoginRoute = "env_or_pasted_key"
 		return
 	}
@@ -540,7 +542,8 @@ func productionReaderContext(ctx context.Context, p Paths, provider string) cont
 		return WithAntigravityAccess(ctx, AntigravityAccess{Admission: captureFor(p, provider, false), CaptureAllowed: g.CaptureAllowed, Allowed: valid, LoginGeneration: generation, StillValid: g.StillValid, Publish: g.Publish})
 	case "zai":
 		zcodeRoute := g.ConfigSource != nil && (g.ConfigSource.Tool == "zcode" || g.ConfigSource.Tool == zcodeLoginTool)
-		ctx = WithZaiConfigAccess(ctx, ZaiConfigAccess{Admission: captureFor(p, provider, false), CaptureAllowed: g.CaptureAllowed, Allowed: valid, LoginGeneration: generation, StillValid: g.StillValid, Publish: g.Publish, RereadOnMove: zcodeRoute})
+		ctx = WithZaiConfigAccess(ctx, ZaiConfigAccess{Admission: captureFor(p, provider, false), CaptureAllowed: g.CaptureAllowed, Allowed: valid, LoginGeneration: generation, StillValid: g.StillValid, Publish: g.Publish, RereadOnMove: zcodeRoute,
+			SignedInAgain: zcodeSignedInAgain(p, loadZaiConfigState(p.Cache))})
 		if g.ConfigSource != nil {
 			ctx = context.WithValue(ctx, zaiConfigSourceKey{}, *g.ConfigSource)
 		}

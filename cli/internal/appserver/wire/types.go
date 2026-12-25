@@ -142,7 +142,8 @@ func ProjectWithEvents(value rows.Projection, events *[]rows.ResetEvent, enabled
 	refill := len(sourceEnabled) > 9 && sourceEnabled[9]
 	expiry := len(sourceEnabled) > 10 && sourceEnabled[10]     // windowExpiryV1 follows widgetRefillV1
 	localUsage := len(sourceEnabled) > 11 && sourceEnabled[11] // localUsageV1 follows windowExpiryV1
-	result := project(value, expose, members, today, api, deadlines, display, refill, expiry, localUsage)
+	lastCause := len(sourceEnabled) > 12 && sourceEnabled[12]  // lastCauseV1 follows localUsageV1
+	result := project(value, expose, members, today, api, deadlines, display, refill, expiry, localUsage, lastCause)
 	if len(sourceEnabled) > 4 && sourceEnabled[4] {
 		forecasts := ProjectForecasts(value, func(string) bool { return true }, time.Now())
 		result.Forecasts = &forecasts
@@ -191,7 +192,7 @@ func ProjectResetEventLinks(events []rows.ResetEvent, enabled bool) []rows.Reset
 }
 
 func Project(value rows.Projection) RowsProjection {
-	return project(value, false, false, false, false, false, false, false, false, false)
+	return project(value, false, false, false, false, false, false, false, false, false, false)
 }
 
 // project removes the additive fields a client did not negotiate. Without apiAccountsV1 (D544) an API
@@ -200,10 +201,11 @@ func Project(value rows.Projection) RowsProjection {
 // per-wallet display deadlines and next-change instants are removed, for the same reason. Without
 // quotaDisplayV1 (Q2) the rows and accounts lose their display object. Without windowExpiryV1 a one-time grant
 // loses its expiry and reads as a window with no known reset, never as one that resets on that date.
-// Without localUsageV1 a row loses its local usage state.
-func project(value rows.Projection, expose, members, today, api, deadlines, display, refill, expiry, localUsage bool) RowsProjection {
+// Without localUsageV1 a row loses its local usage state. Without lastCauseV1 a paused row loses the
+// code of its last cause; its sentence still names it.
+func project(value rows.Projection, expose, members, today, api, deadlines, display, refill, expiry, localUsage, lastCause bool) RowsProjection {
 	result := RowsProjection{RowsVersion: value.RowsVersion, Rows: append([]rows.Row{}, value.Rows...), RowsSummary: value.RowsSummary}
-	if expose && members && today && api && deadlines && display && refill && expiry && localUsage {
+	if expose && members && today && api && deadlines && display && refill && expiry && localUsage && lastCause {
 		return result
 	}
 	for i := range result.Rows {
@@ -215,6 +217,9 @@ func project(value rows.Projection, expose, members, today, api, deadlines, disp
 		}
 		if !localUsage {
 			result.Rows[i].LocalUsage = ""
+		}
+		if !lastCause {
+			result.Rows[i].Reason.LastCause = ""
 		}
 		result.Rows[i].Accounts = append([]rows.Account{}, result.Rows[i].Accounts...)
 		for j := range result.Rows[i].Accounts {
@@ -313,6 +318,14 @@ type ConsentGrantParams struct {
 	Deny             []string                  `json:"deny"`
 	Forget           []string                  `json:"forget,omitempty" null:"coalesced"`
 	Keychain         map[string]KeychainChoice `json:"keychain,omitempty" null:"coalesced"`
+	// Partial (partialGrantV1) saves every tool that can be admitted; the receipt names the others.
+	Partial bool `json:"partial,omitempty" null:"coalesced"`
+}
+
+// ConsentRefusal is one tool whose allowed scopes a partial grant did not save.
+type ConsentRefusal struct {
+	Tool   string `json:"tool" schema:"pattern=^[a-z0-9_-]+$,maxLength=64"`
+	Reason string `json:"reason" schema:"pattern=^(unknown_tool|unknown_scope|reader_unavailable|policy_pending|keychain_not_supported)$"`
 }
 
 // ConsentReceipt's response envelope carries the transaction's committed
@@ -324,6 +337,8 @@ type ConsentReceipt struct {
 	CommittedGeneration *uint64     `json:"committedGeneration" null:"coalesced"`
 	CleanupPending      []string    `json:"cleanupPending,omitempty" null:"coalesced"`
 	Code                ReceiptCode `json:"code"`
+	// Refused is set only for a partial grant. With nothing left to save, Committed is false and Code is "rejected".
+	Refused []ConsentRefusal `json:"refused,omitempty" null:"coalesced"`
 }
 
 type CredentialRequest struct {

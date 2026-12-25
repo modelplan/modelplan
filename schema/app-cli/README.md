@@ -419,6 +419,11 @@ reader's own codes (`stale`, `partial`, `not_detected`, `not_supported_yet`,
 from the ledgers. The cockpit's `history.providerHistory` carries the same code
 from the same function. Without the capability the field is removed.
 
+`lastCauseV1` (#3001) adds optional `lastCause` on the `reason` of a paused
+`never_read` row: the reason code of the last failed read. `reason.text` already
+names it in words; the code lets a client keep that cause's own button and
+diagnosis. Without the capability the field is removed.
+
 `surfaces/query` (P2-31, P2-34; capability `surfacesV1`) returns the finished
 content of the two native forms, the Glance and the widget: rows in the shared
 order, numbers, marks, the conclusion, what VoiceOver says, all in both
@@ -439,8 +444,13 @@ rounded up, in `detail`. With `at`, the instant the Deck's time strip previews,
 the widget's return times count from it (a limit the trusted forecast has run out
 by then is used up, a reset one is back) and the reply repeats `at`. While
 there is no engine to ask, the client draws `WireOfflineSurfaces`.
+The `label` of a widget tile is the decided word of
+`desktop/tests/shared/states/widget.json`.
 Scenes: `surfaces/scenes.json`, written by `go test ./internal/surfaces -args
--update-surfaces`. Which scene shows each row of the Glance state table, and what the
+-update-surfaces`. Its `noticeScenes` are the states of the Settings
+notifications section: the macOS permission (`authorized`, `notDetermined`,
+`denied`), the user's switch, and the notice policy the app sends in that state.
+Which scene shows each row of the Glance state table, and what the
 engine still lacks there, is in `desktop/tests/shared/glance-scenes.json`;
 `go test ./internal/surfaces` holds the two together.
 

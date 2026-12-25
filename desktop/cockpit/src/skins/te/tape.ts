@@ -8,7 +8,7 @@ import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { CockpitRange } from '../../range.js';
 import { providerCatalogue } from '../../../generated/providers.js';
 import type { WireCockpitData, WireText } from '../../../generated/wire.js';
-import { lapsesAt, planWide, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
+import { lapsesAt, lastReadFailed, planWide, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
 
 export const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -192,8 +192,10 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       to === undefined ? (kind === 'reset' && !compactName ? ` data-tape-event="${from}"` : '') :
         ` data-tape-right="${100 - parseFloat(x(to))}%"`}></span>`;
   const announcements = withoutConfirmedAnnouncements(data.details?.resetEvents ?? []);
+  // D943: also when the user need not act, so that Go's verdict is "old" and not "failed".
+  const readFailed = (row: QuotaRow) => row.failed || row.stale && lastReadFailed(row.account);
   // #2988: a window with no value draws no strip beside ones that have one. After a failed read its lane says why.
-  const valued = selected?.failed ? [] : selected?.windows.filter(window => window.remaining !== null) ?? [];
+  const valued = selected && readFailed(selected) ? [] : selected?.windows.filter(window => window.remaining !== null) ?? [];
   const drawable = valued.length ? valued : selected?.windows;
   const selectedWindows = compactName ? drawable?.slice(0, 3) :
     drawable?.filter(window => !month || (window.wire.durationSeconds ?? Infinity) >= DAY / 1000);
@@ -273,8 +275,8 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     const shown = month && selected && !selectedWindows?.length ? row.windows : laneWindows;
     const lastValue = shown.some(window => window.remaining !== null) ||
       (row.account?.kind === 'api' && typeof row.account.credits?.balance === 'number');
-    const unread = row.failed && !row.consent && !lastValue;
-    const retained = !row.consent && (row.failed ? lastValue : row.stale || (!windows.length && laneWindows.some(window => window.stale)));
+    const failedRead = readFailed(row), unread = failedRead && !row.consent && !lastValue;
+    const retained = !row.consent && (failedRead ? lastValue : row.stale || (!windows.length && laneWindows.some(window => window.stale)));
     // The approved design hatches today and seven days only: on thirty days a peak window is too narrow to read.
     // A peak is published, not read: the lane keeps it while it draws availability and on the grey band of an old or failed reading.
     const hatched = range !== '30d' && row.account && (retained || compactCurrent && row.display.readingUsable && row.windows.some(window => window.remaining !== null));
@@ -331,7 +333,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     const cannotRead = escapeHTML(teCopy[locale].cannotRead);
     // The Deck's published marks stay on a failed lane, as they did before it was retained.
     const track = unread ? `<span class="te-tape-unread" data-tip="${escapeHTML(label + ' · ')}${cannotRead}${escapeHTML(unknown)}">${cannotRead}</span>` :
-      retained ? item('retained', label + ' · ' + review('tapeNoReading') + unknown, now, end) + peaks + retainedResets + (compactName || row.failed ? marks : '') :
+      retained ? item('retained', label + ' · ' + review('tapeNoReading') + unknown, now, end) + peaks + retainedResets + (compactName || failedRead ? marks : '') :
       monthBands + bands + peaks + gapBand + resets + marks + backText;
     return `<div class="te-tape-lane" data-role="tape-lane" role="group" aria-label="${spoken}"${missingRules ? ` title="${spoken}" data-tip="${spoken}"` : ''}>${nameHTML(label)}
       <div class="te-tape-track">${track}</div></div>`;

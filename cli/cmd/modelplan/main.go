@@ -271,7 +271,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	force := fs.Bool("force", false, "sync: ignore the 10-minute check interval")
 	background := fs.Bool("background", false, "sync: detach and return immediately")
 	quiet := fs.Bool("quiet", false, "sync: print nothing on success")
-	scheduled := fs.Bool("scheduled", false, "sync/connections refresh: scheduled background refresh")
+	scheduled := fs.Bool("scheduled", false, "sync/connections/quota --refresh-account: scheduled background refresh")
 	harness := fs.String("harness", "claude-code", "statusline: which harness feeds stdin")
 	modelFlag := fs.String("model", "", "statusline: model id when stdin has none")
 	effortFlag := fs.String("effort", "", "statusline: current effort when the harness knows it")
@@ -507,7 +507,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			refreshed = &quota.AccountRefresh{Source: "codex", Status: "not_allowed"}
 			if consent.Allowed("codex", consent.Runtime) {
 				home, _ := os.UserHomeDir()
-				refreshed = quota.RefreshAccountNowDiscover(context.Background(), st.Dir, home, time.Now())
+				ctx := context.Background()
+				if *scheduled {
+					ctx = quota.WithScheduledRefresh(ctx) // #3001: a paused Codex stays paused
+				}
+				refreshed = quota.RefreshAccountNowDiscover(ctx, st.Dir, home, time.Now())
 				if *quiet {
 					return 0
 				}
@@ -855,7 +859,7 @@ func statuslineInput(in quota.StatuslineInput, stdout io.Writer, style render.St
 	}
 	if harness == "claude-code" && (preview || consent.Allowed("claude", consent.Local)) {
 		// A custom endpoint (GLM through Z.ai) decides which model an id means and which plan pays.
-		in.Endpoint = digest.Endpoint(os.Getenv("ANTHROPIC_BASE_URL"))
+		in.Endpoint, in.RanOn = digest.Endpoint(os.Getenv("ANTHROPIC_BASE_URL")), quota.ClaudeProcessEndpoint()
 		if !preview && consent.Allowed("claude", consent.Local) {
 			_ = quota.RecordClaudeCode(st.Dir, in, now)
 		}
@@ -868,7 +872,7 @@ func statuslineInput(in quota.StatuslineInput, stdout io.Writer, style render.St
 			// write is done. Do not wrap it in LocalWrite: that takes the reader lock again and the write
 			// is dropped as busy (macrevb-1583-1).
 			_ = history.Observe(st.Dir, quota.Report{Accounts: []quota.Account{a}}, now)
-			_ = speed.ObserveClaude(st.Dir, in.TranscriptPath, true, speed.Ingest{Labels: projectLabels(), Subscription: quota.ClaudeSubscription(st.Dir)}, now)
+			_ = speed.ObserveClaude(st.Dir, in.TranscriptPath, true, speed.Ingest{Labels: projectLabels(), Subscription: quota.ClaudeSubscription(st.Dir), Endpoint: quota.ClaudeReadEndpoint(st.Dir, in.TranscriptPath)}, now)
 		}
 		quota.Evaluate(&a, now)
 		acct = &a
@@ -1117,7 +1121,7 @@ func adviseHookAt(stdin io.Reader, stdout io.Writer, style render.Style, st *sto
 		case harness == "claude-code":
 			if consent.Allowed("claude", consent.Local) {
 				_ = consent.LocalWrite("claude", func() error {
-					return speed.ObserveClaude(st.Dir, in.TranscriptPath, false, speed.Ingest{Labels: projectLabels(), Subscription: quota.ClaudeSubscription(st.Dir)}, now)
+					return speed.ObserveClaude(st.Dir, in.TranscriptPath, false, speed.Ingest{Labels: projectLabels(), Subscription: quota.ClaudeSubscription(st.Dir), Endpoint: quota.ClaudeReadEndpoint(st.Dir, in.TranscriptPath)}, now)
 				})
 			}
 		default:
@@ -1380,7 +1384,7 @@ func spendHook(stdout io.Writer, style render.Style, st *store.Store, harness, s
 func refreshAccountLater(st *store.Store) {
 	now := time.Now()
 	if consent.Allowed("codex", consent.Runtime) && quota.AccountDue(st.Dir, now) {
-		_ = startDetached("quota", "--refresh-account", "--quiet")
+		_ = startDetached("quota", "--refresh-account", "--quiet", "--scheduled")
 	}
 	refreshCodexBarLater(st, now)
 }
@@ -1621,6 +1625,11 @@ func observeLive(st *store.Store, codexHome string, refs func() map[string]strin
 			confined := speed.ConfinedLogs(logs, claude, codexHome)
 			if len(logs) > 0 && len(confined) == 0 {
 				return errNoConfinedLogs
+			}
+			for i := range confined {
+				if confined[i].Source == "claude-code" {
+					confined[i].Endpoint = quota.ClaudeSessionEndpoint(st.Dir, speed.ClaudeSessionLog(confined[i]))
+				}
 			}
 			beforeObserveOpen("live")
 			return speed.ObserveLive(st.Dir, confined, labels, refs(), now)

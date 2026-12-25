@@ -29,8 +29,6 @@ export const ALLOW = Object.freeze({
   "train.yml:native": TRAIN_WHY,
   "train.yml:native-headless": TRAIN_WHY,
   "train.yml:nongui-pool": "Selects the non-GUI runner for the post-merge train; the merge queue stays hosted",
-  "train.yml:gui-inventory": "Reads the live runner list for gui-pool in the post-merge train; no merge-queue gate depends on it",
-  "train.yml:gui-pool": "Selects the GUI runner for the post-merge train; no merge-queue gate depends on it",
   "train.yml:perf": TRAIN_WHY,
   "train.yml:perf-hosted": TRAIN_WHY,
   "train.yml:hosted-mac-checks-v2": TRAIN_WHY,
@@ -114,8 +112,11 @@ export function triggers(text) {
   if (pi >= 0) {
     const sub = [];
     for (const l of body.slice(pi + 1)) { if (/^ {2}\S/.test(l)) break; sub.push(l); }
-    const br = sub.find((l) => /^ {4}branches:/.test(l));
-    pushMain = br ? /\bmain\b/.test(br) : !sub.some((l) => /^ {4}tags:/.test(l));
+    const at = sub.findIndex((l) => /^ {4}branches:/.test(l));
+    // The list may be inline or one item per line; a wildcard counts as main.
+    const rest = at < 0 ? [] : sub.slice(at + 1), end = rest.findIndex((l) => /^ {0,4}[^ #-]/.test(l));
+    const br = at < 0 ? null : [sub[at], ...rest.slice(0, end < 0 ? rest.length : end)].join("\n");
+    pushMain = br ? /\bmain\b|\*/.test(br) : !sub.some((l) => /^ {4}tags:/.test(l));
   }
   return { events, pushMain };
 }
@@ -284,7 +285,8 @@ test("scope steps: watched and producer policy diffs run, unwatched diffs skip, 
   const scopedProducers = new Set(Object.keys(resultNames).filter((path) => ![".github/workflows/ci.yml", ".github/workflows/repo-checks.yml"].includes(path)));
   for (const f of readdirSync(dir).filter((n) => n.endsWith(".yml"))) {
     const text = readFileSync(join(dir, f), "utf8");
-    const qp = queuePaths(text), paths = pushPaths(text);
+    // #3336: u11-cockpit has no push list; one of its watched paths stands in, so its scope step is still run.
+    const qp = queuePaths(text), paths = f === "u11-cockpit.yml" ? ["desktop/cockpit/**"] : pushPaths(text);
     if (!qp || !paths.length) continue;
     const repo = mkdtempSync(join(tmpdir(), "scope-"));
     sh(repo, "git", "init", "-q"); sh(repo, "git", "config", "user.email", "t@example.com"); sh(repo, "git", "config", "user.name", "t");
@@ -401,15 +403,15 @@ function legRuns(leg, event, { train = "on", ref = `modelplan/modelplan/${leg.wo
   return evalIf(expr, event) !== false;
 }
 const table = HOSTED_MAC_LEGS.filter((l) => !l.keepsPush);
-test("#2540: the full main train graph requests four hosted Macs with no headless owner slot", () => {
+test("#2540, #3250: a normal main train requests six hosted Macs with no headless owner slot, an owner_gui train four", () => {
   const train = jobs(readFileSync(join(dir, "train.yml"), "utf8"));
-  const count = (inventory) => {
+  const count = (inventory, ownerGui = false) => {
   const starts = [];
   const visit = (graph, prefix = "") => {
     for (const [key, job] of graph) {
       const name = prefix + key;
       if (key === "fallback") continue; // only after a confirmed acquisition miss
-      const condition = (job.ifExpr ?? "true").replaceAll("vars.MAIN_TRAIN", "'on'").replaceAll("vars.MAC_POOL_INVENTORY", `'${inventory}'`).replaceAll("github.workflow_ref", `'${TRAIN_REF}'`);
+      const condition = (job.ifExpr ?? "true").replaceAll("vars.MAIN_TRAIN", "'on'").replaceAll("vars.MAC_POOL_INVENTORY", `'${inventory}'`).replaceAll("github.workflow_ref", `'${TRAIN_REF}'`).replaceAll("inputs.owner_gui", `'${ownerGui ? "yes" : ""}' == 'yes'`);
       if (evalIf(condition, "push") === false) continue;
       if (/^    runs-on: macos-/m.test(job.text)) starts.push(name);
       const called = /^    uses: \.\/(\.github\/workflows\/[^\n]+)$/m.exec(job.text);
@@ -418,8 +420,11 @@ test("#2540: the full main train graph requests four hosted Macs with no headles
       // macos-latest for native-headless when its owner reservation is absent.
       if (/^    uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@/m.test(job.text) &&
           /^      task: (?:native-headless|u11-native)$/m.test(job.text)) starts.push(name);
-      // #2507: both GUI legs use the owner GUI Mac unless the switch is on and that pool is unavailable.
-      if (/ 'native' \|\| 'native-hosted-gui' \}\}$/m.test(job.text) && evalIf(/^      os: (.+) && 'macos-latest' \|\| 'macos-15' \}\}$/m.exec(job.text)[1].replaceAll("vars.MAC_POOL_INVENTORY", `'${inventory}'`), "push") !== true) starts.push(name);
+      // #3250: the native leg takes a hosted Mac unless the run was dispatched with owner_gui.
+      if (/ 'native' \|\| 'native-hosted-gui' \}\}$/m.test(job.text)) {
+        assert.match(job.text, /^      os: \$\{\{ inputs\.owner_gui && 'macos-latest' \|\| 'macos-15' \}\}$/m);
+        if (!ownerGui) starts.push(name);
+      }
     }
   };
   visit(train);
@@ -427,8 +432,10 @@ test("#2540: the full main train graph requests four hosted Macs with no headles
   };
   const four = ["hosted-mac-checks-v2", "hosted-mac-evidence-v3",
     "hosted-u11-native / native", "native-headless"].sort();
-  assert.deepEqual(count("off"), four, "the switch is off: the owner GUI Mac runs native and perf");
-  assert.deepEqual(count("on"), [...four, "native", "perf-hosted"].sort(), "at most two more, while the switch is on and the GUI pool is unavailable");
+  for (const inventory of ["", "off", "on"]) {
+    assert.deepEqual(count(inventory), [...four, "native", "perf-hosted"].sort(), "a normal train never asks for the owner GUI Mac: " + inventory);
+    assert.deepEqual(count(inventory, true), four, "owner_gui: the owner GUI Mac runs native and perf: " + inventory);
+  }
 });
 
 test("#1477: the legs that keep their push are named, and only the helper producer does", () => {
@@ -519,4 +526,52 @@ test("D523: a group without mac-scope paths does not schedule claude-code-macos,
   // The queue scope must match the list that gates the PR run.
   const prScope = /grep -qzE '(\^\(claude-code\/[^']*)'/.exec(ci)[1];
   assert.equal(scope.replace(/^\^/, "").replace(/\$\)$/, ")"), prScope.replace(/^\^/, "").replace(/\$\)$/, ")"));
+});
+
+// ---- #3336: a merge group tests exactly the commit that lands, so a push run of the same workflow repeats it ----
+// Every workflow the group runs (ci.yml and what it calls) that still starts on a push to main, with why.
+const OPEN = "to be decided in #3336";
+export const PUSH_KEPT = Object.freeze({
+  "ci.yml": "train-cadence.yml starts a main train from its green push run (#2804)",
+  "desktop.yml": OPEN,
+  "dock-host-port.yml": OPEN,
+  "macos-distribution.yml": OPEN,
+  "official-dock.yml": OPEN,
+  "official-visuals.yml": OPEN,
+  "repo-checks.yml": OPEN,
+  "transport-fuzz.yml": OPEN,
+  "u10-candidate.yml": OPEN,
+  "u11-native.yml": OPEN,
+  "u11a-aggregate.yml": OPEN,
+  "u14-engine-drive.yml": OPEN,
+  "u14-harness.yml": OPEN,
+  "u14-macos.yml": OPEN,
+  "u4-swift-wire.yml": OPEN,
+  "u4b-engine-client.yml": OPEN,
+  "u6-engine-store-core.yml": OPEN,
+  "u7-credential-agent.yml": OPEN,
+  "u7-helper-producer.yml": "supplies the pinned credential helper, and the pin needs a wholly green run (hosted.mjs keepsPush)",
+  "verification-pointer-helper.yml": OPEN,
+});
+
+// read: file name -> workflow text.
+export function pushInGroup(read) {
+  const called = [...read("ci.yml").matchAll(/^ {4}uses: \.\/\.github\/workflows\/([\w-]+\.yml)\s*$/gm)].map((m) => m[1]);
+  return ["ci.yml", ...new Set(called)].filter((f) => triggers(read(f)).pushMain).sort();
+}
+
+test("a workflow the merge group runs through ci.yml has no push trigger to main without a listed reason (#3336)", () => {
+  const found = pushInGroup((f) => readFileSync(join(dir, f), "utf8"));
+  assert.deepEqual(found, Object.keys(PUSH_KEPT).sort(), "add the reason to PUSH_KEPT, or drop the trigger or the stale entry");
+  for (const [file, why] of Object.entries(PUSH_KEPT)) assert.ok(why.trim() && !why.includes("\n"), `${file}: one line of reason`);
+});
+
+test("the push guard sees every spelling of a push to main in a called workflow", () => {
+  const ci = "name: ci\non:\n  merge_group:\njobs:\n  x:\n    uses: ./.github/workflows/x.yml\n";
+  const found = (on) => pushInGroup((f) => (f === "ci.yml" ? ci : `name: x\n${on}jobs:\n`));
+  for (const on of ["on: push\n", "on: [push, workflow_call]\n", "on:\n  push:\n", "on:\n  push:\n    branches: [main]\n",
+    "on:\n  push:\n    branches:\n      - main\n", "on:\n  push:\n    branches:\n    - release\n    - main\n",
+    "on:\n  push:\n    branches: ['**']\n", "on:\n  push:\n    paths: [a]\n"]) assert.deepEqual(found(on), ["x.yml"], on);
+  for (const on of ["on:\n  workflow_call:\n", "on:\n  push:\n    tags: [v1]\n", "on:\n  push:\n    branches:\n      - release\n"])
+    assert.deepEqual(found(on), [], on);
 });

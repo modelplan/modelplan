@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
-// TE prototype vs build diff (D766 step 1). Renders the same named states in the approved reference (fidelity/snapshot/source.json, in the
+// TE prototype vs build diff (D766 step 1). Renders the same named states in the pinned prototype (fidelity/snapshot/source.json, in the
 // material it opens with, d26) and in the built TE cockpit
 // (WebKit, silver and black, one language), compares per named part (a) element boxes and computed styles, (b) the same
 // styles under hover / press / focus / selected, (c) a pixel diff per state, and writes a markdown report with a verdict.
 //   node desktop/cockpit/tools/te-proto-diff.mjs [--proto <directory or file>] [--out <dir>] [--lang zh|en] [--themes silver,black]
 //                                                [--states a,b] [--no-build] [--strict] [--dsf 1|2] [--trace]
 // Exit: 0 report written (--strict: also needs ZERO-DIFF or EXPLAINED), 1 unexplained diffs under --strict or a render error,
-// 3 prototype page not found (skip). Only the approved reference is read (fidelity/snapshot/source.json). Docs: desktop/cockpit/README.md.
+// 3 prototype page not found (skip). Only the pinned prototype is read (fidelity/snapshot/source.json). Docs: desktop/cockpit/README.md.
 import { webkit } from '../node_modules/playwright-core/index.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -25,7 +25,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const cockpit = resolve(here, '..');
 const arg = (name, fallback) => { const i = process.argv.indexOf('--' + name); return i >= 0 ? process.argv[i + 1] : fallback; };
 const flag = (name) => process.argv.includes('--' + name);
-// Only the approved reference is compared (#2640): found in --proto or $TE_PROTO_DIR, hash checked.
+// Only the pinned prototype is compared (#2640), as evidence, not the measure: found in --proto or $TE_PROTO_DIR, hash checked.
 const FOUND = resolvePrototype(readReference(), arg('proto', process.env[DIR_ENV]));
 const PROTO = FOUND.path;
 const LANG = arg('lang', 'zh');

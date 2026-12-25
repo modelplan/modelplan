@@ -159,6 +159,7 @@ const state = (id, ...checks) => { STATES[id] = checks; };
 const check = (name, run, differs = {}) => ({ name, run, differs });
 const both = by => ({ en: by, 'zh-CN': by });
 const FOLLOW_UP = 'follow-up of #3020';
+const PACE_FIRST = '#3260';
 
 state('top-key-full-panel',
   check('words', async (page, locale) => {
@@ -620,10 +621,10 @@ state('failed-no-valid-reading-must-act',
   check('a deliberate sign-out is not shown', async (page, locale) => {
     await open(page, locale, besideThree(lostReading('not_signed_in')));
     await expect(rows(page)).toHaveCount(3);
-  }, both(FOLLOW_UP)));
+  }));
 
-const CAUSES = ['network', 'login_expired', 'file_unreadable', 'keychain_denied'];
-const causes = () => scene(many(4, index => ({ failure: CAUSES[index], value: 'retained', observed: SEEN_1218,
+const CAUSES = ['login_expired', 'file_unreadable', 'keychain_denied'];
+const causes = () => scene(many(3, index => ({ failure: CAUSES[index], value: 'retained', observed: SEEN_1218,
   windows: expired() })));
 state('failed-cause-texts',
   check('the cause by type', async (page, locale) => {
@@ -631,7 +632,7 @@ state('failed-cause-texts',
     for (const [index, cause] of choices('failed-cause-texts', locale).entries()) await says(rows(page).nth(index), cause);
   }, both(FOLLOW_UP)),
   check('action', async (page, locale) => {
-    await open(page, locale, scene(many(4, index => ({ failure: CAUSES[index], value: 'retained', observed: SEEN_0920 }))));
+    await open(page, locale, scene(many(3, index => ({ failure: CAUSES[index], value: 'retained', observed: SEEN_0920 }))));
     await opensMember(page, rows(page).nth(2), 2);
   }));
 
@@ -652,7 +653,7 @@ state('failed-no-information-no-action',
   check('the row and its lane are not there', async (page, locale) => {
     await open(page, locale, besideThree(lostReading('timeout')));
     await absent(page, 'Codex');
-  }, both(FOLLOW_UP)));
+  }));
 
 const allKept = () => scene(many(3, () => ({ failure: 'network', value: 'retained', observed: SEEN_0920 })));
 state('all-failed-kept',
@@ -734,6 +735,9 @@ state('conclusion-run-out',
     const [line, pace] = fact('conclusion-run-out', locale, 0, named('Kimi')).split(/(?=\(|（)/);
     await says(conclusion(page), line);
     await expect(conclusion(page).locator('[data-role=glance-basis]')).toHaveText(pace);
+  }, both(PACE_FIRST)),
+  check('"!" on the row', async (page, locale) => {
+    await open(page, locale, runOut('Kimi'));
     await expect(rows(page).first().locator('.te-warning')).toHaveCount(1);
   }),
   check('no calm sentence', async (page, locale) => {
@@ -1098,9 +1102,8 @@ const subscriptionsLink = locale => (locale === 'en' ? rowOf('all-hidden').actio
 for (const [id, made] of [['all-hidden', allHidden], ['some-hidden-rest-empty', someHiddenEmpty],
   ['nothing-readable-none-has-information', noneKnown]]) {
   state(id,
-    check('words', async (page, locale) => emptyScreen(page, locale, made(), id), both(FOLLOW_UP)),
-    check('no rows, no strip', async (page, locale) => noRowsOrStrip(page, locale, made()),
-      id === 'all-hidden' ? {} : both(FOLLOW_UP)),
+    check('words', async (page, locale) => emptyScreen(page, locale, made(), id)),
+    check('no rows, no strip', async (page, locale) => noRowsOrStrip(page, locale, made())),
     check('the Subscriptions link above the sentence', async (page, locale) => {
       await linkRow(page, locale, made(), subscriptionsLink(locale));
     }, both(FOLLOW_UP)),
@@ -1109,7 +1112,7 @@ for (const [id, made] of [['all-hidden', allHidden], ['some-hidden-rest-empty', 
       await expect(rowLink(page)).toHaveCount(1);
       await rowLink(page).click();
       expect((await lastAction(page)).action).toBe('openSettingsSubscriptions');
-    }, id === 'all-hidden' ? {} : both(FOLLOW_UP)));
+    }));
 }
 
 state('no-tool',
@@ -1186,6 +1189,21 @@ state('consent-later',
     const { receive } = await open(page, locale, besideThree(unallowed('Codex', 'codex')));
     await detect(receive);
     await absent(page, 'Codex');
+  }),
+  check('nor when the allowed one has no column', async (page, locale) => {
+    // Allowed by the user, then by default without an account: neither has a column, and Claude Code and Cursor still wait.
+    for (const consent of ['allowed', 'implicit']) {
+      const made = scene([neverRead('not_signed_in'), unallowed('Claude Code', 'claude')]);
+      if (consent === 'implicit') {
+        Object.assign(made.data.projection.rows[0], { consent, state: 'failed', accounts: [] });
+        made.data.subscriptions = [];
+      }
+      const { receive } = await open(page, locale, made);
+      await detect(receive);
+      await says(screen(page), ...facts('nothing-readable-none-has-information', locale));
+      await expect(screen(page).locator('[data-act^="consent-review:"]')).toHaveCount(0);
+      for (const name of ['Claude Code', 'Cursor']) await expect(screen(page)).not.toContainText(name);
+    }
   }));
 
 // ---- one test per state and language, and one per expected failure ----

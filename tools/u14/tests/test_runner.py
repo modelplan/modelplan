@@ -212,7 +212,9 @@ def valid_admission_observation():
                           'at': '2100-01-01T00:00:00Z'},
             'afterCli': {'scope': 'minimax.account_usage.api_key', 'disabledReason': 'cooldown',
                          'at': '2100-01-01T00:00:00Z'},
-            'nextAttemptAt': '2100-01-01T00:00:00Z', 'requestsBefore': 2, 'requestsAfter': 2,
+            'attemptAt': '2099-12-31T23:55:00Z', 'serverUntil': None,
+            'nextAttemptAt': '2100-01-01T00:05:00Z' if status == '404' else '2100-01-01T00:25:00Z',
+            'requestsBefore': 2, 'requestsAfter': 2,
             'budgetBeforeSha256': 'b' * 64, 'budgetAfterSha256': 'b' * 64}
             for status in ('404', '401', '403')},
     }
@@ -412,11 +414,32 @@ class RealBinaryTests(unittest.TestCase):
                        lambda b: b['afterCli'].pop('disabledReason'),
                        lambda b: b.update(requestsAfter=3),
                        lambda b: b.update(budgetAfterSha256='c' * 64),
-                       lambda b: b.update(nextAttemptAt='2101-01-01T00:00:00Z')]:
+                       lambda b: b.update(nextAttemptAt='2101-01-01T00:00:00Z'),
+                       lambda b: b.update(nextAttemptAt='2100-01-01T00:00:00Z')]:
+            for status in ('404', '401', '403'):
+                observation = valid_admission_observation()
+                mutate(observation['sharedRefreshBudget'][status])
+                with self.subTest(status=status), self.assertRaises(EngineFailure):
+                    evaluate_admission(observation)
+
+    def test_requested_refresh_waits_exactly_for_the_floor_or_retry_after(self):
+        # #3219: a manual refresh waits only for the five-minute floor or Retry-After.
+        for at, server, code in [
+                ('2099-12-31T23:59:59Z', None, 'shared-budget-deadline-bypassed'),
+                ('2100-01-01T00:25:00Z', None, 'shared-budget-requested-refresh-held'),
+                ('2100-01-01T00:00:00Z', '2100-01-01T00:10:00Z', 'shared-budget-deadline-bypassed'),
+                ('2100-01-01T00:10:00Z', '2100-01-01T00:10:00Z', None),
+                ('2100-01-01T00:00:00Z', '2099-12-31T23:56:00Z', None)]:
             observation = valid_admission_observation()
-            mutate(observation['sharedRefreshBudget']['404'])
-            with self.assertRaises(EngineFailure):
-                evaluate_admission(observation)
+            budget = observation['sharedRefreshBudget']['401']
+            budget['serverUntil'] = server
+            budget['beforeCli']['at'] = budget['afterCli']['at'] = at
+            with self.subTest(at=at, server=server):
+                if code is None:
+                    self.assertEqual(evaluate_admission(observation)['outcome'], 'pass')
+                else:
+                    with self.assertRaisesRegex(EngineFailure, code):
+                        evaluate_admission(observation)
 
     def test_invalid_run_selection_and_in_checkout_output_are_rejected_before_creation(self):
         output = Path(self.work.name) / 'rejected'

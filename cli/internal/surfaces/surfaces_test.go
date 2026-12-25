@@ -45,6 +45,7 @@ type sub struct {
 	consent    rows.Consent // default allowed
 	unread     bool         // allowed, never read
 	never      bool         // every attempt failed: nothing was ever read
+	before     bool         // the engine's record says it was read on this Mac before, which keeps its place (D943)
 	ref        string
 	key        bool // read with a pasted API key
 }
@@ -64,6 +65,14 @@ func month(left float64, reset time.Duration) rows.WindowInput {
 func mcp(left float64, reset time.Duration) rows.WindowInput {
 	w := month(left, reset)
 	w.Limit = "MCP"
+	return w
+}
+func full(w rows.WindowInput) rows.WindowInput {
+	w.Forecast = &rows.WindowForecast{Pace: "full", Basis: "recent-rate"}
+	return w
+}
+func noReset(w rows.WindowInput) rows.WindowInput {
+	w.ResetsAt = nil
 	return w
 }
 func runsOut(w rows.WindowInput, after time.Duration) rows.WindowInput {
@@ -138,6 +147,12 @@ func project(subs ...sub) rows.Projection {
 		}
 		input.Profiles = append(input.Profiles, profile)
 		input.Accounts = append(input.Accounts, account)
+		if s.before {
+			if input.Established == nil {
+				input.Established = map[string]rows.Established{}
+			}
+			input.Established[s.tool] = rows.Established{SubscriptionRefs: []string{ref}, ReadAt: map[string]time.Time{ref: *observed}}
+		}
 	}
 	return rows.Build(input)
 }
@@ -195,6 +210,8 @@ type scene struct {
 	input       []sub
 	readersOff  bool
 	peaks       []wire.CockpitPeak
+	// Basis is what the scene's percentages count, when not what is left.
+	Basis wire.SurfaceBasis `json:"basis,omitempty"`
 }
 
 // scenes are the prototype's Glance and widget states (D26 7.6, 8, 14; D880).
@@ -219,6 +236,10 @@ func scenes() []scene {
 	out = append(out,
 		scene{Name: "months", input: []sub{cursorLow, {tool: "grok", plan: "supergrok", windows: []rows.WindowInput{month(0, 12*day)}}}},
 		scene{Name: "week_and_month", input: []sub{claudeOK, kimiMonth, cursorLow}},
+		// States of the widget's table that no scene above holds (#2971).
+		scene{Name: "paid_use", input: []sub{claudeOK, {tool: "cursor", plan: "pro", windows: []rows.WindowInput{full(week(0, 140*hour))}}}},
+		// The same widget with percentages counted as used: the numbers turn, the bar and the tick do not.
+		scene{Name: "counted_used", Basis: wire.SurfaceBasisUsed, input: []sub{claudeOK, zcodeRisk, gravity, codexOut}},
 		scene{Name: "mcp", input: []sub{codexOK, {tool: "zai", plan: "pro", windows: []rows.WindowInput{five(80, 3*hour), week(40, 3*day), mcp(5, 9*day)}}}},
 	)
 	out = append(out, tableScenes()...)
@@ -231,6 +252,9 @@ func scenes() []scene {
 			in.Params.Order = append([]string{}, out[i].Order...)
 			in.Params.Hidden = append([]string{}, out[i].Hidden...)
 			in.ResetEvents, in.Peaks = out[i].ResetEvents, out[i].peaks
+			if out[i].Basis != "" {
+				in.Params.Basis = out[i].Basis
+			}
 		})
 	}
 	return out
@@ -242,7 +266,7 @@ func TestAKeptReadingAfterATimeoutIsNotCalledCalm(t *testing.T) {
 		windows: []rows.WindowInput{five(75, 4*hour), week(55, 5*day)}}
 	broken := claudeOK
 	broken.failed = string(rows.CodeNetwork)
-	const cannot, early = "Nothing can be read right now", "Too early to tell if it lasts"
+	const cannot, early = "Nothing can be read now", "Too early to tell if it lasts"
 	for _, c := range []struct {
 		name, en, note string
 		subs           []sub
@@ -256,9 +280,8 @@ func TestAKeptReadingAfterATimeoutIsNotCalledCalm(t *testing.T) {
 	} {
 		p := project(c.subs...)
 		got := at(p, now).Glance
-		waits := slices.ContainsFunc(c.subs, func(s sub) bool { return s.consent == rows.ConsentUnset })
-		if waits != slices.ContainsFunc(got.Rows, func(r wire.SurfaceRow) bool { return r.RowID == "codex" }) {
-			t.Fatalf("%s: the fixture does not list the waiting one: %+v", c.name, got.Rows)
+		if slices.ContainsFunc(got.Rows, func(r wire.SurfaceRow) bool { return r.RowID == "codex" }) {
+			t.Fatalf("%s: a tool without permission is only in Settings (D943): %+v", c.name, got.Rows)
 		}
 		zcode := slices.IndexFunc(got.Rows, func(r wire.SurfaceRow) bool { return r.RowID == "zai" })
 		if zcode < 0 || got.Rows[zcode].Plan.EN != "failed 10:19" {
@@ -270,9 +293,37 @@ func TestAKeptReadingAfterATimeoutIsNotCalledCalm(t *testing.T) {
 	}
 }
 
+// noticeScene is one state of the Settings notifications section: what macOS says about permission,
+// the user's switch, and the policy the app sends the engine in that state.
+type noticeScene struct {
+	Name       string                     `json:"name"`
+	Permission string                     `json:"permission"`
+	On         bool                       `json:"on"`
+	Policy     wire.DesktopNoticeSettings `json:"policy"`
+}
+
+// noticeScenes crosses the three permission states with the switch. The switch alone sets Enabled:
+// permission is a Mac fact the engine never sees. v1 asks for no forecast, expiry or stale notice.
+func noticeScenes() []noticeScene {
+	var out []noticeScene
+	for _, permission := range []struct{ name, state string }{
+		{"allowed", "authorized"}, {"not_asked", "notDetermined"}, {"denied", "denied"},
+	} {
+		for _, on := range []bool{true, false} {
+			name := permission.name + "_off"
+			if on {
+				name = permission.name + "_on"
+			}
+			out = append(out, noticeScene{Name: name, Permission: permission.state, On: on,
+				Policy: wire.DesktopNoticeSettings{Enabled: on, HiddenSubscriptions: []string{}}})
+		}
+	}
+	return out
+}
+
 // The golden file is what the native drawing and the web page are held to, in both languages.
 func TestScenesMatchTheGoldenFile(t *testing.T) {
-	got, err := json.MarshalIndent(map[string]any{"version": 1, "now": now, "timeZone": "Asia/Shanghai", "scenes": scenes()}, "", "  ")
+	got, err := json.MarshalIndent(map[string]any{"version": 1, "now": now, "timeZone": "Asia/Shanghai", "scenes": scenes(), "noticeScenes": noticeScenes()}, "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,7 +361,8 @@ func TestD826EveryRowHasOneMarkOfItsForm(t *testing.T) {
 			if row.Mark == wire.SurfaceMarkWarning {
 				t.Errorf("%s: the widget wrote \"!\" on %s", s.Name, row.Name.EN)
 			}
-			if row.Mark == wire.SurfaceMarkQuestion && (row.Value != rows.Text{} || row.Bar != nil || row.RunningUntil != nil) {
+			// tile-failed-must-act-no-reading of the widget table: where no reading still holds, a dash stands under the "?".
+			if row.Mark == wire.SurfaceMarkQuestion && (row.Value != rows.Text{} && row.Value != same("—") || row.Bar != nil || row.RunningUntil != nil) {
 				t.Errorf("%s: a failed tile shows more than \"?\": %+v", s.Name, row)
 			}
 		}
@@ -341,7 +393,7 @@ func TestConclusionFollowsTheFrozenOrder(t *testing.T) {
 		{"nothing changes", "现在还看不出会不会提前用完", "", []sub{claudeOK, gravity}},
 		{"only a wallet is left", "额度都用完了 · 按量可用：DeepSeek API", "最早 Cursor 12天22时后恢复", []sub{spent("cursor", month(0, 310*hour)), wallet}},
 		{"nothing usable, back after the range", "Cursor 12月28日 08:30 恢复", "", []sub{spent("cursor", month(0, 310*hour)), spent("codex", week(0, 340*hour))}},
-		{"waiting", "还没读 · Codex 等你同意", "点它那一行看要读什么", []sub{{tool: "codex", consent: rows.ConsentUnset}}},
+		{"a first run, no permission given yet", "还没读 · Codex 等你同意", "点它那一行看要读什么", []sub{{tool: "codex", consent: rows.ConsentUnset}}},
 		{"one granted, its first read running", "正在读取额度…", "读取服务重启时会自动重试", []sub{{tool: "codex", unread: true}, {tool: "zai", consent: rows.ConsentUnset}}},
 	} {
 		got := at(project(c.subs...), now).Glance
@@ -732,7 +784,7 @@ func TestPreferencesChooseAndNameTheRows(t *testing.T) {
 		{"a good reading now counts as seen", "Claude Code,Codex,Antigravity", p, func(p *wire.SurfacesQueryParams) { p.Seen = &[]string{} }},
 		{"a first read beside a subscription has no slot (D76)", "Codex", project(codexOK, sub{tool: "claude", unread: true}), func(*wire.SurfacesQueryParams) {}},
 		{"a refused tool is not listed", "Codex", project(codexOK, sub{tool: "claude", consent: rows.ConsentDenied}), func(*wire.SurfacesQueryParams) {}},
-		{"a found sign-in waits beside the others", "Claude Code,Codex", project(codexOK, sub{tool: "claude", consent: rows.ConsentUnset}), func(*wire.SurfacesQueryParams) {}},
+		{"a tool without permission is in Settings only (D943)", "Codex", project(codexOK, sub{tool: "claude", consent: rows.ConsentUnset}), func(*wire.SurfacesQueryParams) {}},
 	} {
 		if got := list(at(c.in, now, func(in *Input) { c.change(&in.Params) })); got != c.want {
 			t.Errorf("%s: %s, want %s", c.name, got, c.want)
@@ -742,11 +794,31 @@ func TestPreferencesChooseAndNameTheRows(t *testing.T) {
 
 func TestUsedBasisCountsUp(t *testing.T) {
 	s := at(project(codexOut, claudeOK), now, func(in *Input) { in.Params.Basis = wire.SurfaceBasisUsed })
-	if row := s.Glance.Rows[0]; row.Value.ZH != "38" || row.Bar.Lit != 5 {
+	if row := s.Glance.Rows[0]; row.Value.ZH != "38" || row.Bar.Lit != 8 {
 		t.Errorf("claude: %+v %+v", row.Value, row.Bar)
 	}
 	if row := s.Glance.Rows[1]; row.Value.ZH != "100" || row.Unit.ZH != "%" || row.Detail.ZH != "1天2时后恢复" {
 		t.Errorf("codex: %+v", row)
+	}
+}
+
+// #2971: the bar and its tick mean one thing whatever the numbers count: what is left, and the time left.
+func TestTheBarAndTickShowWhatIsLeftInBothBases(t *testing.T) {
+	p := project(claudeOK, zcodeRisk, gravity, codexOut, cursorLow)
+	left := at(p, now)
+	used := at(p, now, func(in *Input) { in.Params.Basis = wire.SurfaceBasisUsed })
+	for _, pair := range [][2]wire.Surface{{left.Widget, used.Widget}, {left.Glance, used.Glance}} {
+		for i, row := range pair[0].Rows {
+			other := pair[1].Rows[i]
+			if !reflect.DeepEqual(row.Bar, other.Bar) || !reflect.DeepEqual(row.SecondBar, other.SecondBar) {
+				t.Errorf("%s: bar %+v %v, counted as used %+v %v", row.MemberID, row.Bar, row.SecondBar, other.Bar, other.SecondBar)
+			}
+			for j, cell := range []*wire.SurfaceCell{row.Short, row.Long} {
+				if twin := []*wire.SurfaceCell{other.Short, other.Long}[j]; cell != nil && !reflect.DeepEqual(cell.Bar, twin.Bar) {
+					t.Errorf("%s: column %d bar %+v, counted as used %+v", row.MemberID, j, cell.Bar, twin.Bar)
+				}
+			}
+		}
 	}
 }
 
@@ -785,18 +857,18 @@ func TestP234WidgetAndGlanceWords(t *testing.T) {
 		sub    sub
 		zh, en [2]string // label, labelLong
 	}{
-		{"week, whole days round up", one(week(60, 4*day+3*hour)), [2]string{"周余", "周 5天"}, [2]string{"wk", "wk 5d"}},
-		{"five hours, whole hours round up", one(five(50, 2*hour+10*time.Minute)), [2]string{"5时余", "5时 3时"}, [2]string{"5h", "5h 3h"}},
-		{"exact hours stay", one(five(50, 3*hour)), [2]string{"5时余", "5时 3时"}, [2]string{"5h", "5h 3h"}},
-		{"below one hour, minutes", one(five(10, m(44)+30*time.Second)), [2]string{"5时余", "5时 45分"}, [2]string{"5h", "5h 45m"}},
-		{"59 minutes", one(five(10, m(59))), [2]string{"5时余", "5时 59分"}, [2]string{"5h", "5h 59m"}},
-		{"60 minutes carry into one hour", one(five(10, m(59)+30*time.Second)), [2]string{"5时余", "5时 1时"}, [2]string{"5h", "5h 1h"}},
-		{"one hour exactly", one(five(10, hour)), [2]string{"5时余", "5时 1时"}, [2]string{"5h", "5h 1h"}},
-		{"23 hours", one(week(10, 23*hour)), [2]string{"周余", "周 23时"}, [2]string{"wk", "wk 23h"}},
-		{"24 hours carry into one day", one(week(10, 23*hour+30*time.Minute)), [2]string{"周余", "周 1天"}, [2]string{"wk", "wk 1d"}},
-		{"24 hours exactly", one(week(10, 24*hour)), [2]string{"周余", "周 1天"}, [2]string{"wk", "wk 1d"}},
-		{"25 hours is two days", one(week(10, 25*hour)), [2]string{"周余", "周 2天"}, [2]string{"wk", "wk 2d"}},
-		{"month", one(month(40, 12*day)), [2]string{"月余", "月 12天"}, [2]string{"mo", "mo 12d"}},
+		{"week, whole days round up", one(week(60, 4*day+3*hour)), [2]string{"周", "周 5天"}, [2]string{"wk", "wk 5d"}},
+		{"five hours, whole hours round up", one(five(50, 2*hour+10*time.Minute)), [2]string{"5时", "5时 3时"}, [2]string{"5h", "5h 3h"}},
+		{"exact hours stay", one(five(50, 3*hour)), [2]string{"5时", "5时 3时"}, [2]string{"5h", "5h 3h"}},
+		{"below one hour, minutes", one(five(10, m(44)+30*time.Second)), [2]string{"5时", "5时 45分"}, [2]string{"5h", "5h 45m"}},
+		{"59 minutes", one(five(10, m(59))), [2]string{"5时", "5时 59分"}, [2]string{"5h", "5h 59m"}},
+		{"60 minutes carry into one hour", one(five(10, m(59)+30*time.Second)), [2]string{"5时", "5时 1时"}, [2]string{"5h", "5h 1h"}},
+		{"one hour exactly", one(five(10, hour)), [2]string{"5时", "5时 1时"}, [2]string{"5h", "5h 1h"}},
+		{"23 hours", one(week(10, 23*hour)), [2]string{"周", "周 23时"}, [2]string{"wk", "wk 23h"}},
+		{"24 hours carry into one day", one(week(10, 23*hour+30*time.Minute)), [2]string{"周", "周 1天"}, [2]string{"wk", "wk 1d"}},
+		{"24 hours exactly", one(week(10, 24*hour)), [2]string{"周", "周 1天"}, [2]string{"wk", "wk 1d"}},
+		{"25 hours is two days", one(week(10, 25*hour)), [2]string{"周", "周 2天"}, [2]string{"wk", "wk 2d"}},
+		{"month", one(month(40, 12*day)), [2]string{"月", "月 12天"}, [2]string{"mo", "mo 12d"}},
 		{"used up", one(week(0, 26*hour)), [2]string{"恢复", "周 恢复"}, [2]string{"back", "wk back"}},
 	} {
 		row := widget(c.sub)
@@ -805,21 +877,30 @@ func TestP234WidgetAndGlanceWords(t *testing.T) {
 		}
 	}
 
-	// Pay as you go: two decimals on the tile; "left" only for a real balance; the widget never says "balance".
+	// Pay as you go: two decimals on the tile; the word "Balance" only for a real balance.
 	for balance, want := range map[float64]string{18.46: "$18.46", 18.4: "$18.40", 5: "$5.00", 99.999: "$99.99", 123.9: "$123", 2500: "$2k"} {
 		b := balance
 		row := widget(sub{tool: "deepseek", balance: &b})
-		if row.Value.ZH != want || row.Label.ZH != "余额" || row.Label.EN != "left" || row.LabelLong.EN != "left" || strings.Contains(row.Label.EN+row.LabelLong.EN, "balance") {
+		if row.Value.ZH != want || row.Label.ZH != "余额" || row.Label.EN != "Balance" || row.LabelLong != row.Label {
 			t.Errorf("%v: %q %+v", balance, want, row)
 		}
 	}
-	// An API account without a balance has no number to name: no "left" and no "balance".
-	if row := widget(sub{tool: "deepseek"}); strings.Contains(row.Label.ZH+row.Label.EN, "余额") || strings.Contains(row.Label.EN, "left") {
+	// An API account without a balance has no number to name and no "Balance".
+	if row := widget(sub{tool: "deepseek"}); strings.Contains(row.Label.ZH+row.Label.EN, "余额") || strings.Contains(row.Label.EN, "Balance") {
 		t.Errorf("no balance: %+v", row)
 	}
 	// The Glance: the plan side says pay as you go, the value side says balance, never both twice.
 	if row := at(project(wallet), now).Glance.Rows[0]; row.Plan.ZH != "按量付费" || row.Plan.EN != "Pay as you go" || row.Detail.ZH != "余额" || row.Detail.EN != "balance" || row.Value.ZH != "$18.46" {
 		t.Errorf("glance payg: %+v", row)
+	}
+
+	// #2088: the words before a grant and without a subscription. tile-no-consent of the widget table (D943): a tool that
+	// waits for permission has no cell, so the add tile is all there is.
+	if tiles := at(project(sub{tool: "codex", consent: rows.ConsentUnset}), now).Widget.Rows; len(tiles) != 1 || tiles[0].Kind != wire.SurfaceRowAdd {
+		t.Errorf("a tool without permission: %+v", tiles)
+	}
+	if row := at(project(), now).Widget.Rows[0]; row.Kind != wire.SurfaceRowAdd || row.Label != text("接入", "Add") || row.LabelLong != row.Label {
+		t.Errorf("add tile: %+v", row)
 	}
 
 	// Reading: no caption on the tile, the spoken text stays.
@@ -1015,5 +1096,29 @@ func TestAnExpiredRowIsSpokenAsOutOfDate(t *testing.T) {
 		if len(c.list) == 0 || c.list[0].Spoken != c.want {
 			t.Errorf("%s rows = %+v, want the first spoken %+v", name, c.list, c.want)
 		}
+	}
+}
+
+// consent-first-run of the Glance state table: while no tool is allowed, the sign-ins that were found have a row that
+// waits for permission. The widget has no tile for them, and in every other state they are in Settings only (D943).
+func TestTheFirstRunListsTheSignInsThatWaitForPermission(t *testing.T) {
+	unset := func(tool string) sub { return sub{tool: tool, consent: rows.ConsentUnset} }
+	first := at(project(unset("codex"), unset("zai"), sub{tool: "claude", consent: rows.ConsentDenied}), now)
+	ids := []string{}
+	for _, row := range first.Glance.Rows {
+		ids = append(ids, row.MemberID)
+		if row.Plan != text("等你同意 · 在完整面板里看要读什么", "waiting for consent · open the Deck to see what is read") || row.Value != text("还没读", "not read yet") {
+			t.Errorf("waiting row: %+v", row)
+		}
+	}
+	if want := []string{"consent:codex", "consent:zai"}; !slices.Equal(ids, want) || first.Glance.State != wire.SurfaceConsent {
+		t.Errorf("Glance: %v %s, want %v: the refused tool has no row", ids, first.Glance.State, want)
+	}
+	if rows := first.Widget.Rows; first.Widget.State != wire.SurfaceEmpty || len(rows) != 1 || rows[0].Kind != wire.SurfaceRowAdd {
+		t.Errorf("widget: %s %+v", first.Widget.State, rows)
+	}
+	allowed := at(project(unset("codex"), claudeOK), now).Glance.Rows
+	if len(allowed) != 1 || allowed[0].RowID != "claude" {
+		t.Errorf("once a tool is allowed, the others have no row: %+v", allowed)
 	}
 }

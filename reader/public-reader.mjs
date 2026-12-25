@@ -1243,6 +1243,30 @@ var outputThroughputSchema = z8.object({
 }).strict().refine(
   (r) => r.status === "available" === (r.value !== null) && r.history.every((h) => h.configurationId === r.configurationId)
 );
+// The source's v3 speed is another measure, not a new value of the median above: a mean over a five-day
+// window of each request's full duration, so it includes the time to first token and reasoning tokens.
+// It has its own field, statistic and history records; neither schema accepts the other's.
+var SPEED_V3_FIELD = "performance_v3.mean_output_tokens_per_second";
+var SPEED_V3_STATISTIC = "source-reported-end-to-end-mean";
+var throughputV3RecordSchema = z8.object({
+  ...aaThroughputRecordSchema.shape,
+  field: z8.literal(SPEED_V3_FIELD),
+  statistic: z8.literal(SPEED_V3_STATISTIC),
+  windowDays: z8.literal(5)
+}).strict().refine(
+  (r) => r.status === "available" === (r.value !== null) && Date.parse(r.firstObservedAt) <= Date.parse(r.observedAt)
+);
+var outputThroughputV3Schema = z8.object({
+  ...outputThroughputSchema.shape,
+  channel: z8.literal("api"),
+  statistic: z8.literal(SPEED_V3_STATISTIC),
+  windowDays: z8.literal(5),
+  tokenBasis: z8.literal("output-including-reasoning"),
+  sourceField: z8.literal(SPEED_V3_FIELD),
+  history: z8.array(throughputV3RecordSchema).max(SPEED_POLICY.maximumChangesPerConfiguration)
+}).strict().refine(
+  (r) => r.status === "available" === (r.value !== null) && r.history.every((h) => h.configurationId === r.configurationId)
+);
 var speedClaimSchema = z8.object({
   id,
   modelIds: z8.array(id).min(1).max(30),
@@ -1625,6 +1649,7 @@ var record = z11.record(z11.string(), z11.unknown());
 var indexMetric = z11.object({
   methodId: z11.literal("unified-v03-estimator-0.1.0-internal"),
   outputThroughput: outputThroughputSchema.optional(),
+  outputThroughputV3: outputThroughputV3Schema.optional(),
   speedDiagnostics: z11.object({
     taskTimeQuantile: finite.min(0).max(1).nullable(),
     throughputQuantile: finite.min(0).max(1).nullable(),
@@ -1798,6 +1823,9 @@ var indexMetric = z11.object({
     })
   )
 }).passthrough().superRefine((v, ctx) => {
+  // speedDiagnostics compares medians, so beside a v3 value it needs a median of its own.
+  if (v.outputThroughputV3 && v.outputThroughput?.status !== "available" && v.speedDiagnostics && (v.speedDiagnostics.throughputQuantile !== null || v.speedDiagnostics.throughputVsMedian !== null))
+    ctx.addIssue({ code: "custom", message: "speed_v3_in_median_diagnostics" });
   if (v.expenseUsdPerTask === void 0 && v.expenseUsdEvidence === void 0)
     return;
   const usd = v.expenseUsdPerTask, ev = v.expenseUsdEvidence;
@@ -2600,5 +2628,6 @@ export {
   encodePublicComponent,
   encodePublicJSON,
   publicContentHash,
+  validateComponent,
   verifyClientDigest
 };

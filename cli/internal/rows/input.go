@@ -28,20 +28,20 @@ type Input struct {
 	DeclaredPlanIDs   []string          `json:"-"`
 	DeclaredPlanNames map[string]string `json:"-"` // explicit labels by declaration ID
 	KeychainBlocks    []KeychainBlock   `json:"-"`
-	// Proven membership can outlive ZCode's windows, account identity, and detection.
-	ZaiSubscriptionEstablished bool `json:"-"`
-	// Established (b8-owner-61, after Pulse AppSettings+Accounts.shownAccounts): per tool, the last
-	// verified subscription of an established membership that is not proven to belong to another
-	// account. A row that keeps its ring with no reading carries it, so the cockpit and the widget
-	// keep the member they showed before. Keyed by canonical tool id.
+	// Established (D943; b8-owner-61, after Pulse AppSettings+Accounts.shownAccounts): the tools that
+	// were read before on this Mac, keyed by canonical tool id. An entry is the proof; it can outlive
+	// the windows, the account identity and the detection. A row that keeps its place while the user must
+	// act carries the entry's references, so every surface keeps the members it showed before.
 	Established map[string]Established `json:"-"`
 }
 
 // Established is the identity an established subscription keeps while it has no reading.
 type Established struct {
-	// SubscriptionRef is the last verified reference; nil when the route keeps none (ZCode's
-	// sign-in, D369) or the reading it named may belong to another account.
-	SubscriptionRef *string
+	// SubscriptionRefs are the last verified references; empty when the route keeps none or the
+	// reading may belong to another account.
+	SubscriptionRefs []string
+	// ReadAt is when each was last read successfully, by its reference; "" is a subscription without one.
+	ReadAt map[string]time.Time
 }
 
 // ActivityInput is admitted session provenance, not a provider-level working flag.
@@ -64,6 +64,8 @@ type CatalogueEntry struct {
 	Status       string
 	// InstalledLater: detected now, and absent when this Mac's engine first looked (D238).
 	InstalledLater bool
+	// NeverRead: no read of this tool ever succeeded and its automatic reading is paused (#3001).
+	NeverRead bool
 }
 
 // ConsentRecord includes persisted allow/deny decisions and computed implicit

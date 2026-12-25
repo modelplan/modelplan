@@ -270,8 +270,8 @@
 
 ## 23. conclusion-run-out
 
-- 中文字样：{名称} 周额约 周五 15:30 用完（按当前速度）
-- 英文字样：{name} weekly runs out ~Fri 15:30 (at current pace)
+- 中文字样：按当前速度，{名称} 每周额度约 周五 15:30 用完
+- 英文字样：At this pace, {name} weekly runs out ~Fri 15:30
 - 情形：A fresh window runs out before its reset
 - 要看到："!" on the cell; line with name, window, time, basis; comes first (D926)
 - 操作：Name opens the Deck on it

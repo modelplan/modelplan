@@ -7,7 +7,7 @@ import { teGlanceWords } from '../../strings/te/quota.js';
 import { providerMarkFile } from '../../provider-marks.js';
 import { brand } from './brand.js';
 import type { TEForm } from './index.js';
-import type { ModelKey, QuotaRow } from './quota.js';
+import { lastReadFailed, type ModelKey, type QuotaRow } from './quota.js';
 import type { TE } from './state.js';
 
 export type PageId = 'quota' | 'usage' | 'where' | 'models';
@@ -96,12 +96,12 @@ export function readAt(c: TE, observed: number, now: number): string {
 
 /** #2592: a kept reading whose last read failed. Go draws it as old, so it keeps its numbers and its lane, and its status
  * says it could not be read. A failed verdict is not one: it draws no grey numbers. */
-export const keptAfterFailure = (row: QuotaRow) => !row.failed && row.stale && (row.account?.lastFailure?.code ?? 'ok') !== 'ok';
+export const keptAfterFailure = (row: QuotaRow) => !row.failed && row.stale && lastReadFailed(row.account);
 
-/** #2592: nothing listed can be read, and at least one still shows its kept numbers, so the list is no calm one. A row that
- * waits for consent is read by nobody and does not count. */
+/** #2592, #2990: the last read of everything listed failed, so the list is no calm one and draws no conclusion from its kept
+ * numbers. A row that waits for consent is read by nobody and does not count. */
 export const nothingReadable = (rows: readonly QuotaRow[]) =>
-  rows.some(keptAfterFailure) && rows.every(row => row.consent || row.failed || keptAfterFailure(row));
+  rows.some(row => !row.consent) && rows.every(row => row.consent || row.failed || keptAfterFailure(row));
 
 /** A row in an All list is narrow: a failed reading takes the short words there, so its time or day is not cut off. */
 export function observe(c: TE, row: QuotaRow, now: number, narrow = false): string {

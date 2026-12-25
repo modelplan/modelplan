@@ -2,7 +2,7 @@
 import AppKit
 import Metal
 import XCTest
-import ModelPlanSettings
+@testable import ModelPlanSettings
 import ModelPlanShell
 import ModelPlanCockpitWeb
 import ModelPlanTEShell
@@ -38,6 +38,78 @@ import ModelPlanWire
         XCTAssertTrue(kinds.first?.contains("Rocker") == true, "\(kinds)")
         XCTAssertTrue(section.page.controls.contains { $0 is NSPopUpButton })
         XCTAssertGreaterThan(section.page.contentHeight, 200)
+    }
+
+    /// #3151: the former window's "First run…" button and hidden-icon notice.
+    func testGeneralKeepsFirstRunAndTheHiddenIconNotice() async throws {
+        let editor = try await editor()
+        try await editor.commit(SettingsB21Edit.language(.english))
+        var intents = [SettingsHostIntent]()
+        editor.onHostRequest = { intents.append($0.intent) }
+        var context = editor.context
+        context.capabilities.firstRunPreviewAvailable = true
+        context.statusItemNotice = SettingsText("The menu bar icon may be hidden.", "菜单栏图标可能被挡住。")
+        editor.update(context: context)
+        let section = TEGeneralSection(editor: editor, finish: .silver)
+        section.page.frame = NSRect(x: 0, y: 0, width: 456, height: 400)
+        section.page.layoutSubtreeIfNeeded()
+        func button(_ label: String) -> NSButton? {
+            section.page.controls.compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == label }
+        }
+        let firstRun = try XCTUnwrap(button("First run…"))
+        XCTAssertEqual(firstRun.title, "Open…", "the row already says First run")
+        XCTAssertTrue(firstRun.isEnabled)
+        _ = firstRun.sendAction(firstRun.action, to: firstRun.target)
+        XCTAssertEqual(intents, [.previewFirstRun])
+        let dismiss = try XCTUnwrap(button("Dismiss"))
+        _ = dismiss.sendAction(dismiss.action, to: dismiss.target)
+        XCTAssertTrue(editor.statusItemNoticeDismissed)
+        XCTAssertNil(button("Dismiss"), "the notice leaves the page")
+    }
+
+    /// #3151: after an export the About row offers the file, as the former window did (#2997).
+    func testAboutOffersToShowTheExportedDiagnostics() async throws {
+        let editor = try await editor()
+        try await editor.commit(SettingsB21Edit.language(.english))
+        var intents = [SettingsHostIntent]()
+        editor.onHostRequest = { intents.append($0.intent) }
+        var context = editor.context
+        context.capabilities.diagnosticsExportAvailable = true
+        editor.update(context: context)
+        let section = TEAboutSection(editor: editor, finish: .silver)
+        section.page.frame = NSRect(x: 0, y: 0, width: 456, height: 400)
+        func show() -> NSButton? {
+            section.page.controls.compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == "Show in Finder" }
+        }
+        XCTAssertNil(show())
+        context.diagnosticsExportFile = URL(fileURLWithPath: "/synthetic/Exports/ModelPlan-diagnostics.zip")
+        editor.update(context: context)
+        let key = try XCTUnwrap(show())
+        _ = key.sendAction(key.action, to: key.target)
+        XCTAssertEqual(intents, [.showExportedDiagnostics])
+    }
+
+    /// #3151 (G3-69): outside the Applications folder the page still offers the former row's "Show how".
+    func testLoginOutsideApplicationsShowsHow() async throws {
+        let editor = try await editor()
+        try await editor.commit(SettingsB21Edit.language(.english))
+        var context = editor.context
+        context.capabilities.login = .unavailable
+        context.capabilities.loginNotInApplications = true
+        editor.update(context: context)
+        let section = TEGeneralSection(editor: editor, finish: .silver)
+        section.page.frame = NSRect(x: 0, y: 0, width: 456, height: 400)
+        func show() -> NSButton? {
+            section.page.controls.compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == "Show how" }
+        }
+        func words(in view: NSView) -> [String] {
+            (view as? NSTextField).map { [$0.stringValue] } ?? view.subviews.flatMap(words)
+        }
+        let key = try XCTUnwrap(show())
+        XCTAssertTrue(key.isEnabled)
+        _ = key.sendAction(key.action, to: key.target)
+        section.page.layoutSubtreeIfNeeded()
+        XCTAssertTrue(words(in: section.page).contains(SettingsLoginGuidance.howTo.english), "\(words(in: section.page))")
     }
 
     func testRockerAndLanguageChangesAreSavedAtOnce() async throws {
@@ -459,6 +531,21 @@ import ModelPlanWire
         }
     }
 
+    /// #3001: a connection that closed gave no cause, so Diagnostics does not say the service exited: not on a paused row,
+    /// not on an unpaused one, and not in the recent refreshes, which word their reason the same way.
+    func testDiagnosticsStatesNoCauseItDoesNotKnow() {
+        let paused = SettingsSubscription(id: "cursor", name: .init("Cursor", "Cursor"), source: .unavailable,
+                                          causeCode: "never_read", tool: "cursor", lastCauseCode: "closed")
+        let unpaused = SettingsSubscription(id: "cursor", name: .init("Cursor", "Cursor"), source: .unavailable,
+                                            causeCode: "closed", tool: "cursor")
+        for reader in [paused, unpaused] {
+            XCTAssertEqual(TEDiagnosticsSection.state(reader, hidden: false, language: .chinese), "读不到 · 原因未知")
+            XCTAssertEqual(TEDiagnosticsSection.state(reader, hidden: false, language: .english), "Can't read · Unknown reason")
+        }
+        XCTAssertEqual(TEDiagnosticsSection.shortReason("closed", tool: "", text: TESettingsText(english: false)), "原因未知")
+        XCTAssertEqual(TEDiagnosticsSection.shortReason("closed", tool: "", text: TESettingsText(english: true)), "Unknown reason")
+    }
+
     /// Every word the reader table can draw fits its own column in both languages, so no cell is cut with "…".
     func testDiagnosticsReaderWordsFitTheirColumns() {
         let original = TEWindowFrame.latinFont
@@ -592,16 +679,27 @@ import ModelPlanWire
         XCTAssertTrue(labels.contains { $0.contains("Kimi") && $0.contains(day) }, "\(labels)")
     }
 
-    func testSubscriptionsPageCountsOneSubscriptionInTheSingular() async throws {
+    func testSubscriptionsPageHeadsMySubscriptionsWithTheManagerKeyAndNoCount() async throws {
         let editor = try await editor()
         try await editor.commit(SettingsB21Edit.language(.english))
-        let section = TESubscriptionsSection(editor: editor, finish: .silver, consent: nil, manage: { _ in })
+        var opened: [String?] = []
+        let section = TESubscriptionsSection(editor: editor, finish: .silver, consent: nil, manage: { opened.append($0) })
         var context = editor.context
-        for (ids, note) in [(["codex"], "1 subscription · 0 hidden"), (["codex", "kimi"], "2 subscriptions · 0 hidden")] {
-            context.subscriptions = ids.map { .init(id: $0, name: .init($0, $0), source: .fresh, tool: $0) }
-            editor.update(context: context)
-            XCTAssertTrue(shown(section).contains(note), "\(shown(section))")
-        }
+        context.subscriptions = ["codex", "kimi"].map { .init(id: $0, name: .init($0, $0), source: .fresh, tool: $0) }
+        editor.update(context: context)
+        let words = shown(section)
+        XCTAssertFalse(words.contains { $0.contains("hidden") }, "no count: \(words)")
+        XCTAssertFalse(words.contains("SUBSCRIPTIONS"), "no section of its own: \(words)")
+        let labels = section.page.subviews.compactMap { $0 as? NSTextField }
+        let title = try XCTUnwrap(labels.first { $0.stringValue == "MY SUBSCRIPTIONS" })
+        let tools = try XCTUnwrap(labels.first { $0.stringValue == "Tools found on this Mac" })
+        let key = try XCTUnwrap(section.page.subviews.compactMap { $0 as? NSButton }.first { $0.title == "Manage Subscriptions…" })
+        XCTAssertEqual(key.frame.midY, title.frame.midY, accuracy: 1.5, "on the header line")
+        XCTAssertEqual(key.frame.maxX, 432, accuracy: 0.5, "against the right edge of the column")
+        XCTAssertGreaterThanOrEqual(key.frame.minX, title.frame.maxX)
+        XCTAssertGreaterThan(tools.frame.minY, key.frame.maxY - 2, "the first row of the section")
+        _ = key.sendAction(key.action, to: key.target)
+        XCTAssertEqual(opened, [nil])
     }
 
     func testDiagnosticsPageListsTheAppsOwnRefreshEntries() async throws {
@@ -800,7 +898,7 @@ import ModelPlanWire
                 frame.setBodyHeight(section.page.contentHeight, reduceMotion: true)
                 frame.layoutSubtreeIfNeeded()
                 section.page.layoutSubtreeIfNeeded()
-                XCTAssertEqual(frame.bodyView.frame.minX + 8, 184, "the content column starts at 184")
+                XCTAssertEqual(frame.bodyView.convert(frame.bodyView.bounds, to: frame).minX + 8, 184, "the content column starts at 184")
                 window.displayIfNeeded()
                 let chrome = try XCTUnwrap(window.contentView?.superview)
                 var bounds: NSRect { chrome.bounds }
@@ -903,6 +1001,55 @@ import ModelPlanWire
                     try capture("disabled")
                 }
             }
+        }
+        try capturePausedRows(to: out)
+        // #3291: the Deck, Glance and floating widget with their shadow panels, which no other hosted picture holds.
+        try await TEBodyShadowPictures.write(to: out)
+    }
+
+    /// #3001: the Subscriptions rows of paused tools at the smallest window's pane width, in both languages, light and
+    /// dark, with the app's maker marks and the reason an unverified row is locked. This test is the one opt-in capture a pull request runs from its own head (design-captures id 2404-te-settings-pages).
+    private func capturePausedRows(to out: URL) throws {
+        let width = SettingsWindowController.minimumPaneWidth - NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
+        let paused = [("kiro", "Kiro", "not_signed_in"), ("cursor", "Cursor", "network"), ("copilot", "GitHub Copilot", "closed")]
+        let subscriptions = paused.map { item in
+            SettingsSubscription(id: item.0, name: .init(item.1, item.1), vendor: item.0, source: .unavailable, isUnstable: true,
+                                 causeCode: "never_read", tool: item.0, lastCauseCode: item.2)
+        }
+        let model = SubscriptionRowModel.build(subscriptions: subscriptions, orderedIDs: paused.map { $0.0 }, hiddenIDs: [], tools: [],
+                                               facts: [:], isReading: { _ in true }, name: { .init($0, $0) })
+        for item in paused { XCTAssertNotNil(ScopeConsentMarks.image(for: item.0), "the picture shows the maker mark of \(item.0)") }
+        let looks: [(language: SettingsLanguage, appearance: NSAppearance.Name, suffix: String)] = [
+            (.english, .aqua, "en-light"), (.english, .darkAqua, "en-dark"),
+            (.chinese, .aqua, "zh-light"), (.chinese, .darkAqua, "zh-dark"),
+        ]
+        for (language, appearance, suffix) in looks {
+            let view = SubscriptionRowsView(.init(model: model, language: language,
+                mark: { SettingsScopeConsentView.markView($0, image: ScopeConsentMarks.image(for: $0)) }, toolName: { _ in .init("", "") },
+                lockedReason: { id in subscriptions.first { $0.id == id }?.persistenceDisabledReason }, canMutate: true, canSave: true,
+                canResetOrder: false, fixAvailable: { _ in true }, notInstalledExpanded: false, notices: [:], handlers: .init(),
+                highlightedID: nil, mayRead: { _ in true }))
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 420), styleMask: [.titled], backing: .buffered,
+                                  defer: false)
+            window.isReleasedWhenClosed = false
+            window.appearance = NSAppearance(named: appearance)
+            defer { window.close() }
+            let content = try XCTUnwrap(window.contentView)
+            view.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(view)
+            NSLayoutConstraint.activate([view.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+                                         view.topAnchor.constraint(equalTo: content.topAnchor),
+                                         view.widthAnchor.constraint(equalToConstant: width)])
+            // A status line's height follows the width the first pass gives it.
+            content.layoutSubtreeIfNeeded(); content.layoutSubtreeIfNeeded()
+            window.setContentSize(NSSize(width: width, height: view.frame.height.rounded(.up)))
+            content.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            let chrome = try XCTUnwrap(content.superview)
+            let bitmap = try XCTUnwrap(chrome.bitmapImageRepForCachingDisplay(in: chrome.bounds))
+            chrome.cacheDisplay(in: chrome.bounds, to: bitmap)
+            try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                .write(to: out.appendingPathComponent("subscriptions-paused-\(suffix).png"))
         }
     }
 }

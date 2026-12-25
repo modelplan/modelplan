@@ -38,7 +38,7 @@ import ModelPlanWire
         case "runtime_missing": return tool == SettingsConnectionTool.antigravity.rawValue ? t("未运行", "Not running") : t("缺少运行环境", "No runtime")
         case "timeout": return t("读取超时", "Timed out")
         case "rpc_error": return t("服务出错", "Service error")
-        case "closed": return t("服务已退出", "Service closed")
+        case "closed": return t("原因未知", "Unknown reason") // #3001: the engine does not know why it closed
         case "http_5xx": return t("服务不可用", "Service down")
         case "http_429": return t("请求过频", "Rate limited")
         case "schema_changed", "unknown_store_format": return t("格式变化", "New format")
@@ -75,7 +75,8 @@ import ModelPlanWire
         case .denied: return t("没有同意读取", "Reading not allowed")
         case .readerDisabled: return t("读取器已关", "Reader is off")
         case .unavailable:
-            if let code = sub.causeCode, let reason = shortReason(code, tool: sub.tool, text: t) {
+            // #3001: a paused tool is named by how its last read ended.
+            if let code = sub.causeCode == "never_read" ? sub.lastCauseCode : sub.causeCode, let reason = shortReason(code, tool: sub.tool, text: t) {
                 return t("读不到 · ", "Can't read · ") + reason
             }
             return t("读不到", "Cannot read")

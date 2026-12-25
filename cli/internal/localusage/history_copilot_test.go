@@ -142,3 +142,52 @@ func TestCopilotReceiptAndOTelSharedResponse(t *testing.T) {
 		})
 	}
 }
+
+func TestCopilotResidualCreditsAreNotATokenObservation(t *testing.T) {
+	// The residual is keyed as model "unknown". A receipt under the same day
+	// and model key keeps its counts.
+	for _, model := range []string{"gpt-5.4", "unknown"} {
+		t.Run(model, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "session-state")
+			a := historyTestAccess(t)
+			fixtureFile(t, filepath.Join(root, "session-1", "events.jsonl"), fmt.Sprintf(`{"type":"session.start","timestamp":"2026-10-23T09:00:00Z"}
+{"type":"session.usage_record","id":"receipt","timestamp":"2026-10-23T09:01:00Z","data":{"usage":{"model":%q,"inputTokens":100,"outputTokens":15,"accounting":{"sourceSessionId":"session-1","sequence":1},"copilotUsage":{"totalNanoAiu":10000000000}}}}
+{"type":"session.usage_checkpoint","id":"checkpoint","timestamp":"2026-10-23T09:02:00Z","data":{"totalNanoAiu":15000000000,"usageAccountingWatermarks":{"session-1":1}}}
+`, model))
+			r := RefreshHistory(context.Background(), "copilot", root, t.TempDir(), a, testNow)
+			observed, creditOnly := 0, 0
+			for _, row := range r.Rows {
+				if row.CreditOnly {
+					creditOnly++
+					continue
+				}
+				observed++
+				if copilotNum(row.Input) != 100 || copilotNum(row.Output) != 15 {
+					t.Fatalf("receipt counts were blanked: %+v", row)
+				}
+			}
+			wantCreditOnly := 1
+			if model == "unknown" {
+				wantCreditOnly = 0
+			}
+			if r.Availability != "ok" || observed != 1 || creditOnly != wantCreditOnly {
+				t.Fatalf("observed %d credit-only %d: %+v", observed, creditOnly, r)
+			}
+		})
+	}
+}
+
+func TestCreditOnlyMergeKeepsObservedCountsInEitherOrder(t *testing.T) {
+	n := func(v int64) *int64 { return &v }
+	observed := HistoryCounts{Input: n(100), Output: n(15)}
+	credit := HistoryCounts{Total: n(0)}
+	after := HistoryRow{HistoryCounts: observed}
+	after.merge(credit, true)
+	before := HistoryRow{CreditOnly: true, HistoryCounts: credit}
+	before.merge(observed, false)
+	for name, row := range map[string]HistoryRow{"credits last": after, "credits first": before} {
+		if row.CreditOnly || copilotNum(row.Input) != 100 || copilotNum(row.Output) != 15 || row.Total != nil {
+			t.Errorf("%s: %+v", name, row)
+		}
+	}
+}

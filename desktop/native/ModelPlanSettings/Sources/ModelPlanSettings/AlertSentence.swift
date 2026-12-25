@@ -124,9 +124,17 @@ public enum AlertSentence {
 
     /// Failure codes that mean "still reading" or "nothing to read": never an unreadable (grey) alert.
     public static let notUnreadable: Set<String> = ["ok", "estimated", "not_read_yet", "reader_busy", "usage_not_reported",
-        "no_plan", "no_usage_windows", "stale_reading", "catalogue_off", "readers_off", "no_dock_rows", "not_admitted", "cleanup_pending",
+        "never_read", "no_plan", "no_usage_windows", "stale_reading", "catalogue_off", "readers_off", "no_dock_rows", "not_admitted", "cleanup_pending",
         "keychain_temporarily_unavailable"]
-    public static func isUnreadable(_ code: String?) -> Bool { guard let code, !code.isEmpty else { return false }; return !notUnreadable.contains(code) }
+    public static func isUnreadable(_ code: String?, tool: String? = nil) -> Bool {
+        guard let code, !code.isEmpty else { return false }
+        return !notUnreadable.contains(code) && !notOpen(code, tool: tool)
+    }
+
+    /// D943: the tool is only read while its app runs, and the app is not open. No error, no reminder: Settings says to open it.
+    public static func notOpen(_ code: String?, tool: String?) -> Bool {
+        code.flatMap { causeKey($0, tool: tool) } == "causeNotRunning"
+    }
 
     private static func join(_ parts: [SettingsText?]) -> SettingsText {
         let p = parts.compactMap { $0 }

@@ -838,6 +838,10 @@ actor WP15Engine: EngineClient {
         row.widgetRefill = TEWidgetRefillFact(windowID: "weekly", at: base)
         row.payAsYouGo = true
         row.paidToday = "$1.00"
+        let peaks = [DockPeakWindow(from: base.addingTimeInterval(-60), to: base.addingTimeInterval(60))]
+        row.peaks = peaks
+        row.hasPeakRules = true
+        row.walletAmount = "$2.00"
         let subscription = SettingsSubscription(id: "member", name: .init("Synthetic", "合成"), source: .stale)
         let content = DockContent(snapshot: .init(inputs: [input], subscriptions: [subscription],
                                                   presentationRows: ["member": row]))
@@ -854,13 +858,20 @@ actor WP15Engine: EngineClient {
         XCTAssertEqual(kept.widgetRefill?.windowID, "weekly")
         XCTAssertTrue(kept.payAsYouGo)
         XCTAssertEqual(kept.paidToday, "$1.00")
+        XCTAssertEqual(kept.peaks, peaks)
+        XCTAssertTrue(kept.hasPeakRules)
+        XCTAssertEqual(kept.walletAmount, "$2.00")
         let unproved = try XCTUnwrap(try rebuilt([]).snapshot.presentationRows["member"])
         XCTAssertTrue(unproved.lastingWindowIDs.isEmpty)
         XCTAssertNil(unproved.widgetRefill)
+        XCTAssertEqual(unproved.peaks, peaks, "a published peak needs no quota proof")
+        XCTAssertTrue(unproved.hasPeakRules)
         let held = try XCTUnwrap(HostHeldContent.make(proved, now: base)?.snapshot.presentationRows["member"])
         XCTAssertTrue(held.payAsYouGo)
         XCTAssertEqual(held.mayRunOverWindowIDs, ["weekly"])
         XCTAssertNil(held.widgetRefill)
+        XCTAssertEqual(held.peaks, peaks, "a published peak has its own end")
+        XCTAssertTrue(held.hasPeakRules)
     }
 
     /// An old reading comes before "used up": at 0 % it says what it was, never that this is certain.
@@ -980,6 +991,32 @@ actor WP15Engine: EngineClient {
             let model = try XCTUnwrap(content.rows.first { $0.id == "te.primaryModel" })
             XCTAssertEqual(model.label, en ? "Main model" : "主力型号")
             XCTAssertEqual(model.value, "Sol 6.2 ★H")
+        }
+    }
+
+    /// #3143: a subscription whose last read failed keeps its number and its hatched bar, so its card has the Peak line.
+    /// Without a kept number there is no bar to hatch, and no line.
+    func testTECardNamesARunningPeakBesideAKeptReadingOfAFailedRead() async throws {
+        let end = base.addingTimeInterval(3600), reset = base.addingTimeInterval(2 * 86_400)
+        let time = Calendar.current.dateComponents([.hour, .minute], from: end)
+        let clock = String(format: "%02d:%02d", try XCTUnwrap(time.hour), try XCTUnwrap(time.minute))
+        for language in [SettingsLanguage.english, .chinese] {
+            func peakLine(_ state: DockCardReadingState) async throws -> DockCardRow? {
+                var week = DockQuotaWindowInput(id: "week", period: .week, label: "Week",
+                                                remainingPercent: state == .errorLastGood ? 34 : nil,
+                                                resetsAt: reset, durationSeconds: 604_800)
+                if state == .errorLastGood { week.validity = .retained(observedAt: base.addingTimeInterval(-1800), until: reset) }
+                var input = DockInstrumentInput(id: "failed", name: "Failed", windows: [week])
+                input.dataState = state == .errorLastGood ? .stale : .unavailable
+                var row = DockContentRow(input: input, reason: "", nextStep: "", plan: "Pro", cardReadingState: state)
+                row.peaks = [DockPeakWindow(from: base.addingTimeInterval(-3600), to: end)]
+                return try await suppliedCard(row, language: language).rows.first { $0.id == "te.peak" }
+            }
+            let kept = try await peakLine(.errorLastGood)
+            XCTAssertEqual(kept?.label, language == .english ? "Peak" : "高峰")
+            XCTAssertEqual(kept?.value, language == .english ? "now, until \(clock)" : "现在，到 \(clock)")
+            let unread = try await peakLine(.error)
+            XCTAssertNil(unread, "no reading, no bar, no peak line")
         }
     }
 

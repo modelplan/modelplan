@@ -344,9 +344,10 @@ public enum EngineDeadlineFacts {
             let hasReading = member.account.valueState == .current || member.account.valueState == .retained
             let goodNow = value.status == .ready && hasReading
             if goodNow { passSeen.append((member.id, member.isStable)) }
-            // b8-owner-61: the engine proves that this unavailable ZCode subscription was previously read on this Mac.
-            let establishedPlaceholder = member.rowID == "zai" && member.account.route.rawValue == "unknown" &&
-                member.account.valueState == .none
+            // D943: the engine's placeholder of a subscription that was read before on this Mac and needs the user now. The
+            // engine decides that by the cause, for every tool; it keeps its ring and shows "?".
+            let establishedPlaceholder = member.account.route.rawValue == "unknown" &&
+                member.account.valueState == .none && (member.account.quotaDisplay?.first.map { $0.state == .failed } ?? true)
             if teWidgetEnabled {
                 let needsConsent = row.consent == .denied || row.consent == .unset || row.state == .needsConsent ||
                     row.reason.code.rawValue == "consent_changed"
@@ -356,8 +357,8 @@ public enum EngineDeadlineFacts {
                 // Older snapshots can still mark an admitted reading "off" with a successful reason.
                 // The account keeps its slot; makeInput still checks whether its quota is current.
                 let inactive = row.state == .off && (row.reason.code.rawValue != "ok" || !hasReading)
-                if needsConsent || inactive || row.state == .unsupported ||
-                    (unreadable && !hasReading && !establishedPlaceholder) { continue }
+                if !establishedPlaceholder && (needsConsent || inactive || row.state == .unsupported ||
+                    (unreadable && !hasReading)) { continue }
             }
             if let seen = seenSubscriptions, value.status == .ready, !seen.shows(member.id, goodNow: goodNow || establishedPlaceholder) { continue }
             inputs.append(input)
@@ -566,6 +567,12 @@ public enum EngineDeadlineFacts {
             presentation.mayRunOverWindowIDs = Set(account.windows.filter { $0.full == true }.map(\.id))
             presentation.lastingWindowIDs = lastingWindowIDs(member, forecasts: value.forecasts, now: context.now)
             presentation.payAsYouGo = account.kind == .api
+            if account.kind == .api, member.isStable,
+               row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired,
+               account.valueState == .current || account.valueState == .retained,
+               let credits = displayableCredits(account, now: context.now), let balance = credits.balance, balance.isFinite, balance >= 0 {
+                presentation.walletAmount = Self.apiMoneyText(credits, balance, english: english)
+            }
             if account.kind == .api, member.isStable, let ref = member.subscriptionRef, member.id == ref,
                let figures = todayFigures?(ref), figures.tokens > 0 {
                 presentation.paidToday = figures.cost
@@ -620,6 +627,9 @@ public enum EngineDeadlineFacts {
                 causeCode = retainedFailure
             } else if failing {
                 causeCode = message(member.row, now: context.now).0.code.rawValue
+            } else if member.row.reason.code == .neverRead {
+                // #3001: a paused tool is no failure, but its Settings line says why and offers the two ways out.
+                causeCode = member.row.reason.code.rawValue
             } else if settingsOnlyIDs.contains(member.id), member.row.reason.code == .usageNotReported {
                 // The Settings line is the one place it is shown, so it says why (no usage percentage).
                 causeCode = member.row.reason.code.rawValue
@@ -638,16 +648,19 @@ public enum EngineDeadlineFacts {
                 plan: planName, vendor: member.row.vendorKey ?? "",
                 source: sourceState(member, now: context.now), isUnstable: !member.isStable,
                 causeCode: causeCode, tool: member.row.id, readRoute: member.account.route,
-                observedAt: date(member.account.observedAt), payAsYouGo: member.account.kind == .api)
+                observedAt: date(member.account.observedAt), payAsYouGo: member.account.kind == .api,
+                lastCauseCode: member.row.reason.lastCause?.rawValue)
         }
         // SET-9-42: a reader that failed before any account or reading exists has no Dock member, yet its tool
         // still owns a Settings row carrying the cause. Build those rows from the Settings surface, not the Dock.
         let accountless: [SettingsSubscription] = value.settingsRows.compactMap { row in
             guard row.accounts.isEmpty, !memberRows.contains(row.id),
-                  row.state == .failed || row.state == .needsAction || row.state == .needsKeychain || row.state == .unsupported else { return nil }
+                  row.state == .failed || row.state == .needsAction || row.state == .needsKeychain || row.state == .unsupported ||
+                    row.reason.code == .neverRead else { return nil }
             let authorized = row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired
             return SettingsSubscription(id: row.id, name: .init(row.name.en, row.name.zh), vendor: row.vendorKey ?? row.id,
-                source: authorized ? .unavailable : .denied, isUnstable: true, causeCode: message(row, now: context.now).0.code.rawValue)
+                source: authorized ? .unavailable : .denied, isUnstable: true, causeCode: message(row, now: context.now).0.code.rawValue,
+                lastCauseCode: message(row, now: context.now).0.lastCause?.rawValue)
         }
         if teWidgetEnabled {
             let readTimes = passWindows.compactMap { fact in
@@ -803,7 +816,7 @@ public enum EngineDeadlineFacts {
     private func sourceState(_ member:EngineAccountMember,now:Date) -> SubscriptionSourceState {
         let row=member.row, account=member.account
         guard row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired else { return .denied }
-        if row.state == .off { return .readerDisabled }
+        if row.state == .off && row.reason.code != .neverRead { return .readerDisabled }
         if row.state == .stale || account.valueState == .retained { return .stale }
         if row.state == .fresh && account.valueState == .current {
             if (date(row.expiresAt).map { now >= $0 } ?? false) ||

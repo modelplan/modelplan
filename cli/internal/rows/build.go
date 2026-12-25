@@ -175,7 +175,7 @@ func permitted(c Consent) bool {
 func buildCandidate(in Input, c *candidate) Row {
 	name, vendor, order := rowTitle(c.id)
 	row := Row{ID: c.id, Kind: KindTool, Order: order, Name: name, VendorKey: vendor, Consent: c.consent.State, Surfaces: []Surface{SurfaceSettings}, Accounts: []Account{}}
-	f := classification{Consent: c.consent.State, Outdated: c.consent.Outdated, Cleanup: c.consent.CleanupPending, Detected: c.catalogue.Detected, Retired: !c.hasCatalogue || c.catalogue.Retired, ReaderExists: c.catalogue.ReaderExists, Veto: c.veto, Latest: AttemptResultNever, Keychain: c.keychain}
+	f := classification{Consent: c.consent.State, Outdated: c.consent.Outdated, Cleanup: c.consent.CleanupPending, Detected: c.catalogue.Detected, Retired: !c.hasCatalogue || c.catalogue.Retired, ReaderExists: c.catalogue.ReaderExists, Veto: c.veto, Latest: AttemptResultNever, Keychain: c.keychain, NeverRead: c.catalogue.NeverRead}
 	f.Retired = f.Retired || c.consent.State == ConsentRetired
 	if c.declared != "" {
 		row.Kind = KindDeclared
@@ -306,13 +306,11 @@ func buildCandidate(in Input, c *candidate) Row {
 		f.Busy = true
 		f.Latest = AttemptResultNever
 	}
-	keepUnavailable := c.id == "zai" && in.ZaiSubscriptionEstablished && allow && !f.Outdated && !f.Retired &&
-		(f.Veto == "" || f.Veto == CodeKeyMissing || f.Veto == CodeFileLinked)
 	outcome := classify(f)
-	if keepUnavailable {
-		outcome = establishedZaiOutcome(outcome)
-	}
 	applyOutcome(&row, in, c, outcome)
+	if outcome.Code == CodeNeverRead && f.Latest == AttemptResultFailed {
+		row.Reason = neverReadReason(c.id, f.Failure) // #3001: paused, and the line still says what failed
+	}
 	if offeredLater(c, f) {
 		// D238: a tool installed after the first run and not yet decided is offered in the menu
 		// as detected-not-enabled. Consent stays unset, so no reader runs and no values are
@@ -323,10 +321,16 @@ func buildCandidate(in Input, c *candidate) Row {
 	keepExpired := row.Reason.Code == CodeNoUsageWindows && slices.ContainsFunc(row.Accounts, func(a Account) bool {
 		return a.expiredQuotaReading && !readFailed(row, a)
 	})
-	if keepUnavailable && unreadable(row) && !keepExpired {
-		row.Accounts = []Account{establishedPlaceholder(in, c.id, row.Reason.Code)}
+	// D943, the one rule for a subscription without a valid reading, by the class of the cause and never by a tool's name:
+	// when the user must act and it was read before on this Mac, it keeps its place and shows "?". Any other cause
+	// leaves it in Settings and the menu until the next good reading.
+	kept := false
+	// A veto that the user must act on (#3081, a refused link) exports no value and still keeps the place.
+	mayPlace := exportValues || allow && !f.Outdated && needsUser(f.Veto)
+	if readBefore, ok := in.Established[c.id]; ok && mayPlace && !f.Declared && !f.Retired && !keepExpired {
+		row.Accounts, kept = keepPlaces(in, readBefore, row)
 	}
-	if row.Reason.Code == CodeNotSignedIn && !keepUnavailable {
+	if row.Reason.Code == CodeNotSignedIn {
 		// G3-38 (owner D52): a signed-out tool has no ring. Settings and the menu still say why.
 		row.Surfaces = []Surface{SurfaceMenu, SurfaceSettings}
 	}
@@ -357,7 +361,7 @@ func buildCandidate(in Input, c *candidate) Row {
 		// (both follow the Dock surface). One line in Settings says why.
 		row.Surfaces = []Surface{SurfaceSettings}
 	}
-	if row.Kind == KindTool && unreadable(row) && !keepUnavailable && !keepExpired {
+	if row.Kind == KindTool && unreadable(row) && !kept && !keepExpired {
 		// G3-38 (owner decision D76): a detected subscription with no reading and no way to get
 		// one from ModelPlan has no ring. Settings and the menu still list it with the reason.
 		surfaces := row.Surfaces[:0:0]
@@ -371,27 +375,68 @@ func buildCandidate(in Input, c *candidate) Row {
 	return row
 }
 
-// establishedPlaceholder (b8-owner-61; Pulse UsageStore.start keeps an enabled account's slot as
-// .unavailable(reason)): the ring of an established subscription that has no reading now. It has no
-// measurements to borrow. It keeps the last verified subscription reference when one is known and
-// not proven to be another account's, so the cockpit and the widget keep the member they showed,
-// and it always carries a failure code, so the alert list gives it a grey line with the cause.
-func establishedPlaceholder(in Input, tool string, reason Code) Account {
-	a := Account{Route: RouteUnknown, Plan: planValue(tool, "", ""), ValueState: ValueStateNone, Windows: []Window{}}
-	if e, ok := in.Established[tool]; ok {
-		a.SubscriptionRef = safeRef(e.SubscriptionRef, in.IdentityOff)
+// keepPlaces gives every subscription that was read before and whose own cause needs the user its "?" placeholder. An
+// account without a failure of its own takes the row's cause. It reports whether any place was kept.
+func keepPlaces(in Input, before Established, row Row) (out []Account, kept bool) {
+	absent := []string{} // read before, and not named by any account of this read
+	for i := range before.SubscriptionRefs {
+		if ref := safeRef(&before.SubscriptionRefs[i], in.IdentityOff); ref != nil {
+			absent = append(absent, *ref)
+		}
 	}
-	code := reason
-	switch reason {
-	case "", CodeOK, CodeEstimated, CodeNotReadYet, CodeNoUsageWindows, CodeStaleReading, CodeUsageNotReported:
-		// Keep the member's unavailable alert. The row reason describes what
-		// happened on the selected route for the card and detail.
-		code = CodeOther
+	unnamed := len(absent) == 0 // the reading before proved no account
+	refused := []Account{}      // failed reads that name no account and need the user
+	if len(row.Accounts) == 0 && needsUser(row.Reason.Code) {
+		refused = append(refused, placeholder(in, row.ID, nil, row.Reason.Code, before.ReadAt[""], nil))
 	}
-	if validTime(&in.Now) {
-		a.LastFailure = &Failure{Code: code, At: in.Now}
+	for _, a := range row.Accounts {
+		known := a.SubscriptionRef != nil && slices.Contains(absent, *a.SubscriptionRef)
+		if known {
+			absent = slices.DeleteFunc(absent, func(ref string) bool { return ref == *a.SubscriptionRef })
+		}
+		code := row.Reason.Code
+		if a.LastFailure != nil {
+			code = a.LastFailure.Code
+		}
+		switch {
+		case a.ValueState != ValueStateNone || !needsUser(code) || a.SubscriptionRef != nil && !known:
+			out = append(out, a)
+		case known:
+			out, kept = append(out, placeholder(in, row.ID, a.SubscriptionRef, code, before.ReadAt[*a.SubscriptionRef], a.ObservedAt)), true
+		default:
+			a.LastFailure = &Failure{Code: code, At: in.Now}
+			refused = append(refused, a)
+		}
 	}
-	return a
+	switch {
+	case len(refused) == 0:
+		return out, kept
+	case unnamed:
+		return append(out, placeholder(in, row.ID, nil, refused[0].LastFailure.Code, before.ReadAt[""], refused[0].ObservedAt)), true
+	case len(absent) == 0: // every subscription that was read before is here, so these were never read
+		return append(out, refused...), kept
+	}
+	for i := range absent {
+		out = append(out, placeholder(in, row.ID, &absent[i], refused[0].LastFailure.Code, before.ReadAt[absent[i]], nil))
+	}
+	return out, true
+}
+
+func needsUser(code Code) bool { return Describe(code).Class == ClassUserMustAct }
+
+// placeholder (b8-owner-61; Pulse UsageStore.start keeps an enabled account's slot as .unavailable(reason)): the place of
+// a subscription that needs the user. It has no measurements to borrow. It keeps the last verified subscription reference
+// when one is known and not proven to be another account's, so every surface keeps the member it showed, and it always
+// carries the cause. Clients know it by its unknown route without a value and the failed verdict, which no other account
+// without a value has.
+// readAt and seen are the recorded and the reader's own time of the last good reading; the later one says how old it is.
+func placeholder(in Input, tool string, ref *string, code Code, readAt time.Time, seen *time.Time) Account {
+	last := observed(seen, in.Now)
+	if at := observed(knownTime(&readAt), in.Now); at != nil && !readAt.IsZero() && (last == nil || at.After(*last)) {
+		last = at
+	}
+	return Account{ObservedAt: last, Route: RouteUnknown, Plan: planValue(tool, "", ""), ValueState: ValueStateNone, Windows: []Window{}, SubscriptionRef: ref,
+		LastFailure: &Failure{Code: code, At: in.Now}, keepsPlace: true}
 }
 
 // unreadable: the row holds no value. G3-38 (D76): a subscription with no reading has no ring from
@@ -460,6 +505,10 @@ func toolStepText(tool string, code Code) (Text, bool) {
 	if code == CodeKeychainNotFound && takesPastedKey(tool) {
 		return Text{EN: "Paste the key again in Settings", ZH: "在设置中重新粘贴密钥"}, true // P2-54
 	}
+	if notOpen(tool, code) {
+		name, _, _ := rowTitle(tool)
+		return Text{EN: "Open " + name.EN + " to read the quota", ZH: "打开 " + name.ZH + " 后读取额度"}, true
+	}
 	if tool != "zai" {
 		return Text{}, false
 	}
@@ -503,12 +552,21 @@ var actionTexts = map[Action]Text{
 	ActionNone:                 {EN: "Wait for the next available reading", ZH: "等待下一次可用读数"},
 }
 
+// stepAction: an app that is only not open needs no action control and is never a tool that waits for the user.
+func stepAction(tool string, outcome Outcome) Action {
+	if notOpen(tool, outcome.Code) {
+		return ActionNone
+	}
+	return outcome.Action
+}
+
 func nextStep(in Input, c *candidate, outcome Outcome) *NextStep {
 	if outcome.State == StateFresh {
 		return nil
 	}
 	step := &NextStep{Action: outcome.Action, Text: actionTexts[outcome.Action]}
 	if c != nil {
+		step.Action = stepAction(c.id, outcome)
 		step.Hint = toolHint(c.id, outcome.Code)
 	}
 	if outcome.Code == CodeNoReader {

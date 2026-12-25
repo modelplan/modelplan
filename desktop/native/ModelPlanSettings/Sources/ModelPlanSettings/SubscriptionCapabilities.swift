@@ -45,13 +45,14 @@ public struct CapabilityFacts: Equatable, Sendable {
 /// The three cells of one row, and for a tool with a problem the one second line, its one button and the diagnosis.
 public struct CapabilityStatus: Equatable, Sendable {
     public let cells: [CapabilityCell]
-    /// "额度暂时读不到 · 会自动重试"; nil when nothing is wrong (silence means fine, D522).
+    /// "额度暂时读不到 · 会自动重试"; nil when there is nothing to say (silence means fine, D522).
     public let line: SettingsText?
     /// The one button on the line, for the broken part only.
     public let fix: RowFixEntry?
     /// "kiro · schema_changed": shown in the expanded details and copied by "Copy diagnostics".
     public let diagnosis: String?
-    public var hasProblem: Bool { line != nil }
+    /// A tool that is not open has a line that says so, and no problem (D943).
+    public var hasProblem: Bool { line != nil && cells.contains(where: \.isProblem) }
 }
 
 public enum SubscriptionCapabilities {
@@ -69,6 +70,18 @@ public enum SubscriptionCapabilities {
                                           "browser_session_consent_required", "privacy_blocked"]
     static let keychain: Set<String> = ["keychain_unset", "keychain_unavailable", "keychain_not_found"]
     static let unparsable: Set<String> = ["schema_changed", "unknown_store_format", "parse_error", "update_required"]
+
+    /// #3001: the button the paused cause had before the pause, to stand beside "Try again" and "Switch off": the capability
+    /// line's own step where it names one (allow reading, check for updates), else the table's row fix. Nil when that step
+    /// only reads again, which "Try again" already does.
+    static func causeButton(tool: String, toolName: SettingsText, lastCause: String?, keyEntryAvailable: Bool) -> RowFixEntry? {
+        guard let code = lastCause.map({ ReaderCauseTable.canonical($0) }), !code.isEmpty, code != "never_read" else { return nil }
+        let own = ReaderCauseTable.rowEntry(code: code, tool: tool, toolName: toolName.english, keyEntryAvailable: keyEntryAvailable)
+        let line = status(tool: tool, toolName: toolName, scopes: [], consent: nil, quotaCode: code, quotaStale: false,
+                          quotaWaiting: false, existingFix: own).fix
+        let button = line.flatMap { $0.target == .retry ? nil : $0 } ?? own
+        return button.flatMap { $0.isInformational || $0.target == .retry ? nil : $0 }
+    }
 
     /// A reading age as two or three characters: "3m ago", "2h ago", "1d ago".
     static func age(_ seconds: Int) -> SettingsText {
@@ -157,7 +170,8 @@ public enum SubscriptionCapabilities {
     /// - extra: facts for usage history or sessions when the host has them (a reader's own state and reading age).
     public static func status(tool: String, toolName: SettingsText, scopes: [String], consent: RowsConsent?,
                               quotaCode: String?, quotaStale: Bool, quotaWaiting: Bool, quotaAgeSeconds: Int? = nil,
-                              quotaOff: Bool = false, existingFix: RowFixEntry?, extra: [ReaderCapability: CapabilityFacts] = [:]) -> CapabilityStatus {
+                              quotaOff: Bool = false, existingFix: RowFixEntry?, extra: [ReaderCapability: CapabilityFacts] = [:],
+                              lastCause: String? = nil) -> CapabilityStatus {
         let id = tool.lowercased()
         var cells: [CapabilityCell] = []
         var line: SettingsText?, fix: RowFixEntry?, diagnosis: String?
@@ -176,11 +190,17 @@ public enum SubscriptionCapabilities {
         if off {
             note(.quota, state: .init("reading is off", "读取已关闭"), cause: nil, code: "reader_disabled", button: nil)
         }
-        let quotaKind: Kind = off ? .off : quotaCode == nil && !quotaStale
+        let notOpen = !quotaStale && AlertSentence.notOpen(canon, tool: id)
+        let quotaKind: Kind = off ? .off : notOpen ? .waiting : quotaCode == nil && !quotaStale
             ? (quotaWaiting ? .waiting : .ok(quotaAgeSeconds.map(age) ?? .init("Synced", "已同步")))
             : kind(code: quotaCode, stale: quotaStale)
         cells.append(cell(.quota, quotaKind))
-        if quotaCode != nil || quotaStale {
+        if canon == "never_read" {
+            // #3001: the whole sentence is the line; "Quota: can't read" in front of it would say less.
+            line = ReaderCauseTable.neverRead(lastCause: lastCause, tool: tool, toolName: toolName.english)
+            fix = existingFix
+            diagnosis = [id, canon, lastCause.map { ReaderCauseTable.canonical($0) }].compactMap { $0 }.joined(separator: " · ")
+        } else if quotaCode != nil || quotaStale {
             let cause = canon.flatMap { ReaderCauseTable.entry(code: $0, tool: tool, toolName: toolName.english)?.reason }
             switch quotaKind {
             case .transient:
@@ -199,15 +219,13 @@ public enum SubscriptionCapabilities {
                 let hint: SettingsText? = id == "antigravity" ? opensAutomatically : (cause ?? existingFix?.reason)
                 note(.quota, state: .init("reading is old", "读数过期"), cause: hint, code: canon,
                      button: id == "antigravity" ? nil : existingFix)
+            case .waiting where notOpen: line = cause
             case .ok, .off, .waiting, .unprovided, .unknown: break
             default:
                 if let canon, unparsable.contains(canon), !(id == "codex" && canon == "schema_changed"), !["zai", "zcode", "glm"].contains(id) {
                     // A retry cannot fix a changed format; the fix is a newer ModelPlan (D531).
                     note(.quota, state: .init("can't read", "读不到"), cause: unrecognised, code: canon,
                          button: .init(reason: unrecognised, action: checkUpdate, target: .checkUpdate))
-                } else if id == "antigravity", canon == "runtime_missing" {
-                    // Nothing to press: the reader works once the app is open.
-                    note(.quota, state: .init("can't read", "读不到"), cause: opensAutomatically, code: canon, button: nil)
                 } else {
                     note(.quota, state: .init("can't read", "读不到"), cause: cause ?? existingFix?.reason, code: canon, button: existingFix)
                 }

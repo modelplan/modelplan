@@ -190,7 +190,9 @@ func TestD791_RebuiltExpiryKeepsDockSurface(t *testing.T) {
 				ProfileState{ToolID: c.tool, ProfileKey: c.tool, LatestAttempt: AttemptResultSucceeded, ObservedAt: observed},
 				AccountInput{ToolID: c.tool, ProfileKey: c.tool, Route: c.route, Windows: c.windows, Credits: c.credits})
 			in.Catalogue[0].ToolID, in.Consents[0].ToolID = c.tool, c.tool
-			in.ZaiSubscriptionEstablished = c.tool == "zai"
+			if c.tool == "zai" {
+				in.Established = map[string]Established{"zai": {}}
+			}
 			projection := Build(in)
 			if err := Validate(in, projection); err != nil {
 				t.Fatal(err)

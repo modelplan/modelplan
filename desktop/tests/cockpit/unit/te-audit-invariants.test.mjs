@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { INVARIANTS, judge, providerWithData, whoIs } from '../audit/invariants.mjs';
 import { ALL_KNOWN, KNOWN, classify } from '../audit/known.mjs';
 import { SCENARIOS } from '../audit/open.mjs';
+import { FAST } from '../audit/matrix.mjs';
 import { linkCompiledStudy } from '../compiled-study-link.mjs';
 
 linkCompiledStudy();
@@ -133,6 +134,40 @@ test('provider contract detects loss of each rendered surface while its wire evi
   }
 });
 
+test('#3239: the fast subset runs the production quota scenario of all 13 quota readers', () => {
+  const production = Object.keys(SCENARIOS).filter(id => id.endsWith('-production-quota-only'));
+  assert.equal(production.length, 13);
+  assert.deepEqual(production.filter(id => !FAST.scenarios.includes(id)), []);
+});
+
+test('#3239: a production quota scenario owes its figure on Quota and on its Glance card', () => {
+  const provider = { name: 'Kimi' };
+  const judged = (scenario, view, facts) => judge({ ...clean(), provider: { quota: ['member:week'], usage: [], sessions: [],
+    projects: 0, keys: [], nonRingPoints: 0, figures: [], cards: [], ...facts } }, ctx({ scenario, view,
+    who: who({ withData: { ref: 'member', quota: true, usage: 0, bound: false } }), expect: { provider, variant: 'quota-only' } }))
+    .map(v => v.detail);
+  const card = (figures, member = 'member') => ({ member, quota: 1, figures });
+  for (const [scenario, right, wrong] of [
+    ['provider-kimi-production-quota-only', '60%', ['61%', '40%', 'US$60.00']],
+    ['provider-deepseek-production-quota-only', 'US$60.00', ['US$61.00', 'US$160.00', '60%']],
+  ]) {
+    const quota = { kind: 'deck', page: 0, range: 'today', scope: 'all' }, glance = { ...quota, kind: 'glance' };
+    assert.deepEqual(judged(scenario, quota, { figures: [right] }), []);
+    assert.deepEqual(judged(scenario, glance, { cards: [card([right])] }), []);
+    for (const text of wrong) {
+      assert.deepEqual(judged(scenario, quota, { figures: [text] }), ['Quota figure'], text);
+      assert.deepEqual(judged(scenario, glance, { cards: [card([text])] }), ['Glance card figure'], text);
+    }
+    assert.deepEqual(judged(scenario, quota, {}), ['Quota figure']);
+    // The figure has to stand on this subscription's own card, not anywhere on the Glance.
+    assert.deepEqual(judged(scenario, glance, { figures: [right], cards: [card([]), card([right], 'other')] }), ['Glance card figure']);
+  }
+  // A windowed plan owes its figure on the selected page too; a pay-as-you-go balance is judged on All.
+  const selected = { kind: 'deck', page: 0, range: 'today', scope: 0 };
+  assert.deepEqual(judged('provider-kimi-production-quota-only', selected, {}), ['Quota figure']);
+  assert.deepEqual(judged('provider-deepseek-production-quota-only', selected, {}), []);
+});
+
 test('quota-only Models allows unused rings and rejects usage points and enabled keys', () => {
   const provider = { name: 'Kimi' };
   const state = ctx({
@@ -251,9 +286,8 @@ test('ZCode sign-in route cases decode without borrowing a reading', async () =>
   for (const state of ['selected-key', 'keyless-leftover']) assert.deepEqual(facts(decode(state, '2026-11-04T12:00:00Z')), [[first, true, [60, 0]]], state);
   assert.ok(decode('expired', '2026-11-04T12:00:00Z').every(row => !readingCurrent(row) && row.windows.length === 0), 'expired');
   assert.deepEqual(facts(decode('expired-after-reading', '2026-11-04T12:10:00Z')), [[first, false, [60, 0]]]);
-  // The placeholder's identity is the engine's to choose; the decoder must only show no reading for it.
-  const unread = decode('switched-unread', '2026-11-04T12:01:00Z');
-  assert.deepEqual(unread.map(row => [readingCurrent(row), row.windows]), [[false, []]]);
+  // The new account's read hit a provider error: nothing for the user to do, so no place until its first reading (D943).
+  assert.deepEqual(facts(decode('switched-unread', '2026-11-04T12:01:00Z')), []);
   assert.deepEqual(facts(decode('switched', '2026-11-04T14:01:00Z')), [[second, true, [80, 0]]]);
 });
 
@@ -468,7 +502,7 @@ test('mixed Codex accounts preserve current and retained quota independently', a
   const retainedExpiry = Date.parse(retained.windows[0].wire.displayUntil);
   const afterRetained = quotaRows(data, retainedExpiry);
   assert.equal(afterRetained[0].windows[0].remaining, 75);
-  assert.equal(afterRetained[1].windows[0].remaining, null);
+  assert.equal(afterRetained.length, 1, 'after a failed read the place goes with its last valid reading (D943)');
   assert.match(quotaRowsHTML({ ...c, rows: afterRetained }, undefined, afterRetained, retainedExpiry, true), /data-reading-value="75"/);
   const staleAt = Date.parse(current.account.quotaDisplay.find(entry => entry.state === 'stale').from);
   const aged = quotaRows(data, staleAt);
@@ -480,7 +514,7 @@ test('mixed Codex accounts preserve current and retained quota independently', a
   const expiry = Date.parse(current.windows[0].wire.displayUntil);
   const expired = quotaRows(data, expiry);
   assert.equal(expired[0].windows[0].remaining, null);
-  assert.equal(expired[1].windows[0].remaining, null);
+  assert.equal(expired.length, 1);
   assert.doesNotMatch(quotaRowsHTML({ ...c, rows: expired }, undefined, expired, expiry, true), /data-remaining=/);
 });
 

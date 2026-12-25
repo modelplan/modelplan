@@ -62,7 +62,7 @@ Refresh behavior: None by ModelPlan. An expired/rejected login asks the user to 
 
 ### Budget and stop rules
 
-One cold profile+usage set (2 calls) or warm usage (1 call), using credential-bound metadata for at most 24 hours. The managed read has one 20-second deadline, a provider-wide five-minute floor, the shared read rhythm after success (../claude-native-quota.md) and failure backoff 10/20/40/60 minutes plus longer Retry-After. Personal-data purge must preserve the attempt gate.
+One cold profile+usage set (2 calls) or warm usage (1 call), using credential-bound metadata for at most 24 hours. The managed read has one 20-second deadline, a provider-wide five-minute floor, the shared read rhythm after success (../claude-native-quota.md) and failure backoff 10/20/40/60 minutes plus longer Retry-After. A network that returned ends the backoff of a network failure or a timeout at the five-minute floor, and a rewritten `.credentials.json` ends any wait there, after a good read too (#3219). Claude Code writes its account file with every use, so that one counts only after a failure at the sign-in. Personal-data purge must preserve the attempt gate.
 
 One guarded client is created for the whole logical read. HTTP 401/403 and every 3xx response terminate further calls through that transport; it is never recreated to retry a rejection. A failed/missing credential or unsupported shape never grants a new source. Expired/absent values stay unknown. The auth stop lasts for this read, so later backoff-based attempts are a known limit, not a claimed durable stop.
 

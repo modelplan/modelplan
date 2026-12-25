@@ -95,8 +95,11 @@ export function snapshot() {
     usedMarks: screen.querySelectorAll('[data-role=te-effort-map] circle.current, [data-role=te-effort-map] circle.used-model').length,
     nonRingPoints:chartPoints.filter(el => !el.classList.contains('unused-model')).length,
     keys: shown('[data-role=te-model-key]:enabled').filter(el => el.innerText.trim()).map(el => el.title),
+    // The figures as painted: a percentage, or a pay-as-you-go balance.
+    figures: shown('[data-role=quota-value] [data-role=reading-number], .te-payg-value b', screen).map(el => el.textContent.trim()),
     cards: shown('[data-role=glance-row-open]', screen).map(el => ({
       member: el.dataset.member,
+      figures: shown('[data-role=quota-value] [data-role=reading-number], .te-glance-wallet b', el).map(b => b.textContent.trim()),
       quota: readings('[data-role=quota-value]', el).length,
     })),
   };
@@ -178,6 +181,7 @@ export function judge(s, ctx) {
   }
   if (ctx.expect.provider) {
     checkProvider(s.provider, ctx, add);
+    checkFigure(s.provider, ctx, add);
     if (ctx.scenario === 'provider-zcode-production-quota-only' && ctx.view.kind === 'deck' && ctx.view.page === 0 && ctx.view.scope === 0 &&
         !s.provider.windowLabels.some(label => label === '5 hours' || label === '5 小时')) {
       add('provider-field-regression', 'GLM five-hour window label');
@@ -418,6 +422,16 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
     if (!facts.chart.some(label => label.startsWith(provider.modelName + ' · '))) missing('Models chart');
     if (!facts.keys.includes(provider.modelName)) missing('Model keys');
   }
+}
+
+/** #3239: the figure the production quota payloads hold, written here and not read back from the payload under check. */
+function checkFigure(facts, { scenario, view, who: { withData } }, add) {
+  if (!scenario.endsWith('-production-quota-only') || view.page !== 0) return;
+  const balance = scenario === 'provider-deepseek-production-quota-only', glance = view.kind === 'glance';
+  // A pay-as-you-go balance is drawn on Quota's All page; its selected page draws none.
+  if (balance && !glance && view.scope !== 'all') return;
+  const drawn = glance ? facts.cards.filter(card => card.member === withData.ref).flatMap(card => card.figures) : facts.figures;
+  if (!drawn.some(text => balance ? text.endsWith('$60.00') : text === '60%')) add('provider-field-regression', (glance ? 'Glance card' : 'Quota') + ' figure');
 }
 
 export function providerNameViolations(names, { modelName, shortModelName }) {

@@ -25,10 +25,13 @@ func eraseReadSchedule(cache, tool string) error {
 	if cache == "" || !consent.ValidTool(tool) {
 		return nil
 	}
-	if err := os.Remove(ReadSchedulePath(cache, tool)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+	for _, path := range []string{ReadSchedulePath(cache, tool), readBeforePath(cache, tool)} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
-	return nil
+	// A withdrawal also starts the never-read count again (first_read.go).
+	return resetFirstRead(cache, tool, false)
 }
 
 // EraseAllReadSchedules drops every tool's record: a confirmed reset of the consent store makes
@@ -39,7 +42,7 @@ func EraseAllReadSchedules(cache string) error {
 	}
 	// No reader lock: a reset is the recovery action and must not wait for a read; a read that
 	// settles after it finds its grant stamp changed and leaves no record.
-	return os.RemoveAll(filepath.Join(cache, "read-schedule"))
+	return errors.Join(os.RemoveAll(filepath.Join(cache, "read-schedule")), os.RemoveAll(filepath.Join(cache, firstReadDir)))
 }
 
 // eraseReadScheduleGuarded is eraseReadSchedule for a withdrawal that stores nothing else.
@@ -88,6 +91,10 @@ func EraseScopeGuarded(p Paths, scope string, forget bool, guard consent.EraseGu
 		if err := p.eraseGuard.Check(); err != nil {
 			return err
 		}
+		// Forget drops the never-read record too (#3001); a reading that stays records it again.
+		if err := resetFirstRead(p.Cache, tool, true); err != nil {
+			return err
+		}
 		observed := filepath.Join(p.Cache, "observed")
 		if _, err := os.Stat(observed); errors.Is(err, os.ErrNotExist) {
 			return eraseReadSchedule(p.Cache, tool)
@@ -128,6 +135,10 @@ func forgetLocalHistory(p Paths, tool string) error {
 	}
 	defer unlock()
 	if err := p.eraseGuard.Check(); err != nil {
+		return err
+	}
+	// The proof may come from this local history. A tool that another grant still reads proves it again.
+	if err := eraseReadBefore(p.Cache, tool); err != nil {
 		return err
 	}
 	observed := filepath.Join(p.Cache, "observed")

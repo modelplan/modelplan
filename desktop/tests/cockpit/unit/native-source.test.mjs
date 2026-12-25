@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
-import { baseReserve, bellRow, deckClickFixtureHashes, edgeCountsShown, edgePageLamps, openHullEdge } from '../native-values.mjs';
+import { acceptanceSeedHash, baseReserve, bellRow, deckClickFixtureHashes, edgeCountsShown, edgePageLamps, openHullEdge } from '../native-values.mjs';
 
 const native = path => readFileSync(new URL('../../../native/' + path, import.meta.url), 'utf8');
 
@@ -35,11 +35,28 @@ test('a changed Deck click fixture reaches the browser spec through its hash', (
   }
 });
 
+test('no native Deck or Glance source asks for a hand pointer (#3302)', () => {
+  // The desktop widget (ModelPlanDock) joins with #3303.
+  const root = new URL('../../../native/', import.meta.url);
+  for (const folder of ['ModelPlanCockpitWeb/Sources/', 'ModelPlanTEShell/Sources/', 'ModelPlanAppIntegration/Sources/']) {
+    const files = readdirSync(new URL(folder, root), { recursive: true }).filter(name => name.endsWith('.swift'));
+    assert.ok(files.length > 5, folder);
+    for (const name of files) assert.doesNotMatch(native(folder + name), /\b(?:openHand|closedHand|pointingHand)\b/, folder + name);
+  }
+});
+
+test('a changed acceptance seed reaches the browser specs through its hash', () => {
+  const text = native('verification/walkthrough/seed-acceptance.json');
+  assert.equal(createHash('sha256').update(text).digest('hex'), acceptanceSeedHash, 'seed-acceptance.json changed: update its hash in native-values.mjs');
+});
+
 test('no browser spec or its helper reads Swift source', () => {
   const root = new URL('../', import.meta.url);
-  const files = [...readdirSync(root), ...readdirSync(new URL('browser/', root), { recursive: true }).map(name => 'browser/' + name)]
-    .filter(name => name.endsWith('.mjs'));
-  assert.ok(files.includes('browser/te-unproven.spec.mjs'), 'the specs are still where this looks');
+  // Every folder but unit/: a spec can import a helper from any of them (#3212).
+  const files = readdirSync(root, { recursive: true }).filter(name => name.endsWith('.mjs') && !name.startsWith('unit/'));
+  for (const name of ['browser/te-unproven.spec.mjs', 'fidelity/fixtures.mjs']) {
+    assert.ok(files.includes(name), name + ': the specs and their helpers are still where this looks');
+  }
   // A path (`x.swift`) or an extension pattern (`(swift|ts)`); comments may name Swift files.
   const reading = files.filter(name => readFileSync(new URL(name, root), 'utf8').split('\n')
     .some(line => !/^\s*(\/\/|\/?\*)/.test(line) && /\\?\.swift\b|[(|]swift[|)]/.test(line)));
