@@ -151,8 +151,10 @@ test('#2981: Glance without the Deck material draws the two keys its page writes
     const [, x, y, height] = css.match(new RegExp(`\\[data-form=glance\\] \\[data-role=${role}\\] \\{ left:(\\d+)px; top:(\\d+)px; height:(\\d+)px`));
     return [x, y, width, height].map(Number);
   });
-  const drawn = [...window.matchAll(/CGRect\(x: (\d+), y: (\d+), width: (\d+), height: (\d+)\)/g)].map(m => m.slice(1).map(Number));
+  const [, frames] = plate.match(/static let keys = \[(.*)\]$/m);
+  const drawn = [...frames.matchAll(/CGRect\(x: (\d+), y: (\d+), width: (\d+), height: (\d+)\)/g)].map(m => m.slice(1).map(Number));
   assert.deepEqual(drawn, placed, 'the plate draws under the words');
+  assert.match(window, /let keys = TEGlanceGeometry\.keys$/m);
   assert.match(window, /TEGlancePlate\.draw\(in: context, size: bounds\.size, finish: finish, keys: keys\)/, 'the key shadows');
   // The faces: black is written first, then silver. Both are the function key's colour (material 2) of the approved scene.
   const faces = [...window.matchAll(/NSColor\(srgbRed: (\d+) \/ 255, green: (\d+) \/ 255, blue: (\d+) \/ 255, alpha: 1\)/g)].map(m => m.slice(1).map(Number));

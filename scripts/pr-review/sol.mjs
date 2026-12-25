@@ -3,7 +3,7 @@
 // review from the interactive lanes into Actions. decideSol() picks whether one PR head gets a review, solPolicy() is
 // the maintainers' consult policy text, buildSolPrompt() the whole request, parseAnswer() checks the answer,
 // renderSolComment() writes the PR comment and agreement() compares a shadow verdict with the lane verdict.
-import { DEFAULT_GLM_TIERS, GPT_FALLBACK_MARKER, IMPORTANT, NORMAL, hasRename, needsCompile, eligibleLanes, gptFallbackVerdict, gptLabelled, isShadowLane, isTrusted, ledgerPr, pairLane, prPaths, prReview, reviewerLane, stickyLanes, tierOverride, verdicts, withoutStaleGlm, withoutPreFallbackVerdicts, REVIEW_LANES, SOL_LANES } from "../merge-gates/rules.mjs";
+import { DEFAULT_GLM_TIERS, GPT_FALLBACK_MARKER, IMPORTANT, MAC_PR_WORKFLOW, NORMAL, hasRename, needsCompile, eligibleLanes, gptFallbackVerdict, gptLabelled, isShadowLane, isTrusted, ledgerPr, pairLane, prPaths, prReview, reviewerLane, stickyLanes, tierOverride, verdicts, withoutStaleGlm, withoutPreFallbackVerdicts, REVIEW_LANES, SOL_LANES } from "../merge-gates/rules.mjs";
 import { verdictLines } from "./brief.mjs";
 import { rulingsSection } from "./rulings.mjs";
 import { GLM_MODEL } from "./providers.mjs";
@@ -51,7 +51,7 @@ export const prClass = (pr, files, items = [], codexDecides = false, localScope 
 // A fork or a stranger's PR (D395-4): reviewed only on the owner's dispatch, by GLM, as advice.
 export const outsidePr = (pr) => !isTrusted(pr?.user) || !pr?.head?.repo?.full_name || pr.head.repo.full_name !== pr.base?.repo?.full_name;
 // The paths themselves live in rules.mjs: the merge gate needs them too (a native PR cannot merge without mac-compile).
-export { COMPILE_PATHS, needsCompile } from "../merge-gates/rules.mjs";
+export { MAC_UNAFFECTED, macAffected, needsCompile } from "../merge-gates/rules.mjs";
 // Verdict lanes whose earlier comments (findings and R19 record) a review carries forward.
 const GPT_LANES = new Set([...REVIEW_LANES, "(gh-terra-shadow)", `(${SOL_SHADOW_LANE})`, `(${GLM_SHADOW_LANE})`]);
 const MAX_EARLIER = 4;
@@ -613,15 +613,24 @@ export function compileStatusRun(s, repo) {
 export function compileRunIdentityProblem(run, repo, sha, pr) {
   if (!run) return "mac-compile run not found";
   if (run.repository?.full_name !== repo) return "mac-compile run is from another repository";
+  // #3032: the pull request job runs the pull request's own definition for its head; its "verdict" job posts the status
+  // from the build step's result, so the run may still be testing, or have failed later.
+  if (isMacPrRun(run)) {
+    if (!["pull_request", "workflow_dispatch"].includes(run.event)) return "the mac pr run has an unexpected event";
+    if (run.head_repository?.full_name !== repo) return "the mac pr run is for another repository's branch";
+    return run.head_sha === sha ? null : "the mac pr run was for another head";
+  }
   if (run.path !== ".github/workflows/mac-compile.yml") return "the status run is not mac-compile.yml";
   if (run.head_branch !== "main" || !["workflow_run", "workflow_dispatch"].includes(run.event)) return "the mac-compile run is not main's definition";
   const title = run.event === "workflow_run" ? `mac-compile ${sha}` : `mac-compile PR #${pr} @ ${sha}`;
   if (run.display_title !== title) return "the mac-compile run was for another head";
   return null;
 }
+export const isMacPrRun = (run) => String(run?.path ?? "").split("@")[0] === MAC_PR_WORKFLOW;
 export function compileRunProblem(run, repo, sha, pr) {
-  return compileRunIdentityProblem(run, repo, sha, pr) ??
-    (run.status === "completed" && run.conclusion === "success" ? null : `the mac-compile run is ${run.conclusion ?? run.status}`);
+  const identity = compileRunIdentityProblem(run, repo, sha, pr);
+  if (identity || isMacPrRun(run)) return identity;
+  return (run.status === "completed" && run.conclusion === "success" ? null : `the mac-compile run is ${run.conclusion ?? run.status}`);
 }
 
 // The head a mac-compile run compiled, and the PR a dispatch named, from its title (null when the title names none).

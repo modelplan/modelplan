@@ -20,7 +20,7 @@ import ModelPlanSettings
         let cases: [(DockCardReadingState, String, String)] = [
             (.ok, "", ""),
             (.loading, "读取中", "Reading"),
-            (.stale, "过期 · 37分钟前", "Stale · 37m ago"),
+            (.stale, "37分钟前", "37m ago"),
             (.errorLastGood, "读取失败 · 保留 37分钟前的读数", "Read failed · showing 37m ago"),
             (.error, "需要读取权限", "Reading permission required")
         ]

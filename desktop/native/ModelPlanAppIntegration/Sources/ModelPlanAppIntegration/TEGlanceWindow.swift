@@ -44,10 +44,7 @@ import QuartzCore
 
     override func draw(_ dirtyRect: NSRect) {
         // Match the page's header and the two-point margin around its screen. The page writes the words on these caps.
-        let keys: [CGRect] = [
-            CGRect(x: 196, y: 20, width: 76, height: 24),
-            CGRect(x: 280, y: 20, width: 76, height: 24),
-        ]
+        let keys = TEGlanceGeometry.keys
         let glass = CGRect(x: 10, y: 50, width: bounds.width - 20, height: bounds.height - 60)
         if usesMaterial, let image = plate.image(.glance, size: bounds.size, radius: TEGlanceGeometry.cornerRadius, dark: finish == .black,
                                                  scale: window?.backingScaleFactor ?? NSGraphicsContext.current?.cgContext.ctm.a ?? 1,
@@ -82,6 +79,7 @@ import QuartzCore
     func willShow(offersDeck: Bool, ready: @escaping @MainActor () -> Void)
     /// Glance went away (closed or handed to the Deck): the page forgets what it showed.
     func didHide()
+    func applySettings(_ value: SettingsApplication)
     /// The page's own entry actions (its 展开 / 到完整面板 key, its last Esc, ⌘W) go here: the entry state machine.
     var route: ((TEEntry) -> Void)? { get set }
     /// The app has a Glance (the TE skin): keep a loaded page for it.
@@ -90,6 +88,7 @@ import QuartzCore
 
 extension TEGlanceContent {
     func finishDidChange() {}
+    func applySettings(_ value: SettingsApplication) {}
 }
 
 /// Glance (速览): only draws and moves. Whether it shows is decided by `TEEntryCoordinator`; every press that should

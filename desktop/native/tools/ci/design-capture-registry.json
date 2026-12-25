@@ -544,7 +544,19 @@
         "widget-face-8-black-medium-en-US.png",
         "widget-face-8-black-medium-zh-CN.png",
         "widget-face-8-black-large-en-US.png",
-        "widget-face-8-black-large-zh-CN.png"
+        "widget-face-8-black-large-zh-CN.png",
+        "widget-face-engine140h-black-small-en-US.png",
+        "widget-face-engine140h-black-small-zh-CN.png",
+        "widget-face-engine140h-black-medium-en-US.png",
+        "widget-face-engine140h-black-medium-zh-CN.png",
+        "widget-face-engine140h-black-large-en-US.png",
+        "widget-face-engine140h-black-large-zh-CN.png",
+        "widget-face-preview-black-small-en-US.png",
+        "widget-face-preview-black-small-zh-CN.png",
+        "widget-face-preview-black-medium-en-US.png",
+        "widget-face-preview-black-medium-zh-CN.png",
+        "widget-face-preview-black-large-en-US.png",
+        "widget-face-preview-black-large-zh-CN.png"
       ],
       "verifier": null
     },
@@ -644,6 +656,37 @@
         "glance-material-black-en-US-display.png",
         "glance-material-black-zh-CN-2x.png",
         "glance-material-black-zh-CN-display.png"
+      ],
+      "verifier": null
+    },
+    "glance-face": {
+      "filter": "DesignCapture2970/testHostedDesignCapture2970GlanceFace",
+      "harnessFiles": [
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2970.swift"
+      ],
+      "swiftFlags": [],
+      "npmBuild": false,
+      "outputs": [
+        "glance-face-one-silver-en.png",
+        "glance-face-one-silver-zh.png",
+        "glance-face-one-black-en.png",
+        "glance-face-one-black-zh.png",
+        "glance-face-four-silver-en.png",
+        "glance-face-four-silver-zh.png",
+        "glance-face-four-black-en.png",
+        "glance-face-four-black-zh.png",
+        "glance-face-eight-silver-en.png",
+        "glance-face-eight-silver-zh.png",
+        "glance-face-eight-black-en.png",
+        "glance-face-eight-black-zh.png",
+        "glance-face-kept-silver-en.png",
+        "glance-face-kept-silver-zh.png",
+        "glance-face-kept-black-en.png",
+        "glance-face-kept-black-zh.png",
+        "glance-face-used-up-silver-en.png",
+        "glance-face-used-up-silver-zh.png",
+        "glance-face-used-up-black-en.png",
+        "glance-face-used-up-black-zh.png"
       ],
       "verifier": null
     }

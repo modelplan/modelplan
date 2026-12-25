@@ -87,17 +87,16 @@ def write_app_zip(archive, app_name='FakeApp', executable=None, extra=(), links=
 
 def native_sleeper(test, path):
     """A real native binary at `path` (never a script: its executable would be the interpreter).
-    Linux copies /bin/sleep; macOS compiles one, because launch constraints stop copied system
-    binaries from running outside their original location."""
+    Compiled, never a copy of /bin/sleep: macOS launch constraints stop copied system binaries from
+    running elsewhere, and a multi-call coreutils (Ubuntu 26.04) exits at once under another name."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    if sys.platform != 'darwin':
-        shutil.copyfile('/bin/sleep', path); path.chmod(0o755)
-        return path
     source = path.with_name(path.name + '.c')
     source.write_text('#include <unistd.h>\nint main(void) { sleep(60); return 0; }\n')
     compiler = shutil.which('cc') or shutil.which('clang')
     if compiler is None or subprocess.run([compiler, '-o', str(path), str(source)], capture_output=True).returncode != 0:
-        test.skipTest('no C compiler for a native in-scope binary')
+        if sys.platform == 'darwin':
+            test.skipTest('no C compiler for a native in-scope binary')
+        test.fail('no C compiler for a native in-scope binary')
     source.unlink()
     return path
 
@@ -318,7 +317,7 @@ class LaunchModes(unittest.TestCase):
             self.assertIsNone(outsider.poll())  # never signalled
 
 
-@unittest.skipUnless(sys.platform.startswith('linux') and Path('/bin/sleep').exists(),
+@unittest.skipUnless(sys.platform.startswith('linux'),
                      'the fake LaunchServices leg needs /proc and a real executable to bundle')
 class MacCISequence(unittest.TestCase):
     """book -> guardian -> V1 release with GO -> launch.py (launchservices) -> closure -> finish."""
@@ -327,7 +326,7 @@ class MacCISequence(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name); self.procs = []
         self.ledger = self.root / 'ledger.jsonl'
-        self.app = self.root / 'FakeApp'; shutil.copyfile('/bin/sleep', self.app); self.app.chmod(0o755)
+        self.app = native_sleeper(self, self.root / 'FakeApp')
         self.env = dict(os.environ, **MACCI)
         self.paths = {k: self.root / v for k, v in dict(lease='lease.json', release='release.json',
                                                          stop='STOP', pid='subject.pid').items()}

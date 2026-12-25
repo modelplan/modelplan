@@ -230,7 +230,18 @@
     {
       "id": "zcode.signin",
       "journey": {
-        "reason": "Needs a synthetic sealed store and ZCode-specific Keychain reply for the native sign-in opt-in."
+        "cases": [
+          {
+            "fixture": "zcode-signin",
+            "remaining": { "session": 63, "weekly": 88 },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remaining": { "session": 63, "weekly": 88 }, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "sign-in-ended", "state": "failed-reading-user-must-act", "remaining": { "session": 63, "weekly": 88 }, "lastFailure": "login_expired" },
+              { "answer": "recovered", "state": "current-one", "remaining": { "session": 71, "weekly": 87 } },
+              { "answer": "other-sign-in", "state": "current-one", "remaining": { "session": 28, "weekly": 45 }, "newSignIn": true }
+            ]
+          }
+        ]
       },
       "adapter": "zai",
       "reader": "zai",
@@ -455,7 +466,18 @@
       "id": "antigravity.hub",
       "journey": {
         "cases": [
-          { "fixture": "antigravity-hub", "remainingPercent": 65 }
+          { "fixture": "antigravity-hub", "remainingPercent": 65, "noAccount": true,
+            "omitted": {
+              "keychain": "No Keychain question: the route asks the running app over loopback and reads no Keychain item.",
+              "change-of-sign-in": "An answer names no account, so there is no second sign-in to tell apart."
+            },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remainingPercent": 65, "lastFailure": "network", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 51 },
+              { "answer": "closed", "state": "failed-reading-user-must-act", "remainingPercent": 51, "lastFailure": "runtime_missing" },
+              { "answer": "reopened", "state": "current-one", "remainingPercent": 42 },
+              { "answer": "sign-in-ended", "state": "failed-reading-user-must-act", "remainingPercent": 42, "lastFailure": "http_401" }
+            ] }
         ]
       },
       "adapter": "antigravity",
@@ -625,7 +647,15 @@
       "id": "antigravity.agy_cli",
       "journey": {
         "cases": [
-          { "fixture": "antigravity-agy", "remainingPercent": 65 }
+          { "fixture": "antigravity-agy", "remainingPercent": 65, "noAccount": true,
+            "omitted": {
+              "keychain": "No Keychain question: the agy program holds its own sign-in; ModelPlan reads no Keychain item.",
+              "change-of-sign-in": "An answer names no account, so there is no second sign-in to tell apart."
+            },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-user-must-act", "remainingPercent": 65, "lastFailure": "runtime_missing" },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 51 }
+            ] }
         ]
       },
       "adapter": "antigravity",
@@ -672,7 +702,18 @@
       "id": "antigravity.language_server",
       "journey": {
         "cases": [
-          { "fixture": "antigravity-language-server", "remainingPercent": 65 }
+          { "fixture": "antigravity-language-server", "remainingPercent": 65, "noAccount": true,
+            "omitted": {
+              "keychain": "No Keychain question: the route asks the running app over loopback and reads no Keychain item.",
+              "change-of-sign-in": "An answer names no account, so there is no second sign-in to tell apart."
+            },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remainingPercent": 65, "lastFailure": "network", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 51 },
+              { "answer": "closed", "state": "failed-reading-user-must-act", "remainingPercent": 51, "lastFailure": "runtime_missing" },
+              { "answer": "reopened", "state": "current-one", "remainingPercent": 42 },
+              { "answer": "sign-in-ended", "state": "failed-reading-user-must-act", "remainingPercent": 42, "lastFailure": "http_401" }
+            ] }
         ]
       },
       "adapter": "antigravity",
@@ -824,7 +865,22 @@
     {
       "id": "codex.oauth",
       "journey": {
-        "reason": "Needs a synthetic auth profile and OAuth quota response with an assertion that the app-server route was bypassed."
+        "cases": [
+          {
+            "fixture": "codex-oauth",
+            "refusedFirst": true,
+            "remaining": { "session": 69, "weekly": 84 },
+            "omitted": {
+              "keychain": "No Keychain question: the route reads auth.json and no Keychain item."
+            },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remaining": { "session": 69, "weekly": 84 }, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "sign-in-ended", "state": "failed-no-valid-reading-must-act", "lastFailure": "login_expired", "fallback": true },
+              { "answer": "recovered", "state": "current-one", "remaining": { "session": 78, "weekly": 81 } },
+              { "answer": "other-sign-in", "state": "current-one", "remaining": { "session": 34, "weekly": 52 }, "newSignIn": true }
+            ]
+          }
+        ]
       },
       "reader": "codex",
       "scope": "codex.runtime_usage",
@@ -940,7 +996,22 @@
     {
       "id": "codex.app_server",
       "journey": {
-        "reason": "Needs a scripted Codex account and rate-limit exchange that starts at native runtime consent."
+        "cases": [
+          {
+            "fixture": "codex-app-server",
+            "refusedFirst": true,
+            "remaining": { "session": 73, "weekly": 92 },
+            "omitted": {
+              "keychain": "No Keychain question: the Codex program holds its own sign-in; ModelPlan reads no Keychain item."
+            },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remaining": { "session": 73, "weekly": 92 }, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "sign-in-ended", "state": "failed-reading-user-must-act", "remaining": { "session": 73, "weekly": 92 }, "lastFailure": "login_expired" },
+              { "answer": "recovered", "state": "current-one", "remaining": { "session": 64, "weekly": 89 } },
+              { "answer": "other-sign-in", "state": "current-one", "remaining": { "session": 42, "weekly": 59 }, "newSignIn": true }
+            ]
+          }
+        ]
       },
       "reader": "codex",
       "scope": "codex.runtime_usage",
@@ -983,7 +1054,22 @@
     {
       "id": "codex.session_logs",
       "journey": {
-        "reason": "Needs a dated Codex session-log fixture whose quota projection is selected without a live runtime reading."
+        "cases": [
+          {
+            "fixture": "codex-session-logs",
+            "local": true, "noAccount": true,
+            "remaining": { "session": 57, "weekly": 79 },
+            "omitted": {
+              "keychain": "No Keychain question: session logs are plain files.",
+              "failure": "A log read asks no provider, so it has no failed state of the table; a line that does not parse is skipped.",
+              "recovery": "There is no failed state to recover from.",
+              "change-of-sign-in": "Session logs name no account, so this route cannot tell one sign-in from another."
+            },
+            "steps": [
+              { "answer": "next-turn", "state": "current-one", "remaining": { "session": 39, "weekly": 70 } }
+            ]
+          }
+        ]
       },
       "reader": "codex",
       "scope": "codex.local_history",
@@ -1158,8 +1244,28 @@
       "id": "claude.saved_login",
       "journey": {
         "cases": [
-          { "fixture": "claude-file", "remainingPercent": 60 },
-          { "fixture": "claude-keychain", "remainingPercent": 60 }
+          {
+            "fixture": "claude-file",
+            "remaining": { "session": 75, "weekly": 60 },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remaining": { "session": 75, "weekly": 60 }, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remaining": { "session": 71, "weekly": 87 } },
+              { "answer": "sign-in-ended", "state": "failed-reading-user-must-act", "remaining": { "session": 71, "weekly": 87 }, "lastFailure": "login_expired" },
+              { "answer": "signed-in-again", "state": "current-one", "remaining": { "session": 67, "weekly": 86 } },
+              { "answer": "other-sign-in", "state": "current-one", "remaining": { "session": 28, "weekly": 45 }, "newSignIn": true }
+            ]
+          },
+          {
+            "fixture": "claude-keychain",
+            "remaining": { "session": 75, "weekly": 60 },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remaining": { "session": 75, "weekly": 60 }, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remaining": { "session": 71, "weekly": 87 } },
+              { "answer": "sign-in-ended", "state": "failed-reading-user-must-act", "remaining": { "session": 71, "weekly": 87 }, "lastFailure": "login_expired" },
+              { "answer": "signed-in-again", "state": "current-one", "remaining": { "session": 67, "weekly": 86 }, "keychain": "synthetic-d726-claude-2" },
+              { "answer": "other-sign-in", "state": "current-one", "remaining": { "session": 28, "weekly": 45 }, "newSignIn": true, "keychain": "synthetic-d726-claude-b" }
+            ]
+          }
         ]
       },
       "adapter": "claude",
@@ -1593,7 +1699,16 @@
       "id": "kiro.runtime",
       "journey": {
         "cases": [
-          { "fixture": "kiro-acp", "remainingPercent": 70 }
+          { "fixture": "kiro-acp", "remainingPercent": 70, "noAccount": true,
+            "omitted": {
+              "keychain": "No Keychain question: the kiro-cli program holds its own sign-in; ModelPlan reads no Keychain item.",
+              "change-of-sign-in": "An answer names no account, so there is no second sign-in to tell apart."
+            },
+            "steps": [
+              { "answer": "unreadable", "state": "failed-reading-no-action", "remainingPercent": 70, "lastFailure": "parse_error", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 55 },
+              { "answer": "signed-out", "state": "failed-no-valid-reading-must-act", "lastFailure": "not_signed_in" }
+            ] }
         ]
       },
       "adapter": "kiro",
@@ -1643,7 +1758,16 @@
       "id": "copilot.runtime",
       "journey": {
         "cases": [
-          { "fixture": "copilot-sdk", "remainingPercent": 75 }
+          { "fixture": "copilot-sdk", "remainingPercent": 75, "noAccount": true,
+            "omitted": {
+              "keychain": "No Keychain question: the copilot program holds its own sign-in; ModelPlan reads no Keychain item.",
+              "change-of-sign-in": "An answer names no account, so there is no second sign-in to tell apart."
+            },
+            "steps": [
+              { "answer": "unreadable", "state": "failed-reading-no-action", "remainingPercent": 75, "lastFailure": "parse_error", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 61 },
+              { "answer": "signed-out", "state": "failed-no-valid-reading-must-act", "lastFailure": "not_signed_in" }
+            ] }
         ]
       },
       "adapter": "copilot",
@@ -1688,7 +1812,7 @@
     {
       "id": "antigravity.local_history",
       "journey": {
-        "reason": "Needs dated conversation bucket fixtures and a history assertion. The route supplies no remote quota windows."
+        "reason": "No card: the route reads dated conversation records for usage history and supplies no quota window, so there is no quota reading to follow from consent to a card."
       },
       "reader": "antigravity",
       "scope": "antigravity.local_history",
@@ -1838,7 +1962,16 @@
     }
   ],
   "supplementaryJourneys": [
-    { "fixture": "claude-statusline", "reader": "claude", "scope": "claude.local_history", "remainingPercent": 55 }
+    {
+      "fixture": "claude-statusline",
+      "reader": "claude",
+      "scope": "claude.local_history",
+      "local": true,
+      "remainingPercent": 55,
+      "steps": [
+        { "answer": "other-sign-in", "state": "current-one", "remainingPercent": 80, "newSignIn": true }
+      ]
+    }
   ],
   "selections": [
     {

@@ -12,6 +12,7 @@ import ModelPlanCockpitWeb
 /// Records what the app asks of the updater (no Sparkle).
 @MainActor private final class RecordingUpdater: AppUpdateServing {
     var onStateChange: ((SettingsUpdateState, AppUpdateOffer?) -> Void)?
+    var lastUpdateCheckDate: Date?
     var starts: [(Bool, UpdateChannel)] = []
     var applies: [(Bool, UpdateChannel)] = []
     var checks = 0
@@ -69,6 +70,7 @@ private actor IdleEngineClient: EngineClient {
         try app.settingsHost.application.editor.request(.checkForUpdates)
         XCTAssertEqual(updater.checks, 1, "Check for updates reaches the updater")
         let offer = AppUpdateOffer(buildVersion: "120", displayVersion: "1.2.0")
+        let moment = Date(timeIntervalSince1970: 1_797_768_180)
         updater.onStateChange?(.available, offer)
         XCTAssertEqual(app.settingsHost.application.editor.context.updateState, .available)
         XCTAssertEqual(app.settingsHost.application.editor.context.availableUpdateVersion, "1.2.0")
@@ -109,6 +111,24 @@ private actor IdleEngineClient: EngineClient {
         again.onStateChange?(.available, .init(buildVersion: "121", displayVersion: "1.2.0"))
         XCTAssertEqual(relaunched.teUpdateAlert?.read, true)
         XCTAssertNil(relaunched.teUpdateReminder)
+
+        // Restart before the updater answers: the pending offer is listed again.
+        again.onStateChange?(.available, .init(buildVersion: "122", displayVersion: "1.3.0"))
+        let third = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
+            settingsStore: try SettingsStore(url: profile.appendingPathComponent("settings.json")), createsNativePanels: false,
+            makeClient: { _, store in IdleEngineClient(store: store) },
+            makeSettingsSurface: { _ in SilentSettingsSurface() }, activateSettings: {})
+        let later = RecordingUpdater()
+        third.updateService = later
+        await third.prepare()
+        XCTAssertNotNil(third.teUpdateReminder)
+        XCTAssertEqual(third.settingsHost.application.editor.context.availableUpdateVersion, "1.3.0")
+        later.onStateChange?(.notChecked, nil)
+        XCTAssertNotNil(third.teUpdateReminder, "The updater starting up is not an answer")
+        later.lastUpdateCheckDate = moment
+        later.onStateChange?(.current, nil)
+        XCTAssertNil(third.teUpdateAlert)
+        XCTAssertEqual(third.settingsHost.application.editor.context.lastUpdateCheckDate, moment)
     }
 
     /// The production writer through to the page text: local time, both languages, no machine strings.

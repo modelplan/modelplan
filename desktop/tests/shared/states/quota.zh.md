@@ -12,7 +12,6 @@
 - 操作：Row opens that subscription
 - 不能出现：none
 - 出处：design v5
-- 代码与设计不同处：Code on main differs: the English column is headed "5 hours", not "5h".
 
 ## 2. current-one
 
@@ -186,7 +185,6 @@
 - 操作：Restore in Subscriptions
 - 不能出现：its row, lane, conclusion
 - 出处：decision (D831); design v5
-- 代码与设计不同处：Code on main differs: the Subscriptions window shows the reader's status on a hidden row, not that it is hidden.
 
 ## 18. all-hidden
 

@@ -32,17 +32,20 @@ import ModelPlanTEShell
             func red(_ image: NSBitmapImageRep, _ x: Int, _ y: Int) throws -> CGFloat {
                 try XCTUnwrap(image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent
             }
-            for (x, y) in [(100, 0), (0, 75), (100, 25)] {
+            let keys = TEGlanceGeometry.keys
+            let away = Int(keys[0].minX) / 2
+            for (x, y) in [(away, 0), (0, 75), (away, Int(keys[0].midY))] {
                 XCTAssertEqual(try red(actual, x, y), try red(reference, x, y), accuracy: 2.0 / 255, "\(finish)")
             }
-            // The caps end at y=44 and x=272. The slot is the first point outside them; a key is low, so the plate is
-            // clear again at y=46.
-            let samples: [((Int, Int), (Int, Int), CGFloat)] = [
-                ((236, 44), (320, 44), 0.5),
-                ((272, 32), (356, 32), 0.5),
-                ((236, 45), (320, 45), 0.08),
-            ]
-            for (alert, expand, minimumShade) in samples {
+            // The caps end at the keys' own edges. The slot is the first point outside them; a key is low, so the plate is
+            // clear again two points under it.
+            func points(_ key: CGRect) -> [(Int, Int)] {
+                [(Int(key.minX) + 40, Int(key.maxY)),
+                 (Int(key.maxX), Int(key.midY)),
+                 (Int(key.minX) + 40, Int(key.maxY) + 1)]
+            }
+            let minimumShades: [CGFloat] = [0.5, 0.5, 0.08]
+            for ((alert, expand), minimumShade) in zip(zip(points(keys[0]), points(keys[1])), minimumShades) {
                 func relativeShade(_ sample: (Int, Int)) throws -> CGFloat {
                     let (x, y) = sample
                     return 1 - (try red(actual, x, y) / red(reference, x, y))
@@ -53,9 +56,13 @@ import ModelPlanTEShell
                 XCTAssertGreaterThan(expandShade, minimumShade, "\(finish), \(expand)")
                 XCTAssertEqual(alertShade, expandShade, accuracy: 0.06, "\(finish)")
             }
-            for x in [236, 320] { XCTAssertEqual(try red(actual, x, 46), try red(reference, x, 46), accuracy: 2.0 / 255, "\(finish), \(x)") }
+            for key in keys {
+                let x = Int(key.minX) + 40, clear = Int(key.maxY) + 2
+                XCTAssertEqual(try red(actual, x, clear), try red(reference, x, clear), accuracy: 2.0 / 255, "\(finish), \(x)")
+            }
             // The cap itself is drawn here; the page above writes only its words.
-            XCTAssertLessThan(try red(actual, 236, 32), 0.6 * (finish == .silver ? try red(reference, 236, 32) : 1), "\(finish) cap")
+            let (x, y) = (Int(keys[0].minX) + 40, Int(keys[0].midY))
+            XCTAssertLessThan(try red(actual, x, y), 0.6 * (finish == .silver ? try red(reference, x, y) : 1), "\(finish) cap")
         }
     }
 
@@ -89,14 +96,16 @@ import ModelPlanTEShell
                 $0.setFillColor(CGColor(srgbRed: colors[6], green: colors[7], blue: colors[8], alpha: 1))
                 $0.fill(bounds)
             }
-            // The keys are x 196...272 and 280...356, y 20...44: row 44 is the first one under them.
-            for x in [236, 320] {
-                let shade = 1 - (try red(actual, x, 44) / red(hull, x, 44))
+            // A key's maxY is the first row under it.
+            for key in TEGlanceGeometry.keys {
+                let x = Int(key.midX), under = Int(key.maxY), row = Int(key.midY), above = Int(key.minY) - 8
+                let shade = 1 - (try red(actual, x, under) / red(hull, x, under))
                 XCTAssertGreaterThan(shade, 0.08, "\(finish), under the key at x \(x)")
-                XCTAssertEqual(try red(actual, x, 24), try red(face, x, 24), accuracy: 2.0 / 255, "\(finish), the plate draws the key face")
-                XCTAssertEqual(try red(actual, x, 12), try red(hull, x, 12), accuracy: 2.0 / 255, "\(finish), nothing above the key")
+                XCTAssertEqual(try red(actual, x, row), try red(face, x, row), accuracy: 2.0 / 255, "\(finish), the plate draws the key face")
+                XCTAssertEqual(try red(actual, x, above), try red(hull, x, above), accuracy: 2.0 / 255, "\(finish), nothing above the key")
             }
-            XCTAssertEqual(try red(actual, 100, 44), try red(hull, 100, 44), accuracy: 2.0 / 255, "\(finish), away from the keys")
+            let away = Int(TEGlanceGeometry.keys[0].minX) / 2, row = Int(TEGlanceGeometry.keys[0].maxY)
+            XCTAssertEqual(try red(actual, away, row), try red(hull, away, row), accuracy: 2.0 / 255, "\(finish), away from the keys")
         }
     }
 

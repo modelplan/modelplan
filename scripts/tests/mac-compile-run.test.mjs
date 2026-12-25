@@ -271,3 +271,21 @@ test("only an owner PR scratch miss reports cold build minutes for each configur
   assert.equal(run(d).status, 0);
   assert.doesNotMatch(fs.readFileSync(path.join(d, "sum"), "utf8"), /cold build/);
 });
+
+test("#3032: PHASE=build runs no test; PHASE=test tests the kept products, and rows of one scratch test without --skip-build", () => {
+  const d = setup();
+  fs.writeFileSync(path.join(d, "bin", "swift"), `#!/bin/bash\nif [ "$1" = --version ]; then echo "Swift 6.0"; exit 0; fi\necho "$*" >> "${d}/calls"\nfor a in "$@"; do case $a in --scratch-path) n=1;; *) [ "\${n:-}" = 1 ] && { mkdir -p "$a"; echo "$1" >> "$a/log"; n=0; };; esac; done\n[ "$1" = test ] && echo "Test Case 'A.b' passed (0.1 seconds)"\nexit 0\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(d, "plan.tsv"), ["desktop/native/A\theadless\tbuild-tests\t-\tNone", "desktop/native/B\theadless\tfilter\tT\tNone", "clients/swift/C\town\tfilter\tT\tNone", ""].join("\n"));
+  const calls = () => { const out = fs.readFileSync(path.join(d, "calls"), "utf8").trim().split("\n"); fs.rmSync(path.join(d, "calls")); return out; };
+  let r = run(d, { PHASE: "build" });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /COMPILE ok/);
+  assert.deepEqual(calls().map((c) => c.split(" ")[0]), ["build", "build", "build"]);
+  r = run(d, { PHASE: "test" });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /TESTS ok/);
+  const tests = calls();
+  assert.deepEqual(tests.map((c) => [c.split(" ")[0], c.includes("--skip-build")]), [["test", false], ["test", true]]);
+  assert.equal(fs.readFileSync(path.join(d, "scratch", "headless", "log"), "utf8"), "build\nbuild\ntest\n", "the test phase clears nothing");
+  assert.notEqual(run(d, { PHASE: "tests" }).status, 0);
+});
