@@ -383,7 +383,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       const current = focus && point.effort === key.current;
       const previewed = focus && preview === point.effort && !current;
       const detail = key.model.name + ' · ' + point.label + ' · ' + point.ability + ' · ×' + number(point.cost / reference);
-      const caption = (recommended ? '<tspan class="star">★</tspan>' : '') + effortMark(point.effort);
+      const caption = (recommended ? '<tspan class="star">★</tspan>' : '') + html(effortMark(point.effort));
       const layout = focus ? tiersByPoint.get(point) : undefined;
       const selectedPoint = !wireframe && focus && comparison.used.some(entry => entry.key === key && entry.point.effort === point.effort);
       const annotation = layout ? leaderHTML(layout) +
