@@ -44,6 +44,7 @@
 - 操作：Name opens that subscription
 - 不能出现：calm sentence
 - 出处：design v5
+- 代码与设计不同处：Code on main differs: the sentence ends with the pace instead of opening with it.
 
 ## 5. old
 
