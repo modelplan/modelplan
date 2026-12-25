@@ -57,6 +57,7 @@ import ModelPlanWire
             section.page.controls.compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == label }
         }
         let firstRun = try XCTUnwrap(button("First run…"))
+        XCTAssertEqual(firstRun.title, "Open…", "the row already says First run")
         XCTAssertTrue(firstRun.isEnabled)
         _ = firstRun.sendAction(firstRun.action, to: firstRun.target)
         XCTAssertEqual(intents, [.previewFirstRun])
@@ -871,7 +872,7 @@ import ModelPlanWire
                 frame.setBodyHeight(section.page.contentHeight, reduceMotion: true)
                 frame.layoutSubtreeIfNeeded()
                 section.page.layoutSubtreeIfNeeded()
-                XCTAssertEqual(frame.bodyView.frame.minX + 8, 184, "the content column starts at 184")
+                XCTAssertEqual(frame.bodyView.convert(frame.bodyView.bounds, to: frame).minX + 8, 184, "the content column starts at 184")
                 window.displayIfNeeded()
                 let chrome = try XCTUnwrap(window.contentView?.superview)
                 var bounds: NSRect { chrome.bounds }

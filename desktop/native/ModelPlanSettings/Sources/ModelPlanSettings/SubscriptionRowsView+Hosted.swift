@@ -242,35 +242,51 @@ extension SubscriptionRowsView {
     let key = SettingsDressableButton(frame: .zero)
     let field: SettingsAliasControl
     private let well: SettingsFieldWell
+    private let name: String
+    private let language: SettingsLanguage
     private let changed: () -> Void
 
     init(row: SubscriptionRow, field: SettingsAliasControl, look: any SettingsHostedLook, language: SettingsLanguage,
          changed: @escaping () -> Void) {
         self.field = field
+        self.language = language
         self.changed = changed
+        name = row.name.value(language)
         field.removeFromSuperview()
         for constraint in field.constraints where constraint.firstAttribute == .width { constraint.isActive = false }
         well = SettingsFieldWell(field, look: look, width: 140)
         super.init(frame: .zero)
         orientation = .horizontal; spacing = 0
-        let alias = field.committedAlias
-        key.title = alias.isEmpty ? row.name.value(language) : alias
         key.dress = .init(look: look, face: .name)
         key.target = self; key.action = #selector(open)
-        key.isEnabled = field.isEnabled
         key.setAccessibilityIdentifier("subscriptions.name." + row.id)
-        key.setAccessibilityLabel(SettingsWords.text("Edit the alias of ", "编辑别名：", language) + key.title)
         key.toolTip = SettingsWords.text("Click to edit the alias", "点按编辑别名", language)
         key.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         addArrangedSubview(key)
         addArrangedSubview(well)
+        title()
+        show(editing: field.editing || field.hasUnsavedDraft)
         field.onEditingEnded = { [weak self] _, byCommand in
             // After AppKit has moved the focus on (Tab), or left it for the name (Return, Escape).
             DispatchQueue.main.async { self?.close(focusName: byCommand) }
         }
-        show(editing: field.editing || field.hasUnsavedDraft)
+        field.onStateChanged = { [weak self] in
+            guard let self else { return }
+            self.title()
+            self.close(focusName: false)
+        }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
+
+    /// The alias where one is saved, else the subscription's name.
+    private func title() {
+        let shown = field.committedAlias.isEmpty ? name : field.committedAlias
+        guard key.title != shown else { return }
+        key.title = shown
+        key.setAccessibilityLabel(SettingsWords.text("Edit the alias of ", "编辑别名：", language) + shown)
+        key.invalidateIntrinsicContentSize()
+        key.needsDisplay = true
+    }
 
     private func show(editing: Bool) {
         key.isHidden = editing
@@ -284,12 +300,15 @@ extension SubscriptionRowsView {
         window?.makeFirstResponder(field)
     }
 
+    /// Puts the name back once the field is neither edited nor holds an unsaved alias.
     private func close(focusName: Bool) {
-        guard !field.editing else { return }
-        let keep = field.hasUnsavedDraft
-        show(editing: keep)
-        changed()
-        if focusName, !keep { window?.makeFirstResponder(key) }
+        // A field with the cursor in it stays, also when a data refresh configures it before the first keystroke.
+        guard !field.editing, field.currentEditor() == nil, !field.hasUnsavedDraft else { return }
+        if !well.isHidden {
+            show(editing: false)
+            changed()
+        }
+        if focusName { window?.makeFirstResponder(key) }
     }
 }
 

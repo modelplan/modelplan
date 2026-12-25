@@ -11,8 +11,12 @@ import ModelPlanWire
         struct Failure: Error {}
         var ready = true
         var failStatus = false
+        var failStart = false
         var calls: [String] = []
-        func start(days: Int, firstRun: Bool) async throws { calls.append("start \(days) \(firstRun)") }
+        func start(days: Int, firstRun: Bool) async throws {
+            calls.append("start \(days) \(firstRun)")
+            if failStart { throw Failure() }
+        }
         func status() async throws { calls.append("status"); if failStatus { throw Failure() } }
         func cancel() async throws { calls.append("cancel") }
         func remove() async throws { calls.append("remove") }
@@ -138,6 +142,21 @@ import ModelPlanWire
         XCTAssertEqual(commands.calls, ["status", "status"])
         await model.refreshIfNeeded()
         XCTAssertEqual(commands.calls, ["status", "status"], "a request the engine took is not repeated")
+    }
+
+    /// #3151: opening the page asks for the status. A read that fails changed nothing, so only a change the user asked
+    /// for says that the import could not run.
+    func testOnlyAChangeThatFailsSaysTheImportCouldNotRun() async throws {
+        let commands = Commands(); commands.failStatus = true
+        let model = HistoryImportModel(commands: commands)
+        await model.refreshIfNeeded()
+        XCTAssertTrue(model.failed)
+        XCTAssertNotEqual(HistoryImportText.line(model), HistoryImportText.failed)
+        commands.failStart = true
+        await model.start()
+        XCTAssertEqual(HistoryImportText.line(model), HistoryImportText.failed)
+        model.receive(try status("idle"))
+        XCTAssertNotEqual(HistoryImportText.line(model), HistoryImportText.failed)
     }
 
     /// Audit B finding 1: the owner's privacy invalidation clears the previous engine's import status

@@ -169,7 +169,7 @@ import ModelPlanTEShell
             exportKeys.insert(key(t("在访达中显示", "Show in Finder"), label: t("在访达中显示", "Show in Finder"),
                                   action: #selector(showExport)), at: 0)
         }
-        let chip = c.about.architecture == .intelUntested ? SettingsAbout.intelNote.value(p.language) : t("Apple 芯片", "Apple silicon")
+        let chip = c.about.architecture == .intelUntested ? SettingsAbout.intelNote.value(p.language) : t("苹果芯片", "Apple silicon")
         page.setGroups([
             .init(id: "identity", content: identity),
             .init(id: "machine", title: "", rows: [

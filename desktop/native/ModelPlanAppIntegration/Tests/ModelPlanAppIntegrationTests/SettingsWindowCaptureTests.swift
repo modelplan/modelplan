@@ -36,8 +36,9 @@ private actor SettingsSceneEngine: EngineClient {
 }
 
 /// #3151: pictures of the new Settings window, opened as the app opens it: every section, the notifications section in
-/// each state of the engine's scenes, silver and black, English and Chinese. The window has one width and grows with its
-/// page, so each picture is at its smallest size. Every account, name and path is invented. Opt-in: the design capture
+/// each state of the engine's scenes, silver and black, English and Chinese, and Subscriptions once with nine
+/// subscriptions. The window has one width and grows with its page, so each picture shows the whole page at that width,
+/// also where a smaller display would scroll it. Every account, name and path is invented. Opt-in: the design capture
 /// 3151-te-settings-window (design-capture-pilot/DesignCapture3151.swift) sets TESETTINGS_WINDOW_OUTPUT.
 @MainActor final class SettingsWindowCaptureTests: XCTestCase {
     private struct NoticeScene { let name, permission: String; let on: Bool }
@@ -128,14 +129,28 @@ private actor SettingsSceneEngine: EngineClient {
         return app
     }
 
+    /// Nine invented subscriptions for the long list, two of them for the same tool.
+    private func nine(_ scenes: Scenes) -> [SettingsSubscription] {
+        let tools = scenes.tools
+        return (0..<9).map { index in
+            let tool = tools[index % tools.count]
+            let english = "Invented plan \(index + 1)", chinese = "示例订阅 \(index + 1)"
+            return SettingsSubscription(id: tool + "#invented\(index + 1)", name: .init(english, chinese),
+                                        source: .fresh, tool: tool, observedAt: scenes.now)
+        }
+    }
+
     /// The facts a test build lacks (version, helper path) and, when the app has published none, the scene's tools.
-    private func invent(_ app: EngineDockMenuApplication, _ scenes: Scenes, permission: String? = nil) async throws {
+    private func invent(_ app: EngineDockMenuApplication, _ scenes: Scenes, permission: String? = nil,
+                        nineSubscriptions: Bool = false) async throws {
         let editor = app.settingsHost.application.editor
         var context = editor.context
         context.about = SettingsAbout(appVersion: "1.0.0-beta.6", cliVersion: "0.5.31", cliState: .ready)
         context.about.buildNumber = "214"
         context.about.cliExecutablePath = "/Applications/ModelPlan.app/Contents/Helpers/modelplan"
-        if context.subscriptions.isEmpty {
+        if nineSubscriptions {
+            context.subscriptions = nine(scenes)
+        } else if context.subscriptions.isEmpty {
             context.subscriptions = scenes.tools.map {
                 let name = SettingsScopeConsentView.toolName($0)
                 return SettingsSubscription(id: $0, name: name, source: .fresh, tool: $0, observedAt: scenes.now)
@@ -153,14 +168,22 @@ private actor SettingsSceneEngine: EngineClient {
 
     /// Opens a section through the app's own entry and writes the whole window, title bar included, at 2x.
     private func picture(_ app: EngineDockMenuApplication, pane: String, key: String, scenes: Scenes,
-                         permission: String? = nil, file: String, into folder: URL) async throws -> [String: Any] {
+                         permission: String? = nil, nineSubscriptions: Bool = false, file: String,
+                         into folder: URL) async throws -> [String: Any] {
         await app.settingsHost.present(paneID: pane, origin: .userInitiated)
-        try await invent(app, scenes, permission: permission)
+        try await invent(app, scenes, permission: permission, nineSubscriptions: nineSubscriptions)
         let window = try XCTUnwrap(app.settingsHost.window, file)
         let frame = try XCTUnwrap(window.contentView as? TEWindowFrame, "\(file): the new window")
         XCTAssertEqual(frame.selectedSection, key, file)
         // A page that measures itself in the background (the privacy cache) resizes the window once it has the number.
         try await Task.sleep(for: .milliseconds(500))
+        // The whole page in one picture, whatever the size of the display that draws it.
+        frame.maximumContentHeight = 4000
+        frame.layoutSubtreeIfNeeded()
+        if let page = frame.bodyView.subviews.first as? TESettingsPage {
+            frame.setBodyHeight(page.contentHeight, reduceMotion: true)
+        }
+        try await Task.sleep(for: .milliseconds(100))
         frame.layoutSubtreeIfNeeded(); frame.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
         let chrome = try XCTUnwrap(frame.superview, file)
@@ -204,6 +227,10 @@ private actor SettingsSceneEngine: EngineClient {
                     _ = try await app.settingsHost.application.editor.store.update { $0.notifications.optedIn = notice.on }
                     images.append(try await picture(app, pane: "notifications", key: "section-notify", scenes: scenes,
                         permission: notice.permission, file: "settings-notify-\(notice.name)-\(suffix)", into: folder))
+                }
+                if finish == .silver, english {
+                    images.append(try await picture(app, pane: "subscriptions", key: "section-subs", scenes: scenes,
+                        nineSubscriptions: true, file: "settings-subs-nine-\(suffix)", into: folder))
                 }
                 app.settingsHost.suspend()
             }

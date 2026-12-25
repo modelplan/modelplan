@@ -266,4 +266,24 @@ extension TEWindowFrameTests {
     }
     return (popup, grey, primary)
   }
+
+  /// #3151: a key the page's owner disabled (nothing to remove yet) stays disabled when the page places its rows.
+  func testARowLeavesTheHostsOwnEnabledStateAlone() {
+    let page = TESettingsPage(finish: .silver)
+    let own = TEWindowFrame.makeKey("Remove", style: .grey, finish: .silver)
+    let plain = TEWindowFrame.makeKey("Open", style: .grey, finish: .silver)
+    own.isEnabled = false
+    plain.isEnabled = false
+    var row = TESettingsRow(id: "r", title: "Row", controls: [own, plain])
+    row.hostEnabled = [own]
+    page.setGroups([.init(id: "g", title: "G", rows: [row])])
+    page.frame = NSRect(x: 0, y: 0, width: 464, height: 200)
+    page.layoutSubtreeIfNeeded()
+    XCTAssertFalse(own.isEnabled)
+    XCTAssertTrue(plain.isEnabled)
+    page.update(row: "r", enabled: false)
+    page.layoutSubtreeIfNeeded()
+    XCTAssertFalse(plain.isEnabled)
+  }
 }
+

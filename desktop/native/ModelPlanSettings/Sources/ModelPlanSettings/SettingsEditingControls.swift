@@ -46,6 +46,8 @@ import AppKit
     var onEditingEnded: ((SettingsAliasControl, _ byCommand: Bool) -> Void)?
     private var endingByCommand = false
     var committedAlias: String { committed }
+    /// The saved alias or the unsaved text changed; the row's name follows it.
+    var onStateChanged: (() -> Void)?
     init(subscriptionID: String) {
         self.subscriptionID = subscriptionID
         super.init(frame: .zero); delegate = self; isEditable = true; isSelectable = true
@@ -61,6 +63,7 @@ import AppKit
         setAccessibilityHelp(unconfirmedText == nil ? nil : language == .english
             ? "Not saved. Finish editing again to retry, or press Escape to cancel."
             : "尚未保存。重新结束编辑以重试，或按 Escape 取消。")
+        onStateChanged?()
     }
     func resolveSave(submittedText: String, saved: Bool) {
         guard !isRetired, unconfirmedText == submittedText else { return }
@@ -111,7 +114,7 @@ import AppKit
     override func becomeFirstResponder() -> Bool { !isRetired && super.becomeFirstResponder() }
     func retire() {
         isRetired = true; cancelled = true; unconfirmedText = nil; isEnabled = false; isEditable = false; isSelectable = false
-        onFinish = nil; onDraftCleared = nil; onEditingEnded = nil; target = nil; action = nil; delegate = nil
+        onFinish = nil; onDraftCleared = nil; onEditingEnded = nil; onStateChanged = nil; target = nil; action = nil; delegate = nil
     }
 }
 

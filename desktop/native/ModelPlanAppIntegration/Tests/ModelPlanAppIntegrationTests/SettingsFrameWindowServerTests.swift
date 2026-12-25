@@ -310,4 +310,153 @@ extension SettingsFrameWindowServerTests {
             XCTAssertTrue(window.firstResponder === first, id)
         }
     }
+
+    // MARK: - #3151: the carried-over parts are part of the page
+
+    /// Invented subscriptions; no account on this Mac is read.
+    private static let inventedTools = ["claude", "codex", "cursor", "kiro", "gemini", "kimi", "zai", "qwen", "copilot"]
+
+    private func nineSubscriptions(_ app: SettingsApplicationCoordinator) -> [String] {
+        var context = app.editor.context
+        context.subscriptions = Self.inventedTools.enumerated().map { index, tool in
+            let name = "Invented plan \(index + 1) with a longer name"
+            return SettingsSubscription(id: tool + "#invented", name: .init(name, name), source: .fresh, tool: tool)
+        }
+        app.editor.update(context: context)
+        return context.subscriptions.map(\.id)
+    }
+
+    private func entry() throws -> ScopeConsentEntry {
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: fixture))
+        return ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: rows), ready: { true })
+    }
+
+    private func find(_ id: String, in view: NSView) -> NSView? {
+        if view.accessibilityIdentifier() == id { return view }
+        for child in view.subviews { if let found = find(id, in: child) { return found } }
+        return nil
+    }
+
+    private func wait(_ what: String, _ condition: () -> Bool) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(5))
+        while !condition(), clock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(condition(), what)
+    }
+
+    private func subscriptions(maximumHeight: CGFloat, plugins: Bool = false, pane: String = "subscriptions")
+        async throws -> (SettingsApplicationCoordinator, SettingsFramePreview, TEWindowFrame, [String]) {
+        let app = try application()
+        await app.reload()
+        try await app.editor.commit(SettingsB21Edit.language(.english))
+        let ids = nineSubscriptions(app)
+        let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
+        let preview = try SettingsFramePreview(editor: app.editor, presence: presence, consentEntry: try entry(),
+                                               cockpitPlugins: plugins ? CockpitPluginSettingsModel() : nil)
+        addTeardownBlock { @MainActor in preview.hide() }
+        let frame = try XCTUnwrap(preview.hostWindow.contentView as? TEWindowFrame)
+        frame.maximumContentHeight = maximumHeight
+        preview.show(paneID: pane)
+        try await wait("the rows are on the page") { self.find("subscriptions.row." + ids[8], in: frame.bodyView) != nil }
+        frame.layoutSubtreeIfNeeded(); frame.layoutSubtreeIfNeeded()
+        return (app, preview, frame, ids)
+    }
+
+    func testSubscriptionsIsPartOfThePageAndEveryRowFitsItsColumn() async throws {
+        let (_, _, frame, ids) = try await subscriptions(maximumHeight: 600)
+        let page = try XCTUnwrap(frame.bodyView.subviews.first as? TESettingsPage)
+        try await wait("the page has the pane's height") { page.contentHeight > 700 }
+        frame.layoutSubtreeIfNeeded()
+        let scroll = try XCTUnwrap(frame.bodyView.enclosingScrollView, "the right side scrolls as one")
+        XCTAssertFalse(scroll.hasHorizontalScroller)
+        XCTAssertEqual(frame.bounds.height, 600, accuracy: 0.5, "a page taller than the display allows stops there")
+        for id in ids {
+            let row = try XCTUnwrap(find("subscriptions.row." + id, in: frame.bodyView), id)
+            XCTAssertTrue(row.enclosingScrollView === scroll, "\(id): no scroll box of its own")
+            let across = row.convert(row.bounds, to: frame.bodyView)
+            XCTAssertGreaterThanOrEqual(across.minX, 0, id)
+            XCTAssertLessThanOrEqual(across.maxX, 432 + 8.5, id)
+            for part in ["name", "visible", "drag", "up", "down"] {
+                let view = try XCTUnwrap(find("subscriptions.\(part)." + id, in: row), "\(id) \(part)")
+                XCTAssertFalse(view.isHiddenOrHasHiddenAncestor, "\(id) \(part)")
+                XCTAssertGreaterThan(view.bounds.width, 10, "\(id) \(part)")
+                XCTAssertTrue(row.bounds.insetBy(dx: -1, dy: -1).contains(view.convert(view.bounds, to: row)), "\(id) \(part)")
+            }
+        }
+        let reset = try XCTUnwrap(find("subscriptions.resetOrder", in: frame.bodyView) as? NSButton)
+        XCTAssertGreaterThanOrEqual(reset.bounds.width, reset.intrinsicContentSize.width - 0.5, "the whole title shows")
+        // The last row is reached by scrolling the one right side.
+        let last = try XCTUnwrap(find("subscriptions.row." + ids[8], in: frame.bodyView))
+        last.scrollToVisible(last.bounds)
+        XCTAssertEqual(last.visibleRect.height, last.bounds.height, accuracy: 1)
+    }
+
+    func testAnAliasIsEditedInTheRowWithoutAMouse() async throws {
+        let (app, preview, frame, ids) = try await subscriptions(maximumHeight: 600)
+        let window = preview.hostWindow
+        let key = try XCTUnwrap(find("subscriptions.name." + ids[0], in: frame.bodyView) as? NSButton, "the name is a key")
+        let field = try XCTUnwrap(find("settings.alias." + ids[0], in: frame.bodyView) as? NSTextField)
+        XCTAssertTrue(field.isHiddenOrHasHiddenAncestor, "no field stands open")
+        XCTAssertTrue(window.makeFirstResponder(key), "the name is reached by keyboard")
+
+        key.performClick(nil)
+        XCTAssertFalse(field.isHiddenOrHasHiddenAncestor)
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView, "the cursor is in the field")
+        editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        try await wait("Escape puts the name back") { field.isHiddenOrHasHiddenAncestor && window.firstResponder === key }
+
+        key.performClick(nil)
+        let second = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        second.insertText("Work", replacementRange: NSRange(location: 0, length: second.string.utf16.count))
+        second.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        try await wait("the alias is saved") { app.editor.snapshot?.preferences.subscriptionSettings[ids[0]]?.alias == "Work" }
+        try await wait("the row shows it and the field is away") {
+            guard let now = self.find("subscriptions.name." + ids[0], in: frame.bodyView) as? NSButton else { return false }
+            return now.title == "Work" && !now.isHidden
+        }
+    }
+
+    func testAPluginsLinkLandsWithItsRowsInSight() async throws {
+        let (_, _, frame, _) = try await subscriptions(maximumHeight: 500, plugins: true, pane: "plugins")
+        let first = try XCTUnwrap(CockpitPluginCatalogue.listed().first?.id)
+        try await wait("the plugin rows are on the page") {
+            self.find("settings.cockpitPlugins.\(first).name", in: frame.bodyView) != nil
+        }
+        for id in ["settings.section.plugins", "settings.cockpitPlugins.\(first).name"] {
+            try await wait(id + " is in sight without scrolling by hand") {
+                frame.layoutSubtreeIfNeeded()
+                guard let view = self.find(id, in: frame.bodyView) else { return false }
+                return view.bounds.height > 0 && view.visibleRect.height >= view.bounds.height - 1
+            }
+        }
+    }
+
+    /// The design review's cut-off title: the window takes the height the page has once the cache size is there.
+    func testDataAndPrivacyFitsItsWindowAfterTheCacheSizeArrives() async throws {
+        for (language, bytes) in [(SettingsLanguage.english, Int64(0)), (.english, 12_345_000_000), (.chinese, 0)] {
+            let app = try application()
+            await app.reload()
+            try await app.editor.commit(SettingsB21Edit.language(language))
+            let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
+            let preview = try SettingsFramePreview(editor: app.editor, presence: presence, measureCache: { bytes })
+            defer { preview.hide() }
+            preview.show(paneID: "privacy")
+            let frame = try XCTUnwrap(preview.hostWindow.contentView as? TEWindowFrame)
+            let size = TEPrivacySection.sizeLabel(bytes)
+            func shows(_ view: NSView) -> Bool {
+                (view is TEWindowValueText && view.accessibilityLabel() == size) || view.subviews.contains(where: shows)
+            }
+            try await wait("the size arrives") { shows(frame.bodyView) }
+            try await Task.sleep(for: .milliseconds(300))
+            frame.layoutSubtreeIfNeeded()
+            let page = try XCTUnwrap(frame.bodyView.subviews.first as? TESettingsPage)
+            let context = "\(language.rawValue) \(bytes)"
+            XCTAssertEqual(frame.bounds.height, max(356, page.contentHeight + 40), accuracy: 0.5, context)
+            XCTAssertEqual(preview.hostWindow.contentRect(forFrameRect: preview.hostWindow.frame).height, frame.bounds.height,
+                           accuracy: 0.5, context)
+            XCTAssertEqual(frame.bodyView.visibleRect.minY, 0, accuracy: 0.5, context)
+        }
+    }
 }
