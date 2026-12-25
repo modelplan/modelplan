@@ -1,0 +1,5 @@
+{
+  "schemaVersion": 1,
+  "_comment": "#3053: GUI classes that are unstable on hosted Macs. The pull request Mac job does not run them and names them in its result line; the main train still runs them. Entry: \"Class\": {\"issue\": 1234, \"until\": \"YYYY-MM-DD\", \"evidence\": \"link of the run where it was unstable\"}. All three are required; after the end date the class blocks again. The job reads main's copy, never the pull request's (docs/mac-ci.md).",
+  "classes": {}
+}

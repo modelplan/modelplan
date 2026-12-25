@@ -61,7 +61,7 @@ final class TEShellDynamicRenderTests: XCTestCase {
   }
 
   /// Shadows follow the height of the part. With a number key and the knob cap pressed to the end of their strokes, the shadow below
-  /// each is the one the approved prototype draws with the same press values (mean colour of the knob ring below the cap and of the
+  /// each is the one the captured prototype draws with the same press values (mean colour of the knob ring below the cap and of the
   /// plate between the pressed key and the key under it): shorter than at rest, so the plate is lighter.
   func testPressedKeyAndKnobCastTheShadowOfTheirLowerHeight() throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device on this runner") }
