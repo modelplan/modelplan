@@ -530,3 +530,33 @@ func TestForgettingCodexSavedSignInDropsTheRecord(t *testing.T) {
 		})
 	}
 }
+
+// A consent reset can land as soon as a publication releases its lock. Its erase must stay the last
+// word, so the read is counted inside the publication.
+func TestResetAfterThePublicationLeavesNoRecord(t *testing.T) {
+	p := grokTestPaths(t)
+	mode, hits := "limited", 0
+	grokTestServer(t, &mode, &hits)
+	p = g3103Desktop(t, "grok", p)
+	g := p.ReaderAccess.Grants["grok"]
+	publish := g.Publish
+	g.Publish = func(write func() error) error {
+		var err error
+		if publish != nil {
+			err = publish(write)
+		} else {
+			err = write()
+		}
+		if e := EraseAllReadSchedules(p.Cache); e != nil {
+			t.Fatal(e)
+		}
+		return err
+	}
+	p.ReaderAccess.Grants["grok"] = g
+	if err := refreshManaged(context.Background(), p, "grok", grokNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(firstReadPath(p.Cache, "grok")); hits != 1 || !os.IsNotExist(err) {
+		t.Fatalf("hits=%d, the record came back after the reset: %v", hits, err)
+	}
+}

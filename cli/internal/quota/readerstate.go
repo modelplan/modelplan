@@ -827,6 +827,9 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 			return err
 		}
 		round.Commit()
+		if !stop { // #3001: under the publication's fence, as the state is
+			noteFirstRead(p.Cache, provider, firstReadCode(e.Status, readerAttemptCode(e)))
+		}
 		return nil
 	}
 	if g.Publish != nil {
@@ -835,9 +838,6 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		err = publish()
 	}
 	end.published = err == nil
-	if end.published && !stop {
-		noteFirstRead(p.Cache, provider, firstReadCode(e.Status, readerAttemptCode(e)))
-	}
 	if err == nil && round != nil {
 		managedBlackboxCache(round, previous, e, now)
 		round.Card(managedProjectedCard(p, provider, now))
