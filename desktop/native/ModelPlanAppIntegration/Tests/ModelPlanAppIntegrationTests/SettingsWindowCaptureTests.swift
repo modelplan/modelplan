@@ -38,7 +38,8 @@ private actor SettingsSceneEngine: EngineClient {
 /// #3151: pictures of the new Settings window, opened as the app opens it: every section, the notifications section in
 /// each state of the engine's scenes, silver and black, English and Chinese, and Subscriptions once with nine
 /// subscriptions. The window has one width and grows with its page, so each picture shows the whole page at that width,
-/// also where a smaller display would scroll it. Every account, name and path is invented. Opt-in: the design capture
+/// also where a smaller display would scroll it. The system window of a build from source (#3274) follows, every section
+/// in English, light and dark. Every account, name and path is invented. Opt-in: the design capture
 /// 3151-te-settings-window (design-capture-pilot/DesignCapture3151.swift) sets TESETTINGS_WINDOW_OUTPUT.
 @MainActor final class SettingsWindowCaptureTests: XCTestCase {
     private struct NoticeScene { let name, permission: String; let on: Bool }
@@ -234,6 +235,18 @@ private actor SettingsSceneEngine: EngineClient {
                 }
                 app.settingsHost.suspend()
             }
+        }
+        // #3274: the same window as a build from source draws it, with no reserved bundle.
+        defer { TEWindowLook.forced = nil }
+        TEWindowLook.forced = false
+        for finish in TEWindowFrame.Finish.allCases {
+            application.appearance = NSAppearance(named: finish == .black ? .darkAqua : .aqua)
+            let app = try await launch(scenes, finish: finish, english: true)
+            for (pane, key) in Self.sections + [("notifications", "section-notify")] {
+                images.append(try await picture(app, pane: pane, key: key, scenes: scenes,
+                    file: "system-\(key.dropFirst("section-".count))-\(finish.rawValue)-en-US.png", into: folder))
+            }
+            app.settingsHost.suspend()
         }
         let manifest = try JSONSerialization.data(withJSONObject: ["captures": images], options: [.prettyPrinted, .sortedKeys])
         try manifest.write(to: folder.appendingPathComponent("manifest.json"))
