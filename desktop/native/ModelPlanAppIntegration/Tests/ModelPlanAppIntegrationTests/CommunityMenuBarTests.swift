@@ -211,6 +211,10 @@ import ModelPlanWire
         let both = try WireUnreadState(records: [record, other])
         XCTAssertTrue(EngineDockMenuApplication.teStatusUnread(both, hidden: [record.subscriptionRef]), "a visible record still lights it")
         XCTAssertFalse(EngineDockMenuApplication.teStatusUnread(both, hidden: [record.subscriptionRef, other.subscriptionRef]))
+        // #2859: the collapsed strip says how many, without the hidden subscription's record.
+        XCTAssertEqual(EngineDockMenuApplication.teUnreadAlerts(both, hidden: []), 2)
+        XCTAssertEqual(EngineDockMenuApplication.teUnreadAlerts(both, hidden: [record.subscriptionRef]), 1)
+        XCTAssertEqual(EngineDockMenuApplication.teUnreadAlerts(nil, hidden: []), 0)
     }
 
     /// #2004: TE Alerts lists no hidden subscription, so its record must not light a dot that nothing there can clear.

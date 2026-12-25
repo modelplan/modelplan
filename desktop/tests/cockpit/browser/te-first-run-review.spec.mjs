@@ -54,12 +54,13 @@ async function quota(page, form, detected = true, locale = 'zh-CN', managed = tr
 
 test('P2-44 B empty 1 places a 48 pt first row and 18 pt action under the title in both forms', async ({ page }) => {
   // The Glance glass sits at y 52 since main's two-column Glance; the row keeps its place inside it.
-  for (const [form, y] of [['glance', 89], ['deck', 96]]) {
-    await quota(page, form);
+  // Main's #2086 lists a tool that waits for quota consent on the Deck; the Deck draws this block for a history-only one.
+  for (const [form, y, state, key] of [['glance', 89, true, '接入 Codex ⏎'], ['deck', 96, 'history', '接入 Antigravity ⏎']]) {
+    await quota(page, form, state);
     const intro = page.locator('.te-empty-intro');
     await expect(intro).toBeVisible();
     const row = await intro.boundingBox();
-    const button = await page.getByRole('button', { name: '接入 Codex ⏎' }).boundingBox();
+    const button = await page.getByRole('button', { name: key }).boundingBox();
     expect(row.y).toBeCloseTo(y, -1);
     expect(row.height).toBe(48);
     expect(button.y - row.y - row.height).toBe(4);
@@ -68,8 +69,8 @@ test('P2-44 B empty 1 places a 48 pt first row and 18 pt action under the title 
 });
 
 test('P2-44 B empty 2 keeps only the left title in both headers', async ({ page }) => {
-  for (const form of ['glance', 'deck']) {
-    await quota(page, form);
+  for (const [form, state] of [['glance', true], ['deck', 'history']]) {
+    await quota(page, form, state);
     const title = page.locator('.te-screen-title');
     await expect(title).toHaveText('额度');
     expect(await title.evaluate(node => getComputedStyle(node, '::before').content)).toBe('none');
@@ -81,10 +82,14 @@ test('P2-44 B empty 2 keeps only the left title in both headers', async ({ page 
 });
 
 test('P2-44 B empty 3 names detected tools in both languages', async ({ page }) => {
-  await quota(page, 'deck');
+  await quota(page, 'glance');
   await expect(page.getByText('本机找到 Codex、Claude Code', { exact: true })).toBeVisible();
-  await quota(page, 'deck', true, 'en');
+  await quota(page, 'glance', true, 'en');
   await expect(page.getByText('Found on this Mac: Codex, Claude Code', { exact: true })).toBeVisible();
+  // The Deck names the same two as waiting rows (#2086).
+  await quota(page, 'deck', true, 'en');
+  await expect(page.locator('.te-top .te-first-row button')).toHaveText(['Codex', 'Claude Code']);
+  await expect(page.locator('.te-empty-state')).toHaveCount(0);
 });
 
 test('P2-44 B empty 4 marks the first action and places management on a separate row', async ({ page }) => {
@@ -203,7 +208,7 @@ for (const [locale, waiting] of [['zh-CN', '找到登录 · 等你同意'], ['en
 
 for (const [locale, pages] of [['zh-CN', ['用量', '去向']], ['en', ['Usage', 'Where']]]) {
   test(`P2-44 Usage and Where without subscriptions draw the Quota empty state and no column names (${locale})`, async ({ page }) => {
-    for (const detected of [true, false]) {
+    for (const detected of ['history', false]) {
       await quota(page, 'deck', detected, locale);
       const top = page.locator('[data-role=te-screen] > .te-top');
       const lower = page.locator('[data-role=te-screen] > .te-lower');
@@ -268,13 +273,13 @@ test('P2-44 "Subscriptions › Connect…" opens the general screen, not the fir
     window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
   });
   const sent = () => page.evaluate(() => window.sent.filter(item => item.action?.startsWith('openSettings')).map(({ action, key }) => ({ action, key })));
-  for (const form of ['deck', 'glance']) {
-    await quota(page, form, true, 'en');
+  for (const [form, state, id, name] of [['deck', 'history', 'antigravity', 'Antigravity'], ['glance', true, 'codex', 'Codex']]) {
+    await quota(page, form, state, 'en');
     await page.getByRole('button', { name: 'Subscriptions › Connect…' }).click();
     expect(await sent()).toEqual([{ action: 'openSettingsSubscriptions', key: undefined }]);
     await page.evaluate(() => { window.sent = []; });
-    await page.getByRole('button', { name: 'Connect Codex ⏎' }).click();
-    expect(await sent()).toEqual([{ action: 'openSettingsRow', key: 'codex' }]);
+    await page.getByRole('button', { name: `Connect ${name} ⏎` }).click();
+    expect(await sent()).toEqual([{ action: 'openSettingsRow', key: id }]);
   }
 });
 

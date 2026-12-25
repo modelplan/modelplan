@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: MIT
-import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 
 const sourcePath = "schema/te-hardware/v1/hardware.schema.json";
 const root = new URL("../", import.meta.url);
-const source = await readFile(new URL(sourcePath, root));
-const { $defs: definitions } = JSON.parse(source);
+const { $defs: definitions } = JSON.parse(await readFile(new URL(sourcePath, root)));
 const banner = [
   "// SPDX-License-Identifier: MIT",
   `// Generated from ${sourcePath}. Do not edit.`,
-  `// Schema SHA-256: ${createHash("sha256").update(source).digest("hex")}`,
 ].join("\n");
 
 function reference(node) {

@@ -112,9 +112,10 @@ test('#2030 the block needs a finished detection that found nothing', async ({ p
   await receive('seen', { ids: [] });
   await receive('detected', nothingFound);
   await expect(block(page)).toBeVisible();
-  // A found tool is named with its own connect key instead.
+  // A found tool is listed as waiting instead (main's #2086).
   await receive('detected', { tools: [{ id: 'codex', name: 'Codex', detected: true }, ...absent.slice(1)], idle: true });
-  await expect(page.locator('.te-top .te-empty-state')).toContainText('Found on this Mac: Codex');
+  await expect(page.locator('.te-top .te-first-row')).toContainText('Codex');
+  await expect(page.locator('.te-top .te-empty-state')).toHaveCount(0);
   await expect(block(page)).toHaveCount(0);
 });
 
@@ -181,7 +182,13 @@ for (const locale of ['en', 'zh-CN']) for (const form of ['deck', 'glance']) {
     // The same heading when another tool is found and waits (the Mac app sends `seen`, so the block is drawn).
     await receive('seen', { ids: [] });
     await receive('detected', { tools: [{ id: 'codex', name: 'Codex', detected: true }, ...absent.slice(1)] });
-    await expect(empty.locator('h2')).toHaveText(reading[locale][0]);
-    await expect(empty.getByRole('button', { name: /Codex/ })).toHaveCount(1);
+    // The Deck lists it as waiting (main's #2086), so it says nothing about subscriptions; the Glance keeps the block.
+    if (form === 'deck') {
+      await expect(page.locator('.te-top .te-first-row')).toContainText('Codex');
+      await expect(empty).toHaveCount(0);
+    } else {
+      await expect(empty.locator('h2')).toHaveText(reading[locale][0]);
+      await expect(empty.getByRole('button', { name: /Codex/ })).toHaveCount(1);
+    }
   });
 }

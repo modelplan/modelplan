@@ -340,7 +340,7 @@ const ROUTING_AREAS = reviewRouting.areas.map((a) => ({ area: a.area, re: new Re
 const GATE_PATH = ROUTING_AREAS.find(({ area }) => area === "gates-ci").re;
 const AUDIT_ONLY_GATE_PATHS = [
   /^\.github\/workflows\/(dependency-wake|mac-tail|runner-smoke|train)[^/]*$/i,
-  /^scripts\/(ci-pool|train)\/|^scripts\/(dependency-wake|workflow-policy|route-selectors|mac-ci-routing|check-source-policy|check-pr-body|check-font-pack|check-porthole-pack|check-visual-pack|check-i18n-pairs)\.mjs$/i,
+  /^scripts\/(ci-pool|train)\/|^scripts\/(approved-target|repair-marks|dependency-wake|workflow-policy|route-selectors|mac-ci-routing|check-source-policy|check-pr-body|check-font-pack|check-porthole-pack|check-visual-pack|check-i18n-pairs)\.mjs$/i,
   /^scripts\/(mac-ci-routing|step-timeout-baseline|i18n-pairs-allow)\.json$|^scripts\/(pr_open_gate_lint|third-party-notices)\.py$/i,
   /^desktop\/native\/tools\/ci\/[^/]+$|^source-policy\.json$/i,
 ];
@@ -1806,7 +1806,7 @@ export const requiredGuiClasses = (paths, maps, { truncated = false } = {}) => (
 //   required set itself. Anything else (no record, a smaller or other set, the map changed since) waits for a re-run.
 // The gate's maps are main's plus the head's (evaluate.mjs), the same union the run selects with, so the hashes agree.
 // The ownerGui class list of a native-test-partition manifest, or null when every GUI class must count as owner-leg work:
-// with the hosted GUI leg disabled (manifest hostedGuiLeg) the owner leg runs the whole GUI share, so none is skippable.
+// with the hosted GUI leg disabled (hostedGuiLeg, in manifests older than #3053) the owner leg runs the whole GUI share.
 export function ownerGuiList(manifest) {
   if (manifest?.hostedGuiLeg === "disabled") return null;
   return Object.values(manifest?.packages ?? {}).flatMap((p) => p?.ownerGui ?? []);

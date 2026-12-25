@@ -650,6 +650,11 @@ test('the keyboard help opens from a native key and Escape closes it and does no
   expect(await helpIsOpen()).toBe(true);
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('button')).toBeFocused();
+  const top = await page.locator('.te-top').boundingBox();
+  const lower = await page.locator('.te-lower').boundingBox();
+  const help = await dialog.boundingBox();
+  expect(help.y - top.y).toBeGreaterThanOrEqual(8);
+  expect(lower.y + lower.height - help.y - help.height).toBeGreaterThanOrEqual(8);
   const before = await page.evaluate(() => window.sent.length);
   const shown = await lastFrame(page);
   await input({ kind: 'commit', partId: 'key-page-usage', pointerGen: 1 });

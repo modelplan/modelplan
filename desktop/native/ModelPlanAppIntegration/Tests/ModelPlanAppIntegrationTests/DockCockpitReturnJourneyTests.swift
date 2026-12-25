@@ -128,6 +128,8 @@ import ModelPlanWire
             let beyondEnd = CGPoint(x: wake.x, y: placement.wakeFrame.minY - 19)
             move(to: outside)
             try await waitForSurface(.sliver)
+            // Past the 120 ms in which a return to the widget (with its 12 pt slack) reverses the collapse.
+            try await Task.sleep(for: .milliseconds(150))
             for point in [beyondDepth, beyondEnd] {
                 move(to: point)
                 // Give each outside point more than the default 150 ms reveal dwell.

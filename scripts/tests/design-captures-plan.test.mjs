@@ -96,6 +96,45 @@ test("the 2404 scenarios run both opt-in captures from a trusted harness and req
     .map((name) => `${name}.png`));
 });
 
+test("the count-only scenarios cover TE Quota and Glance together, Usage, Where and Models, in both finishes and languages", () => {
+  const p = plan("Design-captures: 2400-te-quota-glance, 2400-te-local-counts", registry);
+  assert.equal(p.error, undefined);
+  assert.equal(p.npm, true);
+  const pages = [["deck-counts-quota-all", "deck-counts-quota-single", "glance-counts"],
+    ["deck-counts-usage", "deck-counts-where", "deck-counts-models-unsubscribed"]];
+  p.scenarios.forEach((s, i) => {
+    const harness = s.harnessFiles.map((file) => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")).join("\n");
+    // The test runs one area, and that area's images are the registered ones.
+    const area = new RegExp(`func ${s.filter.split("/")[1]}\\(\\).*edgeCaptures\\("([\\w-]+)"\\)`).exec(harness)?.[1];
+    const body = harness.split(`case "${area}":`)[1].split(/\n        (?:case|default)/)[0];
+    const images = [...body.matchAll(/image\("([\w-]+)"\)|scenario: "([\w-]+)-\\\(suffix\)"/g)].map((m) => m[1] ?? m[2]);
+    assert.deepEqual(images, pages[i]);
+    assert.deepEqual(s.outputs, ["manifest.json", "contact-sheet.html", ...images.flatMap((name) => ["silver", "black"].flatMap((finish) =>
+      ["en-US", "zh-CN"].map((locale) => `${name}-${finish}-${locale}.png`)))]);
+  });
+});
+
+test("the Glance material scenario captures both finishes and languages at 2x, and never the fallback plate", () => {
+  const p = plan("Design-captures: 2981-te-glance-material", registry);
+  assert.equal(p.error, undefined);
+  assert.equal(p.npm, true);
+  const [s] = p.scenarios;
+  const harness = s.harnessFiles.map((file) => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")).join("\n");
+  assert.match(harness, new RegExp(`func ${s.filter.split("/")[1]}\\(\\).*edgeCaptures\\("glance-material"\\)`));
+  assert.deepEqual(s.outputs, ["manifest.json", ...["silver", "black"].flatMap((finish) =>
+    ["en-US", "zh-CN"].flatMap((locale) => ["2x", "display"].map((kind) => `glance-material-${finish}-${locale}-${kind}.png`)))]);
+  // The body falls back without a word, so the harness has to fail when the material was not drawn.
+  assert.match(harness, /descendant\("raster"\) as\? NSImage == nil/);
+  assert.doesNotMatch(harness, /usesMaterial\s*=\s*false/);
+});
+
+test("the fallback plate scenario takes its sample points from the app's key frames", () => {
+  const [s] = plan("Design-captures: 2365-te-glance-fallback-plate", registry).scenarios;
+  const harness = fs.readFileSync(new URL(`../../${s.harnessFiles[0]}`, import.meta.url), "utf8");
+  assert.match(harness, /descendant\("previous"\) as\? TECompactPlate\.Request/);
+  assert.match(harness, /for key in keys \{\s*let x = Int\(key\.midX\), y = Int\(key\.maxY\)/);
+});
+
 test("the widget scenarios name tests of their trusted harness, and every picture those tests write", () => {
   const p = plan("Design-captures: 2592-te-widget-timeout, 2776-te-widget-lamp, 2794-te-widget-float", registry);
   assert.equal(p.error, undefined);
@@ -133,7 +172,7 @@ test("the strip and face scenarios name tests of their trusted harness, and ever
   const [strip, face] = p.scenarios;
   const of = (first, ...lists) => lists.reduce((names, list) => names.flatMap((name) => list.map((part) => `${name}-${part}`)), [first]).map((name) => `${name}.png`);
   const same = (a, b) => assert.deepEqual([...a].sort(), [...b].sort());
-  same(strip.outputs, of("strip", ["rest", "hover", "open"], ["silver", "black"], ["display", "2x"]));
+  same(strip.outputs, of("strip", ["rest", "focus", "hover", "open"], ["silver", "black"], ["display", "2x"]));
   same(face.outputs, of("widget-face", ["1", "3", "8"], ["silver", "black"], ["small", "medium", "large"], ["en-US", "zh-CN"]));
 });
 
@@ -317,4 +356,14 @@ test("the workflow's declaration step fails before the build on a missing declar
     assert.equal(/^::error::This PR changes .*Design-captures: <id>/m.test(r.stdout), status === 1, r.stdout);
     assert.equal(fs.readFileSync(output, "utf8").includes("plan="), status === 0);
   }
+});
+
+test("the Glance capture waits only for elements the Glance page still renders (#3063)", () => {
+  const read = (file) => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+  const wait = read("desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift")
+    .split("\n").find((line) => line.trimStart().startsWith("case 'glance': return"));
+  const roles = [...wait.matchAll(/\[data-role=([\w-]+)\]/g)].map((m) => m[1]);
+  assert.ok(roles.length > 0);
+  const page = read("desktop/cockpit/src/skins/te/glance.ts");
+  for (const role of roles) assert.ok(page.includes(`data-role="${role}"`), `Glance renders no ${role}`);
 });

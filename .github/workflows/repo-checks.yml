@@ -170,6 +170,20 @@ jobs:
         env:
           MODELPLAN_REQUIRE_YAML: '1'
         run: node scripts/check-source-policy.mjs
+      # #3052: a product pull request may not change the approved target (docs/design-reference.md). The rule is the base
+      # branch's: its script judges the merge commit against its first parent. Pull requests only, because a merge group
+      # holds several of them and is never judged as one.
+      - name: "approved target: not changed together with product code (#3052)"
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.proof.outputs.reuse != 'true' }}
+        run: |
+          set -euo pipefail
+          rule=$(git ls-tree HEAD^1 -- scripts/approved-target.mjs)
+          if [ -z "$rule" ]; then
+            echo '::notice::The approved target rule is awaiting its introduction on the base branch.'
+            exit 0
+          fi
+          git show HEAD^1:scripts/approved-target.mjs > "$RUNNER_TEMP/approved-target.mjs"
+          node "$RUNNER_TEMP/approved-target.mjs"
       - name: Provider literal inventory and shrink-only baseline
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         env:
@@ -220,6 +234,9 @@ jobs:
       - name: "source-policy: mac-compile hosted overflow tests"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/mac-compile-overflow.test.mjs
+      - name: "source-policy: repair mark tests (#3094)"
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        run: node --test scripts/tests/repair-marks.test.mjs
       - name: "source-policy: rerun-once tests"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/rerun-once.test.mjs
@@ -243,7 +260,7 @@ jobs:
         run: node --test scripts/tests/mac-scope.test.mjs
       - name: "source-policy: merge-gates tests"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
-        run: node --test scripts/tests/merge-gates.test.mjs
+        run: node --test scripts/tests/merge-gates.test.mjs scripts/tests/approved-target.test.mjs
       - name: "source-policy: native stack gate tests"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/merge-gates-native-stacks.test.mjs
@@ -253,6 +270,8 @@ jobs:
       # pinned commits (a mismatch fails) and compared with upstream (a change is a warning; the weekly run turns it into work).
       - name: "source-policy: route selector pins (D507 amendment)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # Reads the public pinned files; about 66 reads, 60 an hour without it.
         run: |
           set -eu
           node --test scripts/tests/route-selectors.test.mjs scripts/tests/freshness.test.mjs
@@ -401,6 +420,15 @@ jobs:
           else
             echo '::warning::PR-open lint is not yet present on the base branch; verify design IDs and staging manually.'
           fi
+
+      # #3094: a mark `repair: "#<n>"` naming this change has to go with it, or main goes red once both have landed. On a
+      # pull request the current metadata is read (the body names the issues it closes); a merge group has its ref only.
+      - name: "repair marks: none names this pull request (#3094)"
+        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+        run: |
+          event="$GITHUB_EVENT_PATH"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then event="$RUNNER_TEMP/pr-event.json"; fi
+          node scripts/repair-marks.mjs "$event"
 
   # D547 (owner 2026-12-03): in a queue window only the last entry runs the macOS notices leg (it has no path scope in the
   # queue); an earlier one waits for that run (scripts/merge-gates/mac-tail.mjs, rules.mjs macCoverState re-verifies it).
