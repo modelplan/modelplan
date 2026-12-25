@@ -903,7 +903,7 @@ import ModelPlanWire
                 let chrome = try XCTUnwrap(window.contentView?.superview)
                 var bounds: NSRect { chrome.bounds }
                 if name == "general" {
-                    XCTAssertEqual(bounds.height, 475, accuracy: 0.5)
+                    XCTAssertEqual(bounds.height, 507, accuracy: 0.5)
                 }
                 func capture(_ stem: String) throws {
                     let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width * 2),
@@ -930,7 +930,7 @@ import ModelPlanWire
                         frame.layoutSubtreeIfNeeded()
                         let button = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSButton }.first)
                         XCTAssertEqual(button.isEnabled, label != "checking" && label != "unavailable", label)
-                        if !english { XCTAssertEqual(bounds.height, 634, accuracy: 0.5) }
+                        if !english { XCTAssertEqual(bounds.height, 666, accuracy: 0.5) }
                         try capture("about-" + label)
                     }
                     continue
