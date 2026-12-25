@@ -978,10 +978,12 @@
         "inputs": [
           "cli/internal/quota/testdata/replay/codex.oauth/b9-owner-105-alpha-rpc.json",
           "cli/internal/quota/testdata/replay/codex.oauth/oauth-outage-no-runtime.json",
-          "cli/internal/quota/testdata/replay/codex.oauth/oauth-refused-uses-runtime.json"
+          "cli/internal/quota/testdata/replay/codex.oauth/oauth-refused-uses-runtime.json",
+          "cli/internal/quota/locked_limit_markers_test.go"
         ],
         "allowedDifferences": [
-          "Only the saved-login OAuth quota scope is consulted; no token renewal."
+          "Only the saved-login OAuth quota scope is consulted; no token renewal.",
+          "#3180: spend_control.reached or a known rate_limit_reached_type shows the fullest window as used up (Pulse@8f56b6fc, the secondary; CodexBar shows no such limit as spent); unlike Pulse limit_reached and allowed are not read. TestIssue3180CodexSavedSignInShowsASpentLimitAsSpent."
         ],
         "test": {
           "package": "./internal/quota",
@@ -1038,10 +1040,12 @@
       "contract": {
         "symbol": "CodexCLIUsageStrategy.fetch",
         "inputs": [
-          "cli/internal/quota/codexaccount_test.go"
+          "cli/internal/quota/codexaccount_test.go",
+          "cli/internal/quota/locked_limit_markers_test.go"
         ],
         "allowedDifferences": [
-          "The runtime is admitted only for the fixed quota RPCs, and identity projection follows the local identity setting."
+          "The runtime is admitted only for the fixed quota RPCs, and identity projection follows the local identity setting.",
+          "#3180: spendControlReached, a known rateLimitReachedType or ordinaryUsageAllowed false shows the fullest window of a group as used up (Pulse@8f56b6fc, the secondary; CodexBar shows no such limit as spent). TestIssue3180CodexAppServerShowsASpentLimitAsSpent."
         ],
         "test": {
           "package": "./internal/quota",
@@ -1326,11 +1330,13 @@
       "contract": {
         "symbol": "fetchUsage",
         "inputs": [
-          "cli/internal/quota/claude_scoped_weekly_test.go"
+          "cli/internal/quota/claude_scoped_weekly_test.go",
+          "cli/internal/quota/locked_limit_markers_test.go"
         ],
         "allowedDifferences": [
           "The app's own credential agent handles Keychain consent without writing or renewing tokens.",
-          "No token cache, refresh or CLI delegation: CodexBar's own copy of the token is not taken."
+          "No token cache, refresh or CLI delegation: CodexBar's own copy of the token is not taken.",
+          "#3180: a limit with locked_reason or severity critical shows as used up (Pulse@8f56b6fc, the secondary; CodexBar shows no such limit as spent); unlike Pulse no other severity counts. TestIssue3180ClaudeSavedLoginShowsALockedLimitAsSpent."
         ],
         "test": {
           "package": "./internal/quota",

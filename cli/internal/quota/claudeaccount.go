@@ -588,6 +588,36 @@ func claudeScopeModels(name string) []string {
 	return rows.SanitizeModelIDs([]string{strings.ToLower(name)})
 }
 
+// A limit the provider marks as spent is shown as used up, whatever its percentage says (#3180, on
+// Codex's two routes too, codexaccount.go); its reset time stays the provider's. Only a marker value
+// named here counts: an absent, unknown or differently shaped one changes nothing, and a window the
+// answer gave no percentage gets none.
+//
+// Matched (behaviour, no code): Pulse 8f56b6fc (Apache-2.0) Sources/Pulse/Providers/
+// ClaudeCodeUsageService.swift isSpent. The differences are recorded in routes.registry.json.
+
+// claudeSpent: a lock names its reason; of the severities only "critical" is above a warning.
+func claudeSpent(lockedReason, severity json.RawMessage) bool {
+	return markerWord(lockedReason) != "" || strings.EqualFold(markerWord(severity), "critical")
+}
+
+// markerWord is a marker's string, "" for any other shape.
+func markerWord(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return ""
+	}
+	return s
+}
+
+// markSpent shows a measured window as used up.
+func markSpent(w *Window) {
+	if w.UsedPercent != nil && *w.UsedPercent < 100 {
+		full := 100.0
+		w.UsedPercent = &full
+	}
+}
+
 func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, bool) {
 	if raw == nil {
 		return nil, false
@@ -612,6 +642,7 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 		seen[spec.key] = true
 	}
 	flatNames := map[string]string{}
+	locked := map[string]bool{} // plan-wide kinds the flat fields mark as spent
 	flat := make([]string, 0, len(raw))
 	for key := range raw {
 		if strings.HasPrefix(key, "seven_day_") && !seen[key] {
@@ -638,11 +669,17 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 			continue
 		}
 		var v struct {
-			Utilization *float64 `json:"utilization"`
-			ResetsAt    string   `json:"resets_at"`
+			Utilization  *float64        `json:"utilization"`
+			ResetsAt     string          `json:"resets_at"`
+			LockedReason json.RawMessage `json:"locked_reason"`
+			Severity     json.RawMessage `json:"severity"`
 		}
 		if json.Unmarshal(b, &v) != nil {
 			return nil, false
+		}
+		spent := claudeSpent(v.LockedReason, v.Severity)
+		if at := stamp(v.ResetsAt); spent && spec.label == "" && (at == nil || at.After(now)) {
+			locked[spec.kind] = true
 		}
 		// An entry without utilization is no measured window: a weekly-only plan reports its
 		// five_hour that way. It stays absent, judged by the response shape rather than the plan
@@ -661,6 +698,9 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 			continue
 		}
 		ws = append(ws, Window{Kind: spec.kind, Limit: spec.label, ScopeName: flatNames[spec.key], ModelIDs: spec.models, WindowMinutes: spec.minutes, UsedPercent: v.Utilization, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()})
+		if spent {
+			markSpent(&ws[len(ws)-1])
+		}
 	}
 	// The negotiated list can report plan-wide totals and scoped weekly limits.
 	if b, present := raw["limits"]; present && string(b) != "null" {
@@ -676,11 +716,13 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 		}
 		for _, e := range entries {
 			var v struct {
-				Kind     string   `json:"kind"`
-				Group    string   `json:"group"`
-				Percent  *float64 `json:"percent"`
-				ResetsAt string   `json:"resets_at"`
-				Scope    struct {
+				Kind         string          `json:"kind"`
+				Group        string          `json:"group"`
+				Percent      *float64        `json:"percent"`
+				ResetsAt     string          `json:"resets_at"`
+				LockedReason json.RawMessage `json:"locked_reason"`
+				Severity     json.RawMessage `json:"severity"`
+				Scope        struct {
 					Model struct {
 						ID          string `json:"id"`
 						DisplayName string `json:"display_name"`
@@ -696,6 +738,10 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 				continue
 			}
 			window := Window{Kind: "weekly", WindowMinutes: 10080, UsedPercent: v.Percent, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()}
+			spent := claudeSpent(v.LockedReason, v.Severity)
+			if spent {
+				markSpent(&window)
+			}
 			switch v.Kind {
 			case "session":
 				window.Kind, window.WindowMinutes = "five_hour", 300
@@ -717,6 +763,12 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 			}
 			name := claudeScopeName(label)
 			idSlug := claudeSlug(v.Scope.Model.ID)
+			// An entry for a flat window of the same name is skipped below; its mark is not.
+			for i := range ws {
+				if spent && label != "" && ws[i].Kind == "weekly" && strings.EqualFold(ws[i].Limit, name) {
+					markSpent(&ws[i])
+				}
+			}
 			if label == "" || claudeAllModels(claudeSlug(v.Scope.Model.DisplayName)) || claudeAllModels(idSlug) || have[strings.ToLower(name)] || idSlug != "" && have["id:"+idSlug] {
 				continue
 			}
@@ -777,6 +829,10 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 	}
 	for i := range ws {
 		ws[i].ScopeKnown = true
+		// A list total replaces the flat window above; the flat field's mark stays on it.
+		if ws[i].Limit == "" && locked[ws[i].Kind] {
+			markSpent(&ws[i])
+		}
 	}
 	// An unknown list or one with no measurable facts cannot replace a capture.
 	// Keep the old no-quota response for the legacy shape.
