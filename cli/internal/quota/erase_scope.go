@@ -89,6 +89,10 @@ func EraseScopeGuarded(p Paths, scope string, forget bool, guard consent.EraseGu
 		if err := p.eraseGuard.Check(); err != nil {
 			return err
 		}
+		// Forget drops the never-read record too (#3001); a reading that stays records it again.
+		if err := resetFirstRead(p.Cache, tool, true); err != nil {
+			return err
+		}
 		observed := filepath.Join(p.Cache, "observed")
 		if _, err := os.Stat(observed); errors.Is(err, os.ErrNotExist) {
 			return eraseReadSchedule(p.Cache, tool)

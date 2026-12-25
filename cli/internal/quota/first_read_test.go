@@ -500,3 +500,33 @@ func TestNeverReadZCodeIsNotPaused(t *testing.T) {
 		})
 	}
 }
+
+// Codex's saved sign-in is erased on its own path: Forget there drops the record too, a revoke keeps it.
+func TestForgettingCodexSavedSignInDropsTheRecord(t *testing.T) {
+	for name, kept := range map[string]bool{"no readings kept": false, "readings kept": true} {
+		t.Run(name, func(t *testing.T) {
+			isolateHome(t)
+			p := Paths{Cache: t.TempDir()}
+			if kept {
+				if err := os.MkdirAll(filepath.Join(p.Cache, "observed"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			noteFirstRead(p.Cache, "codex", "")
+			erase := func(forget bool) {
+				t.Helper()
+				if err := EraseScope(p, consent.ScopeCodexAccountUsageSavedLogin, forget); err != nil {
+					t.Fatal(err)
+				}
+			}
+			erase(false)
+			if !loadFirstRead(p.Cache, "codex").Read {
+				t.Fatal("a revoke dropped the record")
+			}
+			erase(true)
+			if _, err := os.Stat(firstReadPath(p.Cache, "codex")); !os.IsNotExist(err) {
+				t.Fatal("Forget kept the record:", err)
+			}
+		})
+	}
+}
