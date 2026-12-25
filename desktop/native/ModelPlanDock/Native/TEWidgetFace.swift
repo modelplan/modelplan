@@ -351,10 +351,10 @@ import AppKit
         }
         let restore = returnTime(row)
         let value = paid ?? numberText(row)
-        // Two caption lines need room: M moves the number down 2 pt; L also parts the lines and moves it 3 pt.
+        // Two caption lines need room: M and L part the lines and move the number down, M by 4 pt and L by 3 pt.
         let lines = overage ? [] : captionLines(row, side: side)
         let stacked = lines.count > 1
-        let drop: CGFloat = !stacked ? 0 : side > 56 ? 3 : 2
+        let drop: CGFloat = !stacked ? 0 : side > 56 ? 3 : 4
         let readout = readoutRect(in: tile).offsetBy(dx: 0, dy: drop)
         switch state {
         case .failed:
@@ -404,7 +404,7 @@ import AppKit
                 // On the small tile a working lamp sits in the caption's corner; the words stop before it.
                 let room = side <= 48 && showsActivity(row) ? lampRect(in: tile).minX - rect.minX + 0.5 : rect.width
                 if index == 1 {
-                    rect = CGRect(x: rect.minX, y: tile.minY + (side > 56 ? 15 : 13), width: rect.width, height: 11)
+                    rect = CGRect(x: rect.minX, y: tile.minY + (side > 56 ? 15 : 14), width: rect.width, height: 11)
                 }
                 fittedLabel(words, at: rect, sizes: index == 0 ? [Self.captionSize, 9, 8] : [9, 8], room: room,
                             ink: captionInk, alignment: .left)

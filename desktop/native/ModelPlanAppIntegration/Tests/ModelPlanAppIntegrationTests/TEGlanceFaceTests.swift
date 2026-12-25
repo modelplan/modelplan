@@ -349,9 +349,11 @@ import XCTest
     func testEmptyOffersToAddOneAndDrawsNoStrip() throws {
         let (surface, now) = try Self.glance("empty")
         let row = try XCTUnwrap(surface.rows.first)
+        // Row `no-tool` of the state table: the add row alone, with no conclusion and no note.
+        XCTAssertEqual([surface.sentence.en, surface.sentence.zh, surface.note.en, surface.note.zh], ["", "", "", ""])
         for chinese in [true, false] {
             let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "empty")
-            for text in [row.name, row.plan, row.value, surface.sentence, surface.note] {
+            for text in [row.name, row.plan, row.value] {
                 let line = try XCTUnwrap(drawn.lines.first { $0.text == (chinese ? text.zh : text.en) }, text.en)
                 XCTAssertFalse(line.cut, text.en)
             }

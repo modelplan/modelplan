@@ -381,17 +381,50 @@ private actor JourneyCredentialAgent: CredentialAgent {
         try assertAsked(step, of: route, in: root, requests: requests, fallbacks: fallbacks, name)
         if route.noAccount { XCTAssertNil(shown.member.subscriptionRef, name + " must name no account") }
         XCTAssertEqual(application.composition.accountMembers.members.filter { $0.rowID == route.tool }.count, 1, name)
-        let conclusion = shown.card.rows.first { $0.id == "te.conclusion" }?.value
+        let conclusion = shown.card.rows.first { $0.id == "te.conclusion" }?.value ?? ""
+        // The language-server reply lists one quota per model and no plan-wide window. The card's headline speaks of
+        // plan-wide windows only, so on this route it names no window and no number; the rows carry them.
+        let perModelOnly = route.id == "antigravity-language-server"
+        if perModelOnly {
+            XCTAssertTrue(shown.member.account.windows.allSatisfy { $0.modelScope != nil },
+                          name + " is expected to read per-model windows only")
+        }
         if step.lastFailure == nil {
-            // A current reading that is used faster than its window passes says when it runs out instead.
-            XCTAssertTrue(conclusion == "Quota available" || conclusion?.hasPrefix("Est. out in ") == true,
-                          name + " must read as a current reading: " + (conclusion ?? "no conclusion"))
+            // A current reading says that quota is available or lasts, or, when it is used faster than its window
+            // passes, when it runs out.
+            let current = perModelOnly ? "^No quota reading$"
+                : "^(Quota available|(5-hour|Weekly|Daily|Monthly|Extra) lasts to its reset"
+                    + "|! (5-hour|Weekly|Daily|Monthly|Extra) out ~.+ early|Est\\. out in .+)$"
+            XCTAssertNotNil(conclusion.range(of: current, options: .regularExpression),
+                            name + " must read as a current reading: " + conclusion)
         } else {
-            // The table's facts for a kept reading: the old number, marked as old, with the time it was read.
-            XCTAssertEqual(conclusion, "Last reading", name)
-            let age = shown.card.rows.first { $0.id == "te.basis" }?.value ?? ""
+            // The table's facts for a kept reading (card-old): the old number under its window's name, and in the
+            // header the time it was read.
+            if perModelOnly {
+                XCTAssertEqual(conclusion, "Last reading", name)
+            } else {
+                let kept = shown.member.account.windows.compactMap { window -> String? in
+                    guard let row = shown.card.rows.first(where: { $0.id == "quota:" + window.id }),
+                          let left = row.remainingFraction else { return nil }
+                    // A window of no named period goes by its own label.
+                    let title: String
+                    switch window.role {
+                    case .session: title = "5-hour"
+                    case .weekly: title = "Weekly"
+                    case .daily: title = "Daily"
+                    case .monthly: title = "Monthly"
+                    case .other, .unknown: title = row.label
+                    }
+                    return "\(title) was \(Int((left * 100).rounded()))%"
+                }
+                XCTAssertTrue(kept.contains(conclusion),
+                              name + " must show a kept number as old: " + conclusion + " of \(kept)")
+            }
+            XCTAssertNil(shown.card.rows.first { $0.id == "te.basis" }, name + " must give no forecast on an old reading")
+            let plan = shown.card.plan
+            let age = plan.range(of: "read [0-9]+ min ago", options: .regularExpression).map { String(plan[$0]) } ?? ""
             let minutes = age.split(separator: " ").compactMap { Int($0) }.first ?? 0
-            XCTAssertGreaterThanOrEqual(minutes, 11, name + " must say when the number was read: " + age)
+            XCTAssertGreaterThanOrEqual(minutes, 11, name + " must say when the number was read: " + plan)
         }
         if step.newSignIn == true {
             XCTAssertNotEqual(shown.member.subscriptionRef, before.member.subscriptionRef, name)
