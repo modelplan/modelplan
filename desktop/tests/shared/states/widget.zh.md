@@ -344,6 +344,7 @@
 - 不能出现：7-day band, advice, model
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…". Card header: name up to 120 pt, "运行中" keeps its place at the right, the plan gets the rest and is cut first.
 - 出处：design v5
+- 引擎场景：normal
 - 代码与设计不同处：main: "当前额度可用 / 最紧的是周额", a 7-day availability band, a "主力型号" row and an open-Deck footer.
 
 ## 29. card-all-windows
@@ -356,6 +357,7 @@
 - 不能出现：The window already in the headline
 - 放不下时：Card window row (212 pt): label 34 pt, value 34 pt, bar 62 pt, reset right-aligned; drawn in that order. Every window is listed; the card grows 18 pt per row.
 - 出处：design v5
+- 引擎场景：one
 - 代码与设计不同处：main labels windows "5时 / 周" and "5h / Wk".
 
 ## 30. card-reserve
@@ -368,6 +370,7 @@
 - 不能出现：none
 - 放不下时：Card window row (212 pt): label 34 pt, value 34 pt, bar 62 pt, reset right-aligned; drawn in that order.
 - 出处：design v5
+- 引擎场景：one
 
 ## 31. card-peak
 
@@ -379,6 +382,7 @@
 - 不能出现：none
 - 放不下时：Card window row (212 pt): label 34 pt, value 34 pt, bar 62 pt, reset right-aligned; drawn in that order.
 - 出处：design v5
+- 引擎场景：peak
 
 ## 32. card-run-out
 
@@ -390,6 +394,7 @@
 - 不能出现："够用到恢复"
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…". The en second line is the longest; cut at the end, so the reset time goes first.
 - 出处：design v5
+- 引擎场景：normal
 - 代码与设计不同处：main: "预计{时长}后用完 / 按近期速度估算".
 
 ## 33. card-used-up
@@ -402,6 +407,7 @@
 - 不能出现：Percentage headline
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：design v5
+- 引擎场景：used_up
 - 代码与设计不同处：main: "额度用完 / {时长}后".
 
 ## 34. card-used-up-unknown
@@ -414,6 +420,7 @@
 - 不能出现：Countdown, tick
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24)
+- 引擎场景：used_up_unknown
 - 代码与设计不同处：v5 formats a missing time as a clock time (defect).
 
 ## 35. card-old
@@ -426,6 +433,7 @@
 - 不能出现："!", running, run-out
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：design v5; line 3 wording changed (questions.md 6); coordinator 2026-12-24 (D946)
+- 引擎场景：old
 - 代码与设计不同处：v5 and #2088 differ: v5 prefixes "读不到新的" even when nothing failed; main writes "上次读数 / Last reading".
 
 ## 36. card-failed-no-action-kept
@@ -438,6 +446,7 @@
 - 不能出现："?", "!"
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24) for line 3; line 2 design v5
+- 引擎场景：failed_kept
 - 代码与设计不同处：v5: "读不到新的 · 读不到 · 上次成功"; main shows the error reason and "读不到 · 时间".
 
 ## 37. card-failed-must-act-kept
@@ -450,6 +459,7 @@
 - 不能出现："!", running
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24); second line design v5
+- 引擎场景：unreadable
 - 代码与设计不同处：v5 shows "周额上次剩" for a kept failure and no "?"; main: "读不到 · 时间" plus reason · next step and a "重新读取" action.
 
 ## 38. card-failed-must-act-no-reading
@@ -462,6 +472,7 @@
 - 不能出现：Bars, windows
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24); layout design v5
+- 引擎场景：sign_in_lost
 - 代码与设计不同处：main appends engine reason and next step.
 
 ## 39. card-permission-system
@@ -485,6 +496,7 @@
 - 不能出现：Retry
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…". en second line needs two lines.
 - 出处：decision (Quota table, owner 2026-12-24)
+- 引擎场景：causes
 
 ## 41. card-paid-api
 
@@ -508,6 +520,7 @@
 - 不能出现："用完"
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24)
+- 引擎场景：overage
 - 代码与设计不同处：main adds "现在能用：X（按量）", which is advice the design excludes.
 
 ## 43. card-prepaid
@@ -520,6 +533,7 @@
 - 不能出现：Bars, spend
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24)
+- 引擎场景：eight
 
 ## 44. card-monthly-only
 
@@ -531,6 +545,7 @@
 - 不能出现：5h and week rows
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：design v5
+- 引擎场景：months
 
 ## 45. card-announced-reset
 
@@ -542,6 +557,7 @@
 - 不能出现：none
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：coordinator 2026-12-24 (D946)
+- 引擎场景：announced
 - 代码与设计不同处：main adds a reset-event notice row to the card; v5 card has none.
 
 ## 46. card-confirmed-reset
@@ -554,6 +570,7 @@
 - 不能出现："待确认"
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：coordinator 2026-12-24 (D946)
+- 引擎场景：confirmed_reset
 - 代码与设计不同处：main only.
 
 ## 47. card-long-names
@@ -578,6 +595,7 @@
 - 不能出现：Card
 - 放不下时：None.
 - 出处：design v5
+- 引擎场景：empty
 - 代码与设计不同处：main shows a reason card on the empty ring.
 
 ## 49. strip-rest
@@ -590,6 +608,7 @@
 - 不能出现：Widget body; hidden altogether over full screen
 - 放不下时：6 pt wide; no text.
 - 出处：design v5; decision (D835)
+- 引擎场景：normal
 - 代码与设计不同处：main: 4 pt, without the approved motion and keyboard rules (#2848).
 
 ## 50. strip-hover
@@ -602,6 +621,7 @@
 - 不能出现：Strip
 - 放不下时：No text.
 - 出处：design v5
+- 引擎场景：normal
 - 代码与设计不同处：main uses its general dock visibility policy.
 
 ## 51. strip-keyboard-focus
@@ -614,6 +634,7 @@
 - 不能出现：none
 - 放不下时：No visible text.
 - 出处：design v5
+- 引擎场景：normal
 - 代码与设计不同处：main strip is not focusable as a key (keyboard rules unused, #2848).
 
 ## 52. strip-run-out
@@ -677,6 +698,7 @@
 - 不能出现：Count on screen
 - 放不下时：3 pt high.
 - 出处：design v5
+- 引擎场景：normal
 - 代码与设计不同处：main: no unread mark on the strip.
 
 ## 57. strip-refill
@@ -689,6 +711,7 @@
 - 不能出现：none
 - 放不下时：No text.
 - 出处：design v5
+- 引擎场景：normal
 - 代码与设计不同处：main: notice pulse.
 
 ## 58. strip-label
@@ -701,6 +724,7 @@
 - 不能出现：Unmarked subscriptions
 - 放不下时：Spoken only; no width limit.
 - 出处：design v5
+- 引擎场景：months
 - 代码与设计不同处：main: fixed "show quota widget" label; the engine sentence exists (surfaces tucked) but is not mounted, and says "有 2 条未读记录".
 
 ## 59. a11y-cell
