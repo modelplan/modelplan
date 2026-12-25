@@ -640,7 +640,9 @@ extension DecodeTests {
         XCTAssertEqual(Set(scenes.map(\.name)), ["normal", "one", "used_up", "unreadable", "waiting", "loading", "empty", "old", "eight", "nine", "months", "week_and_month", "mcp", "paid_use", "counted_used",
                                                "calm", "calm_six", "some_judged_six", "dense_old", "failed_kept", "all_kept", "sign_in_lost", "causes", "never_read",
                                                "no_information", "nothing_to_show", "some_unread", "used_up_unknown", "all_used_up_unknown", "overage", "announced",
-                                               "confirmed_reset", "twins", "one_hidden", "all_hidden", "hidden_and_nothing", "readers_off", "consent_later", "peak"])
+                                               "confirmed_reset", "twins", "one_hidden", "all_hidden", "hidden_and_nothing", "readers_off", "consent_later", "peak",
+                                               // The Glance's own drawing states (#2972): peak hours and names that need room in the conclusion.
+                                               "announced_claude", "run_out_long_name", "peak_one", "peak_tentative", "peak_unavailable"])
         for scene in scenes {
             for (surface, isGlance) in [(scene.surfaces.glance, true), (scene.surfaces.widget, false)] {
                 XCTAssertTrue(surface.state.isKnown, scene.name)
