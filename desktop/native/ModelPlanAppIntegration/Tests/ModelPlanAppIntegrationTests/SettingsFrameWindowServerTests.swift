@@ -713,7 +713,8 @@ extension SettingsFrameWindowServerTests {
                         let row = try XCTUnwrap(find("subscriptions.row." + id, in: frame.bodyView), id)
                         for part in ["name", "visible", "drag", "up", "down"] {
                             let view = try XCTUnwrap(find("subscriptions.\(part)." + id, in: row), "\(id) \(part)")
-                            XCTAssertTrue(row.bounds.insetBy(dx: -1, dy: -1).contains(view.convert(view.bounds, to: row)), "\(id) \(part)")
+                            let box = view.convert(view.bounds, to: row)
+                            XCTAssertTrue(row.bounds.insetBy(dx: -1, dy: -1).contains(box), "\(id) \(part): \(box) in \(row.bounds)")
                         }
                         XCTAssertLessThanOrEqual(row.convert(row.bounds, to: frame.bodyView).maxX, 432 + 8.5, id)
                     }
