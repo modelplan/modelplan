@@ -2,10 +2,10 @@
 // Copyright (c) 2026 qunqin24. Licensed under the Apache License, Version 2.0.
 //
 // Ported from Pulse (github.com/qunqin24/Pulse) at 7e248229, Sources/Pulse/Usage/AdaptiveRefresh.swift,
-// function interval(for:isWatched:now:); the file is the same at e02c7e6, which #3166 cites. Modified by ModelPlan (#3166): Swift to Go; the five-minute
-// reader floor replaces Pulse's two minutes; the unwatched and constrained or hidden-panel caps are
-// left out, for the five readers that use this are all watched in Pulse and no such signal reaches the
-// engine.
+// function interval(for:isWatched:now:); the file is the same at e02c7e6, which #3166 cites.
+// Modified by ModelPlan (#3166): Swift to Go; the five-minute reader floor replaces Pulse's two
+// minutes; the unwatched and constrained or hidden-panel caps are left out, for the five readers that
+// use this are all watched in Pulse and no such signal reaches the engine.
 
 package quota
 
