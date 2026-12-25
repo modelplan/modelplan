@@ -266,9 +266,11 @@ as `GITHUB_TOKEN`. Run `GITHUB_REPOSITORY=modelplan/modelplan node scripts/train
 repository root. Cancelled attempts with zero jobs cannot clear that finding. A nonzero exit is a finding. The AO check does not dispatch or cancel trains and needs no coordinator cron entry.
 Rollback is to restore the main push trigger in `train.yml` and disable the cadence dispatch.
 
-The pinned `trusted-mac.yml` runs `native` and `perf` on the owner GUI Mac (with
+The pinned `trusted-mac.yml` runs `native` on the owner GUI Mac (with
 `MAC_POOL_INVENTORY=on`, hosted while that pool is unavailable, see below) and `native-headless` on the ordinary
-owner Macs when available. A complete train requests **four hosted Macs** when native-headless falls back to hosted, down from eight before #2540.
+owner Macs when available. The train measures `perf` on a hosted Mac only (#3250). A complete train requests **five
+hosted Macs**, the account's limit, when native-headless falls back to hosted: the four below and `train-perf-hosted`
+(eight before #2540).
 
 | Hosted jobs | Checks |
 | --- | --- |
@@ -307,20 +309,32 @@ ref exactly (expressions ignore case) and stops a hosted fallback.
 
 ### GUI legs without a GUI Mac (#2507)
 
-`gui-pool` in `train.yml` picks the pool for `train-native` and `train-perf` before either asks for a runner. It uses
+`gui-pool` in `train.yml` picks the pool for `train-native` before it asks for a runner. It uses
 the live runner inventory and selector above. An unavailable pool selects hosted at once. For an online but busy pool the
 inventory job reads the list again for up to five minutes, then the train goes hosted. Hosted jobs wait for hosted
 capacity and never move to the owner pool. The choice is valid only for the attempt that made it, so a failed-jobs rerun
-runs its GUI legs hosted.
+runs its GUI leg hosted.
 
-All of this needs `MAC_POOL_INVENTORY=on`. Otherwise both GUI legs go straight to the owner GUI Mac, as before #2507: no
+The chosen Mac can be lent out before it takes the job, so the wait after the choice is limited too (#3250).
+`train-native-wait` reads the run's jobs; when `train-native / native` still has no runner ten minutes after `gui-pool`
+ended, `train-native-withdraw` cancels it through their shared concurrency group and `train-native-late` runs
+`native-hosted-gui`. No token gets a new permission. A job that cannot be read is never cancelled. `train-ok` accepts the
+late job in place of the cancelled one only in an attempt whose withdrawal succeeded, and only with its proof step. GitHub
+then records the run as `cancelled`; the `train-ok` check is what counts.
+
+All of this needs `MAC_POOL_INVENTORY=on`. Otherwise the GUI leg goes straight to the owner GUI Mac, as before #2507: no
 selection, no hosted fallback, and `train-ok` and `green` work as they did. Recovery from hosted misses, the red rerun and the
 train retry then also keep the rules from before #2507.
 
 | Leg | On a hosted Mac | Owner evidence owed |
 | --- | --- | --- |
 | `train-native` | `native-hosted-gui` on `macos-15`: native XCTests, Settings, Dock, AppKit, window/input and primitive checks, and every app-integration GUI class except the two at the right | `D41KeychainJourneyTests` and `DockAccessibilityFrameTests` |
-| `train-perf` | `train-perf-hosted` on `macos-15`: the WP-17 measurement, a report that neither passes nor fails the train | The performance budgets on owner hardware |
+| `train-perf` (every train, #3250) | `train-perf-hosted` on `macos-15`: the WP-17 measurement, a report that neither passes nor fails the train | The performance budgets on owner hardware |
+
+No workflow measures those budgets on owner hardware now, so every train owes them and `train.mjs verify` without
+`--allow-owed` (public releases) refuses every commit whose train ran this way. The pinned `trusted-mac.yml` sends `perf`
+to the GUI Mac for `train.yml` only: from a workflow of its own it runs hosted on a schedule, and on the non-GUI Mac for an
+owner dispatch. Because no train can give this evidence, it starts no recovery train and no maintenance issue.
 
 A hosted `train-native` counts as passed only when its proof step (`hostedFallback.proof` in `policy.json`) succeeded, that is,
 every class of the hosted share ran and passed (#3053). Then `train-ok` is `success` and `green` moves, and the check lists what

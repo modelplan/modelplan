@@ -31,7 +31,6 @@ export const ALLOW = Object.freeze({
   "train.yml:nongui-pool": "Selects the non-GUI runner for the post-merge train; the merge queue stays hosted",
   "train.yml:gui-inventory": "Reads the live runner list for gui-pool in the post-merge train; no merge-queue gate depends on it",
   "train.yml:gui-pool": "Selects the GUI runner for the post-merge train; no merge-queue gate depends on it",
-  "train.yml:perf": TRAIN_WHY,
   "train.yml:perf-hosted": TRAIN_WHY,
   "train.yml:hosted-mac-checks-v2": TRAIN_WHY,
   "train.yml:hosted-mac-evidence-v3": TRAIN_WHY,
@@ -401,7 +400,7 @@ function legRuns(leg, event, { train = "on", ref = `modelplan/modelplan/${leg.wo
   return evalIf(expr, event) !== false;
 }
 const table = HOSTED_MAC_LEGS.filter((l) => !l.keepsPush);
-test("#2540: the full main train graph requests four hosted Macs with no headless owner slot", () => {
+test("#2540: the full main train graph requests five hosted Macs with no headless owner slot", () => {
   const train = jobs(readFileSync(join(dir, "train.yml"), "utf8"));
   const count = (inventory) => {
   const starts = [];
@@ -427,8 +426,9 @@ test("#2540: the full main train graph requests four hosted Macs with no headles
   };
   const four = ["hosted-mac-checks-v2", "hosted-mac-evidence-v3",
     "hosted-u11-native / native", "native-headless"].sort();
-  assert.deepEqual(count("off"), four, "the switch is off: the owner GUI Mac runs native and perf");
-  assert.deepEqual(count("on"), [...four, "native", "perf-hosted"].sort(), "at most two more, while the switch is on and the GUI pool is unavailable");
+  // #3250: the measurement is hosted in every train. The late GUI job (native-late) starts only after a withdrawal.
+  assert.deepEqual(count("off"), [...four, "perf-hosted"].sort(), "the switch is off: the owner GUI Mac runs native");
+  assert.deepEqual(count("on"), [...four, "native", "perf-hosted"].sort(), "at most one more, while the switch is on and the GUI pool is unavailable");
 });
 
 test("#1477: the legs that keep their push are named, and only the helper producer does", () => {

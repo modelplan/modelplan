@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { decide, hostedGuiDisabled, hostedShortage, hostedSlot, HOSTED_MAC_LIMIT, main, ownerDeferral, ownerGuiNeeded, INVENTORY_MAX_AGE_MS, parseInventory, poolState, poolUnavailable } from "../ci-pool/select.mjs";
+import { awaitOwnerStart, LATE_MINUTES, decide, hostedGuiDisabled, hostedShortage, hostedSlot, HOSTED_MAC_LIMIT, main, ownerDeferral, ownerGuiNeeded, INVENTORY_MAX_AGE_MS, parseInventory, poolState, poolUnavailable } from "../ci-pool/select.mjs";
 import { compileRunProblem } from "../pr-review/sol.mjs";
 import { POOLS, readInventory } from "../ci-pool/inventory.mjs";
 import { parseWorkflowYaml, runnerInventoryProblems, workflowProblems } from "../workflow-policy.mjs";
@@ -954,4 +954,24 @@ test("#3053: a hosted-only dispatch asks for no owner GUI Mac, and only a dispat
   assert.deepEqual(await run({ RUNNER_INVENTORY: JSON.stringify(gone) }), ["hosted", "false", "false", "true"], "an absent owner Mac is no failure of this run");
   assert.deepEqual(await run({ HOSTED_ONLY: "false" }), ["hosted", "true", "false", "true"]);
   for (const over of [{ EVENT_NAME: "merge_group" }, { EVENT_NAME: "schedule" }, { FORCE: "owner-mac" }]) assert.equal((await run(over))[1], "true", JSON.stringify(over));
+});
+
+test("#3250: the chosen owner leg gets ten minutes from the choice to start, and a job that was not read is never taken back", async () => {
+  const picker = "gui-pool", job = "train-native / native (macos-latest)", start = Date.parse("2026-12-25T10:00:00Z");
+  // at(ms after the watch starts) -> the run's jobs; ago: how long before the watch the picking job ended.
+  const watch = async (at, ago = 0) => {
+    let clock = start;
+    const out = await awaitOwnerStart({ picker, job, now: () => clock, sleep: async (ms) => { clock += ms; },
+      read: async () => [{ name: picker, status: "completed", completed_at: new Date(start - ago).toISOString() }, ...at(clock - start)] });
+    return [out.late, (clock - start) / 60_000];
+  };
+  const queued = () => [{ name: job, status: "queued" }];
+  assert.equal(LATE_MINUTES, 10);
+  assert.deepEqual(await watch(queued), [true, 10]);
+  assert.deepEqual(await watch(queued, 9 * 60_000), [true, 1], "counted from the choice, not from the watch");
+  assert.deepEqual(await watch((ms) => [{ name: job, status: ms < 9 * 60_000 ? "queued" : "in_progress" }]), [false, 9]);
+  assert.deepEqual(await watch(() => [{ name: job, status: "completed" }]), [false, 0]);
+  assert.equal((await watch(() => [{ name: "other", status: "queued" }]))[0], false, "not listed");
+  assert.equal((await watch(() => { throw new Error("HTTP 502"); }))[0], false, "unreadable");
+  assert.deepEqual(await watch((ms) => { if (ms > 9 * 60_000 && ms < 11 * 60_000) throw new Error("HTTP 502"); return queued(); }), [true, 11]);
 });

@@ -2,8 +2,9 @@
 # D587 WP2 (merge-pipeline-v3.md "Main train and build proof"): the Mac and GUI suites run here, after merge, on one main
 # commit at a time, after the merge queue. The pinned trusted-mac.yml admits exactly this workflow on main (TRAIN_MAC_CLAUSE in
 # scripts/workflow-policy.mjs) to the owner Macs. Native-headless restores the mac-compile seed there when the non-GUI
-# pool is available and falls back to GitHub-hosted macOS. The full GUI share and cockpit measurement use the GUI Mac;
-# while it is unavailable they fall back to hosted Macs and train-ok keeps the owner evidence outstanding (#2507).
+# pool is available and falls back to GitHub-hosted macOS. The full GUI share uses the GUI Mac; while it is unavailable,
+# or has not started the job ten minutes after it was chosen (#3250), it falls back to hosted Macs and train-ok keeps the
+# owner evidence outstanding (#2507). The cockpit measurement runs hosted only, as a report: its owner budgets stay owed.
 # Two hosted jobs share runners across the short checks and U10/U14 evidence. The remaining hosted jobs run separately. No pull
 # request or merge-group code reaches this workflow: it runs on a main dispatch only.
 # The Mac jobs defined here log the free disk of the workspace volume at their start and end (#2540). It is information only
@@ -51,11 +52,11 @@ jobs:
           [ -z "$EXPECTED_SHA" ] || [ "$GITHUB_SHA" = "$EXPECTED_SHA" ] || { echo "::error::main moved before dispatch"; exit 1; }
           echo "main train: commit $GITHUB_SHA, run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT ($EVENT); legs and runners are judged by train-ok.yml" | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # vars.MAC_POOL_INVENTORY not 'on': both GUI legs go straight to the owner GUI Mac, as before #2507. The rest applies with it on.
-  # #2507: decide where both GUI legs run before either asks for a runner (GitHub keeps a job for an owner Mac queued for up to 24
+  # vars.MAC_POOL_INVENTORY not 'on': the GUI leg goes straight to the owner GUI Mac, as before #2507. The rest applies with it on.
+  # #2507: decide where the GUI leg runs before it asks for a runner (GitHub keeps a job for an owner Mac queued for up to 24
   # hours). The live runner inventory (#2430) selects hosted at once for an
   # unavailable pool and after five minutes for an occupied one. The choice counts only for the
-  # attempt that made it: a failed-jobs rerun does not run this job again, so its GUI legs go hosted.
+  # attempt that made it: a failed-jobs rerun does not run this job again, so its GUI leg goes hosted.
   gui-inventory:
     needs: plan
     if: ${{ vars.MAC_POOL_INVENTORY == 'on' }}
@@ -105,6 +106,64 @@ jobs:
       task: ${{ (vars.MAC_POOL_INVENTORY != 'on' || (needs.gui-pool.result == 'success' && needs.gui-pool.outputs.pool == 'owner' && needs.gui-pool.outputs.attempt == github.run_attempt)) && 'native' || 'native-hosted-gui' }}
       os: ${{ (vars.MAC_POOL_INVENTORY != 'on' || (needs.gui-pool.result == 'success' && needs.gui-pool.outputs.pool == 'owner' && needs.gui-pool.outputs.attempt == github.run_attempt)) && 'macos-latest' || 'macos-15' }}
       gui_classes: full
+    # #3250: the group lets native-withdraw take this job back while no Mac has started it.
+    concurrency:
+      group: train-native-${{ github.run_id }}-${{ github.run_attempt }}
+
+  # #3250: the pool is chosen once, and the chosen Mac can be lent out before it takes the job. native-wait reads this run's
+  # jobs for ten minutes after the choice. A job that still has no runner is cancelled by native-withdraw (same concurrency
+  # group, no new token permission) and native-late runs the hosted share. train-ok counts that leg only with its proof step.
+  native-wait:
+    name: train-native-wait
+    needs: [plan, gui-pool]
+    if: ${{ !cancelled() && vars.MAC_POOL_INVENTORY == 'on' && needs.plan.result == 'success' && needs.gui-pool.result == 'success' && needs.gui-pool.outputs.pool == 'owner' && needs.gui-pool.outputs.attempt == github.run_attempt }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      late: ${{ steps.wait.outputs.late }}
+      attempt: ${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts/ci-pool
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - id: wait
+        env:
+          WAIT_AFTER: gui-pool
+          WAIT_JOB: train-native / native (macos-latest)
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/ci-pool/select.mjs
+
+  native-withdraw:
+    name: train-native-withdraw
+    needs: native-wait
+    if: ${{ !cancelled() && needs.native-wait.outputs.late == 'true' && needs.native-wait.outputs.attempt == github.run_attempt }}
+    concurrency:
+      group: train-native-${{ github.run_id }}-${{ github.run_attempt }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Take the unstarted owner job back
+        run: echo "No owner Mac started train-native in time; the hosted share runs in train-native-late." | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # No attempt check: a rerun of this job alone (hosted miss, red rerun) must run it again.
+  native-late:
+    name: train-native-late
+    needs: [plan, native-withdraw]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.native-withdraw.result == 'success' }}
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@166ab3a817fcfd373c8c3564893a8f7fdfac1d98
+    with:
+      task: native-hosted-gui
+      os: macos-15
+      gui_classes: full
 
   nongui-pool:
     needs: plan
@@ -124,21 +183,13 @@ jobs:
       os: macos-latest
       fallback_attempt: ${{ needs.nongui-pool.result == 'success' && needs.nongui-pool.outputs.pool == 'owner' && needs.nongui-pool.outputs.attempt || '' }}
 
-  perf:
-    name: train-perf
-    needs: [plan, gui-pool]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (vars.MAC_POOL_INVENTORY != 'on' || (needs.gui-pool.result == 'success' && needs.gui-pool.outputs.pool == 'owner' && needs.gui-pool.outputs.attempt == github.run_attempt)) }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@166ab3a817fcfd373c8c3564893a8f7fdfac1d98
-    with:
-      task: perf
-      os: macos-latest
-
   # The same WP-17 measurement as desktop.yml perf. A hosted VM is only indicative, so this job is a report: neither its budgets
-  # nor its result passes or fails the train (#3053), and the budgets stay owed owner evidence. It needs perf so that a failed-jobs rerun of an owner perf leg evaluates it again.
+  # nor its result passes or fails the train (#3053), and the budgets stay owed owner evidence. The train asks no owner Mac
+  # for it (#3250).
   perf-hosted:
     name: train-perf-hosted
-    needs: [plan, gui-pool, perf]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && vars.MAC_POOL_INVENTORY == 'on' && !(needs.gui-pool.result == 'success' && needs.gui-pool.outputs.pool == 'owner' && needs.gui-pool.outputs.attempt == github.run_attempt) }}
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: macos-15
     continue-on-error: true
     timeout-minutes: 45
@@ -488,7 +539,7 @@ jobs:
   # progress here: train-ok.yml waits for this attempt to complete. No checkout and no repository code: the only job of
   # this workflow with actions: write. If it fails, the sweep (mac-compile-sweep.yml) starts the publisher later.
   start-train-ok:
-    needs: [native, native-headless, perf-hosted, hosted-ci, hosted-desktop, hosted-repo-checks, hosted-u14-engine-drive, hosted-u4-swift-wire, fallback]
+    needs: [native, native-late, native-headless, perf-hosted, hosted-ci, hosted-desktop, hosted-repo-checks, hosted-u14-engine-drive, hosted-u4-swift-wire, fallback]
     if: ${{ always() && github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && github.ref_protected && vars.MAIN_TRAIN == 'on' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
