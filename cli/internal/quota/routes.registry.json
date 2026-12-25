@@ -466,7 +466,18 @@
       "id": "antigravity.hub",
       "journey": {
         "cases": [
-          { "fixture": "antigravity-hub", "remainingPercent": 65 }
+          { "fixture": "antigravity-hub", "remainingPercent": 65, "noAccount": true,
+            "omitted": {
+              "keychain": "No Keychain question: the route asks the running app over loopback and reads no Keychain item.",
+              "change-of-sign-in": "An answer names no account, so there is no second sign-in to tell apart."
+            },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remainingPercent": 65, "lastFailure": "network", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 51 },
+              { "answer": "closed", "state": "failed-reading-user-must-act", "remainingPercent": 51, "lastFailure": "runtime_missing" },
+              { "answer": "reopened", "state": "current-one", "remainingPercent": 42 },
+              { "answer": "sign-in-ended", "state": "failed-reading-user-must-act", "remainingPercent": 42, "lastFailure": "http_401" }
+            ] }
         ]
       },
       "adapter": "antigravity",
@@ -636,7 +647,15 @@
       "id": "antigravity.agy_cli",
       "journey": {
         "cases": [
-          { "fixture": "antigravity-agy", "remainingPercent": 65 }
+          { "fixture": "antigravity-agy", "remainingPercent": 65, "noAccount": true,
+            "omitted": {
+              "keychain": "No Keychain question: the agy program holds its own sign-in; ModelPlan reads no Keychain item.",
+              "change-of-sign-in": "An answer names no account, so there is no second sign-in to tell apart."
+            },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-user-must-act", "remainingPercent": 65, "lastFailure": "runtime_missing" },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 51 }
+            ] }
         ]
       },
       "adapter": "antigravity",
@@ -683,7 +702,18 @@
       "id": "antigravity.language_server",
       "journey": {
         "cases": [
-          { "fixture": "antigravity-language-server", "remainingPercent": 65 }
+          { "fixture": "antigravity-language-server", "remainingPercent": 65, "noAccount": true,
+            "omitted": {
+              "keychain": "No Keychain question: the route asks the running app over loopback and reads no Keychain item.",
+              "change-of-sign-in": "An answer names no account, so there is no second sign-in to tell apart."
+            },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remainingPercent": 65, "lastFailure": "network", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 51 },
+              { "answer": "closed", "state": "failed-reading-user-must-act", "remainingPercent": 51, "lastFailure": "runtime_missing" },
+              { "answer": "reopened", "state": "current-one", "remainingPercent": 42 },
+              { "answer": "sign-in-ended", "state": "failed-reading-user-must-act", "remainingPercent": 42, "lastFailure": "http_401" }
+            ] }
         ]
       },
       "adapter": "antigravity",
@@ -1764,7 +1794,7 @@
     {
       "id": "antigravity.local_history",
       "journey": {
-        "reason": "Needs dated conversation bucket fixtures and a history assertion. The route supplies no remote quota windows."
+        "reason": "No card: the route reads dated conversation records for usage history and supplies no quota window, so there is no quota reading to follow from consent to a card."
       },
       "reader": "antigravity",
       "scope": "antigravity.local_history",
