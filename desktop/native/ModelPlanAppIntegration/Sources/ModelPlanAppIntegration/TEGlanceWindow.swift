@@ -43,10 +43,7 @@ import QuartzCore
 
     override func draw(_ dirtyRect: NSRect) {
         // Match the page's header and the two-point margin around its screen.
-        let keys: [CGRect] = [
-            CGRect(x: 196, y: 20, width: 76, height: 24),
-            CGRect(x: 280, y: 20, width: 76, height: 24),
-        ]
+        let keys = TEGlanceGeometry.keys
         let glass = CGRect(x: 10, y: 50, width: bounds.width - 20, height: bounds.height - 60)
         // The signed Glance body is taller than the square frozen material reference.
         if usesMaterial, let image = plate.image(size: bounds.size, radius: TEGlanceGeometry.cornerRadius, dark: finish == .black,
