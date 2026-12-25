@@ -204,8 +204,8 @@ import ModelPlanWire
                 try await withRows(rows, count: Tile.three.count, wall: wall, appearance: .night, size: size,
                                    language: language, finished: { try self.finished(Tile.three, rows, back: "5.9") },
                                    previewed: { try self.finished(Tile.three, rows, back: "5.8") }, desk: Desk()) { dock in
-                    let time = language == .chinese ? "5.9天" : "5.9d"
                     // The app asks the engine after the rows arrive.
+                    let time = language == .chinese ? "5.9天" : "5.9d"
                     for _ in 0..<500 where !words(ref, dock).contains(time) { try await Task.sleep(for: .milliseconds(10)) }
                     XCTAssertTrue(words(ref, dock).contains(time), "The widget never showed the engine's return time")
                     try write(try draw(dock.dockView, scale: 2),

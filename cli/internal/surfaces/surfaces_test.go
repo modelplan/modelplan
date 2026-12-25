@@ -320,7 +320,8 @@ func everyRow(s wire.Surfaces) []wire.SurfaceRow {
 	return slices.Concat(s.Glance.Rows, s.Glance.RestRows, s.Widget.Rows)
 }
 
-// D26 8: "?" and "!" never meet; the widget row says "inverted", never "warning" (D826); every row can be spoken in both languages.
+// D26 8: "?" and "!" never meet; the widget inverts and never writes "!" (D826); every row can be spoken in both languages.
+// The row says "inverted"; the native tile draws that as its "!" badge.
 func TestD826EveryRowHasOneMarkOfItsForm(t *testing.T) {
 	for _, s := range scenes() {
 		for _, row := range slices.Concat(s.Surfaces.Glance.Rows, s.Surfaces.Glance.RestRows) {
