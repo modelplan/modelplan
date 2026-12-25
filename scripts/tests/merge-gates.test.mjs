@@ -5025,6 +5025,56 @@ test("D493 round 3: naming convention for IDs; Rule 2 credits only new titles", 
   assert.notEqual(dt([asyncEdit], "x").state, R.FAILURE, "nor a removal");
 });
 
+// ---- #3355: a decision recorded in an issue has no number; Supersedes names it #<issue> ----
+const decidedIn = (n, repo = "modelplan/modelplan") => `https://github.com/${repo}/issues/${n}#issuecomment-8076682573`;
+const removed337 = patchFile("scripts/tests/a.test.mjs", `@@ -1 +0,0 @@\n-test("D337 small card shows the readout", () => {`);
+
+test("#3355 Supersedes by #<issue>: accepted for the issue the PR closes or is part of", () => {
+  for (const own of ["Closes #3292", "Part of #3292, left: #3292", "Fixes: modelplan/modelplan#3292", "Closes https://github.com/modelplan/modelplan/issues/3292"])
+    assert.notEqual(dt([removed337], `${own}\nSupersedes: D337 by #3292`).state, R.FAILURE, own);
+});
+
+test("#3355 Supersedes by #<issue>: accepted for another issue named with the address of its deciding comment", () => {
+  for (const body of [`Closes #12\nThe decision: ${decidedIn(3292)}\n**Supersedes:** D337 by #3292`, `Supersedes: D337 by #3292\n[decided here](${decidedIn(3292)}).`])
+    assert.notEqual(dt([removed337], body).state, R.FAILURE, body);
+});
+
+test("#3355 Supersedes by #<issue>: a wrong issue fails", () => {
+  for (const body of ["Closes #3355", "Closes #32920", "Refs #3292", "Closes #12, fixes nothing in #3292", `Closes #3355\n${decidedIn(3355)}`, `${decidedIn(32920)}`]) {
+    const r = dt([removed337], `${body}\nSupersedes: D337 by #3292`);
+    assert.equal(r.state, R.FAILURE, body);
+    assert.match(r.why, /D337 test removed.*#3292 needs Closes\/Part of or comment address/, body);
+  }
+  assert.equal(dt([removed337], "Closes #3292\nSupersedes: D12 by #3292").state, R.FAILURE, "must name the same decision");
+  assert.equal(dt([removed337], `Supersedes: D337 by #3292 ${decidedIn(3292)}`).state, R.FAILURE, "the line ends at the issue");
+});
+
+test("#3355 Supersedes by #<issue>: a missing comment address fails", () => {
+  const address = decidedIn(3292);
+  for (const named of ["See #3292.", "https://github.com/modelplan/modelplan/issues/3292", "https://github.com/modelplan/modelplan/pull/3292#issuecomment-1",
+    decidedIn(3292, "other/repo"), `<!-- ${address} -->`, "```\n" + address + "\n```"]) {
+    const r = dt([removed337], `Closes #12\n${named}\nSupersedes: D337 by #3292`);
+    assert.equal(r.state, R.FAILURE, named);
+    assert.match(r.why, /#3292 needs Closes\/Part of or comment address/, named);
+  }
+});
+
+test("#3355 the old form is unchanged, and the message names every form", () => {
+  assert.notEqual(dt([removed337], "Supersedes: D337 by D444").state, R.FAILURE, "no issue is asked for");
+  assert.equal(dt([removed337], "Closes #3292\nSupersedes: D337 by D337").state, R.FAILURE);
+  assert.match(dt([removed337], "Closes #3292").why, /; add Supersedes: D337 by D<m>\|#<issue>/);
+});
+
+test("#3355 the hint is whole within the 140 characters of a status, however long the test's words are", () => {
+  const long = patchFile("desktop/tests/cockpit/browser/b6-overview-alert-cap.spec.mjs",
+    "@@ -1,2 +0,0 @@\n" + ["first", "second"].map((n) => `-test("D536: the totals row and the chart baseline do not move, ${n}", () => {`).join("\n"));
+  for (const [body, hint] of [["x", "add Supersedes: D536 by D<m>|#<issue>"], ["Supersedes: D536 by #3292", "#3292 needs Closes/Part of or comment address"]]) {
+    const { why } = dt([long], body);
+    assert.ok(why.includes(hint) && why.indexOf(hint) + hint.length <= 139, why);
+    assert.match(why, /D536 test removed\/retitled: D536: .*… in b6-overview-alert-cap\.spec\.mjs \+1; /);
+  }
+});
+
 // A pending Mac result from a slow evaluator must not overwrite a newer green result.
 test("merge-group gate: overlapping evaluations of one group commit settle on the newest evidence (macrevb-1445-2)", async () => {
   const ok = { state: R.SUCCESS, why: "ok" };
