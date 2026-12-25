@@ -35,7 +35,6 @@ import ModelPlanTEWindowLayout
 }
 
 @MainActor public enum CommunityCockpitApplicationFactory {
-    // Replay for #3053, removed again before review: a changed line of this type.
     /// The Deck and Glance owner of the app made last (for checks: their intents open Settings through it).
     static weak var ownerForChecks: CockpitConsoleOwner?
     public static let webSource = "f25e1e821411bdd58cb09d9a388b9064505e856c"

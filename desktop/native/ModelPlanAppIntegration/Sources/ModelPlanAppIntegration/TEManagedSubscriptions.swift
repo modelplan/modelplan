@@ -6,7 +6,6 @@ import ModelPlanWire
 
 /// Presents only accepted engine facts. Scope IDs and typed credentials stay native.
 @MainActor final class TEManagedSubscriptions {
-    // Replay for #3053, removed again before review: a changed line of this type.
     private struct Row {
         let id: String, tool: String, dismissalKey: String, name: String, plan: String, status: String, location: String
         let last: String, age: String, reason: String, reasonLabel: String, activeRoute: String?, localLocation: String?
