@@ -128,7 +128,7 @@ async function main() {
       const tokens = loadTokens(), skin = {};
       result.meta.tokensMatchSnapshot = tokens.source.sha256 === sha256(H.SNAPSHOT);
       // a table read from another reference holds that reference's values: comparing against them would report old design as truth
-      if (!result.meta.tokensMatchSnapshot) result.missing.push('design tokens not compared: params.json was not read from the approved reference (regenerate it)');
+      if (!result.meta.tokensMatchSnapshot) result.missing.push('design tokens not compared: params.json was not read from the pinned prototype (regenerate it)');
       else {
         for (const theme of Object.keys(tokens.themes)) { const side = await H.skinSide(env, FIXTURES.normal, { theme }); skin[theme] = await measureParts(side); await side.close(); }
         result.tokens = compareToTokens(tokens, skin, readConstants({ proto: false }));

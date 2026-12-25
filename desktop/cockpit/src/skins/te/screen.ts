@@ -8,6 +8,8 @@ import { teGlanceWords, tePayAsYouGo } from '../../strings/te/quota.js';
 import { teTourWords } from '../../strings/te/tour.js';
 import { paintDial, paintDot, paintFinish, paintKeys, paintNav, synchronizeActivityLamps } from './controls.js';
 import { fitGlance, glanceSingle, glanceVisible, paintExpand } from './glance.js';
+import { emptyState } from './overlays/empty.js';
+import { readersOffMessage } from './pages/quota.js';
 import { fitEntry } from './models-entry.js';
 import { comparisonOf, historyRead, modelUsage } from './models-entry.js';
 import { moreModelsHTML } from './overlays/comparison.js';
@@ -39,7 +41,7 @@ export function refresh(c: TE, deliveredAt: number) {
     c.scope = 'all'; c.gap = null;
   }
   followMonth(c);
-  const managedWaiting = !c.glance && !c.engineBusy && !c.readersOffText && c.model?.data.projection.rowsSummary?.state !== 'readers_off';
+  const managedWaiting = !c.engineBusy && !c.readersOffText && c.model?.data.projection.rowsSummary?.state !== 'readers_off';
   const detectionList = (!c.managedSubscriptions || managedWaiting) && pending.length > 0 && c.rows.every(row => row.consent);
   const glanceList = c.glance && !detectionList, single = glanceList ? glanceSingle(c.rows) : undefined;
   const allQuotaTitle = single ? c.text('quotaPrefix') + c.local(single.row.name) : glanceList && c.rows.length > PAGE_SIZE ?
@@ -100,13 +102,17 @@ export function refresh(c: TE, deliveredAt: number) {
   };
   const open = !firstRun && !focusedTool;
   const openPage = c.pages.list[c.screenPage];
-  const pageView = c.screenPage !== 0 && open ? openPage.render(c, pageContext) : undefined;
+  // P2-44: without subscriptions Usage and Where have no columns to name, so they draw the Quota page's empty state.
+  const bare = !c.rows.length && (openPage.id === 'usage' || openPage.id === 'where');
+  const pageView = c.screenPage !== 0 && open && !bare ? openPage.render(c, pageContext) : undefined;
   const pageId = pageView ? openPage.id : undefined;
   const quotaView = c.pages.list[0].render(c, pageContext)!;
+  const emptyQuota = !c.rows.length && !readersOffMessage(c) && !c.engineBusy && !c.alerts && !pageView && !firstRun && !focusedTool && !c.scope.startsWith('consent:');
   const pageName = tePageNames[c.appearance.locale][c.screenPage];
   const waitingHeading = c.screenPage !== 0 && (firstRun || focusedTool) ?
     pageName + ' · ' + (focusedTool ? teConsentWords[c.appearance.locale].waitingTitle(focusedTool.name) : c.text('all')) : '';
-  const heading = waitingHeading || (firstRun && c.appearance.teTour ? teTourWords[c.appearance.locale].firstRun :
+  // Usage and Where keep their own title over an alert, a busy reader or readers off, as over the empty state.
+  const heading = emptyQuota || bare && open ? pageName : waitingHeading || (firstRun && c.appearance.teTour ? teTourWords[c.appearance.locale].firstRun :
     pageView ? pageView.heading! : focusedTool ? pageName + ' · ' + focusedTool.name :
     selected ? c.text('quotaPrefix') + c.local(selected.row.name) : allQuotaTitle);
   const rowsHTML = focusedTool ? focusedConsentHTML(c) : pageView?.top ?? quotaView.top;
@@ -134,14 +140,14 @@ export function refresh(c: TE, deliveredAt: number) {
   const bank = maxPage && !selected ? `${c.page + 1}/${maxPage + 1}` : '';
   const locale = c.appearance.locale;
   // Only the list of tools waiting for consent still turns pages in the Glance.
-  const pageMarker = c.glance && bank ?
+  const pageMarker = emptyQuota ? '' : c.glance && bank ?
     `<button type="button" data-role="page-index" data-act="next" aria-label="${html(c.text('next'))} · ${bank}">${bank} <span aria-hidden="true">›</span></button>` :
     bank ? `<small data-role="page-index">${bank}</small>` : '';
   // A page that offers history permission leaves its upper half empty: the quota may well have been read.
   const offersHistory = !!pageView && !!historyConsentOffer(c, selected?.row.id);
   const topHTML = `<header class="te-screen-title">${nameHTML(heading, 'b')}${(pageView ? pageView.header : quotaView.header)?.(pageMarker) ?? pageMarker}</header>
       ${pageView?.labels ?? quotaView.labels}
-      ${detectedHTML || rowsHTML || (c.rows.length && !offersHistory && !focusedTool ? `<p>${c.text('noReadings')}</p>` : '')}`;
+      ${emptyQuota ? emptyState(c) : detectedHTML || rowsHTML || (c.rows.length && !offersHistory && !focusedTool ? `<p>${c.text('noReadings')}</p>` : '')}`;
   // Which button of the screen holds the focus: what it does and for what, and its place among any that do the same.
   const buttonKey = ({ dataset }: HTMLButtonElement) =>
     JSON.stringify([dataset.role, dataset.act, dataset.member, dataset.window, dataset.gapRow, dataset.gapWindow]);

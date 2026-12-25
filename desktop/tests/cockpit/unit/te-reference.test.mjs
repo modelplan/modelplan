@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// #2640: one approved design reference. A wrong hash fails, old values carrying the new hash fail, a missing comparison is incomplete and
+// #2640: one pinned prototype. A wrong hash fails, old values carrying the new hash fail, a missing comparison is incomplete and
 // a planned difference does not fail (the nightly side of the last two is in te-audit-nightly.test.mjs). No browser and no prototype: the
 // tests use their own stand-in files.
 import test from 'node:test';
@@ -22,14 +22,14 @@ const temp = () => mkdtempSync(resolve(tmpdir(), 'te-ref-'));
 const sha = text => createHash('sha256').update(text).digest('hex');
 const node = (script, ...args) => spawnSync('node', [resolve(root, script), ...args], { encoding: 'utf8', env: { ...process.env, TE_PROTO_DIR: '' } });
 
-test('#2640: source.json names prototype v5 by version, file name, sha256 and approving issue, without a local path', () => {
+test('#2640: source.json names prototype v5 by version, file name, sha256 and pinning issue, without a local path', () => {
   const ref = readReference();
   assert.deepEqual([ref.version, ref.file, ref.sha256, ref.issue], [5, 'd26-final-v5.html', '722465b733c294c980ae1feef9f04b6b088868f42314ceaf22cefddb7597645a', 2640]);
   assert.ok(!/[\\/]/.test(readFileSync(REFERENCE_FILE, 'utf8')), 'no path of any kind');
   const bad = resolve(temp(), 'source.json');
   for (const change of [{ file: '/somewhere/d26-final-v5.html' }, { from: 'x' }, { sha256: 'abc' }]) {
     writeFileSync(bad, JSON.stringify({ ...ref, ...change }));
-    assert.throws(() => readReference(bad), /approved reference/);
+    assert.throws(() => readReference(bad), /pinned prototype/);
   }
 });
 
@@ -111,15 +111,15 @@ test('#2640: a table behind the reference may only hold the void values it was r
   const t = table(), other = 'a'.repeat(64);
   t.source.sha256 = t.declared.sha256 = other;
   const ref = { ...readReference(), parameterTable: { sha256: other, valuesSha256: valuesDigest(t) }, voidValuesSha256: [] };
-  assert.match(recordedHashProblems(t, ref).join('\n'), /behind the approved reference/);
+  assert.match(recordedHashProblems(t, ref).join('\n'), /behind the pinned prototype/);
 });
 
-test('#2640: the extraction tools record the table only when it was read from the approved reference', () => {
+test('#2640: the extraction tools record the table only when it was read from the pinned prototype', () => {
   const file = resolve(temp(), 'source.json');
   copyFileSync(REFERENCE_FILE, file);
   const t = table(), ref = readReference(file);
   t.source.sha256 = 'b'.repeat(64);
-  assert.throws(() => recordTable(t, file), /not read from the approved reference/);
+  assert.throws(() => recordTable(t, file), /not read from the pinned prototype/);
   t.source.sha256 = t.declared.sha256 = ref.sha256;
   t.tok26.lamp.on += 1;
   recordTable(t, file);
@@ -139,14 +139,16 @@ test('#2640: a part outside the viewport fails the comparison instead of passing
   assert.equal((await locate(side({ x: 900, y: 100, w: 76, h: 40 }), 'key-sub-2')).found, true);
 });
 
-test('#2640: the range switch is recorded as it is printed, and agrees with the ink of the native Deck', () => {
+test('#2640, #2981: the range switch is recorded as it is printed; the native Deck prints darker names on silver', () => {
   const t = table(), print = t.deckPrint;
   for (const theme of ['silver', 'black']) for (const [index, range] of ['today', '7d', '30d'].entries()) {
     const { box, style, pressed } = t.themes[theme]['key-range-' + range], on = range === '7d', name = theme + ' ' + range;
     assert.deepEqual(box, { x: print.rangeFirst + index * print.rangePitch - 40, y: 20, w: print.rangePitch, h: 24 }, name);
-    assert.deepEqual([style.color, style.fontSize, style.fontWeight], ['rgb(' + (on ? print.white : print[theme].range).join(', ') + ')', print.rangeSize + 'px', on ? '600' : '500'], name);
+    assert.deepEqual([style.color, style.fontSize, style.fontWeight], ['rgb(' + (on ? print.white : theme === 'silver' ? [74, 75, 77] : print[theme].range).join(', ') + ')', print.rangeSize + 'px', on ? '600' : '500'], name);
     assert.ok(!pressed && !('transitionMs' in style), name + ': the switch slides, it is not pressed like a key');
   }
+  // The metal is darker than that page at the lower right, so range and tier names take one darker ink (4.5:1 on the drawn plate).
+  assert.deepEqual([print.silver.range, print.silver.tier], [[54, 55, 58], [54, 55, 58]]);
 });
 
 test('#2640: a part mapped to an element the page does not show fails the measuring step', () => {
