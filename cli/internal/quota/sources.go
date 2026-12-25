@@ -134,10 +134,14 @@ func keepSessions(prev *ccSnapshot, snap ccSnapshot) []ccSession {
 }
 
 type ccIdentity struct {
-	Ref        string    `json:"subscriptionRef"`
-	FileSize   int64     `json:"fileSize"`
-	FileTime   time.Time `json:"fileTime"`
-	ObservedAt time.Time `json:"observedAt"`
+	Ref string `json:"subscriptionRef"`
+	// The same account as the saved-login reader keys it, so the two readings can be told to be of
+	// one subscription: keyed hashes, never the ids themselves.
+	AccountKey      string    `json:"accountKey,omitempty"`
+	OrganizationKey string    `json:"organizationKey,omitempty"`
+	FileSize        int64     `json:"fileSize"`
+	FileTime        time.Time `json:"fileTime"`
+	ObservedAt      time.Time `json:"observedAt"`
 }
 
 // SessionKey is the one-way key for a Claude Code session id ("" for none).
@@ -363,6 +367,9 @@ func readClaudeCode(cache, session string, now time.Time) ([]Account, SourceStat
 		shared := visibleQuotaWindows(held, pool.ObservedAt, now)
 		// With every window withdrawn the account keeps the age of the last response, not of the render.
 		a.ObservedAt, a.Windows, a.Subscription = answeredAt(shared, answeredAt(held, pool.ObservedAt)), shared, s.binding(pool)
+		if a.Subscription != nil {
+			a.signedInAs = claudeAccountKeys{s.Identity.AccountKey, s.Identity.OrganizationKey}
+		}
 		if len(shared) < len(held) {
 			// Retention, not a new observation, took a window away (as for the other sources).
 			withdrawn = len(shared) == 0
