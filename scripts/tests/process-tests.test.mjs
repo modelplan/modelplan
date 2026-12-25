@@ -121,24 +121,27 @@ test("in a file that is left out, the tests that read product files run instead"
   const instead = steps.filter((s) => s.if === INSTEAD);
   assert.equal(instead.length, 1);
   assert.match(instead[0].run, new RegExp(`^node --test --test-name-pattern='\\^${PRODUCT}' scripts/`));
-  const marked = Object.keys(list).filter((path) => path !== "scripts/tests/process-tests.test.mjs" && new RegExp(`^test\\("${PRODUCT}`, "m").test(read(path)));
+  const marked = Object.keys(list).filter((path) => /^product\.test\("/m.test(read(path)));
   assert.ok(marked.length > 0);
   assert.deepEqual(selfTests(instead[0].run), marked);
+  for (const path of marked) assert.match(read(path), /^const product = marked\(test\);$/m, path);
 });
 
-test("the trace: reads of the checkout count, also by a child process, a listing or Git; scratch directories do not", () => {
+test("the trace: reads of the checkout count, also by a child process, a listing or Git; scratch directories do not", async () => {
   const top = "/work/repo";
-  const reads = (...lines) => outsideReads(lines.join("\n"), top, (path) => !path.includes("missing"));
-  assert.deepEqual(reads('7 openat(AT_FDCWD</work/repo>, "cli/main.go", O_RDONLY) = 3</work/repo/cli/main.go>'), ["cli/main.go"]);
-  assert.deepEqual(reads('7 openat(AT_FDCWD</tmp/x>, "/work/repo/desktop/a.swift", O_RDONLY <unfinished ...>'), ["desktop/a.swift"]);
-  assert.deepEqual(reads('7 openat(AT_FDCWD</work/repo>, "desktop", O_RDONLY|O_DIRECTORY) = 3'), ["desktop"], "a listing");
-  assert.deepEqual(reads('7 openat(AT_FDCWD</work/repo>, ".", O_RDONLY|O_DIRECTORY) = 3'), ["."]);
-  assert.deepEqual(reads('7 openat(AT_FDCWD</work/repo>, ".git/index", O_RDONLY) = 3'), [".git"]);
-  assert.deepEqual(reads('7 newfstatat(AT_FDCWD</work/repo>, "docs", {st_mode=S_IFDIR|0755}, 0) = 0', '7 openat(AT_FDCWD</work/repo>, "docs/mac-ci.md", O_RDONLY) = 3'), ["docs/mac-ci.md"]);
+  const reads = (...lines) => outsideReads(lines, top, (path) => !path.includes("missing"));
+  assert.deepEqual(await reads('7 openat(AT_FDCWD</work/repo>, "cli/main.go", O_RDONLY) = 3</work/repo/cli/main.go>'), ["cli/main.go"]);
+  assert.deepEqual(await reads('7 openat(AT_FDCWD</tmp/x>, "/work/repo/desktop/a.swift", O_RDONLY <unfinished ...>'), ["desktop/a.swift"]);
+  assert.deepEqual(await reads('7 openat(AT_FDCWD</work/repo>, "desktop", O_RDONLY|O_DIRECTORY) = 3'), ["desktop"], "a listing");
+  assert.deepEqual(await reads('7 openat(AT_FDCWD</work/repo>, ".", O_RDONLY|O_DIRECTORY) = 3'), ["."]);
+  assert.deepEqual(await reads('7 openat(AT_FDCWD</work/repo>, ".git/index", O_RDONLY) = 3'), [".git"]);
+  assert.deepEqual(await reads('7 openat(AT_FDCWD</work/repo>, ".git/objects/pack", O_RDONLY|O_DIRECTORY) = 3'), [".git"]);
+  assert.deepEqual(await reads('7 access("/work/repo/.git/objects", X_OK) = 0'), [], "Git only looks for its repository");
+  assert.deepEqual(await reads('7 newfstatat(AT_FDCWD</work/repo>, "docs", {st_mode=S_IFDIR|0755}, 0) = 0', '7 openat(AT_FDCWD</work/repo>, "docs/mac-ci.md", O_RDONLY) = 3'), ["docs/mac-ci.md"]);
   // A call that names no directory: the last known one of its process, else the checkout.
-  assert.deepEqual(reads('8 access("cli/main.go", R_OK) = 0'), ["cli/main.go"]);
-  assert.deepEqual(reads('8 openat(AT_FDCWD</tmp/x>, "/lib/a", O_RDONLY) = 3', '8 access("cli/main.go", R_OK) = 0'), []);
-  assert.deepEqual(reads('8 openat(AT_FDCWD</tmp/x>, "/lib/a", O_RDONLY) = 3', '8 chdir("/work/repo") = 0', '8 access("cli/main.go", R_OK) = 0'), ["cli/main.go"]);
-  assert.deepEqual(reads('7 openat(AT_FDCWD</work/repo>, "scripts/a.mjs", O_RDONLY) = 3', '7 openat(AT_FDCWD</work/repo>, ".github/a.yml", O_RDONLY) = 3',
+  assert.deepEqual(await reads('8 access("cli/main.go", R_OK) = 0'), ["cli/main.go"]);
+  assert.deepEqual(await reads('8 openat(AT_FDCWD</tmp/x>, "/lib/a", O_RDONLY) = 3', '8 access("cli/main.go", R_OK) = 0'), []);
+  assert.deepEqual(await reads('8 openat(AT_FDCWD</tmp/x>, "/lib/a", O_RDONLY) = 3', '8 chdir("/work/repo") = 0', '8 access("cli/main.go", R_OK) = 0'), ["cli/main.go"]);
+  assert.deepEqual(await reads('7 openat(AT_FDCWD</work/repo>, "scripts/a.mjs", O_RDONLY) = 3', '7 openat(AT_FDCWD</work/repo>, ".github/a.yml", O_RDONLY) = 3',
     '7 openat(AT_FDCWD</work/repo>, "missing.json", O_RDONLY) = -1 ENOENT', '7 openat(AT_FDCWD</work/repo-2>, "cli/main.go", O_RDONLY) = 3', '7 openat(AT_FDCWD</tmp/x>, "cli/main.go", O_RDONLY) = 3'), []);
 });

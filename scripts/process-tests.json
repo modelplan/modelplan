@@ -6,7 +6,6 @@
   "scripts/tests/freshness.test.mjs": [],
   "scripts/tests/mac-compile-headless-seed.test.mjs": [],
   "scripts/tests/mac-compile-plan.test.mjs": [],
-  "scripts/tests/mac-compile-run.test.mjs": [],
   "scripts/tests/mac-scope.test.mjs": [],
   "scripts/tests/merge-gates-native-stacks.test.mjs": [
     "desktop/native/tools/ci/gui-test-map.json",
@@ -15,7 +14,9 @@
   ],
   "scripts/tests/merge-gates-visual.test.mjs": [],
   "scripts/tests/merge-gates.test.mjs": [
-    "desktop/native/tools/ci/gui-test-map.json"
+    "desktop/native/tools/ci/gui-test-map.json",
+    "desktop/native/tools/ci/native-test-partition.json",
+    "desktop/native/verification/scenario-tiers.tsv"
   ],
   "scripts/tests/pool-select.test.mjs": [
     "desktop/native/tools/ci/native-test-partition.json"
@@ -23,7 +24,6 @@
   "scripts/tests/pr-review-claude.test.mjs": [],
   "scripts/tests/pr-review-sol.test.mjs": [],
   "scripts/tests/pr-review.test.mjs": [],
-  "scripts/tests/process-tests.test.mjs": [],
   "scripts/tests/queue-mac.test.mjs": [],
   "scripts/tests/queue-scope.test.mjs": [],
   "scripts/tests/repair-marks.test.mjs": [],
@@ -31,6 +31,6 @@
   "scripts/tests/train-cadence.test.mjs": [],
   "scripts/tests/train-capacity.test.mjs": [],
   "scripts/tests/workflow-policy.test.mjs": [
-    "desktop/native/tools/ci/gui-test-map.json"
+    "desktop/native/tools/ci/gui-watchdog.pl"
   ]
 }
