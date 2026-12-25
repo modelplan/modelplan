@@ -64,6 +64,7 @@
         "ConsentHostDisplayTests",
         "D380ZCodeKeychainJourneyTests",
         "D726ReaderRouteJourneys",
+        "DesktopNoticeClickTests",
         "DockCodexRuntimeRealServerTests",
         "DockFaceIdleBudgetTests",
         "DockHoverExplanationTests",
