@@ -336,7 +336,7 @@
 
 ## 28. card-current
 
-- 中文字样：周额够用到恢复；4天6时后恢复 · 二 14:00；额度剩 34%；时间剩 61%
+- 中文字样：周额度够用到下次重置；4天6时后恢复 · 二 14:00；额度剩 34%；本周期时间剩 61%
 - 英文字样：Weekly lasts to its reset; resets in 4d 6h · Tue 14:00; quota left 34%; time left 61%
 - 情形：Hover on a fresh cell
 - 要看到：Name, plan; which window and whether it lasts; time to reset and clock; large bar with legend; other windows
@@ -386,7 +386,7 @@
 
 ## 32. card-run-out
 
-- 中文字样：! 周额预计早用完约 2 天；周额剩 30%，时间还剩 61%
+- 中文字样：! 周额度预计早用完约 2 天；周额度剩 30%，本周期时间还剩 61%
 - 英文字样：! Weekly out ~2 days early; Week: 30% left, 61% of the time left
 - 情形：Fresh window runs out early
 - 要看到："!" and the window's own name; how much earlier than the reset; quota left and time left
@@ -398,8 +398,8 @@
 
 ## 33. card-used-up
 
-- 中文字样：周额已用完，1天2时后恢复；这是确定的
-- 英文字样：Weekly used up, back in 1d 2h; this one is certain
+- 中文字样：周额度已用完，1天2时后恢复
+- 英文字样：Weekly used up, back in 1d 2h
 - 情形：Window at 0, return known
 - 要看到：The window's own name; time until it returns, as a relative time
 - 操作：Click: Deck on it
@@ -410,7 +410,7 @@
 
 ## 34. card-used-up-unknown
 
-- 中文字样：周额已用完；恢复时间未知
+- 中文字样：周额度已用完；恢复时间未知
 - 英文字样：Weekly used up; Reset time unknown
 - 情形：Used up, return unknown
 - 要看到：Says the time is unknown
@@ -422,7 +422,7 @@
 
 ## 35. card-old
 
-- 中文字样：周额上次剩 34%；25 分钟前读到
+- 中文字样：周额度上次剩 34%；25 分钟前读到
 - 英文字样：Weekly was 34%; read 25 min ago
 - 情形：Reading 10 min old or more, last read not failed
 - 要看到：Grey bars; last value; read time
@@ -435,7 +435,7 @@
 
 ## 36. card-failed-no-action-kept
 
-- 中文字样：周额上次剩 34%；连不上服务 · 上次成功 09:20
+- 中文字样：周额度上次剩 34%；连不上服务 · 上次成功 09:20
 - 英文字样：Weekly was 34%; Can't reach the service · last ok 09:20
 - 情形：Read before; network or format failure; reading still valid
 - 要看到：Grey bars; last value; cause and last good read; no "?"
@@ -534,7 +534,7 @@
 
 ## 44. card-monthly-only
 
-- 中文字样：月额够用到恢复；12天后恢复 · 12/28 10:00
+- 中文字样：月额度够用到下次重置；12天后恢复 · 12/28 10:00
 - 英文字样：Monthly lasts to its reset; resets in 12d · Dec 28 10:00
 - 情形：Only monthly quota
 - 要看到：Month headline and bar; no other rows

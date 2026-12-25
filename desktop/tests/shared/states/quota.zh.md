@@ -15,7 +15,7 @@
 
 ## 2. current-one
 
-- 中文字样：额度 · {名称}；每 5 小时 / 每 7 天；用得比时间慢 / 用得比时间快
+- 中文字样：额度 · {名称}；每 5 小时 / 每 7 天；比匀速用得慢 / 比匀速用得快
 - 英文字样：Quota · {name}; every 5h / every 7d; under pace / over pace
 - 情形：One subscription; fresh reading
 - 要看到：Name, plan; each window, remaining, reset, pace note; reserve; today and 7-day usage; time strip
@@ -26,7 +26,7 @@
 
 ## 3. conclusion-calm
 
-- 中文字样：够用到恢复（一个）/ 都够用到恢复（多个）（按当前速度）
+- 中文字样：够用到下次重置（一个）/ 都够用到下次重置（多个）（按当前速度）
 - 英文字样：Lasts to the reset / All last to their reset (at current pace)
 - 情形：No run-out, used-up return or announcement ahead
 - 要看到：Bottom line states that readings last to the reset
@@ -58,7 +58,7 @@
 
 ## 6. failed-reading-user-must-act
 
-- 中文字样：? 登录过期 · 上次成功 09:20；上面是那时读到的数，已经变灰；读到新的会自动换掉
+- 中文字样：? 登录过期 · 上次成功 09:20；灰色数字是上次读到的，读到新数会自动更新
 - 英文字样：? Sign-in expired · last ok 09:20; Greyed numbers are from then; a new read replaces them
 - 情形：Read before; login expired or permission lost; last reading still valid
 - 要看到："?"; grey numbers; cause; time of last good read; one action
@@ -232,8 +232,8 @@
 
 ## 22. reading
 
-- 中文字样：正在读取额度…；读取服务重启时会自动重试
-- 英文字样：Reading quotas…; Retries on its own if the reader restarts
+- 中文字样：正在读取额度…；ModelPlan 会自动重试
+- 英文字样：Reading quotas…; ModelPlan retries on its own
 - 情形：Engine busy, no rows yet
 - 要看到：Waiting line
 - 操作：none
@@ -285,8 +285,8 @@
 
 ## 27. prepaid-balance
 
-- 中文字样：¥12.50 钱包余额；按量付费；没有重置
-- 英文字样：¥12.50 Wallet balance; Pay as you go; No reset
+- 中文字样：¥12.50 钱包余额；按量付费；不设重置
+- 英文字样：¥12.50 Wallet balance; Pay as you go; No reset cycle
 - 情形：Account with a prepaid wallet balance
 - 要看到：Balance; pay as you go; no reset
 - 操作：Row opens it
@@ -317,7 +317,7 @@
 
 ## 30. announced-reset
 
-- 中文字样：官宣 五 20:42 重置（待确认）
+- 中文字样：官方公告 周五 20:42 重置（待确认）
 - 英文字样：announced reset Fri 20:42 (unconfirmed)
 - 情形：Official reset announced, unconfirmed
 - 要看到：Diamond on the lane; line with time
@@ -369,7 +369,7 @@
 
 ## 35. rows-1
 
-- 中文字样：够用到恢复
+- 中文字样：够用到下次重置
 - 英文字样：Lasts to the reset
 - 情形：Exactly one subscription, All view on Deck
 - 要看到：All list with one row; single-subscription sentence
@@ -380,7 +380,7 @@
 
 ## 36. rows-2-4
 
-- 中文字样：额度 · 全部；都够用到恢复
+- 中文字样：额度 · 全部；都够用到下次重置
 - 英文字样：Quota · All; All last to their reset
 - 情形：Two to four subscriptions
 - 要看到：One row each; strip lanes
@@ -395,7 +395,7 @@
 - 英文字样：1–4 / 6; (page 2)
 - 情形：Five or more subscriptions
 - 要看到：Pages of four; range marker; event on another page says which
-- 操作：翻页 / Page key
+- 操作：翻页 / Next key
 - 不能出现：subscriptions outside the page
 - 出处：design v5
 - 代码与设计不同处：Code differs: marker is page count "1/2". (The dense eight-row list in the prototype is the Glance, not this page.)
