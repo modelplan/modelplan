@@ -212,6 +212,7 @@ The closed set of codes, with the state and next-step action each one gives:
 | no_reader | unsupported | none |
 | cleanup_pending | off (Settings surface only) | open_settings_consent |
 | never_read | off (row 5a; automatic reading is paused, the user's own refresh still reads; `reason.lastCause` (lastCauseV1) and the sentence name the last failed read, and the sentence asks "No subscription any more?" only for other, closed, rpc_error, http_403, parse_error, no_usage_windows or no failed read) | refresh |
+| file_linked | needs_action (the sign-in or settings file is reached through a link and is refused; retrying cannot change that) | open_settings_consent |
 | file_missing, file_unreadable, parse_error, schema_changed, http_403, http_429, http_5xx, network, timeout, rpc_error, closed | failed (row 6, when there is no value; with a retained value the row is stale and the code lives in `lastFailure`) | refresh |
 | other | failed | refresh |
 

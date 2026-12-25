@@ -96,6 +96,11 @@ import ModelPlanWire
             return text("Claude login in the macOS Keychain or .credentials.json in the Claude profile",
                         "macOS 钥匙串中的 Claude 登录，或 Claude 配置目录中的 .credentials.json")
         case ("gemini", .savedLoginApi): return "~/.gemini/oauth_creds.json"
+        // #3081: said only of tools whose reader opens that tool's saved sign-in. OpenCode Go reads a saved API key.
+        case (SettingsConnectionTool.cursor.rawValue, .savedLoginApi), (SettingsConnectionTool.grok.rawValue, .savedLoginApi),
+             (SettingsConnectionTool.kimi.rawValue, .savedLoginApi):
+            return text("The sign-in on this Mac, to ask for the quota. Places: Reading paths and Forget…",
+                        "本机的登录信息，用来查额度；位置见「读取路径与忘记权限…」")
         case (_, .runtimeRpc): return quotaSourceLabel("runtime", for: tool)
         case (_, .statusLine): return quotaSourceLabel("status", for: tool)
         default: return text("See the native consent details for this tool’s reading locations",
@@ -157,7 +162,7 @@ import ModelPlanWire
                 if controller.canMutate {
                     if status == "waiting" && !mayRead && local { actions.append("allow") }
                     let foundKey = ReaderKeyProvider(rawValue: toolID).map { entry.readerKeys?.offersFoundKey($0) == true } ?? false
-                    if key && (foundKey || !admitted.contains(where: { $0.route == .apiKeyApi }) || fixCause == "key_missing" || keyRefused) {
+                    if key && (foundKey || !admitted.contains(where: { $0.route == .apiKeyApi }) || fixCause == "key_missing" || fixCause == "file_linked" || keyRefused) {
                         actions.append("key")
                     }
                     if controller.undecidedHistoryScope(forTool: toolID) != nil { actions.append("history") }

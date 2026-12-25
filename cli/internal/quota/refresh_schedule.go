@@ -308,7 +308,7 @@ func minDeadline(a, b time.Time) time.Time {
 // continue to use the provider's deadline.
 func localReaderFailure(code string) bool {
 	switch code {
-	case "file_missing", "file_unreadable", "parse_error", "schema_changed", "runtime_missing", "network", "timeout":
+	case "file_missing", "file_unreadable", "file_linked", "parse_error", "schema_changed", "runtime_missing", "network", "timeout":
 		return true
 	}
 	return false
