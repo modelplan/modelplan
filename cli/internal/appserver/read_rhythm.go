@@ -27,13 +27,38 @@ func (s *RefreshScheduler) Looks(h Handler) Handler {
 	return h
 }
 
+// looked records a view's look and has the queued reads replanned. It starts no automatic pass: a
+// pass woken beside a request the user is making can finish a read of the same source before that
+// request is queued, which then reads it a second time. A source with nothing queued is picked up by
+// the next ordinary pass, within a minute.
 func (s *RefreshScheduler) looked() {
+	if last := s.noteLook(); last == nil || s.now().Sub(*last) >= lookReplan {
+		s.replanAsked.Store(true)
+		s.signal()
+	}
+}
+
+// noteLook records a look alone, for a request that queues its own reads; it returns the one before.
+func (s *RefreshScheduler) noteLook() *time.Time {
 	now := s.now()
-	if last := s.lookedAt.Swap(&now); last == nil || now.Sub(*last) >= lookReplan {
-		select {
-		case s.autoWake <- struct{}{}:
-		default:
-		}
+	return s.lookedAt.Swap(&now)
+}
+
+// replanLooked moves each queued read up to what the look made due. The worker calls it.
+func (s *RefreshScheduler) replanLooked() {
+	s.mu.Lock()
+	queued := make([]refreshJob, 0, len(s.scheduled))
+	for _, job := range s.scheduled {
+		queued = append(queued, job)
+	}
+	s.mu.Unlock()
+	if len(queued) == 0 {
+		return
+	}
+	admission, ticket := s.capture()
+	now := s.now()
+	for _, job := range queued {
+		s.replanQueued(admission, ticket, job.scope, job.key, now)
 	}
 }
 

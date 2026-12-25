@@ -42,3 +42,22 @@ func TestLookAndWakeMoveAQueuedReadUp(t *testing.T) {
 	r.at(12*time.Minute + wakeQuiet)
 	r.want(0, 6*time.Minute, 12*time.Minute+wakeQuiet)
 }
+
+// #3166: a look starts no automatic pass. Showing a hidden subscription is a request, which is a
+// look: a pass woken by it read the subscription, and then the request read it again
+// (TestAHideThatOvertakesAPreparedReadStopsIt, in CI).
+func TestALookStartsNoReadThatNothingQueued(t *testing.T) {
+	r := newExclusionRig(t)
+	r.hidden = []string{hiddenRef}
+	r.engine()
+	r.want()
+	r.s.Exclude(excludeList()) // readable again, between two passes, with nothing queued
+	view := r.s.Looks(Handler{Handle: func(context.Context, json.RawMessage, Stamp) (Reply, error) { return Reply{}, nil }})
+	if _, err := view.Handle(context.Background(), nil, Stamp{}); err != nil {
+		t.Fatal(err)
+	}
+	r.settle()
+	r.want()
+	r.at(time.Minute) // the ordinary pass takes it
+	r.want(time.Minute)
+}
