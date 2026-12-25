@@ -184,7 +184,6 @@ extension CockpitWindowController {
         web?.frame = frame
         web?.pageZoom = scale
       },
-      layoutPorthole: { porthole?.layoutChanged() },
       titleDrag: { dragRegion })
     updateDeckShadow()
     publishAppearance()

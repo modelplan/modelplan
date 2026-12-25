@@ -522,8 +522,7 @@ prints one `PERF OVER BUDGET` line per metric and fails the step. Detached timin
 a warm-up excluded from each batch. The summary shows each batch's animation samples and computes one median and nearest-rank
 p90 across all 40. Any incomplete detached batch fails the measurement, as do fewer than ten required samples elsewhere or
 fewer than 60 idle seconds. `--report-only` skips budget enforcement while still failing incomplete measurements.
-The 3D porthole metrics (D644: 12 fps cap when open, 0 frames when closed or hidden, idle CPU)
-are not measured by this harness (no timing or CPU file exists for them) and are listed as such in the summary. A run on the GUI Mac needs a new `trusted-mac.yml`
+A run on the GUI Mac needs a new `trusted-mac.yml`
 task (its GUI leg compiles without the test SPI) and so a new pin and runner-group entry, as above.
 
 ### Linux reader and engine budgets (WP-17, Stability step S2)

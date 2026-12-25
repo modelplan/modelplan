@@ -118,7 +118,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
     /// D770 (macrevb-1767-1): the official beta package (release identity, entry open, beta channel, no owner-test
     /// marker) is admitted by the production page factory and renders the TE deck from the pinned official page in the TE
     /// window; the same release bundle on the stable channel does not take the TE window (its entry is closed, above).
-    @MainActor func testD770BetaReleasePackageRendersTheTEDeckInTheTEWindow() async throws {
+    @MainActor func testD770BetaReleasePackageRendersTheTEDeckNotTheRocket() async throws {
         guard NSScreen.main != nil else { throw XCTSkip("Needs a display for the packaged cockpit") }
         let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
         guard CommunityCockpitApplicationFactory.manifestPins["official"] != nil,

@@ -1,6 +1,9 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Cockpit prototype port
 
+The ported page was removed with the Rocket skin (#2524, 2026-12-25); the files named below are no longer in the tree.
+This record stays as provenance for what was published.
+
 The owner authorized a public MIT port of the confirmed G/P6 web cockpit on
 2026-10-29 and supplied its exact source on 2026-10-30:
 

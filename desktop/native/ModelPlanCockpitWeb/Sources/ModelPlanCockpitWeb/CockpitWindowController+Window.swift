@@ -271,17 +271,6 @@ extension CockpitWindowController {
     config.setURLSchemeHandler(scheme, forURLScheme: "modelplan-cockpit")
     proxy.owner = self
     config.userContentController.add(proxy, name: "cockpit")
-    // D644: the porthole's own channel carries only public scene data (porthole-live.ts); it never reaches the bridge.
-    if !usesTE {
-      let bundle = self.bundle
-      let portholeHost = PortholeLiveHost(
-        fleet: { try? bundle.resource(path: "runtime/porthole-3d/porthole-fleet.bin") },
-        atlas: { try? bundle.resource(path: "assets/art/rockets/\($0.atlas)-256.webp") },
-        backplate: { try? bundle.resource(path: $0) })
-      porthole?.discard(); porthole = portholeHost
-      portholeProxy.owner = self
-      config.userContentController.add(portholeProxy, name: "porthole")
-    }
     #if MODELPLAN_TEST_ONLY_SPI
       configureVerification?(config)
     #endif
@@ -349,7 +338,6 @@ extension CockpitWindowController {
     drag.event = { [weak self] phase, point in self?.titleDrag(phase, point: point) }
     drag.contextMenu = { [weak view] event in view?.rightMouseDown(with: event) }
     root.addSubview(drag); dragRegion = drag
-    porthole?.attach(web: view, root: root)
     panel.contentView = root
     self.window = panel
     web = view
@@ -603,7 +591,6 @@ extension CockpitWindowController {
     // accrues nothing; shown again, it gets a fresh grace period and its bootstrap is monitored again. Everything
     // that delivers to the page stays behind the query-ticket guard below.
     let visible = value.visible && !value.occluded
-    porthole?.setVisible(visible && shown)
     // Withdraw the actual surface at once, even if WebKit has yet to
     // acknowledge the message that stops its page's motion.
     // b15: a page cleared to an unknown floor while the engine restarts shows its waiting state (no private view is left
