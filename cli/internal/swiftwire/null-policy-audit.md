@@ -181,6 +181,7 @@ containers and failure ID retain their required-key checks.
 | rows.QuotaDisplay.AvailabilityNotice | forbidden | `quotaAvailabilityNotice`: absent when the account is usable or awaiting consent. |
 | rows.QuotaAvailabilityNotice.ShowWithAvailable | forbidden | `quotaAvailabilityNotice`: omission keeps the available list ahead of the notice. |
 | rows.QuotaAvailabilityNotice.Detail | forbidden | `quotaAvailabilityNotice`: present for expired readings and describes the next successful read. |
+| rows.QuotaDisplay.Headline | forbidden | `quotaHeadline` (#3206): absent when the card shows a plan window, or has no value to show. |
 | rows.QuotaDisplay.LimitingWindowID | forbidden | Same projection (Q2), `decideQuota`: absent when no plan-wide window limits the user. |
 | rows.QuotaDisplay.TightestWindowID | forbidden | Same projection (Q2), `fillQuotaCells`: absent when neither cell holds a usable window. |
 | rows.QuotaCell.WindowID | forbidden | Same projection (D794): absent when the group has no plan-wide window. |

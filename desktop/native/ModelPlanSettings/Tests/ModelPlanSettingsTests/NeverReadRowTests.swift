@@ -154,6 +154,30 @@ import XCTest
         XCTAssertEqual(shown, [], "there is no subscription to show or hide")
     }
 
+    /// #3151: the new window's two-line row keeps the cause's button, "Switch off" and the switch that stops reading.
+    func testTheTwoLineRowKeepsTheCausesButtonAndBothWaysOut() throws {
+        var stopped: [String] = [], shown: [String] = [], pressed: [RowFixTarget] = []
+        var handlers = SubscriptionRowsView.Handlers()
+        handlers.stopReading = { stopped.append($0) }
+        handlers.setVisible = { id, _ in shown.append(id) }
+        handlers.fix = { if let target = $0.withCapabilityFix.fix?.target { pressed.append(target) } }
+        let view = SubscriptionRowsView(.init(
+            model: model(paused("kiro", "Kiro", lastCause: "not_signed_in")), language: .english, mark: { _ in NSView() },
+            toolName: { _ in .init("", "") }, lockedReason: { _ in .init("Unverified", "未验证") }, canMutate: true, canSave: true,
+            canResetOrder: false, fixAvailable: { _ in true }, notInstalledExpanded: false, notices: [:], handlers: handlers,
+            highlightedID: nil, look: PlainHostedLook(), mayRead: { _ in true }))
+        let toggle = try button(view, "subscriptions.visible.kiro")
+        XCTAssertTrue(toggle.isEnabled, "a tool that was never read can be switched off")
+        XCTAssertEqual(toggle.state, .on, "it is being read")
+        toggle.invoke?()
+        try button(view, "subscriptions.switchOff.kiro").invoke?()
+        try button(view, "subscriptions.causeFix.kiro").invoke?()
+        _ = try button(view, "subscriptions.fix.kiro")
+        XCTAssertEqual(stopped, ["kiro", "kiro"])
+        XCTAssertEqual(pressed, [.explain])
+        XCTAssertEqual(shown, [], "there is no subscription to show or hide")
+    }
+
     /// Switching it off asks first, then refuses the tool's reading permission; the engine starts nothing without it.
     func testSwitchingOffRefusesTheToolsPermission() async throws {
         let engine = ScopeConsentTestClient()
@@ -173,4 +197,18 @@ import XCTest
         XCTAssertEqual(sent.map(\.deny), [[ScopeConsentFixtures.cursor]])
         XCTAssertEqual(sent.map(\.allow), [[]])
     }
+}
+
+/// The least a hosting window supplies: the rows' actions do not depend on how it draws.
+@MainActor private final class PlainHostedLook: SettingsHostedLook {
+    func font(_ role: SettingsHostedText) -> NSFont { .systemFont(ofSize: 13) }
+    func color(_ role: SettingsHostedText) -> NSColor { .labelColor }
+    func keySize(_ title: String, narrow: Bool) -> NSSize { NSSize(width: narrow ? 26 : 80, height: 26) }
+    func drawKey(_ title: String, in bounds: NSRect, pressed: Bool, enabled: Bool, focused: Bool) {}
+    func switchSize(_ labels: [String]) -> NSSize { NSSize(width: 92, height: 24) }
+    func drawSwitch(_ labels: [String], selected: Int, in bounds: NSRect, enabled: Bool, focused: Bool) {}
+    func popupSize(_ title: String) -> NSSize { NSSize(width: 80, height: 26) }
+    func drawPopup(_ title: String, in bounds: NSRect, pressed: Bool, enabled: Bool, focused: Bool) {}
+    func drawField(in bounds: NSRect) {}
+    func drawGroupLine(in bounds: NSRect) {}
 }

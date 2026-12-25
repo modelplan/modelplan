@@ -512,26 +512,27 @@ func IsManualRefresh(ctx context.Context) bool {
 	return v
 }
 
-// codexRefreshNextFor applies the shared spacing and upstream hold to Codex.
-func codexRefreshNextFor(cache string, manual bool) (time.Time, error) {
-	next, err := codexRefreshNext(cache)
+// codexRefreshDeadlines applies the shared rule and the upstream hold to Codex.
+func codexRefreshDeadlines(p Paths) (readDeadlines, error) {
+	next, err := codexRefreshNext(p.Cache)
 	if err != nil {
-		return next, err
+		return readDeadlines{}, err
 	}
-	budget, err := readReaderAttempt(cache, "codex")
+	budget, err := readReaderAttempt(p.Cache, "codex")
 	if err != nil {
-		return time.Time{}, err
+		return readDeadlines{}, err
 	}
 	var last time.Time
 	var code string
 	state, _ := consent.Current()
-	if snapshot := loadCurrentAccount(cache, state); snapshot != nil {
+	snapshot := loadCurrentAccount(p.Cache, state)
+	if snapshot != nil {
 		last = snapshot.ObservedAt
 		if snapshot.Status != "ok" {
 			code = snapshot.failureCode()
 		}
 	}
-	return budget.deadline(next, last, code, manual), nil
+	return p.explicitReadAgain(next, last, code, snapshot.loginChanged(CodexLoginGeneration(CodexHome())), budget), nil
 }
 
 // codexRPCErrorCode names the class of a JSON-RPC error from Codex's app-server with a fixed
@@ -698,8 +699,8 @@ func AccountDue(cache string, now time.Time) bool {
 	if off() || cache == "" {
 		return false
 	}
-	next, err := codexRefreshNextFor(cache, false)
-	return err == nil && !now.Before(next)
+	d, err := codexRefreshDeadlines(Paths{Cache: cache})
+	return err == nil && !now.Before(d.auto)
 }
 
 // CodexAccountOff: MODELPLAN_CODEX_ACCOUNT=off keeps the CLI to the session logs.
@@ -762,9 +763,9 @@ func refreshAccountNow(ctx context.Context, cache string, resolve func(context.C
 		return ""
 	}
 	ctx = WithManualRefresh(ctx)
-	if next, err := codexRefreshNextFor(cache, true); err == nil && now.Before(next) {
+	if d, err := codexRefreshDeadlines(Paths{Cache: cache}); err == nil && now.Before(d.manual) {
 		blackboxSkip(ctx, cache, "codex", "none", "too_soon")
-		at := next.UTC()
+		at := d.manual.UTC()
 		r.Status, r.NextAt, r.Reason = "too_soon", &at, failure()
 		return r
 	}
@@ -1069,11 +1070,11 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 		return fmt.Errorf("another refresh is running: %w", consent.ErrReaderBusy)
 	}
 	defer unlock()
-	next, err := codexRefreshNextFor(cache, IsManualRefresh(ctx))
+	deadlines, err := codexRefreshDeadlines(paths)
 	if err != nil {
 		return err
 	}
-	if now.Before(next) {
+	if now.Before(deadlines.next(IsManualRefresh(ctx))) {
 		bb.Skip("not_due")
 		return nil
 	}
@@ -1095,10 +1096,14 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	}
 	lease.hold()
 	ctx, sent := trackReadingDispatch(ctx)
+	// Every exit below settles the reservation here, under the account lock; readingEnd.keeps decides.
+	var end readingEnd
 	defer func() {
-		if !sent.Load() && !published && !consent.CurrentFence(state.Fence()) {
-			lease.settle(readingEnd{unsent: true})
-		}
+		end.published = published
+		end.consentChanged = !consent.CurrentFence(state.Fence())
+		end.unsent = end.consentChanged && !published && !sent.Load()
+		end.serverWait = end.serverWait || currentReaderAttempt(ctx).serverUntil.After(now)
+		lease.settle(end)
 	}()
 	if !consent.CurrentFence(state.Fence()) {
 		return errCodexLaunchRevoked
@@ -1141,6 +1146,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 			if handOff.reason == "unauthorized" || handOff.reason == "expired" {
 				code, reason = "login_expired", "login_expired"
 			}
+			end.failed = true
 			return commit(&accountSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Status: "error", Error: reason, ErrorCode: code})
 		}
 		actx, cancel := context.WithTimeout(ctx, timeout)
@@ -1154,6 +1160,11 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 		}
 	}
 	bb.Route(route)
+	// What the read got, before a consent change replaces it below. A stop by that change, a cancelled
+	// read and a changed sign-in are no failure of the provider.
+	end.serverWait = err != nil && errorCode(err) == "http_429"
+	end.failed = err != nil && !errors.Is(err, errCodexLaunchRevoked) && !errors.Is(err, errCodexAccountChanged) &&
+		!errors.Is(ctx.Err(), context.Canceled)
 	if errors.Is(err, errCodexLaunchRevoked) || err != nil && codexLaunchRefused(ctx) != nil {
 		bb.Discard("consent")
 		return errCodexLaunchRevoked

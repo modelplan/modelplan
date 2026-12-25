@@ -286,6 +286,17 @@ type QuotaDisplay struct {
 	Windows []QuotaWindowDisplay `json:"windows"`
 	// AvailabilityNotice is the contribution to the All conclusion when this account has no usable quota.
 	AvailabilityNotice *QuotaAvailabilityNotice `json:"availabilityNotice,omitempty" null:"forbidden"`
+	// Headline is what a card says when it shows no five-hour, weekly or monthly window of the whole plan. Absent on any
+	// other card, and on one without a value to show.
+	Headline *QuotaHeadline `json:"headline,omitempty" null:"forbidden"`
+}
+
+// QuotaHeadline is the sentence of such a card (#3206): the window with the least share left, in the words a plan window
+// has. State is that window's, so a client can add what only it can count down.
+type QuotaHeadline struct {
+	WindowID string     `json:"windowId"`
+	State    QuotaState `json:"state"`
+	Text     Text       `json:"text"`
 }
 
 // QuotaAvailabilityNotice carries ready-to-render copy and its precedence across visible accounts.

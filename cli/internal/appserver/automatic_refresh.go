@@ -8,6 +8,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
+	"github.com/modelplan/modelplan/cli/internal/logindex"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 )
 
@@ -102,7 +103,7 @@ func (s *RefreshScheduler) automaticPass(first bool, previous *Stamp) time.Time 
 			s.replanQueued(admission, ticket, scope, key, now)
 			continue
 		}
-		if until.After(now) {
+		if until.After(now) && !s.waitEnded(admission, ticket, scope, key, now) {
 			if until.Before(next) {
 				next = until
 			}
@@ -190,6 +191,19 @@ func refreshSource(scope string) string {
 		return scope
 	}
 	return definition.Tool
+}
+
+// waitEnded: the reader's state says that a signal ended the failure this source is paced for
+// (#3219: a returned network, a new sign-in or key), so the pass asks for the read again.
+func (s *RefreshScheduler) waitEnded(admission consent.Admission, ticket logindex.Ticket, scope, key string, now time.Time) bool {
+	s.mu.Lock()
+	backoff := s.autoReason[key] == wire.MemberRefreshBackoff
+	s.mu.Unlock()
+	if definition, _ := consent.Definition(scope); !backoff || definition.Class == consent.Local {
+		return false
+	}
+	plan, err := s.plan(s.paths(admission, ticket), scope, now)
+	return err == nil && plan.Early
 }
 
 func unifiedReader(source string) bool {

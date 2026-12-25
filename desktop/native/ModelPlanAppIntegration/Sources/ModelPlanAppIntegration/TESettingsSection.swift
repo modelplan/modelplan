@@ -17,6 +17,33 @@ extension TESettingsSection {
     func shown() {}
 }
 
+/// A page that saves settings: a refused save goes to the window's status line.
+@MainActor protocol TESettingsSavingSection: TESettingsSection {
+    var status: TESettingsStatus { get set }
+}
+
+/// The window's one status line (#3151): why the last change was not saved; with nothing to say about that, that a
+/// saved change did not reach every view.
+@MainActor final class TESettingsStatus {
+    var onChange: (() -> Void)?
+    private(set) var failure: SettingsText? {
+        didSet { if failure != oldValue { onChange?() } }
+    }
+
+    func report(_ message: SettingsText?) { failure = message }
+
+    /// Saves one change. A refused one says so until the next change.
+    func save(_ change: @MainActor () async throws -> Void) async {
+        failure = nil
+        do { try await change() } catch { failure = SettingsEditor.saveFailure(error) }
+    }
+
+    func text(for editor: SettingsEditor) -> String? {
+        let language = editor.snapshot?.preferences.language ?? .fallback
+        return failure?.value(language) ?? editor.lastCommitDeliveryFailure?.message(language)
+    }
+}
+
 /// Text in the language saved in Settings.
 struct TESettingsText {
     let english: Bool

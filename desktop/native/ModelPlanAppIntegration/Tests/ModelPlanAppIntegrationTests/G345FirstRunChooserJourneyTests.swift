@@ -4,6 +4,7 @@ import XCTest
 @testable import ModelPlanSettings
 import ModelPlanEngineClient
 import ModelPlanEngineStore
+import ModelPlanTEShell
 import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
@@ -146,7 +147,7 @@ private actor G345Engine: EngineClient {
         json["projection"] = projection
         return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: json))
     }
-    private func launch(locale: String, keychain: Set<String> = ["claude.account_usage.saved_login"], deniedAtFirstRun: Set<String> = [], dock: Bool = false, detectedOnly: Set<String>? = nil, browserOnlyTool: Bool = false, loadFacts: Bool = true, codexReads: Bool = false, openCode: Bool = false, openCodeGoKey: Bool = false, readings: Bool = false) async throws -> (EngineDockMenuApplication, G345Engine) {
+    private func launch(locale: String, keychain: Set<String> = ["claude.account_usage.saved_login"], deniedAtFirstRun: Set<String> = [], dock: Bool = false, detectedOnly: Set<String>? = nil, browserOnlyTool: Bool = false, loadFacts: Bool = true, codexReads: Bool = false, openCode: Bool = false, openCodeGoKey: Bool = false, readings: Bool = false, formerWindow: Bool = true) async throws -> (EngineDockMenuApplication, G345Engine) {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("g345-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: [locale])
@@ -158,6 +159,7 @@ private actor G345Engine: EngineClient {
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]),
             settingsStore: store, createsNativePanels: false, dockEnvironment: normalEntryTestEnvironment,
             makeClient: { _, target in let value = G345Engine(store: target, facts: consent, rows: snapshot, rowsAfterAllow: after); holder.engine = value; return value }, activateSettings: {})
+        if formerWindow { app.settingsHost.opensNewWindow = false } // #3151: these journeys read the former window
         await app.prepare(); await app.composition.start()
         let controller = app.scopeConsentEntry.controller
         if loadFacts {
@@ -672,6 +674,27 @@ private actor G345Engine: EngineClient {
             XCTAssertNil(views(try XCTUnwrap(window.contentView)).first { $0.accessibilityIdentifier() == "scope.firstRun.reading.claude.fiveHour" }, "a tool with no reading shows no value")
             window.close()
         }
+    }
+
+    /// #3151: with no switch set, first run's "Learn more ›" and the setup menu's About open the new Settings window.
+    func testFirstRunEntriesOpenTheNewSettingsWindow() async throws {
+        let (app, _) = try await launch(locale: "en-US", formerWindow: false)
+        let before = Set(NSApplication.shared.windows.map(ObjectIdentifier.init))
+        await app.beginSetupAtLaunch()
+        let guide = try XCTUnwrap(NSApplication.shared.windows.first { !before.contains(ObjectIdentifier($0)) && $0.isVisible })
+        addTeardownBlock { @MainActor in app.settingsHost.suspend(); guide.close() }
+        func shows(_ key: String) async throws {
+            func section() -> String? { (app.settingsHost.window?.contentView as? TEWindowFrame)?.selectedSection }
+            for _ in 0..<300 where section() != key { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(section(), key)
+        }
+        try find("firstRun.learnMore", in: guide, as: NSButton.self).performClick(nil)
+        try await shows("section-privacy")
+        app.renderMenu()
+        let menu = try XCTUnwrap(app.liveStatusMenu)
+        menu.performActionForItem(at: try XCTUnwrap(menu.items.firstIndex { $0.title == "About ModelPlan" }))
+        try await shows("section-about")
+        XCTAssertTrue(guide.isVisible, "the first-run page stays open")
     }
 
     /// FR-9-11: "Learn more ›" opens Settings on Data & Privacy, and the first-run page stays open.

@@ -1,4 +1,78 @@
 {
+  "noticeScenes": [
+    {
+      "name": "allowed_on",
+      "permission": "authorized",
+      "on": true,
+      "policy": {
+        "enabled": true,
+        "forecast": false,
+        "expiring": false,
+        "stale": false,
+        "hiddenSubscriptions": []
+      }
+    },
+    {
+      "name": "allowed_off",
+      "permission": "authorized",
+      "on": false,
+      "policy": {
+        "enabled": false,
+        "forecast": false,
+        "expiring": false,
+        "stale": false,
+        "hiddenSubscriptions": []
+      }
+    },
+    {
+      "name": "not_asked_on",
+      "permission": "notDetermined",
+      "on": true,
+      "policy": {
+        "enabled": true,
+        "forecast": false,
+        "expiring": false,
+        "stale": false,
+        "hiddenSubscriptions": []
+      }
+    },
+    {
+      "name": "not_asked_off",
+      "permission": "notDetermined",
+      "on": false,
+      "policy": {
+        "enabled": false,
+        "forecast": false,
+        "expiring": false,
+        "stale": false,
+        "hiddenSubscriptions": []
+      }
+    },
+    {
+      "name": "denied_on",
+      "permission": "denied",
+      "on": true,
+      "policy": {
+        "enabled": true,
+        "forecast": false,
+        "expiring": false,
+        "stale": false,
+        "hiddenSubscriptions": []
+      }
+    },
+    {
+      "name": "denied_off",
+      "permission": "denied",
+      "on": false,
+      "policy": {
+        "enabled": false,
+        "forecast": false,
+        "expiring": false,
+        "stale": false,
+        "hiddenSubscriptions": []
+      }
+    }
+  ],
   "now": "2026-12-15T02:30:00Z",
   "scenes": [
     {
@@ -18693,6 +18767,14 @@
                       "detail": {
                         "en": "Updates after the next successful read.",
                         "zh": "下次成功读取后更新"
+                      }
+                    },
+                    "headline": {
+                      "windowId": "monthly:2592000:mcp:main",
+                      "state": "stale",
+                      "text": {
+                        "en": "MCP was 5%",
+                        "zh": "MCP上次剩 5%"
                       }
                     }
                   },

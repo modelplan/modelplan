@@ -7,8 +7,9 @@ import ModelPlanTEShell
 /// (settings table, "外观"). The old Rocket theme, transparency and hidden skin are not shown; their stored values
 /// stay on disk (the old theme is carried into the finish once, see SettingsPreferences). The key sound switch is
 /// hidden until a sample ships (#2608); its stored choice stays too.
-@MainActor final class TEAppearanceSection: NSObject, TESettingsSection {
+@MainActor final class TEAppearanceSection: NSObject, TESettingsSavingSection {
     let page: TESettingsPage
+    var status = TESettingsStatus()
     private let editor: SettingsEditor
     private let finish: TEWindowFrame.Finish
     private var observer: UUID?
@@ -116,7 +117,7 @@ import ModelPlanTEShell
     private func commit(_ perform: @escaping (SettingsEditor) async throws -> Void) {
         Task { @MainActor [weak self] in
             guard let self else { return }
-            try? await perform(editor)
+            await status.save { try await perform(self.editor) }
             refresh()
         }
     }

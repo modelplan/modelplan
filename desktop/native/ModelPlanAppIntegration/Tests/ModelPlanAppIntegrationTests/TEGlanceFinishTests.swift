@@ -37,8 +37,8 @@ import ModelPlanTEShell
             for (x, y) in [(away, 0), (0, 75), (away, Int(keys[0].midY))] {
                 XCTAssertEqual(try red(actual, x, y), try red(reference, x, y), accuracy: 2.0 / 255, "\(finish)")
             }
-            // The caps end at the keys' own edges. The slot is the first point outside them; a key is low, so the plate is
-            // clear again two points under it.
+            // The caps end at the keys' own edges. The slot is the first point outside them; a key is low, so its shadow
+            // still shows two points under it and the plate is clear again four points under it.
             func points(_ key: CGRect) -> [(Int, Int)] {
                 [(Int(key.minX) + 40, Int(key.maxY)),
                  (Int(key.maxX), Int(key.midY)),
@@ -57,7 +57,8 @@ import ModelPlanTEShell
                 XCTAssertEqual(alertShade, expandShade, accuracy: 0.06, "\(finish)")
             }
             for key in keys {
-                let x = Int(key.minX) + 40, clear = Int(key.maxY) + 2
+                let x = Int(key.minX) + 40, shaded = Int(key.maxY) + 2, clear = Int(key.maxY) + 4
+                XCTAssertLessThan(try red(actual, x, shaded), try 0.95 * red(reference, x, shaded), "\(finish), \(x)")
                 XCTAssertEqual(try red(actual, x, clear), try red(reference, x, clear), accuracy: 2.0 / 255, "\(finish), \(x)")
             }
             // The cap itself is drawn here; the page above writes only its words.

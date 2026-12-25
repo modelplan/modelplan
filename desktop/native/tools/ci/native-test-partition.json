@@ -387,6 +387,11 @@
           "leg": "gui",
           "reason": "requires a Metal device to draw the widget plate at 2x; skips only when no device is available"
         },
+        "SettingsWindowCaptureTests/testCaptureSettingsWindowWhenRequested": {
+          "leg": "gui",
+          "reason": "opt-in capture of the Settings window: runs only with TESETTINGS_WINDOW_OUTPUT naming an output directory, which no CI leg supplies",
+          "ownMacSkipsToo": true
+        },
         "TEGeneralSectionTests/testCaptureGeneralWhenRequested": {
           "leg": "gui",
           "reason": "opt-in capture of the TE Settings pages: runs only with TEGENERAL_OUTPUT naming an output directory, which no CI leg supplies",

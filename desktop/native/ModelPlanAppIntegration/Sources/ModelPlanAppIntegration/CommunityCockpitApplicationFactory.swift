@@ -35,6 +35,8 @@ import ModelPlanTEWindowLayout
 }
 
 @MainActor public enum CommunityCockpitApplicationFactory {
+    /// The Deck and Glance owner of the app made last (for checks: their intents open Settings through it).
+    static weak var ownerForChecks: CockpitConsoleOwner?
     public static let webSource = "f25e1e821411bdd58cb09d9a388b9064505e856c"
     /// The manifest SHA-256 of each canonical cockpit edition. Never committed: whoever compiles the App first builds
     /// the editions and runs check-bundle-pins.py, which writes CockpitBundlePins.generated.swift from those exact
@@ -129,6 +131,7 @@ import ModelPlanTEWindowLayout
                 return SharedEngineCockpitConsole(owner:owner,composition:composition)
             },activateSettings:activateSettings)
         application.readerKeyVault = readerKeyVault
+        ownerForChecks = owner
         // The package selects the Deck independently of the old Settings skin. Its mark uses the same decision.
         application.usesPackagedTEDeck = owner.usesTE
         // CKP-SHELL-50 / MENU-52: the page reads and requests the same app-owned range as the menu bar, before its load.

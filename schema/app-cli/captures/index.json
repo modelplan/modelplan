@@ -466,6 +466,14 @@
           "wrongType": true,
           "strict": false,
           "nullPolicy": "forbidden"
+        },
+        {
+          "field": "headline",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -476,6 +484,16 @@
         "order",
         "cells",
         "windows"
+      ]
+    },
+    {
+      "file": "RowsQuotaHeadline.json",
+      "type": "RowsQuotaHeadline",
+      "optional": [],
+      "required": [
+        "windowId",
+        "state",
+        "text"
       ]
     },
     {
