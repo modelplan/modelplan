@@ -590,17 +590,6 @@
           "TEGlanceFaceTests"
         ]
       }
-    },
-    {
-      "area": "te-glance-interaction",
-      "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEGlanceInteraction.swift"
-      ],
-      "classes": {
-        "app-integration": [
-          "TEGlanceInteractionTests"
-        ]
-      }
     }
   ]
 }
