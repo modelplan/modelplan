@@ -263,7 +263,10 @@ test('D791: with no known current effort the knob turns from the recommended one
   await detentKeys.nth(0).click();
   await expect(heading).toContainText('Preview L ' + shortName);
   await page.getByRole('button', { name: 'Models', exact: true }).click();
-  await expect(map).toHaveAttribute('data-view', 'ladder');
+  // #3292: 3D opens all the same. With no current level there is no pole or rocket, and every line is still named.
+  await expect(map).toHaveAttribute('data-view', 'wireframe');
+  await expect(map.locator('.te-pole')).toHaveCount(0);
+  await expect(map.locator('g.focus > .model-name')).toHaveAttribute('aria-label', 'GPT-6 Luna');
   await unmarked();
   expect(await page.evaluate(at => window.sent.slice(at).filter(message => message.type === 'action'), from)).toEqual([]);
 
