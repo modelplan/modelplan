@@ -199,3 +199,31 @@ func TestConsentChangeInsideZaiConfigRead(t *testing.T) {
 		}
 	}
 }
+
+// A wait the provider asked for outlives the discarded configured Z.ai reading, up to its end.
+func TestDiscardedZaiConfigReadKeepsRetryAfter(t *testing.T) {
+	_, cache := b15ZaiAdmitted(t)
+	paths := func() Paths { return ProductionPathsWithAdmission(cache, "1.0.0", consent.Capture()) }
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			unrelatedGrant(t)
+			w.Header().Set("Retry-After", "3600")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(zaiOKBody))
+	}))
+	defer server.Close()
+	useClient(t, server, "api.z.ai")
+	now := time.Now()
+	for _, check := range []struct {
+		at   time.Duration
+		want int32
+	}{{0, 1}, {time.Second, 1}, {59 * time.Minute, 1}, {time.Hour, 2}} {
+		_ = RefreshNative(context.Background(), paths(), now.Add(check.at))
+		if got := requests.Load(); got != check.want {
+			t.Fatalf("%d requests at +%v, want %d", got, check.at, check.want)
+		}
+	}
+}

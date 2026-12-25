@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -97,14 +98,14 @@ func loadZaiConfigState(cache string) zaiConfigState {
 // that recorded them gave its reservation back (readinglease.go), as readerState.deadline. AttemptAt
 // itself stays for display.
 func (s zaiConfigState) lastAttempt(cache string) time.Time {
-	if readingReleased(cache, "zai", s.AttemptAt) {
+	if readingReleased(cache, toolid.Zai, s.AttemptAt) {
 		return time.Time{}
 	}
 	return s.AttemptAt
 }
 
 func (s zaiConfigState) deadline(cache string) time.Time {
-	if readingReleased(cache, "zai", s.AttemptAt) {
+	if readingReleased(cache, toolid.Zai, s.AttemptAt) {
 		return time.Time{}
 	}
 	return s.NextAt
