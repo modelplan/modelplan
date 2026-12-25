@@ -23,7 +23,9 @@ extension EngineDockMenuApplication {
             now: { [weak self] in self?.composition.currentDate() ?? Date() },
             addSubscription: addSubscription,
             reviewConsent: reviewConsent))
-        surfaces.onChange = { [weak content] in content?.refresh() }
+        // The medium widget listens to the same rows (#2971).
+        let widget = surfaces.onChange
+        surfaces.onChange = { [weak content] in widget?(); content?.refresh() }
         teGlanceContent = content
     }
 

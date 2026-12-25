@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
 import { run } from "../auto-merge/arm.mjs";
+import { evaluatePr, feed, parseDesignConf } from "../merge-gates/rules.mjs";
 
 const repo = "modelplan/modelplan";
 const head = "a".repeat(40);
@@ -24,10 +26,11 @@ function pr(overrides = {}) {
     ...overrides,
   };
 }
-async function land(initial, { reads = [], closed = [], closedError, candidates = [initial], unreadableCandidate, submitError, asyncResults, statuses = [gate], env = {} } = {}) {
+async function land(initial, { reads = [], closed = [], closedError, candidates = [initial], unreadableCandidate, submitError, asyncResults, statuses = [gate], env = {}, rest = {} } = {}) {
   const writes = [], lines = [], reconciled = [];
   const gh = {
     async get(path) {
+      if (rest[path] !== undefined) return rest[path];
       if (path === `/pulls/7/merge-async/${uuid}`) {
         assert.equal(writes.length, candidates.length, "reconcile only after every candidate was attempted");
         reconciled.push(path);
@@ -39,6 +42,7 @@ async function land(initial, { reads = [], closed = [], closedError, candidates 
       return [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: gate.context }] } }];
     },
     async pages(path) {
+      if (rest[path] !== undefined) return { items: rest[path], complete: true };
       assert.match(path, new RegExp(`^/commits/(?:${head}|${changed})/statuses$`));
       if (statuses instanceof Error) throw statuses;
       return { items: statuses, complete: true };
@@ -343,4 +347,72 @@ test("the workflow entry point reports a late failure after processing the secon
   assert.match(result.stdout, /#8: merge request reconciled \(enqueued\)/);
   assert.match(result.stdout, /auto-merge failed for #7/);
   assert.doesNotMatch(result.stdout, /fixture-secret|header-secret/);
+});
+
+// ---- #3183: data mirror pull requests land by the merge gate's own data-sync admission ----
+const BOT = { login: "github-actions[bot]", id: 41898282, type: "Bot" };
+const base = "c".repeat(40), runId = 4242;
+const syncLabels = [...readFileSync(new URL("../../.github/workflows/data-sync.yml", import.meta.url), "utf8")
+  .match(/gh pr create .*/)[0].matchAll(/--label ([\w:-]+)/g)].map(m => m[1]);
+// One mirror as GitHub reports it. The gate status is what the merge gate itself answers for it, unless a test sets it.
+function mirror({ files = [{ filename: "data/manifest.json" }, { filename: "data/plans.json" }], ref = `data/sync-0.27.24-${runId}`,
+  headRepo = repo, live = head, verdict = true, ci = "success", gateState, over = {}, env = {} } = {}) {
+  const rest = {
+    "/pulls/7": { number: 7, state: "open", user: BOT, created_at: "2026-12-18T01:00:05Z", labels: [], changed_files: files.length, title: "Data", body: "",
+      head: { sha: live, ref, repo: { full_name: headRepo } }, base: { ref: "main", sha: base, repo: { full_name: repo } } },
+    "/pulls/7/files": files,
+    [`/actions/runs/${runId}`]: { id: runId, path: ".github/workflows/data-sync.yml", event: "schedule", head_branch: "main", head_sha: base,
+      created_at: "2026-12-18T01:00:00Z", updated_at: "2026-12-18T01:02:00Z", repository: { full_name: repo }, head_repository: { full_name: repo } },
+    [`/commits/${head}`]: { sha: head, author: BOT, parents: [{ sha: base }] },
+    "/rules/branches/main": [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: gate.context }, { context: "ci result", integration_id: 15368 }] } }],
+    [`/actions/runs?head_sha=${head}&event=pull_request`]: [{ head_sha: head, event: "pull_request", path: ".github/workflows/ci.yml", status: "completed" }],
+  };
+  const runs = ["ci", "repo-checks"].map((name, i) => ({ id: i + 1, path: `.github/workflows/${name}.yml`, head_sha: head, event: "workflow_dispatch", head_branch: ref,
+    head_repository: { full_name: repo }, pull_requests: [], status: "completed", conclusion: ci, created_at: "2026-12-18T01:03:00Z" }));
+  const comments = verdict ? [{ id: 1, user: { login: "guanbear", id: 11829005 }, body: `VERDICT: merge @ ${head}`, created_at: "2026-12-18T02:00:00Z" }] : [];
+  gateState ??= evaluatePr({ pr: rest["/pulls/7"], items: feed(comments), files, runs, statuses: [], verifiedEdge: () => false, conf: parseDesignConf(""),
+    sync: { run: rest[`/actions/runs/${runId}`], commit: rest[`/commits/${head}`] } }).state;
+  const contexts = [{ __typename: "StatusContext", context: gate.context, state: gateState.toUpperCase(), creator: { login: "modelplan-gates", databaseId: gate.creator.id } },
+    { __typename: "CheckRun", name: "ci result", status: "COMPLETED", conclusion: ci.toUpperCase(), startedAt: timestamp, checkSuite: { app: { databaseId: 15368 } } }];
+  const initial = pr({ author: { login: "github-actions" }, isCrossRepository: headRepo !== repo, headRepository: { nameWithOwner: headRepo }, mergeStateStatus: "CLEAN",
+    labels: { nodes: syncLabels.map(name => ({ name })) },
+    commits: { nodes: [{ commit: { oid: head, committedDate: timestamp, statusCheckRollup: { contexts: { nodes: contexts, pageInfo: { hasNextPage: false } } } } }] }, ...over });
+  return land(initial, { rest, env, statuses: [{ ...gate, state: gateState }] });
+}
+
+test("#3183: an admitted data mirror is landed at its exact head, with the labels data-sync.yml gives it", async () => {
+  assert.deepEqual(syncLabels, ["data", "priority:P2"]);
+  const { result, writes, lines } = await mirror();
+  assert.deepEqual(writes, [["put", "/pulls/7/merge-async", { sha: head, merge_action: "merge_queue", bypass_rules: false }, { retry: false }]], lines.join("\n"));
+  assert.equal(result.failed, 0);
+});
+
+// The gate and checks are green in each of these, so only the lander's own use of the admission refuses them.
+for (const [name, over] of Object.entries({
+  "a path outside data/": { files: [{ filename: "data/plans.json" }, { filename: "scripts/data-sync.mjs" }] },
+  "a rename from outside data/": { files: [{ filename: "data/plans.json", previous_filename: "cli/main.go" }] },
+  "another branch": { ref: "claude/x" },
+  "a fork": { headRepo: "evil/modelplan" },
+  "a head that moved since the snapshot": { live: changed },
+})) test(`#3183: ${name} is never landed as a data mirror`, async () => {
+  const { writes, lines } = await mirror({ ...over, gateState: "success" });
+  assert.deepEqual(writes, []);
+  assert.match(lines.join("\n"), /#7: none \(not a trusted same-repository PR\)/);
+});
+
+test("#3183: a data mirror without a verdict or with a failed check stays out", async () => {
+  const unreviewed = await mirror({ verdict: false });
+  assert.deepEqual(unreviewed.writes, []);
+  assert.match(unreviewed.lines.join("\n"), /#7: none \(modelplan-gates is failure\)/);
+  const red = await mirror({ ci: "failure", gateState: "success" });
+  assert.deepEqual(red.writes, []);
+  assert.match(red.lines.join("\n"), /#7: none \(ci result is failure\)/);
+});
+
+test("#3183: a release freeze withdraws an armed data mirror once, and no other bot PR", async () => {
+  const armed = { over: { autoMergeRequest: { enabledAt: timestamp } }, env: { RELEASE_FREEZE: "on" } };
+  const { result, writes, lines } = await mirror(armed);
+  assert.deepEqual(writes, [["disarm", { id: "PR_7" }]], lines.join("\n"));
+  assert.equal(result.failed, 0);
+  assert.deepEqual((await mirror({ ...armed, ref: "claude/x", gateState: "success" })).writes, []);
 });

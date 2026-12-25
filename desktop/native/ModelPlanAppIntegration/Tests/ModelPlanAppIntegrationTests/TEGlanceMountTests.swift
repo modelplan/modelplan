@@ -97,6 +97,13 @@ import ModelPlanWire
         XCTAssertTrue(glance.content is TEGlanceNativeContent, "the factory mounts the native face")
         XCTAssertTrue(glance.contentHost.subviews.first is TEGlanceFaceView)
         XCTAssertTrue(glance.body.isHidden, "the face draws the plate itself")
+        let feed = app.composition.teSurfaces, listener = feed.onChange
+        var widgetHeard = 0
+        feed.onChange = { widgetHeard += 1 }
+        app.mountNativeGlance(reviewConsent: { _ in }, addSubscription: {})
+        feed.onChange?()
+        XCTAssertEqual(widgetHeard, 1, "the Glance does not take the rows' news from the medium widget")
+        feed.onChange = listener
         let content = PageContent()
         app.teGlanceContent = content
         XCTAssertTrue(content.enabled)
