@@ -124,19 +124,35 @@ func TestEveryGlanceRowHasATooltip(t *testing.T) {
 	}
 }
 
-// The words of `failed-cause-texts` for each of their codes. Any other failure is short in the row and whole in the tooltip.
+// Any failure without words in the table is short in the row and whole in the tooltip; one it names says the same in both.
 func TestAFailureSaysTheWordsOfTheTable(t *testing.T) {
 	causes := tableFacts(t, "failed-cause-texts", "")[0]
-	for code, want := range map[rows.Code]rows.Text{
-		rows.CodeLoginExpired: choice(causes, 0), rows.CodeHTTP401: choice(causes, 0), rows.CodeHTTP403: choice(causes, 1),
-		rows.CodeKeychainDenied: choice(causes, 2), rows.CodeParseError: text("读不到", "Can't read"),
+	for code, want := range map[rows.Code][2]rows.Text{
+		rows.CodeLoginExpired: {choice(causes, 0), choice(causes, 0)}, rows.CodeHTTP403: {choice(causes, 1), choice(causes, 1)},
+		rows.CodeKeychainDenied: {choice(causes, 2), choice(causes, 2)}, rows.CodeParseError: {text("读不到", "Can't read"), rows.Describe(rows.CodeParseError).Text},
 	} {
-		row := at(project(sub{tool: "codex", never: true, failed: string(code)}), now).Glance.Rows[0]
-		if row.Value != want || row.Mark != wire.SurfaceMarkQuestion || row.MemberID != "" || row.Detail != (rows.Text{}) {
-			t.Errorf("%s: %+v, want %+v", code, row, want)
+		m := member{account: rows.Account{LastFailure: &rows.Failure{Code: code, At: now}}}
+		if got := [2]rows.Text{briefCause(m), cause(m)}; got != want {
+			t.Errorf("%s: %+v, want %+v", code, got, want)
 		}
-		if row.Tooltip == nil || code == rows.CodeParseError && *row.Tooltip != rows.Describe(code).Text {
-			t.Errorf("%s: tooltip %+v", code, row.Tooltip)
+	}
+}
+
+// failed-no-valid-reading-must-act: "Row opens the Deck on that subscription". The row carries the reference under which
+// the Deck lists the same account, and says that it opens.
+func TestARowTheUserMustActOnOpensItsSubscription(t *testing.T) {
+	s := sceneNamed(t, "causes")
+	if len(s.Surfaces.Glance.Rows) != 4 {
+		t.Fatalf("rows: %+v", s.Surfaces.Glance.Rows)
+	}
+	for _, row := range s.Surfaces.Glance.Rows {
+		listed := slices.ContainsFunc(s.Projection.Rows, func(r rows.Row) bool {
+			return r.ID == row.RowID && slices.Contains(r.Surfaces, rows.SurfaceDock) && slices.ContainsFunc(r.Accounts, func(a rows.Account) bool {
+				return a.SubscriptionRef != nil && *a.SubscriptionRef == row.MemberID
+			})
+		})
+		if !listed || !strings.HasSuffix(row.Spoken.EN, opensDeck.EN) || !strings.HasSuffix(row.Spoken.ZH, opensDeck.ZH) {
+			t.Errorf("%s: member %q, on the Deck %t, spoken %+v", row.Name.EN, row.MemberID, listed, row.Spoken)
 		}
 	}
 }

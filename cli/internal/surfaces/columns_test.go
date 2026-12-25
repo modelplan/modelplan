@@ -217,7 +217,7 @@ func TestFiveRowsSayWhenTheMainNumberIsBack(t *testing.T) {
 // #2967: from nine subscriptions the last row names the others, those used up first, then those that run out early.
 func TestNineSubscriptionsEndInARowOfNames(t *testing.T) {
 	failed := gemini
-	failed.failed = "network"
+	failed.failed = "login_expired" // the user must act: a read that fails by itself keeps its last reading (D943)
 	all := []sub{codexOK, zcodeRisk, gravity, claudeOK, wallet, minimax, kimi, failed, cursorLow, plan("grok", month(0, 12*day)), plan("kiro", month(70, 12*day))}
 	order := func(in *Input) {
 		for _, m := range (&builder{in: Input{Projection: in.Projection, Now: now, Zone: time.UTC}}).members() {

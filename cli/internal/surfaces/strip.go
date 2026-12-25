@@ -180,7 +180,7 @@ func (b *builder) everyWeekday(m member) bool {
 // hasQuota: a subscription with a quota window. A prepaid balance, ZCode's count of MCP calls alone and a tool that was
 // never read have none, and no lane.
 func (m member) hasQuota() bool {
-	return m.tool == toolNone && !m.api() && slices.ContainsFunc(m.account.Windows, func(w rows.Window) bool { return !mcpCount(w) })
+	return !m.reading && !m.api() && slices.ContainsFunc(m.account.Windows, func(w rows.Window) bool { return !mcpCount(w) })
 }
 
 // bands draws the outages from now to the end of the strip, with the announced resets of the subscription. A segment
@@ -239,8 +239,8 @@ func (b *builder) laneTime(at time.Time, forecast bool) (full, short *rows.Text)
 }
 
 // outages are the times in which the subscription cannot be used, in order and apart from each other: now until the
-// return of what is used up, then each projected run-out until that window's reset. What cannot be read, or waits for
-// consent, is not known to be usable at any time.
+// return of what is used up, then each projected run-out until that window's reset. What cannot be read
+// is not known to be usable at any time.
 func (b *builder) outages(m member) []outage {
 	if !m.ReadingUsable || !m.api() && m.left == nil || m.api() && !m.Available {
 		return []outage{{}}

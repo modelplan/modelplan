@@ -66,14 +66,16 @@ func Build(in Input) wire.Surfaces {
 	glance.Columns = b.columns(list[:front(list, slots)])
 	glance.Rows = b.view(list, slots, b.glanceRow, b.glanceRest)
 	glance.RestRows = []wire.SurfaceRow{} // no page turning (D925): the last row names the others and opens the Deck
-	widget := wire.Surface{State: state, Title: text("额度条", "Widget"), Sentence: b.tucked(list, expired), Note: updates, Days: []wire.SurfaceDay{}}
-	widget.Rows = b.view(list, MaxSlots, b.widgetRow, b.widgetRest)
+	// The first run's waiting rows are the Glance's alone: the widget has no tile for a tool without permission (D943).
+	tiles := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return m.waiting })
+	widget := wire.Surface{State: stateOf(tiles), Title: text("额度条", "Widget"), Sentence: b.tucked(tiles, expired), Note: updates, Days: []wire.SurfaceDay{}}
+	widget.Rows = b.view(tiles, MaxSlots, b.widgetRow, b.widgetRest)
 	widget.RestRows = []wire.SurfaceRow{}
 	if state == wire.SurfaceConsent {
 		glance.Days = []wire.SurfaceDay{} // nothing is read, so there is no strip (consent-first-run)
 	}
 	// #3050: while the first reads run there is a waiting line and no row or strip.
-	if len(list) > 0 && !slices.ContainsFunc(list, func(m member) bool { return m.tool != toolReading }) {
+	if len(list) > 0 && !slices.ContainsFunc(list, func(m member) bool { return !m.reading }) {
 		glance.Rows, glance.Days = []wire.SurfaceRow{}, []wire.SurfaceDay{}
 	}
 	if len(glance.Rows) > 0 && len(list) > 0 {
@@ -81,6 +83,8 @@ func Build(in Input) wire.Surfaces {
 	}
 	if len(list) == 0 {
 		b.emptyGlance(&glance)
+	}
+	if len(tiles) == 0 {
 		widget.Rows = []wire.SurfaceRow{addRow(rows.Text{}, rows.Text{}, text("接入", "Add"))}
 	}
 	return wire.Surfaces{Glance: glance, Widget: widget, NextChangeAt: b.next, At: in.Params.At}
@@ -109,13 +113,12 @@ func (b *builder) emptyGlance(glance *wire.Surface) {
 
 func stateOf(list []member) wire.SurfaceState {
 	has := func(f func(member) bool) bool { return slices.ContainsFunc(list, f) }
-	consent := func(m member) bool { return m.State == rows.QuotaStateConsent }
 	switch {
 	case has(member.known), has(member.hasExpiredNotice):
 		return wire.SurfaceReady
-	case has(func(m member) bool { return m.tool == toolReading }):
+	case has(func(m member) bool { return m.reading }):
 		return wire.SurfaceLoading
-	case has(consent):
+	case has(func(m member) bool { return m.waiting }):
 		return wire.SurfaceConsent
 	case len(list) > 0:
 		return wire.SurfaceUnreadable
@@ -145,7 +148,7 @@ func (b *builder) view(list []member, slots int, draw func(member) wire.SurfaceR
 func (b *builder) base(m member) wire.SurfaceRow {
 	row := wire.SurfaceRow{Kind: wire.SurfaceRowSubscription, MemberID: m.id, RowID: m.row.ID, VendorKey: m.row.VendorKey, Name: m.name,
 		Mark: wire.SurfaceMarkNone, Emphasis: wire.SurfaceEmphasisValue, RunningUntil: m.runningUntil, Peak: m.peak, Spoken: b.spoken(m)}
-	if m.tool == toolReading {
+	if m.reading {
 		row.Kind, row.MarkDimmed, row.Emphasis = wire.SurfaceRowReading, true, wire.SurfaceEmphasisNone
 	}
 	return row
@@ -368,24 +371,19 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 	}
 	row.Spoken = plus(row.Spoken, opensDeck)
 	switch {
-	case m.tool == toolReading:
+	case m.reading:
 		row.Plan, row.Spoken = text("读取中", "reading"), b.spoken(m)
-	case m.State == rows.QuotaStateConsent:
+	case m.waiting:
 		row.Plan = text("等你同意 · 在完整面板里看要读什么", "waiting for consent · open the Deck to see what is read")
 		row.Value, row.Emphasis = text("还没读", "not read yet"), wire.SurfaceEmphasisPlan
 	case m.api() && m.balance():
 		row.Value, row.Detail = same(money(*m.account.Credits, false)), text("余额", "balance")
-	case m.left == nil && m.State == rows.QuotaStateFailed, m.tool == toolUnreadable:
+	case m.left == nil && m.State == rows.QuotaStateFailed:
 		row.Mark, row.Value = wire.SurfaceMarkQuestion, briefCause(m)
 		short, long := b.lastOK(m)
-		row.Detail, row.Spoken = short, b.spoken(m)
+		row.Detail = short
 		if long != (rows.Text{}) {
-			row.Spoken = plus(row.Spoken, wordf("。%s", ". %s", long))
-		}
-		if m.tool == toolUnreadable {
-			row.MemberID = "" // the Deck has no place for a subscription without a reading, so there is nothing to open
-		} else if m.id != "" {
-			row.Spoken = plus(row.Spoken, opensDeck)
+			row.Spoken = plus(b.spoken(m), wordf("。%s", ". %s", long), opensDeck)
 		}
 	case m.left == nil:
 		row.Value, row.Emphasis = same("—"), wire.SurfaceEmphasisNone
@@ -423,12 +421,12 @@ func (b *builder) tooltip(m member, row wire.SurfaceRow) *rows.Text {
 	var out rows.Text
 	_, read := b.lastOK(m)
 	switch {
-	case m.tool == toolReading:
+	case m.reading:
 		return nil
-	case m.State == rows.QuotaStateConsent:
+	case m.waiting:
 		out = row.Plan
-	case m.State == rows.QuotaStateFailed, m.keptAfterFailure(), m.tool == toolUnreadable:
-		out = joined(" · ", fullCause(m), read)
+	case m.State == rows.QuotaStateFailed, m.keptAfterFailure():
+		out = joined(" · ", cause(m), read)
 	case m.api() && m.balance():
 		out = text("钱包余额", "Wallet balance")
 		if m.old() {
@@ -495,13 +493,6 @@ func planName(m member) rows.Text {
 	return rows.Text{}
 }
 
-func cause(m member) rows.Text {
-	if failure := m.account.LastFailure; failure != nil {
-		return rows.Describe(failure.Code).Text
-	}
-	return m.row.Reason.Text
-}
-
 // failure is the code behind a row that cannot be read now, with the engine's full sentence.
 func failure(m member) (rows.Code, rows.Text) {
 	if last := m.account.LastFailure; last != nil {
@@ -510,17 +501,18 @@ func failure(m member) (rows.Code, rows.Text) {
 	return m.row.Reason.Code, m.row.Reason.Text
 }
 
-// causeWords are the words of the Glance state table for a failure; false for one that it does not name.
+// causeWords are the short words of the Glance state table for a failure; false for one that it does not name.
 func causeWords(code rows.Code) (rows.Text, bool) {
-	switch code {
-	case rows.CodeLoginExpired, rows.CodeHTTP401:
+	switch {
+	case code == rows.CodeLoginExpired || code == rows.CodeHTTP401:
 		return text("登录过期", "Sign-in expired"), true
-	case rows.CodeHTTP403:
+	case code == rows.CodeHTTP403 || code == rows.CodeFileUnreadable || code == rows.CodeFileLinked:
 		return text("没有读取权限", "No permission to read"), true
-	case rows.CodeKeychainUnset, rows.CodeKeychainDenied, rows.CodeKeychainCanceled, rows.CodeKeychainNotFound,
-		rows.CodeKeychainUnavailable, rows.CodeKeychainConfirmationNeeded:
+	case code == rows.CodeSavedKeyRefused:
+		return text("密钥已失效", "Key no longer works"), true
+	case rows.Describe(code).State == rows.StateNeedsKeychain:
 		return text("需要钥匙串访问权限", "Keychain access needed"), true
-	case rows.CodeNetwork, rows.CodeTimeout:
+	case code == rows.CodeNetwork || code == rows.CodeTimeout:
 		return text("连不上服务", "Can't reach the service"), true
 	}
 	return rows.Text{}, false
@@ -535,7 +527,8 @@ func briefCause(m member) rows.Text {
 	return text("读不到", "Can't read")
 }
 
-func fullCause(m member) rows.Text {
+// cause is why a subscription has no current reading: the words of the table, else the engine's sentence.
+func cause(m member) rows.Text {
 	code, sentence := failure(m)
 	if words, known := causeWords(code); known {
 		return words
@@ -554,18 +547,14 @@ func (b *builder) widgetRow(m member) wire.SurfaceRow {
 		spent = blocker != nil
 	}
 	switch {
-	case m.tool == toolReading:
+	case m.reading:
 		// No caption: the tile says nothing but the dimmed mark; VoiceOver still says "reading".
-	case m.State == rows.QuotaStateConsent:
-		caption(text("待同意", "Allow?"))
-		row.Value, row.Emphasis, row.MarkDimmed = same("—"), wire.SurfaceEmphasisNone, true
-	case m.State == rows.QuotaStateFailed || m.tool == toolUnreadable:
-		// D26 7.3: a failed tile is the inverted "?" alone, without the kept number. One without a reading is a tool's, and
-		// the widget has no subscription behind it.
-		if m.tool == toolUnreadable {
-			row.MemberID = ""
-		}
+	case m.State == rows.QuotaStateFailed:
+		// D26 7.3: a failed tile is the inverted "?" alone, without the kept number.
 		row.Mark, row.MarkDimmed = wire.SurfaceMarkQuestion, true
+		if m.account.ValueState == rows.ValueStateNone { // the state table: a dash where no reading still holds
+			row.Value = same("—")
+		}
 		return row
 	case m.api() && m.balance():
 		caption(text("余额", "Balance")) // a real Credits.Balance only
@@ -635,7 +624,7 @@ func lowestText(m *member) (value, unit rows.Text) {
 // remark is the one thing worth saying beside a name: what cannot be read, what runs out early, what is used up.
 func (m member) remark() rows.Text {
 	switch {
-	case m.State == rows.QuotaStateFailed, m.tool == toolUnreadable:
+	case m.State == rows.QuotaStateFailed:
 		return text(" 读不到", " unreadable")
 	case m.risk():
 		return text(" 会提前用完", " runs out early")
@@ -662,7 +651,7 @@ func (b *builder) glanceRest(list []member) wire.SurfaceRow {
 	names, said := []rows.Text{}, []rows.Text{}
 	for _, m := range list {
 		mark := []rows.Text{text(" 用完", " used"), same(" !"), {}}[rank(m)]
-		if m.State == rows.QuotaStateFailed || m.tool == toolUnreadable {
+		if m.State == rows.QuotaStateFailed {
 			mark = same(" ?")
 		}
 		names, said = append(names, plus(m.name, mark)), append(said, plus(m.name, m.remark()))
@@ -717,11 +706,11 @@ func (b *builder) spoken(m member) rows.Text {
 	}
 	out := m.name
 	switch {
-	case m.tool == toolReading:
+	case m.reading:
 		return plus(out, text("，读取中", ", reading"))
-	case m.State == rows.QuotaStateConsent:
+	case m.waiting:
 		return plus(out, text("，等你同意，还没读任何数据", ", waiting for consent, nothing read yet"))
-	case m.tool == toolUnreadable, m.State == rows.QuotaStateFailed && m.left == nil && !m.api():
+	case m.State == rows.QuotaStateFailed && m.left == nil && !m.api():
 		return plus(out, wordf("，读不到额度。%s", ", quota can't be read. %s", cause(m)))
 	case m.api() && m.account.Credits != nil && m.account.Credits.Balance != nil:
 		out = plus(out, wordf("，按量付费，余额 %s", ", pay as you go, balance %s", same(money(*m.account.Credits, false))), running)
@@ -846,10 +835,9 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 	case spent && !room && len(metered) > 0:
 		return plus(text("额度都用完了 · 按量可用：", "Quotas used up · pay-as-you-go: "), joinNames(metered, "、", ", ")), earliest(), nil
 	case slices.ContainsFunc(list, member.keptAfterFailure) && !slices.ContainsFunc(list, func(m member) bool {
-		return m.State != rows.QuotaStateFailed && m.State != rows.QuotaStateConsent && !m.keptAfterFailure()
+		return m.State != rows.QuotaStateFailed && !m.keptAfterFailure()
 	}):
-		// #2592: a kept reading after a failed read is no calm state either, also beside one that waits for consent and
-		// is read by nobody. Failed readings alone fall through below.
+		// #2592: a kept reading after a failed read is no calm state either. Failed readings alone fall through below.
 		return text("现在都读不到", "Nothing can be read now"), rows.Text{}, nil
 	case room || len(metered) > 0 || slices.ContainsFunc(list, func(m member) bool { return m.countOnly }):
 		sentence, note = b.calm(list)
@@ -859,7 +847,7 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 	case state == wire.SurfaceEmpty:
 		return text("还没有订阅", "No subscriptions yet"), text("在订阅管理里接入一家", "Add one in Subscriptions"), nil
 	case state == wire.SurfaceConsent:
-		waiting := len(slices.DeleteFunc(slices.Clone(list), func(m member) bool { return m.State != rows.QuotaStateConsent }))
+		waiting := len(slices.DeleteFunc(slices.Clone(list), func(m member) bool { return !m.waiting }))
 		english := "%s sign-ins found; we ask first"
 		if waiting == 1 {
 			english = "%s sign-in found; we ask first"
@@ -905,7 +893,7 @@ func (m member) spentForGood() bool {
 
 // current: a reading of now, not a kept one, a failed one or one still waited for.
 func (m member) current() bool {
-	return m.tool == toolNone && m.known() && !m.old() && m.account.ValueState == rows.ValueStateCurrent
+	return !m.reading && m.known() && !m.old() && m.account.ValueState == rows.ValueStateCurrent
 }
 
 // lasts: the engine judged every quota of the plan to last to its reset. No judgement is no evidence.

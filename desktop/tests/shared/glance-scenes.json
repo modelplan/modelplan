@@ -40,11 +40,11 @@
 {"id":"running","scene":"normal"},
 {"id":"hidden-one","scene":"one_hidden"},
 {"id":"all-hidden","scene":"all_hidden","gaps":{"the all-hidden words":2990,"the way to restore one":2990,"no strip":2990}},
-{"id":"some-hidden-rest-empty","scene":"hidden_and_nothing","gaps":{"the nothing-to-show words":2990,"the hidden words":2990,"no rows":2990,"no strip":2990}},
-{"id":"nothing-readable-none-has-information","scene":"nothing_to_show","gaps":{"the nothing-to-show words":2990,"no rows":2990}},
+{"id":"some-hidden-rest-empty","scene":"hidden_and_nothing","gaps":{"the nothing-to-show words":2990,"the hidden words":2990,"no strip":2990}},
+{"id":"nothing-readable-none-has-information","scene":"nothing_to_show","gaps":{"the nothing-to-show words":2990 }},
 {"id":"no-tool","scene":"empty"},
 {"id":"readers-off","scene":"readers_off"},
 {"id":"reading","scene":"loading"},
 {"id":"consent-first-run","scene":"waiting"},
-{"id":"consent-later","scene":"consent_later","gaps":{"no row of the waiting tool":2990}}
+{"id":"consent-later","scene":"consent_later"}
 ]
