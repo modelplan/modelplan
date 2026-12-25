@@ -573,6 +573,20 @@
       }
     },
     {
+      "area": "deck-window-drag",
+      "paths": [
+        "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/CockpitWindowInput.swift"
+      ],
+      "classes": {
+        "app-integration": [
+          "CockpitDetachedDeckTests",
+          "CockpitMetalDragTests",
+          "CommunityCockpitEntryTests",
+          "NativeDeckMountTests"
+        ]
+      }
+    },
+    {
       "area": "te-glance",
       "paths": [
         "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{TEGlanceWindow,TEGlanceGeometry,TEAppearanceRule}.swift",

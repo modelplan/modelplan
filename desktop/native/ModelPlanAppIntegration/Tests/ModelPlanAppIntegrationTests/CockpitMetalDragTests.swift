@@ -22,8 +22,10 @@ import XCTest
     ]
     /// A synthetic display right of every real one, so that no real menu bar moves the window.
     private static let left = ((NSScreen.screens.map(\.frame.maxX).max() ?? 0) + 100).rounded(.up)
-    private let display = CockpitScreen(frame: CGRect(x: CockpitMetalDragTests.left, y: 0, width: 1512, height: 982),
-                                        visibleFrame: CGRect(x: CockpitMetalDragTests.left, y: 0, width: 1512, height: 949), identity: "A")
+    private var display: CockpitScreen {
+        .init(frame: CGRect(x: Self.left, y: 0, width: 1512, height: 982),
+              visibleFrame: CGRect(x: Self.left, y: 0, width: 1512, height: 949), identity: "A")
+    }
 
     @MainActor private struct Deck {
         let page: CockpitWindowController, mount: NativeDeckMount, window: NSWindow, area: CockpitWindowDragArea
