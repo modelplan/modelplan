@@ -566,7 +566,7 @@
     },
     {
       "id": "U3b-refresh-shared-budget",
-      "intent": "After a completed MiniMax read, app-server refresh is deferred until the persisted budget deadline; a standalone CLI refresh preserves that deadline and budget bytes and makes no extra HTTP requests, including a successful legacy control and first-401/403 cases.",
+      "intent": "After a completed MiniMax read, a refresh the user asks for is deferred until the five-minute floor or a Retry-After, while the persisted budget keeps the longer automatic wait; a standalone CLI refresh preserves both deadlines and budget bytes and makes no extra HTTP requests, including a successful legacy control and first-401/403 cases.",
       "units": [
         "U3",
         "U2",

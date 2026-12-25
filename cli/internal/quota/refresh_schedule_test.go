@@ -265,7 +265,8 @@ func TestD702V1RuntimeDeadlineRetainsUpstreamHold(t *testing.T) {
 	if err := finishReaderAttempt(ctx, p.Cache, "kiro", "network", at.Add(nativeRetryAfter)); err != nil {
 		t.Fatal(err)
 	}
-	auto, manual, err := runtimeRefreshDeadlines(p, "kiro", codexbarEntry{})
+	due, err := legacyRefreshDeadlines(p, "kiro", codexbarEntry{})
+	auto, manual := due.auto, due.manual
 	if err != nil || !auto.Equal(hold) || !manual.Equal(hold) {
 		t.Fatalf("upstream hold %v projected as automatic %v, manual %v (%v)", hold, auto, manual, err)
 	}
