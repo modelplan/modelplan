@@ -114,7 +114,9 @@ public enum SettingsHostedText: Sendable { case name, note, muted, heading }
             needsDisplay = true
         }
     }
-    /// A key and a switch are already system buttons; words that are pressed lose the bezel as links do.
+    /// A switch is then the system's checkbox, not the painted track.
+    private(set) var isSystemCheckbox = false
+    /// A key is already a system button; words that are pressed lose the bezel as links do.
     private func takeSystemFace(_ asked: SettingsButtonDress) {
         switch asked.face {
         case .link, .name:
@@ -126,7 +128,11 @@ public enum SettingsHostedText: Sendable { case name, note, muted, heading }
         case .key, .arrow:
             bezelStyle = .rounded
             controlSize = .small
-        case .toggle, .popup:
+        case .toggle:
+            setButtonType(.switch)
+            imagePosition = .imageOnly // The row names the switch; the spoken name stays on the button.
+            isSystemCheckbox = true
+        case .popup:
             break
         }
         invalidateIntrinsicContentSize()
