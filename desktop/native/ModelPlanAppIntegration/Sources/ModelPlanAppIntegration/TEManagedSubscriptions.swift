@@ -186,7 +186,7 @@ import ModelPlanWire
                 let observed = found?.observedAt
                 // The engine cannot know why the app gave no key; a build without a signature says who keeps it.
                 let signedAppKey = cause == "keychain_not_found" && ReaderKeyProvider(rawValue: toolID).map { entry.readerKeys?.leavesKeyToSignedApp($0) == true } ?? false
-                let label = signedAppKey ? ReaderKeyStatus.keptBySignedAppLine.value(language)
+                let label: String = signedAppKey ? ReaderKeyStatus.keptBySignedAppLine.value(language)
                     : cause == "never_read" ? ReaderCauseTable.neverRead(lastCause: found?.lastCauseCode, tool: toolID, toolName: toolTitle(toolID)).value(language)
                     : ReaderCauseTable.entry(code: cause, tool: toolID)?.reason.value(language) ?? ""
                 let activeRoute = readRoute == .apiKeyApi ? "key" : source == nil ? nil : "local"
