@@ -300,10 +300,11 @@ func (m member) display(w *rows.Window) *rows.QuotaWindowDisplay {
 }
 
 // headline is the engine's sentence for a subscription these forms have no quota to draw of (#3206): they draw the
-// plan's and a one-time grant, so it stands only without either. The MCP count stays unnamed here (#2967).
+// plan's and a one-time grant, so it stands only without either. The MCP count stays unnamed here (#2967). After a
+// failed read they say that nothing can be read, and why (#2592).
 func (m member) headline() *rows.QuotaHeadline {
 	said := m.Headline
-	if said == nil || m.tool != toolNone || m.window != nil || slices.ContainsFunc(m.account.Windows, func(w rows.Window) bool {
+	if said == nil || m.tool != toolNone || m.window != nil || m.State == rows.QuotaStateFailed || slices.ContainsFunc(m.account.Windows, func(w rows.Window) bool {
 		return w.ID == said.WindowID && mcpCount(w)
 	}) {
 		return nil

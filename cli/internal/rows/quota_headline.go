@@ -64,7 +64,8 @@ func quotaHeadline(windows []judged, current bool, at time.Time) *QuotaHeadline 
 	switch {
 	case least.state == QuotaStateStale || least.state == QuotaStateFailed:
 		text = Text{EN: name.EN + " was " + left + "%", ZH: name.ZH + "上次剩 " + left + "%"}
-	case least.state == QuotaStateUsedUp:
+	// An overage with nothing left is never used_up as a state (D507), but what the plan included is used up.
+	case least.state == QuotaStateUsedUp || least.Full && *least.RemainingPercent <= 0:
 		text = Text{EN: name.EN + " used up", ZH: name.ZH + "已用完"}
 	case least.state == QuotaStateRunsOut:
 		gap := earlyGap(least.ResetsAt.Sub(*least.Forecast.RunsOutAt))

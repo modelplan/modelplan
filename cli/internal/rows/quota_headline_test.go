@@ -33,6 +33,11 @@ func TestQuotaHeadline(t *testing.T) {
 		a.ValueState, a.LastFailure = ValueStateRetained, &Failure{Code: CodeNetwork}
 		r.State, r.Reason.Code = StateStale, CodeStaleReading
 	}
+	// An overage (Copilot premium requests): Full and the "full" pace are one fact (values.go).
+	overage := func(left float64) []Window {
+		return []Window{modelWindow("premium", "Premium", left, pace("full", nil),
+			func(w *Window) { w.Role, w.Full, w.ModelScope = RoleMonthly, true, nil })}
+	}
 	two := func(change ...func(*Window)) []Window {
 		return []Window{modelWindow("flash", "Flash", 80), modelWindow("pro", "Pro", 20, change...)}
 	}
@@ -51,6 +56,10 @@ func TestQuotaHeadline(t *testing.T) {
 			window: "pro", en: "Pro 20% left", zh: "Pro剩 20%"},
 		{name: "used up", windows: []Window{modelWindow("flash", "Flash", 80), modelWindow("pro", "Pro", 0)},
 			window: "pro", en: "Pro used up", zh: "Pro已用完"},
+		{name: "an overage with nothing left is used up", windows: overage(0),
+			window: "premium", en: "Premium used up", zh: "Premium已用完"},
+		{name: "an overage with quota left lasts", windows: overage(40),
+			window: "premium", en: "Premium lasts to its reset", zh: "Premium够用到恢复"},
 		{name: "kept reading", windows: two(pace("on_track", nil)), change: kept,
 			window: "pro", en: "Pro was 20%", zh: "Pro上次剩 20%"},
 		{name: "a tie goes to the first row", windows: []Window{modelWindow("flash", "Flash", 20), modelWindow("pro", "Pro", 20)},

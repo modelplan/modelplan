@@ -38,3 +38,10 @@ test('#3206: the Glance leads with the same words',()=>{
  assert.match(html,/Pro 20% left/);
  assert.doesNotMatch(html,/No early run-out|No known changes/);
 });
+
+test('#3206: an overage with nothing left is used up, not lasting to its reset',()=>{
+ const window={...base.account.windows[1],id:'premium',label:{en:'Premium',zh:'Premium'},role:'monthly',limitKey:'other',full:true,remainingPercent:0};
+ const forecasts=[{windowId:'premium',pace:'full',basis:'recent-rate'}];
+ const [first]=quotaTimeline(base.row,{...base.account,windows:[window]},forecasts,now);
+ assert.deepEqual(first.headline?.text,{en:'Premium used up',zh:'Premium已用完'});
+});

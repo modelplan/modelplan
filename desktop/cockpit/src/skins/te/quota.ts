@@ -186,10 +186,10 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
 export const lapsesAt = (window: QuotaWindow): number =>
   window.wire.role === 'other' && window.wire.expiresAt && !window.wire.resetsAt ? time(window.wire.expiresAt) : Infinity;
 
-/** A quota of the whole plan: not one of a model or a pool, and not ZCode's MCP call count. */
 /** #3206: the engine's headline when one subscription is in view and it has no plan window to speak of. Go picks the
  *  quota and writes the words. */
 export const headlineOf = (scope: readonly QuotaRow[]) => scope.length === 1 ? scope[0]!.display.headline : undefined;
+/** A quota of the whole plan: not one of a model or a pool, and not ZCode's MCP call count. */
 export const planWide = (window: QuotaWindow): boolean => !scopedWindow(window.wire) && !mcpCount(window.wire);
 
 /** The plan has monthly quotas and no other: seven days show nothing of it, so its page stands on 30 days (#2607). */
