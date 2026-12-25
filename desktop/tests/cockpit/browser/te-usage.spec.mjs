@@ -165,10 +165,10 @@ test('D712: Usage changes granularity and keeps model shares within the selected
   await expect(ticks).toHaveCount(24);
   await expect(ticks.nth(12)).toHaveAttribute('data-current', 'true');
   await expect(ticks.nth(13)).toHaveAttribute('data-future', 'true');
-  await expect(ticks.nth(12)).toHaveCSS('height', '66px');
+  await expect(ticks.nth(12)).toHaveCSS('height', '58px');
   await expect(ticks.nth(13)).toHaveCSS('height', '1px');
   await expect(chart).toContainText('10M');
-  await expect(chart).toContainText('Today · hourly');
+  await expect(chart.locator('h2')).toContainText('Today 10M tokens');
 
   await page.getByRole('button', { name: '1 · Codex' }).click();
   const scope = page.locator('[data-role=te-usage-rows]');
@@ -251,15 +251,16 @@ test('All Usage keeps the same total when its subscription rows page past four',
   await page.locator('[data-role=te-next]').click();
   await expect(page.locator('[data-role=page-index]')).toHaveText('2/2');
   const positions = await page.locator('.te-screen > .te-top .te-screen-title').evaluate(title => {
-    const range = title.querySelector('[data-role=te-usage-header-range]')?.getBoundingClientRect();
+    // The range is on the lever and in the conclusion; the last column's name stays clear of the page index.
+    const label = title.parentElement.querySelector('.te-last-column small')?.getBoundingClientRect();
     const bank = title.querySelector('[data-role=page-index]')?.getBoundingClientRect();
-    return range && bank && range.right < bank.left;
+    return !title.querySelector('[data-role=te-usage-header-range]') && label && bank && label.right < bank.left;
   });
   expect(positions).toBe(true);
   await expect(top.getByText('antigravity', { exact: true })).toBeVisible();
   await expect(chart).toContainText('15M');
   await page.locator('[data-role=te-subscription]').first().click();
-  await expect(chart.locator('h2 small')).toContainText('5M');
+  await expect(chart.locator('h2')).toContainText('5M');
   await page.locator('[data-role=te-next]').click();
   await expect(page.locator('[data-role=page-index]')).toHaveText('1/2');
 
@@ -275,7 +276,7 @@ test('All Usage keeps the same total when its subscription rows page past four',
   });
   data.history.cost.daily = data.history.cost.hourly.map(record => ({ ...record, at: '2026-11-04' }));
   expect(await receive('display', { data })).toBe(true);
-  const summary = chart.locator('h2 small');
+  const summary = chart.locator('h2');
   const lastRequest = independentCost.requests[requests.at(-1)];
   const lastHour = chart.getByTitle(new RegExp(`^09:00 · ${lastRequest.totalTokens / 1000}K `));
   for (const bank of ['1/2', '2/2']) {
@@ -307,30 +308,31 @@ test('D712: Usage page one labels and counts all six subscriptions', async ({ pa
   await expect(index).toHaveText('1/2');
   await expect(rows).toHaveCount(4);
   await expect(page.locator('[data-role=te-model-key]').first()).toHaveAttribute('title', 'Bravo');
-  await expect(total).toHaveText('All 6 · 12M tokens · ≈$12 est.');
+  await expect(chart.locator('h2')).toHaveText('Today 12M tokens All 6 · ≈$12 est. · Hatch = peak');
+  await expect(total).toHaveText('All 6 · ≈$12 est. · Hatch = peak');
   await expect(chart.getByTitle('11:00 · 4M tokens')).toBeVisible();
   await expect(chart.getByTitle('12:00 · 4M tokens')).toBeVisible();
   await expect(chart.locator('.te-usage-slot[data-peak=true]')).toHaveCount(1);
 
   const empty = { ...data, history: null };
   expect(await receive('display', { data: empty })).toBe(true);
-  await expect(total).toHaveText('All 6 · tokens');
+  await expect(total).toHaveText('All 6');
   await expect(chart).toContainText('No recorded usage');
   await expect(index).toHaveText('1/2');
   await expect(rows).toHaveCount(4);
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
-  await expect(total).toHaveText('6 家合计 · token');
+  await expect(total).toHaveText('6 家合计');
   expect(await receive('display', { data })).toBe(true);
   await expect(title).toHaveText('用量 · 全部 6 家');
-  await expect(total).toHaveText('6 家合计 · 12M token · ≈$12 估算');
+  await expect(chart.locator('h2')).toHaveText('今天 12M token 6 家合计 · ≈$12 估算 · 斜线 = 高峰');
   await page.locator('[data-role=te-next]').click();
   await expect(index).toHaveText('2/2');
   await expect(rows).toHaveCount(2);
-  await expect(total).toHaveText('6 家合计 · 12M token · ≈$12 估算');
+  await expect(chart.locator('h2')).toHaveText('今天 12M token 6 家合计 · ≈$12 估算 · 斜线 = 高峰');
 
   await page.locator('[data-role=te-subscription]').first().click();
   await expect(title).toHaveText('用量 · antigravity');
-  await expect(total).toHaveText('4M token · ≈$4 估算');
+  await expect(chart.locator('h2')).toHaveText('今天 4M token ≈$4 估算');
 });
 
 test('MP1705-2: Usage keeps the chart and model shares after the quota reader fails', async ({ page }) => {
@@ -460,11 +462,10 @@ test.describe('Local time outside UTC', () => {
       await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('Share 60%');
       await expect(rows.getByRole('row').filter({ hasText: 'Bravo' })).toContainText('Share 40%');
       await expect(chart.locator('h2')).toContainText('1K tokens');
-      await expect(chart.getByText(/As of Nov 4, 2026/)).toBeVisible();
+      await expect(chart.getByText(/As of Nov 4/)).toBeVisible();
       const caption = rows.getByRole('row').filter({ hasText: 'Alpha' }).locator('.te-usage-caption');
-      const share = await caption.getByText('Share 60%', { exact: true }).boundingBox();
-      const column = await caption.boundingBox();
-      expect(share.x + share.width).toBeLessThanOrEqual(column.x + column.width);
+      await expect(caption).toHaveText('Share 60%');
+      expect(await caption.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
     }
 
     await page.getByRole('button', { name: 'Today', exact: true }).press('Enter');
@@ -479,7 +480,7 @@ test.describe('Local time outside UTC', () => {
     await expect(rows.getByRole('row')).toHaveCount(0);
     await page.getByRole('button', { name: '7 days', exact: true }).press('Enter');
     await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('Share 60%');
-    await expect(chart.getByText(/As of Nov 4, 2026/)).toBeVisible();
+    await expect(chart.getByText(/As of Nov 4/)).toBeVisible();
     expect(await receive('display', { data: { ...data, calculatedOn: undefined } })).toBe(true);
     await expect(rows.getByRole('row')).toHaveCount(0);
     await expect(chart.getByText(/As of /)).toHaveCount(0);
@@ -494,7 +495,7 @@ test.describe('Local time outside UTC', () => {
     await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('Share 100%');
     await page.getByRole('button', { name: '7 days', exact: true }).press('Enter');
     await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('Share 67%');
-    await expect(chart.getByText(/As of Nov 4, 2026/)).toHaveCount(0);
+    await expect(chart.getByText(/As of Nov 4/)).toHaveCount(0);
   });
 
   test('MP1705-5 / TE-04: retained model shares use the dated total when the oldest day would roll off', async ({ page }) => {
@@ -517,8 +518,8 @@ test.describe('Local time outside UTC', () => {
     expect(await receive('tick', { nowUnixMs: String(+midnight), reason: 'deadline' })).toBe(true);
     await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('Share 30%');
     await expect(rows.getByRole('row').filter({ hasText: 'Bravo' })).toContainText('Share 70%');
-    await expect(chart.locator('h2')).toContainText('2M tokens · ≈$2 est.');
-    await expect(chart.getByText('As of Nov 4, 2026', { exact: true })).toBeVisible();
+    await expect(chart.locator('h2')).toContainText('7 days 2M tokens As of Nov 4 · ≈$2 est.');
+    await expect(chart.getByText('As of Nov 4', { exact: true })).toBeVisible();
   });
 
 });
@@ -589,19 +590,20 @@ test('D712 design 1–8: Usage shows observed row trends, tier, range, missing r
   const title = page.locator('[data-role=te-usage-chart] h2');
   await page.getByRole('button', { name: '7天', exact: true }).click();
   await expect(trend('Alpha')).toHaveCount(7);
-  await expect(row('Alpha').locator('[data-role=te-usage-range]')).toHaveText(['7天', '7天']);
-  await expect(row('Alpha').locator('.te-usage-price b')).toHaveCSS('font-size', '11px');
-  await expect(page.locator('[data-role=te-usage-header-range]')).toHaveText('7天');
-  await expect(title).toContainText('7天 · 每天');
+  // The range stands once, in the conclusion; a row says its share under its bar.
+  await expect(table).not.toContainText('7天');
+  await expect(row('Alpha').locator('.te-usage-caption')).toHaveText(/^占 \d+%$/);
+  await expect(row('Alpha').locator('.te-usage-price b')).toHaveCSS('font-size', '14px');
+  await expect(title).toHaveText(/^7天 \S+ token /);
   await expect(title).toHaveCSS('font-weight', '700');
   await page.getByRole('button', { name: '30天', exact: true }).click();
   await expect(trend('Alpha')).toHaveCount(30);
   // Q11: five columns counted back from today, each labelled with its own dates (the first has only 2 days).
   await expect(page.locator('[data-role=te-usage-chart] .te-usage-slot > span')).toHaveText(['10/6–7', '10/8–14', '10/15–21', '10/22–28', '10/29–11/4']);
   const clearLegend = await page.locator('[data-role=te-usage-chart]').evaluate(chart => {
-    const labels = chart.querySelector('.te-usage-bars').getBoundingClientRect();
+    const bars = chart.querySelector('.te-usage-bars').getBoundingClientRect();
     const legend = chart.querySelector('.te-usage-peak').getBoundingClientRect();
-    return labels.bottom <= legend.top;
+    return legend.width > 0 && legend.bottom <= bars.top;
   });
   expect(clearLegend).toBe(true);
 
@@ -613,7 +615,7 @@ test('D712 design 1–8: Usage shows observed row trends, tier, range, missing r
   await expect(labels).toContainText('token');
   await expect(labels).not.toContainText('输出');
   await page.getByRole('button', { name: '2 · Claude Code' }).click();
-  await expect(table).toHaveAccessibleName('用量 · Claude Code');
+  await expect(table).toHaveAccessibleName('用量 · Claude Code 等你同意');
   await expect(page.getByRole('button', { name: '用量', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
 
@@ -657,7 +659,7 @@ test('Usage rows and model keys use family and version while retaining the full 
 });
 
 test('Usage ellipsizes a long model name within the signed grid and exposes its full name', async ({ page }) => {
-  const fullName = 'GLM-5.3-Flash';
+  const fullName = 'GLM-5.3-Flash-Extended';
   const data = usageSample();
   data.details.publication.models[0].name = fullName;
   await openUsage(page, data);
@@ -675,19 +677,53 @@ test('Usage ellipsizes a long model name within the signed grid and exposes its 
     available: node.clientWidth,
     text: node.scrollWidth,
   }));
-  expect(widths.column).toBe(88);
-  expect(widths.available).toBe(84);
+  expect(widths.column).toBe(120);
+  expect(widths.available).toBe(112);
   expect(widths.text).toBeGreaterThan(widths.available);
+});
+
+test('#2492: the 120 pt name column shows "Claude Code" whole, ellipsizes a longer name with its hover text, and cuts nothing beside it', async ({ page }) => {
+  const data = usageSample(), long = 'A subscription with a long name';
+  data.projection.rows[2].name = { en: long, zh: long };
+  const receive = await openUsage(page, data);
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  const rows = page.locator('[data-role=te-usage-rows]');
+  for (const locale of ['en', 'zh-CN']) for (const range of [0, 1, 2]) {
+    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+    await page.locator('[data-role=te-range-key]').nth(range).click();
+    const claude = rows.getByTitle('Claude Code', { exact: true }), other = rows.getByTitle(long, { exact: true });
+    await expect(claude).toHaveText('Claude Code');
+    expect(await claude.evaluate(node => [node.closest('.te-usage-name').offsetWidth, node.scrollWidth <= node.clientWidth])).toEqual([120, true]);
+    await expect(other).toHaveText(long);
+    await expect(other).toHaveCSS('text-overflow', 'ellipsis');
+    expect(await other.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+    // #2501: the curve is 80 pt on this grid, and no cell or heading reaches into the next one.
+    const grid = await page.locator('.te-screen > .te-top').evaluate(top => {
+      const trends = [...top.querySelectorAll('[data-role=te-usage-trend]')].map(node => node.getBoundingClientRect().width);
+      const cut = [...top.querySelectorAll('.te-usage-labels, .te-usage-row')].flatMap(line => {
+        const cells = [...line.children], end = line.getBoundingClientRect().right;
+        return cells.filter((cell, index) => {
+          const content = document.createRange(); content.selectNodeContents(cell);
+          const limit = cells[index + 1]?.getBoundingClientRect().left ?? end;
+          const right = index === 0 ? cell.getBoundingClientRect().right : content.getBoundingClientRect().right;
+          return right > limit + .5 || [...cell.querySelectorAll('small, b, .te-muted')].some(node => index && node.scrollWidth > node.clientWidth + 1 && getComputedStyle(node).display !== 'inline');
+        }).map(cell => cell.textContent.trim());
+      });
+      return { trends, cut };
+    });
+    expect(grid.trends.length).toBeGreaterThan(0);
+    expect(grid).toEqual({ trends: grid.trends.map(() => 80), cut: [] });
+  }
 });
 
 test('Long Usage heading stays clear of the daily column in English and Chinese', async ({ page }) => {
   const data = usageSample();
-  data.projection.rows[0].name = { en: 'ZCode / GLM', zh: 'ZCode / GLM' };
+  data.projection.rows[0].name = { en: 'ZCode / GLM Coding', zh: 'ZCode / GLM Coding' };
   const receive = await openUsage(page, data);
   await page.getByRole('button', { name: 'Usage', exact: true }).click();
-  await page.getByRole('button', { name: '1 · ZCode / GLM' }).click();
+  await page.getByRole('button', { name: '1 · ZCode / GLM Coding' }).click();
   await page.getByRole('button', { name: '30 days', exact: true }).click();
-  for (const [locale, heading] of [['en', 'Usage · ZCode / GLM'], ['zh-CN', '用量 · ZCode / GLM']]) {
+  for (const [locale, heading] of [['en', 'Usage · ZCode / GLM Coding'], ['zh-CN', '用量 · ZCode / GLM Coding']]) {
     expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
     const title = page.locator('.te-screen > .te-top .te-screen-title > b');
     await expect(title).toHaveAttribute('title', heading);
@@ -722,6 +758,28 @@ test('D691: the dot matrix keeps a full name that fits, and a long model key wra
   await expect(caption).toHaveText('Sonnet 5.5');
 });
 
+for (const peak of [false, true]) {
+  test(`#2087: the Usage chart fits the 116 pt lower area ${peak ? 'with' : 'without'} the peak band`, async ({ page }) => {
+    const data = usageSample();
+    if (peak) data.details.peaks = [{ rowId: data.projection.rows[0].id, startsAt: '2026-11-04T12:00:00Z', endsAt: '2026-11-04T13:00:00Z', status: 'confirmed' }];
+    const receive = await openUsage(page, data);
+    await page.locator('[data-role=te-page-key]').nth(1).click();
+    const lower = page.locator('.te-screen > .te-lower');
+    for (const locale of ['en', 'zh-CN']) {
+      expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+      for (const scope of [page.locator('[data-role=te-all]'), page.locator('[data-role=te-subscription]').first()]) {
+        await scope.click();
+        for (const range of [0, 1, 2]) {
+          await page.locator('[data-role=te-range-key]').nth(range).click();
+          await expect(page.locator('[data-role=te-usage-chart]')).toBeVisible();
+          const overflow = await lower.evaluate(node => [node.scrollHeight - node.clientHeight, node.scrollWidth - node.clientWidth,
+            Math.max(...[...node.querySelectorAll('.te-usage-slot > span')].map(label => label.getBoundingClientRect().bottom)) - node.getBoundingClientRect().bottom]);
+          expect(overflow.map(value => value <= 0), `${locale} range ${range}: ${overflow}`).toEqual([true, true, true]);
+        }
+      }
+    }
+  });
+}
 test('CKP-04 / CKP-07: a measured zero is a reading, and retained unassigned totals say their day', async ({ page }) => {
   const data = usageSample();
   const zero = { state: 'measured', tokens: 0, unit: 'total' };
@@ -748,5 +806,26 @@ test('CKP-04 / CKP-07: a measured zero is a reading, and retained unassigned tot
   expect(await receive('tick', { nowUnixMs: String(Date.parse('2026-11-05T12:30:00Z')), reason: 'deadline' })).toBe(true);
   await page.getByRole('button', { name: '7 days', exact: true }).click();
   await expect(rows.getByRole('row').filter({ hasText: 'codex' }).locator('[data-role=reading-number]')).toHaveText('8K');
-  await expect(chart.getByText('As of Nov 4, 2026', { exact: true })).toBeVisible();
+  await expect(chart.getByText('As of Nov 4', { exact: true })).toBeVisible();
 });
+
+// #2501 design review, item 5: kept figures with stale prices, and on a peak day, keep their whole date.
+for (const peak of [false, true]) {
+  test(`#2501: kept 7 and 30 day Usage with stale prices${peak ? ' and a peak day' : ''} shows its whole day and month`, async ({ page }) => {
+    const data = usageSample();
+    Object.assign(data.history.cost, { publicationStale: true,
+      daily: [bucket('2026-11-03', 'codex', 1_200_000_000), bucket('2026-11-04', 'codex', 55_600_000)] });
+    if (peak) data.details.peaks = [{ rowId: data.projection.rows[0].id, startsAt: '2026-11-04T12:00:00Z', endsAt: '2026-11-04T13:00:00Z', status: 'confirmed' }];
+    const receive = await openUsage(page, data);
+    await page.locator('[data-role=te-page-key]').nth(1).click();
+    expect(await receive('tick', { nowUnixMs: String(Date.parse('2026-11-05T12:00:00Z')), reason: 'deadline' })).toBe(true);
+    for (const lever of [1, 2]) {
+      await page.locator('[data-role=te-range-key]').nth(lever).click();
+      const date = page.locator('[data-role=te-usage-retained]');
+      await expect(date).toHaveText('As of Nov 4');
+      await expect(date).toHaveAttribute('title', 'As of Nov 4, 2026');
+      const [own, grey] = await Promise.all([date.boundingBox(), page.locator('[data-role=te-usage-chart] h2 small').boundingBox()]);
+      expect(own.x + own.width).toBeLessThanOrEqual(grey.x + grey.width + 0.5);
+    }
+  });
+}

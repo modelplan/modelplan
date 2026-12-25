@@ -140,8 +140,9 @@ func ProjectWithEvents(value rows.Projection, events *[]rows.ResetEvent, enabled
 	deadlines := len(sourceEnabled) > 7 && sourceEnabled[7] // Q1 windowDeadlinesV1 follows apiAccountsV1
 	display := len(sourceEnabled) > 8 && sourceEnabled[8]   // Q2 quotaDisplayV1 follows windowDeadlinesV1
 	refill := len(sourceEnabled) > 9 && sourceEnabled[9]
-	expiry := len(sourceEnabled) > 10 && sourceEnabled[10] // windowExpiryV1 follows widgetRefillV1
-	result := project(value, expose, members, today, api, deadlines, display, refill, expiry)
+	expiry := len(sourceEnabled) > 10 && sourceEnabled[10]     // windowExpiryV1 follows widgetRefillV1
+	localUsage := len(sourceEnabled) > 11 && sourceEnabled[11] // localUsageV1 follows windowExpiryV1
+	result := project(value, expose, members, today, api, deadlines, display, refill, expiry, localUsage)
 	if len(sourceEnabled) > 4 && sourceEnabled[4] {
 		forecasts := ProjectForecasts(value, func(string) bool { return true }, time.Now())
 		result.Forecasts = &forecasts
@@ -190,7 +191,7 @@ func ProjectResetEventLinks(events []rows.ResetEvent, enabled bool) []rows.Reset
 }
 
 func Project(value rows.Projection) RowsProjection {
-	return project(value, false, false, false, false, false, false, false, false)
+	return project(value, false, false, false, false, false, false, false, false, false)
 }
 
 // project removes the additive fields a client did not negotiate. Without apiAccountsV1 (D544) an API
@@ -199,9 +200,10 @@ func Project(value rows.Projection) RowsProjection {
 // per-wallet display deadlines and next-change instants are removed, for the same reason. Without
 // quotaDisplayV1 (Q2) the rows and accounts lose their display object. Without windowExpiryV1 a one-time grant
 // loses its expiry and reads as a window with no known reset, never as one that resets on that date.
-func project(value rows.Projection, expose, members, today, api, deadlines, display, refill, expiry bool) RowsProjection {
+// Without localUsageV1 a row loses its local usage state.
+func project(value rows.Projection, expose, members, today, api, deadlines, display, refill, expiry, localUsage bool) RowsProjection {
 	result := RowsProjection{RowsVersion: value.RowsVersion, Rows: append([]rows.Row{}, value.Rows...), RowsSummary: value.RowsSummary}
-	if expose && members && today && api && deadlines && display && refill && expiry {
+	if expose && members && today && api && deadlines && display && refill && expiry && localUsage {
 		return result
 	}
 	for i := range result.Rows {
@@ -210,6 +212,9 @@ func project(value rows.Projection, expose, members, today, api, deadlines, disp
 		}
 		if !display {
 			result.Rows[i].QuotaDisplay = nil
+		}
+		if !localUsage {
+			result.Rows[i].LocalUsage = ""
 		}
 		result.Rows[i].Accounts = append([]rows.Account{}, result.Rows[i].Accounts...)
 		for j := range result.Rows[i].Accounts {

@@ -1506,8 +1506,20 @@
         },
         {
           "opened": {
-            "within": "window:ModelPlan",
-            "match": "title^:7 days · daily"
+            "within": {
+              "within": "window:ModelPlan",
+              "match": "role:AXHeading"
+            },
+            "match": "title^:7 days"
+          }
+        },
+        {
+          "absent": {
+            "within": {
+              "within": "window:ModelPlan",
+              "match": "role:AXHeading"
+            },
+            "match": "value~: session"
           }
         }
       ],
@@ -1564,10 +1576,13 @@
         },
         {
           "absent": {
-            "within": "window:ModelPlan",
+            "within": {
+              "within": "window:ModelPlan",
+              "match": "role:AXHeading"
+            },
             "match": [
-              "title^:Projects",
-              "title^:7 days · daily"
+              "title^:7 days",
+              "value~: session"
             ]
           }
         }
@@ -1692,10 +1707,23 @@
           }
         },
         {
-          "opened": {
-            "within": "window:ModelPlan",
-            "match": "title^:Projects"
-          }
+          "anyOf": [
+            {
+              "opened": {
+                "within": {
+                  "within": "window:ModelPlan",
+                  "match": "role:AXHeading"
+                },
+                "match": "value~: session"
+              }
+            },
+            {
+              "opened": {
+                "within": "window:ModelPlan",
+                "match": "value:No projects recorded"
+              }
+            }
+          ]
         }
       ],
       "requirement": "D75 feature journeys",
