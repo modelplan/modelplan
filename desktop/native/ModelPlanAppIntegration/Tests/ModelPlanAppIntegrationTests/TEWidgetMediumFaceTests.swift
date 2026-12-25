@@ -39,12 +39,14 @@ import XCTest
         return try JSONDecoder().decode(WireSurface.self, from: JSONSerialization.data(withJSONObject: object))
     }
 
-    private func reading(_ id: String, left: Double = 34, now: Date) throws -> DockInstrumentReading {
+    private func reading(_ id: String, left: Double = 34, state: DockDataState = .fresh, usedPercent: Bool = false,
+                         now: Date) throws -> DockInstrumentReading {
         var input = DockInstrumentInput(id: id, name: id, windows: [
             DockQuotaWindowInput(id: "week", period: .week, label: "Week", remainingPercent: left,
                                  resetsAt: now.addingTimeInterval(86_400), durationSeconds: nil),
         ])
-        input.dataState = .fresh
+        input.dataState = state
+        input.showUsedPercent = usedPercent
         return try DockInstrumentProjection.evaluate(input, now: now)
     }
 
@@ -143,6 +145,7 @@ import XCTest
                         allowed.formUnion(chinese ? ["超额", words(row.detail) + "后恢复"] : ["Overage", "in " + words(row.detail)])
                     }
                     XCTAssertEqual(Set(picture.texts).subtracting(allowed), [], place)
+                    if row.kind == .rest { XCTAssertEqual(picture.texts, [words(row.value)], place) }
                 }
             }
         }
@@ -163,7 +166,7 @@ import XCTest
 
     /// The strings the widget reports as painted are the medium face's, a number together with its unit.
     func testTheWidgetReportsWhatTheMediumFacePaints() throws {
-        for (scene, expected) in [("nine", ["64%", "周", "+2", "其余"]), ("used_up", ["5.9天", "恢复"]), ("paid_use", ["0%", "超额", "5.9天后恢复"])] {
+        for (scene, expected) in [("nine", ["64%", "周", "+2"]), ("used_up", ["5.9天", "恢复"]), ("paid_use", ["0%", "超额", "5.9天后恢复"])] {
             let (surface, now) = try Self.widget(scene), view = DockInstrumentView(frame: .zero)
             defer { view.dispose() }
             try apply(surface, to: view, now: now, chinese: true)
@@ -172,12 +175,13 @@ import XCTest
             if let failure { throw failure }
             for text in expected { XCTAssertTrue(strings.contains(text), "\(scene): \(text) in \(strings)") }
             XCTAssertFalse(strings.contains("%"), scene)
+            XCTAssertFalse(strings.contains("其余"), "+N stands alone")
         }
     }
 
-    /// A run-out keeps its white number on black and gets a "!"; there is no inverted band. The pace tick stands under the
-    /// bar and never crosses it.
-    func testARunOutIsABadgeAndThePaceTickStandsUnderTheBar() throws {
+    /// A run-out keeps its white number on black and gets a "!"; there is no inverted band. The pace tick crosses the bar
+    /// with a dark gap on each side.
+    func testARunOutIsABadgeAndThePaceTickCrossesTheBar() throws {
         let (surface, now) = try Self.widget("normal")
         let face = try XCTUnwrap(try face(surface, now: now, chinese: false))
         XCTAssertTrue(surface.rows.contains { $0.mark == .inverted })
@@ -186,14 +190,60 @@ import XCTest
             XCTAssertEqual(picture.texts.contains("!"), row.mark == .inverted, row.name.en)
             XCTAssertEqual(picture.lines.first { $0.text == row.value.en }?.white, true, row.name.en)
             XCTAssertLessThan(picture.red(3, 30), 20, "\(row.name.en): the tile stays black beside the number")
+            let tick = 6 + 44 * CGFloat(needle)
             for cell in 0..<12 {
-                let level = picture.red(6 + CGFloat(cell) * 3.75 + 1, 43)
+                let x = 6 + CGFloat(cell) * 3.75 + 1
+                if abs(x - tick) < 2.5 { continue }
+                let level = picture.red(x, 43)
                 if cell < bar.lit { XCTAssertGreaterThan(level, 200, "\(row.name.en) cell \(cell)") }
                 else { XCTAssertLessThan(level, 90, "\(row.name.en) cell \(cell)") }
             }
-            let tick = 6 + 44 * CGFloat(needle)
-            XCTAssertGreaterThan(picture.red(tick, 48.5), 150, row.name.en)
-            XCTAssertLessThan(picture.red(tick, 45.7), 20, "\(row.name.en): a gap between the bar and the tick")
+            for y: CGFloat in [40.75, 43, 45.25] { XCTAssertGreaterThan(picture.red(tick, y), 150, "\(row.name.en) at \(y)") }
+            for side: CGFloat in [-1.25, 1.25] { XCTAssertLessThan(picture.red(tick + side, 43), 60, "\(row.name.en): the gap") }
+        }
+    }
+
+    /// `tile-peak`: the unlit cells are hatched, the lit ones are not, and nothing stands beside the bar.
+    func testAPeakHatchesTheUnlitCellsOnly() throws {
+        let (scene, now) = try Self.widget("normal")
+        let peaking = try Self.edited(scene) { rows in rows[0]["peak"] = true }
+        let id = peaking.rows[0].memberId, bar = try XCTUnwrap(peaking.rows[0].bar)
+        func brightest(_ picture: Picture, cell: Int) -> Int {
+            let left = 6 + CGFloat(cell) * 3.75
+            return stride(from: left + 0.5, to: left + 2.5, by: 0.5).flatMap { x in
+                stride(from: CGFloat(42), to: 44.5, by: 0.5).map { y in picture.red(x, y) }
+            }.max() ?? 0
+        }
+        let hatched = try picture(try XCTUnwrap(try face(peaking, now: now, chinese: false)), .subscription(id))
+        let plain = try picture(try XCTUnwrap(try face(scene, now: now, chinese: false)), .subscription(id))
+        XCTAssertLessThan(bar.lit, 12)
+        for cell in bar.lit..<12 {
+            XCTAssertGreaterThan(brightest(hatched, cell: cell), 100, "cell \(cell)")
+            XCTAssertLessThan(brightest(plain, cell: cell), 90, "cell \(cell)")
+        }
+        for x: CGFloat in [51, 52.5, 54] { XCTAssertLessThan(hatched.red(x, 43), 20, "nothing right of the bar") }
+    }
+
+    /// `tile-old` for a pay-as-you-go account: grey and "old", never today's spend.
+    func testAnOldPayAsYouGoTileSaysOldAndShowsNoSpendForToday() throws {
+        let (scene, now) = try Self.widget("eight")
+        let surface = try Self.edited(scene) { rows in
+            let wallet = try XCTUnwrap(rows.firstIndex { ($0["label"] as? [String: String])?["en"] == "Balance" })
+            rows[wallet]["label"] = ["en": "old", "zh": "旧"]
+            rows[wallet]["emphasis"] = "none"
+        }
+        let row = try XCTUnwrap(surface.rows.first { $0.label.en == "old" })
+        let readings = try readings(surface, now: now).map {
+            try $0.subscriptionID == row.memberId ? reading(row.memberId, state: .stale, now: now) : $0
+        }
+        for chinese in [true, false] {
+            let face = try XCTUnwrap(TEWidgetMediumFace(surface: surface, readings: readings, layout: layout(readings),
+                empty: .noSubscriptions, now: now, chinese: chinese, zaiMarkEnabled: true, paidToday: [row.memberId: "$1.20"]))
+            let picture = try picture(face, .subscription(row.memberId))
+            XCTAssertTrue(picture.texts.contains(chinese ? "旧" : "old"), "\(picture.texts)")
+            XCTAssertFalse(picture.texts.contains(chinese ? "今天" : "today"))
+            XCTAssertFalse(picture.texts.contains("$1.20"))
+            XCTAssertEqual(picture.lines.first { $0.text == row.value.en }?.white, false)
         }
     }
 
@@ -236,7 +286,7 @@ import XCTest
         }
         let twin = surface.rows[0].memberId, paid = surface.rows[1].memberId
         for chinese in [true, false] {
-            let face = try XCTUnwrap(try face(surface, now: now, chinese: chinese, planWords: [twin: "Max 20x"]))
+            let face = try XCTUnwrap(try face(surface, now: now, chinese: chinese, planWords: [twin: "Max 20x", paid: "Pro"]))
             let first = try picture(face, .subscription(twin), moment: .init(lamp: 1))
             assertLaidOut(first, "twin")
             XCTAssertTrue(first.texts.contains("Max 20x"))
@@ -246,6 +296,8 @@ import XCTest
             assertLaidOut(second, "paid use")
             XCTAssertTrue(second.texts.contains(chinese ? "超额" : "Overage"))
             XCTAssertTrue(second.texts.contains(chinese ? "29.9天后恢复" : "in 29.9d"))
+            XCTAssertTrue(second.texts.contains("Pro"), "a twin in paid use keeps its plan word")
+            XCTAssertLessThan(second.red(49, 43), 20, "no bar in paid use")
             XCTAssertLessThan(second.red(50, 6), 20, "no lamp without activity")
         }
     }
@@ -275,6 +327,8 @@ import XCTest
         XCTAssertFalse(made(surface, Array(readings.prefix(7))), "the engine counts two more")
         XCTAssertFalse(made(surface, readings + [try reading("another", now: now)]), "the engine counts one less")
         XCTAssertFalse(made(surface, [try reading("another", now: now)] + Array(readings.dropFirst())), "a tile without a row")
+        let used = try readings.map { try reading($0.subscriptionID, usedPercent: true, now: now) }
+        XCTAssertFalse(made(surface, used), "counted as used, the bar and the tick would disagree")
         let empty = try Self.widget("empty").0
         XCTAssertTrue(made(empty, []))
         XCTAssertFalse(made(empty, [], empty: .reading), "nothing to add while it still reads")
@@ -495,6 +549,28 @@ import XCTest
         try await until("the engine's tiles leave") { !view.teDrawsFinishedTilesForChecks }
     }
 
+    /// The path through the app for the scene "unreadable": both rows are stale with a kept reading, and the engine marks
+    /// both "?". Only the sign-in that expired asks the user.
+    func testAKeptReadingReachesTheWidgetThroughTheApp() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent("medium-kept-" + UUID().uuidString)
+            addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+            let (app, view) = try await Self.launched("unreadable", root: root, appearance: .day, language: language)
+            var failure: Error?
+            let strings = view.teStringsPaintedForChecks { do { _ = try Self.rendered(view) } catch { failure = error } }
+            if let failure { throw failure }
+            for id in ["0000000000000002", "0000000000000001"] {
+                let left = try XCTUnwrap(view.presentedReadingsForChecks[id]?.remainingPercent, id)
+                XCTAssertTrue(strings.contains("\(Int(left.rounded()))%"), "\(id): \(strings)")
+            }
+            XCTAssertEqual(strings.filter { $0 == "?" }.count, 1, "\(strings)")
+            XCTAssertEqual(strings.filter { $0 == (language == .english ? "old" : "旧") }.count, 1, "\(strings)")
+            XCTAssertFalse(strings.contains(language == .english ? "No data" : "读不到"), "\(strings)")
+            app.composition.dock.close()
+            await app.composition.stop()
+        }
+    }
+
     // MARK: The pictures
 
     /// Every state of size M that an engine scene holds. The names are the scenes' own (schema/app-cli/surfaces/scenes.json).
@@ -517,9 +593,9 @@ import XCTest
         }
     }
 
-    private static func captured(_ name: String, appearance: SettingsTheme, language: SettingsLanguage) async throws -> NSBitmapImageRep {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("medium-capture-" + UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+    /// The app with one scene's readings and its finished rows, once the widget draws them.
+    private static func launched(_ name: String, root: URL, appearance: SettingsTheme, language: SettingsLanguage) async throws
+        -> (EngineDockMenuApplication, DockInstrumentView) {
         let (rows, finished) = try live(name), shown = finished.widget.rows.filter { $0.kind == .subscription }.map(\.memberId)
         let hidden = rows.projection.rows.flatMap(\.accounts).compactMap(\.subscriptionRef).filter { !shown.contains($0) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
@@ -543,6 +619,13 @@ import XCTest
         while !ready(), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(10)) }
         // A picture of the widget's own face would show the wrong thing without a word.
         XCTAssertTrue(ready(), "\(name): the engine's rows never reached the widget")
+        return (app, view)
+    }
+
+    private static func captured(_ name: String, appearance: SettingsTheme, language: SettingsLanguage) async throws -> NSBitmapImageRep {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("medium-capture-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (app, view) = try await launched(name, root: root, appearance: appearance, language: language)
         let drawn = Result { try rendered(view, scale: 2) }
         app.composition.dock.close()
         await app.composition.stop()

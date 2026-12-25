@@ -30,10 +30,13 @@ import ModelPlanWire
     private let zaiMarkEnabled: Bool
 
     /// Nil when the rows do not describe exactly the tiles of `layout`: the readings and the engine's answer arrive one
-    /// after the other, and a widget never draws one tile of two states. The face then draws its own tiles.
+    /// after the other, and a widget never draws one tile of two states. The face then draws its own tiles. Nil too while
+    /// percentages count the share used: the engine's tick stays at the share of time left, so its bar would compare
+    /// unlike things.
     init?(surface: WireSurface, readings: [DockInstrumentReading], layout: TEWidgetLayout, empty: TEWidgetEmpty, now: Date,
           chinese: Bool, zaiMarkEnabled: Bool, retainedFailureReadAt: [String: Date] = [:], needsUserIDs: Set<String> = [],
           paidToday: [String: String] = [:], planWords: [String: String] = [:]) {
+        guard !readings.contains(where: \.clockShowsElapsed) else { return nil }
         let shown = readings.prefix(layout.tiles.count - (layout.hidden > 0 ? 1 : 0))
         var rows: [TEWidgetTiles.Tile: WireSurfaceRow] = [:]
         for reading in shown {
@@ -56,13 +59,14 @@ import ModelPlanWire
         self.zaiMarkEnabled = zaiMarkEnabled
         locals = Dictionary(uniqueKeysWithValues: shown.map { reading -> (String, Local) in
             let id = reading.subscriptionID, asks = needsUserIDs.contains(id)
-            var local = Local(name: reading.alias ?? reading.name, asks: asks, plan: planWords[id], paid: paidToday[id])
+            // An old reading says "old" over its grey number, not what was spent today.
+            let old = reading.dataState == .stale || reading.readoutDimmed
+            var local = Local(name: reading.alias ?? reading.name, asks: asks, plan: planWords[id], paid: old ? nil : paidToday[id])
             if let readAt = retainedFailureReadAt[id], let left = reading.remainingPercent {
-                let percent = reading.clockShowsElapsed ? 100 - left : left
-                let old = TEWidgetCaption.text(.stale, period: nil, chinese: chinese) ?? ""
+                let oldWord = TEWidgetCaption.text(.stale, period: nil, chinese: chinese) ?? ""
                 // With nothing to do the caption says when it was read (#2645).
-                local.kept = .init(percent: Int(percent.rounded()), lit: min(12, max(0, Int((percent / 100 * 12).rounded(.up)))),
-                                   caption: asks ? old : TEWidgetTime.lastRead(readAt, now: now, chinese: chinese))
+                local.kept = .init(percent: Int(left.rounded()), lit: min(12, max(0, Int((left / 100 * 12).rounded(.up)))),
+                                   caption: asks ? oldWord : TEWidgetTime.lastRead(readAt, now: now, chinese: chinese))
             }
             return (id, local)
         })
@@ -99,7 +103,8 @@ import ModelPlanWire
         var bar: (lit: Int, needle: Double?)?
         /// Under the number, where a tile has no bar.
         var foot: String?
-        /// Between the number and the bar: when the included quota of a tile in paid use comes back.
+        /// A tile in paid use has two lines in place of its bar: the word, then when the included quota comes back.
+        var word: String?
         var back: String?
     }
 
@@ -147,8 +152,10 @@ import ModelPlanWire
         }
         let time = TEWidgetReturnTime(valueZH: row.detail.zh, unitZH: "", valueEN: row.detail.en, unitEN: "", overage: true)
         if !words(row.detail).isEmpty, let back = time.paidUseLine(chinese: chinese) {
-            out.captions = [TEWidgetOverage.tileLabel(chinese: chinese)]
+            out.captions = [local.plan ?? ""]
+            out.word = TEWidgetOverage.tileLabel(chinese: chinese)
             out.back = back
+            out.bar = nil
         } else {
             out.captions = [local.plan ?? "", label]
         }
@@ -182,22 +189,10 @@ import ModelPlanWire
                    color: TEQuotaInk.muted, align: .center)
     }
 
+    /// "+N" alone; VoiceOver has the engine's whole sentence.
     private func drawRest(_ row: WireSurfaceRow, in rect: CGRect, _ ink: TEQuotaInk) {
-        let x = rect.minX + 6, y = rect.minY
-        ink.fitted(words(row.label), x: x, baseline: y + 16, width: 44, sizes: [10, 9, 8], color: TEQuotaInk.muted)
-        let used = ink.fitted(words(row.value), x: x, baseline: y + 36, width: 34, sizes: [19, 16, 14], color: TEQuotaInk.light, bold: true)
-        if row.mark == .inverted || row.mark == .warning { ink.badge("!", x: x + used + 2, baseline: y + 36) }
-        // "low 18%": the number is the part to read.
-        let detail = words(row.detail)
-        guard let gap = detail.lastIndex(of: " ") else {
-            ink.fitted(detail, x: x, baseline: y + 50, width: 46, sizes: [10, 9, 8], color: TEQuotaInk.muted)
-            return
-        }
-        let lead = String(detail[..<gap]), number = String(detail[detail.index(after: gap)...])
-        let sizes: [CGFloat] = [10, 9, 8]
-        let size = sizes.first { ink.width(detail, size: $0) <= 46 } ?? 8
-        let wide = ink.text(lead, x: x, baseline: y + 50, width: 46, size: size, color: TEQuotaInk.muted)
-        ink.fitted(number, x: x + wide + 2, baseline: y + 50, width: 44 - wide, sizes: [size, 8, 7], color: TEQuotaInk.light)
+        ink.text(words(row.value), x: rect.minX, baseline: rect.minY + 34, width: rect.width, size: 16,
+                 color: TEQuotaInk.light, bold: true, align: .center)
     }
 
     private func draw(_ row: WireSurfaceRow, local: Local, in rect: CGRect, moment: TEWidgetTiles.Moment, _ ink: TEQuotaInk) {
@@ -228,15 +223,15 @@ import ModelPlanWire
                                sizes: inPaidUse ? [16, 14] : [19, 17, 15, 13], color: color, ink)
             if let badge = content.badge { ink.badge(badge, x: x + 6 + width + 2, baseline: baseline) }
         }
-        if let back = content.back {
-            ink.fitted(back, x: x + 6, baseline: y + 42.5, width: 48, sizes: [8, 7], color: TEQuotaInk.muted)
+        if let word = content.word, let back = content.back {
+            ink.fitted(word, x: x + 6, baseline: y + 43, width: 48, sizes: [8, 7], color: TEQuotaInk.muted)
+            ink.fitted(back, x: x + 6, baseline: y + 51.5, width: 48, sizes: [8, 7], color: TEQuotaInk.muted)
         }
         if let word = content.foot { foot(word, in: rect, ink) }
         if let bar = content.bar {
-            ink.tileBar(lit: bar.lit, needle: bar.needle, fill: moment.fill,
-                        in: CGRect(x: x + 6, y: y + (inPaidUse ? 45 : 41), width: 44, height: 4), ink: color)
+            ink.tileBar(lit: bar.lit, needle: bar.needle, fill: moment.fill, peak: row.peak,
+                        in: CGRect(x: x + 6, y: y + 41.5, width: 44, height: 3), ink: color)
         }
-        if row.peak { ink.fill(CGRect(x: x + 52, y: y + 42, width: 2, height: 2), TEQuotaInk.muted) }
     }
 
     /// The number and its unit on one line, never wider than `room`. Returns their width.

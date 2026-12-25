@@ -1884,6 +1884,15 @@ struct DockHelpInteraction: Equatable {
                 }
             }
             let needsUserIDs = Set(next.presentationRows.values.filter(\.needsUser).map { $0.input.id })
+            // #2971: the engine marks "?" on a stale row whose last read failed, not only on a failed row, and leaves the
+            // number out of both. The medium face adds the kept number to whichever tile has that mark.
+            let keptReadAt = Dictionary(uniqueKeysWithValues: samples.compactMap { row -> (String, Date)? in
+                guard row.remainingPercent != nil, let presentation = next.presentationRows[row.subscriptionID],
+                      presentation.cardReadingState == .errorLastGood || presentation.cardReadingState == .stale,
+                      let observed = presentation.cardObservedAt(selectedWindowID: row.selectedWindowID)
+                else { return nil }
+                return (row.subscriptionID, observed)
+            })
             let paidToday = Dictionary(uniqueKeysWithValues: samples.compactMap { row in
                 next.presentationRows[row.subscriptionID]?.paidToday.map { (row.subscriptionID, $0) }
             })
@@ -1898,7 +1907,7 @@ struct DockHelpInteraction: Equatable {
             let medium = drawn.flatMap {
                 TEWidgetMediumFace(surface: $0, readings: samples, layout: layout, empty: empty, now: displayTime,
                                    chinese: oriented.language == .chinese, zaiMarkEnabled: view.zaiMarkEnabled,
-                                   retainedFailureReadAt: retainedFailureReadAt, needsUserIDs: needsUserIDs,
+                                   retainedFailureReadAt: keptReadAt, needsUserIDs: needsUserIDs,
                                    paidToday: paidToday.filter { !failed.contains($0.key) }, planWords: planWords)
             }
             try view.applyTEWidget(samples, layout: layout, dark: dark, locale: oriented.language.rawValue,

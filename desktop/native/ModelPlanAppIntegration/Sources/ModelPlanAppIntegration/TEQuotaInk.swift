@@ -21,6 +21,8 @@ import ModelPlanWire
     static let light = rgb(240, 240, 236)
     static let muted = rgb(149, 149, 146)
     static let unlit = rgb(60, 60, 58)
+    /// The black of a tile's screen, for the gap beside the pace tick.
+    static let glass = rgb(9, 9, 9)
     static let rule = rgb(34, 34, 33)
     static let usable = rgb(233, 233, 229)
     static let retained = rgb(106, 106, 102)
@@ -144,21 +146,41 @@ import ModelPlanWire
         return text(value, x: x, baseline: baseline, width: room, size: size, color: color, bold: bold, align: align, kern: kern)
     }
 
-    /// Twelve segments one point apart. The pace tick stands in a row of its own under them, in their ink, and never
-    /// crosses them. `fill` is the opacity of each lit segment while the bar fills after a reset.
-    func tileBar(lit: Int, needle: Double?, fill levels: [Double]? = nil, in rect: CGRect, ink: NSColor) {
+    /// Twelve segments one point apart. The pace tick crosses them, 1.5 pt above and below, in their ink and with a dark
+    /// gap on each side. `fill` is the opacity of each lit segment while the bar fills after a reset. During a peak the
+    /// unlit segments are hatched.
+    func tileBar(lit: Int, needle: Double?, fill levels: [Double]? = nil, peak: Bool = false, in rect: CGRect, ink: NSColor) {
         let gap: CGFloat = 1
         let cell = (rect.width - 11 * gap) / 12
         for index in 0..<12 {
             let segment = CGRect(x: rect.minX + CGFloat(index) * (cell + gap), y: rect.minY, width: cell, height: rect.height)
             fill(segment, levels == nil && index < lit ? ink : Self.unlit)
-            guard let levels, levels.indices.contains(index), levels[index] > 0 else { continue }
-            ink.withAlphaComponent(CGFloat(levels[index])).setFill()
-            segment.fill(using: .sourceOver)
+            let level = levels.flatMap { $0.indices.contains(index) ? $0[index] : nil } ?? 0
+            if level > 0 {
+                ink.withAlphaComponent(CGFloat(level)).setFill()
+                segment.fill(using: .sourceOver)
+            }
+            if peak, levels == nil ? index >= lit : level <= 0 { hatch(segment) }
         }
         guard let needle, needle.isFinite else { return }
-        let x = rect.minX + rect.width * CGFloat(min(1, max(0, needle))) - 0.75
-        fill(CGRect(x: min(max(x, rect.minX), rect.maxX - 1.5), y: rect.maxY + 1.5, width: 1.5, height: 4), ink)
+        let x = min(max(rect.minX + rect.width * CGFloat(min(1, max(0, needle))) - 0.75, rect.minX), rect.maxX - 1.5)
+        let tick = CGRect(x: x, y: rect.minY - 1.5, width: 1.5, height: rect.height + 3)
+        fill(tick.insetBy(dx: -1, dy: 0), Self.glass)
+        fill(tick, ink)
+    }
+
+    private func hatch(_ rect: CGRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        context.saveGState()
+        context.clip(to: rect)
+        context.setStrokeColor(Self.light.withAlphaComponent(0.7).cgColor)
+        context.setLineWidth(0.75)
+        for x in stride(from: rect.minX - rect.height, to: rect.maxX, by: 2) {
+            context.move(to: CGPoint(x: x, y: rect.maxY))
+            context.addLine(to: CGPoint(x: x + rect.height, y: rect.minY))
+        }
+        context.strokePath()
+        context.restoreGState()
     }
 
     func lamp(center: CGPoint, lit: Bool, dark: Bool) {
