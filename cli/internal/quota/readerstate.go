@@ -818,6 +818,14 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		return errors.New("reader consent changed")
 	}
 	publish := func() error {
+		// D943: before the state that says the login or grant changed, so no later read finds the old references.
+		// A read that succeeds says nothing of a change, so the account it names is compared with the one before.
+		otherAccount := e.Status == "ok" && previous.Metadata.AccountKey != "" && previous.Metadata.AccountKey != e.Metadata.AccountKey
+		if e.LoginChanged || e.GenerationChanged || otherAccount {
+			if err := forgetReadBeforeAccounts(p.Cache, rows.CanonicalTool(provider)); err != nil {
+				return err
+			}
+		}
 		if err := saveReaderState(p.Cache, s); err != nil {
 			return err
 		}

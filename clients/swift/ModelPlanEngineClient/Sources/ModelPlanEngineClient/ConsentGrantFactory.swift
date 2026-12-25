@@ -10,6 +10,11 @@ public protocol EngineConsentGrantIntent: Sendable {
     var denyIDs: [String] { get }
     var forgetIDs: [String] { get }
     var keychainIDs: [String] { get }
+    /// Issue #2984: save every tool the engine can admit; the receipt names the others.
+    var partial: Bool { get }
+}
+public extension EngineConsentGrantIntent {
+    var partial: Bool { false }
 }
 
 public enum EngineConsentGrantError: Error, Sendable, Equatable {
@@ -56,7 +61,8 @@ public enum EngineConsentGrantError: Error, Sendable, Equatable {
                 expectStoreEpoch: context.floor.storeEpoch, expectGeneration: context.floor.generation,
                 consentTextVersion: consent.envelope.data.consentTextVersion,
                 allow: allow, deny: deny, forget: forget,
-                keychain: Dictionary(uniqueKeysWithValues: keychain.map { ($0, .allow) }))
+                keychain: Dictionary(uniqueKeysWithValues: keychain.map { ($0, .allow) }),
+                partial: intent.partial ? true : nil)
         } catch { throw EngineConsentGrantError.invalidIntent }
     }
 }

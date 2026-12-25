@@ -45,6 +45,7 @@ type sub struct {
 	consent    rows.Consent // default allowed
 	unread     bool         // allowed, never read
 	never      bool         // every attempt failed: nothing was ever read
+	before     bool         // the engine's record says it was read on this Mac before, which keeps its place (D943)
 	ref        string
 	key        bool // read with a pasted API key
 }
@@ -146,6 +147,12 @@ func project(subs ...sub) rows.Projection {
 		}
 		input.Profiles = append(input.Profiles, profile)
 		input.Accounts = append(input.Accounts, account)
+		if s.before {
+			if input.Established == nil {
+				input.Established = map[string]rows.Established{}
+			}
+			input.Established[s.tool] = rows.Established{SubscriptionRefs: []string{ref}, ReadAt: map[string]time.Time{ref: *observed}}
+		}
 	}
 	return rows.Build(input)
 }
@@ -259,7 +266,7 @@ func TestAKeptReadingAfterATimeoutIsNotCalledCalm(t *testing.T) {
 		windows: []rows.WindowInput{five(75, 4*hour), week(55, 5*day)}}
 	broken := claudeOK
 	broken.failed = string(rows.CodeNetwork)
-	const cannot, early = "Nothing can be read right now", "Too early to tell if it lasts"
+	const cannot, early = "Nothing can be read now", "Too early to tell if it lasts"
 	for _, c := range []struct {
 		name, en, note string
 		subs           []sub
@@ -273,9 +280,8 @@ func TestAKeptReadingAfterATimeoutIsNotCalledCalm(t *testing.T) {
 	} {
 		p := project(c.subs...)
 		got := at(p, now).Glance
-		waits := slices.ContainsFunc(c.subs, func(s sub) bool { return s.consent == rows.ConsentUnset })
-		if waits != slices.ContainsFunc(got.Rows, func(r wire.SurfaceRow) bool { return r.RowID == "codex" }) {
-			t.Fatalf("%s: the fixture does not list the waiting one: %+v", c.name, got.Rows)
+		if slices.ContainsFunc(got.Rows, func(r wire.SurfaceRow) bool { return r.RowID == "codex" }) {
+			t.Fatalf("%s: a tool without permission is only in Settings (D943): %+v", c.name, got.Rows)
 		}
 		zcode := slices.IndexFunc(got.Rows, func(r wire.SurfaceRow) bool { return r.RowID == "zai" })
 		if zcode < 0 || got.Rows[zcode].Plan.EN != "failed 10:19" {
@@ -327,7 +333,8 @@ func TestD826EveryRowHasOneMarkOfItsForm(t *testing.T) {
 			if row.Mark == wire.SurfaceMarkWarning {
 				t.Errorf("%s: the widget wrote \"!\" on %s", s.Name, row.Name.EN)
 			}
-			if row.Mark == wire.SurfaceMarkQuestion && (row.Value != rows.Text{} || row.Bar != nil || row.RunningUntil != nil) {
+			// tile-failed-must-act-no-reading of the widget table: where no reading still holds, a dash stands under the "?".
+			if row.Mark == wire.SurfaceMarkQuestion && (row.Value != rows.Text{} && row.Value != same("—") || row.Bar != nil || row.RunningUntil != nil) {
 				t.Errorf("%s: a failed tile shows more than \"?\": %+v", s.Name, row)
 			}
 		}
@@ -358,7 +365,7 @@ func TestConclusionFollowsTheFrozenOrder(t *testing.T) {
 		{"nothing changes", "现在还看不出会不会提前用完", "", []sub{claudeOK, gravity}},
 		{"only a wallet is left", "额度都用完了 · 按量可用：DeepSeek API", "最早恢复的是 Cursor：12天22时后", []sub{spent("cursor", month(0, 310*hour)), wallet}},
 		{"nothing usable, back after the range", "Cursor 12月28日 08:30 恢复", "", []sub{spent("cursor", month(0, 310*hour)), spent("codex", week(0, 340*hour))}},
-		{"waiting", "还没读 · Codex 等你同意", "点它那一行看要读什么", []sub{{tool: "codex", consent: rows.ConsentUnset}}},
+		{"a first run, no permission given yet", "还没读 · Codex 等你同意", "点它那一行看要读什么", []sub{{tool: "codex", consent: rows.ConsentUnset}}},
 		{"one granted, its first read running", "正在读取额度…", "读取服务重启时会自动重试", []sub{{tool: "codex", unread: true}, {tool: "zai", consent: rows.ConsentUnset}}},
 	} {
 		got := at(project(c.subs...), now).Glance
@@ -749,7 +756,7 @@ func TestPreferencesChooseAndNameTheRows(t *testing.T) {
 		{"a good reading now counts as seen", "Claude Code,Codex,Antigravity", p, func(p *wire.SurfacesQueryParams) { p.Seen = &[]string{} }},
 		{"a first read beside a subscription has no slot (D76)", "Codex", project(codexOK, sub{tool: "claude", unread: true}), func(*wire.SurfacesQueryParams) {}},
 		{"a refused tool is not listed", "Codex", project(codexOK, sub{tool: "claude", consent: rows.ConsentDenied}), func(*wire.SurfacesQueryParams) {}},
-		{"a found sign-in waits beside the others", "Claude Code,Codex", project(codexOK, sub{tool: "claude", consent: rows.ConsentUnset}), func(*wire.SurfacesQueryParams) {}},
+		{"a tool without permission is in Settings only (D943)", "Codex", project(codexOK, sub{tool: "claude", consent: rows.ConsentUnset}), func(*wire.SurfacesQueryParams) {}},
 	} {
 		if got := list(at(c.in, now, func(in *Input) { c.change(&in.Params) })); got != c.want {
 			t.Errorf("%s: %s, want %s", c.name, got, c.want)
@@ -859,9 +866,10 @@ func TestP234WidgetAndGlanceWords(t *testing.T) {
 		t.Errorf("glance payg: %+v", row)
 	}
 
-	// #2088: the words before a grant and without a subscription.
-	if row := widget(sub{tool: "codex", consent: rows.ConsentUnset}); row.Label != text("待同意", "Allow?") || row.LabelLong != row.Label {
-		t.Errorf("consent tile: %+v", row)
+	// #2088: the words before a grant and without a subscription. tile-no-consent of the widget table (D943): a tool that
+	// waits for permission has no cell, so the add tile is all there is.
+	if tiles := at(project(sub{tool: "codex", consent: rows.ConsentUnset}), now).Widget.Rows; len(tiles) != 1 || tiles[0].Kind != wire.SurfaceRowAdd {
+		t.Errorf("a tool without permission: %+v", tiles)
 	}
 	if row := at(project(), now).Widget.Rows[0]; row.Kind != wire.SurfaceRowAdd || row.Label != text("接入", "Add") || row.LabelLong != row.Label {
 		t.Errorf("add tile: %+v", row)
@@ -1060,5 +1068,29 @@ func TestAnExpiredRowIsSpokenAsOutOfDate(t *testing.T) {
 		if len(c.list) == 0 || c.list[0].Spoken != c.want {
 			t.Errorf("%s rows = %+v, want the first spoken %+v", name, c.list, c.want)
 		}
+	}
+}
+
+// consent-first-run of the Glance state table: while no tool is allowed, the sign-ins that were found have a row that
+// waits for permission. The widget has no tile for them, and in every other state they are in Settings only (D943).
+func TestTheFirstRunListsTheSignInsThatWaitForPermission(t *testing.T) {
+	unset := func(tool string) sub { return sub{tool: tool, consent: rows.ConsentUnset} }
+	first := at(project(unset("codex"), unset("zai"), sub{tool: "claude", consent: rows.ConsentDenied}), now)
+	ids := []string{}
+	for _, row := range first.Glance.Rows {
+		ids = append(ids, row.MemberID)
+		if row.Plan != text("等你同意 · 在完整面板里看要读什么", "waiting for consent · open the Deck to see what is read") || row.Value != text("还没读", "not read yet") {
+			t.Errorf("waiting row: %+v", row)
+		}
+	}
+	if want := []string{"consent:codex", "consent:zai"}; !slices.Equal(ids, want) || first.Glance.State != wire.SurfaceConsent {
+		t.Errorf("Glance: %v %s, want %v: the refused tool has no row", ids, first.Glance.State, want)
+	}
+	if rows := first.Widget.Rows; first.Widget.State != wire.SurfaceEmpty || len(rows) != 1 || rows[0].Kind != wire.SurfaceRowAdd {
+		t.Errorf("widget: %s %+v", first.Widget.State, rows)
+	}
+	allowed := at(project(unset("codex"), claudeOK), now).Glance.Rows
+	if len(allowed) != 1 || allowed[0].RowID != "claude" {
+		t.Errorf("once a tool is allowed, the others have no row: %+v", allowed)
 	}
 }

@@ -8141,7 +8141,7 @@
                 "nextChangeAt": "2026-11-04T12:05:00Z",
                 "quotaDisplay": [
                   {
-                    "state": "failed",
+                    "state": "stale",
                     "available": false,
                     "payAsYouGo": false,
                     "readingUsable": false,
@@ -8157,7 +8157,7 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "failed"
+                        "state": "stale"
                       }
                     ],
                     "availabilityNotice": {
@@ -8170,15 +8170,13 @@
                   },
                   {
                     "from": "2026-11-04T12:05:00Z",
-                    "state": "failed",
+                    "state": "none",
                     "available": false,
                     "payAsYouGo": false,
                     "readingUsable": false,
                     "order": "000000000000000000.00",
                     "cells": [
-                      {
-                        "windowId": "session:18000:main:main"
-                      },
+                      {},
                       {}
                     ],
                     "windows": [],

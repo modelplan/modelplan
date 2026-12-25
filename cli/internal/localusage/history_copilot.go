@@ -30,6 +30,10 @@ type copilotRecord struct {
 	Watermarks map[string]int64 `json:"watermarks,omitempty"`
 }
 
+// copilotResidual marks recovered credits that no call accounts for. Such an
+// entry carries a cost and a placeholder zero total, not a token observation.
+const copilotResidual = "residual"
+
 func (c copilotRecord) keyed(a HistoryAccess) *copilotRecord {
 	key := func(domain, raw string) string {
 		if raw == "" || len(raw) > 256 {
@@ -539,7 +543,7 @@ func copilotSnapshots(list []copilotSnapshot, session string, calls map[string][
 			continue
 		}
 		n, zero := b.left-prior, int64(0)
-		out = append(out, historyStored{At: b.at, Model: "unknown", HistoryCounts: HistoryCounts{Total: &zero}, Copilot: &copilotRecord{Credits: &n}})
+		out = append(out, historyStored{At: b.at, Model: "unknown", HistoryCounts: HistoryCounts{Total: &zero}, Copilot: &copilotRecord{Kind: copilotResidual, Credits: &n}})
 		prior = b.left
 	}
 	return out

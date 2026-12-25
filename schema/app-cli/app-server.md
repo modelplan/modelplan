@@ -260,6 +260,12 @@ type ConsentGrantParams struct {
 	Deny             []string          `json:"deny"`               // revoke; always accepted for known or retired scopes
 	Forget           []string          `json:"forget,omitempty"`   // revoke, and erase history and identity records
 	Keychain         map[string]string `json:"keychain,omitempty"` // scope -> "allow" | "deny"
+	Partial          bool              `json:"partial,omitempty"`  // requires partialGrantV1; see "Partial grants"
+}
+
+type ConsentRefusal struct { // one tool a partial grant did not save
+	Tool   string `json:"tool"`
+	Reason string `json:"reason"` // "unknown_tool" | "unknown_scope" | "reader_unavailable" | "policy_pending" | "keychain_not_supported"
 }
 
 type ConsentReceipt struct {
@@ -268,6 +274,7 @@ type ConsentReceipt struct {
 	CommittedGeneration *uint64  `json:"committedGeneration"` // set whenever Committed, also on cleanup_pending
 	CleanupPending      []string `json:"cleanupPending,omitempty"`
 	Code                string   `json:"code"` // "ok" | "cleanup_pending" | "stale_generation" | "stale_consent_text" | "rejected"
+	Refused             []ConsentRefusal `json:"refused,omitempty"` // only for a partial grant
 }
 
 type CredentialRequest struct { // server -> app
@@ -383,6 +390,15 @@ public protocol CredentialAgent: Sendable {
 | -32099 | `internal` | Sanitized. Details only in `diagnostics/get` |
 
 A committed `consent/grant` always returns a result with a `ConsentReceipt`, `cleanup_pending` included. It never returns an error.
+
+### Partial grants
+
+Without `partial`, one allowed scope that cannot be admitted refuses the whole grant with `consent_rejected`. An engine that advertises `partialGrantV1` accepts `partial: true` and then saves every other choice:
+
+- The unit is the tool. When one allowed scope of a tool cannot be admitted, none of the grant's allowed scopes of that tool is recorded, nor their Keychain choices, and no credential is requested for it. Its earlier decisions stay as they were, a refusal included.
+- `refused` names each such tool once with its reason. `deny` and `forget` always apply.
+- With nothing left to save, the reply is a receipt with `committed: false` and code `rejected`. The store and its generation do not change.
+- A stale epoch, generation or consent text, readers off, and a malformed request, which includes an extension scope named with other scopes, still refuse the whole grant.
 
 ## Invariants (tested)
 

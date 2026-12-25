@@ -21,6 +21,8 @@ func tableScenes() []scene {
 	gone := func(tool string, code rows.Code) sub {
 		return failed(sub{tool: tool, windows: []rows.WindowInput{five(62, -hour), week(71, -hour)}}, code, 3*day)
 	}
+	// lost: as gone, and the engine's record of it keeps its place when the user must act.
+	lost := func(tool string, code rows.Code) sub { s := gone(tool, code); s.before = true; return s }
 	unreadable := func(tool string, code rows.Code) sub { return sub{tool: tool, never: true, failed: string(code)} }
 	noReturn := func(w rows.WindowInput) rows.WindowInput { w.ResetsAt = nil; return w }
 	paid := five(0, 2*hour)
@@ -50,8 +52,9 @@ func tableScenes() []scene {
 		{Name: "failed_kept", input: []sub{failed(lasting("codex"), rows.CodeTimeout, read0920), lasting("claude")}},
 		{Name: "all_kept", input: []sub{failed(lasting("codex"), rows.CodeNetwork, read0920), failed(lasting("claude"), rows.CodeNetwork, read0920)}},
 		{Name: "sign_in_lost", input: []sub{gone("codex", rows.CodeLoginExpired), lasting("claude")}},
-		{Name: "causes", input: []sub{unreadable("zai", rows.CodeNetwork), unreadable("codex", rows.CodeLoginExpired),
-			unreadable("claude", rows.CodeHTTP403), unreadable("cursor", rows.CodeKeychainDenied)}},
+		// Each account was last read on its own day, which its "?" row names (#2990).
+		{Name: "causes", input: []sub{lost("zai", rows.CodeNetwork), lost("codex", rows.CodeLoginExpired),
+			aged(lost("claude", rows.CodeHTTP403), 4*day), aged(lost("cursor", rows.CodeKeychainDenied), 5*day)}},
 		{Name: "never_read", input: []sub{unreadable("codex", rows.CodeNetwork), lasting("claude")}},
 		{Name: "no_information", input: []sub{gone("codex", rows.CodeTimeout), lasting("claude")}},
 		{Name: "nothing_to_show", input: []sub{gone("codex", rows.CodeTimeout)}},

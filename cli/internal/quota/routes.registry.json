@@ -891,6 +891,7 @@
           }
         ]
       },
+      "adapter": "codex",
       "reader": "codex",
       "scope": "codex.runtime_usage",
       "additionalPermissions": ["codex.account_usage.saved_login"],
@@ -899,7 +900,7 @@
       "ours": [
         {
           "path": "cli/internal/quota/codexaccount.go",
-          "lines": "781-1120",
+          "lines": "857-1197",
           "covers": "refreshCodexAccount: the source selection"
         }
       ],
@@ -1018,6 +1019,7 @@
           }
         ]
       },
+      "adapter": "codex",
       "reader": "codex",
       "scope": "codex.runtime_usage",
       "status": "unmigrated",

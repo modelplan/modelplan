@@ -235,14 +235,15 @@ final class SubscriptionRowModelTests: XCTestCase {
     }
 
     /// G3 owner report 2026-11-26: Antigravity reads the running app's language server, never Node.js, so its
-    /// runtime_missing says the app is not open, and the row's button opens Antigravity (row and card).
+    /// runtime_missing says to open the app (row and card).
     func testAntigravityRuntimeMissingSaysTheAppIsNotRunningNotNodeJS() {
         let row = ReaderCauseTable.rowEntry(code: "runtime_missing", tool: "antigravity", toolName: "Antigravity")
         let card = ReaderCauseTable.entry(code: "runtime_missing", tool: "antigravity", toolName: "Antigravity")
-        XCTAssertEqual(row?.reason, SettingsText("Antigravity is not running, or its local service was not found", "没有检测到运行中的 Antigravity"))
+        XCTAssertEqual(row?.reason, SettingsText("Open Antigravity to read the quota", "打开 Antigravity 后读取额度"))
         XCTAssertEqual(card?.reason, row?.reason)
         XCTAssertEqual(row?.target, .openTool)
-        XCTAssertEqual(card?.action, SettingsText("Open or restart Antigravity, then refresh", "打开或重启 Antigravity 后刷新"))
+        XCTAssertEqual(card?.action, SettingsText("Open Antigravity", "打开 Antigravity"))
+        XCTAssertEqual(row?.isInformational, true, "D943: a closed app is no error and needs no attention")
         for text in [row?.reason, row?.action, card?.reason, card?.action].compactMap({ $0 }) {
             XCTAssertFalse(text.english.contains("Node") || text.chinese.contains("Node") || text.chinese.contains("运行环境"))
         }

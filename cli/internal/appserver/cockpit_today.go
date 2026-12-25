@@ -5,6 +5,7 @@ import (
 	"regexp"
 
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/snapshot"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 )
@@ -58,7 +59,17 @@ func CockpitTodayTotals(accounts []quota.Account, view speed.PerfView) []Cockpit
 			continue
 		}
 		item := CockpitToday{SubscriptionRef: c.ref, Source: total.Source, TotalTokens: total.Sums.TotalTokens, OutputTokens: total.Sums.ObservedOutputTokens, BindingBasis: "source-wide-current-binding"}
-		if total.Sums.EligibleRequests >= speed.MinSamples && total.Sums.GenMs > 0 && total.Sums.EligibleOutputTokens >= 0 {
+		if own, off := view.OffEndpointToday(total.Source, c.ref); off {
+			// Part of the source's day ran on another endpoint, or nothing says where. Only the sessions filed
+			// under the account are its own; the source's rate mixes both, so there is none.
+			if own.Total <= 0 && own.Output <= 0 {
+				continue
+			}
+			item.TotalTokens, item.OutputTokens, item.BindingBasis = nil, own.Output, string(rows.TodaySessionBinding)
+			if own.Complete {
+				item.TotalTokens = &own.Total
+			}
+		} else if total.Sums.EligibleRequests >= speed.MinSamples && total.Sums.GenMs > 0 && total.Sums.EligibleOutputTokens >= 0 {
 			rate := float64(total.Sums.EligibleOutputTokens) * 1000 / float64(total.Sums.GenMs)
 			item.GenerationTPS = &rate
 		}

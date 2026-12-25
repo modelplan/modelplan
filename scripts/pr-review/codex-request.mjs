@@ -52,10 +52,12 @@ async function one(n, triggerSha = "") {
   const connectorScope = connectorReviewScope(localScope, files);
   const highRisk = autoReview && highRiskLabel(pr.labels);
   const items = feed(comments, reviews);
-  const syncCandidate = (highRisk || connectorScope) && dataSyncRunId(pr);
+  // #3183: the merge gate decides a data mirror by comparing it with the published release; a review could not open it.
+  if (connectorScope && dataSyncRunId(pr)) return say(`#${n}: a data mirror, judged by the gate's byte comparison; no review is asked`);
+  const syncCandidate = highRisk && dataSyncRunId(pr);
   // A bot-opened, labelled PR is eligible only through the same admission proof as the merge gate.
   const admittedDataSync = !!syncCandidate &&
-    !dataSyncProblem({ pr, files, items, sync: await readDataSyncEvidence(gh, pr), requireVerdict: !connectorScope });
+    !dataSyncProblem({ pr, files, items, sync: await readDataSyncEvidence(gh, pr), requireVerdict: true });
   if (syncCandidate && !admittedDataSync) return say(`#${n}: waiting for data-sync admission and its local review`);
   if (autoReview) {
     const resolved = await closeOutdatedCodexThreads({ gh, repo, pr, comments, admittedDataSync });

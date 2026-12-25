@@ -84,6 +84,9 @@ func (s PerfSession) SessionBindingReason() BindingReason {
 	if s.BindingReason != "" {
 		return s.BindingReason
 	}
+	if s.Endpoint != ClaudeEndpointUnknown {
+		return "" // unbound by its endpoint, not by the account; no published reason names that
+	}
 	if s.SubscriptionRef == "" {
 		return SignedOutAtRead
 	}
@@ -122,7 +125,12 @@ func (l *PerfLedger) bindSession(s *PerfSession, at time.Time, first, unattribut
 	if decision.State == BindingBound {
 		return
 	}
-	s.Unbound = true
+	l.unbind(s)
+}
+
+// unbind files a session, and its live record, under no account for good.
+func (l *PerfLedger) unbind(s *PerfSession) {
+	s.SubscriptionRef, s.Unbound = "", true
 	for i := range l.Live {
 		if r := &l.Live[i]; r.Key == s.Key && r.Source == s.Source && sameEpoch(r.GrantEpoch, s.GrantEpoch) {
 			r.SubscriptionRef = ""
