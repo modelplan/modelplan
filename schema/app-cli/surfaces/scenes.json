@@ -14300,6 +14300,14 @@
                         "en": "Updates after the next successful read.",
                         "zh": "下次成功读取后更新"
                       }
+                    },
+                    "headline": {
+                      "windowId": "monthly:2592000:mcp:main",
+                      "state": "stale",
+                      "text": {
+                        "en": "MCP was 5%",
+                        "zh": "MCP上次剩 5%"
+                      }
                     }
                   },
                   {

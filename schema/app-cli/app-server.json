@@ -5400,6 +5400,9 @@
           "format": "date-time",
           "type": "string"
         },
+        "headline": {
+          "$ref": "#/$defs/QuotaHeadline"
+        },
         "limitingWindowId": {
           "type": "string"
         },
@@ -5443,6 +5446,35 @@
         "order",
         "cells",
         "windows"
+      ],
+      "type": "object"
+    },
+    "QuotaHeadline": {
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "enum": [
+            "consent",
+            "failed",
+            "stale",
+            "used_up",
+            "runs_out",
+            "normal",
+            "none"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "$ref": "#/$defs/Text"
+        },
+        "windowId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "windowId",
+        "state",
+        "text"
       ],
       "type": "object"
     },

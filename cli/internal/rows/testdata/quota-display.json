@@ -7744,6 +7744,14 @@
        "en": "Updates after the next successful read.",
        "zh": "下次成功读取后更新"
       }
+     },
+     "headline": {
+      "windowId": "m",
+      "state": "stale",
+      "text": {
+       "en": " was 20%",
+       "zh": "上次剩 20%"
+      }
      }
     },
     {
