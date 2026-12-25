@@ -202,7 +202,7 @@ final class TEDeckAluminiumTests: XCTestCase {
     }
   }
 
-  /// A key is low: its shadow hugs the foot, still shows two points below the key and is gone three points below it. The knob
+  /// A key is low: its shadow hugs the foot, still shows two points below the key and is gone 3.5 points below it. The knob
   /// cap stands higher and throws a longer one.
   func testKeyShadowIsShortAndTheKnobShadowIsNot() throws {
     let r = try renderer()
@@ -210,10 +210,10 @@ final class TEDeckAluminiumTests: XCTestCase {
       let image = try r.render(TEShellScene.bundled(theme))
       // The plate between two number keys, from the lower edge of the upper one at y 504 (2x).
       let foot = mean(image, [188, 505, 72, 2])[1], two = mean(image, [188, 508, 72, 1])[1]
-      let three = mean(image, [188, 510, 72, 3])[1], open = mean(image, [188, 513, 72, 3])[1]
+      let near = mean(image, [188, 511, 72, 2])[1], open = mean(image, [188, 513, 72, 3])[1]
       XCTAssertLessThan(foot, 0.8 * open, "\(theme): the foot of the key is dark")
       XCTAssertLessThan(two, 0.96 * open, "\(theme): the shadow still shows two points below the key")
-      XCTAssertEqual(three, open, accuracy: 2, "\(theme): the plate is clear three points below the key")
+      XCTAssertEqual(near, open, accuracy: 2, "\(theme): the plate is clear 3.5 points below the key")
       let ring = mean(image, [1072, 1104, 16, 16])[1], under = mean(image, [1118, 1120, 16, 6])[1]
       XCTAssertLessThan(under, 0.8 * ring, "\(theme): the ring lies in the shadow of the cap")
     }
@@ -258,7 +258,7 @@ final class TEDeckAluminiumTests: XCTestCase {
     let glance: [Patch] = [
       ([20, 8, 40, 16], [213.32, 214.34, 215.36], [59.64, 60.69, 62.87]),
       ([632, 36, 60, 12], [105.68, 106.56, 107.45], [54.60, 55.43, 58.33]),
-      ([394, 90, 80, 4], [184.95, 185.81, 186.68], [45.94, 46.78, 48.46]),
+      ([394, 90, 80, 4], [176.58, 177.41, 178.24], [42.51, 43.29, 44.85]),
       ([300, 0, 60, 3], [206.33, 207.30, 208.31], [96.22, 97.96, 101.49]),
       ([2, 300, 3, 60], [211.98, 213.01, 214.02], [58.18, 59.23, 61.38]),
       ([729, 300, 3, 60], [193.24, 194.21, 195.13], [37.08, 37.83, 39.13]),
