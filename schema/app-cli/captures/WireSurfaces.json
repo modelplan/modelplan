@@ -28,6 +28,23 @@
       "en": "Weekly",
       "zh": "周"
     },
+    "noteDrops": true,
+    "subject": {
+      "memberId": "0123456789abcdef",
+      "name": {
+        "en": "Weekly",
+        "zh": "周"
+      },
+      "rest": {
+        "en": "Weekly",
+        "zh": "周"
+      },
+      "mark": "warning",
+      "spoken": {
+        "en": "Weekly",
+        "zh": "周"
+      }
+    },
     "rows": [
       {
         "kind": "subscription",
@@ -147,7 +164,18 @@
           ],
           "announced": [
             "2026-10-29T12:00:00Z"
+          ],
+          "peaks": [
+            {
+              "from": "2026-10-29T12:00:00Z",
+              "until": "2026-10-29T12:00:00Z",
+              "tentative": true
+            }
           ]
+        },
+        "tooltip": {
+          "en": "Weekly",
+          "zh": "周"
         }
       }
     ],
@@ -202,6 +230,10 @@
           "bar": {
             "lit": 7,
             "needle": 0.5
+          },
+          "tooltip": {
+            "en": "Weekly",
+            "zh": "周"
           }
         }
       ],
@@ -252,11 +284,22 @@
           ],
           "announced": [
             "2026-10-29T12:00:00Z"
+          ],
+          "peaks": [
+            {
+              "from": "2026-10-29T12:00:00Z",
+              "until": "2026-10-29T12:00:00Z",
+              "tentative": true
+            }
           ]
         }
       }
     ],
     "lanesRest": {
+      "en": "Weekly",
+      "zh": "周"
+    },
+    "peakLegend": {
       "en": "Weekly",
       "zh": "周"
     }
@@ -290,6 +333,23 @@
       "en": "Weekly",
       "zh": "周"
     },
+    "noteDrops": true,
+    "subject": {
+      "memberId": "0123456789abcdef",
+      "name": {
+        "en": "Weekly",
+        "zh": "周"
+      },
+      "rest": {
+        "en": "Weekly",
+        "zh": "周"
+      },
+      "mark": "warning",
+      "spoken": {
+        "en": "Weekly",
+        "zh": "周"
+      }
+    },
     "rows": [
       {
         "kind": "subscription",
@@ -409,7 +469,18 @@
           ],
           "announced": [
             "2026-10-29T12:00:00Z"
+          ],
+          "peaks": [
+            {
+              "from": "2026-10-29T12:00:00Z",
+              "until": "2026-10-29T12:00:00Z",
+              "tentative": true
+            }
           ]
+        },
+        "tooltip": {
+          "en": "Weekly",
+          "zh": "周"
         }
       }
     ],
@@ -464,6 +535,10 @@
           "bar": {
             "lit": 7,
             "needle": 0.5
+          },
+          "tooltip": {
+            "en": "Weekly",
+            "zh": "周"
           }
         }
       ],
@@ -514,11 +589,22 @@
           ],
           "announced": [
             "2026-10-29T12:00:00Z"
+          ],
+          "peaks": [
+            {
+              "from": "2026-10-29T12:00:00Z",
+              "until": "2026-10-29T12:00:00Z",
+              "tentative": true
+            }
           ]
         }
       }
     ],
     "lanesRest": {
+      "en": "Weekly",
+      "zh": "周"
+    },
+    "peakLegend": {
       "en": "Weekly",
       "zh": "周"
     }

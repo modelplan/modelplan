@@ -17,16 +17,21 @@ struct TEGlanceAlerts: Equatable {
         let message: String
         let time: String
     }
-    /// The screen holds four.
+    /// The screen holds four lines. With more alerts the last one says how many are left.
     static let most = 4
 
     let rows: [Row]
-    /// The unread records behind the list, also those without a line of their own.
+    /// The unread records behind the list, also those that `more` counts.
     let ids: [String]
     let update: UUID?
     let chinese: Bool
 
     var count: Int { ids.count + (update == nil ? 0 : 1) }
+    /// The alerts without a line of their own; with the rows they add up to the heading.
+    var more: String? {
+        let left = count - rows.count
+        return left <= 0 ? nil : chinese ? "另外 \(left) 条" : "+\(left) more"
+    }
     var heading: String {
         if count == 0 { return chinese ? "没有未读提醒" : "No unread alerts" }
         return chinese ? "\(count) 条未读提醒" : count == 1 ? "1 unread alert" : "\(count) unread alerts"
@@ -36,6 +41,9 @@ struct TEGlanceAlerts: Equatable {
         if count == 0 { return chinese ? "再按「提醒」收起" : "press Alerts again to close" }
         return chinese ? "再按「提醒」= 全部已读" : "press Alerts again = all read"
     }
+
+    /// What a row says of a window without a current reading: no old number.
+    static func unreadable(chinese: Bool) -> String { chinese ? "现在读不到" : "can't read now" }
 
     init(rows: [Row], ids: [String], update: UUID?, chinese: Bool) {
         self.rows = rows
@@ -62,14 +70,18 @@ struct TEGlanceAlerts: Equatable {
             let said = Self.say(record, input: input, runOut: runOuts[record.subscriptionRef]?[record.windowId], now: now, chinese: chinese)
             rows.append(Row(id: record.id, memberID: record.subscriptionRef, name: name, message: said.message, time: said.time))
         }
-        self.init(rows: Array(rows.prefix(Self.most)), ids: unread.map(\.id), update: offer, chinese: chinese)
+        // One that nobody can name is among the rest.
+        let all = unread.count + (offer == nil ? 0 : 1)
+        let fits = rows.count == all && all <= Self.most
+        self.init(rows: Array(rows.prefix(fits ? Self.most : Self.most - 1)), ids: unread.map(\.id), update: offer, chinese: chinese)
     }
 
-    /// Nothing about a window without a current reading: the row then only names the subscription.
     private static func say(_ record: WireUnreadRecord, input: DockInstrumentInput?, runOut: Date?, now: Date,
                             chinese: Bool) -> (message: String, time: String) {
         guard let input, let window = input.windows.first(where: { $0.id == record.windowId }),
-              let remaining = DockInstrumentProjection.admittedRemaining(window, in: input, now: now) else { return ("", "") }
+              let remaining = DockInstrumentProjection.admittedRemaining(window, in: input, now: now) else {
+            return (unreadable(chinese: chinese), "")
+        }
         func ahead(_ date: Date?) -> Double? {
             guard let minutes = date.map({ $0.timeIntervalSince(now) / 60 }), minutes.isFinite, minutes > 0 else { return nil }
             return minutes.rounded(.up)

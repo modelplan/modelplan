@@ -57,6 +57,11 @@ type Surface struct {
 	// the strip's marks, and Note is that notice's second line.
 	Sentence rows.Text `json:"sentence"`
 	Note     rows.Text `json:"note"`
+	// NoteDrops: the Glance's note is only what a forecast assumes and goes first when there is no room. Any other note is
+	// always written.
+	NoteDrops bool `json:"noteDrops,omitempty" null:"forbidden"`
+	// Subject is the subscription the Glance's sentence begins with. Absent when the sentence names none, or several.
+	Subject *SurfaceSubject `json:"subject,omitempty" null:"forbidden"`
 	// Rows is all there is to draw. The Glance has no page turning (D925), so RestRows is always empty; it stays for clients
 	// of surfacesV1 that expect it.
 	Rows     []SurfaceRow `json:"rows" schema:"maxItems=8"`
@@ -73,6 +78,20 @@ type Surface struct {
 	Lanes *[]SurfaceStripLane `json:"lanes,omitempty" null:"forbidden" schema:"maxItems=4"`
 	// LanesRest is the one line under the lanes about the subscriptions that have none. Absent when there is nothing to say.
 	LanesRest *rows.Text `json:"lanesRest,omitempty" null:"forbidden"`
+	// PeakLegend explains the hatching of the one subscription, or says that its peak rules cannot be read. Absent with
+	// several subscriptions, on thirty days and on the widget.
+	PeakLegend *rows.Text `json:"peakLegend,omitempty" null:"forbidden"`
+}
+
+// SurfaceSubject is whose sentence it is. Sentence is Name followed by Rest, so a client can cut the name alone.
+type SurfaceSubject struct {
+	// MemberID opens the Deck on this subscription.
+	MemberID string    `json:"memberId"`
+	Name     rows.Text `json:"name"`
+	Rest     rows.Text `json:"rest"`
+	// Mark is "warning" before a run-out, else "none".
+	Mark   SurfaceMark `json:"mark"`
+	Spoken rows.Text   `json:"spoken"`
 }
 
 // SurfaceSingle is the Glance of exactly one subscription. Its name stands in Title.
@@ -102,6 +121,8 @@ type SurfaceWindow struct {
 	Mark      SurfaceMark     `json:"mark"`
 	Emphasis  SurfaceEmphasis `json:"emphasis"`
 	Bar       *SurfaceBar     `json:"bar,omitempty" null:"forbidden"`
+	// Tooltip is what pointing at the row shows.
+	Tooltip *rows.Text `json:"tooltip,omitempty" null:"forbidden"`
 }
 
 // SurfaceReserve is the banked resets: "Reserve", how many, and when the first one lapses (empty when unknown).
@@ -182,6 +203,9 @@ type SurfaceRow struct {
 	// Lane is this subscription on the Glance's time strip; absent on the widget, "+N", "add", a tool without a member and
 	// an account without a quota window, such as a prepaid balance.
 	Lane *SurfaceLane `json:"lane,omitempty" null:"forbidden"`
+	// Tooltip is what pointing at a Glance row shows: the full sentence behind a short form, and when it was read. Absent on
+	// the widget, "add" and a first read.
+	Tooltip *rows.Text `json:"tooltip,omitempty" null:"forbidden"`
 }
 
 // SurfaceDay is one day label. Without At it stands at the left edge, the moment now.
@@ -197,13 +221,23 @@ type SurfaceLane struct {
 	Resets []time.Time   `json:"resets"`
 	// Announced are the places of official resets that are announced and not yet confirmed.
 	Announced []time.Time `json:"announced,omitempty" null:"forbidden" schema:"maxItems=8"`
+	// Peaks are the official peak hours in which the subscription can be used, or all of them on an old reading. None on
+	// thirty days.
+	Peaks []SurfacePeak `json:"peaks,omitempty" null:"forbidden" schema:"maxItems=32"`
+}
+
+// SurfacePeak is a hatched part of a lane. Without Until it goes on to the right edge.
+type SurfacePeak struct {
+	From      time.Time  `json:"from"`
+	Until     *time.Time `json:"until,omitempty" null:"forbidden"`
+	Tentative bool       `json:"tentative"`
 }
 
 type SurfaceBand struct {
 	Usable bool       `json:"usable"`
 	Until  *time.Time `json:"until,omitempty" null:"forbidden"`
 	// Time is the end of the segment, or the return past the strip's range, as finished text; TimeShort is what to write
-	// when it does not fit. Both absent without a known end and on an old reading.
+	// when it does not fit; it never leaves out another day. Both absent without a known end and on an old reading.
 	Time      *rows.Text `json:"time,omitempty" null:"forbidden"`
 	TimeShort *rows.Text `json:"timeShort,omitempty" null:"forbidden"`
 }

@@ -12,21 +12,49 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/appserver"
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/digest"
+	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/store"
 )
 
 const cockpitPeakHorizon = 24 * time.Hour
 
-// surfacePeaks gives the native widget the same windows as the cockpit (AUD-10).
+// surfacePeaks gives the native forms the same windows as the cockpit (AUD-10): the published calendar, which the strip of
+// the Glance hatches for its seven days, and the current or next window of a row the calendar does not have.
 func surfacePeaks(st *store.Store) func(context.Context, appserver.View, time.Time) ([]wire.CockpitPeak, error) {
 	return func(ctx context.Context, view appserver.View, now time.Time) ([]wire.CockpitPeak, error) {
-		published, err := loadCockpitPublication(ctx, st)
-		if err != nil {
+		if err := ctx.Err(); err != nil || st == nil {
 			return nil, err
 		}
-		return cockpitPeaks(published, view, now), nil
+		published, _, err := publication.LoadSharedWindows(st) // read only (WP-17)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			return nil, nil // an unreadable cache means that no window is known
+		}
+		return surfacePeakWindows(published, view, now), nil
 	}
+}
+
+func surfacePeakWindows(published *digest.Digest, view appserver.View, now time.Time) []wire.CockpitPeak {
+	out := cockpitPeakCalendar(published, view, now)
+	if published == nil {
+		return out
+	}
+	known := map[string]bool{}
+	for _, peak := range out {
+		known[peak.RowID] = known[peak.RowID] || peak.EndsAt == nil || peak.EndsAt.After(now)
+	}
+	rates := *published
+	rates.CalendarIntervals = nil
+	rates.CalendarFrom, rates.CalendarTo = time.Time{}, time.Time{}
+	for _, peak := range cockpitPeaks(&rates, view, now) {
+		if !known[peak.RowID] {
+			out = append(out, peak)
+		}
+	}
+	return out
 }
 
 const cockpitPeakCalendarHorizon = 31 * cockpitPeakHorizon

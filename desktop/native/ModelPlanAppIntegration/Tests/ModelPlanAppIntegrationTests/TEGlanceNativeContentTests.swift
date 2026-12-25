@@ -156,6 +156,36 @@ import XCTest
         XCTAssertEqual(content.interaction.focused, .row(surface.rows[0].memberId))
     }
 
+    func testAClickOnTheNameInTheConclusionAndTabReachItsSubscription() throws {
+        for name in ["normal", "announced"] {
+            routed = []
+            surface = try Self.scene(name)
+            let subject = try XCTUnwrap(surface.subject)
+            let content = content()
+            let (_, panel) = try open(content)
+            try click(CGPoint(x: 80, y: 52 + 232 + 15), panel)
+            XCTAssertEqual(routed, [.glanceOpenMember(subject.memberId)], name)
+            for _ in 0...surface.rows.count { try press(panel, 48, "\t") }
+            XCTAssertEqual(content.interaction.focused, .conclusion, name)
+            try press(panel, 49, " ")
+            XCTAssertEqual(routed, [.glanceOpenMember(subject.memberId), .glanceOpenMember(subject.memberId)], name)
+        }
+    }
+
+    func testEachRowHasItsTooltipWhileAnotherAppIsActive() throws {
+        surface = try Self.scene("all_kept")
+        let content = content()
+        let (_, panel) = try open(content)
+        let face = try XCTUnwrap(content.view as? TEGlanceFaceView)
+        XCTAssertTrue(panel.allowsToolTipsWhenApplicationIsInactive)
+        XCTAssertEqual(face.tips.values.sorted(), surface.rows.compactMap(\.tooltip?.en).sorted())
+        let (tag, words) = try XCTUnwrap(face.tips.first)
+        XCTAssertEqual(face.view(face, stringForToolTip: tag, point: .zero, userData: nil), words)
+        XCTAssertEqual(words, "Can't reach the service · last ok 09:20")
+        content.didHide()
+        XCTAssertTrue(face.tips.isEmpty)
+    }
+
     func testAlertsOpenCloseAndMarkAsReadWhatWasUnreadThen() throws {
         unread = ["a", "b"]
         let content = content()
@@ -213,7 +243,7 @@ import XCTest
         XCTAssertEqual(ready, 1)
         let face = try XCTUnwrap(content.view as? TEGlanceFaceView)
         XCTAssertEqual(face.face?.surface.rows.count, rows.rows.count)
-        XCTAssertEqual(face.accessibilityChildren()?.count, rows.rows.count + 3, "the rows, the conclusion and the two keys")
+        XCTAssertEqual(face.accessibilityChildren()?.count, rows.rows.count + 4, "the rows, the conclusion and the two keys")
         content.didHide()
         XCTAssertNil(face.face)
         XCTAssertEqual(wanted.last, false)

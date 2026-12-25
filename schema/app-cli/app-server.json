@@ -7613,6 +7613,12 @@
         "note": {
           "$ref": "#/$defs/Text"
         },
+        "noteDrops": {
+          "type": "boolean"
+        },
+        "peakLegend": {
+          "$ref": "#/$defs/Text"
+        },
         "range": {
           "$ref": "#/$defs/Text"
         },
@@ -7650,6 +7656,9 @@
             "empty"
           ],
           "type": "string"
+        },
+        "subject": {
+          "$ref": "#/$defs/SurfaceSubject"
         },
         "title": {
           "$ref": "#/$defs/Text"
@@ -7824,6 +7833,13 @@
           },
           "type": "array"
         },
+        "peaks": {
+          "items": {
+            "$ref": "#/$defs/SurfacePeak"
+          },
+          "maxItems": 32,
+          "type": "array"
+        },
         "resets": {
           "items": {
             "format": "date-time",
@@ -7835,6 +7851,27 @@
       "required": [
         "bands",
         "resets"
+      ],
+      "type": "object"
+    },
+    "SurfacePeak": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "tentative": {
+          "type": "boolean"
+        },
+        "until": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "tentative"
       ],
       "type": "object"
     },
@@ -7940,6 +7977,9 @@
         "spoken": {
           "$ref": "#/$defs/Text"
         },
+        "tooltip": {
+          "$ref": "#/$defs/Text"
+        },
         "unit": {
           "$ref": "#/$defs/Text"
         },
@@ -8024,6 +8064,40 @@
       ],
       "type": "object"
     },
+    "SurfaceSubject": {
+      "additionalProperties": false,
+      "properties": {
+        "mark": {
+          "enum": [
+            "none",
+            "question",
+            "warning",
+            "inverted"
+          ],
+          "type": "string"
+        },
+        "memberId": {
+          "type": "string"
+        },
+        "name": {
+          "$ref": "#/$defs/Text"
+        },
+        "rest": {
+          "$ref": "#/$defs/Text"
+        },
+        "spoken": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "required": [
+        "memberId",
+        "name",
+        "rest",
+        "mark",
+        "spoken"
+      ],
+      "type": "object"
+    },
     "SurfaceWindow": {
       "additionalProperties": false,
       "properties": {
@@ -8061,6 +8135,9 @@
           "$ref": "#/$defs/Text"
         },
         "period": {
+          "$ref": "#/$defs/Text"
+        },
+        "tooltip": {
           "$ref": "#/$defs/Text"
         },
         "unit": {

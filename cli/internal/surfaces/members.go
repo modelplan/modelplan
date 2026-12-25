@@ -115,7 +115,20 @@ func (b *builder) members() []member {
 			continue
 		}
 		if !dock(row) {
-			if tool := withoutReading(row); tool != toolNone {
+			tool, known := withoutReading(row), false
+			for _, a := range row.Accounts {
+				// A subscription that was read before and has no valid reading left: its row names the last good read.
+				// A tool that was never read has no subscription.
+				if tool != toolUnreadable || a.SubscriptionRef == nil || a.ObservedAt == nil {
+					continue
+				}
+				known = true
+				if !taken[*a.SubscriptionRef] {
+					taken[*a.SubscriptionRef] = true
+					candidates = append(candidates, member{id: *a.SubscriptionRef, tool: tool, seat: seat, row: row, account: a, QuotaDisplay: rows.QuotaDisplay{State: rows.QuotaStateNone}})
+				}
+			}
+			if tool != toolNone && !known {
 				candidates = append(candidates, member{tool: tool, seat: seat, row: row, account: none, QuotaDisplay: rows.QuotaDisplay{State: rows.QuotaStateNone}})
 			}
 			continue

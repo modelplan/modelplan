@@ -180,6 +180,8 @@ import ModelPlanWire
     private(set) var face: TEGlanceFace?
     private let plate = TECompactPlate()
     private var spoken: [TEGlanceSpokenElement] = []
+    private(set) var tips: [NSView.ToolTipTag: String] = [:]
+    private var tracking: NSTrackingArea?
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -191,11 +193,27 @@ import ModelPlanWire
         needsDisplay = true
         guard changed else { return }
         spoken = []
+        removeAllToolTips()
+        tips = [:]
+        for element in next?.elements ?? [] {
+            if let tooltip = element.tooltip, !tooltip.isEmpty { tips[addToolTip(element.frame, owner: self, userData: nil)] = tooltip }
+        }
         NSAccessibility.post(element: self, notification: .layoutChanged)
     }
 
     override func draw(_ dirtyRect: NSRect) {
         face?.draw(plate: plate, scale: window?.backingScaleFactor ?? 2)
+    }
+
+    /// Named as NSViewToolTipOwner asks for it.
+    @objc func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
+        tips[tag] ?? ""
+    }
+
+    /// The Glance opens over another app, which stays the active one.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        window?.allowsToolTipsWhenApplicationIsInactive = true
     }
 
     override func viewDidChangeBackingProperties() {
@@ -207,8 +225,11 @@ import ModelPlanWire
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        for area in trackingAreas { removeTrackingArea(area) }
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        // Only its own: the tooltips have areas here too.
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        tracking = area
     }
 
     private func point(_ event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
@@ -245,13 +266,13 @@ import ModelPlanWire
         guard let face else { return [] }
         if spoken.isEmpty {
             spoken = face.elements.map { element in
-                TEGlanceSpokenElement(in: self, frame: element.frame, label: element.spoken, press: element.action.map { action in
+                TEGlanceSpokenElement(in: self, frame: element.frame, label: element.spoken, help: element.tooltip, press: element.action.map { action in
                     { [weak self] in self?.content?.perform(action) }
                 })
             }
             if !face.summary.isEmpty {
-                spoken.insert(TEGlanceSpokenElement(in: self, frame: TEGlanceFace.summaryFrame, label: face.summary, press: nil),
-                              at: face.elements.filter { !$0.target.isKey && !$0.target.isAlert }.count)
+                spoken.insert(TEGlanceSpokenElement(in: self, frame: TEGlanceFace.summaryFrame, label: face.summary, help: nil, press: nil),
+                              at: face.elements.filter { !$0.target.isKey && !$0.target.isAlert && $0.target != .conclusion }.count)
             }
         }
         return spoken
@@ -264,7 +285,7 @@ private final class TEGlanceSpokenElement: NSAccessibilityElement {
     private let frame: CGRect
     private let press: (@MainActor () -> Void)?
 
-    @MainActor init(in view: NSView, frame: CGRect, label: String, press: (@MainActor () -> Void)?) {
+    @MainActor init(in view: NSView, frame: CGRect, label: String, help: String?, press: (@MainActor () -> Void)?) {
         self.view = view
         self.frame = frame
         self.press = press
@@ -272,6 +293,7 @@ private final class TEGlanceSpokenElement: NSAccessibilityElement {
         setAccessibilityParent(view)
         setAccessibilityRole(press == nil ? .staticText : .button)
         setAccessibilityLabel(label)
+        if let help { setAccessibilityHelp(help) }
         if press == nil { setAccessibilityValue(label) }
     }
 

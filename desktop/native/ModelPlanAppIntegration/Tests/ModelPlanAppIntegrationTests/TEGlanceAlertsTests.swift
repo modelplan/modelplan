@@ -46,17 +46,20 @@ final class TEGlanceAlertsTests: XCTestCase {
         XCTAssertEqual(chinese.hint, "再按「提醒」= 全部已读")
     }
 
-    func testAWindowWithoutACurrentReadingSaysNoNumber() throws {
+    func testAWindowWithoutACurrentReadingSaysSoAndNoNumber() throws {
         let records = [try record("1", a, "weekly", .warning)]
         var old = input(a, "First", "weekly", "Weekly", remaining: 53, resets: 100)
         old.dataState = .unavailable
         for inputs in [[old], [input(a, "First", "other", "Weekly", remaining: 53, resets: 100)]] {
             let row = try XCTUnwrap(list(records, inputs: inputs).rows.first)
-            XCTAssertEqual([row.name, row.message, row.time], ["First", "", ""])
+            XCTAssertEqual([row.name, row.message, row.time], ["First", "can't read now", ""])
+            XCTAssertEqual(list(records, inputs: inputs, chinese: true).rows.first?.message, "现在读不到")
         }
-        // Nobody can name it: it is counted and marked as read, but it has no line.
+        XCTAssertEqual(list(records, names: [a: "First"]).rows.first?.message, "can't read now", "a subscription without a reading")
+        // Nobody can name it: it is counted, also below, and marked as read, but it has no line.
         let nameless = list(records)
         XCTAssertEqual(nameless.rows, [])
+        XCTAssertEqual(nameless.more, "+1 more")
         XCTAssertEqual(nameless.count, 1)
         XCTAssertEqual(nameless.heading, "1 unread alert")
     }
@@ -72,11 +75,31 @@ final class TEGlanceAlertsTests: XCTestCase {
         XCTAssertEqual(none.hint, "press Alerts again to close")
     }
 
-    func testFourRowsAtMostAndTheUpdateFirst() throws {
+    /// The lines and the number in the last one are the number in the heading.
+    func testTheRowsAndTheRestAddUpToTheHeading() throws {
+        for count in 0...7 {
+            let records = try "1234567".prefix(count).map { try record($0, a, "weekly", .warning) }
+            for names in [[a: "First"], [:]] {
+                for chinese in [true, false] {
+                    let shown = list(records, names: names, chinese: chinese)
+                    let more = shown.more.flatMap { Int($0.filter(\.isNumber)) } ?? 0
+                    XCTAssertEqual(shown.rows.count + more, count)
+                    XCTAssertLessThanOrEqual(shown.rows.count + (more > 0 ? 1 : 0), TEGlanceAlerts.most)
+                }
+            }
+        }
+        let seven = try "1234567".map { try record($0, a, "weekly", .warning) }
+        XCTAssertEqual(list(seven, names: [a: "First"]).more, "+4 more")
+        XCTAssertEqual(list(seven, names: [a: "First"], chinese: true).more, "另外 4 条")
+        XCTAssertNil(list(Array(seven.prefix(4)), names: [a: "First"]).more, "four have a line each")
+    }
+
+    func testFourLinesAtMostAndTheUpdateFirst() throws {
         let records = try "123456".map { try record($0, a, "weekly", .warning) }
         let offer = UUID()
         let full = list(records, update: TEUpdateAlert(id: offer, read: false), names: [a: "First"])
-        XCTAssertEqual(full.rows.count, 4)
+        XCTAssertEqual(full.rows.count, 3)
+        XCTAssertEqual(full.more, "+4 more")
         XCTAssertEqual(full.rows.first?.memberID, "")
         XCTAssertEqual(full.count, 7)
         XCTAssertEqual(full.ids, records.map(\.id), "all of them are marked as read")

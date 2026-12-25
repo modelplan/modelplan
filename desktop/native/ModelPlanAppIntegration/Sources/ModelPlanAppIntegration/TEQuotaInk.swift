@@ -222,13 +222,14 @@ import ModelPlanWire
         fill(tick, ink)
     }
 
-    private func hatch(_ rect: CGRect) {
+    /// The hatching of a peak: over the unlit segments of a tile's bar, and dark over a lane of the Glance.
+    func hatch(_ rect: CGRect, color: NSColor? = nil, width: CGFloat = 0.75, step: CGFloat = 2) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         context.saveGState()
         context.clip(to: rect)
-        context.setStrokeColor(Self.light.withAlphaComponent(0.7).cgColor)
-        context.setLineWidth(0.75)
-        for x in stride(from: rect.minX - rect.height, to: rect.maxX, by: 2) {
+        context.setStrokeColor((color ?? Self.light.withAlphaComponent(0.7)).cgColor)
+        context.setLineWidth(width)
+        for x in stride(from: rect.minX - rect.height, to: rect.maxX, by: step) {
             context.move(to: CGPoint(x: x, y: rect.maxY))
             context.addLine(to: CGPoint(x: x + rect.height, y: rect.minY))
         }

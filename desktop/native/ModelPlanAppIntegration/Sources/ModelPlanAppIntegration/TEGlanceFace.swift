@@ -49,6 +49,8 @@ import ModelPlanWire
         let frame: CGRect
         let spoken: String
         let action: TEGlanceAction?
+        /// What the place has no room for, under the resting pointer and as VoiceOver's help.
+        var tooltip: String?
     }
 
     /// In reading and Tab order.
@@ -61,19 +63,29 @@ import ModelPlanWire
             for (index, words) in spoken.enumerated() {
                 all.append(Element(target: .row("\(single.memberId)#\(index)"), frame: rowFrame(index),
                                    spoken: words.filter { !$0.isEmpty }.joined(separator: chinese ? "，" : ", "),
-                                   action: .route(.glanceOpenMember(single.memberId))))
+                                   action: .route(.glanceOpenMember(single.memberId)),
+                                   tooltip: index < single.windows.count ? single.windows[index].tooltip.map(local) : nil))
             }
         } else {
             for (index, row) in rows.enumerated() {
-                all.append(Element(target: target(row, index), frame: rowFrame(index), spoken: local(row.spoken), action: Self.action(row)))
+                all.append(Element(target: target(row, index), frame: rowFrame(index), spoken: local(row.spoken), action: Self.action(row),
+                                   tooltip: row.tooltip.map(local)))
             }
         }
-        for (index, alert) in (alerts?.rows ?? []).enumerated() {
-            all.append(Element(target: .alert(alert.id),
-                               frame: CGRect(x: 4, y: Self.alertTop + CGFloat(index) * 20, width: Self.screen.width - 8, height: 20)
+        if alerts == nil, let subject = surface.subject {
+            let line = conclusion(TEQuotaInk())
+            all.append(Element(target: .conclusion,
+                               frame: CGRect(x: Self.left - 4, y: Self.lower + 2, width: line.chevron + 8 - Self.left + 4, height: 29)
                                    .offsetBy(dx: Self.screen.minX, dy: Self.screen.minY),
-                               spoken: [alert.name, alert.message, alert.time].filter { !$0.isEmpty }.joined(separator: " "),
-                               action: alert.memberID.isEmpty ? nil : .route(.glanceOpenMember(alert.memberID))))
+                               spoken: local(subject.spoken), action: .route(.glanceOpenMember(subject.memberId)), tooltip: summary))
+        }
+        for (index, alert) in (alerts?.rows ?? []).enumerated() {
+            let spoken = [alert.name, alert.message, alert.time].filter { !$0.isEmpty }.joined(separator: " ")
+            all.append(Element(target: .alert(alert.id), frame: alertFrame(index), spoken: spoken,
+                               action: alert.memberID.isEmpty ? nil : .route(.glanceOpenMember(alert.memberID)), tooltip: spoken))
+        }
+        if let alerts, let more = alerts.more {
+            all.append(Element(target: .alert("more"), frame: alertFrame(alerts.rows.count), spoken: more, action: nil))
         }
         all.append(Element(target: .alertsKey, frame: Self.keys[0], spoken: chinese ? "提醒" : "Alerts", action: .toggleAlerts))
         all.append(Element(target: .panelKey, frame: Self.keys[1], spoken: panelWord, action: .route(.glanceToDeck)))
@@ -82,10 +94,16 @@ import ModelPlanWire
 
     /// The conclusion, or the line over the alerts, for VoiceOver.
     var summary: String {
-        let parts = alerts.map { [$0.heading, $0.hint] } ?? [local(surface.sentence), local(surface.note), surface.lanesRest.map(local) ?? ""]
+        let parts = alerts.map { [$0.heading, $0.hint] }
+            ?? [local(surface.sentence), local(surface.note), (surface.lanesRest ?? surface.peakLegend).map(local) ?? ""]
         return parts.filter { !$0.isEmpty }.joined(separator: " ")
     }
     static let summaryFrame = CGRect(x: screen.minX + left, y: screen.minY + lower, width: right - left, height: 32)
+
+    private func alertFrame(_ index: Int) -> CGRect {
+        CGRect(x: 4, y: Self.alertTop + CGFloat(index) * 20, width: Self.screen.width - 8, height: 20)
+            .offsetBy(dx: Self.screen.minX, dy: Self.screen.minY)
+    }
 
     private func rowFrame(_ index: Int) -> CGRect {
         CGRect(x: 4, y: 41 + CGFloat(index) * pitch, width: Self.screen.width - 8, height: pitch - 1)
@@ -161,8 +179,7 @@ import ModelPlanWire
         context.restoreGState()
         NSColor(srgbRed: 10 / 255, green: 10 / 255, blue: 11 / 255, alpha: 1).setFill()
         NSBezierPath(roundedRect: Self.glass, xRadius: 7, yRadius: 7).fill()
-        (dark ? NSColor(srgbRed: 74 / 255, green: 76 / 255, blue: 80 / 255, alpha: 1)
-              : NSColor(srgbRed: 106 / 255, green: 107 / 255, blue: 109 / 255, alpha: 1)).setFill()
+        TEGlancePlate.keyFace(dark ? .black : .silver).setFill()
         for key in Self.keys { NSBezierPath(roundedRect: key, xRadius: 4, yRadius: 4).fill() }
     }
 
@@ -183,8 +200,8 @@ import ModelPlanWire
                  color: legend, align: .center)
         ink.lamp(center: CGPoint(x: alerts.maxX - 7.5, y: alerts.minY + 7.5), lit: unread || on, dark: dark,
                  color: on ? TEQuotaInk.accent : nil)
-        // D935: one word whether the Deck is open or not. The mark, a small screen, is never dropped. It is empty until #2635
-        // says where on it the Deck will land.
+        // D935: one word whether the Deck is open or not. The mark, a screen with a filled block in its upper right, is never
+        // dropped (top-key-full-panel).
         let gap: CGFloat = 4, mark: CGFloat = 12
         let width = min(ink.width(panelWord, size: 11), panel.width - mark - gap - 4)
         let x = panel.midX - (mark + gap + width) / 2
@@ -192,15 +209,18 @@ import ModelPlanWire
         let frame = NSBezierPath(roundedRect: CGRect(x: x + 0.6, y: panel.midY - 4.4, width: 10.8, height: 8.8), xRadius: 1, yRadius: 1)
         frame.lineWidth = 1.2
         frame.stroke()
+        ink.fill(CGRect(x: x + 5.4, y: panel.midY - 3, width: 4.6, height: 3.8), legend)
         ink.text(panelWord, x: x + mark + gap, baseline: panel.midY + 3.75, width: width + 0.1, size: 11, color: legend)
     }
 
-    /// A key held down: a darker face under a shaded upper lip.
+    /// A key held down: a darker face under a shaded upper lip. It is the key's own colour in the shade, so that it stays
+    /// the darker one of the two.
     private func drawKeyDown(_ key: CGRect) {
         let path = NSBezierPath(roundedRect: key, xRadius: 4, yRadius: 4)
-        (dark ? NSColor(srgbRed: 67 / 255, green: 69 / 255, blue: 74 / 255, alpha: 1)
-              : NSColor(srgbRed: 106 / 255, green: 107 / 255, blue: 109 / 255, alpha: 1)).setFill()
-        path.fill()
+        for color in [TEGlancePlate.keyFace(dark ? .black : .silver), NSColor(white: 0, alpha: 0.38)] {
+            color.setFill()
+            path.fill()
+        }
         NSGraphicsContext.saveGraphicsState()
         path.addClip()
         NSGradient(starting: NSColor(white: 0, alpha: 0.35), ending: NSColor(white: 0, alpha: 0))?
@@ -453,27 +473,95 @@ import ModelPlanWire
 
     // MARK: Conclusion and time strip
 
+    /// Where the parts of the conclusion stand.
+    @MainActor private struct Conclusion {
+        var size: CGFloat = 14
+        var baseline: CGFloat = lower + 19.75
+        /// The room of the name, and where its arrow stands. Without a subject there are none.
+        var name: CGFloat = 0
+        var chevron: CGFloat = left
+        var rest: CGFloat = left
+        var note: CGPoint?
+    }
+    private static let longestName: CGFloat = 140
+    private static let shortestName: CGFloat = 60
+
+    /// One line: "!" before a run-out, the name, its arrow, what is said of it, and the grey note. The name gives way first and
+    /// the rest is never cut; only where that is not enough the type gets smaller. Of the notes only the basis of a forecast
+    /// may go (`noteDrops`): any other one takes room from the name, else a line of its own.
+    private func conclusion(_ ink: TEQuotaInk) -> Conclusion {
+        let width = Self.right - Self.left, note = local(surface.note), noted = ink.width(note, size: 11) + 5
+        let strip = !(surface.lanes ?? []).isEmpty
+        var out = Conclusion()
+        /// The line without its name, and the least and the most the name takes.
+        var fixed: CGFloat = 0, least: CGFloat = 0, most: CGFloat = 0
+        let start = Self.left + (surface.subject?.mark == .warning ? 15 : 0), arrow: CGFloat = 13
+        for size: CGFloat in [14, 13, 12, 11] {
+            out.size = size
+            if let subject = surface.subject {
+                most = min(Self.longestName, ink.width(local(subject.name), size: size, bold: true) + 0.1)
+                least = min(most, Self.shortestName)
+                fixed = start - Self.left + arrow + ink.width(rest(subject), size: size, bold: true)
+            } else {
+                fixed = ink.width(local(surface.sentence), size: size, bold: true)
+            }
+            if fixed + least <= width { break }
+        }
+        var room = width - fixed
+        if strip, !note.isEmpty {
+            if room - noted >= (surface.noteDrops == true ? min(most, room) : least) {
+                room -= noted
+                out.note = CGPoint(x: 0, y: out.baseline)
+            } else if surface.noteDrops != true {
+                out.baseline = Self.lower + 13.5
+                out.note = CGPoint(x: Self.left, y: Self.lower + 27)
+            }
+        } else if !note.isEmpty {
+            out.note = CGPoint(x: Self.left, y: out.baseline + 20)
+        }
+        out.name = max(0, min(most, room))
+        if surface.subject != nil {
+            out.chevron = start + out.name + 4
+            out.rest = start + out.name + arrow
+        }
+        if out.note?.x == 0 { out.note?.x = Self.left + min(width, fixed + out.name) + 5 }
+        return out
+    }
+
+    private func rest(_ subject: WireSurfaceSubject) -> String { local(subject.rest).trimmingCharacters(in: .whitespaces) }
+
     private func drawConclusion(_ ink: TEQuotaInk) {
         rule(Self.lower, ink)
-        let sentence = local(surface.sentence), note = local(surface.note), width = Self.right - Self.left
-        let baseline = Self.lower + 19.75
-        // The sentence begins with a name and ends with a time, so a long one loses its middle.
-        let used = ink.text(sentence, x: Self.left, baseline: baseline, width: width, size: 14, color: TEQuotaInk.light,
-                            bold: true, cut: .middle)
-        guard drawStrip(ink) else {
-            ink.text(note, x: Self.left, baseline: baseline + 20, width: width, size: 11, color: TEQuotaInk.muted)
-            return
+        let line = conclusion(ink)
+        if let subject = surface.subject {
+            if subject.mark == .warning { ink.badge("!", x: Self.left, baseline: line.baseline) }
+            // A shortened name is a little narrower than its room; what follows it moves up.
+            let slack = line.name - ink.text(local(subject.name), x: line.chevron - 4 - line.name, baseline: line.baseline, width: line.name,
+                                             size: line.size, color: TEQuotaInk.light, bold: true)
+            ink.chevron(x: line.chevron - slack, baseline: line.baseline, lit: isLit(.conclusion))
+            ink.text(rest(subject), x: line.rest - slack, baseline: line.baseline, width: Self.right - line.rest + 0.1, size: line.size,
+                     color: TEQuotaInk.light, bold: true)
+        } else {
+            ink.text(local(surface.sentence), x: Self.left, baseline: line.baseline, width: Self.right - Self.left, size: line.size,
+                     color: TEQuotaInk.light, bold: true, cut: .middle)
         }
-        // One line above the strip: the note goes first when there is no room.
-        let room = width - used - 5
-        if ink.width(note, size: 11) <= room {
-            ink.text(note, x: Self.left + used + 5, baseline: baseline, width: room, size: 11, color: TEQuotaInk.muted)
+        if let note = line.note {
+            ink.text(local(surface.note), x: note.x, baseline: note.y, width: Self.right - note.x + 0.1, size: 11, color: TEQuotaInk.muted)
+        }
+        drawStrip(ink)
+        // About the subscriptions without a lane, or the peak hours of the only one.
+        if let rest = surface.lanesRest {
+            ink.text(local(rest), x: Self.left, baseline: Self.lower + 112, width: Self.right - Self.left, size: 11, color: TEQuotaInk.muted)
+        } else if let legend = surface.peakLegend {
+            // From 112 on; the longest one begins further left, so that it stays whole.
+            let words = local(legend), width = ink.width(words, size: 11) + 0.1, x = max(Self.left, min(112, Self.right - width))
+            ink.text(words, x: x, baseline: Self.lower + 112, width: Self.right - x, size: 11, color: TEQuotaInk.muted)
         }
     }
 
-    /// The lanes the engine chose, and one line about the subscriptions without one. False when there is no lane.
-    private func drawStrip(_ ink: TEQuotaInk) -> Bool {
-        guard let lanes = surface.lanes, !lanes.isEmpty else { return false }
+    /// The lanes the engine chose.
+    private func drawStrip(_ ink: TEQuotaInk) {
+        guard let lanes = surface.lanes, !lanes.isEmpty else { return }
         rule(Self.lower + 32, ink)
         let top = Self.lower + 52.5, pitch: CGFloat = 16, height: CGFloat = 7
         let bottom = top + CGFloat(lanes.count) * pitch
@@ -497,6 +585,13 @@ import ModelPlanWire
                 ink.fill(CGRect(x: Self.laneLeft, y: middle - height / 2, width: Self.right - Self.laneLeft, height: height), TEQuotaInk.retained)
             }
             if known, !old { draw(lane.lane.bands, middle: middle, height: height, ink) }
+            for peak in known ? lane.lane.peaks ?? [] : [] {
+                guard let from = EngineResetTimestampContract.date(peak.from).map(position) else { continue }
+                let end = EngineResetTimestampContract.date(peak.until).map(position) ?? Self.right
+                guard end > from else { continue }
+                ink.hatch(CGRect(x: from, y: middle - height / 2, width: end - from, height: height),
+                          color: NSColor(white: 0, alpha: 0.85), width: 1, step: 3)
+            }
             for reset in lane.lane.resets.compactMap({ EngineResetTimestampContract.date($0) }) {
                 let x = position(reset), mark = height + 6
                 ink.fill(CGRect(x: x - 1.5, y: middle - mark / 2, width: 3, height: mark), .black)
@@ -507,10 +602,6 @@ import ModelPlanWire
             }
         }
         ink.fill(CGRect(x: Self.laneLeft, y: top - 1, width: 1, height: bottom - top + 1), TEQuotaInk.accent)
-        if let rest = surface.lanesRest {
-            ink.text(local(rest), x: Self.left, baseline: Self.lower + 112, width: Self.right - Self.left, size: 11, color: TEQuotaInk.muted)
-        }
-        return true
     }
 
     /// Solid while the subscription can be used, dots while it cannot. The dots carry the two times around them: when it
@@ -568,6 +659,10 @@ import ModelPlanWire
             ink.text(row.message, x: message, baseline: baseline, width: Self.right - message - (time > 0 ? time + 8 : 0), size: 11,
                      color: TEQuotaInk.light)
             ink.text(row.time, x: Self.right - time - 0.1, baseline: baseline, width: time + 0.1, size: 11, color: TEQuotaInk.muted)
+        }
+        if let more = alerts.more {
+            ink.text(more, x: Self.left, baseline: Self.alertTop + CGFloat(alerts.rows.count) * 20 + 13.75, width: 200, size: 11,
+                     color: TEQuotaInk.muted)
         }
     }
 }

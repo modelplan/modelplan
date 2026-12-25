@@ -199,10 +199,12 @@ type scene struct {
 	// Hidden and ResetEvents are what else the scene was asked with.
 	Hidden      []string          `json:"hidden,omitempty"`
 	ResetEvents []rows.ResetEvent `json:"resetEvents,omitempty"`
-	Surfaces    wire.Surfaces     `json:"surfaces"`
-	input       []sub
-	readersOff  bool
-	peaks       []wire.CockpitPeak
+	// Aliases are the user's own names the scene was asked with.
+	Aliases    []wire.SurfaceAlias `json:"aliases,omitempty"`
+	Surfaces   wire.Surfaces       `json:"surfaces"`
+	input      []sub
+	readersOff bool
+	peaks      []wire.CockpitPeak
 	// Basis is what the scene's percentages count, when not what is left.
 	Basis wire.SurfaceBasis `json:"basis,omitempty"`
 }
@@ -244,6 +246,7 @@ func scenes() []scene {
 		out[i].Surfaces = at(out[i].Projection, now, func(in *Input) {
 			in.Params.Order = append([]string{}, out[i].Order...)
 			in.Params.Hidden = append([]string{}, out[i].Hidden...)
+			in.Params.Aliases = append([]wire.SurfaceAlias{}, out[i].Aliases...)
 			in.ResetEvents, in.Peaks = out[i].ResetEvents, out[i].peaks
 			if out[i].Basis != "" {
 				in.Params.Basis = out[i].Basis
@@ -259,15 +262,15 @@ func TestAKeptReadingAfterATimeoutIsNotCalledCalm(t *testing.T) {
 		windows: []rows.WindowInput{five(75, 4*hour), week(55, 5*day)}}
 	broken := claudeOK
 	broken.failed = string(rows.CodeNetwork)
-	const cannot, early = "Nothing can be read right now", "Too early to tell if it lasts"
+	const cannot, early = "Nothing can be read now", "Too early to tell if it lasts"
 	for _, c := range []struct {
 		name, en, note string
 		subs           []sub
 	}{
-		{"alone", cannot, "click its row for the reason", []sub{kept}},
-		{"beside a failed read", cannot, "click its row for the reason", []sub{kept, broken}},
-		{"beside one waiting for consent", cannot, "click its row for the reason", []sub{kept, {tool: "codex", consent: rows.ConsentUnset}}},
-		{"beside a failed read and one waiting for consent", cannot, "click its row for the reason",
+		{"alone", cannot, "", []sub{kept}},
+		{"beside a failed read", cannot, "", []sub{kept, broken}},
+		{"beside one waiting for consent", cannot, "", []sub{kept, {tool: "codex", consent: rows.ConsentUnset}}},
+		{"beside a failed read and one waiting for consent", cannot, "",
 			[]sub{kept, broken, {tool: "codex", consent: rows.ConsentUnset}}},
 		{"beside a good one", early, "", []sub{kept, gravity}},
 	} {
@@ -358,7 +361,7 @@ func TestConclusionFollowsTheFrozenOrder(t *testing.T) {
 		{"nothing changes", "现在还看不出会不会提前用完", "", []sub{claudeOK, gravity}},
 		{"only a wallet is left", "额度都用完了 · 按量可用：DeepSeek API", "最早 Cursor 12天22时后恢复", []sub{spent("cursor", month(0, 310*hour)), wallet}},
 		{"nothing usable, back after the range", "Cursor 12月28日 08:30 恢复", "", []sub{spent("cursor", month(0, 310*hour)), spent("codex", week(0, 340*hour))}},
-		{"waiting", "还没读 · Codex 等你同意", "点它那一行看要读什么", []sub{{tool: "codex", consent: rows.ConsentUnset}}},
+		{"waiting", "找到 1 个订阅的登录，读之前先逐个问你", "", []sub{{tool: "codex", consent: rows.ConsentUnset}}},
 		{"one granted, its first read running", "正在读取额度…", "读取服务重启时会自动重试", []sub{{tool: "codex", unread: true}, {tool: "zai", consent: rows.ConsentUnset}}},
 	} {
 		got := at(project(c.subs...), now).Glance

@@ -257,7 +257,7 @@ func TestAKeptMonthAfterATimeoutIsNotCalledCalm(t *testing.T) {
 	} {
 		s.failed, s.age = string(rows.CodeTimeout), 11*time.Minute
 		glance := at(project(s), now).Glance
-		if glance.Sentence != text("现在都读不到", "Nothing can be read right now") {
+		if glance.Sentence != text("现在都读不到", "Nothing can be read now") {
 			t.Errorf("%s: %+v", s.tool, glance.Sentence)
 		}
 		if long := glance.Rows[0].Long; long != nil && (long.Emphasis != wire.SurfaceEmphasisNone || glance.Rows[0].Plan.EN != "failed 10:19") {

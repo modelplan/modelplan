@@ -12,6 +12,18 @@ import (
 var codexAll = sub{tool: "codex", plan: "prolite", running: true, reserve: 1, lapses: in(12 * day),
 	windows: []rows.WindowInput{five(90, 2*hour), week(60, 3*day), month(20, 9*day+hour)}}
 
+// weekdayPeaks are 10:00 to 18:00 in Shanghai from Monday to Friday, for the eight days from today on.
+func weekdayPeaks(row, status string) []wire.CockpitPeak {
+	out := []wire.CockpitPeak{}
+	start := time.Date(2026, 12, 15, 2, 0, 0, 0, time.UTC)
+	for i := range 8 {
+		if at := start.AddDate(0, 0, i); at.Weekday() != time.Saturday && at.Weekday() != time.Sunday {
+			out = append(out, wire.CockpitPeak{RowID: row, StartsAt: at, EndsAt: ptr(at.Add(8 * hour)), Status: status})
+		}
+	}
+	return out
+}
+
 // tableScenes are the states of the Glance state table that the drawing scenes do not show (#3141). Which row of the
 // table is drawn from which scene is written in desktop/tests/shared/glance-scenes.json.
 func tableScenes() []scene {
@@ -50,8 +62,10 @@ func tableScenes() []scene {
 		{Name: "failed_kept", input: []sub{failed(lasting("codex"), rows.CodeTimeout, read0920), lasting("claude")}},
 		{Name: "all_kept", input: []sub{failed(lasting("codex"), rows.CodeNetwork, read0920), failed(lasting("claude"), rows.CodeNetwork, read0920)}},
 		{Name: "sign_in_lost", input: []sub{gone("codex", rows.CodeLoginExpired), lasting("claude")}},
-		{Name: "causes", input: []sub{unreadable("zai", rows.CodeNetwork), unreadable("codex", rows.CodeLoginExpired),
-			unreadable("claude", rows.CodeHTTP403), unreadable("cursor", rows.CodeKeychainDenied)}},
+		// Each was read three days ago, so its row opens a subscription and names that day.
+		{Name: "causes", input: []sub{gone("codex", rows.CodeLoginExpired), gone("claude", rows.CodeHTTP403),
+			gone("cursor", rows.CodeKeychainDenied), gone("zai", rows.CodeHTTP401)}},
+		{Name: "never_read_alone", input: []sub{unreadable("codex", rows.CodeLoginExpired), unreadable("claude", rows.CodeHTTP403)}},
 		{Name: "never_read", input: []sub{unreadable("codex", rows.CodeNetwork), lasting("claude")}},
 		{Name: "no_information", input: []sub{gone("codex", rows.CodeTimeout), lasting("claude")}},
 		{Name: "nothing_to_show", input: []sub{gone("codex", rows.CodeTimeout)}},
@@ -60,6 +74,13 @@ func tableScenes() []scene {
 		{Name: "all_used_up_unknown", input: []sub{{tool: "codex", windows: []rows.WindowInput{noReturn(week(0, hour))}}, {tool: "claude", windows: []rows.WindowInput{noReturn(week(0, hour))}}}},
 		{Name: "overage", input: []sub{{tool: "cursor", windows: []rows.WindowInput{paid}}, lasting("claude")}},
 		{Name: "announced", input: two, ResetEvents: []rows.ResetEvent{reset("announced", "announced", now.Add(friday1530))}},
+		{Name: "announced_claude", input: two, ResetEvents: []rows.ResetEvent{func() rows.ResetEvent {
+			e := reset("announced", "announced", now.Add(29*hour))
+			e.RowID = "claude"
+			return e
+		}()}},
+		{Name: "run_out_long_name", Aliases: []wire.SurfaceAlias{{MemberID: ref(0), Alias: "Claude Code of the research group"}},
+			input: []sub{{tool: "claude", plan: "max", windows: []rows.WindowInput{five(62, 130*time.Minute), runsOut(week(30, 4*day), 53*hour)}}, lasting("codex")}},
 		{Name: "confirmed_reset", input: two, ResetEvents: []rows.ResetEvent{done}},
 		// Two plans of one provider, so the widget's plan word tells them apart too (#2971).
 		{Name: "twins", input: []sub{func() sub { s := lasting("codex"); s.plan = "pro"; return s }(),
@@ -70,5 +91,8 @@ func tableScenes() []scene {
 		{Name: "readers_off", readersOff: true},
 		{Name: "consent_later", input: []sub{lasting("codex"), {tool: "claude", consent: rows.ConsentUnset}}},
 		{Name: "peak", input: two, peaks: []wire.CockpitPeak{{RowID: "codex", StartsAt: now.Add(-time.Hour), EndsAt: in(3 * hour), Status: "confirmed"}}},
+		{Name: "peak_one", input: two[:1], peaks: weekdayPeaks("codex", "confirmed")},
+		{Name: "peak_tentative", input: []sub{lasting("zai")}, peaks: weekdayPeaks("zai", "tentative")},
+		{Name: "peak_unavailable", input: []sub{lasting("zai")}},
 	}
 }

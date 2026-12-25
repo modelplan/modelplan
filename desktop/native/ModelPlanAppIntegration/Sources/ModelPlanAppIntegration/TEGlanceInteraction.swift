@@ -7,6 +7,8 @@ enum TEGlanceTarget: Hashable {
     case alertsKey, panelKey
     /// A row of quotas, by what it stands for.
     case row(String)
+    /// The subscription the conclusion speaks of.
+    case conclusion
     /// An alert, by the id of its unread record.
     case alert(String)
 }
