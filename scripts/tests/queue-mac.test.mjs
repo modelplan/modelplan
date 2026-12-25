@@ -373,7 +373,7 @@ test("TRAIN_REQUIRED covers every required merge-group job with its scope gate",
       if (key === Q.SHARED_SCOPE_JOB) { assert.equal(ifOf(lines), "    if: ${{ github.event_name == 'merge_group' }}"); continue; }
       const cond = ifOf(lines);
       // WP3.1: a job gated only by its scope output runs on every event, so a merge group starts it too.
-      const inGroup = !cond || groupOnly.test(cond) || /needs\.[a-z-]+\.outputs\.[a-z_]+ == 'true'/.test(cond) && !/github\.event_name == '(workflow_dispatch|pull_request|schedule)'/.test(cond) || /github\.event_name != 'pull_request'/.test(cond) && !/github\.event_name == '(workflow_dispatch|pull_request|schedule)'/.test(cond);
+      const inGroup = !cond || cond === "    if: ${{ !inputs.queue_run }}" || groupOnly.test(cond) || /needs\.[a-z-]+\.outputs\.[a-z_]+ == 'true'/.test(cond) && !/github\.event_name == '(workflow_dispatch|pull_request|schedule)'/.test(cond) || /github\.event_name != 'pull_request'/.test(cond) && !/github\.event_name == '(workflow_dispatch|pull_request|schedule)'/.test(cond);
       if (train.has(key) || !inGroup) { assert.ok(!required.has(key), `${wf} ${key}: listed but not a required group job`); continue; }
       const e = required.get(key);
       // #2312: ci.yml's local scope job is gone. Its gate is the shared decision; older groups still have the local record.
@@ -388,9 +388,9 @@ test("TRAIN_REQUIRED covers every required merge-group job with its scope gate",
           "    if: ${{ github.event_name == 'merge_group' && !inputs.queue_run }}",
           "    if: ${{ ((github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'merge_group') && !inputs.queue_run }}",
           "    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !inputs.queue_run }}",
-          // #3080 (U10, U11): the same two, which also admit a draft of this repository; merge groups are unchanged.
-          "    if: ${{ ((github.event_name == 'pull_request' && (!github.event.pull_request.draft || github.event.pull_request.head.repo.full_name == github.repository)) || github.event_name == 'merge_group') && !inputs.queue_run }}",
-          "    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft || github.event.pull_request.head.repo.full_name == github.repository) && !inputs.queue_run }}",
+          // #3198 (U10, U11): the same two without a draft condition; merge groups are unchanged.
+          "    if: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !inputs.queue_run }}",
+          "    if: ${{ !inputs.queue_run }}",
         ];
         assert.ok(groupScopeConditions.includes(cond), `${wf} ${key}: always-run scope job on merge groups`);
       } else assert.ok(cond.includes(`needs.${e.gate.scope}.outputs.${e.gate.out} == 'true' || inputs.queue_${e.gate.out} == 'true'`), `${wf} ${key}: gated by ${e.gate.scope}.${e.gate.out}`);

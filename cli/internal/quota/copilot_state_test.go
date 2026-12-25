@@ -419,3 +419,142 @@ func TestD726_F02CopilotNativeSignOutThenRPCFailure(t *testing.T) {
 		})
 	}
 }
+
+// #3235: the kept reading covers a failed read of the same sign-in only.
+func TestCopilotKeptReadingFollowsTheSignIn(t *testing.T) {
+	const (
+		first   = `{"isAuthenticated":true,"authType":"user","host":"https://github.com","login":"invented-first"}`
+		second  = `{"isAuthenticated":true,"authType":"user","host":"https://github.com","login":"invented-second"}`
+		noLogin = `{"isAuthenticated":true,"authType":"user"}`
+	)
+	for _, tc := range []struct {
+		name, before, after string
+		identity            string
+		keep                bool
+	}{
+		{"another account", first, second, "", false},
+		{"same account", first, first, "", true},
+		{"same account, other letter case", first, strings.Replace(first, "invented-first", "Invented-First", 1), "", true},
+		{"same login on another host", first, strings.Replace(first, "github.com", "ghe.example", 1), "", false},
+		{"another account behind an unsupported sign-in", first, strings.Replace(second, `"user"`, `"gh-cli"`, 1), "", false},
+		{"sign-in no longer named", first, noLogin, "", false},
+		{"kept before sign-ins were recorded", noLogin, second, "", false},
+		{"identity off", first, second, "off", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateHome(t)
+			t.Setenv("MODELPLAN_IDENTITY", tc.identity)
+			bin, _ := fakeCopilot(t)
+			t.Setenv("MODELPLAN_COPILOT", bin)
+			p := nativePaths(t)
+			if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "copilot", Backend: BackendNative, Enabled: true}); err != nil {
+				t.Fatal(err)
+			}
+			ctx := context.Background()
+			refresh := func(at time.Time) lcObserve {
+				t.Helper()
+				if err := RefreshNative(ctx, p, at); err != nil {
+					t.Fatal(err)
+				}
+				return lcObserveAt(p, "copilot", "native:copilot", at)
+			}
+
+			testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_AUTH_STATUS", tc.before)
+			if card := refresh(now); card.account == nil || len(card.account.Windows) != 2 {
+				t.Fatalf("the first sign-in supplied no quota: %+v", card.account)
+			}
+
+			// The user switches accounts in copilot; the quota call of the next read fails.
+			testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_AUTH_STATUS", tc.after)
+			testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", "synthetic quota RPC failure")
+			failedAt := now.Add(10 * time.Minute)
+			card := refresh(failedAt)
+			if (card.account != nil) != tc.keep {
+				t.Fatalf("card = %+v, want kept = %t", card.account, tc.keep)
+			}
+			if got := ReadCopilotCache(ctx, p.Cache, failedAt).Reading; (got != nil) != tc.keep {
+				t.Fatalf("Copilot cache = %+v, want kept = %t", got, tc.keep)
+			}
+			if got := loadCopilotState(p.Cache).Good; (got != nil) != tc.keep {
+				t.Fatalf("stored reading = %+v, want kept = %t", got, tc.keep)
+			}
+			snap := loadNative(p.Cache)
+			if len(snap.Providers) != 1 || (len(snap.Providers[0].Windows) != 0) != tc.keep {
+				t.Fatalf("aggregate = %+v, want kept = %t", snap, tc.keep)
+			}
+
+			// The account now signed in reads its own numbers after the back-off.
+			testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_AUTH_STATUS", strings.Replace(tc.after, `"gh-cli"`, `"user"`, 1))
+			testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", "")
+			testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_QUOTA", strings.Replace(copilotQuota, `"remainingPercentage":75`, `"remainingPercentage":40`, 1))
+			card = refresh(failedAt.Add(30 * time.Minute))
+			if card.account == nil || card.account.Stale || card.account.Windows[0].UsedPercent == nil || *card.account.Windows[0].UsedPercent != 60 {
+				t.Fatalf("the current sign-in's own reading is missing: %+v", card.account)
+			}
+
+			// No file of the cache names the person.
+			if err := filepath.WalkDir(p.Cache, func(path string, d os.DirEntry, err error) error {
+				if err != nil || d.IsDir() {
+					return err
+				}
+				b, err := os.ReadFile(path)
+				if bytes.Contains(bytes.ToLower(b), []byte("invented-")) || bytes.Contains(b, []byte("ghe.example")) {
+					t.Errorf("a sign-in name is stored in %s", filepath.Base(path))
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// #3235: a read cancelled after another sign-in answered stores no result, and still drops the old account's reading.
+func TestCopilotCancelledReadDropsAnotherSignInsReading(t *testing.T) {
+	for _, tc := range []struct {
+		name, login string
+		keep        bool
+	}{{"another account", "invented-second", false}, {"same account", "invented-first", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateHome(t)
+			bin, log := fakeCopilot(t)
+			t.Setenv("MODELPLAN_COPILOT", bin)
+			cache := t.TempDir()
+			auth := func(login string) {
+				testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_AUTH_STATUS", `{"isAuthenticated":true,"authType":"user","login":"`+login+`"}`)
+			}
+			auth("invented-first")
+			if e := collectCopilot(context.Background(), nil, cache, now); e.Status != "ok" {
+				t.Fatal(e)
+			}
+			auth(tc.login)
+			testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_QUOTA", "hang")
+			if err := os.Remove(log); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			go func() {
+				for ctx.Err() == nil {
+					if b, _ := os.ReadFile(log); bytes.Contains(b, []byte("account.getQuota")) {
+						cancel()
+					}
+					time.Sleep(5 * time.Millisecond)
+				}
+			}()
+			at := now.Add(10 * time.Minute)
+			if e := collectCopilot(ctx, nil, cache, at); e.Status != "error" || len(e.Windows) != 0 {
+				t.Fatal(e)
+			}
+			if ctx.Err() == nil {
+				t.Fatal("the read ended before its quota call was cancelled")
+			}
+			if got := ReadCopilotCache(context.Background(), cache, at).Reading; (got != nil) != tc.keep {
+				t.Fatalf("Copilot cache = %+v, want kept = %t", got, tc.keep)
+			}
+			if s := loadCopilotState(cache); !s.AttemptAt.Equal(at) {
+				t.Fatal("the cancelled read lost its attempt gate")
+			}
+		})
+	}
+}

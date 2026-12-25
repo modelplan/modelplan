@@ -81,6 +81,16 @@ type HistoryRankings struct {
 const rankedEntities = 10
 
 func (v PerfView) HistoryRankings(sources map[string]bool) HistoryRankings {
+	return v.historyRankings(sources, rankedEntities)
+}
+
+// HistoryRankingsUncapped is for an in-memory join with another admitted observation source.
+// Consumers must cap the result before publication.
+func (v PerfView) HistoryRankingsUncapped(sources map[string]bool) HistoryRankings {
+	return v.historyRankings(sources, 0)
+}
+
+func (v PerfView) historyRankings(sources map[string]bool, limit int) HistoryRankings {
 	counts := func(source string) bool {
 		if len(sources) == 0 {
 			return true
@@ -88,7 +98,7 @@ func (v PerfView) HistoryRankings(sources map[string]bool) HistoryRankings {
 		return sources[source]
 	}
 	rank := func(nameOf func(*PerfRow) string, measure string) EntityRanking {
-		r7, r30 := v.rankEntities(nameOf, counts, windowFrom(v.Now, 7)), v.rankEntities(nameOf, counts, windowFrom(v.Now, 30))
+		r7, r30 := v.rankEntities(nameOf, counts, windowFrom(v.Now, 7), limit), v.rankEntities(nameOf, counts, windowFrom(v.Now, 30), limit)
 		return EntityRanking{Measure: measure, Attribution: "unattributed", Recent7d: r7, Recent30d: r30}
 	}
 	return HistoryRankings{
@@ -97,7 +107,7 @@ func (v PerfView) HistoryRankings(sources map[string]bool) HistoryRankings {
 	}
 }
 
-func (v PerfView) rankEntities(nameOf func(*PerfRow) string, countSource func(string) bool, from string) EntityWindow {
+func (v PerfView) rankEntities(nameOf func(*PerfRow) string, countSource func(string) bool, from string, limit int) EntityWindow {
 	w := EntityWindow{Top: []RankedEntity{}}
 	if !v.OK {
 		return w
@@ -135,7 +145,7 @@ func (v PerfView) rankEntities(nameOf func(*PerfRow) string, countSource func(st
 		return all[i].Name < all[j].Name
 	})
 	for i := range all {
-		if i == rankedEntities {
+		if limit > 0 && i == limit {
 			break
 		}
 		if w.TotalObservedOutputTokens > 0 {
