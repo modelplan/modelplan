@@ -908,6 +908,21 @@ func TestWidgetOverageTileCarriesTheReturnTimeForTheClient(t *testing.T) {
 	}
 }
 
+// #2967: ZCode's MCP count stops nothing, so a preview does not take the return time from it either.
+func TestWidgetPreviewedReturnTimeIgnoresTheMCPCount(t *testing.T) {
+	spent := sub{tool: "zai", plan: "pro", windows: []rows.WindowInput{week(0, 2*day), mcp(0, 9*day)}}
+	for after, hours := range map[time.Duration]string{0: "48", hour: "47"} {
+		got := at(project(spent), now, func(i *Input) {
+			if after > 0 {
+				i.Params.At = in(after)
+			}
+		}).Widget.Rows[0]
+		if got.Value != same(hours) || got.Unit != text("时", "h") {
+			t.Errorf("after %v: tile = %q %+v, want %s h", after, got.Value.EN, got.Unit, hours)
+		}
+	}
+}
+
 // #2850: while the Deck's time strip previews a later instant, the widget's return times count from it. By then a limit
 // that the trusted forecast has run out is used up until its reset, as on the Glance's strip, and a reset one is back.
 func TestWidgetReturnTimesCountFromThePreviewedInstant(t *testing.T) {

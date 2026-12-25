@@ -127,14 +127,14 @@ func (b *builder) instant() time.Time {
 	return b.in.Now
 }
 
-// spentAt is "used up" at a previewed instant: the plan-wide limits that are at 0 % by then, used up now or run out by
+// spentAt is "used up" at a previewed instant: the plan's limits that are at 0 % by then, used up now or run out by
 // the trusted forecast, and not reset yet. As now, the one that clears last names the return, and one without a known
 // reset leaves it unknown.
 func (b *builder) spentAt(m member, at time.Time) (blocker *rows.Window, returns *time.Time) {
 	for i := range m.account.Windows {
 		w := &m.account.Windows[i]
 		shown := slices.IndexFunc(m.Windows, func(d rows.QuotaWindowDisplay) bool { return d.ID == w.ID })
-		if shown < 0 || w.Full || w.RemainingPercent == nil || !rows.PlanWide(*w) {
+		if shown < 0 || w.Full || w.RemainingPercent == nil || !planWindow(*w) {
 			continue
 		}
 		d := m.Windows[shown]
