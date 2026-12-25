@@ -2067,7 +2067,7 @@ function releaseWorld(t) {
   const { doc } = parseWorkflowYaml(fs.readFileSync(MACOS_RELEASE_PATH, "utf8"));
   // The candidate job's run steps in order, with their own env bindings, until one fails, as the runner does.
   const candidate = (sha, { head = three.merge, proof = 0, routes = 0, higher = 0, ownerTest = false, channel = "beta" } = {}) => {
-    const value = { "${{ inputs.expected_sha }}": sha, "${{ inputs.channel }}": channel, "${{ inputs.owner_test }}": String(ownerTest), "${{ github.token }}": "synthetic", "${{ vars.MAC_POOL_INVENTORY }}": "on" };
+    const value = { "${{ inputs.expected_sha }}": sha, "${{ inputs.version }}": "1.2.3-beta.6", "${{ inputs.channel }}": channel, "${{ inputs.owner_test }}": String(ownerTest), "${{ github.token }}": "synthetic", "${{ vars.MAC_POOL_INVENTORY }}": "on" };
     fs.writeFileSync(log, ""); fs.writeFileSync(out, "");
     let result = null, text = "";
     for (const step of doc.jobs.candidate.steps.filter((s) => s.run)) {
@@ -2092,7 +2092,7 @@ test("#3059: a proven main commit behind the head is accepted and handed on; so 
     assert.equal(r.output, `sha=${merge}\n`);
     // The proof and the build number are those of the accepted commit, not of the head.
     assert.deepEqual(r.calls, [`node scripts/train/train.mjs verify --sha ${merge}`,
-      `node scripts/train/candidate-routes.mjs --sha ${merge}`,
+      `node scripts/train/candidate-routes.mjs --sha ${merge} --version 1.2.3-beta.6`,
       `python3 desktop/native/tools/distribution/update_publish.py check-build --build ${git("rev-list", "--count", merge)} --channel beta`]);
   }
   assert.ok(Number(git("rev-list", "--count", one.merge)) < Number(git("rev-list", "--count", three.merge)));
@@ -2129,14 +2129,16 @@ test("#3059: a main commit without full train proof is refused", { skip: !HAVE_Y
   }
 });
 
-test("#3147: an unproven required route refuses a candidate on either channel, never an owner test build", { skip: !HAVE_YAML }, (t) => {
-  const { candidate, one } = releaseWorld(t);
+test("#3147: an unproven required route or an unfinished milestone refuses a candidate on either channel, never an owner test build", { skip: !HAVE_YAML }, (t) => {
+  const { candidate, one, doc } = releaseWorld(t);
   for (const channel of ["beta", "stable"]) {
     const r = candidate(one.merge, { routes: 1, channel });
     assert.ok(!r.ok, channel);
-    assert.match(r.text, new RegExp(`::error::${one.merge} is no release candidate: a required subscription route has no proof`));
-    assert.deepEqual([r.calls.at(-1), r.output], [`node scripts/train/candidate-routes.mjs --sha ${one.merge}`, ""]);
+    assert.match(r.text, new RegExp(`::error::${one.merge} is no release candidate: a required subscription route has no proof or the milestone is not finished`));
+    assert.deepEqual([r.calls.at(-1), r.output], [`node scripts/train/candidate-routes.mjs --sha ${one.merge} --version 1.2.3-beta.6`, ""]);
   }
+  // The milestone and what is open in it are read with the workflow token.
+  assert.deepEqual([doc.jobs.candidate.permissions.issues, doc.jobs.candidate.permissions["pull-requests"]], ["read", "read"]);
   for (const routes of [0, 1]) {
     const owner = candidate(one.merge, { routes, ownerTest: true });
     assert.ok(owner.ok, owner.text);

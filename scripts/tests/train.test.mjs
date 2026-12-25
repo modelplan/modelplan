@@ -18,7 +18,7 @@ import { classifyOutcome, readOutcomes } from "../train/outcomes.mjs";
 import { evidence, RED_POLICY } from "../train/red.mjs";
 import { SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE, SHARED_MAC_LEGS, sharedMacMembers, stem } from "../train/shared-mac.mjs";
 import { reconcileTrain } from "../merge-gates/post-merge.mjs";
-import { candidateRoutes, JOURNEY_ACTION, JOURNEY_LEG, REGISTRY } from "../train/candidate-routes.mjs";
+import { checkCandidate, milestoneProblems, JOURNEY_ACTION, JOURNEY_LEG, REGISTRY } from "../train/candidate-routes.mjs";
 
 const sha = (c) => c.repeat(40).slice(0, 40);
 const A = sha("a"), B = sha("b"), C = sha("c"), D = sha("d"), G0 = sha("0");
@@ -1621,34 +1621,42 @@ const ACTION = fs.readFileSync(new URL("../../" + JOURNEY_ACTION, import.meta.ur
 const route = (id, over = {}) => ({ id, candidate: { required: true }, journey: { cases: [{ fixture: id }] }, ...over });
 const LEFT_OUT = route("c.history", { candidate: { required: false, reason: "no quota window" }, journey: { reason: "no card" } });
 const NO_CASE = { journey: { reason: "Needs an invented answer." } };
+// GitHub's two milestone reads: the list, and what is open in the milestone (pull requests count as issues in both).
+const milestoneReads = (milestones, open) => async (path) => {
+  if (path === "/milestones?state=all") return milestones;
+  assert.equal(path, "/issues?state=open&milestone=1");
+  return open;
+};
+const LACKS = "Required route without proof: ";
 // The routes at the candidate's commit A and on main, and what the train at A recorded.
-async function routesAt({ candidate = [route("a.login"), route("b.key"), LEFT_OUT], main = candidate, records = sharedJobs, over = {}, action = ACTION }) {
+const DONE = { number: 1, title: "beta.6", open_issues: 0, closed_issues: 4 };
+async function routesAt({ milestones = [DONE], open = [], version = "1.2.3-beta.6", candidate = [route("a.login"), route("b.key"), LEFT_OUT], main = candidate, records = sharedJobs, over = {}, action = ACTION }) {
   const r = run(A, over);
-  const gh = { all: async (path) => (/\/workflows\//.test(path) ? [r] : records(r)), get: async () => { throw new Error("HTTP 404"); } };
+  const gh = { all: async (path) => (/^\/(milestones|issues)\?/.test(path) ? milestoneReads(milestones, open)(path) : /\/workflows\//.test(path) ? [r] : records(r)), get: async () => { throw new Error("HTTP 404"); } };
   const show = (sha, path) => { assert.equal(sha, A); return { [REGISTRY]: JSON.stringify({ routes: candidate }), [JOURNEY_ACTION]: action }[path]; };
-  return candidateRoutes({ gh, git: { tree: () => null }, show, main: { routes: main }, sha: A });
+  return checkCandidate({ gh, git: { tree: () => null }, show, main: { routes: main }, sha: A, version });
 }
 
 test("#3147: a candidate passes when every required route has a case and the journeys ran green at its commit", async () => {
-  assert.deepEqual(await routesAt({}), { required: ["a.login", "b.key"], problems: [] });
+  assert.deepEqual(await routesAt({}), { required: ["a.login", "b.key"], problems: [], unproven: ["c.history: no journey case"] });
 });
 
 test("#3147: each required route without a case is named, whatever the train proved", async () => {
   const candidate = [route("a.login"), route("b.key", NO_CASE), route("d.empty", { journey: { cases: [] } }), route("e.unnamed", { journey: { cases: [{}] } }), LEFT_OUT];
-  assert.deepEqual((await routesAt({ candidate })).problems, ["b.key: no journey case", "d.empty: no journey case", "e.unnamed: no journey case"]);
+  assert.deepEqual((await routesAt({ candidate })).problems, ["b.key: no journey case", "d.empty: no journey case", "e.unnamed: no journey case"].map((p) => LACKS + p));
 });
 
 test("#3147: only required: false with a reason leaves a route out", async () => {
   for (const mark of [undefined, {}, { required: false }, { required: false, reason: " " }, { required: "false", reason: "text" }]) {
-    assert.deepEqual((await routesAt({ candidate: [route("a.login"), route("b.key", { ...NO_CASE, candidate: mark })] })).problems, ["b.key: no journey case"], JSON.stringify(mark));
+    assert.deepEqual((await routesAt({ candidate: [route("a.login"), route("b.key", { ...NO_CASE, candidate: mark })] })).problems, [LACKS + "b.key: no journey case"], JSON.stringify(mark));
   }
-  assert.deepEqual((await routesAt({ candidate: [LEFT_OUT] })).problems, ["the registry requires no route"]);
+  assert.deepEqual((await routesAt({ candidate: [LEFT_OUT] })).problems, [LACKS + "the registry requires no route"]);
 });
 
 test("#3147: main decides what is required, the candidate's own registry what ran", async () => {
   const main = [route("a.login"), route("b.key"), route("n.new")];
   assert.deepEqual((await routesAt({ candidate: [route("a.login"), route("b.key", { ...NO_CASE, candidate: LEFT_OUT.candidate }), route("g.gone", NO_CASE)], main })).problems,
-    ["b.key: no journey case", "g.gone: no journey case", "n.new: not in the candidate's registry"]);
+    ["b.key: no journey case", "g.gone: no journey case", "n.new: not in the candidate's registry"].map((p) => LACKS + p));
 });
 
 test("#3147: a journey step that did not run green at the commit proves no route", async () => {
@@ -1668,7 +1676,47 @@ test("#3147: a journey step that did not run green at the commit proves no route
   };
   for (const [name, { why, ...world }] of Object.entries(cases)) {
     const { problems } = await routesAt(world);
-    assert.deepEqual(problems.map((p) => p.split(":")[0]), ["a.login", "b.key"], name);
+    assert.deepEqual(problems.map((p) => p.split(":")[1]), [" a.login", " b.key"], name);
     for (const p of problems) assert.match(p, why, name);
+  }
+});
+
+test("#3147: a route that is not required refuses nothing and is reported as unproven, until its journey ran", async () => {
+  const other = (over) => route("b.key", { candidate: { required: false, reason: "decided" }, ...over });
+  const at = async (over, world = {}) => { const { problems, unproven } = await routesAt({ candidate: [route("a.login"), other(over)], ...world }); return { problems, unproven }; };
+  assert.deepEqual(await at(NO_CASE), { problems: [], unproven: ["b.key: no journey case"] });
+  assert.deepEqual(await at({}), { problems: [], unproven: [] });
+  const skipped = await at({}, { records: (r) => sharedJobs(r, { omit: JOURNEY_LEG }) });
+  assert.deepEqual(skipped.unproven, ["b.key: the journey step did not pass: skipped"]);
+});
+
+test("#3147: the registry requires exactly the decided routes, and each has a journey case", () => {
+  const { routes } = JSON.parse(fs.readFileSync(new URL("../../" + REGISTRY, import.meta.url), "utf8"));
+  const required = routes.filter((r) => r.candidate.required);
+  assert.deepEqual(required.map((r) => r.id).sort(), ["antigravity.agy_cli", "antigravity.hub", "antigravity.language_server", "claude.saved_login",
+    "codex.app_server", "codex.oauth", "codex.session_logs", "copilot.runtime", "kiro.runtime", "zcode.signin"]);
+  assert.deepEqual(required.filter((r) => !r.journey.cases?.length).map((r) => r.id), []);
+});
+
+test("#3057: an open issue in the version's milestone refuses a candidate until it is closed", async () => {
+  const open = [{ number: 12 }, { number: 13, pull_request: {} }, { number: 14 }];
+  assert.deepEqual((await routesAt({ milestones: [{ ...DONE, title: "beta.5" }, { ...DONE, open_issues: 3 }], open })).problems, ["milestone beta.6 has open issues: #12, #14"]);
+  assert.deepEqual((await routesAt({ milestones: [{ ...DONE, title: "beta.5" }, DONE] })).problems, []);
+  // An open pull request is no open issue.
+  assert.deepEqual((await routesAt({ milestones: [{ ...DONE, open_issues: 1 }], open: [open[1]] })).problems, []);
+});
+
+test("#3057: a milestone that is missing, empty or not read completely refuses a candidate", async () => {
+  const at = (milestones, open = [], version = "1.2.3-beta.6") => routesAt({ milestones, open, version }).then((r) => r.problems);
+  assert.deepEqual(await at([]), ["milestone beta.6 does not exist"]);
+  assert.deepEqual(await at([DONE], [], "1.2.3-beta.7"), ["milestone beta.7 does not exist"]);
+  assert.deepEqual(await at([DONE], [], "1.2.3"), ["milestone 1.2.3 does not exist"]);
+  assert.deepEqual(await at([DONE], [], "beta.6"), ['the version "beta.6" names no milestone']);
+  assert.deepEqual(await at([{ ...DONE, closed_issues: 0 }]), ["milestone beta.6 is empty"]);
+  assert.deepEqual(await at([{ number: 1, title: "beta.6" }]), ["milestone beta.6 is empty"]);
+  assert.deepEqual(await at([{ ...DONE, open_issues: 2 }]), ["milestone beta.6 was not read completely: 0 of 2 open items"]);
+  for (const failing of ["/milestones", "/issues"]) {
+    const gh = { all: async (path) => { if (path.startsWith(failing)) throw new Error("HTTP 403 refused"); return [DONE]; } };
+    assert.deepEqual(await milestoneProblems({ gh, version: "1.2.3-beta.6" }), ["milestone beta.6 cannot be read: HTTP 403 refused"], failing);
   }
 });
