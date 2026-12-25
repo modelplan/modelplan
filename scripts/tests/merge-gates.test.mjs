@@ -2977,9 +2977,8 @@ test("shipped files: design rules parse, gate workflows pass the workflow policy
   const D112 = new Set(["official-visuals", "transport-fuzz", "u11-cockpit", "u11a-aggregate", "u14-harness"]);
   // #3336: u11-cockpit has no push trigger any more, so the list its push run watched is kept here.
   const U11_WATCHED = ["desktop/cockpit/**", "desktop/tests/cockpit/**", "desktop/official-visuals/**", "desktop/shared/te/params/**",
-    "desktop/third-party/fonts/**", "schema/app-cli/**", "source-policy.json", "scripts/check-source-policy.mjs", "scripts/check-visual-pack.mjs",
-    "scripts/workflow-policy.mjs", "scripts/check-porthole-pack.mjs", "scripts/check-font-pack.mjs", "scripts/visual-pack-format.mjs",
-    "scripts/merge-gates/visual.mjs", ".github/workflows/u11-cockpit.yml"];
+    "desktop/third-party/fonts/**", "schema/app-cli/**", "source-policy.json", "scripts/check-source-policy.mjs",
+    "scripts/workflow-policy.mjs", "scripts/check-font-pack.mjs", "scripts/merge-gates/visual.mjs", ".github/workflows/u11-cockpit.yml"];
   for (const path of R.QUEUE_WORKFLOWS.filter((p) => !/\/(ci|desktop|repo-checks)\.yml$/.test(p))) {
     const text = readFileSync(join(root, path), "utf8");
     if (D112.has(/\/([^/]+)\.yml$/.exec(path)[1])) assert.doesNotMatch(text, /macos|trusted-mac\.yml/i, `${path}: no Mac time in the merge queue`);

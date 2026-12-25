@@ -533,3 +533,19 @@ test('#2708: two subscriptions of one tool are told apart by their plan', () => 
     }
   }
 });
+
+// D507 step 3 / Pulse b22fcc3: a window that may run over is "full" at 100% spent, not used up.
+for (const [lang, overage, usedUp] of [['en', 'Overage', 'Used up'], ['zh-CN', '超额按量', '用完']])
+  test(`D507 full pace is not used up (${lang})`, () => {
+    const spentWord = teCopy[lang].used;
+    const draw = full => {
+      const rows = [other('codex', 'Codex', { remaining: 0, full })];
+      return value(stub(lang, rows), rows[0].windows[0], rows[0], now, false, false);
+    };
+    const over = draw(true), spent = draw(false);
+    assert.ok(over.includes(overage), 'the full window says it runs over: ' + over);
+    assert.match(over, />0</, 'and reads 0');
+    assert.ok(!over.includes(`>${spentWord}<`) && !over.includes(usedUp), 'never written as used up: ' + over);
+    assert.ok(spent.includes(`>${spentWord}<`), 'control: a spent window is written as used up: ' + spent);
+    assert.ok(!spent.includes(overage), spent);
+  });
