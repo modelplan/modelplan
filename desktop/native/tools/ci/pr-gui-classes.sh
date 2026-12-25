@@ -6,24 +6,31 @@
 #   env BASE     the merge base of main and the head; empty when it could not be read
 #       HEAD     the head commit, checked out in the current directory
 #       SCRATCH  the scratch path that holds the built app-integration tests
-#       GUI_SECONDS (default 1080)  the time limit for listing and running
+#       GUI_SECONDS (default 280)  the time cap: with the clean-up the whole step ends within 5 minutes
+#       GUI_IDLE_SECONDS (default 90)  a run that the cap stopped after this long without a line of output hung
 #
-# Red: a failed test, a share that did not run exactly as selected, a skip the owner's Mac would not make, a hang.
-# A selection that cannot be made runs the whole hosted GUI share. The last line names the classes that ran and were left out.
+# Red: a failed test, a share that did not run exactly as selected, a skip the owner's Mac would not make, a hang, or a cap
+# reached before one class finished. Green with names: classes that did not fit into the cap (the closest to the change run
+# first) and classes listed as unstable (gui-unstable.json on main). The main train runs both.
+# A selection that cannot be made asks for the whole hosted GUI share. The last line names what ran and what was left out.
 set -euo pipefail
 tools=desktop/native/tools/ci
 pkg=desktop/native/ModelPlanAppIntegration
-tmp=${RUNNER_TEMP:?}
-list="$tmp/pr-gui-list.txt"; args="$tmp/pr-gui-args.txt"; log="$tmp/pr-gui.log"
-limit=${GUI_SECONDS:-1080}
+dir="${RUNNER_TEMP:?}/pr-gui"
+limit=${GUI_SECONDS:-280}
+idle_limit=${GUI_IDLE_SECONDS:-90}
 only=full
-rm -f "$list" "$args" "$log"
+rm -rf "$dir"; mkdir -p "$dir"
+list="$dir/list.txt"; all="$dir/all.log"; late="$dir/late.txt"
+: > "$all"; : > "$late"
+select_py="$tools/gui_test_selection.py"
+partition() { python3 "$tools/native_test_partition.py" "$1" --package app-integration --leg hosted-gui --list "$list" "${@:2}"; }
 
 finish() {
   local status=$? line
   [ -z "${dock_hidden:-}" ] || { defaults write com.apple.dock autohide -bool false; killall Dock || true; }
   # One line in any case. When it cannot be made the step is red: "mac pr result" asks for it.
-  line=$(python3 "$tools/gui_test_selection.py" report --only "$only" --log "$log") || { line=; status=1; }
+  line=$(python3 "$select_py" report --only "$only" --log "$all" --late "$late") || { line=; status=1; }
   if [ -n "$line" ]; then
     line="$line; $([ "$status" = 0 ] && echo passed || echo FAILED) in ${SECONDS} s"
     echo "$line"
@@ -33,23 +40,18 @@ finish() {
   exit "$status"
 }
 trap finish EXIT
-
-guarded() { # guarded <label> <command...>: a hang is stopped with all its children and is red
-  local label=$1 left=$((limit - SECONDS)) status=0; shift
-  [ "$left" -gt 0 ] || { echo "::error::no time left for the $label of the GUI classes" >&2; return 1; }
-  perl "$tools/gui-watchdog.pl" "$left" "$@" || status=$?
-  [ "$status" != 142 ] || echo "::error::the $label of the GUI classes hung and was stopped after ${left} s" >&2
-  return "$status"
-}
+capped() { perl "$tools/gui-watchdog.pl" "$((limit > SECONDS ? limit - SECONDS : 1))" "$@"; } # 142: stopped with all its children
 
 if [ -n "${BASE:-}" ]; then
-  only=$(python3 "$tools/gui_test_selection.py" types --base "$BASE" --head "$HEAD") || only=full
+  only=$(python3 "$select_py" types --base "$BASE" --head "$HEAD") || only=full
 else
-  echo "::warning::the merge base could not be read; the whole hosted GUI share runs"
+  echo "::warning::the merge base could not be read; the whole hosted GUI share is asked for"
 fi
 [[ $only =~ ^(full|none|[A-Za-z_][A-Za-z0-9_]*(,[A-Za-z_][A-Za-z0-9_]*)*)$ ]] || only=full
-echo "GUI selection: $only"
+echo "GUI selection, the closest first: $only"
 [ "$only" != none ] || exit 0
+python3 "$select_py" batches --only "$only" > "$dir/batches.txt"
+[ -s "$dir/batches.txt" ] && [ -n "$(cat "$dir/batches.txt")" ] || exit 0 # every selected class is listed as unstable
 
 # A hosted display is 1024 x 768 points; with the system Dock on it nine cockpit window tests skip (#3053). It comes back
 # afterwards, so the design captures see the screen they always saw.
@@ -59,15 +61,45 @@ if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
   killall Dock || true
 fi
 
-guarded "listing" swift test list --package-path "$pkg" --scratch-path "$SCRATCH" --skip-build > "$list"
-python3 "$tools/native_test_partition.py" plan --package app-integration --leg hosted-gui --only "$only" --require-selected --list "$list" --args "$args"
-if [ ! -s "$args" ]; then
+capped swift test list --package-path "$pkg" --scratch-path "$SCRATCH" --skip-build > "$list" ||
+  { echo "::error::the GUI classes could not be listed"; exit 1; }
+# Before anything runs: every asked class that has tests in this build's source is in the built suite.
+partition plan --only "$(paste -sd, "$dir/batches.txt")" --require-selected --args "$dir/args.txt"
+if [ ! -s "$dir/args.txt" ]; then
   # Every selected class is one that a hosted Mac cannot run (ownerGui) or a Rocket-only one; the last line names them.
   [ "$only" != full ] || { echo "::error::the whole GUI share planned no tests"; exit 1; }
   exit 0
 fi
-selection=()
-while IFS= read -r argument; do selection+=("$argument"); done < "$args"
-guarded "run" swift test --package-path "$pkg" --scratch-path "$SCRATCH" --jobs 2 --skip-build "${selection[@]}" 2>&1 | tee "$log"
-# Exactly the selected share ran, and every skip is one the owner's Mac makes too.
-python3 "$tools/native_test_partition.py" verify --package app-integration --leg hosted-gui --only "$only" --list "$list" --log "$log"
+
+failed=0; finished=0; stopped=
+# XCTest writes each line at once instead of in blocks, so a run that is stopped has said what it did.
+export NSUnbufferedIO=YES
+while IFS= read -r batch <&3; do
+  if [ -n "$stopped" ] || [ "$SECONDS" -ge "$limit" ]; then
+    stopped=1; tr , '\n' <<< "$batch" >> "$late"; continue
+  fi
+  partition plan --only "$batch" --args "$dir/args.txt" > /dev/null
+  [ -s "$dir/args.txt" ] || continue
+  selection=()
+  while IFS= read -r argument; do selection+=("$argument"); done < "$dir/args.txt"
+  log="$dir/batch.log"; status=0
+  capped swift test --package-path "$pkg" --scratch-path "$SCRATCH" --jobs 2 --skip-build "${selection[@]}" 2>&1 | tee "$log" || status=$?
+  if [ "$status" = 142 ]; then
+    stopped=1
+    idle=$(($(date +%s) - $(python3 -c 'import os, sys; print(int(os.stat(sys.argv[1]).st_mtime))' "$log")))
+    if [ "$idle" -ge "$idle_limit" ]; then
+      echo "::error::the GUI classes hung: no output for ${idle} s before the time cap; last line: $(tail -n 1 "$log")"; failed=1
+    fi
+    done_=$(python3 "$select_py" cut --only "$batch" --log "$log")
+    tr , '\n' <<< "$batch" | grep -vxF -f <(tr , '\n' <<< "$done_") >> "$late" || true
+    batch=$done_
+  elif [ "$status" != 0 ]; then
+    failed=1
+  fi
+  cat "$log" >> "$all"
+  # Exactly the batch (of a stopped one, the classes it finished) ran, nothing failed, and every skip is one the owner's Mac makes too.
+  partition verify --only "$batch" --log "$log" || failed=1
+  [ "$batch" = none ] || finished=1
+done 3< "$dir/batches.txt"
+[ "$finished" = 1 ] || { echo "::error::the time cap was reached before one GUI class finished"; failed=1; }
+exit "$failed"

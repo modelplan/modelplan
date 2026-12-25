@@ -1,14 +1,17 @@
 # SPDX-License-Identifier: MIT
 """#3053: the GUI classes of the pull request's own Mac job: which are picked, and that nothing unreadable is green."""
+import datetime
 import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 import gui_test_selection as selection
+import native_test_partition as partition
 from test_gui_test_selection import FILES, MANIFEST, TESTS
 
 TOOLS = "desktop/native/tools/ci"
@@ -25,12 +28,30 @@ SOURCES = {
 }
 PACKAGE = {**MANIFEST["packages"]["app-integration"], "ownerGui": ["OwnerTests"],
            "ownerGuiReasons": {"OwnerTests": "second display"}}
-STUB = """#!/bin/bash
-echo "$@" >> "$STUB_DIR/calls"
-[ "$1" = test ] || exit 9
-if [ "$2" = list ]; then cat "$STUB_DIR/list"; exit "$(cat "$STUB_DIR/list-status" 2>/dev/null || echo 0)"; fi
-cat "$STUB_DIR/log"
-exit "$(cat "$STUB_DIR/status" 2>/dev/null || echo 0)"
+# `swift test` as the job sees it: it runs the listed classes its --filter names, one after the other, and logs like XCTest.
+STUB = """#!/usr/bin/env python3
+import json, os, re, sys, time
+stub = os.environ["STUB_DIR"]
+plan = json.load(open(stub + "/plan.json"))
+open(stub + "/calls", "a").write(" ".join(sys.argv[1:]) + "\\n")
+if sys.argv[2] == "list":
+    print("\\n".join(f"M.{c}/{t}".replace("M.", "ModelPlanAppIntegrationTests.") for c, t in plan["listed"].items()))
+    sys.exit(plan.get("list_status", 0))
+wanted = [re.compile(sys.argv[i + 1]) for i, a in enumerate(sys.argv) if a == "--filter"]
+status = 0
+for name, test in plan["listed"].items():
+    if not any(w.search(f"ModelPlanAppIntegrationTests.{name}/{test}") for w in wanted) or name in plan.get("silent", []):
+        continue
+    said = lambda what: print(f"Test Case '-[ModelPlanAppIntegrationTests.{name} {test}]' {what}", flush=True)
+    said("started.")
+    if name in plan.get("fails_then_waits", []):
+        said("failed (0.1 seconds).")
+    time.sleep(plan.get("seconds", {}).get(name, 0))
+    result = "failed" if name in plan.get("fails", []) else "passed"
+    said(result + " (0.1 seconds).")
+    print(f"Test Suite '{name}' {result} at 2026-12-25 07:42:38.641.", flush=True)
+    status = status or (1 if result == "failed" and not plan.get("hides_status") else 0)
+sys.exit(status)
 """
 
 
@@ -42,11 +63,12 @@ class Repo(unittest.TestCase):
         self.root = self.tmp / "repo"
         for rel, text in {**FILES, **SOURCES}.items():
             self.write(rel, text)
-        self.write(f"{TOOLS}/native-test-partition.json", json.dumps({**MANIFEST, "packages": {"app-integration": PACKAGE}}))
-        for name in ("gui_test_selection.py", "native_test_partition.py", "pr-gui-classes.sh", "gui-watchdog.pl"):
+        self.write(f"{TOOLS}/native-test-partition.json", json.dumps({**MANIFEST, "windowServerMarkers": [], "panelFactories": [], "packages": {"app-integration": PACKAGE}}))
+        for name in ("gui_test_selection.py", "native_test_partition.py", "pr-gui-classes.sh", "gui-watchdog.pl", "gui-unstable.json"):
             shutil.copy(selection.ROOT / TOOLS / name, self.root / TOOLS / name)
         self.git("init", "-q")
         self.base = self.commit()
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
 
     def write(self, rel, text):
         (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -89,6 +111,13 @@ class TypesTests(Repo):
         self.edit(f"{LIB}/More.swift", "{ self }", "{ self + self }")
         self.assertEqual(self.pick(), "GammaTests")
 
+    def test_the_closest_classes_come_first(self):
+        # Window is a changed test class; Beta is named by one class, Common by eight.
+        self.edit(f"{TESTS}/WindowTests.swift", "makeHelper(); ", "makeHelper();  ")
+        self.edit(f"{LIB}/Two.swift", "let b = 1", "let b = 2")
+        self.edit(f"{LIB}/Common.swift", "{}", "{ }")
+        self.assertEqual(self.pick(), "WindowTests,BetaTests," + ",".join(f"Filler{i}Tests" for i in range(1, 7)) + ",WidgetTests")
+
     def test_the_entry_file_of_a_program_picks_nothing(self):
         self.write("desktop/native/Lib/Checks/main.swift", "func makeHelper() {}\n")
         self.assertEqual(self.pick(), "none")
@@ -121,11 +150,43 @@ class TypesTests(Repo):
         self.assertEqual(self.pick(), "full")
 
 
+class UnstableListTests(Repo):
+    ENTRY = {"issue": 7, "until": "2027-01-15", "evidence": "https://github.com/o/r/actions/runs/1"}
+
+    def problems(self, classes, **over):
+        self.write(partition.UNSTABLE_PATH, json.dumps({"schemaVersion": 1, "classes": classes, **over}))
+        return partition.unstable_problems(self.root, partition.load_manifest(self.root / TOOLS / "native-test-partition.json"))
+
+    def test_an_entry_needs_an_issue_an_end_date_and_evidence(self):
+        self.assertEqual(self.problems({"BetaTests": self.ENTRY}), [])
+        for key, word in (("issue", "an issue number"), ("until", "an end date"), ("evidence", "evidence")):
+            self.assertIn(word, self.problems({"BetaTests": {k: v for k, v in self.ENTRY.items() if k != key}})[0])
+        for bad in ({"issue": 0}, {"issue": "7"}, {"issue": True}, {"until": "soon"}, {"until": "2027-02-30"}, {"until": ""},
+                    {"until": "20270115"}, {"evidence": "seen it"}, {"untill": "x"}):
+            self.assertEqual(len(self.problems({"BetaTests": {**self.ENTRY, **bad}})), 1, bad)
+        self.assertEqual(len(self.problems({"BetaTests": None})), 1)
+        self.assertEqual(len(self.problems({}, schemaVersion=2)), 1)
+        for name in ("FastTests", "GoneTests"):
+            self.assertIn("no GUI class", self.problems({name: self.ENTRY})[0])
+
+    def test_check_is_red_for_a_bad_list(self):
+        script = [sys.executable, str(self.root / TOOLS / "native_test_partition.py"), "check", "--root", str(self.root)]
+        run = lambda: subprocess.run(script, capture_output=True, text=True)
+        before = run()
+        self.assertNotIn("gui-unstable", before.stderr)
+        self.problems({"BetaTests": {"issue": 7}})
+        after = run()
+        self.assertEqual(after.returncode, 1)
+        self.assertIn("BetaTests needs an end date", after.stderr)
+        self.write(partition.UNSTABLE_PATH, "not json")
+        self.assertIn("gui-unstable.json: unreadable", run().stderr)
+
+    def test_the_list_in_this_repository_is_valid(self):
+        self.assertEqual(partition.unstable_problems(selection.ROOT, partition.load_manifest()), [])
+
+
 class JobStepTests(Repo):
     """pr-gui-classes.sh itself, with a stub for swift."""
-
-    CASES = {"AlphaTests": "testA", "BetaTests": "testB", "GammaTests": "testG", "OwnerTests": "testO", "FastTests": "testA",
-             "WidgetTests": "testA", "WindowTests": "testA"}
 
     def setUp(self):
         super().setUp()
@@ -133,86 +194,142 @@ class JobStepTests(Repo):
         self.stub.mkdir()
         (self.stub / "swift").write_text(STUB)
         (self.stub / "swift").chmod(0o755)
-        self.suite = dict(self.CASES)
-        for i in range(1, 7):
-            self.suite[f"Filler{i}Tests"] = "testA"
-        for i in range(1, 6):
-            self.suite[f"Plain{i}Tests"] = "testA"
+        self.suite = {"AlphaTests": "testA", "BetaTests": "testB", "GammaTests": "testG", "OwnerTests": "testO", "FastTests": "testA",
+                      "WidgetTests": "testA", "WindowTests": "testA", **{f"Filler{i}Tests": "testA" for i in range(1, 7)},
+                      **{f"Plain{i}Tests": "testA" for i in range(1, 6)}}
 
-    def run_step(self, ran, base=None, status=0, listed=None, list_status=0, verdict="passed", seconds="60"):
-        module = "ModelPlanAppIntegrationTests"
+    def run_step(self, base=None, cap="60", idle="90", **plan):
         head = self.commit()
-        listed = self.suite if listed is None else listed
-        (self.stub / "list").write_text("".join(f"{module}.{c}/{t}\n" for c, t in listed.items()))
-        (self.stub / "list-status").write_text(str(list_status))
-        (self.stub / "log").write_text("".join(f"Test Case '-[{module}.{c} {self.suite[c]}]' {verdict} (0.1 seconds).\n" for c in ran))
-        (self.stub / "status").write_text(str(status))
+        (self.stub / "plan.json").write_text(json.dumps({"listed": self.suite, **plan}))
         (self.stub / "calls").write_text("")
         output = self.tmp / "output"
         output.write_text("")
         env = {"PATH": f"{self.stub}:{os.environ['PATH']}", "STUB_DIR": str(self.stub), "RUNNER_TEMP": str(self.tmp),
-               "GITHUB_OUTPUT": str(output), "SCRATCH": "s", "GUI_SECONDS": seconds, "HEAD": head, "BASE": self.base if base is None else base}
+               "GITHUB_OUTPUT": str(output), "SCRATCH": "s", "GUI_SECONDS": cap, "GUI_IDLE_SECONDS": idle, "HEAD": head,
+               "BASE": self.base if base is None else base}
         done = subprocess.run(["bash", f"{TOOLS}/pr-gui-classes.sh"], cwd=self.root, env=env, capture_output=True, text=True)
         self.calls = (self.stub / "calls").read_text().splitlines()
         return done.returncode, output.read_text().strip().removeprefix("line="), done.stdout + done.stderr
 
-    def hosted(self):
-        return [c for c in self.suite if c not in ("FastTests", "OwnerTests")]
+    def change_beta(self):
+        self.edit(f"{LIB}/Two.swift", "let b = 1", "let b = 2")
+
+    def change_alpha_and_beta(self):
+        self.edit(f"{LIB}/Two.swift", "secret = 1", "secret = 2")
 
     def test_the_named_classes_run_and_the_line_counts_them(self):
-        self.edit(f"{LIB}/Two.swift", "let b = 1", "let b = 2")
-        status, line, out = self.run_step(["BetaTests"])
+        self.change_beta()
+        status, line, out = self.run_step()
         self.assertEqual(status, 0, out)
         self.assertRegex(line, r"^GUI classes: 1 ran, 16 left out; passed in \d+ s$")
         self.assertIn(r"--filter ^ModelPlanAppIntegrationTests\.(BetaTests)/", self.calls[1])
 
     def test_a_failed_class_is_red_and_still_counted(self):
-        self.edit(f"{LIB}/Two.swift", "let b = 1", "let b = 2")
-        status, line, _ = self.run_step(["BetaTests"], status=1, verdict="failed")
+        self.change_beta()
+        status, line, _ = self.run_step(fails=["BetaTests"])
         self.assertNotEqual(status, 0)
         self.assertRegex(line, r"^GUI classes: 1 ran, 16 left out; FAILED")
-        # Even when swift test itself ends with 0.
-        self.assertNotEqual(self.run_step(["BetaTests"], verdict="failed")[0], 0)
+        self.assertNotEqual(self.run_step(fails=["BetaTests"], hides_status=True)[0], 0, "swift test itself ended with 0")
+
+    def test_a_failure_in_an_early_batch_is_not_lost(self):
+        # 16 hosted classes in one batch become several when the batch is small.
+        script = self.root / TOOLS / "pr-gui-classes.sh"
+        script.write_text(script.read_text().replace('batches --only "$only"', 'batches --size 3 --only "$only"'))
+        status, line, out = self.run_step(base="", fails=["AlphaTests"])
+        self.assertNotEqual(status, 0)
+        self.assertGreater(len(self.calls), 4)
+        self.assertRegex(line, r"^GUI classes: 16 ran, 1 left out; .*FAILED")
 
     def test_a_selected_class_that_did_not_run_is_red(self):
-        self.edit(f"{LIB}/Two.swift", "let b = 1", "let b = 2")
-        self.assertNotEqual(self.run_step([])[0], 0, "swift ran nothing")
-        listed = {c: t for c, t in self.suite.items() if c != "BetaTests"}
-        status, line, out = self.run_step([], listed=listed)
+        self.change_beta()
+        self.assertNotEqual(self.run_step(silent=["BetaTests"])[0], 0, "swift ran nothing")
+        status, _, out = self.run_step(listed={c: t for c, t in self.suite.items() if c != "BetaTests"})
         self.assertNotEqual(status, 0, "not in the built suite")
         self.assertIn("absent from the built suite: BetaTests", out)
-        self.assertNotEqual(self.run_step(["BetaTests"], list_status=1)[0], 0, "the listing failed")
+        self.assertNotEqual(self.run_step(list_status=1)[0], 0, "the listing failed")
 
     def test_no_named_type_runs_nothing_and_says_so(self):
         self.write("docs/a.md", "b\n")
-        status, line, _ = self.run_step([])
+        status, line, _ = self.run_step()
         self.assertEqual((status, self.calls), (0, []))
         self.assertRegex(line, r"^GUI classes: 0 ran, 17 left out; none names a changed type; passed")
 
     def test_a_selection_that_cannot_be_made_runs_the_whole_hosted_share(self):
         self.write("docs/a.md", "b\n")
         for why, base in [("the merge base could not be read", ""), ("unreadable diff", "0" * 40)]:
-            status, line, out = self.run_step(self.hosted(), base=base)
+            status, line, out = self.run_step(base=base)
             self.assertEqual(status, 0, why + out)
             self.assertRegex(line, r"^GUI classes: 16 ran, 1 left out; no selection could be made", why)
-            self.assertNotEqual(self.run_step([], base=base)[0], 0, why + ": nothing ran, so it is red")
+            self.assertNotEqual(self.run_step(base=base, silent=list(self.suite))[0], 0, why + ": nothing ran, so it is red")
         for i in range(selection.MAX_CHANGED + 1):
             self.write(f"{LIB}/Many{i}.swift", f"struct Many{i} {{}}\n")
-        self.assertNotEqual(self.run_step([])[0], 0, "too many files: nothing ran, so it is red")
+        status, line, _ = self.run_step()
+        self.assertEqual(status, 0)
+        self.assertRegex(line, r"^GUI classes: 16 ran, 1 left out; no selection could be made", "too many files")
 
     def test_a_class_of_the_owners_mac_is_named_as_not_run(self):
         self.edit(f"{LIB}/OwnerOnly.swift", "{}", "{ }")
-        status, line, out = self.run_step([])
+        status, line, out = self.run_step()
         self.assertEqual(status, 0, out)
         self.assertRegex(line, r"0 ran, 17 left out; 1 asked for but not run here \([^)]*\): OwnerTests")
 
-    def test_a_hang_is_red(self):
-        self.edit(f"{LIB}/Two.swift", "let b = 1", "let b = 2")
-        (self.stub / "swift").write_text("#!/bin/bash\nsleep 60\n")
-        status, line, out = self.run_step([], seconds="2")
+    def test_the_time_cap_names_what_did_not_fit_and_does_not_fail(self):
+        self.change_alpha_and_beta()
+        status, line, out = self.run_step(cap="6", seconds={"BetaTests": 60})
+        self.assertEqual(status, 0, out)
+        self.assertRegex(line, r"^GUI classes: 1 ran, 16 left out; 1 did not fit into the time cap and stay in the train: BetaTests; passed in \d+ s$")
+        self.assertLess(int(line.split()[-2]), 14)
+
+    def test_batches_after_the_cap_are_named_too(self):
+        self.change_alpha_and_beta()
+        script = self.root / TOOLS / "pr-gui-classes.sh"
+        script.write_text(script.read_text().replace('batches --only "$only"', 'batches --size 1 --only "$only"'))
+        self.edit(f"{LIB}/More.swift", "{ self }", "{ self + self }")
+        status, line, out = self.run_step(cap="6", seconds={"BetaTests": 60})
+        self.assertEqual(status, 0, out)
+        self.assertIn("2 did not fit into the time cap and stay in the train: BetaTests, GammaTests;", line)
+
+    def test_the_time_cap_never_hides_a_failure(self):
+        self.change_alpha_and_beta()
+        self.assertNotEqual(self.run_step(cap="6", seconds={"BetaTests": 60}, fails=["AlphaTests"])[0], 0, "a finished class failed")
+        self.assertNotEqual(self.run_step(cap="6", seconds={"BetaTests": 60}, fails_then_waits=["BetaTests"])[0], 0, "an unfinished one did")
+
+    def test_a_cap_before_the_first_class_and_a_hang_are_red(self):
+        self.change_beta()
+        status, line, out = self.run_step(cap="5", seconds={"BetaTests": 60})
         self.assertNotEqual(status, 0)
-        self.assertRegex(out, "hung and was stopped|no time left")
+        self.assertIn("before one GUI class finished", out)
+        self.git("reset", "-q", "--hard", self.base)
+        self.change_alpha_and_beta()
+        status, line, out = self.run_step(cap="7", idle="3", seconds={"BetaTests": 60})
+        self.assertNotEqual(status, 0)
+        self.assertRegex(out, r"the GUI classes hung: no output for \d+ s")
         self.assertIn("FAILED", line)
+
+    def test_an_unstable_class_does_not_block_until_its_end_date(self):
+        def on_main(entry):
+            self.git("reset", "-q", "--hard", self.base)
+            self.write(partition.UNSTABLE_PATH, json.dumps({"schemaVersion": 1, "classes": {"BetaTests": entry}}))
+            self.git("update-ref", "refs/remotes/origin/main", self.commit())
+            self.git("reset", "-q", "--hard", self.base)
+            self.change_alpha_and_beta()
+        today = datetime.datetime.now(datetime.timezone.utc).date()
+        later, before = str(today + datetime.timedelta(days=9)), str(today - datetime.timedelta(days=2))
+        entry = {**UnstableListTests.ENTRY, "until": later}
+        on_main(entry)
+        status, line, out = self.run_step(fails=["BetaTests"])
+        self.assertEqual(status, 0, out)
+        self.assertRegex(line, rf"^GUI classes: 1 ran, 16 left out; unstable on hosted Macs, not run here: BetaTests \(#7, until {later}\); passed")
+        for why, bad in (("the end date has passed", {**entry, "until": before}), ("no issue", {"until": later, "evidence": entry["evidence"]}),
+                         ("no end date", {"issue": 7, "evidence": entry["evidence"]})):
+            on_main(bad)
+            self.assertNotEqual(self.run_step(fails=["BetaTests"])[0], 0, why)
+
+    def test_a_pull_request_cannot_excuse_its_own_class(self):
+        self.change_beta()
+        until = str(datetime.date.today() + datetime.timedelta(days=9))
+        self.write(partition.UNSTABLE_PATH, json.dumps({"schemaVersion": 1, "classes": {"BetaTests": {**UnstableListTests.ENTRY, "until": until}}}))
+        self.assertNotEqual(self.run_step(fails=["BetaTests"])[0], 0)
 
 
 if __name__ == "__main__":

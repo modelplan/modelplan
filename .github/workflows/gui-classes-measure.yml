@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: MIT
+# TEMPORARY (#3053), removed before the pull request: replays the merge of #2864 (its parent plus its change) through
+# pr-gui-classes.sh on a hosted Mac: "before" is that merge, "after" is the same tree with the repair of #3207 applied, without its
+# part for D726ReaderRouteJourneys.swift, which is about another test and does not apply to that tree.
+name: gui classes measure
+on:
+  push:
+    branches: [claude/gui-classes-pr-3053]
+    paths: [.github/workflows/gui-classes-measure.yml]
+permissions:
+  contents: read
+concurrency:
+  group: gui-classes-measure-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  MACOSX_DEPLOYMENT_TARGET: '14.0'
+  CHANGE: aaf52bea49a615e332eb65cb0d8262ddca4695f2
+  PARENT: 0ab4e25bf5b0526718004822659252e0d8758501
+  REPAIR: e937ee4a9c0f5199b964b909fa4ac335e8884b1a
+jobs:
+  replay:
+    name: replay of 2864, ${{ matrix.at }} the repair
+    strategy:
+      fail-fast: false
+      matrix:
+        at: [before, after]
+    runs-on: macos-15
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Lay this branch's tools over the replayed tree
+        run: |
+          tools=desktop/native/tools/ci
+          mkdir "$RUNNER_TEMP/tools"
+          cp $tools/{gui_test_selection.py,native_test_partition.py,pr-gui-classes.sh,gui-watchdog.pl} "$RUNNER_TEMP/tools/"
+          git fetch -q --no-tags --depth=1 origin main "$CHANGE" "$PARENT"
+          git update-ref refs/remotes/origin/main "$(git ls-remote origin refs/heads/main | cut -f1)"
+          git fetch -q --no-tags --depth=2 origin "$REPAIR"
+          git checkout -q "$CHANGE"
+          if [ "${{ matrix.at }}" = after ]; then
+            git diff "$REPAIR^1" "$REPAIR" -- . ':!*/D726ReaderRouteJourneys.swift' | git apply --index
+            git -c user.name=replay -c user.email=replay@example.invalid commit -q -m "the repair of #3207"
+            git show --stat HEAD
+          fi
+          echo "HEAD=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          cp "$RUNNER_TEMP"/tools/* $tools/
+          echo "SCRATCH=$RUNNER_TEMP/mac-pr/headless" >> "$GITHUB_ENV"
+      - name: Build
+        timeout-minutes: 45
+        run: |
+          swift build --build-tests --package-path desktop/native --scratch-path "$SCRATCH"
+          swift build --build-tests --package-path desktop/native/ModelPlanAppIntegration --scratch-path "$SCRATCH"
+      - name: GUI classes that name a changed type
+        timeout-minutes: 7
+        run: BASE="$PARENT" bash desktop/native/tools/ci/pr-gui-classes.sh

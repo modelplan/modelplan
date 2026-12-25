@@ -28,11 +28,15 @@ prints one line: "full", "none" or a comma-separated class list, and the reasons
          GUI classes that name a type whose declaration the change touches, and the classes of a changed test file. A path
          that declares no type (CI, resources, documents) picks nothing. "full" means that no selection could be made
          (unreadable diff, no changed file, more than MAX_CHANGED Swift files); it never becomes "none"
-  report --only <that line> --log <log>   one line for the job: how many GUI classes ran and how many were left out
+  batches --only <that line>              the classes to run, the closest first, a few per line, without the unstable ones
+  cut --only <batch> --log <log>          what a batch finished before the time cap stopped it
+  report --only <that line> --log <log> --late <file>   one line for the job: how many GUI classes ran, how many were left
+         out, and by name those that did not fit into the time cap and those excused as unstable (gui-unstable.json)
 """
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import re
 import subprocess
@@ -325,7 +329,7 @@ def select_types(base: str, head: str, root: Path = ROOT, manifest: dict | None 
         for file in (root / directory).rglob("*.swift"):
             repo_names |= declarations(file.read_text())[0]
     names: set[str] = set()
-    selected: set[str] = set()
+    own: set[str] = set()
     for path in swift:
         own_target = path.startswith(suite.test_dir + "/")
         if is_other_test_dir(path) and not own_target or path.endswith("/main.swift"):
@@ -341,28 +345,80 @@ def select_types(base: str, head: str, root: Path = ROOT, manifest: dict | None 
             return full(f"the changed lines of {path} cannot be read")
         touched = touched_names(old, old_lines, repo_names) | touched_names(new, new_lines, repo_names)
         if own_target and new:
-            selected |= suite.owners(path)
+            own |= suite.owners(path)
         names |= touched - tests
-        selected |= touched & tests
+        own |= touched & tests
         print(f"gui-selection: {path}: {', '.join(sorted(touched)) or 'no named type'}", file=sys.stderr)
-    selected = (selected | suite.referencing(names)) & set(suite.gui)
-    print(f"gui-selection: {len(selected)} of {len(suite.gui)} GUI classes name a changed type", file=sys.stderr)
-    return ("classes", sorted(selected)) if selected else ("none", [])
+    # The closest first, because the step has a time cap: the changed test classes, then a class that names a type few others name.
+    gui = set(suite.gui)
+    rank = {name: 0 for name in own & gui}
+    for users in (suite.referencing({name}) & gui for name in names):
+        for name in users:
+            rank[name] = min(rank.get(name, len(users)), len(users))
+    print(f"gui-selection: {len(rank)} of {len(gui)} GUI classes name a changed type", file=sys.stderr)
+    return ("classes", sorted(rank, key=lambda name: (rank[name], name))) if rank else ("none", [])
 
 
-def report(only: str, log: str, root: Path = ROOT, manifest: dict | None = None) -> str:
+def unstable_now(root: Path, ref: str, today: datetime.date) -> dict[str, dict]:
+    """The classes that do not block a pull request today. Read from the trusted ref, never from the checkout under test, so a
+    pull request cannot excuse its own failure. Without a readable, valid list no class is excused."""
+    try:
+        listed = partition.unstable_entries(json.loads(git(root, "show", f"{ref}:{partition.UNSTABLE_PATH}")))
+    except (partition.PartitionError, ValueError) as error:
+        print(f"gui-selection: no class is excused as unstable: {error}", file=sys.stderr)
+        return {}
+    return {name: rule for name, rule in listed.items() if today <= datetime.date.fromisoformat(rule["until"])}
+
+
+def batches(only: str, unstable: dict[str, dict], size: int, root: Path = ROOT, manifest: dict | None = None) -> list[str]:
+    """The classes to run, in the order of the selection, a few at a time: the time cap falls between or inside batches."""
+    manifest = manifest or partition.load_manifest()
+    pkg = partition.package(manifest, PACKAGE_KEY)
+    if partition.parse_only(only) is None:
+        order = sorted(name for name in partition.source_classes(root, pkg) if name not in pkg["headless"])
+    else:
+        order = [] if only == "none" else list(dict.fromkeys(only.split(",")))
+    order = [name for name in order if name not in unstable]
+    return [",".join(order[i:i + size]) for i in range(0, len(order), size)]
+
+
+SUITE_END = re.compile(r"Test Suite '(\w+)' (?:passed|failed) at ")
+
+
+def cut(only: str, log: str) -> tuple[list[str], str]:
+    """A batch the time cap stopped: the classes it finished, and its log without the passed cases of the unfinished ones.
+    A failed case stays in the log whatever its class, so the check of the finished classes is red for it."""
+    ended = set(SUITE_END.findall(log))
+    done = [name for name in only.split(",") if name in ended]
+    lines = []
+    for line in log.splitlines():
+        case = partition.CASE_RE.search(line)
+        if not case or case[2] in done or case[4] == "failed":
+            lines.append(line)
+    return done, "\n".join(lines) + "\n"
+
+
+def report(only: str, log: str, root: Path = ROOT, manifest: dict | None = None, *, late: list[str] = (), unstable: dict | None = None) -> str:
+    """late: the classes the time cap left out; unstable: the excused classes of unstable_now."""
     manifest = manifest or partition.load_manifest()
     pkg = partition.package(manifest, PACKAGE_KEY)
     gui = {name for name in partition.source_classes(root, pkg) if name not in pkg["headless"]}
-    cases = partition.CASE_RE.findall(log)
-    ran = {name for module, name, _, status in cases if module == pkg["testModule"] and status != "skipped"} & gui
     chosen = partition.parse_only(only)
-    owed = sorted((gui if chosen is None else gui & set(chosen)) - ran)
+    asked = gui if chosen is None else gui & set(chosen)
+    excused = {name: rule for name, rule in (unstable or {}).items() if name in asked}
+    late = [name for name in late if name in asked]
+    cases = partition.CASE_RE.findall(log)
+    ran = {name for module, name, _, status in cases if module == pkg["testModule"] and status != "skipped"} & gui - set(late)
     line = f"GUI classes: {len(ran)} ran, {len(gui) - len(ran)} left out"
     if chosen is None:
         line += "; no selection could be made, so the whole hosted share was asked for"
     elif not chosen:
         line += "; none names a changed type"
+    if late:
+        line += f"; {len(late)} did not fit into the time cap and stay in the train: {', '.join(late)}"
+    if excused:
+        line += "; unstable on hosted Macs, not run here: " + ", ".join(f"{n} (#{r['issue']}, until {r['until']})" for n, r in sorted(excused.items()))
+    owed = sorted(asked - ran - set(late) - set(excused))
     if owed:
         line += f"; {len(owed)} asked for but not run here (another build flag, the owner's Mac or the Rocket report): {', '.join(owed[:5])}{', ...' if len(owed) > 5 else ''}"
     return line
@@ -381,11 +437,31 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("report")
     r.add_argument("--only", required=True)
     r.add_argument("--log", required=True, type=Path)
-    for p in (t, r):
+    r.add_argument("--late", type=Path, help="a file with the classes the time cap left out, one per line")
+    b = sub.add_parser("batches")
+    b.add_argument("--only", required=True)
+    b.add_argument("--size", type=int, default=20)
+    c = sub.add_parser("cut")
+    c.add_argument("--only", required=True)
+    c.add_argument("--log", required=True, type=Path, help="rewritten in place")
+    for p in (t, r, b, c):
         p.add_argument("--root", type=Path, default=ROOT)
+        p.add_argument("--unstable-ref", default=partition.DEFAULT_FROZEN_REF, help="git ref to read gui-unstable.json from, never the checkout")
     ns = parser.parse_args(argv)
-    if ns.command == "report":
-        print(report(ns.only, ns.log.read_text(errors="replace") if ns.log.is_file() else "", ns.root.resolve()))
+    if ns.command == "cut":
+        done, kept = cut(ns.only, ns.log.read_text(errors="replace"))
+        ns.log.write_text(kept)
+        print(",".join(done) or "none")
+        return 0
+    if ns.command in ("report", "batches"):
+        root = ns.root.resolve()
+        unstable = unstable_now(root, ns.unstable_ref, datetime.datetime.now(datetime.timezone.utc).date())
+        if ns.command == "batches":
+            print("\n".join(batches(ns.only, unstable, ns.size, root)))
+            return 0
+        text = ns.log.read_text(errors="replace") if ns.log.is_file() else ""
+        late = ns.late.read_text().split() if ns.late and ns.late.is_file() else []
+        print(report(ns.only, text, root, late=late, unstable=unstable))
         return 0
     if ns.command == "types":
         try:

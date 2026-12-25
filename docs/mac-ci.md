@@ -907,17 +907,22 @@ pull request changes. A red one fails the job, and so blocks the merge. A hosted
   lies in its top-level declaration; a changed private declaration, or an extension of a type from outside the repository, stands
   for every visible type of its file. The classes of a changed test file run too. Resources, workflows and documents
   declare no type and pick nothing; the main train still runs every class.
-- **No selection possible.** An unreadable merge base or diff, an empty diff or more than 300 changed Swift files runs the whole hosted
-  GUI share. It never becomes "nothing to run".
+- **No selection possible.** An unreadable merge base or diff, an empty diff or more than 300 changed Swift files asks for the whole
+  hosted GUI share, up to the time cap. It never becomes "nothing to run".
 - **What must have run.** Exactly the selected classes, checked by `native_test_partition.py verify` as on the hosted GUI leg. A
   selected class that is missing from the built suite is an error. The two `ownerGui` classes cannot run on a hosted Mac; the
   result names them when they were selected.
+- **Time cap.** The step ends within 5 minutes (`GUI_SECONDS`, 280, plus the clean-up). The closest classes run first: the changed test
+  classes, then those that name a type few others name. A class that did not finish is named in the result line, does not
+  fail the job and stays in the train. A failure seen before the cap is red, also in a class that did not finish. So is a run without
+  output for 90 seconds when the cap stops it, and a cap reached before one class finished.
+- **Unstable classes.** `desktop/native/tools/ci/gui-unstable.json` lists classes that are unstable on hosted Macs. This job does not run
+  them and names them with their issue and end date. An entry needs `issue`, `until` (YYYY-MM-DD) and `evidence` (the link of
+  a run); `native_test_partition.py check` is red without them. After the end date the class blocks again. The job reads the
+  list from `main`, so a pull request cannot excuse its own failure; an invalid list excuses nothing.
 - **Result line.** `GUI classes: N ran, M left out; ...` stands in the job summary and as a notice of `mac pr result`, which is red when
   a green Mac job gives no such line.
-- **Time.** The step has 20 minutes. Measured on a hosted Mac (run 51748682088, 2026-12-25): the replay of #2864, the heaviest of the last
-  61 pull requests with Swift changes, ran 87 classes (692 tests) in 277 s, listing included. Half of the 61 stay under half a
-  minute by the test times of a hosted run. A change of a type that most journeys name, such as `EngineDockMenuApplication`, is
-  close to the whole share.
+- **The train keeps the full GUI leg**, with every class that this job left out.
 
 **What the gate asks for.** For a head that needs the Mac, `modelplan-gates` requires the status `mac-compile` and,
 because that status comes right after the build, the success of the newest `mac / build` job of this pull request and
