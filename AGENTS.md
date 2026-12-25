@@ -9,9 +9,11 @@ Decided questions are not re-derived. Read the index in [docs/adr/README.md](doc
 - Design and visual work takes maker colours from `desktop/cockpit/src/livery-table.ts` only ([ADR 0007](docs/adr/0007-maker-colours-one-table.md)); a test fails on hard-coded maker colours elsewhere.
 - Reader, detection and metric work follows a reference app and names it in the PR's `Reference:` line ([ADR 0008](docs/adr/0008-reference-apps-for-readers.md)).
 
+One pull request per independently verifiable change: ready issues that share an implementation and an acceptance test go into one pull request; a shared file alone is no reason; work stays apart when it has a real prerequisite, its own acceptance or rollback, or needs another approval.
+
 Dependencies between issues are GitHub issue dependencies ("blocked by"), with sub-issues for breakdown. A stack of pull requests uses the real PR base. Do not record a dependency as a line in an issue or PR body: no workflow reads it.
 
-Every pull request belongs to exactly one issue, from the first draft push: `Closes #<n>` when it finishes the issue, `Part of #<n>, left: ...` when it does not; any other issue only with `Refs #<n>`. The issue is open, sits in an open milestone other than "Later", has a "Done when" with text and no open blocker. `checks` asks this on every pull request event and again in the merge queue. Before you start, ask it yourself: `GITHUB_TOKEN=... node scripts/approved-target.mjs --issue <n>` (#3052).
+Every pull request names its issue or issues, from the first draft push: `Closes #<n>` when it finishes one, `Part of #<n>, left: ...` when it does not; an issue it only mentions with `Refs #<n>`. Each named issue is open, sits in an open milestone other than "Later", has a "Done when" with text and no open blocker. `checks` asks this on every pull request event and again in the merge queue. Before you start, ask it yourself: `GITHUB_TOKEN=... node scripts/approved-target.mjs --issue <n>` (#3052).
 
 ## Source, data, visual and license changes
 
