@@ -194,7 +194,6 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     consentReview(tool: string) {
       const currentOwner = inputOwner(c);
       if (c.glance || currentOwner === 'help' || currentOwner === 'tour' || !pendingTools(c).some(entry => entry.id === tool)) return;
-      if (c.managedSubscriptions) { c.actions.action('openSettingsRow', tool); return; }
       if (c.screenPage !== 0) { c.pages.models.onLeave(); c.screenPage = 0; }
       c.scope = 'consent:' + tool;
       resetDial();
@@ -206,10 +205,10 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       if (c.model) { replaceModel(deckModel(c.model.received, now)); c.refresh(); }
     },
     news(items) { newsClock.host(items); if (c.model) c.refresh(); },
-    detected(tools) {
+    detected(tools, idle, reading) {
       const selected = c.scope.startsWith('consent:') ? c.scope.slice(8) : '';
       if (selected && c.detected.some(tool => tool.id === selected) && !tools.some(tool => tool.id === selected && tool.detected)) { c.scope = 'all'; resetDial(); }
-      c.detected = tools; c.refresh();
+      c.detected = tools; c.detectedIdle = idle === true; c.detectedReading = reading === true; c.refresh();
     },
     clear() {
       stopReadingIndicator();
@@ -218,7 +217,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       resetHeldInput();
       c.numbers.clear(); c.noteTimer?.cancel(); c.screenMotion?.cancel(); c.note = null;
       c.openedAlertIDs = null;
-      c.model = null; c.detected = []; c.page = 0; c.screenPage = 0; c.pages.models.clear(); c.scope = 'all'; c.gap = null; c.preview = null; c.alerts = false; c.more = false; c.modelID = ''; c.clearModelComparison?.();
+      c.model = null; c.detected = []; c.detectedIdle = false; c.detectedReading = false; c.page = 0; c.screenPage = 0; c.pages.models.clear(); c.scope = 'all'; c.gap = null; c.preview = null; c.alerts = false; c.more = false; c.modelID = ''; c.clearModelComparison?.();
       c.refresh();
     },
     dispose() { stopReadingIndicator(); c.keyClick.dispose(); c.formMotion?.cancel(); c.screenMotion?.cancel(); resetTape(c); c.noteTimer?.cancel(); c.abort.abort(); c.root.replaceChildren(); c.model = null; c.detected = []; },
