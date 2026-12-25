@@ -63,6 +63,6 @@ test('only a name no provider declares prints letters', () => {
 });
 
 test('no cockpit source keeps its own list of provider marks', () => {
-  for (const file of ['skins/te/brand.ts', 'skins/rocket/prototype-engine.ts', 'skins/rocket/prototype-deck.ts'])
+  for (const file of ['skins/te/brand.ts'])
     assert.doesNotMatch(read('cockpit/src/' + file), /(openai|claude|kimi|glm|cursor)\s*:\s*'[a-z-]+\.(svg|png)'/, file);
 });

@@ -391,6 +391,38 @@ final class ShellLayoutTests: XCTestCase {
         XCTAssertEqual(closed.frame.maxY, open.frame.maxY)
         assertHoldsThePage(closed, "closed")
     }
+    /// D51 / D500: a scaled cockpit is the full page at one uniform WebKit page zoom (drawn at its final size, not a
+    /// scaled bitmap), and its title strip follows the same scale. The geometry half of the check that drove the removed
+    /// cockpit page (#2524); it needs no page.
+    @MainActor func testD51ScaledFullCockpitKeepsCrispTextAndHitTargets() throws {
+        let cases: [(String, CGRect, CockpitSize, CGFloat)] = [
+            ("1470x956, Dock at the bottom (Auto, capped by the room)", CGRect(x: 0, y: 70, width: 1470, height: 849), .standard, 839 / 951),
+            ("lowest full scale", CGRect(x: 0, y: 0, width: 1440, height: 720), .standard, (720 - CockpitShellLayout.menuBarGap) / 951),
+            ("80 % chosen", CGRect(x: 0, y: 0, width: 1680, height: 1026), .percent80, 0.8),
+        ]
+        for (name, usable, size, expected) in cases {
+            let value = try XCTUnwrap(CockpitShellLayout.fit(usable: usable,
+                anchor: CGRect(x: usable.maxX - 340, y: usable.maxY, width: 28, height: 24), shutterClosed: false, size: size))
+            XCTAssertEqual(value.scale, expected, accuracy: 1e-6, name)
+            XCTAssertEqual(value.shellState(attached: true).tier, .tall, "\(name): the full cockpit, never the short one")
+            XCTAssertEqual(value.rootHeight, 905, "\(name): the full root")
+            XCTAssertEqual(value.frame.width, 636 * value.scale, accuracy: 1, name)
+            XCTAssertEqual(value.frame.height, (905 + CockpitShellLayout.baseReserve) * value.scale, accuracy: 1, name)
+            XCTAssertEqual(value.frame.maxY, usable.maxY - CockpitShellLayout.menuBarGap, accuracy: 1e-6, name)
+            XCTAssertGreaterThanOrEqual(bodyBottom(value), usable.minY - 1e-6, name)
+            var webFrame: CGRect?, webZoom: CGFloat?
+            CockpitWindowLayout.Mount.web { frame, zoom in
+                webFrame = frame
+                webZoom = zoom
+            }.place(value)
+            let web = try XCTUnwrap(webFrame)
+            XCTAssertEqual(try XCTUnwrap(webZoom), value.scale, accuracy: 1e-9, "\(name): the page is zoomed, not stretched")
+            XCTAssertEqual(web.width, value.frame.width, accuracy: 1, name)
+            let strip = value.scaledTitleDragFrame
+            XCTAssertEqual(strip.width, value.titleDragFrame.width * value.scale, accuracy: 1, "\(name): the drag strip scales")
+            XCTAssertTrue(web.contains(strip), "\(name): the drag strip lies on the page")
+        }
+    }
     /// G3-108 (owner, build 14e): the shutter never rescales and never moves the body inside the window. The page
     /// canvas, the web view and the strip's window place (from the bottom edge) are the same open or closed.
     /// Attached (D88 / CKP-SHELL-07: the window hangs 6 pt below the menu bar icon) the top edge stays and the body

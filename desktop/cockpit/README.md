@@ -23,15 +23,12 @@ PLAYWRIGHT_BROWSERS_PATH=/path/to/ms-playwright npm run test:webkit --prefix des
 Builds are in `desktop/cockpit/.tmp/{community,official}/`, with a SHA-256 file
 inventory, edition, MIT notice and (for official) reserved-visual/OFL notices.
 
-The click walk runs its short version in the WebKit suite. Set `COCKPIT_WALK_LONG=1`
-for 200 seeded steps per fixture and the complete reachable top-level control-pair walk.
-To replay a failure, set `COCKPIT_WALK_REPLAY` to its JSON file under
-`desktop/tests/cockpit/.tmp/walk/` and run `click-walk.spec.mjs` with the cockpit
-Playwright config. That directory also holds state and failure screenshots; it is not committed.
 The default community build never reads reserved artwork. The explicit official
-build uses the already-public c01 canopy and local OFL fonts. The public A5
-pack remains available in the official runtime directory. It loads no remote content. No third-party UI/animation
-runtime is added. Playwright and TypeScript are development dependencies only.
+build adds the TE faces and logo from `desktop/official-visuals/te/`, the vendor
+marks and the local OFL fonts; the community cockpit is the same TE page without
+`deck.css`, so it is unstyled beyond the small MIT base sheet. Neither loads
+remote content. No third-party UI/animation runtime is added. Playwright and
+TypeScript are development dependencies only.
 
 `generate-wire.mjs` derives `generated/wire.ts`, including `WireCockpitData`,
 from the Go-generated `schema/app-cli/app-server.json`. `npm run generate` updates
@@ -185,6 +182,10 @@ consent mutation or plugin-install message exists in this protocol.
 
 ## Plugin columns (D121/D124, D293; CKP-PLG-50…54)
 
+No surface mounts plugin columns since the Rocket skin was removed (#2524): the TE Deck and Glance take the plugin
+messages below and draw nothing from them. The rules stay for the framework in `src/plugin-host.ts`, which its unit
+tests still cover.
+
 Plugins are bundled modules in `src/plugin-registry.ts`: id, string-table keys for the title (long and short) and the
 one-sentence Settings summary, a trusted white line-art icon at the vendor-mark size, the dashed underline colour and
 bar ink (only `#87939e`, `#e9edf0`, `#b9c7d6` or the resource orchid `#da66c2`), settings specs, and three pure functions: `accept` folds a host reading
@@ -305,8 +306,8 @@ is claimed here.
 ## Maker livery colours (D131, D250)
 
 **D250 (owner decision 2026-11-13) supersedes D211 "Set 1" for UI accents:** the old pastel palette, completed ("Old+").
-It applies to engine tabs, fader strips, record-strip chips and chart series. Rockets keep the website livery (`rocket`). The shared table is the
-private site's `src/shell/brandLivery.ts`; `src/livery-shared.json` is its vendored copy and is unchanged by D250.
+The shared table is the private site's `src/shell/brandLivery.ts`; `src/livery-shared.json` is its vendored copy and is
+unchanged by D250.
 
 | Maker | Colour | Alt (collision shade) |
 | --- | --- | --- |
@@ -330,13 +331,9 @@ and Amp `#83b259` are owner-approved too but have no table row: the cockpit has 
 until that wiring exists.
 
 Same-screen collisions (CIEDE2000 under 15) now include GLM next to Copilot (9.7) and GLM next to xAI (12.6); the later one takes its alt.
-Day theme: marks are drawn at 40% of the colour toward black, at least 3.4:1 on the day metal for every colour. Cursor's near-white would only reach 3.25, so on day Cursor starts from its grey alt `#6f7782` (CSS rule in `prototype-theme.css`).
-Night uses the colours as is.
-
-**UI accents only; rockets keep website livery.** The palette above is applied by `APP_UI` and `TOOLS` in `sync-livery.mjs` over the shared table:
+**UI accents only.** The palette above is applied by `APP_UI` and `TOOLS` in `sync-livery.mjs` over the shared table:
 `livery-shared.json` stays a verbatim copy of the website's `brandLivery.ts`, so `node sync-livery.mjs --check --source <file>` still demands
-identity with it, and the website colour stays in the generated table as `rocket` (Cursor keeps its former `#f79dcb`). Anything that paints a rocket
-(launch-field scene developer colours, porthole stills) uses `rocketColour()`, never `brandColour()`.
+identity with it. The website's own rocket colours are not generated: nothing here paints a rocket.
 
 Contrast floors: night marks are at least 3:1 on the night metal (the lowest are Meta 3.22, Zhipu 3.25, DeepSeek 3.90, MiniMax 4.08); the
 enforced bar is the 3:1 in `livery.test.mjs`. Day marks (40% toward black) are at least 3.4:1.

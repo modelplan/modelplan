@@ -107,7 +107,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
             let page = try owner.makePage(context: .init(sessionID: UUID(), storeEpoch: "te-appearance", generation: 1), executable: executable)
             page.open()
             defer { page.discard() }
-            try await assertFinish(edition == "official" ? "silver" : "rocket", page: page)
+            try await assertFinish(edition == "official" ? "silver" : nil, page: page)
             if edition == "official" {
                 app.appearance = NSAppearance(named: .darkAqua)
                 try await assertFinish("black", page: page)
@@ -116,8 +116,8 @@ final class CommunityCockpitEntryTests:XCTestCase {
     }
 
     /// D770 (macrevb-1767-1): the official beta package (release identity, entry open, beta channel, no owner-test
-    /// marker) is admitted by the production page factory and renders the TE deck from the pinned official page, not
-    /// the Rocket; the same release bundle on the stable channel renders the Rocket (its entry is closed, above).
+    /// marker) is admitted by the production page factory and renders the TE deck from the pinned official page in the TE
+    /// window; the same release bundle on the stable channel does not take the TE window (its entry is closed, above).
     @MainActor func testD770BetaReleasePackageRendersTheTEDeckNotTheRocket() async throws {
         guard NSScreen.main != nil else { throw XCTSkip("Needs a display for the packaged cockpit") }
         let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
@@ -132,7 +132,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
         let app = NSApplication.shared, initialAppearance = app.appearance
         defer { app.appearance = initialAppearance }
         app.appearance = NSAppearance(named: .aqua)
-        for (channel, expected) in [("beta", "silver"), ("stable", "rocket")] {
+        for (channel, expected) in [("beta", "silver"), ("stable", nil)] as [(String, String?)] {
             let bundle = try Self.betaReleaseShapedApp(at: root.appendingPathComponent(channel), helper: helper, official: official,
                                                        channel: channel, entryOpen: channel == "beta")
             XCTAssertTrue(CommunityConsentBundleIdentity.matches(bundle: bundle))
@@ -145,21 +145,22 @@ final class CommunityCockpitEntryTests:XCTestCase {
             page.open()
             defer { page.discard() }
             try await assertFinish(expected, page: page)
-            if channel == "beta" { XCTAssertEqual(page.verificationLayout?.usesTE, true) }
+            XCTAssertEqual(page.verificationLayout?.usesTE, channel == "beta")
         }
     }
 
-    @MainActor private func assertFinish(_ expected: String, page: CockpitWindowController) async throws {
+    /// Waits for the TE deck to mount; `expected` also pins its finish, nil takes either.
+    @MainActor private func assertFinish(_ expected: String?, page: CockpitWindowController) async throws {
         let deadline = ContinuousClock.now + .seconds(10)
-        var actual: String?
+        var actual = ""
         repeat {
             if let web = page.verificationWebView {
-                actual = (try? await web.evaluateJavaScript("document.querySelector('[data-role=te-deck]')?.dataset.finish || (document.querySelector('#cockpit.ck') ? 'rocket' : '')")) as? String
-                if actual == expected { break }
+                actual = ((try? await web.evaluateJavaScript("document.querySelector('[data-role=te-deck]')?.dataset.finish || ''")) as? String) ?? ""
+                if expected.map({ actual == $0 }) ?? !actual.isEmpty { break }
             }
             try await Task.sleep(for: .milliseconds(30))
         } while ContinuousClock.now < deadline
-        XCTAssertEqual(actual, expected)
+        if let expected { XCTAssertEqual(actual, expected) } else { XCTAssertTrue(actual == "silver" || actual == "black", "the TE deck mounts") }
     }
 
     private func d88Bundle() throws -> VerifiedCockpitBundle {
@@ -637,7 +638,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
     }
     // D770 (macrevb-1767-1): the official beta package opens the cockpit through the normal entry from its packaged
     // Info.plist alone (release identity, no owner-test marker) and its page owner selects the TE deck; the stable
-    // package keeps the entry closed and the Rocket selection. Fails with the pre-D770 factory (TE only for the marker).
+    // package keeps the entry closed and the old selection. Fails with the pre-D770 factory (TE only for the marker).
     @MainActor func testD770BetaReleasePackageOpensTEThroughNormalEntryAndStableStaysClosed() async throws {
         for (channel, enabled) in [("beta", true), ("stable", false)] {
             let root=FileManager.default.temporaryDirectory.appendingPathComponent("d770-\(channel)-"+UUID().uuidString).resolvingSymlinksInPath()
@@ -1459,140 +1460,3 @@ final class CommunityCockpitEntryTests:XCTestCase {
     }
 #endif
 }
-
-#if MODELPLAN_TEST_ONLY_SPI
-extension FrozenRocketCockpitTests {
-    /// CKP-FAD-50 (WP-08; was CKP-FAD-04, D118): on the real official page opened by the normal factory, a published model's
-    /// fader shows its model card (the five effort bars are gone) and the recommended-effort star marker. Needs the
-    /// canonical official cockpit and the synthetic CLI.
-    @MainActor func testFaderBarsAndStarShowOnTheRealPageThroughTheNormalEntry() async throws {
-        let official=CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
-        guard let path=ProcessInfo.processInfo.environment["MODELPLAN_U11_TEST_CLI"],FileManager.default.isExecutableFile(atPath:path),
-              FileManager.default.fileExists(atPath:official.appendingPathComponent("bundle-manifest.json").path),
-              !CommunityCockpitApplicationFactory.manifestPins.isEmpty else {
-            throw XCTSkip("The real page needs the canonical official cockpit, its pins and the synthetic-test CLI")
-        }
-        _ = NSApplication.shared
-        let root=FileManager.default.temporaryDirectory.appendingPathComponent("fad04-"+UUID().uuidString).resolvingSymlinksInPath()
-        defer{try? FileManager.default.removeItem(at:root)}
-        let helper=URL(fileURLWithPath:path)
-        let app=try CommunityCockpitEntryTests.ownerTestShapedApp(at:root,helper:helper,ownerTest:true,official:official)
-        let settings=try EngineRowsEntry.makeSettingsStore(applicationSupport:root.appendingPathComponent("support"),preferredLanguages:["en"])
-        let owner=CockpitConsoleOwner(bundle:app,settingsStore:settings)
-        let capture=CommunityCockpitEntryTests.repoRoot().appendingPathComponent("schema/app-cli/captures/WireCockpitData.json")
-        var json=try XCTUnwrap(JSONSerialization.jsonObject(with:Data(contentsOf:capture)) as? [String:Any])
-        try CommunityCockpitEntryTests.namePublishedModelInRoster(&json)
-        let details=try XCTUnwrap(json["details"] as? [String:Any])
-        let publication=try XCTUnwrap(details["publication"] as? [String:Any])
-        let model=try XCTUnwrap((publication["models"] as? [[String:Any]])?.first)
-        XCTAssertEqual(model["id"] as? String,"synthetic-model","the capture's one published model")
-        let wire=try WireDecoder.decode(WireCockpitData.self,from:JSONSerialization.data(withJSONObject:json))
-        let context=try CockpitEngineContext(sessionID:UUID(),storeEpoch:"synthetic-fad04",generation:1)
-        let page=try owner.makePage(context:context,executable:app.appendingPathComponent("Contents/Helpers/modelplan"))
-        defer{page.discard()}
-        var ready=false;page.onReady={ready=true}
-        // The page takes data only once it is confirmed visible (a hidden page drops it), so send it from onShown, as the
-        // coordinator does, instead of repeating display while the first receipt is pending.
-        var trace=[String]()
-        page.onShown={ trace.append("onShown ticket=\(page.queryTicket != nil)"); if let ticket=page.queryTicket { page.display(wire,ticket:ticket); trace.append("display sent") } }
-        page.onRendered={ trace.append("onRendered") }
-        page.open()
-        let deadline=ContinuousClock.now + .seconds(30)
-        while !ready && ContinuousClock.now<deadline { try await Task.sleep(for:.milliseconds(20)) }
-        XCTAssertTrue(ready,"the real page becomes ready")
-        let paintDeadline=ContinuousClock.now + .seconds(30)
-        let web=try XCTUnwrap(page.verificationWebView)
-        let script="""
-        (()=>{const ch=document.querySelector('.fd-ch:not(.empty)');if(!ch)return 'no-fader';
-        const strip=ch.querySelector('.fd-strip');const bars=strip&&strip.dataset.card&&(strip.querySelector('.st-name')?.textContent??'').trim()?1:0;
-        const rec=ch.querySelector('.fd-marks .fd-rec');const k=rec?rec.style.getPropertyValue('--k'):'';
-        return bars+'|'+(rec?'rec':'norec')+'|'+(k!==''&&Number.isFinite(Number(k))?'k':'nok');})()
-        """
-        var result="none"
-        while ContinuousClock.now<paintDeadline {
-            try await Task.sleep(for:.milliseconds(200))
-            result=((try? await web.evaluateJavaScript(script)) as? String) ?? "none"
-            if result != "none" && result != "no-fader" { break }
-        }
-        // Diagnostics for a failed paint: the controller's own flags and the page's raw DOM state.
-        let dom=((try? await web.evaluateJavaScript("""
-        (()=>{const all=document.querySelectorAll('.fd-ch').length,filled=document.querySelectorAll('.fd-ch:not(.empty)').length,
-        models=[...document.querySelectorAll('.fd-ch')].map(e=>e.dataset.model).join(','),root=document.querySelector('#cockpit');
-        return 'fd-ch='+all+' filled='+filled+' models=['+models+'] hidden='+document.hidden+' detailsAvailable='+(root?root.dataset.detailsAvailable:'noroot')
-        +' bank='+(document.querySelector('.bank-lcd')?.textContent??'none')+' waiting='+(document.querySelector('.mp-empty')?.textContent??'none');})()
-        """)) as? String) ?? "unreadable"
-        let diagnostics="trace=\(trace) dom={\(dom)} windowVisible=\(page.window?.isVisible ?? false) occlusion=\(page.window?.occlusionState.contains(.visible) ?? false) appActive=\(NSApp.isActive) key=\(page.window?.isKeyWindow ?? false)"
-        let parts=result.split(separator:"|").map(String.init)
-        XCTAssertEqual(parts.count,3,"the fader painted: \(result) \(diagnostics)")
-        XCTAssertGreaterThan(Int(parts.first ?? "0") ?? 0,0,"the fader shows its model card (WP-08 replaced the effort bars, CKP-FAD-04) (\(result))")
-        XCTAssertEqual(parts.dropFirst().first,"rec","the recommended-effort star marker is on the fader (\(result))")
-        XCTAssertEqual(parts.last,"k","and sits at a numeric travel position (\(result))")
-    }
-
-    /// CKP-FAD-54 step 2 (WP-08): on the real official page opened by the normal factory, a real pointer click on a model
-    /// card (a trusted mouse down and up delivered to the web view through its window) selects that model and opens the
-    /// effort page. Page JS cannot make a trusted click, so this is the one place the whole path is proved. Needs the
-    /// canonical official cockpit and the synthetic CLI.
-    @MainActor func testClickingAModelCardOpensTheEffortPageThroughTheNormalEntry() async throws {
-        let official=CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
-        guard let path=ProcessInfo.processInfo.environment["MODELPLAN_U11_TEST_CLI"],FileManager.default.isExecutableFile(atPath:path),
-              FileManager.default.fileExists(atPath:official.appendingPathComponent("bundle-manifest.json").path),
-              !CommunityCockpitApplicationFactory.manifestPins.isEmpty else {
-            throw XCTSkip("The real page needs the canonical official cockpit, its pins and the synthetic-test CLI")
-        }
-        _ = NSApplication.shared
-        let root=FileManager.default.temporaryDirectory.appendingPathComponent("fad54-"+UUID().uuidString).resolvingSymlinksInPath()
-        defer{try? FileManager.default.removeItem(at:root)}
-        let app=try CommunityCockpitEntryTests.ownerTestShapedApp(at:root,helper:URL(fileURLWithPath:path),ownerTest:true,official:official)
-        let settings=try EngineRowsEntry.makeSettingsStore(applicationSupport:root.appendingPathComponent("support"),preferredLanguages:["en"])
-        let owner=CockpitConsoleOwner(bundle:app,settingsStore:settings)
-        let capture=CommunityCockpitEntryTests.repoRoot().appendingPathComponent("schema/app-cli/captures/WireCockpitData.json")
-        var json=try XCTUnwrap(JSONSerialization.jsonObject(with:Data(contentsOf:capture)) as? [String:Any])
-        try CommunityCockpitEntryTests.namePublishedModelInRoster(&json)
-        let wire=try WireDecoder.decode(WireCockpitData.self,from:JSONSerialization.data(withJSONObject:json))
-        let context=try CockpitEngineContext(sessionID:UUID(),storeEpoch:"synthetic-fad54",generation:1)
-        let page=try owner.makePage(context:context,executable:app.appendingPathComponent("Contents/Helpers/modelplan"))
-        defer{page.discard()}
-        var ready=false;page.onReady={ready=true}
-        page.onShown={ if let ticket=page.queryTicket { page.display(wire,ticket:ticket) } }
-        page.open()
-        let deadline=ContinuousClock.now + .seconds(30)
-        while !ready && ContinuousClock.now<deadline { try await Task.sleep(for:.milliseconds(20)) }
-        XCTAssertTrue(ready,"the real page becomes ready")
-        let web=try XCTUnwrap(page.verificationWebView)
-        let window=try XCTUnwrap(page.window)
-        window.makeKeyAndOrderFront(nil)
-        guard NSApp.isActive,window.isKeyWindow else{
-            throw XCTSkip("A trusted card click needs an active app and key cockpit window (GUI Mac); this runner has app active \(NSApp.isActive), key \(window.isKeyWindow)")
-        }
-        // The centre of the first filled card, in page (CSS pixel) coordinates; wait for the first paint.
-        let centre="""
-        (()=>{const s=document.querySelector('.fd-ch:not(.empty) .fd-strip');if(!s)return '';const r=s.getBoundingClientRect();return (r.left+r.width/2)+','+(r.top+r.height/2);})()
-        """
-        var point=""
-        let paint=ContinuousClock.now + .seconds(30)
-        while point.isEmpty && ContinuousClock.now<paint {
-            try await Task.sleep(for:.milliseconds(200))
-            point=((try? await web.evaluateJavaScript(centre)) as? String) ?? ""
-        }
-        let xy=point.split(separator:",").compactMap{Double($0)}
-        guard xy.count==2 else{XCTFail("a model card painted: no card centre read (\(point))");return}
-        let before=((try? await web.evaluateJavaScript("document.querySelectorAll('.fd-ch.sel').length+'|'+document.querySelectorAll('.mfd-page.pg-compare').length")) as? String) ?? "?"
-        XCTAssertEqual(before,"0|0","no model is selected before the click")
-        let location=web.convert(NSPoint(x:xy[0],y:xy[1]),to:nil)
-        func event(_ type:NSEvent.EventType)throws->NSEvent{
-            try XCTUnwrap(NSEvent.mouseEvent(with:type,location:location,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:window.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1))
-        }
-        window.sendEvent(try event(.leftMouseDown))
-        try await Task.sleep(for:.milliseconds(60))
-        window.sendEvent(try event(.leftMouseUp))
-        var after="?"
-        let opened=ContinuousClock.now + .seconds(10)
-        while after != "1|1" && ContinuousClock.now<opened {
-            try await Task.sleep(for:.milliseconds(100))
-            after=((try? await web.evaluateJavaScript("document.querySelectorAll('.fd-ch.sel').length+'|'+document.querySelectorAll('.mfd-page.pg-compare').length")) as? String) ?? "?"
-        }
-        XCTAssertEqual(after,"1|1","a real click on the card selects its model and opens the effort page")
-    }
-}
-#endif

@@ -1,7 +1,6 @@
 import { guiGuardProblems, isWorkflowFile, parseWorkflowYaml, stepTimeoutProblems, trainFallbackProblems, trustedMacCaptureProblems, trustedMacPinProblems, workflowProblems } from "./workflow-policy.mjs";
 import assert from "node:assert/strict";
 import { bareModalCalls, modalScanned } from "./dialog-policy.mjs";
-import { verifyPortholePack } from "./check-porthole-pack.mjs";
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -12,7 +11,6 @@ const read = async (p) => readFile(resolve(root, p));
 const hash = (b) => createHash("sha256").update(b).digest("hex");
 const policy = JSON.parse(await read("source-policy.json"));
 verifyFontPack(root);
-verifyPortholePack(root);
 execFileSync(process.execPath, [resolve(root, "scripts/quota-colour.mjs"), "--check"]);
 const gitList = (...args) =>
   execFileSync("git", ["ls-files", ...args, "-z"], { cwd: root, encoding: "utf8" })
@@ -149,11 +147,6 @@ for (const p of tracked.filter((p) => p.startsWith("desktop/") && !inReserved(p)
     assert.equal(code.split("official-visuals").length, 2, "one tray reference path in the native test");
     assert.ok(code.includes('repo.appendingPathComponent("desktop/official-visuals/icons/" + name)'), "exact native tray reference directory");
     assert.ok(code.includes('let name = scale == 1 ? "tray-outline.png" : "tray-outline@2x.png"'), "exact 1x/2x tray references");
-    continue;
-  }
-  if (p === "desktop/third-party/notices.json") {
-    assert.equal(code.split("official-visuals").length, 2, "one attribution reference in the notice catalog");
-    assert.ok(code.includes('"desktop/official-visuals/runtime/field-scene/launch-field.js"'), "exact three.js attribution path");
     continue;
   }
   assert.ok(p === "desktop/cockpit/build.mjs", "community build must not read the reserved visuals: " + p);

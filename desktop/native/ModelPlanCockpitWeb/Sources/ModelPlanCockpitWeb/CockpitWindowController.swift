@@ -5,11 +5,6 @@ import ModelPlanWire
 import WebKit
 import QuartzCore
 
-@MainActor final class PortholeMessageProxy: NSObject, WKScriptMessageHandler {
-  weak var owner: CockpitWindowController?
-  func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) { owner?.receivePorthole(message) }
-}
-
 @MainActor final class MessageProxy: NSObject, WKScriptMessageHandler {
   weak var owner: CockpitWindowController?
   func userContentController(
@@ -130,9 +125,6 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// The app's own right-click menu for the page. Nil shows nothing; WebKit's menu never appears.
   public var contextMenuProvider: (() -> NSMenu?)?
   let proxy = MessageProxy()
-  /// D644: the live porthole under the page (official edition with Metal; nil until built and after discard).
-  var porthole: PortholeLiveHost?
-  let portholeProxy = PortholeMessageProxy()
   var observers: [NSObjectProtocol] = []
   var systemAppearanceObservation: NSKeyValueObservation?
   var freshnessObservers: [(NotificationCenter, NSObjectProtocol)] = []

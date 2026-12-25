@@ -23,14 +23,14 @@ release publication or secrets are part of this workflow.
   fetches no replacement engine. Its reviewed native CLI archive input comes from
   `desktop/native/consent-cli-pin.json` (v0.5.49), independently of plugin pins.
 - `Contents/Resources/OfficialVisuals` contains only the public official assets,
-  including their runtime manifest and reserved visual licence. The public icon
+  including the reserved visual licence. The public icon
   is also installed as the app icon. OFL fonts, each family licence, font manifest
   and notices remain separately under `ThirdParty/fonts`; other public desktop
   third-party notices and licences are included too.
 - The future public `desktop/cockpit/dist` interface expects an `index.html` and
   locally built resources, with no symlinks. U11 owns its build and runtime bridge.
   Until U11 lands, `Resources/Cockpit/index.html` is a labelled placeholder and the
-  receipt says `placeholder`. Private porthole art is absent/unsupported. Packaging
+  receipt says `placeholder`. Packaging
   these resources does not claim that the current native host loads them.
 
 ## Helper sealing contract
@@ -70,7 +70,6 @@ On macOS, from a clean public checkout (Node 24, Go per cli/go.mod, Swift 6 Xcod
 
 ```sh
 node scripts/check-source-policy.mjs
-node scripts/check-visual-pack.mjs
 node scripts/check-font-pack.mjs
 python3 -m unittest discover -s tools/u10/tests -v
 python3 tools/u10/package_candidate.py --output "$PWD/.tmp/u10-candidate" \

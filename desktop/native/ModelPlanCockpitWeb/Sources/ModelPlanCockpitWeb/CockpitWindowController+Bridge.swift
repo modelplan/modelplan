@@ -12,17 +12,6 @@ extension CockpitWindowController {
   public func stillDisclosesDeckQuota(forTool tool: String, sources: Set<String>) -> Bool {
     usesTE && web?.url == pageURL && bridge.stillDisclosesDeckQuota(forTool: tool, sources: sources)
   }
-  func receivePorthole(_ message: WKScriptMessage) {
-    guard message.webView === web, message.frameInfo.isMainFrame,
-      message.frameInfo.securityOrigin.protocol == "modelplan-cockpit",
-      message.frameInfo.securityOrigin.host == "bundle", message.frameInfo.securityOrigin.port == 0,
-      message.frameInfo.request.url == pageURL, web?.url == pageURL, let raw = message.body as? String else { return }
-    porthole?.receive(raw)
-  }
-  #if MODELPLAN_TEST_ONLY_SPI
-  /// Design 5.2 test hooks: the porthole's policy and GPU state.
-  var verificationPorthole: PortholeLiveHost? { porthole }
-  #endif
   func receive(_ message: WKScriptMessage) {
     guard message.webView === web, message.frameInfo.isMainFrame,
       message.frameInfo.securityOrigin.protocol == "modelplan-cockpit",
@@ -64,8 +53,6 @@ extension CockpitWindowController {
         }
         waiter?.resume()
       case .action(let intent):
-        // D644 / design 3.7: the porthole pauses while the Model Map is open; fieldClosed() resumes it.
-        if case .openField = intent { porthole?.setFieldOpen(true) } else if case .openFieldAt = intent { porthole?.setFieldOpen(true) }
         switch intent {
         case .detach: setAttached(false)
         case .putBack: setAttached(true)
@@ -254,7 +241,6 @@ extension CockpitWindowController {
   /// the page's HUD, faders and porthole. Presentation only: a page that cannot show it keeps working.
   /// Owner 11-19 (#1062): tells the page the enlarged field closed, so a click bouncing off the close does not reopen it.
   public func fieldClosed() {
-    porthole?.setFieldOpen(false)
     guard bridge.ready, !bridge.blocked, !ending, let raw = try? bridge.fieldClosed() else { return }
     delivery.send(raw, onRejected: { true })
   }

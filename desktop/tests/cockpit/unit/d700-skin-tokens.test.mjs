@@ -14,6 +14,6 @@ test('D700/D672: both TE variants share geometry, type floors and the monochrome
     assert.equal(skin.colours, undefined);
   }
   assert.ok(Object.keys(tokens.colours).every(name => !name.startsWith('status.')));
-  assert.deepEqual(Object.keys(tokens.skins.rocket.colours).sort(),
+  assert.deepEqual(Object.keys(tokens.status).sort(),
     ['status.crit', 'status.crit.text', 'status.ok', 'status.warn']);
 });

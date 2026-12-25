@@ -13,7 +13,7 @@ const src=join(desktop,'cockpit/src'),native=join(desktop,'native');
 const ALLOWED=new Set(['cockpit/src/livery-table.ts','cockpit/src/livery-shared.json']);
 const SKIP_DIRS=new Set(['node_modules','.build','.tmp','.swiftpm','DerivedData']);
 
-/** Every maker colour the table knows: UI accent, collision alternate and website rocket livery. */
+/** Every maker colour the table knows: UI accent, collision alternate and website livery. */
 export function makerHexes(){
  const text=readFileSync(join(src,'livery-table.ts'),'utf8')+readFileSync(join(src,'livery-shared.json'),'utf8');
  return new Set([...text.matchAll(/#([0-9a-f]{6})\b/gi)].map(m=>m[1].toLowerCase()));
@@ -46,5 +46,5 @@ test('ADR 0007 no cockpit source or native Swift file hard-codes a maker colour 
   const found=offenders(readFileSync(f,'utf8'),hexes);
   if(found.length)hits.push(rel+': #'+[...new Set(found)].join(', #'));
  }
- assert.deepEqual(hits,[],'take maker colours from cockpit/src/livery-table.ts (brandColour/rocketColour), not literals:\n'+hits.join('\n'));
+ assert.deepEqual(hits,[],'take maker colours from cockpit/src/livery-table.ts (brandColour), not literals:\n'+hits.join('\n'));
 });

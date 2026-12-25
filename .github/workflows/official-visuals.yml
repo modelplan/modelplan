@@ -20,13 +20,8 @@ on:
       - desktop/official-visuals/**
       - desktop/third-party/fonts/**
       - source-policy.json
-      - scripts/check-visual-pack.mjs
-      - scripts/check-porthole-pack.mjs
-      - scripts/visual-pack-format.mjs
       - scripts/check-font-pack.mjs
       - scripts/check-source-policy.mjs
-      - scripts/tests/visual-pack.test.mjs
-      - scripts/tests/porthole-pack.test.mjs
       - scripts/tests/font-pack.test.mjs
       - scripts/workflow-policy.mjs
       - .github/workflows/official-visuals.yml
@@ -62,7 +57,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.merge_group.base_sha }}
-          QUEUE_PATHS: ^(desktop/official-visuals/|desktop/third-party/fonts/|source-policy\.json$|scripts/check-visual-pack\.mjs$|scripts/check-porthole-pack\.mjs$|scripts/visual-pack-format\.mjs$|scripts/check-font-pack\.mjs$|scripts/check-source-policy\.mjs$|scripts/tests/visual-pack\.test\.mjs$|scripts/tests/porthole-pack\.test\.mjs$|scripts/tests/font-pack\.test\.mjs$|scripts/workflow-policy\.mjs$|\.github/workflows/official-visuals\.yml$)
+          QUEUE_PATHS: ^(desktop/official-visuals/|desktop/third-party/fonts/|source-policy\.json$|scripts/check-font-pack\.mjs$|scripts/check-source-policy\.mjs$|scripts/tests/font-pack\.test\.mjs$|scripts/workflow-policy\.mjs$|\.github/workflows/official-visuals\.yml$)
         run: |
           set -eu
           full_ci=$(node "$GITHUB_WORKSPACE/scripts/ci-ok/producer-scope.mjs")
@@ -117,10 +112,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: node --test scripts/tests/visual-pack.test.mjs
-      - run: node scripts/check-visual-pack.mjs
-      - run: node --test scripts/tests/porthole-pack.test.mjs
-      - run: node scripts/check-porthole-pack.mjs
       - run: node --test scripts/tests/font-pack.test.mjs
       - run: node scripts/check-font-pack.mjs
       - run: node scripts/check-source-policy.mjs

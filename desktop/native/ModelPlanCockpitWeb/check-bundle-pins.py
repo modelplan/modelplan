@@ -18,24 +18,8 @@ FACTORY = 'desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegratio
 GENERATED = 'desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CockpitBundlePins.generated.swift'
 COMMITTED_PIN = re.compile(r'"(community|official)"\s*:\s*"[a-f0-9]{64}"')
 # Official bundle prefixes copied from the reserved visuals, and their source paths under the register's prefix.
-# The first matching entry wins, so a specific entry must come before the general 'assets/' fallback.
 RESERVED_SOURCES = (
-    ('runtime/', 'runtime/'),
-    ('assets/bells/SOURCES.md', 'cockpit/bells/SOURCES.md'),
-    # D454: the owner's blue flame set ships beside the bells (build.mjs) but has its own reserved source folder.
-    ('assets/bells/FLAMES-SOURCES.md', 'cockpit/flames/SOURCES.md'),
-    ('assets/bells/flame-', 'cockpit/flames/assets/flame-'),
-    ('assets/hull/SOURCES.md', 'cockpit/hull/SOURCES.md'),
-    ('assets/bells/', 'cockpit/bells/assets/'),
-    ('assets/hull/', 'cockpit/hull/assets/'),
-    ('assets/throttle/SOURCES.md', 'cockpit/throttle/SOURCES.md'),
-    ('assets/throttle/', 'cockpit/throttle/assets/'),
-    ('assets/rack/SOURCES.md', 'cockpit/rack/SOURCES.md'),
-    ('assets/rack/', 'cockpit/rack/assets/'),
-    ('assets/logo.svg', 'logo.svg'),
-    ('assets/art/rockets/', 'runtime/field-scene/rockets/'),
     ('assets/te/', 'te/'),
-    ('assets/', 'cockpit/strip/assets/'),
 )
 THIRD_PARTY = ('assets/brands/', 'assets/SOURCES.md')
 

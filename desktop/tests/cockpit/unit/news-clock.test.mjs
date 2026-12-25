@@ -235,14 +235,3 @@ test('D537: an announcement ends its dot at its scheduled time, early or late in
  }
 });
 
-test('D466 D537: the day/week calendar drops a pending announcement at the same cap as the card, confirmed ones keep their expiry',async()=>{
- const {calendarModel}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');
- const data=capture(),rowId=data.projection.rows[0].id;
- const official=(ev,now)=>{data.details.resetEvents=[ev];return calendarModel(data,now).items.filter(x=>x.kind==='official').length;};
- const dated={...announced,id:'dated',rowId,expiresAt:iso(T0+30*24*H),schedule:{from:iso(T0+72*H),through:iso(T0+73*H),precision:'exact'}};
- assert.equal(official(dated,T0+97*H-1),1);assert.equal(official(dated,T0+97*H),0);
- const undated={...announced,id:'undated',rowId,expiresAt:iso(T0+30*24*H)};
- assert.equal(official(undated,T0+48*H-1),1);assert.equal(official(undated,T0+48*H),0);
- const confirmedEv={...undated,id:'conf',status:'confirmed',confirmedAt:iso(T0+H)};
- assert.equal(official(confirmedEv,T0+60*H),1,'a confirmation follows its own expiry');
-});

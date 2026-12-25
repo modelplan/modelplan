@@ -106,7 +106,6 @@ jobs:
       - name: Source, visual and OFL font integrity
         run: |
           node scripts/check-source-policy.mjs
-          node scripts/check-visual-pack.mjs
           node scripts/check-font-pack.mjs
       - name: Packaging identity, release scaffold and U14 contracts
         run: |

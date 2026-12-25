@@ -12,9 +12,8 @@ const root=new URL('../../../cockpit/',import.meta.url);
 const files=(dir,pick)=>readdirSync(new URL(dir,root),{recursive:true}).filter(pick).map(f=>[dir+f,readFileSync(new URL(dir+f,root),'utf8')]);
 const code=text=>text.replace(/\/\*[\s\S]*?\*\//g,'').split('\n').filter(l=>!/^\s*\/\//.test(l)).map(l=>l.replace(/\s\/\/\s.*$/,'')).join('\n');
 const cjk=/[一-鿿]/;
-// Page code: src/*.ts and the study modules outside strings/ (i18n.js and views.js only carry CJK ranges in a regexp).
+// Page code: src/*.ts and the shared modules outside strings/ (i18n.js only carries CJK ranges in a regexp).
 const pageCode=[...files('src/',f=>f.endsWith('.ts')&&!f.endsWith('.d.ts')&&!f.startsWith('strings/')),
- ...files('study/rocket-r1/',f=>f.endsWith('.js')&&!f.startsWith('strings')&&f!=='i18n.js'),
  ...files('shared/runtime/',f=>f.endsWith('.js')&&!f.startsWith('strings')&&f!=='i18n.js')];
 
 test('no page code chooses a language inline: no locale ternary, no CJK literal outside the string tables',()=>{
@@ -32,13 +31,8 @@ test('no page code chooses a language inline: no locale ternary, no CJK literal 
 });
 
 const hostKeys=Object.keys(tables.en).filter(k=>k.startsWith('host.'));
-test('fallback and usage help use localized, user-facing words',()=>{
- assert.doesNotMatch(tables['zh-CN']['host.fieldNoWebGL'], /[A-Za-z]/, 'Chinese fallback has no technical English');
- assert.doesNotMatch(tables.en['host.helpNote8'], /source binding|account attribution/i);
- assert.doesNotMatch(tables['zh-CN']['host.helpNote8'], /来源关联|账户归属/);
-});
 test('every host string exists in both languages with the same variables and fits its length class',()=>{
- assert.ok(hostKeys.length>=60,'the page strings moved into the tables');
+ assert.ok(hostKeys.length>=40,'the page strings moved into the tables');
  const vars=v=>(typeof v==='object'?Object.values(v):[v]).flatMap(s=>s.match(/\{\w+\}/g)??[]).sort().filter((x,i,a)=>x!==a[i-1]).join();
  for(const key of hostKeys){
   assert.ok(tables['zh-CN'][key],key+' has no zh-CN');

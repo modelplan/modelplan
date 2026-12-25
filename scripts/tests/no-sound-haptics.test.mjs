@@ -95,7 +95,7 @@ test('D696 exempts one opt-in TE key click', () => {
   assert.match(source, KEY_CLICK);
   assert.doesNotMatch(source.replace(KEY_CLICK, '').replace(KEY_CLICK_TYPE, ''), WEB);
 });
-const webFiles = () => ['desktop/cockpit/src', 'desktop/cockpit/prototype', 'desktop/cockpit/web', 'desktop/cockpit/study', 'desktop/cockpit/shared'].flatMap(dir => files(join(root, dir), ['.ts', '.js', '.mjs', '.html']));
+const webFiles = () => ['desktop/cockpit/src', 'desktop/cockpit/web', 'desktop/cockpit/shared'].flatMap(dir => files(join(root, dir), ['.ts', '.js', '.mjs', '.html']));
 
 test('MOT-2.3-12 the web scan includes the shared runtime the cockpit build packages', () => {
   const scanned = new Set(webFiles().map(path => relative(root, path)));

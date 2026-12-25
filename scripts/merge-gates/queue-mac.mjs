@@ -3,7 +3,7 @@
 //
 //   unset, unknown, "legacy" -> today's contract (D508: every macOS and GUI leg runs in the queue and gates the group).
 //   "train"                  -> merge groups run the scoped hosted native smoke and Linux jobs without defer waiters
-//                               (plus review, merge proof and the D489 visual report, unchanged). The full macOS
+//                               (plus review and merge proof, unchanged). The full macOS
 //                               legs and the GUI share run after the merge in the main train (train.yml); with MAIN_TRAIN
 //                               off, the macOS legs run on every main push. post-merge-hosted.yml files post-merge-red.
 // Rollback: QUEUE_MAC_MODE=legacy. A group built in train mode is then failed by the legacy gate (TRAIN_MARKER_STEP), so it
@@ -192,25 +192,15 @@ export function queueFamilyRun(run, jobs, workflow) {
   if (proof && proof.state !== "success") return null;
   return layout.runs.find((r) => String(r.path).split("@")[0] === workflow) ?? null;
 }
+// The merge_group.base_sha of a queue run or ref: GitHub names the queue branch gh-readonly-queue/main/pr-<n>-<base sha>.
+const QUEUE_BRANCH = /^gh-readonly-queue\/main\/pr-[0-9]+-([0-9a-f]{40})$/;
+export const queueBase = (run) => QUEUE_BRANCH.exec(String(run?.head_branch ?? ""))?.[1] ?? null;
+
 // The workflows whose merge_group runs can hold a family's jobs: its own (old layout) and ci.yml (#2312).
 export const queueRunSources = (workflow) => [...new Set([workflow, SHARED_SCOPE_WORKFLOW])];
 // The run whose jobs hold the native smoke: ci.yml's in the shared layout, else desktop.yml's.
 export const smokeRun = (runs) => runs.find((run) => isSharedRun(run))
   ?? runs.find((run) => String(run.path).split("@")[0] === DESKTOP);
-
-// An earlier entry's run list with its cockpit evidence in view, wherever that ran. `latest`: its current queue runs. An unproven
-// shared run adds no cockpit run, and evidence in both layouts on one commit counts in neither: a required visual report then
-// stays missing. An unfinished shared run stands for an unfinished cockpit run.
-export async function memberVisualRuns(runs, { latest, workflow, runJobs }) {
-  const pathOf = (run) => String(run.path).split("@")[0];
-  const ci = latest.find((run) => pathOf(run) === SHARED_SCOPE_WORKFLOW);
-  if (!ci) return runs;
-  const jobs = await runJobs(ci);
-  if (!jobs.some((job) => job.name === SHARED_SCOPE_JOB)) return runs;
-  const visual = latest.some((run) => pathOf(run) === workflow) ? null
-    : ci.status !== "completed" ? { ...ci, path: workflow } : queueFamilyRun(ci, jobs, workflow);
-  return [...runs.filter((run) => pathOf(run) !== workflow), ...(visual ? [visual] : [])];
-}
 
 // A null return selects the existing scope format. Once the new job is listed, any
 // absent, conflicting, stale or unreadable evidence blocks the group; there is no fallback.

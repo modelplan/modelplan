@@ -12,7 +12,6 @@ import { recordConflicts } from "../record-wire-conflicts.mjs";
 import * as C from "../merge-gates/codex.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { readQueueJobs, TRAIN_REQUIRED, SCOPE_DECISION, SHARED_SCOPE_OUTPUTS, SHARED_SCOPE_JOB, SHARED_SCOPE_SHA, SHARED_SCOPE_DECISION, WEBKIT_SHARDS } from "../merge-gates/queue-mac.mjs";
-import { META_TITLE, SCENE_TITLE, SCENES, VISUAL_JOB, VISUAL_WORKFLOW } from "../merge-gates/visual.mjs";
 import { HOSTED_ATTEMPTS, NOT_ACQUIRED } from "../merge-gates/hosted-retry.mjs";
 import { parseWakeNote, PR_HANDOFF_NOTICE, QUEUE_WAKE_NOTICE, RATE_WAKE_NOTICE, wakeNote } from "../merge-gates/budget.mjs";
 import { parseWorkflowYaml, workflowProblems } from "../workflow-policy.mjs";
@@ -533,7 +532,7 @@ test("#2526: every shipped view, skin, style, widget and glance file needs a des
   // The scan itself must see each kind, or an empty list would pass.
   for (const path of [picker.filename, "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/TEGlancePage.swift",
     "desktop/native/Sources/ModelPlanPrimitives/Controls.swift", "desktop/native/ModelPlanDock/Native/", "desktop/cockpit/src/skins/te/glance.ts",
-    "desktop/cockpit/prototype/prototype-theme.css", "desktop/cockpit/study/rocket-r1/engine-view.js", "codex/ui/dashboard.html"]) {
+    "desktop/cockpit/web/tokens.css", "desktop/cockpit/web/cockpit.css", "codex/ui/dashboard.html"]) {
     assert.ok(ui.some((found) => found.startsWith(path)), `the scan finds ${path}`);
   }
   assert.deepEqual(ui.filter((path) => !covered(path)), [], "shipped UI outside design-paths.conf");
@@ -1485,38 +1484,6 @@ test("2311: API counts include retries, pagination and conditional responses", a
   assert.deepEqual(await gh.revalidate("/issues/7/comments", '"prior"'), { unchanged: true });
   assert.equal(fetch.mock.callCount(), 4);
   assert.deepEqual(Object.fromEntries(requestCounts), { "pr-reviews": 3, "issue-comments": 1 });
-});
-
-test("CI duplicate cancellation #1965: the PR evaluator reads strict visual evidence from the selected run", async () => {
-  await gateReplay(async ({ replay, posts, requests, statuses, pulls, intercept, first, group, base, setRefs }) => {
-    setRefs([]);
-    Object.assign(pulls[0], { labels: [{ name: "skin-split" }], merge_commit_sha: group });
-    const anchor = run(R.ANCHOR_WORKFLOW, "success", 7, "completed", { head_sha: first });
-    const green = run(VISUAL_WORKFLOW, "success", 21, "completed", { head_sha: first });
-    const cancelled = { ...green, id: 22, conclusion: "cancelled" };
-    const note = (title, value) => ({ title, message: JSON.stringify(value), annotation_level: "notice" });
-    const report = [note(META_TITLE, { v: 1, base, head: first, subject: first, areas: {} }),
-      ...SCENES.map((scene) => note(SCENE_TITLE, { v: 1, scene, size: [636, 951], pixels: 0, boxes: [] }))];
-    let annotations = [], candidates = [green, cancelled];
-    intercept((path, query) => {
-      if (path === "/actions/runs" && query.get("head_sha") === first) return { workflow_runs: [anchor, ...candidates] };
-      if (path === "/actions/runs/21/jobs") return { jobs: [{ id: 51, name: VISUAL_JOB, status: "completed", conclusion: "success" }] };
-      if (path === "/check-runs/51/annotations") return annotations;
-      if (path === `/commits/${group}`) return { parents: [{ sha: base }, { sha: first }] };
-    });
-    const check = async (state) => {
-      const result = await replay();
-      assert.equal(result.code, 0, result.out);
-      assert.equal(posts.get(first), state, result.out);
-    };
-    await check(R.FAILURE);
-    assert.ok(requests.includes("/check-runs/51/annotations"));
-    assert.match(statuses.get(first).description, /visual/);
-    annotations = report;
-    await check(R.SUCCESS);
-    candidates = [cancelled];
-    await check(R.FAILURE);
-  });
 });
 
 test("CI duplicate cancellation #1965: the legacy queue evaluator reads GUI evidence from the selected desktop run", async () => {
@@ -3010,9 +2977,8 @@ test("shipped files: design rules parse, gate workflows pass the workflow policy
   const D112 = new Set(["official-visuals", "transport-fuzz", "u11-cockpit", "u11a-aggregate", "u14-harness"]);
   // #3336: u11-cockpit has no push trigger any more, so the list its push run watched is kept here.
   const U11_WATCHED = ["desktop/cockpit/**", "desktop/tests/cockpit/**", "desktop/official-visuals/**", "desktop/shared/te/params/**",
-    "desktop/third-party/fonts/**", "schema/app-cli/**", "source-policy.json", "scripts/check-source-policy.mjs", "scripts/check-visual-pack.mjs",
-    "scripts/workflow-policy.mjs", "scripts/check-porthole-pack.mjs", "scripts/check-font-pack.mjs", "scripts/visual-pack-format.mjs",
-    "scripts/merge-gates/visual.mjs", ".github/workflows/u11-cockpit.yml"];
+    "desktop/third-party/fonts/**", "schema/app-cli/**", "source-policy.json", "scripts/check-source-policy.mjs",
+    "scripts/workflow-policy.mjs", "scripts/check-font-pack.mjs", "scripts/merge-gates/visual.mjs", ".github/workflows/u11-cockpit.yml"];
   for (const path of R.QUEUE_WORKFLOWS.filter((p) => !/\/(ci|desktop|repo-checks)\.yml$/.test(p))) {
     const text = readFileSync(join(root, path), "utf8");
     if (D112.has(/\/([^/]+)\.yml$/.exec(path)[1])) assert.doesNotMatch(text, /macos|trusted-mac\.yml/i, `${path}: no Mac time in the merge queue`);
@@ -4239,7 +4205,7 @@ test("every other required workflow's script is classified or named as sampled t
   const sampled = new Set(["scripts/u11a-aggregate.py"]); // reports statistics; nothing is admitted by its output
   for (const p of sampled) assert.equal(R.auditGatePath(p), false, p);
   // Called by another script or by the train only, so the scan of the workflows does not find them (macrev2-1922-4).
-  for (const p of ["scripts/visual-pack-format.mjs", "scripts/test-consent-engine.py", "desktop/native/tools/perf/perf_report.py"]) assert.equal(R.auditGatePath(p), true, p);
+  for (const p of ["scripts/test-consent-engine.py", "desktop/native/tools/perf/perf_report.py"]) assert.equal(R.auditGatePath(p), true, p);
   const required = new Set([...R.QUEUE_WORKFLOWS, ...R.RETRY_WORKFLOWS, ".github/workflows/review-label.yml", ".github/workflows/mac-compile-pr.yml", ".github/workflows/mac-compile-pr-job.yml"]);
   required.delete(".github/workflows/repo-checks.yml");
   assert.ok(required.has(".github/workflows/u10-candidate.yml"));
@@ -6099,7 +6065,7 @@ test("#2564: the probe signals every eligibility, release and metadata event", (
   for (const [action, label] of [
     ["labeled", "hold"], ["labeled", "overlap"], ["converted_to_draft"], ["closed"],
     ["unlabeled", "hold"], ["unlabeled", "overlap"], ["ready_for_review"], ["reopened"],
-    ["synchronize"], ["edited"], ["labeled", "skin-split"], ["unlabeled", "skin-split"],
+    ["synchronize"], ["edited"],
   ]) {
     assert.ok(doc.on.pull_request.types.includes(action), action);
     assert.ok(probeIf({ github: { event_name: "pull_request", event: { action, label: { name: label }, review: { user: {} } } } }), `${action} ${label ?? ""}`);
@@ -6176,7 +6142,7 @@ test("#2526: an enforced designer wake withdraws its own PR first, then serves t
     const result = await replay(headRun, "issue_comment", { action: "created", comment: veto }, undefined, { DESIGN_VERDICT_MODE: "enforce", GITHUB_RUN_ID: "99" });
     assert.equal(result.code, 0, result.out);
     assert.deepEqual(seen, [[first, R.PENDING], [unrelated, R.SUCCESS], [first, R.FAILURE]], result.out);
-    assert.match(result.out, /"designDecision":"fail","design":\["visuals"\],"picture":null/, "the decision line says whether a picture changed");
+    assert.match(result.out, /"designDecision":"fail","design":\["visuals"\]/, "the decision line names the decision and the surfaces");
   });
 });
 
@@ -6338,17 +6304,14 @@ test("#2564: recovered App publisher replaces identical foreign green; failed mi
   });
 });
 
-test("#2564: a green head is evaluated again after title/body/base or skin-split changes", async () => {
+test("#2564: a green head is evaluated again after title/body/base changes", async () => {
   await gateReplay(async ({ replay, pulls, posts, requests, setRefs, intercept, statuses, first, base, group, headRun, evaluationFile }) => {
     setRefs([]);
     const probe = { ...headRun, path: ".github/workflows/merge-gates-probe.yml" };
-    const visual = run(VISUAL_WORKFLOW, "success", 21, "completed", { head_sha: first });
     pulls[0].merge_commit_sha = group;
     intercept((path, query) => {
       if (path === `/commits/${first}/status`) return { statuses: [statuses.get(first)].filter(Boolean) };
-      if (path === "/actions/runs" && query.get("head_sha") === first) return { workflow_runs: [headRun, visual] };
-      if (path === "/actions/runs/21/jobs") return { jobs: [{ id: 51, name: VISUAL_JOB, status: "completed", conclusion: "success" }] };
-      if (path === "/check-runs/51/annotations") return [];
+      if (path === "/actions/runs" && query.get("head_sha") === first) return { workflow_runs: [headRun] };
       if (path === `/commits/${group}`) return { parents: [{ sha: base }, { sha: first }] };
     });
     const go = () => replay(probe, "workflow_run", undefined, evaluationFile);
@@ -6367,11 +6330,6 @@ test("#2564: a green head is evaluated again after title/body/base or skin-split
     pulls[0].base.ref = "main";
     assert.equal((await go()).code, 0);
     assert.equal(statuses.get(first).state, R.SUCCESS);
-    pulls[0].labels = [{ name: "skin-split" }];
-    const strict = await go();
-    assert.equal(strict.code, 0, strict.out);
-    assert.notEqual(statuses.get(first).state, R.SUCCESS);
-    assert.match(statuses.get(first).description, /visual/);
   });
 });
 
@@ -6583,7 +6541,7 @@ test("#2638, #2737: ordinary wakes share one key and never replace independent w
   for (const inputs of [{}, { pr: "7" }, { sha: H }, { queue_head: H }, { group_sha: H }, { queue_recovery: "start" }, { wake: "1" }]) unique(dispatch, inputs);
   unique({ event_name: "schedule" });
   const markers = ["VERDICT", "REVIEWER:", "GLMREV", "DESIGN:", "Design-conformance review", "DESIGN (sonnet):", "DESIGN-ACCEPTED", "REVIEW-TIER:",
-    "VERIFIED:", "EVIDENCE-DEFERRED:", "VISUAL-ACCEPT", "MAC-PIN-ALLOWED:", "codex-review-state", "ordinary text"];
+    "VERIFIED:", "EVIDENCE-DEFERRED:", "MAC-PIN-ALLOWED:", "codex-review-state", "ordinary text"];
   for (const login of ["guanbear", "chatgpt-codex-connector[bot]", "someone-else"])
     for (const pull_request of [{}, null]) for (const marker of markers) for (const action of ["created", "edited", "deleted"]) {
       const github = wakeComment(login, marker, { action, pull_request });

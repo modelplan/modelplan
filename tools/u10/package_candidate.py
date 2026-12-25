@@ -120,11 +120,11 @@ def stage_resources(app, root=ROOT):
         (resources / 'Cockpit/index.html').write_text(
             '<!doctype html><meta charset="utf-8"><title>ModelPlan candidate</title>'
             '<h1>Cockpit unavailable</h1><p>U10 interface placeholder. '
-            'The U11 web bundle and private porthole art are not included. '
+            'The U11 web bundle is not included. '
             'This page is not a cockpit acceptance result.</p>\n')
         cockpit_state = 'placeholder'
     # Static resources only; runtime lookup/bridge integration remains with the owning units.
-    return {'cockpit': cockpit_state, 'privatePortholeArt': 'unsupported',
+    return {'cockpit': cockpit_state,
             'officialVisuals': artifact(resources / 'OfficialVisuals', allow_tree=True),
             'fonts': artifact(resources / 'ThirdParty/fonts', allow_tree=True),
             'cockpitResources': artifact(resources / 'Cockpit', allow_tree=True)}
@@ -189,7 +189,7 @@ def evidence(app, output, source_root, candidate_id, receipt):
             'sources': [{'repository': 'modelplan/modelplan', 'path': str(source_root)}],
             'artifacts': {'app': str(app), 'helper': str(app / 'Contents/Helpers/modelplan'),
                           'helperVersion': HELPER_VERSION,
-                          'officialVisualsManifest': str(resources / 'OfficialVisuals/runtime/manifest.json'),
+                          'officialVisualsManifest': None,
                           'visualBaselines': []},
             'publicationRevision': None, 'display': {'state': 'unsupported'},
             'availableCapabilities': [], 'results': [],

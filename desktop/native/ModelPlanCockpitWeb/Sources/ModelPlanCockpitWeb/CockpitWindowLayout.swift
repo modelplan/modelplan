@@ -163,12 +163,11 @@ import ModelPlanShellInterface
     return CockpitDeckPlacement.grownFrame(from: glance, size: fit.frame.size, displays: screens())
   }
 
-  /// Apply the frame in the order the web page, porthole and title hit area expect.
+  /// Apply the frame in the order the web page and title hit area expect.
   static func applyLayout(_ fit: CockpitShellLayout, to window: NSWindow, contentSize: CGSize,
-                          mount: Mount, layoutPorthole: () -> Void, titleDrag: () -> NSView?) {
+                          mount: Mount, titleDrag: () -> NSView?) {
     window.contentView?.setBoundsSize(contentSize)
     mount.place(fit)
-    layoutPorthole()
     titleDrag()?.frame = fit.scaledTitleDragFrame
   }
 }

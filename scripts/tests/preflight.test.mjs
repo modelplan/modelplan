@@ -23,13 +23,13 @@ test("always runs source policy and changelog; Swift is only a note", () => {
 
 test("importedPaths resolves static, dynamic and URL references", () => {
   const p = "desktop/tests/cockpit/unit/x.test.mjs";
-  const text = `import a from '../../../cockpit/src/a.ts';\nawait import("./b.mjs");\nnew URL('../../../cockpit/study/c.js',import.meta.url)\nimport t from 'node:test'`;
-  assert.deepEqual(importedPaths(p, text), ["desktop/cockpit/src/a.ts", "desktop/tests/cockpit/unit/b.mjs", "desktop/cockpit/study/c.js"]);
+  const text = `import a from '../../../cockpit/src/a.ts';\nawait import("./b.mjs");\nnew URL('../../../cockpit/shared/c.js',import.meta.url)\nimport t from 'node:test'`;
+  assert.deepEqual(importedPaths(p, text), ["desktop/cockpit/src/a.ts", "desktop/tests/cockpit/unit/b.mjs", "desktop/cockpit/shared/c.js"]);
 });
 
 test("cockpit changes run the language audit and then every other unit test once", () => {
   const cockpitTests = [A, "desktop/tests/cockpit/unit/other.test.mjs", "desktop/tests/cockpit/unit/calendar.test.mjs"];
-  const c = selectChecks({ changed: ["desktop/cockpit/study/calendar.js"], cockpitTests });
+  const c = selectChecks({ changed: ["desktop/cockpit/shared/calendar.js"], cockpitTests });
   const audit = c.findIndex((x) => x.name === "cockpit language audit");
   assert.deepEqual(c[audit].args, ["--test", A]);
   assert.deepEqual(c[audit + 1].args, ["--test", cockpitTests[2], cockpitTests[1]]);
@@ -58,9 +58,9 @@ test("Go changes: note without go, vet and test per changed package with go", ()
 
 test("compiled imports map back to TypeScript and side-effect imports count", () => {
   const p = "desktop/tests/cockpit/unit/x.test.mjs";
-  const found = importedPaths(p, "import {currentWindow} from '../../../cockpit/.tmp/compiled/src/prototype-data-adapter.js';\nimport '../../../cockpit/study/rocket-r1/strings/mfd.js';");
+  const found = importedPaths(p, "import {currentWindow} from '../../../cockpit/.tmp/compiled/src/prototype-data-adapter.js';\nimport '../../../cockpit/shared/runtime/strings/mfd.js';");
   assert.ok(found.includes("desktop/cockpit/src/prototype-data-adapter.ts"));
-  assert.ok(found.includes("desktop/cockpit/study/rocket-r1/strings/mfd.js"));
+  assert.ok(found.includes("desktop/cockpit/shared/runtime/strings/mfd.js"));
 });
 
 test("a change under desktop/cockpit/src runs the whole unit suite, not only the tests that import it", () => {
@@ -137,7 +137,7 @@ test("skill source or packaged copy changes run the skill copy check; other chan
 
 const B = "desktop/tests/cockpit/browser/";
 const specs = {
-  [`${B}c-hud.spec.mjs`]: "import {shortLabel} from '../../../cockpit/study/rocket-r1/short-label.js';",
+  [`${B}c-hud.spec.mjs`]: "import {shortLabel} from '../../../cockpit/shared/runtime/short-label.js';",
   [`${B}c-forecast.spec.mjs`]: "await page.locator('.x'); // styles in cockpit.css",
   [`${B}c-other.spec.mjs`]: "import '../../../cockpit/.tmp/compiled/src/members.js';",
   [`${B}calendar-plugin.spec.mjs`]: "nothing",
@@ -145,7 +145,7 @@ const specs = {
 const webkitArgs = (c) => c.filter((x) => x.name === "webkit spec").map((x) => x.args.at(-1));
 
 test("cockpit changes run the related WebKit specs one file at a time after an official build", () => {
-  const c = selectChecks({ changed: ["desktop/cockpit/study/rocket-r1/short-label.js", "desktop/cockpit/web/cockpit.css", "desktop/cockpit/src/calendar-plugin.ts"], browserSpecs: specs });
+  const c = selectChecks({ changed: ["desktop/cockpit/shared/runtime/short-label.js", "desktop/cockpit/web/cockpit.css", "desktop/cockpit/src/calendar-plugin.ts"], browserSpecs: specs });
   assert.deepEqual(webkitArgs(c), ["browser/c-hud\\.spec\\.mjs$"]);
   assert.match(c.find((x) => x.name === "webkit").note, /CI will run.*c-forecast\.spec\.mjs, calendar-plugin\.spec\.mjs/);
   assert.ok(c.findIndex((x) => x.name === "cockpit official build") < c.findIndex((x) => x.name === "webkit spec"));
@@ -153,20 +153,10 @@ test("cockpit changes run the related WebKit specs one file at a time after an o
   assert.ok(!names(selectChecks({ changed: ["README.md"], browserSpecs: specs })).includes("webkit spec"));
 });
 
-test("--all-webkit asks for every non-frozen browser spec, unrelated ones included", () => {
-  const c = selectChecks({ changed: ["README.md"], browserSpecs: specs, rocketSpecs: ["c-hud.spec.mjs"], allWebkit: true });
-  assert.deepEqual(webkitArgs(c), ["browser/c-forecast\\.spec\\.mjs$", "browser/c-other\\.spec\\.mjs$", "browser/calendar-plugin\\.spec\\.mjs$"]);
+test("--all-webkit asks for every browser spec, unrelated ones included", () => {
+  const c = selectChecks({ changed: ["README.md"], browserSpecs: specs, allWebkit: true });
+  assert.deepEqual(webkitArgs(c), ["browser/c-forecast\\.spec\\.mjs$", "browser/c-hud\\.spec\\.mjs$", "browser/c-other\\.spec\\.mjs$", "browser/calendar-plugin\\.spec\\.mjs$"]);
   assert.ok(!c.some((x) => x.name === "webkit" && x.kind === "note"));
-});
-
-test("D700: frozen rocket specs never gate local preflight", () => {
-  const c = selectChecks({
-    changed: [`${B}c-hud.spec.mjs`, "desktop/cockpit/web/cockpit.css"],
-    browserSpecs: specs,
-    rocketSpecs: ["c-hud.spec.mjs"],
-  });
-  assert.deepEqual(webkitArgs(c), []);
-  assert.ok(!names(c).includes("cockpit official build"));
 });
 
 test("a changed browser spec always runs and ranks first; unrelated specs are left out", () => {
@@ -240,7 +230,7 @@ test("#2872: provider literal inputs run the inventory and shrink-only baseline 
 test("#2872: native test sources and the partition manifest run the partition check", () => {
   const name = "native test partition";
   selectsOnly(name, ["desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/XTests.swift",
-    "desktop/native/tools/ci/native-test-partition.json", "desktop/native/tools/ci/native_test_partition.py", "desktop/tests/cockpit/rocket-frozen.json"],
+    "desktop/native/tools/ci/native-test-partition.json", "desktop/native/tools/ci/native_test_partition.py"],
   ["README.md", "desktop/native/README.md", "desktop/native/tools/ci/gui-test-map.json", "desktop/cockpit/src/members.ts"]);
   const c = step(name, "desktop/native/tools/ci/native-test-partition.json");
   assert.ok(workflowText("desktop.yml").includes([c.cmd, ...c.args].join(" ")), "desktop.yml runs the same command");

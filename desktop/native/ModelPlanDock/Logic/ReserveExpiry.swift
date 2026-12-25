@@ -3,7 +3,7 @@ import Foundation
 
 /// Master spec §5.1 / C7 (D474): the one 48 h rule for a reserve item that expires soon. Within it the reserve line's
 /// expiry clause turns amber (never a dot, never the ring, the lamp or the menu-bar %). The page helper
-/// (`desktop/cockpit/study/rocket-r1/reserve-expiry.js`) and this one are tested against
+/// (`desktop/cockpit/shared/runtime/reserve-expiry.js`) and this one are tested against
 /// `desktop/tests/shared/reserve-expiry.json`.
 public enum ReserveExpiry {
     public static let soonHours: Double = 48

@@ -14,7 +14,7 @@ import { client } from "./github.mjs";
 import { batchEvidence, canSkipPr } from "./pr-evidence-cache.mjs";
 import { RateLimitError, RATE_WAKE_NOTICE, QUEUE_WAKE_NOTICE, PR_HANDOFF_NOTICE, SWEEP_MIN_REMAINING, SWEEP_TICK_MS, EVENT_RESERVE, SERVE_LIMITS, SERVE_MIN_REMAINING, SERVE_START_MS, serveBudget, orderPrBatch, recoveryOrder, sweepTargets, validRecovery, wakeHop, wakeNote, withinEventWindow } from "./budget.mjs";
 import { RELEASES, NEVER_RELEASED, gateCovers, groupRelease, lastRelease, releaseUrl } from "./release.mjs";
-import { greenOnCurrentAttempts, passReads, prKey, pullsKey, queueKey, settleStack } from "./group-pass.mjs";
+import { greenOnCurrentAttempts, passReads, prKey, pullsKey, settleStack } from "./group-pass.mjs";
 import { readQueue } from "./gui-defer.mjs";
 import { notQueued } from "./group-gone.mjs";
 import * as G from "./git.mjs";
@@ -22,10 +22,9 @@ import { MAIN_REF as MAIN, commitReader, completeList, openPulls, readStackAdmis
 import { isTestFile } from "./decision-tests.mjs";
 import { canHaveCapacityMiss, readHostedRetry } from "./hosted-retry.mjs";
 import { HOSTED_WORKFLOWS, touchesWorkflows } from "./hosted.mjs";
-import { TRAIN, queueMacMode, readQueueJobs, queueFamilyRun, queueFamilyRuns, queueRunSources, smokeRun, memberVisualRuns, SHARED_SCOPE_OUTPUTS, producerJobsState, touchesProducerScope } from "./queue-mac.mjs";
+import { TRAIN, queueMacMode, readQueueJobs, queueFamilyRun, queueFamilyRuns, queueRunSources, smokeRun, queueBase, SHARED_SCOPE_OUTPUTS, producerJobsState, touchesProducerScope } from "./queue-mac.mjs";
 import { DRAIN_MS, NOTHING_TO_DO, PICKS_TITLE, PROGRESS_TITLE, SERVE_TRIES, headOrPr, judge, lostPending, pendingPulls, picksNotice, progressNotice, readPulls, setTries, triesOf, waitingRuns, waitingSubjects } from "./waiting.mjs";
 import { groupRuns, headRuns, unfinishedRequired } from "./unfinished.mjs";
-import { VISUAL_JOB, VISUAL_WORKFLOW, queueBase, skinSplit, visualRequiredFromDiff } from "./visual.mjs";
 import { resolveCitations } from "./port-refs.mjs";
 import { readCodexForLoop, readDataSyncEvidence } from "./codex.mjs";
 import { readMirror } from "./open-data.mjs";
@@ -434,32 +433,6 @@ async function readMacCover(sha, run, workflow) {
   return null;
 }
 
-// D489: the visual job of the latest green U11 cockpit run in scope and its annotations (visual.mjs reads the records).
-// A run that is not green returns only the run (ciState decides it); an unreadable job list or annotation list leaves
-// the annotations unset, which fails the visual check. For a PR it also reads the base the report must name: the first
-// parent of the PR's current merge ref (R11 ruling); unreadable leaves it unset, which keeps the PR pending.
-async function readVisual(runs, scope, pr = null) {
-  const run = latestRuns(runs, scope).find((r) => String(r.path).split("@")[0] === VISUAL_WORKFLOW) ?? null;
-  if (!run || run.status !== "completed" || run.conclusion !== "success") return { run };
-  try {
-    const jobs = run.sharedFamily ? run.jobs : await gh.runJobs(run);
-    const job = jobs.find((j) => j.name === VISUAL_JOB) ?? null;
-    const annotations = job?.conclusion === "success" ? await gh.all(`/check-runs/${job.id}/annotations`, null, 100) : undefined;
-    const out = { run, job, annotations };
-    if (pr && job?.conclusion === "success") {
-      try {
-        const parents = pr.merge_commit_sha ? ((await gh.get(`/commits/${pr.merge_commit_sha}`)).parents ?? []).map((x) => x.sha) : [];
-        out.expectedBase = parents.length === 2 && parents[1] === pr.head.sha ? parents[0] : null;
-      } catch (e) { if (e instanceof RateLimitError) throw e; log({ run: run.id, visualBase: `unreadable: ${String(e).slice(0, 120)}` }); }
-      log({ run: run.id, mergeRef: pr.merge_commit_sha, expectedBase: out.expectedBase ?? null });
-    }
-    return out;
-  } catch (e) { if (e instanceof RateLimitError) throw e;
-    log({ run: run.id, visual: `unreadable: ${String(e).slice(0, 120)}` });
-    return { run, job: { conclusion: "success" }, annotations: undefined };
-  }
-}
-
 // D493 rollout: the decision-test rules judge only heads that contain the commit that added decision-tests.mjs to main
 // ("newer than the merge of the PR that introduced them"), so open PRs are not failed retroactively. Any git error or an
 // unknown introduction commit means "not applied" (logged); the rules never fail a PR on a doubt about the rollout.
@@ -561,7 +534,7 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
   ]);
   const { comments, reviews } = reviewEvidence;
   combined.statuses = await effectiveCompileStatuses(gh, repo, head, number, combined.statuses ?? [], () => activeCompileRuns(gh));
-  const policyRuns = prPolicyRuns(runs, prPaths(files), { dataSync: !!dataSyncRunId(pr), base: pr.base.ref, strictVisual: skinSplit(pr) });
+  const policyRuns = prPolicyRuns(runs, prPaths(files), { dataSync: !!dataSyncRunId(pr), base: pr.base.ref });
   const current = await selectRuns(policyRuns.filter((r) => !isPrGuiRun(r)), prRunScope(pr), classifyCancellation);
   await readJobs(current.filter((r) => !Array.isArray(r.jobs) && !(r.status === "completed" && ["success", "skipped", "neutral"].includes(r.conclusion))));
   await readHostedRetries(current);
@@ -569,7 +542,6 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
   await readPrGuiJobs(pr, runs);
   const { maps, error: guiMapError } = strictGui ? { maps: await guiMaps(pr, files), error: null } : await advisoryMaps(() => guiMaps(pr, files));
   const ownerGui = ownerGuiClasses();
-  const visual = await readVisual(runs, prRunScope(pr), pr);
   // REVIEW_GLM_TIERS (repository variable, default empty): the tiers the (ghglm) workflow lane may decide.
   // GLM-out fallback window (repository variable GLM_FALLBACK_UNTIL, the GLM reset time); unset = closed.
   const now = Date.now();
@@ -592,7 +564,7 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
     log({ pr: number, head, mirror: sync.mirror });
     if (sync.mirror.state !== SUCCESS) invalidateEvidence?.();
   }
-  let result = evaluatePr({ designMode, filesComplete: Number.isSafeInteger(pr.changed_files) && files.length === pr.changed_files, codex, claudeWait: claudeSelected(env.AUTO_REVIEW_PROVIDER) ? claudeWait(comments, head) : null, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge: (oldSha, newSha) => explicitCarry(oldSha, newSha).ok, reviews, macBuild, proveMainMerges: trackProof(proveMainMerges), conf, members, tiers, sync, glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, decisionTests: decisionTestsApply(head), portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null, admission });
+  let result = evaluatePr({ designMode, filesComplete: Number.isSafeInteger(pr.changed_files) && files.length === pr.changed_files, codex, claudeWait: claudeSelected(env.AUTO_REVIEW_PROVIDER) ? claudeWait(comments, head) : null, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge: (oldSha, newSha) => explicitCarry(oldSha, newSha).ok, reviews, macBuild, proveMainMerges: trackProof(proveMainMerges), conf, members, tiers, sync, glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, decisionTests: decisionTestsApply(head), portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null, admission });
   if (carryUnreadable) {
     invalidateEvidence?.();
     if (result.state !== FAILURE) result = { ...result, state: PENDING, why: "carry proof temporarily unavailable", carryUnreadable };
@@ -600,7 +572,7 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
   // #2791: a standing native "changes requested" blocks the head and every group with it, like a block verdict.
   const requested = changesRequestedBy(reviews, head);
   if (requested.length && result.state !== FAILURE) result = { ...result, state: FAILURE, why: `changes requested by ${requested.join(", ")}` };
-  log({ pr: number, head, designMode, designDecision: result.designDecision, design: result.design, picture: result.picture });
+  log({ pr: number, head, designMode, designDecision: result.designDecision, design: result.design });
   return { pr, reviewEvidence: { ...reviewEvidence, codex }, result: { ...result, previousGate: gateStatus(combined.statuses) } };
 }
 
@@ -721,32 +693,6 @@ async function laterQueueCommits(sha) {
   return out;
 }
 
-// D489: one queue commit's visual report and whether it needs one: its diff against its own merge_group.base_sha (from
-// the queue branch name) changes a watched path (macrevb-1320-3). Unknown base or an unreadable diff counts as changed,
-// so the commit then needs a bound report.
-async function readQueueVisual(sha, queueRuns) {
-  const visual = await readVisual(queueRuns, queueRunScope(repo));
-  let visualRequired = true;
-  const qBase = queueBase(visual.run ?? queueRuns.filter(queueRunScope(repo))[0]);
-  if (qBase && G.ensure(cwd, qBase)) {
-    visualRequired = visualRequiredFromDiff((args) => G.git(cwd, args, { allowFail: true }), qBase, sha);
-  }
-  log({ queueCommit: sha, queueBase: qBase, visualRequired });
-  return { visual, visualRequired };
-}
-
-// #2312: an earlier entry's cockpit jobs can be part of its ci.yml run (queue-mac.mjs memberVisualRuns).
-async function memberRuns(sha, runs) {
-  const latest = latestRuns(runs, (run) => run.head_sha === sha && queueRunScope(repo)(run));
-  try {
-    return await memberVisualRuns(runs, { latest, workflow: VISUAL_WORKFLOW, runJobs: (run) => gh.runJobs(run) });
-  } catch (e) {
-    if (e instanceof RateLimitError) throw e;
-    // Without the job list the shared layout stays unseen, so its cockpit evidence is missing, never green.
-    return log({ group: sha, member: `ci jobs unreadable: ${String(e).slice(0, 120)}` }), runs;
-  }
-}
-
 // macrevb-1445-2: overlapping evaluations of one group commit (rules.mjs postSettled) re-read after writing. group-pass.mjs settleStack
 // keeps that contract for a stack of commits: the first pass shares one read set, every settling round reads everything again.
 // The groups this run evaluated completely, with the state it published, so a drain serves each of them once. A serving that
@@ -760,7 +706,7 @@ async function evaluateStack(shas, onGroupStart) {
 }
 const evaluateGroupAndPost = (groupSha) => evaluateStack([groupSha]);
 
-// A group's status carries the legs of every earlier entry below it (evaluateGroup members), so when one entry's run
+// A group's status carries the admission of every earlier entry below it, so when one entry's run
 // finishes (or its retry window expires), the queue commits built on top of it are re-evaluated too; otherwise a head that
 // finished first would stay pending.
 // completion: the wake says only that a workflow ended, so the groups that wait for another required one are left out.
@@ -1096,15 +1042,9 @@ async function groupResultOnce(groupSha, reads) {
   const ownDiff = requireProducerJobs ? G.git(cwd, ["diff", "--no-renames", "--name-only", "-z", G.parents(cwd, groupSha)[0], groupSha], { allowFail: true }) : "";
   const { scopeRuns, ...own } = await readQueueCommit(groupSha, macExempt, requireProducerJobs);
   const producer = requireProducerJobs ? producerJobsState(scopeRuns, groupSha, { allowSmokeRetry: queueMac === TRAIN && macExempt, candidatePaths: ownDiff?.split("\0") ?? null }) : null;
-  const visual = await readQueueVisual(groupSha, own.queueRuns);
-  // Earlier entries report their own required CI and Mac results. Re-read only
-  // their visual evidence: a comparison for this group cannot show their changes.
-  const members = await Promise.all(steps.slice(0, -1).map((step) => reads.once(queueKey(step.sha), async () => {
-    const runs = await memberRuns(step.sha, await gh.all(`/actions/runs?head_sha=${step.sha}`, "workflow_runs", 500));
-    return { pr: step.pr, sha: step.sha, ...(await readQueueVisual(step.sha, runs)) };
-  })));
+  log({ queueCommit: groupSha });
   const mac = queueMac === TRAIN && macExempt ? queueNativeSmoke({ queueRuns: scopeRuns, queueStatuses: own.queueStatuses, groupSha, repo }) : null;
-  const result = evaluateGroup({ steps, ...own, ...visual, groupSha, repo, members, queueMac, mac, producer });
+  const result = evaluateGroup({ steps, ...own, groupSha, repo, queueMac, mac, producer });
   return { steps, group: steps.map((s) => s.pr), queueMac, ...result, previousGate: gateStatus(own.queueStatuses) };
 }
 
