@@ -45,7 +45,7 @@
 - 操作：Name opens that subscription
 - 不能出现：calm sentence
 - 出处：design v5
-- 代码与设计不同处：Code on main differs: the line reads "{name} weekly runs out ~Fri 15:30 (at current pace)" / "{名称} 周额约 五 15:30 用完（按当前速度）": the pace at the end, "周额" and a one-character weekday.
+- 代码与设计不同处：Code on main differs: Chinese writes "五 15:30" for "周五 15:30".
 
 ## 5. old
 

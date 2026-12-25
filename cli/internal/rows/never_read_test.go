@@ -13,9 +13,9 @@ func TestNeverReadRowNamesTheLastCause(t *testing.T) {
 		en, zh  string
 	}{
 		{"not_signed_in", CodeNotSignedIn, en + " Last try: not signed in.", zh + "上次尝试：未登录。"},
-		{"network", CodeNetwork, en + " Last try: the reader could not reach the provider.", zh + "上次尝试：读取器无法连接服务商。"},
+		{"network", CodeNetwork, en + " Last try: cannot reach the provider.", zh + "上次尝试：连不上服务商。"},
 		{"login_expired", CodeLoginExpired, en + " Last try: the saved sign-in has expired.", zh + "上次尝试：已保存的登录已过期。"},
-		{"runtime_missing", CodeRuntimeMissing, en + " Last try: the tool runtime is missing.", zh + "上次尝试：缺少工具运行时。"},
+		{"runtime_missing", CodeRuntimeMissing, en + " Last try: the tool runtime is missing.", zh + "上次尝试：缺少这个工具的运行环境。"},
 		{"keychain_temporarily_unavailable", CodeKeychainTemporarilyUnavailable, en + " Last try: the Keychain is temporarily unavailable.", zh + "上次尝试：钥匙串暂时不可用。"},
 		{"closed", CodeClosed, en + " Last try: the quota could not be read; the reason is unknown. No subscription any more?", zh + "上次尝试：读不到额度，原因未知。订阅已经停了？"},
 		{"rpc_error", CodeRPCError, en + " Last try: the tool background service returned an error. No subscription any more?", zh + "上次尝试：工具后台服务返回错误。订阅已经停了？"},
@@ -45,5 +45,19 @@ func TestNeverReadRowWithoutAFailedRead(t *testing.T) {
 	}
 	if got := rowByID(t, out, "kiro").Reason; got != reasonForTool("kiro", Describe(CodeNeverRead)) {
 		t.Fatalf("reason %+v", got)
+	}
+}
+
+// #3192: a reworded cause reads mid-sentence after "Last try:", and a name keeps its capital.
+func TestMidSentenceLowersACauseThatOpensWithNoName(t *testing.T) {
+	for said, want := range map[string]string{
+		"Cannot reach the provider":                 "cannot reach the provider",
+		"Unknown what this way of reading accesses": "unknown what this way of reading accesses",
+		"ModelPlan cannot read this tool yet":       "ModelPlan cannot read this tool yet",
+		"Keychain access was denied":                "Keychain access was denied",
+	} {
+		if got := midSentence(said); got != want {
+			t.Errorf("midSentence(%q) = %q, want %q", said, got, want)
+		}
 	}
 }

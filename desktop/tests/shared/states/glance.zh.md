@@ -275,7 +275,7 @@
 - 不能出现：calm sentence
 - 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
 - 出处：design v5
-- 代码与设计不同处：main writes "{名称} 周额约 五 15:30 用完（按当前速度）" / "{name} weekly runs out ~Fri 15:30 (at current pace)": the pace at the end (#3260), "周额" and a one-character weekday. [differs: engine]
+- 代码与设计不同处：main writes "五 15:30" for "周五 15:30": a one-character weekday. [differs: engine]
 
 ## 24. used-up
 

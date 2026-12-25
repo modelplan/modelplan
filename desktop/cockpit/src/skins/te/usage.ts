@@ -320,7 +320,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
       <span class="te-reading-clip"><b><span data-role="reading-number">${digits}<sup>${suffix}</sup></span></b></span>
       ${share === null ? '' : `${shareBar(share)}<small class="te-usage-caption">${words.share}${shareText(share)}</small>`}</span>` :
       `<span class="te-muted"${missing && !row.consent && !unallowed ? ` title="${html(missing.title)}"` : ''}>${row.consent || unallowed ? words.waiting : missing?.short ?? words.noRecord}</span>${
-        !row.consent && !unallowed && !modelID && noUsageSource(data, row) ? `<small class="te-usage-caption">${teHomeQuotaWords[locale].noUsageSource}</small>` : ''}`;
+        !row.consent && !unallowed && !modelID && noUsageSource(data, row) ? `<small class="te-usage-caption" title="${html(teHomeQuotaWords[locale].noUsageSourceTitle.replace('{tool}', row.row.name[locale === 'en' ? 'en' : 'zh']))}">${teHomeQuotaWords[locale].noUsageSource}</small>` : ''}`;
     const effort = modelID && efforts.get(modelID);
     const marker = modelID && unlisted.has(modelID) ? teWhereWords[locale].unlistedModel : '';
     const title = marker ? unlistedNameHTML(name, marker, 'b') :

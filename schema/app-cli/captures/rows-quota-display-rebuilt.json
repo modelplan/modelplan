@@ -33,14 +33,14 @@
               "code": "no_usage_windows",
               "text": {
                 "en": "No usage windows were reported",
-                "zh": "未报告用量窗口"
+                "zh": "没有返回额度时段"
               }
             },
             "nextStep": {
               "action": "none",
               "text": {
-                "en": "Wait for the next available reading",
-                "zh": "等待下一次可用读数"
+                "en": "Wait for the next reading",
+                "zh": "等下一次读取"
               }
             },
             "accounts": [
