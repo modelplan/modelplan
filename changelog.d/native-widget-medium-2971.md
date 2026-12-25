@@ -1,0 +1,1 @@
+On the Mac, the medium widget draws its cells from the same finished figures as the Deck. The mark for how far the period has run stands under the bar, the last cell names the lowest hidden subscription, and pressing "+N" opens the full panel.

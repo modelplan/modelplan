@@ -1,6 +1,23 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 
+/// Tiles another module draws from finished rows (the engine's, at M). The face keeps the shell, the lit cell, the orange
+/// line, the lamp's rule and the fill of a bar; these tiles bring what stands on the glass and what VoiceOver says.
+@MainActor public struct TEWidgetTiles {
+    public enum Tile: Hashable, Sendable { case subscription(String), rest, add }
+    /// What the face adds to one drawing of a tile: the running lamp's opacity (nil: no lamp) and the bar while it fills.
+    public struct Moment: Equatable, Sendable {
+        public let lamp: Double?
+        public let fill: [Double]?
+        public init(lamp: Double? = nil, fill: [Double]? = nil) { self.lamp = lamp; self.fill = fill }
+    }
+    public let spoken: [Tile: String]
+    public let draw: @MainActor (Tile, CGRect, Moment) -> Void
+    public init(spoken: [Tile: String], draw: @escaping @MainActor (Tile, CGRect, Moment) -> Void) {
+        self.spoken = spoken; self.draw = draw
+    }
+}
+
 @MainActor struct TEWidgetFace {
     let layout: TEWidgetLayout
     let dark: Bool
@@ -39,6 +56,8 @@ import AppKit
     var refill: (id: String, cells: [Double])?
     /// #2088: why the widget has no subscription to draw.
     var empty = TEWidgetEmpty.noSubscriptions
+    /// The tiles drawn in place of this face's own; nil draws its own.
+    var tiles: TEWidgetTiles?
 
     private let light = DockInstrumentView.teWidgetLegendInk
     private let muted = NSColor(srgbRed: 149 / 255, green: 149 / 255, blue: 146 / 255, alpha: 1)
@@ -93,14 +112,25 @@ import AppKit
                 NSColor(white: 1, alpha: 0.09).setFill()
                 NSBezierPath(roundedRect: tile, xRadius: 3, yRadius: 3).fill()
             }
-            if overflow {
+            if overflow, let tiles {
+                tiles.draw(.rest, tile, .init())
+            } else if overflow {
                 label("+\(layout.hidden)", at: tile.offsetBy(dx: 0, dy: 16), size: 16, ink: light, weight: .bold)
             } else if let reading {
-                draw(reading, tile: tile, activityTime: activityTime, runsOut: runsOut)
+                if let tiles {
+                    let steady = reduceMotion || steadyLamp
+                    let lamp: Double? = showsActivity(reading) ? (steady ? 1 : TEWidgetActivityLamp.opacity(at: activityTime)) : nil
+                    tiles.draw(.subscription(reading.subscriptionID), tile, .init(lamp: lamp,
+                        fill: refill?.id == reading.subscriptionID ? refill?.cells : nil))
+                } else {
+                    draw(reading, tile: tile, activityTime: activityTime, runsOut: runsOut)
+                }
                 if reading.subscriptionID == markedSubscriptionID {
                     accent.setFill()
                     CGRect(x: tile.minX, y: tile.minY + 8, width: 3, height: tile.height - 16).fill()
                 }
+            } else if let tiles, empty == .noSubscriptions {
+                tiles.draw(.add, tile, .init())
             } else {
                 let place = CGRect(x: tile.minX, y: tile.midY - 18, width: tile.width, height: 24)
                 if let sign = empty.sign {

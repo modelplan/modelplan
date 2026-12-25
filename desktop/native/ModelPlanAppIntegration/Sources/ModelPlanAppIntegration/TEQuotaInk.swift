@@ -4,7 +4,7 @@ import CoreText
 import ModelPlanTEShell
 import ModelPlanWire
 
-/// The ink of one drawing of the native Glance: text, marks, bars and lamps in top-left points. It decides no content.
+/// The ink of one drawing of the native Glance or of a tile of the medium widget: text, marks, bars and lamps in top-left points. It decides no content.
 /// Use it with a flipped graphics context, and once per drawing: `lines` lists the text it drew.
 @MainActor final class TEQuotaInk {
     /// One piece of text as drawn. `cut` means that an ellipsis stands for a part of it.
@@ -48,9 +48,9 @@ import ModelPlanWire
     /// ellipsis, in the middle where both ends matter.
     @discardableResult
     func text(_ value: String, x: CGFloat, baseline: CGFloat, width: CGFloat, size: CGFloat, color: NSColor,
-              bold: Bool = false, align: Align = .left, cut: Cut = .end) -> CGFloat {
+              bold: Bool = false, align: Align = .left, cut: Cut = .end, kern: CGFloat = 0) -> CGFloat {
         guard width > 0, !value.isEmpty, let context = NSGraphicsContext.current?.cgContext else { return 0 }
-        let full = line(value, size: size, bold: bold, color: color)
+        let full = line(value, size: size, bold: bold, color: color, kern: kern)
         let fits = Self.width(full) <= width + 0.05
         let token = line("…", size: size, bold: bold, color: color)
         guard let shown = fits ? full : CTLineCreateTruncatedLine(full, Double(width), cut == .end ? .end : .middle, token) else { return 0 }
@@ -73,14 +73,15 @@ import ModelPlanWire
 
     private static func width(_ line: CTLine) -> CGFloat { CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) }
 
-    private func line(_ value: String, size: CGFloat, bold: Bool, color: NSColor) -> CTLine {
+    private func line(_ value: String, size: CGFloat, bold: Bool, color: NSColor, kern: CGFloat = 0) -> CTLine {
         let face = StaticDockPreviewHost.teWidgetFont(size, bold ? .bold : .medium)
         // The same Chinese faces as the Deck.
         let chinese = NSFontDescriptor(name: bold ? TEDesignParams.DeckPrint.semiboldFallback
                                                   : TEDesignParams.DeckPrint.mediumFallback, size: size)
         let font = NSFont(descriptor: face.fontDescriptor.addingAttributes([.cascadeList: [chinese]]), size: size) ?? face
-        return CTLineCreateWithAttributedString(NSAttributedString(string: value,
-            attributes: [.font: font, .foregroundColor: color]))
+        var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+        if kern != 0 { attributes[.kern] = kern }
+        return CTLineCreateWithAttributedString(NSAttributedString(string: value, attributes: attributes))
     }
 
     // MARK: Marks
@@ -128,6 +129,36 @@ import ModelPlanWire
         let index = CGFloat((min(1, max(0, needle)) * 11).rounded())
         fill(CGRect(x: rect.minX + index * (cell + gap) + cell / 2 - 0.75, y: rect.minY - 2, width: 1.5, height: rect.height + 4),
              Self.light)
+    }
+
+    // MARK: Widget tile
+
+    /// The largest of `sizes` at which the words fit, set tighter at the smallest one: a word on a tile is never cut.
+    @discardableResult
+    func fitted(_ value: String, x: CGFloat, baseline: CGFloat, width room: CGFloat, sizes: [CGFloat], color: NSColor,
+                bold: Bool = false, align: Align = .left) -> CGFloat {
+        guard let smallest = sizes.last, !value.isEmpty, room > 0 else { return 0 }
+        let size = sizes.first { width(value, size: $0, bold: bold) <= room } ?? smallest
+        let natural = width(value, size: size, bold: bold)
+        let kern = natural > room ? (room - natural) / CGFloat(value.count) : 0
+        return text(value, x: x, baseline: baseline, width: room, size: size, color: color, bold: bold, align: align, kern: kern)
+    }
+
+    /// Twelve segments one point apart. The pace tick stands in a row of its own under them, in their ink, and never
+    /// crosses them. `fill` is the opacity of each lit segment while the bar fills after a reset.
+    func tileBar(lit: Int, needle: Double?, fill levels: [Double]? = nil, in rect: CGRect, ink: NSColor) {
+        let gap: CGFloat = 1
+        let cell = (rect.width - 11 * gap) / 12
+        for index in 0..<12 {
+            let segment = CGRect(x: rect.minX + CGFloat(index) * (cell + gap), y: rect.minY, width: cell, height: rect.height)
+            fill(segment, levels == nil && index < lit ? ink : Self.unlit)
+            guard let levels, levels.indices.contains(index), levels[index] > 0 else { continue }
+            ink.withAlphaComponent(CGFloat(levels[index])).setFill()
+            segment.fill(using: .sourceOver)
+        }
+        guard let needle, needle.isFinite else { return }
+        let x = rect.minX + rect.width * CGFloat(min(1, max(0, needle))) - 0.75
+        fill(CGRect(x: min(max(x, rect.minX), rect.maxX - 1.5), y: rect.maxY + 1.5, width: 1.5, height: 4), ink)
     }
 
     func lamp(center: CGPoint, lit: Bool, dark: Bool) {
