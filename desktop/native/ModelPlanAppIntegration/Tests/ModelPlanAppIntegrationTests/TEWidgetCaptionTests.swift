@@ -330,7 +330,7 @@ import ModelPlanSettings
     /// The card's lines that are built from readings.
     func testCardWordsForQuotaTimeAndPeak() {
         XCTAssertEqual(TEWidgetCardWords.quotaAndTime(period: .week, label: "Week", remainingPercent: 34, timeLeft: 0.61, chinese: true),
-                       "周额剩 34%，时间还剩 61%")
+                       "周额度剩 34%，本周期时间还剩 61%")
         XCTAssertEqual(TEWidgetCardWords.quotaAndTime(period: .week, label: "Week", remainingPercent: 34, timeLeft: 0.61, chinese: false),
                        "Week: 34% left, 61% of the time left")
         XCTAssertNil(TEWidgetCardWords.quotaAndTime(period: .week, label: "Week", remainingPercent: 34, timeLeft: nil, chinese: false))
@@ -344,7 +344,7 @@ import ModelPlanSettings
     /// The words the widget state table gives for the bar's legend, the overage cell and a failed read.
     func testWordsFromTheWidgetStateTable() {
         XCTAssertEqual(TEWidgetCardWords.quotaLeftAndTimeLeft(remainingPercent: 34, timeLeft: 0.61, chinese: true),
-                       "额度剩 34%，时间剩 61%")
+                       "额度剩 34%，本周期时间剩 61%")
         XCTAssertEqual(TEWidgetCardWords.quotaLeftAndTimeLeft(remainingPercent: 34, timeLeft: 0.61, chinese: false),
                        "quota left 34%, time left 61%")
         XCTAssertNil(TEWidgetCardWords.quotaLeftAndTimeLeft(remainingPercent: nil, timeLeft: 0.61, chinese: false))

@@ -45,7 +45,7 @@ private actor D65Engine: EngineClient {
 /// D65 (owner 11-08, option B), re-graded by D667 (owner 2026-12-09): a window at 0 % draws its ring track dimmed
 /// (a faint neutral, no red), shades the nozzle face (no red tint) and dims the vendor mark, and its centre says when it
 /// comes back instead of a red 0 %; the card adds "5-hour quota used up · resets in 3h 18m"
-/// (5 小时额度已用完 · 3 小时 18 分后重置). Reference: handoffs/shared/zero-quota-options-1108.md and
+/// (5时额已用完 · 3 小时 18 分后重置). Reference: handoffs/shared/zero-quota-options-1108.md and
 /// evidence/zero-quota-options @ 7de7acaa (the option B overlay this ports: track #9c3427 .95,
 /// face #df604c .20, mark #0b0f13 .45).
 @MainActor final class D65ZeroQuotaTests: XCTestCase {
@@ -166,9 +166,9 @@ private actor D65Engine: EngineClient {
 
     /// The normal-entry TE card states exhaustion and the reset in both languages.
     func testD65CardSaysTheWindowIsUsedUpAndWhenItResets() async throws {
-        for (language, conclusion, recovery, usedWord) in [
-            (SettingsLanguage.english, "5-hour used up, back in 3h 18m", "this one is certain", "used"),
-            (.chinese, "5时额已用完，3时18分后恢复", "这是确定的", "用完"),
+        for (language, conclusion, usedWord) in [
+            (SettingsLanguage.english, "5-hour used up, back in 3h 18m", "used"),
+            (.chinese, "5时额已用完，3时18分后恢复", "用完"),
         ] {
             let (app, view) = try await launch(language: language)
             let ids = Dictionary(uniqueKeysWithValues: view.presentedReadingsForChecks.map { ($0.value.name, $0.key) })
@@ -177,7 +177,7 @@ private actor D65Engine: EngineClient {
             let card = try XCTUnwrap(dock.cardContent(for: empty, at: base))
             XCTAssertEqual(card.rows.first?.id, "te.conclusion")
             XCTAssertEqual(card.rows.filter { $0.value == conclusion }.count, 1)
-            XCTAssertEqual(card.rows.first { $0.id == "te.basis" }?.value, recovery)
+            XCTAssertNil(card.rows.first { $0.id == "te.basis" })
             XCTAssertFalse(card.rows.contains { $0.kind == .alert })
             XCTAssertEqual(card.rows.first { $0.id == "quota:short" }?.value, usedWord, "the window's row says the word, not 0%")
             XCTAssertFalse(card.rows.contains { $0.id == "te.availability" }, "no seven-day strip")

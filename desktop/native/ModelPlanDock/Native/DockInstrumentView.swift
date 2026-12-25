@@ -1284,8 +1284,8 @@ enum DockGripInk {
         if let rect = emptyStationRect {
             let key = "empty", node = nodes[key] ?? DockInstrumentAXNode(), zh = locale.hasPrefix("zh")
             node.setAccessibilityRole(.button); node.setAccessibilityParent(self); node.setAccessibilityEnabled(onEmptyAction != nil)
-            node.setAccessibilityIdentifier("dock.empty"); node.setAccessibilityLabel(zh ? "未检测到订阅" : "No subscriptions found")
-            node.setAccessibilityHelp(zh ? "打开设置以连接订阅" : "Open Settings to connect a subscription")
+            node.setAccessibilityIdentifier("dock.empty"); node.setAccessibilityLabel(zh ? "还没有订阅" : "No subscriptions found")
+            node.setAccessibilityHelp(zh ? "打开设置添加订阅" : "Open Settings to connect a subscription")
             node.setAccessibilityFrameInParentSpace(accessibilityParentRect(rect))
             node.press = { [weak self, weak node] in
                 guard let self, let node, self.nodes[key] === node, self.emptyStationRect != nil,

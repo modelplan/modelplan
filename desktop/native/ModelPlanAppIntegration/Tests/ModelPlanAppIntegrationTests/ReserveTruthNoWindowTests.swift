@@ -448,7 +448,7 @@ private actor ReserveJourneyClient: EngineClient {
         let zh = try await projection(balance: 12.5, unit: "money", english: false, currency: "USD").1
         XCTAssertTrue(zh?.value.contains("$12.50") == true, zh?.value ?? "nil"); XCTAssertEqual(zh?.detail, "")
         let none = try await projection(balance: 12.5, unit: "money", english: false).1
-        XCTAssertEqual(none?.detail, "未报告币种")
+        XCTAssertEqual(none?.detail, "未说明币种")
     }
 
     /// D228/D233: a fresh reading with only a balance (Grok's X Subscription) says so in one small grey footnote

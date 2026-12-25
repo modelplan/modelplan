@@ -70,28 +70,28 @@ public enum TEWidgetCardWords {
         return max(0, min(1, resetsAt.timeIntervalSince(now) / duration))
     }
 
-    /// "周额剩 34%，时间还剩 61%" / "Week: 34% left, 61% of the time left". Nil without both figures.
+    /// "周额度剩 34%，本周期时间还剩 61%" / "Week: 34% left, 61% of the time left". Nil without both figures.
     public static func quotaAndTime(period: DockQuotaPeriod, label: String, remainingPercent: Double?,
                                     timeLeft: Double?, chinese: Bool) -> String? {
         guard let remainingPercent, remainingPercent.isFinite, let timeLeft, timeLeft.isFinite else { return nil }
         let quota = Int(remainingPercent.rounded()), time = Int((timeLeft * 100).rounded())
         let name: String
         switch period {
-        case .week: name = chinese ? "周额" : "Week"
+        case .week: name = chinese ? "周额度" : "Week"
         case .fiveHour: name = chinese ? "5时额" : "5h"
-        case .month: name = chinese ? "月额" : "Month"
-        case .day: name = chinese ? "日额" : "Day"
+        case .month: name = chinese ? "月额度" : "Month"
+        case .day: name = chinese ? "日额度" : "Day"
         case .other: name = label
         }
-        return chinese ? "\(name)剩 \(quota)%，时间还剩 \(time)%" : "\(name): \(quota)% left, \(time)% of the time left"
+        return chinese ? "\(name)剩 \(quota)%，本周期时间还剩 \(time)%" : "\(name): \(quota)% left, \(time)% of the time left"
     }
 
     /// The large bar's two figures on a card whose headline already names the window:
-    /// "额度剩 34%，时间剩 61%" / "quota left 34%, time left 61%". Nil without both.
+    /// "额度剩 34%，本周期时间剩 61%" / "quota left 34%, time left 61%". Nil without both.
     public static func quotaLeftAndTimeLeft(remainingPercent: Double?, timeLeft: Double?, chinese: Bool) -> String? {
         guard let remainingPercent, remainingPercent.isFinite, let timeLeft, timeLeft.isFinite else { return nil }
         let quota = Int(remainingPercent.rounded()), time = Int((timeLeft * 100).rounded())
-        return chinese ? "额度剩 \(quota)%，时间剩 \(time)%" : "quota left \(quota)%, time left \(time)%"
+        return chinese ? "额度剩 \(quota)%，本周期时间剩 \(time)%" : "quota left \(quota)%, time left \(time)%"
     }
 
     /// The value of the card's Peak row while a peak runs: "现在，到 18:00" / "now, until 18:00".
