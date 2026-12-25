@@ -437,6 +437,13 @@ extension G1SettingsJourneys {
             let noChart = locale == "en-US" ? "No chart data for these tiers" : "这些档位没有图表数据"
             try await waitDOM("\(chart)?.textContent === '\(noChart)'")
             images.append(try await image("deck-models-no-chart"))
+            // #3270: the second tool's history waits for permission. The wait holds both before and after #3217, which
+            // changes how that tool's models are drawn: the waiting line, and the answer and point that name one of them.
+            fixture = try edgeData("models-mixed", clock: clock)
+            coordinator.refresh()
+            let named = "[...\(chart)?.querySelectorAll('g.answer title') ?? []].some(title => title.textContent.includes('Model 5'))"
+            try await waitDOM("!!document.querySelector('[data-role=te-map-waiting]') && !!document.querySelector('[data-role=te-answer][data-model-id=mixed-5]') && \(named)")
+            images.append(try await image("deck-models-mixed-history"))
         case "deck-waiting":
             // The Deck of the app always manages its subscriptions. Its keys open a disclosure there only since #2416.
             let tools = try JSONDecoder().decode(EdgeDeckTools.self, from: edgeOutput(["deck-tools"]))

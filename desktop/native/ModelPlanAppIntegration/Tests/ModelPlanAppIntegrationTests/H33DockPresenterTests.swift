@@ -327,7 +327,7 @@ import ModelPlanSettings
         XCTAssertFalse(labels.contains { $0.stringValue.contains("Reading unavailable") })
     }
     func testD87CardCauseComesFromTheEngineCodeNotTheLumpedReason() throws {
-        for (code, expected) in [("not_found", "命令"), ("timeout", "读取超时"), ("rpc_error", "后台服务出错"), ("closed", "意外退出")] {
+        for (code, expected) in [("not_found", "命令"), ("timeout", "读取超时"), ("rpc_error", "后台服务出错"), ("closed", "原因未知")] {
             let value = try snapshot(sources: [["source": "codex-account", "status": "error", "errorCode": code]])
             let row = try XCTUnwrap(model(value, consent: try consent(["codex"])).presentationRows.values.first)
             XCTAssertTrue(row.reason.contains(expected), "\(code): \(row.reason)")

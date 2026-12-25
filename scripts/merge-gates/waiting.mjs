@@ -23,6 +23,11 @@ const NOTICE_RUNS = 200; // The runner cuts a notice at 4096 characters.
 // reads back. On 2026-12-23 it lay up to 33 back.
 const NOTICE_JOB_READS = 50;
 const PULL_PAGES = 5;
+// #3267: a second notice says when a drain last picked a pending head (picksNotice). It has a title of its own, so a reader that
+// does not know it loses nothing. The same head is picked again only after PICK_AGAIN_MS.
+export const PICKS_TITLE = "merge-gates pending picks", PICK_AGAIN_MS = 15 * 60_000;
+const PICKS = /^picked:((?: [0-9a-f]{40}=\d{10})*)$/;
+const NOTICE_PICKS = 60;
 
 const runKey = (run) => `${run.id}.${run.run_attempt ?? 1}`;
 // When a run was replaced or ended. A run still waiting when a drain lists gets a later time than that drain's.
@@ -42,6 +47,13 @@ export function progressNotice(progress, runs, left, listedAt) {
   return `served through ${new Date(Math.max(0, through)).toISOString()}, tries:${entries.slice(0, NOTICE_RUNS).map(({ run, tries }) => ` ${runKey(run)}=${tries}`).join("")}`;
 }
 
+// picks: head -> time of its last pick. Those of heads that no open PR has any more are dropped, then the oldest.
+export const picksNotice = (picks, pulls) => `picked:${[...picks].filter(([head]) => !pulls?.complete || pulls.open.some((pull) => pull.headRefOid === head))
+  .sort(([, a], [, b]) => b - a).slice(0, NOTICE_PICKS).map(([head, at]) => ` ${head}=${Math.floor(at / 1000)}`).join("")}`;
+// A notice that is missing or cannot be read means that nothing was picked: that costs an evaluation and skips none.
+const readPicks = (notices) => new Map((PICKS.exec(notices.find(({ title }) => title === PICKS_TITLE)?.message ?? "")?.[1] ?? "").trim().split(" ")
+  .filter(Boolean).map((x) => x.split("=")).map(([head, at]) => [head, at * 1000]));
+
 // The notice of the last drain that left one; an older one only says less. One that cannot be read throws. search counts the
 // job reads.
 async function readProgress(gh, runs, search) {
@@ -50,12 +62,13 @@ async function readProgress(gh, runs, search) {
     const jobs = (await gh.runJobs(run, 100, { historical: true })).filter(({ name }) => /^gates\b/.test(name));
     // A skipped gate job ran no step, so it left no notice: a run for a group that left the queue (group-gone.mjs).
     for (const job of jobs.filter(({ conclusion }) => conclusion !== "skipped")) {
-      const notices = (await gh.all(`/check-runs/${job.id}/annotations`, null, 100)).filter(({ title }) => title === PROGRESS_TITLE);
+      const annotations = await gh.all(`/check-runs/${job.id}/annotations`, null, 100);
+      const notices = annotations.filter(({ title }) => title === PROGRESS_TITLE);
       if (!notices.length) continue;
       const [, through, list] = PROGRESS.exec(notices[0].message) ?? [];
       if (notices.length > 1 || !through) throw new Error(`run ${run.id}: invalid drain notice`);
       if (!(Date.parse(through) <= endedAt(run))) throw new Error(`run ${run.id}: drain notice from after its end`);
-      return { through: Date.parse(through), tries: new Map(list.trim().split(" ").filter(Boolean).map((x) => x.split("=")).map(([k, n]) => [k, Number(n)])) };
+      return { through: Date.parse(through), picks: readPicks(annotations), tries: new Map(list.trim().split(" ").filter(Boolean).map((x) => x.split("=")).map(([k, n]) => [k, Number(n)])) };
     }
   }
   throw new Error("no earlier drain left a notice");
@@ -79,7 +92,7 @@ export async function waitingRuns(gh, log, now = Date.now()) {
     return null;
   });
   if (found) log({ drainNotice: "found", ...search });
-  return { runs, progress: found ?? { through: 0, tries: new Map() } };
+  return { runs, progress: found ?? { through: 0, tries: new Map(), picks: new Map() } };
 }
 
 // A run of desktop.yml with the exact title of a PR GUI run is about that PR; every other run is about its own head. The run
@@ -147,6 +160,8 @@ export async function readPulls(gh, repo, subjects) {
     gates: new Map(commits.filter((commit) => commit?.oid).map(({ oid, status }) => [oid, status?.context?.state ?? "NONE"])) };
 }
 
+const readyPull = (pull) => pull.state === "OPEN" && !pull.isDraft && !pull.labels?.nodes.some((label) => ["hold", "overlap"].includes(label.name));
+
 // "idle": the head has no success and belongs only to draft, closed or replaced PRs, none queued or with auto-merge, on an
 // answer that has seen the wake's event. "withdraw": a success may stand on a head that is not eligible. null: evaluate it.
 export function judge(pulls, { pr, head, group, lifecycle, newest, retried }) {
@@ -160,6 +175,33 @@ export function judge(pulls, { pr, head, group, lifecycle, newest, retried }) {
   // A withdrawal that failed before may still owe its groups.
   if (["NONE", "PENDING", "FAILURE", "ERROR"].includes(gate)) return seen && !retried && pulls.complete && own.every((pull) => (pull.state !== "OPEN" || pull.isDraft === true)
     && pull.isInMergeQueue === false && pull.autoMergeRequest === null) ? "idle" : null;
-  const ready = own.some((pull) => pull.state === "OPEN" && !pull.isDraft && !pull.labels?.nodes.some((label) => ["hold", "overlap"].includes(label.name)));
+  const ready = own.some(readyPull);
   return !ready || lifecycle && !seen ? "withdraw" : null;
+}
+
+// #3267: a wake that GitHub's lists never showed is served by nobody. These open PRs may have lost one: ready, not queued, with a
+// pending gate, not a subject of this drain and not picked a short time ago. hold and overlap count as not ready, as in an
+// evaluation, which could only write "pending" there.
+export const pendingPulls = (pulls, subjects, picks, now = Date.now()) => (pulls?.open ?? []).filter((pull) => readyPull(pull) && pull.isInMergeQueue === false
+  && pulls.gates.get(pull.headRefOid) === "PENDING" && !(now - picks.get(pull.headRefOid) < PICK_AGAIN_MS)
+  && !subjects.some(({ pr, head }) => pr === pull.number || head === pull.headRefOid));
+
+const FINISHED = new Set(["ACTION_REQUIRED", "CANCELLED", "COMPLETED", "FAILURE", "NEUTRAL", "SKIPPED", "STALE", "STARTUP_FAILURE", "SUCCESS", "TIMED_OUT"]);
+// The one of them to evaluate, or undefined: every check run and every other commit status has ended, and the gate is still
+// pending. First those never picked, longest pending first, then the one whose pick is longest ago, so a PR that waits for a
+// real reason gives way to the others. Check suites are not asked: an app that adds no check run leaves its suite queued for ever.
+export async function lostPending(gh, repo, candidates, picks) {
+  const [owner, name] = repo.split("/");
+  const { repository } = await gh.graphql(`query PendingChecks($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
+    ${candidates.map(({ headRefOid }, i) => `c${i}: object(oid: "${headRefOid}") { ...checks }`).join("\n")} } }
+    fragment checks on Commit { status { context(name: "${CONTEXT}") { state createdAt } }
+      statusCheckRollup { contexts { checkRunCountsByState { state count } statusContextCountsByState { state count } } } }`, { owner, name });
+  const pickedAt = ({ head }) => picks.get(head) ?? 0;
+  return candidates.flatMap(({ number, headRefOid: head }, i) => {
+    const gate = repository[`c${i}`]?.status?.context, { checkRunCountsByState: checks, statusContextCountsByState: statuses } = repository[`c${i}`]?.statusCheckRollup?.contexts ?? {};
+    const waiting = statuses?.reduce((n, { state, count }) => n + (["PENDING", "EXPECTED"].includes(state) ? count : 0), 0);
+    // The one pending status is the gate itself.
+    return gate?.state === "PENDING" && waiting === 1 && checks?.some(({ count }) => count) && checks.every(({ state, count }) => !count || FINISHED.has(state))
+      ? [{ number, head, since: Date.parse(gate.createdAt) }] : [];
+  }).sort((a, b) => pickedAt(a) - pickedAt(b) || a.since - b.since || a.number - b.number)[0];
 }

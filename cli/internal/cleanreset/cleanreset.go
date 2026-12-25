@@ -80,7 +80,7 @@ var BundleIDs = []string{"ai.modelplan.app", "org.modelplan.community.swift.scaf
 // cacheEntries are the names ModelPlan's clients write at the top of the store folder; a trailing
 // or leading * matches the temporary files of an interrupted write.
 var cacheEntries = []string{"state.json", "objects", "releases", "sync.lock", "detected-tools.json", "observed",
-	"codexbar", "read-schedule", "diagnostics", "reader-keys-v1.json", ".tmp-*", ".keys-*", "state.json.tmp-*"}
+	"codexbar", "read-schedule", "first-read", "diagnostics", "reader-keys-v1.json", ".tmp-*", ".keys-*", "state.json.tmp-*"}
 
 func knownCacheEntry(name string) bool {
 	return slices.ContainsFunc(cacheEntries, func(p string) bool { ok, _ := filepath.Match(p, name); return ok })

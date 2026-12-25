@@ -16,6 +16,8 @@ import AppKit
         /// b8-owner-38: the row's second choice, the manual key entry (D90), when its fix offers one.
         var addKey: (SubscriptionRow) -> Void = { _ in }
         var add: (String) -> Void = { _ in }
+        /// #3001: stop reading this tool (the host asks first, then refuses its reading permissions).
+        var stopReading: (String) -> Void = { _ in }
         var toggleNotInstalled: () -> Void = {}
         /// b8-owner-56: open or close one row's reading details.
         var toggleDetails: (String) -> Void = { _ in }
@@ -51,6 +53,8 @@ import AppKit
         var look: (any SettingsHostedLook)? = nil
         /// A name opened or closed its alias field, so the keyboard order changed.
         var keyViewsChanged: () -> Void = {}
+        /// #3001: the tool has a reading permission that switching it off would refuse.
+        var mayRead: (String) -> Bool = { _ in false }
     }
     /// macrev2-804-4: the added rows that can be reordered, in display order. The host commits a move against the
     /// order of verified subscriptions only, so up, down and drop distances are counted in this same list.
@@ -221,8 +225,17 @@ import AppKit
             status.font = .systemFont(ofSize: SettingsGrid.statusFont); status.textColor = row.needsAttention ? UIToken.warn : (capability?.hasProblem == true ? .labelColor : .secondaryLabelColor)
             status.setAccessibilityIdentifier(prefix + "status." + row.id)
             var links: [NSButton] = []
+            // #3001: the paused cause's own button comes first, then "Try again" and "Switch off".
+            if row.isNeverRead, let caused = row.withCauseFix, let own = fixButton(caused, prefix: prefix, id: "causeFix.") {
+                SettingsGrid.styleAsLink(own); links.append(own)
+            }
             if let fix { SettingsGrid.styleAsLink(fix); links.append(fix) }
-            if fix != nil, row.fix?.alternateKey == true {
+            if row.isNeverRead {
+                let off = button(.init("Switch off", "关掉"), id: prefix + "switchOff." + row.id,
+                                 enabled: configuration.canMutate && configuration.mayRead(row.tool)) { [handlers = configuration.handlers] in handlers.stopReading(row.tool) }
+                SettingsGrid.styleAsLink(off); links.append(off)
+            }
+            if fix != nil, row.fix?.alternateKey == true || row.causeFix?.alternateKey == true {
                 // b8-owner-38: the row's own action comes first (ZCode's sign-in permission); the key entry stays a second choice.
                 let key = button(RowFixEntry.alternateKeyAction, id: prefix + "fix.key." + row.id, enabled: configuration.canMutate) { [handlers = configuration.handlers] in handlers.addKey(row) }
                 SettingsGrid.styleAsLink(key); links.append(key)
@@ -356,13 +369,13 @@ import AppKit
         return block
     }
 
-    func fixButton(_ row: SubscriptionRow, prefix: String) -> ConnectionButton? {
+    func fixButton(_ row: SubscriptionRow, prefix: String, id: String = "fix.") -> ConnectionButton? {
         guard let fix = row.withCapabilityFix.fix, !fix.isInformational else { return nil }
         let available = configuration.fixAvailable(row)
         // An action the app cannot perform is not offered (no dead buttons); the status line still says what to do.
         // Keychain and key entry stay visible while they wait for a moment when the engine can take the change.
         if !available, fix.target != .allowKeychain, fix.target != .addKey { return nil }
-        return button(fix.action, id: prefix + "fix." + row.id, enabled: available,
+        return button(fix.action, id: prefix + id + row.id, enabled: available,
                       help: .init("Not available in this version yet.", "此版本暂不可用。")) { [handlers = configuration.handlers] in handlers.fix(row) }
     }
 
@@ -383,21 +396,30 @@ import AppKit
 
     private func addedRow(_ row: SubscriptionRow) {
         if let look = configuration.look { return hostedAddedRow(row, look: look) }
-        // Reading by default, no engine row yet (Cursor, Grok Build): the same columns, switched off until the account
-        // exists, because there is no subscription to show, hide or order yet. D322: a failed reader with no account yet
-        // also offers its one next step in the status line.
+        // Reading by default, no engine row yet (Cursor, Grok Build): the same columns, because there is no subscription to
+        // show, hide or order yet. D322: a failed reader with no account yet also offers its one next step in the status line.
         let pending = row.isPending
         let locked = configuration.lockedReason(row.id)
         let editable = !pending && configuration.canSave && locked == nil
         let alias = aliasCell(row, locked: pending || locked != nil)
+        // #3001: with no verified account there is nothing to show or hide, so the switch is the tool's reading: on while it
+        // may be read, and off refuses its reading permissions (after the same confirmation as anywhere else).
+        let readingSwitch = pending || locked != nil
+        let reads = readingSwitch && configuration.mayRead(row.tool)
         let visibility = ConnectionSwitchButton(title: "", identifier: "subscriptions.visible." + row.id) { [handlers = configuration.handlers] in
-            handlers.setVisible(row.id, !row.visible)
+            if readingSwitch { handlers.stopReading(row.tool) } else { handlers.setVisible(row.id, !row.visible) }
         }
         visibility.becomeSwitch(); buttons.append(visibility)
-        visibility.isEnabled = editable; visibility.state = row.visible ? .on : .off
+        visibility.isEnabled = readingSwitch ? reads && configuration.canMutate : editable
+        visibility.state = (readingSwitch ? reads : row.visible) ? .on : .off
         if !editable, let locked { visibility.toolTip = text(locked); visibility.setAccessibilityHelp(text(locked)) }
         visibility.setAccessibilityLabel(language == .english ? "Show \(row.name.english) in the Quota Bar and Deck" : "在额度条和完整面板显示 \(row.name.chinese)")
         if editable { visibility.toolTip = language == .english ? "Show in the Quota Bar and Deck (display only)" : "在额度条和完整面板显示（仅影响显示）" }
+        if reads {
+            visibility.setAccessibilityLabel(language == .english ? "Read \(row.name.english)" : "读取 \(row.name.chinese)")
+            visibility.toolTip = language == .english ? "Switch off to stop reading this tool" : "关掉后不再读取这个工具"
+            visibility.setAccessibilityHelp(visibility.toolTip)
+        }
         let movable = Self.movableOrder(configuration.model) { configuration.lockedReason($0) != nil }
         let index = movable.firstIndex(of: row.id)
         let up = button(.init("↑", "↑"), id: "subscriptions.up." + row.id, enabled: editable && (index.map { $0 > 0 } ?? false)) { [handlers = configuration.handlers] in handlers.move(row.id, -1) }

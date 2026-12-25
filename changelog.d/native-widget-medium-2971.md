@@ -1,0 +1,1 @@
+On the Mac, the medium widget draws its cells from the same finished figures as the Deck. A tick across the bar marks the time left in the period, the last cell shows how many subscriptions are hidden, and pressing "+N" opens the full panel. A cell names its period in one short word, in Chinese without the extra character for "left", and a prepaid account says "Balance".

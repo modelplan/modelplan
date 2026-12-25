@@ -45,6 +45,7 @@
           "SubscriptionMarksAreWhiteTests",
           "TEApprovedBehaviourTests",
           "TEWidgetCaptionTests",
+          "TEWidgetMediumFaceTests",
           "TEWidgetSurfaceRuleTests",
           "WP15WidgetRingCardGUITests",
           "ZaiMarkSwitchTests"
@@ -132,6 +133,7 @@
           "RingCardHostTimingTests",
           "RingCardTimingTests",
           "TEApprovedBehaviourTests",
+          "TEWidgetMediumFaceTests",
           "V05CardJourneyTests",
           "WP15WidgetRingCardGUITests",
           "ZaiMarkSwitchTests"
@@ -231,6 +233,7 @@
           "StatusItemLaunchTests",
           "SurfaceRecoveryTests",
           "TEGlanceCloseFocusTests",
+          "TEWidgetMediumFaceTests",
           "U6StatusItemFrameTests",
           "V01TrayTemplateTests",
           "WP15WidgetRingCardGUITests",
@@ -248,6 +251,7 @@
         "app-integration": [
           "CommunityCockpitEntryTests",
           "EngineRowsEntryTests",
+          "TEWidgetMediumFaceTests",
           "WP17LaunchOpenTests",
           "WidgetPrimaryModelTests"
         ]
@@ -327,6 +331,7 @@
           "TEGlanceFinishTests",
           "TEGlanceMountTests",
           "TEGlanceWindowTests",
+          "TEWidgetMediumFaceTests",
           "V05CardJourneyTests",
           "WP15WidgetRingCardGUITests",
           "WP17DockDeliveryCostTests",
@@ -386,6 +391,7 @@
           "StatusItemLaunchTests",
           "SubscriptionMarksAreWhiteTests",
           "TEWidgetCaptionTests",
+          "TEWidgetMediumFaceTests",
           "TEWidgetSurfaceRuleTests",
           "V01TrayTemplateTests",
           "WP15WidgetRingCardGUITests"
@@ -461,6 +467,7 @@
           "RingCardTimingTests",
           "SubscriptionMarksAreWhiteTests",
           "TEWidgetCaptionTests",
+          "TEWidgetMediumFaceTests",
           "TEWidgetSurfaceRuleTests",
           "WP15WidgetRingCardGUITests"
         ]
@@ -590,13 +597,14 @@
       }
     },
     {
-      "area": "te-glance-face",
+      "area": "te-native-faces",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{TEGlanceFace,TEQuotaInk}.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{TEGlanceFace,TEQuotaInk,TEWidgetMediumFace}.swift"
       ],
       "classes": {
         "app-integration": [
-          "TEGlanceFaceTests"
+          "TEGlanceFaceTests",
+          "TEWidgetMediumFaceTests"
         ]
       }
     }

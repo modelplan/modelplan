@@ -352,6 +352,17 @@ private func testHover() throws {
         try at(&other, 1400, 570, 0.51)
         try expect(other.visibleCard == "c1", "c1 after its own 300 ms")
     }
+    try test("#3048 the card's move to another cell: 140 ms, easing of opening, from the frame shown then") {
+        let from = CGRect(x: 100, y: 500, width: 240, height: 200), to = CGRect(x: 100, y: 440, width: 240, height: 180)
+        let move = DockWidgetCardMove(from: from, to: to, start: 0)
+        try expect(move.frame(at: 0) == from && !move.isDone(at: 0.139), "starts where the card is")
+        try expect(move.frame(at: 0.14) == to && move.isDone(at: 0.14), "there after 140 ms")
+        let early = move.frame(at: 0.028)
+        try expect(early.minY < 470 && early.minY > 440 && early.height < 190 && early.height > 180,
+                   "ease-out: over half of the way at a fifth of the time")
+        let again = DockWidgetCardMove(from: early, to: from, start: 0.028)
+        try expect(again.frame(at: 0.028) == early, "a second change goes on without a jump")
+    }
     try test("D817 S14 hover card: switch cell after 120 ms, leave after 250 ms, 120 ms close fade, reversible") {
         var h = try opened()
         try at(&h, 1400, 570, 1.0); try at(&h, 1400, 570, 1.119)

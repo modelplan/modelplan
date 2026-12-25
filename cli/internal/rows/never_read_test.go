@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: MIT
+package rows
+
+import "testing"
+
+// #3001: a paused row says that automatic reading has stopped and how the last try ended, and asks
+// about the subscription only when that does not explain the failure.
+func TestNeverReadRowNamesTheLastCause(t *testing.T) {
+	const en, zh = "Never read successfully; automatic reading is paused.", "从未读取成功，已暂停自动读取。"
+	for _, c := range []struct {
+		failure string
+		cause   Code
+		en, zh  string
+	}{
+		{"not_signed_in", CodeNotSignedIn, en + " Last try: not signed in.", zh + "上次尝试：未登录。"},
+		{"network", CodeNetwork, en + " Last try: the reader could not reach the provider.", zh + "上次尝试：读取器无法连接服务商。"},
+		{"login_expired", CodeLoginExpired, en + " Last try: the saved sign-in has expired.", zh + "上次尝试：已保存的登录已过期。"},
+		{"runtime_missing", CodeRuntimeMissing, en + " Last try: the tool runtime is missing.", zh + "上次尝试：缺少工具运行时。"},
+		{"keychain_temporarily_unavailable", CodeKeychainTemporarilyUnavailable, en + " Last try: the Keychain is temporarily unavailable.", zh + "上次尝试：钥匙串暂时不可用。"},
+		{"closed", CodeClosed, en + " Last try: the quota could not be read; the reason is unknown. No subscription any more?", zh + "上次尝试：读不到额度，原因未知。订阅已经停了？"},
+		{"rpc_error", CodeRPCError, en + " Last try: the tool background service returned an error. No subscription any more?", zh + "上次尝试：工具后台服务返回错误。订阅已经停了？"},
+	} {
+		in := failedInput("kiro", c.failure)
+		in.Catalogue[0].NeverRead = true
+		out := Build(in)
+		if err := Validate(in, out); err != nil {
+			t.Fatalf("%s: %v", c.failure, err)
+		}
+		row := rowByID(t, out, "kiro")
+		want := Reason{Code: CodeNeverRead, Text: Text{EN: c.en, ZH: c.zh}, LastCause: c.cause}
+		if row.Reason != want || row.State != StateOff {
+			t.Errorf("%s: state %s, reason %+v", c.failure, row.State, row.Reason)
+		}
+	}
+}
+
+// A paused row with no failed read to name has no cause, and keeps the question.
+func TestNeverReadRowWithoutAFailedRead(t *testing.T) {
+	in := failedInput("kiro", "closed")
+	in.Catalogue[0].NeverRead = true
+	in.Profiles = nil
+	out := Build(in)
+	if err := Validate(in, out); err != nil {
+		t.Fatal(err)
+	}
+	if got := rowByID(t, out, "kiro").Reason; got != reasonForTool("kiro", Describe(CodeNeverRead)) {
+		t.Fatalf("reason %+v", got)
+	}
+}

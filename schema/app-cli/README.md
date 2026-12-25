@@ -143,13 +143,23 @@ contact that host. The existing display labels remain unchanged.
 
 ## Generate and verify
 
-From the repository root (Go 1.24 on PATH):
+A wire change has four generators. From the repository root (Go 1.24 and Node
+on PATH), run them in this order:
 
 ```sh
-make app-cli-fixtures
+(cd cli && go run ./internal/appserver/wire/cmd/schema)   # 1. app-server.json
+(cd cli && go run ./internal/swiftwire/cmd --write)       # 2. Swift DTOs, captures, catalogues
+node desktop/cockpit/generate-wire.mjs                    # 3. cockpit TypeScript
+make app-cli-fixtures                                     # 4. command fixtures
 make app-cli-contract-check
-cd cli && go vet ./... && go test ./...
+(cd cli && go vet ./... && go test ./...)
 ```
+
+`make app-cli-fixtures` runs generator 1 again before the fixtures, and
+`make app-cli-contract-check` fails on drift in `app-server.json` as well as in
+the fixtures. Generators 2 and 3 read that schema, so run it first. The
+[full regeneration procedure](../../clients/swift/ModelPlanWire/README.md#one-source-and-reproducible-generation)
+also covers the model-scope rows fixture and the Swift and cockpit drift checks.
 
 `cli/internal/appcontract` builds the actual CLI from this checkout and executes
 all inventory commands in separate synthetic homes. It validates raw stdout
@@ -409,6 +419,11 @@ reader's own codes (`stale`, `partial`, `not_detected`, `not_supported_yet`,
 from the ledgers. The cockpit's `history.providerHistory` carries the same code
 from the same function. Without the capability the field is removed.
 
+`lastCauseV1` (#3001) adds optional `lastCause` on the `reason` of a paused
+`never_read` row: the reason code of the last failed read. `reason.text` already
+names it in words; the code lets a client keep that cause's own button and
+diagnosis. Without the capability the field is removed.
+
 `surfaces/query` (P2-31, P2-34; capability `surfacesV1`) returns the finished
 content of the two native forms, the Glance and the widget: rows in the shared
 order, numbers, marks, the conclusion, what VoiceOver says, all in both
@@ -429,6 +444,8 @@ rounded up, in `detail`. With `at`, the instant the Deck's time strip previews,
 the widget's return times count from it (a limit the trusted forecast has run out
 by then is used up, a reset one is back) and the reply repeats `at`. While
 there is no engine to ask, the client draws `WireOfflineSurfaces`.
+The `label` of a widget tile is the decided word of
+`desktop/tests/shared/states/widget.json`.
 Scenes: `surfaces/scenes.json`, written by `go test ./internal/surfaces -args
 -update-surfaces`. Its `noticeScenes` are the states of the Settings
 notifications section: the macOS permission (`authorized`, `notDetermined`,

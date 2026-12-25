@@ -68,8 +68,19 @@ extension SubscriptionRowsView {
             if row.needsAttention { status.textColor = UIToken.warn }
             status.setAccessibilityIdentifier("subscriptions.status." + row.id)
             var links: [NSButton] = []
+            // #3001: the paused cause's own button comes first, then "Try again" and "Switch off".
+            if row.isNeverRead, let caused = row.withCauseFix, let own = fixButton(caused, prefix: "subscriptions.", id: "causeFix.") {
+                styleAsLink(own); links.append(own)
+            }
             if let fix { styleAsLink(fix); links.append(fix) }
-            if fix != nil, row.fix?.alternateKey == true {
+            if row.isNeverRead {
+                let off = button(.init("Switch off", "关掉"), id: "subscriptions.switchOff." + row.id,
+                                 enabled: configuration.canMutate && configuration.mayRead(row.tool)) {
+                    [handlers = configuration.handlers] in handlers.stopReading(row.tool)
+                }
+                styleAsLink(off); links.append(off)
+            }
+            if fix != nil, row.fix?.alternateKey == true || row.causeFix?.alternateKey == true {
                 let key = button(RowFixEntry.alternateKeyAction, id: "subscriptions.fix.key." + row.id, enabled: configuration.canMutate) {
                     [handlers = configuration.handlers] in handlers.addKey(row)
                 }
@@ -179,16 +190,26 @@ extension SubscriptionRowsView {
             }
             name = label
         }
+        // #3001: with no verified account the switch is the tool's reading: on while it may be read, and off refuses it.
+        let readingSwitch = pending || locked != nil
+        let reads = readingSwitch && configuration.mayRead(row.tool)
         let visibility = ConnectionSwitchButton(title: "", identifier: "subscriptions.visible." + row.id) {
-            [handlers = configuration.handlers] in handlers.setVisible(row.id, !row.visible)
+            [handlers = configuration.handlers] in
+            if readingSwitch { handlers.stopReading(row.tool) } else { handlers.setVisible(row.id, !row.visible) }
         }
         visibility.becomeSwitch()
         visibility.dress = .init(look: look, face: .toggle(language))
         buttons.append(visibility)
-        visibility.isEnabled = editable; visibility.state = row.visible ? .on : .off
+        visibility.isEnabled = readingSwitch ? reads && configuration.canMutate : editable
+        visibility.state = (readingSwitch ? reads : row.visible) ? .on : .off
         if !editable, let locked { visibility.toolTip = text(locked); visibility.setAccessibilityHelp(text(locked)) }
         visibility.setAccessibilityLabel(language == .english ? "Show \(row.name.english) in the Quota Bar and Deck" : "在额度条和完整面板显示 \(row.name.chinese)")
         if editable { visibility.toolTip = language == .english ? "Show in the Quota Bar and Deck (display only)" : "在额度条和完整面板显示（仅影响显示）" }
+        if reads {
+            visibility.setAccessibilityLabel(language == .english ? "Read \(row.name.english)" : "读取 \(row.name.chinese)")
+            visibility.toolTip = language == .english ? "Switch off to stop reading this tool" : "关掉后不再读取这个工具"
+            visibility.setAccessibilityHelp(visibility.toolTip)
+        }
         let movable = Self.movableOrder(configuration.model) { configuration.lockedReason($0) != nil }
         let index = movable.firstIndex(of: row.id)
         let up = button(.init("↑", "↑"), id: "subscriptions.up." + row.id, enabled: editable && (index.map { $0 > 0 } ?? false)) {
