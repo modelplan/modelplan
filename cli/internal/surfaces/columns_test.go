@@ -46,7 +46,7 @@ func TestMonthlyOnlyIsAMonthOverThirtyDays(t *testing.T) {
 	for _, d := range glance.Days {
 		days[0], days[1] = append(days[0], d.Label.ZH), append(days[1], d.Label.EN)
 	}
-	if strings.Join(days[0], " ") != "现在 12/21 12/28 1/4 1/11" || strings.Join(days[1], " ") != "Now Dec 21 Dec 28 Jan 4 Jan 11" {
+	if strings.Join(days[0], " ") != "今 12/21 12/28 1/4 1/11" || strings.Join(days[1], " ") != "now Dec 21 Dec 28 Jan 4 Jan 11" {
 		t.Errorf("days %v", days)
 	}
 	cursor, grok := named(t, glance, "Cursor"), named(t, glance, "Grok Build")

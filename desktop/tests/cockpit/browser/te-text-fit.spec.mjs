@@ -33,6 +33,12 @@ async function openComparison(page, fixture, locale) {
   await open(page, { data: teEdgeFixture(fixture) }, { locale });
   await page.locator('[data-role=te-page-key][data-act=page3]').click();
   await page.locator('[data-role=te-model-key][data-act=model0]').click();
+  // #2098: the page rests on the comparison of models; the compare block unfolds while the knob is turned and held.
+  const dial = page.locator('[data-role=te-dial]');
+  await expect(dial).toBeEnabled();
+  await dial.focus();
+  await dial.press('ArrowRight');
+  await page.keyboard.down('Space');
 }
 
 for (const locale of ['en', 'zh-CN']) {
@@ -65,6 +71,8 @@ test('a long model name gives way in the compare head, not the plate or the hint
     expect(await whole(hint)).toBe(true);
     expect(await whole(name)).toBe(false);
     expect(await oneLine()).toBe(true);
+    // A held knob takes no other key.
+    await page.keyboard.up('Space');
     await page.locator('[data-role=te-dial]').press('End');
   }
 });

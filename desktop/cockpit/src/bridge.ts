@@ -100,7 +100,8 @@ export interface CockpitView {
   seen?(ids:readonly string[]):void;
   /** b8-owner-55: the host's detection list; the empty state names a detected tool and opens its Settings row. */
   /** `idle`: the host knows no reading path is allowed, so the engine will not answer; the page shows the connect guide, not "Reading". */
-  detected?(tools:readonly DetectedTool[],idle?:boolean):void;
+  /** `reading`: a delivered list that is not idle means a tool reads. The host writes `idle` only when it is true. */
+  detected?(tools:readonly DetectedTool[],idle?:boolean,reading?:boolean):void;
   /** Opens an enabled plugin's big screen (CKP-PLG-53); false when it is not enabled or the page cannot show it. */
   openPluginScreen?(id:string):boolean;
   dispose():void;
@@ -393,7 +394,7 @@ export class CockpitBridge {
         this.view.seen?.(m.ids);this.sequence=BigInt(m.sequence);this.reportDeadline(m.requestId);return true;
       case 'detected':
         // No receipt: the page only reads it. Only a tool the host named as detected may be asked for by name.
-        this.detectedIds=new Set(m.tools.filter(x=>x.detected).map(x=>x.id));this.view.detected?.(m.tools,m.idle===true);this.sequence=BigInt(m.sequence);return true;
+        this.detectedIds=new Set(m.tools.filter(x=>x.detected).map(x=>x.id));this.view.detected?.(m.tools,m.idle===true,m.idle!==true);this.sequence=BigInt(m.sequence);return true;
       default:return this.no('recv.type');
     }
   }

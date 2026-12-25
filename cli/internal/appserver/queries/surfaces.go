@@ -46,6 +46,10 @@ func SurfacesHandler(config SurfacesConfig) (appserver.Handler, error) {
 			return appserver.Reply{}, protocol(wire.CodeConsentChanged)
 		}
 		in := surfaces.Input{Projection: view.Projection, Params: p, Zone: zone, Now: config.Now()}
+		// Only a client that opted into reset events gets them; no surfaces client declares the third-party fallback.
+		if view.ResetEvents != nil && appserver.ResetEventsEnabled(ctx) {
+			in.ResetEvents = wire.WithoutFallbackEvents(*view.ResetEvents)
+		}
 		if view.Unread != nil {
 			in.Unread = view.Unread.Records
 		}

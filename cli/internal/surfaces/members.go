@@ -27,6 +27,8 @@ const (
 type Input struct {
 	Projection rows.Projection
 	Peaks      []wire.CockpitPeak
+	// ResetEvents are the official reset announcements and confirmations the client opted into.
+	ResetEvents []rows.ResetEvent
 	// Unread are the records of the unread ledger at Now; the tucked-away strip says how many are still open.
 	Unread []wire.UnreadRecord
 	Params wire.SurfacesQueryParams
