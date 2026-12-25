@@ -64,15 +64,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }

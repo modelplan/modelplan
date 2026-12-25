@@ -1003,6 +1003,8 @@ import ModelPlanWire
             }
         }
         try capturePausedRows(to: out)
+        // #3291: the Deck, Glance and floating widget with their shadow panels, which no other hosted picture holds.
+        try await TEBodyShadowPictures.write(to: out)
     }
 
     /// #3001: the Subscriptions rows of paused tools at the smallest window's pane width, in both languages, light and

@@ -125,7 +125,7 @@ private actor LifecycleEngine: EngineClient {
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
         let fixture = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: capture))
         let activations = ActivationCounter()
-        let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en"]), createsNativePanels: false, makeClient: { _, store in let value = LifecycleEngine(store: store, rows: fixture); client = value; return value }, activateSettings: { activations.value += 1 })
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en"]), createsNativePanels: false, makeClient: { _, store in LifecycleEngine(store: store, rows: fixture) }, activateSettings: { activations.value += 1 })
         let surface = LifecycleFirstRunProbe(); app.makeFirstRunSurface = { _ in surface }
         await app.prepare()
         app.setActivityPaused(true)

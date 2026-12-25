@@ -263,7 +263,7 @@ jobs:
           esac
   cli:
     needs: [shared-queue-scope, queue-reuse]
-    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.shared-queue-scope.outputs.ci-run == 'true') && !(github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') }}
+    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.shared-queue-scope.outputs.ci-run == 'true') && !(github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on' || startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -338,7 +338,7 @@ jobs:
   # Both supported Node versions in one job: two setups cost seconds, a second runner costs a queue slot.
   codex:
     needs: [shared-queue-scope, queue-reuse]
-    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.shared-queue-scope.outputs.ci-run == 'true') && !(github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') }}
+    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.shared-queue-scope.outputs.ci-run == 'true') && !(github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on' || startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -365,7 +365,7 @@ jobs:
   # step runs even when an earlier one failed, so one run reports every failure.
   checks:
     needs: [shared-queue-scope, queue-reuse]
-    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.shared-queue-scope.outputs.ci-run == 'true') && !(github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') }}
+    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.shared-queue-scope.outputs.ci-run == 'true') && !(github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on' || startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@')) }}
     runs-on: ubuntu-latest
     outputs:
       mac: ${{ steps.scope.outputs.run }}

@@ -116,7 +116,15 @@
           "state": "runs_out",
           "runsOutAt": "2026-10-29T12:00:00Z"
         }
-      ]
+      ],
+      "headline": {
+        "windowId": "weekly",
+        "state": "runs_out",
+        "text": {
+          "en": "! Opus out ~2 h early",
+          "zh": "! Opus预计早用完约 2 小时"
+        }
+      }
     }
   ],
   "widgetRefill": {

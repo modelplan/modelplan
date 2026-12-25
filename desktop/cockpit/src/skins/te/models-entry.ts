@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: MIT
 // #2098: what the entry view of the Models page compares, and the verdict block under its chart.
 import type { WireCockpitData } from '../../../generated/wire.js';
+import { providerCatalogue } from '../../../generated/providers.js';
 import { displayEffort, shortModelName } from '../../../shared/runtime/model-display.js';
 import { hasHiddenMembers } from '../../members.js';
+import { memberModelList } from '../../plan-models.js';
 import type { CockpitRange } from '../../range.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { effortMark } from './dot.js';
 import { fitName, escapeHTML as html } from './label.js';
 import { buildModelsComparison } from './models-comparison.js';
 import { abilityChange, multiplier } from './overlays/comparison.js';
-import type { ModelKey, QuotaRow } from './quota.js';
+import { publishedModelLookup, type ModelKey, type QuotaRow } from './quota.js';
 
 type Locale = keyof typeof teModelWords;
 
@@ -38,6 +40,31 @@ export function historyRead(data: WireCockpitData | undefined, rows: readonly Qu
   const history = data?.history;
   return history?.coverage === 'local-history' &&
     history.subscriptions.some(binding => rows.some(row => row.id === binding.subscriptionRef));
+}
+
+/**
+ * #3217: one read tool does not tell the use of another's models. While a tool of the scope has no history read (no binding,
+ * or it waits for permission), a model not seen used counts as unused only where a read tool offers it and no unread one does.
+ */
+export function unreadUnknown(keys: readonly ModelKey[], data: WireCockpitData | undefined, rows: readonly QuotaRow[],
+  waiting: ReadonlySet<string>): readonly ModelKey[] {
+  if (!data || !historyRead(data, rows)) return keys;
+  const tools = new Set(rows.filter(row => !waiting.has(row.row.id) && historyRead(data, [row])).map(row => row.row.id));
+  if (!waiting.size && rows.every(row => tools.has(row.row.id))) return keys;
+  const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
+  const carriers = rows.flatMap(row => row.account?.subscriptionRef === row.id && verified.has(row.id) ? [{
+    read: tools.has(row.row.id),
+    makerIDs: providerCatalogue.providers.find(provider => provider.id === row.row.id)?.defaultMakers ?? [],
+    models: memberModelList(data, row.row.id, row.account.plan.id, row.account.subscriptionRef),
+  }] : []);
+  const developers = publishedModelLookup(data.details);
+  return keys.map(key => {
+    if (!key.unused || key.useUnknown) return key;
+    const developer = developers.get(key.model.id)?.developerId;
+    const offering = carriers.filter(carrier => carrier.models ? carrier.models.has(key.model.id) :
+      (carrier.makerIDs as readonly string[]).includes(developer ?? ''));
+    return offering.length && offering.every(carrier => carrier.read) ? key : { ...key, useUnknown: true };
+  });
 }
 
 /**

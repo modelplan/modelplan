@@ -65,8 +65,11 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
     // D895 B1: English breaks the sentence over two lines ("Nothing recorded" / "today yet"); Chinese is one line.
     if (newDay) return usageWords.noTodayHome.map((line, index) => '<small class="te-home-line-' + (index ? 'two' : 'one') + '">' + html(line) + '</small>').join('');
     // #2592: this column describes usage only. A failed read is no proof that the provider reports no usage.
-    if (!usage) return '<small class="te-home-line-one">' + usageWords.noRecord +
-      '</small>' + (vendorDoesNotReportUsage(row) ? '<small class="te-home-line-two">' + words.noUsageSource + '</small>' : '');
+    if (!usage) {
+      const tool = row.row.name[c.appearance.locale === 'en' ? 'en' : 'zh'];
+      return '<small class="te-home-line-one">' + usageWords.noRecord + '</small>' + (vendorDoesNotReportUsage(row) ?
+        '<small class="te-home-line-two" title="' + html(words.noUsageSourceTitle.replace('{tool}', tool)) + '">' + words.noUsageSource + '</small>' : '');
+    }
     const [amount, suffix] = usageNumber(usage.tokens);
     const output = usage.unit === 'output';
     const unit = output ? usageWords.outputShort : usageWords.tokens;
@@ -105,8 +108,9 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
     const measured = [...values.values()].filter(value => !value.localObserved);
     const compatible = measured.filter(value => value.unit === usage.unit);
     const total = compatible.reduce((sum, value) => sum + value.tokens, 0);
-    const share = !usage.localObserved && compatible.length === measured.length ?
-      words.shareOf(Math.round(100 * usage.tokens / total), compatible.length) : '';
+    // #3192: the share of a single subscription is 100% and says nothing, so it is not drawn.
+    const share = !usage.localObserved && compatible.length > 1 && compatible.length === measured.length ?
+      words.shareOf(Math.round(100 * usage.tokens / total)) : '';
     // #2118: the marker sits beside the name, which alone truncates. The second line has no room for it beside the share and link.
     const marker = model?.unlisted ? teWhereWords[c.appearance.locale].unlistedModel : '';
     const full = model ? model.model.name + marker : '';

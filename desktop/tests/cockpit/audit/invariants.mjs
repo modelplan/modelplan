@@ -88,12 +88,12 @@ export function snapshot() {
     usageNotice: shown('[data-role=te-usage-unbound]', screen).map(el => el.textContent.trim()),
     whereNotice: shown('[data-role=te-where-sessions] p, [data-role=te-where-local]', screen).map(el => el.textContent.trim()),
     chart: chartPoints.map(el => el.parentElement.querySelector('title')?.textContent ?? ''),
-    // A published model nobody used is drawn too, as a ring: it is not evidence of this provider's usage.
-    usedChart: chartPoints.filter(el => !el.classList.contains('unused-model')).map(el => el.parentElement.querySelector('title')?.textContent ?? ''),
+    // A published model not seen used is drawn too, as a ring, whole or broken: it is not evidence of this provider's usage.
+    usedChart: chartPoints.filter(el => !el.matches('.unused-model, .unknown-model')).map(el => el.parentElement.querySelector('title')?.textContent ?? ''),
     // The chart's own count of used and unused models, and the marks only a used model gets.
     chartSummary: screen.querySelector('[data-role=te-effort-map]')?.getAttribute('aria-label') ?? '',
     usedMarks: screen.querySelectorAll('[data-role=te-effort-map] circle.current, [data-role=te-effort-map] circle.used-model').length,
-    nonRingPoints:chartPoints.filter(el => !el.classList.contains('unused-model')).length,
+    nonRingPoints:chartPoints.filter(el => !el.matches('.unused-model, .unknown-model')).length,
     keys: shown('[data-role=te-model-key]:enabled').filter(el => el.innerText.trim()).map(el => el.title),
     // The figures as painted: a percentage, or a pay-as-you-go balance.
     figures: shown('[data-role=quota-value] [data-role=reading-number], .te-payg-value b', screen).map(el => el.textContent.trim()),

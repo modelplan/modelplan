@@ -125,7 +125,9 @@ import XCTest
             all += [row.name, row.plan, row.label, row.value, row.unit, row.detail]
             for cell in [row.short, row.long].compactMap({ $0 }) { all += [cell.value, cell.unit, cell.detail, cell.detailShort] }
         }
-        return Set(all.map { chinese ? $0.zh : $0.en })
+        let said = Set(all.map { chinese ? $0.zh : $0.en })
+        // #3192: a forecast too long for the line is drawn without what it assumes.
+        return said.union(said.map { $0.replacingOccurrences(of: chinese ? "按当前速度，" : "At this pace, ", with: "") })
     }
 
     private func texts(_ picture: Picture) -> [String] { picture.lines.map(\.text) }
@@ -195,7 +197,9 @@ import XCTest
             }
         }
         XCTAssertEqual(texts(drawn).filter { $0 == "!" }.count, surface.rows.filter { $0.mark == .warning }.count)
-        XCTAssertTrue(texts(drawn).contains(surface.sentence.en))
+        // The English forecast is wider than the line, so it is drawn without what it assumes (#3192).
+        XCTAssertTrue(surface.sentence.en.hasPrefix("At this pace, "))
+        XCTAssertTrue(texts(drawn).contains(String(surface.sentence.en.dropFirst("At this pace, ".count))))
         for day in surface.days { XCTAssertTrue(texts(drawn).contains(day.label.en), day.label.en) }
         // The first segment of a white number's bar is lit, the last one is not.
         XCTAssertGreaterThan(red(drawn, 151, 67), 200)

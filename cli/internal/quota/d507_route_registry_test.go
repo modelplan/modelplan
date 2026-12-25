@@ -113,6 +113,7 @@ type registryJourneyCase struct {
 		WithheldOnStart  bool
 		Fallback         bool
 		Keychain         string
+		SettingsReason   string
 	}
 	// #3099: a reading from local files, and the steps a route does not have, each with why.
 	Local        bool

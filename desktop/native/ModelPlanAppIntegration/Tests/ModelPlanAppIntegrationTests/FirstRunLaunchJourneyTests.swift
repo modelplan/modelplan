@@ -341,7 +341,7 @@ private actor GateProbe {
     /// The Deck and Glance name the tool (`settingsRow`), the widget's empty station has none to name. Each opens the
     /// consent page; none of them allows anything.
     func testEveryEmptySurfaceLeadsToTheConsentPage() async throws {
-        let launch = try await make(state: "denied", emptyRows: true)
+        let launch = try await make(emptyRows: true, state: "denied")
         let app = launch.app, page = launch.page
         await app.beginSetupAtLaunch()
         startLifecycle(app); await launch.engine.release()
@@ -361,7 +361,7 @@ private actor GateProbe {
 
     /// An upgraded profile whose tool is already allowed: the reason for an empty widget is in Settings, not a new question.
     func testAnAllowedToolLeadsToSettingsInsteadOfANewQuestion() async throws {
-        let launch = try await make(state: "allowed", emptyRows: true)
+        let launch = try await make(emptyRows: true, state: "allowed")
         let app = launch.app
         await app.beginSetupAtLaunch()
         startLifecycle(app); await launch.engine.release()

@@ -1096,10 +1096,14 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	}
 	lease.hold()
 	ctx, sent := trackReadingDispatch(ctx)
+	// Every exit below settles the reservation here, under the account lock; readingEnd.keeps decides.
+	var end readingEnd
 	defer func() {
-		if !sent.Load() && !published && !consent.CurrentFence(state.Fence()) {
-			lease.settle(readingEnd{unsent: true})
-		}
+		end.published = published
+		end.consentChanged = !consent.CurrentFence(state.Fence())
+		end.unsent = end.consentChanged && !published && !sent.Load()
+		end.serverWait = end.serverWait || currentReaderAttempt(ctx).serverUntil.After(now)
+		lease.settle(end)
 	}()
 	if !consent.CurrentFence(state.Fence()) {
 		return errCodexLaunchRevoked
@@ -1142,6 +1146,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 			if handOff.reason == "unauthorized" || handOff.reason == "expired" {
 				code, reason = "login_expired", "login_expired"
 			}
+			end.failed = true
 			return commit(&accountSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Status: "error", Error: reason, ErrorCode: code})
 		}
 		actx, cancel := context.WithTimeout(ctx, timeout)
@@ -1155,6 +1160,11 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 		}
 	}
 	bb.Route(route)
+	// What the read got, before a consent change replaces it below. A stop by that change, a cancelled
+	// read and a changed sign-in are no failure of the provider.
+	end.serverWait = err != nil && errorCode(err) == "http_429"
+	end.failed = err != nil && !errors.Is(err, errCodexLaunchRevoked) && !errors.Is(err, errCodexAccountChanged) &&
+		!errors.Is(ctx.Err(), context.Canceled)
 	if errors.Is(err, errCodexLaunchRevoked) || err != nil && codexLaunchRefused(ctx) != nil {
 		bb.Discard("consent")
 		return errCodexLaunchRevoked

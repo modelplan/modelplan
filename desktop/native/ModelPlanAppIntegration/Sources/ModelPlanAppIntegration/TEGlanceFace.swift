@@ -290,7 +290,11 @@ import ModelPlanWire
 
     private func drawConclusion(_ ink: TEQuotaInk) {
         rule(Self.lower, ink)
-        let sentence = local(surface.sentence), note = local(surface.note), width = Self.right - Self.left
+        var sentence = local(surface.sentence)
+        let note = local(surface.note), width = Self.right - Self.left
+        // #3192: a forecast opens with what it assumes. As on the Deck, that goes first when the line is too long.
+        let pace = chinese ? "按当前速度，" : "At this pace, "
+        if sentence.hasPrefix(pace), ink.width(sentence, size: 14, bold: true) > width { sentence.removeFirst(pace.count) }
         let baseline = Self.lower + 19.75
         // The sentence begins with a name and ends with a time, so a long one loses its middle.
         let used = ink.text(sentence, x: Self.left, baseline: baseline, width: width, size: 14, color: TEQuotaInk.light,

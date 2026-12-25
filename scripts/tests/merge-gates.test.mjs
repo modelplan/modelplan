@@ -3008,22 +3008,37 @@ test("shipped files: design rules parse, gate workflows pass the workflow policy
   // D508: the workflows that gained a queue run for their hosted macOS legs may name a Mac; the D112 five stay Linux-only.
   // repo-checks has no path filter at all (it runs in full on every push, so in every group).
   const D112 = new Set(["official-visuals", "transport-fuzz", "u11-cockpit", "u11a-aggregate", "u14-harness"]);
-  // #3336: u11-cockpit has no push trigger any more, so the list its push run watched is kept here.
-  const U11_WATCHED = ["desktop/cockpit/**", "desktop/tests/cockpit/**", "desktop/official-visuals/**", "desktop/shared/te/params/**",
-    "desktop/third-party/fonts/**", "schema/app-cli/**", "source-policy.json", "scripts/check-source-policy.mjs", "scripts/check-visual-pack.mjs",
-    "scripts/workflow-policy.mjs", "scripts/check-porthole-pack.mjs", "scripts/check-font-pack.mjs", "scripts/visual-pack-format.mjs",
-    "scripts/merge-gates/visual.mjs", ".github/workflows/u11-cockpit.yml"];
+  // #3336: these have no push trigger any more, so the lists their push runs watched are kept here.
+  const WATCHED = {
+    "u11-cockpit": ["desktop/cockpit/**", "desktop/tests/cockpit/**", "desktop/official-visuals/**", "desktop/shared/te/params/**",
+      "desktop/third-party/fonts/**", "schema/app-cli/**", "source-policy.json", "scripts/check-source-policy.mjs", "scripts/check-visual-pack.mjs",
+      "scripts/workflow-policy.mjs", "scripts/check-porthole-pack.mjs", "scripts/check-font-pack.mjs", "scripts/visual-pack-format.mjs",
+      "scripts/merge-gates/visual.mjs", ".github/workflows/u11-cockpit.yml"],
+    "official-visuals": ["desktop/official-visuals/**", "desktop/third-party/fonts/**", "source-policy.json", "scripts/check-visual-pack.mjs",
+      "scripts/check-porthole-pack.mjs", "scripts/visual-pack-format.mjs", "scripts/check-font-pack.mjs",
+      "scripts/check-source-policy.mjs", "scripts/tests/visual-pack.test.mjs", "scripts/tests/porthole-pack.test.mjs",
+      "scripts/tests/font-pack.test.mjs", "scripts/workflow-policy.mjs", ".github/workflows/official-visuals.yml"],
+    "transport-fuzz": ["cli/internal/appserver/**", "cli/internal/swiftwire/**", "clients/swift/ModelPlanEngineClient/**",
+      "clients/swift/ModelPlanWire/**", "schema/app-cli/captures/**", "scripts/test-transport-fuzz.sh",
+      "scripts/check-source-policy.mjs", "source-policy.json", "scripts/workflow-policy.mjs", "scripts/check-porthole-pack.mjs",
+      "scripts/check-font-pack.mjs", "scripts/visual-pack-format.mjs", ".github/workflows/transport-fuzz.yml"],
+    "u11a-aggregate": ["scripts/u11a-aggregate.py", "scripts/tests/test_u11a_aggregate.py", "scripts/testdata/u11a/**", "docs/u11a-aggregation.md",
+      ".github/workflows/u11a-aggregate.yml"],
+    "u14-harness": ["tools/u14/**", "cli/internal/u14fixture/**", "cli/internal/readers/**", "cli/internal/consent/**", "cli/internal/quota/**",
+      "cli/internal/appserver/**", "cli/internal/rows/**", "cli/cmd/modelplan/**", "cli/go.mod", "cli/go.sum",
+      "schema/app-cli/app-server.json", ".github/workflows/u14-harness.yml"],
+  };
   for (const path of R.QUEUE_WORKFLOWS.filter((p) => !/\/(ci|desktop|repo-checks)\.yml$/.test(p))) {
     const text = readFileSync(join(root, path), "utf8");
     if (D112.has(/\/([^/]+)\.yml$/.exec(path)[1])) assert.doesNotMatch(text, /macos|trusted-mac\.yml/i, `${path}: no Mac time in the merge queue`);
     // The pull_request section (block or inline paths list; D508 added workflows that write either form, with types: first).
-    // WP3.1: the D112 five have no pull_request paths: filter any more (queue-scope decides on every event), so their list is the push one.
+    // WP3.1: the D112 five have no pull_request paths: filter any more (queue-scope decides on every event); their list is above.
     const prSection = /^  pull_request:\n((?:    .*\n|\s*\n)+)/m.exec(text)?.[1] ?? "";
     const section = !/^    paths:/m.test(prSection) ? (/^  push:\n((?:    .*\n|\s*\n)+)/m.exec(text)?.[1] ?? "") : prSection;
     const block = /^    paths:\n((?:      - .*\n)+)/m.exec(section) ?? (/^    paths: \[(.*)\]$/m.exec(section) && [null, /^    paths: \[(.*)\]$/m.exec(section)[1].split(",").join("\n")]);
-    const u11 = path.endsWith("/u11-cockpit.yml");
-    assert.ok(u11 || block, `${path}: pull_request paths list`);
-    const list = u11 ? U11_WATCHED : block[1].trim().split("\n").map((l) => l.trim().replace(/^- /, "").replace(/^['"]|['"]$/g, "")).filter((p) => !p.startsWith("!"));
+    const kept = WATCHED[/\/([^/]+)\.yml$/.exec(path)[1]];
+    assert.ok(kept || block, `${path}: pull_request paths list`);
+    const list = kept ?? block[1].trim().split("\n").map((l) => l.trim().replace(/^- /, "").replace(/^['"]|['"]$/g, "")).filter((p) => !p.startsWith("!"));
     const re = new RegExp(/^\s+QUEUE_PATHS: (.+)$/m.exec(text)[1]);
     for (const p of list) assert.match(p.replace(/\*\*$/, "x"), re, `${path}: queue-scope misses ${p}`);
     assert.doesNotMatch("docs/unrelated.md", re, `${path}: queue-scope is too wide`);

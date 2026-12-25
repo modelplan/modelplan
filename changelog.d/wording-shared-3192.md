@@ -1,0 +1,1 @@
+Plainer wording in both languages: a run-out forecast opens with "At this pace," and names the weekly quota in full, the share of a single subscription is no longer shown, and reading errors, next steps and reminders say what happened without internal terms.
