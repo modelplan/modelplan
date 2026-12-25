@@ -88,11 +88,13 @@ export function modelUsage(data: WireCockpitData | undefined, rows: readonly Quo
   return { lastUsedAt, usedEfforts };
 }
 
-const plottable = (level: ModelKey['model']['efforts'][number]) =>
+type Level = ModelKey['model']['efforts'][number];
+/** The one filter for what the chart can draw: its points and the reference tier its labels name. */
+export const plottable = (level: Level): level is Level & { ability: number; cost: number } =>
   tiers.includes(level.effort) && level.ability !== null && level.cost !== null && level.cost > 0;
 
 /** The level a key's one point stands at; none when nothing published can place the model on the chart. */
-const pointEffort = (key: ModelKey) =>
+export const pointEffort = (key: ModelKey) =>
   displayEffort(key.model.efforts.filter(plottable), key.model.recommended).effort?.effort;
 
 /** The used models the chart cannot draw: unlisted, or without a published score to place them by. */

@@ -642,6 +642,32 @@ test('Signed Deck redesign: use a tighter specialty in its own quota column and 
   await expect(windows).toHaveCSS('outline-style', 'solid');
 });
 
+// #3104: a one-time grant that has lapsed at the previewed instant is not chosen for the Usage column.
+for (const [locale, words] of Object.entries({ en: { bonus: 'Bonus credits' }, 'zh-CN': { bonus: '赠送积分' } })) {
+  test(`#3104: a preview past a one-time grant's expiry keeps the Usage column (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale, reduceMotion: true },
+      shell: { ...shell, range: 'today' } });
+    const data = quotaHomeDesignFixture();
+    const [account] = data.projection.rows[0].accounts;
+    const [session, week] = account.windows;
+    for (const window of [session, week]) {
+      window.remainingPercent = 80;
+      window.resetsAt = '2026-11-10T12:00:00Z';
+    }
+    account.windows = [session, week, { ...week, id: 'bonus', role: 'other', poolKey: 'bonus', durationSeconds: null, resetsAt: null,
+      label: { en: 'Bonus credits', zh: '赠送积分' }, remainingPercent: 10, expiresAt: '2026-11-04T13:00:00Z' }];
+    expect(await receive('display', { data })).toBe(true);
+    const row = page.getByRole('row').filter({ hasText: 'Codex' });
+    const extra = row.locator('.te-home-usage-value');
+    await expect(extra).toContainText(words.bonus);
+    const tape = page.locator('[data-role=quota-tape]');
+    for (let i = 0; i < 2; i++) await tape.press('Shift+ArrowRight');
+    await expect(page.locator('.te-tape-preview .te-tape-plate')).toHaveText('14:00');
+    await expect(row.locator('[data-role=quota-home-usage]')).toContainText('300');
+    await expect(row).not.toContainText(words.bonus);
+  });
+}
+
 // #2607, #2644: the monthly quota on the Deck Quota page.
 const monthOf = (window, remainingPercent, resetsAt) => ({ ...window, id: 'month', role: 'monthly', durationSeconds: 2_592_000, limitKey: 'main',
   poolKey: 'main', label: { en: 'Monthly', zh: '每月' }, remainingPercent, resetsAt });
@@ -1702,7 +1728,7 @@ test('TE empty quota offers the real Subscriptions action', async ({ page }) => 
   expect(await receive('display', { data })).toBe(true);
   await expect(page.locator('.te-top')).not.toContainText('No readings');
   await expect(page.getByRole('heading', { name: 'No subscriptions yet' })).toBeVisible();
-  const add = page.getByRole('button', { name: 'Subscriptions', exact: true });
+  const add = page.getByRole('button', { name: 'Subscriptions ⏎', exact: true });
   await expect(add).toBeVisible({ timeout: 1500 });
   await add.click();
   expect(await page.evaluate(() => window.sent.at(-1).action)).toBe('openSettingsSubscriptions');

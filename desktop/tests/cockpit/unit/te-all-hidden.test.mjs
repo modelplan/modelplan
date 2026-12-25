@@ -11,6 +11,7 @@ linkCompiledStudy();
 const { conclusions } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
 const { createModelsPage } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/models.js');
 const { subscriptionPanel } = await import('../../../cockpit/.tmp/compiled/src/skins/te/subscriptions.js');
+const { emptyState } = await import('../../../cockpit/.tmp/compiled/src/skins/te/overlays/empty.js');
 const { cockpitMembers, setHiddenMembers, setSeenSubscriptions } = await import('../../../cockpit/.tmp/compiled/src/members.js');
 const { quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
 
@@ -46,6 +47,13 @@ const noneHTML = words => `<h2 data-role="te-no-quota">${words.some}</h2><button
 const models = c => {
   const view = { ...c, pages: { list: [{ render: () => ({ lower: lower(c) }) }] }, scope: 'all', screenPage: 3, text: () => '', local: () => '' };
   return createModelsPage().render(view, { rows: [], selected: undefined, appearance: c.appearance, models: [] }).lower;
+};
+/** P2-44: Glance and Quota draw a truly empty catalogue with the shared block in the upper glass; Models keeps its own. */
+const saysNoSubscriptions = (c, words) => {
+  assert.equal(lower(c), '');
+  const above = emptyState(c);
+  assert.ok(above.includes(`data-role="te-empty">${words.empty}</h2>`) && above.includes(words.add), above);
+  assert.equal(models({ ...c, screenPage: 3 }), emptyHTML(words));
 };
 const panel = (locale, tools) => subscriptionPanel(() => {}).render({ subscriptionTools: tools }, locale).body;
 const entry = (id, tool, name, extra) => ({ id, tool, name, plan: 'Pro', last: '', location: '', attached: true,
@@ -116,8 +124,8 @@ for (const [locale, words] of Object.entries(COPY)) {
   test(`${locale}: a truly empty catalogue is unchanged`, () => {
     // Also with an old hidden id left in the preferences: there is nothing it could restore.
     for (const ids of [[], members]) hiding(ids, () => {
-      assert.equal(lower(deck(locale, nothing())), emptyHTML(words));
-      assert.equal(lower(deck(locale, nothing(), { model: undefined })), emptyHTML(words));
+      saysNoSubscriptions(deck(locale, nothing()), words);
+      saysNoSubscriptions(deck(locale, nothing(), { model: undefined }), words);
     });
   });
 
@@ -130,7 +138,7 @@ for (const [locale, words] of Object.entries(COPY)) {
     // A tool that is only found, or refused, is not connected.
     for (const consent of ['unset', 'denied']) hiding([], () => {
       const data = nothing(); data.projection.rows = [accountless(capture(), 'needs_consent', consent).projection.rows.at(-1)];
-      assert.equal(lower(deck(locale, data)), emptyHTML(words));
+      saysNoSubscriptions(deck(locale, data), words);
     });
   });
 

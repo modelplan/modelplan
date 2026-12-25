@@ -1112,7 +1112,13 @@ for (const [id, made] of [['all-hidden', allHidden], ['some-hidden-rest-empty', 
 }
 
 state('no-tool',
-  check('words', async (page, locale) => emptyScreen(page, locale, noTool(), 'no-tool'), both(FOLLOW_UP)),
+  check('words', async (page, locale) => {
+    const { receive } = await open(page, locale, noTool());
+    // The row's condition is a finished detection that found nothing; before one arrives nothing is known.
+    expect(await receive('detected', { tools: [{ id: 'codex', name: 'Codex', detected: false }], idle: true })).toBe(true);
+    await says(screen(page), ...facts('no-tool', locale));
+    await expect(rows(page)).toHaveCount(0);
+  }),
   check('no strip, no columns', async (page, locale) => {
     await noRowsOrStrip(page, locale, noTool());
     await expect(labels(page)).toHaveCount(0);
@@ -1158,7 +1164,7 @@ state('consent-first-run',
     const { receive } = await open(page, locale, firstRun());
     await detect(receive);
     await says(screen(page), fact('consent-first-run', locale));
-  }, both(FOLLOW_UP)),
+  }),
   check('tool rows waiting, each opening its consent', async (page, locale) => {
     const { receive } = await open(page, locale, firstRun());
     await detect(receive);
@@ -1166,7 +1172,7 @@ state('consent-first-run',
     await expect(waiting).toHaveCount(3);
     await waiting.nth(1).click();
     expect((await lastAction(page)).action).toBe('glanceConsent');
-  }, both(FOLLOW_UP)),
+  }),
   check('no numbers, no strip', async (page, locale) => {
     const { receive } = await open(page, locale, firstRun());
     await detect(receive);

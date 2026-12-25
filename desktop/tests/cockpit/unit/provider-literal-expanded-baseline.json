@@ -4,7 +4,7 @@
  "cli/internal/appserver/credentials.go": 3,
  "cli/internal/appserver/member_refresh.go": 1,
  "cli/internal/appserver/observe_loop.go": 4,
- "cli/internal/appserver/refresh.go": 10,
+ "cli/internal/appserver/refresh.go": 8,
  "cli/internal/appserver/shared_backend.go": 22,
  "cli/internal/appserver/wire/enums.go": 4,
  "cli/internal/connections/connections.go": 65,

@@ -683,6 +683,9 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-consent-link small { display:block; color:var(--te-muted); font-weight:500 }
 .te-deck .te-first-row small { display:block; color:var(--te-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .te-deck .te-first-row > span { min-width:0 }
+/* One line per waiting row: Glance has no key ticks, so the row starts at the title rule and keeps the width. */
+.te-deck[data-form=glance] .te-first-row { grid-template-columns:18px auto minmax(0,1fr); column-gap:3px; margin-left:-20px }
+.te-deck[data-form=glance] .te-first-row > span:last-child { white-space:nowrap; text-align:right }
 .te-deck .te-consent { display:grid; grid-template-columns:64px 1fr; gap:10px 6px; margin:12px 0 }
 .te-deck .te-consent dt { color:var(--te-muted) }
 .te-deck .te-consent dd { margin:0; overflow-wrap:anywhere }
@@ -1252,6 +1255,64 @@ details.te-sub-disclosure > summary { padding:0 14px; cursor:pointer }
   width:184px;
 }
 .te-deck .te-home-single.stale .te-value { color:var(--te-muted) }
+
+/* P2-44 shared quota empty state. Its first row starts at the title rule. */
+.te-deck .te-top:has(.te-empty-state) { padding-inline:14px }
+.te-deck .te-top:has(.te-empty-state) .te-screen-title { margin-inline:0; padding-inline:0 }
+.te-deck .te-top:has(.te-empty-state) .te-screen-title::before { content:none }
+.te-deck[data-form=glance] .te-top:has(.te-empty-state) .te-screen-title { height:33px }
+.te-deck[data-form=glance] .te-top:has(.te-empty-state) .te-screen-title::after { left:0; right:0 }
+.te-deck[data-form=glance] .te-top:has(.te-empty-state) .te-screen-title > b { left:0 }
+/* The Deck's page grid indents its titles; the empty state has no columns, so its title and rule start at its own edge. */
+.te-deck[data-form=deck] .te-screen .te-top:has(.te-empty-state) .te-screen-title { padding-left:0 }
+.te-deck[data-form=deck] .te-screen .te-top:has(.te-empty-state) .te-screen-title::after { left:0 }
+.te-deck .te-empty-intro { min-height:48px; display:flex; flex-direction:column; justify-content:center }
+.te-deck .te-empty-intro h2 { margin:0; font:700 14px/18px var(--te-font) }
+.te-deck .te-empty-state p { margin:0 0 8px }
+.te-deck .te-empty-state p > .te-muted { margin-inline-end:8px }
+.te-deck .te-empty-intro p { margin:0 }
+.te-deck .te-empty-actions { display:flex; flex-wrap:wrap; gap:4px 8px; margin:4px 0 14px }
+.te-deck .te-empty-start { margin-top:12px }
+.te-deck .te-empty-state button { height:18px; padding:0 8px; border:1px solid var(--te-ink);
+  background:var(--te-ink); color:var(--te-glass); font:700 11px/1 var(--te-font); cursor:pointer }
+.te-deck .te-empty-state button.te-outline { color:var(--te-ink); background:transparent }
+.te-deck .te-empty-state hr { border:0; border-top:1px solid var(--te-empty); margin:14px 0 12px }
+.te-deck .te-empty-state code { font:500 11px/14px ui-monospace,monospace; color:var(--te-ink) }
+/* The full tool lists wrap on the Glance's narrower glass; closer spacing keeps the command on it. */
+.te-deck[data-form=glance] .te-empty-state > p { margin-bottom:4px }
+.te-deck[data-form=glance] .te-empty-state hr { margin:7px 0 6px }
+
+/* P2-44 first run: one page, then one tool's consent. The inside of the black glass; the host draws the window body. */
+.te-panel[data-panel=first-run] { -webkit-font-smoothing:antialiased }
+.te-panel[data-panel=first-run] .te-sub-manage-screen.te-first { display:flex; flex-direction:column; overflow:hidden }
+.te-first-list { flex:0 1 auto; min-height:48px; overflow:auto }
+.te-first-row-page { display:flex; align-items:center; border-bottom:1px solid #1a1a1b }
+.te-first-row-page > button[data-first-action=permissions], .te-first-row-page > button[data-first-action=retry] { flex:none; margin-inline-end:14px }
+.te-first-open { flex:1; display:grid; grid-template-columns:16px minmax(0,1fr); column-gap:10px; align-items:center;
+  min-width:0; padding:5px 14px; border:0; background:none; color:inherit; font:inherit; text-align:start }
+button.te-first-open { cursor:pointer }
+.te-first-name { display:grid; min-width:0 }
+.te-first-name b { font:700 11px/14px var(--te-font) }
+.te-first-name > * { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.te-first-add { display:block; width:calc(100% - 28px); height:23px; margin:2px 14px; border:1px dashed var(--te-empty); background:none; color:var(--te-muted); font:700 11px var(--te-font); text-align:left; cursor:pointer }
+.te-first-foot { flex:none; padding:10px 14px 12px }
+.te-first-foot h2, .te-first-consent h2 { margin:0 0 6px; font:700 14px/18px var(--te-font) }
+.te-first-foot p { margin:0 0 12px; white-space:normal }
+.te-first-consent { overflow:auto }
+.te-first-consent h2 { padding:16px 14px 0 }
+.te-first-detail { padding:4px 14px 10px; border-bottom:1px solid var(--te-empty) }
+.te-first-detail p { display:grid; grid-template-columns:56px minmax(0,1fr); column-gap:6px; margin:0 0 6px; white-space:normal }
+.te-first-detail p i { font-style:normal; color:var(--te-muted) }
+.te-first-withdraw { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 14px 0 }
+.te-first-withdraw p { margin:0; white-space:normal; color:var(--te-muted) }
+.te-first-withdraw button { flex:none }
+.te-first-actions { display:flex; gap:8px; padding:12px 14px }
+.te-first-note { margin:0; padding:14px }
+/* The Deck hides focus rings until data-kbd-nav, which this window never sets, so its ring needs this specificity. */
+#cockpit.te-deck.te-panel[data-panel=first-run] button:focus-visible { outline:2px solid var(--te-accent); outline-offset:-2px }
+.te-panel[data-panel=first-run] .te-empty-state { padding:4px 14px 14px }
+#cockpit.te-panel[data-panel=first-run][data-chrome=host] { width:100vw; height:100vh; padding:0; background:var(--te-glass); border-radius:0; box-shadow:none }
+.te-panel[data-panel=first-run] .te-sub-manage-screen { position:static; width:100%; height:100%; box-sizing:border-box }
 
 /* The grid of Quota, Usage and Where, from the glass's top left corner: mark 8, name 30, columns 150 / 246 / 342, right edge 442.
    Rows are 48 high from y 40; rules run from 30 to 442 on the first point under a row. Models keeps its own chart layout. */
