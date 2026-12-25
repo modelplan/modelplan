@@ -26,8 +26,8 @@ import ModelPlanTEShell
             NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
             body.draw(bounds)
             let actual = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
-            let unshaded = try XCTUnwrap(empty.image(size: size, radius: TEGlanceGeometry.cornerRadius,
-                dark: finish == .black, scale: 1, keys: [], reflectionHeight: 352))
+            let unshaded = try XCTUnwrap(empty.image(.glance, size: size, radius: TEGlanceGeometry.cornerRadius,
+                dark: finish == .black, scale: 1, keys: []))
             let reference = NSBitmapImageRep(cgImage: try XCTUnwrap(unshaded.cgImage(forProposedRect: nil, context: nil, hints: nil)))
             func red(_ image: NSBitmapImageRep, _ x: Int, _ y: Int) throws -> CGFloat {
                 try XCTUnwrap(image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent
@@ -37,13 +37,14 @@ import ModelPlanTEShell
             for (x, y) in [(away, 0), (0, 75), (away, Int(keys[0].midY))] {
                 XCTAssertEqual(try red(actual, x, y), try red(reference, x, y), accuracy: 2.0 / 255, "\(finish)")
             }
-            // The wells end 2 points under the keys. The sample 3 under measures the cast shadow on the hull.
+            // The caps end at the keys' own edges. The slot is the first point outside them; a key is low, so the plate is
+            // clear again two points under it.
             func points(_ key: CGRect) -> [(Int, Int)] {
-                [(Int(key.minX) + 40, Int(key.maxY) + 1),
-                 (Int(key.maxX) + 1, Int(key.midY)),
-                 (Int(key.minX) + 40, Int(key.maxY) + 3)]
+                [(Int(key.minX) + 40, Int(key.maxY)),
+                 (Int(key.maxX), Int(key.midY)),
+                 (Int(key.minX) + 40, Int(key.maxY) + 1)]
             }
-            let minimumShades: [CGFloat] = [0.08, 0.08, 0.03]
+            let minimumShades: [CGFloat] = [0.5, 0.5, 0.08]
             for ((alert, expand), minimumShade) in zip(zip(points(keys[0]), points(keys[1])), minimumShades) {
                 func relativeShade(_ sample: (Int, Int)) throws -> CGFloat {
                     let (x, y) = sample
@@ -55,10 +56,18 @@ import ModelPlanTEShell
                 XCTAssertGreaterThan(expandShade, minimumShade, "\(finish), \(expand)")
                 XCTAssertEqual(alertShade, expandShade, accuracy: 0.06, "\(finish)")
             }
+            for key in keys {
+                let x = Int(key.minX) + 40, clear = Int(key.maxY) + 2
+                XCTAssertEqual(try red(actual, x, clear), try red(reference, x, clear), accuracy: 2.0 / 255, "\(finish), \(x)")
+            }
+            // The cap itself is drawn here; the page above writes only its words.
+            let (x, y) = (Int(keys[0].minX) + 40, Int(keys[0].midY))
+            XCTAssertLessThan(try red(actual, x, y), 0.6 * (finish == .silver ? try red(reference, x, y) : 1), "\(finish) cap")
         }
     }
 
-    /// #2082: the page drops its own key cast shadows, so the plate without the Deck material casts them.
+    /// #2082: the page drops its own key cast shadows, so the plate without the Deck material casts them. Since #2981 the
+    /// page draws no key face either, so this plate draws it, in the approved key colour.
     func testTheFallbackPlateCastsTheFunctionKeyShadows() throws {
         let size = TEGlanceGeometry.size
         let bounds = CGRect(origin: .zero, size: size)
@@ -81,12 +90,19 @@ import ModelPlanTEShell
             body.finish = finish
             let actual = try bitmap { _ in body.draw(bounds) }
             let hull = try bitmap { TEGlancePlate.draw(in: $0, size: size, finish: finish) }
+            // `uCol[2]` of the approved scene is the function key's colour: three values per colour, so red is at 6.
+            let colors = try XCTUnwrap(TEShellScene.bundled(finish == .black ? "black" : "silver").uniforms["uCol"])
+            let face = try bitmap {
+                $0.setFillColor(CGColor(srgbRed: colors[6], green: colors[7], blue: colors[8], alpha: 1))
+                $0.fill(bounds)
+            }
             // A key's maxY is the first row under it.
             for key in TEGlanceGeometry.keys {
-                let x = Int(key.midX), under = Int(key.maxY), face = Int(key.midY)
+                let x = Int(key.midX), under = Int(key.maxY), row = Int(key.midY), above = Int(key.minY) - 8
                 let shade = 1 - (try red(actual, x, under) / red(hull, x, under))
                 XCTAssertGreaterThan(shade, 0.08, "\(finish), under the key at x \(x)")
-                XCTAssertEqual(try red(actual, x, face), try red(hull, x, face), accuracy: 2.0 / 255, "\(finish), the page draws the key")
+                XCTAssertEqual(try red(actual, x, row), try red(face, x, row), accuracy: 2.0 / 255, "\(finish), the plate draws the key face")
+                XCTAssertEqual(try red(actual, x, above), try red(hull, x, above), accuracy: 2.0 / 255, "\(finish), nothing above the key")
             }
             let away = Int(TEGlanceGeometry.keys[0].minX) / 2, row = Int(TEGlanceGeometry.keys[0].maxY)
             XCTAssertEqual(try red(actual, away, row), try red(hull, away, row), accuracy: 2.0 / 255, "\(finish), away from the keys")

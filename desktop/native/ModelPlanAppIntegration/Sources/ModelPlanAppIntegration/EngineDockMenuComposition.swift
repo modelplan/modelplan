@@ -231,6 +231,7 @@ public struct EngineMenuRefreshResult {
         updateReadExclusions(value.snapshot.preferences.subscriptions.hiddenIDs)
         setLanguage(value.snapshot.preferences.language.rawValue)
         teSurfaces.configure(value.snapshot.preferences)
+        returnTimeFeed?.configure(value.snapshot.preferences)
         dock.apply(value)
         desktopNotifier?.update(value.snapshot.preferences)
         settingsDidChange?(value)
