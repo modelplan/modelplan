@@ -18,15 +18,15 @@ const LEFT_OUT = "${{ !cancelled() && steps.proof.outputs.reuse != 'true' && ste
 const INSTEAD = LEFT_OUT.replace("process-tests != 'false'", "process-tests == 'false'");
 
 test("a change runs the process tests when it touches scripts/, .github/ or an input a listed test reads", () => {
-  const small = { "scripts/tests/a.test.mjs": [], "scripts/tests/b.test.mjs": ["docs/mac-ci.md"] };
-  for (const path of ["scripts/x.mjs", "scripts/tests/fixtures/a.json", ".github/workflows/ci.yml", ".github/actions/a/action.yml", "docs/mac-ci.md"]) {
+  const small = { "scripts/tests/a.test.mjs": [], "scripts/tests/b.test.mjs": ["desktop/native/tools/ci/gui-test-map.json"] };
+  for (const path of ["scripts/x.mjs", "scripts/tests/fixtures/a.json", ".github/workflows/ci.yml", ".github/actions/a/action.yml", "desktop/native/tools/ci/gui-test-map.json"]) {
     assert.equal(processChanged(["desktop/a.swift", path], small), true, path);
   }
   for (const path of ["desktop/a.swift", "cli/main.go", "docs/other.md", "desktop/scripts/x.mjs", "scripts-old/x.mjs"]) assert.equal(processChanged([path], small), false, path);
 });
 
 test("a list or a change that cannot be read is an error, never a no", () => {
-  for (const bad of [null, [], {}, "x", { a: "docs/mac-ci.md" }, { a: [], b: null }, { a: ["desktop/native/Sources/a.swift"] }]) {
+  for (const bad of [null, [], {}, "x", { a: "desktop/native/tools/ci/gui-test-map.json" }, { a: [], b: null }, { a: ["desktop/native/Sources/a.swift"] }]) {
     assert.throws(() => processChanged(["cli/main.go"], bad), /not a list/, JSON.stringify(bad));
   }
   assert.throws(() => processChanged([], list), /names no file/);
@@ -77,7 +77,7 @@ test("the shipped step: only a clean no leaves the tests out", (t) => {
   for (const [why, change] of [
     ["a script", ({ put }) => put("scripts/new.mjs")],
     ["a script moved away", ({ git }) => git("mv", "scripts/moved.mjs", "desktop/moved.mjs")],
-    ["an input", ({ put }) => put("docs/mac-ci.md")],
+    ["an input", ({ put }) => put("desktop/native/tools/ci/gui-test-map.json")],
     ["a name Git would quote", ({ put }) => put(".github/\u00fc.yml")],
     ["nothing", () => {}],
     ["no list", ({ git }) => git("rm", "-q", LIST)],

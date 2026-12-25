@@ -340,7 +340,7 @@ jobs:
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/queue-parity.test.mjs
       - name: "source-policy: Mac CI routing table (D512)"
-        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' && steps.scope.outputs.process-tests != 'false' }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/mac-ci-routing.test.mjs scripts/tests/mac-pr-lanes.test.mjs
       - name: "source-policy: Mac pool selector and runner inventory (#2430)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' && steps.scope.outputs.process-tests != 'false' }}

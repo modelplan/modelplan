@@ -23,13 +23,12 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const root = fileURLToPath(new URL("..", import.meta.url));
 export const LIST = "scripts/process-tests.json";
 export const PRODUCT = "reads product files: ";
-// Tables of the process that live beside the product. A change to one runs every self-test.
+// Tables of the merge gate that live beside the product. A change to one runs every self-test. A table that only a quick test
+// reads is not worth that: the test stays in every run.
 export const PROCESS_INPUTS = [
-  "desktop/native/tools/ci/design-capture-registry.json",
   "desktop/native/tools/ci/gui-test-map.json",
   "desktop/native/tools/ci/native-test-partition.json",
   "desktop/native/verification/scenario-tiers.tsv",
-  "docs/mac-ci.md",
 ];
 const PROCESS = /^(?:scripts|\.github)(?:\/|$)/;
 
