@@ -995,12 +995,12 @@
             }
           },
           "sentence": {
-            "en": "ZCode / GLM weekly runs out ~Thu 15:30",
-            "zh": "ZCode / GLM 周额约 四 15:30 用完"
+            "en": "At this pace, ZCode / GLM weekly runs out ~Thu 15:30",
+            "zh": "按当前速度，ZCode / GLM 每周额度约 四 15:30 用完"
           },
           "note": {
-            "en": "(at current pace)",
-            "zh": "（按当前速度）"
+            "en": "",
+            "zh": ""
           },
           "rows": [
             {
@@ -1119,7 +1119,7 @@
               },
               "plan": {
                 "en": "Pro 100 · res. 1",
-                "zh": "Pro 100 · 储备 1"
+                "zh": "Pro 100 · 可重置 1"
               },
               "label": {
                 "en": "7d",
@@ -1278,8 +1278,8 @@
               },
               "peak": false,
               "spoken": {
-                "en": "ZCode / GLM, weekly quota 56% left, runs out in 2d 5h, Return opens the Deck on it",
-                "zh": "ZCode / GLM，周额度剩 56%，预计 2天5时后用完，按回车打开完整面板并选中"
+                "en": "ZCode / GLM, weekly quota 56% left, at this pace runs out in 2d 5h, Return opens the Deck on it",
+                "zh": "ZCode / GLM，周额度剩 56%，按当前速度约 2天5时后用完，按回车打开完整面板并选中"
               },
               "lane": {
                 "bands": [
@@ -1552,7 +1552,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -1584,7 +1584,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -1631,7 +1631,7 @@
               },
               "label": {
                 "en": "wk",
-                "zh": "周余"
+                "zh": "周剩"
               },
               "labelLong": {
                 "en": "wk 5d",
@@ -1679,7 +1679,7 @@
               },
               "label": {
                 "en": "wk",
-                "zh": "周余"
+                "zh": "周剩"
               },
               "labelLong": {
                 "en": "wk 6d",
@@ -1705,8 +1705,8 @@
               },
               "peak": false,
               "spoken": {
-                "en": "ZCode / GLM, weekly quota 56% left, runs out in 2d 5h",
-                "zh": "ZCode / GLM，周额度剩 56%，预计 2天5时后用完"
+                "en": "ZCode / GLM, weekly quota 56% left, at this pace runs out in 2d 5h",
+                "zh": "ZCode / GLM，周额度剩 56%，按当前速度约 2天5时后用完"
               }
             },
             {
@@ -1724,7 +1724,7 @@
               },
               "label": {
                 "en": "wk",
-                "zh": "周余"
+                "zh": "周剩"
               },
               "labelLong": {
                 "en": "wk 6d",
@@ -2191,7 +2191,7 @@
               },
               "plan": {
                 "en": "Pro 100 · res. 1",
-                "zh": "Pro 100 · 储备 1"
+                "zh": "Pro 100 · 可重置 1"
               },
               "label": {
                 "en": "mo",
@@ -2528,7 +2528,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -2560,7 +2560,7 @@
               },
               "label": {
                 "en": "mo",
-                "zh": "月余"
+                "zh": "月剩"
               },
               "labelLong": {
                 "en": "mo 10d",
@@ -3501,7 +3501,7 @@
               },
               "plan": {
                 "en": "Pro 100 · res. 1",
-                "zh": "Pro 100 · 储备 1"
+                "zh": "Pro 100 · 可重置 1"
               },
               "label": {
                 "en": "7d",
@@ -3846,7 +3846,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -4768,7 +4768,7 @@
         "widget": {
           "state": "unreadable",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -5255,7 +5255,7 @@
         "widget": {
           "state": "consent",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -5615,7 +5615,7 @@
         "widget": {
           "state": "loading",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -5829,7 +5829,7 @@
         "widget": {
           "state": "empty",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -6778,7 +6778,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -6810,7 +6810,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -8596,12 +8596,12 @@
             }
           },
           "sentence": {
-            "en": "ZCode / GLM weekly runs out ~Thu 15:30",
-            "zh": "ZCode / GLM 周额约 四 15:30 用完"
+            "en": "At this pace, ZCode / GLM weekly runs out ~Thu 15:30",
+            "zh": "按当前速度，ZCode / GLM 每周额度约 四 15:30 用完"
           },
           "note": {
-            "en": "(at current pace)",
-            "zh": "（按当前速度）"
+            "en": "",
+            "zh": ""
           },
           "rows": [
             {
@@ -8720,7 +8720,7 @@
               },
               "plan": {
                 "en": "Pro 100 · res. 1",
-                "zh": "Pro 100 · 储备 1"
+                "zh": "Pro 100 · 可重置 1"
               },
               "label": {
                 "en": "7d",
@@ -9038,8 +9038,8 @@
               },
               "peak": false,
               "spoken": {
-                "en": "ZCode / GLM, weekly quota 56% left, runs out in 2d 5h, Return opens the Deck on it",
-                "zh": "ZCode / GLM，周额度剩 56%，预计 2天5时后用完，按回车打开完整面板并选中"
+                "en": "ZCode / GLM, weekly quota 56% left, at this pace runs out in 2d 5h, Return opens the Deck on it",
+                "zh": "ZCode / GLM，周额度剩 56%，按当前速度约 2天5时后用完，按回车打开完整面板并选中"
               },
               "lane": {
                 "bands": [
@@ -9412,7 +9412,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -9444,7 +9444,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -9491,7 +9491,7 @@
               },
               "label": {
                 "en": "wk",
-                "zh": "周余"
+                "zh": "周剩"
               },
               "labelLong": {
                 "en": "wk 5d",
@@ -9538,7 +9538,7 @@
               },
               "label": {
                 "en": "wk",
-                "zh": "周余"
+                "zh": "周剩"
               },
               "labelLong": {
                 "en": "wk 4d",
@@ -9584,7 +9584,7 @@
               },
               "label": {
                 "en": "wk",
-                "zh": "周余"
+                "zh": "周剩"
               },
               "labelLong": {
                 "en": "wk 2d",
@@ -9630,7 +9630,7 @@
               },
               "label": {
                 "en": "wk",
-                "zh": "周余"
+                "zh": "周剩"
               },
               "labelLong": {
                 "en": "wk 6d",
@@ -9656,8 +9656,8 @@
               },
               "peak": false,
               "spoken": {
-                "en": "ZCode / GLM, weekly quota 56% left, runs out in 2d 5h",
-                "zh": "ZCode / GLM，周额度剩 56%，预计 2天5时后用完"
+                "en": "ZCode / GLM, weekly quota 56% left, at this pace runs out in 2d 5h",
+                "zh": "ZCode / GLM，周额度剩 56%，按当前速度约 2天5时后用完"
               }
             },
             {
@@ -9675,7 +9675,7 @@
               },
               "label": {
                 "en": "wk",
-                "zh": "周余"
+                "zh": "周剩"
               },
               "labelLong": {
                 "en": "wk 6d",
@@ -9720,7 +9720,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 4h",
@@ -11706,12 +11706,12 @@
             }
           },
           "sentence": {
-            "en": "ZCode / GLM weekly runs out ~Thu 15:30",
-            "zh": "ZCode / GLM 周额约 四 15:30 用完"
+            "en": "At this pace, ZCode / GLM weekly runs out ~Thu 15:30",
+            "zh": "按当前速度，ZCode / GLM 每周额度约 四 15:30 用完"
           },
           "note": {
-            "en": "(at current pace)",
-            "zh": "（按当前速度）"
+            "en": "",
+            "zh": ""
           },
           "rows": [
             {
@@ -11726,7 +11726,7 @@
               },
               "plan": {
                 "en": "Pro 100 · res. 1",
-                "zh": "Pro 100 · 储备 1"
+                "zh": "Pro 100 · 可重置 1"
               },
               "label": {
                 "en": "7d",
@@ -11885,8 +11885,8 @@
               },
               "peak": false,
               "spoken": {
-                "en": "ZCode / GLM, weekly quota 56% left, runs out in 2d 5h, Return opens the Deck on it",
-                "zh": "ZCode / GLM，周额度剩 56%，预计 2天5时后用完，按回车打开完整面板并选中"
+                "en": "ZCode / GLM, weekly quota 56% left, at this pace runs out in 2d 5h, Return opens the Deck on it",
+                "zh": "ZCode / GLM，周额度剩 56%，按当前速度约 2天5时后用完，按回车打开完整面板并选中"
               },
               "lane": {
                 "bands": [
@@ -12504,7 +12504,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -12536,7 +12536,7 @@
               },
               "label": {
                 "en": "wk",
-                "zh": "周余"
+                "zh": "周剩"
               },
               "labelLong": {
                 "en": "wk 5d",
@@ -12584,7 +12584,7 @@
               },
               "label": {
                 "en": "wk",
-                "zh": "周余"
+                "zh": "周剩"
               },
               "labelLong": {
                 "en": "wk 6d",
@@ -12610,8 +12610,8 @@
               },
               "peak": false,
               "spoken": {
-                "en": "ZCode / GLM, weekly quota 56% left, runs out in 2d 5h",
-                "zh": "ZCode / GLM，周额度剩 56%，预计 2天5时后用完"
+                "en": "ZCode / GLM, weekly quota 56% left, at this pace runs out in 2d 5h",
+                "zh": "ZCode / GLM，周额度剩 56%，按当前速度约 2天5时后用完"
               }
             },
             {
@@ -12629,7 +12629,7 @@
               },
               "label": {
                 "en": "wk",
-                "zh": "周余"
+                "zh": "周剩"
               },
               "labelLong": {
                 "en": "wk 6d",
@@ -12675,7 +12675,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -12721,7 +12721,7 @@
               },
               "label": {
                 "en": "wk",
-                "zh": "周余"
+                "zh": "周剩"
               },
               "labelLong": {
                 "en": "wk 4d",
@@ -12767,7 +12767,7 @@
               },
               "label": {
                 "en": "wk",
-                "zh": "周余"
+                "zh": "周剩"
               },
               "labelLong": {
                 "en": "wk 2d",
@@ -12868,15 +12868,15 @@
                 "zh": ""
               },
               "detail": {
-                "en": "low 18%",
-                "zh": "最低 18%"
+                "en": "least left 18%",
+                "zh": "最少剩 18%"
               },
               "mark": "inverted",
               "emphasis": "value",
               "peak": false,
               "spoken": {
-                "en": "2 more, lowest Cursor 18% left, some run out early, opens the Deck",
-                "zh": "其余 2 个，最低 Cursor 剩 18%，有的会提前用完，打开完整面板看它们"
+                "en": "2 more, Cursor has the least left: 18%, some run out early, opens the Deck",
+                "zh": "其余 2 个，Cursor 剩得最少：18%，有的会提前用完，打开完整面板看它们"
               }
             }
           ],
@@ -13339,12 +13339,12 @@
             }
           },
           "sentence": {
-            "en": "Cursor monthly runs out ~Sat 04:30",
-            "zh": "Cursor 月额约 六 04:30 用完"
+            "en": "At this pace, Cursor monthly runs out ~Sat 04:30",
+            "zh": "按当前速度，Cursor 月额度约 六 04:30 用完"
           },
           "note": {
-            "en": "(at current pace)",
-            "zh": "（按当前速度）"
+            "en": "",
+            "zh": ""
           },
           "rows": [
             {
@@ -13413,8 +13413,8 @@
               },
               "peak": false,
               "spoken": {
-                "en": "Cursor, monthly quota 18% left, runs out in 3d 18h, Return opens the Deck on it",
-                "zh": "Cursor，月额度剩 18%，预计 3天18时后用完，按回车打开完整面板并选中"
+                "en": "Cursor, monthly quota 18% left, at this pace runs out in 3d 18h, Return opens the Deck on it",
+                "zh": "Cursor，月额度剩 18%，按当前速度约 3天18时后用完，按回车打开完整面板并选中"
               },
               "lane": {
                 "bands": [
@@ -13659,7 +13659,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -13691,7 +13691,7 @@
               },
               "label": {
                 "en": "mo",
-                "zh": "月余"
+                "zh": "月剩"
               },
               "labelLong": {
                 "en": "mo 13d",
@@ -13717,8 +13717,8 @@
               },
               "peak": false,
               "spoken": {
-                "en": "Cursor, monthly quota 18% left, runs out in 3d 18h",
-                "zh": "Cursor，月额度剩 18%，预计 3天18时后用完"
+                "en": "Cursor, monthly quota 18% left, at this pace runs out in 3d 18h",
+                "zh": "Cursor，月额度剩 18%，按当前速度约 3天18时后用完"
               }
             },
             {
@@ -14628,12 +14628,12 @@
             }
           },
           "sentence": {
-            "en": "Cursor monthly runs out ~Sat 04:30",
-            "zh": "Cursor 月额约 六 04:30 用完"
+            "en": "At this pace, Cursor monthly runs out ~Sat 04:30",
+            "zh": "按当前速度，Cursor 月额度约 六 04:30 用完"
           },
           "note": {
-            "en": "(at current pace)",
-            "zh": "（按当前速度）"
+            "en": "",
+            "zh": ""
           },
           "rows": [
             {
@@ -14806,8 +14806,8 @@
               },
               "peak": false,
               "spoken": {
-                "en": "Cursor, monthly quota 18% left, runs out in 3d 18h, Return opens the Deck on it",
-                "zh": "Cursor，月额度剩 18%，预计 3天18时后用完，按回车打开完整面板并选中"
+                "en": "Cursor, monthly quota 18% left, at this pace runs out in 3d 18h, Return opens the Deck on it",
+                "zh": "Cursor，月额度剩 18%，按当前速度约 3天18时后用完，按回车打开完整面板并选中"
               },
               "lane": {
                 "bands": [
@@ -15075,7 +15075,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -15107,7 +15107,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -15154,7 +15154,7 @@
               },
               "label": {
                 "en": "mo",
-                "zh": "月余"
+                "zh": "月剩"
               },
               "labelLong": {
                 "en": "mo 13d",
@@ -15180,8 +15180,8 @@
               },
               "peak": false,
               "spoken": {
-                "en": "Cursor, monthly quota 18% left, runs out in 3d 18h",
-                "zh": "Cursor，月额度剩 18%，预计 3天18时后用完"
+                "en": "Cursor, monthly quota 18% left, at this pace runs out in 3d 18h",
+                "zh": "Cursor，月额度剩 18%，按当前速度约 3天18时后用完"
               }
             },
             {
@@ -15200,7 +15200,7 @@
               },
               "label": {
                 "en": "mo",
-                "zh": "月余"
+                "zh": "月剩"
               },
               "labelLong": {
                 "en": "mo 10d",
@@ -15931,7 +15931,7 @@
               },
               "plan": {
                 "en": "Pro 100 · res. 1",
-                "zh": "Pro 100 · 储备 1"
+                "zh": "Pro 100 · 可重置 1"
               },
               "label": {
                 "en": "7d",
@@ -16224,7 +16224,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -16256,7 +16256,7 @@
               },
               "label": {
                 "en": "wk",
-                "zh": "周余"
+                "zh": "周剩"
               },
               "labelLong": {
                 "en": "wk 5d",
@@ -16304,7 +16304,7 @@
               },
               "label": {
                 "en": "wk",
-                "zh": "周余"
+                "zh": "周剩"
               },
               "labelLong": {
                 "en": "wk 3d",
@@ -17057,7 +17057,7 @@
               },
               "plan": {
                 "en": "Pro 100 · res. 1",
-                "zh": "Pro 100 · 储备 1"
+                "zh": "Pro 100 · 可重置 1"
               },
               "label": {
                 "en": "5h",
@@ -17245,7 +17245,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -17277,7 +17277,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -17324,7 +17324,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -19752,7 +19752,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -19784,7 +19784,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -19831,7 +19831,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -19877,7 +19877,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -19924,7 +19924,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -19971,7 +19971,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -20017,7 +20017,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -22347,7 +22347,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -22379,7 +22379,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -22426,7 +22426,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -22472,7 +22472,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -22519,7 +22519,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -22566,7 +22566,7 @@
               },
               "label": {
                 "en": "wk",
-                "zh": "周余"
+                "zh": "周剩"
               },
               "labelLong": {
                 "en": "wk 4d",
@@ -22611,7 +22611,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -24973,7 +24973,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -25005,7 +25005,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -25098,7 +25098,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -25145,7 +25145,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -25192,7 +25192,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -25238,7 +25238,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -26103,7 +26103,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -26135,7 +26135,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -26962,7 +26962,7 @@
         "widget": {
           "state": "unreadable",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -27756,7 +27756,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -27788,7 +27788,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -28434,7 +28434,7 @@
         "widget": {
           "state": "unreadable",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -29305,7 +29305,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -29337,7 +29337,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -30055,7 +30055,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -30087,7 +30087,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -30363,7 +30363,7 @@
         "widget": {
           "state": "unreadable",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -31667,7 +31667,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -31699,7 +31699,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -31746,7 +31746,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -32705,7 +32705,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -32737,7 +32737,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -33477,7 +33477,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -34373,7 +34373,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -34405,7 +34405,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -34452,7 +34452,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 2h",
@@ -35405,7 +35405,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -35437,7 +35437,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -35484,7 +35484,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -36434,7 +36434,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -36466,7 +36466,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -36513,7 +36513,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -37785,7 +37785,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -37817,7 +37817,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -37864,7 +37864,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -37911,7 +37911,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -38819,7 +38819,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -38851,7 +38851,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -39476,7 +39476,7 @@
           },
           "note": {
             "en": "Add one in Subscriptions",
-            "zh": "在订阅管理里接入一家"
+            "zh": "在订阅管理里接入一个"
           },
           "rows": [
             {
@@ -39576,7 +39576,7 @@
         "widget": {
           "state": "empty",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -40141,7 +40141,7 @@
         "widget": {
           "state": "unreadable",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -40313,7 +40313,7 @@
         "widget": {
           "state": "empty",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -40966,7 +40966,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -41040,7 +41040,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -41968,7 +41968,7 @@
         "widget": {
           "state": "ready",
           "title": {
-            "en": "Widget",
+            "en": "Quota Bar",
             "zh": "额度条"
           },
           "range": {
@@ -42000,7 +42000,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
@@ -42047,7 +42047,7 @@
               },
               "label": {
                 "en": "5h",
-                "zh": "5时余"
+                "zh": "5时剩"
               },
               "labelLong": {
                 "en": "5h 3h",
