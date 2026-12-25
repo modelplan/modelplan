@@ -519,7 +519,7 @@ const shippedUi = (path) => {
   return /^(desktop|codex|claude-code|clients|reader|cli)\//.test(path) && /\.(css|html|svg|woff2?|ttf|otf|tsx|jsx)$/.test(path) && !/\/testdata\//.test(path);
 };
 
-test("#2526: every shipped view, skin, style, widget and glance file needs a designer verdict, and so does a new one beside it", () => {
+test("reads product files: #2526: every shipped view, skin, style, widget and glance file needs a designer verdict, and so does a new one beside it", () => {
   const picker = file("desktop/native/ModelPlanField/Sources/ModelPlanField/FieldFleetPickerView.swift",
     { patch: "@@ -31,3 +31,3 @@\n-            HStack(spacing: 8) {\n+            HStack(spacing: 12) {" });
   const result = evalPr({ files: [picker], designMode: "enforce" });
@@ -3374,7 +3374,7 @@ test("D239: reader, detection and metric PRs name the reference app they follow,
   assert.equal(R.parseReference("References: #12").declared, false, "a References line is not the declaration");
 });
 
-test("D507 per tool: a mapped file needs its primary cited with the file as destination, the secondary needs a deviation, a new adapter fails", () => {
+test("reads product files: D507 per tool: a mapped file needs its primary cited with the file as destination, the secondary needs a deviation, a new adapter fails", () => {
   const all = new Proxy({}, { get: () => "ok" });
   const ok = (body, paths, labels = []) => evalPr({ p: pr({ body, labels }), files: paths.map((p) => file(p)), rawPort: true, portRefs: all, comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true });
   const KIMI = "cli/internal/quota/kimi.go";
@@ -3737,7 +3737,7 @@ test("D239: widget, menu-bar and native-shell PRs name an allowed reference (ref
   assert.doesNotMatch(ok("Scenarios: none\nReference: Stats@v2.11.0 a/b.swift; Pulse@v1.12.4 c/d.swift", [...widget, ...shell]).why, /Reference/);
 });
 
-test("D239: every mapped area carries the generated AGENTS.md and CLAUDE.md for exactly the apps in reference-map.json", async () => {
+test("reads product files: D239: every mapped area carries the generated AGENTS.md and CLAUDE.md for exactly the apps in reference-map.json", async () => {
   const { readFileSync, existsSync } = await import("node:fs");
   const { expectedFiles, mappedDirs } = await import("../merge-gates/reference-docs.mjs");
   const map = JSON.parse(readFileSync(new URL("../merge-gates/reference-map.json", import.meta.url), "utf8"));
@@ -4235,7 +4235,7 @@ test("post-merge audits cover every script the required repo check runs", () => 
   for (const p of scripts) assert.equal(R.auditGatePath(p), true, `${p} runs in repo-checks.yml but the audit classifier does not know it`);
 });
 
-test("every other required workflow's script is classified or named as sampled tooling", () => {
+test("reads product files: every other required workflow's script is classified or named as sampled tooling", () => {
   const sampled = new Set(["scripts/u11a-aggregate.py"]); // reports statistics; nothing is admitted by its output
   for (const p of sampled) assert.equal(R.auditGatePath(p), false, p);
   // Called by another script or by the train only, so the scan of the workflows does not find them (macrev2-1922-4).

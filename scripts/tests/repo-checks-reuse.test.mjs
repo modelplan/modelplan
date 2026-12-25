@@ -8,6 +8,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { SUCCESS, ciState, prRunScope } from "../merge-gates/rules.mjs";
 
 const PATH = ".github/workflows/repo-checks.yml", REPO = "modelplan/modelplan";
 const PROOF = "Look for finished full checks of this head and base", REUSED = "Full checks reused";
@@ -220,6 +221,51 @@ test("#2740: main advances during a full run: the run passes and proves the test
   }
 });
 
+test("#3368: a new commit waits for no older one, and the proof and the notices-macos skip stay with their own head", async (t) => {
+  const expression = /^  group: repo-checks-\$\{\{ (.*) \}\}$/m.exec(text)[1];
+  const format = (pattern, ...values) => pattern.replace(/\{(\d)\}/g, (_, i) => values[i]);
+  const group = (event, run_id) => String(new Function("github", "format", `return ${expression}`)({ event: { pull_request: {}, ...event }, run_id }, format));
+  const f = fixture(t);
+  const scopeOf = async () => (await runStep(f, "Scope (which inputs changed)", { env: { GITHUB_EVENT_NAME: "pull_request" } })).outputs["notices-mac"];
+  // Two heads of PR 7: only the older one changes a Swift manifest.
+  f.git("checkout", "-q", "pr");
+  writeFileSync(join(f.dir, "Package.swift"), "");
+  f.git("add", "Package.swift");
+  f.git("commit", "-q", "-m", "manifest");
+  const older = { ...f, head: f.git("rev-parse", "HEAD") };
+  f.git("rm", "-q", "Package.swift");
+  f.git("commit", "-q", "-m", "manifest removed");
+  const newer = { ...f, head: f.git("rev-parse", "HEAD") };
+  const event = (h) => ({ pull_request: f.pr({ head: { sha: h.head, ref: "pr" } }) });
+  const checkout = (h) => { f.git("checkout", "-q", "--detach", f.base); f.git("merge", "-q", "--no-ff", "--no-edit", h.head); };
+
+  assert.notEqual(group(event(older), 1), group(event(newer), 2), "another head has another group");
+  assert.equal(group(event(newer), 1), group(event(newer), 2), "the events of one head queue, so a later one finds the proof");
+  assert.notEqual(group(event(newer), 1), group({ pull_request: { ...event(newer).pull_request, number: 8 } }, 1), "another pull request at the same head");
+  assert.notEqual(group({}, 1), group({}, 2), "every other event has a group of its own");
+
+  // Both runs end in any order; each head finds only its own.
+  const runOf = (h, id) => ({ id, head_sha: h.head, steps: [markerFor(7, h.head, f.base)], job: { head_sha: h.head } });
+  for (const [mine, other] of [[older, newer], [newer, older]]) {
+    checkout(mine);
+    const ask = async (entries) => (await judge(mine, entries, { event: event(mine) })).outputs;
+    assert.deepEqual(await ask([runOf(other, 10)]), { exact: "true", base: f.base, reuse: "false" }, "the other head proves nothing");
+    assert.equal((await ask([runOf(mine, 10), runOf(other, 11)])).reuse, "true");
+    assert.equal((await ask([runOf(mine, 10), { ...runOf(other, 11), conclusion: "failure" }])).reuse, "true", "nor does it disprove anything");
+    assert.equal(await scopeOf(), String(mine === older), "the notices scope is the run's own");
+  }
+  // The skip is decided from the run's own event and its own checks job.
+  const notices = text.slice(text.indexOf("\n  notices-macos:\n"), text.indexOf("\n  # Native required check."));
+  assert.match(notices, /^    needs: \[checks, mac-tail\]$/m);
+  assert.match(notices, /^    if: .*needs\.checks\.outputs\.notices-mac == 'true'\) && github\.event_name != 'pull_request' && /m);
+  // The gate reads that skip from the runs of the head it judges: the older head's green does not stand in for the newer one.
+  const record = (h, id) => ({ id, workflow_id: 5, path: PATH, name: "repo checks", event: "pull_request", status: "completed", conclusion: "success", run_attempt: 1,
+    head_sha: h.head, head_branch: "pr", head_repository: { full_name: REPO }, pull_requests: [{ number: 7 }] });
+  const scope = prRunScope({ number: 7, head: { sha: newer.head, ref: "pr", repo: { full_name: REPO } }, base: { ref: "main", repo: { full_name: REPO } } });
+  assert.notEqual(ciState([record(older, 1)], [], { required: [PATH], scope }).state, SUCCESS);
+  assert.equal(ciState([record(older, 1), record(newer, 2)], [], { required: [PATH], scope }).state, SUCCESS);
+});
+
 const GUARD = "steps.proof.outputs.reuse != 'true'";
 const EVERY_EVENT = "${{ !cancelled() && github.event_name == 'pull_request' }}";
 test("#2740: only the expensive steps carry the guard; everything else runs on every PR event", () => {
@@ -244,6 +290,8 @@ test("#2740: only the expensive steps carry the guard; everything else runs on e
   // The guard is only ever false when a pull_request step said so: every other event has no proof output and runs in full.
   const notices = "steps.scope.outputs.notices == 'true'", pr = "github.event_name == 'pull_request'";
   const allowed = [GUARD, `!cancelled() && ${GUARD}`, `!cancelled() && ${notices} && ${GUARD}`, `!cancelled() && ${pr} && ${GUARD}`].map((c) => `\${{ ${c} }}`);
+  // #3368: scripts/tests/process-tests.test.mjs says which steps carry these two.
+  allowed.push(...["!=", "=="].map((is) => `\${{ !cancelled() && ${GUARD} && steps.scope.outputs.process-tests ${is} 'false' }}`));
   const guarded = steps.filter((s) => s.if.includes(GUARD) && s !== markerStep());
   for (const s of guarded) assert.ok(allowed.includes(s.if), `${s.name}: ${s.if}`);
   assert.ok(guarded.length > 40);

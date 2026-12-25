@@ -4,8 +4,11 @@
 # The expensive steps run once per PR head and base (#2740): a later PR event reuses the finished full checks of an earlier
 # run and repeats only the stack check and the metadata checks. Without exact proof, and on every other event, all steps
 # run (the third-party notices when one of their inputs changed).
-# PR events are queued, so an earlier run records its results, including that proof and the PR skip for notices-macos,
-# before the later run starts. The metadata checks read the current PR, not the event, because events can arrive out of order.
+# A PR that changes nothing the self-tests of the process scripts read leaves those tests out (#3368, scripts/process-tests.mjs);
+# a merge group, a main train, a push and a manual run never do.
+# The events of one PR head are queued, so an earlier run records its results, including that proof and the PR skip for
+# notices-macos, before the later run starts. Runs of another head never wait for them: both records name the head (#3368).
+# The metadata checks read the current PR, not the event, because events can arrive out of order.
 name: repo checks
 on:
   # D587 WP2: the main train (train.yml) calls this workflow at its commit, so its macOS legs run on every train.
@@ -31,7 +34,7 @@ permissions:
   issues: read
   actions: read
 concurrency:
-  group: repo-checks-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  group: repo-checks-${{ github.event.pull_request.number && format('pr-{0}-{1}', github.event.pull_request.number, github.event.pull_request.head.sha) || github.run_id }}
   queue: max
   cancel-in-progress: false
 
@@ -129,6 +132,15 @@ jobs:
           else
             echo "notices=false" >> "$GITHUB_OUTPUT"
           fi
+          # process-tests: "false" leaves out the self-tests of the process scripts (#3368). Only a clean answer does; an
+          # error, any other output or a missing one runs them all.
+          answer=$(node scripts/process-tests.mjs) || answer=unreadable
+          if [ "$answer" = false ]; then
+            echo '::notice title=process tests (#3368)::This change touches nothing the self-tests of the process scripts read. They run in the merge group.'
+          else
+            answer=true
+          fi
+          echo "process-tests=$answer" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -227,19 +239,28 @@ jobs:
       - name: "source-policy: once per head and base (#2740)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/repo-checks-reuse.test.mjs
+      - name: "source-policy: which self-tests a pull request may leave out (#3368)"
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' && steps.scope.outputs.process-tests != 'false' }}
+        run: node --test scripts/tests/process-tests.test.mjs
+      # The part of the left-out files that any product change can turn red.
+      - name: "source-policy: process tests that read product files (#3368)"
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' && steps.scope.outputs.process-tests == 'false' }}
+        env:
+          MODELPLAN_REQUIRE_YAML: '1'
+        run: "node --test --test-name-pattern='^reads product files: ' scripts/tests/merge-gates.test.mjs scripts/tests/workflow-policy.test.mjs"
       - name: "source-policy: workflow policy tests"
-        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' && steps.scope.outputs.process-tests != 'false' }}
         env:
           MODELPLAN_REQUIRE_YAML: '1'
         run: node --test scripts/tests/workflow-policy.test.mjs
       - name: "source-policy: auto-merge on approval tests (WP5)"
-        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' && steps.scope.outputs.process-tests != 'false' }}
         run: node --test scripts/tests/auto-merge.test.mjs
       - name: "source-policy: mac-compile plan tests"
-        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' && steps.scope.outputs.process-tests != 'false' }}
         run: node --test scripts/tests/mac-compile-plan.test.mjs
       - name: "source-policy: mac-compile runner tests"
-        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' && steps.scope.outputs.process-tests != 'false' }}
         run: node --test scripts/tests/mac-compile-run.test.mjs
       - name: "source-policy: pull request Mac job tests"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
@@ -247,16 +268,16 @@ jobs:
           MODELPLAN_REQUIRE_YAML: '1'
         run: node --test scripts/tests/mac-compile-pr.test.mjs scripts/tests/mac-compile-proof.test.mjs
       - name: "source-policy: repair mark tests (#3094)"
-        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' && steps.scope.outputs.process-tests != 'false' }}
         run: node --test scripts/tests/repair-marks.test.mjs
       - name: "source-policy: rerun-once tests"
-        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' && steps.scope.outputs.process-tests != 'false' }}
         run: node --test scripts/tests/rerun-once.test.mjs
       - name: "source-policy: hosted retry tests"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/hosted-retry.test.mjs
       - name: "source-policy: native-headless build seed tests"
-        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' && steps.scope.outputs.process-tests != 'false' }}
         run: node --test scripts/tests/mac-compile-headless-seed.test.mjs
       - name: "source-policy: changelog tests and fragment check"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
@@ -268,13 +289,16 @@ jobs:
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/pin-cli.test.mjs
       - name: "source-policy: mac-scope tests"
-        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' && steps.scope.outputs.process-tests != 'false' }}
         run: node --test scripts/tests/mac-scope.test.mjs
       - name: "source-policy: merge-gates tests"
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' && steps.scope.outputs.process-tests != 'false' }}
+        run: node --test scripts/tests/merge-gates.test.mjs
+      - name: "source-policy: approved target tests (#3052)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
-        run: node --test scripts/tests/merge-gates.test.mjs scripts/tests/approved-target.test.mjs
+        run: node --test scripts/tests/approved-target.test.mjs
       - name: "source-policy: native stack gate tests"
-        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' && steps.scope.outputs.process-tests != 'false' }}
         run: node --test scripts/tests/merge-gates-native-stacks.test.mjs
       # D507 amendment (owner 2026-12-04, row D563): the pinned source-selection functions and the owner-Mac freshness agent's
       # tests (Linux; the agent itself runs only on an owner Mac). Pins are checked offline always; when a PR touches
@@ -299,16 +323,16 @@ jobs:
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/merge-gates-hosted.test.mjs
       - name: "final.mjs verdict tests"
-        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' && steps.scope.outputs.process-tests != 'false' }}
         run: node --test scripts/tests/ci-ok.test.mjs
       - name: "source-policy: native CI result producers"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/ci-result-producers.test.mjs scripts/tests/draft-proof.test.mjs
       - name: "source-policy: Linux-only merge queue switch (D587 WP1)"
-        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' && steps.scope.outputs.process-tests != 'false' }}
         run: node --test scripts/tests/queue-mac.test.mjs
       - name: "source-policy: one shared scope job per merge group (#2312)"
-        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' && steps.scope.outputs.process-tests != 'false' }}
         env:
           MODELPLAN_REQUIRE_YAML: '1'
         run: node --test scripts/tests/queue-scope.test.mjs
@@ -316,10 +340,10 @@ jobs:
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/queue-parity.test.mjs
       - name: "source-policy: Mac CI routing table (D512)"
-        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' && steps.scope.outputs.process-tests != 'false' }}
         run: node --test scripts/tests/mac-ci-routing.test.mjs scripts/tests/mac-pr-lanes.test.mjs
       - name: "source-policy: Mac pool selector and runner inventory (#2430)"
-        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' && steps.scope.outputs.process-tests != 'false' }}
         run: node --test scripts/tests/pool-select.test.mjs
       - name: "source-policy: main train evidence and green ref (D587 WP2)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
@@ -328,25 +352,25 @@ jobs:
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/train-gui-fallback.test.mjs
       - name: "source-policy: hosted macOS capacity while trains wait"
-        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' && steps.scope.outputs.process-tests != 'false' }}
         run: node --test scripts/tests/train-capacity.test.mjs scripts/tests/train-cadence.test.mjs
       - name: "source-policy: red train attribution and revert (D587 WP3)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/train-red.test.mjs
       - name: "source-policy: merge-gates visual check (D489)"
-        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' && steps.scope.outputs.process-tests != 'false' }}
         run: node --test scripts/tests/merge-gates-visual.test.mjs
       - name: "source-policy: GUI test map (D481)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/gui-test-map.test.mjs
       - name: "source-policy: workflow reviewer tests"
-        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' && steps.scope.outputs.process-tests != 'false' }}
         run: node --test scripts/tests/pr-review.test.mjs
       - name: "source-policy: Sol workflow reviewer tests"
-        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' && steps.scope.outputs.process-tests != 'false' }}
         run: node --test scripts/tests/pr-review-sol.test.mjs
       - name: "source-policy: Claude reviewer tests"
-        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' && steps.scope.outputs.process-tests != 'false' }}
         run: node --test scripts/tests/pr-review-claude.test.mjs
       - name: "source-policy: no sound or haptics (MOT-2.3-12)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
