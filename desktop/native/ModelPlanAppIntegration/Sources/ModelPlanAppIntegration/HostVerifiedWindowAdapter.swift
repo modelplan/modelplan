@@ -187,6 +187,7 @@ enum HostVerifiedWindowError: Error, Equatable {
             rows[input.id]?.widgetRefill = row.widgetRefill.flatMap { provenIDs.contains($0.windowID) ? $0 : nil }
             rows[input.id]?.payAsYouGo = admitted && row.payAsYouGo
             rows[input.id]?.paidToday = admitted ? row.paidToday : nil
+            rows[input.id]?.walletAmount = admitted ? row.walletAmount : nil
         }
         let snapshot = CommunityDockSnapshot(inputs: inputs, subscriptions: original.subscriptions,
             presentationRows: rows, unavailableReason: original.unavailableReason,

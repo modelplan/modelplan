@@ -246,6 +246,8 @@ struct DockHelpInteraction: Equatable {
     var teWidgetEntryRequested: ((String?, CGPoint) -> Bool)?
     /// #2624: the app's one entry decision: whether pointing at this cell opens its card. Nil (no app) opens it.
     var teCardAllowed: ((String) -> Bool)?
+    /// #2971: the engine's finished widget rows, which the medium face draws; nil while there are none to draw.
+    var teSurface: @MainActor () -> WireSurface? = { nil }
     /// #2850: the engine's return times of the used-up tiles, by subscription. Empty without an engine.
     var teReturnTimes: @MainActor () -> [String: TEWidgetReturnTime] = { [:] }
     /// The engine's times for the Deck's previewed instant; see `TEWidgetReturnTimeFeed.preview`.
@@ -766,6 +768,7 @@ struct DockHelpInteraction: Equatable {
         let returnTimes: [String: TEWidgetReturnTime]
         /// A peak can start, end or arrive while the readings stay the same.
         let peakIDs: Set<String>
+        let surface: Data?
     }
     /// The subscriptions in a confirmed peak with a known end at `time`: their bars are hatched.
     private static func tePeakIDs(_ rows: [String: DockContentRow], at time: Date) -> Set<String> {
@@ -1406,6 +1409,10 @@ struct DockHelpInteraction: Equatable {
                 guard let self, let view, view === self.interactionView else { return }
                 self.refreshCardPlacement()
             }
+            view.teRestRequested = { [weak self, weak view] tile in
+                guard let self, let view, view === self.interactionView else { return false }
+                return self.openTEDeck(from: tile, in: view)
+            }
         }
         sliver.onReveal = { [weak self] in self?.edge.reveal() }
         if usesTEWidget {
@@ -1801,7 +1808,8 @@ struct DockHelpInteraction: Equatable {
             passKey = PassKey(rows: rows, refills: refills, catalogue: key, menuStatusLines: content.menuStatusLines, emptyText: content.emptyText,
                               notices: presentationNotices, display: display, backingScale: backingScale,
                               preferences: try? Self.passKeyEncoder.encode(passPreferences),
-                              returnTimes: teReturnTimes(), peakIDs: Self.tePeakIDs(next.presentationRows, at: now))
+                              returnTimes: teReturnTimes(), peakIDs: Self.tePeakIDs(next.presentationRows, at: now),
+                              surface: teSurface().flatMap { try? Self.passKeyEncoder.encode($0) })
             let keep = replacementRetained && !rows.isEmpty && lastAppearanceError == nil && passKey == lastPassKey
             replacementRetained = false
             if keep {
@@ -1883,6 +1891,34 @@ struct DockHelpInteraction: Equatable {
                     returnTimes[row.subscriptionID] = left ? nil : time
                 }
             }
+            let needsUserIDs = Set(next.presentationRows.values.filter(\.needsUser).map { $0.input.id })
+            // #2971: the engine marks "?" on a stale row whose last read failed, not only on a failed row, and leaves the
+            // number out of both. The medium face adds the kept number to whichever tile has that mark.
+            let keptReadAt = Dictionary(uniqueKeysWithValues: samples.compactMap { row -> (String, Date)? in
+                guard row.remainingPercent != nil, let presentation = next.presentationRows[row.subscriptionID],
+                      presentation.cardReadingState == .errorLastGood || presentation.cardReadingState == .stale,
+                      let observed = presentation.cardObservedAt(selectedWindowID: row.selectedWindowID)
+                else { return nil }
+                return (row.subscriptionID, observed)
+            })
+            let paidToday = Dictionary(uniqueKeysWithValues: samples.compactMap { row in
+                next.presentationRows[row.subscriptionID]?.paidToday.map { (row.subscriptionID, $0) }
+            })
+            let planWords = TEWidgetCaption.planWords(samples.map { row in
+                let presented = next.presentationRows[row.subscriptionID]
+                return (id: row.subscriptionID, provider: row.vendorResourceKey,
+                        plan: presented?.payAsYouGo == true ? "API" : presented?.plan ?? "")
+            })
+            let empty = samples.isEmpty ? Self.teEmpty(statedEmptyReason) : .noSubscriptions
+            // #2971: at M the engine's rows are drawn while they describe exactly these tiles, for now and with numbers.
+            let drawn = oriented.size == .medium && tape == nil && oriented.showPercentages ? teSurface() : nil
+            let medium = drawn.flatMap {
+                TEWidgetMediumFace(surface: $0, readings: samples, layout: layout, empty: empty, now: displayTime,
+                                   chinese: oriented.language == .chinese, zaiMarkEnabled: view.zaiMarkEnabled,
+                                   retainedFailureReadAt: keptReadAt, needsUserIDs: needsUserIDs,
+                                   paidToday: paidToday.filter { !failed.contains($0.key) }, planWords: planWords,
+                                   walletAmounts: next.presentationRows.compactMapValues(\.walletAmount))
+            }
             try view.applyTEWidget(samples, layout: layout, dark: dark, locale: oriented.language.rawValue,
                                    marks: marks, topMark: Self.teWidgetTopMark, peakIDs: peakIDs,
                                    failedIDs: failed, consentIDs: consent, waitingIDs: waiting, now: displayTime,
@@ -1891,20 +1927,13 @@ struct DockHelpInteraction: Equatable {
                                    steadyLamp: oriented.te.runLamp == .steady,
                                    tapeTime: tape, hoveredID: cardID, font: Self.teWidgetFont, notices: presentationNotices,
                                    retainedFailureReadAt: retainedFailureReadAt,
-                                   needsUserIDs: Set(next.presentationRows.values.filter(\.needsUser).map { $0.input.id }),
-                                   paidToday: Dictionary(uniqueKeysWithValues: samples.compactMap { row in
-                                       next.presentationRows[row.subscriptionID]?.paidToday.map { (row.subscriptionID, $0) }
-                                   }),
-                                   planWords: TEWidgetCaption.planWords(samples.map { row in
-                                       let presented = next.presentationRows[row.subscriptionID]
-                                       return (id: row.subscriptionID, provider: row.vendorResourceKey,
-                                               plan: presented?.payAsYouGo == true ? "API" : presented?.plan ?? "")
-                                   }),
+                                   needsUserIDs: needsUserIDs,
+                                   paidToday: paidToday, planWords: planWords,
                                    refills: refills,
                                    playsRefills: view === dockView && isWidgetShown && !teWindowOpen && tape == nil
                                        && !changedWhilePressed && !edge.isBackgroundPressed,
                                    returnTimes: returnTimes,
-                                   empty: samples.isEmpty ? Self.teEmpty(statedEmptyReason) : .noSubscriptions)
+                                   empty: empty, tiles: medium?.tiles)
             var result = StaticDockGeometry(hoverRects: layout.tiles, consoleButton: layout.topKey)
             let scales = sliverParameters.sizeScales
             let scale = oriented.size == .small ? scales.small : oriented.size == .large ? scales.large : scales.medium
@@ -2161,6 +2190,17 @@ struct DockHelpInteraction: Equatable {
         let point = frame.map { CGPoint(x: $0.midX, y: $0.midY) } ?? NSEvent.mouseLocation
         guard teWidgetEntryRequested?(id, point) == true else { return false }
         closeHeldCardEverywhere()
+        return true
+    }
+    /// "+N" of the medium face takes the top key's entry (#2624): the Deck with every subscription, which holds the hidden ones.
+    private func openTEDeck(from tile: CGRect, in view: DockInstrumentView) -> Bool {
+        guard usesTEWidget, cockpitEntryEnabled, permitted, !retired, !retiring else { return false }
+        let frame = view.window.map { $0.convertToScreen(view.convert(tile, to: nil)) } ?? widgetScreenFrame
+        let point = frame.map { CGPoint(x: $0.midX, y: $0.midY) } ?? NSEvent.mouseLocation
+        guard teWidgetEntryRequested?(nil, point) == true else { return false }
+        closeHeldCardEverywhere()
+        // A list the other face left open has no press of its own any more.
+        if let controller = interactionController, controller.presentation?.overflowIDs.isEmpty == false { controller.toggleOverflow() }
         return true
     }
     private func nativeEdge(_ value: SettingsDockEdge) -> DockEdge {
