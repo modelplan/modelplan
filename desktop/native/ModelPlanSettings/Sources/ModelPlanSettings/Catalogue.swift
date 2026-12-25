@@ -312,7 +312,7 @@ public enum SettingsCatalogue {
         .init(.dockShortcut,"Find Quota Bar shortcut","找到额度条快捷键","Shows where the Quota Bar is. It does not fire while you are typing.","指出额度条在哪里；正在打字时不会触发。"),
         .init(.language,"Language","语言","Follow the system language, or choose Chinese or English.","跟随系统语言，或选中文、英文。"),
         .init(.opening,"Deck opening","打开完整面板方式","Open quickly when the Launch button is unavailable.","启动键不可用时使用快速打开。"),
-        .init(.cockpitSize,"Deck size","完整面板大小","Auto draws the Deck as large as the screen allows, up to 100 %. On a screen too short for a fixed size, the whole Deck is drawn smaller to fit.","自动：在屏幕放得下的前提下尽量大，最大 100%。固定大小在小屏幕放不下时，面板会整体缩小。"),
+        .init(.cockpitSize,"Deck size","完整面板大小","Auto draws the Deck as large as the screen allows, up to 100 %. On a screen too short for a fixed size, the whole Deck is drawn smaller to fit.","自动：在屏幕放得下的前提下尽量大，最大 100%。固定大小在小屏幕放不下时，完整面板会整体缩小。"),
         .init(.countdown,"Countdown beat","倒数节奏","Three beats follow the 200 ms hold boundary.","按住200毫秒后开始三拍倒数。"),
         .init(.resetHints,"Show hints again","重新显示提示","Shows the one-time hints and tour again.","让一次性提示和导览再出现一次。"),
         .init(.notificationConsent,"Enable notifications","开启通知","Ask for permission only after explicit opt-in.","仅在主动开启后请求通知权限。"),

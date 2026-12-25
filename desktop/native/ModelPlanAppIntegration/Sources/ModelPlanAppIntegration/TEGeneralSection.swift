@@ -144,7 +144,7 @@ import ModelPlanTEShell
         let firstRun = TEWindowFrame.makeKey(t("打开…", "Open…"), style: .grey, finish: finish)
         firstRun.target = self
         firstRun.action = #selector(previewFirstRun)
-        firstRun.setAccessibilityLabel(t("首次运行…", "First run…"))
+        firstRun.setAccessibilityLabel(t("首次设置…", "First run…"))
         var notices: [TESettingsGroup] = []
         if let notice = statusNotice {
             var keys: [NSView] = []
@@ -183,7 +183,7 @@ import ModelPlanTEShell
             .init(id: "hints", title: t("提示与导览", "HINTS AND TOUR"), rows: [
                 .init(id: "resetHints", title: t("一次性提示和导览", "One-time hints and tour"),
                       note: t("下次打开完整面板时再出现一次", "Appear once more the next time you open the Deck"), controls: [hints]),
-                .init(id: "firstRun", title: t("首次运行", "First run"), controls: [firstRun], enabled: firstRunAvailable),
+                .init(id: "firstRun", title: t("首次设置", "First run"), controls: [firstRun], enabled: firstRunAvailable),
             ]),
         ])
     }

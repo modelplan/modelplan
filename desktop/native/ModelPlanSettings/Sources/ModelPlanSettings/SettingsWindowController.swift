@@ -4,8 +4,8 @@ import AppKit
 enum SettingsWords {
     static func text(_ en: String, _ zh: String, _ language: SettingsLanguage) -> String { language == .english ? en : zh }
     static func firstRunPreviewTitle(language: SettingsLanguage, unavailable: Bool) -> String {
-        if unavailable { return text("First run… (unavailable)", "首次运行…（暂不可用）", language) }
-        return text("First run…", "首次运行…", language)
+        if unavailable { return text("First run… (unavailable)", "首次设置…（暂不可用）", language) }
+        return text("First run…", "首次设置…", language)
     }
     static func option(_ raw: String, key: SettingKey, language: SettingsLanguage) -> String {
         let pair: (String, String)
