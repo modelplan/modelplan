@@ -313,6 +313,16 @@ inventory job reads the list again for up to five minutes, then the train goes h
 capacity and never move to the owner pool. The choice is valid only for the attempt that made it, so a failed-jobs rerun
 runs its GUI legs hosted.
 
+A commit that is to be released needs the owner evidence (#3250). The input `owner_gui` of `train.yml` (default false) sends
+both GUI legs of that one train to the owner GUI Mac, whatever the pool choice says, and again in a rerun. A queued job waits
+for that Mac. While the commit is the head of main:
+
+```sh
+gh workflow run train.yml --ref main -f owner_gui=true -f expected_sha=<sha>
+```
+
+The `plan` job records the input as its step `Owner GUI legs requested`, which the judge reads.
+
 All of this needs `MAC_POOL_INVENTORY=on`. Otherwise both GUI legs go straight to the owner GUI Mac, as before #2507: no
 selection, no hosted fallback, and `train-ok` and `green` work as they did. Recovery from hosted misses, the red rerun and the
 train retry then also keep the rules from before #2507.
@@ -320,7 +330,13 @@ train retry then also keep the rules from before #2507.
 | Leg | On a hosted Mac | Owner evidence owed |
 | --- | --- | --- |
 | `train-native` | `native-hosted-gui` on `macos-15`: native XCTests, Settings, Dock, AppKit, window/input and primitive checks, and every app-integration GUI class except the two at the right | `D41KeychainJourneyTests` and `DockAccessibilityFrameTests` |
-| `train-perf` | `train-perf-hosted` on `macos-15`: the WP-17 measurement, a report that neither passes nor fails the train | The performance budgets on owner hardware |
+| `train-perf` | `train-perf-hosted` on `macos-15`: the WP-17 measurement, a report | A passing measurement on owner hardware |
+
+The result of the performance measurement is a report on every pool (#3250): a failed, timed out or cancelled job fails no
+train and holds `green` back from no commit. A missing, skipped, unfinished, wrong-commit or wrong-runner job still does. A
+failure is told in the train's summary and check, and the sweep below opens or updates one `TRAIN-PERF-FAILED` issue (label
+`train-perf-failed`). The measurement stays owed until an owner Mac measures a pass at that commit; `verify` marks a failed one
+`FAILED on owner hardware`.
 
 A hosted `train-native` counts as passed only when its proof step (`hostedFallback.proof` in `policy.json`) succeeded, that is,
 every class of the hosted share ran and passed (#3053). Then `train-ok` is `success` and `green` moves, and the check lists what
@@ -330,7 +346,9 @@ it, and with `--allow-owed` lets a private owner build pass and names what was n
 Without that proof (no such step, a skipped or unreadable one) and with everything else passed, a separate `train-deferred`
 check is `success` and lists the missing evidence, `train-ok` is `neutral`, and `green` does not move. A failure stays a
 failure, and a hosted pass does not replace a test that failed on owner hardware in an earlier attempt of the run, unless
-the owner Mac passed the same leg in a later attempt.
+the owner Mac passed the same leg in a later attempt. So, with the switch on and without `owner_gui`, no rerun of such a
+train is started (#3250): neither the red rerun nor an acquisition retry. The train stays red, its check says why, and the red
+procedure opens the incident without a rerun. Nothing was reproduced, so it plans no revert.
 
 An owner Mac can also take a job and refuse it at admission, before the commit is checked out (#2751). GitHub records that
 as a failed `Set up runner` step with a skipped checkout. With the switch on, a refusal counts as "pool unavailable": the
@@ -1111,6 +1129,7 @@ starting a build or release. A test build also requires
 `node scripts/train/train.mjs build-check --sha <full SHA> --walkthrough-run <id>`.
 The Mac release candidate job independently verifies the exact full train and green. A public release also needs the owed owner
 evidence; the private owner test build passes `--allow-owed` and names what was not run (#3053).
+A train dispatched with `owner_gui=true` produces that evidence (see "GUI legs without a GUI Mac"); the refusal of `verify` prints the command (#3250).
 Every `train.mjs verify` step passes `INVENTORY_SWITCH`, so it accepts exactly the trains that the publisher accepts (#2751).
 A red train receives immediate investigation through the existing red procedure.
 The serialized queue retains waiting candidates and acquisition retries.

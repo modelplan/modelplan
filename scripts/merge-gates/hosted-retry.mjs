@@ -218,7 +218,7 @@ export async function cancelledWithoutJobs(gh, run) {
 export async function retryTrainAcquisition({ gh, dryRun = false, switchOn = true, say = () => {} }) {
   const done = { pending: false };
   // Train code is absent from the evaluator and GUI deferral sparse checkouts.
-  const { matchesRequestedSha, POLICY } = await import("../train/train.mjs");
+  const { matchesRequestedSha, noRerunReason, POLICY, unclearableLegs } = await import("../train/train.mjs");
   const runs = await trainRuns(gh, matchesRequestedSha);
   // Select the newest completed train that produced a job before inspecting its
   // conclusion. Native queue: max lets first attempts wait alongside one outstanding rerun.
@@ -243,6 +243,10 @@ export async function retryTrainAcquisition({ gh, dryRun = false, switchOn = tru
     history.set(job.id, job);
     byName.set(job.name, history);
   }
+  // #3250: no rerun that cannot end green. An owner failure that only the owner Mac can clear keeps this run red, so no
+  // retry of it starts.
+  const kept = switchOn ? unclearableLegs({ jobs: attempts.flat(), sha: run.head_sha, runAttempt: run.run_attempt, refused: admissionRefused }) : [];
+  if (kept.length) { say({ noRetry: run.id, why: noRerunReason(kept) }); return done; }
   // #2751: a leg that an owner Mac refused at admission gets one hosted retry: the pool choice of train.yml counts only for the
   // attempt that made it. Any later record of the leg, whatever its name or result, has used that retry. With
   // MAC_POOL_INVENTORY off the leg would go back to the owner Mac, so nothing is retried.

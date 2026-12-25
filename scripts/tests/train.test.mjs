@@ -470,8 +470,8 @@ test("canary: a missing owner class, a hosted measure-only pass, a superseded at
   const superseded = trainVerdict({ run: r2, jobs: [jobs(r2)[0], ...old.slice(1)], sha: A });
   assert.equal(superseded.state, "fail");
   assert.ok(superseded.failed.every((f) => f.cls === "missing" && /superseded/.test(f.why)));
-  const mixed = trainVerdict({ run: r2, jobs: [...old, ...jobs(r2, { perf: { conclusion: "failure" } })], sha: A });
-  assert.deepEqual(mixed.failed.map((f) => f.key), ["perf"]);
+  const mixed = trainVerdict({ run: r2, jobs: [...old, ...jobs(r2, { native: { conclusion: "failure" } })], sha: A });
+  assert.deepEqual(mixed.failed.map((f) => f.key), ["native"]);
   // A rerun in progress, or a leg waiting for an offline owner Mac, keeps the run unfinished: pending, never pass.
   assert.equal(trainVerdict({ run: run(A, { status: "in_progress", conclusion: null }), jobs: [], sha: A }).state, "pending");
   assert.equal(trainVerdict({ run: r, jobs: jobs(r, { native: { status: "queued", conclusion: null, runner_name: "", runner_group_name: null } }), sha: A }).state, "fail");
@@ -665,7 +665,7 @@ test("canary: a later failed attempt on a commit that passed supersedes its succ
   const { latestCheck } = await import("../train/train.mjs");
   assert.equal(latestCheck([okCheck, { ...okCheck, id: 2, conclusion: "failure" }, { ...okCheck, id: 3, app: { id: 999 } }]).conclusion, "failure");
   const older = run(A), newer = run(A, { conclusion: "failure" });
-  const gh2 = fakeGitHub({ trainRuns: [older, newer], jobsByRun: { [older.id]: jobs(older), [newer.id]: jobs(newer, { perf: { conclusion: "failure" } }) }, green: G0 });
+  const gh2 = fakeGitHub({ trainRuns: [older, newer], jobsByRun: { [older.id]: jobs(older), [newer.id]: jobs(newer, { native: { conclusion: "failure" } }) }, green: G0 });
   await pub(gh2, [A, G0]);
   assert.deepEqual(checkWrites(gh2), [[A, "failure"]]);
 });
@@ -1320,9 +1320,9 @@ test("#2282: a failed dependency install is no test failure in the daily outcome
     assert.deepEqual(verdict.failed.map((f) => [f.key, f.cls]), [[key, "product"]]);
     return classifyOutcome({ run: r, verdict, jobs: records, notes: new Map() }).outcome;
   };
-  assert.equal(outcome("perf", "Build the official cockpit and its pins"), "incomplete evidence");
+  assert.equal(outcome("native", "Build the official cockpit and its pins"), "incomplete evidence");
   assert.equal(outcome("u11-native:native", "Canonical web/native pin regression (no GUI)"), "incomplete evidence");
-  assert.equal(outcome("perf", "Measure the cockpit (cold start, attached and detached open/close, idle CPU)"), "test failure");
+  assert.equal(outcome("native", "Measure the cockpit (cold start, attached and detached open/close, idle CPU)"), "test failure");
 });
 
 test("#2282: a successful run without train proof (MAIN_TRAIN off, every job skipped) can be reserved", async () => {
@@ -1550,7 +1550,8 @@ test("#2795: a cancelled rerun of the last job alone keeps the evidence of the e
   const keys = [...POLICY.legs, ...hostedLegs()].map((l) => l.key);
   for (const key of keys) for (const bad of [product, { conclusion: "cancelled" }, { conclusion: "timed_out" }, { conclusion: "skipped" },
     { status: "in_progress", conclusion: null }, { head_sha: B }, { absent: true }])
-    assert.equal(judge({ [key]: bad }).state, "fail", key + " " + JSON.stringify(bad));
+    // #3250: the result of the performance measurement is a report; a missing, skipped, unfinished or foreign job still fails.
+    assert.equal(judge({ [key]: bad }).state, key === "perf" && ["failure", "cancelled", "timed_out"].includes(bad.conclusion) ? "pass" : "fail", key + " " + JSON.stringify(bad));
   assert.deepEqual(judge({ native: product }).failed.map((f) => [f.key, f.cls]), [["native", "product"]], "a product failure stays one");
   // Other failed train jobs still count, and without a green plan there is no train.
   const other = { ...startJob(first, "failure"), name: "hosted-ci / go" };

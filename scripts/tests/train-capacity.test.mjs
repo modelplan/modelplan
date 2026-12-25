@@ -64,7 +64,8 @@ test("(b) wiring: a dispatch, a rerun and a reserved candidate keep every leg", 
   const { jobs } = doc("train.yml");
   assert.equal(jobs.plan.needs, undefined, "no job in front of plan: a skipped one would skip every leg");
   assert.deepEqual(silentlySkipped(jobs), []);
-  assert.equal(jobs.plan.steps.length, 1);
+  // #3250: the second step only records the input owner_gui; it runs after the check of the commit and decides no leg.
+  assert.deepEqual(jobs.plan.steps.map((s) => [s.name, s.if]), [["Record the train commit", undefined], ["Owner GUI legs requested", "${{ inputs.owner_gui }}"]]);
   assert.equal(jobs["native-headless"].if, "${{ !cancelled() && needs.plan.result == 'success' }}");
   assert.equal(doc("train.yml").on.push, undefined);
   assert.equal(jobs["shadow-scope"], undefined);

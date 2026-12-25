@@ -195,7 +195,8 @@ export function plan({ green, records, open, isAncestor }) {
   }));
   if (!first) return { rerun: null, incident: null, close };
   const failed = first.train.failed;
-  if ((first.train.attempt < 2 || first.train.ordinaryRetryAvailable) && failed.length) {
+  // #3250: no rerun that cannot end green (noRerun): the incident opens now and says why.
+  if ((first.train.attempt < 2 || first.train.ordinaryRetryAvailable) && failed.length && !first.train.noRerun) {
     return { rerun: first.train.run, rerunSha: first.sha, rerunAttempt: first.train.attempt, incident: null, close };
   }
   return { rerun: null, incident: { fingerprint, green, red: first.sha, latest: reds[0].sha, run: first.train.run, attempt: first.train.attempt, failed }, close };
@@ -297,7 +298,9 @@ export async function assess({ gh, green, red, run, readRange = rangeOf, recordT
     const earlier = before?.verdict.legs.find((leg) => leg.key === key);
     return current?.id != null && earlier?.id != null && current.attempt === n && current.id !== earlier.id;
   });
-  const attribution = attribute({ failed, previous: separateExecutions ? previous : null, attempt: n, range });
+  let attribution = attribute({ failed, previous: separateExecutions ? previous : null, attempt: n, range });
+  // #3250: no rerun will come, so the incident says why instead of announcing one.
+  if (attribution.kind === "await-rerun" && cur.verdict.noRerun) attribution = { ...attribution, kind: "ambiguous", why: cur.verdict.noRerun };
 
   return { run: run.id, attempt: n, failed, previous, range, attribution };
 }
@@ -328,6 +331,8 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
     if (run.conclusion === "cancelled" && !record.train.failed?.some((failure) => failure.cls === "product")) continue;
     records.push(record);
   }
+  // With MAC_POOL_INVENTORY off a rerun goes to the owner Mac again (#3250).
+  if (!switchOn) for (const r of records) delete r.train.noRerun;
   const firstRed = records.findLast(isRed);
   if (firstRed?.train.attempt > 1) {
     firstRed.train.ordinaryRetryAvailable = await ordinaryRetryAfterAcquisition(gh, runs.get(firstRed.sha), cache, firstRed.train);
@@ -336,6 +341,7 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
   const open = issues.map((i) => ({ ...(parseState(i.body) ?? {}), number: i.number })).filter((s) => s.fingerprint);
   const p = plan({ green, records, open, isAncestor: tools.isAncestor });
   say({ green, reds: records.filter(isRed).map((e) => e.sha), rerun: p.rerun, wait: p.wait ?? null, incident: p.incident?.fingerprint ?? null, close: p.close });
+  if (records.findLast(isRed)?.train.noRerun) say({ norerun: records.findLast(isRed).train.run, why: records.findLast(isRed).train.noRerun });
   if (p.rerun) {
     // Check the exact SHA first, then read the branch-wide waiting slot immediately before the write.
     const exact = await latestRunAt(gh, p.rerunSha);
