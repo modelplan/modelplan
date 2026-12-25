@@ -384,6 +384,10 @@
           "reason": "requires the canonical official cockpit and generated pins supplied by the hosted desktop cockpit tests",
           "ownMacSkipsToo": true
         },
+        "TEWidgetMediumFaceTests/testTheShellIsDrawnAgainOnlyForAnotherGeometryOrFinish": {
+          "leg": "gui",
+          "reason": "requires a Metal device to render the widget shell whose cache it checks; skips only when no device is available"
+        },
         "U6StatusItemFrameTests/testHostedStatusItemTitleChangePublishesLastSettledTopFrame": {
           "leg": "gui",
           "reason": "owned status-item placement runs only on GitHub-hosted Mac runners (pre-existing guard)"

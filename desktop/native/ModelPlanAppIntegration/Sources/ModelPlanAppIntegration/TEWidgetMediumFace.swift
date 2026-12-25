@@ -123,7 +123,9 @@ import ModelPlanWire
             return out
         }
         var label = words(row.label)
-        if row.bar != nil, label.hasSuffix("余") { label.removeLast() }
+        // The bar already says "left", so a window's name stands without that word.
+        let left = chinese ? "余" : " left"
+        if row.bar != nil, label.hasSuffix(left) { label.removeLast(left.count) }
         out.sign = .number(words(row.value), unit: words(row.unit))
         out.white = row.emphasis == .value
         out.bar = row.bar.map { (lit: $0.lit, needle: $0.needle) }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import Metal
 import ModelPlanSettings
 import ModelPlanTEShell
 import ModelPlanWire
@@ -285,6 +286,7 @@ import XCTest
 
     /// New numbers, another language, the lamp and the hover reuse the shell; only its geometry or finish draws a new one.
     func testTheShellIsDrawnAgainOnlyForAnotherGeometryOrFinish() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("No Metal device") }
         let (normal, now) = try Self.widget("normal"), used = try Self.widget("old").0
         let view = DockInstrumentView(frame: .zero)
         defer { view.dispose() }
