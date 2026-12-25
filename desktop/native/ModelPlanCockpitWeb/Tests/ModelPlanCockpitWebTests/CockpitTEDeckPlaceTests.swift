@@ -75,9 +75,10 @@ import XCTest
 
   /// Center and Move to display fly an attached Deck to its new place (`keyDetachBurn`, also under Reduce Motion). Until it
   /// lands the window is still near its attached place, so its frame then says nothing about where the command put it.
+  /// The flight is stepped to its end here, not waited for: a turn of the run loop also loads the synthetic page, which has
+  /// no `src/main.js`, and a page that cannot load is discarded with its window.
   private func land(_ page: CockpitWindowController, _ message: String) throws {
-    let deadline = Date().addingTimeInterval(5)
-    while page.animation.isMoving, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+    if page.animation.isMoving { _ = page.animation.stepMotion(at: .infinity) }
     XCTAssertFalse(page.animation.isMoving, "fixture: the Deck landed, \(message)")
     XCTAssertEqual(try XCTUnwrap(page.window).frame, try XCTUnwrap(page.placement()).frame, "fixture: where the command put it, \(message)")
   }
