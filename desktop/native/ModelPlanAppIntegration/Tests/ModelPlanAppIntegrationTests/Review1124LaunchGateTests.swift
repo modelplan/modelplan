@@ -135,11 +135,9 @@ private actor CountingEngine: EngineClient {
         await app.prepare(); await app.composition.start()
         let controller = app.scopeConsentEntry.controller, engine = try XCTUnwrap(engine)
         controller.clock = { ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z")! }
-        let presses: [(String, @MainActor () -> Void)] = [
-            ("settings row", try { let retry = try XCTUnwrap(app.scopeConsentEntry.view.rowActions.retry); return { retry("kiro") } }()),
-            ("manager row", try { let retry = try XCTUnwrap(controller.onRetryTool); return { retry("kiro") } }()),
-        ]
-        for (name, press) in presses {
+        let settingsRow = try XCTUnwrap(app.scopeConsentEntry.view.rowActions.retry), managerRow = try XCTUnwrap(controller.onRetryTool)
+        for name in ["settings row", "manager row"] {
+            func press() { if name == "settings row" { settingsRow("kiro") } else { managerRow("kiro") } }
             await engine.answer([try .init(scope: "kiro.runtime_usage", at: .init("2026-12-02T00:04:00Z"), disabledReason: .cooldown)])
             press()
             for _ in 0..<300 where controller.retryNotice(tool: "kiro") == nil { try await Task.sleep(for: .milliseconds(10)) }
