@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -86,12 +87,33 @@ type journeyStep struct {
 	Fallback bool
 	// Keychain is what the app hands over from this step on, when a sign-in changed the Keychain item.
 	Keychain string
+	// SettingsReason is how Settings names a subscription that left every surface (D943).
+	SettingsReason string
 }
 
-// showsNoNumber: no reading of this route is still valid, so the row names the cause and no number is
-// left (#3099: the runtime a refused saved sign-in hands over to is another permission, and it does
-// not inherit that sign-in's reading, #1725).
-func (s journeyStep) showsNoNumber() bool { return s.State == "failed-no-valid-reading-must-act" }
+// onNoSurface: a cause with nothing to do on a surface, such as signed out (D943): no surface has a row
+// or a member of the subscription, and Settings names why.
+func (s journeyStep) onNoSurface() bool { return s.State == "failed-no-information-no-action" }
+
+// showsNoNumber: no reading of this route is still valid, so no number is left (#3099: the runtime a
+// refused saved sign-in hands over to is another permission, and it does not inherit that sign-in's
+// reading, #1725).
+func (s journeyStep) showsNoNumber() bool {
+	return s.State == "failed-no-valid-reading-must-act" || s.onNoSurface()
+}
+
+// namedWithoutNumber is what the engine's row says after such a step. A row that is gone, or gone from
+// the surfaces for another reason, does not pass.
+func (s journeyStep) namedWithoutNumber(row rows.Row) bool {
+	if string(row.Reason.Code) != s.LastFailure {
+		return false
+	}
+	if !s.onNoSurface() {
+		return row.State == rows.StateNeedsAction
+	}
+	return len(row.Accounts) == 0 && !slices.Contains(row.Surfaces, rows.SurfaceDock) &&
+		slices.Contains(row.Surfaces, rows.SurfaceSettings) && row.Reason.Text.EN == s.SettingsReason
+}
 
 // journeyRow is the reader's row, nil when there is none.
 func journeyRow(all []rows.Row, reader string) *rows.Row {
@@ -239,7 +261,8 @@ func readerJourneyCases(t *testing.T) []journeyCase {
 			if step.showsNoNumber() {
 				numbered = step.RemainingPercent == nil && step.Remaining == nil
 			}
-			if step.Answer == "" || !numbered || !states[step.State] || (step.LastFailure == "") != (step.State == "current-one") {
+			if step.Answer == "" || !numbered || !states[step.State] || (step.LastFailure == "") != (step.State == "current-one") ||
+				(step.SettingsReason != "") != step.onNoSurface() {
 				t.Fatalf("%s: invalid journey step: %+v", fixture.Fixture, step)
 			}
 		}
@@ -289,7 +312,7 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			p := startQueryBinaryCaps(t, binary, []string{"rows", "consent", "publication", "diagnostics", "refresh", "credentials"})
+			p := startQueryBinaryCaps(t, binary, testenv.AppCapabilities(t))
 			publication := func() wire.PublicationResult {
 				t.Helper()
 				var result wire.Envelope[wire.PublicationResult]
@@ -399,6 +422,12 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 				t.Fatal("local refresh changed the published ability, recommendation, tiers, resets, peaks or price")
 			}
 			p.stop(t)
+			var others []string
+			for _, row := range lastRows {
+				if row.ID != tc.Reader {
+					others = append(others, row.ID)
+				}
+			}
 			previous := journeyReading(t, lastRows, tc.Reader)
 			if len(tc.Steps) > 0 && previous == nil {
 				t.Fatal("no first reading to continue from")
@@ -407,7 +436,9 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 				if step.Keychain != "" {
 					credential = step.Keychain
 				}
-				if !t.Run(step.Answer, func(t *testing.T) { previous = replayJourneyStep(t, binary, home, tc, credential, step, *previous) }) {
+				if !t.Run(step.Answer, func(t *testing.T) {
+					previous = replayJourneyStep(t, binary, home, tc, credential, step, *previous, others)
+				}) {
 					return // a later step builds on this one
 				}
 			}
@@ -422,6 +453,16 @@ type journeyView struct {
 	p        *queryBinary
 	snapshot wire.RowsSnapshot
 	seen     int
+	schema   *testenv.RowsSchema
+}
+
+// requireReadable fails on a rows message that the app would refuse (#3351). Go's decoder reads a null list as an empty
+// one, so the frame itself is read against the wire schema.
+func (v *journeyView) requireReadable(t *testing.T, envelope json.RawMessage) {
+	t.Helper()
+	if null := v.schema.NullLists(t, envelope); len(null) > 0 {
+		t.Fatalf("the app refuses this rows message and holds no row: null where the schema declares a list, %v", null)
+	}
 }
 
 func subscribeJourneyRows(t *testing.T, p *queryBinary) *journeyView {
@@ -431,7 +472,9 @@ func subscribeJourneyRows(t *testing.T, p *queryBinary) *journeyView {
 	if err := json.Unmarshal(reply["result"], &result); err != nil {
 		t.Fatalf("rows unavailable: %s", reply)
 	}
-	return &journeyView{p: p, snapshot: result.Data}
+	v := &journeyView{p: p, snapshot: result.Data, schema: testenv.ReadRowsSchema(t)}
+	v.requireReadable(t, reply["result"])
+	return v
 }
 
 // rows takes in what the server has sent, without sending a request, and returns the newest rows. The
@@ -464,6 +507,7 @@ func (v *journeyView) rows(t *testing.T) []rows.Row {
 		if err := json.Unmarshal(message.Params, &update); err != nil {
 			t.Fatalf("rows unavailable: %s", message.Params)
 		}
+		v.requireReadable(t, message.Params)
 		if update.Data.Sequence > v.snapshot.Sequence {
 			v.snapshot = update.Data
 		}
@@ -533,7 +577,8 @@ func journeyReading(t *testing.T, all []rows.Row, reader string) *rows.Account {
 
 // replayJourneyStep opens the app server again after the reader's own waiting time, with the grant and
 // the readings of the step before, and waits for what the vendor's next answer must lead to.
-func replayJourneyStep(t *testing.T, binary, home string, tc journeyCase, credential string, step journeyStep, previous rows.Account) *rows.Account {
+func replayJourneyStep(t *testing.T, binary, home string, tc journeyCase, credential string, step journeyStep, previous rows.Account,
+	others []string) *rows.Account {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(home, "journey-next"), []byte(step.Answer), 0600); err != nil {
 		t.Fatal(err)
@@ -548,7 +593,7 @@ func replayJourneyStep(t *testing.T, binary, home string, tc journeyCase, creden
 	// Only the user's request may read here. An engine read that started first would withhold this first
 	// failure (D202), and the request would then wait out the reader's floor, so no cause would ever show.
 	// A lost network holds the engine's own account reads and no requested one.
-	p := startQueryBinarySignals(t, 30*time.Second, binary, []string{"rows", "consent", "publication", "diagnostics", "refresh", "credentials"},
+	p := startQueryBinarySignals(t, 30*time.Second, binary, testenv.AppCapabilities(t),
 		[]wire.SystemSignal{{Kind: wire.SignalNetworkLost}})
 	view := subscribeJourneyRows(t, p)
 	refresh := p.call("refresh/request", wire.RefreshRequestParams{Scopes: []string{tc.Scope}})
@@ -561,12 +606,13 @@ func replayJourneyStep(t *testing.T, binary, home string, tc journeyCase, creden
 		account := journeyReading(t, all, tc.Reader)
 		if step.showsNoNumber() {
 			row := journeyRow(all, tc.Reader)
-			if account == nil && row != nil && row.State == rows.StateNeedsAction && string(row.Reason.Code) == step.LastFailure &&
+			gone := slices.DeleteFunc(slices.Clone(others), func(id string) bool { return journeyRow(all, id) != nil })
+			if account == nil && row != nil && step.namedWithoutNumber(*row) && len(others) > 0 && len(gone) == 0 &&
 				requests() > before && (fallbacks() > fallbacksBefore) == step.Fallback {
 				p.stop(t)
 				return &previous // the next step still continues from the last reading
 			}
-			problem = "the row must name the cause and keep no number"
+			problem = fmt.Sprintf("the row must name the cause and keep no number: %+v; rows of other tools: %v, gone: %v", row, others, gone)
 			continue
 		}
 		if account == nil {

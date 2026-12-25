@@ -77,7 +77,7 @@ func safeRef(ref *string, off bool) *string {
 var plans = map[string]Name{
 	"free": {EN: "Free", ZH: "免费"}, "plus": {EN: "Plus", ZH: "Plus"}, "pro": {EN: "Pro", ZH: "Pro"},
 	"max": {EN: "Max", ZH: "Max"}, "team": {EN: "Team", ZH: "团队"}, "teams": {EN: "Teams", ZH: "团队"},
-	"business": {EN: "Business", ZH: "企业"}, "enterprise": {EN: "Enterprise", ZH: "企业"},
+	"business": {EN: "Business", ZH: "商业版"}, "enterprise": {EN: "Enterprise", ZH: "企业版"},
 	"ultra": {EN: "Ultra", ZH: "Ultra"}, "premium": {EN: "Premium", ZH: "Premium"},
 	"grok build": {EN: "Grok Build", ZH: "Grok Build"}, "the x subscription": {EN: "The X Subscription", ZH: "The X Subscription"},
 	"glm coding plan": {EN: "GLM Coding Plan", ZH: "GLM Coding Plan"},

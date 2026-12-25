@@ -44,7 +44,6 @@
 - 操作：Name opens that subscription
 - 不能出现：calm sentence
 - 出处：design v5
-- 代码与设计不同处：Code on main differs: Chinese writes the weekday as "周五".
 
 ## 5. old
 
