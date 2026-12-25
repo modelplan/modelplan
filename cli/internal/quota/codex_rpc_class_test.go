@@ -118,8 +118,8 @@ func TestD692CodexManualRefreshHonorsSpacingAndServerHold(t *testing.T) {
 			if s := loadAccount(cache); s.Status == "ok" {
 				t.Fatal("an automatic read ignored the back-off")
 			}
-			if at, err := codexRefreshNextFor(cache, true); err != nil || !at.Equal(acctNow.Add(c.wait)) {
-				t.Fatalf("manual deadline = %s (%v), want %s", at, err, acctNow.Add(c.wait))
+			if due, err := codexRefreshDeadlines(Paths{Cache: cache}); err != nil || !due.manual.Equal(acctNow.Add(c.wait)) {
+				t.Fatalf("manual deadline = %s (%v), want %s", due.manual, err, acctNow.Add(c.wait))
 			}
 			if r := RefreshAccountNow(context.Background(), cache, good, acctNow.Add(c.wait)); r.Status != "refreshed" {
 				t.Fatalf("at the deadline: %+v", r)

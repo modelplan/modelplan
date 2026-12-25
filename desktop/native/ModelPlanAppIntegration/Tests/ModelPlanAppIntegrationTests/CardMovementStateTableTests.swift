@@ -371,6 +371,35 @@ private enum CardMovementPlace { case right, left, floating }
                        try MovementRow.named("card-close").seconds, accuracy: 1e-9)
     }
 
+    /// #3048 with #2624: the card is a part of its cell, also after it moved. A press on the card that slid to
+    /// another cell is that cell's press: it asks for the Deck with that subscription, and the card goes.
+    func testAPressOnTheMovedCardOpensTheDeckForItsCell() async throws {
+        let shown = try await widget(reduceMotion: false)
+        shown.dock.cockpitEntryEnabled = true
+        var opened: [String?] = []
+        shown.dock.teWidgetEntryRequested = { id, _ in opened.append(id); return true }
+        var now = 100.0
+        shown.dock.cardMoveNow = { now }
+        try await point(at: shown.ids[0], shown)
+        try await point(at: shown.ids[1], shown)
+        now += DockWidgetSpec.cardMove
+        shown.dock.stepCardMove()
+
+        let card = shown.dock.card
+        let content = try XCTUnwrap(shown.dock.cardPanelForChecks?.contentView)
+        let inWindow = card.convert(CGPoint(x: card.bounds.midX, y: 20), to: nil)
+        let target = try XCTUnwrap(content.hitTest(content.superview?.convert(inWindow, from: nil) ?? inWindow))
+        XCTAssertTrue(target === card, "a press on the card's words is the card's")
+        func event(_ type: NSEvent.EventType) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: inWindow, modifierFlags: [], timestamp: 0,
+                windowNumber: card.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        target.mouseDown(with: try event(.leftMouseDown))
+        target.mouseUp(with: try event(.leftMouseUp))
+        XCTAssertEqual(opened, [shown.ids[1]], "the Deck for the cell the card is at, not the one it opened at")
+        XCTAssertTrue(card.isHidden, "handing over to the Deck closes the card")
+    }
+
     /// The pointer leaves widget and card; returns the closing animation, or nil when the card went at once.
     private func leave(_ shown: Shown) async throws -> CAAnimation? {
         shown.pointer.at = CGPoint(x: 200, y: 200)

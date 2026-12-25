@@ -127,8 +127,8 @@ const eventKeys = async d => {
 /* ---------- the states ---------- */
 
 const CHANGE = 'the change after #2501 (issue #3016)';
-const HIDDEN = '#2693';
-const UNREADABLE = '#3007';
+const HIDDEN = 'an open question on #3007: what the window hides is still read, so "reading paused" would be untrue';
+const UNREADABLE = 'nobody yet: since #3007 the engine sends no such place, and the page shows what it is sent';
 const PACE_FIRST = '#3260';
 const both = pr => ({ en: pr, 'zh-CN': pr });
 const en = pr => ({ en: pr });
@@ -252,23 +252,23 @@ const STATES = {
     check('the cause', async d => {
       await d.open(opened(failed('login_expired')));
       await d.says(words('failed-reading-user-must-act', d.locale)[0].slice(2).split(' · ')[0], LINE);
-    }, en(CHANGE)),
+    }),
     check('the last good read', async d => {
       await d.open(opened(failed('login_expired')));
       await d.says(words('failed-reading-user-must-act', d.locale)[0].split(' · ')[1], LINE);
-    }, en(CHANGE)),
+    }),
     check('what the greyed numbers are', async d => {
       await d.open(opened(failed('login_expired')));
       for (const sentence of words('failed-reading-user-must-act', d.locale).slice(1)) await d.says(sentence);
-    }, both(CHANGE)),
+    }),
     check('the grey numbers', async d => {
       await d.open(opened(failed('login_expired')));
       expect(await d.texts('.stale [data-role=reading-number]')).toEqual(['75%', '75%']);
-    }, both(CHANGE)),
+    }),
     check('the retry key label', async d => {
       await d.open(opened(failed('login_expired')));
       expect(await d.labels()).toContain(keys('failed-reading-user-must-act', d.locale)[0]);
-    }, both(CHANGE)),
+    }),
     check('retry and Subscriptions work', async d => {
       await d.open(opened(failed('login_expired')));
       expect(await d.labels()).toContain(keys('failed-reading-user-must-act', d.locale)[1]);
@@ -289,12 +289,12 @@ const STATES = {
     check('the last good read', async d => {
       await d.open(opened(failed('network')));
       await d.says(words('failed-reading-no-action', d.locale)[0].split(' · ')[1], LINE);
-    }, en(CHANGE)),
+    }),
     check('the grey numbers with the old mark', async d => {
       await d.open(opened(failed('network')));
       expect(await d.texts('.stale [data-role=reading-number]')).toEqual(['75%', '75%']);
-    }, both(CHANGE)),
-    check('no "?" mark', async d => { await d.open(opened(failed('network'))); await d.count('.te-badge', 0); }, both(CHANGE)),
+    }),
+    check('no "?" mark', async d => { await d.open(opened(failed('network'))); await d.count('.te-badge', 0); }),
     check('retry now', async d => {
       await d.open(opened(failed('network'), { forecasts: runOut }));
       expect(await d.labels()).toContain(keys('failed-reading-no-action', d.locale)[0]);
@@ -312,19 +312,19 @@ const STATES = {
     check('the cause', async d => {
       await d.open(opened(expired('login_expired')));
       await d.says(words('failed-no-valid-reading-must-act', d.locale)[0].split(' · ')[0], LINE);
-    }, en(CHANGE)),
+    }),
     check('the date of the last good read', async d => {
       await d.open(opened(expired('login_expired')));
       await d.says(words('failed-no-valid-reading-must-act', d.locale)[0].split(' · ')[1], LINE);
-    }, en(CHANGE)),
+    }),
     check('that the numbers have expired', async d => {
       await d.open(opened(expired('login_expired')));
       for (const sentence of words('failed-no-valid-reading-must-act', d.locale).slice(1)) await d.says(sentence);
-    }, both(CHANGE)),
+    }),
     check('the key label', async d => {
       await d.open(opened(expired('login_expired')));
       expect(await d.labels()).toContain(keys('failed-reading-user-must-act', d.locale)[0]);
-    }, both(CHANGE)),
+    }),
     check('one action: retry, or System Settings for a lost permission', async d => {
       await d.open(opened(expired('login_expired')));
       await d.count('.te-lower button[data-primary]', 1);
@@ -353,17 +353,17 @@ const STATES = {
     check('a subscription whose last reading expired is not shown', async d => {
       await d.open(scene([sub('claude'), expired('network')]));
       await d.absent('Codex');
-    }, both(UNREADABLE)),
+    }),
   ],
   'all-failed-kept': [
     check('nothing can be read, after network failures', async d => {
       await d.open(allFailed('network'));
       await d.says(words('all-failed-kept', d.locale)[0], LINE);
-    }, both(CHANGE)),
+    }),
     check('nothing can be read, after timeouts', async d => {
       await d.open(allFailed('timeout', 'stale'));
       await d.says(words('all-failed-kept', d.locale)[0], LINE);
-    }, en(CHANGE)),
+    }),
     check('grey rows, no run-out or reset conclusion', async d => {
       await d.open(allFailed('network'));
       await d.count(`${ROWS}.stale`, 2);
@@ -415,7 +415,7 @@ const STATES = {
     check('the grey numbers', async d => {
       await d.open(opened(failed('file_unreadable')));
       expect(await d.texts('.stale [data-role=reading-number]')).toEqual(['75%', '75%']);
-    }, both(CHANGE)),
+    }),
     check('Open System Settings, no run-out warning', async d => {
       await d.open(opened(failed('file_unreadable'), { forecasts: runOut }));
       expect(await d.labels()).toContain(keys('no-permission-system', d.locale)[0]);
@@ -456,7 +456,7 @@ const STATES = {
     check('says all are hidden', async d => {
       await d.open(allHidden());
       for (const sentence of words('all-hidden', d.locale)) await d.says(sentence);
-    }, both(HIDDEN)),
+    }),
     check('Subscriptions, no rows, no strip', async d => {
       await d.open(allHidden());
       expect(await d.labels()).toEqual([keys('all-hidden', d.locale)[0]]);
@@ -468,7 +468,7 @@ const STATES = {
     check('says there is nothing to show', async d => {
       await d.open(someHidden());
       for (const sentence of words('some-hidden-rest-empty', d.locale)) await d.says(sentence);
-    }, both(HIDDEN)),
+    }),
     check('Subscriptions, no rows, no strip', async d => {
       await d.open(someHidden());
       expect(await d.labels()).toEqual([keys('some-hidden-rest-empty', d.locale)[0]]);
@@ -480,7 +480,7 @@ const STATES = {
     check('says there is nothing to show', async d => {
       await d.open(noneRead());
       await d.says(words('none-has-information', d.locale)[0]);
-    }, both(CHANGE)),
+    }),
     check('Subscriptions, no rows, no strip', async d => {
       await d.open(noneRead());
       expect(await d.labels()).toEqual([keys('none-has-information', d.locale)[0]]);
@@ -966,7 +966,6 @@ for (const locale of LOCALES) for (const [where, hide] of Object.entries(HIDING)
     await expect(page.locator('[data-role=te-screen]')).toContainText('75%');
   });
   test(`transition: hidden ${where}, the Deck says all are hidden (${locale})`, async ({ page }) => {
-    test.fail(true, `main differs from design v5; changed by ${HIDDEN}`);
     const d = deck(page, locale);
     await hide(d);
     for (const sentence of words('all-hidden', locale)) await d.says(sentence);

@@ -1393,8 +1393,5 @@ button.te-first-open { cursor:pointer }
 .te-deck .te-effort-map [data-role=te-selected-cross] { stroke-width:1; stroke-dasharray:1.5 3 }
 .te-deck .te-compare-head .te-compare-unused { flex:none; color:var(--te-muted); font-weight:500 }
 .te-deck [data-role=te-model-comparison] small { margin-left:auto }
-/* #2887: a level of the lit model that the knob can choose, on the mark or within its press area. */
-.te-deck:not(.te-panel) .te-effort-map :is([data-level], [data-level] *, [data-near-level], [data-near-level] *) { cursor:pointer!important }
-.te-deck:not(.te-panel) .te-effort-map[data-near-level] { cursor:pointer!important }
 .te-deck .te-compare-head:not([data-role=te-model-comparison]) small { flex:none }
 #cockpit.te-deck[data-kbd-nav] .te-effort-map [data-role=te-model-point]:focus circle { stroke:var(--te-ink); stroke-width:2 }

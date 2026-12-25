@@ -35,6 +35,8 @@ function fixture(n) {
  const sync=()=>{for(const [i,s] of data.subscriptions.entries())s.accounts[0].account=structuredClone(account(i));};
  return {data,account,sync};
 }
+// D943 (#2990): the unread column after a failed read is the engine's placeholder: read before, and the user must act.
+const lostReading={route:'unknown',valueState:'none',observedAt:null,windows:[],lastFailure:{at:iso(-1),code:'login_expired'}};
 const cell=(page,i,row='first')=>page.locator(`[data-role=subscription-column][data-col]`).nth(i).locator(`[data-role=quota-cell][data-row="${row}"]`);
 
 for(const [locale,unreadable,back,quotaOnly,reset,stale] of [['en','no reading','back 3h20','Quota only','in 3h20','in 3h20 1h ago'],['zh-CN','读不到','3h20后恢复','仅额度','3h20后','3h20后 1h 前']])
@@ -42,7 +44,7 @@ for(const [locale,unreadable,back,quotaOnly,reset,stale] of [['en','no reading',
   const {data,account,sync}=fixture(6);
   // 0 normal · 1 loading · 2 unreadable · 3 stale · 4 used up · 5 no usage record
   Object.assign(account(1),{valueState:'none',observedAt:null});for(const w of account(1).windows)w.remainingPercent=null;
-  Object.assign(account(2),{valueState:'none',observedAt:null,windows:[],lastFailure:{at:iso(-1),code:'not_signed_in'}});
+  Object.assign(account(2),lostReading);// D943: read before and needs the user; signed out or a network failure has no column
   Object.assign(account(3),{valueState:'retained',observedAt:iso(-90)});
   account(4).windows[0].remainingPercent=0;
   data.details.subscriptions[5].today=[];
@@ -78,7 +80,7 @@ test('D667 (supersedes CKP-ENG-54) no column is washed, alert or not',async({pag
  const {data,account,sync}=fixture(3);
  for(const i of [0,1,2])account(i).windows[0].remainingPercent=10;
  Object.assign(account(1),{valueState:'retained',observedAt:iso(-90)});
- Object.assign(account(2),{valueState:'none',observedAt:null,lastFailure:{at:iso(-1),code:'network'}});
+ Object.assign(account(2),lostReading);
  sync();await open(page,data);
  const cols=page.locator('[data-role=subscription-column][data-col]');
  for(const i of [0,1,2])await expect(cols.nth(i)).not.toHaveClass(/\btint-/);

@@ -384,16 +384,16 @@ private actor RowsEntryClient: EngineClient {
         await app.composition.stop()
     }
 
-    /// G3-218 (macrev2-1277-1): the native menu line for Antigravity runtime_missing says "not running", from the same cause
+    /// G3-218 (macrev2-1277-1): the native menu line for Antigravity runtime_missing says to open it, from the same cause
     /// table as its card, not the engine's generic row text. Fails before: the menu line was the raw row reason ("runtime_missing").
-    func testMenuLineForAntigravityRuntimeMissingSaysNotRunning() async throws {
+    func testMenuLineForAntigravityRuntimeMissingSaysToOpenIt() async throws {
         let rows = try failedRows(state: "failed", code: "runtime_missing", accountless: false, tool: "antigravity")
         let store = EngineStore(), source = EngineDockMenuProvider(store: store)
         let adapter = EngineDockContentProvider(source: source)
         let fake = RowsEntryClient(store: store, rows: rows); _ = try await fake.start()
         let content = adapter.makeContent(.init(snapshot: nil, diagnostics: .init(), now: Date()))
         let line = (content.menuStatusLines ?? []).joined(separator: " · ")
-        XCTAssertTrue(line.contains("not running"), line)
+        XCTAssertTrue(line.contains("Open Antigravity to read the quota"), line)
         XCTAssertFalse(line.contains("not installed"), line)
         XCTAssertFalse(line.contains("runtime_missing"), line)
     }

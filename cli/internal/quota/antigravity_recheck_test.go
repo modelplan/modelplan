@@ -165,6 +165,7 @@ type hubFixture struct {
 	tokenHdr atomic.Value
 	summary  string
 	methods  []string
+	refuse   atomic.Bool // answers 401
 }
 
 func newHubFixture(t *testing.T, owned bool) *hubFixture {
@@ -174,6 +175,10 @@ func newHubFixture(t *testing.T, owned bool) *hubFixture {
 		h.requests.Add(1)
 		h.tokenHdr.Store(r.Header.Get("X-Codeium-Csrf-Token"))
 		h.methods = append(h.methods, r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:])
+		if h.refuse.Load() {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
 		if h.summary != "" && strings.HasSuffix(r.URL.Path, "/RetrieveUserQuotaSummary") {
 			_, _ = w.Write([]byte(h.summary))
 			return

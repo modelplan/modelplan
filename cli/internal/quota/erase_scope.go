@@ -25,8 +25,10 @@ func eraseReadSchedule(cache, tool string) error {
 	if cache == "" || !consent.ValidTool(tool) {
 		return nil
 	}
-	if err := os.Remove(ReadSchedulePath(cache, tool)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+	for _, path := range []string{ReadSchedulePath(cache, tool), readBeforePath(cache, tool)} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
 	// A withdrawal also starts the never-read count again (first_read.go).
 	return resetFirstRead(cache, tool, false)
@@ -133,6 +135,10 @@ func forgetLocalHistory(p Paths, tool string) error {
 	}
 	defer unlock()
 	if err := p.eraseGuard.Check(); err != nil {
+		return err
+	}
+	// The proof may come from this local history. A tool that another grant still reads proves it again.
+	if err := eraseReadBefore(p.Cache, tool); err != nil {
 		return err
 	}
 	observed := filepath.Join(p.Cache, "observed")

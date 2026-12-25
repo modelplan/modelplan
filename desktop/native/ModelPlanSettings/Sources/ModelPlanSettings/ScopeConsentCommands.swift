@@ -16,8 +16,10 @@ public enum ScopeConsentMutation: Sendable, Equatable {
 public struct ScopeConsentIntent: Sendable, Equatable {
     public let requestID: String
     public let mutation: ScopeConsentMutation
-    public init(requestID: String = UUID().uuidString, mutation: ScopeConsentMutation) {
-        self.requestID = requestID; self.mutation = mutation
+    /// Issue #2984: first-run Done saves every tool that can be admitted. Every other gesture is saved whole or not at all.
+    public let partial: Bool
+    public init(requestID: String = UUID().uuidString, mutation: ScopeConsentMutation, partial: Bool = false) {
+        self.requestID = requestID; self.mutation = mutation; self.partial = partial
     }
     public var allowIDs: [String] {
         switch mutation { case .allow(let ids, _), .choose(let ids, _, _): return ids.sorted(); default: return [] }
@@ -62,7 +64,7 @@ public enum ScopeConsentCommandFailure: Error, Sendable { case notReady, missing
             actual.count == expected.count && Set(actual) == Set(expected) && actual.count == Set(actual).count
         }
         let keychain = request.keychain ?? [:]
-        guard request.requestId == intent.requestID,
+        guard request.requestId == intent.requestID, intent.partial || request.partial != true,
               same(request.allow, intent.allowIDs), same(request.deny, intent.denyIDs),
               same(request.forget ?? [], intent.forgetIDs), same(Array(keychain.keys), intent.keychainIDs),
               keychain.values.allSatisfy({ $0 == .allow }) else { throw ScopeConsentCommandFailure.intentMismatch }

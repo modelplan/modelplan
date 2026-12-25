@@ -315,7 +315,7 @@ individually:
 | `U2a-minimax-legacy-control` | pass: the available legacy reply produces a reading |
 | `U2a-local-history-gemini` | pass: typed values remain identical |
 | `U2a-local-history-cursor` | pass: two positive typed export rows remain identical |
-| `U3b-refresh-shared-budget` | pass: CLI preserves budget bytes, app cooldown deadline and raw request count |
+| `U3b-refresh-shared-budget` | pass: CLI preserves budget bytes, the requested-refresh deadline (five-minute floor or Retry-After), the longer automatic wait and raw request count |
 
 The aggregate `U2a-admission` passes only when every executed subcheck passes.
 The components remain independently visible in the manifest. Intact Cursor seed

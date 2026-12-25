@@ -40,6 +40,7 @@ final class ConsentGrantFactoryTests: XCTestCase {
             for intent in intents {
                 let params = try factory.make(intent)
                 XCTAssertEqual(params.requestId, intent.requestID)
+                XCTAssertNil(params.partial, "only an intent that asks for it is saved in part")
                 XCTAssertEqual(params.expectStoreEpoch, current.floor.storeEpoch)
                 XCTAssertEqual(params.expectGeneration, current.floor.generation)
                 XCTAssertEqual(params.consentTextVersion, facts.consentTextVersion)

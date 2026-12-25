@@ -73,7 +73,7 @@ func (h topNoticeTest) turn(name string, at time.Time, tokens int) {
 	if err := os.WriteFile(p, append(old, lines...), 0o600); err != nil {
 		h.t.Fatal(err)
 	}
-	if err := speed.ObserveClaude(h.st.Dir, p, false, speed.Ingest{Labels: true, Subscription: topNoticeRef}, at.Add(time.Minute)); err != nil {
+	if err := speed.ObserveClaude(h.st.Dir, p, false, speed.Ingest{Labels: true, Subscription: topNoticeRef, Endpoint: speed.ClaudeEndpointOwn}, at.Add(time.Minute)); err != nil {
 		h.t.Fatal(err)
 	}
 }

@@ -412,7 +412,7 @@ def evaluate_admission(observation):
     """Qualify measured subchecks; a missing typed producer cannot pass."""
     require(observation.get('sharedSyntheticHome') is True, 'admission-home-not-shared')
     require(observation.get('unexpectedCalls') == 0, 'unlisted-provider-called')
-    from datetime import datetime
+    from datetime import datetime, timedelta
     for provider in ('gemini', 'cursor'):
         item = observation['postScopes'][provider]
         require(item['initialState'] == 'unset' and item['defaultCheck'] is False,
@@ -460,14 +460,22 @@ def evaluate_admission(observation):
         require(item['budgetBeforeSha256'] == item['budgetAfterSha256'], 'independent-cli-reset-budget')
     budgets = observation['sharedRefreshBudget']
     require(set(budgets) == {'404', '401', '403'}, 'shared-budget-case-missing')
-    for budget in budgets.values():
+    for status, budget in budgets.items():
         before, after = budget['beforeCli'], budget['afterCli']
         require(before.get('disabledReason') == after.get('disabledReason') == 'cooldown' and
                 before['scope'] == after['scope'] == 'minimax.account_usage.api_key' and
                 before['at'] == after['at'], 'shared-budget-deferral-changed')
-        require(datetime.fromisoformat(before['at'].replace('Z', '+00:00')) >=
-                datetime.fromisoformat(budget['nextAttemptAt'].replace('Z', '+00:00')),
-                'shared-budget-deadline-bypassed')
+        # refresh/request is a refresh the user asks for: it waits for the five-minute floor or a
+        # Retry-After (#3219). The shared reservation keeps the longer automatic wait.
+        at, attempt, automatic = (datetime.fromisoformat(value.replace('Z', '+00:00')) for value in
+                                  (before['at'], budget['attemptAt'], budget['nextAttemptAt']))
+        requested = attempt + timedelta(minutes=5)
+        if budget['serverUntil'] is not None:
+            requested = max(requested, datetime.fromisoformat(budget['serverUntil'].replace('Z', '+00:00')))
+        require(at >= requested, 'shared-budget-deadline-bypassed')
+        require(at == requested, 'shared-budget-requested-refresh-held')
+        require(automatic == attempt + timedelta(minutes=10 if status == '404' else 30),
+                'shared-budget-automatic-wait-changed')
         require(budget['budgetBeforeSha256'] == budget['budgetAfterSha256'] and
                 budget['requestsBefore'] > 0 and budget['requestsBefore'] == budget['requestsAfter'],
                 'independent-cli-reset-budget')
@@ -709,7 +717,8 @@ def admission(binary, home, plan):
             mini = [item for item in trace if item['provider'] == 'minimax']
             observations['sharedRefreshBudget'][str(status)] = {
                 'beforeCli': deferred_before['result']['data'][0], 'afterCli': deferred_after['result']['data'][0],
-                'nextAttemptAt': load_json(budget)['nextAttemptAt'],
+                'nextAttemptAt': load_json(budget)['nextAttemptAt'], 'attemptAt': load_json(budget)['attemptAt'],
+                'serverUntil': load_json(budget).get('serverUntil'),
                 'budgetBeforeSha256': budget_before, 'budgetAfterSha256': digest(regular_bytes(budget)),
                 'requestsBefore': requests_before, 'requestsAfter': len(mini), 'schedulerTransitions': native_transitions}
             require(all(item['method'] == 'GET' and item['host'] == 'api.minimax.io' and item['credentialMatched'] for item in mini), 'unexpected-minimax-request')

@@ -85,7 +85,6 @@ func d632Row(t *testing.T, cache string, at time.Time, activity []rows.ActivityI
 		Consents:  []rows.ConsentRecord{{ToolID: "zai", Generation: 1, State: rows.ConsentAllowed}}}
 	AppendManagedRows(&in, p)
 	AppendReportRows(&in, r, false)
-	in.ZaiSubscriptionEstablished = r.ZaiSubscriptionEstablished
 	in.Established = r.Established
 	in.Activities = activity
 	for _, row := range rows.Build(in).Rows {

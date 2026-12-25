@@ -6,7 +6,7 @@
 import {brandColour,resolveColours,NEUTRAL} from './livery.js';
 import {providerCatalogue} from '../generated/providers.js';
 import type {WireCockpitData} from '../generated/wire.js';
-import {cockpitMembers,unavailableZCodeMember} from './members.js';
+import {cockpitMembers,unavailableMember} from './members.js';
 
 type Session=NonNullable<WireCockpitData['details']>['sessions'][number];
 type Member=ReturnType<typeof cockpitMembers>[number];
@@ -28,7 +28,7 @@ export function sessionMember(members:readonly Member[],session:Pick<Session,'so
  const tool=sessionTool(session.source);if(!tool)return null;
  const same=members.filter(m=>m.row.id===tool);
  const only=same.length===1?same[0]!:null;
- return only&&!unavailableZCodeMember(only.row,only.account)?only:null;
+ return only&&!unavailableMember(only.account)?only:null;
 }
 /** D391 (owner 2026-11-22): a subscription unticked in Settings has no subscription card, so its sessions never add
  * models to any cockpit model view (fader banks, model cards, the All scope) — this replaces the D123/D135 live-use

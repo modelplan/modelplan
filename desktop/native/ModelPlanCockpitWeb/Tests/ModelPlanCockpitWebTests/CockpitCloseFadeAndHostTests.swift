@@ -67,8 +67,8 @@ import XCTest
 
   // MARK: CKP-SHELL-18
 
-  /// The window's content is the bundled page in one web view, the only content view besides the invisible title
-  /// drag strip. The page comes from the custom bundle scheme, never from a file or the network.
+  /// The window's content is the bundled page in one web view, the only content view besides the invisible
+  /// drag area. The page comes from the custom bundle scheme, never from a file or the network.
   func testCockpitContentIsAWKWebViewOfTheBundledPage() throws {
     let page = try make(reduceMotion: true)
     XCTAssertEqual(page.pageURL.scheme, "modelplan-cockpit")
@@ -77,7 +77,7 @@ import XCTest
     let window = try openOnScreen(page)
     let root = try XCTUnwrap(window.contentView)
     let kinds = root.subviews.map { String(describing: type(of: $0)) }
-    XCTAssertEqual(kinds, ["CockpitWebView", "CockpitTitleDrag"], "only the page and the drag strip live in the window")
+    XCTAssertEqual(kinds, ["CockpitWebView", "CockpitWindowDragArea"], "only the page and the drag area live in the window")
     let web = try XCTUnwrap(root.subviews.first as? WKWebView)
     XCTAssertNotNil(web.configuration.urlSchemeHandler(forURLScheme: "modelplan-cockpit"))
     XCTAssertNil(web.configuration.urlSchemeHandler(forURLScheme: "file"))
