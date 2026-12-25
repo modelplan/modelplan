@@ -33,7 +33,7 @@ final class DockPlacementPresentationTests: XCTestCase {
         let rows = try SettingsCatalogue.rows(preferences: preferences, context: .init())
         for key in [SettingKey.dockEdge, .dockDisplay, .dockPosition] {
             let row = try XCTUnwrap(rows.first { $0.key == key })
-            XCTAssertTrue(row.title.english.hasPrefix("Preferred"))
+            XCTAssertEqual(row.title.english, [.dockEdge: "Edge", .dockDisplay: "Display", .dockPosition: "Position along the edge"][key])
             XCTAssertTrue(row.subtitle.english.contains("is not known yet"))
             XCTAssertTrue(row.subtitle.chinese.contains("还不知道"))
         }

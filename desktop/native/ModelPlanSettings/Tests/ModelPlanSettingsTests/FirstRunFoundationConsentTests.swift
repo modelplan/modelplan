@@ -13,7 +13,7 @@ final class FirstRunFoundationConsentTests: XCTestCase {
             }
         }
         XCTAssertTrue(FirstRunSaveError.message(SettingsError.staleRevision, language: .english).contains("try again"))
-        XCTAssertTrue(FirstRunSaveError.message(FoundationPreferenceError.engineOwnedConsent, language: .english).contains("engine"))
+        XCTAssertEqual(FirstRunSaveError.message(FoundationPreferenceError.engineOwnedConsent, language: .english), "Change reading permissions on the Subscriptions page.")
     }
 
     func testCheckedReaderDoesNotBlockFoundationFirstRunOrCreateConsent() async throws {
