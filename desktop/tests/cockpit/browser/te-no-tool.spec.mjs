@@ -4,10 +4,12 @@
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { acceptanceFixture, NOW } from '../acceptance-fixture.mjs';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
-import { providerCatalogue } from '../../../cockpit/.tmp/official/generated/providers.js';
+import { readFileSync } from 'node:fs';
 
 test.use({ timezoneId: 'UTC' });
 
+// The source the page's catalogue is generated from: this file must load without a build (the specs are listed before one).
+const providerCatalogue = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/provider-descriptors.json', import.meta.url), 'utf8'));
 const local = (field, separator) => providerCatalogue.providers
   .filter(provider => provider.routeIds.some(route => !route.endsWith('.api_key'))).map(provider => provider[field]).join(separator);
 const keys = (field, separator) => providerCatalogue.providers
