@@ -7,7 +7,7 @@ import ModelPlanWire
 /// consent, dedupe and writes; this layer only asks and shows.
 @MainActor public protocol HistoryImportCommands: AnyObject {
     var ready: Bool { get }
-    func start(days: Int, firstRun: Bool) async throws
+    func start(days: Int) async throws
     func status() async throws
     func cancel() async throws
     func remove() async throws
@@ -92,7 +92,7 @@ import ModelPlanWire
     }
     public func start() async {
         guard canStart else { return }
-        do { try await commands.start(days: days, firstRun: false) } catch { failed = true; changed() }
+        do { try await commands.start(days: days) } catch { failed = true; changed() }
     }
     public func cancel() async {
         guard isRunning else { return }
@@ -101,12 +101,6 @@ import ModelPlanWire
     public func remove() async {
         guard canRemove else { return }
         do { try await commands.remove() } catch { failed = true; changed() }
-    }
-    /// HIST-IMP-03: after the first-run consent is committed, the import runs once without another
-    /// dialog. The engine answers a repeat with nothing to do, so asking again is harmless.
-    public func runAfterFirstRunConsent() async {
-        guard commands.ready, !isRunning else { return }
-        do { try await commands.start(days: Self.defaultDays, firstRun: true) } catch { failed = true; changed() }
     }
     private func schedulePoll() {
         guard poll == nil else { return }

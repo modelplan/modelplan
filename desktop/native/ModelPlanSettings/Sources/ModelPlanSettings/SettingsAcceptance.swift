@@ -2,7 +2,7 @@
 import AppKit
 
 /// Leaf observations for a caller-owned acceptance runner. They are never physical-input receipts.
-@_spi(SettingsAcceptance) public enum SettingsAcceptanceSurface:String,Encodable,Equatable,Sendable {case settings,firstRun}
+@_spi(SettingsAcceptance) public enum SettingsAcceptanceSurface:String,Encodable,Equatable,Sendable {case settings}
 @_spi(SettingsAcceptance) public enum SettingsMarkedTextObservation:String,Encodable,Equatable,Sendable {case unobserved,marked,unmarked}
 @_spi(SettingsAcceptance) public struct SettingsAcceptanceFocus:Encodable,Equatable,Sendable {
     public let actualRole:String?,initialRole:String?
@@ -17,12 +17,6 @@ import AppKit
     public let editingAliases:Int,unsavedAliases:Int
     public let popups:[SettingsAcceptancePopup]
 }
-@_spi(SettingsAcceptance) public struct FirstRunAcceptanceState:Encodable,Equatable,Sendable {
-    public let active:Bool,pageValid:Bool,busy:Bool
-    public let subscriptionCount:Int,readerCount:Int,checkedReaders:Int
-    public let loginChecked:Bool,doneEnabled:Bool,helpEnabled:Bool
-    public let focusOrder:[String],keyChainMatches:Bool
-}
 @_spi(SettingsAcceptance) public struct SettingsAcceptanceCheckpoint:Encodable,Equatable,Sendable {
     public let evidenceClass="observation-only"
     public let physicalInputEstablished=false
@@ -32,7 +26,6 @@ import AppKit
     public let windowVisible:Bool,windowKey:Bool
     public let focus:SettingsAcceptanceFocus
     public let settings:SettingsAcceptanceState?
-    public let firstRun:FirstRunAcceptanceState?
     /// Context supplied by the host, not an OS query or a service grant.
     public let loginStateFromContext:String
 }

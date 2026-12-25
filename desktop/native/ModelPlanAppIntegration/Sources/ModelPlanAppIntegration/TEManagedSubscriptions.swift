@@ -40,15 +40,18 @@ import ModelPlanWire
     private let entry: ScopeConsentEntry
     private let editor: SettingsEditor
     private let focus: String?
+    /// #2976: the first-run page discloses the one path a press on "Allow reading" grants, so no second question follows.
+    private let firstRun: Bool
     private var pending: Pending?
     var refresh: (() -> Void)?
     var openOriginal: ((String) -> Void)?
     var checkForUpdates: (() -> Void)?
 
-    init(entry: ScopeConsentEntry, editor: SettingsEditor, focus: String?) {
+    init(entry: ScopeConsentEntry, editor: SettingsEditor, focus: String?, firstRun: Bool = false) {
         self.entry = entry
         self.editor = editor
         self.focus = focus
+        self.firstRun = firstRun
     }
 
     private var language: SettingsLanguage { editor.snapshot?.preferences.language ?? .fallback }
@@ -103,9 +106,17 @@ import ModelPlanWire
                         "本机的登录信息，用来查额度；位置见「读取路径与忘记权限…」")
         case (_, .runtimeRpc): return quotaSourceLabel("runtime", for: tool)
         case (_, .statusLine): return quotaSourceLabel("status", for: tool)
+        case (_, .apiKeyApi):
+            return text("The API key \(toolTitle(tool)) saved on this Mac", "\(toolTitle(tool)) 存在这台 Mac 上的 API 密钥")
         default: return text("See the native consent details for this tool’s reading locations",
                              "在原生授权说明里查看这家的读取位置")
         }
+    }
+
+    /// The place the consent names for a path that takes no saved sign-in; a sign-in is named by `localSource`.
+    private func askedLocation(_ scope: WireConsentScope?, tool: String) -> String? {
+        guard let scope, scope.route != .savedLoginApi else { return nil }
+        return localSource(tool, route: scope.route)
     }
 
     private func rows() -> [Row] {
@@ -128,9 +139,11 @@ import ModelPlanWire
             let accounts = byTool[toolID] ?? []
             let candidates: [SettingsSubscription?] = accounts.isEmpty ? [nil] : accounts.map { Optional($0) }
             let admitted = admittedScopes(toolID)
-            let mayRead = controller.isToolReading(toolID) || !admitted.isEmpty
+            // On the first-run page a tool whose local history is read, but whose quota is not, still waits for its consent.
+            let mayRead = firstRun ? controller.isQuotaReading(toolID) : controller.isToolReading(toolID) || !admitted.isEmpty
+            let asked = firstRun && !mayRead ? controller.quotaConsentScope(forTool: toolID) : nil
             let eligible = controller.deckQuotaSources(forTool: toolID)
-            let localLocation = eligible.isEmpty ? nil : eligible.map { quotaSourceLabel($0, for: toolID) }.joined(separator: " · ")
+            let localLocation = firstRun ? askedLocation(asked, tool: toolID) : eligible.isEmpty ? nil : eligible.map { quotaSourceLabel($0, for: toolID) }.joined(separator: " · ")
             return candidates.map { found in
                 let rowID = found?.id ?? toolID
                 let dismissalKey = found?.isUnstable == false ? rowID : toolID
@@ -139,14 +152,14 @@ import ModelPlanWire
                 let key = entry.readerKeys != nil && providers.contains(toolID)
                 let local = tool?.detected == true && tool?.routes.contains(where: Self.localQuotaRoutes.contains) == true
                 var routes: [String] = []
-                if local { routes.append("local") }
+                if local || asked != nil { routes.append("local") }
                 if key { routes.append("key") }
                 let status: String
                 let cause = found?.causeCode ?? ""
                 // #3001: a paused tool keeps the step of the cause its last read ended with.
                 let fixCause = cause == "never_read" ? found?.lastCauseCode ?? cause : cause
                 let readRoute = found?.readRoute
-                let source = readRoute.flatMap { Self.localQuotaRoutes.contains($0) ? $0 : nil } ??
+                let source = asked?.route ?? readRoute.flatMap { Self.localQuotaRoutes.contains($0) ? $0 : nil } ??
                     tool?.routes.first(where: Self.localQuotaRoutes.contains)
                 if tool?.block == .notSignedIn || ["login_expired", "not_signed_in", "http_401"].contains(fixCause) { status = "signed-out" }
                 // A paused row keeps its "failed" state, and with it "Try again" (#3001), whatever its last try said.
@@ -162,7 +175,7 @@ import ModelPlanWire
                 var actions: [String] = []
                 if found?.isUnstable == false && !declared { actions += ["move", "alias"] }
                 if controller.canMutate {
-                    if status == "waiting" && !mayRead && local { actions.append("allow") }
+                    if status == "waiting" && !mayRead && (firstRun ? asked != nil : local) { actions.append("allow") }
                     let foundKey = ReaderKeyProvider(rawValue: toolID).map { entry.readerKeys?.offersFoundKey($0) == true } ?? false
                     if key && (foundKey || !admitted.contains(where: { $0.route == .apiKeyApi }) || fixCause == "key_missing" || fixCause == "file_linked" || keyRefused) {
                         actions.append("key")
@@ -319,6 +332,11 @@ import ModelPlanWire
         case "restore":
             if row.hidden { setVisibility(true, row: row, window: window) }
             else { setDismissed(false, row: row, window: window) }
+        case "allow" where firstRun:
+            Task { [weak self] in
+                await controller.allowQuota(forTool: tool)
+                self?.refresh?()
+            }
         case "allow":
             let eligible = Set(controller.deckQuotaSources(forTool: tool))
             guard !eligible.isEmpty else { openOriginal?(tool); return }

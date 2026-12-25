@@ -8,25 +8,36 @@ import ModelPlanCommunityHost
 /// macOS 15 evidence, #690), so the first-run window is also ordered above other apps' windows.
 /// It does not take key focus from the front app.
 @MainActor protocol FirstRunFrontRaising: AnyObject { func raiseToFront() }
-/// Owner 11-12: a surface that can say its window was closed before Done (nothing was saved).
-@MainActor protocol FirstRunClosing: AnyObject { var onClosedBeforeDone: (@MainActor () -> Void)? { get set } }
+/// A surface that says when the user closed it.
+@MainActor protocol FirstRunClosing: AnyObject { var onClosed: (@MainActor () -> Void)? { get set } }
+/// A surface that can open on one tool's own consent.
+@MainActor protocol FirstRunFocusing: AnyObject { var focus: String? { get set } }
 
-@MainActor private final class ConnectionFirstRunSurface: SettingsWindowSurface, FirstRunFrontRaising, FirstRunClosing {
-    private let controller: SettingsFirstRunController
-    init(editor: SettingsEditor, scopeConsentEntry: ScopeConsentEntry?, learnMore: (@MainActor () -> Void)? = nil,
-         presence: FirstRunPresenceDetector? = nil) {
-        controller = SettingsFirstRunController(editor: editor, scopeConsentEntry: scopeConsentEntry)
-        controller.onLearnMore = learnMore
-        if let presence { controller.presence = presence }
+/// #2976: the one-page first run in its native window. A build without that page opens Settings › Subscriptions, where
+/// each tool has its own confirmed switch.
+@MainActor final class FirstRunWindowSurface: SettingsWindowSurface, FirstRunFrontRaising, FirstRunClosing, FirstRunFocusing {
+    private weak var host: SettingsWindowHost?
+    var onClosed: (@MainActor () -> Void)? { didSet { host?.onFirstRunClosed = onClosed } }
+    var focus: String?
+    init(host: SettingsWindowHost) { self.host = host }
+    func prepare() async { await host?.prepareFirstRun() }
+    func show(paneID: String?) {
+        guard let host, !host.showFirstRun(focus: focus) else { return }
+        let focus = focus
+        // Nothing of the page is on screen: the flow must not count Settings as an open first run.
+        Task { await host.present(paneID: "subscriptions", origin: .userInitiated, teSubscriptionsAllowed: false, subscriptionFocus: focus) }
+        onClosed?()
     }
-    var onClosedBeforeDone: (@MainActor () -> Void)? {
-        get { controller.onClosedBeforeDone }
-        set { controller.onClosedBeforeDone = newValue }
-    }
-    func prepare() async { await controller.prepare() }
-    func show(paneID: String?) { controller.showWindow(nil); controller.window?.makeKeyAndOrderFront(nil) }
-    func hide() { controller.suspend(); controller.window?.orderOut(nil) }
-    func raiseToFront() { controller.window?.orderFrontRegardless() }
+    func hide() { host?.closeFirstRun() }
+    func raiseToFront() { host?.firstRunWindow?.orderFrontRegardless() }
+}
+/// The per-tool Settings pane, for a composition that names no first-run surface.
+@MainActor private final class SettingsPaneSurface: SettingsWindowSurface {
+    private let showSettings: @MainActor (String?) async -> Void
+    init(_ showSettings: @escaping @MainActor (String?) async -> Void) { self.showSettings = showSettings }
+    func prepare() async {}
+    func show(paneID: String?) { Task { await showSettings("subscriptions") } }
+    func hide() {}
 }
 
 /// App composition retains this module over its existing editor. Construction has no backend/UI effects.
@@ -43,29 +54,23 @@ import ModelPlanCommunityHost
     /// FR-9-09: the launch's first presentation comes to the front. Later restores follow a wake
     /// or an engine restart and must not take focus from another app.
     private var presentedThisLaunch = false
-    /// Owner 11-12 (first run v1): the page is up now, and whether the user closed it before Done this launch
-    /// (nothing saved; the guide returns from the menu bar icon or on the next launch, not by itself).
+    /// The page is up now.
     public private(set) var isPresentingSetup = false
-    private var dismissedBeforeDone = false
-    /// Called when the user closes the page before Done.
+    /// Sleep or a lock took an open page away; the user did not close it, so it comes back.
+    private(set) var interrupted = false
+    /// Called when the user closes the page.
     public var onSetupClosed: (@MainActor () -> Void)?
+    /// #2976: awaited before the page is shown and before it counts as shown. False keeps it away.
+    var admit: @MainActor () async -> Bool = { true }
 
     public init(application: SettingsApplicationCoordinator, backend: (any SettingsConnectionAllowing)? = nil,
                 canPresent: @escaping @MainActor () -> Bool,
                 showSettings: @escaping @MainActor (String?) async -> Void,
-                activate: @escaping @MainActor () -> Void = {}, scopeConsentEntry: ScopeConsentEntry? = nil,
-                makeFirstRun: (@MainActor (SettingsEditor) -> any SettingsWindowSurface)? = nil,
-                makeFirstRunWithConsent: (@MainActor (SettingsEditor, ScopeConsentEntry) -> any SettingsWindowSurface)? = nil,
-                presence: FirstRunPresenceDetector? = nil) throws {
+                activate: @escaping @MainActor () -> Void = {},
+                makeFirstRun: (@MainActor (SettingsEditor) -> any SettingsWindowSurface)? = nil) throws {
         self.application = application; self.canPresent = canPresent; self.showSettings = showSettings
         self.activate = activate
-        self.makeFirstRun = { editor in
-            if let scopeConsentEntry, let makeFirstRunWithConsent { return makeFirstRunWithConsent(editor, scopeConsentEntry) }
-            if let makeFirstRun { return makeFirstRun(editor) }
-            // FR-9-11: "Learn more ›" opens Settings › Data & Privacy beside the first-run window.
-            return ConnectionFirstRunSurface(editor: editor, scopeConsentEntry: scopeConsentEntry,
-                                             learnMore: { Task { await showSettings("privacy") } }, presence: presence)
-        }
+        self.makeFirstRun = makeFirstRun ?? { _ in SettingsPaneSurface(showSettings) }
         let editor = application.editor
         navigation = editor.bindFirstRunPresentation({ [weak self] in Task { await self?.openFirstRun() } },
             about: { [weak self] in Task { await self?.perform(.about) } })
@@ -92,48 +97,43 @@ import ModelPlanCommunityHost
     }
     // Canonical consent observers update the connection controller, not subscription membership.
     // The retained Dock catalogue callback owns that context; full runtime facts use apply(...) explicitly.
+    /// Brings the page back when sleep or a lock took it away, and shows it when this profile never had it. A page that
+    /// the user closed stays closed.
     public func restoreFirstRunIfNeeded() async {
-        // The page is already up (it was shown at launch, before the reader was ready) or the user closed it:
-        // only restore canonical admission, never re-prepare the page over the user's choices.
-        if isPresentingSetup || dismissedBeforeDone {
-            await application.editor.connections.refresh(); return
-        }
+        if isPresentingSetup { await application.editor.connections.refresh(); return }
         generation &+= 1; let token = generation
         guard !disposed, !Task.isCancelled else { return }
         await application.reload()
         guard !disposed, generation == token, !Task.isCancelled else { return }
         // Restore canonical admission even when onboarding is complete or no window may be shown.
         await application.editor.connections.refresh()
-        guard !disposed, generation == token, !Task.isCancelled,
-              application.editor.snapshot?.preferences.onboarding.completed == false else { return }
+        guard !disposed, generation == token, !Task.isCancelled else { return }
+        if presentedThisLaunch { await recordShown() }
+        guard interrupted || (!presentedThisLaunch && !wasShown), generation == token else { return }
         await showFirstRun(token: token, activating: !presentedThisLaunch, inspect: false)
     }
-    /// Owner 11-12 (E1): the first-run page comes up at launch from the local "setup not finished" mark, without
-    /// waiting for the reader. The reader's answers fill it in afterwards.
+    /// The invitation of the first launch. A profile that has seen it does not get it again.
     public func presentSetupAtLaunch() async {
         guard !disposed, !isPresentingSetup else { return }
         generation &+= 1; let token = generation
         guard eligible(token) else { return }
         await application.reload()
-        guard eligible(token), application.editor.snapshot?.preferences.onboarding.completed == false else { return }
+        guard eligible(token), !wasShown else { return }
         await showFirstRun(token: token, activating: true, inspect: false)
     }
-    /// The menu bar icon and a second launch bring the page back (E6).
-    public func reopenSetup() async {
-        dismissedBeforeDone = false
-        if isPresentingSetup, let surface {
-            activate(); surface.show(paneID: nil); (surface as? FirstRunFrontRaising)?.raiseToFront(); return
-        }
-        await openFirstRun()
-    }
-    public func openFirstRun() async { dismissedBeforeDone = false; await route(.allowUsage, forceFirstRun: true) }
+    /// The menu bar icon and a second launch bring the page to the front.
+    public func reopenSetup() async { await openFirstRun() }
+    /// The consent page on the user's own press: from an empty Deck, Glance or widget, or from Settings. With a tool it
+    /// opens on that tool's own consent.
+    public func openFirstRun(tool: String? = nil) async { await route(.allowUsage, forceFirstRun: true, tool: tool) }
+    private var wasShown: Bool { application.editor.snapshot?.preferences.onboarding.completed != false }
     public func openSettings() async { await route(nil) }
     public func perform(_ destination: CommunityConnectionDestination) async { await route(destination) }
     public func action(for step: CommunityConnectionNextStep) -> @MainActor () -> Void {
         { [weak self] in Task { await self?.perform(step.destination) } }
     }
     private func route(_ destination: CommunityConnectionDestination?, forceFirstRun: Bool = false,
-                       userInitiated: Bool = true) async {
+                       tool: String? = nil) async {
         generation &+= 1; let token = generation
         guard eligible(token) else { return }
         await application.reload()
@@ -145,31 +145,44 @@ import ModelPlanCommunityHost
             await showSettings(destination == .about ? "about" : destination == nil ? nil : "subscriptions")
             return
         }
-        await showFirstRun(token: token, activating: userInitiated, inspect: true)
+        await showFirstRun(token: token, activating: true, inspect: true, tool: tool)
     }
-    private func showFirstRun(token: UInt64, activating: Bool, inspect: Bool) async {
+    private func showFirstRun(token: UInt64, activating: Bool, inspect: Bool, tool: String? = nil) async {
+        guard await admit(), eligible(token) else { return }
         // Presence/preview only; the injected backend owns canonical gate restoration.
         if inspect { await application.editor.connections.refresh() }
         guard eligible(token) else { return }
         if surface == nil { surface = makeFirstRun(application.editor) }
         guard let surface, eligible(token) else { return }
-        (surface as? FirstRunClosing)?.onClosedBeforeDone = { [weak self] in
-            guard let self else { return }
-            self.isPresentingSetup = false; self.dismissedBeforeDone = true; self.onSetupClosed?()
+        (surface as? FirstRunClosing)?.onClosed = { [weak self] in
+            guard let self, self.isPresentingSetup else { return }
+            self.isPresentingSetup = false; self.onSetupClosed?()
         }
+        (surface as? FirstRunFocusing)?.focus = tool
         await surface.prepare()
         guard eligible(token) else { return }
         if activating { activate() }
         guard eligible(token) else { return }
-        presentedThisLaunch = true; isPresentingSetup = true
+        presentedThisLaunch = true; isPresentingSetup = true; interrupted = false
         surface.show(paneID: nil)
         if activating { (surface as? FirstRunFrontRaising)?.raiseToFront() }
+        await recordShown()
+    }
+    /// Saved while the page is up, so that quitting without closing it does not bring the invitation back. A save that
+    /// failed is tried again on the next restore; the page itself is not shown twice in one launch.
+    private func recordShown() async {
+        guard !disposed, !wasShown else { return }
+        if (try? await application.editor.recordFirstRunShown()) != nil { return }
+        await application.reload()
+        guard !disposed, !wasShown else { return }
+        _ = try? await application.editor.recordFirstRunShown()
     }
     private func eligible(_ token: UInt64) -> Bool { !disposed && generation == token && canPresent() && !disposed && generation == token }
     public func requireBackend() throws {
         guard application.editor.connections.hasAllowanceBackend else { throw CommunityConnectionWiringError.backendMissing }
     }
     public func suspend() {
+        if isPresentingSetup { interrupted = true }
         generation &+= 1; isPresentingSetup = false; application.editor.connections.suspend(); surface?.hide()
     }
     public func dispose() {

@@ -54,16 +54,13 @@ import ModelPlanWire
          (store, "opencodego", "saved_login_api", state, detected, false)]
     }
 
-    func testTheToolSwitchAndFirstRunDoneNeverAllowTheStoreWithoutItsOwnTick() throws {
+    func testTheStorePathIsASeparateOptInOfTheTool() throws {
         let controller = controller()
         controller.receiveAcceptedFacts(try facts(paths(store: "unset")))
         let tool = try XCTUnwrap(controller.firstRunTools.first { $0.tool == "opencodego" })
         XCTAssertFalse(tool.scopes.contains(store), "the store path is a separate opt-in, not one of the tool's paths")
-        XCTAssertEqual(controller.firstRunOptIn(forTool: "opencodego")?.scope, store, "first run asks for it with its own tick")
-        XCTAssertFalse(controller.isFirstRunOptInChosen(store), "off until ticked")
-        XCTAssertFalse(controller.firstRunChoiceIntent()?.allowIDs.contains(store) ?? false)
-        controller.chooseFirstRunOptIn(store, chosen: true)
-        XCTAssertTrue(controller.firstRunChoiceIntent()?.allowIDs.contains(store) ?? false, "the tick allows it")
+        XCTAssertEqual(controller.firstRunOptIn(forTool: "opencodego")?.scope, store, "it is asked for on its own")
+        XCTAssertNotEqual(controller.quotaConsentScope(forTool: "opencodego")?.scope, store, "the first-run page never stands for it unasked")
     }
 
     func testNotOfferedWhenOpenCodeHasNoStoredKey() throws {
@@ -142,16 +139,13 @@ import ModelPlanWire
         XCTAssertFalse(on.intent.allowIDs.contains(store), "the tool switch never allows the separate opt-in")
     }
 
-    /// macrevb-1388-4: a refused store path is not presented again when first run is reopened, and Done leaves it refused.
-    func testARefusedStorePathIsNotOfferedAgainInFirstRun() throws {
+    /// macrevb-1388-4: a refused store path is not presented again.
+    func testARefusedStorePathIsNotOfferedAgain() throws {
         let controller = controller()
         controller.receiveAcceptedFacts(try facts(paths(store: "denied")))
         controller.receiveAcceptedRows(try keyMissingRows())
-        XCTAssertNil(controller.firstRunOptIn(forTool: "opencodego"), "first run does not present a refused path again")
+        XCTAssertNil(controller.firstRunOptIn(forTool: "opencodego"), "a refused path is not presented again")
         XCTAssertNil(controller.openCodeStoredKeyOffer(forTool: "opencodego"), "nor does Settings")
-        let intent = controller.firstRunChoiceIntent()
-        XCTAssertFalse(intent?.allowIDs.contains(store) ?? false)
-        XCTAssertFalse(intent?.denyIDs.contains(store) ?? false, "already refused: nothing to send")
     }
 
     private func views(_ root: NSView) -> [NSView] { [root] + root.subviews.flatMap { views($0) } }

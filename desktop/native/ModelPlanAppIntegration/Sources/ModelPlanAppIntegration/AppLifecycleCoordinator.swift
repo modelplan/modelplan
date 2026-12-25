@@ -84,8 +84,9 @@ extension AppLifecycleState {
     )
     var onStateChange: ((AppLifecycleState, AppLifecycleState) -> Void)?
     var onClockChange: (() -> Void)?
-    /// Awaited before every engine start: what the engine must know ahead of its first automatic read.
-    var beforeStart: (@MainActor () async -> Void)?
+    /// Awaited before every engine start: what the engine must know ahead of its first automatic read. False means that the
+    /// engine may not start (#2976); the launch then shows as failed and a retry asks again.
+    var beforeStart: (@MainActor () async -> Bool)?
 
     init(store: EngineStore, client: any EngineClient) {
         self.store = store
@@ -174,8 +175,14 @@ extension AppLifecycleState {
                 }
                 if let beforeStart = self.beforeStart {
                     let revision = self.intentRevision
-                    await beforeStart()
+                    let admitted = await beforeStart()
                     guard revision == self.intentRevision else { continue }
+                    guard admitted else {
+                        self.engineRequested = true
+                        self.startFailed = true
+                        self.apply(self.store.snapshot)
+                        continue
+                    }
                 }
                 self.engineRequested = true
                 self.startFailed = false

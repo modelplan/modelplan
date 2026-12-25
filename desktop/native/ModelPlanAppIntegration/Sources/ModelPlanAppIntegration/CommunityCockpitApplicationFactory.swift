@@ -194,8 +194,9 @@ import ModelPlanTEWindowLayout
                 owner.startPrewarm(applied: { [weak application] in application?.composition.latestSettings })
             }
         }
+        application.firstRunConsentGate = .engine(executable: configuration.executableURL, environment: configuration.allowedEnvironment)
         if owner.usesTE && makeSettingsSurface == nil {
-            application.settingsHost.makeTEWindow = { [weak owner] in
+            application.settingsHost.makeTEWindow = { [weak owner] kind in
                 guard let owner else { return nil }
                 owner.prepare()
                 await owner.awaitPreparedBundle()
@@ -205,7 +206,7 @@ import ModelPlanTEWindowLayout
                     return nil
                 }
                 SettingsFramePreview.configureTypography()
-                return TEAuxiliaryPanel(bundle: bundle, surface: surface)
+                return TEAuxiliaryPanel(bundle: bundle, surface: surface, kind: kind)
             }
         }
         owner.checkTEUpdates = { [weak application] in application?.updateService?.checkNow() }
@@ -707,6 +708,12 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         case .glanceDismiss: route?(.glanceDismiss)
         // macrevb-1756-1: the Deck opens on this tool's consent disclosure, whatever it showed before, where the grant works.
         case .glanceConsent(let tool):
+            // #2976: with the official page the consent has its own window. The Deck would only lead there.
+            if owner?.usesTE == true, owner?.verifiedBundle?.edition == "official", let consent = owner?.settingsRow {
+                route?(.glanceDismiss)
+                consent(tool)
+                return
+            }
             coordinator?.requestConsentReview(tool)
             route?(.menuOpenDeck)
         case .retryReadings: owner?.retryReadings?()

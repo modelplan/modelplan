@@ -293,3 +293,23 @@ test('P2-44 the key that has keyboard focus shows a ring, and a mouse press leav
   await push(page, base('en', 'night', { subscriptionTools: two() }));
   expect(await ring(key)).toBe('none');
 });
+
+test('#2976 the page opens once on the tool an empty Deck, Glance or widget named', async ({ page }) => {
+  const state = base('en', 'night', { subscriptionTools: two(), subscriptionFocus: 'claude' });
+  await open(page, state);
+  await expect(page.locator('[data-first-consent]')).toHaveAttribute('data-first-consent', 'claude');
+  // Opening it is not consent.
+  expect(await sent(page)).toEqual([]);
+  await page.keyboard.press('Escape');
+  // The host repeats the focus in every snapshot; the consent the user left stays closed.
+  await push(page, { ...state, contrast: true });
+  await expect(page.locator('[data-first-consent]')).toHaveCount(0);
+  await push(page, { ...state, subscriptionFocus: 'codex' });
+  await expect(page.locator('[data-first-consent]')).toHaveAttribute('data-first-consent', 'codex');
+});
+
+test('#2976 a named tool that does not wait for consent opens no consent', async ({ page }) => {
+  await open(page, base('en', 'night', { subscriptionTools: tools(), subscriptionFocus: 'codex' }));
+  await expect(page.locator('[data-first-row=codex]')).toBeVisible();
+  await expect(page.locator('[data-first-consent]')).toHaveCount(0);
+});

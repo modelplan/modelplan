@@ -114,7 +114,7 @@ extension G1SettingsJourneys {
     /// The Settings window with the content of the TE build (`SettingsStructure.te`). `entry` returns before the factory
     /// installs `makeTEWindow`, and without it the window shows the other structure whatever the skin is.
     private func teSettings(_ app: EngineDockMenuApplication, pane: String) async throws -> NSWindow {
-        app.settingsHost.makeTEWindow = { nil }
+        app.settingsHost.makeTEWindow = { _ in nil }
         let window = try await settings(app, pane: pane)
         let controller = try XCTUnwrap(window.windowController as? SettingsWindowController)
         XCTAssertTrue(controller.usesTESettingsContent, "\(pane) shows the TE Settings content")

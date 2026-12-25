@@ -41,7 +41,6 @@ import ModelPlanWire
             makeClient: { _, target in WP15Engine(store: target, rows: snapshot) }, makeSettingsSurface: { _ in WP15NoWindowSurface() },
             isolatedResetNotificationLedger: profile.appendingPathComponent("reset-notifications.json"), activateSettings: {})
         app.makeFirstRunSurface = { _ in WP15NoWindowSurface() }
-        app.makeFirstRunSurfaceWithConsent = { _, _ in WP15NoWindowSurface() }
         addTeardownBlock { @MainActor in await app.stopLifecycle(); app.composition.dock.close() }
         app.composition.dock.dockView.appearance = appearance
         await app.prepare()

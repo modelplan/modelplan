@@ -98,7 +98,6 @@ private actor D56SyntheticEngine: EngineClient {
             makeClient: { _, store in D56SyntheticEngine(store: store, rows: fixture) },
             makeSettingsSurface: { _ in surface }, activateSettings: {})
         app.makeFirstRunSurface = { _ in surface }
-        app.makeFirstRunSurfaceWithConsent = { _, _ in surface }
         if let registrar { app.shortcutRegistrar = registrar }
         // Short hold keeps the journey quick; the fade durations stay the shipped ones.
         app.spotlight.timing.hold = 0.5

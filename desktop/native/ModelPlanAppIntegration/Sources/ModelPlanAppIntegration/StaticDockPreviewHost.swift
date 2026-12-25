@@ -331,6 +331,8 @@ struct DockHelpInteraction: Equatable {
         }
     }
     public var showSettings: (() -> Void)?
+    /// #2976: where the empty widget leads: the consent page while a tool waits, otherwise Settings.
+    public var showConsent: (() -> Void)?
     /// Widget context menu "Reset Position"; the app host supplies it.
     public var resetPosition: (() -> Void)?
     var openCardSourceURL: (URL) -> Void = { _ = NSWorkspace.shared.open($0) }
@@ -1447,10 +1449,10 @@ struct DockHelpInteraction: Equatable {
         }
         view.onEmptyAction = { [weak self, weak view] in
             guard let self, let view, self.permitted, !self.retired, !self.rendering,
-                  view.emptyStationRectForChecks != nil, let showSettings = self.showSettings else { return false }
-            // G3-136: a click (or press) also says why there is no data, next to the ring, while Settings opens.
+                  view.emptyStationRectForChecks != nil, let open = self.showConsent ?? self.showSettings else { return false }
+            // G3-136: a click (or press) also says why there is no data, next to the ring, while the window opens.
             if self.interactionView === view { self.showEmptyCard() }
-            showSettings(); return true
+            open(); return true
         }
         view.onEmptyHover = { [weak self, weak view] over in
             guard let self, let view, self.interactionView === view else { return }
@@ -3466,7 +3468,8 @@ struct DockHelpInteraction: Equatable {
         card.onOpenURL = nil
         card.onEnter = { [weak self] id, _ in
             guard let self, id == Self.emptyCardID, self.cardID == Self.emptyCardID, self.cardGeneration == token else { return }
-            self.dismissCard(); self.openSettings()
+            self.dismissCard()
+            if let showConsent = self.showConsent { showConsent() } else { self.openSettings() }
         }
         card.onDismiss = { [weak self] in
             guard let self, self.cardGeneration == token else { return }
@@ -3837,7 +3840,7 @@ struct DockHelpInteraction: Equatable {
         overflowTray.dispose(); overflowPanel?.orderOut(nil); overflowPanel = nil
         collapseGhost.stop(); orderOutDockPanel(); cardShadow?.detach(); cardPanel?.orderOut(nil); panel = nil; cardPanel = nil; detachedShadow = nil; cardShadow = nil
         reportVisibility(false); visibilityChanged = nil
-        showConsole = nil; showSettings = nil; requestAutoCollapse=nil; catalogueChanged = nil; commitPlacement = nil; commitDisplayPlacement = nil; commitFloatingPlacement = nil; displayChoicesChanged = nil
+        showConsole = nil; showSettings = nil; showConsent = nil; requestAutoCollapse=nil; catalogueChanged = nil; commitPlacement = nil; commitDisplayPlacement = nil; commitFloatingPlacement = nil; displayChoicesChanged = nil
     }
 }
 

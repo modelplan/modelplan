@@ -79,7 +79,7 @@ extension G1SettingsJourneys {
 
     /// The TE Settings window, as the TE build presents it (`SettingsStructure.te`).
     private func teSettings(_ app: EngineDockMenuApplication, pane: String, _ variant: CaptureVariant) async throws -> NSWindow {
-        app.settingsHost.makeTEWindow = { nil }
+        app.settingsHost.makeTEWindow = { _ in nil }
         let window = try await settings(app, pane: pane)
         window.appearance = NSAppearance(named: variant.appearanceName)
         window.center()

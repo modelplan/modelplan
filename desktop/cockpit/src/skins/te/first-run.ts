@@ -32,6 +32,8 @@ const waiting = (tool: Tool) => tool.actions.includes('allow');
 export function firstRunPanel(post: (message: string) => void) {
   /** The one tool whose consent is open; empty on the list. */
   let asking = '';
+  /** The tool the host last opened the page for. A later snapshot repeats it; it opens the consent once. */
+  let taken = '';
   let listed: readonly Tool[] = [];
   const send = (key: string, value: string) => post(JSON.stringify({ action: 'manage', key, value }));
   const fill = (text: string, vars: Record<string, string | number>) =>
@@ -129,6 +131,7 @@ export function firstRunPanel(post: (message: string) => void) {
     render(state: TESubscriptionSnapshot, locale: Locale) {
       const words = teFirstRunWords[locale];
       const tools = state.subscriptionTools ?? [];
+      if (state.subscriptionFocus && state.subscriptionFocus !== taken) asking = taken = state.subscriptionFocus;
       const tool = firstRunFound(tools).find(item => item.id === asking && waiting(item));
       // A consent the host no longer asks for is closed, so it cannot come back on a later snapshot.
       if (!tool) asking = '';

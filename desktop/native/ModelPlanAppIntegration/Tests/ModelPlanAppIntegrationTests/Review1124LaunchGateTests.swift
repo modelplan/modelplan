@@ -77,7 +77,6 @@ private actor CountingEngine: EngineClient {
             makeSettingsSurface: { _ in surface }, activateSettings: {})
         engine = try XCTUnwrap(made)
         app.makeFirstRunSurface = { _ in ReviewNoWindowSurface() }
-        app.makeFirstRunSurfaceWithConsent = { _, _ in ReviewNoWindowSurface() }
         addTeardownBlock { @MainActor in await app.stopLifecycle(); await app.composition.stop() }
         return app
     }
