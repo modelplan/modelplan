@@ -1888,9 +1888,9 @@
       "kimi"
     ],
     "ours": {
-      "path": "cli/internal/quota/refresh_rhythm.go",
+      "path": "cli/internal/quota/refresh_schedule.go",
       "symbol": "rhythmInterval",
-      "covers": "the wait after a successful read from the newest of agent activity, a moved number and a look; deadline in rhythm.go adds a wake and a passed reset"
+      "covers": "the wait after a successful read from the newest of agent activity, a moved number and a look; readerState.deadline adds a wake and a passed reset"
     },
     "guards": [
       "TestReadRhythm",

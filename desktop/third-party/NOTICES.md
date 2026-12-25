@@ -3654,7 +3654,7 @@ Licence: `Apache-2.0`.
 
 Copyright (c) 2026 qunqin24
 
-Used in: Read rhythm of the saved-login readers: Swift-to-Go adaptation of AdaptiveRefresh.swift interval(for:isWatched:now:); ModelPlan modifications are stated in the file header; Upstream third-party notices preserved as provenance; no Pulse icons or other components are included.
+Used in: Read rhythm of the saved-login readers: Swift-to-Go adaptation of AdaptiveRefresh.swift interval(for:isWatched:now:); ModelPlan modifications are stated above the function; Upstream third-party notices preserved as provenance; no Pulse icons or other components are included.
 
 Source: https://github.com/qunqin24/Pulse/tree/7e248229aee22cab3c9c4001916b6afa43c53b77
 
