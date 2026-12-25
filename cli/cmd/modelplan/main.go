@@ -271,7 +271,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	force := fs.Bool("force", false, "sync: ignore the 10-minute check interval")
 	background := fs.Bool("background", false, "sync: detach and return immediately")
 	quiet := fs.Bool("quiet", false, "sync: print nothing on success")
-	scheduled := fs.Bool("scheduled", false, "sync/connections refresh: scheduled background refresh")
+	scheduled := fs.Bool("scheduled", false, "sync/connections/quota --refresh-account: scheduled background refresh")
 	harness := fs.String("harness", "claude-code", "statusline: which harness feeds stdin")
 	modelFlag := fs.String("model", "", "statusline: model id when stdin has none")
 	effortFlag := fs.String("effort", "", "statusline: current effort when the harness knows it")
@@ -507,7 +507,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			refreshed = &quota.AccountRefresh{Source: "codex", Status: "not_allowed"}
 			if consent.Allowed("codex", consent.Runtime) {
 				home, _ := os.UserHomeDir()
-				refreshed = quota.RefreshAccountNowDiscover(context.Background(), st.Dir, home, time.Now())
+				ctx := context.Background()
+				if *scheduled {
+					ctx = quota.WithScheduledRefresh(ctx) // #3001: a paused Codex stays paused
+				}
+				refreshed = quota.RefreshAccountNowDiscover(ctx, st.Dir, home, time.Now())
 				if *quiet {
 					return 0
 				}
@@ -1375,7 +1379,7 @@ func spendHook(stdout io.Writer, style render.Style, st *store.Store, harness, s
 func refreshAccountLater(st *store.Store) {
 	now := time.Now()
 	if consent.Allowed("codex", consent.Runtime) && quota.AccountDue(st.Dir, now) {
-		_ = startDetached("quota", "--refresh-account", "--quiet")
+		_ = startDetached("quota", "--refresh-account", "--quiet", "--scheduled")
 	}
 	refreshCodexBarLater(st, now)
 }

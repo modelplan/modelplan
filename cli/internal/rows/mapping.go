@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 package rows
 
+import "strings"
+
 // Outcome is one entry in the closed normative reason table.
 type Outcome struct {
 	State  State
@@ -19,7 +21,7 @@ var outcomes = map[Code]Outcome{
 	CodeStaleReading:                   {State: StateStale, Code: CodeStaleReading, Action: ActionRefresh, Text: Text{EN: "A retained reading is shown", ZH: "正在显示保留的旧读数"}},
 	CodeObservationTimeUnknown:         {State: StateStale, Code: CodeObservationTimeUnknown, Action: ActionRefresh, Text: Text{EN: "The reading time is unknown", ZH: "读取时间未知"}},
 	CodeNotReadYet:                     {State: StatePending, Code: CodeNotReadYet, Action: ActionNone, Text: Text{EN: "Waiting for the first reading", ZH: "等待首次读取"}},
-	CodeNeverRead:                      {State: StateOff, Code: CodeNeverRead, Action: ActionRefresh, Text: Text{EN: "Never read successfully. No subscription any more? Switch it off.", ZH: "从未读取成功。订阅已经停了？可以关掉。"}},
+	CodeNeverRead:                      {State: StateOff, Code: CodeNeverRead, Action: ActionRefresh, Text: Text{EN: "Never read successfully; automatic reading is paused. No subscription any more?", ZH: "从未读取成功，已暂停自动读取。订阅已经停了？"}},
 	CodeReaderBusy:                     {State: StatePending, Code: CodeReaderBusy, Action: ActionNone, Text: Text{EN: "A reading is already in progress", ZH: "读取正在进行"}},
 	CodeConsentChanged:                 {State: StatePending, Code: CodeConsentChanged, Action: ActionNone, Text: Text{EN: "Consent changed during the read", ZH: "读取期间授权已更改"}},
 	CodeNoManualReading:                {State: StatePending, Code: CodeNoManualReading, Action: ActionNone, Text: Text{EN: "No manual reading has been entered", ZH: "尚未填写手动读数"}},
@@ -95,6 +97,38 @@ func reasonForTool(tool string, outcome Outcome) Reason {
 		text = Text{EN: "Keychain access needed", ZH: "需要允许读取钥匙串"}
 	}
 	return Reason{Code: outcome.Code, Text: text}
+}
+
+// unexplainedCauses do not say why the read failed, so only they leave room to ask whether the
+// subscription has ended (#3001). "" is a paused row with no failed read to name.
+var unexplainedCauses = map[Code]bool{"": true, CodeOther: true, CodeClosed: true, CodeRPCError: true,
+	CodeHTTP403: true, CodeParseError: true, CodeNoUsageWindows: true}
+
+// neverReadReason is the line of a paused row: that reading has stopped, and how the last try ended in
+// the words that cause has on any other row.
+func neverReadReason(tool string, cause Code) Reason {
+	en, zh := "Never read successfully; automatic reading is paused.", "从未读取成功，已暂停自动读取。"
+	if cause != "" {
+		said := reasonForTool(tool, Describe(cause)).Text
+		// A paused tool does not retry, so a cause that promises it drops the promise.
+		en += " Last try: " + midSentence(strings.TrimSuffix(said.EN, "; it will retry on its own")) + "."
+		zh += "上次尝试：" + strings.TrimSuffix(said.ZH, "，稍后自动重试") + "。"
+	}
+	if unexplainedCauses[cause] {
+		en += " No subscription any more?"
+		zh += "订阅已经停了？"
+	}
+	return Reason{Code: CodeNeverRead, Text: Text{EN: en, ZH: zh}, LastCause: cause}
+}
+
+// midSentence lowercases a cause's first word when it is no name ("Not signed in", not "Node.js").
+func midSentence(s string) string {
+	for _, word := range []string{"A ", "Add ", "Allow ", "An ", "No ", "Not ", "Privacy ", "Reader ", "Reading ", "Separate ", "Team ", "The ", "This ", "Update "} {
+		if strings.HasPrefix(s, word) {
+			return strings.ToLower(s[:1]) + s[1:]
+		}
+	}
+	return s
 }
 
 func establishedZaiOutcome(outcome Outcome) Outcome {
