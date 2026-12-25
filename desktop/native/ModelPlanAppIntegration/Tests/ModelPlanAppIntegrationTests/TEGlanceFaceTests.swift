@@ -138,6 +138,7 @@ import XCTest
             ("nine", try shows("rows-9-plus").0),
             ("dense-kept", try shows("kept-dense-old").0),
             ("no-reading", try shows("failed-cause-texts").0),
+            ("causes", try glance("causes").0),
             ("long-name", try edited(shows("long-name").0) { rows in
                 rows[0]["name"] = text("Claude Code of the research group", "研究小组共用的 Claude Code 订阅")
             }),
@@ -673,11 +674,28 @@ import XCTest
         XCTAssertEqual(try actions("empty"), [.addSubscription])
         XCTAssertEqual(try actions("waiting"), try Self.glance("waiting").0.rows.map { .reviewConsent(tool: $0.rowId) })
         XCTAssertEqual(try actions("loading"), [])
-        // The Deck has no place for a subscription without a reading: nothing to open, and nothing says so.
-        let causes = try Self.glance("causes").0
-        XCTAssertEqual(try actions("causes"), causes.rows.map { _ in nil })
-        XCTAssertEqual([causes.note.en, causes.note.zh], ["", ""])
-        XCTAssertFalse(causes.rows.contains { $0.spoken.en.contains("opens") })
+        XCTAssertEqual(try Self.glance("causes").0.note.en, "")
+    }
+
+    /// `failed-no-valid-reading-must-act`: "Row opens the Deck on that subscription".
+    func testARowWithoutAReadingOpensItsSubscriptionAndHasTheArrow() throws {
+        let (surface, now) = try Self.glance("causes")
+        XCTAssertEqual(surface.rows.count, 4)
+        for chinese in [true, false] {
+            let face = TEGlanceFace(surface: surface, now: now, chinese: chinese, dark: true, zaiMarkEnabled: true, panelWord: "")
+            let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "causes-arrow")
+            for (index, row) in surface.rows.enumerated() {
+                XCTAssertFalse(row.memberId.isEmpty, row.name.en)
+                XCTAssertEqual(face.elements[index].action, .route(.glanceOpenMember(row.memberId)), row.name.en)
+                XCTAssertTrue(face.elements[index].spoken.hasSuffix(chinese ? "按回车打开完整面板并选中" : "Return opens the Deck on it"), row.name.en)
+                let name = try XCTUnwrap(drawn.lines.first { $0.text == (chinese ? row.name.zh : row.name.en) && $0.frame.minY < 232 })
+                // The tip of the arrow, 4.8 points above the baseline of the name.
+                let tip = stride(from: name.frame.maxX + 4, through: name.frame.maxX + 9, by: 0.5).map { x in
+                    (0...12).map { red(drawn, x, 41 + CGFloat(index) * 48 + 6 + CGFloat($0)) }.max() ?? 0
+                }
+                XCTAssertGreaterThan(tip.max() ?? 0, 90, "\(row.name.en) has no arrow")
+            }
+        }
     }
 
     // MARK: The conclusion
@@ -750,14 +768,14 @@ import XCTest
 
     func testAnUnreadableSubscriptionSaysItsCauseInFullAndWhenItWasLastRead() throws {
         let (surface, now) = try Self.glance("causes")
-        let causes: [(String, String)] = [("No permission to read", "没有读取权限"), ("Sign-in expired", "登录过期"),
-                                          ("Keychain access needed", "需要钥匙串访问权限"), ("Sign-in expired", "登录过期")]
+        let causes: [(String, String, String)] = [("No permission to read", "没有读取权限", "12/11"), ("Sign-in expired", "登录过期", "12/12"),
+                                                  ("Keychain access needed", "需要钥匙串访问权限", "12/10"), ("Sign-in expired", "登录过期", "12/12")]
         XCTAssertEqual(surface.rows.map(\.value.en), causes.map(\.0))
         for chinese in [true, false] {
             let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "causes")
             for (index, cause) in causes.enumerated() {
                 let row = drawn.lines.filter { $0.frame.minX >= 150 && $0.frame.minY > 40 + CGFloat(index) * 48 && $0.frame.maxY < 88 + CGFloat(index) * 48 }
-                XCTAssertEqual(row.map(\.text), ["?", chinese ? cause.1 : cause.0, chinese ? "上次成功 12/12" : "last ok 12/12"])
+                XCTAssertEqual(row.map(\.text), ["?", chinese ? cause.1 : cause.0, (chinese ? "上次成功 " : "last ok ") + cause.2])
                 XCTAssertFalse(row.contains(where: \.cut), cause.0)
             }
         }
