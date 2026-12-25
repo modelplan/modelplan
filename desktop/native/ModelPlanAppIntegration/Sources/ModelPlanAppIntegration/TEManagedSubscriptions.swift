@@ -12,6 +12,7 @@ import ModelPlanWire
         let metered: Bool
         let attached: Bool, detected: Bool, dismissed: Bool, hidden: Bool, canChangeVisibility: Bool, isDeclared: Bool, keyRefused: Bool
         let routes: [String], actions: [String], routeFacts: [String]
+        let notice: String?
         var panelID: String {
             guard isDeclared else { return id }
             // A declared member can contain a percent-encoded user key. Only the
@@ -28,6 +29,7 @@ import ModelPlanWire
             if let activeRoute { result["activeRoute"] = activeRoute }
             if let localLocation { result["localLocation"] = localLocation }
             if keyRefused { result["keyRefused"] = true }
+            if let notice { result["notice"] = notice }
             if detected && !attached { result["detected"] = true }
             // Only hiddenIDs stops reading. A connected row that is merely dismissed must not claim to be paused.
             if dismissed && attached && !hidden { result["hidden"] = false }
@@ -199,6 +201,7 @@ import ModelPlanWire
                 let activeRoute = readRoute == .apiKeyApi ? "key" : source == nil ? nil : "local"
                 let alias = editor.snapshot?.preferences.subscriptionSettings[rowID]?.alias
                 let name = alias.flatMap { $0.isEmpty ? nil : $0 } ?? found?.name.value(language) ?? toolTitle(toolID)
+                let notice: String? = actions.contains("retry") ? controller.retryNotice(tool: toolID)?.short.value(language) : nil
                 return Row(id: rowID, tool: toolID, dismissalKey: dismissalKey, name: String(name.prefix(128)),
                            plan: String((found?.plan ?? "").prefix(128)),
                            status: status, location: declared ? text("Manual reading", "手动填写") : localSource(toolID, route: source),
@@ -206,7 +209,8 @@ import ModelPlanWire
                            age: observed.map { CommunityObservationAge.cardText(observedAt: $0, now: Date(), english: language == .english) } ?? "",
                            reason: cause.isEmpty && tool?.block == .notSignedIn ? "not_signed_in" : cause, reasonLabel: label, activeRoute: activeRoute, localLocation: localLocation, metered: found?.payAsYouGo == true,
                            attached: attached, detected: tool?.detected == true, dismissed: isDismissed, hidden: isHidden, canChangeVisibility: canChangeVisibility,
-                           isDeclared: declared, keyRefused: keyRefused, routes: routes, actions: actions, routeFacts: (controller.facts?.readerRoutes ?? []).filter { $0.scope.hasPrefix(toolID + ".") }.map { SettingsScopeConsentView.routeDiagnosticLine($0).value(language) })
+                           isDeclared: declared, keyRefused: keyRefused, routes: routes, actions: actions, routeFacts: (controller.facts?.readerRoutes ?? []).filter { $0.scope.hasPrefix(toolID + ".") }.map { SettingsScopeConsentView.routeDiagnosticLine($0).value(language) },
+                           notice: notice)
             }
         }.enumerated().sorted {
             let lhs = rank[$0.element.id, default: .max]

@@ -1141,7 +1141,7 @@ struct StatusNoticePresentation {
             }
         }
         // D87 slice 6: a row's "Retry" asks the engine for one foreground refresh, the same request as the menu's.
-        scopeConsentEntry.view.rowActions.retry = { [weak self] _ in Task { await self?.composition.refresh() } }
+        scopeConsentEntry.view.rowActions.retry = { [weak self] tool in self?.retryReading(tool) }
         context.loginServiceObserved = true
         context.notificationServiceObserved = true
         context.capabilities.diagnosticsExportAvailable = exportDiagnostics != nil
@@ -1202,7 +1202,7 @@ struct StatusNoticePresentation {
                 self?.scopeConsentEntry.controller.setFirstRunEngineFailed(false)
                 self?.lifecycleCoordinator?.retryPending()
             }
-            controller.onRetryTool = { [weak self] _ in self?.refreshRows() }
+            controller.onRetryTool = { [weak self] tool in self?.retryReading(tool) }
             if setupScanObserver == nil {
                 setupScanObserver = controller.observe { [weak self] in
                     guard let self, self.setupActive, self.scopeConsentEntry.controller.firstRunScanSettled else { return }
@@ -2715,6 +2715,20 @@ struct StatusNoticePresentation {
         }
     }
     @objc private func showAbout() { Task { await settingsHost.present(paneID:"about",origin:.userInitiated) } }
+    /// #3344: "Retry" on one tool's row. It starts a read, or the row says at once why not and when the engine asks again.
+    func retryReading(_ tool: String) {
+        if lifecyclePaused || lifecycleEngineStopped { lifecycleCoordinator?.retryPending(); return }
+        let controller = scopeConsentEntry.controller
+        controller.setRetryNotice(nil, tool: tool)
+        Task { [weak self] in
+            await self?.composition.refresh(onResult: { result in
+                switch result {
+                case .success(let reply): controller.setRetryNotice(RetryNotice.reply(reply.scheduled, tool: tool), tool: tool)
+                case .failure: controller.setRetryNotice(RetryNotice.unanswered, tool: tool)
+                }
+            })
+        }
+    }
     @objc func refreshRows() {
         if lifecyclePaused || lifecycleEngineStopped { lifecycleCoordinator?.retryPending(); return }
         Task {
