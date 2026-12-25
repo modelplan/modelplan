@@ -36,6 +36,21 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertEqual(AppUpdateSchedule.interval(unit: 9), 90_000)
     }
 
+    func testD831PendingOfferIsKeptForTheSameInstallationAndFeedOnly() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let offer = AppUpdateOffer(buildVersion: "43", displayVersion: "1.1.0")
+        let memory = AppUpdateOfferMemory(url: url, installed: "1.0.0/42")
+        memory.save(offer, channel: .stable)
+        XCTAssertEqual(memory.load(channel: .stable), offer)
+        XCTAssertNil(memory.load(channel: .beta))
+        XCTAssertNil(AppUpdateOfferMemory(url: url, installed: "1.1.0/43").load(channel: .stable), "installed: no longer pending")
+        memory.save(.init(buildVersion: "44", displayVersion: "not-a-version"), channel: .stable)
+        XCTAssertNil(memory.load(channel: .stable))
+        memory.save(nil, channel: .stable)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
     func testOutcomesMapToTheAboutRowAndDismissalKeepsIt() {
         let offer = AppUpdateOffer(buildVersion: "120", displayVersion: "1.2.0")
         XCTAssertEqual(AppUpdateOutcome.found(offer).settingsState?.0, .available)
