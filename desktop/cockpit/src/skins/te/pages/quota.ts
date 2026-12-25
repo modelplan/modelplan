@@ -7,7 +7,7 @@ import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/co
 import { teEdgeWords, teExpiryText, teGapSpan, teGlanceConclusion, teGlanceReserveText, teGlanceWords, teHomeQuotaWords, teLongColumn, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teTapeWeekdayWidth, teWindowPeriod, teWindowWord, teWithoutHours, teQuotaNoun } from '../../../strings/te/quota.js';
 import { expiredHeading, expiredRows, expiredStatus, expiryLead, glanceCells, glanceConclusion, glanceLabels, glanceRestHTML, glanceRowHTML, glanceSingle, glanceSingleHTML, isTapeEstimate, tapeEventMark } from '../glance.js';
 import { compare } from '../overlays/comparison.js';
-import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
+import { consentLocationsHTML, consentPanel, laterConsent } from '../overlays/consent.js';
 import { hasConnected, hiddenState } from '../../../members.js';
 import { unread } from '../overlays/empty.js';
 import { bar, keptAfterFailure, nothingReadable, observe, percent, rowBrand } from '../page.js';
@@ -245,7 +245,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   // a quiet waiting line, not the empty "no subscriptions" state. The host decides busy; this only displays it.
   if (!c.rows.length && c.engineBusy) return `<h2 data-role="te-engine-busy">${teEdgeWords[c.appearance.locale].busy}</h2><p class="te-muted">${teEdgeWords[c.appearance.locale].busyNote}</p>`;
   if (hidden) return hiddenBlock('te-some-hidden', teEdgeWords[c.appearance.locale].noQuota, teEdgeWords[c.appearance.locale].someHiddenNote);
-  if (!c.rows.length && c.model && hasConnected(c.model.data)) return `<h2 data-role="te-no-quota">${teEdgeWords[c.appearance.locale].noQuota}</h2><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
+  if (!c.rows.length && c.model && (hasConnected(c.model.data) || laterConsent(c))) return `<h2 data-role="te-no-quota">${teEdgeWords[c.appearance.locale].noQuota}</h2><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
   // Glance, Quota, Usage and Where draw the shared empty state in the upper glass; Models keeps this block under its bare title.
   if (!c.rows.length) return c.glance || c.screenPage !== 3 ? '' : `<h2>${teEdgeWords[c.appearance.locale].noSubscriptions}</h2><p class="te-muted">${teEdgeWords[c.appearance.locale].empty}</p><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
   if (c.glance) return glanceConclusion(c, glanceSingle(c.rows), visible, now);

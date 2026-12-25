@@ -14,7 +14,7 @@ import { readersOffMessage } from './pages/quota.js';
 import { fitEntry } from './models-entry.js';
 import { comparisonOf, historyRead, modelUsage } from './models-entry.js';
 import { moreModelsHTML } from './overlays/comparison.js';
-import { firstRunHTML, focusedConsentHTML, historyConsentOffer, pendingTools } from './overlays/consent.js';
+import { firstRunHTML, focusedConsentHTML, historyConsentOffer, laterConsent, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
 import type { PageContext } from './page.js';
 import { PAGE_SIZE, modelKeys, quotaRows, selectedModelID } from './quota.js';
@@ -34,7 +34,8 @@ export function refresh(c: TE, deliveredAt: number) {
   c.tapeNow = now;
   c.rows = c.model ? quotaRows(c.model.data, now, c.managedSubscriptions) : [];
   const selected = c.rows.find(row => row.id === c.scope);
-  const pending = pendingTools(c);
+  const later = laterConsent(c);
+  const pending = later ? [] : pendingTools(c);
   const focusedTool = pending.find(tool => c.scope === 'consent:' + tool.id);
   if (c.managedSubscriptions && c.model && !selected && !focusedTool) {
     // Only a real scope change ends a held knob gesture; All staying All is not one.
@@ -111,7 +112,7 @@ export function refresh(c: TE, deliveredAt: number) {
   const pageId = pageView ? openPage.id : undefined;
   const quotaView = c.pages.list[0].render(c, pageContext)!;
   // Hidden and connected subscriptions have their own lines below ("all hidden", "no quota to show"), not this state (ADR 0002).
-  const ownLine = !!c.model && (!!hiddenState(c.model.data, c.detected) || hasConnected(c.model.data));
+  const ownLine = !!c.model && (!!hiddenState(c.model.data, c.detected) || hasConnected(c.model.data) || later);
   const emptyQuota = !c.rows.length && !ownLine && !readersOffMessage(c) && !c.engineBusy && !c.alerts && !pageView && !firstRun && !focusedTool && !c.scope.startsWith('consent:');
   const pageName = tePageNames[c.appearance.locale][c.screenPage];
   const waitingHeading = c.screenPage !== 0 && (firstRun || focusedTool) ?

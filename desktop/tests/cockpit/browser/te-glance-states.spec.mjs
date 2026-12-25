@@ -1189,6 +1189,21 @@ state('consent-later',
     const { receive } = await open(page, locale, besideThree(unallowed('Codex', 'codex')));
     await detect(receive);
     await absent(page, 'Codex');
+  }),
+  check('nor when the allowed one has no column', async (page, locale) => {
+    // Allowed by the user, then by default without an account: neither has a column, and Claude Code and Cursor still wait.
+    for (const consent of ['allowed', 'implicit']) {
+      const made = scene([neverRead('not_signed_in'), unallowed('Claude Code', 'claude')]);
+      if (consent === 'implicit') {
+        Object.assign(made.data.projection.rows[0], { consent, state: 'failed', accounts: [] });
+        made.data.subscriptions = [];
+      }
+      const { receive } = await open(page, locale, made);
+      await detect(receive);
+      await says(screen(page), ...facts('nothing-readable-none-has-information', locale));
+      await expect(screen(page).locator('[data-act^="consent-review:"]')).toHaveCount(0);
+      for (const name of ['Claude Code', 'Cursor']) await expect(screen(page)).not.toContainText(name);
+    }
   }));
 
 // ---- one test per state and language, and one per expected failure ----
