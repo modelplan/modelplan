@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import { describe, summary, validate } from "./data-sync.mjs";
+import { describe, summary } from "./data-sync.mjs";
+import { validate } from "./merge-gates/open-data.mjs";
 
 const sha = text => createHash("sha256").update(text).digest("hex");
 const file = (path, content) => ({ path, content, sha256: sha(content), description: "d", license: "CC-BY-4.0" });

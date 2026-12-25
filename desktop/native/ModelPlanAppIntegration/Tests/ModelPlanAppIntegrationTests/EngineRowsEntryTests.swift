@@ -503,7 +503,7 @@ private actor RowsEntryClient: EngineClient {
         let retained = try XCTUnwrap(app.settingsHost.application.editor.context.subscriptions.first { $0.tool == "codex" && $0.source == .stale })
         let status = try XCTUnwrap((settingNode(view, id: "subscriptions.status." + retained.id) as? NSTextField)?.stringValue)
         XCTAssertTrue(status.contains("reading is old"), status)
-        XCTAssertTrue(status.contains("closed unexpectedly"), status)
+        XCTAssertTrue(status.contains("the reason is unknown"), status)
         XCTAssertEqual((settingNode(view, id: "subscriptions.fix." + retained.id) as? NSButton)?.title, "Retry")
         await app.composition.stop()
     }
@@ -519,7 +519,7 @@ private actor RowsEntryClient: EngineClient {
         await app.settingsHost.present(paneID: "subscriptions")
         let view = app.scopeConsentEntry.view; view.layoutSubtreeIfNeeded()
         XCTAssertEqual((settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue,
-                       "Quota: temporarily unavailable · The tool's background service closed unexpectedly")
+                       "Quota: temporarily unavailable · The quota could not be read; the reason is unknown")
         let updated = try failedRows(state: "failed", code: "runtime_missing", accountless: true)
         try await client.publish(updated)
         for _ in 0..<100 where (settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue != "Quota: can't read · Node.js is required" {

@@ -630,6 +630,7 @@ test("train publisher entry point selects acquisition retries or owner candidate
   const posts = [];
   const gh = {
     async pages(path) { return { complete: true, items: path.includes(`head_sha=${candidate.head_sha}`) ? [candidate] : [] }; },
+    async get() { return { object: { sha: "b".repeat(40) } }; }, // main moved on: an older candidate is rerun (#3250)
     async post(path) { posts.push(path); },
   };
   await assert.rejects(runTrainRequeue({ gh, env: { ...reservationEnv, GITHUB_TRIGGERING_ACTOR: "other" } }), /owner-only/);

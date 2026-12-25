@@ -193,6 +193,36 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     } else if (scenario === 'models-capped') {
       data.details.effortComparisons.today.find(scope => scope.scope === 'all').otherModels = 1;
     }
+  } else if (scenario === 'models-mixed') {
+    // #3270: one tool's local history is read and the other's waits for permission. Each tool reports its own models.
+    const [read, waiting] = data.projection.rows;
+    data.projection.rows = [read, waiting];
+    data.subscriptions = data.subscriptions.slice(0, 2);
+    const [readRef, waitingRef] = data.subscriptions.map(subscription => subscription.subscriptionRef);
+    const history = data.history.subscriptions.filter(entry => entry.subscriptionRef === readRef);
+    withoutLedger(data);
+    data.history.subscriptions = history;
+    data.history.sources = [read.id];
+    data.history.providerHistory = [{ tool: read.id, availability: 'ok' }, { tool: waiting.id, availability: 'consent_required' }];
+    const model = (index, ability, cost, time) => ({ ...data.details.publication.models[0], id: `mixed-${index}`, name: `Model ${index}`,
+      recommended: 'medium', efforts: [
+        { effort: 'low', label: 'Low', ability: ability - 3, cost: cost * .65, time: time * .8, star: false },
+        { effort: 'medium', label: 'Medium', ability, cost, time, star: true },
+        { effort: 'high', label: 'High', ability: ability + 3, cost: cost * 1.35, time: time * 1.4, star: false },
+      ] });
+    // Models 1 and 2 are used, 3 and 4 are the read tool's unused ones. Model 5, of the waiting tool, is the cheapest
+    // stronger and the fastest choice beside Model 1, so two answers name it. No answer names Model 6.
+    const catalog = [model(1, 20, 3, 30), model(2, 14, 2, 26), model(3, 26, 6, 40), model(4, 9, 1.2, 22),
+      model(5, 24, 4, 18), model(6, 12, 5, 45)];
+    data.details.publication.models = catalog.slice(0, 3);
+    data.details.publishedModels = catalog;
+    data.details.subscriptions = [[readRef, catalog.slice(0, 4)], [waitingRef, catalog.slice(4)]].map(([subscriptionRef, models]) =>
+      ({ subscriptionRef, credits: null, today: [], resetCounts: [], reportedModels: models.map(entry => entry.id) }));
+    data.details.recentSessions = catalog.slice(0, 2).map((entry, index) => ({
+      sessionRef: (300 + index).toString(16).padStart(16, '0'), subscriptionRef: readRef, source: read.id,
+      model: entry.id, effort: 'medium', projectLabel: null, lastObservedAt: at(-10 - index), totalTokens: (2 - index) * 1000,
+    }));
+    withEffortComparisons(data);
   } else if (scenario === 'deck-waiting') {
     // No subscription yet. The host separately reports the detected tool that waits for consent (deckTools.waiting).
     data.projection.rows = [];

@@ -209,6 +209,7 @@ final class DiagnosticsBundleTests: XCTestCase {
     func testARefusedConsentSaveKeepsItsCodeInTheExport() {
         let stamp = "2026-12-24T09:00:00.000-08:00 notice [consent] "
         for line in ["save failed error=invalidConfiguration", "save failed error=rpc.-32021",
+                     "save failed error=reader_unavailable tool=cursor",
                      "grant failed error=invalidConfiguration allow=[zai.account_usage.saved_login] deny=[] forget=[] client=1a2b3c4d"] {
             XCTAssertEqual(DiagnosticsBundleFilter.appLog(DiagnosticsRedactor.redact(stamp + line)), stamp + line)
         }

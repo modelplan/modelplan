@@ -95,10 +95,14 @@ func AppendReportRows(in *rows.Input, report Report, declaredOnly bool) {
 				}
 				in.DeclaredPlanNames[declared] = account.DeclaredPlanName
 			}
-		} else if declaredOnly || managed[tool] {
+		} else if declaredOnly || managed[tool] && account.standsFor == "" {
 			continue
 		}
 		profileKey := fmt.Sprintf("report:%s:%d", account.Source, index)
+		standIn := account.standsFor != "" && managed[tool]
+		if standIn {
+			profileKey = account.standsFor
+		}
 		value := rows.AccountInput{ToolID: tool, DeclaredPlanID: declared, ProfileKey: profileKey, Source: account.Source, Route: route, PlanID: account.Plan, Beta: account.Beta}
 		value.ExpiredQuotaReading = account.expiredQuotaReading || expiredQuotaWindows(account.Windows, account.ObservedAt, in.Now, account.Pool, false)
 		if account.sourceDetail == string(rows.SourceDetailCLI) {
@@ -165,7 +169,30 @@ func AppendReportRows(in *rows.Input, report Report, declaredOnly bool) {
 		if account.Source == "codex" && account.Via == "codex-account" {
 			value.Route = rows.RouteRuntimeRPC
 		}
+		if standIn {
+			standInRow(in, value, profile)
+			continue
+		}
 		in.Accounts = append(in.Accounts, value)
 		in.Profiles = append(in.Profiles, profile)
+	}
+}
+
+// standInRow puts a status-line reading that stands in (#3232) into the managed row of the login
+// read that failed: the numbers and their time change; the account, its route and the failure stay.
+func standInRow(in *rows.Input, line rows.AccountInput, seen rows.ProfileState) {
+	for i := range in.Profiles {
+		p := &in.Profiles[i]
+		if p.ToolID != seen.ToolID || p.ProfileKey != seen.ProfileKey || p.LatestAttempt == rows.AttemptResultSucceeded ||
+			p.ObservedAt == nil || seen.ObservedAt == nil || !seen.ObservedAt.After(*p.ObservedAt) {
+			continue
+		}
+		for j := range in.Accounts {
+			a := &in.Accounts[j]
+			if a.ToolID == p.ToolID && a.ProfileKey == p.ProfileKey {
+				a.Windows, a.ExpiredQuotaReading, a.Credits, a.ResetCards = line.Windows, line.ExpiredQuotaReading, line.Credits, line.ResetCards
+				p.ObservedAt, p.FreshUntil, p.WithinFreshness = seen.ObservedAt, seen.FreshUntil, seen.WithinFreshness
+			}
+		}
 	}
 }

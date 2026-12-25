@@ -482,8 +482,10 @@ import AppKit
         let lit = Self.barCells(row), filling = refill?.id == row.subscriptionID ? refill?.cells : nil
         let bar = CGRect(x: tile.minX + 4, y: barY, width: side - 8, height: 3)
         let track = NSColor(white: 0.16, alpha: 1)
+        var unlit: [CGRect] = []
         for i in 0..<slots {
             let cell = CGRect(x: bar.minX + step * CGFloat(i), y: bar.minY, width: step - 1, height: bar.height)
+            if filling.map({ $0[i] <= 0 }) ?? (i >= lit) { unlit.append(cell) }
             (i < lit && filling == nil ? ink : track).setFill()
             cell.fill()
             if let level = filling?[i], level > 0 {
@@ -499,8 +501,9 @@ import AppKit
                 CGRect(x: bar.minX + step * CGFloat(i), y: bar.maxY + 4, width: step - 1, height: 1.5).fill()
             }
         }
-        if peakIDs.contains(row.subscriptionID), let context = NSGraphicsContext.current?.cgContext {
-            context.saveGState(); context.clip(to: bar)
+        // A peak hatches the empty cells only (state table, `tile-peak`).
+        if peakIDs.contains(row.subscriptionID), !unlit.isEmpty, let context = NSGraphicsContext.current?.cgContext {
+            context.saveGState(); context.clip(to: unlit)
             context.setStrokeColor(light.withAlphaComponent(0.7).cgColor); context.setLineWidth(0.5)
             for x in stride(from: bar.minX - 3, to: bar.maxX, by: 3) {
                 context.move(to: CGPoint(x: x, y: bar.maxY))

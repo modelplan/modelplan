@@ -41,8 +41,23 @@ type HistoryRow struct {
 	Day             string   `json:"day,omitempty"`
 	Model           string   `json:"model,omitempty"`
 	Reason          string   `json:"reason,omitempty"`
+	// CreditOnly: the row holds recovered credits and no token observation.
+	CreditOnly bool `json:"-"`
 	HistoryCounts
 }
+
+// merge sums one more entry into the row. A credit-only entry's placeholder
+// zero never blanks observed counts, whichever of the two comes first.
+func (r *HistoryRow) merge(c HistoryCounts, creditOnly bool) {
+	switch {
+	case creditOnly:
+	case r.CreditOnly && c.known():
+		r.CreditOnly, r.HistoryCounts = false, c
+	default:
+		r.HistoryCounts.add(c)
+	}
+}
+
 type HistoryResult struct {
 	ValidationBytes int64        `json:"validationBytes"`
 	Confidence      string       `json:"confidence"`
@@ -340,11 +355,12 @@ func readHistoryCacheInLocation(cache, tool string, a HistoryAccess, now time.Ti
 		}
 		key := day + "\x00" + entry.Model + "\x00" + entry.Reason
 		row := by[key]
+		creditOnly := entry.Copilot != nil && entry.Copilot.Kind == copilotResidual
 		if row == nil {
-			row = &HistoryRow{Day: day, Model: entry.Model, Reason: entry.Reason, HistoryCounts: entry.HistoryCounts}
+			row = &HistoryRow{Day: day, Model: entry.Model, Reason: entry.Reason, CreditOnly: creditOnly, HistoryCounts: entry.HistoryCounts}
 			by[key] = row
 		} else {
-			row.HistoryCounts.add(entry.HistoryCounts)
+			row.merge(entry.HistoryCounts, creditOnly)
 		}
 		if entry.CostUSD != nil {
 			usd := *entry.CostUSD

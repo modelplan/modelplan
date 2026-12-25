@@ -499,7 +499,16 @@
     {
       "file": "RowsReason.json",
       "type": "RowsReason",
-      "optional": [],
+      "optional": [
+        {
+          "field": "lastCause",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "code",
         "text"
@@ -2764,6 +2773,14 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "coalesced"
+        },
+        {
+          "field": "partial",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
         }
       ],
       "required": [
@@ -2794,12 +2811,29 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "coalesced"
+        },
+        {
+          "field": "refused",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
         }
       ],
       "required": [
         "requestId",
         "committed",
         "code"
+      ]
+    },
+    {
+      "file": "WireConsentRefusal.json",
+      "type": "WireConsentRefusal",
+      "optional": [],
+      "required": [
+        "tool",
+        "reason"
       ]
     },
     {

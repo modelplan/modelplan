@@ -533,6 +533,8 @@ enum DockGripInk {
         #endif
     }
     @_spi(DockResourceChecks) public var teTapeTimeForChecks: Date? { teFace?.tapeTime }
+    /// The subscriptions whose bar the face hatches for a peak on its own tiles; finished tiles bring their own hatch.
+    @_spi(DockResourceChecks) public var tePeakIDsForChecks: Set<String> { teFace?.peakIDs ?? [] }
     #if DEBUG
     /// The shell of the last drawing: the same object while its cache holds.
     @_spi(DockResourceChecks) public private(set) var tePlateForChecks: NSImage?

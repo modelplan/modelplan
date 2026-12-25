@@ -1,7 +1,8 @@
 name: data-sync
 # Hourly: mirror ModelPlan's open data (https://modelplan.ai/open-data.json) into data/.
-# Each change becomes a pull request listing what changed. The lander submits it after a trusted
-# VERDICT and green checks (the merge gate's data-sync admission, scripts/merge-gates/rules.mjs); it needs a priority label.
+# Each change becomes a pull request listing what changed. The lander submits it after green checks
+# and the merge gate's own proof that data/ is byte for byte the published release the branch names (scripts/merge-gates/open-data.mjs);
+# it asks for no model review. It needs a priority label.
 # GitHub holds the pull_request runs of these pull requests; the coordinator machine starts them after the origin check and raises an event if that fails (#3183)
 on:
   schedule:

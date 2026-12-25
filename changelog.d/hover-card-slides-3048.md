@@ -1,0 +1,1 @@
+The widget's hover card stays open when the pointer moves to another cell and slides there, instead of disappearing and opening again. With Reduce Motion it changes place without movement. It opens in 160 ms and closes in 110 ms.
