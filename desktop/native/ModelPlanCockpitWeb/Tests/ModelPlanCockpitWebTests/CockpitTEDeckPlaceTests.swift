@@ -237,6 +237,53 @@ import XCTest
     }
   }
 
+  /// Center, Move to display and the detach key put the Deck somewhere on B. B then gets another frame: A is unplugged and B
+  /// takes its corner, or the two are swapped, or B only moves down. The Deck keeps its distance from B's top-left corner.
+  func testADeckACommandPlacedFollowsItsDisplay() throws {
+    func display(_ like: CockpitScreen, x: CGFloat, y: CGFloat) -> CockpitScreen {
+      let by = CGVector(dx: x - like.frame.minX, dy: y - like.frame.minY)
+      return .init(frame: like.frame.offsetBy(dx: by.dx, dy: by.dy), visibleFrame: like.visibleFrame.offsetBy(dx: by.dx, dy: by.dy), identity: like.identity)
+    }
+    let first = display(b, x: Self.left, y: 0)
+    let arrangements: [(String, [CockpitScreen], CockpitScreen)] = [
+      ("A unplugged", [first], first),
+      ("swapped", [first, display(a, x: Self.left + 2560, y: 0)], first),
+      ("B lower", [a, display(b, x: b.frame.minX, y: -700)], display(b, x: b.frame.minX, y: -700)),
+    ]
+    let commands: [(String, CockpitScreen, @MainActor (CockpitWindowController, CGRect) -> Void)] = [
+      ("Center", b, { page, _ in page.centerCockpit() }),
+      ("Move to display", a, { page, target in page.centerCockpit(onDisplay: target) }),
+      ("detach key", b, { page, _ in page.setAttached(false) }),
+    ]
+    for (command, openedOn, run) in commands {
+      for (arrangement, displays, now) in arrangements {
+        let state = "\(command), \(arrangement)"
+        let desk = Desk([a, b], target: openedOn), session = CockpitShellSession()
+        var send: (@MainActor (CockpitSystemSignal) -> Void)?
+        let page = try deck(desk, session, signals: { handler in send = handler; return {} })
+        defer { page.discard() }
+        page.open()
+        run(page, b.frame)
+        let before = try XCTUnwrap(page.window).frame
+        XCTAssertFalse(page.isAttached, "fixture, \(state)")
+        XCTAssertTrue(b.visibleFrame.contains(before), "fixture: on B, \(state)")
+        let signal = try XCTUnwrap(send, "the page takes the app's signals")
+        desk.displays = displays; desk.target = displays[0].frame
+        for (name, event) in [("changed", CockpitSystemSignal.displaysChanged), ("settled", .displaysSettled)] {
+          signal(event)
+          let at = "\(state), \(name)"
+          let frame = try XCTUnwrap(page.window).frame
+          XCTAssertEqual(frame.minX - now.frame.minX, before.minX - b.frame.minX, "from B's left edge, \(at)")
+          XCTAssertEqual(now.frame.maxY - frame.maxY, b.frame.maxY - before.maxY, "from B's top edge, \(at)")
+          XCTAssertTrue(now.visibleFrame.contains(frame), "fully visible on B, \(at)")
+          XCTAssertEqual(try XCTUnwrap(page.placement()).frame, frame, at)
+          XCTAssertFalse(page.isAttached, at)
+          XCTAssertFalse(session.hasRecords, "nothing is written, \(at)")
+        }
+      }
+    }
+  }
+
   /// A click on the title strip is no drag: a Deck that Center put somewhere stays there, and the dragged place stays too.
   func testAClickOnTheTitleStripChangesNoPlace() throws {
     let desk = Desk([a, b], target: a), session = CockpitShellSession()

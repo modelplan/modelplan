@@ -370,7 +370,15 @@ public struct CockpitShellLayout: Equatable, Sendable {
     public var openingDisplay: CGRect?
     /// #2634: where the open TE Deck stands when something other than the user's drag put it there (Center, Move to
     /// display, the detach key, a pull back into view). It lasts until the Deck closes, moves or is dragged; never a record.
-    public var placed: CGPoint?
+    /// Kept with its display and the frame that display had then, and translated as a record is.
+    public var placed: Placed?
+    public struct Placed: Equatable, Sendable {
+        public let origin: CGPoint
+        /// `CockpitDeckPlacement.key(for:)` of the display; nil when the Deck was on none.
+        public let key: String?
+        public let display: CGRect?
+        public init(origin: CGPoint, key: String?, display: CGRect?) { self.origin = origin; self.key = key; self.display = display }
+    }
     /// P2-50: the user's places, one per display (the key is `CockpitDeckPlacement.key(for:)` of the display), each with the
     /// frame that display had then. A record of a display that is gone stays until it is pushed out, so it is used again
     /// when the display returns.
@@ -380,8 +388,11 @@ public struct CockpitShellLayout: Equatable, Sendable {
     /// at the same distance from its top-left corner.
     public func origin(for key: String, on display: CGRect? = nil) -> CGPoint? {
         guard let kept = origins.first(where: { $0.key == key }) else { return nil }
-        guard let then = kept.display, let now = display else { return kept.origin }
-        return CGPoint(x: kept.origin.x + now.minX - then.minX, y: kept.origin.y + now.maxY - then.maxY)
+        return Self.translate(kept.origin, from: kept.display, to: display)
+    }
+    static func translate(_ origin: CGPoint, from then: CGRect?, to now: CGRect?) -> CGPoint {
+        guard let then, let now else { return origin }
+        return CGPoint(x: origin.x + now.minX - then.minX, y: origin.y + now.maxY - then.maxY)
     }
     public func remember(_ origin: CGPoint, arrangement key: String, on display: CGRect? = nil) {
         origins.removeAll { $0.key == key }; origins.append((key, origin, display))

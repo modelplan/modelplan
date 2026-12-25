@@ -51,7 +51,9 @@ import ModelPlanShellInterface
   /// Where a detached cockpit was: where a command put it, else the origin remembered for its display, else the laid-out
   /// window's own.
   private var detachedOrigin: CGPoint? {
-    if let placed = shellSession.placed { return placed }
+    if let placed = shellSession.placed {
+      return CockpitShellSession.translate(placed.origin, from: placed.display, to: screens().first { recordKey(of: $0) == placed.key }?.frame)
+    }
     if let screen = recordDisplay(), let remembered = shellSession.origin(for: recordKey(of: screen), on: screen.frame) { return remembered }
     guard let frame = windowFrame(), !frame.isEmpty else { return nil }
     return frame.origin

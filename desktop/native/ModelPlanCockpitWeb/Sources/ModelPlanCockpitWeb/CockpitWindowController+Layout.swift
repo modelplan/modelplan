@@ -23,7 +23,9 @@ extension CockpitWindowController {
   /// Center, Move to display, the detach key or a landing put the detached panel at `frame`. #2624: for the TE Deck that
   /// lasts until it closes; only the user's drag changes its place.
   func stand(at frame: CGRect) {
-    if usesTE { shellSession.placed = frame.origin } else { rememberPlace(frame) }
+    guard usesTE else { rememberPlace(frame); return }
+    let screen = windowLayout.display(holding: frame)
+    shellSession.placed = .init(origin: frame.origin, key: screen.map { windowLayout.recordKey(of: $0) }, display: screen?.frame)
   }
   /// The panel leaves `frame` (a close, or an open on another display). The TE Deck's place was written by the drag.
   func leavePlace(_ frame: CGRect) {
@@ -74,7 +76,7 @@ extension CockpitWindowController {
       shellSession.detached = true; shellSession.openingDisplay = click.frame
       // D635: a pulled-back place replaces the record it came from; the TE Deck's record waits for the user's drag (#2624).
       if decided.source == .pulledBack {
-        if usesTE { shellSession.placed = decided.frame.origin }
+        if usesTE { stand(at: decided.frame) }
         else { shellSession.remember(decided.frame.origin, arrangement: windowLayout.recordKey(of: click), on: click.frame) }
       }
     case .released:
