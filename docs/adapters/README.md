@@ -26,3 +26,5 @@ A level is **met** when the code exists and Go tests cover it, **partial** when 
 - Files under `quota/`, `speed/` and `tokenacct/` named like one word (`kimi.go`) are readers unless listed under `notReaders`.
 - Pins come from the reference survey of 2026-12-02 and move with `reference-watch`. Update `lastUpstreamCheck` when you re-read the upstream.
 - The test fails when a reader exists in code without a row, when a path in a row does not exist, or when `current`/`proven` do not follow from the level statuses.
+
+The Go local-history source declarations live in `cli/internal/historysource` with a checked JSON mirror at `cli/internal/quota/testdata/history-sources.registry.json`. They describe exact persisted ledger keys, canonical owners, local consent scopes, source formats, accounting bases, binding evidence and supported observation capabilities. The registry checks the L2 and L3 claims above against the implementations. It records activity signals for inventory purposes; the existing activity scanner remains responsible for their admission and interpretation.

@@ -10,7 +10,7 @@ import { memberModelList } from '../../plan-models.js';
 import { providerCatalogue } from '../../../generated/providers.js';
 import type { CockpitRange } from '../../range.js';
 import { accountWorkingUntil } from '../../session-activity.js';
-import { subscriptionUsageModelRows, usageSourceBindings } from './usage-data.js';
+import { localCountWindows, subscriptionUsageModelRows, usageSourceBindings } from './usage-data.js';
 
 export const PAGE_SIZE = 4;
 /** How long an activity record counts as running. The age of a quota reading is Go's (quotaDisplay), never compared here. */
@@ -354,7 +354,11 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
       offered(byID.get(key.model.id)!) ? { ...key, extra: true } : { ...key, chartExcluded: true });
     // An omitted catalogue model may have used or live evidence that did not fit on the wire, so the roster ends here.
     // A comparison still weighs every offered model: it asks for the rest, which come marked as of unknown use.
-    if (!usageComplete && !compareAll) return listed;
+    // A local count lists at most 64 models (the wire bound), so a full list may have left out one that was used.
+    const localCut = currentDay && (all || !!rows[0]) &&
+      localCountWindows(data, rows, all ? undefined : rows[0], range).some(({ window }) => window.models.length >= 64);
+    const complete = usageComplete && !localCut;
+    if (!complete && !compareAll) return listed;
     const usedIDs = new Set(used.map(key => key.model.id));
     const ability = (model: ModelKey['model']) => displayEffort(model.efforts, model.recommended).effort?.ability ?? -Infinity;
     const ordered = [...byID.values()].filter(offered).sort((a, b) => ability(b) - ability(a));
@@ -364,7 +368,7 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     }));
     const unused = ordered.filter(model => !usedIDs.has(model.id))
       .sort((a, b) => Number(strongest.has(b.id)) - Number(strongest.has(a.id)))
-      .map(model => ({ ...fallbackKey(model), unused: true, ...(usageComplete ? {} : { useUnknown: true }),
+      .map(model => ({ ...fallbackKey(model), unused: true, ...(complete ? {} : { useUnknown: true }),
         ...(carried(model) ? {} : { extra: true }) }));
     return [...listed, ...unused];
   };
@@ -385,6 +389,20 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     const rankedKeys = [...totals].filter(([, tokens]) => tokens > 0).sort((a, b) => b[1] - a[1])
       .map(([id]) => liveByID.get(id) ?? fallbackKey(byID.get(id) ?? { id, name: id, efforts: [], recommended: '' }, true));
     return [...rankedKeys, ...liveKeys.filter(key => (totals.get(key.model.id) ?? 0) <= 0)];
+  };
+  // Count-only observations have their own measures and no effort evidence.
+  // Keep the performance ranking order, and include any additional published
+  // models without combining unlike token measures into the ranking.
+  const withLocalKeys = (keys: ModelKey[]) => {
+    if (!currentDay || (!all && !rows[0])) return keys;
+    const ids = new Set(keys.map(key => key.model.id));
+    for (const {window} of localCountWindows(data, rows, all ? undefined : rows[0], range)) {
+      for (const observation of window.models) {
+        const model = byID.get(observation.model);
+        if (model && !ids.has(model.id)) { keys.push(fallbackKey(model)); ids.add(model.id); }
+      }
+    }
+    return keys;
   };
   // Each subscription's place on screen, for the tie order on both paths below: most used first; on equal use the key
   // showing ★ (current effort is the recommended one) first, then subscription order.
@@ -425,7 +443,7 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
       // liveModels have no measured usage yet. They follow the ranking, so the knob has them from the first minute.
       const rankedKeys = [...ordered(ranked.models, measuredPlaces), ...ordered(ranked.liveModels ?? [], livePlaces)];
       const usageComplete = !ranked.otherModels && !comparisons.truncated;
-      return withCatalogueModels(ranked.models.length ? rankedKeys : withUsageModels(rankedKeys), usageComplete);
+      return withCatalogueModels(withLocalKeys(ranked.models.length ? rankedKeys : withUsageModels(rankedKeys)), usageComplete);
     }
   }
 
@@ -507,6 +525,6 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   for (const session of sessions.values()) addUsage(session.model, session.tokens, session.position);
   const rankedKeys = [...usages].map(([id, use]) => ({ ...fallbackKey(catalog.get(id)!), unlisted: !byID.has(id), ...use })).sort((a, b) =>
     b.tokens - a.tokens || a.position - b.position);
-  return withCatalogueModels(rankedKeys.some(key => key.tokens > 0) ? rankedKeys : withUsageModels(rankedKeys),
+  return withCatalogueModels(withLocalKeys(rankedKeys.some(key => key.tokens > 0) ? rankedKeys : withUsageModels(rankedKeys)),
     !currentDay || !comparisons?.truncated);
 }
