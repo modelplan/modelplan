@@ -8,7 +8,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { isProduct, isTarget, onlyMarksRemoved } from "../approved-target.mjs";
-import { designTouch, parseDesignConf } from "../merge-gates/rules.mjs";
+import { designTouch, needsCompile, parseDesignConf } from "../merge-gates/rules.mjs";
+import { decide } from "../mac-compile/pr.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 
 const root = new URL("../../", import.meta.url);
@@ -285,7 +286,7 @@ test("#3052: every committed state table may drop one of its marks", () => {
 });
 
 test("#3052: a pull request of targets alone starts no Mac job, capture or design round", (t) => {
-  // desktop.yml is the one pull request workflow whose Mac jobs a target can reach: its own scope step decides.
+  // desktop.yml: its own scope step decides.
   const desktop = read(".github/workflows/desktop.yml");
   const block = desktop.slice(desktop.indexOf("\n  pr-scope:\n"));
   const script = /run: \|\n((?: {10}.*\n|\n)+)/.exec(block.slice(block.indexOf("- id: scope")))[1].replace(/^ {10}/gm, "");
@@ -313,15 +314,19 @@ test("#3052: a pull request of targets alone starts no Mac job, capture or desig
   assert.equal(mac(TARGETS), "mac=false");
   assert.equal(mac([PICTURE]), "mac=false");
   assert.equal(mac([PICTURE, "desktop/official-visuals/theme.css"]), "mac=true", "other visuals still do");
-  // Native captures and compiles start on desktop/native/** alone.
-  for (const name of ["design-captures", "mac-compile-trigger"]) {
-    // Only the parsed entries count: a comment may name any path.
-    const { doc, unavailable } = parseWorkflowYaml(read(`.github/workflows/${name}.yml`));
-    assert.ok(!unavailable, "PyYAML is needed to read the triggers: python3 -m pip install pyyaml");
-    const paths = doc?.on?.pull_request?.paths;
-    assert.ok(Array.isArray(paths) && paths.length, `${name}: pull_request paths list`);
-    for (const path of paths) assert.doesNotMatch(path, /desktop\/(\*\*|official-visuals|tests)|docs\//, name);
+  // #3032: the pull request Mac job (compile, tests, captures) starts on every pull request and decides for itself, so
+  // its decision is read here, not the paths list of a trigger.
+  const registry = JSON.parse(read("desktop/native/tools/ci/design-capture-registry.json"));
+  const job = (paths, over = {}) => decide({ pr: { draft: false, labels: [], body: "", ...over }, paths, registry, event: "pull_request" });
+  for (const paths of [TARGETS, ...TARGETS.map((path) => [path])]) {
+    for (const over of [{}, { labels: [{ name: "pictures" }] }, { draft: true, labels: [{ name: "pictures" }] }]) {
+      const { mac: started, captures } = job(paths, over);
+      assert.deepEqual({ started, captures }, { started: false, captures: false }, paths.join());
+    }
+    assert.equal(needsCompile(paths), false, `${paths.join()}: the merge gate waits for no mac-compile`);
   }
+  assert.equal(job([TABLE, "desktop/native/A/Sources/A/A.swift"]).mac, true, "beside product code a table is one more input");
+  assert.equal(needsCompile([TABLE, "desktop/official-visuals/theme.css"]), true);
   const design = parseDesignConf(read("scripts/merge-gates/design-paths.conf"));
   assert.deepEqual(designTouch(TARGETS.map((filename) => ({ filename, status: "modified" })), design), { touching: false, surfaces: [] });
 });

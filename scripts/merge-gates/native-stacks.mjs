@@ -50,8 +50,8 @@ function resolve(pr, repo, stacks, pulls) {
     if (pr.stack != null) return pending("GitHub stack membership reads disagree");
     if (pr.base.ref === "main") return known();
     const base = pulls.find((p) => p.head.ref === pr.base.ref && p.head.repo?.full_name === repo);
-    return fail(base ? `base is open PR #${base.number}; declare it as the native parent or retarget to main`
-      : "base is outside main; join a native stack on main or retarget to main");
+    return fail(base ? `base is open PR #${base.number}; declare it as the native parent. Or, base is not main: retarget it to main, then re-run its "mac pr" run`
+      : 'base is outside main; join a native stack on main. Or, base is not main: retarget it to main, then re-run its "mac pr" run');
   }
   const [stack] = stacks;
   const entries = stack?.pull_requests;
