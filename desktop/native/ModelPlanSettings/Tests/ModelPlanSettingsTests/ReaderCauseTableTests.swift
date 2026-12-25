@@ -36,6 +36,17 @@ final class ReaderCauseTableTests: XCTestCase {
         }
     }
 
+    /// #3081: a refused link names itself in Settings; cards and the Dock keep the unreadable-file words.
+    func testRefusedLinkSaysSoInBothLanguagesAndAMissingKeyDoesNot() throws {
+        for tool in ["zai", nil] as [String?] {
+            let entry = try XCTUnwrap(ReaderCauseTable.rowEntry(code: "file_linked", tool: tool, keyEntryAvailable: true))
+            XCTAssertEqual(entry.reason, SettingsText("The sign-in file is behind a link; not read, for safety", "登录文件的位置是链接，出于安全没有读取"))
+        }
+        XCTAssertEqual(ReaderCauseTable.outsideSettings("file_linked"), "file_unreadable")
+        XCTAssertEqual(ReaderCauseTable.outsideSettings("key_missing"), "key_missing")
+        XCTAssertEqual(ReaderCauseTable.entry(code: "key_missing", tool: "zai")?.reason.english, "No GLM key found on this Mac")
+    }
+
     /// D228: a balance-only reading names X Subscription for Grok and the tool otherwise; no control is drawn.
     func testUsageNotReportedNamesTheXSubscriptionForGrok() throws {
         let grok = try XCTUnwrap(ReaderCauseTable.entry(code: "usage_not_reported", tool: "grok", toolName: "Grok Build"))
