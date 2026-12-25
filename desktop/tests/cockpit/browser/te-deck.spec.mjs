@@ -2158,8 +2158,8 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
         role: primary.role, durationSeconds: primary.durationSeconds, remainingPercent: 12,
         label: { en: 'Extra model capacity for extended workloads', zh: '专项型号可用额度适用于扩展工作负载' },
       });
-      // #2501: the column keeps a model's window only where the plan has none of that column's kind.
-      primary.role = ms <= 5 * 3_600_000 ? 'daily' : 'other';
+      // #2501, #3113: the column keeps a model's window only where the plan has no reading of that column's kind.
+      primary.remainingPercent = null;
       extra.resetsAt = extra.validUntil = new Date(now.valueOf() + ms).toISOString();
       expect(await receive('display', { data })).toBe(true);
       const line = page.locator('.te-top [data-lcd-key="0"] [data-reading$=":extra"] .te-label-reset');
