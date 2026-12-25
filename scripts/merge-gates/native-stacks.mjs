@@ -108,7 +108,8 @@ function owns(shared, ownerSha, followerSha, commits) {
 
 // Look for shared history even when the other PR has moved past the copied commits. A strict
 // descendant is downstream. A recorded successor also stays downstream while it catches up.
-// The proven owner of shared commits passes; the head that took them is refused until the owner is on main.
+// The head that reads as the owner of shared commits passes; the one that took them is refused until the owner is on main.
+// `waits` marks a refusal that only waits for owners: every commit it shares without a direction belongs to one of them.
 function dependencies(pr, stack, pulls, commits) {
   const index = stack?.members.findIndex((m) => m.number === pr.number) ?? -1;
   const parent = index > 0 ? stack.members[index - 1] : null;
@@ -118,20 +119,25 @@ function dependencies(pr, stack, pulls, commits) {
   const inherited = parent ? commits(parent.sha) : new Set();
   const own = [...head].filter((sha) => !inherited.has(sha));
   if (!own.length) return null;
-  let undirected = null;
+  const owned = new Set(), undirected = [];
+  let owner = null;
   for (const other of pulls) {
     if (other.number === pr.number || other.number === parent?.number || successors.has(other.number)) continue;
     const foreign = commits(other.head.sha);
     if (other.head.sha !== pr.head.sha && foreign.has(pr.head.sha)) continue;
     const shared = own.filter((sha) => foreign.has(sha));
     if (!shared.length || owns(shared, pr.head.sha, other.head.sha, commits)) continue;
-    // Name the owner even when another follower of it, which shares the same commits, is listed first.
-    if (owns(shared, other.head.sha, pr.head.sha, commits)) {
-      return fail(`undeclared dependency #${other.number}: waits for it, this head merged its commits; land it first or drop them`);
+    if (!owns(shared, other.head.sha, pr.head.sha, commits)) {
+      undirected.push({ number: other.number, shared });
+      continue;
     }
-    undirected ??= fail(`undeclared dependency #${other.number}; retarget as a native stack layer or drop its commits`);
+    owner ??= other.number;
+    for (const sha of shared) owned.add(sha);
   }
-  return undirected;
+  // Another follower of the same owner shares the owner's commits with this head; that needs no direction of its own.
+  const unclear = undirected.find((u) => u.shared.some((sha) => !owned.has(sha)));
+  if (unclear) return fail(`undeclared dependency #${unclear.number}; retarget as a native stack layer or drop its commits`);
+  return owner && { ...fail(`undeclared dependency #${owner}: waits for it, this head merged its commits; land it first or drop them`), waits: true };
 }
 
 // Git results are immutable for the same main and head commits. API membership is read live.
@@ -182,8 +188,12 @@ export async function readStackAdmission({ gh, repo, pr, pulls = () => openPulls
     // The child's allowed prefix must itself have no undeclared open dependency.
     const members = admission.stack?.members ?? [];
     const parent = members[1]?.number === pr.number ? open.find((p) => p.number === members[0].number) : null;
-    return (parent && dependencies(parent, admission.stack, open, readCommits))
-      || dependencies(pr, admission.stack, open, readCommits) || admission;
+    const below = parent && dependencies(parent, admission.stack, open, readCommits);
+    if (below && !below.waits) return below;
+    const above = dependencies(pr, admission.stack, open, readCommits);
+    if (above?.state === "failure" && !above.waits) return above;
+    // A waiting parent does not hide anything else that is wrong with the child.
+    return below ? { ...below, waits: !above || above.waits === true } : above || admission;
   } catch (e) {
     if (e instanceof RateLimitError) throw e;
     return pending("stack membership or open PR ancestry could not be established");
@@ -224,7 +234,11 @@ if (import.meta.main) {
     } else {
       const cwd = process.cwd();
       const result = await readStackAdmission({ gh, repo, pr, commits: () => commitReader(cwd, G.git(cwd, ["rev-parse", MAIN_REF]).trim()) });
-      if (result.state !== "success") {
+      // A follower is a warning here: nothing runs this job again on an unchanged head once the owner has landed.
+      // modelplan-gates refuses the follower and evaluates it again by itself.
+      if (result.waits) {
+        console.log(`::warning::PR #${prNumber}: ${result.why}`);
+      } else if (result.state !== "success") {
         console.error(`PR #${prNumber}: ${result.why}`);
         process.exitCode = 1;
       }

@@ -290,18 +290,26 @@ async function unstacked(t) {
     else f.commit("main moves on");
     f.git("update-ref", "refs/remotes/origin/main", "main");
   };
+  // The repo-checks caller: a red run answers with its error, a green one with its warning if it has one.
   const verdict = async (pr) => {
     try {
-      await run(process.execPath, [script("native-stacks"), String(pr.number), pr.head.sha], { cwd: f.cwd, env: f.env });
-      return "pass";
+      const { stdout } = await run(process.execPath, [script("native-stacks"), String(pr.number), pr.head.sha], { cwd: f.cwd, env: f.env });
+      return stdout.trim() || "pass";
     } catch (e) {
       return e.stderr.trim();
     }
   };
-  return { ...f, start, take, advance, moveMain, verdict };
+  // The modelplan-gates caller.
+  const gate = async (pr) => (await f.evaluate("--pr", pr.number)).at(-1);
+  const refuses = async (pr, why) => {
+    const status = await gate(pr);
+    assert.equal(status.state, "failure");
+    assert.ok(why.includes(status.description.replace(/…$/, "")), `${status.description} / ${why}`);
+  };
+  return { ...f, start, take, advance, moveMain, verdict, gate, refuses };
 }
 
-const waits = (pr, owner) => `PR #${pr.number}: undeclared dependency #${owner.number}: waits for it, this head merged its commits; land it first or drop them`;
+const waits = (pr, owner) => `::warning::PR #${pr.number}: undeclared dependency #${owner.number}: waits for it, this head merged its commits; land it first or drop them`;
 const both = (pr, other) => `PR #${pr.number}: undeclared dependency #${other.number}; retarget as a native stack layer or drop its commits`;
 
 for (const [name, pick] of [["lower", (f) => [f.parent, f.child]], ["higher", (f) => [f.child, f.parent]]]) {
@@ -318,13 +326,15 @@ for (const [name, pick] of [["lower", (f) => [f.parent, f.child]], ["higher", (f
     f.take(owner, "main");
     assert.equal(await f.verdict(owner), "pass");
     assert.equal(await f.verdict(follower), waits(follower, owner));
-    assert.deepEqual(states(await f.evaluate("--pr", owner.number)), ["success"]);
-    const refused = await f.evaluate("--pr", follower.number);
-    assert.deepEqual(states(refused), ["failure"]);
-    assert.match(refused[0].description, new RegExp(`#${owner.number}: waits for it`));
-    assert.ok(refused[0].description.endsWith("drop them"), "the status description is not cut");
+    assert.equal((await f.gate(owner)).state, "success");
+    const refused = await f.gate(follower);
+    assert.equal(refused.state, "failure");
+    assert.match(refused.description, new RegExp(`#${owner.number}: waits for it`));
+    assert.ok(refused.description.endsWith("drop them"), "the status description is not cut");
+    // The owner lands: the gate turns green on the follower's unchanged head.
     f.moveMain("owner");
     assert.equal(await f.verdict(follower), "pass");
+    assert.equal((await f.gate(follower)).state, "success");
   });
 }
 
@@ -341,10 +351,29 @@ test("two followers of one owner both wait for the owner, not for each other", a
   assert.equal(await f.verdict(owner), "pass");
   assert.equal(await f.verdict(f.parent), waits(f.parent, owner));
   assert.equal(await f.verdict(f.child), waits(f.child, owner));
+  await f.refuses(f.parent, waits(f.parent, owner));
   // Without the owner nothing tells the two apart.
   f.prs.pop();
   assert.equal(await f.verdict(f.parent), both(f.parent, f.child));
   assert.equal(await f.verdict(f.child), both(f.child, f.parent));
+  await f.refuses(f.parent, both(f.parent, f.child));
+});
+
+test("waiting for an owner does not turn another, unclear dependency into a warning", async (t) => {
+  const f = await unstacked(t);
+  const owner = pull(12, ref("owner", f.main), ref("main", f.main));
+  f.prs.push(owner);
+  f.start(owner, "owner");
+  // The follower is cut from #10, which moves on, and also merges the owner.
+  f.start(f.parent, "other");
+  f.start(f.child, "follower", f.parent.head.sha);
+  f.advance(f.parent);
+  f.take(f.child, "owner");
+  for (const order of ["the unclear one listed first", "the owner listed first"]) {
+    assert.equal(await f.verdict(f.child), both(f.child, f.parent), order);
+    await f.refuses(f.child, both(f.child, f.parent));
+    f.prs.reverse();
+  }
 });
 
 test("shared commits with no clear direction refuse both", async (t) => {
@@ -373,8 +402,60 @@ test("shared commits with no clear direction refuse both", async (t) => {
       shape(f, a, f.child);
       assert.equal(await f.verdict(a), both(a, f.child));
       assert.equal(await f.verdict(f.child), both(f.child, a));
+      await f.refuses(a, both(a, f.child));
+      await f.refuses(f.child, both(f.child, a));
     });
   }
+});
+
+test("an owner that merged its own pushed commits reads as the follower of a branch cut from them", async (t) => {
+  const f = await unstacked(t);
+  const [author, cut] = [f.parent, f.child];
+  f.start(author, "author");
+  const pushed = author.head.sha;
+  f.start(cut, "cut", pushed);
+  // A merging `git pull` on a diverged local branch: the local work is the first parent, the pushed commits the second.
+  f.branch("local", f.main);
+  f.commit("local work");
+  f.git("merge", "--no-ff", "--no-edit", pushed);
+  author.head = ref("author", f.git("rev-parse", "HEAD"));
+  // Parent order now says the opposite of who wrote the commits: the branch cut from them reads as the owner.
+  assert.equal(await f.verdict(cut), "pass");
+  assert.equal((await f.gate(cut)).state, "success");
+  assert.equal(await f.verdict(author), waits(author, cut));
+  await f.refuses(author, waits(author, cut));
+  // Nothing lands unseen: the commits still stand in the passing PR's diff against main, where its review reads them.
+  assert.ok(f.git("rev-list", cut.head.sha, "^refs/remotes/origin/main").split("\n").includes(pushed));
+});
+
+test("a waiting parent in a native stack hides nothing that is wrong with its child", async (t) => {
+  const f = await unstacked(t);
+  const owner = pull(12, ref("owner", f.main), ref("main", f.main));
+  const other = pull(13, ref("other", f.main), ref("main", f.main));
+  f.prs.push(owner, other);
+  f.stacks.push(f.parent, f.child);
+  f.start(owner, "owner");
+  f.start(other, "other");
+  f.start(f.parent, "bottom");
+  f.take(f.parent, "owner");
+  f.start(f.child, "top", f.parent.head.sha);
+  f.child.base = f.parent.head;
+  assert.equal(await f.verdict(f.parent), waits(f.parent, owner));
+  assert.equal(await f.verdict(f.child), waits(f.child, owner));
+  await f.refuses(f.child, waits(f.child, owner));
+  // The child's own unclear dependency is red.
+  f.take(f.child, "other");
+  f.advance(other);
+  f.git("switch", "other");
+  f.take(other, f.child.head.sha);
+  f.advance(f.child);
+  assert.equal(await f.verdict(f.child), both(f.child, other));
+  await f.refuses(f.child, both(f.child, other));
+  // So is a child that no longer holds its parent's head.
+  f.advance(f.parent);
+  f.child.base = f.parent.head;
+  assert.equal(await f.verdict(f.child), `PR #11: undeclared dependency #12: waits for it, this head merged its commits; land it first or drop them`);
+  await f.refuses(f.child, waits(f.child, owner));
 });
 
 test("two layers of a native stack are judged as before", async (t) => {
