@@ -41,6 +41,10 @@ export interface TE extends TapeState {
   yellowBelow: number | undefined;
   model: DeckModel | null;
   detected: readonly DetectedTool[];
+  /** The host's `idle`: no tool reads, so no found tool is missing from `detected`. */
+  detectedIdle: boolean;
+  /** A delivered list was not idle: a tool reads. False until a list is delivered. */
+  detectedReading: boolean;
   managedSubscriptions: boolean;
   formMotion: Animation | undefined;
   screenMotion: { cancel(): void } | undefined;
@@ -146,7 +150,7 @@ export function createTE(root: HTMLElement, actions: CockpitActions, form: TEFor
     legends: new Map(),
     keyPress: new WeakMap(),
     offersDeck: false, selfTestDone: false, appearance: undefined as unknown as Appearance, showUsed: false, showAllModels: false, redBelow: 15, yellowBelow: undefined,
-    range: INITIAL_RANGE, model: null, detected: [], managedSubscriptions: false, formMotion: undefined, screenMotion: undefined, screenPage: 0,
+    range: INITIAL_RANGE, model: null, detected: [], detectedIdle: false, detectedReading: false, managedSubscriptions: false, formMotion: undefined, screenMotion: undefined, screenPage: 0,
     active: false, page: 0, scope: 'all', alerts: false, more: false, hostScope: 'all', hostScopeRevision: 0, engineBusy: false, gap: null,
     modelID: '', pickedModelID: '', entryUntil: 0, preview: null, holdingDial: false, draggingDial: false, tapeOffset: 0, tapeHome: null, tapeDrag: null, tapeHover: null, tapeTimer: undefined,
     tapeRest: undefined, tapeZoom: undefined, tapeGlide: undefined, tapeFrame: undefined, tapeNow: 0, tapeReadingAt: null, tapeLastRead: -Infinity, widgetTapeMinute: null, lockHint: '', lockHintTimer: undefined, note: null, noteTimer: undefined,

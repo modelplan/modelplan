@@ -146,6 +146,9 @@ type readerContext struct {
 type readerOutcome struct {
 	Entry      readerEntry
 	Invalidate bool
+	// Proven: a failed read whose changed login was proven to be the last reading's own account. The
+	// kept reading is bound to that login from now on.
+	Proven     *readerMetadata
 	RetryAfter time.Time
 	// Hidden: the account is hidden in the app; Entry only names it (hidden_account.go).
 	Hidden bool
@@ -737,6 +740,9 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	if e.Status != "ok" {
 		if !out.Invalidate && e.Account == nil && e.ErrorCode != "not_signed_in" {
 			e.Account, e.Metadata, e.Admission = previous.Account, previous.Metadata, previous.Admission
+			if out.Proven != nil && e.Account != nil {
+				e.Metadata = *out.Proven
+			}
 		}
 		if e.CredentialReadState == keychainTemporary {
 			s.KeychainRetries = min(s.KeychainRetries+1, keychainRetryLimit+1)

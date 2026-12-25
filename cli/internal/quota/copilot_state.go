@@ -58,6 +58,29 @@ type copilotState struct {
 	LoginGeneration string         `json:"loginGeneration,omitempty"`
 	GoodGeneration  string         `json:"goodGeneration,omitempty"`
 	Good            *codexbarEntry `json:"lastGood,omitempty"`
+	// GoodAccount is the keyed hash of the sign-in that Good belongs to; "" when it is not known.
+	GoodAccount string `json:"goodAccount,omitempty"`
+}
+
+func (s *copilotState) dropGood() { s.Good, s.GoodGeneration, s.GoodAccount = nil, "", "" }
+
+// dropOtherAccount drops the kept reading once the runtime named a sign-in that is not proven to be the reading's
+// own (#3235), and reports whether it did. A read that failed before auth.getStatus answered proves nothing.
+func (s *copilotState) dropOtherAccount(who *copilotSignIn, key string) bool {
+	unkeyed := who.account != "" && key == ""
+	if s.Good == nil || !who.answered || (s.GoodAccount == key && !unkeyed) {
+		return false
+	}
+	s.dropGood()
+	return true
+}
+
+// copilotAccountKey is the stored form of a sign-in; "" when it is unnamed, cannot be keyed or identity is off.
+func copilotAccountKey(cache string, who *copilotSignIn) string {
+	if IdentityOff() {
+		return ""
+	}
+	return readerHash(cache, "copilot:account", who.account)
 }
 
 func copilotStatePath(cache string) string {
@@ -72,7 +95,7 @@ func loadCopilotState(cache string) copilotState {
 	// Older writers recorded explicit sign-out without clearing the payload.
 	// Drop it before a later RPC failure can replace the sign-out cause.
 	if s.ErrorCode == "not_signed_in" || s.Availability == "not_signed_in" {
-		s.Good, s.GoodGeneration = nil, ""
+		s.dropGood()
 	}
 	return s
 }
@@ -280,7 +303,7 @@ func collectCopilot(ctx context.Context, _ *http.Client, cache string, now time.
 		return copilotCachedEntry(s, now, access.LoginGeneration)
 	}
 	if s.LoginGeneration != access.LoginGeneration {
-		s.Good, s.GoodGeneration = nil, ""
+		s.dropGood()
 	}
 	s.AttemptAt = now.UTC()
 	s.NextAt = now.Add(5 * time.Minute).UTC()
@@ -296,7 +319,9 @@ func collectCopilot(ctx context.Context, _ *http.Client, cache string, now time.
 		reason := runtimeReadStopReason(ctx, blocked)
 		return codexbarEntry{Status: "error", ErrorCode: reason, ObservedAt: now.UTC(), Error: copilotNext(reason)}
 	}
+	ctx, who := trackCopilotSignIn(ctx)
 	e := fetchCopilot(ctx, nil, "local", "", now)
+	account := copilotAccountKey(cache, who)
 	// CLIJIT cancels in-flight reads on revocation. Never republish their result.
 	if _, blocked := copilotAdmission(ctx); ctx.Err() != nil || blocked != "" {
 		reason := runtimeReadStopReason(ctx, blocked)
@@ -305,22 +330,28 @@ func collectCopilot(ctx context.Context, _ *http.Client, cache string, now time.
 			undo()
 		} else if blocked != "" {
 			code = ""
+		} else if s.dropOtherAccount(who, account) {
+			// The result is not stored, but the previous account's numbers must not outlive its sign-in.
+			s.ErrorCode, s.Availability = ReaderErrorCode(code), "stale"
+			_ = publishReaderCache(access.Publish, func() bool { return saveCopilotState(cache, s) })
 		}
 		return codexbarEntry{Status: "error", ErrorCode: code, ObservedAt: now.UTC(), Error: copilotNext(reason)}
 	}
 	if e.Status == "ok" {
-		// The runtime does not verify account continuity across successful replies.
+		// A successful reply replaces the kept reading, whoever that belonged to.
 		e.Admission = access.Admission
 		s.Good = &e
 		s.GoodGeneration = access.LoginGeneration
+		s.GoodAccount = account
 		s.Failures = 0
 		s.Availability = "ok"
 		s.ErrorCode = ""
 		s.NextAt = now.Add(10 * time.Minute).UTC()
 	} else {
+		s.dropOtherAccount(who, account)
 		s.ErrorCode = ReaderErrorCode(e.ErrorCode)
 		if s.ErrorCode == "not_signed_in" {
-			s.Good, s.GoodGeneration = nil, ""
+			s.dropGood()
 		}
 		s.Failures = min(s.Failures+1, 4)
 		wait := time.Duration(10*(1<<(s.Failures-1))) * time.Minute
