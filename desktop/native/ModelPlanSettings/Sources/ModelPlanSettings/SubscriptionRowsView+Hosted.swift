@@ -62,7 +62,7 @@ extension SubscriptionRowsView {
         var views: [NSView] = first.map { [$0] } ?? []
         let capability = row.position == nil ? nil : row.capability
         if let lineText = capability != nil ? capability?.line : row.status {
-            let status = NSTextField(wrappingLabelWithString: text(lineText))
+            let status = SettingsHostedLabel(wrappingLabelWithString: text(lineText))
             look.dress(status, capability?.hasProblem == true ? .name : .note)
             status.font = look.font(.note)
             if row.needsAttention { status.textColor = UIToken.warn }
@@ -101,7 +101,7 @@ extension SubscriptionRowsView {
         }
         if let entry = configuration.keyEntry(row) { views.append(entry) }
         if let notice = configuration.notices[row.id] {
-            let field = NSTextField(wrappingLabelWithString: text(notice))
+            let field = SettingsHostedLabel(wrappingLabelWithString: text(notice))
             look.dress(field, .note); field.textColor = UIToken.warn
             field.setAccessibilityIdentifier("subscriptions.notice." + row.id)
             wrappingLabels.append(field)
@@ -115,7 +115,7 @@ extension SubscriptionRowsView {
         let mark = SettingsGrid.cell(configuration.mark(row.tool), width: Self.hostedMark)
         var titles: [NSView] = [name]
         if !row.plan.isEmpty {
-            let plan = NSTextField(labelWithString: row.plan)
+            let plan = SettingsHostedLabel(labelWithString: row.plan)
             look.dress(plan, .note)
             plan.lineBreakMode = .byTruncatingTail
             plan.setContentCompressionResistancePriority(.init(200), for: .horizontal)

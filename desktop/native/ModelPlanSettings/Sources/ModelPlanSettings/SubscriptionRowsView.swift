@@ -131,7 +131,7 @@ import AppKit
     }
     private func note(_ value: SettingsText, id: String) { noteString(text(value), id: id) }
     private func noteString(_ value: String, id: String) {
-        let field = NSTextField(wrappingLabelWithString: value)
+        let field = SettingsHostedLabel(wrappingLabelWithString: value)
         field.font = .systemFont(ofSize: 12); field.textColor = .secondaryLabelColor; field.setAccessibilityIdentifier(id)
         configuration.look?.dress(field, .note)
         fullWidth(field); wrappingLabels.append(field)

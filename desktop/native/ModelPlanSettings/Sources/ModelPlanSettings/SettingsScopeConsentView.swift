@@ -232,7 +232,7 @@ import ModelPlanWire
                      "\(title.chinese) · \(presence.chinese) · \(grant.chinese) · \(admission.chinese) · \(reason.chinese)")
     }
     private func label(_ text: SettingsText, secondary: Bool = false, heading: Bool = false) {
-        let field = NSTextField(wrappingLabelWithString: text.value(language))
+        let field = SettingsHostedLabel(wrappingLabelWithString: text.value(language))
         field.font = heading ? .systemFont(ofSize: 13, weight: .semibold) : .systemFont(ofSize: secondary ? 12 : 13)
         if secondary { field.textColor = .secondaryLabelColor }
         field.lineBreakMode = .byWordWrapping; field.maximumNumberOfLines = 0
@@ -257,13 +257,13 @@ import ModelPlanWire
     private func gap() { if let last = arrangedSubviews.last { setCustomSpacing(16, after: last) } }
     /// D371 (opus-r7): a Settings row. Name and note on the left, the button(s) on the right, a thin line below.
     private func settingsRow(_ title: SettingsText, note: SettingsText?, buttons rowButtons: [NSView], id: String) {
-        let name = NSTextField(wrappingLabelWithString: title.value(language))
+        let name = SettingsHostedLabel(wrappingLabelWithString: title.value(language))
         name.font = .systemFont(ofSize: 13, weight: .semibold)
         wrappingLabels.append(name)
         var copyViews: [NSView] = [name]
         var notes: [NSTextField] = []
         if let note {
-            let field = NSTextField(wrappingLabelWithString: note.value(language))
+            let field = SettingsHostedLabel(wrappingLabelWithString: note.value(language))
             field.font = .systemFont(ofSize: 12); field.textColor = .secondaryLabelColor
             wrappingLabels.append(field); notes.append(field); copyViews.append(field)
         }

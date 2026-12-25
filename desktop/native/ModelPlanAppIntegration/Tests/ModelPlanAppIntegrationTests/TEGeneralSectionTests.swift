@@ -523,6 +523,9 @@ import ModelPlanWire
         let design = TEDesignParams.WindowFrame.Details.self
         let font = TEWindowFrame.latinFont(TEDesignParams.WindowFrame.Page.lcdSize, .medium)
         XCTAssertLessThanOrEqual(("Antigravity" as NSString).size(withAttributes: [.font: font]).width, design.nameWidth)
+        // Design look of #3157: the Codex mark reads at the size of the others, not at half of it.
+        let ink = TEDesignParams.WindowFrame.Details.BrandInk.self
+        XCTAssertGreaterThanOrEqual(ink.openai, min(ink.claude, ink.zai, ink.antigravity, ink.deepseek, ink.kimi))
         for tool in ["ZCode", "Antigravity"] {
             let reader = SettingsSubscription(id: tool, name: .init(tool, tool), vendor: tool == "ZCode" ? "glm" : "antigravity",
                                               source: .unavailable, causeCode: "login_expired")
