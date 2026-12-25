@@ -249,10 +249,12 @@ public actor ProcessEngineClient: EngineClient {
     /// feature the app renders must be listed here. scripts/tests/capability-handshake.test.mjs checks this list
     /// against the server's advertised capabilities.
     static func declaredCapabilities(withCredentials: Bool, withReaderKeys: Bool = false) -> [String] {
-        ["rows", "consent", "diagnostics", "refresh", "history", "cockpit", "cockpitDetailsV1", "cockpitForecastV1", "cockpitHistoryV1", "cockpitLocalCountsV1", "cockpitModelsV1", "cockpitSessionsV1", "cockpitPeaksV1", "cockpitPeakCalendarV1", "cockpitPublicationStateV1", "cockpitVisibleScopeV1", "publication", "plugin_install", "history_import_v1", "reader_key", "resetEvents", "memberRefreshV1", "windowSourcesV1", "resetEventLinksV1", "accountTodayV1", "apiAccountsV1", "windowDeadlinesV1", "unreadRecordsV1", "quotaDisplayV1", "surfacesV1", "widgetRefillV1", "windowExpiryV1", "localUsageV1", "lastCauseV1", "desktopNoticesV1"] + (withCredentials ? ["credentials", "credentialRecoveryV1"] : []) + (withReaderKeys ? ["readerKeyVaultV1"] : [])
+        ["rows", "consent", "diagnostics", "refresh", "history", "cockpit", "cockpitDetailsV1", "cockpitForecastV1", "cockpitHistoryV1", "cockpitLocalCountsV1", "cockpitModelsV1", "cockpitSessionsV1", "cockpitPeaksV1", "cockpitPeakCalendarV1", "cockpitPublicationStateV1", "cockpitVisibleScopeV1", "publication", "plugin_install", "history_import_v1", "reader_key", "resetEvents", "memberRefreshV1", "windowSourcesV1", "resetEventLinksV1", "accountTodayV1", "apiAccountsV1", "windowDeadlinesV1", "unreadRecordsV1", "quotaDisplayV1", "surfacesV1", "widgetRefillV1", "windowExpiryV1", "localUsageV1", "lastCauseV1", "desktopNoticesV1", "partialGrantV1"] + (withCredentials ? ["credentials", "credentialRecoveryV1"] : []) + (withReaderKeys ? ["readerKeyVaultV1"] : [])
     }
     /// Issue #2157: the engine takes `temporarily_unavailable` and the `unlock` signal only when it advertises this.
     static let credentialRecovery = "credentialRecoveryV1"
+    /// Issue #2984: the engine takes `partial` in consent/grant only when it advertises this.
+    static let partialGrant = "partialGrantV1"
 
     func launch() {
         guard child == nil && unreapedProcess == nil && !stopped && !consumerBlocked && !stopping else { return }
@@ -606,7 +608,14 @@ public actor ProcessEngineClient: EngineClient {
     }
     public func subscribeRows(timeout: Duration? = nil) async throws -> EngineRequestCompletion { try await request("rows/subscribe", WireEmpty(), timeout: timeout) }
     public func consent(timeout: Duration? = nil) async throws -> EngineRequestCompletion { try await request("consent/get", WireEmpty(), timeout: timeout) }
-    public func grant(_ value: WireConsentGrantParams, userAction: EngineUserAction? = nil, timeout: Duration? = nil) async throws -> EngineRequestCompletion {
+    /// An engine without the capability rejects the unknown field, so it gets the grant that is saved whole or not at all.
+    static func supported(_ value: WireConsentGrantParams, by capabilities: Set<String>) throws -> WireConsentGrantParams {
+        guard value.partial != nil, !capabilities.contains(partialGrant) else { return value }
+        return try WireConsentGrantParams(requestId: value.requestId, expectStoreEpoch: value.expectStoreEpoch, expectGeneration: value.expectGeneration,
+            consentTextVersion: value.consentTextVersion, allow: value.allow, deny: value.deny, forget: value.forget, keychain: value.keychain)
+    }
+    public func grant(_ requested: WireConsentGrantParams, userAction: EngineUserAction? = nil, timeout: Duration? = nil) async throws -> EngineRequestCompletion {
+        let value = try Self.supported(requested, by: capabilities)
         // Scope ids only: no account, key or keychain value.
         func ids(_ list: [String]?) -> String { "[" + (list ?? []).map(DiagnosticsLog.safeID).joined(separator: ",") + "]" }
         let scopes = "allow=\(ids(value.allow)) deny=\(ids(value.deny)) forget=\(ids(value.forget)) client=\(logTag)"

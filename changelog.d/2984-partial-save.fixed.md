@@ -1,0 +1,1 @@
+On first run, one tool that cannot be saved no longer loses the other choices when Done is pressed. The others are saved, the page names the tool and the reason, and the exported diagnostics hold its code.
