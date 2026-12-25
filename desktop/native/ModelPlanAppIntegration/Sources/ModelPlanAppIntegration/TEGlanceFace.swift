@@ -183,7 +183,8 @@ import ModelPlanWire
                  color: legend, align: .center)
         ink.lamp(center: CGPoint(x: alerts.maxX - 7.5, y: alerts.minY + 7.5), lit: unread || on, dark: dark,
                  color: on ? TEQuotaInk.accent : nil)
-        // D935: one word whether the Deck is open or not. The mark, a window in a small screen, is never dropped.
+        // D935: one word whether the Deck is open or not. The mark, a small screen, is never dropped. It is empty until #2635
+        // says where on it the Deck will land.
         let gap: CGFloat = 4, mark: CGFloat = 12
         let width = min(ink.width(panelWord, size: 11), panel.width - mark - gap - 4)
         let x = panel.midX - (mark + gap + width) / 2
@@ -191,7 +192,6 @@ import ModelPlanWire
         let frame = NSBezierPath(roundedRect: CGRect(x: x + 0.6, y: panel.midY - 4.4, width: 10.8, height: 8.8), xRadius: 1, yRadius: 1)
         frame.lineWidth = 1.2
         frame.stroke()
-        ink.fill(CGRect(x: x + 1.8, y: panel.midY - 3.2, width: 5, height: 4), legend)
         ink.text(panelWord, x: x + mark + gap, baseline: panel.midY + 3.75, width: width + 0.1, size: 11, color: legend)
     }
 

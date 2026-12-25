@@ -13,10 +13,16 @@ import XCTest
     private var wanted: [Bool] = []
     private var settings = 0
     private var reviewed: [String] = []
+    private var opened: [TEGlanceWindow] = []
 
     override func setUp() async throws {
         routed = []; unread = []; acknowledged = []; wanted = []; settings = 0; reviewed = []
         surface = try Self.scene("normal")
+    }
+
+    override func tearDown() async throws {
+        for glance in opened { glance.handOffToDeck() }
+        opened = []
     }
 
     private static func scene(_ name: String) throws -> WireSurface {
@@ -53,7 +59,7 @@ import XCTest
         glance.content = content
         content.route = { [weak glance] in glance?.environment.route($0) }
         glance.show(origin: .mark, offersDeck: false, display: nil)
-        addTeardownBlock { @MainActor in glance.handOffToDeck() }
+        opened.append(glance)
         waitFor(.open, glance)
         return (glance, try XCTUnwrap(glance.panel))
     }
@@ -76,7 +82,7 @@ import XCTest
         panel.sendEvent(try mouse(.leftMouseUp, point, panel))
     }
 
-    private func press(_ code: UInt16, _ characters: String, _ flags: NSEvent.ModifierFlags = [], repeats: Bool = false, _ panel: TEGlancePanel) throws {
+    private func press(_ panel: TEGlancePanel, _ code: UInt16, _ characters: String, _ flags: NSEvent.ModifierFlags = [], repeats: Bool = false) throws {
         panel.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil, characters: characters,
             charactersIgnoringModifiers: characters, isARepeat: repeats, keyCode: code)))
@@ -117,7 +123,7 @@ import XCTest
         routed = []
         panel.sendEvent(try mouse(.leftMouseDown, secondRow, panel))
         panel.sendEvent(try mouse(.leftMouseDragged, CGPoint(x: secondRow.x, y: secondRow.y + 90), panel))
-        try press(53, "\u{1b}", panel)
+        try press(panel, 53, "\u{1b}")
         panel.sendEvent(try mouse(.leftMouseUp, CGPoint(x: secondRow.x, y: secondRow.y + 90), panel))
         XCTAssertEqual(routed, [])
     }
@@ -138,15 +144,15 @@ import XCTest
     func testTabEnterAndSpace() throws {
         let content = content()
         let (_, panel) = try open(content)
-        try press(36, "\r", panel)
+        try press(panel, 36, "\r")
         XCTAssertEqual(routed, [.glanceToDeck], "Enter alone is the panel key")
-        try press(48, "\t", panel)
-        try press(48, "\t", panel)
+        try press(panel, 48, "\t")
+        try press(panel, 48, "\t")
         XCTAssertEqual(content.interaction.focused, .row(surface.rows[1].memberId))
-        try press(49, " ", panel)
-        try press(49, " ", repeats: true, panel)
+        try press(panel, 49, " ")
+        try press(panel, 49, " ", repeats: true)
         XCTAssertEqual(routed, [.glanceToDeck, .glanceOpenMember(surface.rows[1].memberId)])
-        try press(48, "\u{19}", .shift, panel)
+        try press(panel, 48, "\u{19}", .shift)
         XCTAssertEqual(content.interaction.focused, .row(surface.rows[0].memberId))
     }
 
@@ -165,11 +171,11 @@ import XCTest
         XCTAssertFalse(content.takesEscape)
         // Esc closes the list and marks nothing; the next one is the Glance's own.
         try click(alertsKey, panel)
-        try press(53, "\u{1b}", panel)
+        try press(panel, 53, "\u{1b}")
         XCTAssertFalse(content.takesEscape)
         XCTAssertEqual(acknowledged.count, 1)
         XCTAssertEqual(routed, [])
-        try press(53, "\u{1b}", panel)
+        try press(panel, 53, "\u{1b}")
         XCTAssertEqual(routed, [.glanceEscape])
         // An alert opens its subscription.
         routed = []

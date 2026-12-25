@@ -75,9 +75,10 @@ struct TEGlanceAlerts: Equatable {
             return minutes.rounded(.up)
         }
         let language: SettingsLanguage = chinese ? .chinese : .english
-        let message = AlertSentence.quota(subscription: SettingsText("", ""), window: SettingsText(window.label, window.label),
-                                          remaining: remaining, runOutMinutes: nil, resetMinutes: nil)
-            .short.value(language).trimmingCharacters(in: .whitespaces)
+        // The sentence begins with the subscription, which has a column of its own here.
+        let sentence = AlertSentence.quota(subscription: SettingsText(input.name, input.name), window: SettingsText(window.label, window.label),
+                                           remaining: remaining, runOutMinutes: nil, resetMinutes: nil).short.value(language)
+        let message = String(sentence.dropFirst(input.name.count + 1))
         if remaining > 0, let minutes = ahead(runOut ?? window.runOutAt) {
             return (message, RunOutWording.narrow(AlertSentence.duration(minutes: minutes), english: !chinese))
         }

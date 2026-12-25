@@ -185,7 +185,7 @@
     {
       "area": "entry-engine-dock-menu-application",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineDockMenuApplication.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{EngineDockMenuApplication,TEGlanceMount}.swift"
       ],
       "classes": {
         "app-integration": [
@@ -574,6 +574,7 @@
       "classes": {
         "app-integration": [
           "TEGlanceCloseFocusTests",
+          "TEGlanceFaceTests",
           "TEGlanceFinishTests",
           "TEGlanceMountTests",
           "TEGlanceNativeContentTests",

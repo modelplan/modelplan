@@ -475,6 +475,20 @@ import XCTest
         XCTAssertLessThan(try lamp(false), 0.6)
     }
 
+    /// #2635 will say where the Deck lands; until then the small screen on the key points nowhere.
+    func testTheMarkOnThePanelKeyShowsNoPlace() throws {
+        let (surface, now) = try Self.glance("normal")
+        for dark in [false, true] {
+            let drawn = try Self.picture(surface, now: now, chinese: false, dark: dark, file: "panel-key")
+            // The mark is 12 wide and stands 4 before the word. These are the points of the screen, not of the hull.
+            let mark = drawn.lines[2].frame.minX - 16 - TEGlanceFace.screen.minX
+            let middle = TEGlanceFace.keys[1].midY - TEGlanceFace.screen.minY
+            let inside = [(CGFloat(3.5), CGFloat(-1.5)), (8.5, -1.5), (3.5, 1.5), (8.5, 1.5)].map { red(drawn, mark + $0.0, middle + $0.1) }
+            XCTAssertLessThanOrEqual(try XCTUnwrap(inside.max()) - XCTUnwrap(inside.min()), 6, "\(inside)")
+            XCTAssertGreaterThan(red(drawn, mark + 0.6, middle) - inside[0], 40, "the outline is there")
+        }
+    }
+
     // MARK: One subscription
 
     func testASingleSubscriptionHasARowForEachWindowAndItsReserve() throws {

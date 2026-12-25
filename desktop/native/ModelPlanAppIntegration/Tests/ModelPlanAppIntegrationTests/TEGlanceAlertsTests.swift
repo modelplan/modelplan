@@ -18,7 +18,7 @@ final class TEGlanceAlertsTests: XCTestCase {
 
     private func input(_ id: String, _ name: String, _ window: String, _ label: String, remaining: Double, resets hours: Double?) -> DockInstrumentInput {
         var value = DockInstrumentInput(id: id, name: name, windows: [
-            DockQuotaWindowInput(id: window, period: .weekly, label: label, remainingPercent: remaining,
+            DockQuotaWindowInput(id: window, period: .week, label: label, remainingPercent: remaining,
                                  resetsAt: hours.map { now.addingTimeInterval($0 * 3600) }, durationSeconds: 7 * 86_400),
         ])
         value.dataState = .fresh
