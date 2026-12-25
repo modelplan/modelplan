@@ -13,6 +13,7 @@
 - 不能出现：Name, reset time, other windows
 - 放不下时：Number: S 40 / M 46 / L 52 pt, never cut. Word beside mark: S 24 / M 27 / L 31 pt. Two of one provider: the plan tag takes this place (shrinks to 8 pt, then loses its end); S drops the state word.
 - 出处：design v5
+- 引擎场景：normal
 - 代码与设计不同处：main writes "5时余 / 周余" and "5h left / Wk left".
 
 ## 2. tile-current-l
@@ -25,6 +26,7 @@
 - 不能出现：Name, other windows
 - 放不下时：Number: S 40 / M 46 / L 52 pt, never cut. L 31 pt for each of the two words. With a twin tag the tag replaces the window and reset pair.
 - 出处：design v5
+- 引擎场景：normal
 - 代码与设计不同处：main writes "周 4天" on one line and adds a thin second bar for the other window.
 
 ## 3. tile-run-out
@@ -37,6 +39,7 @@
 - 不能出现：Run-out time (card only)
 - 放不下时："!" badge 8 / 9 / 10 pt wide at the right of the number row. Number: S 40 / M 46 / L 52 pt, never cut.
 - 出处：design v5
+- 引擎场景：normal
 - 代码与设计不同处：main inverts a light band behind the number and draws no "!".
 
 ## 4. tile-used-up
@@ -49,6 +52,7 @@
 - 不能出现：Percentage, run-out mark
 - 放不下时：Number: S 40 / M 46 / L 52 pt, never cut. Word beside mark: S 24 / M 27 / L 31 pt. Two of one provider: the plan tag takes this place (shrinks to 8 pt, then loses its end); S drops the state word.
 - 出处：design v5
+- 引擎场景：used_up
 - 代码与设计不同处：main writes "恢复 / Reset", dims the mark to 45 %, and L writes "周 恢复".
 
 ## 5. tile-used-up-unknown
@@ -61,6 +65,7 @@
 - 不能出现：Countdown, time tick
 - 放不下时：Number: S 40 / M 46 / L 52 pt, never cut. Word beside mark: S 24 / M 27 / L 31 pt. Two of one provider: the plan tag takes this place (shrinks to 8 pt, then loses its end); S drops the state word.
 - 出处：design v5
+- 引擎场景：used_up_unknown
 
 ## 6. tile-old
 
@@ -72,6 +77,7 @@
 - 不能出现："!" badge, running lamp
 - 放不下时：Word beside mark: S 24 / M 27 / L 31 pt. Two of one provider: the plan tag takes this place (shrinks to 8 pt, then loses its end); S drops the state word. At S with a twin tag only grey tells it.
 - 出处：design v5
+- 引擎场景：old
 - 代码与设计不同处：main writes "Stale" for old, and shows the read time instead after a failed read.
 
 ## 7. tile-failed-must-act-no-reading
@@ -96,6 +102,7 @@
 - 不能出现：Running lamp, "!"
 - 放不下时：Recommended: grey number as tile-old with "?" in the badge place. Number: S 40 / M 46 / L 52 pt, never cut.
 - 出处：decision (D942, D943); coordinator 2026-12-24 (D946)
+- 引擎场景：unreadable
 - 代码与设计不同处：main shows "?" alone on the face logic for failed rows, or number plus read time (retained failure).
 
 ## 9. tile-failed-nothing-to-show
@@ -120,6 +127,7 @@
 - 不能出现：Whole cell
 - 放不下时：None.
 - 出处：decision (D943)
+- 引擎场景：waiting
 - 代码与设计不同处：v5 shows "— 待同意 / Allow?"; main shows "待同意 / Consent".
 
 ## 11. tile-paid-api
@@ -144,6 +152,7 @@
 - 不能出现："用完", bar
 - 放不下时：Foot word under number: S 40 / M 46 / L 52 pt. Code: 8 pt, two lines; S shrinks "0%" to 13 pt.
 - 出处：coordinator 2026-12-24 (D946)
+- 引擎场景：paid_use
 
 ## 13. tile-prepaid
 
@@ -155,6 +164,7 @@
 - 不能出现：Bar, reset
 - 放不下时：when too narrow only the amount
 - 出处：coordinator 2026-12-24 (D946)
+- 引擎场景：eight
 
 ## 14. tile-monthly-only
 
@@ -166,6 +176,7 @@
 - 不能出现：Other windows
 - 放不下时：Number: S 40 / M 46 / L 52 pt, never cut. Word beside mark: S 24 / M 27 / L 31 pt. Two of one provider: the plan tag takes this place (shrinks to 8 pt, then loses its end); S drops the state word.
 - 出处：design v5
+- 引擎场景：months
 - 代码与设计不同处：main writes "月余 / Mo left".
 
 ## 15. tile-peak
@@ -212,6 +223,7 @@
 - 不能出现：Lamp on old, failed or never-read cells
 - 放不下时：3 pt lamp; no text. Steady under Reduce Motion.
 - 出处：design v5; decision (D905)
+- 引擎场景：normal
 
 ## 19. tile-orange-line
 
@@ -256,6 +268,7 @@
 - 不能出现：none
 - 放不下时：Cells are never shrunk; S 48 / M 56 / L 64 pt each.
 - 出处：design v5
+- 引擎场景：eight
 
 ## 23. widget-overflow
 
@@ -267,6 +280,7 @@
 - 不能出现：Subscriptions past the seventh
 - 放不下时："+N" at 16 pt in one cell.
 - 出处：coordinator 2026-12-24 (D946)
+- 引擎场景：nine
 - 代码与设计不同处：v5 stacks every cell with no limit.
 
 ## 24. widget-twins
@@ -279,6 +293,7 @@
 - 不能出现：At S the state word
 - 放不下时：Word beside mark: S 24 / M 27 / L 31 pt. Two of one provider: the plan tag takes this place (shrinks to 8 pt, then loses its end); S drops the state word.
 - 出处：design v5
+- 引擎场景：twins
 - 代码与设计不同处：main draws no tag.
 
 ## 25. widget-none
@@ -291,6 +306,7 @@
 - 不能出现：All other cells
 - 放不下时：Number: S 40 / M 46 / L 52 pt, never cut. "接入" is dropped at S.
 - 出处：design v5; decision (D943)
+- 引擎场景：empty
 - 代码与设计不同处：main shows an empty ring or "—" cell with a reason card ("还没有订阅 / No subscriptions yet").
 
 ## 26. widget-all-hidden
@@ -315,6 +331,7 @@
 - 不能出现：Number, bar
 - 放不下时：Foot word under number: S 40 / M 46 / L 52 pt. Word dropped at S.
 - 出处：design v5
+- 引擎场景：loading
 - 代码与设计不同处：main shows "—" with no word. Issue #2088 says dots.
 
 ## 28. card-current
@@ -609,6 +626,7 @@
 - 不能出现：Number
 - 放不下时：Mark 2 pt wide, 40 % of the cell height.
 - 出处：design v5
+- 引擎场景：normal
 - 代码与设计不同处：main draws coloured warning / critical segments at 0.4 opacity and notice dots instead.
 
 ## 53. strip-used-up
@@ -621,6 +639,7 @@
 - 不能出现：Return time
 - 放不下时：Same mark size.
 - 出处：design v5
+- 引擎场景：used_up
 - 代码与设计不同处：main: coloured segment.
 
 ## 54. strip-failed
@@ -633,6 +652,7 @@
 - 不能出现：Cause
 - 放不下时：2 x 2 pt.
 - 出处：design v5; decision (D943); coordinator 2026-12-24 (D946)
+- 引擎场景：unreadable
 - 代码与设计不同处：v5 and main tucked sentence mark every failed read, also network failures.
 
 ## 55. strip-old
@@ -645,6 +665,7 @@
 - 不能出现：Old state
 - 放不下时：None.
 - 出处：design v5
+- 引擎场景：old
 
 ## 56. strip-unread
 
@@ -692,6 +713,7 @@
 - 不能出现：none
 - 放不下时：Spoken only; no width limit.
 - 出处：design v5
+- 引擎场景：normal
 - 代码与设计不同处：main speaks a shorter readout; engine "，按回车打开完整面板并选中" is extra.
 
 ## 60. a11y-cell-states
@@ -704,6 +726,7 @@
 - 不能出现：none
 - 放不下时：Spoken only; no width limit.
 - 出处：design v5
+- 引擎场景：normal,used_up,old,unreadable
 - 代码与设计不同处：main uses "额度用完" and "旧读数 / Stale reading".
 
 ## 61. a11y-key-and-add
@@ -716,6 +739,7 @@
 - 不能出现：Unread count
 - 放不下时：Spoken only; no width limit.
 - 出处：design v5
+- 引擎场景：empty
 - 代码与设计不同处：engine label for the widget is "额度条 / Widget"; native key label not matched to v5.
 
 ## 动效（movements）

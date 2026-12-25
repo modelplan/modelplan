@@ -14,7 +14,7 @@ import { moreModelsHTML } from './overlays/comparison.js';
 import { firstRunHTML, focusedConsentHTML, historyConsentOffer, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
 import type { PageContext } from './page.js';
-import { PAGE_SIZE, modelKeys, quotaRows } from './quota.js';
+import { PAGE_SIZE, modelKeys, quotaRows, selectedModelID } from './quota.js';
 import { after } from './state.js';
 import type { TE } from './state.js';
 import { fitHistoryNotices } from './usage-data.js';
@@ -54,27 +54,35 @@ export function refresh(c: TE, deliveredAt: number) {
   const scopedRows = all ? c.rows : selected ? [selected] : [];
   const currentDay = sameLocalDay(new Date(now), new Date(deliveredAt));
   const previousKey = c.models.find(entry => entry.model.id === c.modelID);
-  const includeUnused = c.screenPage === 3 || previousKey?.unused === true;
+  const includeUnused = c.screenPage === 3 || previousKey?.unused === true || !!c.pickedModelID;
   c.chartModels = c.model ? modelKeys(c.model.data, scopedRows, c.tapeHome ?? c.range, now, all, currentDay, includeUnused, c.showAllModels, true) : [];
-  // #2098: a light nobody chose leaves an unused model once the range used another, and off the Models page. With
-  // nothing used, the entry view lights the most recently used model, else the strongest. "Nothing used" is a reading:
-  // with no local history bound to the scope (quota only), no key lights and the chart alone marks the strongest.
-  if (c.modelID !== c.pickedModelID) {
-    const lit = c.modelID;
+  c.models = c.chartModels.filter(entry => !entry.unused || entry.model.id === (c.pickedModelID || c.modelID));
+  // A pressed model is given up only when readings for this scope no longer list it.
+  if (c.pickedModelID && c.model && scopedRows.length && !c.models.some(entry => entry.model.id === c.pickedModelID)) c.pickedModelID = '';
+  // With nothing used in the range, the entry view lights the most recently used model, else the strongest. It fills
+  // only an unlit view, or follows the readings of a just opened Deck: a lit model stays lit across a range change, also
+  // into a range that did not use it (#2119). "Nothing used" is a reading: with no local history bound to the scope
+  // (quota only), no key lights and the chart alone marks the strongest.
+  const lit = c.modelID;
+  const entering = !c.tapeOffset && performance.now() < c.entryUntil;
+  if (c.screenPage === 3 && !c.pickedModelID) {
     const nothingUsed = !c.chartModels.some(entry => !entry.unused && !entry.chartExcluded);
-    if ((c.screenPage !== 3 || !nothingUsed) && c.chartModels.some(entry => entry.model.id === c.modelID && entry.unused)) c.modelID = '';
-    if (c.screenPage === 3 && nothingUsed) {
+    if (nothingUsed && (entering || !c.chartModels.some(entry => entry.model.id === c.modelID))) {
       const usage = modelUsage(c.model?.data, scopedRows, !all, c.tapeHome ?? c.range, now);
       const read = historyRead(c.model?.data, scopedRows);
       const base = comparisonOf(c.chartModels, undefined, c.showAllModels, usage).base?.modelId;
       // A capped ranking's left-out models are not put on the keys unasked.
       const listed = c.chartModels.some(entry => entry.model.id === base && !entry.useUnknown);
       c.modelID = base && listed && (read || usage.lastUsedAt.has(base)) ? base : '';
+      c.models = c.chartModels.filter(entry => !entry.unused || entry.model.id === c.modelID);
     }
-    if (c.modelID !== lit) c.preview = null;
   }
-  c.models = c.chartModels.filter(entry => !entry.unused || entry.model.id === c.modelID);
-  if (!c.models.some(entry => entry.model.id === c.modelID)) { c.modelID = c.models[0]?.model.id ?? ''; c.preview = null; }
+  const wanted = c.pickedModelID || (entering ? '' : c.modelID);
+  if (wanted !== c.modelID || !c.models.some(entry => entry.model.id === c.modelID)) {
+    const chosen = c.model ? selectedModelID(wanted, c.models, c.model.data, scopedRows, all, now) : '';
+    if (chosen !== c.modelID) { c.modelID = chosen; c.preview = null; }
+  }
+  if (c.modelID !== lit) c.preview = null;
   const key = c.models.find(entry => entry.model.id === c.modelID);
   if (c.holdingDial && previousKey?.current !== key?.current) c.preview = null;
   if (c.preview && (c.preview === key?.base || !key?.ladder?.efforts.includes(c.preview))) c.preview = null;

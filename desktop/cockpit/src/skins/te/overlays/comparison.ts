@@ -58,9 +58,9 @@ export function compare(c: TE, key: ModelKey, markCurrent = false, hint = '') {
   const baseStar = key.base && key.base === key.model.recommended ? star : '';
   const badgeStar = !showing && (recommended || markCurrent) ? baseStar : '';
   const badgeText = showing ? teCommonWords[c.appearance.locale].previewBadge : recommended || unused ? '' : words.current;
-  const badge = effort ? `<span class="te-badge">${badgeText}${badgeStar}${effortMark(effort)}</span> ` : '';
+  const badge = effort ? `<span class="te-badge">${badgeText}${badgeStar}${html(effortMark(effort))}</span> ` : '';
   const note = showing ? words.compareOnly : hint;
-  const base = effortMark(baseEffort);
+  const base = html(effortMark(baseEffort));
   const provisional = key.model.efforts.some(level => level.effort === baseEffort && !comparableAcrossModels(level));
   const marker = recommended ? words.recommendedMark : unused ? '' : words.nowMark;
   const basis = baseEffort ? words.vs + (recommended ? '★' : '') + base + (provisional ? words.provisional : '') + ' · ' : '';

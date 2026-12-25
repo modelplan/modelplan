@@ -3990,3 +3990,34 @@ test('#2855 formal review: with nothing ranked in a truncated answer, no key app
   await expect(page.locator('[data-role=te-entry-note]')).toHaveCount(0);
   expect(await glassSays(page)).not.toMatch(/not used|unused/i);
 });
+
+// The ruling on #2855: a lit model stays lit across a range change, also into a range that did not use it (#2119).
+for (const [name, data] of [
+  ['another model was', () => {
+    const data = comparisonFixture(3);
+    const comparisons = data.details.effortComparisons;
+    comparisons.today = comparisons.today.map(scope => ({ ...scope,
+      models: scope.models.filter(entry => entry.model !== 'comparison-0') }));
+    return data;
+  }],
+  // Model 1 is running, so it is chosen; Model 2 was observed last, so it is the one the nothing-used view would light.
+  ['nothing was', () => {
+    const data = entryNamed('nothing-used-recent').data();
+    const { sessionRef, source, model, subscriptionRef, lastObservedAt } = data.details.recentSessions[0];
+    data.details.sessions = [{ sessionRef, source, model, effort: null, state: 'running', subscriptionRef,
+      projectLabel: null, rate: null, lastObservedAt }];
+    return data;
+  }],
+]) {
+  test(`#2855 ruling: a lit model stays lit into a range where it was not used and ${name}`, async ({ page }) => {
+    await openOwnerModels(page, data());
+    await page.locator('[data-act=page3]').press('Enter');
+    const lit = page.locator('[data-role=te-model-key][aria-pressed="true"]');
+    await expect(lit).toHaveAttribute('title', 'Model 1');
+    await page.getByRole('button', { name: 'Today', exact: true }).click();
+    await expect(page.locator('[data-role=te-effort-map] g.lit circle.unused-model')).toHaveCount(1);
+    await expect(lit).toHaveAttribute('title', 'Model 1');
+    await page.locator('[data-act=page0]').press('Enter');
+    await expect(lit).toHaveAttribute('title', 'Model 1');
+  });
+}

@@ -55,7 +55,10 @@ struct TEWindowPalette {
   }
 
   private func color(_ silver: [Double], _ black: [Double]) -> NSColor {
-    let rgb = dark ? black : silver
+    Self.rgb(dark ? black : silver)
+  }
+
+  static func rgb(_ rgb: [Double]) -> NSColor {
     return NSColor(srgbRed: rgb[0] / 255, green: rgb[1] / 255, blue: rgb[2] / 255, alpha: 1)
   }
 }

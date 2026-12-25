@@ -44,6 +44,8 @@
           "ResourceDockBridgeTests",
           "SubscriptionMarksAreWhiteTests",
           "TEApprovedBehaviourTests",
+          "TEWidgetCaptionTests",
+          "TEWidgetSurfaceRuleTests",
           "WP15WidgetRingCardGUITests",
           "ZaiMarkSwitchTests"
         ]
@@ -92,6 +94,7 @@
           "RingCardHostTimingTests",
           "RingCardTimingTests",
           "SurfaceRecoveryTests",
+          "TEWidgetCaptionTests",
           "WP15WidgetRingCardGUITests"
         ]
       }
@@ -172,6 +175,7 @@
           "NotchStatusItemPlacementTests",
           "StatusItemAnchorTests",
           "StatusItemLaunchTests",
+          "TEGlanceCloseFocusTests",
           "TEGlanceMountTests",
           "U6StatusItemFrameTests",
           "WP17LaunchOpenTests"
@@ -224,6 +228,7 @@
           "StatusHelpMenuTests",
           "StatusItemLaunchTests",
           "SurfaceRecoveryTests",
+          "TEGlanceCloseFocusTests",
           "U6StatusItemFrameTests",
           "V01TrayTemplateTests",
           "WP15WidgetRingCardGUITests",
@@ -314,6 +319,7 @@
           "StatusItemLaunchTests",
           "SurfaceRecoveryTests",
           "TEApprovedBehaviourTests",
+          "TEGlanceCloseFocusTests",
           "TEGlanceFinishTests",
           "TEGlanceMountTests",
           "TEGlanceWindowTests",
@@ -339,6 +345,7 @@
           "IgnitionHoldEntryTests",
           "S04FirstUseHintJourneyTests",
           "StatusItemLaunchTests",
+          "TEGlanceCloseFocusTests",
           "TEGlanceMountTests",
           "WP17LaunchOpenTests"
         ]
@@ -374,6 +381,8 @@
           "RingCardTimingTests",
           "StatusItemLaunchTests",
           "SubscriptionMarksAreWhiteTests",
+          "TEWidgetCaptionTests",
+          "TEWidgetSurfaceRuleTests",
           "V01TrayTemplateTests",
           "WP15WidgetRingCardGUITests"
         ]
@@ -446,6 +455,8 @@
           "RingCardHostTimingTests",
           "RingCardTimingTests",
           "SubscriptionMarksAreWhiteTests",
+          "TEWidgetCaptionTests",
+          "TEWidgetSurfaceRuleTests",
           "WP15WidgetRingCardGUITests"
         ]
       }
@@ -468,6 +479,7 @@
           "ProductionApplicationFactoryTests",
           "ProductionDockFactoryTests",
           "SettingsFrameWindowServerTests",
+          "TEGlanceMountTests",
           "ZaiMarkSwitchTests"
         ]
       }
@@ -489,6 +501,7 @@
           "EngineRowsEntryTests",
           "P1ExactPlacementTests",
           "SettingsFrameWindowServerTests",
+          "TEGlanceCloseFocusTests",
           "WP15WidgetRingCardGUITests",
           "WP17LaunchOpenTests"
         ]
@@ -541,6 +554,7 @@
           "DialogSheetTests",
           "FirstRunLaunchJourneyTests",
           "SET926CacheHintsJourneyTests",
+          "SettingsFrameWindowServerTests",
           "SettingsRecoveryNoticeTests",
           "TEGeneralSectionTests"
         ],
@@ -559,9 +573,21 @@
       ],
       "classes": {
         "app-integration": [
+          "TEGlanceCloseFocusTests",
           "TEGlanceFinishTests",
           "TEGlanceMountTests",
           "TEGlanceWindowTests"
+        ]
+      }
+    },
+    {
+      "area": "te-glance-face",
+      "paths": [
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{TEGlanceFace,TEQuotaInk}.swift"
+      ],
+      "classes": {
+        "app-integration": [
+          "TEGlanceFaceTests"
         ]
       }
     }

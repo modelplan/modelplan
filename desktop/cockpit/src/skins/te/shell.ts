@@ -19,6 +19,9 @@ import { mountTETour } from './tour.js';
 import { pendingTools } from './overlays/consent.js';
 import { countedDay, nextUsageDeadline } from './usage.js';
 
+/** #2119: how long after an open the readings still decide an automatic model choice. */
+const ENTRY_MS = 3000;
+
 export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm, port?: HardwarePort) {
   const c = createTE(root, actions, form);
   c.pages = createPages();
@@ -150,6 +153,12 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       c.readersOffText = value.readersOffText;
       c.refresh();
     },
+    reopened() {
+      c.entryUntil = performance.now() + ENTRY_MS;
+      c.refresh();
+    },
+    // A consent or store barrier: the pressed model came from readings it withdraws. A plain clear, as on a close, keeps it.
+    forgetAcked() { c.pickedModelID = ''; },
     active(value) {
       const changed = c.active !== value;
       c.active = value; c.root.inert = !value; c.root.dataset.active = String(value);
@@ -218,6 +227,8 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     view,
     hardware: c.hardware,
     render(value: DeckModel) {
+      // The first readings of a new or cleared page open the view too.
+      if (!c.model) c.entryUntil = performance.now() + ENTRY_MS;
       replaceModel(value);
       c.refresh();
     },

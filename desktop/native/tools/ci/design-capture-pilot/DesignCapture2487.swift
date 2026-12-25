@@ -49,8 +49,9 @@ for (const [role, ids] of Object.entries(roles)) {
 return lamps;
 """
 
-/// Whether the page shows this state of the count-only fixtures. A figure on Quota or Glance can only come from the local
-/// counts, because those fixtures hold no other usage. It reads names and figures, not the wording or the layout under
+/// Whether the page shows this state of the count-only fixtures. A usage figure on Quota can only come from the local
+/// counts, because those fixtures hold no other usage. Glance shows quota alone (#2607), so there
+/// it is four quota readings. It reads names and figures, not the wording or the layout under
 /// review. `names` is `countTools` in te-edge-fixture.mjs. te-hardware.spec.mjs runs this too.
 private let edgeCountsShown = """
 const all = selector => [...document.querySelectorAll(selector)];
@@ -80,6 +81,7 @@ extension G1SettingsJourneys {
 
     func testHostedDesignCapture2400QuotaGlance() async throws { try await edgeCaptures("quota-glance") }
     func testHostedDesignCapture2400LocalCounts() async throws { try await edgeCaptures("local-counts") }
+    func testHostedDesignCapture2400MixedCounts() async throws { try await edgeCaptures("mixed-counts") }
 
     func testHostedDesignCaptureModels2525() async throws { try await edgeCaptures("models-nine") }
 
@@ -150,7 +152,7 @@ extension G1SettingsJourneys {
             .init(name: .init("Synthetic reader", "合成读取器"), source: .init("Local runtime", "本地运行时"),
                   lastRead: Date(timeIntervalSince1970: 1_797_768_000), nextRefresh: nil, state: .init("OK", "正常")),
             .init(name: .init("Hidden reader", "隐藏读取器"), source: nil, lastRead: nil, nextRefresh: nil,
-                  state: .init("Hidden · not read", "隐藏 · 不读"))
+                  state: .init("Hidden · reading paused", "隐藏 · 不读"))
         ]
         let refreshed = SettingsText("Refresh started: 1", "开始刷新 1 项")
         context.refreshHistory = [.init(at: Date(timeIntervalSince1970: 1_797_768_000), result: refreshed)]
@@ -189,7 +191,7 @@ extension G1SettingsJourneys {
     private func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
         let clock = ISO8601DateFormatter().string(from: Date())
         let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread",
-                     "quota-glance": "local-counts", "glance-material": "deck"][area] ?? area
+                     "quota-glance": "local-counts", "mixed-counts": "local-counts-mixed", "glance-material": "deck"][area] ?? area
         var fixture = try edgeData(first, clock: clock)
         let rows = try WireRowsSnapshot(sequence: 1, projection: fixture.projection)
         let app = try await entry(locale: locale, captureSkin: dark ? .teBlack : .teSilver, captureRows: rows)
@@ -265,7 +267,7 @@ extension G1SettingsJourneys {
             images.append(try await image(first))
             fixture = try edgeData("where-notices", clock: clock)
             coordinator.refresh()
-            try await waitDOM("!!document.querySelector('[data-role=te-where-sessions] .te-muted')")
+            try await waitDOM("!!document.querySelector('[data-role=te-where-sessions] .te-muted, [data-role=te-where-account]')")
             images.append(try await image("where-notices"))
             fixture = try edgeData("where-other-sessions", clock: clock)
             coordinator.refresh()
@@ -462,6 +464,15 @@ extension G1SettingsJourneys {
         case "glance-material":
             images += try await edgeGlanceMaterial(capture, owner: owner, coordinator: coordinator,
                                                    suffix: suffix, locale: locale, dark: dark)
+        case "mixed-counts":
+            try await waitCounts("quota-all")
+            images.append(try await image("deck-mixed-quota"))
+            try await press("key-page-usage")
+            try await waitDOM("!!document.querySelector('[data-role=te-usage-local-excluded]')")
+            images.append(try await image("deck-mixed-usage"))
+            try await press("key-page-where")
+            try await waitDOM("!!document.querySelector('[data-role=te-where-local]')")
+            images.append(try await image("deck-mixed-where"))
         case "local-counts":
             try await press("key-page-usage")
             try await waitCounts("usage")

@@ -1,0 +1,183 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: MIT
+// The plan of the one pull request Mac job (mac-compile-pr.yml, #3032): whether this head needs a Mac, whether it needs
+// design captures, and which packages the job builds and tests. Runs on hosted Linux from main's copy; the pull request's
+// files are only read as text (git show) and as names.
+//
+//   env GITHUB_TOKEN, GITHUB_REPOSITORY, PR, SHA, EVENT (pull_request | workflow_dispatch), RUN_ID, RUN_ATTEMPT,
+//       RUN_SHA (the dispatched ref's commit), GITHUB_RUN_NUMBER, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY
+//   outputs: pr, sha, mac (true|false), captures (true|false), p0 (true|false), plan (run.sh's TSV),
+//       lane (the Mac lane the job waits in, #3163; empty without a Mac job and for priority:P0)
+//
+// Whether a head needs the Mac is needsMac (merge-gates/rules.mjs), the merge gate's own answer. A draft gets the job by itself
+// only with the label "pictures" and a native change or a declared capture; a dispatch on the branch gets it for any such head.
+import { execFileSync } from "node:child_process";
+import { appendFileSync, readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { declares, missingDeclaration, visualChange } from "../design-captures-plan.mjs";
+import { client } from "../merge-gates/github.mjs";
+import { MAC_PR_WORKFLOW, macAffected, macBuildJob, macPrRunsOf, needsMac } from "../merge-gates/rules.mjs";
+import { forHosted, HOSTED_NEVER_RUN, LIMITED_PACKAGE, NEVER_RUN, plan, ROOT, toTsv, withTestTargets } from "./plan.mjs";
+
+// desktop/native and ModelPlanAppIntegration build into one scratch (the app depends on the root package), so the root
+// modules compile once; the headless leg, the root checks and the captures use those products.
+export const SHARED_SCRATCH = "headless";
+export const CAPTURE_STEP = "Capture the declared scenarios";
+// Runs only when the captures were made and kept: the capture steps themselves never fail the job.
+export const CAPTURES_DONE_STEP = "The captures are made and kept";
+// Runs after a good build whenever captures were asked for, made or not.
+export const CAPTURES_TRIED_STEP = "Say what the captures gave";
+const REGISTRY = "desktop/native/tools/ci/design-capture-registry.json";
+const ROCKET = "desktop/tests/cockpit/rocket-frozen.json";
+const TREES = [ROOT, "clients/swift", "desktop/official-visuals", "desktop/third-party"];
+
+// The rows of plan.mjs plus the two builds every job makes, ordered so that the app is the last build in the shared scratch.
+export function jobRows(rows) {
+  const out = rows.map((row) => ({ ...row }));
+  for (const dir of [ROOT, `${ROOT}/${LIMITED_PACKAGE}`]) {
+    let row = out.find((r) => r.dir === dir && !r.flags);
+    if (!row) out.push(row = { dir, scratch: "", mode: "build-tests", filter: "", skip: [...NEVER_RUN, ...HOSTED_NEVER_RUN].join("|") });
+    row.scratch = SHARED_SCRATCH;
+  }
+  const rank = (r) => (r.scratch !== SHARED_SCRATCH ? 2 : r.dir === ROOT ? 0 : 1);
+  return out.sort((a, b) => rank(a) - rank(b) || a.dir.localeCompare(b.dir) || (a.flags ?? "").localeCompare(b.flags ?? ""));
+}
+
+// pr: REST pull request; paths: its changed files (a rename lists both names).
+// -> { mac, captures, why }
+export function decide({ pr, paths, registry, event }) {
+  const native = paths.some((p) => p.startsWith(ROOT + "/") && !p.endsWith(".md"));
+  const pictures = (pr.labels ?? []).some((l) => l.name === "pictures");
+  if (!needsMac({ paths, body: pr.body, listed: pr.changed_files ?? paths.length }))
+    return { mac: false, captures: false, why: "no changed file can affect the Mac build or its tests (the web cockpit has its Linux checks), or only the approved target changed (#3052), and no capture is declared" };
+  if (event === "pull_request" && pr.draft && !(pictures && (native || declares(pr.body))))
+    return { mac: false, captures: false, why: "a draft starts no Mac job by itself (the label pictures with a native change or a declared capture does)" };
+  const captures = declares(pr.body) || native && (pictures || visualChange(pr.body) || missingDeclaration(pr.body, paths, registry) !== null);
+  return { mac: true, captures, why: "a changed file can affect the Mac build, or a capture is declared" };
+}
+
+// A pull request labelled priority:P0 takes a free Mac directly instead of waiting in its lane.
+export const takesNoLane = (pr) => (pr.labels ?? []).some((l) => l.name === "priority:P0");
+
+// #3163: the lane of each last digit of a pull request number (docs/mac-ci.md), and the four lanes themselves. The digit
+// decides only when GitHub cannot say which lane is free.
+const DIGIT_LANES = ["0-3", "0-3", "2-3", "2-3", "4-6", "4-6", "4-6", "7-9", "7-9", "7-9"].map((range) => `mac-pr-lane-${range}`);
+export const MAC_PR_LANES = Object.freeze([...new Set(DIGIT_LANES)]);
+export const LANE_READ_MS = 5000;
+
+// How many runs and jobs hold or wait for a lane. GitHub answers 404 for a group that nothing holds or waits for.
+async function laneEntries(lane, { api, repo, token, fetch, timeout }) {
+  const r = await fetch(`${api}/repos/${repo}/actions/concurrency_groups/${lane}`, {
+    headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token}`, "x-github-api-version": "2022-11-28", "user-agent": "modelplan-merge-gates" },
+    signal: AbortSignal.timeout(timeout),
+  });
+  if (r.status === 404) return 0;
+  if (!r.ok) throw new Error(`${lane}: HTTP ${r.status}`);
+  const count = (await r.json())?.total_count;
+  if (!Number.isSafeInteger(count) || count < 0) throw new Error(`${lane}: no total_count`);
+  return count;
+}
+
+// The lane this run waits in: of the lanes with the fewest entries, the run number picks one. When any lane cannot be
+// read, the lane of the last digit. It never throws: the plan does not fail over a lane. -> { lane, why }
+export async function pickLane({ number, runNumber, api = "https://api.github.com", repo, token, fetch = globalThis.fetch, timeout = LANE_READ_MS }) {
+  try {
+    const counts = await Promise.all(MAC_PR_LANES.map((lane) => laneEntries(lane, { api, repo, token, fetch, timeout })));
+    const least = Math.min(...counts);
+    const tied = MAC_PR_LANES.filter((_, i) => counts[i] === least);
+    return { lane: tied[(Number(runNumber) || 0) % tied.length], why: `entries: ${MAC_PR_LANES.map((lane, i) => `${lane} ${counts[i]}`).join(", ")}` };
+  } catch (error) {
+    return { lane: DIGIT_LANES[Number(number) % 10], why: `by the last digit, a lane could not be read: ${String(error?.message).replace(/[\r\n]+/g, " ")}` };
+  }
+}
+
+// The earlier build this start takes over, or null to build. A start by hand builds, and so does a re-run of a run that
+// built. A re-run of a run that never built (refused, or before its Mac job) takes over a green build like a first start.
+export async function reused(gh, repo, number, sha, runId, captures, event, attempt) {
+  if (event !== "pull_request") return null;
+  const rerun = attempt !== "1";
+  if (rerun && macBuildJob(await gh.all(`/actions/runs/${runId}/jobs?filter=all`, "jobs"))) return null;
+  return doneBy(gh, repo, number, sha, runId, captures, rerun);
+}
+
+// Why this run may not build the pull request at all, or null. A base change fires no event here, so the text names the way.
+export function refusal(pr, { repo, number, sha }) {
+  if (pr.state !== "open" || pr.head.repo?.full_name !== repo) return `PR #${number} is not an open pull request from a branch of ${repo}`;
+  if (pr.base.ref !== "main") return `PR #${number}: base is not main: retarget it to main, then re-run this run`;
+  if (pr.head.sha !== sha) return `superseded, nothing built: PR #${number} is at ${pr.head.sha}, this run is for ${sha}`;
+  return null;
+}
+
+// The earlier run of this workflow that already did this job for this pull request at this head, or null.
+// ready_for_review and the label follow a push or a hand start of the same head; one Mac job per head. Newest first, and
+// a run that did nothing is passed over. When the newest build has not succeeded (failed, stopped or still running) this
+// throws: nothing is built again and the run stays red. A re-run asked for by hand (rerun) builds instead. Captures that were tried count, made or not (they are a report);
+// only captures that no build of the head was asked for start another, and never past an older build that did not succeed.
+export async function doneBy(gh, repo, number, sha, runId, captures, rerun = false) {
+  const file = MAC_PR_WORKFLOW.split("/").pop();
+  const { workflow_runs: runs = [] } = await gh.get(`/actions/workflows/${file}/runs?head_sha=${sha}&per_page=100`);
+  let newest = true;
+  for (const run of macPrRunsOf(runs, { number, head: sha, repo })) {
+    if (run.id === Number(runId)) continue;
+    const job = macBuildJob(await gh.all(`/actions/runs/${run.id}/jobs?filter=all`, "jobs"));
+    if (!job) continue;
+    if (job.conclusion !== "success") {
+      if (!newest || rerun) return null;
+      throw new Error(`run ${run.id} already builds or built this head and has not succeeded; nothing is built again: re-run this run once run ${run.id} has succeeded, or push`);
+    }
+    newest = false;
+    if (!captures || job.steps?.some((s) => [CAPTURES_DONE_STEP, CAPTURES_TRIED_STEP].includes(s.name) && s.conclusion === "success")) return run.id;
+  }
+  return null;
+}
+
+export function buildPlan({ changed, files, read, rocket }) {
+  const rows = withTestTargets(plan(changed, files, read, rocket, macAffected), files, changed, read, { affected: macAffected });
+  return toTsv(jobRows(forHosted(rows)));
+}
+
+async function main() {
+  const { GITHUB_TOKEN: token, GITHUB_REPOSITORY: repo, GITHUB_API_URL: api, PR, SHA, EVENT, RUN_ID, RUN_ATTEMPT,
+    RUN_SHA, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY } = process.env;
+  if (!/^[1-9][0-9]*$/.test(PR ?? "") || !/^[0-9a-f]{40}$/.test(SHA ?? "")) throw new Error("need a PR number and its full 40-character head SHA");
+  if (EVENT === "workflow_dispatch" && RUN_SHA !== SHA)
+    throw new Error(`start this on the pull request's branch: the dispatched ref is at ${RUN_SHA}, not at ${SHA}`);
+  const gh = client({ repo, token, api });
+  const pr = await gh.get(`/pulls/${PR}`);
+  const refused = refusal(pr, { repo, number: PR, sha: SHA });
+  if (refused) throw new Error(refused);
+
+  const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 << 20 });
+  const list = (...args) => git(...args).split("\0").filter(Boolean);
+  const base = git("merge-base", "origin/main", SHA).trim();
+  const paths = list("diff", "--no-renames", "--name-only", "-z", base, SHA);
+  const registry = JSON.parse(readFileSync(REGISTRY, "utf8"));
+  let { mac, captures, why } = decide({ pr, paths, registry, event: EVENT });
+  if (mac) {
+    const done = await reused(gh, repo, Number(PR), SHA, RUN_ID, captures, EVENT, RUN_ATTEMPT);
+    if (done) { mac = false; captures = false; why = `run ${done} already did this job for this head`; }
+  }
+  let tsv = "";
+  if (mac) {
+    const files = list("ls-tree", "-r", "-z", "--name-only", SHA, "--", ...TREES);
+    // Rocket-only exclusions come from the merge base, never from the head (D709).
+    const rocket = list("ls-tree", "-z", "--name-only", base, "--", ROCKET).includes(ROCKET)
+      ? JSON.parse(git("show", `${base}:${ROCKET}`)) : {};
+    tsv = buildPlan({ changed: paths, files, read: (f) => git("show", `${SHA}:${f}`), rocket });
+  }
+  const p0 = takesNoLane(pr);
+  // Read last, so the picture of the lanes is as fresh as it can be when the Mac job joins one (#3163).
+  const { lane = "", why: laneWhy } = mac && !p0
+    ? await pickLane({ number: PR, runNumber: process.env.GITHUB_RUN_NUMBER, api, repo, token }) : {};
+  appendFileSync(GITHUB_OUTPUT, `pr=${PR}\nsha=${SHA}\nmac=${mac}\ncaptures=${captures}\np0=${p0}\nlane=${lane}\nplan<<MAC_PR_PLAN_EOF\n${tsv}\nMAC_PR_PLAN_EOF\n`);
+  const lines = [`Mac job for ${SHA.slice(0, 8)}: ${mac ? "yes" : "no"} (${why}); captures: ${captures ? "yes" : "no"}.`];
+  if (lane) lines.push(`Lane: ${lane} (${laneWhy}).`);
+  if (tsv) lines.push("```", ...tsv.split("\n").map((row) => row.split("\t").filter((_, i) => i !== 1 && i < 3).join("  ")), "```");
+  console.log(lines.join("\n"));
+  if (GITHUB_STEP_SUMMARY) appendFileSync(GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) main().catch((error) => {
+  console.log(`::error title=Mac pull request plan::${error.message.replace(/[\r\n]+/g, " ")}`);
+  process.exitCode = 1;
+});
