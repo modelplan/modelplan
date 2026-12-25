@@ -319,6 +319,7 @@ func TestD506_LifecycleCodexBarPermissions(t *testing.T) {
 	t.Setenv("MODELPLAN_READERS", "")
 	t.Setenv("MODELPLAN_HISTORY", "off")
 	t.Setenv("MODELPLAN_IDENTITY", "")
+	standaloneKiroCLI(t)
 	p := cbPaths(t)
 	providers := make([]string, 0, len(CodexBarProviders))
 	for provider := range CodexBarProviders {

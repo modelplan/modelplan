@@ -603,10 +603,11 @@ var agModelTable = map[string]string{
 	"gemini-4-hydrogen-tiered-xhigh": "gemini-4-hydrogen-tiered-xhigh",
 	"gemini 4 hydrogen (high)":       "gemini-4-hydrogen-tiered-high",
 	"model_placeholder_m501":         "gemini-4-hydrogen",
-	// Logged Claude effort ids count as their base model (#2112). Published spellings win over this table.
-	"claude-sonnet-5-5-medium": "claude-sonnet-5-5", "claude-sonnet-5-5-high": "claude-sonnet-5-5",
-	"claude-opus-5-5-high": "claude-opus-5-5",
-	"gemini 3.8 flash":     "gemini-3.8-flash", "gemini 3.8 flash thinking": "gemini-3.8-flash",
+	"claude-sonnet-5-5":              "claude-sonnet-5-5",
+	// CodexBar c7affe2af: the recorded Helium id is the model Google lists as gemini-helium. Only this
+	// exact name maps.
+	"gemini-4-helium":  "gemini-helium",
+	"gemini 3.8 flash": "gemini-3.8-flash", "gemini 3.8 flash thinking": "gemini-3.8-flash",
 	"gemini 3.7 flash": "gemini-3.7-flash", "gemini 3.7 flash thinking": "gemini-3.7-flash",
 	"gemini 3.7 pro": "gemini-3.7-pro", "gemini 3.7 pro thinking": "gemini-3.7-pro",
 	"gemini 3.6 flash": "gemini-3.6-flash", "gemini 3 flash": "gemini-3.6-flash",
@@ -737,6 +738,36 @@ func agNormalizePublishedModel(raw string, labels map[string]string) string {
 	}
 	if converted := strings.ReplaceAll(base, " ", "-"); agCanonicalLabel(converted) {
 		return converted
+	}
+	return agClaudeRoutingBase(lower, labels)
+}
+
+// agClaudeVariants are the routing and effort suffixes a logged Claude id may carry (CodexBar
+// AntigravityLocalReader.pricingBaseModelID at c61e99c47).
+var agClaudeVariants = []string{"-tiered", "-low", "-thinking", "-medium", "-high"}
+
+// agClaudeRoutingBase counts a Claude effort or routing id as its base model (#2112, #3118). One
+// suffix is removed, and the base must itself be published or reviewed, so the logged text is never
+// kept. It returns "" for anything else.
+func agClaudeRoutingBase(lower string, labels map[string]string) string {
+	if !strings.HasPrefix(lower, "claude-") {
+		return ""
+	}
+	for _, suffix := range agClaudeVariants {
+		base, ok := strings.CutSuffix(lower, suffix)
+		if !ok {
+			continue
+		}
+		if v := labels[base]; v != "" {
+			return v
+		}
+		if v, ok := agModelTable[base]; ok {
+			return v
+		}
+		if agCanonicalLabel(base) {
+			return base
+		}
+		break
 	}
 	return ""
 }

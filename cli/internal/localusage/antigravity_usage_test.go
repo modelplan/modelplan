@@ -1111,3 +1111,42 @@ func TestAntigravityClaudeEffortIDsCountAsTheBaseModel(t *testing.T) {
 		t.Fatalf("published exact id lost to the fallback: %q", got)
 	}
 }
+
+// #3118, ids from CodexBar's AntigravityLocalReaderTests at c61e99c47: every Claude effort or
+// routing id counts as its base model, and only the exact recorded Helium id is Google's Helium.
+func TestAntigravityCodexBarEffortAndHeliumIDs(t *testing.T) {
+	agAccess(t)
+	home, _ := os.UserHomeDir()
+	cache := t.TempDir()
+	gens := map[int64][]byte{}
+	for i, model := range []string{
+		"claude-opus-4-6-thinking", "claude-sonnet-4-6-thinking", "Claude-Opus-5-5-High", "claude-sonnet-5-5-low",
+		"gemini-4-helium", "claude-opus-5-5-unknown", "gemini-4-helium-tiered", "gemini-4-helium-low",
+	} {
+		gens[int64(i+1)] = agGenBlob(model, &agFix{input: 1 << i, message: model}, agBase()+uint64(i), nil, nil)
+	}
+	agWriteDB(t, filepath.Join(home, ".gemini", "antigravity", "conversations", "m.db"), agDB{gens: gens})
+	agGrant(t, true)
+	want := map[string]int64{"claude-opus-4-6": 1, "claude-sonnet-4-6": 2, "claude-opus-5-5": 4, "claude-sonnet-5-5": 8,
+		"gemini-helium": 16, agDefaultModel: 32 + 64 + 128}
+	for _, readOnly := range []bool{false, true} {
+		r := ProductionHistory(home, cache, antigravityTool, readOnly, testNow)
+		got := map[string]int64{}
+		for _, row := range r.Rows {
+			got[row.Model] += n64(row.Input)
+		}
+		if !maps.Equal(got, want) {
+			t.Fatalf("readOnly=%v: input by model %v, want %v", readOnly, got, want)
+		}
+	}
+	// A base only the publication names, and one nobody names.
+	published := agPublishedLabels([]digest.Model{{ID: "claude-opus-5-6", Name: "Claude Opus 5.6"}})
+	for raw, want := range map[string]string{
+		"claude-opus-5-6-medium": "claude-opus-5-6", "claude-opus-5-6-high": "claude-opus-5-6", "Claude-Opus-5-6-Low": "claude-opus-5-6",
+		"claude-fixture-9-thinking": "", "claude-opus-5-6-high-low": "",
+	} {
+		if got := agNormalizePublishedModel(raw, published); got != want {
+			t.Fatalf("%q normalised to %q, want %q", raw, got, want)
+		}
+	}
+}
