@@ -997,10 +997,8 @@ func AppendManagedRows(in *rows.Input, p Paths) {
 						f.FreshUntil = readerTime(a.ObservedAt.Add(staleAfter))
 						f.WithinFreshness = in.Now.Before(*f.FreshUntil)
 					}
-					if provider == "claude" {
-						a.Windows = slices.Clone(a.Windows)
-						mergeClaudeAnswers(a, claudeSessionAnswers(p, e.Metadata))
-					}
+					a.Windows = slices.Clone(a.Windows)
+					mergeClaudeAnswers(a, claudeSessionAnswers(p, provider, e.Metadata))
 					in.Accounts = append(in.Accounts, managedRowsAccount(provider, joinKey, a, p.Cache, in.Now, in.IdentityOff))
 				}
 			}
@@ -1222,8 +1220,8 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 					}
 				}
 			}
-			if provider == "claude" && !p.savedLoginOnly {
-				mergeClaudeAnswers(&a, claudeSessionAnswers(p, e.Metadata))
+			if !p.savedLoginOnly {
+				mergeClaudeAnswers(&a, claudeSessionAnswers(p, provider, e.Metadata))
 			}
 			a.expiredQuotaReading = expiredQuotaWindows(a.Windows, a.ObservedAt, now, a.Pool, true)
 			a.Windows = visibleQuotaWindows(a.Windows, a.ObservedAt, now)

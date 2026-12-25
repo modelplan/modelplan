@@ -695,8 +695,8 @@ func disputes(r ccSessionReading, shared []Window, ref string, now time.Time) bo
 // reading is of (#3166): the shared windows of Claude's own endpoint, while the account signed in
 // there is that one, each at the time of the response that reported it and never of a render. A
 // disputed window is returned marked: it decides nothing on screen, and a fall in it still brings
-// the next login read forward.
-func claudeSessionAnswers(p Paths, meta readerMetadata) []Window {
+// the next login read forward. Another provider's account key is hashed apart, so it proves nothing.
+func claudeSessionAnswers(p Paths, provider string, meta readerMetadata) []Window {
 	if p.Cache == "" || meta.AccountKey == "" || IdentityOff() {
 		return nil
 	}
@@ -707,7 +707,7 @@ func claudeSessionAnswers(p Paths, meta readerMetadata) []Window {
 	}
 	admission := admissionFor(p)
 	state := admission.State()
-	if !state.Allows("claude", consent.Local, admission.Mode()) || !state.CaptureAllowed(s.Admission, consent.ScopeClaudeLocalHistory) {
+	if !state.Allows(provider, consent.Local, admission.Mode()) || !state.CaptureAllowed(s.Admission, consent.ScopeClaudeLocalHistory) {
 		return nil
 	}
 	id, pool := s.Identity, s.pool("")
@@ -753,14 +753,14 @@ func mergeClaudeAnswers(a *Account, answers []Window) {
 // of up to 30 minutes. The floor and a later reservation still hold, and the read it brings is newer
 // than the answer, so one answer gives one early read.
 func (s *readerState) fallAt(p Paths, provider string) (time.Time, bool) {
-	if provider != "claude" || s.Failures != 0 || s.AttemptedAt.IsZero() {
+	if s.Failures != 0 || s.AttemptedAt.IsZero() {
 		return time.Time{}, false
 	}
 	fell := slices.ContainsFunc(s.Entries, func(e readerEntry) bool {
 		if e.Status != "ok" || e.Account == nil || !captureAllowed(p, provider, e.Admission, false) {
 			return false
 		}
-		return slices.ContainsFunc(claudeSessionAnswers(p, e.Metadata), func(w Window) bool {
+		return slices.ContainsFunc(claudeSessionAnswers(p, provider, e.Metadata), func(w Window) bool {
 			return w.ObservedAt.After(e.AttemptedAt) && slices.ContainsFunc(e.Account.Windows, func(old Window) bool {
 				return old.Kind == w.Kind && planWideWindow(old) && old.UsedPercent != nil && w.UsedPercent != nil &&
 					*old.UsedPercent-*w.UsedPercent >= recentMinRise && sameOrUnknownCycle(old.ResetsAt, w.ResetsAt)
