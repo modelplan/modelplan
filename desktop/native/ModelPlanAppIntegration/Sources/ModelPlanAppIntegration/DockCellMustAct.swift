@@ -11,7 +11,7 @@ enum DockCellMustAct {
         "consent_required", "consent_denied", "consent_outdated",
         "keychain_unset", "keychain_denied", "keychain_not_found", "keychain_unavailable",
         "login_expired", "http_401", "http_403", "unsupported_login", "unknown_store_format",
-        "key_missing", "not_found", "runtime_missing", "update_required", "option_rejected",
+        "key_missing", "file_linked", "not_found", "runtime_missing", "update_required", "option_rejected",
         "saved_key_refused", "not_signed_in", "unsupported_client",
     ]
 

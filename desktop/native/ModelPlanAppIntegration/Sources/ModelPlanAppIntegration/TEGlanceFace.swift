@@ -22,7 +22,7 @@ import ModelPlanWire
 
     static let size = TEGlanceGeometry.size
     // The same boxes as the plate of `TEGlanceBodyView`.
-    static let keys = [CGRect(x: 196, y: 20, width: 76, height: 24), CGRect(x: 280, y: 20, width: 76, height: 24)]
+    static let keys = TEGlanceGeometry.keys
     static let glass = CGRect(x: 10, y: 50, width: size.width - 20, height: size.height - 60)
     /// The approved screen inside the glass. Everything on it is placed in its own points.
     static let screen = CGRect(x: 12, y: 52, width: 344, height: 360)
@@ -67,8 +67,8 @@ import ModelPlanWire
 
     private func drawPlate(_ plate: TECompactPlate, scale: CGFloat, in context: CGContext, _ ink: TEQuotaInk) {
         let bounds = CGRect(origin: .zero, size: Self.size)
-        if let image = plate.image(size: Self.size, radius: TEGlanceGeometry.cornerRadius, dark: dark, scale: scale,
-                                   keys: Self.keys, glass: Self.glass, reflectionHeight: 352) {
+        if let image = plate.image(.glance, size: Self.size, radius: TEGlanceGeometry.cornerRadius, dark: dark, scale: scale,
+                                   keys: Self.keys, glass: Self.glass) {
             image.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             return
         }

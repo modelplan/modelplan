@@ -11,11 +11,12 @@ import ModelPlanEngineClient
 import ModelPlanEngineStore
 import ModelPlanWire
 import ModelPlanShell
-@testable import ModelPlanAppIntegration
+@_spi(DockResourceChecks) @testable import ModelPlanAppIntegration
 
 private actor CardMovementEngine: EngineClient {
     nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { true }
-    let store: EngineStore, rows: WireRowsSnapshot
+    let store: EngineStore
+    var rows: WireRowsSnapshot
     let context = EngineDeliveryContext(sessionID: "movement", floor: .init(storeEpoch: "movement", generation: 1), revision: 1)
     init(store: EngineStore, rows: WireRowsSnapshot) { self.store = store; self.rows = rows }
     private func publish() async throws {
@@ -28,6 +29,8 @@ private actor CardMovementEngine: EngineClient {
         return context
     }
     func retry() async throws -> EngineDeliveryContext { try await start() }
+    /// The engine's next view of its rows.
+    func send(_ next: WireRowsSnapshot) async throws { rows = next; try await publish() }
     func stop() async {}
     func subscribeRows(timeout: Duration?) async throws -> EngineRequestCompletion {
         try await publish()
@@ -57,11 +60,12 @@ private enum CardMovementPlace { case right, left, floating }
 
 @MainActor final class CardMovementStateTableTests: XCTestCase {
     private struct Shown {
-        let dock: StaticDockPreviewHost, view: DockInstrumentView
+        let dock: StaticDockPreviewHost, view: DockInstrumentView, engine: CardMovementEngine
         let pointer: CardMovementPointer, clock: CardMovementClock, ids: [String]
     }
 
-    private func rows() throws -> WireRowsSnapshot {
+    /// Three subscriptions, or with `removed` the later view in which none is left.
+    private func rows(removed: Bool = false) throws -> WireRowsSnapshot {
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
@@ -90,6 +94,10 @@ private enum CardMovementPlace { case right, left, floating }
             }
             row["accounts"] = [copy]
             return row
+        }
+        if removed {
+            json["sequence"] = try XCTUnwrap(json["sequence"] as? Int) + 1
+            projection["rows"] = [Any]()
         }
         json["projection"] = projection
         return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: json))
@@ -120,12 +128,17 @@ private enum CardMovementPlace { case right, left, floating }
         }
         let snapshot = try rows()
         let clock = CardMovementClock(), pointer = CardMovementPointer()
+        var engine: CardMovementEngine?
         let screen = DockDisplayArea(id: "primary", frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
                                      visibleFrame: CGRect(x: 0, y: 80, width: 1440, height: 795), backingScale: 2)
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: true, bundleURL: profile.appendingPathComponent("Synthetic.app"),
             dockEnvironment: { .init(displays: [screen], layouts: [], primaryDisplayID: "primary", pointer: pointer.at) },
             deadlineNow: { [clock] in clock.wall }, deadlineElapsed: { [clock] in clock.elapsed },
-            makeClient: { _, target in CardMovementEngine(store: target, rows: snapshot) }, makeSettingsSurface: { _ in CardMovementNoWindowSurface() },
+            makeClient: { _, target in
+                let value = CardMovementEngine(store: target, rows: snapshot)
+                engine = value
+                return value
+            }, makeSettingsSurface: { _ in CardMovementNoWindowSurface() },
             isolatedResetNotificationLedger: profile.appendingPathComponent("reset-notifications.json"), activateSettings: {})
         app.makeFirstRunSurface = { _ in CardMovementNoWindowSurface() }
         app.makeFirstRunSurfaceWithConsent = { _, _ in CardMovementNoWindowSurface() }
@@ -140,7 +153,7 @@ private enum CardMovementPlace { case right, left, floating }
         }
         let ids = view.interactionTargets(edge: .right).map(\.id)
         XCTAssertEqual(ids.count, 3, "three cells")
-        return Shown(dock: dock, view: view, pointer: pointer, clock: clock, ids: ids)
+        return Shown(dock: dock, view: view, engine: try XCTUnwrap(engine), pointer: pointer, clock: clock, ids: ids)
     }
 
     /// Moves the pointer onto a cell and waits until that cell's card is shown. Returns at once when it is, so the
@@ -359,5 +372,27 @@ private enum CardMovementPlace { case right, left, floating }
         XCTExpectFailure("card-close [Reduce Motion]: \(row.repair ?? "")") {
             XCTAssertEqual(faded?.duration ?? 0, row.reducedSeconds, accuracy: 1e-9)
         }
+    }
+
+    /// #2981: a drawer closes with its shadow faded out. The reason card of a widget with nothing to read is placed
+    /// without opening a drawer, and has its shadow all the same.
+    func testTheReasonCardAfterAClosedCardHasItsShadow() async throws {
+        let shown = try await widget(reduceMotion: false)
+        try await point(at: shown.ids[0], shown)
+        let closing = try await leave(shown)
+        XCTAssertNotNil(closing, "the card slides away")
+        let faded = try XCTUnwrap(shown.dock.cardShadow?.contentView?.layer)
+        XCTAssertEqual(faded.opacity, 0, "and its shadow fades with it")
+        for _ in 0..<200 where shown.dock.cardPlateForChecks != nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNil(shown.dock.cardPlateForChecks, "the card is gone")
+
+        try await shown.engine.send(rows(removed: true))
+        for _ in 0..<1000 where shown.view.emptyStationRectForChecks == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let station = try XCTUnwrap(shown.view.emptyStationRectForChecks, "the widget has nothing to read")
+        shown.view.hoverEmptyStationForChecks(atLocal: CGPoint(x: station.midX, y: station.midY))
+        XCTAssertTrue(shown.dock.emptyCardShownForChecks, "the reason card is open")
+        let shadow = try XCTUnwrap(shown.dock.cardShadow)
+        XCTAssertNotNil(shadow.parent, "the shadow lies under it")
+        XCTAssertEqual(shadow.contentView?.layer?.opacity, 1, "and is not left faded out")
     }
 }

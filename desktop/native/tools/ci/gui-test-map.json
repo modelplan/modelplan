@@ -175,6 +175,7 @@
           "NotchStatusItemPlacementTests",
           "StatusItemAnchorTests",
           "StatusItemLaunchTests",
+          "TEGlanceCloseFocusTests",
           "TEGlanceMountTests",
           "U6StatusItemFrameTests",
           "WP17LaunchOpenTests"
@@ -227,6 +228,7 @@
           "StatusHelpMenuTests",
           "StatusItemLaunchTests",
           "SurfaceRecoveryTests",
+          "TEGlanceCloseFocusTests",
           "U6StatusItemFrameTests",
           "V01TrayTemplateTests",
           "WP15WidgetRingCardGUITests",
@@ -317,6 +319,7 @@
           "StatusItemLaunchTests",
           "SurfaceRecoveryTests",
           "TEApprovedBehaviourTests",
+          "TEGlanceCloseFocusTests",
           "TEGlanceFinishTests",
           "TEGlanceMountTests",
           "TEGlanceWindowTests",
@@ -342,6 +345,7 @@
           "IgnitionHoldEntryTests",
           "S04FirstUseHintJourneyTests",
           "StatusItemLaunchTests",
+          "TEGlanceCloseFocusTests",
           "TEGlanceMountTests",
           "WP17LaunchOpenTests"
         ]
@@ -497,6 +501,7 @@
           "EngineRowsEntryTests",
           "P1ExactPlacementTests",
           "SettingsFrameWindowServerTests",
+          "TEGlanceCloseFocusTests",
           "WP15WidgetRingCardGUITests",
           "WP17LaunchOpenTests"
         ]
@@ -568,6 +573,7 @@
       ],
       "classes": {
         "app-integration": [
+          "TEGlanceCloseFocusTests",
           "TEGlanceFinishTests",
           "TEGlanceMountTests",
           "TEGlanceWindowTests"

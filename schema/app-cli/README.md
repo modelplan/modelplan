@@ -430,7 +430,9 @@ the widget's return times count from it (a limit the trusted forecast has run ou
 by then is used up, a reset one is back) and the reply repeats `at`. While
 there is no engine to ask, the client draws `WireOfflineSurfaces`.
 Scenes: `surfaces/scenes.json`, written by `go test ./internal/surfaces -args
--update-surfaces`.
+-update-surfaces`. Which scene shows each row of the Glance state table, and what the
+engine still lacks there, is in `desktop/tests/shared/glance-scenes.json`;
+`go test ./internal/surfaces` holds the two together.
 
 ### Desktop notices (P2-41)
 
