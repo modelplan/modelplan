@@ -44,6 +44,7 @@ type sub struct {
 	running    bool
 	consent    rows.Consent // default allowed
 	unread     bool         // allowed, never read
+	never      bool         // every attempt failed: nothing was ever read
 	ref        string
 	key        bool // read with a pasted API key
 }
@@ -77,13 +78,20 @@ func project(subs ...sub) rows.Projection {
 		if consent == "" {
 			consent = rows.ConsentAllowed
 		}
-		input.Catalogue = append(input.Catalogue, rows.CatalogueEntry{ToolID: s.tool, Detected: true, ReaderExists: true})
-		input.Consents = append(input.Consents, rows.ConsentRecord{ToolID: s.tool, State: consent})
+		if !slices.ContainsFunc(input.Catalogue, func(e rows.CatalogueEntry) bool { return e.ToolID == s.tool }) { // two accounts of one tool
+			input.Catalogue = append(input.Catalogue, rows.CatalogueEntry{ToolID: s.tool, Detected: true, ReaderExists: true})
+			input.Consents = append(input.Consents, rows.ConsentRecord{ToolID: s.tool, State: consent})
+		}
 		if consent != rows.ConsentAllowed {
 			continue
 		}
 		if s.unread {
 			input.Profiles = append(input.Profiles, rows.ProfileState{ToolID: s.tool, LatestAttempt: rows.AttemptResultNever})
+			continue
+		}
+		if s.never {
+			input.Profiles = append(input.Profiles, rows.ProfileState{ToolID: s.tool, LatestAttempt: rows.AttemptResultFailed, AttemptedAt: in(-time.Minute),
+				LastFailure: &rows.FailureInput{Code: s.failed, At: in(-time.Minute)}})
 			continue
 		}
 		if s.age == 0 {
@@ -179,9 +187,14 @@ type scene struct {
 	// Projection is the snapshot the scene was drawn from, for the web page's own check.
 	Projection rows.Projection `json:"projection"`
 	// Order is the saved order the scene was asked with, when it has one.
-	Order    []string      `json:"order,omitempty"`
-	Surfaces wire.Surfaces `json:"surfaces"`
-	input    []sub
+	Order []string `json:"order,omitempty"`
+	// Hidden and ResetEvents are what else the scene was asked with.
+	Hidden      []string          `json:"hidden,omitempty"`
+	ResetEvents []rows.ResetEvent `json:"resetEvents,omitempty"`
+	Surfaces    wire.Surfaces     `json:"surfaces"`
+	input       []sub
+	readersOff  bool
+	peaks       []wire.CockpitPeak
 }
 
 // scenes are the prototype's Glance and widget states (D26 7.6, 8, 14; D880).
@@ -189,7 +202,7 @@ func scenes() []scene {
 	failed := func(s sub, code string, age time.Duration) sub { s.failed, s.age = code, age; return s }
 	out := []scene{
 		{Name: "normal", input: []sub{codexOK, zcodeRisk, gravity, claudeOK}},
-		{Name: "one", input: []sub{codexOK}},
+		{Name: "one", input: []sub{codexAll}},
 		{Name: "used_up", input: []sub{codexOut, {tool: "claude", plan: "max", windows: []rows.WindowInput{five(0, 131*time.Minute), week(0, 140*hour)}}, {tool: "antigravity", plan: "pro", windows: []rows.WindowInput{week(0, 5*time.Minute)}}}},
 		{Name: "unreadable", input: []sub{failed(codexOK, "login_expired", 70*time.Minute), failed(claudeOK, "network", 11*hour)}},
 		{Name: "waiting", input: []sub{{tool: "codex", consent: rows.ConsentUnset}, {tool: "zai", consent: rows.ConsentUnset}, {tool: "antigravity", consent: rows.ConsentUnset}}},
@@ -208,9 +221,17 @@ func scenes() []scene {
 		scene{Name: "week_and_month", input: []sub{claudeOK, kimiMonth, cursorLow}},
 		scene{Name: "mcp", input: []sub{codexOK, {tool: "zai", plan: "pro", windows: []rows.WindowInput{five(80, 3*hour), week(40, 3*day), mcp(5, 9*day)}}}},
 	)
+	out = append(out, tableScenes()...)
 	for i := range out {
 		out[i].Projection = project(out[i].input...)
-		out[i].Surfaces = at(out[i].Projection, now, func(in *Input) { in.Params.Order = append([]string{}, out[i].Order...) })
+		if out[i].readersOff {
+			out[i].Projection = rows.Build(rows.Input{Now: now, ReadersOff: true})
+		}
+		out[i].Surfaces = at(out[i].Projection, now, func(in *Input) {
+			in.Params.Order = append([]string{}, out[i].Order...)
+			in.Params.Hidden = append([]string{}, out[i].Hidden...)
+			in.ResetEvents, in.Peaks = out[i].ResetEvents, out[i].peaks
+		})
 	}
 	return out
 }
