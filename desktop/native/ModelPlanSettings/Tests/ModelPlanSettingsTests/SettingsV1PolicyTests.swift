@@ -117,8 +117,8 @@ final class SettingsV1PolicyTests: XCTestCase {
     }
 
     func testUnavailableFirstRunPreviewHasVisibleReason() {
-        XCTAssertEqual(SettingsWords.firstRunPreviewTitle(language: .english, unavailable: true), "First run… (unavailable until setup is connected)")
-        XCTAssertEqual(SettingsWords.firstRunPreviewTitle(language: .chinese, unavailable: true), "首次运行…（设置接通前不可用）")
+        XCTAssertEqual(SettingsWords.firstRunPreviewTitle(language: .english, unavailable: true), "First run… (unavailable)")
+        XCTAssertEqual(SettingsWords.firstRunPreviewTitle(language: .chinese, unavailable: true), "首次运行…（暂不可用）")
         XCTAssertEqual(SettingsWords.firstRunPreviewTitle(language: .english, unavailable: false), "First run…")
     }
 

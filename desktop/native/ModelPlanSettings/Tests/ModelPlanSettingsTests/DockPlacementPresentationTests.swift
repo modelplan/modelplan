@@ -22,9 +22,9 @@ final class DockPlacementPresentationTests: XCTestCase {
         context.dockPlacementObservation = try .init(displayID: placement.displayID, edge: .right,
             alongFraction: placement.alongFraction, recovering: false)
         let row = try XCTUnwrap(SettingsCatalogue.rows(preferences: preferences, context: context).first { $0.key == .dockEdge })
-        XCTAssertEqual(row.title.english, "Preferred Quota Bar edge")
+        XCTAssertEqual(row.title.english, "Edge")
         XCTAssertTrue(row.subtitle.english.contains("Currently right"))
-        XCTAssertTrue(row.subtitle.chinese.contains("当前位于右侧"))
+        XCTAssertTrue(row.subtitle.chinese.contains("现在在Fixture display的右侧"))
         guard case .choice(let value, _) = row.value else { return XCTFail("saved choice missing") }
         XCTAssertEqual(value, "right"); XCTAssertEqual(preferences.dockEdge, .right)
     }
@@ -57,6 +57,6 @@ final class DockPlacementPresentationTests: XCTestCase {
         let row = try XCTUnwrap(SettingsCatalogue.rows(preferences: preferences, context: context).first { $0.key == .dockEdge })
         guard case .choice(let value, let options) = row.value else { return XCTFail("saved choice missing") }
         XCTAssertEqual(value, "top"); XCTAssertTrue(options.contains("top"))
-        XCTAssertTrue(row.subtitle.english.contains("Currently top")); XCTAssertTrue(row.subtitle.chinese.contains("当前位于顶部"))
+        XCTAssertTrue(row.subtitle.english.contains("Currently top")); XCTAssertTrue(row.subtitle.chinese.contains("的顶部"))
     }
 }

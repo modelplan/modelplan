@@ -4,7 +4,7 @@ import AppKit
 enum SettingsWords {
     static func text(_ en: String, _ zh: String, _ language: SettingsLanguage) -> String { language == .english ? en : zh }
     static func firstRunPreviewTitle(language: SettingsLanguage, unavailable: Bool) -> String {
-        if unavailable { return text("First run… (unavailable until setup is connected)", "首次运行…（设置接通前不可用）", language) }
+        if unavailable { return text("First run… (unavailable)", "首次运行…（暂不可用）", language) }
         return text("First run…", "首次运行…", language)
     }
     static func option(_ raw: String, key: SettingKey, language: SettingsLanguage) -> String {
@@ -27,7 +27,7 @@ enum SettingsWords {
         case "off": pair = ("Off", "关闭")
         case "remaining": pair = ("Remaining", "剩余")
         case "used": pair = ("Used", "已用")
-        case "auto": pair = ("Auto (tightest)", "自动（最紧的）")
+        case "auto": pair = ("Auto (least left)", "自动（剩得最少的）")
         case "5h": pair = ("5h", "5小时")
         case "week": pair = ("Weekly", "每周")
         case "true": pair = key == .showPercentages ? ("Shown", "显示") : ("On", "开启")
@@ -40,7 +40,7 @@ enum SettingsWords {
         case "subtle": pair = ("Subtle", "轻微")
         case "strong": pair = ("Strong", "明显")
         case "icon": pair = ("Icon only", "仅图标")
-        case "tightest": pair = ("Tightest percentage", "最紧的百分比")
+        case "tightest": pair = ("Least-left percentage", "剩得最少的百分比")
         case "automatic" where key == .menuDisplay: pair = ("Automatic", "自动")
         case "twoWindows": pair = ("Two windows", "两个窗口")
         case "stable" where key == .updateChannel: pair = ("Stable", "正式版")
@@ -409,7 +409,7 @@ enum SettingsWords {
             || inlineAliases.values.contains { $0.hasUnsavedDraft && !$0.editing }
         if errorSource == .aliasDraft, !hasAliasDraft { errorMessage = nil; errorSource = nil }
         if errorMessage == nil, !pendingEdit, !editor.isSaving, completedAliasDraft {
-            errorMessage = SettingsWords.text("An alias is not saved. Finish editing it again to retry, or press Escape to cancel.", "有别名尚未保存。请重新结束该项编辑以重试，或按 Escape 取消。", language)
+            errorMessage = SettingsWords.text("An alias is not saved. Press Return in it to retry, or Escape to cancel.", "有一个别名还没保存。再按一次回车重试，或按 Escape 取消。", language)
             errorSource = .aliasDraft
         }
         // Accessibility appearance names are matching-only, not constructible (NSAppearance.h).
@@ -529,7 +529,7 @@ enum SettingsWords {
             empty.stringValue = SettingsWords.text("No matching settings", "没有匹配的设置", language)
         } catch {
             for row in rows.values { row.retireControls() }
-            status.stringValue = SettingsWords.text("Settings are unavailable. Check the supplied subscription data.", "设置暂不可用，请检查订阅数据。", language)
+            status.stringValue = SettingsWords.text("Settings are unavailable right now.", "设置暂时打不开。", language)
             status.isHidden = false
         }
     }
@@ -642,7 +642,7 @@ enum SettingsWords {
                 aliasCompletion?(false)
                 if aliasCompletion != nil {
                     self.errorSource = .aliasDraft
-                    self.errorMessage = SettingsWords.text("This alias is not saved. Check the text and finish editing again to retry, or press Escape to cancel.", "此别名尚未保存。请检查文本并重新结束编辑以重试，或按 Escape 取消。", self.language)
+                    self.errorMessage = SettingsWords.text("Not saved. Press Return to retry, or Escape to cancel.", "还没保存。按回车重试，或按 Escape 取消。", self.language)
                 } else {
                     self.errorSource = .persistence
                     self.errorMessage = SettingsEditor.saveFailure(error).value(self.language)

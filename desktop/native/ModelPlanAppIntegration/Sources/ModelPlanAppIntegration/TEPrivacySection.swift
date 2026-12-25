@@ -120,7 +120,7 @@ import ModelPlanTEShell
                       controls: [rocker]),
             ]),
             .init(id: "data", title: t("本机数据", "DATA ON THIS MAC"), rows: [
-                .init(id: "retention", title: t("保留多久", "Retention"), note: t("由 CLI 管理", "Managed by the CLI"), controls: [retention]),
+                .init(id: "retention", title: t("保留多久", "Retention"), note: t("由 modelplan 命令行管理", "Managed by the modelplan command"), controls: [retention]),
                 .init(id: "clearAppCache", title: t("应用缓存", "App cache"),
                       note: t("读数缓存和图标；清掉后下次读取时重建。不动订阅、同意、设置和 CLI 的数据",
                               "Reading cache and icons; rebuilt on the next read. Subscriptions, consent, settings and CLI data stay untouched"),

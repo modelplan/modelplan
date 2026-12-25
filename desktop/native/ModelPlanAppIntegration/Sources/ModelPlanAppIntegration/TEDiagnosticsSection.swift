@@ -40,18 +40,18 @@ import ModelPlanWire
         case "rpc_error": return t("服务出错", "Service error")
         case "closed": return t("原因未知", "Unknown reason") // #3001: the engine does not know why it closed
         case "http_5xx": return t("服务不可用", "Service down")
-        case "http_429": return t("请求过频", "Rate limited")
-        case "schema_changed", "unknown_store_format": return t("格式变化", "New format")
-        case "unsupported_login" where tool == SettingsConnectionTool.antigravity.rawValue: return t("服务未核验", "Unverified")
-        case "unsupported_login": return t("登录不支持", "Login type")
-        case "unsupported_client": return t("客户端不受支持", "Unsupported")
-        case "option_rejected": return t("选项不支持", "Bad option")
+        case "http_429": return t("请求太频繁", "Rate limited")
+        case "schema_changed", "unknown_store_format": return t("格式变了", "New format")
+        case "unsupported_login" where tool == SettingsConnectionTool.antigravity.rawValue: return t("服务还没核验", "Unverified")
+        case "unsupported_login": return t("不支持这种登录", "Login not supported")
+        case "unsupported_client": return t("工具版本不支持", "Tool not supported")
+        case "option_rejected": return t("工具版本太旧", "Tool too old")
         case "keychain_unset", "keychain_unavailable", "keychain_not_found": return t("需钥匙串权限", "Keychain")
         case "keychain_denied": return t("钥匙串拒绝", "Access denied")
         case "key_missing": return t("缺少密钥", "Key missing")
         case "region_refused": return t("地址不支持", "Bad endpoint")
         case "no_plan": return t("没有套餐", "No plan")
-        case "usage_not_reported": return t("未提供用量", "No usage data")
+        case "usage_not_reported": return t("不提供用量数据", "No usage data")
         case "consent_required": return t("等待授权", "Needs consent")
         case "consent_denied": return t("未获授权", "No consent")
         default: return nil
@@ -71,9 +71,9 @@ import ModelPlanWire
         if hidden { return t("隐藏 · 不读", "Hidden · reading paused") }
         switch sub.source {
         case .fresh: return sub.payAsYouGo ? t("正常 · 按量付费", "OK · pay as you go") : t("正常", "OK")
-        case .stale: return t("读数偏旧", "Reading is old")
+        case .stale: return t("读数已过期", "Reading is out of date")
         case .denied: return t("没有同意读取", "Reading not allowed")
-        case .readerDisabled: return t("读取器已关", "Reader is off")
+        case .readerDisabled: return t("读取已关闭", "Reading is off")
         case .unavailable:
             // #3001: a paused tool is named by how its last read ended.
             if let code = sub.causeCode == "never_read" ? sub.lastCauseCode : sub.causeCode, let reason = shortReason(code, tool: sub.tool, text: t) {
@@ -129,7 +129,7 @@ import ModelPlanWire
         switch attempt.outcome {
         case "OK", "正常": outcome = t("正常", "OK")
         case "Can't read", "读不到": outcome = t("读不到", "Can't read")
-        case "Deferred", "推迟": outcome = t("推迟", "Deferred")
+        case "Deferred", "推迟": outcome = t("稍后再读", "Deferred")
         default: return nil
         }
         let reason = shortReason(attempt.reason, tool: "", text: t)
@@ -148,7 +148,7 @@ import ModelPlanWire
         let expected = readers.filter { !hiddenIDs.contains($0.id) && $0.source != .denied && $0.source != .readerDisabled }
         let dates = expected.filter { $0.source == .fresh }.compactMap(\.observedAt)
         let oldest = dates.count == expected.count ? dates.min() : nil
-        let summary = oldest.map { t("上次全部读完 ", "Last complete read ") + Self.readTime($0) } ?? ""
+        let summary = oldest.map { t("上次全部读取完成：", "Last complete read ") + Self.readTime($0) } ?? ""
         let values = readers.map { sub in
             let hidden = hiddenIDs.contains(sub.id)
             let last = (hidden ? nil : sub.observedAt).map { Self.readTime($0) } ?? "—"
@@ -181,7 +181,7 @@ import ModelPlanWire
             return .init(id: id, title: title, note: note, controls: [link])
         }
         var groups: [TESettingsGroup] = [
-            .init(id: "readers", title: t("读取器", "READERS"),
+            .init(id: "readers", title: t("订阅读取", "READINGS"),
                   content: TEWindowTable(heading: readerHeading, detail: summary, rows: readerRows, history: false, finish: finish)),
         ]
         if !history.isEmpty {
@@ -194,10 +194,10 @@ import ModelPlanWire
                 help("keychain", t("钥匙串", "Keychain"),
                      t("Claude Code 的登录存在钥匙串里，macOS 会问一次，选“始终允许”",
                        "Claude Code keeps its sign-in in the Keychain; macOS asks once, choose Always Allow"), t("说明 ↗", "Details ↗")),
-                help("signin", t("登录过期", "Signed out"), t("在那个工具里重新登录，再到订阅管理里按“重试”", "Sign in again in that tool, then press Retry in Subscriptions"), t("说明 ↗", "Details ↗")),
+                help("signin", t("登录过期", "Signed out"), t("在那个工具里重新登录，再到订阅管理里点“重试”", "Sign in again in that tool, then press Retry in Subscriptions"), t("说明 ↗", "Details ↗")),
             ]),
             .init(id: "foot", content: TEWindowFooter(
-                t("要发给我们看：关于 › 导出诊断…", "To send it to us: About › Export Diagnostics…"), finish: finish)),
+                t("想发给我们看：关于 › 导出诊断…", "To send it to us: About › Export Diagnostics…"), finish: finish)),
         ])
         page.setGroups(groups)
     }

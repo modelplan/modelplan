@@ -591,7 +591,7 @@ import ModelPlanWire
     func testDiagnosticsHelpNamesWhereRetryIsAndWhichAppNeedsTheDiskAccess() async throws {
         let editor = try await editor()
         for (language, disk, signin) in [
-            (SettingsLanguage.chinese, "ModelPlan 要它才能读 Antigravity 的本机记录", "在那个工具里重新登录，再到订阅管理里按“重试”"),
+            (SettingsLanguage.chinese, "ModelPlan 要它才能读 Antigravity 的本机记录", "在那个工具里重新登录，再到订阅管理里点“重试”"),
             (.english, "ModelPlan needs it to read Antigravity's local records",
              "Sign in again in that tool, then press Retry in Subscriptions")] {
             try await speak(editor, language)
@@ -769,7 +769,7 @@ import ModelPlanWire
         func summary() -> String? {
             page.layoutSubtreeIfNeeded()
             return page.subviews.flatMap { $0.subviews }.compactMap { $0.accessibilityLabel() }
-                .first { $0.contains("上次全部读完") }
+                .first { $0.contains("上次全部读取完成") }
         }
         XCTAssertNil(summary(), "a failed reader did not read")
         context.subscriptions = complete + [row("old", .stale, 1)]
@@ -785,7 +785,7 @@ import ModelPlanWire
         let day = DateFormatter()
         day.locale = Locale(identifier: "en_US_POSIX")
         day.dateFormat = "M/d"
-        XCTAssertTrue(summary()?.contains("上次全部读完 " + day.string(from: yesterday)) == true, summary() ?? "")
+        XCTAssertTrue(summary()?.contains("上次全部读取完成：" + day.string(from: yesterday)) == true, summary() ?? "")
         context.subscriptions = complete
         context.subscriptions.append(row("never", .fresh, nil))
         context.refreshHistory = []

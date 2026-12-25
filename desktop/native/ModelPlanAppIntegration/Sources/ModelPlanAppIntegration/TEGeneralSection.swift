@@ -129,9 +129,9 @@ import ModelPlanTEShell
         updates.onSelection = { [weak self] index in self?.commit(.automaticUpdates(index == 1)) }
         updates.focusView.setAccessibilityLabel(t("自动检查更新", "Check for updates automatically"))
         updatesRocker = updates
-        let channel = TEWindowRocker(labels: [t("正式", "Stable"), t("测试", "Beta")], selected: p.updateChannel == .beta ? 1 : 0, finish: finish)
+        let channel = TEWindowRocker(labels: [t("正式版", "Stable"), t("测试版", "Beta")], selected: p.updateChannel == .beta ? 1 : 0, finish: finish)
         channel.onSelection = { [weak self] index in self?.commit(.updateChannel(index == 1 ? .beta : .stable)) }
-        channel.focusView.setAccessibilityLabel(t("更新通道", "Update channel"))
+        channel.focusView.setAccessibilityLabel(t("更新渠道", "Update channel"))
         channelRocker = channel
 
         let hints = TEWindowFrame.makeKey(t("重新显示", "Show again"), style: .grey, finish: finish)
@@ -176,7 +176,7 @@ import ModelPlanTEShell
                 .init(id: "automaticUpdates", title: t("自动检查更新", "Check for updates automatically"),
                       note: t("找到新版本时，菜单栏标志旁多一个点", "A dot by the menu bar icon means a new version"),
                       controls: [updates], enabled: updatesAvailable),
-                .init(id: "updateChannel", title: t("更新通道", "Update channel"),
+                .init(id: "updateChannel", title: t("更新渠道", "Update channel"),
                       note: t("测试版更早拿到新功能，也可能更早遇到问题", "Beta gets features sooner but may have problems"),
                       controls: [channel], enabled: updatesAvailable),
             ]),

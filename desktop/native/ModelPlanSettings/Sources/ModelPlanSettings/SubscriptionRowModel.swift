@@ -113,7 +113,7 @@ public struct SubscriptionRowModel: Equatable, Sendable {
         if let block = tool.block {
             switch block {
             case .notSignedIn:
-                return (SettingsText("Not signed in to \(name). Sign in first.", "尚未登录 \(name)，请先登录。"), true)
+                return (SettingsText("Not signed in to \(name). Sign in first.", "\(name) 还没登录，请先登录。"), true)
             case .unsupportedLogin:
                 // G3-155: ZCode's QR-code sign-in is readable behind its own opt-in (D369); "no readable sign-in", never "unsupported".
                 if tool.tool == "zai" {

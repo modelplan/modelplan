@@ -125,7 +125,7 @@ private actor LaunchEngine: EngineClient {
         XCTAssertTrue(predicate(), "condition not reached", file: file, line: line)
     }
     private func firstRunWindows() -> [NSWindow] {
-        NSApplication.shared.windows.filter { ["First run", "首次运行"].contains($0.title) && $0.isVisible }
+        NSApplication.shared.windows.filter { ["First run", "首次设置"].contains($0.title) && $0.isVisible }
     }
     private func views(_ root: NSView) -> [NSView] { [root] + root.subviews.flatMap(views) }
     private func find<T: NSView>(_ id: String, in window: NSWindow, as type: T.Type) -> T? {

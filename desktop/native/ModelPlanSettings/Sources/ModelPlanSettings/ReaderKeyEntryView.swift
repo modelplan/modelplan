@@ -165,7 +165,7 @@ import AppKit
         save.title = isRefused ? SettingsWords.text("Replace", "更换", language) : language == .english ? "Save" : "保存"
         useFound.title = language == .english ? "Use this key" : "使用这个密钥"
         remove.title = language == .english ? "Remove" : "移除"
-        getKey?.title = language == .english ? "Get a key" : "获取 key"
+        getKey?.title = language == .english ? "Get a key" : "获取密钥"
         test.isEnabled = entry.canTest; save.isEnabled = entry.canSave; remove.isEnabled = entry.canRemove
         useFound.isEnabled = entry.canUseFound; useFound.isHidden = !entry.status.foundInKeychain
         keychain.stringValue = entry.status.keychainLine?.value(language) ?? ""
@@ -236,6 +236,6 @@ import AppKit
         heading.stringValue = language == .english ? "Add a key (optional)" : "添加密钥（可选）"
         note.stringValue = language == .english
             ? "A key you enter here is used instead of one found on this Mac."
-            : "在这里填写的密钥会优先于本机找到的密钥使用。"
+            : "填了密钥就用这个，不用本机找到的。"
     }
 }
