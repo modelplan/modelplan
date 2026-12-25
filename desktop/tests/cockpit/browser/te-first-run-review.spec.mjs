@@ -54,8 +54,8 @@ async function quota(page, form, detected = true, locale = 'zh-CN', managed = tr
 
 test('P2-44 B empty 1 places a 48 pt first row and 18 pt action under the title in both forms', async ({ page }) => {
   // The Glance glass sits at y 52 since main's two-column Glance; the row keeps its place inside it.
-  // Main's #2086 lists a tool that waits for quota consent on the Deck; the Deck draws this block for a history-only one.
-  for (const [form, y, state, key] of [['glance', 89, true, '接入 Codex ⏎'], ['deck', 96, 'history', '接入 Antigravity ⏎']]) {
+  // A tool that waits for quota consent is listed as a waiting row (#2086, consent-first-run); this block is for a history-only one.
+  for (const [form, y, state, key] of [['glance', 89, 'history', '接入 Antigravity ⏎'], ['deck', 96, 'history', '接入 Antigravity ⏎']]) {
     await quota(page, form, state);
     const intro = page.locator('.te-empty-intro');
     await expect(intro).toBeVisible();
@@ -69,7 +69,7 @@ test('P2-44 B empty 1 places a 48 pt first row and 18 pt action under the title 
 });
 
 test('P2-44 B empty 2 keeps only the left title in both headers', async ({ page }) => {
-  for (const [form, state] of [['glance', true], ['deck', 'history']]) {
+  for (const [form, state] of [['glance', 'history'], ['deck', 'history']]) {
     await quota(page, form, state);
     const title = page.locator('.te-screen-title');
     await expect(title).toHaveText('额度');
@@ -82,33 +82,33 @@ test('P2-44 B empty 2 keeps only the left title in both headers', async ({ page 
 });
 
 test('P2-44 B empty 3 names detected tools in both languages', async ({ page }) => {
-  await quota(page, 'glance');
-  await expect(page.getByText('本机找到 Codex、Claude Code', { exact: true })).toBeVisible();
-  await quota(page, 'glance', true, 'en');
-  await expect(page.getByText('Found on this Mac: Codex, Claude Code', { exact: true })).toBeVisible();
-  // The Deck names the same two as waiting rows (#2086).
-  await quota(page, 'deck', true, 'en');
-  await expect(page.locator('.te-top .te-first-row button')).toHaveText(['Codex', 'Claude Code']);
-  await expect(page.locator('.te-empty-state')).toHaveCount(0);
+  await quota(page, 'glance', 'history');
+  await expect(page.getByText('本机找到 Antigravity', { exact: true })).toBeVisible();
+  await quota(page, 'glance', 'history', 'en');
+  await expect(page.getByText('Found on this Mac: Antigravity', { exact: true })).toBeVisible();
+  // Tools that wait for quota consent are named as waiting rows in both forms (#2086, consent-first-run).
+  for (const form of ['glance', 'deck']) {
+    await quota(page, form, true, 'en');
+    await expect(page.locator('.te-top .te-first-row button')).toHaveText(['Codex', 'Claude Code']);
+    await expect(page.locator('.te-empty-state')).toHaveCount(0);
+  }
 });
 
+// The host sends history-only waiting for one tool (first-run-detection.ts), so the block has one connect key.
 test('P2-44 B empty 4 marks the first action and places management on a separate row', async ({ page }) => {
-  await quota(page, 'glance');
-  const primary = page.getByRole('button', { name: '接入 Codex ⏎' });
-  const secondary = page.getByRole('button', { name: '接入 Claude Code', exact: true });
+  await quota(page, 'glance', 'history');
+  const primary = page.getByRole('button', { name: '接入 Antigravity ⏎' });
   await expect(primary).toBeVisible();
-  await expect(secondary).toBeVisible();
-  const [first, second, note, manage] = await Promise.all([
-    primary.boundingBox(), secondary.boundingBox(), page.getByText('别的工具，或用 API 密钥').boundingBox(),
+  const [first, note, manage] = await Promise.all([
+    primary.boundingBox(), page.getByText('别的工具，或用 API 密钥').boundingBox(),
     page.getByRole('button', { name: '订阅管理 › 接入…' }).boundingBox(),
   ]);
-  expect(first.y).toBe(second.y);
   expect(note.y).toBeGreaterThan(first.y + first.height);
   expect(manage.y).toBeGreaterThanOrEqual(note.y + note.height);
 });
 
 test('P2-44 B empty 5 puts the white monospace command below the hint and separator', async ({ page }) => {
-  await quota(page, 'glance');
+  await quota(page, 'glance', 'history');
   const hint = page.getByText('读不到、找不到工具？在终端里运行');
   const command = page.locator('.te-empty-state code');
   await expect(hint).toBeVisible();
@@ -123,8 +123,8 @@ test('P2-44 B empty 5 puts the white monospace command below the hint and separa
 
 test('P2-44 B empty 6 renders the frozen E2 routes and primary action', async ({ page }) => {
   await quota(page, 'glance', false);
-  for (const text of ['本机没找到支持的工具', '本机登录 Codex、Claude Code、ZCode、Antigravity、Gemini CLI',
-    'API 密钥 Kimi、DeepSeek', '装了却没找到？在终端里运行']) await expect(page.getByText(text, { exact: true })).toBeVisible();
+  for (const text of ['这台 Mac 上没有找到能读的工具', '本机读取 Claude Code、Codex、Cursor、GitHub Copilot、Gemini CLI、Grok Build、Kimi Code、ZCode / GLM、OpenCode Go、Kiro、Antigravity',
+    'API 密钥 Kimi Code、ZCode / GLM、OpenCode Go、MiniMax、DeepSeek API', '装了却没找到？在终端里运行']) await expect(page.getByText(text, { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '接入… ⏎' })).toBeVisible();
 });
 
@@ -273,7 +273,7 @@ test('P2-44 "Subscriptions › Connect…" opens the general screen, not the fir
     window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
   });
   const sent = () => page.evaluate(() => window.sent.filter(item => item.action?.startsWith('openSettings')).map(({ action, key }) => ({ action, key })));
-  for (const [form, state, id, name] of [['deck', 'history', 'antigravity', 'Antigravity'], ['glance', true, 'codex', 'Codex']]) {
+  for (const [form, state, id, name] of [['deck', 'history', 'antigravity', 'Antigravity'], ['glance', 'history', 'antigravity', 'Antigravity']]) {
     await quota(page, form, state, 'en');
     await page.getByRole('button', { name: 'Subscriptions › Connect…' }).click();
     expect(await sent()).toEqual([{ action: 'openSettingsSubscriptions', key: undefined }]);

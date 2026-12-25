@@ -192,6 +192,8 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
       return;
     }
     if (!pendingTools(c).some(tool => tool.id === id)) return;
+    // The Glance hands the tool's consent to the Deck, where the host opens its disclosure.
+    if (c.glance && c.managedSubscriptions) { c.actions.action('glanceConsent', id); return; }
     if (c.managedSubscriptions && !disclosure) { c.actions.action('openSettingsRow', id); return; }
     c.scope = 'consent:' + id;
     c.consentFromKey = disclosure;

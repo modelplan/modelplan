@@ -1229,6 +1229,9 @@ details.te-sub-disclosure > summary { padding:0 14px; cursor:pointer }
 .te-deck .te-empty-state button.te-outline { color:var(--te-ink); background:transparent }
 .te-deck .te-empty-state hr { border:0; border-top:1px solid var(--te-empty); margin:14px 0 12px }
 .te-deck .te-empty-state code { font:500 11px/14px ui-monospace,monospace; color:var(--te-ink) }
+/* The full tool lists wrap on the Glance's narrower glass; closer spacing keeps the command on it. */
+.te-deck[data-form=glance] .te-empty-state > p { margin-bottom:4px }
+.te-deck[data-form=glance] .te-empty-state hr { margin:7px 0 6px }
 
 /* P2-44 first run: one page, then one tool's consent. The inside of the black glass; the host draws the window body. */
 .te-panel[data-panel=first-run] { -webkit-font-smoothing:antialiased }

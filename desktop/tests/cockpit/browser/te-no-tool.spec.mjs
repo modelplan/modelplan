@@ -4,21 +4,27 @@
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { acceptanceFixture, NOW } from '../acceptance-fixture.mjs';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
+import { providerCatalogue } from '../../../cockpit/.tmp/official/generated/providers.js';
 
 test.use({ timezoneId: 'UTC' });
+
+const local = (field, separator) => providerCatalogue.providers
+  .filter(provider => provider.routeIds.some(route => !route.endsWith('.api_key'))).map(provider => provider[field]).join(separator);
+const keys = (field, separator) => providerCatalogue.providers
+  .filter(provider => provider.consentScopes.some(scope => scope.endsWith('.account_usage.api_key'))).map(provider => provider[field]).join(separator);
 
 const words = {
   en: {
     title: 'Quota',
     lines: ['Add a tool', 'No supported tools found on this Mac',
-      'Local sign-in Codex, Claude Code, ZCode, Antigravity, Gemini CLI', 'API key Kimi, DeepSeek', 'Connect… ⏎', '',
+      `On this Mac ${local('en', ', ')}`, `API key ${keys('en', ', ')}`, 'Connect… ⏎', '',
       'Installed but not found? Run in Terminal', 'modelplan doctor'],
     short: 'Add one in Subscriptions',
   },
   'zh-CN': {
     title: '额度',
     lines: ['接入一个工具', '本机没找到支持的工具',
-      '本机登录 Codex、Claude Code、ZCode、Antigravity、Gemini CLI', 'API 密钥 Kimi、DeepSeek', '接入… ⏎', '',
+      `本机读取 ${local('zh', '、')}`, `API 密钥 ${keys('zh', '、')}`, '接入… ⏎', '',
       '装了却没找到？在终端里运行', 'modelplan doctor'],
     short: '在订阅管理里接入一家',
   },
@@ -182,13 +188,51 @@ for (const locale of ['en', 'zh-CN']) for (const form of ['deck', 'glance']) {
     // The same heading when another tool is found and waits (the Mac app sends `seen`, so the block is drawn).
     await receive('seen', { ids: [] });
     await receive('detected', { tools: [{ id: 'codex', name: 'Codex', detected: true }, ...absent.slice(1)] });
-    // The Deck lists it as waiting (main's #2086), so it says nothing about subscriptions; the Glance keeps the block.
-    if (form === 'deck') {
-      await expect(page.locator('.te-top .te-first-row')).toContainText('Codex');
-      await expect(empty).toHaveCount(0);
-    } else {
-      await expect(empty.locator('h2')).toHaveText(reading[locale][0]);
-      await expect(empty.getByRole('button', { name: /Codex/ })).toHaveCount(1);
+    // Both forms list it as waiting (main's #2086; consent-first-run), so neither says anything about subscriptions.
+    await expect(page.locator('.te-top .te-first-row')).toContainText('Codex');
+    await expect(empty).toHaveCount(0);
+  });
+}
+
+// The two lines name every tool the catalogue has a route for, so none reads as unsupported (design review of 5c462e8b).
+for (const form of ['deck', 'glance']) {
+  test(`P2-44 the no-tool block names every tool with a local or key route, and fits the glass (${form})`, async ({ page }) => {
+    const { receive } = await open(page, { form });
+    await receive('detected', nothingFound);
+    const routes = page.locator('.te-top [data-role=te-no-tool] p');
+    await expect(routes.nth(1)).toHaveText(`On this Mac ${local('en', ', ')}`);
+    await expect(routes.nth(2)).toHaveText(`API key ${keys('en', ', ')}`);
+    for (const name of ['Cursor', 'Grok Build', 'Kimi Code', 'GitHub Copilot']) await expect(routes.nth(1)).toContainText(name);
+    const top = page.locator('.te-top');
+    expect(await top.evaluate(node => [node.scrollHeight - node.clientHeight, node.scrollWidth - node.clientWidth])).toEqual([0, 0]);
+  });
+}
+
+test('P2-44 a consent review from the Glance opens the consent on the Deck, not Settings', async ({ page }) => {
+  const { receive } = await open(page);
+  await receive('seen', { ids: [] });
+  await receive('detected', { tools: [{ id: 'codex', name: 'Codex', detected: true, quotaSources: ['runtime'] }] });
+  await receive('consentReview', { tool: 'codex' });
+  await expect(page.locator('[data-role=consent-title]')).toContainText('Codex');
+  expect(await actions(page)).not.toContain('openSettingsRow');
+});
+
+for (const [locale, one, many] of [['en', '1 sign-in found; we ask first', '2 sign-ins found; we ask first'],
+  ['zh-CN', '找到 1 个订阅的登录，读之前先问你', '找到 2 个订阅的登录，读之前先逐个问你']]) {
+  test(`P2-44 the Glance list of waiting sign-ins says how many, on one line (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, { locale, form: 'glance' });
+    await receive('seen', { ids: [] });
+    const found = [['codex', 'Codex'], ['claude', 'Claude Code']].map(([id, name]) => ({ id, name, detected: true, quotaSources: ['runtime'] }));
+    for (const [count, sentence] of [[1, one], [2, many]]) {
+      await receive('detected', { tools: found.slice(0, count) });
+      await expect(page.locator('.te-top .te-first-row')).toHaveCount(count);
+      const line = page.locator('.te-lower h2');
+      await expect(line).toHaveText(sentence);
+      expect(await line.evaluate(node => {
+        const range = document.createRange(); range.selectNodeContents(node);
+        return new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size;
+      })).toBe(1);
+      await expect(page.locator('.te-empty-state')).toHaveCount(0);
     }
   });
 }

@@ -39,7 +39,7 @@ export function refresh(c: TE, deliveredAt: number) {
     c.scope = 'all'; c.gap = null;
   }
   followMonth(c);
-  const managedWaiting = !c.glance && !c.engineBusy && !c.readersOffText && c.model?.data.projection.rowsSummary?.state !== 'readers_off';
+  const managedWaiting = !c.engineBusy && !c.readersOffText && c.model?.data.projection.rowsSummary?.state !== 'readers_off';
   const detectionList = (!c.managedSubscriptions || managedWaiting) && pending.length > 0 && c.rows.every(row => row.consent);
   const glanceList = c.glance && !detectionList, single = glanceList ? glanceSingle(c.rows) : undefined;
   const allQuotaTitle = single ? c.text('quotaPrefix') + c.local(single.row.name) : glanceList && c.rows.length > PAGE_SIZE ?

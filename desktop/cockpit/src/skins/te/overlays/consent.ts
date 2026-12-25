@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { nameHTML } from '../label.js';
 import { teCommonWords } from '../../../strings/te/common.js';
+import { teFirstRunWords } from '../../../strings/te/first-run.js';
 import { teConsentWords } from '../../../strings/te/consent.js';
 import { teTourWords } from '../../../strings/te/tour.js';
 import type { QuotaLocation } from '../../../first-run-detection.js';
@@ -75,9 +76,14 @@ export function consentPanel(c: TE) {
   const tool = consentTool(c);
   if (!tool) {
     const words = teConsentWords[c.appearance.locale];
+    // The Glance says the state table's one line under the waiting rows (consent-first-run).
+    if (c.glance) {
+      const count = pendingTools(c).length, lines = teFirstRunWords[c.appearance.locale];
+      return `<h2>${count === 1 ? lines.glanceAskOne : lines.glanceAsk.replace('{n}', String(count))}</h2>`;
+    }
     const first = pendingTools(c)[c.page * PAGE_SIZE];
-    const primary = c.glance || !first ? '' : `<button type="button" data-primary data-act="consent-disclosure:${html(first.id)}">${html(words.reviewFirst(first.name))}</button>`;
-    return `<h2>${c.text('consentTitle')}</h2><p>${c.glance ? words.chooseGlance : words.chooseDeck}</p>${primary}`;
+    const primary = !first ? '' : `<button type="button" data-primary data-act="consent-disclosure:${html(first.id)}">${html(words.reviewFirst(first.name))}</button>`;
+    return `<h2>${c.text('consentTitle')}</h2><p>${words.chooseDeck}</p>${primary}`;
   }
   const sources = c.managedSubscriptions ? [] : consentSources(c, tool.id);
   const locations = sources.length ? sources : detectedLocations(c, tool.id);

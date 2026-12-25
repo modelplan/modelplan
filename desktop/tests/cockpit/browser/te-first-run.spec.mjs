@@ -120,8 +120,13 @@ test('P2-44 with no tool found the page shows the approved block, and claims not
   await push(page, base('en', 'night', { subscriptionTools: none }));
   expect(await page.locator('[data-role=te-no-tool]').evaluate(node => [...node.querySelectorAll('h2, p, button, code')]
     .map(line => line.textContent.replace(/\s+/g, ' ').trim()))).toEqual(['Add a tool', 'No supported tools found on this Mac',
-    'Local sign-in Codex, Claude Code, ZCode, Antigravity, Gemini CLI', 'API key Kimi, DeepSeek', 'Connect… ⏎',
+    'On this Mac Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI, Grok Build, Kimi Code, ZCode / GLM, OpenCode Go, Kiro, Antigravity',
+    'API key Kimi Code, ZCode / GLM, OpenCode Go, MiniMax, DeepSeek API', 'Connect… ⏎',
     'Installed but not found? Run in Terminal', 'modelplan doctor']);
+  // The longer lines wrap, and the command stays on the 512 by 352 glass without scrolling.
+  expect(await page.locator('.te-first').evaluate(node => [node.scrollWidth - node.clientWidth, node.scrollHeight - node.clientHeight])).toEqual([0, 0]);
+  const [glass, command] = await Promise.all([page.locator('.te-first').boundingBox(), page.locator('.te-first code').boundingBox()]);
+  expect(command.y + command.height).toBeLessThanOrEqual(glass.y + glass.height);
   await page.keyboard.press('Enter');
   expect(await sent(page)).toEqual([{ action: 'firstRunSubscriptions' }]);
   // A found tool the user dismissed is still a found tool.

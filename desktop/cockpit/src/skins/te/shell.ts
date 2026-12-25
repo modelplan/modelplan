@@ -194,7 +194,6 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     consentReview(tool: string) {
       const currentOwner = inputOwner(c);
       if (c.glance || currentOwner === 'help' || currentOwner === 'tour' || !pendingTools(c).some(entry => entry.id === tool)) return;
-      if (c.managedSubscriptions) { c.actions.action('openSettingsRow', tool); return; }
       if (c.screenPage !== 0) { c.pages.models.onLeave(); c.screenPage = 0; }
       c.scope = 'consent:' + tool;
       resetDial();
