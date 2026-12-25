@@ -216,7 +216,7 @@
    "shadow.key.thumbHeight": -0.3,
    "shadow.key.ringHeight": 3.2,
    "shadow.key.lowHeight": 0.45,
-   "shadow.key.capHeight": 2.1,
+   "shadow.key.capHeight": 2.5,
    "shadow.key.maxTravel": 16.45,
    "shadow.glass.height": 2.4,
    "shadow.glass.gain": 0.19,
@@ -366,7 +366,7 @@
    "black": {
     "uniforms": {
      "uChamfer": [ 0.36 ],
-     "uFinish820": [ 0.34, 0.08, 0.21 ],
+     "uFinish820": [ 0.36, 0.08, 0.21 ],
      "uMetal": [ 0.41, 7 ],
      "uPlateGrain": [ 0.009 ],
      "uPlateOff": [ 0 ],

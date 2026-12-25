@@ -15,8 +15,8 @@ import QuartzCore
     /// CSS box shadows: x, y (down), blur, spread and the opacity of black.
     var pair: [(x: CGFloat, y: CGFloat, blur: CGFloat, spread: CGFloat, opacity: Float)] {
       switch self {
-      case .window(let dark): return [(0.72, 0.96, 2, 0, dark ? 0.34 : 0.26), (4.9, 6.6, 18, -4, dark ? 0.26 : 0.22)]
-      case .floatingWidget: return [(0.5, 0.75, 1.5, 0, 0.14), (2, 3, 8, -2, 0.13)]
+      case .window(let dark): return [(0.9, 1.2, 2.5, 0, dark ? 0.48 : 0.42), (4.5, 6, 13, -2.5, dark ? 0.35 : 0.30)]
+      case .floatingWidget: return [(0.6, 0.8, 1.6, 0, 0.34), (2.4, 3.2, 7, -1.5, 0.22)]
       }
     }
     /// Transparent room around the body for the tail of the wide shadow.

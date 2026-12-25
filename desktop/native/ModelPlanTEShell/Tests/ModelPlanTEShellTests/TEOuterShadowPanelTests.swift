@@ -14,11 +14,11 @@ final class TEOuterShadowPanelTests: XCTestCase {
     defer { owner.close() }
     let shadow = TEOuterShadowPanel()
     typealias Expected = (cast: TEOuterShadowPanel.Cast, opacity: [Float], sigma: [CGFloat], offset: [CGSize], spread: CGFloat)
-    let window = [CGSize(width: 0.72, height: -0.96), CGSize(width: 4.9, height: -6.6)]
+    let window = [CGSize(width: 0.9, height: -1.2), CGSize(width: 4.5, height: -6)]
     let pairs: [Expected] = [
-      (.window(dark: false), [0.26, 0.22], [1, 9], window, -4),
-      (.window(dark: true), [0.34, 0.26], [1, 9], window, -4),
-      (.floatingWidget, [0.14, 0.13], [0.75, 4], [CGSize(width: 0.5, height: -0.75), CGSize(width: 2, height: -3)], -2),
+      (.window(dark: false), [0.42, 0.30], [1.25, 6.5], window, -2.5),
+      (.window(dark: true), [0.48, 0.35], [1.25, 6.5], window, -2.5),
+      (.floatingWidget, [0.34, 0.22], [0.8, 3.5], [CGSize(width: 0.6, height: -0.8), CGSize(width: 2.4, height: -3.2)], -1.5),
     ]
     for pair in pairs {
       shadow.place(under: owner, radius: 12, cast: pair.cast)
