@@ -15,7 +15,7 @@ import XCTest
     func testAnUndetectedDeepSeekRowAsksForTheKey() throws {
         let row = try XCTUnwrap(build(keys: true).notInstalled.first)
         XCTAssertEqual(row.name, SettingsText("DeepSeek API", "DeepSeek API"))
-        XCTAssertEqual(row.status, SettingsText("No API key found on this Mac", "本机未找到 API 密钥"))
+        XCTAssertEqual(row.status, SettingsText("No API key in use", "尚未启用 API 密钥"))
         XCTAssertEqual(row.fix?.target, .addKey)
         XCTAssertFalse(row.needsAttention)
         // Without the key area nothing is offered that could not be done.

@@ -317,8 +317,10 @@ import ModelPlanWire
         value.isEnabled = enabled; buttons.append(value); return value
     }
     static func scopeTitleName(forTool tool: String) -> String? {
+        // The headings that are shorter than the row's name; every other tool is headed as its row is.
         ["gemini": "Gemini", "cursor": "Cursor", "codex": "Codex", "claude": "Claude Code",
          "zai": "ZCode", "opencode": "OpenCode", "minimax": "MiniMax", "kimi": "Kimi"][tool]
+            ?? GeneratedProviders.catalogue.providers.first { $0.id == tool }?.en
     }
     private func scopeTitle(_ scope: WireConsentScope) -> SettingsText {
         // b8-owner-30: the tool's own name, so ZCode's history path reads "ZCode · 本地历史", not "Z.ai" (owner 12-01: the history lives in ~/.zcode for both BigModel and Z.ai accounts).
@@ -798,8 +800,8 @@ import ModelPlanWire
                                 "没有找到 GLM 密钥，所以暂未读取。请在 ZCode 里登录，或在下面添加密钥。")
         case .opencodego: return .init("No OpenCode Go key found, so it is not read yet. Set OPENCODE_API_KEY, or add a key below.",
                                        "没有找到 OpenCode Go 密钥，所以暂未读取。请设置 OPENCODE_API_KEY 环境变量，或在下面添加密钥。")
-        case .deepseek: return .init("No DeepSeek API key found, so it is not read yet. Set DEEPSEEK_API_KEY, or add a key below.",
-                                     "没有找到 DeepSeek API 密钥，所以暂未读取。请设置 DEEPSEEK_API_KEY 环境变量，或在下面添加密钥。")
+        case .deepseek: return .init("No DeepSeek API key found, so it is not read yet. Add a key below, or set DEEPSEEK_API_KEY.",
+                                     "没有找到 DeepSeek API 密钥，所以暂未读取。请在下面添加密钥，或设置 DEEPSEEK_API_KEY 环境变量。")
         }
     }
     /// A key is saved but the tool's reading is off (switched off, or the grant after Save failed).

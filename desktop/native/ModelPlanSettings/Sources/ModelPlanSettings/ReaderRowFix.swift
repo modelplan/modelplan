@@ -78,7 +78,7 @@ extension ReaderCauseTable {
         }
         if canon == "key_missing", keyEntryAvailable, rowIsKeyProvider(tool) {
             return .init(reason: rowIsGLM(tool) ? .init("No GLM Coding Plan sign-in found in ZCode", "ZCode 里没有找到 GLM 编程套餐的登录")
-                                              : rowIsDeepSeek(tool) ? .init("No DeepSeek API key found", "没有找到 DeepSeek 的 API 密钥")
+                                              : rowIsDeepSeek(tool) ? .init("No DeepSeek API key found", "没有找到 DeepSeek API 密钥")
                                               : .init("No OpenCode Go key found", "没有找到 OpenCode Go 的密钥"),
                          action: .init("Add key", "添加密钥"), target: .addKey)
         }

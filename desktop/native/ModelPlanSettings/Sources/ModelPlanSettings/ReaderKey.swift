@@ -70,6 +70,15 @@ public enum ReaderKeyOutcome: Equatable, Sendable {
     }
     /// What a passed test means for a prepaid account, which has a balance and no plan.
     public static let balanceReadable = SettingsText("The key works. The balance can be read.", "密钥可用，可以读取余额。")
+    /// The sentence under one provider's field. Only a provider with a site picker can be told to check the chosen site;
+    /// the others are named as their row is.
+    @MainActor public func message(for provider: ReaderKeyProvider) -> SettingsText {
+        if self == .ok && provider.isAPIAccount { return Self.balanceReadable }
+        guard self == .keyRefused && !provider.hasRegion else { return message }
+        let name = SettingsScopeConsentView.toolName(provider.rawValue)
+        return .init("The provider did not accept this key. Check that it is a \(name.english) key, not a relay or third-party key.",
+                     "服务商不接受这个密钥。请确认它是 \(name.chinese) 的密钥，而不是中转或第三方服务的密钥。")
+    }
     public var message: SettingsText {
         switch self {
         case .saved: return .init("Key saved on this Mac.", "密钥已保存在本机。")
@@ -251,7 +260,7 @@ public extension ReaderKeyBackend {
     private func begin() { isBusy = true; message = nil; onChange?() }
     private func finish(_ reply: ReaderKeyReply) {
         isBusy = false; status = reply.status
-        message = reply.outcome == .ok && provider.isAPIAccount ? ReaderKeyOutcome.balanceReadable : reply.outcome.message
+        message = reply.outcome.message(for: provider)
         onChange?()
     }
 }
