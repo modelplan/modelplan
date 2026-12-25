@@ -4,6 +4,7 @@ package quota
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/modelplan/modelplan/cli/internal/speed"
@@ -24,40 +25,28 @@ func ClaudeProcessEndpoint() speed.ClaudeEndpoint {
 	return speed.ClaudeEndpointOther
 }
 
-// ClaudeSessionEndpoint is where the status line last saw the session of a transcript run, unknown
-// when the snapshot does not name it. It reads the snapshot ClaudeSubscription reads and no other file.
+// ClaudeSessionEndpoint is where the status line saw the session of a transcript run, unknown when the
+// snapshot holds no verdict on it. It reads the snapshot ClaudeSubscription reads and no other file.
 func ClaudeSessionEndpoint(cache, transcript string) speed.ClaudeEndpoint {
 	id := strings.TrimSuffix(filepath.Base(transcript), ".jsonl")
-	elsewhere, seen := readClaudeSnapshot(cache).elsewhere[SessionKey(id)]
-	switch {
-	case !seen:
-		return speed.ClaudeEndpointUnknown
-	case elsewhere:
-		return speed.ClaudeEndpointOther
-	}
-	return speed.ClaudeEndpointOwn
+	return readClaudeSnapshot(cache).ranOn[SessionKey(id)]
 }
 
-// sessionsElsewhere names the sessions of the snapshot; true: seen on a custom endpoint, also when
-// it ran on Claude's own at another time.
-func (s ccSnapshot) sessionsElsewhere() map[string]bool {
-	out := map[string]bool{}
-	note := func(key string, custom bool) {
-		if key != "" {
-			out[key] = out[key] || custom
+// sessionsRanOn is the verdict on each session the snapshot names. Any custom endpoint decides, also
+// when the session ran on Claude's own at another time. Only the recorded verdict proves Claude's own:
+// an empty endpoint does not.
+func (s ccSnapshot) sessionsRanOn() map[string]speed.ClaudeEndpoint {
+	out := map[string]speed.ClaudeEndpoint{}
+	dropped := strings.Fields(s.Elsewhere)
+	for _, x := range s.Sessions {
+		out[x.Key] = x.RanOn
+		if x.Harness.Endpoint != "" || slices.Contains(dropped, elsewhereKey(x.Key)) {
+			out[x.Key] = speed.ClaudeEndpointOther
 		}
 	}
-	note(s.SessionKey, s.Harness.Endpoint != "")
-	for _, x := range s.Sessions {
-		note(x.Key, x.Harness.Endpoint != "")
-	}
 	for _, r := range s.Readings {
-		note(r.Key, r.Endpoint != "")
-	}
-	dropped := strings.Fields(s.Elsewhere)
-	for key := range out {
-		for _, short := range dropped {
-			note(key, elsewhereKey(key) == short)
+		if r.Endpoint != "" {
+			out[r.Key] = speed.ClaudeEndpointOther
 		}
 	}
 	return out

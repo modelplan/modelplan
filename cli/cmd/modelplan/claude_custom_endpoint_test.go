@@ -127,7 +127,11 @@ func (h endpointHome) seen(at time.Time, sessions map[string]string) {
 		if endpoint != "" {
 			harness["endpoint"] = endpoint
 		}
-		list = append(list, map[string]any{"sessionKey": quota.SessionKey(id), "observedAt": at, "harness": harness})
+		ranOn := speed.ClaudeEndpointOwn
+		if endpoint != "" {
+			ranOn = speed.ClaudeEndpointOther
+		}
+		list = append(list, map[string]any{"sessionKey": quota.SessionKey(id), "observedAt": at, "harness": harness, "ranOn": ranOn})
 	}
 	h.write(filepath.Join(h.st.Dir, "observed", "claude-code.json"), string(publicationJSON(h.t, map[string]any{"schemaVersion": 1, "observedAt": at,
 		"identity": map[string]any{"subscriptionRef": endpointRef, "observedAt": at}, "sessions": list})), at)
@@ -305,5 +309,101 @@ func TestLiveSubagentFollowsItsSessionsEndpoint(t *testing.T) {
 	}
 	if want := (map[string]string{"model-own": endpointRef, "agent-own": endpointRef, "model-glm": "", "agent-glm": ""}); !maps.Equal(got, want) {
 		t.Fatalf("live accounts: got %v, want %v", got, want)
+	}
+}
+
+// The app reads what the status line saw, after the session's environment is gone. An empty endpoint
+// in the snapshot is no proof of Claude's own: a cloud provider or an address that cannot be reduced
+// to scheme, host and path leaves it empty too.
+func TestAppFollowsTheStatusLinesVerdictOnTheEndpoint(t *testing.T) {
+	for _, tc := range []struct {
+		name, value string
+		own         bool
+	}{
+		{"ANTHROPIC_BASE_URL", "", true},
+		{"ANTHROPIC_BASE_URL", "https://api.anthropic.com", true},
+		{"CLAUDE_CODE_USE_BEDROCK", "1", false},
+		{"CLAUDE_CODE_USE_VERTEX", "1", false},
+		{"CLAUDE_CODE_USE_FOUNDRY", "1", false},
+		{"ANTHROPIC_BASE_URL", "http://my_proxy:4000", false},
+		{"ANTHROPIC_BASE_URL", "not a url", false},
+	} {
+		t.Run(tc.name+"="+tc.value, func(t *testing.T) {
+			h := newEndpointHome(t)
+			for _, name := range []string{"ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"} {
+				t.Setenv(name, "")
+			}
+			h.write(filepath.Join(h.claude, ".claude.json"), `{"oauthAccount":{"accountUuid":"11111111-2222-4333-8444-555555555555","organizationUuid":"66666666-7777-4888-8999-000000000000"}}`, h.now)
+			at := h.now.Add(-2 * time.Second) // not idle yet, so the status line leaves the turn to the app
+			h.append("s", reply("s", "claude-opus-5-5", at, 50), at)
+			t.Setenv(tc.name, tc.value)
+			in := publicationJSON(t, map[string]any{"session_id": "s", "transcript_path": h.transcript("s"), "model": map[string]string{"id": "claude-opus-5-5"}})
+			if code := run([]string{"statusline", "--record-only", "--offline"}, bytes.NewReader(in), io.Discard, io.Discard); code != 0 {
+				t.Fatalf("status line exit %d", code)
+			}
+			t.Setenv(tc.name, "")
+			ref := quota.ClaudeSubscription(h.st.Dir)
+			if l, _ := speed.LoadPerf(h.st.Dir); ref == "" || len(l.Sessions) != 0 {
+				t.Fatalf("before the app reads: account %q, %d sessions", ref, len(l.Sessions))
+			}
+			want := ""
+			if tc.own {
+				want = ref
+			}
+			idle := h.now.Add(time.Minute)
+			live := func(when string) {
+				t.Helper()
+				if got := observeLiveLogs(h.st, "", func() map[string]string { return cachedSubscriptions(h.st, idle) }, idle, observeIndex{}); got != appserver.ObserveRan {
+					t.Fatalf("live observer: %v", got)
+				}
+				if l, _ := speed.LoadPerf(h.st.Dir); len(l.Live) != 1 || l.Live[0].SubscriptionRef != want {
+					t.Fatalf("live record %s: %+v, want account %q", when, l.Live, want)
+				}
+			}
+			live("before the session is recorded")
+			h.observe(idle)
+			if l, _ := speed.LoadPerf(h.st.Dir); len(l.Sessions) != 1 || l.Sessions[0].SubscriptionRef != want {
+				t.Fatalf("session: %+v, want account %q", l.Sessions, want)
+			}
+			live("after the session is recorded")
+		})
+	}
+}
+
+// A snapshot entry an earlier version wrote names no verdict, so it proves nothing.
+func TestSnapshotWithoutAVerdictIsNotGuessed(t *testing.T) {
+	h := newEndpointHome(t)
+	at := h.now.Add(-2 * time.Minute)
+	h.write(filepath.Join(h.st.Dir, "observed", "claude-code.json"), string(publicationJSON(t, map[string]any{"schemaVersion": 1, "observedAt": at,
+		"identity": map[string]any{"subscriptionRef": endpointRef, "observedAt": at}, "sessionKey": quota.SessionKey("s"), "harness": map[string]any{"model": "m"},
+		"sessions": []map[string]any{{"sessionKey": quota.SessionKey("s"), "observedAt": at, "harness": map[string]any{"model": "m"}}}})), at)
+	h.append("s", reply("s", "claude-opus-5-5", at, 50), at)
+	h.observe(h.now)
+	if got, want := h.use(h.now), (accountUse{total: 150}); got != want {
+		t.Fatalf("the account's use\ngot  %+v\nwant %+v", got, want)
+	}
+}
+
+// Seen elsewhere once, a session stays elsewhere: a turn from then may still be unread.
+func TestVerdictElsewhereOutlastsAReturnToClaudesEndpoint(t *testing.T) {
+	cache, now := t.TempDir(), time.Now().UTC()
+	in := quota.StatuslineInput{SessionID: "s"}
+	in.Model.ID = "claude-opus-5-5"
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	if err := os.WriteFile(filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), ".claude.json"), []byte(`{"oauthAccount":{"accountUuid":"synthetic-account","organizationUuid":"synthetic-org"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i, ranOn := range []speed.ClaudeEndpoint{speed.ClaudeEndpointOwn, speed.ClaudeEndpointOther, speed.ClaudeEndpointOwn} {
+		in.RanOn = ranOn
+		if err := quota.RecordClaudeCode(cache, in, now.Add(time.Duration(i)*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		want := speed.ClaudeEndpointOther
+		if i == 0 {
+			want = speed.ClaudeEndpointOwn
+		}
+		if got := quota.ClaudeSessionEndpoint(cache, "/p/s.jsonl"); got != want {
+			t.Fatalf("sighting %d: got %q, want %q", i, got, want)
+		}
 	}
 }

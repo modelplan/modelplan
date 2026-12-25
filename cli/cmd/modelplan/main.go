@@ -855,7 +855,7 @@ func statuslineInput(in quota.StatuslineInput, stdout io.Writer, style render.St
 	}
 	if harness == "claude-code" && (preview || consent.Allowed("claude", consent.Local)) {
 		// A custom endpoint (GLM through Z.ai) decides which model an id means and which plan pays.
-		in.Endpoint = digest.Endpoint(os.Getenv("ANTHROPIC_BASE_URL"))
+		in.Endpoint, in.RanOn = digest.Endpoint(os.Getenv("ANTHROPIC_BASE_URL")), quota.ClaudeProcessEndpoint()
 		if !preview && consent.Allowed("claude", consent.Local) {
 			_ = quota.RecordClaudeCode(st.Dir, in, now)
 		}
