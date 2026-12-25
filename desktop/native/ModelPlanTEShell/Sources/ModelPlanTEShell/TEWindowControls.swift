@@ -3,14 +3,14 @@
 import AppKit
 
 /// With the system look every colour is the system's own, which follows the window's appearance.
-@MainActor struct TEWindowPalette {
+struct TEWindowPalette {
   typealias S = WindowDesign.Silver
   typealias B = WindowDesign.Black
 
   let finish: TEWindowFrame.Finish
   private var dark: Bool { finish == .black }
   var appearance: NSAppearance? { NSAppearance(named: dark ? .darkAqua : .aqua) }
-  var title: NSColor { color(S.title, B.title, system: .windowFrameTextColor) }
+  @MainActor var title: NSColor { color(S.title, B.title, system: .windowFrameTextColor) }
   var seam: NSColor { color(S.controlSeam, B.controlSeam) }
   var highlight: NSColor { .white.withAlphaComponent(dark ? B.highlightOpacity : S.highlightOpacity) }
   var lightInk: NSColor { color(S.lightInk, B.lightInk) }
@@ -19,13 +19,13 @@ import AppKit
   var rockerOn: NSColor { color(S.rockerOn, B.rockerOn) }
   var rockerOnInk: NSColor { color(S.rockerOnInk, B.rockerOnInk) }
   var rockerOffInk: NSColor { color(S.rockerOffInk, B.rockerOffInk) }
-  var ink: NSColor { color(S.ink, B.ink, system: .labelColor) }
-  var ink2: NSColor { color(S.ink2, B.ink2, system: .secondaryLabelColor) }
-  var ink3: NSColor { color(S.ink3, B.ink3, system: .tertiaryLabelColor) }
-  var groupLine: NSColor {
+  @MainActor var ink: NSColor { color(S.ink, B.ink, system: .labelColor) }
+  @MainActor var ink2: NSColor { color(S.ink2, B.ink2, system: .secondaryLabelColor) }
+  @MainActor var ink3: NSColor { color(S.ink3, B.ink3, system: .tertiaryLabelColor) }
+  @MainActor var groupLine: NSColor {
     TEWindowLook.isDrawn ? NSColor.black.withAlphaComponent(dark ? B.groupLineOpacity : S.groupLineOpacity) : .separatorColor
   }
-  var groupLight: NSColor {
+  @MainActor var groupLight: NSColor {
     TEWindowLook.isDrawn ? NSColor.white.withAlphaComponent(dark ? B.groupLightOpacity : S.groupLightOpacity) : .clear
   }
   var lcdFace: NSColor { color(S.lcdFace, B.lcdFace) }
@@ -63,7 +63,7 @@ import AppKit
     Self.rgb(dark ? black : silver)
   }
 
-  private func color(_ silver: [Double], _ black: [Double], system: NSColor) -> NSColor {
+  @MainActor private func color(_ silver: [Double], _ black: [Double], system: NSColor) -> NSColor {
     TEWindowLook.isDrawn ? color(silver, black) : system
   }
 

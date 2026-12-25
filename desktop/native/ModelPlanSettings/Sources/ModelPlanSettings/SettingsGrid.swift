@@ -102,8 +102,11 @@ import AppKit
         if isSystemCheckbox { return super.draw(dirtyRect) }
         SettingsSwitchPainter.paint(bounds: bounds, on: state == .on, enabled: isEnabled)
     }
-    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 10, yRadius: 10).fill() }
-    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() {
+        if isSystemCheckbox { return super.drawFocusRingMask() }
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 10, yRadius: 10).fill()
+    }
+    override var focusRingMaskBounds: NSRect { isSystemCheckbox ? super.focusRingMaskBounds : bounds }
 }
 
 /// A switch that reports through `ConnectionButton.invoke` (the subscription rows).
@@ -118,6 +121,9 @@ import AppKit
         if isSystemCheckbox { return super.draw(dirtyRect) }
         SettingsSwitchPainter.paint(bounds: bounds, on: state == .on, enabled: isEnabled)
     }
-    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 10, yRadius: 10).fill() }
-    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() {
+        if isSystemCheckbox { return super.drawFocusRingMask() }
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 10, yRadius: 10).fill()
+    }
+    override var focusRingMaskBounds: NSRect { isSystemCheckbox ? super.focusRingMaskBounds : bounds }
 }
