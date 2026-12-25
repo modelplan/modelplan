@@ -123,7 +123,7 @@ private let fakeKey = "fake-test-key-0001"
     }
     /// #3135: only GLM has a site picker, so only its refusal speaks of a chosen site; the others are named as their row is.
     func testRefusedKeyWithoutASitePickerNamesTheProvider() async {
-        let decided: [(ReaderKeyProvider, String)] = [(.deepseek, "DeepSeek API"), (.opencodego, "OpenCode Go")]
+        let decided: [(ReaderKeyProvider, String)] = [(.opencodego, "OpenCode Go"), (.deepseek, "DeepSeek API")]
         XCTAssertEqual(decided.map { $0.0 }, ReaderKeyProvider.allCases.filter { !$0.hasRegion })
         for (provider, name) in decided {
             for language in [SettingsLanguage.english, .chinese] {
