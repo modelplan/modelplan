@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { INVARIANTS, judge, providerWithData, whoIs } from '../audit/invariants.mjs';
 import { ALL_KNOWN, KNOWN, classify } from '../audit/known.mjs';
 import { SCENARIOS } from '../audit/open.mjs';
+import { FAST } from '../audit/matrix.mjs';
 import { linkCompiledStudy } from '../compiled-study-link.mjs';
 
 linkCompiledStudy();
@@ -133,6 +134,40 @@ test('provider contract detects loss of each rendered surface while its wire evi
   }
 });
 
+test('#3239: the fast subset runs the production quota scenario of all 13 quota readers', () => {
+  const production = Object.keys(SCENARIOS).filter(id => id.endsWith('-production-quota-only'));
+  assert.equal(production.length, 13);
+  assert.deepEqual(production.filter(id => !FAST.scenarios.includes(id)), []);
+});
+
+test('#3239: a production quota scenario owes its figure on Quota and on its Glance card', () => {
+  const provider = { name: 'Kimi' };
+  const judged = (scenario, view, facts) => judge({ ...clean(), provider: { quota: ['member:week'], usage: [], sessions: [],
+    projects: 0, keys: [], nonRingPoints: 0, figures: [], cards: [], ...facts } }, ctx({ scenario, view,
+    who: who({ withData: { ref: 'member', quota: true, usage: 0, bound: false } }), expect: { provider, variant: 'quota-only' } }))
+    .map(v => v.detail);
+  const card = (figures, member = 'member') => ({ member, quota: 1, figures });
+  for (const [scenario, right, wrong] of [
+    ['provider-kimi-production-quota-only', '60%', ['61%', '40%', 'US$60.00']],
+    ['provider-deepseek-production-quota-only', 'US$60.00', ['US$61.00', 'US$160.00', '60%']],
+  ]) {
+    const quota = { kind: 'deck', page: 0, range: 'today', scope: 'all' }, glance = { ...quota, kind: 'glance' };
+    assert.deepEqual(judged(scenario, quota, { figures: [right] }), []);
+    assert.deepEqual(judged(scenario, glance, { cards: [card([right])] }), []);
+    for (const text of wrong) {
+      assert.deepEqual(judged(scenario, quota, { figures: [text] }), ['Quota figure'], text);
+      assert.deepEqual(judged(scenario, glance, { cards: [card([text])] }), ['Glance card figure'], text);
+    }
+    assert.deepEqual(judged(scenario, quota, {}), ['Quota figure']);
+    // The figure has to stand on this subscription's own card, not anywhere on the Glance.
+    assert.deepEqual(judged(scenario, glance, { figures: [right], cards: [card([]), card([right], 'other')] }), ['Glance card figure']);
+  }
+  // A windowed plan owes its figure on the selected page too; a pay-as-you-go balance is judged on All.
+  const selected = { kind: 'deck', page: 0, range: 'today', scope: 0 };
+  assert.deepEqual(judged('provider-kimi-production-quota-only', selected, {}), ['Quota figure']);
+  assert.deepEqual(judged('provider-deepseek-production-quota-only', selected, {}), []);
+});
+
 test('quota-only Models allows unused rings and rejects usage points and enabled keys', () => {
   const provider = { name: 'Kimi' };
   const state = ctx({
@@ -159,6 +194,26 @@ test('an unused published ring is not evidence that local or historic usage reac
     assert.deepEqual(judge({ ...clean(), provider: facts }, state), []);
     assert.deepEqual(judge({ ...clean(), provider: { ...facts, usedChart: [] } }, state), [{ invariant: 'provider-field-regression', detail }]);
   }
+});
+
+test('a count-only tool with no subscription owes its model key on Models, and no chart', () => {
+  const provider = { name: 'Qwen', id: 'qwen', model: 'qwen3.6-plus', modelName: 'Qwen3.6 Plus' };
+  const state = ctx({ view: { kind: 'deck', page: 3, range: 'today', scope: 'all' }, who: who({ withData: {} }), expect: { provider, variant: 'local-counts' } });
+  const facts = { chart: [], usedChart: [], keys: [provider.modelName] };
+  assert.deepEqual(judge({ ...clean(), provider: facts }, state), []);
+  const details = over => judge({ ...clean(), provider: { ...facts, ...over } }, state).map(v => v.detail);
+  assert.deepEqual(details({ chart: ['Qwen3.6 Plus · Unused'] }), ['Local-count Models chart without a subscription']);
+  assert.deepEqual(details({ keys: [] }), ['Local-count Model keys']);
+});
+
+test('a model drawn level by level without effort evidence has reached Models, an unused one has not', () => {
+  const provider = { name: 'Antigravity', id: 'antigravity', model: 'gemini', modelName: 'Gemini' };
+  const state = ctx({ view: { kind: 'deck', page: 3, range: '30d', scope: 0 }, who: who({ withData: { ref: 'member', quota: true, usage: 9300 } }),
+    expect: { provider, variant: 'older-session' } });
+  const judged = chart => judge({ ...clean(), provider: { chart, usedChart: [], keys: ['Gemini'] } }, state).map(v => v.detail);
+  assert.deepEqual(judged(['Gemini · M · ability 40', 'Gemini · H · ability 45']), []);
+  for (const chart of [[], ['Gemini · M · Unused · ability 40'], ['Gemini · M · 没用过 · 能力 40']])
+    assert.deepEqual(judged(chart), ['Historic Models chart']);
 });
 
 test('older Antigravity history is expected unassigned in Destination, with no notice owed there', () => {
@@ -194,8 +249,10 @@ test('provider comparison keeps cache-inclusive ranking and the ninth selected m
     const chart = modelMap(keys, keys[8], null, false, 'en').html;
     const violations = [];
     const finding = detail => violations.push({ invariant: 'provider-field-regression', detail, scenario: 'provider-codex-comparison', view: { kind: 'deck', page: 3, scope: 'all' } });
-    if ((chart.match(/class="used-model"/g) ?? []).length !== 8) finding('Comparison eight used positions');
-    if ((chart.match(/<g class="focus">/g) ?? []).length !== 1 || !chart.includes('data-role="te-selected-cross"')) finding('Comparison selected model beyond cap');
+    // Every used model has its point, the lit one among them; no model has a line at rest.
+    if ((chart.match(/class="used-model( lit-model)?"/g) ?? []).length !== 10) finding('Comparison used positions');
+    if ((chart.match(/<g class="lit"/g) ?? []).length !== 1 || chart.includes('<g class="focus">') ||
+        !chart.includes('data-role="te-selected-cross"')) finding('Comparison selected model beyond name cap');
     const result = classify(violations, new Set(['provider-codex-comparison']), { full: true });
     assert.deepEqual(result.unexpected, []);
     assert.deepEqual(result.flipped, [], 'remove retired comparison defects');
@@ -229,9 +286,8 @@ test('ZCode sign-in route cases decode without borrowing a reading', async () =>
   for (const state of ['selected-key', 'keyless-leftover']) assert.deepEqual(facts(decode(state, '2026-11-04T12:00:00Z')), [[first, true, [60, 0]]], state);
   assert.ok(decode('expired', '2026-11-04T12:00:00Z').every(row => !readingCurrent(row) && row.windows.length === 0), 'expired');
   assert.deepEqual(facts(decode('expired-after-reading', '2026-11-04T12:10:00Z')), [[first, false, [60, 0]]]);
-  // The placeholder's identity is the engine's to choose; the decoder must only show no reading for it.
-  const unread = decode('switched-unread', '2026-11-04T12:01:00Z');
-  assert.deepEqual(unread.map(row => [readingCurrent(row), row.windows]), [[false, []]]);
+  // The new account's read hit a provider error: nothing for the user to do, so no place until its first reading (D943).
+  assert.deepEqual(facts(decode('switched-unread', '2026-11-04T12:01:00Z')), []);
   assert.deepEqual(facts(decode('switched', '2026-11-04T14:01:00Z')), [[second, true, [80, 0]]]);
 });
 
@@ -355,12 +411,23 @@ for (const [scenario, spec] of Object.entries(SCENARIOS).filter(([, spec]) => sp
     const where = whereHTML(data, rows, rows, selected, '30d', { locale: 'en', showProjectNames: true }, now, now, blank).top;
     if (!/unattributed|can.t be linked to an account/i.test(where)) finding('deck', 2, 'Local-count Destination attribution notice');
     if (!keys.some(key => key.model.id === spec.provider.model)) finding('deck', 3, 'Local-count Model keys');
-    const originalDocument = globalThis.document;
-    globalThis.document = { createElement: () => ({ getContext: () => null }) };
-    try {
-      const chart = modelMap(keys, keys[0], null, false, 'en').html;
-      if (!chart.includes(spec.provider.modelName + ' · ')) finding('deck', 3, 'Local-count Models chart');
-    } finally { globalThis.document = originalDocument; }
+    if (rows.length) {
+      const originalDocument = globalThis.document;
+      globalThis.document = { createElement: () => ({ getContext: () => null }) };
+      try {
+        const chart = modelMap(keys, keys[0], null, false, 'en').html;
+        if (!chart.includes(spec.provider.modelName + ' · ')) finding('deck', 3, 'Local-count Models chart');
+      } finally { globalThis.document = originalDocument; }
+    } else {
+      // The page, not the chart function, decides: with no subscription it is the Quota page's block (#1863).
+      const { createModelsPage } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/models.js');
+      const c = { glance: false, detected: [], appearance: { locale: 'en' }, text: key => key, local: value => value.en,
+        pages: { list: [{ render: () => ({ lower: 'quota-block' }) }] } };
+      const view = createModelsPage().render(c, { rows, selected, models: keys, chartModels: keys, modelKey: keys[0],
+        appearance: c.appearance, model: { data } });
+      assert.deepEqual([view.top, view.lower], ['', 'quota-block']);
+    }
+    assert.equal(rows.length === 0, spec.provider.id === 'qwen');
     const result = classify(violations, new Set([scenario]), { full: true });
     assert.deepEqual(result.unexpected, []);
     assert.deepEqual(result.flipped, [], 'remove retired local-count defects');
@@ -435,7 +502,7 @@ test('mixed Codex accounts preserve current and retained quota independently', a
   const retainedExpiry = Date.parse(retained.windows[0].wire.displayUntil);
   const afterRetained = quotaRows(data, retainedExpiry);
   assert.equal(afterRetained[0].windows[0].remaining, 75);
-  assert.equal(afterRetained[1].windows[0].remaining, null);
+  assert.equal(afterRetained.length, 1, 'after a failed read the place goes with its last valid reading (D943)');
   assert.match(quotaRowsHTML({ ...c, rows: afterRetained }, undefined, afterRetained, retainedExpiry, true), /data-reading-value="75"/);
   const staleAt = Date.parse(current.account.quotaDisplay.find(entry => entry.state === 'stale').from);
   const aged = quotaRows(data, staleAt);
@@ -447,7 +514,7 @@ test('mixed Codex accounts preserve current and retained quota independently', a
   const expiry = Date.parse(current.windows[0].wire.displayUntil);
   const expired = quotaRows(data, expiry);
   assert.equal(expired[0].windows[0].remaining, null);
-  assert.equal(expired[1].windows[0].remaining, null);
+  assert.equal(expired.length, 1);
   assert.doesNotMatch(quotaRowsHTML({ ...c, rows: expired }, undefined, expired, expiry, true), /data-remaining=/);
 });
 
@@ -580,7 +647,9 @@ test('comparison roster preserves missing and provisional recommendations', asyn
   const originalDocument = globalThis.document;
   globalThis.document = { createElement: () => ({ getContext: () => null }) };
   try {
-    assert.ok(!modelMap(keys, missing, null, false, 'en').html.includes('data-role="te-recommended-point"'));
-    assert.ok(modelMap([provisional], provisional, null, false, 'en').html.includes('data-role="te-recommended-point"'));
+    // The tier marks are the unfolded ladder's (#2098): the entry view shows one point a model.
+    const unfolded = (all, chosen) => modelMap(all, chosen, null, false, 'en', undefined, false, { unfolded: true }).html;
+    assert.ok(!unfolded(keys, missing).includes('data-role="te-recommended-point"'));
+    assert.ok(unfolded([provisional], provisional).includes('data-role="te-recommended-point"'));
   } finally { globalThis.document = originalDocument; }
 });

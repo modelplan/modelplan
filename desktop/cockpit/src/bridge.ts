@@ -86,6 +86,8 @@ export interface CockpitView {
   /** Review 11-24 #11: ends an expired history hold at once; every accepted host message calls it first, so no redraw or reveal shows held history past its end. */
   expire?(now:number):void;
   active(active:boolean,now?:number):void;
+  /** The host shows a window it had closed or hidden. A covered or unfocused one is not opened again. */
+  reopened?():void;
   /** Open = visible and not occluded (key or not); plugins sample only while this is true (D124). */
   visible?(visible:boolean):void;
   /** Host plugin state; false when it does not fit this page's registry rules. Absent on a page without plugin columns
@@ -98,7 +100,8 @@ export interface CockpitView {
   seen?(ids:readonly string[]):void;
   /** b8-owner-55: the host's detection list; the empty state names a detected tool and opens its Settings row. */
   /** `idle`: the host knows no reading path is allowed, so the engine will not answer; the page shows the connect guide, not "Reading". */
-  detected?(tools:readonly DetectedTool[],idle?:boolean):void;
+  /** `reading`: a delivered list that is not idle means a tool reads. The host writes `idle` only when it is true. */
+  detected?(tools:readonly DetectedTool[],idle?:boolean,reading?:boolean):void;
   /** Opens an enabled plugin's big screen (CKP-PLG-53); false when it is not enabled or the page cannot show it. */
   openPluginScreen?(id:string):boolean;
   dispose():void;
@@ -149,6 +152,8 @@ function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:
   const validScope=(v:unknown):boolean=>{if(typeof v!=='string')return false;if(v==='all'||/^[a-f0-9]{16}$/.test(v))return true;const parts=v.split('#');let last=parts.pop()??'';if(/^\d+$/.test(last)){if(!/^[1-9]\d*$/.test(last)||Number(last)>1024)return false;last=parts.pop()??'';}return identity(parts.join('#'))&&['saved_login_api','runtime_rpc','local_log','api_key_api','local_sqlite','status_line','browser_session','manual','unknown'].includes(last);};
   // D244: the saved member order is member keys only, at most 256, no repeats.
   const validOrder=(v:unknown):boolean=>Array.isArray(v)&&v.length>0&&v.length<=256&&v.every(k=>k!=='all'&&validScope(k))&&new Set(v).size===v.length;
+  // The hidden list also names a tool by its id: the Subscriptions window's Hide for an entry with no member key.
+  const validHidden=(v:unknown):boolean=>Array.isArray(v)&&v.length>0&&v.length<=256&&v.every(k=>k!=='all'&&(validScope(k)||typeof k==='string'&&/^[a-z0-9][a-z0-9_.-]{0,127}$/.test(k)))&&new Set(v).size===v.length;
   const shellFields = ['profile','attached','forcedClosed','tier','scope'];
   const optionalShellFields = ['range','refreshing','busy','updateAvailable','scopeRevision','readersOffText'];
   const validShell = (v:unknown):boolean => record(v) && exact(v, [...shellFields, ...optionalShellFields.filter(key => Object.hasOwn(v,key))]) &&
@@ -162,8 +167,8 @@ function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:
     (v.profile==='open' || v.profile==='closed') && typeof v.attached==='boolean' &&
     typeof v.forcedClosed==='boolean' && v.tier==='tall' && validScope(v.scope);
   switch(m.type) {
-    case 'load': if(!validSkin(m.skin)||!keys(['appearance','shell'],['skin','redBelow','yellowBelow','showUsedPercent','showAllModels','ackedCautions','pinnedModels','memberOrder','hiddenMembers'])||(m.hiddenMembers!==undefined&&!validOrder(m.hiddenMembers))||(m.memberOrder!==undefined&&!validOrder(m.memberOrder))||(m.showUsedPercent!==undefined&&typeof m.showUsedPercent!=='boolean')||(m.showAllModels!==undefined&&typeof m.showAllModels!=='boolean')||!validAppearance(m.appearance)||!validShell(m.shell)||(m.ackedCautions!==undefined&&!validAcked(m.ackedCautions))||(m.pinnedModels!==undefined&&!validAcked(m.pinnedModels))) return no('load.keys'); break;
-    case 'appearance': if(!validSkin(m.skin)||!keys(['theme','locale','reduceMotion','reduceTransparency','showProjectNames'],['skin','redBelow','yellowBelow','showUsedPercent','showAllModels','memberOrder','hiddenMembers',...tePresentationKeys])||!validTEAppearance(m)||(m.hiddenMembers!==undefined&&!validOrder(m.hiddenMembers))||(m.memberOrder!==undefined&&!validOrder(m.memberOrder))||(m.showUsedPercent!==undefined&&typeof m.showUsedPercent!=='boolean')||(m.showAllModels!==undefined&&typeof m.showAllModels!=='boolean')||typeof m.showProjectNames!=='boolean'||!['day','night'].includes(m.theme as string)||!['en','zh-CN'].includes(m.locale as string)||typeof m.reduceMotion!=='boolean'||typeof m.reduceTransparency!=='boolean') return no('appearance.fields'); break;
+    case 'load': if(!validSkin(m.skin)||!keys(['appearance','shell'],['skin','redBelow','yellowBelow','showUsedPercent','showAllModels','ackedCautions','pinnedModels','memberOrder','hiddenMembers'])||(m.hiddenMembers!==undefined&&!validHidden(m.hiddenMembers))||(m.memberOrder!==undefined&&!validOrder(m.memberOrder))||(m.showUsedPercent!==undefined&&typeof m.showUsedPercent!=='boolean')||(m.showAllModels!==undefined&&typeof m.showAllModels!=='boolean')||!validAppearance(m.appearance)||!validShell(m.shell)||(m.ackedCautions!==undefined&&!validAcked(m.ackedCautions))||(m.pinnedModels!==undefined&&!validAcked(m.pinnedModels))) return no('load.keys'); break;
+    case 'appearance': if(!validSkin(m.skin)||!keys(['theme','locale','reduceMotion','reduceTransparency','showProjectNames'],['skin','redBelow','yellowBelow','showUsedPercent','showAllModels','memberOrder','hiddenMembers',...tePresentationKeys])||!validTEAppearance(m)||(m.hiddenMembers!==undefined&&!validHidden(m.hiddenMembers))||(m.memberOrder!==undefined&&!validOrder(m.memberOrder))||(m.showUsedPercent!==undefined&&typeof m.showUsedPercent!=='boolean')||(m.showAllModels!==undefined&&typeof m.showAllModels!=='boolean')||typeof m.showProjectNames!=='boolean'||!['day','night'].includes(m.theme as string)||!['en','zh-CN'].includes(m.locale as string)||typeof m.reduceMotion!=='boolean'||typeof m.reduceTransparency!=='boolean') return no('appearance.fields'); break;
     case 'shell': if(!keys(shellFields,optionalShellFields)||!validShell(Object.fromEntries([...shellFields,...optionalShellFields].filter(key=>Object.hasOwn(m,key)).map(key=>[key,m[key]])))) return no('shell.fields'); break;
     case 'ignition': if(!keys(['on'])||typeof m.on!=='boolean') return no('ignition.fields'); break;
     case 'fieldClosed': if(!keys()) return no('fieldClosed.keys'); break;
@@ -209,6 +214,7 @@ export class CockpitBridge {
   private occluded=true;
   private key=false;
   private hidden=true;
+  private closed=false;
   private shellState:ShellState|null=null;
   private scopeMembers=new Set<string>();
   private allScopeMembers=new Set<string>();
@@ -390,7 +396,7 @@ export class CockpitBridge {
         this.view.seen?.(m.ids);this.sequence=BigInt(m.sequence);this.reportDeadline(m.requestId);return true;
       case 'detected':
         // No receipt: the page only reads it. Only a tool the host named as detected may be asked for by name.
-        this.detectedIds=new Set(m.tools.filter(x=>x.detected).map(x=>x.id));this.view.detected?.(m.tools,m.idle===true);this.sequence=BigInt(m.sequence);return true;
+        this.detectedIds=new Set(m.tools.filter(x=>x.detected).map(x=>x.id));this.view.detected?.(m.tools,m.idle===true,m.idle!==true);this.sequence=BigInt(m.sequence);return true;
       default:return this.no('recv.type');
     }
   }
@@ -398,11 +404,13 @@ export class CockpitBridge {
   private pendingAck:string[]|null=null;
   private pendingPins:string[]|null=null;
   private setVisibility(state:{readonly visible:boolean;readonly occluded:boolean;readonly key:boolean}):void {
+    if(this.visible&&!state.visible)this.closed=true;
     this.visible=state.visible;this.occluded=state.occluded;this.key=state.key;
     // The host already folds window visibility, miniaturisation and occlusion into this message. A prewarmed page's
     // own visibilitychange event arrives later and can still report hidden, which made the show tick fail (G3-66).
     // A host-visible window is therefore not a hidden document; the page's real event still follows and corrects it.
     if(state.visible&&!state.occluded)this.hidden=false;
+    if(this.closed&&state.visible){this.closed=false;this.view.reopened?.();}
     this.syncActive();
   }
   private syncActive():void {

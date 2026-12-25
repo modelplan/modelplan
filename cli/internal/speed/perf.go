@@ -58,6 +58,7 @@ type PerfLedger struct {
 	titles            bool                                                   // while observing: project labels are on, so session titles are kept
 	subscription      string                                                 // while observing: the harness account's reference
 	subscriptionSince time.Time                                              // while observing: work started earlier does not take subscription (ZC-1)
+	endpoint          ClaudeEndpoint                                         // while observing: where the caller sees Claude Code run
 	zcodeAllows       func(time.Time, string) bool                           // current ZCode attribution gate
 	cleared           Cleared                                                // while observing: the clear boundaries (cleared.go)
 	zsplit            bool                                                   // saved ZCode /1 usage was normalised on load: the next write keeps it
@@ -99,6 +100,9 @@ type Ingest struct {
 	SubscriptionSince time.Time
 	// ZCodeAllows tests the recorded turn's start and storefront against the verified subscription.
 	ZCodeAllows func(time.Time, string) bool
+	// Endpoint: where the caller sees the Claude Code session run. It stands for the turns read now
+	// whose log does not say, as Subscription does for the account; unknown leaves them unassigned.
+	Endpoint ClaudeEndpoint
 }
 
 // PerfSession is one harness session (a Claude Code transcript, a Codex thread), known only by a
@@ -129,9 +133,12 @@ type PerfSession struct {
 	// no account for good; no later request binds it again.
 	Unbound       bool          `json:"unbound,omitempty"`
 	BindingReason BindingReason `json:"bindingReason,omitempty"`
-	FirstAt       time.Time     `json:"firstAt"` // its first counted turn's start, to the minute
-	LastAt        time.Time     `json:"lastAt"`  // its newest sample's completion, to the minute
-	Days          []SessionDay  `json:"days"`
+	// Endpoint says why a Claude Code session is unbound: "other", it did not all run on Claude's own
+	// endpoint; "unrecorded", nothing says where it ran.
+	Endpoint ClaudeEndpoint `json:"endpoint,omitempty"`
+	FirstAt  time.Time      `json:"firstAt"` // its first counted turn's start, to the minute
+	LastAt   time.Time      `json:"lastAt"`  // its newest sample's completion, to the minute
+	Days     []SessionDay   `json:"days"`
 	// LastRequests: the newest request of each model (perf_session_request.go). Absent in an older ledger: nothing known.
 	LastRequests []SessionRequest `json:"lastRequests,omitempty"`
 }
@@ -281,7 +288,7 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 		l.Files = map[string]Cursor{}
 	}
 	l.project, l.subscription, l.subscriptionSince, l.titles = projectorInfo(cache, labels), in.Subscription, in.SubscriptionSince, labels
-	l.zcodeAllows = in.ZCodeAllows
+	l.zcodeAllows, l.endpoint = in.ZCodeAllows, in.Endpoint
 	l.admission = consent.Capture()
 	l.cleared = LoadCleared(cache)
 	changed := false
@@ -324,6 +331,9 @@ func (l *PerfLedger) scan(path, source, parser string, p parser, now time.Time) 
 // scanFresh is scan with a second, unused parser for the once-only re-attribution of an older session (nil: none).
 func (l *PerfLedger) scanFresh(path, source, parser string, p, fresh parser, now time.Time) bool {
 	migrated := l.reattribute(path, source, fresh, now)
+	if cp, ok := p.(*claudeParser); ok {
+		migrated = l.recallEndpoint(path, cp, now) || migrated
+	}
 	done, changed := scanLog(l.Files, path, source, p, now)
 	changed = changed || migrated
 	thread := ""
@@ -484,7 +494,11 @@ func (l *PerfLedger) addSession(key, source string, t turn) {
 	if start.Before(s.FirstAt) {
 		s.FirstAt = start
 	}
-	l.bindSession(s, t.at, first, t.zcodeUnattributed)
+	if e := l.turnEndpoint(source, t); e == ClaudeEndpointOwn {
+		l.bindSession(s, t.at, first, t.zcodeUnattributed)
+	} else {
+		l.disown(s, e)
+	}
 	// The project label guard uses the tool's actual thread name regardless of display settings.
 	// An opt-in first-message title is for display only.
 	np := t.np

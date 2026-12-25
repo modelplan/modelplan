@@ -9,40 +9,88 @@ import QuartzCore
 extension CockpitWindowController {
   /// P2-50: the key of the record the panel's place is read from (its display's), "" with no display.
   var recordKey: String { windowLayout.recordKey() ?? "" }
-  /// P2-50: a drag, a key detach or a menu move leaves the panel at `frame`: that becomes the record of the display that
-  /// holds most of it. The Glance place is never passed here (rule 3).
-  func rememberPlace(_ frame: CGRect) {
-    guard let key = windowLayout.recordKey(placed: frame) else { return }
-    shellSession.remember(frame.origin, arrangement: key)
+  /// Tells the app which display the panel is on now (`onDisplayTaken`).
+  func takeDisplay(of frame: CGRect) {
+    guard usesTE, let screen = windowLayout.display(holding: frame) else { return }
+    onDisplayTaken?(screen.frame)
   }
-  /// P2-50 rule 5: Put back clears the record of the display the panel is on.
+  /// P2-50: a drag leaves the panel at `frame`: that becomes the record of the display that holds most of it. The Glance
+  /// place is never passed here (rule 3).
+  func rememberPlace(_ frame: CGRect) {
+    guard let screen = windowLayout.display(holding: frame) else { return }
+    shellSession.remember(frame.origin, arrangement: windowLayout.recordKey(of: screen), on: screen.frame)
+  }
+  /// Center, Move to display, the detach key or a landing put the detached panel at `frame`. #2624: for the TE Deck that
+  /// lasts until it closes; only the user's drag changes its place.
+  func stand(at frame: CGRect) {
+    guard usesTE else { rememberPlace(frame); return }
+    let screen = windowLayout.display(holding: frame)
+    shellSession.placed = .init(origin: frame.origin, key: screen.map { windowLayout.recordKey(of: $0) }, display: screen?.frame)
+  }
+  /// The panel leaves `frame` (a close, or an open on another display). The TE Deck's place was written by the drag.
+  func leavePlace(_ frame: CGRect) {
+    if usesTE { shellSession.placed = nil } else if shellSession.detached { rememberPlace(frame) }
+  }
+  /// #2624: the display the open TE Deck stood on was unplugged: it takes its own place on the app's target display. The
+  /// place on the lost display stays and is used there again. False when that display is still connected.
+  @discardableResult func leaveRemovedDisplay() -> Bool {
+    guard usesTE, shown, !ending, closeTask == nil, let lost = standsOn?.identity,
+          !screens().contains(where: { $0.identity == lost }) else { return false }
+    cancelDrag(); finishEntrance()
+    takePlace(userInitiated: false)
+    return true
+  }
+  /// The open TE Deck goes to its place on the app's target display, at once: attached until a record or a pulled Glance
+  /// says otherwise.
+  private func takePlace(userInitiated: Bool) {
+    shellSession.detached = false
+    prepareOpenPlacement()
+    applyLayout()
+    shellSession.openingDisplay = nil
+    updateAppearance(appearance)
+    syncPassThrough()
+    onShellChanged?()
+    onPresenceChanged?(userInitiated)
+  }
+  /// P2-50 rule 7: Put back clears the record of the display the panel is on.
   func forgetPlace(_ frame: CGRect) {
-    shellSession.glanceGrown = nil
+    shellSession.glanceGrown = nil; shellSession.placed = nil
     guard let key = windowLayout.recordKey(placed: frame) else { return }
     shellSession.forget(key)
   }
-  /// P2-50: decides where a closed panel opens (CockpitDeckPlacement) and sets the session to match: a record on the
-  /// clicked display opens it detached there, no record there opens it attached under the mark, Glance's frame grows it
-  /// in place. A session with no records at all keeps its attachment as it was. Runs once per cold open, before the first layout.
+  /// P2-50: decides where a closed panel opens, or an open one goes on another display (CockpitDeckPlacement), and sets the
+  /// session to match: a record on the display of the press puts it there detached, a pulled Glance where it was let go,
+  /// no record attached under the mark or grown from Glance. Runs once, before the layout.
   func prepareOpenPlacement() {
     let glance = shellSession.nextGlance
-    shellSession.nextGlance = nil; shellSession.glanceGrown = nil; shellSession.openingDisplay = nil
-    guard windowLayout.placementOverride() == nil, let click = windowLayout.clickDisplay(), let home = attachedFit() else { return }
-    let displays = screens()
+    shellSession.nextGlance = nil; shellSession.glanceGrown = nil; shellSession.openingDisplay = nil; shellSession.placed = nil
+    let displays = screens(), entry = glance ?? .open
+    guard windowLayout.placementOverride() == nil, let home = attachedFit(),
+          let click = CockpitDeckPlacement.display(of: entry, displays: displays, clickDisplay: windowLayout.clickDisplay()?.frame) else { return }
     let records = shellSession.records(on: displays)
     guard let decided = CockpitDeckPlacement.resolve(
-      entry: glance.map(CockpitDeckPlacement.Entry.glanceExpand) ?? .open, displays: displays, clickDisplay: click.frame, mark: anchor(), records: records,
+      entry: entry, displays: displays, clickDisplay: click.frame, mark: anchor(), records: records,
       size: home.fit.frame.size, handle: home.fit.scaledTitleDragFrame, underMark: { _, _ in home.fit.frame }) else { return }
     switch decided.source {
     case .record, .pulledBack:
       shellSession.detached = true; shellSession.openingDisplay = click.frame
-      // D635: a pulled-back place replaces the record it came from.
-      if decided.source == .pulledBack { shellSession.remember(decided.frame.origin, arrangement: windowLayout.recordKey(of: click)) }
+      // D635: a pulled-back place replaces the record it came from; the TE Deck's record waits for the user's drag (#2624).
+      if decided.source == .pulledBack {
+        if usesTE { stand(at: decided.frame) }
+        else { shellSession.remember(decided.frame.origin, arrangement: windowLayout.recordKey(of: click), on: click.frame) }
+      }
+    case .released:
+      // The pull is the user's own drag, so it is remembered.
+      shellSession.detached = true; shellSession.openingDisplay = click.frame
+      shellSession.remember(decided.frame.origin, arrangement: windowLayout.recordKey(of: click), on: click.frame)
     case .glance:
-      shellSession.detached = false; shellSession.glanceGrown = glance
+      shellSession.detached = false
+      if case .glanceExpand(let frame)? = glance { shellSession.glanceGrown = frame }
     case .underMark:
-      // Places exist, but not on this display: it is attached here. (No places at all: the session decides, as before.)
-      if shellSession.hasRecords { shellSession.detached = false }
+      // Places exist, but not on this display: it is attached here. (No places at all: the web cockpit's session decides,
+      // as before.) A pull that ended at the mark counts as never dragged.
+      if usesTE || shellSession.hasRecords { shellSession.detached = false }
+      if case .glanceReleased? = glance { shellSession.forget(windowLayout.recordKey(of: click)) }
     case .unchanged: break
     }
   }
@@ -57,7 +105,7 @@ extension CockpitWindowController {
 
   func updateDeckShadow() {
     guard let panel = window as? CockpitPanel, let hull = deck?.shadowHull else { return }
-    panel.updateDeckShadow(hull: hull.frame, radius: hull.radius, detached: shellSession.detached)
+    panel.updateDeckShadow(hull: hull.frame, radius: hull.radius, dark: appearance.theme == .night)
   }
 
   func applyLayout(animated: Bool = false, shutter: Bool = false) {
@@ -70,6 +118,7 @@ extension CockpitWindowController {
     guard closeTask == nil, let window, let (fit, frame) = placement(keepingScale: shutter ? layout?.scale : nil) else { return }
     shutterTask?.cancel(); shutterTask = nil
     layout = fit
+    standsOn = windowLayout.display(holding: frame)
     shutterScale = shutter ? fit.scale : nil
     (window as? CockpitPanel)?.bottomOverhang = fit.hullBottomInset
     (window as? CockpitPanel)?.reachHandle = fit.scaledTitleDragFrame
@@ -137,6 +186,7 @@ extension CockpitWindowController {
       },
       layoutPorthole: { porthole?.layoutChanged() },
       titleDrag: { dragRegion })
+    if let dragRegion, dragRegion.deck != nil { dragRegion.frame = fit.webFrame } // #3302: all of the native Deck
     updateDeckShadow()
     publishAppearance()
     if !self.animation.isMoving { refreshRack() }
@@ -167,7 +217,8 @@ extension CockpitWindowController {
     let frame = CockpitScreenSelection.centered(window.frame.size, in: display.visibleFrame, handle: handle)
     if shellSession.detached {
       window.setFrame(frame, display: true)
-      rememberPlace(frame)
+      stand(at: frame)
+      standsOn = display
       syncPassThrough(); onShellChanged?()
     } else {
       keyDetach(window, to: frame)
@@ -221,11 +272,11 @@ extension CockpitWindowController {
     // ends it), so its 60 Hz driver never moves the window under the shutter's own motion.
     if !entering { finishEntrance() }
     // G3-108: detached, the body stays where it is now (a close after an open that had to come down keeps that place).
-    if shellSession.detached, let window, !entering, dragStart == nil { rememberPlace(window.frame) }
+    if shellSession.detached, let window, !entering, dragStart == nil { stand(at: window.frame) }
     shellSession.shutterClosed.toggle(); applyLayout(shutter: true)
   }
   public var isAttached: Bool { !shellSession.detached }
-  /// P2-50 rule 5: the panel is not under the mark (dragged out, or grown from Glance), so Put back applies to it.
+  /// P2-50 rule 7: the panel is not under the mark (dragged out, or grown from Glance), so Put back applies to it.
   public var isAwayFromMark: Bool { shellSession.detached || shellSession.glanceGrown != nil }
   /// The detach key (attached) or the put-back key (detached) in the same strip slot, and the right-click item.
   /// CKP-SHELL-33 (D181/D187): a detach burns the nozzles briefly and moves the cockpit out of the catch zone to the
@@ -236,7 +287,7 @@ extension CockpitWindowController {
     guard !deckInputOwned else { return }
     guard let window, shellSession.detached == attached || (attached && shellSession.glanceGrown != nil) else { return }
     finishEntrance()
-    if !attached { keyDetach(window) } else { keyPutBack(window) }
+    if !attached { keyDetach(window) } else { takeDisplay(of: window.frame); keyPutBack(window) }
   }
   /// D635: `target` (Center, Move to display from the attached cockpit) detaches straight to that frame, without the flight.
   private func keyDetach(_ window: NSWindow, to target: CGRect? = nil) {
@@ -256,7 +307,8 @@ extension CockpitWindowController {
     shellSession.detached = true
     onPresenceChanged?(true)
     shellSession.glanceGrown = nil
-    rememberPlace(landing)
+    stand(at: landing)
+    standsOn = windowLayout.display(holding: landing)
     updateAppearance(appearance)
     presentDetached(wasActive: wasActive, wasRegular: wasRegular)
     guard !appearance.reduceMotion || target != nil else {
@@ -298,7 +350,7 @@ extension CockpitWindowController {
   }
   private func keyPutBack(_ window: NSWindow) {
     putBackActivation.beginPutBack()
-    forgetPlace(window.frame) // P2-50 rule 5: the record of the display it leaves goes; a relayout during the flight follows the window
+    forgetPlace(window.frame) // P2-50 rule 7: the record of the display it leaves goes; a relayout during the flight follows the window
     // A panel grown from Glance is not detached: it only goes back under the mark.
     guard shellSession.detached else { latch(); return }
     // G3-102: with no fitting display the frame stays, but the level and the page's shell state still follow the session.
@@ -343,12 +395,12 @@ extension CockpitWindowController {
       self.whenRackSettled { [weak self] in self?.latch() }
     })
   }
-  /// #2624: the open Deck, pressed for on another display, stands at its place there at once: the attached place on the
-  /// app's target display. No flight crosses the displays.
+  /// #2624: the open Deck, pressed for on another display, stands at its place there at once: the record of the app's
+  /// target display (or where Glance was let go), else under the mark. No flight crosses the displays.
   public func goHome() {
     guard shown, !ending, closeTask == nil, !deckInputOwned else { return }
     cancelDrag(); finishEntrance()
-    latch()
+    takePlace(userInitiated: true)
   }
   /// The cockpit is caught: attached again under the icon, nozzles out.
   func latch() {

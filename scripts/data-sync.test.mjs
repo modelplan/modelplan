@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
-import { describe, summary, validate } from "./data-sync.mjs";
+import { fileURLToPath } from "node:url";
+import { describe, summary } from "./data-sync.mjs";
+import { validate } from "./merge-gates/open-data.mjs";
 
 const sha = text => createHash("sha256").update(text).digest("hex");
 const file = (path, content) => ({ path, content, sha256: sha(content), description: "d", license: "CC-BY-4.0" });
@@ -33,4 +39,65 @@ test("the pull request body names the release and each file", () => {
   const body = summary({ version: "1.2.3", previous: "1.2.2", changes: [{ path: "data/a.json", what: "changed `pro`" }] });
   assert.match(body, /ModelPlan 1\.2\.3 \(was 1\.2\.2\)/);
   assert.match(body, /\| `data\/a\.json` \| changed `pro` \|/);
+});
+
+// #3322: the workflow's own publishing step, run as written, with stand-ins for gh and git.
+const REPO = "modelplan/modelplan", NEW = `https://github.com/${REPO}/pull/9`;
+const BOT = { login: "github-actions[bot]", id: 41898282 }, PERSON = { login: "someone", id: 5 };
+const mirror = (number, version, { user = BOT, repo = REPO } = {}) =>
+  ({ number, user, head: { ref: `data/sync-${version}-${number}00`, repo: { full_name: repo } } });
+function publish(open) {
+  const dir = mkdtempSync(path.join(tmpdir(), "data-sync-"));
+  try {
+    const at = name => path.join(dir, name), script = fileURLToPath(new URL("./data-sync.mjs", import.meta.url));
+    const yml = readFileSync(new URL("../.github/workflows/data-sync.yml", import.meta.url), "utf8");
+    const step = yml.slice(yml.indexOf("run: |", yml.indexOf("name: Open a pull request")) + "run: |\n".length)
+      .replace(/^ {10}/gm, "").replaceAll("scripts/data-sync.mjs", `'${script}'`);
+    mkdirSync(at("data"));
+    mkdirSync(at("bin"));
+    writeFileSync(at("data/manifest.json"), '{"version":"0.27.26"}');
+    // The second listing also holds the pull request the run has just opened.
+    writeFileSync(at("before.json"), JSON.stringify([open]));
+    writeFileSync(at("after.json"), JSON.stringify([open, [mirror(9, "0.27.26")]]));
+    const stub = (name, text) => { writeFileSync(at(`bin/${name}`), `#!/bin/sh\necho "${name} $*" >> calls\n${text}\n`); chmodSync(at(`bin/${name}`), 0o755); };
+    stub("git", 'if [ "$1" = status ]; then echo " M data/plans.json"; fi');
+    stub("gh", `case "$1 $2" in
+  "api --paginate") if [ -e created ]; then cat after.json; else cat before.json; fi ;;
+  "pr create") touch created; echo ${NEW} ;;
+esac`);
+    execFileSync("bash", ["-c", step], { cwd: dir, stdio: "pipe", env: { ...process.env, PATH: `${at("bin")}${path.delimiter}${process.env.PATH}`,
+      GITHUB_REPOSITORY: REPO, GITHUB_RUN_ID: "900", GITHUB_STEP_SUMMARY: at("summary"), RUNNER_TEMP: dir } });
+    const calls = existsSync(at("calls")) ? readFileSync(at("calls"), "utf8").split("\n") : [];
+    return {
+      opened: calls.some(c => c.startsWith("gh pr create ")),
+      pushed: calls.some(c => c.startsWith("git push ")),
+      closed: calls.filter(c => c.startsWith("gh pr close ")),
+    };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+const numbers = closed => closed.map(c => Number(c.split(" ")[3]));
+
+test("#3322: a newer release closes the open mirror of an older one, with the reason", () => {
+  const { opened, closed } = publish([mirror(1, "0.27.24")]);
+  assert.ok(opened);
+  assert.deepEqual(numbers(closed), [1]);
+  assert.ok(closed[0].includes("now holds 0.27.26") && closed[0].includes(`${NEW} replaces it`), closed[0]);
+});
+
+test("#3322: an open mirror of the published release is left alone and no second one is opened", () => {
+  assert.deepEqual(publish([mirror(1, "0.27.26")]), { opened: false, pushed: false, closed: [] });
+});
+
+test("#3322: only the workflow bot's mirrors of this repository count", () => {
+  const { opened, closed } = publish([
+    mirror(1, "0.27.24"),
+    mirror(2, "0.27.24", { user: PERSON }),
+    mirror(3, "0.27.26", { user: PERSON }),
+    mirror(4, "0.27.24", { repo: "someone/modelplan" }),
+    mirror(5, "0.27.26", { repo: "someone/modelplan" }),
+  ]);
+  assert.ok(opened);
+  assert.deepEqual(numbers(closed), [1]);
 });

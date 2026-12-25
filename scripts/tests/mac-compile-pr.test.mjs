@@ -1,0 +1,316 @@
+// SPDX-License-Identifier: MIT
+// #3032: what the one pull request Mac job builds and when it starts (scripts/mac-compile/pr.mjs, macAffected).
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path, { posix } from "node:path";
+import { test } from "node:test";
+import { buildPlan, CAPTURE_STEP, CAPTURES_DONE_STEP, decide, doneBy, jobRows, SHARED_SCRATCH, takesNoLane } from "../mac-compile/pr.mjs";
+import { FILE_LIST_LIMIT, MAC_BUILD_JOB, MAC_HEAD_CHECK_STEP, MAC_READS, macAffected, needsCompile, needsMac } from "../merge-gates/rules.mjs";
+import { parseWorkflowYaml } from "../workflow-policy.mjs";
+
+const root = new URL("../..", import.meta.url).pathname;
+const read = (file) => readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+const registry = JSON.parse(read("desktop/native/tools/ci/design-capture-registry.json"));
+const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
+const SETTINGS = "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/SettingsGrid.swift";
+const pull = (over = {}) => ({ draft: false, body: "", labels: [], ...over });
+const ask = (paths, over = {}, event = "pull_request") => decide({ pr: pull(over), paths, registry, event });
+
+test("#3032: no Mac only when every changed file is provably unaffected", () => {
+  for (const paths of [["docs/mac-ci.md"], ["README.md", "changelog.d/1.md"], ["cli/cmd/modelplan/main.go"], ["reader/src/a.ts"], [".github/workflows/ci.yml"], ["scripts/tests/a.test.mjs"]]) {
+    assert.equal(ask(paths).mac, false, paths.join());
+    assert.equal(needsCompile(paths), false, paths.join());
+  }
+  // Dependencies, build settings, generators, fixtures and anything unknown count.
+  for (const file of [
+    "desktop/native/Package.swift", "desktop/native/Package.resolved", "desktop/package-lock.json",
+    "clients/swift/ModelPlanWire/Package.swift", "schema/app-cli/app-server.json", "testdata/contract-v1/a.json", "cli/go.mod",
+    "cli/internal/snapshot/a.go", "cli/internal/quota/routes.registry.json", "codex/cli-pin.json", "scripts/gen-ui-tokens.mjs",
+    "scripts/mac-compile/run.sh", ".github/workflows/mac-compile-pr-job.yml", ".github/workflows/trusted-mac.yml", "a-new-directory/file",
+    "desktop/native/tools/ci/native-test-partition.json",
+  ]) {
+    assert.equal(macAffected(file), true, file);
+    assert.equal(ask(["docs/a.md", file]).mac, true, file);
+  }
+});
+
+test("#3032 review 2: the web cockpit alone takes no Mac, for the planner and the gate alike; a declared capture does", () => {
+  const web = ["desktop/cockpit/src/cockpit.css", "desktop/cockpit/package-lock.json", "desktop/cockpit/generated/wire.ts"];
+  assert.equal(needsCompile(web), false);
+  assert.equal(needsMac({ paths: web }), false);
+  assert.equal(ask(web, { body: "Visual-change: grip" }).mac, false);
+  assert.equal(needsMac({ paths: web, body: "Design-captures: settings-general" }), true);
+  assert.deepEqual([ask(web, { body: "Design-captures: settings-general" }).mac, ask(web, { body: "Design-captures: settings-general" }).captures], [true, true]);
+  for (const shared of ["schema/app-cli/app-server.json", "scripts/gen-ui-tokens.mjs", "desktop/native/Package.swift", "desktop/cockpit/build.mjs", "a-new-directory/file"])
+    assert.equal(needsMac({ paths: [...web, shared] }), true, shared);
+});
+
+test("#3032 review 8: a file list GitHub cut off compiles, for the planner as for the gate", () => {
+  const docs = ["docs/a.md"];
+  assert.equal(needsMac({ paths: docs, listed: FILE_LIST_LIMIT - 1 }), false);
+  assert.equal(needsMac({ paths: docs, listed: FILE_LIST_LIMIT }), true);
+  assert.equal(ask(docs, { changed_files: FILE_LIST_LIMIT + 5 }).mac, true);
+  assert.equal(ask(docs, { changed_files: 1 }).mac, false);
+});
+
+// The folders in which only the files of MAC_READS start the Mac, and the files outside Swift that the job's planner reads.
+const WATCHED = /^desktop\/(cockpit|tests\/(cockpit|shared))\//;
+const PLANNERS = ["scripts/mac-compile/plan.mjs", "scripts/mac-compile/pr.mjs", "desktop/native/tools/ci/native_test_partition.py"];
+
+test("#3032: a repository file that a Swift source or the Mac job's planner reads is never listed as unaffected", () => {
+  const tracked = execFileSync("git", ["-C", root, "ls-files", "-z"], { encoding: "utf8", maxBuffer: 64 << 20 }).split("\0").filter(Boolean);
+  const files = new Set(tracked), named = new Set(), folders = [];
+  const dirs = new Set(tracked.flatMap((f) => f.split("/").slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join("/"))));
+  // A string literal that holds a path, as written from the root, from a folder above the reader, or climbing with "../".
+  // An interpolated literal counts up to its first "\(", so a path put together in a watched folder shows as that folder.
+  for (const source of tracked.filter((f) => f.endsWith(".swift") || PLANNERS.includes(f))) {
+    for (const [, , literal] of read(source).matchAll(/(["'])((?:(?!\1)(?:[^\\\n]|\\.))*)\1/g)) {
+      const path = literal.split("\\(")[0].replace(/^(\.\.?\/)+/, "").replace(/\/$/, "");
+      if (!path.includes("/")) continue;
+      const hits = files.has(path) ? [path] : tracked.filter((f) => f.endsWith("/" + path));
+      // The planner runs on Linux; of what it reads, only a file in the watched folders shapes the Mac job.
+      for (const file of hits) if (!file.endsWith(".md") && (source.endsWith(".swift") || WATCHED.test(file))) named.add(file);
+      for (const dir of dirs) if ((dir === path || dir.endsWith("/" + path)) && WATCHED.test(dir + "/")) folders.push(`${source}: ${literal}`);
+    }
+  }
+  // A test runs some of these fixtures with node, so what they import or open is read too. Swift tests only look for
+  // build.mjs, to find the repository root.
+  for (const file of named) if (file.endsWith(".mjs") && WATCHED.test(file) && file !== "desktop/cockpit/build.mjs") {
+    for (const [, spec] of read(file).matchAll(/(?:\bfrom\s+|\bimport\s*\(?\s*|new URL\(\s*)['"](\.{1,2}\/[^'"]+)['"]/g)) {
+      const next = posix.join(posix.dirname(file), spec);
+      if (files.has(next)) named.add(next);
+    }
+  }
+  assert.ok(named.has("cli/internal/quota/routes.registry.json") && named.size > 5, "the scan sees the reads");
+  assert.deepEqual([...named].filter((file) => !macAffected(file)), [], "add these to MAC_READS (scripts/merge-gates/rules.mjs)");
+  assert.deepEqual(folders, [], "a whole folder is read: name its files, so that MAC_READS can");
+  assert.deepEqual([...named].filter((file) => WATCHED.test(file)).sort(), [...MAC_READS].sort(), "MAC_READS is what the scan finds");
+});
+
+test("#3032 ruling on point 2: tests and TE drawings that no Swift file reads take no Mac", () => {
+  const te = "desktop/official-visuals/te/", drawings = ["deck-black.svg", "deck-silver.svg", "deck.css"];
+  const unseen = ["desktop/tests/cockpit/browser/te-deck.spec.mjs", "desktop/tests/cockpit/unit/bridge.test.mjs",
+    "desktop/tests/shared/provider-zcode-login.json", ...drawings.map((name) => te + name)];
+  assert.equal(needsCompile(unseen), false);
+  assert.equal(needsMac({ paths: unseen }), false);
+  assert.equal(needsMac({ paths: unseen, body: "Design-captures: settings-general" }), true);
+  for (const file of [...MAC_READS, te + "Package.swift", te + "TEBrandMarks.swift", te + "logo/ring-black-ink-32.svg", te + "menubar-mark-v2-16.png", te + "a-new-file.svg"])
+    assert.equal(needsCompile([...unseen, file]), true, file);
+  // The package leaves the three drawings out, and no other Swift file names one of them.
+  const excluded = read(te + "Package.swift").match(/exclude: \[([^\]]*)\]/)[1];
+  for (const name of drawings) {
+    assert.ok(excluded.includes(`"${name}"`), name);
+    const naming = execFileSync("git", ["-C", root, "ls-files", "-z", "*.swift"], { encoding: "utf8" }).split("\0")
+      .filter((f) => f && f !== te + "Package.swift" && new RegExp(`["/]${name.replace(".", "\\.")}"`).test(read(f)));
+    assert.deepEqual(naming, [], name);
+  }
+});
+
+test("#3032: a draft gets the job only with the label pictures and a native change, or by hand", () => {
+  const draft = { draft: true };
+  assert.equal(ask([SETTINGS], draft).mac, false);
+  assert.equal(ask([SETTINGS], { ...draft, labels: [{ name: "hold" }] }).mac, false);
+  assert.equal(ask(["desktop/cockpit/src/cockpit.css"], { ...draft, labels: [{ name: "pictures" }] }).mac, false, "no native change");
+  assert.equal(ask(["desktop/cockpit/src/cockpit.css"], { ...draft, labels: [{ name: "pictures" }], body: "Design-captures: settings-general" }).mac, true, "a declared capture");
+  assert.deepEqual([ask([SETTINGS], { ...draft, labels: [{ name: "pictures" }] }).mac, ask([SETTINGS], { ...draft, labels: [{ name: "pictures" }] }).captures], [true, true]);
+  assert.equal(ask([SETTINGS], draft, "workflow_dispatch").mac, true);
+  assert.equal(ask(["docs/a.md"], draft, "workflow_dispatch").mac, false);
+});
+
+test("#3032: captures run when the pull request declares them, changes what it shows, or forgot to say", () => {
+  const captures = (paths, body) => ask(paths, { body }).captures;
+  assert.equal(captures([SETTINGS], "Design-captures: settings-general"), true);
+  assert.equal(captures([SETTINGS], "Visual-change: grip"), true);
+  assert.equal(captures([SETTINGS], ""), true, "a captured surface without a declaration: the capture steps fail and say so");
+  assert.equal(captures([SETTINGS], "Visual-change: none"), false);
+  assert.equal(captures(["desktop/cockpit/src/cockpit.css"], "Visual-change: grip"), false, "a web change alone and no declaration");
+  assert.equal(captures(["desktop/cockpit/src/cockpit.css"], "Design-captures: settings-general"), true);
+});
+
+test("#3032: only the label priority:P0 leaves the lanes", () => {
+  assert.equal(takesNoLane(pull({ labels: [{ name: "priority:P0" }] })), true);
+  assert.equal(takesNoLane(pull({ labels: [{ name: "priority:P1" }, { name: "pictures" }] })), false);
+  assert.equal(takesNoLane(pull()), false);
+});
+
+test("#3032: one build: desktop/native and the app share a scratch, the app last, both always present", () => {
+  const rows = jobRows([
+    { dir: "clients/swift/X", scratch: "x", mode: "filter", filter: "A", skip: "s" },
+    { dir: "desktop/native/ModelPlanAppIntegration", scratch: "app", mode: "filter", filter: "B", skip: "s" },
+    { dir: "desktop/native/ModelPlanAppIntegration", scratch: "app_spi", mode: "build-tests", filter: "", skip: "s", flags: "-DX" },
+  ]);
+  assert.deepEqual(rows.map((r) => [r.dir, r.scratch, r.filter]), [
+    ["desktop/native", SHARED_SCRATCH, ""], ["desktop/native/ModelPlanAppIntegration", SHARED_SCRATCH, "B"],
+    ["clients/swift/X", "x", "A"], ["desktop/native/ModelPlanAppIntegration", "app_spi", ""],
+  ]);
+  const tsv = buildPlan({ changed: ["desktop/cockpit/src/cockpit.css"], files: [], read: () => "", rocket: {} });
+  assert.deepEqual(tsv.split("\n").map((row) => row.split("\t").slice(0, 3)), [
+    ["desktop/native", SHARED_SCRATCH, "build-tests"], ["desktop/native/ModelPlanAppIntegration", SHARED_SCRATCH, "build-tests"],
+  ], "a change outside every package still builds the two the headless leg needs");
+});
+
+test("#3032: a fixture or manifest change compiles the package that holds it", () => {
+  const files = ["desktop/native/ModelPlanSettings/Package.swift", "desktop/native/ModelPlanSettings/Tests/T/Fixtures/a.json"];
+  const tsv = buildPlan({ changed: [files[1]], files, read: () => "", rocket: {} });
+  assert.match(tsv, /^desktop\/native\/ModelPlanSettings\t/m);
+});
+
+test("#3032: an earlier run at the same head counts only when its build, and the captures it owes, passed", async () => {
+  const sha = "a".repeat(40), repo = "modelplan/modelplan";
+  const run = (over = {}) => ({ id: 5, path: ".github/workflows/mac-compile-pr.yml", head_sha: sha, head_repository: { full_name: repo }, display_title: `mac pr #7 @ ${sha}`, ...over });
+  const build = (over = {}) => ({ name: "mac / build", conclusion: "success", steps: [], ...over });
+  const gh = (runs, jobs) => ({ get: async () => ({ workflow_runs: runs }), all: async () => jobs });
+  const done = (runs, jobs, captures = false) => doneBy(gh(runs, jobs), repo, 7, sha, "9", captures);
+  assert.equal(await done([run()], [build()]), 5);
+  assert.equal(await done([run({ id: 9 })], [build()]), null, "not itself");
+  assert.equal(await done([run({ head_repository: { full_name: "fork/x" } })], [build()]), null);
+  await assert.rejects(done([run()], [build({ conclusion: "failure" })]), /nothing is built again/);
+  assert.equal(await done([run()], [{ name: "plan", conclusion: "success" }]), null, "a run that built nothing");
+  assert.equal(await done([run()], [build()], true), null, "it made no captures");
+  assert.equal(await done([run()], [build({ steps: [{ name: CAPTURE_STEP, conclusion: "success" }] })], true), null, "a capture step is green even when it failed");
+  assert.equal(await done([run()], [build({ steps: [{ name: CAPTURES_DONE_STEP, conclusion: "success" }] })], true), 5);
+  assert.ok(MAC_BUILD_JOB.test("mac / build") && !MAC_BUILD_JOB.test("mac / verdict"));
+});
+
+test("#3032 review 3: captures are a report with their own result and time; compile and tests keep their 90 minutes", { skip: !HAVE_YAML }, () => {
+  const { jobs } = parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc;
+  const steps = jobs.build.steps;
+  const at = steps.findIndex((s) => s.id === "captures");
+  const capturing = steps.slice(at).filter((s) => s.id === "captures" || s.id === "capture" || s.uses?.startsWith("actions/upload-artifact@"));
+  assert.equal(capturing.length, 4, "declaration, capture and both uploads");
+  for (const step of capturing) assert.equal(step["continue-on-error"], true, step.name ?? step.id ?? step.uses);
+  assert.ok(steps.slice(0, at).every((s) => s["continue-on-error"] === undefined), "compile, checks and tests block");
+  const own = capturing.reduce((sum, s) => sum + Number(s["timeout-minutes"]), 0);
+  const [, with_, without] = /inputs\.captures == 'true' && (\d+) \|\| (\d+)/.exec(jobs.build["timeout-minutes"]);
+  assert.ok(Number(without) === 90 && own <= Number(with_) - 90, `captures (${own} min) fit on top of the 90`);
+  assert.match(steps[at].run, /date \+%s\) - STARTED\)\) -le 5400/, "captures start only within the 90 minutes");
+  assert.equal(steps.find((s) => s.name === CAPTURES_DONE_STEP).if, "${{ !cancelled() && steps.keep.outcome == 'success' }}");
+  const caller = parseWorkflowYaml(read(".github/workflows/mac-compile-pr.yml")).doc.jobs;
+  assert.equal(caller.captures["continue-on-error"], true, "its red fails neither the run nor a required check");
+  assert.ok(!caller.result.needs.includes("captures"));
+  const red = (made) => spawnSync("bash", ["-c", caller.captures.steps[0].run], { env: { PATH: process.env.PATH, MADE: made } }).status;
+  assert.deepEqual([red("made"), red("not-made"), red("")], [0, 1, 1]);
+});
+
+test("#3032 review 4: a job that waited for its lane builds only an open head that still asks for it", { skip: !HAVE_YAML }, () => {
+  const [check] = parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc.jobs.build.steps;
+  assert.equal(check.name, MAC_HEAD_CHECK_STEP, "the gate and doneBy know a refusal by this name");
+  const dir = mkdtempSync(path.join(tmpdir(), "head-check-"));
+  writeFileSync(path.join(dir, "gh"), `#!/bin/bash\njq -r "$4" "${dir}/pull.json"\n`, { mode: 0o755 });
+  const sha = "a".repeat(40);
+  const builds = (over = {}, event = "pull_request") => {
+    writeFileSync(path.join(dir, "pull.json"), JSON.stringify({ head: { sha }, state: "open", draft: false, labels: [], ...over }));
+    return spawnSync("bash", ["-c", `set -eo pipefail\n${check.run}`], { env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_ENV: path.join(dir, "env"),
+      GITHUB_REPOSITORY: "o/r", GITHUB_EVENT_NAME: event, PR: "7", SHA: sha } }).status === 0;
+  };
+  assert.equal(builds(), true);
+  assert.equal(builds({ head: { sha: "b".repeat(40) } }), false, "superseded");
+  assert.equal(builds({ state: "closed" }), false);
+  assert.equal(builds({ draft: true }), false);
+  assert.equal(builds({ draft: true, labels: [{ name: "pictures" }] }), true);
+  assert.equal(builds({ draft: true }, "workflow_dispatch"), true, "asked by hand");
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("#3032 review 5: the run summary names the chosen Xcode", () => {
+  assert.match(read(".github/workflows/mac-compile-pr-job.yml"), /echo "Toolchain: \$\(xcodebuild -version .*\(\$DEVELOPER_DIR\)" >> "\$GITHUB_STEP_SUMMARY"/);
+});
+
+test("#3032: the verdict comes right after the one build, whatever follows it", { skip: !HAVE_YAML }, () => {
+  const { jobs } = parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc;
+  const steps = jobs.build.steps;
+  assert.equal(steps.filter((s) => s.uses?.startsWith("actions/checkout@")).length, 1, "one checkout");
+  const at = steps.findIndex((s) => s.name === "Build");
+  assert.equal(steps[at].id, "build");
+  assert.equal(steps[at].env.PHASE, "build");
+  for (const step of steps.slice(at + 1)) {
+    assert.match(String(step.if), /!cancelled\(\)/, `${step.name ?? step.uses}: runs after an earlier failure`);
+    assert.match(String(step.if), /steps\.(build|captures|capture|keep)\.outcome/, step.name ?? step.uses);
+  }
+  assert.ok(steps.some((s) => s.name === CAPTURE_STEP));
+  assert.equal(jobs.verdict.needs, undefined, "it starts beside the build, not after the job");
+  const [publish] = jobs.verdict.steps;
+  assert.match(publish.run, /select\(\.name == "Build" and \.status == "completed"\)/);
+  assert.match(publish.run, /context=mac-compile/);
+});
+
+test("#3032: back in draft or closed cancels only this pull request's older runs that have not started", { skip: !HAVE_YAML }, () => {
+  const doc = parseWorkflowYaml(read(".github/workflows/mac-compile-pr-withdraw.yml")).doc;
+  assert.deepEqual(doc.permissions, {});
+  assert.deepEqual(Object.keys(doc.jobs), ["cancel"]);
+  assert.deepEqual(doc.jobs.cancel.permissions, { actions: "write" });
+  assert.equal(doc.jobs.cancel.steps.length, 1);
+  assert.equal(doc.jobs.cancel.steps[0].uses, undefined, "no repository code beside the token that may cancel");
+  assert.match(doc.jobs.cancel.if, /!github\.event\.pull_request\.merged/);
+
+  const dir = mkdtempSync(path.join(tmpdir(), "withdraw-"));
+  // gh: "api <path> --jq <expr>" reads the fixture of that path; a POST is recorded.
+  writeFileSync(path.join(dir, "gh"), `#!/bin/bash
+if [ "$2" = -X ]; then echo "$4" >> "${dir}/posts"; exit 0; fi
+case $2 in */pulls/*) f=pull;; */workflows/*) f=runs;; */jobs) f=jobs-$(basename "$(dirname "$2")");; esac
+jq -r "$4" "${dir}/$f.json"
+# What the pull request is after this read.
+if [ "$f" = pull ] && [ -f "${dir}/then.json" ]; then mv "${dir}/then.json" "${dir}/pull.json"; fi
+`, { mode: 0o755 });
+  const put = (name, value) => writeFileSync(path.join(dir, `${name}.json`), JSON.stringify(value));
+  const at = "2026-12-24T14:00:00Z";
+  const run = (id, over = {}) => ({ id, status: "queued", created_at: "2026-12-24T13:00:00Z", display_title: `mac pr #7 @ ${"a".repeat(40)}`, ...over });
+  put("runs", { workflow_runs: [run(1), run(2, { status: "in_progress" }), run(3, { status: "in_progress" }), run(4, { status: "completed" }),
+    run(5, { created_at: "2026-12-24T14:00:01Z" }), run(6, { display_title: `mac pr #70 @ ${"a".repeat(40)}` })] });
+  put("jobs-1", { jobs: [{ name: "plan", status: "completed" }] });
+  put("jobs-2", { jobs: [{ name: "plan", status: "completed" }, { name: "mac / build", status: "queued" }, { name: "mac / verdict", status: "in_progress" }] });
+  put("jobs-3", { jobs: [{ name: "mac / build", status: "in_progress" }] });
+  const cancelled = (pull) => {
+    put("pull", pull);
+    rmSync(path.join(dir, "posts"), { force: true });
+    const r = spawnSync("bash", ["-c", doc.jobs.cancel.steps[0].run], { encoding: "utf8", env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: "o/r", PR: "7", SHA: "a".repeat(40), AT: at } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    return existsSync(path.join(dir, "posts")) ? readFileSync(path.join(dir, "posts"), "utf8").trim().split("\n").map((p) => Number(p.split("/").at(-2))) : [];
+  };
+  assert.deepEqual(cancelled({ state: "open", draft: true, labels: [] }), [1, 2], "not started: in the lane, or waiting for a runner");
+  assert.deepEqual(cancelled({ state: "closed", draft: false, labels: [{ name: "pictures" }] }), [1, 2]);
+  assert.deepEqual(cancelled({ state: "open", draft: false, labels: [] }), [], "ready again keeps its runs");
+  assert.deepEqual(cancelled({ state: "open", draft: true, labels: [{ name: "pictures" }] }), [], "pictures asked for on purpose stay");
+  // #3032 review 6: merged is never withdrawn, and the state is read again directly before each cancel.
+  assert.deepEqual(cancelled({ state: "closed", merged: true, draft: false, labels: [] }), []);
+  put("then", { state: "open", draft: false, labels: [] });
+  assert.deepEqual(cancelled({ state: "open", draft: true, labels: [] }), [], "ready again between the first read and the cancel");
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("#3053: the GUI classes run in the one Mac job and block; the result line says how many ran and were left out", { skip: !HAVE_YAML }, () => {
+  const called = parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc;
+  const steps = called.jobs.build.steps;
+  const step = steps.find((s) => s.id === "gui");
+  assert.match(step.run, /bash desktop\/native\/tools\/ci\/pr-gui-classes\.sh$/m);
+  assert.equal(step["continue-on-error"], undefined, "a red GUI class blocks");
+  assert.ok(steps.indexOf(step) < steps.findIndex((s) => s.id === "captures"));
+  assert.equal(called.jobs.build.outputs.gui, "${{ steps.gui.outputs.line }}");
+
+  // The merge base: a commit that is read and fetched, or nothing at all (the script then runs the whole share).
+  const dir = mkdtempSync(path.join(tmpdir(), "gui-step-"));
+  const bin = (name, body) => writeFileSync(path.join(dir, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+  bin("bash", `echo "BASE=$BASE SCRATCH=$SCRATCH TOKEN=$GH_TOKEN"`);
+  const base = (gh, git) => {
+    bin("gh", gh);
+    bin("git", git);
+    const r = spawnSync("/bin/bash", ["-eo", "pipefail", "-c", step.run], { encoding: "utf8", env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: "o/r", HEAD: "b", GH_TOKEN: "t", HEADLESS_SCRATCH: "h" } });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  const sha = "a".repeat(40);
+  assert.equal(base(`echo ${sha}`, "exit 0"), `BASE=${sha} SCRATCH=h TOKEN=`);
+  for (const [gh, git] of [["exit 1", "exit 0"], ["echo null", "exit 0"], [`echo ${sha}`, "exit 1"]])
+    assert.equal(base(gh, git), "BASE= SCRATCH=h TOKEN=");
+
+  const say = parseWorkflowYaml(read(".github/workflows/mac-compile-pr.yml")).doc.jobs.result.steps.at(-1);
+  assert.equal(say.env.GUI, "${{ needs.mac.outputs.gui }}");
+  const result = (MAC, GUI) => spawnSync("/bin/bash", ["-eo", "pipefail", "-c", say.run], { encoding: "utf8", env: { PATH: process.env.PATH, GITHUB_STEP_SUMMARY: path.join(dir, "summary"), MAC, GUI } });
+  assert.match(result("success", "GUI classes: 3 ran, 167 left out").stdout, /::notice title=mac pr result::GUI classes: 3 ran, 167 left out/);
+  assert.equal(result("success", "").status, 1, "green without the line is not a pass");
+  assert.equal(result("failure", "").status, 0, "the verdict step above is already red");
+  assert.match(result("skipped", "").stdout, /no Mac job in this run/);
+  rmSync(dir, { recursive: true, force: true });
+});

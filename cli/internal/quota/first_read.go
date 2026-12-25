@@ -201,8 +201,19 @@ func WithUserRefresh(ctx context.Context) context.Context {
 	return context.WithValue(ctx, userRefreshKey{}, true)
 }
 
+type scheduledRefreshKey struct{}
+
+// WithScheduledRefresh marks a refresh that hooks and status commands start by themselves. It keeps
+// its spacing, but nobody asked for it, so it does not read a tool whose automatic reading is paused.
+func WithScheduledRefresh(ctx context.Context) context.Context {
+	return context.WithValue(ctx, scheduledRefreshKey{}, true)
+}
+
 // askedByUser reports a read the user asked for.
 func askedByUser(ctx context.Context) bool {
+	if scheduled, _ := ctx.Value(scheduledRefreshKey{}).(bool); scheduled {
+		return false
+	}
 	v, _ := ctx.Value(userRefreshKey{}).(bool)
 	return v || IsManualRefresh(ctx)
 }

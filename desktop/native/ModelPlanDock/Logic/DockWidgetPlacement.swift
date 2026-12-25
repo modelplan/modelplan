@@ -30,6 +30,8 @@ public enum DockWidgetSpec {
     public static let cardClose: TimeInterval = 0.120
     public static let cardSlidePt: CGFloat = 6
     public static let cardGapPt: CGFloat = 2
+    // #3048: the open card going to another cell (desktop/tests/shared/states/movements.json, card-change-cell)
+    public static let cardMove: TimeInterval = 0.140
     public static let triangleMax: TimeInterval = 0.220
     public static let triangleTolerancePt: CGFloat = 4
 }

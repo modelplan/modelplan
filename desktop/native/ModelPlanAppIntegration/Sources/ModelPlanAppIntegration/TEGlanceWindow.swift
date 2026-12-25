@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanShellInterface
 import ModelPlanTEShell
 import QuartzCore
 
@@ -42,19 +43,24 @@ import QuartzCore
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        // Match the page's header and the two-point margin around its screen.
-        let keys: [CGRect] = [
-            CGRect(x: 196, y: 20, width: 76, height: 24),
-            CGRect(x: 280, y: 20, width: 76, height: 24),
-        ]
+        // Match the page's header and the two-point margin around its screen. The page writes the words on these caps.
+        let keys = TEGlanceGeometry.keys
         let glass = CGRect(x: 10, y: 50, width: bounds.width - 20, height: bounds.height - 60)
-        // The signed Glance body is taller than the square frozen material reference.
-        if usesMaterial, let image = plate.image(size: bounds.size, radius: TEGlanceGeometry.cornerRadius, dark: finish == .black,
-                                                 scale: window?.backingScaleFactor ?? 1, keys: keys, glass: glass,
-                                                 reflectionHeight: 352) {
+        if usesMaterial, let image = plate.image(.glance, size: bounds.size, radius: TEGlanceGeometry.cornerRadius, dark: finish == .black,
+                                                 scale: window?.backingScaleFactor ?? NSGraphicsContext.current?.cgContext.ctm.a ?? 1,
+                                                 keys: keys, glass: glass) {
             image.draw(in: bounds, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
         } else if let context = NSGraphicsContext.current?.cgContext {
             TEGlancePlate.draw(in: context, size: bounds.size, finish: finish, keys: keys)
+            // The page draws no key face here (`TEGlancePage`), it writes only the words. The face is the key colour of
+            // the approved material of #2981, `uCol[2]` of each scene.
+            let face = finish == .black ? NSColor(srgbRed: 67 / 255, green: 68 / 255, blue: 72 / 255, alpha: 1)
+                : NSColor(srgbRed: 87 / 255, green: 88 / 255, blue: 89 / 255, alpha: 1)
+            face.setFill()
+            for key in keys {
+                let cap = CGRect(x: key.minX, y: bounds.height - key.maxY, width: key.width, height: key.height)
+                NSBezierPath(roundedRect: cap, xRadius: 4, yRadius: 4).fill()
+            }
         }
     }
 }
@@ -73,6 +79,7 @@ import QuartzCore
     func willShow(offersDeck: Bool, ready: @escaping @MainActor () -> Void)
     /// Glance went away (closed or handed to the Deck): the page forgets what it showed.
     func didHide()
+    func applySettings(_ value: SettingsApplication)
     /// The page's own entry actions (its 展开 / 到完整面板 key, its last Esc, ⌘W) go here: the entry state machine.
     var route: ((TEEntry) -> Void)? { get set }
     /// The app has a Glance (the TE skin): keep a loaded page for it.
@@ -81,6 +88,7 @@ import QuartzCore
 
 extension TEGlanceContent {
     func finishDidChange() {}
+    func applySettings(_ value: SettingsApplication) {}
 }
 
 /// Glance (速览): only draws and moves. Whether it shows is decided by `TEEntryCoordinator`; every press that should
@@ -100,6 +108,16 @@ extension TEGlanceContent {
         /// Calls `changed` whenever macOS switches between light and dark; the returned token keeps the watch alive.
         var observeSystemAppearance: @MainActor (@escaping @MainActor () -> Void) -> Any? = { changed in
             NSApplication.shared.observe(\.effectiveAppearance, options: [.new]) { _, _ in Task { @MainActor in changed() } }
+        }
+        /// #3054: the step that brings the app now in front there again; nil while ModelPlan itself is in front.
+        var otherAppInFront: @MainActor () -> (@MainActor () -> Void)? = {
+            guard let front = NSWorkspace.shared.frontmostApplication,
+                  front.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return nil }
+            return { front.activate() }
+        }
+        /// #3054: ModelPlan is in front with no window that takes keys. A window of its own the user went to keeps them.
+        var holdsKeyboardIdle: @MainActor () -> Bool = {
+            NSApplication.shared.isActive && NSApplication.shared.keyWindow == nil
         }
     }
     enum Phase: Equatable { case hidden, opening, open, closing }
@@ -127,6 +145,7 @@ extension TEGlanceContent {
     private(set) var origin: TEEntryOrigin = .mark
     private(set) var placement: TEGlanceGeometry.Placement?
     private(set) var panel: TEGlancePanel?
+    private(set) var shadow: TEOuterShadowPanel?
     let body = TEGlanceBodyView(frame: CGRect(origin: .zero, size: TEGlanceGeometry.size))
     /// Where the cockpit page's Glance form goes (above the plate, same bounds).
     let contentHost = NSView(frame: CGRect(origin: .zero, size: TEGlanceGeometry.size))
@@ -134,7 +153,11 @@ extension TEGlanceContent {
     private var monitors: [Any] = []
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var drag: (start: CGPoint, dy: CGFloat, lifted: Bool)?
+    /// #2624: Glance's frame where it was let go, only while the tear-off is routed: the Deck stands there and remembers it.
+    private(set) var releasedFrame: CGRect?
     private var appearanceWatch: Any?
+    /// #3054: brings back the app that had the keyboard when the Glance opened.
+    private var giveKeyboardBack: (@MainActor () -> Void)?
 
     init(environment: Environment) { self.environment = environment }
 
@@ -154,7 +177,10 @@ extension TEGlanceContent {
         if panel.frame != place.frame { panel.setFrame(place.frame, display: false) }
         if from == 0 { setPresentation(progress: 0) }
         mountContent()
+        // Opened again during its own close: the app found then still counts, unless another one is in front by now.
+        if let app = environment.otherAppInFront() { giveKeyboardBack = app } else if phase == .hidden { giveKeyboardBack = nil }
         panel.makeKeyAndOrderFront(nil)
+        placeShadow()
         if let page = content?.view, page.superview === contentHost { panel.makeFirstResponder(page) }
         startWatching()
         guard let content, from == 0 else {
@@ -199,6 +225,7 @@ extension TEGlanceContent {
     func refreshFinish() {
         guard phase != .hidden else { return }
         body.finish = environment.finish()
+        placeShadow()
         content?.finishDidChange()
     }
 
@@ -210,16 +237,39 @@ extension TEGlanceContent {
         animate(opening: false, from: currentProgress())
     }
 
+    func closeAtOnce() {
+        guard phase != .hidden else { return }
+        vanish()
+        returnKeyboard()
+        onClosed?()
+    }
+
     func handOffToDeck() {
+        vanish()
+        giveKeyboardBack = nil    // the Deck takes the keyboard
+    }
+
+    /// Off the screen without a movement; whatever still ran (an open, a close, a pull, the wait for the page) is void.
+    private func vanish() {
         let wasShown = phase != .hidden
         waitingForContent = nil
         stopWatching()
         generation += 1
         phase = .hidden
         drag = nil
+        shadow?.detach()
         panel?.orderOut(nil)
         setPresentation(progress: 0)
         if wasShown { content?.didHide() }
+    }
+
+    /// The panel never activates ModelPlan, so macOS hands the keys back by itself when it goes. Only when ModelPlan came to
+    /// the front meanwhile and has no window for the keys does the app that had them need this step. An app the user pressed
+    /// to close the Glance is in front already and stays there.
+    private func returnKeyboard() {
+        let back = giveKeyboardBack
+        giveKeyboardBack = nil
+        if environment.holdsKeyboardIdle() { back?() }
     }
 
     /// The presentation's progress (opacity), for an interrupted move.
@@ -237,17 +287,35 @@ extension TEGlanceContent {
         value = CATransform3DScale(value, scale, scale, 1)
         return CATransform3DTranslate(value, -dx, -dy, 0)
     }
+    private func placeShadow() {
+        guard let panel else { return }
+        shadow?.place(under: panel, radius: TEGlanceGeometry.cornerRadius, cast: .window(dark: body.finish == .black))
+    }
+    /// The body and its shadow move as one: each layer with the body's transform read about its own anchor.
+    private func movingLayers() -> [(layer: CALayer, about: (CATransform3D) -> CATransform3D)] {
+        guard let layer = panel?.contentView?.layer else { return [] }
+        guard let under = shadow?.contentView?.layer else { return [(layer, { $0 })] }
+        let margin = TEOuterShadowPanel.Cast.window(dark: false).margin
+        let size = layer.bounds.size, outer = CGSize(width: size.width + 2 * margin, height: size.height + 2 * margin)
+        let dx = margin + layer.anchorPoint.x * size.width - under.anchorPoint.x * outer.width
+        let dy = margin + layer.anchorPoint.y * size.height - under.anchorPoint.y * outer.height
+        return [(layer, { $0 }), (under, { value in
+            CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-dx, -dy, 0), value),
+                                CATransform3DMakeTranslation(dx, dy, 0))
+        })]
+    }
     private func setPresentation(progress: CGFloat) {
-        guard let layer = panel?.contentView?.layer else { return }
         let frame = TEGlanceMotion.frame(progress: progress, reduceMotion: environment.reduceMotion())
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        layer.removeAllAnimations()
-        layer.opacity = Float(frame.opacity)
-        layer.sublayerTransform = transform(scale: frame.scale)
+        for (layer, about) in movingLayers() {
+            layer.removeAllAnimations()
+            layer.opacity = Float(frame.opacity)
+            layer.sublayerTransform = about(transform(scale: frame.scale))
+        }
         CATransaction.commit()
     }
     private func animate(opening: Bool, from: CGFloat) {
-        guard let layer = panel?.contentView?.layer else { return }
+        guard panel?.contentView?.layer != nil else { return }
         generation += 1
         let ticket = generation
         phase = opening ? .opening : .closing
@@ -259,15 +327,16 @@ extension TEGlanceContent {
         let timing = reduce ? CAMediaTimingFunction(name: .linear)
             : CAMediaTimingFunction(controlPoints: Float(curve.0), Float(curve.1), Float(curve.2), Float(curve.3))
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        layer.removeAllAnimations()
-        layer.opacity = Float(end.opacity)
-        layer.sublayerTransform = transform(scale: end.scale)
-        if seconds > 0 {
+        for (layer, about) in movingLayers() {
+            layer.removeAllAnimations()
+            layer.opacity = Float(end.opacity)
+            layer.sublayerTransform = about(transform(scale: end.scale))
+            guard seconds > 0 else { continue }
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = Float(start.opacity); fade.toValue = Float(end.opacity)
             let grow = CABasicAnimation(keyPath: "sublayerTransform")
-            grow.fromValue = NSValue(caTransform3D: transform(scale: start.scale))
-            grow.toValue = NSValue(caTransform3D: transform(scale: end.scale))
+            grow.fromValue = NSValue(caTransform3D: about(transform(scale: start.scale)))
+            grow.toValue = NSValue(caTransform3D: about(transform(scale: end.scale)))
             for animation in [fade, grow] {
                 animation.duration = seconds; animation.timingFunction = timing
                 layer.add(animation, forKey: "te.glance.\(animation.keyPath ?? "")")
@@ -284,8 +353,10 @@ extension TEGlanceContent {
         case .opening: phase = .open
         case .closing:
             phase = .hidden
+            shadow?.detach()
             panel?.orderOut(nil)
             content?.didHide()
+            returnKeyboard()
             onClosed?()
         case .hidden, .open: break
         }
@@ -321,9 +392,11 @@ extension TEGlanceContent {
             current.dy = max(0, current.start.y - point.y)
             current.lifted = current.lifted || current.dy > Self.tearOffDistance
             drag = current
-            guard current.lifted, let layer = panel.contentView?.layer else { return false }
+            guard current.lifted, panel.contentView?.layer != nil else { return false }
             CATransaction.begin(); CATransaction.setDisableActions(true)
-            layer.sublayerTransform = transform(scale: 1, lift: max(0, current.dy - Self.tearOffDistance))
+            for (layer, about) in movingLayers() {
+                layer.sublayerTransform = about(transform(scale: 1, lift: max(0, current.dy - Self.tearOffDistance)))
+            }
             CATransaction.commit()
             return true
         case .leftMouseUp:
@@ -331,16 +404,23 @@ extension TEGlanceContent {
             drag = nil
             current.dy = max(0, current.start.y - point.y)
             guard current.lifted || current.dy > Self.tearOffDistance else { return false }
-            if current.dy >= Self.tearOffRelease { environment.route(.glanceTearOff) }
-            if phase == .open, let layer = panel.contentView?.layer {
-                let back = CABasicAnimation(keyPath: "sublayerTransform")
-                back.fromValue = NSValue(caTransform3D: (layer.presentation() ?? layer).sublayerTransform)
-                back.toValue = NSValue(caTransform3D: transform(scale: 1))
-                back.duration = environment.reduceMotion() ? 0 : Self.springBackSeconds * slowFactor
-                back.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
+            if current.dy >= Self.tearOffRelease {
+                releasedFrame = placement?.frame.offsetBy(dx: 0, dy: Self.tearOffDistance - current.dy)
+                environment.route(.glanceTearOff)
+                releasedFrame = nil
+            }
+            if phase == .open {
                 CATransaction.begin(); CATransaction.setDisableActions(true)
-                layer.sublayerTransform = transform(scale: 1)
-                layer.add(back, forKey: "te.glance.spring")
+                for (layer, about) in movingLayers() {
+                    let back = CABasicAnimation(keyPath: "sublayerTransform")
+                    back.fromValue = NSValue(caTransform3D: (layer.presentation() ?? layer).sublayerTransform)
+                    back.toValue = NSValue(caTransform3D: about(transform(scale: 1)))
+                    back.duration = Self.springBackSeconds * slowFactor
+                    back.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
+                    layer.sublayerTransform = about(transform(scale: 1))
+                    // Reduce Motion: no animation at all. One of 0 seconds would run for Core Animation's default 0.25.
+                    if !environment.reduceMotion() { layer.add(back, forKey: "te.glance.spring") }
+                }
                 CATransaction.commit()
             }
             return true
@@ -403,6 +483,7 @@ extension TEGlanceContent {
         panel.onKey = { [weak self] event in self?.key(event) ?? false }
         panel.onDrag = { [weak self] event in self?.dragEvent(event) ?? false }
         self.panel = panel
+        shadow = TEOuterShadowPanel()
         return panel
     }
 }

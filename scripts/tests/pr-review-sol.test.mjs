@@ -104,11 +104,12 @@ test("D374: the no-verdict note is advisory (no gate marker), deduplicated per h
   assert.equal(S.retryInput, undefined, "the correction is never appended to the request any more");
 });
 
-test("decide: COMPILE_PATHS match mac-compile-trigger.yml's pull_request paths", () => {
-  const trigger = readFileSync(join(root, ".github/workflows/mac-compile-trigger.yml"), "utf8");
-  assert.match(trigger, /^ {4}paths: \["desktop\/native\/\*\*"\]$/m, "update COMPILE_PATHS with the trigger's paths");
+test("decide: a head needs a compile when the pull request Mac job builds for it", () => {
+  const pull = readFileSync(join(root, ".github/workflows/mac-compile-pr.yml"), "utf8");
+  assert.doesNotMatch(pull, /^ +paths(-ignore)?:/m, "the job reads macAffected itself; a paths filter could leave the gate waiting");
   assert.ok(S.needsCompile(["desktop/native/a/b.swift"]));
-  assert.ok(!S.needsCompile(["desktop/cockpit/a.ts", "desktop/nativeX/a"]));
+  assert.ok(!S.needsCompile(["desktop/cockpit/a.ts"]), "the web cockpit has its Linux checks until the main train (#3032 review 2)");
+  assert.ok(!S.needsCompile(["docs/a.md", "cli/cmd/modelplan/main.go"]));
 });
 
 test("decide: no tokens are spent on a head that already has a verdict (shadow: its own; count: any counting one)", () => {
@@ -164,6 +165,13 @@ test("policy: D426 big-not-small rules (owner 11-25) are in the policy text", ()
     "findings, then the Record block, then VERDICT. Do not restate the diff",
   ]) assert.ok(p.includes(want), want);
   assert.ok(!/after the second repair round/i.test(p), "the old round-3 threshold is gone");
+});
+
+test("policy: #3200 the Flow question for process changes is in the policy text, word for word, after the lines it overrides", () => {
+  const ls = S.solPolicy(BASE, H).split("\n");
+  const flow = "- Flow: only if the change adds, alters or removes a step of the process (workflow, gate, queue, train, review or release script): list every way the step can end (success, failure, blocked or refused, never started or hanging) and read in the source what each one starts. BLOCKER, despite the lines above, never a FOLLOW-UP: an ending that this change adds, alters or leaves as the only path starts nothing and does not tell whoever must act, unless the issue accepts that loss. An issue, label, comment, file or log line tells somebody only if the source shows what reads it and starts the next step; name that reader. An ending where nobody has to act is recorded as such. Injected crashes stay excluded (D526). Record it as 'Flow: <ending> -> <what it starts or whom it tells>'; several endings may share one line.";
+  assert.deepEqual(ls.filter((l) => l.startsWith("- Flow:")), [flow]);
+  assert.ok(ls[ls.indexOf(flow) - 1].startsWith("- Severity (D526"), "it follows the severity rules it names");
 });
 
 test("prompt: policy first (as the consult wrapper), then data with an untrusted-data warning; delta, record and files", () => {
@@ -345,6 +353,13 @@ test("mac-compile trust: latest status, posted by Actions, linking to main's mac
   assert.ok(S.compileRunProblem(run({ event: "pull_request", head_branch: "feature/x" }), repo, H, 7), "a PR's own workflow cannot vouch");
   assert.ok(S.compileRunProblem(run({ repository: { full_name: "fork/x" } }), repo, H, 7));
   assert.ok(S.compileRunProblem(null, repo, H, 7));
+  // #3032: the pull request job runs the pull request's own definition; its run vouches for its own head only.
+  const own = (over = {}) => run({ path: R.MAC_PR_WORKFLOW, event: "pull_request", head_branch: "feature/x", head_sha: H, head_repository: { full_name: repo }, display_title: `mac pr #7 @ ${H}`, ...over });
+  assert.equal(S.compileRunProblem(own(), repo, H, 7), null);
+  assert.equal(S.compileRunProblem(own({ event: "workflow_dispatch" }), repo, H, 7), null);
+  assert.ok(S.compileRunProblem(own({ head_sha: OLD }), repo, H, 7), "bound to the run's own head");
+  assert.ok(S.compileRunProblem(own({ head_repository: { full_name: "fork/x" } }), repo, H, 7), "never a fork");
+  assert.ok(S.compileRunProblem(own({ event: "push" }), repo, H, 7));
   assert.equal(S.compileRunHead(run()), H);
   assert.equal(S.compileRunHead(run({ display_title: "mac-compile" })), null);
   assert.equal(S.compileRunPr(run({ display_title: `mac-compile PR #12 @ ${H}` })), 12);
@@ -359,7 +374,6 @@ test("mac-compile trust: latest status, posted by Actions, linking to main's mac
   assert.equal(/^run-name: "\$\{\{ (.+) \}\}"$/m.exec(mc)?.[1], [
     "(github.event_name == 'schedule' || inputs.seed) && 'mac-compile seed'",
     "inputs.pr && inputs.sha && format('mac-compile PR #{0} @ {1}', inputs.pr, inputs.sha)",
-    "github.event.workflow_run.head_sha && format('mac-compile {0}', github.event.workflow_run.head_sha)",
     "''",
   ].join(" || "));
 });
@@ -675,7 +689,7 @@ test("tier gating: (ghglm) counts on the REVIEW_GLM_TIERS tiers (default none); 
   assert.equal(S.postLane("ghsol", "openai"), "ghsol");
   assert.ok(!R.SOL_LANES.includes("(ghglm)") && R.REVIEW_LANES.includes("(ghglm)") && !R.REVIEW_LANES.includes("(ghglmshadow)"));
   const conf = { include: [], exclude: [], pinonly: [] };
-  const gate = (files, cs, glmTiers = [1]) => R.evaluatePr({ glmTiers,  pr: pr(), items: R.feed(cs), files, runs: [{ path: ".github/workflows/ci.yml", status: "completed", conclusion: "success", head_sha: H, head_repository: { full_name: "modelplan/modelplan" }, head_branch: "feature/x", event: "pull_request", pull_requests: [{ number: 7 }] }], statuses: [], verifiedEdge: () => false, conf });
+  const gate = (files, cs, glmTiers = [1]) => R.evaluatePr({ glmTiers,  pr: pr(), items: R.feed(cs), files, runs: [{ path: ".github/workflows/ci.yml", status: "completed", conclusion: "success", head_sha: H, head_repository: { full_name: "modelplan/modelplan" }, head_branch: "feature/x", event: "pull_request", pull_requests: [{ number: 7 }] }], statuses: [{ context: "mac-compile", state: "success" }], verifiedEdge: () => false, conf });
   // D482: on an IMPORTANT PR (t1, t2) GLM never decides, whatever REVIEW_GLM_TIERS lists; on a NORMAL one (t1n) it always does.
   assert.equal(gate(t1, [comment(v("merge", H, "ghglm"))]).state, R.PENDING, "D482: important tier 1: a GLM merge never passes");
   assert.equal(gate(t1, [comment(v("block", H, "ghglm")), comment(v("merge", H, "macrevb"))]).state, R.SUCCESS, "D482: important tier 1: a GLM block is advice");
@@ -867,7 +881,7 @@ test("SOL-8: a (ghglm) verdict on a tier it may no longer decide neither settles
   // A Sol approval at the old head carries over a proven main merge; the stale-tier GLM verdict does not stop it.
   const conf = { include: [], exclude: [], pinonly: [] };
   const ci = [{ path: ".github/workflows/ci.yml", status: "completed", conclusion: "success", head_sha: H, head_repository: { full_name: "modelplan/modelplan" }, head_branch: "feature/x", event: "pull_request", pull_requests: [{ number: 7 }] }];
-  const gate = (cs, glmTiers) => R.evaluatePr({ pr: pr(), items: R.feed(cs), files: t2, runs: ci, statuses: [], verifiedEdge: () => false, proveMainMerges: () => ({ ok: true, between: [H] }), conf, glmTiers });
+  const gate = (cs, glmTiers) => R.evaluatePr({ pr: pr(), items: R.feed(cs), files: t2, runs: ci, statuses: [{ context: "mac-compile", state: "success" }], verifiedEdge: () => false, proveMainMerges: () => ({ ok: true, between: [H] }), conf, glmTiers });
   // Posted in this order: the Sol approval at the old head, then (after the main merge) GLM at the new head.
   const sol = comment(v("merge", OLD, "macrevb")), glmLater = comment(v("merge", H, "ghglm"));
   assert.equal(gate([sol], [1]).state, R.SUCCESS);
@@ -1157,7 +1171,31 @@ test("a file that is not listed is never omitted, including look-alikes and rena
   const renamed = "diff --git a/old.mjs b/codex/server.bundle.mjs\nsimilarity index 90%\nrename from old.mjs\nrename to codex/server.bundle.mjs\n";
   assert.equal(S.omitGeneratedDiffs(renamed), renamed);
   assert.equal(S.omitGeneratedDiffs(""), "");
-  assert.deepEqual(Object.keys(S.GENERATED_DIFF_OMITTED), ["codex/server.bundle.mjs"]);
+  assert.deepEqual(Object.keys(S.GENERATED_DIFF_OMITTED), ["codex/server.bundle.mjs", "schema/app-cli/surfaces/scenes.json", "desktop/tests/shared/provider-surfaces.json"]);
+});
+
+// #3190: two files the `cli` job compares with the program's output. Only these exact paths are left out.
+const jsonSection = (p) => `diff --git a/${p} b/${p}\nindex 1..2 100644\n--- a/${p}\n+++ b/${p}\n@@ -1 +1 @@\n-"a": 1\n+"a": 2\n`;
+
+test("#3190: the diff of a surfaces file the cli job proves is replaced by the note with its command and job", () => {
+  for (const [path, command, proof] of [
+    ["schema/app-cli/surfaces/scenes.json", "`go test ./internal/surfaces -args -update-surfaces`", "TestScenesMatchTheGoldenFile"],
+    ["desktop/tests/shared/provider-surfaces.json", "`MODELPLAN_UPDATE_PROVIDER_SURFACES=1 go test ./cmd/modelplan -run '^TestProviderSurfaceWire$'`", "TestProviderSurfaceWire"],
+  ]) {
+    const report = [];
+    assert.equal(S.omitGeneratedDiffs(jsonSection(path), undefined, { report }),
+      `${path}: generated file, 2 lines changed, omitted from review; reproducible with ${command} in cli/ and checked by the ci.yml \`cli\` job (${proof})\n`);
+    assert.equal(report.length, 1);
+    assert.ok(S.diffOmitReason(path), "its full text is left out of the request too");
+  }
+});
+
+test("#3190: a file with a similar name is not left out", () => {
+  const alike = ["schema/app-cli/surfaces/scenes.jsonc", "schema/app-cli/surfaces/scenes-2.json", "schema/app-cli/surfaces/other.json",
+    "x/schema/app-cli/surfaces/scenes.json", "desktop/tests/cockpit/fidelity/provider-surfaces.json", "desktop/tests/shared/provider-surfaces.json.bak"];
+  const d = alike.map(jsonSection).join("");
+  assert.equal(S.omitGeneratedDiffs(d), d);
+  for (const p of alike) assert.equal(S.diffOmitReason(p), null, p);
 });
 
 // Owner D374: a dropped answer is asked for once more; a second invalid answer is recorded for the post step.
@@ -1361,7 +1399,7 @@ test("macrevb-1311-1: tier-0 IMPORTANT PRs (review:gpt docs, renamed docs, workf
   const labelled = pr({ labels: [{ name: "review:gpt" }] });
   const conf = { include: [], exclude: [], pinonly: [] };
   const ci = [{ path: ".github/workflows/ci.yml", status: "completed", conclusion: "success", head_sha: H, head_repository: { full_name: "modelplan/modelplan" }, head_branch: "feature/x", event: "pull_request", pull_requests: [{ number: 7 }] }];
-  const gate = (p, files, cs) => R.evaluatePr({ pr: p, items: R.feed(cs), files, runs: ci, statuses: [], verifiedEdge: () => false, conf, glmTiers: [1, 2] });
+  const gate = (p, files, cs) => R.evaluatePr({ pr: p, items: R.feed(cs), files, runs: ci, statuses: [{ context: "mac-compile", state: "success" }], verifiedEdge: () => false, conf, glmTiers: [1, 2] });
   const rl = [{ filename: ".github/workflows/review-label.yml" }];   // macrevb-1311-4: the review:gpt label source of pr-review-sol.yml
   for (const [p, files, name] of [[labelled, docs, "review:gpt docs"], [pr(), moved, "renamed docs"], [pr(), wf, "workflow-only"], [pr(), rl, "review-label-only"]]) {
     assert.equal(R.pathTier(R.prPaths(files)) === 0 || name === "renamed docs", true, name);
@@ -2070,9 +2108,8 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
       state.dispatched = [];
       state.files = [{ filename: "data/manifest.json" }];
       await run(mode);
-      assert.equal(state.comments[0]?.body, C.requestBody(H), `proven bot PR under ${scope} needs no local verdict`);
       await run({ ...mode, CODEX_NOW: "2026-12-04T02:30:00Z" });
-      assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "timeout" }, return_run_details: true }], scope);
+      assert.deepEqual([state.comments, state.dispatched], [[], []], `#3183: under ${scope} the gate compares the bytes of a mirror; nobody is asked to review it`);
       state.comments = []; state.files = [{ filename: "scripts/tool.mjs" }];
       await run(mode);
       assert.deepEqual(state.comments, [], `provenance still rejects bot changes outside data/ under ${scope}`);
@@ -2142,8 +2179,8 @@ test("the pr-review environment and the reviewer App credentials stay in main-on
   const gatesMint = bad.find(([w]) => w === "mint action elsewhere")[1];
   assert.deepEqual(reviewerCredentialProblems(gatesMint, ".github/workflows/merge-gates.yml"), []);
   assert.ok(reviewerCredentialProblems(bad.find(([w]) => w === "App key elsewhere")[1], ".github/workflows/merge-gates.yml").length > 0);
-  // Every workflow in this repository passes, including the two Mac compile helpers that use the comment token.
-  for (const f of ["mac-compile-sweep.yml", "mac-compile-overflow.yml", "pr-review.yml", "pr-review-sol.yml", "merge-gates-probe.yml"]) {
+  // Every workflow in this repository passes, including the Mac workflows.
+  for (const f of ["mac-compile-sweep.yml", "mac-compile-pr.yml", "mac-compile-pr-job.yml", "pr-review.yml", "pr-review-sol.yml", "merge-gates-probe.yml"]) {
     const p = `.github/workflows/${f}`;
     assert.deepEqual(reviewerCredentialProblems(readFileSync(join(root, p), "utf8"), p), [], f);
   }

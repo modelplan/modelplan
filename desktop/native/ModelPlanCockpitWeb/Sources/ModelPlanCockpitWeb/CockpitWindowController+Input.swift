@@ -33,7 +33,9 @@ extension CockpitWindowController {
     menu.insertItem(item, at: 0)
     return menu
   }
-  func titleDrag(_ phase: CockpitTitleDrag.Phase, point: CGPoint) {
+  /// A press on the drag area, reported by it. #3302: a detached TE Deck is moved by the system and only its press and
+  /// release come here; the way off the menu bar is this app's own.
+  func titleDrag(_ phase: CockpitWindowDragArea.Phase, point: CGPoint) {
     guard let window else { return }
     if deckInputOwned { cancelDrag(); return }
     switch phase {
@@ -61,7 +63,8 @@ extension CockpitWindowController {
       window.setFrame(dragFrame(start: start.frame, from: start.point, to: point), display: true)
       // D178/D187: no snap guide. Inside the catch zone, once the drag has been outside it, the rack extends to meet the
       // cockpit and the nozzles light; leaving the zone retracts it and puts them out.
-      let inZone = inCatchZone(window.frame)
+      // The TE Deck has no rack to reach for it, and no cue before the release.
+      let inZone = !usesTE && inCatchZone(window.frame)
       if !inZone { dragArmed = true }
       let catching = inZone && dragArmed
       if catching != dragCatching {
@@ -70,13 +73,20 @@ extension CockpitWindowController {
       }
       refreshRack()
     case .ended:
-      restorePageFocus()
-      guard dragStart != nil else { return }; dragStart = nil
+      guard let start = dragStart else { return }; dragStart = nil
       defer { syncPassThrough() } // D454: the drag held the pass-through off; the pointer may now be over the strip
       guard shellSession.detached else { return }
-      if inCatchZone(window.frame), let home = attachedHome() {
+      // The system lets a window go anywhere; a drop is held to the display like every other place of the Deck (D635).
+      if usesTE, start.detached, window.frame != start.frame {
+        let held = dragFrame(start: window.frame, from: point, to: point)
+        if window.frame != held { window.setFrame(held, display: true) }
+      }
+      takeDisplay(of: window.frame)
+      // #2624: a click on the strip sends a press and a release too. It did not move the TE Deck, so it changes no place.
+      let unmoved = usesTE && start.detached && window.frame == start.frame
+      if !unmoved, inCatchZone(window.frame), let home = attachedHome() {
         // The catch zone acts on the release only: straight home along the rack, then latched.
-        forgetPlace(window.frame) // P2-50 rule 5: a put back clears the record of the display it leaves
+        forgetPlace(window.frame) // P2-50 rule 7: a put back clears the record of the display it leaves
         dragCatching = false
         guard !appearance.reduceMotion else { latch(); return }
         let start = window.frame
@@ -94,25 +104,22 @@ extension CockpitWindowController {
         if dragCatching { dragCatching = false; retractRack(); ignite(false) }
         shellSession.glanceGrown = nil // the user's own place now
         // macrev2-845-1: a drop on a shorter display refits there; the drag kept the old size, which can overhang it.
-        fitToDropDisplay(window); onShellChanged?()
+        if !unmoved { fitToDropDisplay(window) }
+        onShellChanged?()
         // Spec item 4: applied once at the drop, never mid-drag (a policy flip changes the app menu and can drop key).
         let wasActive = applicationIsActive, wasRegular = applicationIsRegular
         onPresenceChanged?(true)
         presentDetached(wasActive: wasActive, wasRegular: wasRegular)
       }
-    case .cancelled: cancelDrag(); restorePageFocus()
+    case .cancelled: cancelDrag()
     }
   }
-  /// D181: within 40 pt of the attached place (its top-left corner), measured on the release.
+  /// D181: within 40 pt of the attached place (its top-left corner), measured on the release. The TE Deck: within 32 pt
+  /// (#2624), of the place on the display it was let go on (`takeDisplay`).
   func inCatchZone(_ frame: CGRect) -> Bool {
     guard let home = attachedHome() else { return false }
+    if usesTE { return CockpitDeckPlacement.snaps(frame, to: home) }
     return hypot(frame.minX - home.minX, frame.maxY - home.maxY) <= CockpitLaunchRackTiming.catchZone
-  }
-  /// Audit A-4: the strip takes first responder on mouse-down; once the drag ends or is cancelled the page gets the
-  /// keyboard back (Esc and the page's keys), as the field panel does after its own drag.
-  private func restorePageFocus() {
-    guard let window, let web, let drag = dragRegion, window.firstResponder === drag else { return }
-    window.makeFirstResponder(web)
   }
   /// G3-159: the transparent reserve under the hull for the current layout (the placement's fit before the first layout).
   var hullBottomInset: CGFloat { layout?.hullBottomInset ?? placement()?.fit.hullBottomInset ?? 0 }
@@ -130,7 +137,7 @@ extension CockpitWindowController {
                                             bottomOverhang: hullBottomInset, handle: titleHandle)
   }
   func cancelDrag() {
-    dragRegion?.resetDragState()
+    dragRegion?.stopDrag(putBack: dragStart?.frame)
     guard let start = dragStart else { return }; dragStart = nil
     defer { syncPassThrough() }
     let changed = shellSession.detached != start.detached

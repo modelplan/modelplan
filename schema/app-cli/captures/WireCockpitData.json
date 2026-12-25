@@ -1177,6 +1177,43 @@
         "tool": "codex",
         "availability": "synthetic"
       }
+    ],
+    "localCounts": [
+      {
+        "source": "synthetic",
+        "subscriptionRef": "0123456789abcdef",
+        "availability": "synthetic",
+        "today": {
+          "measure": "synthetic",
+          "tokens": 1,
+          "models": [
+            {
+              "model": "synthetic",
+              "tokens": 1
+            }
+          ]
+        },
+        "recent7d": {
+          "measure": "synthetic",
+          "tokens": 1,
+          "models": [
+            {
+              "model": "synthetic",
+              "tokens": 1
+            }
+          ]
+        },
+        "recent30d": {
+          "measure": "synthetic",
+          "tokens": 1,
+          "models": [
+            {
+              "model": "synthetic",
+              "tokens": 1
+            }
+          ]
+        }
+      }
     ]
   },
   "projection": {
@@ -1307,7 +1344,8 @@
           "text": {
             "en": "synthetic",
             "zh": "synthetic"
-          }
+          },
+          "lastCause": "ok"
         },
         "nextStep": {
           "action": "open_settings_consent",
@@ -1464,7 +1502,8 @@
             "text": {
               "en": "synthetic",
               "zh": "synthetic"
-            }
+            },
+            "lastCause": "ok"
           },
           "nextStep": {
             "action": "open_settings_consent",
@@ -1521,7 +1560,8 @@
         "text": {
           "en": "synthetic",
           "zh": "synthetic"
-        }
+        },
+        "lastCause": "ok"
       },
       "text": {
         "en": "synthetic",

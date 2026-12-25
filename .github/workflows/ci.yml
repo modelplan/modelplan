@@ -283,9 +283,9 @@ jobs:
       # (or verified tree-equal reuse). Keep the offline route tests in that required job.
       - name: Reader route contracts
         env:
-          ROUTE_BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || github.event.before }}
+          ROUTE_BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request && 'HEAD^1' || github.event.before }}
         run: |
-          if [[ "$ROUTE_BASE" =~ ^[0-9a-f]{40}$ && ! "$ROUTE_BASE" =~ ^0+$ ]]; then
+          if [[ "$ROUTE_BASE" =~ ^(HEAD\^1|[0-9a-f]{40})$ && ! "$ROUTE_BASE" =~ ^0+$ ]]; then
             node scripts/merge-gates/route-contracts.mjs --base "$ROUTE_BASE"
           else
             node scripts/merge-gates/route-contracts.mjs cli/internal/quota/routes.registry.json
@@ -293,6 +293,33 @@ jobs:
       - name: CLI tests
         working-directory: cli
         run: go vet ./... && go test ./...
+      # #3037: the last published release uses the used profiles, this build replaces it, and nothing it saved may
+      # be lost. The version before is the highest vX.Y.Z of the release list, never one written by hand. The token
+      # reaches only this step, never the programs under test.
+      - name: "Update test: fetch the version before from the release list"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq \
+            '[.[] | select((.draft or .prerelease) | not) | .tag_name | select(test("^v[0-9]+[.][0-9]+[.][0-9]+$"))] | max_by(.[1:] | split(".") | map(tonumber))')
+          echo "The version before: $tag"
+          dir="$RUNNER_TEMP/previous"
+          mkdir -p "$dir"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" \
+            --jq '.assets[] | select(.name == "modelplan_linux_amd64.tar.gz" or .name == "checksums.txt") | "\(.id) \(.name)"' |
+            while read -r id name; do
+              gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$id" > "$dir/$name"
+            done
+          (cd "$dir" && sha256sum --check --ignore-missing checksums.txt && tar -xzf modelplan_linux_amd64.tar.gz)
+          echo "MODELPLAN_PREVIOUS_BINARY=$dir/modelplan_linux_amd64/modelplan" >> "$GITHUB_ENV"
+      - name: "Update test: an update keeps choices, quota and records"
+        working-directory: cli
+        run: |
+          set -eu
+          # Without the program the tests would skip.
+          test -x "$MODELPLAN_PREVIOUS_BINARY"
+          go test -count=1 -v ./cmd/modelplan -run '^TestUpdate(FromTheLastRelease|NoticesADroppedChoice)$'
       - name: Reader reason codes and writer canaries (uncached)
         working-directory: cli
         run: >-
@@ -386,6 +413,20 @@ jobs:
       - name: "skill: evals"
         if: ${{ !cancelled() }}
         run: python -m unittest discover -s skills/model-plan/evals -p 'test_*.py' -v
+      # #3053: pure Python checks (they read the cockpit's strings among others), so drafts and merge groups see a
+      # mismatch without a Mac. Without Go the walkthrough engine test would skip.
+      - uses: actions/setup-go@v5
+        if: ${{ !cancelled() }}
+        with:
+          go-version: "1.24"
+          cache-dependency-path: cli/go.sum
+      - name: "desktop: Verification Drive and Evidence Python checks"
+        if: ${{ !cancelled() }}
+        run: |
+          rc=0
+          python -m unittest discover -s desktop/native/verification -p 'test_*.py' || rc=1
+          python -m unittest discover -s desktop/native/verification/tests -p 'test_*.py' || rc=1
+          exit $rc
   # D547 (owner 2026-12-03): in a queue window only the last entry that needs the hosted macOS leg runs it; an earlier one waits
   # for that run (scripts/merge-gates/mac-tail.mjs, rules.mjs macCoverState re-verifies it). Keep the job id "mac-tail".
   mac-tail:

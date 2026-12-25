@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // AUD-07: the nightly wrapper never credits an older report to a new commit, and only a complete run advances the audited marker.
-// #2640: a run is complete only with every comparison against the approved reference; planned and new differences are told apart.
+// #2640: a run is complete only with every comparison against the pinned prototype; planned and new differences are told apart.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -114,7 +114,7 @@ const incomplete = (f, why) => {
 };
 
 test('#2640: a missing comparison is incomplete and keeps the audited marker', () => {
-  incomplete(fixture(HEAVY, { fidelity: report(), env: { TE_PROTO_DIR: '' } }), /no directory for the approved reference/);
+  incomplete(fixture(HEAVY, { fidelity: report(), env: { TE_PROTO_DIR: '' } }), /no directory for the pinned prototype/);
   incomplete(fixture(HEAVY, { fidelity: report(), proto: 'an older page' }), /wrong hash/);
   incomplete(fixture(HEAVY, { fidelity: report(), env: { SNAPSHOT_EXIT: '1' } }), /the snapshot failed \(exit 1\)/);
   incomplete(fixture(HEAVY), /produced no report/);

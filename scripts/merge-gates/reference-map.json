@@ -1,5 +1,5 @@
 {
-  "_doc": "Path areas that must name the reference app they follow (docs/readers/integration-standard.md section 3). To cover a new area add one group: paths are regexes tested against each changed path (case-insensitive); apps are the allowed references (keys of REFERENCE_APPS in rules.mjs). A PR touching several groups needs an allowed app for each. A group with portGate true is enforced, not advisory (D507): the PR body also needs a 'Ported from:' block and a 'Deviations:' block, every cited <app>@<sha> <path> must exist in the app's repo at that sha, and 'Reference: none (...)' passes only with the reference-none-ok label. 'Reference: none (<reason>)' needs a reason of at least 20 characters. 'dirs' lists the directories that carry a generated AGENTS.md and CLAUDE.md (node scripts/merge-gates/reference-docs.mjs --write regenerates them; the merge-gates test fails when they drift). 'hint' says which files in a shared directory belong to the group. Per-tool rule (D507, owner 2026-12-02): 'toolScope' lists the paths the rule covers; in them every changed path must match an aspect of a 'tools' entry (aspect -> path regexes, a primary reference, a secondary), or a 'shared' regex (tool-independent code), or be a test or Markdown file. A path matching a tool aspect needs that aspect's PRIMARY app in the PR's 'Ported from:' block; citing only the secondary needs a Deviations line naming the primary and why. A path matching nothing is a new adapter and fails until its tool has an entry here (docs/readers/integration-standard.md section 3a). A shared file changed for one tool may be attributed with a body line 'Tool: <tool>/<aspect>' (e.g. 'Tool: kimi/quota'). Pins in 'pins' are the 2026-12-02 survey; the gate checks the cited app, not the sha. antigravity_state.go is shared: it is ModelPlan's own cache, lock and consent layer around the reader, not a port of Token Monitor probe.js. Each shipped tool's 'selection' (D507 amendment, owner 2026-12-04, row D563) names the reference function that chooses its sources (order and fallback); it must equal the first pinned function of the provider's selection in cli/internal/quota/routes.registry.json, and node scripts/route-selectors.mjs --check fails when they differ. It maps no paths, so it does not change the per-tool rule.",
+  "_doc": "Path areas that must name the reference app they follow (docs/readers/integration-standard.md section 3). To cover a new area add one group: paths are regexes tested against each changed path (case-insensitive); apps are the allowed references (keys of REFERENCE_APPS in rules.mjs). A PR touching several groups needs an allowed app for each. A group with portGate true is enforced, not advisory (D507): the PR body also needs a 'Ported from:' block and a 'Deviations:' block, every cited <app>@<sha> <path> must exist in the app's repo at that sha, and 'Reference: none (...)' passes only with the reference-none-ok label. 'Reference: none (<reason>)' needs a reason of at least 20 characters. 'dirs' lists the directories that carry a generated AGENTS.md and CLAUDE.md (node scripts/merge-gates/reference-docs.mjs --write regenerates them; the merge-gates test fails when they drift). 'hint' says which files in a shared directory belong to the group. Per-tool rule (D507, owner 2026-12-02): 'toolScope' lists the paths the rule covers; in them every changed path must match an aspect of a 'tools' entry (aspect -> path regexes, a primary reference, a secondary), or a 'shared' regex (tool-independent code), or be a test or Markdown file. A path matching a tool aspect needs that aspect's PRIMARY app in the PR's 'Ported from:' block; citing only the secondary needs a Deviations line naming the primary and why. A path matching nothing is a new adapter and fails until its tool has an entry here (docs/readers/integration-standard.md section 3a). A shared file changed for one tool may be attributed with a body line 'Tool: <tool>/<aspect>' (e.g. 'Tool: kimi/quota'). Pins in 'pins' are the 2026-12-02 survey; the gate checks the cited app, not the sha. antigravity_state.go is shared: it is ModelPlan's own cache, lock and consent layer around the reader, not a port of Token Monitor probe.js. Each shipped tool's 'selection' (D507 amendment, owner 2026-12-04, row D563) names the reference function that chooses its sources (order and fallback); it must equal the first pinned function of the provider's selection in cli/internal/quota/routes.registry.json, and node scripts/route-selectors.mjs --check fails when they differ. It maps no paths, so it does not change the per-tool rule. One subscription, one reference chain (#3171): codex, claude, zcode, antigravity, copilot and kiro each name one primary and one fixed secondary app for the whole chain; an aspect that follows another app carries a 'reason' (another data source, or one of our red lines). The route registry (cli/internal/quota/routes.registry.json) takes each authority's app from the tool's quota primary here (the local primary for a local-history route) and names an app itself only where it differs.",
   "noneReasonMinLength": 20,
   "repos": {
     "CodexBar": "https://github.com/steipete/CodexBar",
@@ -120,16 +120,16 @@
             "^cli/internal/quota/codex(account|_provider|_memo)?[^/]*\\.go$"
           ],
           "primary": {
+            "app": "CodexBar",
+            "sha": "a26ca57b",
+            "file": "Sources/CodexBarCore/UsageFetcher.swift",
+            "symbol": "fetchRateLimits"
+          },
+          "secondary": {
             "app": "Pulse",
             "sha": "8f56b6fc",
             "file": "Sources/Pulse/Providers/CodexAppServer.swift",
             "symbol": "account/rateLimits/read"
-          },
-          "secondary": {
-            "app": "TokenMonitor",
-            "sha": "b16bdcb5",
-            "file": "src/shared/providers/codex/limits.js",
-            "symbol": "readCodexRpcWithCommand"
           }
         },
         "credential": {
@@ -143,10 +143,10 @@
             "symbol": "resolveCodexExecutableForRPC"
           },
           "secondary": {
-            "app": "TokenMonitor",
-            "sha": "b16bdcb5",
-            "file": "src/shared/providers/codex/limits.js",
-            "symbol": "codexRpcCommandCandidates"
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Providers/CodexAppServer.swift",
+            "symbol": "locateCodex"
           }
         },
         "local": {
@@ -164,7 +164,8 @@
             "app": "CodexBar",
             "sha": "a26ca57b",
             "file": "Sources/CodexBarCore/Vendored/CostUsage/CostUsageScanner+ForkCoverage.swift"
-          }
+          },
+          "reason": "another data source than the quota: local usage logs"
         }
       },
       "selection": {
@@ -182,14 +183,16 @@
             "^cli/internal/quota/claude(account|session|_default)?[^/]*\\.go$"
           ],
           "primary": {
-            "app": "Pulse",
-            "sha": "8f56b6fc",
-            "file": "Sources/Pulse/Providers/ClaudeCodeUsageService.swift"
-          },
-          "secondary": {
             "app": "CodexBar",
             "sha": "a26ca57b",
-            "file": "Sources/CodexBarCore/Providers/Claude/ClaudeOAuth/ClaudeOAuthUsageFetcher.swift"
+            "file": "Sources/CodexBarCore/Providers/Claude/ClaudeOAuth/ClaudeOAuthUsageFetcher.swift",
+            "symbol": "fetchUsage"
+          },
+          "secondary": {
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Providers/ClaudeCodeUsageService.swift",
+            "symbol": "fetchOverHTTP"
           }
         },
         "credential": {
@@ -200,12 +203,14 @@
           "primary": {
             "app": "CodexBar",
             "sha": "a26ca57b",
-            "file": "Sources/CodexBarCore/Providers/Claude/ClaudeOAuth/ClaudeOAuthCredentials.swift"
+            "file": "Sources/CodexBarCore/Providers/Claude/ClaudeOAuth/ClaudeOAuthCredentials.swift",
+            "symbol": "loadRecord"
           },
           "secondary": {
-            "app": "TokenMonitor",
-            "sha": "b16bdcb5",
-            "file": "src/shared/providers/claude/limits.js"
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Providers/ClaudeCodeUsageService.swift",
+            "symbol": "loadAccessToken"
           }
         },
         "local": {
@@ -221,14 +226,15 @@
             "app": "CodexBar",
             "sha": "a26ca57b",
             "file": "Sources/CodexBarCore/Vendored/CostUsage/CostUsageScanner+ClaudeProjects.swift"
-          }
+          },
+          "reason": "another data source than the quota: local usage logs"
         }
       },
       "selection": {
-        "app": "Pulse",
-        "sha": "7e248229",
-        "file": "Sources/Pulse/Providers/ClaudeCodeUsageService.swift",
-        "symbol": "fetch(source:"
+        "app": "CodexBar",
+        "sha": "a26ca57b",
+        "file": "Sources/CodexBarCore/Providers/Claude/ClaudeProviderDescriptor.swift",
+        "symbol": "resolveStrategies"
       }
     },
     {
@@ -245,9 +251,10 @@
             "symbol": "fetchZaiLimits"
           },
           "secondary": {
-            "app": "CodexBar",
-            "sha": "a26ca57b",
-            "file": "Sources/CodexBarCore/Resources/Plugins/zai.js"
+            "app": "Pulse",
+            "sha": "8f56b6fc",
+            "file": "Sources/Pulse/Providers/ZaiUsageService.swift",
+            "symbol": "fetch"
           }
         },
         "credential": {
@@ -284,7 +291,8 @@
             "sha": "53f70b3",
             "file": "Sources/OpenUsage/Providers/ZAI/ZAIUsageClient.swift",
             "symbol": "fetchResets"
-          }
+          },
+          "reason": "reset cards are the vendor's own endpoint, so the vendor's own client is followed"
         },
         "local": {
           "paths": [
@@ -299,7 +307,8 @@
             "app": "Pulse",
             "sha": "8f56b6fc",
             "file": "Sources/Pulse/Usage/Readers/ZCodeReader.swift"
-          }
+          },
+          "reason": "another data source than the quota: local usage logs"
         },
         "activity": {
           "paths": [
@@ -310,7 +319,8 @@
             "sha": "8f56b6fc",
             "file": "Sources/Pulse/Usage/AgentActivity.swift",
             "symbol": "zcodeReading"
-          }
+          },
+          "reason": "another data source than the quota: live activity read from local session files"
         }
       },
       "selection": {
@@ -453,14 +463,15 @@
             "^cli/internal/detect/g3_104_gemini_antigravity[^/]*$"
           ],
           "primary": {
+            "app": "TokenMonitor",
+            "sha": "b16bdcb5",
+            "file": "src/shared/providers/antigravity/probe.js",
+            "symbol": "detectProcessInfos"
+          },
+          "secondary": {
             "app": "Pulse",
             "sha": "8f56b6fc",
             "file": "Sources/Pulse/Providers/ProviderDiscovery.swift"
-          },
-          "secondary": {
-            "app": "CodexBar",
-            "sha": "a26ca57b",
-            "file": "Sources/CodexBarCore/Providers/Antigravity/AntigravityStatusProbe+PortDetection.swift"
           }
         },
         "local": {
@@ -476,7 +487,8 @@
             "app": "Pulse",
             "sha": "8f56b6fc",
             "file": "Sources/Pulse/Usage/Readers/AntigravityCLIReader.swift"
-          }
+          },
+          "reason": "another data source than the quota: local usage logs"
         },
         "activity": {
           "paths": [
@@ -487,7 +499,8 @@
             "sha": "8f56b6fc",
             "file": "Sources/Pulse/Usage/AgentActivity.swift",
             "symbol": "antigravityVerdict"
-          }
+          },
+          "reason": "another data source than the quota: live activity read from local session files"
         }
       },
       "selection": {
@@ -548,14 +561,15 @@
             "^cli/internal/quota/copilot[^/]*\\.go$"
           ],
           "primary": {
+            "app": "CodexBar",
+            "sha": "a26ca57b",
+            "file": "Sources/CodexBarCore/Providers/Copilot/CopilotUsageFetcher.swift",
+            "symbol": "makeRateWindow"
+          },
+          "secondary": {
             "app": "Pulse",
             "sha": "8f56b6fc",
             "file": "Sources/Pulse/Providers/CopilotUsageService.swift"
-          },
-          "secondary": {
-            "app": "CodexBar",
-            "sha": "a26ca57b",
-            "file": "Sources/CodexBarCore/Providers/Copilot/CopilotUsageFetcher.swift"
           }
         },
         "local": {
@@ -571,7 +585,8 @@
             "app": "Pulse",
             "sha": "8f56b6fc",
             "file": "Sources/Pulse/Usage/Readers/CopilotLogReader.swift"
-          }
+          },
+          "reason": "another data source than the quota: local usage logs"
         }
       },
       "selection": {
@@ -664,7 +679,8 @@
             "sha": "8f56b6fc",
             "file": "Sources/Pulse/Usage/AgentActivity.swift",
             "symbol": "kiro"
-          }
+          },
+          "reason": "another data source than the quota: live activity read from local session files"
         }
       },
       "selection": {

@@ -17,6 +17,9 @@ name: macOS release signing
 # live feeds, before uploading the archive, then the feeds, by hand (desktop/native/update/README.md). The package's
 # default update channel (ModelPlanUpdateChannel) is the channel input, and the feed job publishes only on it. Each job sees only its own keys. Sparkle docs: publishing (EdDSA, sign_update), sandboxing/code signing (no --deep).
 #
+# #3059: an approval can wait while a newer train at the accepted commit fails. So sign and feed, right before their first
+# key, require that the train run and attempt the candidate job accepted is still the newest at that commit.
+#
 # D617: with owner_test the same sign job, environment and guards sign and notarize the owner test package (cockpit
 # open, unverified consent identity, the same flavour as desktop.yml's owner test build). Its archive
 # ModelPlan-owner-test-arm64.zip is never an Actions artifact or a release of this public repository; its receipt says
@@ -74,18 +77,23 @@ concurrency:
 jobs:
   # #3059: main moves on while a train proves a commit, so the release commit may lie behind the head. This job, which
   # holds no environment and no secret, runs main's own checks (github.sha) and accepts one commit: on main's first-parent
-  # history, with its own full train proof and, for a build that can be published, a higher build number than the live feed
-  # offers. Every later job checks out exactly outputs.sha (scripts/workflow-policy.mjs, releaseCommitProblems).
+  # history, at or after the release boundary, with its own full train proof and, for a build that can be published, a higher
+  # build number than the live feed offers. Every later job checks out exactly outputs.sha, and outputs.train names the
+  # train run and attempt that proved it (scripts/workflow-policy.mjs, releaseCommitProblems).
   candidate:
     if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
     permissions:
       contents: read
       actions: read
       checks: read
+      # The milestone of the version and what is open in it (#3057).
+      issues: read
+      pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       sha: ${{ steps.accept.outputs.sha }}
+      train: ${{ steps.proof.outputs.train }}
     steps:
       - name: Require a full commit SHA
         env:
@@ -105,9 +113,13 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'
-      - name: Require a commit of main's first-parent history
+      - name: Require a commit of main's first-parent history, at or after the release boundary
         env:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
+          # The first main commit this workflow can release (the merge of #3066): from it on, developer_id.py takes the
+          # accepted commit as --source-commit, so the receipt names it. Raise it, in a reviewed PR, when a later job
+          # needs more of the commit's own tools.
+          RELEASE_BOUNDARY: 7c612a8089397e0e79dd4187a0d972b497943f4d
         run: |
           set -euo pipefail
           # No grep -q: it would end the pipe early and fail under pipefail. A merged pull request's own commits are not
@@ -116,12 +128,12 @@ jobs:
             echo "::error::$EXPECTED_SHA is not on main's first-parent history at $GITHUB_SHA"
             exit 1
           fi
-          # The signing script of the accepted commit writes the receipt; an older one would record this run's head instead.
-          if ! git grep -qF -e "'--source-commit'" "$EXPECTED_SHA" -- desktop/native/tools/distribution/developer_id.py; then
-            echo "::error::$EXPECTED_SHA predates --source-commit in developer_id.py (#3059), so its receipt would name another commit; choose a newer proven commit"
+          if ! git merge-base --is-ancestor "$RELEASE_BOUNDARY" "$EXPECTED_SHA"; then
+            echo "::error::$EXPECTED_SHA is older than the release boundary $RELEASE_BOUNDARY (#3059); choose a newer proven commit"
             exit 1
           fi
       - name: Require full train proof at the release commit
+        id: proof
         env:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -133,6 +145,18 @@ jobs:
           owed=
           [ "$OWNER_TEST" != true ] || owed=--allow-owed
           node scripts/train/train.mjs verify --sha "$EXPECTED_SHA" ${owed:+"$owed"} || { echo "::error::$EXPECTED_SHA has no full train proof"; exit 1; }
+      - name: Require proof of every required subscription route and a finished milestone for a candidate
+        env:
+          VERSION: ${{ inputs.version }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+          INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }}
+          OWNER_TEST: ${{ inputs.owner_test }}
+        # #3147: routes.registry.json marks the required routes; the milestone of the version has no open issue left. The private owner test build is no candidate.
+        run: |
+          set -euo pipefail
+          [ "$OWNER_TEST" = true ] || node scripts/train/candidate-routes.mjs --sha "$EXPECTED_SHA" --version "$VERSION" \
+            || { echo "::error::$EXPECTED_SHA is no release candidate: a required subscription route has no proof or the milestone is not finished (named above)"; exit 1; }
       - name: Require a higher build number than the published one, then accept the commit
         id: accept
         env:
@@ -328,6 +352,8 @@ jobs:
     permissions:
       # The owner test draft goes to the private repository with its own token; this job writes nothing here.
       contents: read
+      # The train runs at the accepted commit, read again before signing.
+      actions: read
     runs-on: macos-latest
     environment: macos-release
     timeout-minutes: 75
@@ -395,6 +421,22 @@ jobs:
           mkdir "$RUNNER_TEMP/owner-test-parts"
           ditto -x -k "$archive" "$RUNNER_TEMP/owner-test-parts"
           python3 desktop/native/tools/distribution/owner_test_parts.py assemble --parts "$RUNNER_TEMP/owner-test-parts" --output "$RUNNER_TEMP/release-app"
+      - name: Require the accepted train proof to be the newest still
+        # #3059: a newer train at this commit can fail while this job waits for its approval. The candidate job accepted
+        # one run and attempt; it must still be the newest, and completed, as latestPerSha and confirmNewest pick it
+        # (scripts/train/train.mjs). Written here because this checkout is the accepted commit's. It reads runs only.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_COMMIT: ${{ needs.candidate.outputs.sha }}
+          ACCEPTED_TRAIN: ${{ needs.candidate.outputs.train }}
+        run: |
+          set -euo pipefail
+          newest=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/train.yml/runs?branch=main&head_sha=$SOURCE_COMMIT&per_page=100" --jq '
+            [.workflow_runs[] | select(.head_sha == env.SOURCE_COMMIT and .head_branch == "main"
+              and (.path | split("@")[0]) == ".github/workflows/train.yml" and (.event == "push" or .event == "workflow_dispatch")
+              and ((.display_title // "" | startswith("main train ") | not) or .display_title == "main train " + .head_sha))]
+            | max_by(.id) // empty | "\(.id)/\(.run_attempt) \(.status)"')
+          [ "$newest" = "$ACCEPTED_TRAIN completed" ] || { echo "::error::the train proof of $SOURCE_COMMIT changed after it was accepted: run/attempt $ACCEPTED_TRAIN was accepted, the newest is now ${newest:-none}; nothing was signed; dispatch the release again with the newest proven commit"; exit 1; }
       - name: Import the Developer ID identity into a temporary keychain
         env:
           MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
@@ -478,6 +520,8 @@ jobs:
     # It receives the stapled archive, never a Developer ID secret, and uploads nothing to the update host.
     permissions:
       contents: write
+      # The train runs at the accepted commit, read again before signing.
+      actions: read
     runs-on: macos-latest
     environment: macos-update
     timeout-minutes: 30
@@ -515,6 +559,22 @@ jobs:
           SPARKLE_TOOLS_URL: https://github.com/sparkle-project/Sparkle/releases/download/2.9.6/Sparkle-2.9.6.tar.xz
           SPARKLE_TOOLS_SHA256: 52bf9e88cdd972fc0c81501377a880e90d47031bd8ca5462488f843e2609e192
         run: python3 desktop/native/tools/distribution/release.py fetch-sparkle --output "$RUNNER_TEMP/sparkle-tools"
+      - name: Require the accepted train proof to be the newest still
+        # #3059: a newer train at this commit can fail while this job waits for its approval. The candidate job accepted
+        # one run and attempt; it must still be the newest, and completed, as latestPerSha and confirmNewest pick it
+        # (scripts/train/train.mjs). Written here because this checkout is the accepted commit's. It reads runs only.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_COMMIT: ${{ needs.candidate.outputs.sha }}
+          ACCEPTED_TRAIN: ${{ needs.candidate.outputs.train }}
+        run: |
+          set -euo pipefail
+          newest=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/train.yml/runs?branch=main&head_sha=$SOURCE_COMMIT&per_page=100" --jq '
+            [.workflow_runs[] | select(.head_sha == env.SOURCE_COMMIT and .head_branch == "main"
+              and (.path | split("@")[0]) == ".github/workflows/train.yml" and (.event == "push" or .event == "workflow_dispatch")
+              and ((.display_title // "" | startswith("main train ") | not) or .display_title == "main train " + .head_sha))]
+            | max_by(.id) // empty | "\(.id)/\(.run_attempt) \(.status)"')
+          [ "$newest" = "$ACCEPTED_TRAIN completed" ] || { echo "::error::the train proof of $SOURCE_COMMIT changed after it was accepted: run/attempt $ACCEPTED_TRAIN was accepted, the newest is now ${newest:-none}; nothing was signed; dispatch the release again with the newest proven commit"; exit 1; }
       - name: Sign the archive with the Sparkle key and add it to the feed
         env:
           SPARKLE_ED25519_PRIVATE_KEY: ${{ secrets.SPARKLE_ED25519_PRIVATE_KEY }}

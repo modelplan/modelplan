@@ -1,20 +1,28 @@
 // SPDX-License-Identifier: MIT
-// #3052: a product pull request may not change the approved target. These tests run the shipped step of repo-checks.yml
-// on scratch merge commits, so the base branch's rule judges them as it does in CI.
+// #3052: a product pull request may not change the approved target, and every pull request belongs to one open issue in
+// an open milestone. These tests run the shipped step of repo-checks.yml on scratch merge commits and against a local GitHub, so the
+// base branch's rule judges them as it does in CI.
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import test from "node:test";
-import { isProduct, isTarget, onlyMarksRemoved } from "../approved-target.mjs";
-import { designTouch, parseDesignConf } from "../merge-gates/rules.mjs";
+import test, { after, before } from "node:test";
+import { hasDoneWhen, isExempt, isProduct, isTarget, onlyMarksRemoved, ownIssues } from "../approved-target.mjs";
+import { designTouch, needsCompile, parseDesignConf } from "../merge-gates/rules.mjs";
+import { decide } from "../mac-compile/pr.mjs";
+import { summary } from "../data-sync.mjs";
+import { REVERT_BRANCH } from "../train/red.mjs";
+import { revertBody } from "../train/revert.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 
 const root = new URL("../../", import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), "utf8");
+// The shipped rule; only the waits between two tries are shorter, so an outage does not cost a test 20 seconds.
+const SHIPPED = read("scripts/approved-target.mjs");
+const RULE = SHIPPED.replace("WAITS = [5_000, 15_000]", "WAITS = [5, 15]");
 
-const STEP = "approved target: not changed together with product code (#3052)";
+const STEP = "approved target, and the issue a pull request belongs to (#3052)";
 const workflow = read(".github/workflows/repo-checks.yml");
 const checksJob = workflow.slice(workflow.indexOf("\n  checks:\n"), workflow.indexOf("\n  mac-tail:\n"));
 const blocks = checksJob.split(/^ {6}- /m).slice(1).filter((block) => block.startsWith(`name: "${STEP}"\n`));
@@ -42,8 +50,53 @@ const DESIGN = "docs/design-reference.md";
 const TARGETS = [TABLE, PICTURE, ADR, DESIGN];
 const PRODUCT = ["cli/internal/quota/a.go", "desktop/cockpit/src/quota.ts", "clients/swift/Wire/Sources/A.swift"];
 
+// ---- a local GitHub ----
+
+// It answers the rule's GraphQL request from a state file, in its own process, because the steps run synchronously. Every
+// request is logged, so a test can count them.
+const SERVER = `
+const { createServer } = require("node:http"), fs = require("node:fs"), [, state, log] = process.argv;
+createServer((req, res) => {
+  let body = "";
+  req.on("data", (part) => { body += part; }).on("end", () => {
+    const { query } = JSON.parse(body), world = JSON.parse(fs.readFileSync(state, "utf8"));
+    const nth = fs.readFileSync(log, "utf8").split("\\n").length - 1, status = world.statuses?.[nth] ?? world.status ?? 200;
+    fs.appendFileSync(log, JSON.stringify({ query, token: req.headers.authorization }) + "\\n");
+    const repository = {}, errors = [...(world.errors ?? [])];
+    for (const [, kind, n] of query.matchAll(/\\b([pi])(\\d+):/g)) {
+      const node = (kind === "p" ? world.pulls : world.issues)[n];
+      repository[kind + n] = node ?? null;
+      if (!node) errors.push({ type: "NOT_FOUND", path: ["repository", kind + n] });
+    }
+    if (status === "cut") return req.socket.destroy();
+    res.writeHead(status, { "content-type": "application/json", ...(status === 200 ? {} : world.headers) });
+    res.end(world.raw ?? JSON.stringify({ data: world.noData ? null : { repository }, ...(errors.length ? { errors } : {}) }));
+  });
+}).listen(0, "127.0.0.1", function () { console.log(this.address().port); });`;
+const REPO = "modelplan/modelplan";
+const github = { dir: mkdtempSync(join(tmpdir(), "approved-target-github-")) };
+before(async () => {
+  github.child = spawn(process.execPath, ["-e", SERVER, join(github.dir, "state.json"), join(github.dir, "log")], { stdio: ["ignore", "pipe", "inherit"] });
+  github.port = await new Promise((done, failed) => { github.child.stdout.once("data", (port) => done(Number(port))); github.child.once("error", failed); });
+});
+after(() => { github.child.kill(); rmSync(github.dir, { recursive: true, force: true }); });
+const serve = (world) => { writeFileSync(join(github.dir, "state.json"), JSON.stringify(world)); writeFileSync(join(github.dir, "log"), ""); };
+const requests = () => readFileSync(join(github.dir, "log"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+
+const issue = (number, { state = "OPEN", body = "Text.\n\n## Done when\nIt works.\n", milestone = { title: "Release", state: "OPEN" }, blockers = [], hidden = 0 } = {}) => ({
+  number, state, body, milestone,
+  issueDependenciesSummary: { blockedBy: blockers.filter((b) => b.state === "OPEN").length + hidden },
+  blockedBy: { nodes: blockers.map((b) => ({ repository: { nameWithOwner: REPO }, ...b })) },
+});
+const pull = (number, body, state = "OPEN", { ref = "claude/work", own = true, bot = false } = {}) => ({ number, body, state, headRefName: ref, isCrossRepository: !own,
+  author: bot ? { __typename: "Bot", login: "github-actions" } : { __typename: "User", login: "someone" } });
+const world = ({ issues = [issue(5)], pulls = [pull(7, "Closes #5")], ...rest } = {}) => ({ ...rest, issues: Object.fromEntries(issues.map((i) => [i.number, i])), pulls: Object.fromEntries(pulls.map((p) => [p.number, p])) });
+const GOOD = world();
+const pullEvent = (body = "Closes #5", { ref = "claude/work", own = true, bot = false } = {}) => ({ pull_request: { number: 7, body,
+  head: { ref, repo: { full_name: own ? REPO : "someone/modelplan" } }, user: { login: bot ? "github-actions[bot]" : "someone" } } });
+
 // A base commit holding the rule and one file of each kind; `judge` merges one change into it and runs the shipped step.
-function fixture(t, { files = {}, rule = read("scripts/approved-target.mjs") } = {}) {
+function fixture(t, { files = {}, rule = RULE } = {}) {
   assert.equal(blocks.length, 1, `repo-checks.yml needs exactly one step "${STEP}" in the checks job`);
   const dir = mkdtempSync(join(tmpdir(), "approved-target-")), temp = mkdtempSync(join(tmpdir(), "approved-target-run-"));
   t.after(() => [dir, temp].forEach((path) => rmSync(path, { recursive: true, force: true })));
@@ -69,19 +122,31 @@ function fixture(t, { files = {}, rule = read("scripts/approved-target.mjs") } =
   };
   put(Object.fromEntries(Object.entries(base).filter(([, content]) => content !== null)));
   git("commit", "-qm", "base");
-  const judge = (changes, renames = {}) => {
-    git("checkout", "-q", "-f", "-B", "pr", "main");
+  const merge = (changes, renames = {}, { number = 7, onto = "main", from = "modelplan/claude/work" } = {}) => {
+    git("checkout", "-q", "-f", "-B", "pr", onto);
     for (const [from, to] of Object.entries(renames)) {
       mkdirSync(dirname(join(dir, to)), { recursive: true });
       git("mv", from, to);
     }
     put(changes);
-    git("commit", "-qm", "pr");
-    git("checkout", "-q", "-f", "-B", "merge", "main");
-    git("merge", "-q", "--no-ff", "-m", "merge", "pr");
-    const run = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", stepRun],
-      { cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH, HOME: temp, RUNNER_TEMP: temp } });
+    git("commit", "-q", "--allow-empty", "-m", "pr");
+    git("checkout", "-q", "-f", "-B", "merge", onto);
+    git("merge", "-q", "--no-ff", "-m", `Merge pull request #${number} from ${from}\n\nTitle`, "pr");
+    return git("rev-parse", "HEAD");
+  };
+  // Runs the shipped step on the checked-out commit for one event.
+  const step = (event, env = {}) => {
+    const path = join(temp, "event.json");
+    writeFileSync(path, JSON.stringify(event));
+    const run = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", stepRun], { cwd: dir, encoding: "utf8", env: {
+      PATH: process.env.PATH, HOME: temp, RUNNER_TEMP: temp, GITHUB_EVENT_NAME: event.merge_group ? "merge_group" : "pull_request", GITHUB_EVENT_PATH: path,
+      GITHUB_REPOSITORY: REPO, GITHUB_TOKEN: "t", GITHUB_GRAPHQL_URL: `http://127.0.0.1:${github.port}/graphql`, ...env } });
     return { status: run.status, log: `${run.stdout}${run.stderr}` };
+  };
+  const judge = (changes, renames) => {
+    serve(GOOD);
+    merge(changes, renames);
+    return step(pullEvent());
   };
   const passes = (why, changes, renames) => {
     const { status, log } = judge(changes, renames);
@@ -95,7 +160,7 @@ function fixture(t, { files = {}, rule = read("scripts/approved-target.mjs") } =
     assert.match(log, /::error title=approved target \(#3052\)::/, why);
     return log;
   };
-  return { passes, fails, git };
+  return { passes, fails, git, merge, step, dir };
 }
 
 const code = (path = PRODUCT[0]) => ({ [path]: "changed code\n" });
@@ -238,9 +303,380 @@ test("#3052: the base branch's rule judges; a pull request cannot loosen it, and
     /::notice::The approved target rule is awaiting its introduction/);
 });
 
-test("#3052: the step judges a pull request only, never a merge group", () => {
-  // github.event_name is merge_group in ci.yml's call of this workflow, push or schedule in the train's.
-  assert.equal(stepIf, "${{ !cancelled() && github.event_name == 'pull_request' && steps.proof.outputs.reuse != 'true' }}");
+test("#3052: the step runs on every pull request event and on a merge group, never on reused evidence", () => {
+  // github.event_name is merge_group in ci.yml's call of this workflow, push or schedule in the train's. An issue changes
+  // while the head does not, so the reuse of an earlier run (#2740) does not count here.
+  assert.equal(stepIf, "${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}");
+  assert.match(workflow, /^    types: \[opened, synchronize, reopened, ready_for_review, edited,/m, "drafts are judged from their first push");
+  assert.doesNotMatch(stepIf, /draft/);
+  assert.match(blocks[0], /^ {10}GITHUB_TOKEN: \$\{\{ github\.token \}\}$/m);
+  assert.match(blocks[0], /^ {10}ISSUE_CHECK: \$\{\{ vars\.ISSUE_CHECK \}\}$/m);
+});
+
+// ---- the issue a pull request belongs to ----
+
+const ISSUE_ERROR = /::error title=issue of a pull request \(#3052\)::/;
+// One pull request event on an unchanged merge commit; only GitHub's state differs between the calls.
+function onPull(t) {
+  const f = fixture(t);
+  f.merge(code());
+  const run = (state, body = state.pulls[7]?.body ?? "Closes #5", env) => { serve(state); return f.step(pullEvent(body), env); };
+  return {
+    green: (why, state, body) => { const { status, log } = run(state, body); assert.equal(status, 0, `${why}: ${log}`); return log; },
+    red: (why, state, message, body, env) => {
+      const { status, log } = run(state, body, env);
+      assert.equal(status, 1, `${why}: ${log}`);
+      assert.match(log, ISSUE_ERROR, why);
+      assert.match(log, message, why);
+      return log;
+    },
+  };
+}
+
+test("#3052: no issue is red, one named issue is green", (t) => {
+  const { green, red } = onPull(t);
+  for (const body of ["Closes #5", "fixes: #5", `Resolves ${REPO}#5`, `Closes https://github.com/${REPO}/issues/5.`, "Part of #5, left: #6 (the rest)", "- Part of #5 (the code follows)",
+    "Closes #5\n\nPart of #5, left: nothing. Refs #8, #9."]) {
+    green(body, world({ pulls: [pull(7, body)] }));
+    assert.equal(requests().length, 1, `${body}: one batched read`);
+  }
+  for (const body of ["", "Refs #5", "See #5", "<!-- Closes #5 -->", "`Closes #5`", "```\nCloses #5\n```", "Closes other/repo#5", "the first part of #5"]) {
+    red(JSON.stringify(body), world({ pulls: [pull(7, body)] }), /names no issue.*Write "Closes #<n>"/);
+  }
+  red("two issues", world({ issues: [issue(5), issue(6)], pulls: [pull(7, "Closes #5, closes #6")] }), /names 2 issues \(#5, #6\)\. Keep/);
+  red("a pull request's number", world({ pulls: [pull(7, "Closes #99")] }), /#99 is not an issue of this repository/);
+});
+
+test("#3052: a closed issue is red, reopened it is green", (t) => {
+  const { green, red } = onPull(t);
+  red("closed", world({ issues: [issue(5, { state: "CLOSED" })] }), /Issue #5 is closed\. Reopen it/);
+  green("open", world());
+});
+
+test("#3052: an issue without an open milestone, or in Later, is red; in an open milestone it is green", (t) => {
+  const { green, red } = onPull(t);
+  const MOVE = /move the issue to an open milestone other than "Later"/;
+  assert.match(red("none", world({ issues: [issue(5, { milestone: null })] }), MOVE), /Issue #5 has no milestone/);
+  assert.match(red("closed", world({ issues: [issue(5, { milestone: { title: "Release", state: "CLOSED" } })] }), MOVE), /closed milestone/);
+  for (const title of ["Later", " later"]) assert.match(red(title, world({ issues: [issue(5, { milestone: { title, state: "OPEN" } })] }), MOVE), /sits in "Later"/);
+  green("open", world({ issues: [issue(5, { milestone: { title: "Later fixes", state: "OPEN" } })] }));
+});
+
+test("#3052: no done-when is red, text on the line or below it is green", (t) => {
+  const { green, red } = onPull(t);
+  red("none", world({ issues: [issue(5, { body: "Text." })] }), /Issue #5 has no done-when\. Add a "## Done when" section/);
+  green("one", world());
+  for (const body of ["## Done when\nit works", "## Done when\n- it works", "## Done when it works", "**Done when**\n- [ ] a", "**Done when:** it works", "Done when: it works", "Done when\n\n* [x] a",
+    "### Done-when (rest)\n  1. a\n## Next", "Done when\r\n- [ ] a\r\n", "## Done when\n\n**First**\nit works", "## Done when\n<!-- hint -->\n完成"]) assert.equal(hasDoneWhen(body), true, body);
+  for (const body of [null, "", "it works", "## Done when", "## Done when\n- [ ] ", "## Done when\n- [ ]\n- [x]\n-\n*\n1.\n", "## Done when\n\n## Notes\nit works", "**Done when**\n\n**Notes**\nit works",
+    "## Done when\n<!-- it works -->", "<!--\n## Done when\nit works\n-->", "```\n## Done when\nit works\n```", "it works\n## Done when", "It is done when\nit works"]) assert.equal(hasDoneWhen(body), false, body);
+});
+
+test("#3052: a reopened blocker is red on the unchanged head, a closed one is green", (t) => {
+  const { green, red } = onPull(t);
+  green("closed blocker", world({ issues: [issue(5, { blockers: [{ number: 6, state: "CLOSED" }] })] }));
+  red("reopened", world({ issues: [issue(5, { blockers: [{ number: 6, state: "OPEN" }] })] }), /Issue #5 has an open blocker \(#6\)\. Finish the blocker first/);
+  red("one GitHub counts but does not show", world({ issues: [issue(5, { hidden: 1 })] }), /open blocker \(1 that cannot be named here\)/);
+  const log = red("one of another repository", world({ issues: [issue(5, { blockers: [{ number: 6, state: "OPEN", repository: { nameWithOwner: "o/private" } }] })] }), /1 that cannot be named here/);
+  assert.doesNotMatch(log, /private/);
+});
+
+test("#3052: a GitHub that stays unreadable is red on a pull request and says so", (t) => {
+  const { green, red } = onPull(t);
+  const WHY = /The issue could not be read from GitHub \(.*\), so nothing shows .* Re-run the failed job/;
+  for (const [why, tries, over] of [["an outage", 3, { status: 502 }], ["a cut connection", 3, { status: "cut" }], ["too many requests", 3, { status: 429 }],
+    ["a rate limit", 3, { errors: [{ type: "RATE_LIMITED" }] }], ["no permission", 1, { status: 401 }], ["refused, no rate limit", 1, { status: 403 }], ["not JSON", 1, { raw: "<html>" }],
+    ["no data", 1, { noData: true }], ["blockers withheld", 1, { errors: [{ type: "FORBIDDEN", path: ["repository", "i5", "blockedBy", "nodes", 0] }] }],
+    ["half an issue", 1, { issues: [{ ...issue(5), blockedBy: null }] }], ["no milestone field", 1, { issues: [{ ...issue(5), milestone: undefined }] }]]) {
+    red(why, world(over), WHY);
+    assert.equal(requests().length, tries, why);
+  }
+  red("no pull request", world({ pulls: [] }), WHY, "Closes #5");
+  red("no token", world(), WHY, "Closes #5", { GITHUB_TOKEN: "" });
+  red("no server", world(), WHY, "Closes #5", { GITHUB_GRAPHQL_URL: "http://127.0.0.1:1/graphql" });
+  green("readable again", world());
+});
+
+test("#3052: a short outage is read again: 502, then 200, is green", (t) => {
+  const { green, red } = onPull(t);
+  for (const [why, over, tries] of [["502", { statuses: [502] }, 2], ["twice", { statuses: [502, 503] }, 3], ["cut", { statuses: ["cut"] }, 2], ["429", { statuses: [429] }, 2],
+    ["a rate limit as 403", { statuses: [403], headers: { "x-ratelimit-remaining": "0" } }, 2]]) {
+    green(why, world(over));
+    assert.equal(requests().length, tries, why);
+  }
+  // GitHub asks for a longer wait than the run has.
+  red("retry-after beyond the budget", world({ statuses: [429], headers: { "retry-after": "120" } }), /HTTP 429, rate limit/);
+  assert.equal(requests().length, 1);
+  // The three tries belong to the run, not to one of its two reads.
+  red("across both reads", world({ issues: [issue(6)], pulls: [pull(7, "Closes #6")], statuses: [502, 200, 502, 502] }), /HTTP 502/, "Closes #5");
+  assert.equal(requests().length, 4);
+  // As shipped, the tries and the waits between them fit into 60 seconds.
+  const [, tries, budget, each, waits] = /const TRIES = (\d+), BUDGET = ([\d_]+), TRY = ([\d_]+), WAITS = \[([^\]]+)\];/.exec(SHIPPED);
+  const ms = (text) => Number(text.replaceAll("_", ""));
+  assert.deepEqual([ms(tries), ms(budget)], [3, 60_000]);
+  assert.ok(3 * ms(each) + waits.split(",").map(ms).reduce((a, b) => a + b) <= 60_000);
+  assert.notEqual(RULE, SHIPPED, "the tests shorten the waits");
+});
+
+test("#3052: ISSUE_CHECK=off switches the issue question off and leaves the target question on", (t) => {
+  const f = fixture(t);
+  f.merge(code());
+  const run = (value) => { serve(world({ pulls: [pull(7, "")] })); return f.step(pullEvent(""), { ISSUE_CHECK: value }); };
+  const off = run("off");
+  assert.equal(off.status, 0, off.log);
+  assert.match(off.log, /::notice::The repository variable ISSUE_CHECK is off/);
+  assert.equal(off.log.match(/Approved target of #7/g).length, 1, "the step's look at the rule does not run it");
+  assert.equal(requests().length, 0);
+  for (const value of ["", "on", "false"]) assert.equal(run(value).status, 1, value);
+  f.merge({ [ADR]: "new\n", ...code() });
+  const mixed = run("off");
+  assert.equal(mixed.status, 1);
+  assert.match(mixed.log, /changes the approved target/);
+});
+
+test("#3052: ISSUE_CHECK=off also covers a rule that does not load", (t) => {
+  for (const [why, rule] of [["a syntax error", "const = ;\n"], ["a missing export", 'import { nothing } from "node:fs";\n'], ["a throw at the top", 'throw new Error("broken rule");\n']]) {
+    const f = fixture(t, { rule });
+    const base = f.git("rev-parse", "main");
+    f.git("update-ref", "refs/remotes/origin/main", base);
+    f.merge(code());
+    for (const event of [pullEvent(), { merge_group: { base_sha: base } }]) {
+      const off = f.step(event, { ISSUE_CHECK: "off" });
+      assert.equal(off.status, 0, `${why}: ${off.log}`);
+      assert.match(off.log, /::warning title=approved target \(#3052\)::ISSUE_CHECK is off and the rule does not load/, why);
+      for (const value of ["", "on"]) assert.notEqual(f.step(event, { ISSUE_CHECK: value }).status, 0, `${why}, switch "${value}"`);
+    }
+  }
+});
+
+// ---- pull requests of this repository's own workflows ----
+
+// The bodies as their generators write them.
+const PIN = /gh pr create --head "\$b" .* --body "([^"]+)"/.exec(read(".github/workflows/codexbar-pin.yml"))?.[1].replaceAll("$V", "0.40.0");
+const SHA = "a".repeat(40);
+const GENERATED = [
+  { ref: "data/sync-0.27.24-51789194923", bot: true, body: summary({ version: "0.27.24", previous: "0.27.10", changes: [{ name: "a.json", what: "2 values changed" }] }) },
+  { ref: "deps/codexbar-v0.40.0", bot: true, body: PIN },
+  { ref: REVERT_BRANCH(12, SHA), bot: false, body: revertBody({ plan: { pr: 12, sha: SHA, red: SHA, green: SHA, run: 1, attempt: 2, legs: [] }, pull: { body: "Closes #5" }, incidentUrl: `https://github.com/${REPO}/issues/9`, why: "only merge", repo: REPO }) },
+];
+
+test("#3052: the three generated pull requests pass without an issue; the same body on another branch is red", (t) => {
+  const f = fixture(t);
+  const mixed = { [ADR]: "new\n", ...code() };
+  for (const { body, ...head } of GENERATED) {
+    assert.ok(body?.length > 100, head.ref);
+    const run = (from, changes = code()) => {
+      f.merge(changes, {}, { from: `${from.own === false ? "someone" : "modelplan"}/${from.ref}` });
+      serve(world({ pulls: [pull(7, body, "OPEN", from)] }));
+      const base = f.git("rev-parse", "HEAD^1");
+      f.git("update-ref", "refs/remotes/origin/main", base);
+      return [f.step(pullEvent(body, from)), f.step({ merge_group: { base_sha: base } })];
+    };
+    for (const { status, log } of [...run(head), ...run(head, mixed)]) {
+      assert.equal(status, 0, `${head.ref}: ${log}`);
+      assert.match(log, /not asked, opened by a workflow of this repository/);
+    }
+    for (const other of [{ ...head, ref: "claude/work" }, { ...head, ref: `x/${head.ref}` }, { ...head, own: false }, ...(head.bot ? [{ ...head, bot: false }] : [])]) {
+      for (const { status, log } of run(other)) {
+        assert.equal(status, 1, `${JSON.stringify(other)}: ${log}`);
+        assert.match(log, /names no issue/);
+      }
+      for (const { log } of run(other, mixed)) assert.match(log, /changes the approved target/);
+    }
+  }
+  assert.equal(isExempt({ ref: "claude/work", own: true, bot: true }), false);
+});
+
+test("#3052: the workflows still open their pull requests from the exempt branches", () => {
+  assert.match(read(".github/workflows/data-sync.yml"), /branch="data\/sync-\$version-\$GITHUB_RUN_ID"/);
+  assert.match(read(".github/workflows/codexbar-pin.yml"), /b="deps\/codexbar-v\$V"/);
+  assert.equal(isExempt({ ref: REVERT_BRANCH(12, SHA), own: true }), true);
+});
+
+test("#3052: the current body counts, not the event's, and a closed pull request is not asked", (t) => {
+  const { green, red } = onPull(t);
+  red("the issue was taken out since", world({ pulls: [pull(7, "Refs #5")] }), /names no issue/, "Closes #5");
+  green("another issue since", world({ issues: [issue(6)], pulls: [pull(7, "Closes #6")] }), "Closes #5");
+  assert.equal(requests().length, 2, "a body with a number nobody gave costs the one second read");
+  assert.match(green("landed", world({ issues: [issue(5, { state: "CLOSED" })], pulls: [pull(7, "Closes #5", "MERGED")] })), /not asked/);
+});
+
+test("#3052: both questions are answered in one run", (t) => {
+  const f = fixture(t);
+  f.merge({ [ADR]: "new\n", ...code() });
+  serve(world({ issues: [issue(5, { state: "CLOSED", body: "" })] }));
+  const { status, log } = f.step(pullEvent());
+  assert.equal(status, 1);
+  assert.equal(log.match(/::error/g).length, 3, log);
+});
+
+// ---- the merge group ----
+
+// Two queued pull requests: #7 for issue 5, then #8 for issue 6, on top of main.
+function queued(t, { first = code(), second = { "cli/b.go": "b\n" } } = {}) {
+  const f = fixture(t);
+  const main = f.git("rev-parse", "main");
+  f.git("update-ref", "refs/remotes/origin/main", main);
+  const lower = f.merge(first, {}, { number: 7 });
+  f.git("branch", "-f", "lower", lower);
+  f.merge(second, {}, { number: 8, onto: "lower" });
+  const run = (state, base = main) => { serve(state); return f.step({ merge_group: { base_sha: base, head_ref: "refs/heads/gh-readonly-queue/main/pr-8-0" } }); };
+  return { ...f, main, lower, run };
+}
+const pair = (over = {}) => world({ issues: [issue(5), issue(6)], pulls: [pull(7, "Closes #5"), pull(8, "Closes #6")], ...over });
+
+test("#3052: an issue edited while the unchanged head waits in the queue turns its merge group red", (t) => {
+  const { run } = queued(t);
+  assert.equal(run(pair()).status, 0, "green when it entered the queue");
+  for (const [why, edited, message] of [
+    ["closed", issue(5, { state: "CLOSED" }), /Pull request #7: Issue #5 is closed/],
+    ["done-when removed", issue(5, { body: "Text." }), /Pull request #7: Issue #5 has no done-when/],
+    ["blocker reopened", issue(5, { blockers: [{ number: 9, state: "OPEN" }] }), /Pull request #7: Issue #5 has an open blocker \(#9\)/],
+    ["put off", issue(5, { milestone: { title: "Later", state: "OPEN" } }), /Pull request #7: Issue #5 sits in "Later"/],
+  ]) {
+    const { status, log } = run(pair({ issues: [edited, issue(6)] }));
+    assert.equal(status, 1, `${why}: ${log}`);
+    assert.match(log, message, why);
+    assert.match(log, /Issue of #8: open, in an open milestone/, "the other pull request is judged too");
+  }
+  assert.equal(run(pair()).status, 0, "repaired without a new head");
+});
+
+test("#3052: a merge group reads all its pull requests in one request when the commits name the issues", (t) => {
+  const f = queued(t);
+  f.git("commit", "-q", "--amend", "-m", "Merge pull request #8 from modelplan/claude/b\n\nIssue #6: title (after #5)");
+  assert.equal(f.run(pair()).status, 0);
+  assert.equal(requests().length, 1);
+  assert.equal(requests()[0].token, "Bearer t");
+  // Nobody named them: the bodies come first, then every issue at once.
+  const g = queued(t);
+  assert.equal(g.run(pair()).status, 0);
+  assert.equal(requests().length, 2);
+});
+
+test("#3052: a merge group is judged one pull request at a time, by main's rule", (t) => {
+  const target = { [ADR]: "new\n" };
+  assert.equal(queued(t, { first: target }).run(pair()).status, 0, "a target and product code in two pull requests do not mix");
+  const mixed = queued(t, { first: { ...target, ...code() } }).run(pair());
+  assert.equal(mixed.status, 1);
+  assert.match(mixed.log, /Pull request #7 changes the approved target/);
+  assert.match(mixed.log, /Approved target of #8: 0 target/);
+  const rewritten = queued(t, { first: { "scripts/approved-target.mjs": "process.exit(0);\n" }, second: { ...target, ...code() } }).run(pair());
+  assert.match(rewritten.log, /Pull request #8 changes the approved target/);
+  // #7 landed meanwhile and closed its issue; #8 is still judged.
+  const f = queued(t);
+  const landed = pair({ issues: [issue(5, { state: "CLOSED" }), issue(6)], pulls: [pull(7, "Closes #5", "MERGED"), pull(8, "Closes #6")] });
+  assert.equal(f.run(landed).status, 0);
+  // A commit that is not one pull request's merge cannot be judged.
+  f.git("commit", "-q", "--allow-empty", "-m", "Merge pull request #9 from modelplan/claude/b");
+  assert.notEqual(f.run(pair()).status, 0);
+});
+
+test("#3052: a merge group judges base_sha..HEAD, not the entries before it", (t) => {
+  const f = queued(t, { first: { [ADR]: "new\n", ...code() } });
+  const bad = pair({ pulls: [pull(7, ""), pull(8, "Closes #6")] });
+  const { status, log } = f.run(bad, f.lower);
+  assert.equal(status, 0, log);
+  assert.doesNotMatch(log, /#7/);
+  assert.ok(requests().every(({ query }) => !query.includes("p7:")), "the entry before it is not read");
+  assert.equal(f.run(bad, f.main).status, 1, "in one group with it, it is judged");
+});
+
+test("#3052: a lasting outage lets a merge group pass with a warning, and only a failed read does", (t) => {
+  const f = queued(t);
+  for (const over of [{ status: 502 }, { status: "cut" }, { status: 429 }]) {
+    const { status, log } = f.run(pair(over));
+    assert.equal(status, 0, log);
+    assert.match(log, /::warning title=issue of a pull request \(#3052\)::The issue could not be read from GitHub \(.*\), so this merge group is not asked/);
+    assert.doesNotMatch(log, /::error/);
+    assert.equal(requests().length, 3);
+  }
+  // What was read stays judged when only the second read fails.
+  const half = f.run(pair({ pulls: [pull(7, ""), pull(8, "Closes #6")], statuses: [200, 502, 502, 502] }));
+  assert.equal(half.status, 1, half.log);
+  assert.match(half.log, /::error [^\n]*Pull request #7: The body names no issue/);
+  assert.match(half.log, /::warning /);
+  // The target question needs no GitHub.
+  const mixed = queued(t, { second: { [ADR]: "new\n", ...code(PRODUCT[1]) } }).run(pair({ status: 502 }));
+  assert.equal(mixed.status, 1);
+  assert.match(mixed.log, /Pull request #8 changes the approved target/);
+  // A fault of the rule is no failed read.
+  const event = f.step({ merge_group: { base_sha: "HEAD" } });
+  assert.notEqual(event.status, 0, event.log);
+});
+
+// An error GitHub gives inside one issue, as for a blocker it may not show.
+const refused = (n) => ({ type: "FORBIDDEN", path: ["repository", `i${n}`, "blockedBy", "nodes", 0] });
+const REFUSED = /could not be read from GitHub \(GraphQL error FORBIDDEN\)/;
+
+test("#3052: an error on an issue that is only mentioned costs no other issue its question", (t) => {
+  const f = queued(t);
+  f.git("commit", "-q", "--amend", "-m", "Merge pull request #8 from modelplan/claude/b\n\nIssue #6 (see #9, after #5)");
+  const mentioned = (five) => pair({ issues: [issue(5, five), issue(6), issue(9)], errors: [refused(9)] });
+  const green = f.run(mentioned());
+  assert.equal(green.status, 0, green.log);
+  assert.doesNotMatch(green.log, /::warning/);
+  assert.match(green.log, /Issue of #7: open/);
+  assert.match(green.log, /Issue of #8: open/);
+  const red = f.run(mentioned({ state: "CLOSED" }));
+  assert.equal(red.status, 1, red.log);
+  assert.match(red.log, /::error [^\n]*Pull request #7: Issue #5 is closed/);
+  // On a pull request: the event's body named #9, the current one names #5.
+  const g = onPull(t);
+  g.green("the event's old issue", world({ issues: [issue(5), issue(9)], errors: [refused(9)] }), "Closes #9");
+});
+
+test("#3052: an error on the issue a body names is a failed read of that issue", (t) => {
+  const f = queued(t);
+  const passed = f.run(pair({ errors: [refused(5)] }));
+  assert.equal(passed.status, 0, passed.log);
+  assert.match(passed.log, /::warning [^\n]*GraphQL error FORBIDDEN/);
+  assert.doesNotMatch(passed.log, /Issue of #7/);
+  // The other pull request of the group is still asked.
+  const other = f.run(pair({ issues: [issue(5), issue(6, { state: "CLOSED" })], errors: [refused(5)] }));
+  assert.equal(other.status, 1, other.log);
+  assert.match(other.log, /::warning [^\n]*GraphQL error FORBIDDEN/);
+  assert.match(other.log, /::error [^\n]*Pull request #8: Issue #6 is closed/);
+  const { red } = onPull(t);
+  red("named by event and body", world({ errors: [refused(5)] }), REFUSED);
+  assert.equal(requests().length, 1);
+  red("named since the event", world({ errors: [refused(5)] }), REFUSED, "Closes #9");
+  assert.equal(requests().length, 2);
+  // An error on a pull request, or on nothing in particular, still fails the whole read.
+  for (const error of [{ type: "FORBIDDEN", path: ["repository", "p7", "author"] }, { type: "FORBIDDEN" }]) red(JSON.stringify(error), world({ errors: [error] }), REFUSED);
+});
+
+test("#3052: the start of work asks the same questions of an issue", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "approved-target-start-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, "rule.mjs"), RULE);
+  const start = (state, ...args) => {
+    serve(state);
+    const run = spawnSync(process.execPath, [join(dir, "rule.mjs"), ...args], { encoding: "utf8",
+      env: { PATH: process.env.PATH, GH_TOKEN: "t", GITHUB_REPOSITORY: REPO, GITHUB_GRAPHQL_URL: `http://127.0.0.1:${github.port}/graphql` } });
+    return { status: run.status, log: `${run.stdout}${run.stderr}` };
+  };
+  const good = start(world(), "--issue", "5");
+  assert.equal(good.status, 0, good.log);
+  assert.match(good.log, /Issue #5: work may start/);
+  const bad = start(world({ issues: [issue(5, { state: "CLOSED", body: "", milestone: null, blockers: [{ number: 6, state: "OPEN" }] })] }), "--issue", "5");
+  assert.equal(bad.status, 1);
+  assert.equal(bad.log.match(/::error/g).length, 4, bad.log);
+  assert.equal(start(world({ status: 500 }), "--issue", "5").status, 1);
+  // An error on the issue is a failed read, also when it takes the whole node: not "is not an issue".
+  for (const state of [world({ errors: [refused(5)] }), world({ issues: [], errors: [{ type: "FORBIDDEN", path: ["repository", "i5"] }] })]) {
+    const run = start(state, "--issue", "5");
+    assert.equal(run.status, 1, run.log);
+    assert.match(run.log, REFUSED);
+    assert.doesNotMatch(run.log, /is not an issue/);
+  }
+  for (const args of [["--issue"], ["--issue", "x"], ["--isue", "5"]]) assert.notEqual(start(world(), ...args).status, 0, args.join(" "));
+});
+
+test("#3052: only an own issue counts as named", () => {
+  assert.deepEqual(ownIssues("Closes #5. Part of #6: x\nCloses #50", REPO), [5, 50, 6]);
+  assert.deepEqual(ownIssues("Closes xmodelplan/modelplan#5, closes #5x", REPO), []);
+  assert.deepEqual(ownIssues(null, REPO), []);
 });
 
 test("#3052: what counts as target and as product code", () => {
@@ -253,7 +689,7 @@ test("#3052: what counts as target and as product code", () => {
     assert.equal(isTarget(path), false, path);
   // What ships or drives the build of the app.
   for (const path of ["cli/internal/quota/routes.registry.json", "clients/swift/W/Sources/A.swift", "desktop/cockpit/web/cockpit.css",
-    "desktop/shared/te/params/params.json", "desktop/official-visuals/theme.css", "desktop/native/tools/package-neutral.sh",
+    "desktop/shared/te/params/generate.mjs", "desktop/official-visuals/theme.css", "desktop/native/tools/package-neutral.sh",
     "desktop/native/update/notes/1.0.0.en.md", "desktop/official-visuals/LICENSE.md", "desktop/official-visuals/cockpit/hull/SOURCES.md",
     "desktop/third-party/fonts/README.md", "desktop/official-visuals/runtime/README.md", "desktop/native/A/Sources/A/Resources/README.md",
     "desktop/native/A/Sources/A/Resources/NOTICE.md", "cli/THIRD-PARTY-NOTICES.md", "desktop/native/ModelPlanAppIntegration/MENU_BAR.md",
@@ -285,7 +721,7 @@ test("#3052: every committed state table may drop one of its marks", () => {
 });
 
 test("#3052: a pull request of targets alone starts no Mac job, capture or design round", (t) => {
-  // desktop.yml is the one pull request workflow whose Mac jobs a target can reach: its own scope step decides.
+  // desktop.yml: its own scope step decides.
   const desktop = read(".github/workflows/desktop.yml");
   const block = desktop.slice(desktop.indexOf("\n  pr-scope:\n"));
   const script = /run: \|\n((?: {10}.*\n|\n)+)/.exec(block.slice(block.indexOf("- id: scope")))[1].replace(/^ {10}/gm, "");
@@ -313,15 +749,19 @@ test("#3052: a pull request of targets alone starts no Mac job, capture or desig
   assert.equal(mac(TARGETS), "mac=false");
   assert.equal(mac([PICTURE]), "mac=false");
   assert.equal(mac([PICTURE, "desktop/official-visuals/theme.css"]), "mac=true", "other visuals still do");
-  // Native captures and compiles start on desktop/native/** alone.
-  for (const name of ["design-captures", "mac-compile-trigger"]) {
-    // Only the parsed entries count: a comment may name any path.
-    const { doc, unavailable } = parseWorkflowYaml(read(`.github/workflows/${name}.yml`));
-    assert.ok(!unavailable, "PyYAML is needed to read the triggers: python3 -m pip install pyyaml");
-    const paths = doc?.on?.pull_request?.paths;
-    assert.ok(Array.isArray(paths) && paths.length, `${name}: pull_request paths list`);
-    for (const path of paths) assert.doesNotMatch(path, /desktop\/(\*\*|official-visuals|tests)|docs\//, name);
+  // #3032: the pull request Mac job (compile, tests, captures) starts on every pull request and decides for itself, so
+  // its decision is read here, not the paths list of a trigger.
+  const registry = JSON.parse(read("desktop/native/tools/ci/design-capture-registry.json"));
+  const job = (paths, over = {}) => decide({ pr: { draft: false, labels: [], body: "", ...over }, paths, registry, event: "pull_request" });
+  for (const paths of [TARGETS, ...TARGETS.map((path) => [path])]) {
+    for (const over of [{}, { labels: [{ name: "pictures" }] }, { draft: true, labels: [{ name: "pictures" }] }]) {
+      const { mac: started, captures } = job(paths, over);
+      assert.deepEqual({ started, captures }, { started: false, captures: false }, paths.join());
+    }
+    assert.equal(needsCompile(paths), false, `${paths.join()}: the merge gate waits for no mac-compile`);
   }
+  assert.equal(job([TABLE, "desktop/native/A/Sources/A/A.swift"]).mac, true, "beside product code a table is one more input");
+  assert.equal(needsCompile([TABLE, "desktop/official-visuals/theme.css"]), true);
   const design = parseDesignConf(read("scripts/merge-gates/design-paths.conf"));
   assert.deepEqual(designTouch(TARGETS.map((filename) => ({ filename, status: "modified" })), design), { touching: false, surfaces: [] });
 });

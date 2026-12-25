@@ -106,6 +106,12 @@ type readerAdapter interface {
 // authorised for the one selected route, never for the vendor as a whole.
 type routeSelector interface{ SelectedRoute(Paths) string }
 
+// accountCollector is implemented by an adapter that owns its account snapshot, lock and read budget
+// instead of sharing the native cache: its Read returns nil and it has no nativeReaders entry.
+type accountCollector interface {
+	CollectAccount(context.Context, Paths, time.Time) error
+}
+
 type adapterTarget struct {
 	profiles []ReaderProfile
 	runtime  string
@@ -125,11 +131,17 @@ func registerReaderAdapter(adapter readerAdapter) {
 	if readerAdapters[vendor] != nil {
 		panic("duplicate reader adapter")
 	}
+	reader := adapter.Read()
+	if _, collects := adapter.(accountCollector); collects == (reader != nil) {
+		panic("reader adapter needs one collector")
+	}
 	if err := providers.Register(adapter); err != nil {
 		panic("invalid reader adapter routes: " + err.Error())
 	}
 	readerAdapters[vendor] = adapter
-	nativeReaders[vendor] = adapter.Read()
+	if reader != nil {
+		nativeReaders[vendor] = reader
+	}
 }
 
 // nativeReaders: the registry. A provider without one stays on CodexBar.
@@ -321,14 +333,7 @@ func NativeDue(p Paths, now time.Time) bool {
 		}
 	}
 	for _, x := range on {
-		if x.Provider == "zai" {
-			next, _, err := zaiRefreshDeadlines(p, by[x.Provider])
-			if err == nil && !now.Before(next) {
-				return true
-			}
-			continue
-		}
-		if legacyNativeDue(p.Cache, x.Provider, by[x.Provider], now) || antigravityRetryFor(p, x.Provider) {
+		if d, err := legacyRefreshDeadlines(p, x.Provider, by[x.Provider]); err == nil && !now.Before(d.auto) {
 			return true
 		}
 	}
@@ -401,7 +406,10 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		home, _ := os.UserHomeDir()
 		_, mode := consent.Current()
 		file := ZCodeProviderConfig(home)
-		if _, err := os.Lstat(file); err == nil && home != "" && !loadZaiRefusedKeys(p.Cache).providerFile(file) && state.AllowsScope(consent.ScopeZaiAccountUsageAPIKey, mode) &&
+		// #2986: only a provider file that may be the route is scanned: beside another chosen source (a refused
+		// Claude Code or environment key) it is never opened, and the sign-in would otherwise never be read.
+		_, eligible := defaultZCodeGrantBeside(home, state, mode, glmSourceConfigured(p), zaiRefusedPastedBesideDefault(p, state))
+		if eligible && !loadZaiRefusedKeys(p.Cache).providerFile(file) &&
 			zcodeProviderFileKeylessKept(p.Cache, file, func(write func() error) error { return consent.Publish(state.Fence(), write) }) == zcodeProviderKeyed {
 			noteZaiDispatchDeferred(ctx, p, "zai", now)
 			blackboxSkip(ctx, p.Cache, "zai", "saved-login", "route_moved")
@@ -611,26 +619,12 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			roundCtx, bb = blackbox.Begin(ctx, p.Cache, x.Provider, blackboxTrigger(ctx))
 			bb.Route(route)
 		}
-		retry := x.Provider == "antigravity" && antigravityRetryDue(p)
-		due := retry || n.budgetDue(p.Cache, now) && legacyNativeDue(p.Cache, x.Provider, previous[x.Provider], now)
-		if x.Provider == "zai" {
-			auto, manual, err := zaiRefreshDeadlines(p, previous[x.Provider])
-			if err != nil && !diagnostic {
-				return err
-			}
-			if IsManualRefresh(ctx) {
-				auto = manual
-			}
-			due = err == nil && !now.Before(auto)
+		retry := antigravityRetryFor(p, x.Provider)
+		deadlines, err := legacyRefreshDeadlines(p, x.Provider, previous[x.Provider])
+		if err != nil && !diagnostic && (x.Provider == zaiVendor || IsManualRefresh(ctx)) {
+			return err
 		}
-		runtimeBudget := x.Provider == "kiro" || x.Provider == "copilot" || x.Provider == "antigravity"
-		if runtimeBudget && IsManualRefresh(ctx) && !retry {
-			_, at, err := runtimeRefreshDeadlines(p, x.Provider, previous[x.Provider])
-			if err != nil {
-				return err
-			}
-			due = n.budgetDue(p.Cache, now) && !now.Before(at)
-		}
+		due := err == nil && !now.Before(deadlines.next(IsManualRefresh(ctx))) && (retry || n.budgetDue(p.Cache, now))
 		// #3001: a tool never read pauses after five failed reads; a moved ZCode route is a new sign-in.
 		keepPastReading(p.Cache, x.Provider)
 		if !retry && !diagnostic && !askedByUser(ctx) && !newZCodeRoute(p, x.Provider, now) && !zaiTakeoverDue(p, x.Provider) && FirstReadPaused(p, x.Provider) {
@@ -662,16 +656,11 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		lease := leaseReading(p.Cache, x.Provider, now)
 		var reserveErr error
 		openCodeGo := x.Provider == "opencodego"
-		trackAttempt := x.Provider == "zai" || openCodeGo || runtimeBudget || n.BudgetPath != nil
-		if trackAttempt {
-			route := ""
-			if x.Provider == "zai" {
-				route = zaiSelectedSource(p)
-			}
-			attemptCtx, reserveErr = startReaderAttempt(roundCtx, p.Cache, x.Provider, route, now, now.Add(reserve))
-		} else {
-			reserveErr = reserveReaderAttempt(p.Cache, x.Provider, now.Add(reserve))
+		route := ""
+		if x.Provider == "zai" {
+			route = zaiSelectedSource(p)
 		}
+		attemptCtx, reserveErr = startReaderAttempt(roundCtx, p.Cache, x.Provider, route, now, now.Add(reserve))
 		if reserveErr != nil {
 			noteZaiDispatchDeferred(ctx, p, x.Provider, now)
 			bb.Skip("busy")
@@ -686,6 +675,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			continue
 		}
 		lease.hold()
+		currentReaderAttempt(attemptCtx).ownGate = deadlines.unrecorded
 		attemptCtx, sent := trackReadingDispatch(attemptCtx)
 		reading := &roundReading{provider: x.Provider, lease: lease, sent: sent}
 		readings = append(readings, reading)
@@ -867,7 +857,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		if x.Provider == "copilot" {
 			e.Source = "runtime"
 		}
-		if hasManual && (x.Provider == "zai" || n.Balance != nil) {
+		if hasManual {
 			e.ManualKeyGeneration = generations[x.Provider]
 		}
 		if x.Provider == "zai" && !loginRoute && !IdentityOff() {
@@ -934,28 +924,29 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				next = now.Add(zaiEmptyRetry) // b10-owner-146
 			} else if at, ok := zaiConfiguredRetryAt(p, x.Provider, hasManual, e.ErrorCode, now); ok {
 				next = at
+			} else if at, ok := typedRetryAt(p.Cache, x.Provider, now); ok {
+				next = at
 			}
 			if x.Provider == "antigravity" && e.ErrorCode == "runtime_missing" {
 				next = now.Add(antigravityRecheck) // not running is not a failure
 			}
 		}
+		// The reader-attempt file keeps the wait; a shared budget (Kimi) keeps only the floor and any
+		// Retry-After (#911), so that a signal or a requested refresh can end the wait (#3219).
+		budgetNext := now.Add(readerFloor)
 		if attempt := currentReaderAttempt(attemptCtx); n.BudgetPath != nil && attempt != nil {
 			next = laterRefreshTime(next, attempt.serverUntil)
+			budgetNext = laterRefreshTime(budgetNext, attempt.serverUntil)
 		}
-		if err := lease.budget.finish(next); err != nil {
+		if err := lease.budget.finish(budgetNext); err != nil {
 			return err
 		}
-		var finishErr error
 		if openCodeGo {
 			// Legacy scheduling gates on NextAttemptAt. Include the server hold
 			// even if the reading itself is dropped before publication.
 			next = laterRefreshTime(next, currentReaderAttempt(attemptCtx).serverUntil)
 		}
-		if trackAttempt {
-			finishErr = finishReaderAttempt(attemptCtx, p.Cache, x.Provider, e.ErrorCode, next)
-		} else {
-			finishErr = reserveReaderAttempt(p.Cache, x.Provider, next)
-		}
+		finishErr := finishReaderAttempt(attemptCtx, p.Cache, x.Provider, e.ErrorCode, next)
 		lease.hold()
 		if finishErr != nil {
 			if !diagnostic && x.Provider != "zai" {
@@ -1219,7 +1210,11 @@ func applyNative(r *Report, p Paths, now time.Time) {
 		r.ZaiSubscriptionEstablished = !pending && len(zaiMembership(p.Cache, s, admission.State())) != 0
 	}
 	if r.ZaiSubscriptionEstablished {
-		r.Established = map[string]rows.Established{"zai": {SubscriptionRef: zaiEstablishedRef(p, s, now)}}
+		established := rows.Established{}
+		if ref := zaiEstablishedRef(p, s, now); ref != nil {
+			established.SubscriptionRefs = []string{*ref}
+		}
+		r.Established = map[string]rows.Established{"zai": established}
 	}
 	by := map[string]codexbarEntry{}
 	if s != nil {
@@ -1289,7 +1284,8 @@ func applyNative(r *Report, p Paths, now time.Time) {
 				Windows: append([]Window(nil), e.Windows...), Via: "native", Subscription: e.binding("api-key"),
 				ReportedModels: e.ReportedModels, RevisionWindows: revisionWindows, retained: true, Credits: bal, sourceDetail: nativeSourceDetail(x.Provider, e)}
 			r.Accounts = append(r.Accounts, account)
-		case !now.Before(e.ObservedAt.Add(nativeKeep)) && len(e.Windows) == 0 || e.ObservedAt.After(now.Add(5*time.Minute)):
+		case !now.Before(e.ObservedAt.Add(nativeKeep)) && len(e.Windows) == 0 && (e.Status == "ok" || e.ErrorCode == "") || e.ObservedAt.After(now.Add(5*time.Minute)):
+			// A failed read keeps its own cause however old the reading before it is: the cause decides the place (D943).
 			st.Status, st.Reason = "stale", quotaKeepReason()
 		case (e.Status == toolcli.RuntimeMissing || strings.HasPrefix(e.Error, toolcli.RuntimeMissing+":")) && (!stabilityReader(x.Provider) || len(e.Windows) == 0):
 			st.Status, st.Reason = toolcli.RuntimeMissing, toolcli.RuntimeNextStep
@@ -1589,6 +1585,21 @@ func zaiConfiguredRetryAt(p Paths, provider string, pasted bool, code string, no
 // pastedKeyReading: e was read with the pasted key that is saved for provider now.
 func pastedKeyReading(cache, provider string, e codexbarEntry) bool {
 	return e.ManualKeyGeneration != 0 && e.ManualKeyGeneration == manualKeyGenerations(cache)[provider]
+}
+
+// typedRetryAt is the failure wait the runtime reader's own state recorded for the read at now
+// (10, 20, 40, then 60 minutes); the shared reservation takes it instead of its fixed wait.
+func typedRetryAt(cache, provider string, now time.Time) (time.Time, bool) {
+	var attempt, next time.Time
+	switch provider {
+	case "copilot":
+		s := loadCopilotState(cache)
+		attempt, next = s.AttemptAt, s.NextAt
+	case "antigravity":
+		s := loadAntigravityState(cache)
+		attempt, next = s.AttemptAt, s.NextAt
+	}
+	return next, next.After(now) && attempt.Equal(now)
 }
 
 // glmEntryOfPastedKey: e is reference-only, or was read with the pasted GLM key saved now.
@@ -1954,14 +1965,37 @@ func zcodeGenerationRetryAt(p Paths) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	s := loadZaiConfigState(p.Cache)
+	if s.Good == nil || !zcodeGenerationMoved(p, s) {
+		return time.Time{}, false
+	}
+	return s.AttemptAt.Add(zcodeGenerationRetryFloor).UTC(), true
+}
+
+// zcodeGenerationMoved: the sign-in or key file of the configured route changed since s was read.
+func zcodeGenerationMoved(p Paths, s zaiConfigState) bool {
+	g, ok := p.ReaderAccessGrant("zai")
 	attempted := s.AttemptGeneration
 	if attempted == "" {
 		attempted = s.LoginGeneration
 	}
-	if s.Good == nil || attempted == "" || attempted == readerGenerationID(g.Generation) {
-		return time.Time{}, false
+	return ok && g.Generation != "" && attempted != "" && attempted != readerGenerationID(g.Generation)
+}
+
+// zcodeSignedInAgain: ZCode wrote its sign-in store after the failed read s records. The generation names
+// the account alone, so signing in to the same account again does not move it. Only the file's time is
+// looked at, and it decides when to read, never which reading is kept.
+func zcodeSignedInAgain(p Paths, s zaiConfigState) bool {
+	return s.ErrorCode != "" && zcodeSignedInSince(p, s.AttemptAt)
+}
+
+// zcodeSignedInSince: ZCode wrote its sign-in store after the read at last. The file is not opened.
+func zcodeSignedInSince(p Paths, last time.Time) bool {
+	g, ok := p.ReaderAccessGrant(zaiVendor)
+	if !ok || g.ConfigSource == nil || g.ConfigSource.Tool != zcodeLoginTool || last.IsZero() {
+		return false
 	}
-	return s.AttemptAt.Add(zcodeGenerationRetryFloor).UTC(), true
+	info, err := os.Lstat(filepath.Join(g.ConfigSource.SettingsPath, "credentials.json"))
+	return err == nil && info.ModTime().After(last)
 }
 
 // zaiEstablishedRef (b8-owner-61 (1)): the verified reference of GLM's last reading, when it is still

@@ -16,17 +16,18 @@ import (
 type title struct {
 	ID, EN, ZH, Vendor string
 	PastedKey          bool // the user pastes a key for this tool in Settings, and the app may keep it (P2-54)
+	NeedsApp           bool // its reader asks the running app, so a missing runtime is an app that is not open (D943)
 }
 
 var titles = []title{
-	{"claude", "Claude Code", "Claude Code", "claude", false}, {"codex", "Codex", "Codex", "openai", false},
-	{"cursor", "Cursor", "Cursor", "cursor", false}, {"copilot", "GitHub Copilot", "GitHub Copilot", "copilot", false},
-	{"gemini", "Gemini CLI", "Gemini CLI", "", false}, {"grok", "Grok Build", "Grok Build", "", false},
-	{"kimi", "Kimi Code", "Kimi Code", "kimi", false}, {"zai", "ZCode / GLM", "ZCode / GLM", "glm", true},
-	{"qwen", "Qwen", "Qwen", "", false}, {"opencodego", "OpenCode Go", "OpenCode Go", "opencode", true},
-	{"kiro", "Kiro", "Kiro", "", false}, {"amp", "Amp", "Amp", "", false}, {"droid", "Droid", "Droid", "", false},
-	{"antigravity", "Antigravity", "Antigravity", "", false}, {"minimax", "MiniMax", "MiniMax", "", false},
-	{"deepseek", "DeepSeek API", "DeepSeek API", "", true},
+	{"claude", "Claude Code", "Claude Code", "claude", false, false}, {"codex", "Codex", "Codex", "openai", false, false},
+	{"cursor", "Cursor", "Cursor", "cursor", false, false}, {"copilot", "GitHub Copilot", "GitHub Copilot", "copilot", false, false},
+	{"gemini", "Gemini CLI", "Gemini CLI", "", false, false}, {"grok", "Grok Build", "Grok Build", "", false, false},
+	{"kimi", "Kimi Code", "Kimi Code", "kimi", false, false}, {"zai", "ZCode / GLM", "ZCode / GLM", "glm", true, false},
+	{"qwen", "Qwen", "Qwen", "", false, false}, {"opencodego", "OpenCode Go", "OpenCode Go", "opencode", true, false},
+	{"kiro", "Kiro", "Kiro", "", false, false}, {"amp", "Amp", "Amp", "", false, false}, {"droid", "Droid", "Droid", "", false, false},
+	{"antigravity", "Antigravity", "Antigravity", "", false, true}, {"minimax", "MiniMax", "MiniMax", "", false, false},
+	{"deepseek", "DeepSeek API", "DeepSeek API", "", true, false},
 }
 
 // apiAccountTools are the prepaid pay-as-you-go API accounts (D543/D544): money only, no quota

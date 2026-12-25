@@ -41,8 +41,23 @@ type HistoryRow struct {
 	Day             string   `json:"day,omitempty"`
 	Model           string   `json:"model,omitempty"`
 	Reason          string   `json:"reason,omitempty"`
+	// CreditOnly: the row holds recovered credits and no token observation.
+	CreditOnly bool `json:"-"`
 	HistoryCounts
 }
+
+// merge sums one more entry into the row. A credit-only entry's placeholder
+// zero never blanks observed counts, whichever of the two comes first.
+func (r *HistoryRow) merge(c HistoryCounts, creditOnly bool) {
+	switch {
+	case creditOnly:
+	case r.CreditOnly && c.known():
+		r.CreditOnly, r.HistoryCounts = false, c
+	default:
+		r.HistoryCounts.add(c)
+	}
+}
+
 type HistoryResult struct {
 	ValidationBytes int64        `json:"validationBytes"`
 	Confidence      string       `json:"confidence"`
@@ -58,6 +73,8 @@ type HistoryResult struct {
 	Rows            []HistoryRow `json:"rows"`
 	Unallocated     []HistoryRow `json:"unallocated"`
 	BytesRead       int64        `json:"bytesRead"`
+	// OwnWait: the wait in NextAttemptAt was left by a read the engine started by itself.
+	OwnWait bool `json:"-"`
 }
 type historyStored struct {
 	diagnosticSession string
@@ -136,7 +153,24 @@ type historyGate struct {
 	SchemaVersion int `json:"schemaVersion"`
 	At, Next      time.Time
 	Failures      int
+	// Own: the engine started the latest read by itself (OwnRead). An older reader ignores the field.
+	Own bool `json:"own,omitempty"`
 }
+
+type ownReadKey struct{}
+
+// OwnRead marks a read the engine starts by itself. The wait it leaves holds the engine's next read,
+// not a read someone asks for: that one goes at once and leaves its own wait (#3191).
+func OwnRead(ctx context.Context) context.Context {
+	return context.WithValue(ctx, ownReadKey{}, true)
+}
+
+func ownRead(ctx context.Context) bool {
+	own, _ := ctx.Value(ownReadKey{}).(bool)
+	return own
+}
+
+func (gate historyGate) holds(ctx context.Context) bool { return !gate.Own || ownRead(ctx) }
 
 func (gate *historyGate) fail(now time.Time, floor time.Duration, projection bool) {
 	gate.Failures = min(gate.Failures+1, 4)
@@ -274,10 +308,19 @@ func historyCaptureAllowed(tool string, a HistoryAccess, stamp *consent.CaptureS
 // ReadHistoryCache opens ModelPlan's sanitised cache only. It does not discover
 // tools, stat their logs, read credentials, invoke commands or make requests.
 func ReadHistoryCache(cache, tool string, a HistoryAccess, now time.Time) HistoryResult {
+	return readHistoryCacheInLocation(cache, tool, a, now, time.UTC)
+}
+
+// ReadCockpitHistoryCache projects the admitted cache on local calendar days.
+func ReadCockpitHistoryCache(cache, tool string, a HistoryAccess, now time.Time) HistoryResult {
+	return readHistoryCacheInLocation(cache, tool, a, now, time.Local)
+}
+
+func readHistoryCacheInLocation(cache, tool string, a HistoryAccess, now time.Time, loc *time.Location) HistoryResult {
 	if tool == antigravityTool {
-		return ReadAntigravityCache(cache, a, now).HistoryResult
+		return readAntigravityCacheInLocation(cache, a, now, loc).HistoryResult
 	}
-	r := HistoryResult{Confidence: "exact", Tool: tool, Measurement: "local-usage", Timezone: "UTC", Beta: true, Freshness: "unknown", Rows: []HistoryRow{}, Unallocated: []HistoryRow{}}
+	r := HistoryResult{Confidence: "exact", Tool: tool, Measurement: "local-usage", Timezone: loc.String(), Beta: true, Freshness: "unknown", Rows: []HistoryRow{}, Unallocated: []HistoryRow{}}
 	if blocked := historyAdmission(tool, a); blocked != "" {
 		r.Availability = blocked
 		r.NextStep = historyNext(tool, blocked)
@@ -293,7 +336,7 @@ func ReadHistoryCache(cache, tool string, a HistoryAccess, now time.Time) Histor
 	gatePath, _ := historyGatePaths(cache, tool)
 	var gate historyGate
 	historyLoad(gatePath, &gate, 4096)
-	r.NextAttemptAt = gate.Next
+	r.NextAttemptAt, r.OwnWait = gate.Next, gate.Own
 	by := map[string]*HistoryRow{}
 	cutoff := now.AddDate(0, 0, -35)
 	emit := func(entry historyStored) {
@@ -305,18 +348,19 @@ func ReadHistoryCache(cache, tool string, a HistoryAccess, now time.Time) Histor
 		}
 		day := ""
 		if !entry.At.IsZero() {
-			day = entry.At.UTC().Format("2006-01-02")
+			day = entry.At.In(loc).Format("2006-01-02")
 			if entry.At.After(r.ObservedAt) {
 				r.ObservedAt = entry.At
 			}
 		}
 		key := day + "\x00" + entry.Model + "\x00" + entry.Reason
 		row := by[key]
+		creditOnly := entry.Copilot != nil && entry.Copilot.Kind == copilotResidual
 		if row == nil {
-			row = &HistoryRow{Day: day, Model: entry.Model, Reason: entry.Reason, HistoryCounts: entry.HistoryCounts}
+			row = &HistoryRow{Day: day, Model: entry.Model, Reason: entry.Reason, CreditOnly: creditOnly, HistoryCounts: entry.HistoryCounts}
 			by[key] = row
 		} else {
-			row.HistoryCounts.add(entry.HistoryCounts)
+			row.merge(entry.HistoryCounts, creditOnly)
 		}
 		if entry.CostUSD != nil {
 			usd := *entry.CostUSD
@@ -781,13 +825,15 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			return ReadHistoryCache(cache, tool, a, now)
 		}
 		attemptKey := cache + "/" + tool
-		if last, ok := historyAttempts.Load(attemptKey); ok && now.Sub(last.(time.Time)) < floor {
-			return ReadHistoryCache(cache, tool, a, now)
+		if gate.holds(ctx) {
+			if last, ok := historyAttempts.Load(attemptKey); ok && now.Sub(last.(time.Time)) < floor {
+				return ReadHistoryCache(cache, tool, a, now)
+			}
+			if now.Before(gate.Next) || now.Before(gate.At.Add(floor)) {
+				return ReadHistoryCache(cache, tool, a, now)
+			}
 		}
-		if now.Before(gate.Next) || now.Before(gate.At.Add(floor)) {
-			return ReadHistoryCache(cache, tool, a, now)
-		}
-		gate.At = now.UTC()
+		gate.At, gate.Own = now.UTC(), ownRead(ctx)
 		gate.Next = now.Add(floor).UTC()
 		if !historySave(gatePath, gate) {
 			return ReadHistoryCache(cache, tool, a, now)

@@ -35,6 +35,17 @@ public struct DockContentRow: Sendable {
     public let fullWindowIDs: Set<String>
     /// Windows that are one-time grants (Kiro bonus credits) and when they lapse. An expiry is worded as one and is never a reset.
     public var expiryTimes: [String: Date] = [:]
+    /// D507: windows the reading itself marks "may run over", kept readings included.
+    var mayRunOverWindowIDs: Set<String> = []
+    /// Windows the engine's current forecast says reach their reset (a safe pace and no run-out moment).
+    var lastingWindowIDs: Set<String> = []
+    /// #2088: an API account pays as it goes; `paidToday` is today's spend at list price when the history has it.
+    var payAsYouGo = false
+    var paidToday: String?
+    /// #2971: a pay-as-you-go wallet's balance as last read, kept through a failed read.
+    var walletAmount: String?
+    /// #2392: the confirmed refill of the shown window, as the engine reports it.
+    var widgetRefill: TEWidgetRefillFact?
     /// D466: this subscription's published peak windows (empty when the producer sends none); `hasPeakRules` is whether it
     /// has peak rules at all, so "now off-peak" can be said.
     public var peaks: [DockPeakWindow] = []
@@ -168,7 +179,7 @@ public struct DockContentRow: Sendable {
         switch cardReadingState {
         case .ok: return ""
         case .loading: return english ? "Reading" : "读取中"
-        case .stale: return (english ? "Stale · " : "过期 · ") + age
+        case .stale: return age
         case .errorLastGood: return english ? "Read failed · showing " + age : "读取失败 · 保留 " + age + "的读数"
         case .error: return reason.isEmpty ? (english ? "Read failed · no reading" : "读取失败 · 无可用读数") : reason
         }
@@ -182,8 +193,9 @@ public struct DockContentRow: Sendable {
             let seconds = expiry.timeIntervalSince(now)
             if seconds.isFinite, seconds < Double(Int.max) {
                 if seconds <= 0 { expiryText = english ? "expired" : "已到期" }
-                else if usesTETime && !english {
-                    expiryText = TEWidgetTime.after(until: expiry, now: now, chinese: true).map { $0 + "到期" } ?? ""
+                else if usesTETime {
+                    expiryText = TEWidgetTime.duration(until: expiry, now: now, chinese: !english)
+                        .map { english ? "expires in " + $0 : $0 + "后到期" } ?? ""
                 }
                 else {
                     let duration = Self.expiryDuration(Int(ceil(seconds / 60)))
@@ -199,8 +211,14 @@ public struct DockContentRow: Sendable {
         // Master spec §5.1 / C7 (D474): within 48 h the expiry clause is amber (the row tone colours only the clause, which
         // leads the detail); never a dot, never the ring.
         let soon = count != nil && ReserveExpiry.soon(resetCountExpiry, now: now)
-        let reserve = DockCardRow(id: "reserve", kind: .reserve, label: english ? "Reserve" : "储备",
-            value: Self.reserveText(resets: count?.value, credits: credits?.value, creditsClass: credits?.hint ?? "", creditsLabel: credits?.label ?? "", english: english),
+        let label = english ? "Reserve" : "储备"
+        var value = Self.reserveText(resets: count?.value, credits: credits?.value, creditsClass: credits?.hint ?? "", creditsLabel: credits?.label ?? "", english: english)
+        // Banked resets alone read "Reserve 1 · expires in 16d 23h" on the TE card.
+        if usesTETime, credits == nil, let resets = count?.value {
+            let number = String(resets.drop { $0 == "↺" })
+            value = number.isEmpty ? "--" : english ? number : number + " 次"
+        }
+        let reserve = DockCardRow(id: "reserve", kind: .reserve, label: label, value: value,
             detail: notes.joined(separator: " · "), tone: soon ? .warning : .unknown)
         var placed = false
         return additionalRows.flatMap { row -> [DockCardRow] in
@@ -308,7 +326,7 @@ enum CommunityUnboundDockRows {
             }
             // D87 slice 4: the shared table names the cause and its one action; no lumped line.
             func causeResult(_ code: String?) -> (String, String)? {
-                guard let code, let entry = ReaderCauseTable.entry(code: code, tool: provider, toolName: title(provider, language)) else { return nil }
+                guard let code, let entry = ReaderCauseTable.entry(code: ReaderCauseTable.outsideSettings(code), tool: provider, toolName: title(provider, language)) else { return nil }
                 return (both(entry.reason.english, entry.reason.chinese), next(both(entry.action.english, entry.action.chinese)))
             }
             if current { return (both("Local account reading", "本地账户读数"), next(both("Check connected tools in Settings", "在设置检查已连接工具"))) }

@@ -96,3 +96,64 @@ func TestPausedToolPublishesTheNeverReadRow(t *testing.T) {
 	}
 	t.Fatal("no Kiro row")
 }
+
+// The line of a paused tool names how its last real read ended: five failed reads, then the row the
+// app is sent.
+func TestPausedToolRowNamesTheLastFailedRead(t *testing.T) {
+	testenv.IsolateHome(t)
+	t.Setenv("MODELPLAN_READERS", "")
+	if _, err := consent.EnsureStore(consent.Path()); err != nil {
+		t.Fatal(err)
+	}
+	if err := consent.Change(consent.Path(), func(state *consent.State) error {
+		return consent.Set(state, "kiro", true, "native:kiro", quota.BackendNative, time.Now())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// A kiro-cli that answers that it is signed out.
+	bin := filepath.Join(t.TempDir(), "kiro-cli")
+	script := `#!/bin/sh
+while IFS= read -r line; do
+  case "$line" in
+    *'"method":"initialize"'*) echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}' ;;
+    *getUsage*) echo '{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"Not logged in: please run kiro-cli login"}}' ;;
+  esac
+done
+`
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MODELPLAN_KIRO", bin)
+	cache := t.TempDir()
+	paths := func(a consent.Admission) quota.Paths { return quota.ProductionPathsWithAdmission(cache, "1.0.0", a) }
+	b, err := NewSharedBackend(SharedConfig{Detect: func() detect.Report {
+		return detect.Report{Tools: []detect.Tool{{Entry: detect.Entry{ProviderID: "kiro", Preferred: "native", ReaderID: "native:kiro"}, Detected: true}}}
+	}, Paths: paths, Cleanup: func(string, bool, consent.EraseGuard) error { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := paths(consent.Capture())
+	if err := quota.SetConnection(p.ConnectionsFile, quota.QuotaSource{Provider: "kiro", Backend: quota.BackendNative, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().Add(-6 * time.Hour)
+	for range quota.FirstReadLimit {
+		at = at.Add(time.Hour)
+		_ = quota.RefreshNative(context.Background(), p, at)
+	}
+	view, err := b.Get(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range view.Projection.Rows {
+		if row.ID == "kiro" {
+			if row.Reason.Code != rows.CodeNeverRead || row.Reason.LastCause != rows.CodeNotSignedIn ||
+				row.Reason.Text.EN != "Never read successfully; automatic reading is paused. Last try: not signed in." ||
+				row.Reason.Text.ZH != "从未读取成功，已暂停自动读取。上次尝试：未登录。" {
+				t.Fatalf("row = %+v", row.Reason)
+			}
+			return
+		}
+	}
+	t.Fatal("no Kiro row")
+}

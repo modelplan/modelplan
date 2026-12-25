@@ -202,6 +202,29 @@ func TestNeverReadCodexPauses(t *testing.T) {
 	}
 }
 
+// Hooks and status commands refresh Codex through a background worker. It is nobody's request, so a
+// paused Codex stays paused for it, and a person's refresh still reads.
+func TestPausedCodexIsNotReadByTheBackgroundWorker(t *testing.T) {
+	isolateHome(t)
+	cache := t.TempDir()
+	bin := failingCodex(t)
+	at := acctNow
+	for range FirstReadLimit {
+		at = at.Add(24 * time.Hour)
+		_ = RefreshCodexAccount(context.Background(), cache, bin, at)
+	}
+	fifth := at
+	at = at.Add(24 * time.Hour)
+	RefreshAccountNow(WithScheduledRefresh(context.Background()), cache, bin, at)
+	if s := loadAccount(cache); s == nil || !s.ObservedAt.Equal(fifth) {
+		t.Fatalf("the background worker read a paused Codex: %+v", s)
+	}
+	RefreshAccountNow(context.Background(), cache, bin, at)
+	if s := loadAccount(cache); !s.ObservedAt.Equal(at) {
+		t.Fatalf("a requested read did not run: %v", s.ObservedAt)
+	}
+}
+
 // Signing in rewrites Codex's sign-in file. A paused Codex is then read once for that sign-in.
 func TestNeverReadCodexPausesUntilANewSignIn(t *testing.T) {
 	isolateHome(t)

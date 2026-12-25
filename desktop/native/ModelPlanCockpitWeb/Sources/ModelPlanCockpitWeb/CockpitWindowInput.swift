@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanShellInterface
+import ModelPlanTEShell
 
 /// W3: AppKit input and monitor lifetime. The host still decides dismissal, focus and navigation.
 @MainActor final class CockpitWindowInput {
@@ -90,7 +92,7 @@ import AppKit
 @MainActor final class CockpitPanel: NSPanel {
   override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { true }
-  private(set) var deckShadow: CockpitDeckShadowPanel?
+  private(set) var deckShadow: TEOuterShadowPanel?
   override var hasShadow: Bool {
     get { super.hasShadow }
     set { super.hasShadow = deckShadow == nil && newValue }
@@ -105,19 +107,12 @@ import AppKit
     didSet { deckShadow?.collectionBehavior = collectionBehavior.union(.ignoresCycle) }
   }
 
-  func updateDeckShadow(hull: CGRect, radius: CGFloat, detached: Bool) {
-    let hullOnScreen = convertToScreen(hull)
-    if let deckShadow {
-      deckShadow.update(hull: hullOnScreen, radius: radius, detached: detached)
-      return
-    }
-    hasShadow = false
-    let shadow = CockpitDeckShadowPanel(hull: hullOnScreen, radius: radius, detached: detached)
-    shadow.alphaValue = alphaValue
-    shadow.level = level
-    shadow.collectionBehavior = collectionBehavior.union(.ignoresCycle)
+  /// The same shadow whether the Deck hangs from the menu bar or floats: only the finish changes it.
+  func updateDeckShadow(hull: CGRect, radius: CGFloat, dark: Bool) {
+    let shadow = deckShadow ?? TEOuterShadowPanel()
     deckShadow = shadow
-    addChildWindow(shadow, ordered: .below)
+    hasShadow = false
+    shadow.place(under: self, body: convertToScreen(hull), radius: radius, cast: .window(dark: dark))
   }
 
   override func close() {
@@ -144,6 +139,8 @@ import AppKit
   }
   /// F05: Command-W while the page cannot take it; returns whether the window closed for it.
   var onCloseKey: (() -> Bool)?
+  /// #3302: Esc while the window is dragged puts it back; asked before the Deck routes the key to the page.
+  var onDragEscape: (() -> Bool)?
   var routeHardwareScroll: ((NSEvent) -> Void)?
   var routeHardwareKey: ((NSEvent) -> Bool)?
   var deckInputOwned: (() -> Bool)?
@@ -154,6 +151,7 @@ import AppKit
   }
   override func sendEvent(_ event: NSEvent) {
     if event.type == .scrollWheel { routeHardwareScroll?(event) }
+    if event.type == .keyDown, event.keyCode == 53, onDragEscape?() == true { return }
     if event.type == .keyDown || event.type == .keyUp, routeHardwareKey?(event) == true { return }
     super.sendEvent(event)
   }
@@ -191,42 +189,91 @@ import AppKit
     return CGRect(origin: out.origin, size: frameRect.size)
   }
 }
-/// The drag area of the expanded cockpit's top strip. Hovering it shows an open hand (closed while
-/// dragging). D227 (owner 2026-11-12, G3-99): it draws nothing, no grip dots, on hover or while dragging.
-@MainActor final class CockpitTitleDrag: NSView {
+/// #3302: the part of the window that moves it, as the background of a standard window without a title bar does: every
+/// place of the native Deck's metal that no key, knob, lever or screen takes. Over a page that draws its own shell it is
+/// the strip that `CockpitShellLayout` leaves free. It draws nothing and leaves the pointer an arrow.
+@MainActor final class CockpitWindowDragArea: NSView {
   enum Phase { case began, moved, ended, cancelled }
   var event: ((Phase, CGPoint) -> Void)?
   var inputOwned: (() -> Bool)?
-  /// Right-click on the strip reaches the web view's own context menu.
+  /// A right-click or Control-click on the area reaches the web view's own context menu.
   var contextMenu: ((NSEvent) -> Void)?
-  private(set) var isHovered = false
-  private(set) var isDragging = false {
-    didSet { if isDragging != oldValue { window?.invalidateCursorRects(for: self) } }
+  /// The native Deck under this view (a sibling), asked at each press what lies there. Nil: the whole frame is free.
+  weak var deck: NSView?
+  /// Asked after `.began`: the system moves the window, and only the press and the release are reported.
+  var systemMoves: (() -> Bool)?
+  /// Seams for a test, which has no real press to give to the window server.
+  var systemDrag: @MainActor (NSWindow, NSEvent) -> Void = { $0.performDrag(with: $1) }
+  var buttonHeld: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
+  private(set) var isDragging = false
+  private var bySystem = false
+  /// Where a system drag that was taken back started: the window server follows the pointer until the button is up.
+  private var putBack: CGRect?
+  private var release: Task<Void, Never>?
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard let hit = super.hitTest(point) else { return nil }
+    guard let deck, let under = deck.hitTest(point) else { return hit }
+    if under === deck { return hit }
+    // The shell takes no press itself; the ring mark beside the wordmark is a picture inside it.
+    return deck.subviews.contains { $0 is TEShellView && under.isDescendant(of: $0) } ? hit : nil
   }
-  /// What the pointer shows over the strip: an open hand, a closed hand while dragging.
-  func resetDragState() { isDragging = false }
-  var currentCursor: NSCursor { isDragging ? .closedHand : .openHand }
-  override var acceptsFirstResponder: Bool { true }
-  override func updateTrackingAreas() {
-    super.updateTrackingAreas()
-    trackingAreas.forEach(removeTrackingArea)
-    addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
-  }
-  override func resetCursorRects() { addCursorRect(bounds, cursor: currentCursor) }
-  override func mouseEntered(with event: NSEvent) { isHovered = true }
-  override func mouseExited(with event: NSEvent) { isHovered = false }
+  /// The press that brings the window forward moves it too, as on a title bar.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private func point(_ event: NSEvent) -> CGPoint { window?.convertPoint(toScreen: event.locationInWindow) ?? .zero }
+
   override func mouseDown(with event: NSEvent) {
+    if event.modifierFlags.contains(.control) { contextMenu?(event); return }
     guard inputOwned?() != true else { return }
-    window?.makeFirstResponder(self); isDragging = true; currentCursor.set(); self.event?(.began, point(event))
+    stopFollowing()
+    isDragging = true
+    self.event?(.began, point(event))
+    guard isDragging, let window, systemMoves?() == true else { return }
+    bySystem = true
+    systemDrag(window, event)
+    followSystemDrag()
   }
-  override func mouseDragged(with event: NSEvent) { self.event?(.moved, point(event)) }
-  override func mouseUp(with event: NSEvent) {
-    isDragging = false; currentCursor.set(); self.event?(.ended, point(event))
+  override func mouseDragged(with event: NSEvent) {
+    if isDragging, !bySystem { self.event?(.moved, point(event)) }
   }
+  override func mouseUp(with event: NSEvent) { finish(at: point(event)) }
   override func rightMouseDown(with event: NSEvent) { contextMenu?(event) }
-  override func cancelOperation(_ sender: Any?) { isDragging = false; event?(.cancelled, .zero) }
-  override func keyDown(with event: NSEvent) {
-    if event.keyCode == 53 { isDragging = false; self.event?(.cancelled, .zero) } else { super.keyDown(with: event) }
+
+  /// Esc while the button is held. False: no drag, so the key is not this view's.
+  func escape() -> Bool {
+    guard isDragging else { return false }
+    event?(.cancelled, .zero)
+    return true
+  }
+  /// The controller took the drag back to `frame`, or has none.
+  func stopDrag(putBack frame: CGRect?) {
+    isDragging = false
+    if bySystem { putBack = frame }
+  }
+
+  /// The window server need not send the release of its own drag, so the button is watched until it is up.
+  private func followSystemDrag() {
+    release?.cancel()
+    release = Task { @MainActor [weak self] in
+      while true {
+        try? await Task.sleep(for: .milliseconds(16))
+        guard !Task.isCancelled, let self else { return }
+        guard self.buttonHeld() else { self.finish(at: NSEvent.mouseLocation); return }
+        self.holdPutBack()
+      }
+    }
+  }
+  private func holdPutBack() {
+    if let putBack, let window, window.frame != putBack { window.setFrame(putBack, display: true) }
+  }
+  private func finish(at point: CGPoint) {
+    holdPutBack()
+    let dragging = isDragging
+    stopFollowing()
+    if dragging { event?(.ended, point) }
+  }
+  private func stopFollowing() {
+    release?.cancel(); release = nil
+    isDragging = false; bySystem = false; putBack = nil
   }
 }

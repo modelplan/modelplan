@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { teEdgeFixture } from '../../desktop/tests/cockpit/te-edge-fixture.mjs';
 import { plan } from '../design-captures-plan.mjs';
 
 const root = new URL('../../', import.meta.url);
@@ -11,6 +12,7 @@ const states = [
   'preview-max', 'compare-hover-preview', 'preview-restored', 'compare-hover',
   'compare-ring-focus', 'ring-selected', '3d', 'capped', 'compare-close',
   'long-name', 'unlisted', 'unlisted-more', 'provisional', 'recommended', 'empty-range', 'unscored-range', 'no-chart',
+  'mixed-history',
 ];
 
 test('Models capture registration covers each state exactly once for both finishes and locales', () => {
@@ -35,4 +37,21 @@ test('Models capture registration covers each state exactly once for both finish
   assert.match(harness, /func testHostedDesignCaptureModels2525\(\)/);
   const captured = [...harness.matchAll(/image\("deck-models-([\w-]+)"\)/g)].map(match => match[1]);
   assert.deepEqual(captured, states);
+});
+
+test('the mixed-history scene has one read tool, one that waits, and models of both', () => {
+  const { projection, history, details } = teEdgeFixture('models-mixed');
+  const [read, waiting] = projection.rows;
+  assert.equal(projection.rows.length, 2);
+  assert.deepEqual(history.providerHistory,
+    [{ tool: read.id, availability: 'ok' }, { tool: waiting.id, availability: 'consent_required' }]);
+  const [readRef, waitingRef] = projection.rows.map(row => row.accounts[0].subscriptionRef);
+  assert.deepEqual(history.subscriptions.map(entry => entry.subscriptionRef), [readRef]);
+  const offered = ref => details.subscriptions.find(entry => entry.subscriptionRef === ref).reportedModels;
+  const used = details.recentSessions.map(session => session.model);
+  assert.ok(details.recentSessions.every(session => session.subscriptionRef === readRef));
+  assert.ok(used.length && offered(readRef).some(model => !used.includes(model)) && used.every(model => offered(readRef).includes(model)));
+  assert.ok(offered(waitingRef).includes('mixed-5') && !offered(readRef).includes('mixed-5'));
+  assert.match(readFileSync(new URL('desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift', root), 'utf8'),
+    /edgeData\("models-mixed"[\s\S]*data-model-id=mixed-5/);
 });

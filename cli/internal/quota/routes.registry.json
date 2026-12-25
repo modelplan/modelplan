@@ -1,10 +1,14 @@
 {
   "schema": "modelplan-route-registry/1",
   "decision": "D507",
-  "note": "One entry per native reader route. D702 contracts name the symbol in the first authority file, sample input paths (or Go fixture source for scripted replays), allowed differences and the Go test command components. The existing D507 replay and custom fields carry additional cases and deviations. A pilot entry names one upstream authority at a pinned commit (with its licence there), the replay that guards it, every custom behaviour with its coverage or privacy gap, open deviations, and whether the upstream parser can run as a differential oracle or must be ported. Line ranges are at the pinned commit. Checked by d507_route_registry_test.go; the weekly upstream run (D507 step 6) reads the pins and file paths from here. Selections (D507 amendment, owner 2026-12-04, row D563): one entry per shipped provider pins the reference apps' source-selection functions (bodyHash of the normalized function at the pinned commit), our order and fallback classes, the tests that guard it and each narrower deviation with the decision that allows it; scripts/route-selectors.mjs checks them and compares them with upstream weekly. D726: each route records its native consent-to-card CI fixture variants or the specific missing coverage. The Claude statusline journey is supplementary local capture coverage.",
+  "note": "One entry per native reader route. D702 contracts name the symbol in the first authority file, sample input paths (or Go fixture source for scripted replays), allowed differences and the Go test command components. The existing D507 replay and custom fields carry additional cases and deviations. A pilot entry names one upstream authority at a pinned commit (with its licence there), the replay that guards it, every custom behaviour with its coverage or privacy gap, open deviations, and whether the upstream parser can run as a differential oracle or must be ported. Line ranges are at the pinned commit. Checked by d507_route_registry_test.go; the weekly upstream run (D507 step 6) reads the pins and file paths from here. An authority names no app or repository: both come from the tool's primary in scripts/merge-gates/reference-map.json (#3171), except where an entry states its own. Selections (D507 amendment, owner 2026-12-04, row D563): one entry per shipped provider pins the reference apps' source-selection functions (bodyHash of the normalized function at the pinned commit), our order and fallback classes, the tests that guard it and each narrower deviation with the decision that allows it; scripts/route-selectors.mjs checks them and compares them with upstream weekly. D726: each route records its native consent-to-card CI fixture variants or the specific missing coverage. The Claude statusline journey is supplementary local capture coverage. #3147: candidate says whether a release candidate requires the route's journey case (scripts/train/candidate-routes.mjs); a route that is not required says why, and is printed as unproven while it has no proof.",
   "routes": [
     {
       "id": "zcode.provider_file_key",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs a synthetic selected provider_config.json and subscription response for the native first-run grant."
       },
@@ -32,8 +36,6 @@
         }
       ],
       "authority": {
-        "app": "Token Monitor",
-        "repo": "Javis603/token-monitor",
         "commit": "05cb028ddd1e187d829d774f67f8f431e8f73d02",
         "licence": "MIT",
         "files": [
@@ -229,6 +231,9 @@
     },
     {
       "id": "zcode.signin",
+      "candidate": {
+        "required": true
+      },
       "journey": {
         "cases": [
           {
@@ -272,8 +277,6 @@
         }
       ],
       "authority": {
-        "app": "Token Monitor",
-        "repo": "Javis603/token-monitor",
         "commit": "05cb028ddd1e187d829d774f67f8f431e8f73d02",
         "licence": "MIT",
         "files": [
@@ -464,9 +467,23 @@
     },
     {
       "id": "antigravity.hub",
+      "candidate": {
+        "required": true
+      },
       "journey": {
         "cases": [
-          { "fixture": "antigravity-hub", "remainingPercent": 65 }
+          { "fixture": "antigravity-hub", "remainingPercent": 65, "noAccount": true,
+            "omitted": {
+              "keychain": "No Keychain question: the route asks the running app over loopback and reads no Keychain item.",
+              "change-of-sign-in": "An answer names no account, so there is no second sign-in to tell apart."
+            },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remainingPercent": 65, "lastFailure": "network", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 51 },
+              { "answer": "closed", "state": "failed-reading-user-must-act", "remainingPercent": 51, "lastFailure": "runtime_missing" },
+              { "answer": "reopened", "state": "current-one", "remainingPercent": 42 },
+              { "answer": "sign-in-ended", "state": "failed-reading-user-must-act", "remainingPercent": 42, "lastFailure": "http_401" }
+            ] }
         ]
       },
       "adapter": "antigravity",
@@ -492,8 +509,6 @@
         }
       ],
       "authority": {
-        "app": "Token Monitor",
-        "repo": "Javis603/token-monitor",
         "commit": "05cb028ddd1e187d829d774f67f8f431e8f73d02",
         "licence": "MIT",
         "files": [
@@ -634,9 +649,20 @@
     },
     {
       "id": "antigravity.agy_cli",
+      "candidate": {
+        "required": true
+      },
       "journey": {
         "cases": [
-          { "fixture": "antigravity-agy", "remainingPercent": 65 }
+          { "fixture": "antigravity-agy", "remainingPercent": 65, "noAccount": true,
+            "omitted": {
+              "keychain": "No Keychain question: the agy program holds its own sign-in; ModelPlan reads no Keychain item.",
+              "change-of-sign-in": "An answer names no account, so there is no second sign-in to tell apart."
+            },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-user-must-act", "remainingPercent": 65, "lastFailure": "runtime_missing" },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 51 }
+            ] }
         ]
       },
       "adapter": "antigravity",
@@ -651,8 +677,6 @@
       "note": "D563 (owner 2026-12-04), widened by D628 and D634 (2026-12-08): standalone agy on any refresh (attempt floor and backoff apply) when no language server produced figures; agy 1.1.11+ (usage --json from 1.5.22, print-mode /usage with the log at the null device before); Gemini.app's bundled agy found last; consent re-admitted before every launch; replay pending a real agy capture",
       "summary": "agy usage --json (or legacy print-mode /usage) with self-update off and do-nothing open/xdg-open first on PATH; zero turns and no conversation id required",
       "authority": {
-        "app": "Token Monitor",
-        "repo": "Javis603/token-monitor",
         "commit": "9c63e554b7e901b27e4487b86364e349fdf20455",
         "licence": "MIT",
         "files": [
@@ -668,7 +692,8 @@
           "cli/internal/quota/antigravity_agy_test.go"
         ],
         "allowedDifferences": [
-          "The CLI is a fallback only after the runtime reader is unavailable; interactive turns are forbidden."
+          "The CLI is a fallback only after the runtime reader is unavailable; interactive turns are forbidden.",
+          "Order: the language server is asked first and the CLI only when it gives no figures, which is Pulse's order (D563), not a CLI-only read as in the primary reference; a CLI reading carries no plan name (#3172 G1)."
         ],
         "test": {
           "package": "./internal/quota",
@@ -681,9 +706,23 @@
     },
     {
       "id": "antigravity.language_server",
+      "candidate": {
+        "required": true
+      },
       "journey": {
         "cases": [
-          { "fixture": "antigravity-language-server", "remainingPercent": 65 }
+          { "fixture": "antigravity-language-server", "remainingPercent": 65, "noAccount": true,
+            "omitted": {
+              "keychain": "No Keychain question: the route asks the running app over loopback and reads no Keychain item.",
+              "change-of-sign-in": "An answer names no account, so there is no second sign-in to tell apart."
+            },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remainingPercent": 65, "lastFailure": "network", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 51 },
+              { "answer": "closed", "state": "failed-reading-user-must-act", "remainingPercent": 51, "lastFailure": "runtime_missing" },
+              { "answer": "reopened", "state": "current-one", "remainingPercent": 42 },
+              { "answer": "sign-in-ended", "state": "failed-reading-user-must-act", "remainingPercent": 42, "lastFailure": "http_401" }
+            ] }
         ]
       },
       "adapter": "antigravity",
@@ -709,8 +748,6 @@
         }
       ],
       "authority": {
-        "app": "Token Monitor",
-        "repo": "Javis603/token-monitor",
         "commit": "05cb028ddd1e187d829d774f67f8f431e8f73d02",
         "licence": "MIT",
         "files": [
@@ -834,9 +871,28 @@
     },
     {
       "id": "codex.oauth",
-      "journey": {
-        "reason": "Needs a synthetic auth profile and OAuth quota response with an assertion that the app-server route was bypassed."
+      "candidate": {
+        "required": true
       },
+      "journey": {
+        "cases": [
+          {
+            "fixture": "codex-oauth",
+            "refusedFirst": true,
+            "remaining": { "session": 69, "weekly": 84 },
+            "omitted": {
+              "keychain": "No Keychain question: the route reads auth.json and no Keychain item."
+            },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remaining": { "session": 69, "weekly": 84 }, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "sign-in-ended", "state": "failed-no-valid-reading-must-act", "lastFailure": "login_expired", "fallback": true },
+              { "answer": "recovered", "state": "current-one", "remaining": { "session": 78, "weekly": 81 } },
+              { "answer": "other-sign-in", "state": "current-one", "remaining": { "session": 34, "weekly": 52 }, "newSignIn": true }
+            ]
+          }
+        ]
+      },
+      "adapter": "codex",
       "reader": "codex",
       "scope": "codex.runtime_usage",
       "additionalPermissions": ["codex.account_usage.saved_login"],
@@ -845,13 +901,11 @@
       "ours": [
         {
           "path": "cli/internal/quota/codexaccount.go",
-          "lines": "515-645",
-          "covers": "refreshCodexAccount: the source selection (on main: app-server only until #1493 lands)"
+          "lines": "857-1197",
+          "covers": "refreshCodexAccount: the source selection"
         }
       ],
       "authority": {
-        "app": "CodexBar",
-        "repo": "steipete/CodexBar",
         "commit": "a26ca57b518667a659d69524c473af2735069612",
         "licence": "MIT",
         "files": [
@@ -880,13 +934,6 @@
               "covers": "fetch(source:): HTTP first, app-server on 401/403 or missing credentials"
             }
           ]
-        }
-      ],
-      "openDeviations": [
-        {
-          "behaviour": "main still asks codex app-server only; the saved sign-in route lands with #1493",
-          "where": "cli/internal/quota/codexaccount.go:515",
-          "decide": "modelplan/modelplan#1493 (b9-owner-105); its replays carry failsUntil until then"
         }
       ],
       "replay": {
@@ -933,10 +980,12 @@
         "inputs": [
           "cli/internal/quota/testdata/replay/codex.oauth/b9-owner-105-alpha-rpc.json",
           "cli/internal/quota/testdata/replay/codex.oauth/oauth-outage-no-runtime.json",
-          "cli/internal/quota/testdata/replay/codex.oauth/oauth-refused-uses-runtime.json"
+          "cli/internal/quota/testdata/replay/codex.oauth/oauth-refused-uses-runtime.json",
+          "cli/internal/quota/locked_limit_markers_test.go"
         ],
         "allowedDifferences": [
-          "Only the saved-login OAuth quota scope is consulted; no token renewal."
+          "Only the saved-login OAuth quota scope is consulted; no token renewal.",
+          "#3180: spend_control.reached or a known rate_limit_reached_type shows the fullest window as used up (Pulse@8f56b6fc, the secondary; CodexBar shows no such limit as spent); unlike Pulse limit_reached and allowed are not read. TestIssue3180CodexSavedSignInShowsASpentLimitAsSpent."
         ],
         "test": {
           "package": "./internal/quota",
@@ -950,9 +999,28 @@
     },
     {
       "id": "codex.app_server",
-      "journey": {
-        "reason": "Needs a scripted Codex account and rate-limit exchange that starts at native runtime consent."
+      "candidate": {
+        "required": true
       },
+      "journey": {
+        "cases": [
+          {
+            "fixture": "codex-app-server",
+            "refusedFirst": true,
+            "remaining": { "session": 73, "weekly": 92 },
+            "omitted": {
+              "keychain": "No Keychain question: the Codex program holds its own sign-in; ModelPlan reads no Keychain item."
+            },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remaining": { "session": 73, "weekly": 92 }, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "sign-in-ended", "state": "failed-reading-user-must-act", "remaining": { "session": 73, "weekly": 92 }, "lastFailure": "login_expired" },
+              { "answer": "recovered", "state": "current-one", "remaining": { "session": 64, "weekly": 89 } },
+              { "answer": "other-sign-in", "state": "current-one", "remaining": { "session": 42, "weekly": 59 }, "newSignIn": true }
+            ]
+          }
+        ]
+      },
+      "adapter": "codex",
       "reader": "codex",
       "scope": "codex.runtime_usage",
       "status": "unmigrated",
@@ -963,8 +1031,6 @@
       ],
       "note": "D507 amendment: the fallback for a sign-in the runtime can repair (codex app-server account/rateLimits/read); migrates with #1493",
       "authority": {
-        "app": "CodexBar",
-        "repo": "steipete/CodexBar",
         "commit": "a26ca57b518667a659d69524c473af2735069612",
         "licence": "MIT",
         "files": [
@@ -977,10 +1043,12 @@
       "contract": {
         "symbol": "CodexCLIUsageStrategy.fetch",
         "inputs": [
-          "cli/internal/quota/codexaccount_test.go"
+          "cli/internal/quota/codexaccount_test.go",
+          "cli/internal/quota/locked_limit_markers_test.go"
         ],
         "allowedDifferences": [
-          "The runtime is admitted only for the fixed quota RPCs, and identity projection follows the local identity setting."
+          "The runtime is admitted only for the fixed quota RPCs, and identity projection follows the local identity setting.",
+          "#3180: spendControlReached, a known rateLimitReachedType or ordinaryUsageAllowed false shows the fullest window of a group as used up (Pulse@8f56b6fc, the secondary; CodexBar shows no such limit as spent). TestIssue3180CodexAppServerShowsASpentLimitAsSpent."
         ],
         "test": {
           "package": "./internal/quota",
@@ -993,8 +1061,26 @@
     },
     {
       "id": "codex.session_logs",
+      "candidate": {
+        "required": true
+      },
       "journey": {
-        "reason": "Needs a dated Codex session-log fixture whose quota projection is selected without a live runtime reading."
+        "cases": [
+          {
+            "fixture": "codex-session-logs",
+            "local": true, "noAccount": true,
+            "remaining": { "session": 57, "weekly": 79 },
+            "omitted": {
+              "keychain": "No Keychain question: session logs are plain files.",
+              "failure": "A log read asks no provider, so it has no failed state of the table; a line that does not parse is skipped.",
+              "recovery": "There is no failed state to recover from.",
+              "change-of-sign-in": "Session logs name no account, so this route cannot tell one sign-in from another."
+            },
+            "steps": [
+              { "answer": "next-turn", "state": "current-one", "remaining": { "session": 39, "weekly": 70 } }
+            ]
+          }
+        ]
       },
       "reader": "codex",
       "scope": "codex.local_history",
@@ -1003,7 +1089,7 @@
         "Tokei",
         "ccusage"
       ],
-      "note": "D35: session-log windows are the local layer, shown only while the live reading is unavailable; Tokei does the same (behaviour only, no licence)",
+      "note": "D35: session-log windows are the local layer, shown only while the live reading is unavailable; Tokei does the same (behaviour only, no licence). Split (#3171): session logs are another data source than the quota, so this route names its own app",
       "authority": {
         "app": "Tokei",
         "repo": "cclank/tokei",
@@ -1035,6 +1121,10 @@
     },
     {
       "id": "zai.env_key",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs an isolated environment key and a synthetic Z.ai response through the native key scope."
       },
@@ -1051,8 +1141,6 @@
       "configSource": "env",
       "summary": "Z_AI_API_KEY from the environment",
       "authority": {
-        "app": "Token Monitor",
-        "repo": "Javis603/token-monitor",
         "commit": "b16bdcb53e028b5bc4b13f1c45a52a03636d64bd",
         "licence": "MIT",
         "files": [
@@ -1081,6 +1169,10 @@
     },
     {
       "id": "zai.claude_code_settings_key",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs a synthetic Claude settings key and a Z.ai response that proves attribution to the configured source."
       },
@@ -1093,8 +1185,6 @@
       "configSource": "claude-code",
       "summary": "GLM key in Claude Code's settings.json env block",
       "authority": {
-        "app": "Token Monitor",
-        "repo": "Javis603/token-monitor",
         "commit": "b16bdcb53e028b5bc4b13f1c45a52a03636d64bd",
         "licence": "MIT",
         "files": [
@@ -1123,6 +1213,10 @@
     },
     {
       "id": "zai.manual_key",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs a native manual-key entry journey and a synthetic response from the selected region."
       },
@@ -1137,8 +1231,6 @@
       "configSource": "manual",
       "summary": "key entered in ModelPlan (D90), wins over every other source",
       "authority": {
-        "app": "Token Monitor",
-        "repo": "Javis603/token-monitor",
         "commit": "b16bdcb53e028b5bc4b13f1c45a52a03636d64bd",
         "licence": "MIT",
         "files": [
@@ -1167,6 +1259,9 @@
     },
     {
       "id": "claude.saved_login",
+      "candidate": {
+        "required": true
+      },
       "journey": {
         "cases": [
           {
@@ -1202,26 +1297,50 @@
         "Pulse",
         "Token Monitor"
       ],
-      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
+      "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it. #3171: the primary moved from Pulse to CodexBar; compared, nothing ported",
       "authority": {
-        "app": "Pulse",
-        "repo": "qunqin24/Pulse",
-        "commit": "8f56b6fc89d1a1f6fdf34929fa18533149ecde06",
-        "licence": "Apache-2.0",
+        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "licence": "MIT",
         "files": [
           {
-            "path": "Sources/Pulse/Providers/ClaudeCodeUsageService.swift",
-            "covers": "usage limits, scoped weekly windows, profile"
+            "path": "Sources/CodexBarCore/Providers/Claude/ClaudeOAuth/ClaudeOAuthUsageFetcher.swift",
+            "covers": "usage and profile requests, failure classes"
+          },
+          {
+            "path": "Sources/CodexBarCore/Providers/Claude/ClaudeOAuth/ClaudeOAuthCredentials.swift",
+            "covers": "saved-login order: an expired file goes on to the Keychain item"
+          },
+          {
+            "path": "Sources/CodexBarCore/Providers/Claude/ClaudeUsageFetcher.swift",
+            "covers": "windows, scoped weekly limits, extra usage"
           }
         ]
       },
+      "alsoCovered": [
+        {
+          "app": "Pulse",
+          "repo": "qunqin24/Pulse",
+          "commit": "8f56b6fc89d1a1f6fdf34929fa18533149ecde06",
+          "licence": "Apache-2.0",
+          "files": [
+            {
+              "path": "Sources/Pulse/Providers/ClaudeCodeUsageService.swift",
+              "covers": "secondary: usage limits, scoped weekly windows, profile, locked limits"
+            }
+          ]
+        }
+      ],
       "contract": {
-        "symbol": "fetchOverHTTP",
+        "symbol": "fetchUsage",
         "inputs": [
-          "cli/internal/quota/claude_scoped_weekly_test.go"
+          "cli/internal/quota/claude_scoped_weekly_test.go",
+          "cli/internal/quota/locked_limit_markers_test.go"
         ],
         "allowedDifferences": [
-          "The app's own credential agent handles Keychain consent without writing or renewing tokens."
+          "The app's own credential agent handles Keychain consent without writing or renewing tokens.",
+          "No token cache, refresh or CLI delegation: CodexBar's own copy of the token is not taken.",
+          "After a good read, a window of the same subscription that the answer no longer lists stays, marked old, until its reset or 24 hours; Pulse replaces the whole set. A partial answer should not blank a limit, so a withdrawn window is visible for that long (#3171 C13).",
+          "#3180: a limit with locked_reason or severity critical shows as used up (Pulse@8f56b6fc, the secondary; CodexBar shows no such limit as spent); unlike Pulse no other severity counts. TestIssue3180ClaudeSavedLoginShowsALockedLimitAsSpent."
         ],
         "test": {
           "package": "./internal/quota",
@@ -1234,6 +1353,10 @@
     },
     {
       "id": "gemini.saved_login",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs synthetic Google credentials and budget metadata through the separate native refresh opt-in."
       },
@@ -1247,8 +1370,6 @@
       ],
       "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
       "authority": {
-        "app": "CodexBar",
-        "repo": "steipete/CodexBar",
         "commit": "a26ca57b518667a659d69524c473af2735069612",
         "licence": "MIT",
         "files": [
@@ -1277,6 +1398,10 @@
     },
     {
       "id": "grok.saved_login",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs a synthetic saved session with included-wallet response through native consent."
       },
@@ -1289,8 +1414,6 @@
       ],
       "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
       "authority": {
-        "app": "Pulse",
-        "repo": "qunqin24/Pulse",
         "commit": "8f56b6fc89d1a1f6fdf34929fa18533149ecde06",
         "licence": "Apache-2.0",
         "files": [
@@ -1319,6 +1442,10 @@
     },
     {
       "id": "kimi.saved_login",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs a synthetic saved login and regional budget response through native consent."
       },
@@ -1332,8 +1459,6 @@
       ],
       "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
       "authority": {
-        "app": "CodexBar",
-        "repo": "steipete/CodexBar",
         "commit": "a26ca57b518667a659d69524c473af2735069612",
         "licence": "MIT",
         "files": [
@@ -1362,6 +1487,10 @@
     },
     {
       "id": "kimi.api_key",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs a native API-key opt-in and a synthetic regional quota response independent of the saved login."
       },
@@ -1374,8 +1503,6 @@
       ],
       "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
       "authority": {
-        "app": "CodexBar",
-        "repo": "steipete/CodexBar",
         "commit": "a26ca57b518667a659d69524c473af2735069612",
         "licence": "MIT",
         "files": [
@@ -1404,6 +1531,10 @@
     },
     {
       "id": "cursor.saved_login",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs an isolated synthetic Cursor session and account usage response through native consent."
       },
@@ -1417,8 +1548,6 @@
       ],
       "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
       "authority": {
-        "app": "Pulse",
-        "repo": "qunqin24/Pulse",
         "commit": "8f56b6fc89d1a1f6fdf34929fa18533149ecde06",
         "licence": "Apache-2.0",
         "files": [
@@ -1447,6 +1576,10 @@
     },
     {
       "id": "minimax.api_key",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs a native key grant and a synthetic response that proves the selected region and account."
       },
@@ -1460,8 +1593,6 @@
       ],
       "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
       "authority": {
-        "app": "CodexBar",
-        "repo": "steipete/CodexBar",
         "commit": "a26ca57b518667a659d69524c473af2735069612",
         "licence": "MIT",
         "files": [
@@ -1490,6 +1621,10 @@
     },
     {
       "id": "deepseek.api_key",
+      "candidate": {
+        "required": false,
+        "reason": "The provider sells pay-as-you-go credit, no subscription: the answer holds a money balance and no quota window."
+      },
       "journey": {
         "reason": "The reader reports balance without quota windows. A journey needs a balance-card assertion."
       },
@@ -1501,8 +1636,6 @@
       ],
       "note": "D543: key-only native balance reader, ported from Pulse; replay fixtures are Pulse-shaped",
       "authority": {
-        "app": "Pulse",
-        "repo": "qunqin24/Pulse",
         "commit": "fd98328a9063b2be1f6e2446ebdde201915cda26",
         "licence": "Apache-2.0",
         "files": [
@@ -1535,6 +1668,10 @@
     },
     {
       "id": "opencodego.api_key",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs a synthetic environment key and usage-limit response through the native API-key scope."
       },
@@ -1548,8 +1685,6 @@
       ],
       "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
       "authority": {
-        "app": "CodexBar",
-        "repo": "steipete/CodexBar",
         "commit": "a26ca57b518667a659d69524c473af2735069612",
         "licence": "MIT",
         "files": [
@@ -1578,6 +1713,10 @@
     },
     {
       "id": "opencodego.opencode_store",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs a synthetic OpenCode auth store and the separate native stored-key opt-in."
       },
@@ -1591,8 +1730,6 @@
       ],
       "note": "D529: OpenCode's own store as CodexBar a26ca57b (OpenCodeGoLocalUsageReader.loadCLICredential: opencode.db credential row, else legacy auth.json), Pulse 1baba4b and Token Monitor 30cb21d1 (auth.json) read it; the same request as the key route",
       "authority": {
-        "app": "CodexBar",
-        "repo": "steipete/CodexBar",
         "commit": "a26ca57b518667a659d69524c473af2735069612",
         "licence": "MIT",
         "files": [
@@ -1622,9 +1759,21 @@
     },
     {
       "id": "kiro.runtime",
+      "candidate": {
+        "required": true
+      },
       "journey": {
         "cases": [
-          { "fixture": "kiro-acp", "remainingPercent": 70 }
+          { "fixture": "kiro-acp", "remainingPercent": 70, "noAccount": true,
+            "omitted": {
+              "keychain": "No Keychain question: the kiro-cli program holds its own sign-in; ModelPlan reads no Keychain item.",
+              "change-of-sign-in": "An answer names no account, so there is no second sign-in to tell apart."
+            },
+            "steps": [
+              { "answer": "unreadable", "state": "failed-reading-no-action", "remainingPercent": 70, "lastFailure": "parse_error", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 55 },
+              { "answer": "signed-out", "state": "failed-no-valid-reading-must-act", "lastFailure": "not_signed_in" }
+            ] }
         ]
       },
       "adapter": "kiro",
@@ -1638,8 +1787,6 @@
       ],
       "note": "D507 (table 2026-12-02: primary named, replay and custom list pending): migrates to a pinned authority when a defect or an upstream change touches it",
       "authority": {
-        "app": "Pulse",
-        "repo": "qunqin24/Pulse",
         "commit": "8f56b6fc89d1a1f6fdf34929fa18533149ecde06",
         "licence": "Apache-2.0",
         "files": [
@@ -1672,9 +1819,21 @@
     },
     {
       "id": "copilot.runtime",
+      "candidate": {
+        "required": true
+      },
       "journey": {
         "cases": [
-          { "fixture": "copilot-sdk", "remainingPercent": 75 }
+          { "fixture": "copilot-sdk", "remainingPercent": 75, "noAccount": true,
+            "omitted": {
+              "keychain": "No Keychain question: the copilot program holds its own sign-in; ModelPlan reads no Keychain item.",
+              "change-of-sign-in": "An answer names no account, so there is no second sign-in to tell apart."
+            },
+            "steps": [
+              { "answer": "unreadable", "state": "failed-reading-no-action", "remainingPercent": 75, "lastFailure": "parse_error", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 61 },
+              { "answer": "signed-out", "state": "failed-no-valid-reading-must-act", "lastFailure": "not_signed_in" }
+            ] }
         ]
       },
       "adapter": "copilot",
@@ -1688,24 +1847,22 @@
       ],
       "note": "D507: migrates to a pinned authority when a defect or an upstream change touches it",
       "authority": {
-        "app": "Pulse",
-        "repo": "qunqin24/Pulse",
-        "commit": "8f56b6fc89d1a1f6fdf34929fa18533149ecde06",
-        "licence": "Apache-2.0",
+        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "licence": "MIT",
         "files": [
           {
-            "path": "Sources/Pulse/Providers/CopilotUsageService.swift",
+            "path": "Sources/CodexBarCore/Providers/Copilot/CopilotUsageFetcher.swift",
             "covers": "select and interpret quota fields"
           }
         ]
       },
       "contract": {
-        "symbol": "quotaAmounts",
+        "symbol": "makeRateWindow",
         "inputs": [
           "cli/internal/quota/copilot_test.go"
         ],
         "allowedDifferences": [
-          "Pulse is the field-semantics reference; the GitHub SDK remains the transport authority."
+          "CodexBar is the field-semantics reference; the GitHub SDK remains the transport authority."
         ],
         "test": {
           "package": "./internal/quota",
@@ -1718,8 +1875,12 @@
     },
     {
       "id": "antigravity.local_history",
+      "candidate": {
+        "required": false,
+        "reason": "The route reads usage history and supplies no quota window; the other routes of this tool show the quota."
+      },
       "journey": {
-        "reason": "Needs dated conversation bucket fixtures and a history assertion. The route supplies no remote quota windows."
+        "reason": "No card: the route reads dated conversation records for usage history and supplies no quota window, so there is no quota reading to follow from consent to a card."
       },
       "reader": "antigravity",
       "scope": "antigravity.local_history",
@@ -1758,8 +1919,6 @@
         }
       ],
       "authority": {
-        "app": "ccusage",
-        "repo": "ccusage/ccusage",
         "commit": "fa4fdc2262cafe07cc3db64857d7f885977f2d5e",
         "licence": "MIT",
         "files": [
@@ -1873,15 +2032,114 @@
       "fixture": "claude-statusline",
       "reader": "claude",
       "scope": "claude.local_history",
+      "local": true,
       "remainingPercent": 55,
       "steps": [
         { "answer": "other-sign-in", "state": "current-one", "remainingPercent": 80, "newSignIn": true }
       ]
     }
   ],
+  "rhythm": {
+    "providers": [
+      "claude",
+      "cursor",
+      "gemini",
+      "grok",
+      "kimi"
+    ],
+    "ours": {
+      "path": "cli/internal/quota/refresh_schedule.go",
+      "symbol": "rhythmInterval",
+      "covers": "the wait after a successful read from the newest of agent activity, a moved number and a look; readerState.deadline adds a wake and a passed reset"
+    },
+    "guards": [
+      "TestReadRhythm",
+      "TestIssue3166ResetShowsBeforeTheOldLadder",
+      "TestReadRhythmKeepsFailureBackOff",
+      "TestRefreshSavedLoginsAsksAtTheFloor"
+    ],
+    "authority": {
+      "app": "Pulse",
+      "repo": "qunqin24/Pulse",
+      "commit": "7e248229aee22cab3c9c4001916b6afa43c53b77",
+      "licence": "Apache-2.0",
+      "functions": [
+        {
+          "path": "Sources/Pulse/Usage/AdaptiveRefresh.swift",
+          "symbol": "AdaptiveRefresh.interval",
+          "lines": "38-59",
+          "bodyHash": "sha256:1ae8a3da500315f8359ca9f855f95184d1e4d631a865475ea7684203e4e97ad0"
+        }
+      ]
+    },
+    "alsoCovered": [
+      {
+        "app": "CodexBar",
+        "repo": "steipete/CodexBar",
+        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "licence": "MIT",
+        "functions": [
+          {
+            "path": "Sources/AdaptiveRefreshCore/AdaptiveRefreshPolicyCore.swift",
+            "symbol": "AdaptiveRefreshPolicyCore.nextDelay",
+            "lines": "70-82",
+            "bodyHash": "sha256:edc81c117e863807263447c306b15caf2c3bb6718a9b5e188d385ffafa54a61e"
+          }
+        ]
+      }
+    ],
+    "deviations": [
+      {
+        "behaviour": "the shortest wait is five minutes, not two",
+        "reason": "the reader floor stays",
+        "decision": "#3166"
+      },
+      {
+        "behaviour": "no 30-minute cap for an unwatched provider and no five-minute cap",
+        "reason": "all five readers count as watched in Pulse, so their ceiling is 30 minutes",
+        "decision": "#3166"
+      },
+      {
+        "behaviour": "no slow-down on a constrained Mac or a hidden panel",
+        "reason": "no such signal reaches the engine; the app stops the engine on sleep",
+        "decision": "#3166"
+      },
+      {
+        "behaviour": "a wake or a passed reset makes the next read due at the floor",
+        "reason": "Pulse reads at once on wake and has no reset trigger in its refresh loop",
+        "decision": "#3166"
+      },
+      {
+        "behaviour": "a look is the Deck or Glance asking for content, or a requested refresh; opening a Dock card or menu is not one",
+        "reason": "the app reports no hover to the engine",
+        "decision": "#3166"
+      },
+      {
+        "behaviour": "agent activity comes from the local session observation (Claude Code, Codex, ZCode) under the local-history grant",
+        "reason": "no new local read is added for the rhythm",
+        "decision": "#3166"
+      },
+      {
+        "behaviour": "a moved number counts only from these five readers",
+        "reason": "Codex keeps its own schedule",
+        "decision": "#3166"
+      },
+      {
+        "behaviour": "a failed read keeps its back-off for automatic reads, and for a requested one when it stopped at the sign-in or Keychain; a returned network after a network failure or timeout, or a new sign-in after a failed one, ends it at the five-minute floor",
+        "reason": "the failure back-off stays, and the Keychain is opened no more often than before; Pulse asks again on its next tick and at once when the network returns",
+        "decision": "#3166, #3219"
+      },
+      {
+        "behaviour": "on the key, runtime and provider-file routes a 429 without a Retry-After holds a requested refresh and every signal for the whole back-off, not only to the five-minute floor",
+        "reason": "the provider said it is asked too often and named no time, so the careful wait stays",
+        "decision": "#3219"
+      }
+    ]
+  },
   "selections": [
     {
       "provider": "codex",
+      "choice": "fixed (G3-20): Codex's own account reading while it is available; session logs only while it is not, and only ones at least as new as a retained reading (G3-158)",
       "order": [
         "codex.oauth",
         "codex.app_server",
@@ -1903,16 +2161,15 @@
       "ours": {
         "path": "cli/internal/quota/codexaccount.go",
         "symbol": "refreshCodexAccount",
-        "covers": "saved sign-in first, app-server only for a sign-in it can repair, session logs as the local layer (order of #1493; main still asks app-server only until it lands, guarded by the codex.oauth replays)"
+        "covers": "saved sign-in first, app-server only for a sign-in it can repair, session logs as the local layer (order of #1493, guarded by the codex.oauth replays)"
       },
       "guards": [
         "TestD507RouteReplays",
         "TestCodexProtocolFailureOfTheAppCLIFallsBackOnce",
-        "TestG3158RetainedRuntimeReadingBeatsOlderSessionLogs"
+        "TestG3158RetainedRuntimeReadingBeatsOlderSessionLogs",
+        "TestCodexOAuthHandsOverToTheRuntime"
       ],
       "authority": {
-        "app": "CodexBar",
-        "repo": "steipete/CodexBar",
         "commit": "a26ca57b518667a659d69524c473af2735069612",
         "licence": "MIT",
         "functions": [
@@ -1963,7 +2220,7 @@
       "deviations": [
         {
           "behaviour": "HTTP 403 hands over to the app-server like 401 (CodexBar maps 403 to serverError: no fallback)",
-          "reason": "Pulse and Token Monitor treat 401 and 403 alike; a refused sign-in is one the runtime can repair",
+          "reason": "taken from Pulse, the secondary (Token Monitor agrees): 401 and 403 are treated alike, and a refused sign-in is one the runtime can repair",
           "decision": "D563 (D507 amendment; b9-owner-105 reference read)"
         },
         {
@@ -1985,6 +2242,7 @@
     },
     {
       "provider": "claude",
+      "choice": "the saved-login reading first: it replaces the status line's whenever one exists; the status line's is shown while there is none. After a failed login read, a status-line reading of the same account that is newer than the retained login reading stands in whole, with its own time, until a login read succeeds (Pulse)",
       "order": [
         "claude.saved_login"
       ],
@@ -2003,39 +2261,45 @@
       "ours": {
         "path": "cli/internal/quota/claudeaccount.go",
         "symbol": "collectClaudeAccount",
-        "covers": "credentials file, then the Keychain item only when the file is missing and after the user allowed it; one OAuth route, no fallback"
+        "covers": "credentials file, then the Keychain item only after the user allowed it, when the file is missing or its login expired; one OAuth route, no fallback"
       },
       "guards": [
         "TestClaudeFailuresRetainReadingAndBackoff",
         "TestClaudeKeychainLoginExpiringBetweenStagesSendsNoUsageRequest",
-        "TestClaudeAdmissionAndUnsupportedLoginsMakeNoRequests"
+        "TestClaudeAdmissionAndUnsupportedLoginsMakeNoRequests",
+        "TestIssue3232NewerStatusLineStandsInAfterFailedLoginRead",
+        "TestIssue3232RetainedLoginReadingStays"
       ],
       "authority": {
-        "app": "Pulse",
-        "repo": "qunqin24/Pulse",
-        "commit": "7e248229aee22cab3c9c4001916b6afa43c53b77",
-        "licence": "Apache-2.0",
+        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "licence": "MIT",
         "functions": [
           {
-            "path": "Sources/Pulse/Providers/ClaudeCodeUsageService.swift",
-            "symbol": "fetch(source:",
-            "lines": "43-114",
-            "bodyHash": "sha256:7b677b7d64c8a43ffdc1aafdaee45c98dbbe58912de57572000938a2099e7d35"
+            "path": "Sources/CodexBarCore/Providers/Claude/ClaudeProviderDescriptor.swift",
+            "symbol": "resolveStrategies",
+            "lines": "292-351",
+            "bodyHash": "sha256:a2958daecb9a9177d7e825b98295727bcf96ef6a9e20eef1e3de18347b5bee9c"
+          },
+          {
+            "path": "Sources/CodexBarCore/Providers/Claude/ClaudeOAuth/ClaudeOAuthCredentials.swift",
+            "symbol": "Repository.loadRecord(",
+            "lines": "337-494",
+            "bodyHash": "sha256:c46e25d674b1bc61f844d45e3adbff90af8869d4b5b4e90adf156cf4cb27cdfa"
           }
         ]
       },
       "alsoCovered": [
         {
-          "app": "CodexBar",
-          "repo": "steipete/CodexBar",
-          "commit": "a26ca57b518667a659d69524c473af2735069612",
-          "licence": "MIT",
+          "app": "Pulse",
+          "repo": "qunqin24/Pulse",
+          "commit": "7e248229aee22cab3c9c4001916b6afa43c53b77",
+          "licence": "Apache-2.0",
           "functions": [
             {
-              "path": "Sources/CodexBarCore/Providers/Claude/ClaudeProviderDescriptor.swift",
-              "symbol": "resolveStrategies",
-              "lines": "292-351",
-              "bodyHash": "sha256:a2958daecb9a9177d7e825b98295727bcf96ef6a9e20eef1e3de18347b5bee9c"
+              "path": "Sources/Pulse/Providers/ClaudeCodeUsageService.swift",
+              "symbol": "fetch(source:",
+              "lines": "43-114",
+              "bodyHash": "sha256:7b677b7d64c8a43ffdc1aafdaee45c98dbbe58912de57572000938a2099e7d35"
             }
           ]
         },
@@ -2056,12 +2320,12 @@
       ],
       "deviations": [
         {
-          "behaviour": "credentials file before the Keychain; the Keychain only after the first-run Allow (Pulse, Token Monitor and Tokei read the Keychain first)",
+          "behaviour": "the Keychain only after the first-run Allow, and only when the file is missing or its login expired (CodexBar can ask on its own and follows a changed Keychain login over its cached one; Pulse, Token Monitor and Tokei read the Keychain first)",
           "reason": "no Keychain prompt without the user asking for it",
           "decision": "D41"
         },
         {
-          "behaviour": "no Claude CLI /usage or web-cookie fallback after OAuth (CodexBar, Token Monitor, Pulse desktop session)",
+          "behaviour": "no Claude CLI /usage or web-cookie fallback after OAuth (CodexBar CLI and web, Token Monitor, Pulse desktop session)",
           "reason": "browser cookies are a separate opt-in class; cookie imports are out of v1",
           "decision": "D563"
         },
@@ -2069,11 +2333,27 @@
           "behaviour": "an expired token is not refreshed or delegated to the CLI (CodexBar delegates, Token Monitor refreshes and writes back)",
           "reason": "token write-back is out of v1; refreshed tokens never persist",
           "decision": "D563"
+        },
+        {
+          "behaviour": "the status line stands in only when its account and organization are proven to be the retained login reading's, so never with identity reading off (Pulse shows its captured file whoever wrote it)",
+          "reason": "one account's numbers must not be shown as another's",
+          "decision": "#3166"
+        },
+        {
+          "behaviour": "the status line stands in only when it is newer than the retained login reading (Pulse shows its captured reading whatever its age)",
+          "reason": "an older number must not replace a newer one",
+          "decision": "#3232"
+        },
+        {
+          "behaviour": "the stand-in keeps the login reading's subscription and plan (Pulse's captured reading names no plan)",
+          "reason": "the same verified account keeps one row and one quota history",
+          "decision": "#3232"
         }
       ]
     },
     {
       "provider": "zai",
+      "choice": "one reading per subscription: the route that order selects",
       "mapTool": "zcode",
       "order": [
         "zai.manual_key",
@@ -2107,8 +2387,6 @@
         "TestD87ZaiRelayAndMissingKeyCauses"
       ],
       "authority": {
-        "app": "Token Monitor",
-        "repo": "Javis603/token-monitor",
         "commit": "9c63e554b7e901b27e4487b86364e349fdf20455",
         "licence": "MIT",
         "functions": [
@@ -2175,6 +2453,7 @@
     },
     {
       "provider": "antigravity",
+      "choice": "one reading per subscription: the route that order selects",
       "order": [
         "antigravity.hub",
         "antigravity.language_server",
@@ -2202,11 +2481,11 @@
         "TestD507RouteReplays",
         "TestAntigravityNativeFailureGenerationAndLegacyRecovery",
         "TestAgyReadingKeepsRuntimeRouteAndAddsSourceDetail",
-        "TestAgyIsNotLaunchedOffline"
+        "TestAgyIsNotLaunchedOffline",
+        "TestCollectAsksAgyWhenNoLanguageServerRuns",
+        "TestCollectNeverAsksAgyWhenTheLanguageServerAnswers"
       ],
       "authority": {
-        "app": "Token Monitor",
-        "repo": "Javis603/token-monitor",
         "commit": "9c63e554b7e901b27e4487b86364e349fdf20455",
         "licence": "MIT",
         "functions": [
@@ -2257,7 +2536,7 @@
       "deviations": [
         {
           "behaviour": "the agy CLI is asked after the language servers, not first (Token Monitor default order), and only when they produced no figures",
-          "reason": "the running app is the verified source; agy is the fallback (Pulse and CodexBar order)",
+          "reason": "taken from Pulse, the secondary (CodexBar agrees): the running app is the verified source and agy is the fallback",
           "decision": "D563"
         },
         {
@@ -2269,16 +2548,12 @@
           "behaviour": "no OAuth-file or offline-store strategy (CodexBar)",
           "reason": "terms of service and broad credential discovery are out of v1",
           "decision": "D563"
-        },
-        {
-          "behaviour": "stops on the first 401/403 instead of trying the next server (Pulse: 401 from one server means not me)",
-          "reason": "open; the candidate loop is not privacy-blocked and is tracked as a port (reader parity audit 12-04)",
-          "decision": "D507"
         }
       ]
     },
     {
       "provider": "cursor",
+      "choice": "one reading per subscription: the route that order selects",
       "order": [
         "cursor.saved_login"
       ],
@@ -2303,8 +2578,6 @@
         "TestCursorSameExpiredBindingRetainsCaptureAndFloor"
       ],
       "authority": {
-        "app": "Pulse",
-        "repo": "qunqin24/Pulse",
         "commit": "7e248229aee22cab3c9c4001916b6afa43c53b77",
         "licence": "Apache-2.0",
         "functions": [
@@ -2342,6 +2615,7 @@
     },
     {
       "provider": "copilot",
+      "choice": "one reading per subscription: the route that order selects",
       "order": [
         "copilot.runtime"
       ],
@@ -2365,8 +2639,6 @@
         "TestCopilotLegacyNativeRecoveryKeepsBackoff"
       ],
       "authority": {
-        "app": "CodexBar",
-        "repo": "steipete/CodexBar",
         "commit": "a26ca57b518667a659d69524c473af2735069612",
         "licence": "MIT",
         "functions": [
@@ -2404,6 +2676,7 @@
     },
     {
       "provider": "gemini",
+      "choice": "one reading per subscription: the route that order selects",
       "order": [
         "gemini.saved_login"
       ],
@@ -2430,8 +2703,6 @@
         "TestGeminiNoProjectEnumerationOrUnknownTierFallback"
       ],
       "authority": {
-        "app": "CodexBar",
-        "repo": "steipete/CodexBar",
         "commit": "a26ca57b518667a659d69524c473af2735069612",
         "licence": "MIT",
         "functions": [
@@ -2469,6 +2740,7 @@
     },
     {
       "provider": "kimi",
+      "choice": "one reading per subscription: the route that order selects",
       "order": [
         "kimi.api_key",
         "kimi.saved_login"
@@ -2496,8 +2768,6 @@
         "TestKimiLoginUnsupportedModesMakeNoRequests"
       ],
       "authority": {
-        "app": "CodexBar",
-        "repo": "steipete/CodexBar",
         "commit": "a26ca57b518667a659d69524c473af2735069612",
         "licence": "MIT",
         "functions": [
@@ -2546,6 +2816,7 @@
     },
     {
       "provider": "minimax",
+      "choice": "one reading per subscription: the route that order selects",
       "order": [
         "minimax.api_key"
       ],
@@ -2568,8 +2839,6 @@
         "TestAuditEMiniMaxAuthRejectionIsHTTP401"
       ],
       "authority": {
-        "app": "CodexBar",
-        "repo": "steipete/CodexBar",
         "commit": "a26ca57b518667a659d69524c473af2735069612",
         "licence": "MIT",
         "functions": [
@@ -2618,6 +2887,7 @@
     },
     {
       "provider": "opencodego",
+      "choice": "one reading per subscription: the route that order selects",
       "mapTool": "opencode",
       "order": [
         "opencodego.api_key",
@@ -2648,8 +2918,6 @@
         "TestD507OpenCodeGoRegistryMatchesTheProductionSelection"
       ],
       "authority": {
-        "app": "CodexBar",
-        "repo": "steipete/CodexBar",
         "commit": "a26ca57b518667a659d69524c473af2735069612",
         "licence": "MIT",
         "functions": [
@@ -2692,6 +2960,7 @@
     },
     {
       "provider": "kiro",
+      "choice": "one reading per subscription: the route that order selects",
       "order": [
         "kiro.runtime"
       ],
@@ -2712,8 +2981,6 @@
         "TestKiroUsageOverACP"
       ],
       "authority": {
-        "app": "Pulse",
-        "repo": "qunqin24/Pulse",
         "commit": "7e248229aee22cab3c9c4001916b6afa43c53b77",
         "licence": "Apache-2.0",
         "functions": [
@@ -2751,6 +3018,7 @@
     },
     {
       "provider": "grok",
+      "choice": "one reading per subscription: the route that order selects",
       "order": [
         "grok.saved_login"
       ],
@@ -2775,8 +3043,6 @@
         "TestD232GrokTeamLoginSaysTeamUsageIsUnsupported"
       ],
       "authority": {
-        "app": "Pulse",
-        "repo": "qunqin24/Pulse",
         "commit": "7e248229aee22cab3c9c4001916b6afa43c53b77",
         "licence": "Apache-2.0",
         "functions": [
@@ -2814,6 +3080,7 @@
     },
     {
       "provider": "deepseek",
+      "choice": "one reading per subscription: the route that order selects",
       "order": [
         "deepseek.api_key"
       ],
@@ -2838,8 +3105,6 @@
         "TestDeepSeekNativeCacheProjectsABalanceAccountWithoutWindows"
       ],
       "authority": {
-        "app": "Pulse",
-        "repo": "qunqin24/Pulse",
         "commit": "fd98328a9063b2be1f6e2446ebdde201915cda26",
         "licence": "Apache-2.0",
         "functions": [

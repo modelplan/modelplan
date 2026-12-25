@@ -86,20 +86,20 @@ final class TEWidgetLayoutTests: XCTestCase {
                 if dark { XCTAssertLessThan(body, 0.12, message) }
                 else { XCTAssertGreaterThan(body, 0.50, message) }
                 if hasMetal {
-                    let plate = try XCTUnwrap(unshaded.image(size: view.bounds.size, radius: 9, dark: dark, scale: 1, keys: []))
+                    let plate = try XCTUnwrap(unshaded.image(.widget(dockedTo: .maxXEdge), size: view.bounds.size, radius: 9,
+                                                               dark: dark, scale: 1, keys: []))
                     let reference = try sRGBBytes(XCTUnwrap(plate.cgImage(forProposedRect: nil, context: nil, hints: nil)))
                     XCTAssertEqual(body, luminance(bodyX, bodyY, in: reference), accuracy: 0.005, message)
                     let x = side / 2
-                    XCTAssertLessThan(luminance(x, 23), 0.85 * luminance(x, 23, in: reference), message)
-                    XCTAssertLessThan(luminance(side - 3, 13), 0.85 * luminance(side - 3, 13, in: reference), message)
-                    // Sample the first cell at its outer edge, clear of labels and glyphs.
+                    // The slot around the cap: the first point outside it.
+                    XCTAssertLessThan(luminance(x, 22), 0.5 * luminance(x, 22, in: reference), message)
+                    XCTAssertLessThan(luminance(side - 4, 13), 0.5 * luminance(side - 4, 13, in: reference), message)
+                    // Docked to the right edge: the plate reaches the screen edge at full tone.
+                    XCTAssertEqual(luminance(side - 1, height - 5), luminance(side - 6, height - 5), accuracy: 0.08, message)
+                    // Sample the first cell at its outer edge, clear of labels and glyphs: one lit line, then flat black glass.
                     let bottom = 26 + side
-                    let ribShade = (2..<side - 2).reduce(0.0) { shade, x in
-                        shade + luminance(x, bottom, in: reference) - luminance(x, bottom)
-                    }
-                    XCTAssertGreaterThan(ribShade, 0, message)
                     XCTAssertGreaterThan(luminance(2, 26), luminance(2, 29), message)
-                    XCTAssertGreaterThan(luminance(2, 29), luminance(2, bottom - 4), message)
+                    XCTAssertEqual(luminance(2, 29), luminance(2, bottom - 4), accuracy: 0.003, message)
                 }
                 let keycap = luminance(11, 13)
                 let rocket = (7..<19).flatMap { y in
@@ -153,12 +153,17 @@ final class TEWidgetLayoutTests: XCTestCase {
         XCTAssertEqual(horizontal.body.maxX - horizontal.tiles[0].maxX, 8)
         XCTAssertEqual(horizontal.grip.size, CGSize(width: 3, height: 16))
     }
-    /// The early run-out band is the prototype's number row only: S 17 / 18, M 19 / 20, L 22 / 22, full tile width.
-    func testRiskBandIsTheNumberRowOfEachSize() {
-        for (side, top, height) in [(48, 17, 18), (56, 19, 20), (64, 22, 22)] as [(CGFloat, CGFloat, CGFloat)] {
-            let band = TEWidgetLayout.riskBand(side: side)
-            XCTAssertEqual(band, CGRect(x: 0, y: top, width: side, height: height))
-            XCTAssertLessThan(band.height, side / 2, "the band is a row, not the whole tile")
+    /// #2088: a forecast run-out puts a "!" badge beside the number; no band lies behind it. Each size has its own
+    /// badge row, right of the number and inside the tile.
+    func testWarningBadgeStandsBesideTheNumberOfEachSize() {
+        for (side, top, height) in [(48, 19, 12), (56, 21, 14), (64, 24, 16)] as [(CGFloat, CGFloat, CGFloat)] {
+            let badge = TEWidgetLayout.warningBadge(side: side, numberWidth: 24)
+            XCTAssertEqual(badge.minY, top); XCTAssertEqual(badge.height, height)
+            XCTAssertEqual(badge.minX, 29, "one point past a number that starts at 4")
+            XCTAssertLessThan(badge.width, side / 4, "a badge, not a band")
+            let wide = TEWidgetLayout.warningBadge(side: side, numberWidth: side)
+            XCTAssertEqual(wide.maxX, side - 1, "a wide number never pushes the badge out of the tile")
+            XCTAssertEqual(TEWidgetLayout.warningBadge(side: side, numberWidth: 0).minX, 5)
         }
     }
     func testD695HoverDwellRestartsWhenThePointerMovesToAnotherTile() throws {

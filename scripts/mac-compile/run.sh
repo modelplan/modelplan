@@ -8,16 +8,22 @@
 # minus the never-run classes, or only --build-tests; ModelPlanAppIntegration is never run whole, see plan.mjs). Each package gets at most PACKAGE_MINUTES (default 25) for
 # build and test together. Writes the summary to $GITHUB_STEP_SUMMARY (first line "COMPILE ok|fail @ <sha8>"; each row carries its wall time: build seconds, whole row seconds, to measure warm-seed cost per row)
 # and exits non-zero on any failure.
+# #3032, the pull request job (mac-compile-pr-job.yml): PHASE=build builds every row and runs no test ("COMPILE ok|fail");
+# a later PHASE=test runs the rows' tests on those products ("TESTS ok|fail"). Rows may name one scratch: it is cleared
+# once, and its rows test without --skip-build, because SwiftPM's build manifest there belongs to the last package built.
 set -u
 PLAN=$1; SCRATCH_ROOT=$2; SHA=$3
 LIMIT=$(( ${PACKAGE_MINUTES:-25} * 60 ))
 LOGS=${RUNNER_TEMP:-/tmp}/mac-compile-logs; mkdir -p "$SCRATCH_ROOT"
 SUMMARY=${GITHUB_STEP_SUMMARY:-/dev/null}
 ok=1; rows=; failed_tests=; errors=
+PHASE=${PHASE:-all}
+case $PHASE in all|build|test) ;; *) echo "::error::unknown PHASE '$PHASE'"; exit 1;; esac
 
 SEED_ROOT=${SEED_ROOT:-}; SEED_WRITE=${SEED_WRITE:-0}
 . "$(dirname "${BASH_SOURCE[0]}")/seedlib.sh"
 wipe "$LOGS"; mkdir -p "$LOGS" || exit 1
+shared=$(cut -f2 "$PLAN" | sort | uniq -d)
 seed_lock || exit 1
 
 # Run "$@" until it exits or the package deadline passes (macOS has no timeout(1)); SwiftPM stops its children on TERM.
@@ -37,7 +43,11 @@ while IFS=$'\t' read -r dir scratch mode filter skip flags; do
   fl=(); [ -z "${flags:-}" ] || [ "$flags" = - ] || fl=(-Xswiftc "$flags") # only the fixed flags plan.mjs names
   sp="$SCRATCH_ROOT/$scratch"; blog="$LOGS/$scratch-build.log"; tlog="$LOGS/$scratch-test.log"
   row_start=$(date +%s); deadline=$(( row_start + LIMIT ))
-  clear_path "$sp" || { echo "::error::could not clear or move aside $sp"; exit 1; }
+  resolve=(--skip-build); ! grep -qxF -- "$scratch" <<<"$shared" || resolve=()
+  if [ "$PHASE" != test ] && ! grep -qxF -- "$scratch" <<<"${built:-}"; then
+    clear_path "$sp" || { echo "::error::could not clear or move aside $sp"; exit 1; }
+  fi
+  built="${built:-}$scratch"$'\n'
   cold=
   if [ -n "$SEED_ROOT" ] && [ "$SEED_WRITE" != 1 ]; then
     seed_restore "$dir" "$scratch" "$sp"
@@ -47,22 +57,26 @@ while IFS=$'\t' read -r dir scratch mode filter skip flags; do
       *) echo "::error::could not clear or move aside $sp"; exit 1 ;;
     esac
   fi
-  echo "::group::$dir: swift build --build-tests"
-  build_start=$(date +%s)
-  limited swift build --build-tests --package-path "$dir" --scratch-path "$sp" ${fl[@]+"${fl[@]}"} >"$blog" 2>&1; brc=$?
-  build_secs=$(( $(date +%s) - build_start ))
-  if [ -n "$cold" ]; then
-    cold=$(awk -v seconds="$build_secs" 'BEGIN { printf "; cold build %.2f min", seconds / 60 }')
+  build=ok; test="not run"; brc=0; build_secs=0; : >"$tlog"
+  if [ "$PHASE" != test ]; then
+    echo "::group::$dir: swift build --build-tests"
+    build_start=$(date +%s)
+    limited swift build --build-tests --package-path "$dir" --scratch-path "$sp" ${fl[@]+"${fl[@]}"} >"$blog" 2>&1; brc=$?
+    build_secs=$(( $(date +%s) - build_start ))
+    if [ -n "$cold" ]; then
+      cold=$(awk -v seconds="$build_secs" 'BEGIN { printf "; cold build %.2f min", seconds / 60 }')
+    fi
+    tail -40 "$blog"; echo "::endgroup::"
+  else
+    : >"$blog"
   fi
-  tail -40 "$blog"; echo "::endgroup::"
-  build=ok; test="not run"; : >"$tlog"
   if [ "$brc" != 0 ]; then
     build=fail; ok=0
-  else
+  elif [ "$PHASE" != build ]; then
     echo "::group::$dir: tests ($mode)"
     case $mode in
-      filter) limited swift test --skip-build --package-path "$dir" --scratch-path "$sp" --filter "$filter" --skip "$skip" ${fl[@]+"${fl[@]}"} >"$tlog" 2>&1; trc=$? ;;
-      skip) limited swift test --skip-build --package-path "$dir" --scratch-path "$sp" --skip "$skip" ${fl[@]+"${fl[@]}"} >"$tlog" 2>&1; trc=$? ;;
+      filter) limited swift test ${resolve[@]+"${resolve[@]}"} --package-path "$dir" --scratch-path "$sp" --filter "$filter" --skip "$skip" ${fl[@]+"${fl[@]}"} >"$tlog" 2>&1; trc=$? ;;
+      skip) limited swift test ${resolve[@]+"${resolve[@]}"} --package-path "$dir" --scratch-path "$sp" --skip "$skip" ${fl[@]+"${fl[@]}"} >"$tlog" 2>&1; trc=$? ;;
       *) trc=0 ;; # the one build above already built the test targets
     esac
     tail -60 "$tlog"; echo "::endgroup::"
@@ -84,12 +98,13 @@ while IFS=$'\t' read -r dir scratch mode filter skip flags; do
   if [ "$SEED_WRITE" = 1 ] && [ "$build" = ok ] && [ "$test" != "not run" ] && [ "$trc" = 0 ]; then
     seed_publish "$dir" "$scratch" "$sp" || exit 1
   fi
-  rows="$rows- \`$dir\`${fl[*]:+ ($flags)}: build $build ${build_secs}s; test $test; row $(( $(date +%s) - row_start ))s$cold"$'\n'
+  built_in="build $build ${build_secs}s; "; [ "$PHASE" != test ] || built_in=
+  rows="$rows- \`$dir\`${fl[*]:+ ($flags)}: ${built_in}test $test; row $(( $(date +%s) - row_start ))s$cold"$'\n'
   errors="$errors$(cat "$blog" "$tlog" | grep -E '^[^ :]+:[0-9]+:[0-9]+: error:' | sed "s#^$PWD/##")"$'\n'
 done <"$PLAN"
 
 {
-  echo "COMPILE $([ "$ok" = 1 ] && echo ok || echo fail) @ ${SHA:0:8}"
+  echo "$([ "$PHASE" = test ] && echo TESTS || echo COMPILE) $([ "$ok" = 1 ] && echo ok || echo fail) @ ${SHA:0:8}"
   echo
   printf '%s' "$rows"
   if [ -n "$failed_tests" ]; then echo; echo "Failing tests (first 20):"; printf '%s' "$failed_tests" | head -20; fi

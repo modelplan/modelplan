@@ -236,6 +236,16 @@ func LocalUsageEnabled(ctx context.Context) bool {
 	return enabled
 }
 
+// CapabilityLastCauseV1 opts in to rows.Reason.LastCause, how the last try of a paused row ended (#3001).
+const CapabilityLastCauseV1 = "lastCauseV1"
+
+type lastCauseContextKey struct{}
+
+func LastCauseEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(lastCauseContextKey{}).(bool)
+	return enabled
+}
+
 type quotaDisplayContextKey struct{}
 
 func QuotaDisplayEnabled(ctx context.Context) bool {
@@ -364,6 +374,10 @@ const CapabilityMemberRefresh = "memberRefreshV1"
 // a client that declares it may answer credentials/request with temporarily_unavailable, and an
 // engine that advertises it accepts that outcome and the unlock system signal.
 const CapabilityCredentialRecoveryV1 = "credentialRecoveryV1"
+
+// CapabilityPartialGrantV1 says that consent/grant takes `partial` (issue #2984): the choices that can be
+// admitted are saved and the receipt names each refused tool with its reason.
+const CapabilityPartialGrantV1 = "partialGrantV1"
 
 type memberRefreshContextKey struct{}
 

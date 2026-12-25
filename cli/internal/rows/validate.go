@@ -51,8 +51,10 @@ func Validate(in Input, out Projection) error {
 		}
 	}
 	for _, e := range in.Established {
-		if e.SubscriptionRef != nil && refPattern.MatchString(*e.SubscriptionRef) {
-			refs[*e.SubscriptionRef] = true
+		for _, ref := range e.SubscriptionRefs {
+			if refPattern.MatchString(ref) {
+				refs[ref] = true
+			}
 		}
 	}
 	seen := map[string]bool{}
@@ -103,8 +105,7 @@ func Validate(in Input, out Projection) error {
 				return fail("unpermitted values")
 			}
 		}
-		establishedZai := row.ID == "zai" && in.ZaiSubscriptionEstablished && row.State == StateFailed
-		if err := validateOutcome(row.ID, &row.Name, row.State, row.Reason, row.NextStep, in.Now, establishedZai); err != nil {
+		if err := validateOutcome(row.ID, &row.Name, row.State, row.Reason, row.NextStep, in.Now); err != nil {
 			return err
 		}
 		var expiry *time.Time
@@ -135,7 +136,7 @@ func Validate(in Input, out Projection) error {
 			if row.StateAfterExpiry == nil || row.StateAfterExpiry.State == StateFresh {
 				return fail("missing/conservative latch")
 			}
-			if err := validateOutcome(row.ID, nil, row.StateAfterExpiry.State, row.StateAfterExpiry.Reason, row.StateAfterExpiry.NextStep, in.Now, false); err != nil {
+			if err := validateOutcome(row.ID, nil, row.StateAfterExpiry.State, row.StateAfterExpiry.Reason, row.StateAfterExpiry.NextStep, in.Now); err != nil {
 				return err
 			}
 		}
@@ -166,12 +167,16 @@ func Validate(in Input, out Projection) error {
 
 // name: the row's name, whose not-signed-in sentence names the tool (G3-38); nil for the expiry
 // latch, which keeps the generic action text.
-func validateOutcome(tool string, name *Name, state State, reason Reason, step *NextStep, now time.Time, establishedZai bool) error {
+func validateOutcome(tool string, name *Name, state State, reason Reason, step *NextStep, now time.Time) error {
 	expected, ok := outcomes[reason.Code]
-	if establishedZai {
-		expected = establishedZaiOutcome(expected)
+	message := reasonForTool(tool, expected)
+	if reason.Code == CodeNeverRead && reason.LastCause != "" {
+		if _, known := outcomes[reason.LastCause]; !known || reason.LastCause == CodeNeverRead || reason.LastCause == CodeOK {
+			return fmt.Errorf("invalid rows field: last cause")
+		}
+		message = neverReadReason(tool, reason.LastCause)
 	}
-	if !ok || expected.State != state || reasonForTool(tool, expected) != reason {
+	if !ok || expected.State != state || message != reason {
 		return fmt.Errorf("invalid rows field: state/reason message table")
 	}
 	if step == nil {
@@ -180,7 +185,7 @@ func validateOutcome(tool string, name *Name, state State, reason Reason, step *
 		}
 		return nil
 	}
-	if step.Action != expected.Action {
+	if step.Action != stepAction(tool, expected) {
 		return fmt.Errorf("invalid rows field: action")
 	}
 	text := actionTexts[step.Action]

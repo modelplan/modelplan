@@ -18,8 +18,9 @@ async function openDeck(page, fixture, theme = 'day', locale = 'en') {
 }
 
 // The Deck is one 580-wide layout; a narrow display scales the whole page, so this line box is the narrowest there is.
-for (const [locale, words] of [['en', "Can't read quota · greyed numbers are the last read"], ['zh-CN', '读不到最新额度 · 灰色的是上次读到的数']]) {
-  test(`#2028: the all-failed quota conclusion says the greyed numbers are old and is never cut (${locale})`, async ({ page }) => {
+// #2990: the words of the state table's all-failed-kept row.
+for (const [locale, words] of [['en', 'Nothing can be read now'], ['zh-CN', '现在都读不到']]) {
+  test(`#2028: the all-failed quota conclusion says nothing can be read, over grey numbers, and is never cut (${locale})`, async ({ page }) => {
     const fixture = acceptanceFixture();
     for (const row of fixture.data.projection.rows) {
       row.state = 'failed';

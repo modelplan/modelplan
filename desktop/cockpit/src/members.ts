@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 import type { WireCockpitData,WireRow,WireAccount } from '../generated/wire.js';
-import { unavailableSlotRowID } from './provider-facts.js';
 
 // Verified refs identify one subscription. Fallback identities are session-only:
 // a shared row/route is numbered in the CLI's emitted account order.
@@ -10,16 +9,18 @@ import { unavailableSlotRowID } from './provider-facts.js';
 // membership even when a reading is unavailable (cli/internal/rows/build.go). Rows without this surface get no tab, column,
 // HUD row or caution. Fallback keys are numbered over the same rows as the native catalogue.
 export const dockRows=(data:WireCockpitData):readonly WireRow[]=>data.projection.rows.filter(row=>row.surfaces.includes('dock'));
-/** The engine's unavailable ZCode station: an established subscription (read before on this Mac, proven by the engine)
- *  with no reading now. It carries no numbers, a failure code, and the last verified subscriptionRef when one is known
+/** The engine's placeholder (D943): a subscription of any tool that was read before on this Mac and needs the user now. The
+ *  engine decides that by the cause; this page only recognises it. It carries no numbers, the verdict "failed", a failure code, and the last verified subscriptionRef when one is known
  *  (b8-owner-61; Pulse AppSettings+Accounts.shownAccounts keeps an enabled account's slot). */
-export function unavailableZCodeMember(row:WireRow,account:WireAccount):boolean{
- return row.id===unavailableSlotRowID&&account.route==='unknown'&&account.valueState==='none';
+export function unavailableMember(account:WireAccount):boolean{
+ return account.route==='unknown'&&account.valueState==='none'&&(account.quotaDisplay?.[0]?.state??'failed')==='failed';
 }
 // D244 (owner 2026-11-13): one saved order for the widget, the cockpit and Settings (Settings › Subscriptions).
 // Members the saved order names come first, in that order; the rest keep the emitted order after them — the same
 // rule as the native DockSubscriptionPreferences.orderedIDs. A refresh never re-sorts: every paint reads this order.
 let savedOrder:readonly string[]=[];
+// The host's hidden entries: member keys hidden in Settings or with the Subscriptions window's Hide, and the tool id of
+// an entry that window can only name by its tool (no account, or accounts sharing one unverified route).
 let hiddenMembers:ReadonlySet<string>=new Set();
 export function memberOrder():readonly string[]{return savedOrder;}
 /** Replaces the saved order; returns whether it changed. */
@@ -33,6 +34,12 @@ export function setHiddenMembers(ids:readonly string[]):boolean {
  const next=new Set(ids),changed=next.size!==hiddenMembers.size||[...next].some(id=>!hiddenMembers.has(id));
  hiddenMembers=next;return changed;
 }
+/** Whether the host hides this account. A tool id hides only that tool's numbered fallback accounts. */
+export function isHiddenMember({key,row}:{key:string;row:WireRow}):boolean {
+ return hiddenMembers.has(key)||(/#\d+$/.test(key)&&hiddenMembers.has(row.id));
+}
+/** An entry without an account is named by its tool id alone. */
+export function isHiddenTool(id:string):boolean { return hiddenMembers.has(id); }
 // D474 decision 3 (C13, C45): a subscription gets a column only after its first good reading on this Mac. The host keeps
 // that memory (seen-subscriptions.json, #1289) and sends `seen {ids}`; until a host has sent it (older app, tests) every
 // member shows as before. With it, a member shows when its key is in the set or the engine proves a reading. A member
@@ -49,34 +56,49 @@ export function setSeenSubscriptions(ids:readonly string[]|null):boolean{
  *  empty set until fresh seen state arrives; a page that never got one keeps today's rule. */
 export function forgetSeenSubscriptions():boolean{return seenSubscriptions!==null&&seenSubscriptions.size>0?setSeenSubscriptions([]):false;}
 const goodReading=(account:WireAccount)=>account.valueState==='current'||account.valueState==='retained';
+/** D943: a failed read left no value and the engine kept no place: it is in Settings only, also beside another account of its tool. */
+const withoutPlace=(account:WireAccount)=>account.valueState==='none'&&!!account.lastFailure&&account.lastFailure.code!=='ok'&&!unavailableMember(account);
 /** Whether decision 3 lets this member have a column (and a ring); always true without a host seen set. b8-owner-61: the
  *  engine's established placeholder was read on this Mac by proof (its membership), so it keeps its column even when its
- *  key was never in the host's set (ZCode's sign-in keeps no verified ref, so its key is a session fallback). The native
+ *  key was never in the host's set (without a verified ref its key is a session fallback). The native
  *  widget applies the same rule (EngineDockContentProvider). */
-export function seenMember({key,row,account}:{key:string;row:WireRow;account:WireAccount}):boolean {
+export function seenMember({key,account}:{key:string;row:WireRow;account:WireAccount}):boolean {
   // The first Go verdict describes the snapshot, including a reading already withdrawn at rebuild.
   const expiredReading = account.quotaDisplay?.[0]?.availabilityNotice?.showWithAvailable === true;
+  if (withoutPlace(account)) return false;
   return seenSubscriptions === null || seenSubscriptions.has(key) || goodReading(account) ||
-    expiredReading || unavailableZCodeMember(row, account);
+    expiredReading || unavailableMember(account);
 }
 /** Members kept out by decision 3 (never read on this Mac): the alert list still gives them their grey line. */
 export function unseenMembers(data:WireCockpitData):{key:string;row:WireRow;account:WireAccount;unstable:boolean}[]{
- return seenSubscriptions===null?[]:emittedMembers(data).filter(m=>!hiddenMembers.has(m.key)&&!seenMember(m));
+ return emittedMembers(data).filter(m=>!isHiddenMember(m)&&!seenMember(m));
 }
 export function hasHiddenMembers(data:WireCockpitData):boolean {
- return emittedMembers(data).some(member=>hiddenMembers.has(member.key));
+ return emittedMembers(data).some(isHiddenMember);
 }
+/** ADR 0002, one rule for every surface. 'all': at least one connected entry is hidden and none is visible. 'some': one is
+ *  hidden and another is visible. Connected entries are those Subscriptions lists: each account of each row (read or not,
+ *  with a column or not), each row that has no account, and each detected tool that has no row. */
+export function hiddenState(data:WireCockpitData,detected:readonly {id:string;detected:boolean}[]):'all'|'some'|undefined {
+  const rows=data.projection.rows;
+  const hidden=[...emittedMembers(data,rows).map(isHiddenMember),...rows.filter(row=>!row.accounts.length).map(row=>isHiddenTool(row.id)),
+    ...detected.filter(tool=>tool.detected&&!rows.some(row=>row.id===tool.id)).map(tool=>isHiddenTool(tool.id))];
+  if(!hidden.includes(true))return undefined;
+  return hidden.includes(false)?'some':'all';
+}
+/** Whether a subscription is connected: an account is known, or the user allowed a tool to be read. A tool that is only found is not. */
+export const hasConnected=(data:WireCockpitData):boolean=>data.projection.rows.some(row=>row.accounts.length>0||row.consent==='allowed');
 /** Whether these are exactly the members hidden here: what Go's "all" scope left out is what this page leaves out (AUD-05). */
 export function hidesExactly(data:WireCockpitData,refs:readonly string[]):boolean {
- return refs.every(ref=>hiddenMembers.has(ref))&&emittedMembers(data).every(member=>!hiddenMembers.has(member.key)||refs.includes(member.key));
+ return refs.every(ref=>hiddenMembers.has(ref))&&emittedMembers(data).every(member=>!isHiddenMember(member)||refs.includes(member.key));
 }
 export function cockpitMembers(data:WireCockpitData,includeHidden=false):{key:string;row:WireRow;account:WireAccount;unstable:boolean}[] {
- const members=emittedMembers(data).filter(m=>(includeHidden||!hiddenMembers.has(m.key))&&seenMember(m));if(!savedOrder.length)return members;
+ const members=emittedMembers(data).filter(m=>(includeHidden||!isHiddenMember(m))&&seenMember(m));if(!savedOrder.length)return members;
  const rank=new Map(savedOrder.map((key,i)=>[key,i] as const));
  return members.map((member,i)=>({member,i,r:rank.get(member.key)??savedOrder.length})).sort((a,b)=>a.r-b.r||a.i-b.i).map(x=>x.member);
 }
-function emittedMembers(data:WireCockpitData):{key:string;row:WireRow;account:WireAccount;unstable:boolean}[] {
-  const verified=new Set(data.subscriptions.map(s=>s.subscriptionRef)),rows=dockRows(data);
+function emittedMembers(data:WireCockpitData,rows=dockRows(data)):{key:string;row:WireRow;account:WireAccount;unstable:boolean}[] {
+  const verified=new Set(data.subscriptions.map(s=>s.subscriptionRef));
   const fallbackCounts=new Map<string,number>();
   for(const row of rows)for(const account of row.accounts){
     if(account.subscriptionRef&&verified.has(account.subscriptionRef))continue;

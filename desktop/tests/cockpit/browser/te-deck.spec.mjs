@@ -642,6 +642,32 @@ test('Signed Deck redesign: use a tighter specialty in its own quota column and 
   await expect(windows).toHaveCSS('outline-style', 'solid');
 });
 
+// #3104: a one-time grant that has lapsed at the previewed instant is not chosen for the Usage column.
+for (const [locale, words] of Object.entries({ en: { bonus: 'Bonus credits' }, 'zh-CN': { bonus: '赠送积分' } })) {
+  test(`#3104: a preview past a one-time grant's expiry keeps the Usage column (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale, reduceMotion: true },
+      shell: { ...shell, range: 'today' } });
+    const data = quotaHomeDesignFixture();
+    const [account] = data.projection.rows[0].accounts;
+    const [session, week] = account.windows;
+    for (const window of [session, week]) {
+      window.remainingPercent = 80;
+      window.resetsAt = '2026-11-10T12:00:00Z';
+    }
+    account.windows = [session, week, { ...week, id: 'bonus', role: 'other', poolKey: 'bonus', durationSeconds: null, resetsAt: null,
+      label: { en: 'Bonus credits', zh: '赠送积分' }, remainingPercent: 10, expiresAt: '2026-11-04T13:00:00Z' }];
+    expect(await receive('display', { data })).toBe(true);
+    const row = page.getByRole('row').filter({ hasText: 'Codex' });
+    const extra = row.locator('.te-home-usage-value');
+    await expect(extra).toContainText(words.bonus);
+    const tape = page.locator('[data-role=quota-tape]');
+    for (let i = 0; i < 2; i++) await tape.press('Shift+ArrowRight');
+    await expect(page.locator('.te-tape-preview .te-tape-plate')).toHaveText('14:00');
+    await expect(row.locator('[data-role=quota-home-usage]')).toContainText('300');
+    await expect(row).not.toContainText(words.bonus);
+  });
+}
+
 // #2607, #2644: the monthly quota on the Deck Quota page.
 const monthOf = (window, remainingPercent, resetsAt) => ({ ...window, id: 'month', role: 'monthly', durationSeconds: 2_592_000, limitKey: 'main',
   poolKey: 'main', label: { en: 'Monthly', zh: '每月' }, remainingPercent, resetsAt });
@@ -1173,6 +1199,11 @@ test('D692: a consent state shows no quota and clear erases the previous deliver
   const row = page.getByRole('row').filter({ hasText: 'Pending Test' });
   await expect(row).toContainText(/waiting for consent|等你同意/i);
   await expect(row.locator('[data-role=quota-value]')).toHaveCount(0);
+  // #3329: this consent row, where the user decides, names the reading place.
+  expect(await receive('detected', { tools: [{ id: 'test-consent', name: 'Pending Test', detected: true, quotaLocations: ['runtime'] }] })).toBe(true);
+  const place = row.locator('.te-consent-link small');
+  await expect(place).toHaveText('The tool’s local runtime interface');
+  await expect(place).toBeVisible();
   await expect(page.locator('[data-role=quota-value]').first()).toBeVisible();
   await expect(page.locator('.te-reading .te-bar .lit').first()).toBeVisible();
   await page.locator('[data-role=te-dial]').press('ArrowLeft');
@@ -1702,7 +1733,7 @@ test('TE empty quota offers the real Subscriptions action', async ({ page }) => 
   expect(await receive('display', { data })).toBe(true);
   await expect(page.locator('.te-top')).not.toContainText('No readings');
   await expect(page.getByRole('heading', { name: 'No subscriptions yet' })).toBeVisible();
-  const add = page.getByRole('button', { name: 'Subscriptions', exact: true });
+  const add = page.getByRole('button', { name: 'Subscriptions ⏎', exact: true });
   await expect(add).toBeVisible({ timeout: 1500 });
   await add.click();
   expect(await page.evaluate(() => window.sent.at(-1).action)).toBe('openSettingsSubscriptions');
@@ -1816,24 +1847,29 @@ test('SOL-1715-3: an app-owned scope change closes a different subscription gap'
   await expect(page.getByRole('table')).toHaveAccessibleName(/Quota.*Claude Code/);
   await expect(page.locator('[data-role=te-quota-gap]')).toHaveCount(0);
   await expect(page.locator('.te-gap-reading[aria-pressed="true"]')).toHaveCount(0);
-  await expect(page.locator('.te-lower h2')).toHaveText(/^weekly resets \d\d:\d\d$/);
+  await expect(page.locator('.te-lower h2')).toHaveText(/^Weekly resets \d\d:\d\d$/);
   await expect(page.locator('.te-lower h2')).not.toContainText('Codex');
   await expect(page.locator('.te-lower [data-role=tape-lane]')).toHaveText(['5 hours', 'Week']);
 });
 
-test('TE a changed vendor format checks for updates only when the host can do so', async ({ page }) => {
+test('TE a needed update is checked for only when the host can do so, and a changed vendor format offers a retry', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();
   const [row] = data.projection.rows;
   row.state = 'failed';
   Object.assign(row.accounts[0], { valueState: 'retained',
-    lastFailure: { code: 'schema_changed', at: '2026-11-04T11:59:00Z' } });
+    lastFailure: { code: 'update_required', at: '2026-11-04T11:59:00Z' } });
   expect(await receive('display', { data })).toBe(true);
   await page.getByRole('button', { name: '1 · Codex' }).click();
   await expect(page.getByRole('button', { name: /Check for updates/ })).toHaveCount(0, { timeout: 1500 });
   expect(await receive('appearance', { ...appearance, teCanUpdate: true })).toBe(true);
   await page.getByRole('button', { name: /Check for updates/ }).click();
   expect(await page.evaluate(() => window.sent.at(-1).action)).toBe('teCheckUpdates');
+  // #2990: the owner's words for a changed format: the retry, nothing else, and no "?".
+  row.accounts[0].lastFailure.code = 'schema_changed';
+  expect(await receive('display', { data })).toBe(true);
+  await expect(page.locator('.te-lower button')).toHaveText(['Retry now']);
+  await expect(page.locator('.te-lower .te-badge')).toHaveCount(0);
 });
 
 for (const locale of ['en', 'zh-CN']) {
@@ -2158,8 +2194,8 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
         role: primary.role, durationSeconds: primary.durationSeconds, remainingPercent: 12,
         label: { en: 'Extra model capacity for extended workloads', zh: '专项型号可用额度适用于扩展工作负载' },
       });
-      // #2501: the column keeps a model's window only where the plan has none of that column's kind.
-      primary.role = ms <= 5 * 3_600_000 ? 'daily' : 'other';
+      // #2501, #3113: the column keeps a model's window only where the plan has no reading of that column's kind.
+      primary.remainingPercent = null;
       extra.resetsAt = extra.validUntil = new Date(now.valueOf() + ms).toISOString();
       expect(await receive('display', { data })).toBe(true);
       const line = page.locator('.te-top [data-lcd-key="0"] [data-reading$=":extra"] .te-label-reset');

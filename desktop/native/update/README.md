@@ -42,10 +42,13 @@ of the feeds it writes; the GitHub releases keep every build.
    "macOS release signing" (`macos-release.yml`) from main with `expected_sha` set to that full SHA, the version and
    channel (`updater` on). Main may have moved on: the workflow file runs from the head, and the hosted `candidate` job
    accepts the commit before the Mac build is eligible (#3059). It refuses a short SHA, a commit that is not on main's
-   first-parent history (a merged pull request's own commits are not), a commit whose `developer_id.py` predates
-   `--source-commit`, a commit without its own full train proof and, unless `owner_test` is on, a build number that is
-   not higher than the one the channel's live feed offers. Every later job checks out exactly the accepted commit, so
-   the notes in step 1 must be in it. Landing need not pause. The
+   first-parent history (a merged pull request's own commits are not), a commit older than the release boundary
+   (`RELEASE_BOUNDARY` in the workflow), a commit without its own full train proof and, unless `owner_test` is on, a
+   build number that is not higher than the one the channel's live feed offers. Every later job checks out exactly the
+   accepted commit, so the notes in step 1 must be in it. Landing need not pause. The sign and feed jobs read the train
+   runs again right before their first key: if the accepted run and attempt is no longer the newest at that commit,
+   for example because a newer train failed while an approval waited, they stop, and the release is dispatched again
+   with the newest proven commit; whoever starts the release watches it to its end. The
    build job has no secrets. The sign job (environment `macos-release`, owner approval) signs with Developer ID,
    notarizes and staples. The feed job (environment `macos-update`, owner approval again) signs the stapled zip
    with `SPARKLE_ED25519_PRIVATE_KEY`, adds it to the feed and leaves a draft GitHub release with the zip,
@@ -157,12 +160,19 @@ The release owner is the person who approves the release environments. The deadl
 `update_publish.py`.
 
 `macos-publication-check.yml` runs the command daily (and on demand) and puts the records in its run summary. A step not
-done by its deadline is `overdue`, and the run fails with the build, step, owner and reason. Before the deadline it is
-`open` and the run stays green. A host, release or artifact that cannot be read is never counted as done.
+done by its deadline is `overdue`, and the run fails with the build, step, owner and reason (except as below). Before
+the deadline it is `open` and the run stays green. A host, release or artifact that cannot be read is never counted as
+done.
 
+- A build that is not published on purpose is named in `tools/distribution/withheld-builds.json`: build number, version,
+  reason and the link to the decision (#3311). Both build number and version must match. Its record is printed as
+  `withheld`, with the reason and the link, and does not fail the run. Add the entry when you decide not to publish.
+- An older build is not due any more once a newer build of the same channel is published (its archive is live and its
+  GitHub release public): its open and overdue steps are `superseded`. A newer build that is only signed, or published
+  on the other channel only, does not do this.
 - A feed step is `superseded` when the live feed is exactly the one a newer signed build made. If the older build's
   archive was never uploaded either, it was passed over: its other steps are `superseded` too and are not reported. If its
-  archive is live, a forgotten draft is still reported.
+  archive is live, a forgotten draft is still reported until a newer build of its channel is published.
 - A beta and a stable release from one commit have the same build number. Either one's `appcast-beta.xml` then counts for
   the other: the stable release keeps the live beta feed, or takes it from a beta that never went up, which is passed
   over the same way.

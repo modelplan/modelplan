@@ -95,7 +95,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     didSet { if shutterTask == nil { (window as? CockpitPanel)?.pendingTopDrop = 0 } }
   }
   var dragStart: (point: CGPoint, frame: CGRect, detached: Bool)?
-  var dragRegion: CockpitTitleDrag?
+  var dragRegion: CockpitWindowDragArea?
   /// CKP-SHELL-33: the drag has been outside the catch zone since it tore off, and the rack is now reaching for it.
   var dragArmed = false, dragCatching = false
   /// CKP-SHELL-33: this open came from the menu bar icon, so an attached close reverses the rack-first open.
@@ -239,7 +239,12 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   var freezeInProgress = false
   var reopenAfterFreeze = false
   /// P2-50: Glance's frame of the open waiting for that clear (`shellSession.nextGlance` then).
-  var reopenGlance: CGRect?
+  var reopenGlance: CockpitDeckPlacement.Entry?
+  /// The display the open panel was last laid out on, to see that it is gone.
+  var standsOn: CockpitScreen?
+  /// #2624: the app's target follows the panel onto the display its drag ended on or its put back starts from, so the
+  /// place under the mark is that display's.
+  public var onDisplayTaken: ((CGRect) -> Void)?
   /// Once per open, when the page is first confirmed visible. It replaces the hidden-display refresh then.
   public var onShown: (() -> Void)?
   var shown = false, awaitingShown = false
@@ -311,8 +316,6 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     public var verificationFrozen: Bool {
       !shown && !freezeInProgress && web != nil && web?.superview == nil && bridge.queryTicket != nil
     }
-    /// WP-17 measurement: the title-strip detach key, so a detached open and close can be timed without a pointer drag.
-    public func verificationDetach() { setAttached(false) }
     public var verificationCloseStarted: ((TimeInterval) -> Void)?
     public var verificationDidDiscard: (() -> Void)?
     /// Stands in for `NSApp.isActive` (and, with it, the panel's key state) and for `NSApp.activate()`.

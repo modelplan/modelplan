@@ -10,6 +10,8 @@ import ModelPlanWire
 import ModelPlanDock
 import ModelPlanShell
 import ModelPlanResources
+import ModelPlanTEShell
+import ModelPlanTEWindowLayout
 
 /// Keep #332's single showConsole route and one protocol client/store.
 /// Clear the existing synchronous sinks first, then await WK clear/disposal,
@@ -141,6 +143,7 @@ import ModelPlanResources
             guard let scope = owner?.coordinator?.selectedScope, scope != "all" else { return .all }
             return .subscription(scope)
         }
+        owner.coordinator?.onScopeChange = { [weak application] in application?.refreshTEDeckMarks() }
         owner.closesDeck = { [weak application] in application?.teDeckAsksToClose() ?? false }
         // D466: the cockpit page follows the app's shared news clock (and its first looks go back into it).
         if let coordinator = owner.coordinator {
@@ -174,6 +177,7 @@ import ModelPlanResources
         owner.deckTape = { [weak application] date in application?.composition.dock.setTETapePreview(date) }
         owner.anchor = { [weak application] in application?.cockpitAnchor }
         owner.statusScreen = { [weak application] in application?.cockpitStatusScreen }
+        owner.takesDisplay = { [weak application] in application?.deckTookDisplay($0) }
         owner.openPoint = { [weak application] in application?.cockpitOpenPoint }
         owner.ignitionFrame = { [weak application] in application?.composition.dock.ignitionScreenFrame }
         owner.widgetFrame = { [weak application] in application?.composition.dock.widgetScreenFrame }
@@ -195,10 +199,14 @@ import ModelPlanResources
                 guard let owner else { return nil }
                 owner.prepare()
                 await owner.awaitPreparedBundle()
-                guard let bundle = owner.verifiedBundle, bundle.edition == "official" else { return nil }
-                return TEAuxiliaryPanel(bundle: bundle)
+                guard let bundle = owner.verifiedBundle, bundle.edition == "official",
+                      let url = TEWindowLayoutResource.url, let data = try? Data(contentsOf: url),
+                      let surface = (try? TELayout.decode(data))?.surfaces.first(where: { $0.id == "subscriptions" }) else {
+                    return nil
+                }
+                SettingsFramePreview.configureTypography()
+                return TEAuxiliaryPanel(bundle: bundle, surface: surface)
             }
-            application.settingsHost.openTEPublicLink = { [weak application] in application?.openPublicURL($0) }
         }
         owner.checkTEUpdates = { [weak application] in application?.updateService?.checkNow() }
         owner.canCheckTEUpdates = { [weak application] in application?.updateService != nil }
@@ -433,6 +441,8 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var pageFailure: ((CockpitWindowFailure) -> Void)?
     var anchor: (() -> CGRect?)?
     var statusScreen: (() -> CGRect?)?
+    /// #2624: the TE Deck was dragged onto, or is put back on, this display.
+    var takesDisplay: ((CGRect) -> Void)?
     /// Build 14c (G3-79): where the latest open was clicked; only a detached open uses it (D627: attached goes to
     /// the menu bar icon's display).
     var openPoint: (() -> CGPoint?)?
@@ -538,6 +548,11 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             self?.coordinator?.prewarmGlance()
         }
     }
+    /// What the page treats as hidden: Settings visibility and, in a TE build, what the Subscriptions window's Hide
+    /// recorded, which that window already lists as hidden.
+    private func hiddenEntries(_ preferences: SettingsPreferences) -> [String] {
+        Set(preferences.subscriptions.hiddenIDs).union(usesTE ? preferences.te.dismissedSubscriptions ?? [] : []).sorted()
+    }
     func adoptAppearance(_ snapshot: SettingsSnapshot, applied: SettingsApplication?) {
         let theme:CockpitAppearance.Theme
         switch snapshot.preferences.theme {
@@ -548,15 +563,19 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         teFeel = snapshot.preferences.te
         appearance = .init(theme:CockpitDayPolicy.resolve(theme),locale:snapshot.preferences.language == .english ? .en:.zhCN,profile:.full,
             redBelow:snapshot.preferences.redBelow,yellowBelow:snapshot.preferences.effectiveYellowBelow,showProjectNames:snapshot.preferences.showProjectNames,showUsedPercent:snapshot.preferences.percentageMode == .used,showAllModels:snapshot.preferences.showAllModels,
-            size:CockpitSize(snapshot.preferences.cockpitSize),memberOrder:snapshot.preferences.subscriptions.order,hiddenMembers:snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:deckSkin(snapshot.preferences),teContrast:teFeel.contrast,teKeySounds:teFeel.keySounds,teSelfTest:teStartupWindow,teMotionOff:snapshot.preferences.motion == .off,teTour:usesTE && snapshot.preferences.onboarding.completed && teFeel.tourSeen != true,teCanUpdate:canCheckTEUpdates?() == true,teSteadyLamp:teFeel.runLamp == .steady)
+            size:CockpitSize(snapshot.preferences.cockpitSize),memberOrder:snapshot.preferences.subscriptions.order,hiddenMembers:hiddenEntries(snapshot.preferences),skin:deckSkin(snapshot.preferences),teContrast:teFeel.contrast,teKeySounds:teFeel.keySounds,teSelfTest:teStartupWindow,teMotionOff:snapshot.preferences.motion == .off,teTour:usesTE && snapshot.preferences.onboarding.completed && teFeel.tourSeen != true,teCanUpdate:canCheckTEUpdates?() == true,teSteadyLamp:teFeel.runLamp == .steady)
         if let applied { appearance=cockpitAppearance(applied) }
+    }
+    func applySettingsAppearance(_ value: SettingsApplication) {
+        appearance = cockpitAppearance(value)
+        coordinator?.updateAppearance(appearance)
     }
     func cockpitAppearance(_ value: SettingsApplication) -> CockpitAppearance {
         let e=value.effective
         teFeel = value.snapshot.preferences.te
         return .init(theme:appearance.theme,locale:e.language == .english ? .en:.zhCN,profile:.full,
             reduceMotion:e.reduceMotion,reduceTransparency:e.reduceTransparency,redBelow:e.redBelow,yellowBelow:e.yellowBelow,showProjectNames:e.showProjectNames,showUsedPercent:e.showUsedPercent,showAllModels:e.showAllModels,
-            size:CockpitSize(e.cockpitSize),memberOrder:value.snapshot.preferences.subscriptions.order,hiddenMembers:value.snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:deckSkin(value.snapshot.preferences),teContrast:teFeel.contrast,teKeySounds:teFeel.keySounds,teSelfTest:teStartupWindow,teMotionOff:value.snapshot.preferences.motion == .off,teTour:usesTE && value.snapshot.preferences.onboarding.completed && teFeel.tourSeen != true,teCanUpdate:canCheckTEUpdates?() == true,teSteadyLamp:teFeel.runLamp == .steady)
+            size:CockpitSize(e.cockpitSize),memberOrder:value.snapshot.preferences.subscriptions.order,hiddenMembers:hiddenEntries(value.snapshot.preferences),skin:deckSkin(value.snapshot.preferences),teContrast:teFeel.contrast,teKeySounds:teFeel.keySounds,teSelfTest:teStartupWindow,teMotionOff:value.snapshot.preferences.motion == .off,teTour:usesTE && value.snapshot.preferences.onboarding.completed && teFeel.tourSeen != true,teCanUpdate:canCheckTEUpdates?() == true,teSteadyLamp:teFeel.runLamp == .steady)
     }
     func makePage(context: CockpitEngineContext, executable: URL) throws -> CockpitWindowController {
         guard executable.standardizedFileURL == bundle.appendingPathComponent("Contents/Helpers/modelplan").standardizedFileURL
@@ -623,6 +642,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         page.keepClearedPageAfterClose = coordinator?.prewarmEnabled == true
         page.ignitionFrame = { [weak self] in self?.ignitionFrame?() }
         page.widgetFrame = { [weak self] in self?.widgetFrame?() }
+        page.onDisplayTaken = { [weak self] in self?.takesDisplay?($0) }
         page.closesThroughEntry = { [weak self] in self?.closesDeck?() ?? false }
         // Spec item 4: a detached cockpit gives the app its Dock icon and Cmd-Tab entry, through the one presence.
         if let presence {
@@ -678,6 +698,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         coordinator.showGlance(offersDeck: offersDeck, drawn: ready)
     }
     func didHide() { shows += 1; coordinator?.hideGlance() }
+    func applySettings(_ value: SettingsApplication) { owner?.applySettingsAppearance(value) }
     func handle(_ intent: CockpitIntent) {
         switch intent {
         case .glanceToDeck: route?(.glanceToDeck)
@@ -785,8 +806,8 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var wantsVisible=false
     private var pageOpened = false
     private var entrance: CockpitEntrance = .fade
-    /// P2-50: Glance's frame for the next open (see `growFromGlance`); handed to the session at the open, like `entrance`.
-    private var glanceFrame: CGRect?
+    /// P2-50: the Glance the next open comes from (see `growFromGlance`); handed to the session at the open, like `entrance`.
+    private var glanceEntry: CockpitDeckPlacement.Entry?
     var fallback: EngineRowsConsole?
     private var appliedSettings: SettingsApplication?
     private let isForeground: @MainActor () -> Bool
@@ -960,8 +981,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     /// The page follows the committed settings live; a cockpit opened later starts from them.
     func applySettings(_ value: SettingsApplication) {
         appliedSettings=value
-        owner.appearance=owner.cockpitAppearance(value)
-        owner.coordinator?.updateAppearance(owner.appearance)
+        owner.applySettingsAppearance(value)
     }
     var isDetached: Bool { owner.shell.detached }
     var isAwayFromMark: Bool { owner.shell.detached || owner.shell.glanceGrown != nil }
@@ -972,10 +992,13 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var isOverlapped: Bool { wantsVisible && owner.coordinator?.isOverlapped == true }
     func goHome() {
         guard wantsVisible else { return }
-        // Not shown yet: the open that is under way takes the attached place.
-        if owner.coordinator?.presented == true { owner.coordinator?.goHome() } else { owner.shell.detached = false }
+        // Not shown yet: the open that is under way decides its place itself, on the display that is the target now.
+        guard owner.coordinator?.presented == true else { return }
+        owner.shell.nextGlance = glanceEntry; glanceEntry = nil
+        owner.coordinator?.goHome()
+        owner.shell.nextGlance = nil
     }
-    func growFromGlance(_ frame: CGRect?) { glanceFrame = frame }
+    func growFromGlance(_ glance: CockpitDeckPlacement.Entry?) { glanceEntry = glance }
     func setAttached(_ attached: Bool) { owner.coordinator?.setAttached(attached) }
     func centerCockpit(onDisplay displayFrame: CGRect?) { owner.coordinator?.centerCockpit(onDisplay: displayFrame) }
     func bringCockpitBack() { owner.coordinator?.bringCockpitBack() }
@@ -997,7 +1020,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             CockpitTimingLog.markClick()
             composition.dock.prepareForCockpit()
             activate()
-            owner.shell.nextGlance = glanceFrame; glanceFrame = nil
+            owner.shell.nextGlance = glanceEntry; glanceEntry = nil
             owner.coordinator?.open()
             owner.shell.nextGlance = nil
             return
@@ -1021,7 +1044,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             owner.coordinator?.onIntent = { [weak self] intent in self?.handle(intent) }
             activate()
             owner.shell.nextEntrance = entrance
-            owner.shell.nextGlance = glanceFrame; glanceFrame = nil
+            owner.shell.nextGlance = glanceEntry; glanceEntry = nil
             owner.coordinator?.open()
             owner.shell.nextEntrance = .fade
             owner.shell.nextGlance = nil
@@ -1034,13 +1057,13 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     func requestClose() {
         DiagnosticsLog.shared.info("cockpit", "close requested pageOpened=\(pageOpened)")
         recovery.cancelPresentation()
-        showTask?.cancel(); showTask = nil; glanceFrame = nil
+        showTask?.cancel(); showTask = nil; glanceEntry = nil
         if pageOpened { owner.coordinator?.requestClose() } else { hide() }
     }
     func render() { fallback?.render() } // typed event delivery itself owns WK display.
     func hide() {
         if wantsVisible || pageOpened { DiagnosticsLog.shared.info("cockpit", "closed pageOpened=\(pageOpened) rebuilding=\(recovery.rebuilding)") }
-        wantsVisible = false; glanceFrame = nil
+        wantsVisible = false; glanceEntry = nil
         owner.deckTape?(nil)
         recovery.cancelPresentation()
         onShowingChanged?()

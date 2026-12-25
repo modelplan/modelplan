@@ -112,7 +112,7 @@ printf '[{"provider":"%s","source":"api","usage":{"primary":{"usedPercent":25,"w
 
 // #2592: a verified reading the engine kept for the same subscription through a timed-out read is old, not failed, for
 // every vendor and route that can reach that state. Without a subscription reference it cannot be told whose reading it
-// is, so it stays failed.
+// is: it is old as well (D943, there is nothing for the user to do), but never counted as usable.
 func TestKeptReadingAfterATimeoutByReader(t *testing.T) {
 	for _, c := range []struct {
 		name, tool string
@@ -157,7 +157,7 @@ func TestKeptReadingAfterATimeoutByReader(t *testing.T) {
 			}
 			display := kept.QuotaDisplay[0]
 			if !c.verified {
-				if kept.SubscriptionRef != nil || display.State != rows.QuotaStateFailed {
+				if kept.SubscriptionRef != nil || display.State != rows.QuotaStateStale || display.ReadingUsable {
 					t.Fatalf("a reading with no subscription reference: ref %v, display %s", kept.SubscriptionRef, display.State)
 				}
 				return

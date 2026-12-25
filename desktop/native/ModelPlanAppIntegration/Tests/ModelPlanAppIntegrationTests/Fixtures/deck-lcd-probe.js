@@ -53,7 +53,9 @@
     ['read-failure', '[data-act=retry]'], ['no-permission', '[data-act=permission]'], ['unknown-format', '[data-act=update]'],
     ['history-consent', '[data-act=history-consent]'],
     ['usage', '.te-usage-chart'], ['where', '.te-where-projects'], ['tape-preview', '.te-tape-preview'], ['tape', '[data-role=quota-tape]']];
-  const panel = panels.find(([, selector]) => lower.querySelector(selector))?.[0] ?? text(lower.querySelector('h2, p'));
+  // The quota page's empty block (P2-44) is drawn in the upper glass and leaves the lower one blank.
+  const panel = panels.find(([, selector]) => lower.querySelector(selector))?.[0] ??
+    text(lower.querySelector('h2, p') ?? top.querySelector('.te-empty-state h2'));
   const shown = { page, tool, view, panel, bank: text(top.querySelector('[data-role=page-index]')),
     subject: text(lower.querySelector('[data-role=consent-title], .te-compare-head')),
     plate: text(lower.querySelector('.te-tape-plate')), model: text(root.querySelector('[data-role=te-dot]')) };
