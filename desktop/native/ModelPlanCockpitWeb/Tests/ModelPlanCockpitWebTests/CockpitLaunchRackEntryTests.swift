@@ -116,18 +116,30 @@ import XCTest
   /// is home the clamp closes on the lug (drawn only while attached), then nothing redraws at rest. The strip key's
   /// detach opens the clamp and the lug goes with the cockpit.
   func testIconOpenClosesTheClampOnTheLugAndDetachOpensIt() async throws {
-    let fixture = try make()
-    defer { fixture.page.discard() }
-    let window = try open(fixture)
-    var sawOpenWhileSliding = false
-    fixture.page.verificationRackDrawn = {
-      let boom = fixture.page.verificationBoom
-      if fixture.page.verificationRack.ext < 1, let pose = boom.pose, pose.closure == 0 { sawOpenWhileSliding = true }
+    // #3376: the boom slides on the real clock, so a main thread held for the whole slide draws no frame of it. A held
+    // try is then measured again on a fresh cockpit.
+    var opened: (fixture: Fixture, window: NSWindow)?
+    defer { opened?.fixture.page.discard() }
+    var slide = MotionCheck(motion: CockpitLaunchRackTiming.overlappedOpen)
+    while slide.needsATry {
+      opened?.fixture.page.discard()
+      let fixture = try make()
+      let window = try open(fixture)
+      opened = (fixture, window)
+      var times = [ContinuousClock.now], sawOpenWhileSliding = false
+      fixture.page.verificationRackDrawn = {
+        times.append(ContinuousClock.now)
+        let boom = fixture.page.verificationBoom
+        if fixture.page.verificationRack.ext < 1, let pose = boom.pose, pose.closure == 0 { sawOpenWhileSliding = true }
+      }
+      try await until("the attached entrance is settled with the clamp closed") {
+        window.alphaValue == 1 && fixture.page.verificationRack.ext == 1 && fixture.page.verificationBoom.pose?.closure == 1
+      }
+      fixture.page.verificationRackDrawn = nil
+      slide.record(between: sawOpenWhileSliding, at: times)
     }
-    try await until("the attached entrance is settled with the clamp closed") {
-      window.alphaValue == 1 && fixture.page.verificationRack.ext == 1 && fixture.page.verificationBoom.pose?.closure == 1
-    }
-    XCTAssertTrue(sawOpenWhileSliding, "the clamp is open while the boom slides")
+    let (fixture, window) = try XCTUnwrap(opened)
+    XCTAssertTrue(slide.passed, "the clamp is open while the boom slides: \(slide.report)")
     let pose = try XCTUnwrap(fixture.page.verificationBoom.pose)
     XCTAssertNotNil(pose.lug, "the lug is on the canopy while attached")
     XCTAssertEqual(fixture.page.verificationBoom.clampTarget, 1)
@@ -400,30 +412,45 @@ import XCTest
       guard let mask = fixture.page.verificationRackMask, let panel = fixture.page.verificationRack.panel else { return nil }
       return window.frame.maxY - (panel.maxY - mask.minY)
     }
-    struct Observation { let time: TimeInterval, height: CGFloat, line: CGFloat }
+    struct Observation { let time: ContinuousClock.Instant, height: CGFloat, line: CGFloat }
     var seen: [Observation] = []
     fixture.page.verificationRackDrawn = {
-      if let value = line() { seen.append(.init(time: ProcessInfo.processInfo.systemUptime, height: window.frame.height, line: value)) }
+      if let value = line() { seen.append(.init(time: ContinuousClock.now, height: window.frame.height, line: value)) }
     }
     defer { fixture.page.verificationRackDrawn = nil }
     let openHeight = window.frame.height
-    fixture.page.toggleShutter()
-    let closedLayout = try XCTUnwrap(fixture.page.verificationLayout)
-    try await until("the shutter is settled at its closed height") {
-      !fixture.page.shutterMoving && window.frame.height == closedLayout.frame.height
+    // #3376: a main thread held for the whole motion draws no frame of it; the same close is then measured again from open.
+    var motion = MotionCheck(motion: CockpitWindowController.shutterDuration)
+    var heights = false, lines = false, closed: CockpitShellLayout?
+    while motion.needsATry {
+      if motion.isRepeat {
+        fixture.page.toggleShutter()
+        try await until("open again for another try") { !fixture.page.shutterMoving && window.frame.height == openHeight }
+      }
+      seen = []
+      let pressed = ContinuousClock.now
+      fixture.page.toggleShutter()
+      let closedLayout = try XCTUnwrap(fixture.page.verificationLayout)
+      closed = closedLayout
+      try await until("the shutter is settled at its closed height") {
+        !fixture.page.shutterMoving && window.frame.height == closedLayout.frame.height
+      }
+      XCTAssertGreaterThanOrEqual(seen.count, 2, "the shutter's frame animation reported its progress")
+      for (previous, next) in zip(seen, seen.dropFirst()) {
+        XCTAssertGreaterThanOrEqual(next.time, previous.time, "monotonic observation times")
+        XCTAssertLessThanOrEqual(next.height, previous.height + 0.001, "the slab only moves one way")
+      }
+      for item in seen {
+        XCTAssertEqual(item.line, openLayout.rackMaskDrop(windowHeight: item.height), accuracy: 0.5,
+                       "the mask line is the slab's own position at every observation, never an independent step")
+      }
+      heights = seen.contains { $0.height < openHeight - 0.5 && $0.height > closedLayout.frame.height + 0.5 }
+      lines = seen.contains { $0.line > 0.1 && $0.line < total - 0.1 }
+      motion.record(between: heights && lines, at: [pressed] + seen.map(\.time))
     }
-    XCTAssertGreaterThanOrEqual(seen.count, 2, "the shutter's frame animation reported its progress")
-    for (previous, next) in zip(seen, seen.dropFirst()) {
-      XCTAssertGreaterThanOrEqual(next.time, previous.time, "monotonic observation times")
-      XCTAssertLessThanOrEqual(next.height, previous.height + 0.001, "the slab only moves one way")
-    }
-    for item in seen {
-      XCTAssertEqual(item.line, openLayout.rackMaskDrop(windowHeight: item.height), accuracy: 0.5,
-                     "the mask line is the slab's own position at every observation, never an independent step")
-    }
-    XCTAssertTrue(seen.contains { $0.height < openHeight - 0.5 && $0.height > closedLayout.frame.height + 0.5 },
-                  "the window passes through in-between heights")
-    XCTAssertTrue(seen.contains { $0.line > 0.1 && $0.line < total - 0.1 }, "and so does the line")
+    let closedLayout = try XCTUnwrap(closed)
+    XCTAssertTrue(heights, "the window passes through in-between heights: \(motion.report)")
+    XCTAssertTrue(lines, "and so does the line: \(motion.report)")
     XCTAssertEqual(try XCTUnwrap(line()), closedLayout.rackMaskDrop, accuracy: 0.5, "closed: the line ends on the cap art's first row")
     XCTAssertEqual(failures, [])
   }
@@ -615,31 +642,46 @@ import XCTest
     XCTAssertEqual(window.frame, home)
 
     // Long: the strip key's put back after a key detach (a flight of 0.82 s or more).
-    fixture.page.setAttached(false)
-    try await until("retracted after the detach") { fixture.page.verificationRack.ext == 0 && !fixture.page.verificationRack.moving && window.frame != home }
-    XCTAssertEqual(fixture.page.verificationRack.ext, 0, "retracted after the detach")
-    let long = try await samplePutBack(fixture, window, home, "key put back") {
-      fixture.page.setAttached(true)
-      XCTAssertEqual(fixture.page.verificationRack.target, 1, "the rack starts unfolding at the press, not when the cockpit nears")
+    // #3376: the rack runs on the real clock, so a main thread held that long shows no partial extension, or finishes the
+    // rack with the ride. A held try says nothing; the same put back is then measured again from the latched cockpit.
+    var long: (extAtLanding: CGFloat, sawPartial: Bool) = (0, false)
+    var unfold = MotionCheck(motion: CockpitLaunchRackTiming.fullTravel)
+    while unfold.needsATry {
+      fixture.page.setAttached(false)
+      try await until("retracted after the detach") { fixture.page.verificationRack.ext == 0 && !fixture.page.verificationRack.moving && window.frame != home }
+      XCTAssertEqual(fixture.page.verificationRack.ext, 0, "retracted after the detach")
+      let seen = try await samplePutBack(fixture, window, home, "key put back") {
+        fixture.page.setAttached(true)
+        XCTAssertEqual(fixture.page.verificationRack.target, 1, "the rack starts unfolding at the press, not when the cockpit nears")
+      }
+      long = (seen.extAtLanding, seen.sawPartial)
+      unfold.record(between: seen.sawPartial, at: seen.times)
     }
     XCTAssertEqual(long.extAtLanding, 1, "long flight: the rack is fully out at the moment the cockpit lands")
-    XCTAssertTrue(long.sawPartial, "long flight: the rack unfolded through partial extensions, it did not jump")
+    XCTAssertTrue(long.sawPartial, "long flight: the rack unfolded through partial extensions, it did not jump: \(unfold.report)")
 
     // Short: a drag torn off, brought back into the catch zone and released at once (a 0.3 s ride home).
     let grab = CGPoint(x: home.minX + 120, y: home.maxY - 16)
-    fixture.page.titleDrag(.began, point: grab)
-    fixture.page.titleDrag(.moved, point: CGPoint(x: grab.x, y: grab.y - 200))
-    XCTAssertFalse(fixture.page.isAttached)
-    try await until("retracted after the tear-off") { fixture.page.verificationRack.ext == 0 && !fixture.page.verificationRack.moving }
-    XCTAssertEqual(fixture.page.verificationRack.ext, 0, "retracted after the tear-off")
     let near = CGPoint(x: grab.x + 10, y: grab.y - 20)
-    let short = try await samplePutBack(fixture, window, home, "drag released in the zone") {
-      fixture.page.titleDrag(.moved, point: near)
-      fixture.page.titleDrag(.ended, point: near)
+    var short: (extAtLanding: CGFloat, sawPartial: Bool) = (0, false)
+    // The rack is still out of its travel at the landing only while no frame comes later than this after the ride's end.
+    var ride = MotionCheck(motion: CockpitLaunchRackTiming.fullTravel - CockpitLaunchRackTiming.rideHome)
+    while ride.needsATry {
+      fixture.page.titleDrag(.began, point: grab)
+      fixture.page.titleDrag(.moved, point: CGPoint(x: grab.x, y: grab.y - 200))
+      XCTAssertFalse(fixture.page.isAttached)
+      try await until("retracted after the tear-off") { fixture.page.verificationRack.ext == 0 && !fixture.page.verificationRack.moving }
+      XCTAssertEqual(fixture.page.verificationRack.ext, 0, "retracted after the tear-off")
+      let seen = try await samplePutBack(fixture, window, home, "drag released in the zone") {
+        fixture.page.titleDrag(.moved, point: near)
+        fixture.page.titleDrag(.ended, point: near)
+      }
+      short = (seen.extAtLanding, seen.sawPartial)
+      ride.record(between: seen.extAtLanding < 1, at: seen.times)
     }
     XCTAssertGreaterThan(short.extAtLanding, 0, "short ride: the rack started with the ride, not after it")
-    XCTAssertLessThan(short.extAtLanding, 1, "short ride: the cockpit lands while the rack is still extending, never waiting for it")
-    XCTAssertTrue(short.sawPartial, "short ride: the rack unfolded through partial extensions, it did not jump")
+    XCTAssertLessThan(short.extAtLanding, 1, "short ride: the cockpit lands while the rack is still extending, never waiting for it: \(ride.report)")
+    XCTAssertTrue(short.sawPartial || short.extAtLanding < 1, "short ride: the rack unfolded through partial extensions, it did not jump")
     XCTAssertEqual(failures, [])
   }
   /// G3-156 (owner, build 2): the rack is ALWAYS behind the cockpit: the icon open, the key detach, the key put back,
@@ -738,21 +780,23 @@ import XCTest
   /// the observed states, never elapsed time (a slow hosted runner stretches every gap, and the old wall-clock bounds on
   /// landing, pace and jump flaked there). Returns the
   /// rack's extension at the exact moment the cockpit landed (read in the motion's completion, `verificationLanded`, not
-  /// sampled) and whether any partial extension (0 < ext < 1) was observed; an instant jump or a rack the flight waits
-  /// for fails these. The rack never moves back and never exceeds 1; the 6 s deadline only
-  /// guards against a hang.
+  /// sampled), whether any partial extension (0 < ext < 1) was observed and when each sample was taken (#3376); an instant
+  /// jump or a rack the flight waits for fails these. The rack never moves back and never exceeds 1; the 6 s deadline
+  /// only guards against a hang.
   private func samplePutBack(_ fixture: Fixture, _ window: NSWindow, _ home: CGRect, _ label: String,
                              file: StaticString = #filePath, line: UInt = #line,
-                             press: () -> Void) async throws -> (extAtLanding: CGFloat, sawPartial: Bool) {
+                             press: () -> Void) async throws -> (extAtLanding: CGFloat, sawPartial: Bool, times: [ContinuousClock.Instant]) {
     let deadline = ContinuousClock.now + .seconds(6)
     var extAtLanding: CGFloat?
     fixture.page.verificationLanded = { extAtLanding = $0 }
     defer { fixture.page.verificationLanded = nil }
+    var times = [ContinuousClock.now]
     press()
     XCTAssertLessThan(fixture.page.verificationRack.ext, 1, "\(label): the rack does not jump out at the press", file: file, line: line)
     var sawPartial = false, last = fixture.page.verificationRack.ext
     while ContinuousClock.now < deadline {
       let ext = fixture.page.verificationRack.ext
+      times.append(ContinuousClock.now)
       XCTAssertGreaterThanOrEqual(ext, last, "\(label): the rack never moves back", file: file, line: line)
       XCTAssertLessThanOrEqual(ext, 1, "\(label): the rack never overshoots", file: file, line: line)
       XCTAssertEqual(fixture.page.verificationRack.target, 1, "\(label): the rack's target stays out", file: file, line: line)
@@ -764,7 +808,7 @@ import XCTest
     XCTAssertTrue(fixture.page.isAttached, "\(label): caught and latched", file: file, line: line)
     XCTAssertEqual(window.frame, home, file: file, line: line)
     XCTAssertEqual(fixture.page.verificationRack.ext, 1, "\(label): the rack ends fully out", file: file, line: line)
-    return (try XCTUnwrap(extAtLanding, "\(label): landed", file: file, line: line), sawPartial || (extAtLanding ?? 0) < 1)
+    return (try XCTUnwrap(extAtLanding, "\(label): landed", file: file, line: line), sawPartial, times)
   }
 
   /// D454 (owner, 2026-11-26): the reserve under the hull holds the whole flame and never takes a click. Over the
