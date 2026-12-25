@@ -293,6 +293,33 @@ jobs:
       - name: CLI tests
         working-directory: cli
         run: go vet ./... && go test ./...
+      # #3037: the last published release uses the used profiles, this build replaces it, and nothing it saved may
+      # be lost. The version before is the highest vX.Y.Z of the release list, never one written by hand. The token
+      # reaches only this step, never the programs under test.
+      - name: "Update test: fetch the version before from the release list"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq \
+            '[.[] | select((.draft or .prerelease) | not) | .tag_name | select(test("^v[0-9]+[.][0-9]+[.][0-9]+$"))] | max_by(.[1:] | split(".") | map(tonumber))')
+          echo "The version before: $tag"
+          dir="$RUNNER_TEMP/previous"
+          mkdir -p "$dir"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" \
+            --jq '.assets[] | select(.name == "modelplan_linux_amd64.tar.gz" or .name == "checksums.txt") | "\(.id) \(.name)"' |
+            while read -r id name; do
+              gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$id" > "$dir/$name"
+            done
+          (cd "$dir" && sha256sum --check --ignore-missing checksums.txt && tar -xzf modelplan_linux_amd64.tar.gz)
+          echo "MODELPLAN_PREVIOUS_BINARY=$dir/modelplan_linux_amd64/modelplan" >> "$GITHUB_ENV"
+      - name: "Update test: an update keeps choices, quota and records"
+        working-directory: cli
+        run: |
+          set -eu
+          # Without the program the tests would skip.
+          test -x "$MODELPLAN_PREVIOUS_BINARY"
+          go test -count=1 -v ./cmd/modelplan -run '^TestUpdate(FromTheLastRelease|NoticesADroppedChoice)$'
       - name: Reader reason codes and writer canaries (uncached)
         working-directory: cli
         run: >-
