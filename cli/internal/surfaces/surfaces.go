@@ -634,6 +634,8 @@ func (b *builder) spoken(m member) rows.Text {
 		return plus(out, text("，读取中", ", reading"))
 	case m.waiting:
 		return plus(out, text("，等你同意，还没读任何数据", ", waiting for consent, nothing read yet"))
+	case m.headline() != nil:
+		out = plus(out, wordf("，%s", ", %s", m.headline().Text), running)
 	case m.State == rows.QuotaStateFailed && m.left == nil && !m.api():
 		return plus(out, wordf("，读不到额度。%s", ", quota can't be read. %s", cause(m)))
 	case m.api() && m.account.Credits != nil && m.account.Credits.Balance != nil:
@@ -760,7 +762,10 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 	}):
 		// #2592: a kept reading after a failed read is no calm state either. Failed readings alone fall through below.
 		return text("现在都读不到", "Nothing can be read now"), text("点它那一行看原因", "click its row for the reason")
-	case room || len(metered) > 0 || slices.ContainsFunc(list, func(m member) bool { return m.countOnly }):
+	case len(list) == 1 && list[0].headline() != nil:
+		return list[0].headline().Text, rows.Text{}
+	case room || len(metered) > 0 || slices.ContainsFunc(list, func(m member) bool { return m.countOnly }) ||
+		slices.ContainsFunc(list, member.headlineRoom):
 		return b.calm(list)
 	case state == wire.SurfaceLoading:
 		return readingLine, readingNote

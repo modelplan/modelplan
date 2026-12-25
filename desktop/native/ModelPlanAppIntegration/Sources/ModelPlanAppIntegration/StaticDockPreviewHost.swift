@@ -3106,7 +3106,10 @@ struct DockHelpInteraction: Equatable {
 
     private func teCardContent(_ input: DockInstrumentInput, row: DockContentRow, now: Date, english: Bool) throws -> DockCardContent {
         let live = try DockInstrumentProjection.evaluate(input, now: now)
-        let age = row.cardObservedAt(selectedWindowID: live.selectedWindowID).map { now.timeIntervalSince($0) >= 600 } ?? false
+        // #3206: with no plan window that has a value, the engine's headline names the window the sentence speaks of.
+        let headline = live.remainingPercent == nil ? input.headline : nil
+        let spokenWindowID = headline?.windowID ?? live.selectedWindowID
+        let age = row.cardObservedAt(selectedWindowID: spokenWindowID).map { now.timeIntervalSince($0) >= 600 } ?? false
         let stale = age || row.cardReadingState == .stale || row.cardReadingState == .errorLastGood
         let loading = row.cardReadingState == .loading
         let failed = row.cardReadingState == .error || row.cardReadingState == .errorLastGood
@@ -3169,8 +3172,8 @@ struct DockHelpInteraction: Equatable {
             conclusion = WidgetCardText.reading.value(preferences.language)
             reason = ""
         } else if failed {
-            let observed = row.cardReadingState == .errorLastGood && live.remainingPercent != nil
-                ? row.cardObservedAt(selectedWindowID: live.selectedWindowID) : nil
+            let observed = row.cardReadingState == .errorLastGood && (live.remainingPercent != nil || headline != nil)
+                ? row.cardObservedAt(selectedWindowID: spokenWindowID) : nil
             conclusion = TEWidgetTime.cannotRead(lastReadAt: observed, now: now, chinese: !english)
             reason = [row.reason, row.nextStep].filter { !$0.isEmpty }.joined(separator: " · ")
         } else if row.payAsYouGo {
@@ -3184,6 +3187,8 @@ struct DockHelpInteraction: Equatable {
             if let remaining = reading.remainingPercent {
                 let left = Int(remaining.rounded())
                 conclusion = english ? "\(openingName(window)) was \(left)%" : "\(quotaName(window))上次剩 \(left)%"
+            } else if let headline, headline.kept {
+                conclusion = headline.text
             } else {
                 conclusion = english ? "Last reading" : "上次读数"
             }
@@ -3235,6 +3240,23 @@ struct DockHelpInteraction: Equatable {
                 conclusion = english ? "Quota available" : "当前额度可用"
                 reason = quotaAndTime(window)
             }
+        } else if let headline {
+            let subject = shown.windows.first { $0.id == headline.windowID }
+            if !headline.usedUp {
+                conclusion = headline.text
+                reason = subject.flatMap {
+                    TEWidgetCardWords.quotaLeftAndTimeLeft(
+                        remainingPercent: DockInstrumentProjection.admittedRemaining($0, in: shown, now: at),
+                        timeLeft: TEWidgetCardWords.timeLeft(resetsAt: $0.resetsAt, durationSeconds: $0.durationSeconds, now: at),
+                        chinese: !english)
+                } ?? ""
+            } else if let back = TEWidgetTime.duration(until: subject?.resetsAt, now: at, chinese: !english) {
+                conclusion = english ? "\(headline.text), back in \(back)" : "\(headline.text)，\(back)后恢复"
+                reason = english ? "this one is certain" : "这是确定的"
+            } else {
+                conclusion = headline.text
+                reason = english ? "Reset time unknown" : "恢复时间未知"
+            }
         } else {
             conclusion = english ? "No quota reading" : "还没有额度读数"
             reason = row.reason
@@ -3270,13 +3292,13 @@ struct DockHelpInteraction: Equatable {
             DockCardRow(id: "te.conclusion", kind: .event, label: "", value: conclusion)
         ] + (reason.isEmpty ? [] : [.init(id: "te.basis", kind: .footnote, label: "", value: reason)])
         // An old reading says its age once, beside the plan name in the header.
-        let observed = row.cardObservedAt(selectedWindowID: live.selectedWindowID)
+        let observed = row.cardObservedAt(selectedWindowID: spokenWindowID)
         let headerAge = stale && !failed && !loading && !awaitingConsent
             ? observed.flatMap { Self.teReadingAge(observedAt: $0, now: now, english: english) } : nil
         var content = try DockCardProjection.content(input: shown, selectedWindowID: reading.selectedWindowID,
             revision: application?.snapshot.revision ?? 0, plan: [row.plan, headerAge ?? ""].filter { !$0.isEmpty }.joined(separator: " · "),
             sourceAndAge: headerAge != nil ? "" : loading ? WidgetCardText.reading.value(preferences.language)
-                : row.cardUpdatedText(at: now, language: preferences.language, selectedWindowID: live.selectedWindowID),
+                : row.cardUpdatedText(at: now, language: preferences.language, selectedWindowID: spokenWindowID),
             windowDetails: details,
             leadingRows: leading,
             additionalRows: footer, links: currentCardSourceLinks(for: shown.id, at: now),

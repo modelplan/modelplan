@@ -10,7 +10,7 @@ import { icon, writeKey } from './controls.js';
 import { consentLocationsHTML } from './overlays/consent.js';
 import { bar, keptAfterFailure, nothingReadable, observe, percent, readAt, rowBrand } from './page.js';
 import { quotaPace, value } from './pages/quota.js';
-import { columnRead, isShort, lapsesAt, longColumn, monthlyOnly, monthlyQuota, PAGE_SIZE, planWide, quotaCells, readingCurrent, returnsWithinQuota, stopsFirst } from './quota.js';
+import { columnRead, headlineOf, isShort, lapsesAt, longColumn, monthlyOnly, monthlyQuota, PAGE_SIZE, planWide, quotaCells, readingCurrent, returnsWithinQuota, stopsFirst } from './quota.js';
 import type { QuotaRow, QuotaWindow } from './quota.js';
 import type { TE } from './state.js';
 import { escapeHTML as html, HOUR, nextUnblockedReset, tapeEventTime, tapeHTML, tapeSpan } from './tape.js';
@@ -384,6 +384,9 @@ function conclusion(c: TE, scope: readonly QuotaRow[], { ordered: events, allBlo
     // of its own: the line can tell that it overflows, and no descender is cut.
     return { text: `<span data-compact="${html(c.local(old[0]!.display.availabilityNotice!.heading))}" title="${html(heading)}">${html(heading)}</span>` };
   }
+  // #3206: with no plan window to judge, the engine's headline names one quota.
+  const headline = headlineOf(scope);
+  if (headline) return { text: html(c.local(headline.text)) };
   if (scope.length && scope.every(lasts)) {
     const sentence = left.length ? own.lastsNamed(judgedNames(c, scope[0]!)) : scope.length === 1 ? own.lastsOne : own.lastsAll;
     return { named: left.length > 0, text: `<span>${html(sentence)}</span><small data-role="glance-basis">${html(own.pace)}</small>` };

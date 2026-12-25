@@ -11827,7 +11827,15 @@
                         "id": "other:unknown:premium_interactions:main",
                         "state": "normal"
                       }
-                    ]
+                    ],
+                    "headline": {
+                      "windowId": "other:unknown:premium_interactions:main",
+                      "state": "normal",
+                      "text": {
+                        "en": "Other limit 60% left",
+                        "zh": "其他额度剩 60%"
+                      }
+                    }
                   },
                   {
                     "from": "2026-11-04T12:05:00Z",
@@ -11849,7 +11857,15 @@
                         "id": "other:unknown:premium_interactions:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "headline": {
+                      "windowId": "other:unknown:premium_interactions:main",
+                      "state": "stale",
+                      "text": {
+                        "en": "Other limit was 60%",
+                        "zh": "其他额度上次剩 60%"
+                      }
+                    }
                   },
                   {
                     "from": "2026-11-04T12:55:00.001Z",
@@ -11882,6 +11898,14 @@
                       "detail": {
                         "en": "Updates after the next successful read.",
                         "zh": "下次成功读取后更新"
+                      }
+                    },
+                    "headline": {
+                      "windowId": "other:unknown:premium_interactions:main",
+                      "state": "stale",
+                      "text": {
+                        "en": "Other limit was 60%",
+                        "zh": "其他额度上次剩 60%"
                       }
                     }
                   },
@@ -12017,7 +12041,15 @@
                         "id": "other:unknown:premium_interactions:main",
                         "state": "normal"
                       }
-                    ]
+                    ],
+                    "headline": {
+                      "windowId": "other:unknown:premium_interactions:main",
+                      "state": "normal",
+                      "text": {
+                        "en": "Other limit 60% left",
+                        "zh": "其他额度剩 60%"
+                      }
+                    }
                   },
                   {
                     "from": "2026-11-04T12:05:00Z",
@@ -12039,7 +12071,15 @@
                         "id": "other:unknown:premium_interactions:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "headline": {
+                      "windowId": "other:unknown:premium_interactions:main",
+                      "state": "stale",
+                      "text": {
+                        "en": "Other limit was 60%",
+                        "zh": "其他额度上次剩 60%"
+                      }
+                    }
                   },
                   {
                     "from": "2026-11-04T12:55:00.001Z",
@@ -12072,6 +12112,14 @@
                       "detail": {
                         "en": "Updates after the next successful read.",
                         "zh": "下次成功读取后更新"
+                      }
+                    },
+                    "headline": {
+                      "windowId": "other:unknown:premium_interactions:main",
+                      "state": "stale",
+                      "text": {
+                        "en": "Other limit was 60%",
+                        "zh": "其他额度上次剩 60%"
                       }
                     }
                   },
@@ -12201,7 +12249,15 @@
                         "id": "other:unknown:premium_interactions:main",
                         "state": "normal"
                       }
-                    ]
+                    ],
+                    "headline": {
+                      "windowId": "other:unknown:premium_interactions:main",
+                      "state": "normal",
+                      "text": {
+                        "en": "Other limit 60% left",
+                        "zh": "其他额度剩 60%"
+                      }
+                    }
                   },
                   {
                     "from": "2026-11-04T12:05:00Z",
@@ -12223,7 +12279,15 @@
                         "id": "other:unknown:premium_interactions:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "headline": {
+                      "windowId": "other:unknown:premium_interactions:main",
+                      "state": "stale",
+                      "text": {
+                        "en": "Other limit was 60%",
+                        "zh": "其他额度上次剩 60%"
+                      }
+                    }
                   },
                   {
                     "from": "2026-11-04T12:55:00.001Z",
@@ -12256,6 +12320,14 @@
                       "detail": {
                         "en": "Updates after the next successful read.",
                         "zh": "下次成功读取后更新"
+                      }
+                    },
+                    "headline": {
+                      "windowId": "other:unknown:premium_interactions:main",
+                      "state": "stale",
+                      "text": {
+                        "en": "Other limit was 60%",
+                        "zh": "其他额度上次剩 60%"
                       }
                     }
                   },
@@ -12391,7 +12463,15 @@
                         "id": "other:unknown:premium_interactions:main",
                         "state": "normal"
                       }
-                    ]
+                    ],
+                    "headline": {
+                      "windowId": "other:unknown:premium_interactions:main",
+                      "state": "normal",
+                      "text": {
+                        "en": "Other limit 60% left",
+                        "zh": "其他额度剩 60%"
+                      }
+                    }
                   },
                   {
                     "from": "2026-11-04T12:05:00Z",
@@ -12413,7 +12493,15 @@
                         "id": "other:unknown:premium_interactions:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "headline": {
+                      "windowId": "other:unknown:premium_interactions:main",
+                      "state": "stale",
+                      "text": {
+                        "en": "Other limit was 60%",
+                        "zh": "其他额度上次剩 60%"
+                      }
+                    }
                   },
                   {
                     "from": "2026-11-04T12:55:00.001Z",
@@ -12446,6 +12534,14 @@
                       "detail": {
                         "en": "Updates after the next successful read.",
                         "zh": "下次成功读取后更新"
+                      }
+                    },
+                    "headline": {
+                      "windowId": "other:unknown:premium_interactions:main",
+                      "state": "stale",
+                      "text": {
+                        "en": "Other limit was 60%",
+                        "zh": "其他额度上次剩 60%"
                       }
                     }
                   },
@@ -13999,6 +14095,14 @@
                         "en": "Quota availability is unknown",
                         "zh": "暂不清楚哪些订阅可用"
                       }
+                    },
+                    "headline": {
+                      "windowId": "other:unknown:other:main",
+                      "state": "normal",
+                      "text": {
+                        "en": "Other limit 60% left",
+                        "zh": "其他额度剩 60%"
+                      }
                     }
                   },
                   {
@@ -14024,6 +14128,14 @@
                         "en": "Quota availability is unknown",
                         "zh": "暂不清楚哪些订阅可用"
                       }
+                    },
+                    "headline": {
+                      "windowId": "other:unknown:other:main",
+                      "state": "stale",
+                      "text": {
+                        "en": "Other limit was 60%",
+                        "zh": "其他额度上次剩 60%"
+                      }
                     }
                   },
                   {
@@ -14048,6 +14160,14 @@
                       "heading": {
                         "en": "Quota availability is unknown",
                         "zh": "暂不清楚哪些订阅可用"
+                      }
+                    },
+                    "headline": {
+                      "windowId": "other:unknown:other:main",
+                      "state": "stale",
+                      "text": {
+                        "en": "Other limit was 60%",
+                        "zh": "其他额度上次剩 60%"
                       }
                     }
                   },
@@ -14186,6 +14306,14 @@
                         "en": "Quota availability is unknown",
                         "zh": "暂不清楚哪些订阅可用"
                       }
+                    },
+                    "headline": {
+                      "windowId": "other:unknown:other:main",
+                      "state": "normal",
+                      "text": {
+                        "en": "Other limit 60% left",
+                        "zh": "其他额度剩 60%"
+                      }
                     }
                   },
                   {
@@ -14211,6 +14339,14 @@
                         "en": "Quota availability is unknown",
                         "zh": "暂不清楚哪些订阅可用"
                       }
+                    },
+                    "headline": {
+                      "windowId": "other:unknown:other:main",
+                      "state": "stale",
+                      "text": {
+                        "en": "Other limit was 60%",
+                        "zh": "其他额度上次剩 60%"
+                      }
                     }
                   },
                   {
@@ -14235,6 +14371,14 @@
                       "heading": {
                         "en": "Quota availability is unknown",
                         "zh": "暂不清楚哪些订阅可用"
+                      }
+                    },
+                    "headline": {
+                      "windowId": "other:unknown:other:main",
+                      "state": "stale",
+                      "text": {
+                        "en": "Other limit was 60%",
+                        "zh": "其他额度上次剩 60%"
                       }
                     }
                   },
@@ -14367,6 +14511,14 @@
                         "en": "Quota availability is unknown",
                         "zh": "暂不清楚哪些订阅可用"
                       }
+                    },
+                    "headline": {
+                      "windowId": "other:unknown:other:main",
+                      "state": "normal",
+                      "text": {
+                        "en": "Other limit 60% left",
+                        "zh": "其他额度剩 60%"
+                      }
                     }
                   },
                   {
@@ -14392,6 +14544,14 @@
                         "en": "Quota availability is unknown",
                         "zh": "暂不清楚哪些订阅可用"
                       }
+                    },
+                    "headline": {
+                      "windowId": "other:unknown:other:main",
+                      "state": "stale",
+                      "text": {
+                        "en": "Other limit was 60%",
+                        "zh": "其他额度上次剩 60%"
+                      }
                     }
                   },
                   {
@@ -14416,6 +14576,14 @@
                       "heading": {
                         "en": "Quota availability is unknown",
                         "zh": "暂不清楚哪些订阅可用"
+                      }
+                    },
+                    "headline": {
+                      "windowId": "other:unknown:other:main",
+                      "state": "stale",
+                      "text": {
+                        "en": "Other limit was 60%",
+                        "zh": "其他额度上次剩 60%"
                       }
                     }
                   },
@@ -14554,6 +14722,14 @@
                         "en": "Quota availability is unknown",
                         "zh": "暂不清楚哪些订阅可用"
                       }
+                    },
+                    "headline": {
+                      "windowId": "other:unknown:other:main",
+                      "state": "normal",
+                      "text": {
+                        "en": "Other limit 60% left",
+                        "zh": "其他额度剩 60%"
+                      }
                     }
                   },
                   {
@@ -14579,6 +14755,14 @@
                         "en": "Quota availability is unknown",
                         "zh": "暂不清楚哪些订阅可用"
                       }
+                    },
+                    "headline": {
+                      "windowId": "other:unknown:other:main",
+                      "state": "stale",
+                      "text": {
+                        "en": "Other limit was 60%",
+                        "zh": "其他额度上次剩 60%"
+                      }
                     }
                   },
                   {
@@ -14603,6 +14787,14 @@
                       "heading": {
                         "en": "Quota availability is unknown",
                         "zh": "暂不清楚哪些订阅可用"
+                      }
+                    },
+                    "headline": {
+                      "windowId": "other:unknown:other:main",
+                      "state": "stale",
+                      "text": {
+                        "en": "Other limit was 60%",
+                        "zh": "其他额度上次剩 60%"
                       }
                     }
                   },
@@ -16632,7 +16824,15 @@
                         "state": "runs_out",
                         "runsOutAt": "2026-11-09T17:47:30Z"
                       }
-                    ]
+                    ],
+                    "headline": {
+                      "windowId": "monthly:2592000:kiro_credits:main",
+                      "state": "runs_out",
+                      "text": {
+                        "en": "! Credit out ~21 days early",
+                        "zh": "! 积分预计早用完约 21 天"
+                      }
+                    }
                   },
                   {
                     "from": "2026-11-04T12:05:00Z",
@@ -16654,7 +16854,15 @@
                         "id": "monthly:2592000:kiro_credits:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "headline": {
+                      "windowId": "monthly:2592000:kiro_credits:main",
+                      "state": "stale",
+                      "text": {
+                        "en": "Credit was 60%",
+                        "zh": "积分上次剩 60%"
+                      }
+                    }
                   },
                   {
                     "from": "2026-11-04T12:55:00.001Z",
@@ -16687,6 +16895,14 @@
                       "detail": {
                         "en": "Updates after the next successful read.",
                         "zh": "下次成功读取后更新"
+                      }
+                    },
+                    "headline": {
+                      "windowId": "monthly:2592000:kiro_credits:main",
+                      "state": "stale",
+                      "text": {
+                        "en": "Credit was 60%",
+                        "zh": "积分上次剩 60%"
                       }
                     }
                   },
@@ -16827,7 +17043,15 @@
                         "state": "runs_out",
                         "runsOutAt": "2026-11-09T17:47:30Z"
                       }
-                    ]
+                    ],
+                    "headline": {
+                      "windowId": "monthly:2592000:kiro_credits:main",
+                      "state": "runs_out",
+                      "text": {
+                        "en": "! Credit out ~21 days early",
+                        "zh": "! 积分预计早用完约 21 天"
+                      }
+                    }
                   },
                   {
                     "from": "2026-11-04T12:05:00Z",
@@ -16849,7 +17073,15 @@
                         "id": "monthly:2592000:kiro_credits:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "headline": {
+                      "windowId": "monthly:2592000:kiro_credits:main",
+                      "state": "stale",
+                      "text": {
+                        "en": "Credit was 60%",
+                        "zh": "积分上次剩 60%"
+                      }
+                    }
                   },
                   {
                     "from": "2026-11-04T12:55:00.001Z",
@@ -16882,6 +17114,14 @@
                       "detail": {
                         "en": "Updates after the next successful read.",
                         "zh": "下次成功读取后更新"
+                      }
+                    },
+                    "headline": {
+                      "windowId": "monthly:2592000:kiro_credits:main",
+                      "state": "stale",
+                      "text": {
+                        "en": "Credit was 60%",
+                        "zh": "积分上次剩 60%"
                       }
                     }
                   },
