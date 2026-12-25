@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Derive the web DTOs and the validator's reachable schema from the Go wire schema.
 import { readFile, readdir, writeFile, mkdir } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
-const source = await readFile(new URL('../../schema/app-cli/app-server.json', import.meta.url));
-const schema = JSON.parse(source), found = new Set();
+const schema = JSON.parse(await readFile(new URL('../../schema/app-cli/app-server.json', import.meta.url))), found = new Set();
 const allowed = new Set(['$ref','description','type','properties','additionalProperties','required','items','enum','anyOf','format','pattern','minimum','maximum','minItems','maxItems','uniqueItems','minLength','maxLength']);
 function visit(node) {
   for (const key of Object.keys(node)) if (!allowed.has(key)) throw Error('Unmodeled wire-schema keyword: '+key);
@@ -31,7 +29,6 @@ function type(node) {
 }
 const names=[...found].sort();
 let output='// SPDX-License-Identifier: MIT\n// Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.\n';
-output+=`// Schema SHA-256: ${createHash('sha256').update(source).digest('hex')}\n`;
 output+="import type { Schema } from '../src/schema.js';\n\n";
 output+=names.map(name=>`export type Wire${name} = ${type(schema.$defs[name])};`).join('\n\n');
 output+='\n\nexport const definitions: Readonly<Record<string, Schema>> = '+JSON.stringify(Object.fromEntries(names.map(name=>[name,schema.$defs[name]])),null,2)+';\n';

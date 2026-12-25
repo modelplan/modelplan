@@ -34,11 +34,12 @@
   const seen = new Map(), hidden = [];
   const targets = screens.flatMap(screen => [...screen.querySelectorAll('*')]).flatMap(element => {
     if (!clickable(element)) return [];
-    const at = point(element);
-    if (!at) { hidden.push(name(element)); return []; }
+    // Unreachable ones are numbered too, so `outOfView` can name one of two like-named elements.
     const base = name(element), count = (seen.get(base) ?? 0) + 1;
     seen.set(base, count);
-    return [{ element: count === 1 ? base : base + '#' + count, ...at }];
+    const numbered = count === 1 ? base : base + '#' + count, at = point(element);
+    if (!at) { hidden.push(numbered); return []; }
+    return [{ element: numbered, ...at }];
   });
   // What the glass shows, in the words of the list's `expect`.
   const [top, lower] = [root.querySelector('.te-top'), root.querySelector('.te-lower')];

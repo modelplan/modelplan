@@ -168,12 +168,12 @@ test('TE Quota shows the local count, labelled as observed and outside the share
   assert.match(cell, /9\.3 <sup>K tokens<\/sup>/);
   assert.match(cell, /title="9\.3 K input \+ output tokens · Observed locally"/);
   assert.match(cell, /te-home-line-two">Observed locally</);
-  assert.doesNotMatch(home(true).detailRow(row), /%/);
+  assert.doesNotMatch(home(true).detailRows(row).join(''), /%/);
   // The measured subscription keeps the share it had without the local count.
-  const share = home(true).detailRow(other);
+  const share = home(true).detailRows(other).join('');
   data.history.localCounts = [];
   assert.match(share, /100%/);
-  assert.equal(share, home(true).detailRow(other));
+  assert.equal(share, home(true).detailRows(other).join(''));
   assert.match(home(true).column(row), /No record/);
 });
 
@@ -196,7 +196,7 @@ test('after local midnight Usage and Quota keep 7 and 30 day local counts under 
     }
     assert.match(usage.top, /9\.3<sup>K/, range);
     assert.doesNotMatch(usage.top, /data-reading-value/, range);
-    assert.match(usage.lower, /te-usage-retained">As of Nov 3, 2026/, range);
+    assert.match(usage.lower, /te-usage-retained" title="As of Nov 3, 2026">As of Nov 3</, range);
     assert.match(cell, /9\.3 <sup>K tokens/, range);
     assert.match(cell, /title="9\.3 K input \+ output tokens · Observed locally"/, range);
     assert.match(cell, /quota-home-as-of" title="As of Nov 3, 2026">As of Nov 3</, range);

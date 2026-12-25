@@ -603,7 +603,7 @@ jobs:
   # D169: which GUI share the GUI legs below run, and whether they run at all. They run only on a
   # gui=true dispatch (the coordinator's ci-dispatch sends at most one at a time, highest priority
   # first), in the merge queue when the group changes a desktop path, and on the nightly schedule;
-  # pull_request events never start them (native-headless and app-smoke cover every ready PR head).
+  # pull_request events never start them (the Mac job of mac-compile-pr.yml and app-smoke cover a ready PR head).
   # A branch dispatch runs only the classes related to the branch's changes (gui_test_selection.py,
   # against its merge base with main); trusted-mac.yml itself forces the full share for every other
   # run, so the merge queue and the nightly always test everything before and after main moves.
@@ -921,7 +921,7 @@ jobs:
 
   nongui-pool:
     needs: pr-scope
-    if: ${{ !cancelled() && ((github.event_name == 'pull_request' && !github.event.pull_request.draft && needs.pr-scope.outputs.mac == 'true') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.mac_ci_probe && !inputs.perf && !inputs.sha)) }}
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.mac_ci_probe && !inputs.perf && !inputs.sha }}
     permissions:
       contents: read
       actions: read
@@ -937,12 +937,13 @@ jobs:
   # and also calls this workflow for its hosted legs; the second native-headless only queued behind the first on the one
   # non-GUI Mac (about 30 % of its busy time). #1477: while the train is on, a push to main leaves it to the train too; PRs,
   # merge groups and dispatches still run it.
-  # #3032: a hosted pull request run (also a dispatch with pr=) takes one of the four pull request Mac lanes
-  # (docs/mac-ci.md). Merge groups, pushes, other dispatches and the owner non-GUI pool stay outside them.
+  # #3032: a pull request no longer starts it: its head gets these checks in the one Mac job (mac-compile-pr.yml). A
+  # hand start with pr= (the head merged with main) takes one of the four pull request Mac lanes (docs/mac-ci.md). Merge
+  # groups, pushes, other dispatches and the owner non-GUI pool stay outside them.
   native-headless:
     name: native-headless (macos-latest)
     needs: [queue-scope, pr-scope, gui-defer, nongui-pool]
-    if: ${{ !cancelled() && !startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@') && !inputs.mac_ci_probe && !inputs.perf && !inputs.sha && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.headless == 'true' || inputs.queue_headless == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || ((needs.queue-scope.outputs.run == 'true' || inputs.queue_run == 'true') && needs.pr-scope.outputs.mac == 'true')) && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}
+    if: ${{ !cancelled() && !startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@') && !inputs.mac_ci_probe && !inputs.perf && !inputs.sha && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.headless == 'true' || inputs.queue_headless == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || ((needs.queue-scope.outputs.run == 'true' || inputs.queue_run == 'true') && needs.pr-scope.outputs.mac == 'true')) && github.event_name != 'pull_request' && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}
     concurrency:
       group: ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' && inputs.pr) && !(needs.nongui-pool.outputs.pool == 'owner' && needs.nongui-pool.outputs.attempt == github.run_attempt) && ((endsWith(github.event.pull_request.number || inputs.pr, '0') || endsWith(github.event.pull_request.number || inputs.pr, '1')) && 'mac-pr-lane-0-3' || (endsWith(github.event.pull_request.number || inputs.pr, '2') || endsWith(github.event.pull_request.number || inputs.pr, '3')) && 'mac-pr-lane-2-3' || (endsWith(github.event.pull_request.number || inputs.pr, '4') || endsWith(github.event.pull_request.number || inputs.pr, '5') || endsWith(github.event.pull_request.number || inputs.pr, '6')) && 'mac-pr-lane-4-6' || 'mac-pr-lane-7-9') || format('mac-outside-lanes-headless-{0}', github.run_id) }}
       queue: max

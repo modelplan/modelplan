@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 import { observedModelName } from '../../../shared/runtime/model-display.js';
-import { modelNameHTML, nameHTML, unlistedHTML, unlistedNameHTML } from './label.js';
+import { lastColumnHTML, modelNameHTML, nameHTML, unlistedHTML, unlistedNameHTML } from './label.js';
 import type { WireCockpitData } from '../../../generated/wire.js';
 import { estCostText } from '../../prototype-cost.js';
 import type { CockpitRange } from '../../range.js';
 import { sessionTool } from '../../session-binding.js';
 import { teCopy, teRangeNames } from '../../strings/te/common.js';
-import { teWhereWords } from '../../strings/te/where.js';
 import { teHomeQuotaWords } from '../../strings/te/quota.js';
+import { teWhereWords } from '../../strings/te/where.js';
 import { teUsageWords } from '../../strings/te/usage.js';
 import { effortMark } from './dot.js';
 import { PAGE_SIZE, publishedModelLookup, type ModelKey, type QuotaRow } from './quota.js';
@@ -296,7 +296,6 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const efforts = new Map(keys.map(key => [key.model.id, key]));
   const amount = (value: UsageCount) => usageNumber(value.tokens).join('');
   const rangeLabel = teRangeNames[locale][range];
-  const rangeText = `<small data-role="te-usage-range">${rangeLabel}</small>`;
   const current = range === 'today' ? now.getHours() : trendSize - 1;
   const trendHTML = (key: string, of?: number) => {
     const trend = trends.get(key);
@@ -305,7 +304,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     return `<svg data-role="te-usage-trend" viewBox="0 0 ${trendSize * 5} 20" preserveAspectRatio="none" aria-hidden="true">${trend.map((tokens, index) => {
       const height = Math.max(1, Math.round(tokens / max * 20));
       return `<rect x="${index * 5}" y="${20 - height}" width="3.4" height="${height}" data-tokens="${tokens}"
-        data-current="${!retained && index === current}" data-last="${index === trendSize - 1}"/>`;
+        data-current="${!retained && index === current}" data-last="${index === trendSize - 1}" data-future="${range === 'today' && !retained && index > current}"/>`;
     }).join('')}</svg>`;
   };
   // An account's chart stands beside its total, so it is drawn only when it adds up to it, as the large one below.
@@ -318,8 +317,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     const reading = value ? `<span class="te-value" data-reading="${html('usage:' + range + ':' + key)}"
       ${!row.stale && !row.failed && !retained ? `data-reading-value="${value.tokens}" data-reading-unit="${bindingRows && modelID ? 'total' : usageUnit}:${suffix}"` : ''}>
       <span class="te-reading-clip"><b><span data-role="reading-number">${digits}<sup>${suffix}</sup></span></b></span>
-      ${share === null ? '' : shareBar(share)}</span>
-      <span class="te-usage-caption">${rangeText}${share === null ? '' : `<small>${words.share}${shareText(share)}</small>`}</span>` :
+      ${share === null ? '' : `${shareBar(share)}<small class="te-usage-caption">${words.share}${shareText(share)}</small>`}</span>` :
       `<span class="te-muted"${missing && !row.consent && !unallowed ? ` title="${html(missing.title)}"` : ''}>${row.consent || unallowed ? words.waiting : missing?.short ?? words.noRecord}</span>${
         !row.consent && !unallowed && !modelID && noUsageSource(data, row) ? `<small class="te-usage-caption">${teHomeQuotaWords[locale].noUsageSource}</small>` : ''}`;
     const effort = modelID && efforts.get(modelID);
@@ -330,16 +328,17 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
       `<small data-role="te-usage-effort">${effort.current === effort.model.recommended ? '<i class="star">★</i>' : ''}${effortMark(effort.current)}</small>` : '' :
       nameHTML(observe(row) || (locale === 'en' ? row.account?.plan.name?.en : row.account?.plan.name?.zh) || '', 'small');
     return `<div class="te-usage-row${row.stale ? ' stale' : ''}" role="row">
-      <div class="te-usage-name" role="rowheader">${brand(row)}${title}${detail}</div>
+      <div class="te-usage-name" role="rowheader">${selected ? '' : brand(row)}${title}${detail}</div>
       <div role="cell">${modelID ? trendHTML(modelID) : trendHTML(key, value?.tokens ?? 0)}</div>
-      <div role="cell">${reading}</div><div class="te-usage-price" role="cell">${price ? `<b>${html(price)}</b>${rangeText}` : ''}</div></div>`;
+      <div role="cell">${reading}</div><div class="te-usage-price" role="cell">${price ? `<b>${html(price)}</b>` : ''}</div></div>`;
   };
   const single = [...models].filter(([, value]) => value.tokens > 0).sort((a, b) => b[1].tokens - a[1].tokens);
   const localEntries = currentDay || retained ? localCountWindows(data, rows, selected, range) : [];
   const countRefs = new Set(localEntries.flatMap(entry => entry.source.subscriptionRef ? [entry.source.subscriptionRef] : []));
   const entries = selected ? single.map(([id, value]) =>
     line(selected.id + ':' + id, names.get(id)?.name ?? unlisted.get(id) ?? id, selected, value, !bindingOutput && total.tokens > 0 ? Math.min(100, 100 * value.tokens / total.tokens) : null, id)) :
-    visible.filter(row => totals.has(row.id) || !countRefs.has(row.id)).map(row => line(row.id, locale === 'en' ? row.row.name.en : row.row.name.zh, row, totals.get(row.id), null));
+    visible.filter(row => totals.has(row.id) || !countRefs.has(row.id)).map(row => line(row.id, locale === 'en' ? row.row.name.en : row.row.name.zh, row, totals.get(row.id),
+      total.tokens > 0 && totals.has(row.id) ? 100 * totals.get(row.id)!.tokens / total.tokens : null));
 
   for (const {source, window} of localEntries) {
     // Keep unlike count measures and ledger cost totals separate. An unbound source
@@ -368,11 +367,11 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     const notice = [copy.unboundHistory, ...reasons].join(' · ');
     entries.push(`<p class="te-muted" data-role="te-usage-unbound">${html(notice)}</p>`);
     if (!selected) for (const [source, value] of unboundBySource) {
-      entries.push(`<div role="row" class="te-usage-row"><b role="rowheader">${html(source)}</b><span></span>
-        <span role="cell" data-reading="usage:${range}:unbound:${html(source)}"
+      entries.push(`<div role="row" class="te-usage-row"><div class="te-usage-name" role="rowheader">${nameHTML(source, 'b')}</div><div></div>
+        <div role="cell"><span class="te-value" data-reading="usage:${range}:unbound:${html(source)}"
           ${retained ? '' : `data-reading-value="${value.tokens}" data-reading-unit="${usageUnit}"`}>
-          <span data-role="reading-number">${amount(value)}</span>
-        </span><span role="cell">${html(usagePrice(value))}</span></div>`);
+          <span class="te-reading-clip"><b><span data-role="reading-number">${usageNumber(value.tokens)[0]}<sup>${usageNumber(value.tokens)[1]}</sup></span></b></span>
+        </span></div><div class="te-usage-price" role="cell"><b>${html(usagePrice(value))}</b></div></div>`);
     }
   }
   const hasTotals = (totals.size > 0 || (!selected && unboundBySource.size > 0)) && !(waiting.notice && !total.tokens);
@@ -409,35 +408,41 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const reported = bindings.history?.subscriptions.filter(subscription => rows.some(row => row.id === subscription.subscriptionRef));
   const measuredRange = !waiting.notice && (range !== 'today' || !total.tokens) && !!reported?.length &&
     reported.every(subscription => subscription.usage?.[shownRange]?.state === 'measured');
+  // The chart stands on y 328 with its labels on y 344. Seven days and five weeks leave room for each column's amount above it.
+  const labelled = range !== 'today';
   const chart = slots.map((slot, index) => {
-    const bar = bars[index], height = Math.round(bar.tokens * (hasPeak || foot ? 52 : 66) / maximum);
+    const bar = bars[index], height = Math.round(bar.tokens * ((labelled ? 45 : 58) - (foot ? 14 : 0)) / maximum);
     const peak = overlapsPeak(slot);
     return `<div class="te-usage-slot" data-peak="${peak}">
       <div data-role="te-usage-bar" data-current="${slot.current}" data-future="${slot.future}"
         data-height="${height}" title="${html(slot.name + ' · ' + (bar.tokens || (measuredRange && !slot.future) ? amount(bar) + ' ' + (cost ? words.tokens : words.output) : waiting.notice || uncounted.notice || nothing || words.empty))}"></div>
-      <span>${html(slot.label)}</span></div>`;
+      <span>${html(slot.label)}</span>${labelled && bar.tokens ? `<small class="te-usage-amount">${amount(bar)}</small>` : ''}</div>`;
   }).join('');
   const price = usagePrice(total);
   const unit = usageUnit === 'total' ? words.tokens : words.output;
-  const allTotalPrefix = pagedAll ? words.allTotal.replace('{count}', String(rows.length)) + ' · ' : '';
-  const totalLabel = hasTotals ? amount(total) + ' ' + unit + (price ? ' · ' + price + ' ' + words.estimate : '') :
-    pagedAll ? words.tokens : unit;
+  const allTotal = pagedAll ? words.allTotal.replace('{count}', String(rows.length)) : '';
+  // The first line of the lower area states the page's answer; what qualifies it stands grey at the right edge.
+  const conclusion = rangeLabel + (hasTotals ? ' ' + amount(total) + ' ' + unit : '');
+  const estimate = price ? price + ' ' + words.estimate : '';
   // The engine decides whether the publication behind these prices is stale (cost.publicationStale); this page only says so.
-  const staleLabel = price && cost?.publicationStale ? ` · <span data-role="te-usage-price-stale">${html(words.priceStale)}</span>` : '';
-  const retainedLabel = retained && (totals.size || hasTotals || single.length || localEntries.length) ? ` · <span data-role="te-usage-retained">${html(words.asOf.replace('{date}',
-    delivery.toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' })))}</span>` : '';
+  const staleLabel = price && cost?.publicationStale ? `<span data-role="te-usage-price-stale">${html(words.priceStale)}</span>` : '';
+  // D895 B2, as on Quota: the date leaves out the year and the hover text keeps it. It leads the grey part, so a long
+  // line loses the peak legend or the price note, never the day of the figures.
+  const asOf = (options: Intl.DateTimeFormatOptions) => html(words.asOf.replace('{date}', delivery.toLocaleDateString(locale, options)));
+  const retainedLabel = retained && (totals.size || hasTotals || single.length || localEntries.length) ? `<span data-role="te-usage-retained" title="${
+    asOf({ year: 'numeric', month: 'short', day: 'numeric' })}">${asOf({ month: 'short', day: 'numeric' })}</span>` : '';
+  const peakLabel = hasPeak && hasTotals && chartScoped ? `<span class="te-usage-peak">${words.peak}</span>` : '';
+  const qualifiers = [retainedLabel, allTotal, estimate, staleLabel, peakLabel];
   const notice = providerHistoryNotice(data, selected, locale);
   return {
     scopeLabel,
-    rangeLabel,
     labels: `<div class="te-usage-labels"><span></span><small>${range === 'today' ? words.hourly : words.daily}</small>
-      <small>${hasTotals && !(bindingRows && selected) ? unit : words.tokens}</small><small>${cost ? words.estimateLabel : ''}</small></div>`,
+      <small>${hasTotals && !(bindingRows && selected) ? unit : words.tokens}</small>${lastColumnHTML(cost ? words.estimateLabel : '', selected, locale)}</div>`,
     top: `<div role="rowgroup" data-role="te-usage-rows" class="te-usage-rows">${entries.join('') ||
       (totals.size && selected ? `<p>${words.noModels}</p>` : '')}</div>`,
-    lower: `<section class="te-usage-chart" data-role="te-usage-chart" data-peak="${hasPeak}"${foot ? ' data-foot' : ''}>
-      <h2>${words[range]}<small>${allTotalPrefix + totalLabel}${staleLabel}${retainedLabel}</small></h2>
-      ${hasTotals ? (chartScoped ? `<div class="te-usage-bars">${chart}</div>
-      ${hasPeak ? `<small class="te-usage-peak">${words.peak}</small>` : ''}` : `<p class="te-muted">${selected && chartBindings ? words.noAccountBreakdown : words.noTimeBreakdown}</p>`) : historySettingsOffer(notice, locale) || `<p class="te-muted">${localEntries.length ? [waiting.markup, words.localObserved].filter(Boolean).join(' · ') : !notice && waiting.markup || html(notice ??
+    lower: `<section class="te-usage-chart" data-role="te-usage-chart" data-range="${range}"${foot ? ' data-foot' : ''}>
+      <h2>${conclusion} <small>${qualifiers.filter(Boolean).join(' · ')}</small></h2>
+      ${hasTotals ? (chartScoped ? `<div class="te-usage-bars">${chart}</div>` : `<p class="te-muted">${selected && chartBindings ? words.noAccountBreakdown : words.noTimeBreakdown}</p>`) : historySettingsOffer(notice, locale) || `<p class="te-muted">${localEntries.length ? [waiting.markup, words.localObserved].filter(Boolean).join(' · ') : !notice && waiting.markup || html(notice ??
         // Models listed above are recorded use; only their time breakdown is missing.
         (single.length ? words.noAccountBreakdown : uncounted.notice ? words.historyNotCounted : nothing ?? (range === 'today' && !currentDay ? words.noToday : words.empty)))}</p>`}
       ${foot ? `<p class="te-muted te-usage-waiting" data-role="te-usage-waiting">${foot}</p>` : ''}</section>`,
