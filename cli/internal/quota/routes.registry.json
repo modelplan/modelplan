@@ -959,13 +959,6 @@
           ]
         }
       ],
-      "openDeviations": [
-        {
-          "behaviour": "limit_reached and allowed of the saved sign-in's reply are not read (Pulse reads them); whether a refused account can show windows below 100 % used is not decided",
-          "where": "cli/internal/quota/codexaccount.go:2206",
-          "decide": "#3347 (P2, beta.6)"
-        }
-      ],
       "replay": {
         "command": "cd cli && go test ./internal/quota -run 'TestD507RouteReplays/codex.oauth/' -count=1",
         "cases": [
@@ -1015,7 +1008,8 @@
         ],
         "allowedDifferences": [
           "Only the saved-login OAuth quota scope is consulted; no token renewal.",
-          "#3180: spend_control.reached or a known rate_limit_reached_type shows the fullest window as used up (Pulse@8f56b6fc, the secondary; CodexBar shows no such limit as spent); unlike Pulse limit_reached and allowed are not read, which is open (#3347). TestIssue3180CodexSavedSignInShowsASpentLimitAsSpent.",
+          "#3180: spend_control.reached or a known rate_limit_reached_type shows the fullest window as used up (Pulse@8f56b6fc, the secondary; CodexBar shows no such limit as spent). TestIssue3180CodexSavedSignInShowsASpentLimitAsSpent.",
+          "limit_reached and allowed of the saved sign-in's reply are not read, where Pulse reads them. Kept: the pinned CodexBar (a26ca57b and the bundled v0.83.0) decodes neither, and the only reply in this repository with them set (a hand-written test body) already has a window at 100 percent (#3347).",
           "A fixed 5 minutes between reads instead of CodexBar's adaptive 2 to 30, and after repeated failures the numbers stay, marked, where CodexBar removes them. Kept: we are slower only than its 2 minute tier; our retained-reading rule (#3171 A7, A8).",
           "A 429 or server error's Retry-After is honoured; no such handling was found on this route in CodexBar. Kept: the provider's own wait is respected (#3171 O2).",
           "The usage read has the Codex account limit of 15 seconds (25 for a first read), not CodexBar's 30. Kept: one limit for both Codex routes (#3171 O3).",
@@ -1828,7 +1822,7 @@
             "steps": [
               { "answer": "unreadable", "state": "failed-reading-no-action", "remainingPercent": 70, "lastFailure": "parse_error", "withheldOnStart": true },
               { "answer": "recovered", "state": "current-one", "remainingPercent": 55 },
-              { "answer": "signed-out", "state": "failed-no-valid-reading-must-act", "lastFailure": "not_signed_in" }
+              { "answer": "signed-out", "state": "failed-no-information-no-action", "lastFailure": "not_signed_in", "settingsReason": "Not signed in" }
             ] }
         ]
       },
@@ -1903,7 +1897,7 @@
             "steps": [
               { "answer": "unreadable", "state": "failed-reading-no-action", "remainingPercent": 75, "lastFailure": "parse_error", "withheldOnStart": true },
               { "answer": "recovered", "state": "current-one", "remainingPercent": 61 },
-              { "answer": "signed-out", "state": "failed-no-valid-reading-must-act", "lastFailure": "not_signed_in" }
+              { "answer": "signed-out", "state": "failed-no-information-no-action", "lastFailure": "not_signed_in", "settingsReason": "Not signed in" }
             ] }
         ]
       },
