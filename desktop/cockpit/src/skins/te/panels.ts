@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
+import { firstRunPanel } from './first-run.js';
 import { escapeHTML as html } from './tape.js';
 import { subscriptionPanel, validSubscriptions, type TESubscriptionSnapshot } from './subscriptions.js';
 import { tePanelWords } from '../../strings/te/panels.js';
 import { teSubscriptionWords } from '../../strings/te/subscriptions.js';
 import { teTourWords } from '../../strings/te/tour.js';
 
-export type TEPanelKind = 'settings' | 'about' | 'subscriptions';
+export type TEPanelKind = 'settings' | 'about' | 'subscriptions' | 'first-run';
 type Appearance = 'system' | 'day' | 'night';
 type Motion = 'system' | 'on' | 'off';
 type Channel = 'stable' | 'beta';
@@ -39,6 +40,7 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
   root.dataset.role = 'te-panel';
   root.dataset.panel = kind;
   let current: Snapshot | null = null;
+  const firstRun = kind === 'first-run' ? firstRunPanel(post) : null;
   const subscriptions = kind === 'subscriptions' ? subscriptionPanel(post) : null;
   let fade: Animation | undefined;
   let hostAdding = false;
@@ -70,7 +72,24 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
     }
     root.dataset.reduceMotion = String(!!state?.reduceMotion);
     const subscriptionView = subscriptions?.render(state ?? { systemWindowControls: hostChrome }, state?.locale ?? 'en');
-    const title = kind === 'subscriptions' ? teSubscriptionWords[state?.locale ?? 'en'].title : words[kind];
+    if (firstRun) {
+      root.dataset.chrome = 'host';
+      // A host update redraws the whole page. Focus stays on the same key, or the next Enter would go to the primary key,
+      // which on a consent allows the read.
+      const held = document.activeElement instanceof HTMLButtonElement && root.contains(document.activeElement) ? document.activeElement : null;
+      const scrolled = root.querySelector<HTMLElement>('.te-first-list, .te-first-consent')?.scrollTop ?? 0;
+      root.innerHTML = state ? firstRun.render(state, state.locale) : '';
+      const view = root.querySelector<HTMLElement>('.te-first-list, .te-first-consent');
+      if (view) view.scrollTop = scrolled;
+      const { firstAction, firstId } = held?.dataset ?? {};
+      if (held && firstAction) {
+        const same = [...root.querySelectorAll<HTMLButtonElement>('button[data-first-action]')]
+          .filter(button => button.dataset.firstAction === firstAction && button.dataset.firstId === firstId);
+        (same.find(button => button.className === held.className) ?? same[0])?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    const title = kind === 'subscriptions' ? teSubscriptionWords[state?.locale ?? 'en'].title : words[kind === 'settings' ? 'settings' : 'about'];
     const closeButton = state?.systemWindowControls ? '' :
       `<button type="button" class="te-key te-panel-close" data-action="close">${words.close}</button>`;
     const header = hostChrome ? '' :
@@ -148,6 +167,13 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
       render(current);
       return;
     }
+    if (firstRun && button.dataset.firstAction) {
+      // The second press of a double-click lands on the consent view that just opened; it must not allow anything.
+      if (event.detail > 1) return;
+      firstRun.activate(button);
+      render(current);
+      return;
+    }
     const { action, setting, choice, link } = button.dataset;
     if (kind === 'settings' && (action === 'subscriptions' || action === 'replayTour')) post(JSON.stringify({ action }));
     if (kind === 'settings' && setting && choice && Object.hasOwn(choices, setting) &&
@@ -156,7 +182,23 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
   });
   document.addEventListener('keydown', event => {
     if (event.isTrusted && (event.key === 'Escape' || (event.metaKey && event.key.toLowerCase() === 'w'))) {
-      event.preventDefault(); close();
+      event.preventDefault();
+      // On a consent, Escape goes back to the list; a held Escape does not go on to close the window. Cmd-W closes.
+      if (firstRun && event.key === 'Escape') {
+        if (event.repeat) return;
+        if (firstRun.back()) { render(current); return; }
+      }
+      close();
+    }
+    // The first-run keys print ⏎. A held Enter does not repeat, so it cannot open a consent and allow it in one press.
+    if (firstRun && current && event.isTrusted && event.key === 'Enter') {
+      if (event.repeat) { event.preventDefault(); return; }
+      if (event.target instanceof HTMLButtonElement) return;
+      const primary = root.querySelector<HTMLButtonElement>('[data-primary][data-first-action]');
+      if (!primary) return;
+      event.preventDefault();
+      firstRun.activate(primary);
+      render(current);
     }
   });
   return Object.freeze({

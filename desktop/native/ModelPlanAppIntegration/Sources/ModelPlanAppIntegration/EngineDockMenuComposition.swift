@@ -249,6 +249,7 @@ public struct EngineMenuRefreshResult {
         let preferences = value.snapshot.preferences
         teSurfaces.configure(preferences)
         teSurfaces.setWidget(wanted: preferences.showDock && preferences.size == .medium && preferences.showPercentages)
+        returnTimeFeed?.configure(value.snapshot.preferences)
         dock.apply(value)
         desktopNotifier?.update(value.snapshot.preferences)
         settingsDidChange?(value)
