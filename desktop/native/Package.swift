@@ -17,6 +17,12 @@ let package = Package(name: "ModelPlanNative", platforms: [.macOS(.v14)], produc
     .executable(name: "ModelPlanCommunity", targets: ["ModelPlanCommunity"]),
 ], dependencies: [
     .package(path: "ModelPlanTEShell"),
+    // Only the lane test targets at the end of this manifest use these (#3298).
+    .package(path: "ModelPlanResources"),
+    .package(path: "ModelPlanEngineStore"),
+    .package(path: "../../clients/swift/ModelPlanEngineClient"),
+    .package(path: "../../clients/swift/ModelPlanWire"),
+    .package(path: "../../clients/swift/ModelPlanEngineStoreCore"),
 ], targets: [
     .target(name: "ModelPlanCore"),
     .testTarget(name: "ModelPlanAppCLIContractTests", dependencies: ["ModelPlanCore"], path: "AppCLIContractTests"),
@@ -57,4 +63,20 @@ let package = Package(name: "ModelPlanNative", platforms: [.macOS(.v14)], produc
     .executableTarget(name: "ModelPlanShellChecks", dependencies: ["ModelPlanCore", "ModelPlanShell"], path: "ShellChecks"),
     .executableTarget(name: "ModelPlanContractV1Checks", dependencies: ["ModelPlanCore"], path: "ContractV1Checks"),
     .executableTarget(name: "ModelPlanContractChecks", dependencies: ["ModelPlanCore"], path: "ContractChecks", resources: [.copy("Fixtures")]),
+    // Tests of packages that no workflow names: the native job's `swift test` of this package is where they run
+    // (#3298; scripts/check-swift-test-targets.mjs fails for a test target that nobody runs). The TE shell tests also
+    // import the shell's material module, which comes with the ModelPlanTEShell product.
+    .testTarget(name: "ModelPlanTEShellTests", dependencies: [
+            .product(name: "ModelPlanTEShell", package: "ModelPlanTEShell"),
+            .product(name: "ModelPlanShellInterface", package: "ModelPlanTEShell")],
+        path: "ModelPlanTEShell/Tests/ModelPlanTEShellTests"),
+    .testTarget(name: "ModelPlanResourcesTests", dependencies: [
+            .product(name: "ModelPlanResources", package: "ModelPlanResources")],
+        path: "ModelPlanResources/Tests/ModelPlanResourcesTests"),
+    .testTarget(name: "ModelPlanEngineStoreTests", dependencies: [
+            .product(name: "ModelPlanEngineStore", package: "ModelPlanEngineStore"),
+            .product(name: "ModelPlanEngineClient", package: "ModelPlanEngineClient"),
+            .product(name: "ModelPlanWire", package: "ModelPlanWire"),
+            .product(name: "ModelPlanEngineStoreCore", package: "ModelPlanEngineStoreCore")],
+        path: "ModelPlanEngineStore/Tests/ModelPlanEngineStoreTests"),
 ])
