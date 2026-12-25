@@ -269,8 +269,8 @@ test('#2014 the slow factor for review recordings is off by default and applied 
     'let seconds = TEGlanceMotion.duration(opening: opening, from: from, reduceMotion: reduce, slow: slowFactor)',
     'back.duration = Self.springBackSeconds * slowFactor',
   ]);
-  // Reduce Motion: the spring back is not animated at all (#3054).
-  expect(using(/te\.glance\.spring/, glance + 'Window.swift')).toEqual([
+  // Reduce Motion adds no spring-back: the one line that adds it is gated, as a zero duration would still animate.
+  expect(using(/\.add\(back\b/, glance + 'Window.swift')).toEqual([
     'if !environment.reduceMotion() { layer.add(back, forKey: "te.glance.spring") }',
   ]);
   // The open and close duration takes the factor once; progress only passes it on to that duration.
