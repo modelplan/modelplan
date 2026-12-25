@@ -101,9 +101,9 @@ func ProductionPathsWithAdmission(cache, version string, admission consent.Admis
 		}
 		fence := state.Fence()
 		scope := state.ScopeFor(id, consent.Credential)
-		// Generation keys retained readings; it ignores commits that change only an extension
-		// scope (S2). Writes stay fenced by the full consent fence below.
-		g := ReaderGrant{Admission: state.CaptureStamp(scope), CaptureAllowed: func(stamp *consent.CaptureStamp) bool { return state.CaptureAllowed(stamp, scope) }, Generation: state.ReadingKey(), Region: record.Region,
+		// Generation keys retained readings; it ignores commits that only add permission (#3191)
+		// or change only an extension scope (S2). Writes stay fenced by the full consent fence below.
+		g := ReaderGrant{Admission: state.CaptureStamp(scope), CaptureAllowed: func(stamp *consent.CaptureStamp) bool { return state.CaptureAllowed(stamp, scope) }, Generation: state.RetainedReadingKey(), Region: record.Region,
 			Publish: func(write func() error) error { return consent.Publish(fence, write) },
 			StillValid: func() bool {
 				current, effective := consent.Current()

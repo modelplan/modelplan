@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -65,6 +66,9 @@ type State struct {
 	// ReadingGeneration pins the reading key (ReadingKey) across commits that change only
 	// an extension scope (D232, sampling 11-21 S2). Zero means it follows Generation.
 	ReadingGeneration uint64 `json:"readingGeneration,omitempty"`
+	// RetainedGeneration pins the key of the readers' retained readings (RetainedReadingKey)
+	// across commits that only add permission (#3191). Nil until a commit records it.
+	RetainedGeneration *uint64 `json:"retainedGeneration,omitempty"`
 	// extensionOnly marks the pending commit as touching only extension scopes; never stored.
 	extensionOnly bool
 	// Cleanup IDs are copied into immutable admission views without exposing receipts.
@@ -256,6 +260,7 @@ func transaction(file string, change, finalize func(*State) error, wait bool) er
 	if err != nil {
 		return err
 	}
+	before := permissionCopy(s)
 	if err = change(&s); err != nil {
 		if errors.Is(err, ErrUnchanged) {
 			return nil
@@ -270,7 +275,9 @@ func transaction(file string, change, finalize func(*State) error, wait bool) er
 	}
 	// A commit that changes only an extension scope keeps the reading key: the extension
 	// stores no reading, so it never invalidates the readings of the scope it extends.
-	// Every other commit moves the reading key with Generation.
+	// Every other commit moves the reading key with Generation. The readers' retained key
+	// also stays when the commit only adds permission.
+	retained := before.retainedGeneration()
 	reading := s.readingGeneration()
 	s.Generation++
 	if s.extensionOnly {
@@ -278,6 +285,10 @@ func transaction(file string, change, finalize func(*State) error, wait bool) er
 	} else {
 		s.ReadingGeneration = 0
 	}
+	if !s.extensionOnly && takesAway(before, s) {
+		retained = s.Generation
+	}
+	s.RetainedGeneration = &retained
 	s.extensionOnly = false
 	if err = save(file, s); err != nil {
 		return err
@@ -411,6 +422,74 @@ func (s State) readingGeneration() uint64 {
 // that changes only extension scopes (sampling 11-21 S2). Writes stay fenced by Fence.
 func (s State) ReadingKey() string {
 	return s.StoreEpoch + ":" + strconv.FormatUint(s.readingGeneration(), 10)
+}
+
+func (s State) retainedGeneration() uint64 {
+	if s.RetainedGeneration != nil && *s.RetainedGeneration <= s.Generation {
+		return *s.RetainedGeneration
+	}
+	return s.readingGeneration()
+}
+
+// RetainedReadingKey is the key the readers keep their readings under (#3191): a commit that
+// only adds permission keeps it, so allowing one path never blanks the reading of another. A
+// commit that takes anything away (takesAway) moves it, as it does ReadingKey.
+func (s State) RetainedReadingKey() string {
+	return s.StoreEpoch + ":" + strconv.FormatUint(s.retainedGeneration(), 10)
+}
+
+// takesAway reports that the commit from before to after did more than add permission: a
+// revocation or refusal, another privacy mode, or an allowed path that now reads by another
+// route. The time of a decision is not part of it.
+func takesAway(before, after State) bool {
+	if before.Privacy != after.Privacy || before.RequireConsent != after.RequireConsent {
+		return true
+	}
+	for id, watermark := range after.Revoked {
+		if previous, revoked := before.Revoked[id]; !revoked || previous != watermark {
+			return true
+		}
+	}
+	for id, was := range before.Scopes {
+		if !was.Allowed {
+			continue
+		}
+		is, kept := after.Scopes[id]
+		if !kept || !is.Allowed || !sameRoute(was, is) || refusalAdded(was, is) {
+			return true
+		}
+	}
+	// A Keychain Deny may be recorded on the tool alone, before any scope is.
+	for tool, record := range after.Tools {
+		if refusalAdded(before.Tools[tool], record) {
+			return true
+		}
+	}
+	return false
+}
+
+func sameRoute(a, b Record) bool {
+	return a.ReaderID == b.ReaderID && a.Backend == b.Backend && a.Region == b.Region && a.KeyEnv == b.KeyEnv &&
+		a.BrowserSession == b.BrowserSession && slices.Equal(a.Profiles, b.Profiles)
+}
+
+func refusalAdded(was, is Record) bool {
+	was, is = cloneRecord(was), cloneRecord(is)
+	was.restoreKeychain()
+	is.restoreKeychain()
+	if is.Keychain != was.Keychain && (is.Keychain == "denied" || was.Keychain == "allowed") {
+		return true
+	}
+	for source, denied := range is.DeniedSources {
+		switch source {
+		case "keychain", keychainUnset, keychainAllowed: // the Keychain choice, judged above
+			continue
+		}
+		if denied && !was.DeniedSources[source] {
+			return true
+		}
+	}
+	return false
 }
 
 // lockConsent takes the consent lock for something the user asked for. A background reader can
