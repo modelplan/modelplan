@@ -610,6 +610,10 @@ func runCodexBar(ctx context.Context, bin, provider string, access ...string) ([
 func runCodexBarGeneration(ctx context.Context, bin, provider, class string, fence consent.Fence) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, codexbarTimeout)
 	defer cancel()
+	first, err := codexBarStarts(ctx, provider)
+	if err != nil {
+		return nil, err
+	}
 	config, cleanup, err := codexBarUsageConfig(ctx, bin, provider, class)
 	if err != nil {
 		return nil, err
@@ -622,7 +626,7 @@ func runCodexBarGeneration(ctx context.Context, bin, provider, class string, fen
 	if err != nil {
 		return nil, err
 	}
-	cmd.Env = codexBarConfigEnvironment(class, config)
+	cmd.Env = pathFirst(codexBarConfigEnvironment(class, config), first)
 	cmd.Stdin = nil
 	cmd.Stderr = io.Discard
 	var out bytes.Buffer
@@ -632,6 +636,44 @@ func runCodexBarGeneration(ctx context.Context, bin, provider, class string, fen
 		return nil, codeError("timeout", "timed out")
 	}
 	return out.Bytes(), err
+}
+
+// codexBarStarts judges the program CodexBar looks up and starts itself for a provider: Kiro's
+// kiro-cli, from its PATH, then the login shell's PATH and the usual places (#2985). CodexBar is run
+// only when ModelPlan finds a standalone copy and none that leads into another app's bundle, whose
+// self-update macOS would charge to ModelPlan (App Management). first is that copy's folder.
+func codexBarStarts(ctx context.Context, provider string) (first string, err error) {
+	if provider != "kiro" {
+		return "", nil
+	}
+	home, _ := os.UserHomeDir()
+	p, err := toolcli.LookupForChild(ctx, home, "kiro-cli")
+	if err != nil {
+		return "", err
+	}
+	if p == "" {
+		return "", codeError("runtime_missing", kiroInstall)
+	}
+	return filepath.Dir(p), nil
+}
+
+// pathFirst puts dir at the head of env's PATH, so that the child finds the copy that was judged.
+func pathFirst(env []string, dir string) []string {
+	if dir == "" {
+		return env
+	}
+	path := dir
+	out := make([]string, 0, len(env)+1)
+	for _, entry := range env {
+		if rest, ok := strings.CutPrefix(entry, "PATH="); ok {
+			if rest != "" {
+				path = dir + string(os.PathListSeparator) + rest
+			}
+			continue
+		}
+		out = append(out, entry)
+	}
+	return append(out, "PATH="+path)
 }
 
 type limited struct {

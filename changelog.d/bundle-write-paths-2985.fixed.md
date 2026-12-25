@@ -1,0 +1,1 @@
+Reading Kiro through CodexBar no longer lets CodexBar start a `kiro-cli` that lives in Kiro's app, which macOS can report as ModelPlan being prevented from modifying apps. CodexBar now reads Kiro only when a standalone Kiro CLI is installed (from kiro.dev/cli) and no `kiro-cli` on PATH or in the usual install folders leads into an app.

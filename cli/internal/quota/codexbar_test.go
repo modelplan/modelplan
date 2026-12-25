@@ -52,6 +52,7 @@ func cbPaths(t *testing.T, providers ...string) Paths {
 
 func TestCodexBarReadsEnabledProvidersWithoutIdentities(t *testing.T) {
 	isolateHome(t)
+	standaloneKiroCLI(t)
 	p := cbPaths(t, "zai", "cursor", "opencodego", "copilot", "kiro")
 	bin, log := fakeCodexBar(t)
 	if !CodexBarDue(p, cbNow) {
