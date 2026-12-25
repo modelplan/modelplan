@@ -179,14 +179,23 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     c.actions.action(intent);
   }
   else if (action === 'subscriptions') {
+    // "Another tool, or an API key" (data-general) is always the general screen, never one found tool's row.
+    const general = button?.dataset.general !== undefined;
     const first = !c.glance && !c.rows.length && c.scope === 'all' ? pendingTools(c)[0] : undefined;
-    const tool = consentTool(c)?.id ?? selected?.row.id ?? first?.id;
+    const tool = general ? undefined : consentTool(c)?.id ?? selected?.row.id ?? first?.id;
     if (tool && c.detected.some(item => item.id === tool && item.detected)) c.actions.action('openSettingsRow', tool);
     else c.actions.action('openSettingsSubscriptions');
   }
   else if (disclosure || action.startsWith('consent-review:')) {
     const id = action.slice(action.indexOf(':') + 1);
+    // A tool that waits only for history consent has no quota disclosure: its Subscriptions row is where consent is given.
+    if (c.detected.some(tool => tool.id === id && tool.detected && tool.historyConsentPending) && !c.rows.some(row => row.row.id === id)) {
+      c.actions.action('openSettingsRow', id);
+      return;
+    }
     if (!pendingTools(c).some(tool => tool.id === id)) return;
+    // The Glance hands the tool's consent to the Deck, where the host opens its disclosure.
+    if (c.glance && c.managedSubscriptions) { c.actions.action('glanceConsent', id); return; }
     if (c.managedSubscriptions && !disclosure) { c.actions.action('openSettingsRow', id); return; }
     c.scope = 'consent:' + id;
     c.consentFromKey = disclosure;
@@ -361,7 +370,8 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
   } else if (key === 'enter' && !(target instanceof HTMLButtonElement)) {
     if (c.preview) c.act('dial');
     else {
-      const primary = c.lower.querySelector<HTMLButtonElement>('[data-primary]');
+      // The first-run empty state sits in the upper glass and shows the same Enter hint on its primary key.
+      const primary = c.lower.querySelector<HTMLButtonElement>('[data-primary]') ?? c.top.querySelector<HTMLButtonElement>('.te-empty-state [data-primary]');
       if (!primary?.dataset.act) return;
       if (!c.alerts && c.screen.dataset.consent === 'true' &&
         primary.dataset.act !== 'subscriptions' && !primary.dataset.act.startsWith('consent-disclosure:')) return;
