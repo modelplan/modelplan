@@ -4116,7 +4116,7 @@
                 "nextChangeAt": "2026-12-15T04:40:00Z",
                 "quotaDisplay": [
                   {
-                    "state": "failed",
+                    "state": "stale",
                     "available": false,
                     "payAsYouGo": false,
                     "readingUsable": false,
@@ -4134,11 +4134,11 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "failed"
+                        "state": "stale"
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "failed"
+                        "state": "stale"
                       }
                     ],
                     "availabilityNotice": {
@@ -4151,7 +4151,7 @@
                   },
                   {
                     "from": "2026-12-15T04:40:00Z",
-                    "state": "failed",
+                    "state": "stale",
                     "available": false,
                     "payAsYouGo": false,
                     "readingUsable": false,
@@ -4169,7 +4169,7 @@
                     "windows": [
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "failed"
+                        "state": "stale"
                       }
                     ],
                     "availabilityNotice": {
@@ -4182,18 +4182,14 @@
                   },
                   {
                     "from": "2026-12-19T04:30:00Z",
-                    "state": "failed",
+                    "state": "none",
                     "available": false,
                     "payAsYouGo": false,
                     "readingUsable": false,
                     "order": "000000000000000000.00",
                     "cells": [
-                      {
-                        "windowId": "session:18000:main:main"
-                      },
-                      {
-                        "windowId": "weekly:604800:main:main"
-                      }
+                      {},
+                      {}
                     ],
                     "windows": [],
                     "availabilityNotice": {
@@ -4435,7 +4431,7 @@
       },
       "surfaces": {
         "glance": {
-          "state": "unreadable",
+          "state": "ready",
           "title": {
             "en": "Quota · All",
             "zh": "额度 · 全部"
@@ -4456,7 +4452,7 @@
             }
           },
           "sentence": {
-            "en": "Nothing can be read right now",
+            "en": "Nothing can be read now",
             "zh": "现在都读不到"
           },
           "note": {
@@ -4766,7 +4762,7 @@
           ]
         },
         "widget": {
-          "state": "unreadable",
+          "state": "ready",
           "title": {
             "en": "Widget",
             "zh": "额度条"
@@ -4776,8 +4772,8 @@
             "zh": ""
           },
           "sentence": {
-            "en": "Claude Code unreadable; Codex unreadable",
-            "zh": "Claude Code 读不到；Codex 读不到"
+            "en": "Codex unreadable",
+            "zh": "Codex 读不到"
           },
           "note": {
             "en": "",
@@ -4789,7 +4785,7 @@
               "memberId": "0000000000000002",
               "rowId": "claude",
               "vendorKey": "claude",
-              "markDimmed": true,
+              "markDimmed": false,
               "name": {
                 "en": "Claude Code",
                 "zh": "Claude Code"
@@ -4799,27 +4795,32 @@
                 "zh": ""
               },
               "label": {
-                "en": "",
-                "zh": ""
+                "en": "old",
+                "zh": "旧"
               },
               "labelLong": {
-                "en": "",
-                "zh": ""
+                "en": "old",
+                "zh": "旧"
               },
               "value": {
-                "en": "",
-                "zh": ""
+                "en": "62",
+                "zh": "62"
               },
               "unit": {
-                "en": "",
-                "zh": ""
+                "en": "%",
+                "zh": "%"
               },
               "detail": {
                 "en": "",
                 "zh": ""
               },
-              "mark": "question",
-              "emphasis": "value",
+              "mark": "none",
+              "emphasis": "none",
+              "bar": {
+                "lit": 8,
+                "needle": 0.4333
+              },
+              "secondBar": 9,
               "peak": false,
               "spoken": {
                 "en": "Claude Code, 5-hour quota 62% left, resets in 2h 10m. can't read, last read yesterday 23:30",
@@ -5253,7 +5254,7 @@
           "lanes": []
         },
         "widget": {
-          "state": "consent",
+          "state": "empty",
           "title": {
             "en": "Widget",
             "zh": "额度条"
@@ -5272,30 +5273,29 @@
           },
           "rows": [
             {
-              "kind": "subscription",
-              "memberId": "consent:codex",
-              "rowId": "codex",
-              "vendorKey": "openai",
-              "markDimmed": true,
+              "kind": "add",
+              "memberId": "",
+              "rowId": "",
+              "markDimmed": false,
               "name": {
-                "en": "Codex",
-                "zh": "Codex"
+                "en": "",
+                "zh": ""
               },
               "plan": {
                 "en": "",
                 "zh": ""
               },
               "label": {
-                "en": "Allow?",
-                "zh": "待同意"
+                "en": "Add",
+                "zh": "接入"
               },
               "labelLong": {
-                "en": "Allow?",
-                "zh": "待同意"
+                "en": "Add",
+                "zh": "接入"
               },
               "value": {
-                "en": "—",
-                "zh": "—"
+                "en": "+",
+                "zh": "+"
               },
               "unit": {
                 "en": "",
@@ -5306,94 +5306,11 @@
                 "zh": ""
               },
               "mark": "none",
-              "emphasis": "none",
+              "emphasis": "value",
               "peak": false,
               "spoken": {
-                "en": "Codex, waiting for consent, nothing read yet",
-                "zh": "Codex，等你同意，还没读任何数据"
-              }
-            },
-            {
-              "kind": "subscription",
-              "memberId": "consent:zai",
-              "rowId": "zai",
-              "vendorKey": "glm",
-              "markDimmed": true,
-              "name": {
-                "en": "ZCode / GLM",
-                "zh": "ZCode / GLM"
-              },
-              "plan": {
-                "en": "",
-                "zh": ""
-              },
-              "label": {
-                "en": "Allow?",
-                "zh": "待同意"
-              },
-              "labelLong": {
-                "en": "Allow?",
-                "zh": "待同意"
-              },
-              "value": {
-                "en": "—",
-                "zh": "—"
-              },
-              "unit": {
-                "en": "",
-                "zh": ""
-              },
-              "detail": {
-                "en": "",
-                "zh": ""
-              },
-              "mark": "none",
-              "emphasis": "none",
-              "peak": false,
-              "spoken": {
-                "en": "ZCode / GLM, waiting for consent, nothing read yet",
-                "zh": "ZCode / GLM，等你同意，还没读任何数据"
-              }
-            },
-            {
-              "kind": "subscription",
-              "memberId": "consent:antigravity",
-              "rowId": "antigravity",
-              "markDimmed": true,
-              "name": {
-                "en": "Antigravity",
-                "zh": "Antigravity"
-              },
-              "plan": {
-                "en": "",
-                "zh": ""
-              },
-              "label": {
-                "en": "Allow?",
-                "zh": "待同意"
-              },
-              "labelLong": {
-                "en": "Allow?",
-                "zh": "待同意"
-              },
-              "value": {
-                "en": "—",
-                "zh": "—"
-              },
-              "unit": {
-                "en": "",
-                "zh": ""
-              },
-              "detail": {
-                "en": "",
-                "zh": ""
-              },
-              "mark": "none",
-              "emphasis": "none",
-              "peak": false,
-              "spoken": {
-                "en": "Antigravity, waiting for consent, nothing read yet",
-                "zh": "Antigravity，等你同意，还没读任何数据"
+                "en": "Add a subscription",
+                "zh": "接入订阅"
               }
             }
           ],
@@ -29022,7 +28939,7 @@
                 "nextChangeAt": "2026-12-15T05:30:00Z",
                 "quotaDisplay": [
                   {
-                    "state": "failed",
+                    "state": "stale",
                     "available": false,
                     "payAsYouGo": false,
                     "readingUsable": false,
@@ -29040,11 +28957,11 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "failed"
+                        "state": "stale"
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "failed"
+                        "state": "stale"
                       }
                     ],
                     "availabilityNotice": {
@@ -29057,7 +28974,7 @@
                   },
                   {
                     "from": "2026-12-15T05:30:00Z",
-                    "state": "failed",
+                    "state": "stale",
                     "available": false,
                     "payAsYouGo": false,
                     "readingUsable": false,
@@ -29075,7 +28992,7 @@
                     "windows": [
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "failed"
+                        "state": "stale"
                       }
                     ],
                     "availabilityNotice": {
@@ -29088,18 +29005,14 @@
                   },
                   {
                     "from": "2026-12-19T02:30:00Z",
-                    "state": "failed",
+                    "state": "none",
                     "available": false,
                     "payAsYouGo": false,
                     "readingUsable": false,
                     "order": "000000000000000000.00",
                     "cells": [
-                      {
-                        "windowId": "session:18000:main:main"
-                      },
-                      {
-                        "windowId": "weekly:604800:main:main"
-                      }
+                      {},
+                      {}
                     ],
                     "windows": [],
                     "availabilityNotice": {
@@ -29214,7 +29127,7 @@
                 "nextChangeAt": "2026-12-15T05:30:00Z",
                 "quotaDisplay": [
                   {
-                    "state": "failed",
+                    "state": "stale",
                     "available": false,
                     "payAsYouGo": false,
                     "readingUsable": false,
@@ -29232,11 +29145,11 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "failed"
+                        "state": "stale"
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "failed"
+                        "state": "stale"
                       }
                     ],
                     "availabilityNotice": {
@@ -29249,7 +29162,7 @@
                   },
                   {
                     "from": "2026-12-15T05:30:00Z",
-                    "state": "failed",
+                    "state": "stale",
                     "available": false,
                     "payAsYouGo": false,
                     "readingUsable": false,
@@ -29267,7 +29180,7 @@
                     "windows": [
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "failed"
+                        "state": "stale"
                       }
                     ],
                     "availabilityNotice": {
@@ -29280,18 +29193,14 @@
                   },
                   {
                     "from": "2026-12-19T02:30:00Z",
-                    "state": "failed",
+                    "state": "none",
                     "available": false,
                     "payAsYouGo": false,
                     "readingUsable": false,
                     "order": "000000000000000000.00",
                     "cells": [
-                      {
-                        "windowId": "session:18000:main:main"
-                      },
-                      {
-                        "windowId": "weekly:604800:main:main"
-                      }
+                      {},
+                      {}
                     ],
                     "windows": [],
                     "availabilityNotice": {
@@ -29327,7 +29236,7 @@
       },
       "surfaces": {
         "glance": {
-          "state": "unreadable",
+          "state": "ready",
           "title": {
             "en": "Quota · All",
             "zh": "额度 · 全部"
@@ -29348,7 +29257,7 @@
             }
           },
           "sentence": {
-            "en": "Nothing can be read right now",
+            "en": "Nothing can be read now",
             "zh": "现在都读不到"
           },
           "note": {
@@ -29658,7 +29567,7 @@
           ]
         },
         "widget": {
-          "state": "unreadable",
+          "state": "ready",
           "title": {
             "en": "Widget",
             "zh": "额度条"
@@ -29668,8 +29577,8 @@
             "zh": ""
           },
           "sentence": {
-            "en": "Claude Code unreadable; Codex unreadable",
-            "zh": "Claude Code 读不到；Codex 读不到"
+            "en": "",
+            "zh": ""
           },
           "note": {
             "en": "",
@@ -29681,7 +29590,7 @@
               "memberId": "0000000000000002",
               "rowId": "claude",
               "vendorKey": "claude",
-              "markDimmed": true,
+              "markDimmed": false,
               "name": {
                 "en": "Claude Code",
                 "zh": "Claude Code"
@@ -29691,27 +29600,32 @@
                 "zh": ""
               },
               "label": {
-                "en": "",
-                "zh": ""
+                "en": "old",
+                "zh": "旧"
               },
               "labelLong": {
-                "en": "",
-                "zh": ""
+                "en": "old",
+                "zh": "旧"
               },
               "value": {
-                "en": "",
-                "zh": ""
+                "en": "62",
+                "zh": "62"
               },
               "unit": {
-                "en": "",
-                "zh": ""
+                "en": "%",
+                "zh": "%"
               },
               "detail": {
                 "en": "",
                 "zh": ""
               },
-              "mark": "question",
-              "emphasis": "value",
+              "mark": "none",
+              "emphasis": "none",
+              "bar": {
+                "lit": 8,
+                "needle": 0.6
+              },
+              "secondBar": 9,
               "peak": false,
               "spoken": {
                 "en": "Claude Code, 5-hour quota 62% left, resets in 3h. can't read, last read 09:20",
@@ -29723,7 +29637,7 @@
               "memberId": "0000000000000001",
               "rowId": "codex",
               "vendorKey": "openai",
-              "markDimmed": true,
+              "markDimmed": false,
               "name": {
                 "en": "Codex",
                 "zh": "Codex"
@@ -29733,27 +29647,32 @@
                 "zh": ""
               },
               "label": {
-                "en": "",
-                "zh": ""
+                "en": "old",
+                "zh": "旧"
               },
               "labelLong": {
-                "en": "",
-                "zh": ""
+                "en": "old",
+                "zh": "旧"
               },
               "value": {
-                "en": "",
-                "zh": ""
+                "en": "62",
+                "zh": "62"
               },
               "unit": {
-                "en": "",
-                "zh": ""
+                "en": "%",
+                "zh": "%"
               },
               "detail": {
                 "en": "",
                 "zh": ""
               },
-              "mark": "question",
-              "emphasis": "value",
+              "mark": "none",
+              "emphasis": "none",
+              "bar": {
+                "lit": 8,
+                "needle": 0.6
+              },
+              "secondBar": 9,
               "peak": false,
               "spoken": {
                 "en": "Codex, 5-hour quota 62% left, resets in 3h. can't read, last read 09:20",
@@ -30101,7 +30020,7 @@
                 "windows": [],
                 "quotaDisplay": [
                   {
-                    "state": "failed",
+                    "state": "none",
                     "available": false,
                     "payAsYouGo": false,
                     "readingUsable": false,
@@ -30540,6 +30459,7 @@
             },
             "vendorKey": "claude",
             "surfaces": [
+              "dock",
               "menu",
               "settings"
             ],
@@ -30561,14 +30481,8 @@
             },
             "accounts": [
               {
-                "resetCards": {
-                  "state": "unknown",
-                  "count": null,
-                  "truncated": false,
-                  "sources": []
-                },
                 "route": "unknown",
-                "subscriptionRef": null,
+                "subscriptionRef": "0000000000000003",
                 "accountLocator": null,
                 "plan": {
                   "id": "unknown"
@@ -30576,11 +30490,11 @@
                 "beta": false,
                 "credits": null,
                 "valueState": "none",
-                "observedAt": null,
+                "observedAt": "2026-12-11T02:30:00Z",
                 "freshUntil": null,
                 "lastFailure": {
                   "code": "http_403",
-                  "at": "2026-12-15T02:29:00Z"
+                  "at": "2026-12-15T02:30:00Z"
                 },
                 "windows": [],
                 "quotaDisplay": [
@@ -30619,6 +30533,7 @@
             },
             "vendorKey": "openai",
             "surfaces": [
+              "dock",
               "menu",
               "settings"
             ],
@@ -30647,14 +30562,8 @@
             },
             "accounts": [
               {
-                "resetCards": {
-                  "state": "unknown",
-                  "count": null,
-                  "truncated": false,
-                  "sources": []
-                },
                 "route": "unknown",
-                "subscriptionRef": null,
+                "subscriptionRef": "0000000000000002",
                 "accountLocator": null,
                 "plan": {
                   "id": "unknown"
@@ -30662,11 +30571,11 @@
                 "beta": false,
                 "credits": null,
                 "valueState": "none",
-                "observedAt": null,
+                "observedAt": "2026-12-12T02:30:00Z",
                 "freshUntil": null,
                 "lastFailure": {
                   "code": "login_expired",
-                  "at": "2026-12-15T02:29:00Z"
+                  "at": "2026-12-15T02:30:00Z"
                 },
                 "windows": [],
                 "quotaDisplay": [
@@ -30705,6 +30614,7 @@
             },
             "vendorKey": "cursor",
             "surfaces": [
+              "dock",
               "menu",
               "settings"
             ],
@@ -30726,14 +30636,8 @@
             },
             "accounts": [
               {
-                "resetCards": {
-                  "state": "unknown",
-                  "count": null,
-                  "truncated": false,
-                  "sources": []
-                },
                 "route": "unknown",
-                "subscriptionRef": null,
+                "subscriptionRef": "0000000000000004",
                 "accountLocator": null,
                 "plan": {
                   "id": "unknown"
@@ -30741,11 +30645,11 @@
                 "beta": false,
                 "credits": null,
                 "valueState": "none",
-                "observedAt": null,
+                "observedAt": "2026-12-10T02:30:00Z",
                 "freshUntil": null,
                 "lastFailure": {
                   "code": "keychain_denied",
-                  "at": "2026-12-15T02:29:00Z"
+                  "at": "2026-12-15T02:30:00Z"
                 },
                 "windows": [],
                 "quotaDisplay": [
@@ -30811,8 +30715,8 @@
                   "truncated": false,
                   "sources": []
                 },
-                "route": "unknown",
-                "subscriptionRef": null,
+                "route": "saved_login_api",
+                "subscriptionRef": "0000000000000001",
                 "accountLocator": null,
                 "plan": {
                   "id": "unknown"
@@ -30820,7 +30724,7 @@
                 "beta": false,
                 "credits": null,
                 "valueState": "none",
-                "observedAt": null,
+                "observedAt": "2026-12-12T02:30:00Z",
                 "freshUntil": null,
                 "lastFailure": {
                   "code": "network",
@@ -30829,7 +30733,7 @@
                 "windows": [],
                 "quotaDisplay": [
                   {
-                    "state": "failed",
+                    "state": "none",
                     "available": false,
                     "payAsYouGo": false,
                     "readingUsable": false,
@@ -30855,25 +30759,19 @@
           }
         ],
         "rowsSummary": {
-          "state": "empty",
+          "state": "ok",
           "reason": {
-            "code": "login_expired",
+            "code": "ok",
             "text": {
-              "en": "The saved sign-in has expired",
-              "zh": "已保存的登录已过期"
+              "en": "Readings and actions are available",
+              "zh": "读数或操作可用"
             }
           },
           "text": {
-            "en": "Codex: Open the tool to renew its sign-in",
-            "zh": "Codex：打开工具以更新登录"
+            "en": "Readings and actions are available",
+            "zh": "读数或操作可用"
           },
-          "nextStep": {
-            "action": "open_tool",
-            "text": {
-              "en": "Open the tool to renew its sign-in",
-              "zh": "打开工具以更新登录"
-            }
-          }
+          "nextStep": null
         }
       },
       "surfaces": {
@@ -30899,7 +30797,7 @@
             }
           },
           "sentence": {
-            "en": "Nothing can be read right now",
+            "en": "Nothing can be read now",
             "zh": "现在都读不到"
           },
           "note": {
@@ -30909,7 +30807,7 @@
           "rows": [
             {
               "kind": "subscription",
-              "memberId": "",
+              "memberId": "0000000000000003",
               "rowId": "claude",
               "vendorKey": "claude",
               "markDimmed": false,
@@ -30930,28 +30828,28 @@
                 "zh": ""
               },
               "value": {
-                "en": "The provider denied the request",
-                "zh": "服务商拒绝了请求"
+                "en": "No permission to read",
+                "zh": "没有读取权限"
               },
               "unit": {
                 "en": "",
                 "zh": ""
               },
               "detail": {
-                "en": "",
-                "zh": ""
+                "en": "last ok 12/11",
+                "zh": "上次成功 12/11"
               },
               "mark": "question",
               "emphasis": "value",
               "peak": false,
               "spoken": {
-                "en": "Claude Code, quota can't be read. The provider denied the request",
-                "zh": "Claude Code，读不到额度。服务商拒绝了请求"
+                "en": "Claude Code, quota can't be read. No permission to read, Return opens the Deck on it",
+                "zh": "Claude Code，读不到额度。没有读取权限，按回车打开完整面板并选中"
               }
             },
             {
               "kind": "subscription",
-              "memberId": "",
+              "memberId": "0000000000000002",
               "rowId": "codex",
               "vendorKey": "openai",
               "markDimmed": false,
@@ -30972,28 +30870,28 @@
                 "zh": ""
               },
               "value": {
-                "en": "The saved sign-in has expired",
-                "zh": "已保存的登录已过期"
+                "en": "Sign-in expired",
+                "zh": "登录过期"
               },
               "unit": {
                 "en": "",
                 "zh": ""
               },
               "detail": {
-                "en": "",
-                "zh": ""
+                "en": "last ok 12/12",
+                "zh": "上次成功 12/12"
               },
               "mark": "question",
               "emphasis": "value",
               "peak": false,
               "spoken": {
-                "en": "Codex, quota can't be read. The saved sign-in has expired",
-                "zh": "Codex，读不到额度。已保存的登录已过期"
+                "en": "Codex, quota can't be read. Sign-in expired, Return opens the Deck on it",
+                "zh": "Codex，读不到额度。登录过期，按回车打开完整面板并选中"
               }
             },
             {
               "kind": "subscription",
-              "memberId": "",
+              "memberId": "0000000000000004",
               "rowId": "cursor",
               "vendorKey": "cursor",
               "markDimmed": false,
@@ -31014,65 +30912,23 @@
                 "zh": ""
               },
               "value": {
-                "en": "Keychain access was denied",
-                "zh": "钥匙串访问已拒绝"
+                "en": "Keychain access needed",
+                "zh": "需要钥匙串访问权限"
               },
               "unit": {
                 "en": "",
                 "zh": ""
               },
               "detail": {
-                "en": "",
-                "zh": ""
+                "en": "last ok 12/10",
+                "zh": "上次成功 12/10"
               },
               "mark": "question",
               "emphasis": "value",
               "peak": false,
               "spoken": {
-                "en": "Cursor, quota can't be read. Keychain access was denied",
-                "zh": "Cursor，读不到额度。钥匙串访问已拒绝"
-              }
-            },
-            {
-              "kind": "subscription",
-              "memberId": "",
-              "rowId": "zai",
-              "vendorKey": "glm",
-              "markDimmed": false,
-              "name": {
-                "en": "ZCode / GLM",
-                "zh": "ZCode / GLM"
-              },
-              "plan": {
-                "en": "",
-                "zh": ""
-              },
-              "label": {
-                "en": "",
-                "zh": ""
-              },
-              "labelLong": {
-                "en": "",
-                "zh": ""
-              },
-              "value": {
-                "en": "The reader could not reach the provider",
-                "zh": "读取器无法连接服务商"
-              },
-              "unit": {
-                "en": "",
-                "zh": ""
-              },
-              "detail": {
-                "en": "",
-                "zh": ""
-              },
-              "mark": "question",
-              "emphasis": "value",
-              "peak": false,
-              "spoken": {
-                "en": "ZCode / GLM, quota can't be read. The reader could not reach the provider",
-                "zh": "ZCode / GLM，读不到额度。读取器无法连接服务商"
+                "en": "Cursor, quota can't be read. Keychain access needed, Return opens the Deck on it",
+                "zh": "Cursor，读不到额度。需要钥匙串访问权限，按回车打开完整面板并选中"
               }
             }
           ],
@@ -31140,8 +30996,8 @@
             "zh": ""
           },
           "sentence": {
-            "en": "Claude Code unreadable; Codex unreadable; Cursor unreadable; ZCode / GLM unreadable",
-            "zh": "Claude Code 读不到；Codex 读不到；Cursor 读不到；ZCode / GLM 读不到"
+            "en": "Claude Code unreadable; Codex unreadable; Cursor unreadable",
+            "zh": "Claude Code 读不到；Codex 读不到；Cursor 读不到"
           },
           "note": {
             "en": "",
@@ -31150,7 +31006,7 @@
           "rows": [
             {
               "kind": "subscription",
-              "memberId": "",
+              "memberId": "0000000000000003",
               "rowId": "claude",
               "vendorKey": "claude",
               "markDimmed": true,
@@ -31171,8 +31027,8 @@
                 "zh": ""
               },
               "value": {
-                "en": "",
-                "zh": ""
+                "en": "—",
+                "zh": "—"
               },
               "unit": {
                 "en": "",
@@ -31186,13 +31042,13 @@
               "emphasis": "value",
               "peak": false,
               "spoken": {
-                "en": "Claude Code, quota can't be read. The provider denied the request",
-                "zh": "Claude Code，读不到额度。服务商拒绝了请求"
+                "en": "Claude Code, quota can't be read. No permission to read",
+                "zh": "Claude Code，读不到额度。没有读取权限"
               }
             },
             {
               "kind": "subscription",
-              "memberId": "",
+              "memberId": "0000000000000002",
               "rowId": "codex",
               "vendorKey": "openai",
               "markDimmed": true,
@@ -31213,8 +31069,8 @@
                 "zh": ""
               },
               "value": {
-                "en": "",
-                "zh": ""
+                "en": "—",
+                "zh": "—"
               },
               "unit": {
                 "en": "",
@@ -31228,13 +31084,13 @@
               "emphasis": "value",
               "peak": false,
               "spoken": {
-                "en": "Codex, quota can't be read. The saved sign-in has expired",
-                "zh": "Codex，读不到额度。已保存的登录已过期"
+                "en": "Codex, quota can't be read. Sign-in expired",
+                "zh": "Codex，读不到额度。登录过期"
               }
             },
             {
               "kind": "subscription",
-              "memberId": "",
+              "memberId": "0000000000000004",
               "rowId": "cursor",
               "vendorKey": "cursor",
               "markDimmed": true,
@@ -31255,8 +31111,8 @@
                 "zh": ""
               },
               "value": {
-                "en": "",
-                "zh": ""
+                "en": "—",
+                "zh": "—"
               },
               "unit": {
                 "en": "",
@@ -31270,50 +31126,8 @@
               "emphasis": "value",
               "peak": false,
               "spoken": {
-                "en": "Cursor, quota can't be read. Keychain access was denied",
-                "zh": "Cursor，读不到额度。钥匙串访问已拒绝"
-              }
-            },
-            {
-              "kind": "subscription",
-              "memberId": "",
-              "rowId": "zai",
-              "vendorKey": "glm",
-              "markDimmed": true,
-              "name": {
-                "en": "ZCode / GLM",
-                "zh": "ZCode / GLM"
-              },
-              "plan": {
-                "en": "",
-                "zh": ""
-              },
-              "label": {
-                "en": "",
-                "zh": ""
-              },
-              "labelLong": {
-                "en": "",
-                "zh": ""
-              },
-              "value": {
-                "en": "",
-                "zh": ""
-              },
-              "unit": {
-                "en": "",
-                "zh": ""
-              },
-              "detail": {
-                "en": "",
-                "zh": ""
-              },
-              "mark": "question",
-              "emphasis": "value",
-              "peak": false,
-              "spoken": {
-                "en": "ZCode / GLM, quota can't be read. The reader could not reach the provider",
-                "zh": "ZCode / GLM，读不到额度。读取器无法连接服务商"
+                "en": "Cursor, quota can't be read. Keychain access needed",
+                "zh": "Cursor，读不到额度。需要钥匙串访问权限"
               }
             }
           ],
@@ -31650,7 +31464,7 @@
                 "windows": [],
                 "quotaDisplay": [
                   {
-                    "state": "failed",
+                    "state": "none",
                     "available": false,
                     "payAsYouGo": false,
                     "readingUsable": false,
@@ -32400,7 +32214,7 @@
                 "windows": [],
                 "quotaDisplay": [
                   {
-                    "state": "failed",
+                    "state": "none",
                     "available": false,
                     "payAsYouGo": false,
                     "readingUsable": false,
@@ -32884,7 +32698,7 @@
                 "windows": [],
                 "quotaDisplay": [
                   {
-                    "state": "failed",
+                    "state": "none",
                     "available": false,
                     "payAsYouGo": false,
                     "readingUsable": false,
@@ -32933,7 +32747,7 @@
       },
       "surfaces": {
         "glance": {
-          "state": "unreadable",
+          "state": "empty",
           "title": {
             "en": "Quota · All",
             "zh": "额度 · 全部"
@@ -32954,27 +32768,26 @@
             }
           },
           "sentence": {
-            "en": "Nothing can be read right now",
-            "zh": "现在都读不到"
+            "en": "No subscriptions yet",
+            "zh": "还没有订阅"
           },
           "note": {
-            "en": "click its row for the reason",
-            "zh": "点它那一行看原因"
+            "en": "Add one in Subscriptions",
+            "zh": "在订阅管理里接入一家"
           },
           "rows": [
             {
-              "kind": "subscription",
+              "kind": "add",
               "memberId": "",
-              "rowId": "codex",
-              "vendorKey": "openai",
+              "rowId": "",
               "markDimmed": false,
               "name": {
-                "en": "Codex",
-                "zh": "Codex"
+                "en": "Add a subscription",
+                "zh": "接入订阅"
               },
               "plan": {
-                "en": "",
-                "zh": ""
+                "en": "Settings › Subscriptions",
+                "zh": "在设置 › 订阅 里加"
               },
               "label": {
                 "en": "",
@@ -32985,8 +32798,8 @@
                 "zh": ""
               },
               "value": {
-                "en": "The reader timed out",
-                "zh": "读取器超时"
+                "en": "+",
+                "zh": "+"
               },
               "unit": {
                 "en": "",
@@ -32996,12 +32809,12 @@
                 "en": "",
                 "zh": ""
               },
-              "mark": "question",
+              "mark": "none",
               "emphasis": "value",
               "peak": false,
               "spoken": {
-                "en": "Codex, quota can't be read. The reader timed out",
-                "zh": "Codex，读不到额度。读取器超时"
+                "en": "Add a subscription",
+                "zh": "接入订阅"
               }
             }
           ],
@@ -33055,11 +32868,10 @@
                 "zh": "一"
               }
             }
-          ],
-          "lanes": []
+          ]
         },
         "widget": {
-          "state": "unreadable",
+          "state": "empty",
           "title": {
             "en": "Widget",
             "zh": "额度条"
@@ -33069,8 +32881,8 @@
             "zh": ""
           },
           "sentence": {
-            "en": "Codex unreadable",
-            "zh": "Codex 读不到"
+            "en": "",
+            "zh": ""
           },
           "note": {
             "en": "",
@@ -33078,30 +32890,29 @@
           },
           "rows": [
             {
-              "kind": "subscription",
+              "kind": "add",
               "memberId": "",
-              "rowId": "codex",
-              "vendorKey": "openai",
-              "markDimmed": true,
+              "rowId": "",
+              "markDimmed": false,
               "name": {
-                "en": "Codex",
-                "zh": "Codex"
+                "en": "",
+                "zh": ""
               },
               "plan": {
                 "en": "",
                 "zh": ""
               },
               "label": {
-                "en": "",
-                "zh": ""
+                "en": "Add",
+                "zh": "接入"
               },
               "labelLong": {
-                "en": "",
-                "zh": ""
+                "en": "Add",
+                "zh": "接入"
               },
               "value": {
-                "en": "",
-                "zh": ""
+                "en": "+",
+                "zh": "+"
               },
               "unit": {
                 "en": "",
@@ -33111,12 +32922,12 @@
                 "en": "",
                 "zh": ""
               },
-              "mark": "question",
+              "mark": "none",
               "emphasis": "value",
               "peak": false,
               "spoken": {
-                "en": "Codex, quota can't be read. The reader timed out",
-                "zh": "Codex，读不到额度。读取器超时"
+                "en": "Add a subscription",
+                "zh": "接入订阅"
               }
             }
           ],
@@ -42407,7 +42218,7 @@
                 "windows": [],
                 "quotaDisplay": [
                   {
-                    "state": "failed",
+                    "state": "none",
                     "available": false,
                     "payAsYouGo": false,
                     "readingUsable": false,
@@ -42719,7 +42530,7 @@
       ],
       "surfaces": {
         "glance": {
-          "state": "unreadable",
+          "state": "empty",
           "title": {
             "en": "Quota · All",
             "zh": "额度 · 全部"
@@ -42740,27 +42551,26 @@
             }
           },
           "sentence": {
-            "en": "Nothing can be read right now",
-            "zh": "现在都读不到"
+            "en": "No subscriptions yet",
+            "zh": "还没有订阅"
           },
           "note": {
-            "en": "click its row for the reason",
-            "zh": "点它那一行看原因"
+            "en": "Add one in Subscriptions",
+            "zh": "在订阅管理里接入一家"
           },
           "rows": [
             {
-              "kind": "subscription",
+              "kind": "add",
               "memberId": "",
-              "rowId": "claude",
-              "vendorKey": "claude",
+              "rowId": "",
               "markDimmed": false,
               "name": {
-                "en": "Claude Code",
-                "zh": "Claude Code"
+                "en": "Add a subscription",
+                "zh": "接入订阅"
               },
               "plan": {
-                "en": "",
-                "zh": ""
+                "en": "Settings › Subscriptions",
+                "zh": "在设置 › 订阅 里加"
               },
               "label": {
                 "en": "",
@@ -42771,8 +42581,8 @@
                 "zh": ""
               },
               "value": {
-                "en": "The reader timed out",
-                "zh": "读取器超时"
+                "en": "+",
+                "zh": "+"
               },
               "unit": {
                 "en": "",
@@ -42782,12 +42592,12 @@
                 "en": "",
                 "zh": ""
               },
-              "mark": "question",
+              "mark": "none",
               "emphasis": "value",
               "peak": false,
               "spoken": {
-                "en": "Claude Code, quota can't be read. The reader timed out",
-                "zh": "Claude Code，读不到额度。读取器超时"
+                "en": "Add a subscription",
+                "zh": "接入订阅"
               }
             }
           ],
@@ -42841,11 +42651,10 @@
                 "zh": "一"
               }
             }
-          ],
-          "lanes": []
+          ]
         },
         "widget": {
-          "state": "unreadable",
+          "state": "empty",
           "title": {
             "en": "Widget",
             "zh": "额度条"
@@ -42855,8 +42664,8 @@
             "zh": ""
           },
           "sentence": {
-            "en": "Claude Code unreadable",
-            "zh": "Claude Code 读不到"
+            "en": "",
+            "zh": ""
           },
           "note": {
             "en": "",
@@ -42864,30 +42673,29 @@
           },
           "rows": [
             {
-              "kind": "subscription",
+              "kind": "add",
               "memberId": "",
-              "rowId": "claude",
-              "vendorKey": "claude",
-              "markDimmed": true,
+              "rowId": "",
+              "markDimmed": false,
               "name": {
-                "en": "Claude Code",
-                "zh": "Claude Code"
+                "en": "",
+                "zh": ""
               },
               "plan": {
                 "en": "",
                 "zh": ""
               },
               "label": {
-                "en": "",
-                "zh": ""
+                "en": "Add",
+                "zh": "接入"
               },
               "labelLong": {
-                "en": "",
-                "zh": ""
+                "en": "Add",
+                "zh": "接入"
               },
               "value": {
-                "en": "",
-                "zh": ""
+                "en": "+",
+                "zh": "+"
               },
               "unit": {
                 "en": "",
@@ -42897,12 +42705,12 @@
                 "en": "",
                 "zh": ""
               },
-              "mark": "question",
+              "mark": "none",
               "emphasis": "value",
               "peak": false,
               "spoken": {
-                "en": "Claude Code, quota can't be read. The reader timed out",
-                "zh": "Claude Code，读不到额度。读取器超时"
+                "en": "Add a subscription",
+                "zh": "接入订阅"
               }
             }
           ],
@@ -43422,8 +43230,8 @@
         "glance": {
           "state": "ready",
           "title": {
-            "en": "Quota · All",
-            "zh": "额度 · 全部"
+            "en": "Quota · Codex",
+            "zh": "额度 · Codex"
           },
           "range": {
             "en": "7d",
@@ -43441,56 +43249,14 @@
             }
           },
           "sentence": {
-            "en": "The 1 that can be read last",
-            "zh": "读得到的 1 个都够用到恢复"
+            "en": "Lasts to the reset",
+            "zh": "够用到恢复"
           },
           "note": {
             "en": "(at current pace)",
             "zh": "（按当前速度）"
           },
           "rows": [
-            {
-              "kind": "subscription",
-              "memberId": "consent:claude",
-              "rowId": "claude",
-              "vendorKey": "claude",
-              "markDimmed": false,
-              "name": {
-                "en": "Claude Code",
-                "zh": "Claude Code"
-              },
-              "plan": {
-                "en": "waiting for consent · open the Deck to see what is read",
-                "zh": "等你同意 · 在完整面板里看要读什么"
-              },
-              "label": {
-                "en": "",
-                "zh": ""
-              },
-              "labelLong": {
-                "en": "",
-                "zh": ""
-              },
-              "value": {
-                "en": "not read yet",
-                "zh": "还没读"
-              },
-              "unit": {
-                "en": "",
-                "zh": ""
-              },
-              "detail": {
-                "en": "",
-                "zh": ""
-              },
-              "mark": "none",
-              "emphasis": "plan",
-              "peak": false,
-              "spoken": {
-                "en": "Claude Code, waiting for consent, nothing read yet, Return opens the Deck on it",
-                "zh": "Claude Code，等你同意，还没读任何数据，按回车打开完整面板并选中"
-              }
-            },
             {
               "kind": "subscription",
               "memberId": "0000000000000001",
@@ -43647,14 +43413,95 @@
               }
             }
           ],
+          "single": {
+            "memberId": "0000000000000001",
+            "plan": {
+              "en": "",
+              "zh": ""
+            },
+            "windows": [
+              {
+                "name": {
+                  "en": "Week",
+                  "zh": "周"
+                },
+                "value": {
+                  "en": "71",
+                  "zh": "71"
+                },
+                "unit": {
+                  "en": "%",
+                  "zh": "%"
+                },
+                "detail": {
+                  "en": "in 4d",
+                  "zh": "4天后"
+                },
+                "period": {
+                  "en": "every 7d",
+                  "zh": "每 7 天"
+                },
+                "pace": {
+                  "en": "under pace",
+                  "zh": "用得比时间慢"
+                },
+                "paceBasis": {
+                  "en": "",
+                  "zh": ""
+                },
+                "mark": "none",
+                "emphasis": "none",
+                "bar": {
+                  "lit": 9,
+                  "needle": 0.5714
+                }
+              },
+              {
+                "name": {
+                  "en": "5h",
+                  "zh": "5时"
+                },
+                "value": {
+                  "en": "62",
+                  "zh": "62"
+                },
+                "unit": {
+                  "en": "%",
+                  "zh": "%"
+                },
+                "detail": {
+                  "en": "in 3h",
+                  "zh": "3时后"
+                },
+                "period": {
+                  "en": "every 5h",
+                  "zh": "每 5 小时"
+                },
+                "pace": {
+                  "en": "",
+                  "zh": ""
+                },
+                "paceBasis": {
+                  "en": "",
+                  "zh": ""
+                },
+                "mark": "none",
+                "emphasis": "value",
+                "bar": {
+                  "lit": 8,
+                  "needle": 0.6
+                }
+              }
+            ]
+          },
           "lanes": [
             {
               "memberId": "0000000000000001",
               "rowId": "codex",
               "vendorKey": "openai",
               "name": {
-                "en": "Codex",
-                "zh": "Codex"
+                "en": "Week",
+                "zh": "周"
               },
               "lane": {
                 "bands": [
@@ -43664,6 +43511,25 @@
                 ],
                 "resets": [
                   "2026-12-19T02:30:00Z"
+                ]
+              }
+            },
+            {
+              "memberId": "0000000000000001",
+              "rowId": "codex",
+              "vendorKey": "openai",
+              "name": {
+                "en": "5h",
+                "zh": "5时"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-15T05:30:00Z"
                 ]
               }
             }
@@ -43688,48 +43554,6 @@
             "zh": ""
           },
           "rows": [
-            {
-              "kind": "subscription",
-              "memberId": "consent:claude",
-              "rowId": "claude",
-              "vendorKey": "claude",
-              "markDimmed": true,
-              "name": {
-                "en": "Claude Code",
-                "zh": "Claude Code"
-              },
-              "plan": {
-                "en": "",
-                "zh": ""
-              },
-              "label": {
-                "en": "Allow?",
-                "zh": "待同意"
-              },
-              "labelLong": {
-                "en": "Allow?",
-                "zh": "待同意"
-              },
-              "value": {
-                "en": "—",
-                "zh": "—"
-              },
-              "unit": {
-                "en": "",
-                "zh": ""
-              },
-              "detail": {
-                "en": "",
-                "zh": ""
-              },
-              "mark": "none",
-              "emphasis": "none",
-              "peak": false,
-              "spoken": {
-                "en": "Claude Code, waiting for consent, nothing read yet",
-                "zh": "Claude Code，等你同意，还没读任何数据"
-              }
-            },
             {
               "kind": "subscription",
               "memberId": "0000000000000001",

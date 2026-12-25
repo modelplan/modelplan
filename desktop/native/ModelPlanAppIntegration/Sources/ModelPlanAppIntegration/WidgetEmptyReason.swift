@@ -20,7 +20,7 @@ enum WidgetEmptyReason {
         // overview and the menu line (AlertSentence, desktop/tests/shared/reader-causes.json), never a generic line.
         for row in rows {
             let code = row.accounts.compactMap { $0.lastFailure?.code.rawValue }.first ?? row.reason.code.rawValue
-            guard AlertSentence.isUnreadable(code), AlertSentence.causeKey(code, tool: row.id) != nil else { continue }
+            guard AlertSentence.isUnreadable(code, tool: row.id), AlertSentence.causeKey(code, tool: row.id) != nil else { continue }
             let line = AlertSentence.unreadable(subscription: SettingsText(row.name.en, row.name.zh), cause: code, tool: row.id)
             return line.text.value(language)
         }

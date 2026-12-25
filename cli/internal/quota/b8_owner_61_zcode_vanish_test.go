@@ -22,8 +22,8 @@ import (
 // b8-owner-61 (owner, 2026-12-02): an established ZCode subscription vanished from the widget and the
 // cockpit (no tab, no ring, no grey line) after its reading stopped joining the current sign-in.
 //
-// Invariant: an established subscription is always visible: a reading, a stale reading, or no
-// reading with a reason. This file drives the engine end to end (reader, report, rows wire) through a
+// Invariant (D943): an established subscription has its place with a reading, with a stale reading, or
+// with "?" when the user must act. Without a reading and with nothing to do it is in Settings, with a reason. This file drives the engine end to end (reader, report, rows wire) through a
 // good read, a sign-in change (a Keychain reseal, a provider-file rewrite) and a failed read, and
 // writes what each step leaves in the rows to ../../desktop/tests/shared/b8-owner-61-zcode-vanish.json.
 // The cockpit page test (b8-owner-61-zcode-vanish.test.mjs) holds the cockpit members, the widget's show
@@ -86,7 +86,6 @@ func b861Projection(t *testing.T, cache string, at time.Time) rows.Projection {
 		Consents:  []rows.ConsentRecord{{ToolID: "zai", Generation: 1, State: rows.ConsentAllowed}}}
 	AppendManagedRows(&in, p)
 	AppendReportRows(&in, r, false)
-	in.ZaiSubscriptionEstablished = r.ZaiSubscriptionEstablished
 	in.Established = r.Established
 	out := rows.Build(in)
 	if err := rows.Validate(in, out); err != nil {
@@ -95,12 +94,19 @@ func b861Projection(t *testing.T, cache string, at time.Time) rows.Projection {
 	return out
 }
 
-// b861Visible is the engine half of the invariant: the row keeps its ring, and every account either
-// has a value or says why it has none.
+// b861Visible is the engine half of the invariant (D943): the row keeps its place while it has a value, or while its cause
+// needs the user; for any other cause it is in Settings until the next good reading. A place says why it has no value.
 func b861Visible(t *testing.T, s b861Step) {
 	t.Helper()
-	if !s.Dock || len(s.Accounts) == 0 {
-		t.Fatalf("%s: the subscription disappeared: %+v", s.Step, s)
+	want := len(s.Accounts) == 0 && rows.Describe(rows.Code(s.Reason)).Class == rows.ClassUserMustAct
+	for _, a := range s.Accounts {
+		want = want || a.ValueState != string(rows.ValueStateNone) || rows.Describe(rows.Code(a.LastFailure)).Class == rows.ClassUserMustAct
+	}
+	if s.Dock != want || want && len(s.Accounts) == 0 {
+		t.Fatalf("%s: on the Dock %t, want %t: %+v", s.Step, s.Dock, want, s)
+	}
+	if !want {
+		return
 	}
 	for _, a := range s.Accounts {
 		if a.ValueState == string(rows.ValueStateNone) && a.LastFailure == "" {
@@ -194,9 +200,9 @@ func TestZCodePastedKeyTimeoutKeepsDeckGlanceAndWidget(t *testing.T) {
 
 // ZCode's provider file with a Coding Plan key (G3-21): the d507-zcode-keyfile-rewrite replay. A
 // same-content rewrite moves the file's revision; the projection cannot tell the key without opening
-// the file, so the numbers stay hidden (G3-21 privacy) but the subscription keeps its ring, its verified
-// reference and a reason, and a read is due at once. That read, even failing, proves the same key, so the
-// last reading comes back stale; the next good read makes it current.
+// the file, so the numbers stay hidden (G3-21 privacy) and with them the place, and a read is due at once. That read, even failing, proves the same key, so the
+// last reading comes back stale; the next good read makes it current. A refused key keeps the place with its verified
+// reference and "?" once the last reading has run out.
 func b861KeyFile(t *testing.T) b861Scenario {
 	isolateHome(t)
 	t.Setenv("Z_AI_API_KEY", "")
@@ -240,13 +246,21 @@ func b861KeyFile(t *testing.T) b861Scenario {
 	fault("")
 	read(t0.Add(40 * time.Minute)) // after the failed read's 30-minute retry reservation
 	sc.Steps = append(sc.Steps, b861Observe(t, cache, "recovered", t0.Add(41*time.Minute)))
+	fault(lcHTTP401)
+	read(t0.Add(80 * time.Minute))
+	read(t0.Add(26*time.Hour - time.Minute))
+	refused := b861Observe(t, cache, "key refused, no reading left", t0.Add(26*time.Hour))
+	if !refused.Dock || len(refused.Accounts) != 1 || refused.Accounts[0].ValueState != string(rows.ValueStateNone) || !refused.Accounts[0].Verified {
+		t.Fatalf("a refused key lost its place: %+v", refused)
+	}
+	sc.Steps = append(sc.Steps, refused)
 	return sc
 }
 
 // ZCode's QR-code sign-in in a Keychain-bound (enc:v2:os) store (b8-owner-61 cause a): ZCode reseals
 // its stored values; the projection cannot open them, so nothing proves another account and the last
 // reading stays, stale. A failed read opens the store, finds the same account and keeps it. A day later
-// with no good read the reading is gone, and the subscription keeps its ring with a reason.
+// with no good read the reading is gone, and the subscription is in Settings until the next one.
 func b861KeychainLogin(t *testing.T) b861Scenario {
 	isolateHome(t)
 	t.Setenv("Z_AI_API_KEY", "")

@@ -1847,19 +1847,24 @@ test('SOL-1715-3: an app-owned scope change closes a different subscription gap'
   await expect(page.locator('.te-lower [data-role=tape-lane]')).toHaveText(['5 hours', 'Week']);
 });
 
-test('TE a changed vendor format checks for updates only when the host can do so', async ({ page }) => {
+test('TE a needed update is checked for only when the host can do so, and a changed vendor format offers a retry', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();
   const [row] = data.projection.rows;
   row.state = 'failed';
   Object.assign(row.accounts[0], { valueState: 'retained',
-    lastFailure: { code: 'schema_changed', at: '2026-11-04T11:59:00Z' } });
+    lastFailure: { code: 'update_required', at: '2026-11-04T11:59:00Z' } });
   expect(await receive('display', { data })).toBe(true);
   await page.getByRole('button', { name: '1 · Codex' }).click();
   await expect(page.getByRole('button', { name: /Check for updates/ })).toHaveCount(0, { timeout: 1500 });
   expect(await receive('appearance', { ...appearance, teCanUpdate: true })).toBe(true);
   await page.getByRole('button', { name: /Check for updates/ }).click();
   expect(await page.evaluate(() => window.sent.at(-1).action)).toBe('teCheckUpdates');
+  // #2990: the owner's words for a changed format: the retry, nothing else, and no "?".
+  row.accounts[0].lastFailure.code = 'schema_changed';
+  expect(await receive('display', { data })).toBe(true);
+  await expect(page.locator('.te-lower button')).toHaveText(['Retry now']);
+  await expect(page.locator('.te-lower .te-badge')).toHaveCount(0);
 });
 
 for (const locale of ['en', 'zh-CN']) {

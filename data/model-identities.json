@@ -1,5 +1,5 @@
 {
-  "revision": "2026-12-11.1",
+  "revision": "2026-12-25.1",
   "reviewedAt": "2026-09-26",
   "curationReviewedAt": "2026-09-30",
   "basis": "Stable release IDs and exact AA configuration mappings are reviewed separately from the versioned default-lineage policy and per-plan access evidence.",
@@ -114,6 +114,33 @@
         ],
         "thinkingMode": "adaptive",
         "fallbackPolicy": "default"
+      }
+    },
+    {
+      "id": "auto:anthropic:4b3d012ea08d52b1",
+      "displayName": "Claude Opus 5.6",
+      "modelsdev": "anthropic/claude-opus-5-6",
+      "developerId": "anthropic",
+      "lineageId": "anthropic:opus",
+      "status": "stable",
+      "role": "balanced",
+      "small": false,
+      "successorOf": "opus",
+      "releasedAt": "2026-12-21",
+      "releaseEvidence": "https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6",
+      "identityBasis": "reviewed",
+      "aa": {
+        "prefix": "claude-opus-5-6",
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "thinkingMode": "adaptive",
+        "fallbackPolicy": "default",
+        "unsuffixedEffort": "max"
       }
     },
     {
@@ -324,6 +351,33 @@
         ],
         "thinkingMode": "adaptive",
         "fallbackPolicy": "default"
+      }
+    },
+    {
+      "id": "auto:anthropic:29100ac9f92fa721",
+      "displayName": "Claude Sonnet 5.6",
+      "modelsdev": "anthropic/claude-sonnet-5-6",
+      "developerId": "anthropic",
+      "lineageId": "anthropic:sonnet",
+      "status": "stable",
+      "role": "efficient",
+      "small": false,
+      "successorOf": "sonnet-5.5",
+      "releasedAt": "2026-12-21",
+      "releaseEvidence": "https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6",
+      "identityBasis": "reviewed",
+      "aa": {
+        "prefix": "claude-sonnet-5-6",
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "thinkingMode": "adaptive",
+        "fallbackPolicy": "default",
+        "unsuffixedEffort": "max"
       }
     },
     {

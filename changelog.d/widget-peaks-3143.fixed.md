@@ -1,0 +1,1 @@
+The widget hatches the empty part of a subscription's bar during its published peak hours again, and the hover card shows its Peak line, also while it shows the last good reading after a failed read. Both were lost before the widget drew them.

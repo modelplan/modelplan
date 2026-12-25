@@ -13,6 +13,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/idlework"
 	"github.com/modelplan/modelplan/cli/internal/logindex"
+	"github.com/modelplan/modelplan/cli/internal/speed"
 	"io"
 	"io/fs"
 	"maps"
@@ -44,7 +45,10 @@ type StatuslineInput struct {
 	TranscriptPath string `json:"transcript_path"`
 	// Endpoint is not part of the status-line JSON: the caller sets it from ANTHROPIC_BASE_URL,
 	// reduced to scheme, host and path.
-	Endpoint   string `json:"-"`
+	Endpoint string `json:"-"`
+	// RanOn is ClaudeProcessEndpoint's verdict, set by the caller too. Endpoint cannot stand for it: it is
+	// also empty for a cloud provider and for an address that does not reduce to scheme, host and path.
+	RanOn      speed.ClaudeEndpoint `json:"-"`
 	RateLimits *struct {
 		FiveHour   *ccWindow `json:"five_hour"`
 		SevenDay   *ccWindow `json:"seven_day"`
@@ -100,6 +104,9 @@ type ccSession struct {
 	Key        string    `json:"sessionKey"`
 	ObservedAt time.Time `json:"observedAt"`
 	Harness    Harness   `json:"harness"`
+	// RanOn: where the status line saw the session run (StatuslineInput.RanOn). Absent: not known, also
+	// in an entry from before it was kept. "other" stays, since a turn from then may still be unread.
+	RanOn speed.ClaudeEndpoint `json:"ranOn,omitempty"`
 }
 
 // At most this many sessions, none older than a day, are kept.
@@ -109,10 +116,15 @@ const (
 )
 
 // keepSessions puts snap's own session first and keeps prev's other recent sessions.
-func keepSessions(prev *ccSnapshot, snap ccSnapshot) []ccSession {
+func keepSessions(prev *ccSnapshot, snap ccSnapshot, ranOn speed.ClaudeEndpoint) []ccSession {
 	var out []ccSession
 	if snap.SessionKey != "" {
-		out = append(out, ccSession{Key: snap.SessionKey, ObservedAt: snap.ObservedAt, Harness: snap.Harness})
+		if prev != nil && slices.ContainsFunc(prev.Sessions, func(x ccSession) bool {
+			return x.Key == snap.SessionKey && x.RanOn == speed.ClaudeEndpointOther
+		}) {
+			ranOn = speed.ClaudeEndpointOther
+		}
+		out = append(out, ccSession{Key: snap.SessionKey, ObservedAt: snap.ObservedAt, Harness: snap.Harness, RanOn: ranOn})
 	}
 	if prev == nil {
 		return out
@@ -214,7 +226,7 @@ func RecordClaudeCode(cache string, in StatuslineInput, now time.Time) error {
 		}
 	}
 	snap.Identity = claudeIdentity(cache, prev, now)
-	snap.Sessions = keepSessions(prev, snap)
+	snap.Sessions = keepSessions(prev, snap, in.RanOn)
 	shareReading(prev, &snap, now)
 	if prev != nil && now.Sub(prev.ObservedAt) < time.Minute && bytes.Equal(content(*prev), content(snap)) {
 		return nil
