@@ -3,7 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { completeRollup, HEAD_ROLLUP, ONE, withdrawAutoMerge } from "./arm.mjs";
 import { actionsChecks, decide, inScope, priority, RUNS_UNREADABLE, STACK_SWITCH, TRIAL_EXCLUDED_PRS, unfinishedRun } from "./decide.mjs";
 import { trialDecision, trialEligibility } from "./trial.mjs";
-import { admission, GATE_CREATOR, queueEvidence } from "./shadow.mjs";
+import { admission, admittedMirrorHead, GATE_CREATOR, queueEvidence } from "./shadow.mjs";
 import { all } from "./queue-removals.mjs";
 import { EVIDENCE_TTL, fixedHold, gateMark, readinessMark, requiredEvidence, stackMark } from "./evidence.mjs";
 import { lastRelease, releaseUrl } from "../merge-gates/release.mjs";
@@ -333,11 +333,14 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     const scoped = { ...ctx, ...extra, force: force && pr.number === only, trialEligible: await trialEligibility(gh, pr) };
     const trial = revoked.has(pr.number) ? { action: "none", why: "trial withdrawal already attempted" } : trialDecision(pr, scoped);
     if (trial) return { decision: trial, ready: false, judge: null, statuses: null, full: pr };
+    // A freeze withdraws an armed mirror like an own PR, so its admission is read before the early return (#3183).
+    if (releaseFreeze && pr.autoMergeRequest) scoped.mirrorHead = await admittedMirrorHead(gh, pr);
     // No expensive readiness reads for unverified stack state, closed or queued entries, or unarmed drafts.
     const unverifiedStack = !scoped.stackMember && (pr.stack !== null || pr.stackEntry !== null);
     if (releaseFreeze || pr.state !== "OPEN" || cheapNone(pr) || unverifiedStack || !SHA.test(pr.headRefOid))
       return { decision: asyncDecision(pr, scoped), ready: false, judge: null, statuses: null, full: pr };
     evaluations++;
+    scoped.mirrorHead = await admittedMirrorHead(gh, pr);
     pr = await complete(pr);
     const { pr: current, failures } = scoped.force ? { pr, failures: [] } : await queueEvidence(gh, pr, repo);
     const statuses = await all(gh, `/commits/${pr.headRefOid}/statuses`);
