@@ -175,6 +175,46 @@ import ModelPlanWire
 }
 
 extension SettingsFrameWindowServerTests {
+    /// #3151: a language change reaches the window that is open: its title, its navigation and the consent view.
+    func testChangingTheLanguageUpdatesTheOpenWindowAndTheConsentView() async throws {
+        let app = try application()
+        await app.reload()
+        try await app.editor.commit(SettingsB21Edit.language(.english))
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: fixture))
+        let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: rows), ready: { true }, language: .english)
+        let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
+        let preview = try SettingsFramePreview(editor: app.editor, presence: presence, consentEntry: entry)
+        defer { preview.hide() }
+        preview.show(paneID: "subscriptions")
+        let window = preview.hostWindow
+        func words(in view: NSView) -> [String] {
+            let own = (view as? NSTextField).map { [$0.stringValue] } ?? (view as? NSButton).map { [$0.title] } ?? []
+            return own + view.subviews.flatMap(words)
+        }
+        func isChinese(_ text: String) -> Bool { text.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) } }
+        XCTAssertEqual(window.title, "Settings")
+        XCTAssertTrue(words(in: entry.view).contains("Read access and tool plugins"))
+
+        try await app.editor.commit(SettingsB21Edit.language(.chinese))
+        XCTAssertTrue(preview.hostWindow === window)
+        XCTAssertTrue(window.isVisible)
+        XCTAssertEqual(window.title, "设置")
+        let frame = try XCTUnwrap(window.contentView as? TEWindowFrame)
+        XCTAssertEqual(frame.selectedSection, "section-subs")
+        XCTAssertTrue(frame.navigationKeys.allSatisfy { isChinese(($0 as? NSButton)?.accessibilityLabel() ?? "") })
+        XCTAssertTrue(entry.view.window === window, "the consent view stays on the page")
+        XCTAssertTrue(words(in: entry.view).contains("读取和工具插件"))
+        XCTAssertFalse(words(in: entry.view).contains("Read access and tool plugins"))
+
+        // Another page open: the consent view follows too, so it is right when the page comes back.
+        preview.show(paneID: "general")
+        try await app.editor.commit(SettingsB21Edit.language(.english))
+        XCTAssertTrue(words(in: entry.view).contains("Read access and tool plugins"))
+        XCTAssertFalse(words(in: entry.view).contains("读取和工具插件"))
+    }
+
     /// #3151: the consent view (permissions and keys), the plugin rows and the history import of the former window
     /// are on the new pages: the same view instances, also after another page was open.
     func testSubscriptionsHostsTheConsentViewThroughPageChanges() async throws {

@@ -103,7 +103,8 @@ import ModelPlanTEWindowLayout
         }
         restoreObserver = NotificationCenter.default.addObserver(forName: NSWindow.didDeminiaturizeNotification,
                                                                  object: window, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.section?.shown() }
+            // A change made while the window was in the Dock was not applied then.
+            MainActor.assumeIsolated { self?.reskinIfNeeded(); self?.section?.shown() }
         }
         editorObserver = editor.observeChanges { [weak self] in self?.reskinIfNeeded() }
         closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
