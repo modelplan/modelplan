@@ -157,7 +157,7 @@ func ledgerNames(b []byte, tool string) bool {
 	walk = func(v any) bool {
 		switch x := v.(type) {
 		case map[string]any:
-			// A row keeps the reading's source ("native:kiro", "claude-code"), not the tool id.
+			// A row keeps the reading's source, which names a reader and is not the tool id.
 			if source, ok := x["source"].(string); ok && toolid.Canonical(source) == tool {
 				return true
 			}
