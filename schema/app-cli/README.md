@@ -429,6 +429,8 @@ rounded up, in `detail`. With `at`, the instant the Deck's time strip previews,
 the widget's return times count from it (a limit the trusted forecast has run out
 by then is used up, a reset one is back) and the reply repeats `at`. While
 there is no engine to ask, the client draws `WireOfflineSurfaces`.
+The `label` of a widget tile is the decided word of
+`desktop/tests/shared/states/widget.json`.
 Scenes: `surfaces/scenes.json`, written by `go test ./internal/surfaces -args
 -update-surfaces`.
 

@@ -46,6 +46,7 @@
           "TEApprovedBehaviourTests",
           "TEWidgetCaptionTests",
           "TEWidgetMediumFaceTests",
+          "TEWidgetRefillTests",
           "TEWidgetSurfaceRuleTests",
           "WP15WidgetRingCardGUITests",
           "ZaiMarkSwitchTests"
@@ -324,6 +325,7 @@
           "TEGlanceMountTests",
           "TEGlanceWindowTests",
           "TEWidgetMediumFaceTests",
+          "TEWidgetRefillTests",
           "V05CardJourneyTests",
           "WP15WidgetRingCardGUITests",
           "WP17DockDeliveryCostTests",
