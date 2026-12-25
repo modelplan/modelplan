@@ -19,6 +19,9 @@ import { FALLBACK_LEGS } from "../train/fallback.mjs";
 import { SHARED_MAC_LEGS } from "../train/shared-mac.mjs";
 import { WEBKIT_SHARDS } from "../merge-gates/queue-mac.mjs";
 
+// #3368: a test that reads product files. These run also when a pull request leaves the rest of this file out.
+const product = { test: (title, ...rest) => test(`reads product files: ${title}`, ...rest) };
+
 // PyYAML is optional locally and on hosted images; repo-checks installs it and sets MODELPLAN_REQUIRE_YAML=1, where an
 // unavailable parser is itself a failure. The structural (parsed) assertions run only when it is present.
 const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
@@ -144,7 +147,7 @@ test("both workflow extensions are checked", () => {
   assert.ok(!isWorkflowFile(".github/workflows/README.md"));
 });
 
-test("composite action run steps have a shell and use runner schema keys", { skip: !HAVE_YAML }, () => {
+product.test("composite action run steps have a shell and use runner schema keys", { skip: !HAVE_YAML }, () => {
   // https://github.com/actions/runner/blob/main/src/Runner.Worker/action_yaml.json#L120-L138
   const runKeys = new Set(["name", "id", "if", "run", "env", "continue-on-error", "working-directory", "shell"]);
   const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -226,6 +229,8 @@ test("#2204: repo checks queues follow-up PR events without cancelling the pendi
     text.replace("  queue: max\n", ""),
     text.replace("cancel-in-progress: false", "cancel-in-progress: ${{ github.event_name == 'pull_request' }}"),
     text.replace("|| github.run_id", "|| github.sha"),
+    // #3368: a group per pull request makes a new commit wait behind the checks of its old ones.
+    text.replace("format('pr-{0}-{1}', github.event.pull_request.number, github.event.pull_request.head.sha)", "format('pr-{0}', github.event.pull_request.number)"),
   ]) {
     assert.notEqual(changed, text);
     assert.ok(macConcurrencyProblems(changed, path).length > 0);
@@ -383,7 +388,7 @@ test("macrevb-579-3 regressions: every matrix/runs-on expression form is recogni
   assert.deepEqual(draftGuardProblems("on:\n  pull_request:\n  push:\n  workflow_dispatch:\njobs:\n  a:\n    strategy:\n      matrix:\n        os: ${{ github.event.pull_request.draft && fromJSON('[\"ubuntu-latest\"]') || fromJSON('[\"ubuntu-latest\",\"macos-latest\"]') }}\n    runs-on: ${{ matrix.os }}\n"), []);
   assert.ok(draftGuardProblems("on:\n  pull_request:\n  push:\n  workflow_dispatch:\njobs:\n  a:\n    strategy:\n      matrix:\n        os: ${{ (github.event_name == 'merge_group') && fromJSON('[\"ubuntu-latest\"]') || fromJSON('[\"macos-latest\"]') }}\n    runs-on: ${{ matrix.os }}\n").length > 0, "a merge_group-only ubuntu branch still runs macOS on drafts");
 });
-test("v1 install guide matches the supported package and update policy", async () => {
+product.test("v1 install guide matches the supported package and update policy", async () => {
   const { readFile } = await import("node:fs/promises");
   const guide = await readFile(new URL("../../docs/install-beta.md", import.meta.url), "utf8");
   const obsolete = /\buniversal\b|\bmacOS\s*14\b|\bSparkle\b|\bappcast\b/i;
@@ -727,7 +732,7 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
 
 // D481 (owner 2026-11-27): a PR whose paths map to GUI classes needs an exact-head PR GUI run of those classes before
 // modelplan-gates passes. The run is a desktop dispatch of the PR's own head branch with pr=<n> and sha=<head>.
-test("D481: a pr+sha dispatch is the PR GUI leg: exact head on its own branch, mapped classes only, nothing else runs", () => {
+product.test("D481: a pr+sha dispatch is the PR GUI leg: exact head on its own branch, mapped classes only, nothing else runs", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/desktop.yml", import.meta.url), "utf8");
   const job = (name) => new RegExp(`^  ${name}:\\n((?:(?:    .*)?\\n)+)`, "m").exec(text)?.[1] ?? "";
   assert.match(text, /^      sha:\n        description: .*\n        type: string\n        default: ""$/m, "workflow_dispatch input sha");
@@ -1470,7 +1475,7 @@ test("D254: the PR-triggered Mac workflows carry the PR-only cancel and the shar
   }
 });
 
-test("D254: trusted-mac.yml changes only together with a pin to exactly that content (callers and the runner group pin its SHA)", () => {
+product.test("D254: trusted-mac.yml changes only together with a pin to exactly that content (callers and the runner group pin its SHA)", () => {
   const pin = /workflows\/trusted-mac\.yml@([0-9a-f]{40})/g;
   const callers = workflows().filter(([, text]) => /uses: .*workflows\/trusted-mac\.yml@/.test(text));
   const pins = callers.flatMap(([, text]) => [...text.matchAll(pin)].map((m) => m[1])).sort();
@@ -2176,7 +2181,7 @@ test("#3059: a publishable build must be higher than the published one; an owner
   assert.equal(candidate(one.merge).calls[0], `node scripts/train/train.mjs verify --sha ${one.merge}`);
 });
 
-test("#3059: a main commit older than the release boundary is refused, whatever its files say", { skip: !HAVE_YAML }, (t) => {
+product.test("#3059: a main commit older than the release boundary is refused, whatever its files say", { skip: !HAVE_YAML }, (t) => {
   const { candidate, old, boundary } = releaseWorld(t);
   const r = candidate(old);
   assert.ok(!r.ok);
