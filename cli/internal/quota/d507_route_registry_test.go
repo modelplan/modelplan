@@ -102,6 +102,11 @@ type registryRoute struct {
 		Cases  []registryJourneyCase
 		Reason string
 	} `json:"journey"`
+	// #3147: whether a release candidate needs this route's journey case, or why it does not.
+	Candidate *struct {
+		Required bool   `json:"required"`
+		Reason   string `json:"reason"`
+	} `json:"candidate"`
 
 	Contract struct {
 		Symbol             string
@@ -324,6 +329,9 @@ func TestD507RouteRegistrySchema(t *testing.T) {
 			t.Errorf("%s: route id must be unique <tool>.<route>", where)
 		}
 		seen[r.ID] = true
+		if c := r.Candidate; c == nil || c.Required == (strings.TrimSpace(c.Reason) != "") {
+			t.Errorf("%s: candidate %+v must be required, or say why it is not", where, c)
+		}
 		if nativeReaders[r.Reader] == nil && r.Reader != "codex" {
 			t.Errorf("%s: reader %q is not a native reader or Codex", where, r.Reader)
 		}
