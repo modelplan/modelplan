@@ -11,7 +11,8 @@ import (
 )
 
 // The headline of a card with no window of the plan to name (#3206): one quota per model, or pools. It is chosen and
-// written here alone; the widget card, the Deck, the Glance and the native rows draw it as it is.
+// written here alone; the widget card, the Deck, the Glance and the native rows draw it. The card adds, as on every
+// used-up quota, when this one is back.
 
 // headlineNameRunes is the longest name the headline writes whole.
 const headlineNameRunes = 16

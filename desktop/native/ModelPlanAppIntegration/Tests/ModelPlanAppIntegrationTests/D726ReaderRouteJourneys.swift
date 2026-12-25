@@ -397,8 +397,9 @@ private actor JourneyCredentialAgent: CredentialAgent {
         if step.lastFailure == nil {
             // A current reading says that quota is available or lasts, or, when it is used faster than its window
             // passes, when it runs out.
+            let pattern = NSRegularExpression.escapedPattern(for: leastName)
             let current = perModelOnly
-                ? "^(\(leastName) (lasts to its reset|\(leastLeft)% left)|! \(leastName) out ~.+ early)$"
+                ? "^(\(pattern) (lasts to its reset|\(leastLeft)% left)|! \(pattern) out ~.+ early)$"
                 : "^(Quota available|(5-hour|Weekly|Daily|Monthly|Extra) lasts to its reset"
                     + "|! (5-hour|Weekly|Daily|Monthly|Extra) out ~.+ early|Est\\. out in .+)$"
             XCTAssertNotNil(conclusion.range(of: current, options: .regularExpression),
