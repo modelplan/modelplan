@@ -268,6 +268,7 @@ extension TEWindowFrameTests {
   }
 
   /// #3151: a key the page's owner disabled (nothing to remove yet) stays disabled when the page places its rows.
+  @MainActor
   func testARowLeavesTheHostsOwnEnabledStateAlone() {
     let page = TESettingsPage(finish: .silver)
     let own = TEWindowFrame.makeKey("Remove", style: .grey, finish: .silver)
