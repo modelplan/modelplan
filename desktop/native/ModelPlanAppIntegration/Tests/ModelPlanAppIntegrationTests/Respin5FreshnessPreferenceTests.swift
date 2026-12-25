@@ -60,9 +60,11 @@ import ModelPlanShell
             host.render(snapshot:snapshot,diagnostics:ready); host.setPresentationAllowed(true)
             let id = try XCTUnwrap(CommunityDockSnapshot(snapshot:snapshot,diagnostics:ready,now:now).inputs.first?.id)
             try presentSyntheticHostCard(host, id: id)
-            let field = try XCTUnwrap(descendants(host.card).compactMap{$0 as? NSTextField}.first{$0.accessibilityIdentifier()=="dock.card.text.source"})
-            XCTAssertFalse(field.isHidden); XCTAssertEqual(field.stringValue, "2 小时前更新")
-            XCTAssertFalse(field.stringValue.contains("7200s")); XCTAssertEqual(field.accessibilityLabel(),field.stringValue)
+            let field = try XCTUnwrap(descendants(host.card).compactMap{$0 as? NSTextField}.first{$0.accessibilityIdentifier()=="dock.card.text.plan"})
+            XCTAssertFalse(field.isHidden)
+            XCTAssertTrue(field.stringValue.hasSuffix("上次 " + TEWidgetTime.lastRead(now.addingTimeInterval(-7200), now: now, chinese: true)),
+                          field.stringValue)
+            XCTAssertFalse(field.stringValue.contains("7200s"))
             XCTAssertNil(host.nativePanel); XCTAssertNil(host.dockView.window)
         }}
     }

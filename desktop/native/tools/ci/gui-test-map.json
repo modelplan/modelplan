@@ -44,6 +44,8 @@
           "ResourceDockBridgeTests",
           "SubscriptionMarksAreWhiteTests",
           "TEApprovedBehaviourTests",
+          "TEWidgetCaptionTests",
+          "TEWidgetSurfaceRuleTests",
           "WP15WidgetRingCardGUITests",
           "ZaiMarkSwitchTests"
         ]
@@ -92,6 +94,7 @@
           "RingCardHostTimingTests",
           "RingCardTimingTests",
           "SurfaceRecoveryTests",
+          "TEWidgetCaptionTests",
           "WP15WidgetRingCardGUITests"
         ]
       }
@@ -374,6 +377,8 @@
           "RingCardTimingTests",
           "StatusItemLaunchTests",
           "SubscriptionMarksAreWhiteTests",
+          "TEWidgetCaptionTests",
+          "TEWidgetSurfaceRuleTests",
           "V01TrayTemplateTests",
           "WP15WidgetRingCardGUITests"
         ]
@@ -446,6 +451,8 @@
           "RingCardHostTimingTests",
           "RingCardTimingTests",
           "SubscriptionMarksAreWhiteTests",
+          "TEWidgetCaptionTests",
+          "TEWidgetSurfaceRuleTests",
           "WP15WidgetRingCardGUITests"
         ]
       }
