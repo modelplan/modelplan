@@ -12,6 +12,11 @@ import ModelPlanShellInterface
   public enum KeyStyle: Sendable { case light, grey, primary }
 
   public let bodyView = NSView()
+  /// The whole right side scrolls as one when a page is taller than the display allows (#3151).
+  private let bodyScroll = NSScrollView()
+  private var requestedBodyHeight: CGFloat?
+  /// The tallest content the window may take; nil means what fits the window's display.
+  public var maximumContentHeight: CGFloat?
   public private(set) var selectedSection: String?
   public var onSelectSection: ((String) -> Void)?
   public let finish: Finish
@@ -51,7 +56,16 @@ import ModelPlanShellInterface
     plate.imageScaling = .scaleAxesIndependently
     plate.setAccessibilityElement(false)
     addSubview(plate)
-    addSubview(bodyView)
+    let clip = TEWindowTopClipView()
+    clip.drawsBackground = false
+    bodyScroll.contentView = clip
+    bodyScroll.documentView = bodyView
+    bodyScroll.drawsBackground = false
+    bodyScroll.borderType = .noBorder
+    bodyScroll.hasVerticalScroller = true
+    bodyScroll.autohidesScrollers = true
+    bodyScroll.scrollerStyle = .overlay
+    addSubview(bodyScroll)
     windowTitle.alignment = .center
     windowTitle.textColor = palette.title
     windowTitle.setAccessibilityElement(false) // The window itself exposes the title.
@@ -127,13 +141,40 @@ import ModelPlanShellInterface
 
   public func setBodyHeight(_ height: CGFloat, reduceMotion: Bool) {
     guard let window, height.isFinite, height >= 0 else { return }
+    requestedBodyHeight = height
+    needsLayout = true
+    fitWindow(animate: window.isVisible && !reduceMotion)
+    // A height that arrives from inside a layout pass can leave the window behind its content, which cuts the title and
+    // the window buttons off at the top; look again once that pass has ended.
+    DispatchQueue.main.async { [weak self] in self?.fitWindow(animate: false) }
+  }
+
+  private func fitWindow(animate: Bool) {
+    guard let window, window.contentView === self, let requestedBodyHeight else { return }
     let header = surface.parts.first { $0.id == "titlebar" }?.rect.h ?? 0
-    let wholeHeight = max(CGFloat(surface.height), height + CGFloat(header))
-    guard abs(bounds.height - wholeHeight) > 0.5 else { return }
+    let display = (window.screen ?? NSScreen.main)?.visibleFrame
+    let tallest = maximumContentHeight
+      ?? display.map { window.contentRect(forFrameRect: $0).height } ?? .greatestFiniteMagnitude
+    let wholeHeight = max(CGFloat(surface.height), min(requestedBodyHeight + CGFloat(header), tallest))
+    let shown = window.contentRect(forFrameRect: window.frame).height
+    guard abs(bounds.height - wholeHeight) > 0.5 || abs(shown - wholeHeight) > 0.5 else { return }
     let content = NSRect(x: 0, y: 0, width: surface.width, height: wholeHeight)
     let size = window.frameRect(forContentRect: content).size
-    let frame = NSRect(x: window.frame.minX, y: window.frame.maxY - size.height, width: size.width, height: size.height)
-    window.setFrame(frame, display: true, animate: window.isVisible && !reduceMotion)
+    var frame = NSRect(x: window.frame.minX, y: window.frame.maxY - size.height, width: size.width, height: size.height)
+    // A window that grows downwards stays on its display.
+    if maximumContentHeight == nil, window.isVisible, let display, frame.minY < display.minY, size.height > window.frame.height {
+      frame.origin.y = display.minY
+    }
+    window.setFrame(frame, display: true, animate: animate)
+    // The content follows the window, whatever the window made of the request.
+    let actual = window.contentRect(forFrameRect: window.frame).height
+    if abs(bounds.height - actual) > 0.5 { setFrameSize(NSSize(width: surface.width, height: actual)) }
+  }
+
+  /// A new page starts at its top.
+  public func scrollBodyToTop() {
+    bodyScroll.contentView.scroll(to: .zero)
+    bodyScroll.reflectScrolledClipView(bodyScroll.contentView)
   }
 
   public func selectSection(_ id: String) {
@@ -161,7 +202,9 @@ import ModelPlanShellInterface
                                height: T.titleHeight)
     positionTrafficLights()
     let navWidth = navigation.compactMap { $0.rect.x + $0.rect.w }.max().map { $0 + 16 } ?? 0
-    bodyView.frame = NSRect(x: navWidth, y: top, width: max(0, bounds.width - navWidth), height: max(0, bounds.height - top))
+    bodyScroll.frame = NSRect(x: navWidth, y: top, width: max(0, bounds.width - navWidth), height: max(0, bounds.height - top))
+    let body = NSSize(width: bodyScroll.frame.width, height: max(bodyScroll.frame.height, requestedBodyHeight ?? 0))
+    if bodyView.frame.size != body || bodyView.frame.origin != .zero { bodyView.frame = NSRect(origin: .zero, size: body) }
     for (key, part) in zip(navigationKeys, navigation) {
       let r = part.rect
       key.frame = NSRect(x: r.x, y: r.y, width: r.w, height: r.h)
@@ -245,7 +288,21 @@ import ModelPlanShellInterface
   }
 }
 
+/// Top-anchored: a page taller than the window starts at its first row.
+private final class TEWindowTopClipView: NSClipView {
+  override var isFlipped: Bool { true }
+}
+
 private final class TEFrameWindow: NSWindow {
+  /// A control reached by keyboard below the fold scrolls into view.
+  override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+    let made = super.makeFirstResponder(responder)
+    if made, let view = responder as? NSView, let frame = contentView as? TEWindowFrame, view.isDescendant(of: frame.bodyView) {
+      view.scrollToVisible(view.bounds)
+    }
+    return made
+  }
+
   override func cancelOperation(_ sender: Any?) { performClose(sender) }
 
   /// Command-W closes the window. A menu bar app has no Close item in a main menu to carry the shortcut.

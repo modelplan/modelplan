@@ -537,6 +537,7 @@ enum SettingsWords {
     /// order buttons to the same edits the catalogue rows use. Nothing here touches reading consent.
     private func updateSubscriptionRows(_ snapshot: SettingsSnapshot) {
         guard let view = scopeConsentEntry?.view else { return }
+        view.look = nil  // the new window's look stays there (#3151)
         let subscriptions = editor.context.subscriptions
         let ordered = (try? snapshot.preferences.presentedSubscriptionIDs(subscriptions.map(\.id), includingHidden: true)) ?? subscriptions.map(\.id)
         view.rowActions.setVisible = { [weak self] id, visible in

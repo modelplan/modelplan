@@ -17,18 +17,25 @@ import ModelPlanTEShell
     private var clearKey: NSButton?
     private var measurement = 0
     private var sheetObserver: NSObjectProtocol?
-    /// The local usage history import, under the page's rows; absent where the app has none.
-    private let historyImport: SettingsScrollingPane?
+    /// The local usage history import, the page's last group; absent where the app has none.
+    private var historyImport: TEHistoryImportGroup?
 
     init(editor: SettingsEditor, finish: TEWindowFrame.Finish, measureCache: @escaping @Sendable () -> Int64? = { nil },
-         historyImport: SettingsScrollingPane? = nil) {
-        self.historyImport = historyImport
+         historyImport: HistoryImportModel? = nil) {
         self.editor = editor
         self.finish = finish
         self.measureCache = measureCache
         sizeText = TEWindowValueText("", finish: finish)
         page = TESettingsPage(finish: finish)
         super.init()
+        if let model = historyImport {
+            let group = TEHistoryImportGroup(model: model, finish: finish, page: page)
+            group.onStructureChange = { [weak self] in
+                self?.structure = ""
+                self?.refresh()
+            }
+            self.historyImport = group
+        }
         observer = editor.observeChanges { [weak self] in self?.refresh() }
         refresh()
         measure()
@@ -63,7 +70,10 @@ import ModelPlanTEShell
         return formatter.string(fromByteCount: bytes)
     }
 
-    func shown() { measure() }
+    func shown() {
+        measure()
+        historyImport?.shown()
+    }
 
     func refresh() {
         guard let p = editor.snapshot?.preferences else { return }
@@ -74,6 +84,7 @@ import ModelPlanTEShell
             build(p, clearAvailable: available)
         }
         names?.selectDetent(p.showProjectNames ? 1 : 0)
+        historyImport?.update()
     }
 
     private func build(_ p: SettingsPreferences, clearAvailable: Bool) {
@@ -116,7 +127,7 @@ import ModelPlanTEShell
                 .init(id: "privacyStatement", title: t("隐私说明", "Privacy statement"),
                       note: t("读什么、存在哪、不做什么", "What is read, where it is kept, what is never done"), controls: [link]),
             ]),
-        ] + (historyImport.map { pane in [TESettingsGroup(id: "historyImport", content: pane, keyViews: { [weak pane] in pane?.keyViews ?? [] })] } ?? []))
+        ] + (historyImport.map { [$0.group(language: p.language)] } ?? []))
     }
 
     /// The host asks for confirmation and clears on "Clear". Without a window the answer is in before the request returns;

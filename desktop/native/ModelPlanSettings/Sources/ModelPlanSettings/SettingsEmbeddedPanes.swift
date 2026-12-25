@@ -1,47 +1,58 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 
-/// The former window's own views, hosted by the new Settings window (#3151): a column of fixed height that scrolls,
-/// so a long list does not grow the window without end. What the hosted views do is unchanged.
-@MainActor public class SettingsScrollingPane: NSView {
-    private final class Column: NSView { override var isFlipped: Bool { true } }
-    let stack = NSStackView()
-    private let scroll = NSScrollView()
-    private let height: CGFloat
+/// The former window's own views, hosted by the new Settings window (#3151): a block as wide as the page's column and as
+/// tall as its content, so the page scrolls as one. What the hosted views do is unchanged.
+@MainActor public class SettingsHostedPane: NSView {
+    private final class Column: NSStackView {
+        var resized: (() -> Void)?
+        override func setFrameSize(_ newSize: NSSize) {
+            let height = frame.height
+            super.setFrameSize(newSize)
+            if abs(height - newSize.height) > 0.5 { resized?() }
+        }
+    }
+    let stack: NSStackView
     /// The focusable views inside, in reading order. A redraw replaces them.
     public private(set) var keyViews: [NSView] = []
     public var onKeyViewsChanged: (() -> Void)?
+    /// The content is a different height, so the page places its groups again.
+    public var onHeightChange: (() -> Void)?
+    private var reportedHeight: CGFloat = 0
 
-    init(height: CGFloat) {
-        self.height = height
-        super.init(frame: .zero)
+    init(width: CGFloat) {
         let column = Column()
-        scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.documentView = column
+        stack = column
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: 0))
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 8
-        for view in [scroll, column, stack] { view.translatesAutoresizingMaskIntoConstraints = false }
-        addSubview(scroll)
-        column.addSubview(stack)
-        // As wide as the page; content that cannot shrink that far keeps its width and scrolls sideways.
-        let fitted = column.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor)
-        fitted.priority = .dragThatCannotResizeWindow
+        stack.setHuggingPriority(.required, for: .vertical)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
         NSLayoutConstraint.activate([
-            scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            column.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
-            column.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
-            column.widthAnchor.constraint(greaterThanOrEqualTo: scroll.contentView.widthAnchor), fitted,
-            stack.leadingAnchor.constraint(equalTo: column.leadingAnchor), stack.trailingAnchor.constraint(equalTo: column.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: column.topAnchor), stack.bottomAnchor.constraint(equalTo: column.bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor), stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: topAnchor),
         ])
+        column.resized = { [weak self] in
+            // After the layout pass that moved it.
+            DispatchQueue.main.async { self?.reportHeight() }
+        }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
-    public override var intrinsicContentSize: NSSize { .init(width: NSView.noIntrinsicMetric, height: height) }
+    public override var isFlipped: Bool { true }
+    public override var intrinsicContentSize: NSSize {
+        .init(width: NSView.noIntrinsicMetric, height: ceil(stack.frame.height))
+    }
+
+    private func reportHeight() {
+        let height = ceil(stack.frame.height)
+        guard abs(height - reportedHeight) > 0.5 else { return }
+        reportedHeight = height
+        invalidateIntrinsicContentSize()
+        onHeightChange?()
+        updateKeyViews()
+    }
 
     func add(_ view: NSView) {
         stack.addArrangedSubview(view)
@@ -69,7 +80,7 @@ import AppKit
 /// Subscriptions on the new window: the consent view (reading permissions, the keys, subscription rows, paths, plugin
 /// install) and the cockpit plugin rows. The row edits are the ones the former window commits; none changes consent
 /// or where a key is stored.
-@MainActor public final class SettingsSubscriptionsPane: SettingsScrollingPane {
+@MainActor public final class SettingsSubscriptionsPane: SettingsHostedPane {
     private let editor: SettingsEditor
     private let consent: SettingsScopeConsentView
     private let controller: ScopeConsentController
@@ -84,16 +95,29 @@ import AppKit
     }
     private var pluginKey: PluginKey?
     private var language: SettingsLanguage { editor.snapshot?.preferences.language ?? .fallback }
+    /// The new window's look; a change of finish or language gives the views the new one.
+    public var look: (any SettingsHostedLook)? {
+        didSet {
+            guard look !== oldValue else { return }
+            consent.look = look
+            plugins?.look = look
+            dressStatus()
+            for field in aliases.values { dress(field) }
+        }
+    }
 
-    public init(editor: SettingsEditor, entry: ScopeConsentEntry) {
+    public init(editor: SettingsEditor, entry: ScopeConsentEntry, look: (any SettingsHostedLook)? = nil) {
         self.editor = editor
         consent = entry.view
         controller = entry.controller
-        super.init(height: 360)
+        super.init(width: 432)
+        self.look = look
+        consent.look = look
         status.font = .systemFont(ofSize: 12)
         status.textColor = UIToken.critText
         status.setAccessibilityIdentifier("settings.status")
         status.isHidden = true
+        dressStatus()
         add(status)
         add(consent)
         // Another presentation may have drawn the rows with alias fields of its own; draw them again with these.
@@ -114,6 +138,7 @@ import AppKit
     public func attachCockpitPlugins(_ model: CockpitPluginSettingsModel) {
         guard plugins == nil else { return }
         let view = SettingsCockpitPluginsView(model: model, language: language)
+        view.look = look
         plugins = view
         add(view)
         refreshPlugins()
@@ -144,6 +169,7 @@ import AppKit
             self.submit { [editor = self.editor] in try await editor.commit(SettingsB21Edit.visible(id, visible)) }
         }
         consent.rowActions.aliasField = { [weak self] id in self?.aliasField(id) }
+        consent.rowActions.keyViewsChanged = { [weak self] in self?.updateKeyViews() }
         let known = Set(subscriptions.map(\.id))
         for id in Array(aliases.keys) where !known.contains(id) { aliases.removeValue(forKey: id)?.retire() }
         for sub in subscriptions {
@@ -177,6 +203,7 @@ import AppKit
         if let field = aliases[id] { return field }
         let field = SettingsAliasControl(subscriptionID: id)
         field.font = .systemFont(ofSize: 12)
+        dress(field)
         field.placeholderString = SettingsWords.text("Alias", "别名", language)
         field.translatesAutoresizingMaskIntoConstraints = false
         field.widthAnchor.constraint(equalToConstant: SettingsGrid.alias).isActive = true
@@ -187,6 +214,14 @@ import AppKit
         field.onDraftCleared = { [weak self] _ in self?.showError(nil) }
         aliases[id] = field
         return field
+    }
+
+    private func dress(_ field: SettingsAliasControl) {
+        if let look { look.dress(field, .name) }
+    }
+    private func dressStatus() {
+        // In ink, not red: Settings has no red or amber (D516).
+        if let look { look.dress(status, .name) }
     }
 
     private func showError(_ message: String?) {
@@ -221,23 +256,4 @@ import AppKit
     }
     /// The alias field of one row (for checks).
     func aliasControl(subscriptionID: String) -> SettingsAliasControl? { aliases[subscriptionID] }
-}
-
-/// Data & Privacy on the new window: the local usage history import.
-@MainActor public final class SettingsHistoryImportPane: SettingsScrollingPane {
-    private let model: HistoryImportModel
-    private let view: SettingsHistoryImportView
-    public init(model: HistoryImportModel, language: SettingsLanguage) {
-        self.model = model
-        view = SettingsHistoryImportView(model: model, language: language)
-        super.init(height: 180)
-        add(view)
-    }
-    required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
-    /// The page is on screen: redraw in the saved language and ask for the state once, as the former window does.
-    public func refresh(language: SettingsLanguage) {
-        view.apply(language: language)
-        if model.status == nil { Task { [model] in await model.refreshIfNeeded() } }
-        scheduleKeyViews()
-    }
 }

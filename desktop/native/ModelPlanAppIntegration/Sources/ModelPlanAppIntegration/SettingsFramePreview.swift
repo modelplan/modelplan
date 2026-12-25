@@ -26,6 +26,11 @@ import ModelPlanTEWindowLayout
     /// Kept for the window's life: the consent view's rows hold this pane's alias fields.
     private var subscriptionsPane: SettingsSubscriptionsPane?
     private var cockpitPlugins: CockpitPluginSettingsModel?
+    /// The hosted views' faces, one per finish.
+    private var hostedLook: TEHostedLook?
+    /// A "plugins" link is waiting for its rows to be where the user sees them; the page's height can still change.
+    private var revealsPlugins = false
+    private var scrollObserver: NSObjectProtocol?
     private(set) var section: TESettingsSection?
     private let measureCache: @Sendable () -> Int64?
     private var restoreObserver: NSObjectProtocol?
@@ -119,6 +124,11 @@ import ModelPlanTEWindowLayout
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.onSystemChange?() }
         }
+        scrollObserver = NotificationCenter.default.addObserver(forName: NSScrollView.willStartLiveScrollNotification,
+                                                                object: nil, queue: .main) { [weak self] _ in
+            // The user scrolled: the page stays where they put it.
+            MainActor.assumeIsolated { self?.revealsPlugins = false }
+        }
         closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
                                                                object: window, queue: .main) { [weak self, weak window] _ in
             MainActor.assumeIsolated { self?.presence.apply(closing: window) }
@@ -147,7 +157,9 @@ import ModelPlanTEWindowLayout
         frame.setLegend(Self.names(english: english)[id] ?? window.title)
         frame.layoutSubtreeIfNeeded()
         section = nil
+        revealsPlugins = false
         for view in frame.bodyView.subviews { view.removeFromSuperview() }
+        frame.scrollBodyToTop()
         let page: TESettingsSection
         switch id {
         case "section-general":
@@ -172,7 +184,7 @@ import ModelPlanTEWindowLayout
             page = TEAboutSection(editor: editor, finish: frame.finish)
         case "section-privacy":
             page = TEPrivacySection(editor: editor, finish: frame.finish, measureCache: measureCache,
-                                    historyImport: historyImportContent())
+                                    historyImport: consentEntry?.historyImport)
         default:
             return
         }
@@ -183,35 +195,44 @@ import ModelPlanTEWindowLayout
         view.onContentHeightChange = { [weak self] height in
             guard let self else { return }
             self.frame.setBodyHeight(height, reduceMotion: Self.reducesMotion(self.editor))
+            self.showPluginRows()
         }
         view.linkKeyViews(after: frame.navigationKeys.last, before: frame.navigationKeys.first)
         section = page
         view.layoutSubtreeIfNeeded()
     }
 
-    /// The pane takes the finish's light or dark system look, like the chassis around it.
-    private func dressed(_ pane: SettingsScrollingPane) -> SettingsScrollingPane {
+    /// The pane takes the finish's light or dark system look and the window's faces, like the chassis around it.
+    private func dressed(_ pane: SettingsSubscriptionsPane) -> SettingsSubscriptionsPane {
         pane.appearance = NSAppearance(named: frame.finish == .black ? .darkAqua : .aqua)
         pane.onKeyViewsChanged = { [weak self] in self?.section?.page.relinkKeyViews() }
+        if hostedLook?.finish != frame.finish { hostedLook = TEHostedLook(finish: frame.finish) }
+        pane.look = hostedLook
         return pane
     }
 
-    private func subscriptionsContent() -> SettingsScrollingPane? {
+    private func subscriptionsContent() -> SettingsHostedPane? {
         guard let consentEntry else { return nil }
         let pane = subscriptionsPane ?? SettingsSubscriptionsPane(editor: editor, entry: consentEntry)
         subscriptionsPane = pane
+        _ = dressed(pane)
         if let cockpitPlugins { pane.attachCockpitPlugins(cockpitPlugins) }
         pane.refresh()
-        return dressed(pane)
+        return pane
     }
 
-    private func historyImportContent() -> SettingsScrollingPane? {
-        guard let model = consentEntry?.historyImport else { return nil }
-        let language = (editor.snapshot?.preferences ?? SettingsPreferences()).language
-        let pane = SettingsHistoryImportPane(model: model, language: language)
-        pane.refresh(language: language)
-        return dressed(pane)
+    /// The "Plugins" heading and its first row are on screen, without scrolling by hand.
+    private func showPluginRows() {
+        guard revealsPlugins else { return }
+        frame.layoutSubtreeIfNeeded()
+        guard let plugins = subscriptionsPane?.plugins, plugins.window === window, plugins.bounds.height > 0 else { return }
+        let rows = min(plugins.bounds.height, Self.pluginsHead)
+        let top = plugins.isFlipped ? plugins.bounds.minY : plugins.bounds.maxY - rows
+        plugins.scrollToVisible(NSRect(x: 0, y: top, width: plugins.bounds.width, height: rows))
     }
+
+    /// The group line, the heading, its note and the first plugin row.
+    static let pluginsHead: CGFloat = 150
 
     /// A link to one tool or list on the Subscriptions page.
     func reveal(_ key: String) {
@@ -231,6 +252,7 @@ import ModelPlanTEWindowLayout
         MainActor.assumeIsolated {
             if let displayObserver { NSWorkspace.shared.notificationCenter.removeObserver(displayObserver) }
             if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+            if let scrollObserver { NotificationCenter.default.removeObserver(scrollObserver) }
             if let restoreObserver { NotificationCenter.default.removeObserver(restoreObserver) }
             if let editorObserver { editor.removeChangeObserver(editorObserver) }
         }
@@ -240,12 +262,16 @@ import ModelPlanTEWindowLayout
         if let paneID, let key = Self.section(for: paneID) {
             frame.selectSection(key)
             select(key)
+            revealsPlugins = paneID == "plugins"
         }
         window.orderFront(nil)
         presence.track(window)
         presence.apply()
         window.makeKeyAndOrderFront(nil)
         section?.shown()
+        showPluginRows()
+        // The hosted rows settle their heights after this turn.
+        DispatchQueue.main.async { [weak self] in self?.showPluginRows() }
     }
 
     func hide() {

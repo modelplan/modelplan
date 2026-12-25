@@ -48,6 +48,12 @@ import ModelPlanTEShell
         for row in catalogue {
             if case .toggle(let on) = row.value { rockers[row.key]?.selectDetent(on ? 1 : 0) }
         }
+        // With notifications off, the kinds below the switch are dimmed. The rows keep their controls, so focus stays.
+        for index in rows.indices {
+            guard let key = SettingKey(rawValue: rows[index].id), key != .notificationConsent, key != .notificationSystemSettings else { continue }
+            rows[index].enabled = p.notifications.optedIn && editor.context.unavailableControls[key] == nil
+            page.update(row: rows[index].id, enabled: rows[index].enabled)
+        }
     }
 
     private func build(_ catalogue: [SettingsRow], language: SettingsLanguage, authorization: NotificationAuthorization) {

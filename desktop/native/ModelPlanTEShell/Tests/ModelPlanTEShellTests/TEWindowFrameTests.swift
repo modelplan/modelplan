@@ -62,6 +62,53 @@ final class TEWindowFrameTests: XCTestCase {
     wait(for: [closed], timeout: 1)
   }
 
+  /// #3151: the content left taller than its window (the title and the window buttons cut off at the top) is put right,
+  /// also when the content already has the height that is asked for.
+  @MainActor
+  func testAWindowLeftBehindItsContentIsFittedAgain() throws {
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Metal device required") }
+    let frame = try TEWindowFrame(surface: try Self.surface("settings"), finish: .silver, device: device)
+    let window = frame.makeWindow(title: "Settings")
+    defer { window.close() }
+    frame.maximumContentHeight = 900
+    frame.setBodyHeight(507, reduceMotion: true)
+    XCTAssertEqual(window.frame.height, 547, accuracy: 0.5)
+    frame.setFrameSize(NSSize(width: 640, height: 562))
+    frame.setBodyHeight(522, reduceMotion: true)
+    XCTAssertEqual(window.frame.height, 562, accuracy: 0.5)
+    XCTAssertEqual(frame.bounds.height, 562, accuracy: 0.5)
+  }
+
+  /// #3151: a page taller than the display keeps the window at the display's height; the right side scrolls as one, and a
+  /// control reached below the fold scrolls into view.
+  @MainActor
+  func testAPageTallerThanTheDisplayScrollsAsOne() throws {
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Metal device required") }
+    let frame = try TEWindowFrame(surface: try Self.surface("settings"), finish: .silver, device: device)
+    let window = frame.makeWindow(title: "Settings")
+    defer { window.close() }
+    frame.maximumContentHeight = 600
+    frame.layoutSubtreeIfNeeded()
+    let page = NSView()
+    page.frame = frame.bodyView.bounds
+    page.autoresizingMask = [.width, .height]
+    frame.bodyView.addSubview(page)
+    frame.setBodyHeight(1200, reduceMotion: true)
+    frame.layoutSubtreeIfNeeded()
+    XCTAssertEqual(window.frame.height, 600, accuracy: 0.5)
+    XCTAssertEqual(frame.bodyView.frame.height, 1200, accuracy: 0.5)
+    let clip = try XCTUnwrap(frame.bodyView.superview as? NSClipView)
+    XCTAssertEqual(clip.bounds.minY, 0, accuracy: 0.5, "a page starts at its top")
+    let low = TEWindowFrame.makeKey("Low", style: .grey, finish: .silver)
+    low.frame = NSRect(x: 8, y: 20, width: 80, height: 24)  // near the bottom: the document view is not flipped
+    page.addSubview(low)
+    XCTAssertFalse(low.visibleRect.height >= 24)
+    XCTAssertTrue(window.makeFirstResponder(low))
+    XCTAssertEqual(low.visibleRect.height, 24, accuracy: 0.5)
+    frame.scrollBodyToTop()
+    XCTAssertEqual(clip.bounds.minY, 0, accuracy: 0.5)
+  }
+
   @MainActor
   func testD831WindowAppearanceTracksItsMetalFinishAndPositionsNativeTrafficLights() throws {
     _ = NSApplication.shared

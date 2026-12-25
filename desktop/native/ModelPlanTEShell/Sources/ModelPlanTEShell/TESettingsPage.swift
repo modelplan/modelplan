@@ -10,6 +10,8 @@ public struct TESettingsRow {
   public var controls: [NSView]
   public var enabled: Bool
   public var indented: Bool
+  /// Controls whose enabled state the host sets itself; the row only disables them with the whole row.
+  public var hostEnabled: [NSView] = []
   /// Controls that stay usable while the row is not: the key that leads to what would make it usable.
   public var alwaysEnabled: [NSView]
   public enum NoteStyle { case regular, path, checking }
@@ -129,7 +131,8 @@ public struct TESettingsGroup {
     }
   }
 
-  func invalidateRowSizes() {
+  /// A control or a content block changed size.
+  public func invalidateRowSizes() {
     dirty = true
     needsLayout = true
   }
@@ -198,6 +201,9 @@ public struct TESettingsGroup {
         y += P.groupHeight + P.groupPadBottom
       }
       if let block = group.content {
+        // A hosted block's height depends on the column's width, so it takes the width before it is asked.
+        block.setFrameSize(NSSize(width: width, height: block.frame.height))
+        block.layoutSubtreeIfNeeded()
         let height = block.intrinsicContentSize.height
         block.frame = NSRect(x: left, y: y, width: width, height: height)
         y += height
@@ -246,7 +252,7 @@ public struct TESettingsGroup {
       control.frame = NSRect(x: x, y: top + (rowHeight - size.height) / 2, width: size.width, height: size.height)
       x += size.width + P.controlGap
       let enabled = row.enabled || row.alwaysEnabled.contains { $0 === control }
-      (control as? NSControl)?.isEnabled = enabled
+      if !enabled || !row.hostEnabled.contains(where: { $0 === control }) { (control as? NSControl)?.isEnabled = enabled }
       (control as? TEWindowRocker)?.isEnabled = enabled
       if control is TEWindowReadout { control.alphaValue = row.enabled ? 1 : P.disabledControlOpacity }
     }

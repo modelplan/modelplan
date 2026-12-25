@@ -46,6 +46,11 @@ import AppKit
         var keyEntry: (SubscriptionRow) -> NSView? = { _ in nil }
         /// D371: the editable alias field of a verified subscription (the host owns it, so a draft survives a redraw).
         var aliasField: (SubscriptionRow) -> NSView? = { _ in nil }
+        /// The new Settings window's look (#3151). With it each row is two lines in the window's column, and the alias
+        /// is edited in place of the name.
+        var look: (any SettingsHostedLook)? = nil
+        /// A name opened or closed its alias field, so the keyboard order changed.
+        var keyViewsChanged: () -> Void = {}
     }
     /// macrev2-804-4: the added rows that can be reordered, in display order. The host commits a move against the
     /// order of verified subscriptions only, so up, down and drop distances are counted in this same list.
@@ -70,10 +75,10 @@ import AppKit
                            "键盘：选中一行，⌥↑ / ⌥↓ 移动；也可用 ↑ ↓ 按钮。", language)
     }
 
-    private(set) var buttons: [ConnectionButton] = []
-    private(set) var wrappingLabels: [NSTextField] = []
-    private let configuration: Configuration
-    private var rowViews: [String: NSView] = [:]
+    var buttons: [ConnectionButton] = []
+    var wrappingLabels: [NSTextField] = []
+    let configuration: Configuration
+    var rowViews: [String: NSView] = [:]
 
     init(_ configuration: Configuration) {
         self.configuration = configuration
@@ -110,36 +115,41 @@ import AppKit
         }
     }
 
-    private var language: SettingsLanguage { configuration.language }
-    private func text(_ value: SettingsText) -> String { value.value(language) }
+    var language: SettingsLanguage { configuration.language }
+    func text(_ value: SettingsText) -> String { value.value(language) }
 
-    private func fullWidth(_ view: NSView) { addArrangedSubview(view); view.widthAnchor.constraint(equalTo: widthAnchor).isActive = true }
+    func fullWidth(_ view: NSView) { addArrangedSubview(view); view.widthAnchor.constraint(equalTo: widthAnchor).isActive = true }
     private func heading(_ value: SettingsText, id: String) {
         let field = NSTextField(wrappingLabelWithString: text(value))
         field.font = .systemFont(ofSize: 13, weight: .semibold); field.setAccessibilityIdentifier(id)
-        fullWidth(field); wrappingLabels.append(field)
+        if let look = configuration.look { look.addHeading(field, to: self) } else { fullWidth(field) }
+        wrappingLabels.append(field)
     }
     private func note(_ value: SettingsText, id: String) { noteString(text(value), id: id) }
     private func noteString(_ value: String, id: String) {
         let field = NSTextField(wrappingLabelWithString: value)
         field.font = .systemFont(ofSize: 12); field.textColor = .secondaryLabelColor; field.setAccessibilityIdentifier(id)
+        configuration.look?.dress(field, .note)
         fullWidth(field); wrappingLabels.append(field)
     }
-    private func button(_ title: SettingsText, id: String, enabled: Bool, help: SettingsText? = nil,
+    func button(_ title: SettingsText, id: String, enabled: Bool, help: SettingsText? = nil,
                         action: @escaping () -> Void) -> ConnectionButton {
         let value = ConnectionButton(title: text(title), identifier: id, invoke: action)
         value.isEnabled = enabled; buttons.append(value)
+        if let look = configuration.look { value.dress = .init(look: look, face: .key) }
         if let help, !enabled { value.toolTip = text(help); value.setAccessibilityHelp(text(help)) }
         return value
     }
-    private func divider() { fullWidth(SettingsGrid.divider()) }
+    /// The window's groups have no lines between their rows.
+    private func divider() { if configuration.look == nil { fullWidth(SettingsGrid.divider()) } }
 
     private func build() {
         let model = configuration.model
-        heading(.init("My subscriptions", "我的订阅"), id: "subscriptions.added.heading")
+        // In the new window "My subscriptions" is the page group's own title.
+        if configuration.look == nil { heading(.init("My subscriptions", "我的订阅"), id: "subscriptions.added.heading") }
         note(.init("The order sets the Quota Bar rings and the Deck columns. An alias changes only the displayed name.",
                    "顺序同时决定额度条的圈和完整面板的列。别名只改显示名。"), id: "subscriptions.added.note")
-        if model.added.contains(where: { $0.capability != nil }) { fullWidth(capabilityHeader()) }
+        if configuration.look == nil, model.added.contains(where: { $0.capability != nil }) { fullWidth(capabilityHeader()) }
         if model.added.isEmpty {
             note(.init("Nothing is being read yet. Add a detected tool below.", "目前没有在读取的订阅，可以从下面添加已检测到的工具。"), id: "subscriptions.added.empty")
         }
@@ -319,7 +329,7 @@ import AppKit
     }
 
     /// Expanded details: each part with its state, the diagnosis code, Copy diagnostics and Report issue (D533).
-    private func detailsBlock(_ row: SubscriptionRow, capability: CapabilityStatus, prefix: String) -> NSView {
+    func detailsBlock(_ row: SubscriptionRow, capability: CapabilityStatus, prefix: String) -> NSView {
         let block = NSStackView(); block.orientation = .vertical; block.alignment = .leading; block.spacing = 2
         block.setAccessibilityIdentifier(prefix + "detailsBlock." + row.id)
         for cell in capability.cells {
@@ -338,13 +348,13 @@ import AppKit
         let report = button(.init("Report issue ↗", "报告问题 ↗"), id: prefix + "reportIssue." + row.id, enabled: true) { [handlers = configuration.handlers, tool = row.tool] in
             handlers.reportIssue(tool)
         }
-        SettingsGrid.styleAsLink(copy); SettingsGrid.styleAsLink(report)
+        styleAsLink(copy); styleAsLink(report)
         let actions = NSStackView(views: [copy, report]); actions.orientation = .horizontal; actions.spacing = 12
         block.addArrangedSubview(actions)
         return block
     }
 
-    private func fixButton(_ row: SubscriptionRow, prefix: String) -> ConnectionButton? {
+    func fixButton(_ row: SubscriptionRow, prefix: String) -> ConnectionButton? {
         guard let fix = row.withCapabilityFix.fix, !fix.isInformational else { return nil }
         let available = configuration.fixAvailable(row)
         // An action the app cannot perform is not offered (no dead buttons); the status line still says what to do.
@@ -370,6 +380,7 @@ import AppKit
     }
 
     private func addedRow(_ row: SubscriptionRow) {
+        if let look = configuration.look { return hostedAddedRow(row, look: look) }
         // Reading by default, no engine row yet (Cursor, Grok Build): the same columns, switched off until the account
         // exists, because there is no subscription to show, hide or order yet. D322: a failed reader with no account yet
         // also offers its one next step in the status line.
@@ -421,6 +432,7 @@ import AppKit
     }
 
     private func detectedRow(_ row: SubscriptionRow) {
+        if let look = configuration.look { return hostedDetectedRow(row, look: look) }
         let add = button(.init("Add", "添加"), id: "subscriptions.add." + row.id, enabled: configuration.canMutate && row.canAdd,
                          help: .init("Fix the problem shown first, then add it.", "请先解决上面提到的问题，再添加。")) { [handlers = configuration.handlers] in handlers.add(row.tool) }
         add.setAccessibilityLabel(language == .english ? "Add \(row.name.english)" : "添加 \(row.name.chinese)")
@@ -428,6 +440,7 @@ import AppKit
     }
 
     private func notInstalledRow(_ row: SubscriptionRow) {
+        if let look = configuration.look { return hostedNotInstalledRow(row, look: look) }
         _ = rowShell(row, prefix: "subscriptions.", fix: nil, cells: [])
     }
 }

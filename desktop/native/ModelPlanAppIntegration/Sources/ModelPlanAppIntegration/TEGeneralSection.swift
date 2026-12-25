@@ -139,7 +139,8 @@ import ModelPlanTEShell
         hints.setAccessibilityLabel(t("重新显示一次性提示和导览", "Show the one-time hints and tour again"))
 
         // The former window's sidebar button, and its notice above General.
-        let firstRun = TEWindowFrame.makeKey(t("首次运行…", "First run…"), style: .grey, finish: finish)
+        // The row says "First run"; its key only says that it opens.
+        let firstRun = TEWindowFrame.makeKey(t("打开…", "Open…"), style: .grey, finish: finish)
         firstRun.target = self
         firstRun.action = #selector(previewFirstRun)
         firstRun.setAccessibilityLabel(t("首次运行…", "First run…"))
