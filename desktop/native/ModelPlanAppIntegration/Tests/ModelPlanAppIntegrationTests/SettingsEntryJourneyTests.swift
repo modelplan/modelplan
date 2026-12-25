@@ -24,7 +24,7 @@ import ModelPlanWire
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("settings-entry-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["en-US"])
-        _ = try await store.update { $0.onboarding.completed = true }
+        _ = try await store.update { $0.onboarding = .finished() }
         let app = EngineRowsEntry.make(configuration: .init(executableURL: profile.appendingPathComponent("not-launched"),
                 applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
             settingsStore: store, createsNativePanels: false, dockEnvironment: normalEntryTestEnvironment,

@@ -104,7 +104,7 @@ private actor SettingsSceneEngine: EngineClient {
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile,
                                                           preferredLanguages: [english ? "en-US" : "zh-CN"])
         _ = try await store.update {
-            $0.onboarding.completed = true
+            $0.onboarding = .finished()
             $0.language = english ? .english : .chinese
             $0.followsSystemLanguage = false
             $0.te.appearance = finish == .black ? .night : .day
