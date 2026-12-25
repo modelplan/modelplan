@@ -23,12 +23,19 @@ The selection is conservative. Any path it cannot place is a reason to run the f
 
 Usage: gui_test_selection.py select --changed <file with one path per line, or NUL-separated with --nul> [--root <repo>]
 prints one line: "full", "none" or a comma-separated class list, and the reasons on stderr.
+
+  types --base <commit> --head <commit>   the pull request's own Mac job (#3053): the same one line, narrower. It picks the
+         GUI classes that name a type whose declaration the change touches, and the classes of a changed test file. A path
+         that declares no type (CI, resources, documents) picks nothing. "full" means that no selection could be made
+         (unreadable diff, no changed file, more than MAX_CHANGED Swift files); it never becomes "none"
+  report --only <that line> --log <log>   one line for the job: how many GUI classes ran and how many were left out
 """
 from __future__ import annotations
 
 import argparse
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -251,6 +258,116 @@ def render(mode: str, classes: list[str]) -> str:
     return ",".join(classes) if mode == "classes" else mode
 
 
+def git(root: Path, *args: str) -> str:
+    done = subprocess.run(["git", "-C", str(root), *args], capture_output=True)
+    if done.returncode:
+        raise partition.PartitionError(f"git {args[0]} failed: {done.stderr.decode(errors='replace').strip()[:200]}")
+    return done.stdout.decode("utf-8", "surrogateescape")
+
+
+HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.M)
+
+
+def touched_names(text: str, lines: set[int], repo_names: set[str]) -> set[str]:
+    """The visible top-level declarations of a file that hold one of the lines.
+
+    A test cannot name a private declaration, a member of a type from outside the repository, or a line that belongs to no
+    known declaration, so such a line stands for every visible declaration of its file.
+    """
+    code = partition._strip_code(text)
+    rows = code.split("\n")
+    found = list(TOP_LEVEL_DECL.finditer(code))
+    starts = []
+    for m in found:
+        # Attributes and blank (or comment) lines above a declaration belong to it.
+        start = code.count("\n", 0, m.start()) + 1
+        while start > 1 and re.fullmatch(r"\s*(@.*)?", rows[start - 2]):
+            start -= 1
+        starts.append(start)
+    names, whole = set(), False
+    visible = {m[3] for m in found if m[3] in repo_names and not re.search(r"\b(private|fileprivate)\b", m[1])}
+    for line in lines:
+        at = [i for i, start in enumerate(starts) if start <= line]
+        if at:
+            name = found[at[-1]][3]
+            whole |= name not in visible
+            names.add(name)
+        elif line <= len(rows) and not re.fullmatch(r"\s*((@\w+\s+)?import\b.*|#.*)?", rows[line - 1]):
+            whole = True
+    return visible if whole else names
+
+
+def select_types(base: str, head: str, root: Path = ROOT, manifest: dict | None = None) -> tuple[str, list[str]]:
+    """The GUI classes that name a type changed between two commits; `root` is a checkout of `head`."""
+    def full(why: str) -> tuple[str, list[str]]:
+        print(f"gui-selection: no selection could be made, whole share: {why}", file=sys.stderr)
+        return "full", []
+
+    changed = [p for p in git(root, "diff", "--no-renames", "--name-only", "-z", base, head).split("\0") if p]
+    if not changed:
+        return full("the diff names no changed file")
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F or 0xD800 <= ord(ch) <= 0xDFFF for p in changed for ch in p):
+        return full("a changed path is not plain text")
+    graph = package_graph(root)
+    swift = [p for p in changed if p.endswith(".swift") and in_graph(p, graph)]
+    if len(swift) > MAX_CHANGED:
+        return full(f"{len(swift)} changed Swift files, more than {MAX_CHANGED}")
+    suite = Suite(root, manifest or partition.load_manifest())
+    tests = suite.every_class()
+    before = set(git(root, "ls-tree", "-r", "-z", "--name-only", base, "--", *graph).split("\0"))
+    texts: dict[str, tuple[str, str]] = {}
+    for path in swift:
+        new = (root / path).read_text() if (root / path).is_file() else ""
+        texts[path] = (git(root, "show", f"{base}:{path}") if path in before else "", new)
+    # Names declared here, the removed ones included; an extension of any other type is no type of the change.
+    repo_names = {n for texts_ in texts.values() for text in texts_ for n in declarations(text)[0]}
+    for directory in graph:
+        for file in (root / directory).rglob("*.swift"):
+            repo_names |= declarations(file.read_text())[0]
+    names: set[str] = set()
+    selected: set[str] = set()
+    for path in swift:
+        own_target = path.startswith(suite.test_dir + "/")
+        if is_other_test_dir(path) and not own_target:
+            continue
+        old_lines, new_lines = set(), set()
+        diff = git(root, "diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--text", "-U0", base, head, "--", path)
+        for hunk in HUNK.finditer(diff):
+            a, an, b, bn = (int(x) if x else 1 for x in hunk.groups())
+            old_lines |= set(range(a, a + an))
+            new_lines |= set(range(b, b + bn))
+        old, new = texts[path]
+        if old != new and not old_lines | new_lines:
+            return full(f"the changed lines of {path} cannot be read")
+        touched = touched_names(old, old_lines, repo_names) | touched_names(new, new_lines, repo_names)
+        if own_target and new:
+            selected |= suite.owners(path)
+        names |= touched - tests
+        selected |= touched & tests
+        print(f"gui-selection: {path}: {', '.join(sorted(touched)) or 'no named type'}", file=sys.stderr)
+    selected = (selected | suite.referencing(names)) & set(suite.gui)
+    print(f"gui-selection: {len(selected)} of {len(suite.gui)} GUI classes name a changed type", file=sys.stderr)
+    return ("classes", sorted(selected)) if selected else ("none", [])
+
+
+def report(only: str, log: str, root: Path = ROOT, manifest: dict | None = None) -> str:
+    manifest = manifest or partition.load_manifest()
+    pkg = partition.package(manifest, PACKAGE_KEY)
+    gui = {name for name in partition.source_classes(root, pkg) if name not in pkg["headless"]}
+    cases = partition.CASE_RE.findall(log)
+    ran = {name for module, name, _, status in cases if module == pkg["testModule"] and status != "skipped"} & gui
+    chosen = partition.parse_only(only)
+    owed = sorted((gui if chosen is None else gui & set(chosen)) - ran)
+    line = f"GUI classes: {len(ran)} ran, {len(gui) - len(ran)} left out"
+    if chosen is None:
+        line += "; no selection could be made, so the whole hosted share was asked for"
+    elif not chosen:
+        line += "; none names a changed type"
+    if owed:
+        line += f"; {len(owed)} asked for but not run here: {', '.join(owed[:5])}{', ...' if len(owed) > 5 else ''}"
+    return line
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -258,7 +375,26 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--changed", required=True, type=Path, help="changed paths, NUL-separated with --nul, else one per line")
     s.add_argument("--nul", action="store_true", help="the --changed file is `git diff --name-only -z` output")
     s.add_argument("--root", type=Path, default=ROOT)
+    t = sub.add_parser("types")
+    t.add_argument("--base", required=True)
+    t.add_argument("--head", required=True)
+    r = sub.add_parser("report")
+    r.add_argument("--only", required=True)
+    r.add_argument("--log", required=True, type=Path)
+    for p in (t, r):
+        p.add_argument("--root", type=Path, default=ROOT)
     ns = parser.parse_args(argv)
+    if ns.command == "report":
+        print(report(ns.only, ns.log.read_text(errors="replace") if ns.log.is_file() else "", ns.root.resolve()))
+        return 0
+    if ns.command == "types":
+        try:
+            mode, classes = select_types(ns.base, ns.head, ns.root.resolve())
+        except (partition.PartitionError, OSError, UnicodeError) as error:
+            print(f"gui-selection: no selection could be made, whole share: {error}", file=sys.stderr)
+            mode, classes = "full", []
+        print(render(mode, classes))
+        return 0
     try:
         if ns.nul:
             raw = ns.changed.read_bytes().decode("utf-8", "surrogateescape")

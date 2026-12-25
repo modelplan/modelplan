@@ -26,6 +26,8 @@ pair of legs proves the union is the whole suite and nothing ran twice or not at
 D169: `--only` narrows a leg to the classes gui_test_selection.py picked for a branch dispatch. The
 leg still verifies that it ran exactly that narrowed share; trusted-mac.yml passes it only on a branch
 dispatch, so the merge queue and the nightly main run always run and verify the whole share.
+The pull request's own Mac job narrows with `--only` too (#3053, pr-gui-classes.sh) and adds `--require-selected`: a
+selected class that the source declares but the built suite lacks is an error there, not a class to pass over.
 """
 from __future__ import annotations
 
@@ -711,6 +713,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--list", required=True, type=Path, help="`swift test list` output")
         if name == "plan":
             p.add_argument("--args", required=True, type=Path, help="write swift test arguments, one per line")
+            p.add_argument("--require-selected", action="store_true", help="#3053: fail when a class of --only has tests in the source but none in the built suite")
         else:
             p.add_argument("--log", required=True, type=Path, help="the leg's swift test output")
         p.add_argument("--only", help="D169: full (default), none, or comma-separated classes of the test module")
@@ -750,6 +753,11 @@ def main(argv: list[str] | None = None) -> int:
         else:
             args, expected, summary = plan(pkg, listed, ns.leg, parse_only(ns.only))
         if ns.command == "plan":
+            only = parse_only(ns.only)
+            if ns.require_selected and only is not None:
+                absent = sorted(set(unlisted_classes(repo, pkg, expected, ns.leg)) & set(only))
+                if absent:
+                    raise PartitionError("selected GUI classes absent from the built suite: " + ", ".join(absent))
             ns.args.write_text("".join(a + "\n" for a in args))
             print(json.dumps({"leg": ns.leg, **summary}))
             return 0
