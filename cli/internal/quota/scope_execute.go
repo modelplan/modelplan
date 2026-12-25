@@ -72,6 +72,9 @@ func ExecuteScopeRefresh(ctx context.Context, p Paths, scope string, now time.Ti
 			return nil
 		}
 		home, _ := os.UserHomeDir()
+		if manual, _ := ctx.Value(manualRefreshKey{}).(bool); !manual {
+			ctx = localusage.OwnRead(ctx)
+		}
 		_ = localusage.RefreshProductionHistory(ctx, home, p.Cache, definition.Tool, now)
 		if definition.Tool == "claude" {
 			unlock, err := consent.ReaderLockContext(ctx)

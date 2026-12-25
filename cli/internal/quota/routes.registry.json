@@ -2029,9 +2029,102 @@
       ]
     }
   ],
+  "rhythm": {
+    "providers": [
+      "claude",
+      "cursor",
+      "gemini",
+      "grok",
+      "kimi"
+    ],
+    "ours": {
+      "path": "cli/internal/quota/refresh_schedule.go",
+      "symbol": "rhythmInterval",
+      "covers": "the wait after a successful read from the newest of agent activity, a moved number and a look; readerState.deadline adds a wake and a passed reset"
+    },
+    "guards": [
+      "TestReadRhythm",
+      "TestIssue3166ResetShowsBeforeTheOldLadder",
+      "TestReadRhythmKeepsFailureBackOff",
+      "TestRefreshSavedLoginsAsksAtTheFloor"
+    ],
+    "authority": {
+      "app": "Pulse",
+      "repo": "qunqin24/Pulse",
+      "commit": "7e248229aee22cab3c9c4001916b6afa43c53b77",
+      "licence": "Apache-2.0",
+      "functions": [
+        {
+          "path": "Sources/Pulse/Usage/AdaptiveRefresh.swift",
+          "symbol": "AdaptiveRefresh.interval",
+          "lines": "38-59",
+          "bodyHash": "sha256:1ae8a3da500315f8359ca9f855f95184d1e4d631a865475ea7684203e4e97ad0"
+        }
+      ]
+    },
+    "alsoCovered": [
+      {
+        "app": "CodexBar",
+        "repo": "steipete/CodexBar",
+        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "licence": "MIT",
+        "functions": [
+          {
+            "path": "Sources/AdaptiveRefreshCore/AdaptiveRefreshPolicyCore.swift",
+            "symbol": "AdaptiveRefreshPolicyCore.nextDelay",
+            "lines": "70-82",
+            "bodyHash": "sha256:edc81c117e863807263447c306b15caf2c3bb6718a9b5e188d385ffafa54a61e"
+          }
+        ]
+      }
+    ],
+    "deviations": [
+      {
+        "behaviour": "the shortest wait is five minutes, not two",
+        "reason": "the reader floor stays",
+        "decision": "#3166"
+      },
+      {
+        "behaviour": "no 30-minute cap for an unwatched provider and no five-minute cap",
+        "reason": "all five readers count as watched in Pulse, so their ceiling is 30 minutes",
+        "decision": "#3166"
+      },
+      {
+        "behaviour": "no slow-down on a constrained Mac or a hidden panel",
+        "reason": "no such signal reaches the engine; the app stops the engine on sleep",
+        "decision": "#3166"
+      },
+      {
+        "behaviour": "a wake or a passed reset makes the next read due at the floor",
+        "reason": "Pulse reads at once on wake and has no reset trigger in its refresh loop",
+        "decision": "#3166"
+      },
+      {
+        "behaviour": "a look is the Deck or Glance asking for content, or a requested refresh; opening a Dock card or menu is not one",
+        "reason": "the app reports no hover to the engine",
+        "decision": "#3166"
+      },
+      {
+        "behaviour": "agent activity comes from the local session observation (Claude Code, Codex, ZCode) under the local-history grant",
+        "reason": "no new local read is added for the rhythm",
+        "decision": "#3166"
+      },
+      {
+        "behaviour": "a moved number counts only from these five readers",
+        "reason": "Codex keeps its own schedule",
+        "decision": "#3166"
+      },
+      {
+        "behaviour": "a failed read keeps its back-off for automatic reads, and for a requested one when it stopped at the sign-in or Keychain",
+        "reason": "the failure back-off stays, and the Keychain is opened no more often than before",
+        "decision": "#3166"
+      }
+    ]
+  },
   "selections": [
     {
       "provider": "codex",
+      "choice": "fixed (G3-20): Codex's own account reading while it is available; session logs only while it is not, and only ones at least as new as a retained reading (G3-158)",
       "order": [
         "codex.oauth",
         "codex.app_server",
@@ -2134,6 +2227,7 @@
     },
     {
       "provider": "claude",
+      "choice": "the saved-login reading first: it replaces the status line's whenever one exists; the status line's is shown while there is none. A newer status-line reading standing in after a failed login read, as Pulse has it, is #3166's separate change and not built",
       "order": [
         "claude.saved_login"
       ],
@@ -2227,6 +2321,7 @@
     },
     {
       "provider": "zai",
+      "choice": "one reading per subscription: the route that order selects",
       "mapTool": "zcode",
       "order": [
         "zai.manual_key",
@@ -2326,6 +2421,7 @@
     },
     {
       "provider": "antigravity",
+      "choice": "one reading per subscription: the route that order selects",
       "order": [
         "antigravity.hub",
         "antigravity.language_server",
@@ -2425,6 +2521,7 @@
     },
     {
       "provider": "cursor",
+      "choice": "one reading per subscription: the route that order selects",
       "order": [
         "cursor.saved_login"
       ],
@@ -2486,6 +2583,7 @@
     },
     {
       "provider": "copilot",
+      "choice": "one reading per subscription: the route that order selects",
       "order": [
         "copilot.runtime"
       ],
@@ -2546,6 +2644,7 @@
     },
     {
       "provider": "gemini",
+      "choice": "one reading per subscription: the route that order selects",
       "order": [
         "gemini.saved_login"
       ],
@@ -2609,6 +2708,7 @@
     },
     {
       "provider": "kimi",
+      "choice": "one reading per subscription: the route that order selects",
       "order": [
         "kimi.api_key",
         "kimi.saved_login"
@@ -2684,6 +2784,7 @@
     },
     {
       "provider": "minimax",
+      "choice": "one reading per subscription: the route that order selects",
       "order": [
         "minimax.api_key"
       ],
@@ -2754,6 +2855,7 @@
     },
     {
       "provider": "opencodego",
+      "choice": "one reading per subscription: the route that order selects",
       "mapTool": "opencode",
       "order": [
         "opencodego.api_key",
@@ -2826,6 +2928,7 @@
     },
     {
       "provider": "kiro",
+      "choice": "one reading per subscription: the route that order selects",
       "order": [
         "kiro.runtime"
       ],
@@ -2883,6 +2986,7 @@
     },
     {
       "provider": "grok",
+      "choice": "one reading per subscription: the route that order selects",
       "order": [
         "grok.saved_login"
       ],
@@ -2944,6 +3048,7 @@
     },
     {
       "provider": "deepseek",
+      "choice": "one reading per subscription: the route that order selects",
       "order": [
         "deepseek.api_key"
       ],

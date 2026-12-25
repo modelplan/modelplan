@@ -382,39 +382,36 @@
 
 ## 32. card-run-out
 
-- 中文字样：! 周额约 五 15:30 用完；2天1时后才恢复，早了约 2 天
-- 英文字样：! Weekly runs out ~Fri 15:30; about 2 days before its reset (in 2d 1h)
+- 中文字样：! 周额预计早用完约 2 天；周额剩 30%，时间还剩 61%
+- 英文字样：! Weekly out ~2 days early; Week: 30% left, 61% of the time left
 - 情形：Fresh window runs out early
-- 要看到："!" and estimated time; how much earlier than the reset
+- 要看到："!" and the window's own name; how much earlier than the reset; quota left and time left
 - 操作：Click: Deck on it
 - 不能出现："够用到恢复"
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…". The en second line is the longest; cut at the end, so the reset time goes first.
-- 出处：design v5
-- 代码与设计不同处：main: "预计{时长}后用完 / 按近期速度估算".
+- 出处：ruling on items 5 and 8 of #2088, recorded in PR #2864 (2026-12-24 14:42 UTC)
 
 ## 33. card-used-up
 
-- 中文字样：周额用完，四 12:42 恢复；还要 1天2时
-- 英文字样：Weekly used, back Thu 12:42; in 1d 2h
+- 中文字样：周额已用完，1天2时后恢复；这是确定的
+- 英文字样：Weekly used up, back in 1d 2h; this one is certain
 - 情形：Window at 0, return known
-- 要看到：Return clock time and countdown
+- 要看到：The window's own name; time until it returns, as a relative time
 - 操作：Click: Deck on it
 - 不能出现：Percentage headline
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
-- 出处：design v5
-- 代码与设计不同处：main: "额度用完 / {时长}后".
+- 出处：ruling on items 5 and 8 of #2088, recorded in PR #2864 (2026-12-24 14:42 UTC)
 
 ## 34. card-used-up-unknown
 
-- 中文字样：用完；时间未知
-- 英文字样：Used; unknown
+- 中文字样：周额已用完；恢复时间未知
+- 英文字样：Weekly used up; Reset time unknown
 - 情形：Used up, return unknown
 - 要看到：Says the time is unknown
 - 操作：none
 - 不能出现：Countdown, tick
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
-- 出处：decision (Quota table, owner 2026-12-24)
-- 代码与设计不同处：v5 formats a missing time as a clock time (defect).
+- 出处：ruling on items 5 and 8 of #2088, recorded in PR #2864 (2026-12-24 14:42 UTC)
 
 ## 35. card-old
 

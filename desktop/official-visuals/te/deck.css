@@ -1240,6 +1240,8 @@ details.te-sub-disclosure > summary { padding:0 14px; cursor:pointer }
   line-height:14px; /* room for descenders (the g of "Overage") */
 }
 .te-deck :is(.te-home-window-row,.te-usage-row,.te-snapshot-usage-row) .te-value :is(small,sup) { color:var(--te-muted) }
+/* A local count has no price, so its caption runs on through the empty last column to the glass's edge. */
+.te-deck .te-usage-row .te-value small.te-local-caption { right:-100px }
 /* #1849: the label gives way, the time never does. */
 .te-deck .te-value small.te-label-reset { display:flex; padding-right:8px; /* gutter before the next column's text */ }
 /* Usage is the last column: nothing follows it, so the line needs no gutter. */

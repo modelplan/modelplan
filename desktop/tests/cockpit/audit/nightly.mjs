@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
 // The revived nightly sweep, TE edition (D863; successor of the rocket-era D182/D219 sweep). Cron on the Linux dev box, 11:00Z (D342):
-//   0 11 * * * cd /home/dev/coordinator && TE_PROTO_DIR=<directory of the approved reference> flock -n nightly-audit.lock node /mnt/dev-data/work/product-audit-main/desktop/tests/cockpit/audit/nightly.mjs
+//   0 11 * * * cd /home/dev/coordinator && TE_PROTO_DIR=<directory of the pinned prototype> flock -n nightly-audit.lock node /mnt/dev-data/work/product-audit-main/desktop/tests/cockpit/audit/nightly.mjs
 // Skips when main has no UI-path change since the last audited commit. Otherwise it audits a detached checkout of main with the full matrix under
-// heavy (no GitHub-hosted minutes), writes <sweep dir>/<date>.md, and appends the D815 fidelity comparison against the approved reference
+// heavy (no GitHub-hosted minutes), writes <sweep dir>/<date>.md, and appends the D815 fidelity comparison against the pinned prototype
 // (#2640: fidelity/snapshot/source.json; the file is looked up in $TE_PROTO_DIR and its hash verified): planned differences, new differences,
 // and missing or failed comparisons apart. A missing comparison makes the run incomplete, so the marker stays and the next night retries.
 import { spawnSync } from 'node:child_process';

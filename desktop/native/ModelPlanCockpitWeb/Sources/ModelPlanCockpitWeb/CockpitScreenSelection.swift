@@ -8,8 +8,16 @@ public struct CockpitScreen: Equatable, Sendable {
   public let visibleFrame: CGRect
   /// D378: the x (global) of the camera housing's right edge on a display with a notch, nil without one.
   public let notchRightEdge: CGFloat?
-  public init(frame: CGRect, visibleFrame: CGRect, notchRightEdge: CGFloat? = nil) {
-    self.frame = frame; self.visibleFrame = visibleFrame; self.notchRightEdge = notchRightEdge
+  /// #2634: the display itself, wherever it stands and whatever its resolution; nil when the system names none.
+  public let identity: String?
+  public init(frame: CGRect, visibleFrame: CGRect, notchRightEdge: CGFloat? = nil, identity: String? = nil) {
+    self.frame = frame; self.visibleFrame = visibleFrame; self.notchRightEdge = notchRightEdge; self.identity = identity
+  }
+  /// The display's UUID: unlike its number it survives unplugging and restarting.
+  @MainActor public static func identity(_ screen: NSScreen) -> String? {
+    guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+          let uuid = CGDisplayCreateUUIDFromDisplayID(CGDirectDisplayID(number.uint32Value)) else { return nil }
+    return CFUUIDCreateString(nil, uuid.takeRetainedValue()) as String
   }
   /// D378: the notch's right edge from the system: the unobscured top-right area ends there. Measured from the screen's
   /// right edge by that area's width, so it does not depend on which coordinate space AppKit reports the area in.
@@ -28,7 +36,8 @@ public enum CockpitScreenSelection {
   @MainActor public static func system() -> [CockpitScreen] {
     let main = NSScreen.main
     let ordered = (main.map { [$0] } ?? []) + NSScreen.screens.filter { $0 != main }
-    return ordered.map { CockpitScreen(frame: $0.frame, visibleFrame: $0.visibleFrame, notchRightEdge: CockpitScreen.notchRightEdge($0)) }
+    return ordered.map { CockpitScreen(frame: $0.frame, visibleFrame: $0.visibleFrame, notchRightEdge: CockpitScreen.notchRightEdge($0),
+                                       identity: CockpitScreen.identity($0)) }
   }
   /// The display under `point`. Edges count (the pointer can rest on a display's top or right edge), and the first
   /// display listed wins where two touch.
