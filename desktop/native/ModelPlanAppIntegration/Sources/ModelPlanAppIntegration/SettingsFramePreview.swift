@@ -133,6 +133,9 @@ import ModelPlanTEWindowLayout
             page = TEAppearanceSection(editor: editor, finish: frame.finish)
         case "section-widget":
             page = TEQuotaBarSection(editor: editor, finish: frame.finish, manageSubscriptions: { [weak self] in self?.onManageSubscriptions?(nil) })
+        case "section-notify":
+            page = TENotificationsSection(editor: editor, finish: frame.finish,
+                                          openSystemSettings: { [weak self] pane in try? self?.editor.request(.openSystemSettings(pane)) })
         case "section-subs":
             page = TESubscriptionsSection(editor: editor, finish: frame.finish, consent: scopeConsent,
                                           manage: { [weak self] focus in self?.onManageSubscriptions?(focus) })

@@ -343,14 +343,7 @@ import AppKit
             ? SettingsWords.text("Update service available", "更新服务可用", language)
             : SettingsWords.text("Update service unavailable", "更新服务不可用", language)
         case .opening, .countdown: status = holdAvailable ? "" : SettingsWords.text("Currently opens quickly", "当前使用快速打开", language)
-        case .notificationConsent:
-            switch context.notificationAuthorization {
-            case .notDetermined: status = SettingsWords.text("System permission not requested", "尚未请求系统权限", language)
-            case .authorized: status = SettingsWords.text("System permission authorized", "系统权限已允许", language)
-            case .provisional: status = SettingsWords.text("System permission provisional", "系统为临时授权", language)
-            case .denied: status = SettingsWords.text("System permission denied", "系统权限被拒绝", language)
-            case .unavailable: status = SettingsWords.text("System notifications unavailable", "系统通知不可用", language)
-            }
+        case .notificationConsent: status = context.notificationAuthorization.settingsStatus.value(language)
         default: status = ""
         }
         if !status.isEmpty {
