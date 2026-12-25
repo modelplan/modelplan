@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: MIT
+#if DEBUG
+import Foundation
+import ModelPlanDock
+import ModelPlanWire
+
+/// Checks only, and in no release build: many checks drive the widget with readings and an engine that does not answer
+/// `surfaces/query`. Under XCTest this states plain rows for those readings, so that such a check still has its tiles to
+/// point at, press and drag. It is no second drawing: the tiles go through `TEWidgetTileFace`, and what a tile says is
+/// tested with the engine's own rows.
+@MainActor enum TEWidgetRowsForChecks {
+    private static let underTest = NSClassFromString("XCTestCase") != nil
+
+    /// Nil where the engine has answered or nothing has been read yet, and outside a check.
+    static func standIn(_ surface: WireSurface, _ readings: [DockInstrumentReading]) -> WireSurface? {
+        guard underTest, surface.rows.allSatisfy({ $0.memberId.isEmpty && $0.kind != .add }) else { return nil }
+        let shown = readings.filter { $0.pluginRing == nil }
+        return shown.isEmpty && surface.state == .loading ? nil : try? self.surface(shown)
+    }
+
+    static func surface(_ readings: [DockInstrumentReading]) throws -> WireSurface {
+        let shown = readings.count > 8 ? readings.prefix(7) : readings.prefix(8)
+        var rows = try shown.map(row)
+        if readings.isEmpty {
+            rows = [try bare(.add, tile: .add, value: "+", label: ("接入", "Add"), spoken: ("接入订阅", "Add a subscription"))]
+        } else if readings.count > shown.count {
+            let count = readings.count - shown.count
+            rows.append(try bare(.rest, tile: .rest, value: "+\(count)", label: ("其余", "more"), spoken: ("还有 \(count) 个", "\(count) more")))
+        }
+        let empty = try RowsText(en: "", zh: "")
+        return try WireSurface(state: .ready, title: empty, range: empty, sentence: empty, note: empty, rows: rows, restRows: [], days: [])
+    }
+
+    private static func bare(_ kind: WireSurfaceRowKind, tile: WireSurfaceTile, value: String, label: (String, String),
+                             spoken: (String, String)) throws -> WireSurfaceRow {
+        let empty = try RowsText(en: "", zh: ""), word = try RowsText(en: label.1, zh: label.0)
+        return try WireSurfaceRow(kind: kind, memberId: "", rowId: "", markDimmed: false, name: empty, plan: empty, label: word,
+                                  labelLong: word, value: RowsText(en: value, zh: value), unit: empty, detail: empty, mark: .none,
+                                  emphasis: .value, tile: tile, peak: false, spoken: RowsText(en: spoken.1, zh: spoken.0))
+    }
+
+    private static func row(_ reading: DockInstrumentReading) throws -> WireSurfaceRow {
+        let name = reading.alias ?? reading.name, left = reading.remainingPercent
+        let old = reading.dataState == .stale || reading.readoutDimmed
+        let tile: WireSurfaceTile = reading.dataState == .loading ? .reading
+            : reading.dataState == .unavailable || left == nil ? .unreadable
+            : old ? .kept : reading.atOverageLimit ? .paidUse : left == 0 ? .usedUp : .normal
+        let number = left.map { "\(Int((reading.clockShowsElapsed ? 100 - $0 : $0).rounded()))" } ?? "—"
+        let counts = tile == .normal || tile == .kept || tile == .paidUse, value = counts ? number : tile == .reading ? "" : "—"
+        let window: (String, String)
+        switch reading.selectedWindowPeriod {
+        case .week: window = ("周", "wk")
+        case .fiveHour: window = ("5时", "5h")
+        case .month: window = ("月", "mo")
+        case .day: window = ("日", "day")
+        case .other, nil: window = (reading.selectedWindowLabel ?? "", reading.selectedWindowLabel ?? "")
+        }
+        let word: (String, String)
+        switch tile {
+        case .reading: word = ("读取中", "Reading")
+        case .unreadable: word = ("读不到", "No data")
+        case .kept: word = ("旧", "old")
+        case .usedUp: word = ("恢复", "back")
+        case .paidUse: word = ("超额", "Overage")
+        default: word = window
+        }
+        let empty = try RowsText(en: "", zh: ""), label = try RowsText(en: word.1, zh: word.0)
+        let unit = try RowsText(en: counts ? "%" : "", zh: counts ? "%" : ""), said = value + (counts ? "%" : "")
+        let bar = tile == .unreadable || tile == .reading ? nil
+            : try WireSurfaceBar(lit: min(12, max(0, Int(((left ?? 0) / 100 * 12).rounded(.up)))), needle: reading.timeLeftFraction)
+        return try WireSurfaceRow(kind: .subscription, memberId: reading.subscriptionID, rowId: reading.subscriptionID,
+            vendorKey: reading.vendorResourceKey, markDimmed: tile == .reading || tile == .unreadable, name: RowsText(en: name, zh: name),
+            plan: empty, label: label, labelLong: label, value: RowsText(en: value, zh: value), unit: unit, detail: empty,
+            mark: tile == .unreadable ? .question : reading.widgetRunOutAt != nil && tile == .normal ? .inverted : .none,
+            emphasis: tile == .kept || tile == .unreadable || tile == .reading ? .none : .value, bar: bar, tile: tile,
+            needsUser: nil, spokenPlain: label.zh.isEmpty ? nil : RowsText(en: name + ", " + word.1, zh: name + "，" + word.0), peak: false,
+            spoken: RowsText(en: name + ", " + word.1 + " " + said, zh: name + "，" + word.0 + " " + said))
+    }
+}
+#endif

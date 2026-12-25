@@ -141,7 +141,7 @@ import ModelPlanWire
         for finish in Self.finishes {
             let desk = Desk(), clock = StripClock()
             try await withRows(rows, count: Tile.marked.count, wall: wall, appearance: finish.appearance, autoHide: true,
-                               clock: clock, desk: desk) { dock in
+                               clock: clock, finished: { try self.finished(Tile.marked, rows, back: "1.2") }, desk: desk) { dock in
                 XCTAssertEqual(dock.edgePresentation?.state, .sliver)
                 let frame = try XCTUnwrap(dock.edgePresentation?.paintedFrame)
                 let strip = try dock.prepareSliver(size: frame.size)
@@ -171,8 +171,7 @@ import ModelPlanWire
     }
     #endif
 
-    /// The widget's face with 1, 3 and 8 subscriptions: S, M and L, silver and black, en and zh-CN, at 2x. The engine of
-    /// these gives no return time. Then, black only, the used-up tile with the engine's time of a quota that returns in
+    /// The widget's face with 1, 3 and 8 subscriptions: S, M and L, silver and black, en and zh-CN, at 2x. Then, black only, the used-up tile with the engine's time of a quota that returns in
     /// 140 hours, and the same widget in a time-strip preview one hour on, where the engine counts from then.
     func testHostedDesignCapture2088WidgetFace() async throws {
         let out = try output()
@@ -183,7 +182,8 @@ import ModelPlanWire
                 for (sizeName, size) in Self.sizes {
                     for (locale, language) in Self.locales {
                         try await withRows(rows, count: tiles.count, wall: wall, appearance: finish.appearance, size: size,
-                                           language: language, desk: Desk()) { dock in
+                                           language: language, finished: { try self.finished(tiles, rows, back: "1.2") },
+                                           desk: Desk()) { dock in
                             // The pictures are evidence only when the widget holds the states they are taken for.
                             let readings = dock.dockView.presentedReadingsForChecks.values
                             if tiles.contains(.runsOut) {
@@ -202,18 +202,19 @@ import ModelPlanWire
         for (sizeName, size) in Self.sizes {
             for (locale, language) in Self.locales {
                 try await withRows(rows, count: Tile.three.count, wall: wall, appearance: .night, size: size,
-                                   language: language, returnTimeFor: ref, desk: Desk()) { dock in
-                    let time = language == .chinese ? "5.9天" : "in 5.9d"
+                                   language: language, finished: { try self.finished(Tile.three, rows, back: "5.9") },
+                                   previewed: { try self.finished(Tile.three, rows, back: "5.8") }, desk: Desk()) { dock in
+                    let time = language == .chinese ? "5.9天" : "5.9d"
                     // The app asks the engine after the rows arrive.
-                    for _ in 0..<500 where !help(ref, dock).contains(time) { try await Task.sleep(for: .milliseconds(10)) }
-                    XCTAssertTrue(help(ref, dock).contains(time), "The widget never showed the engine's return time")
+                    for _ in 0..<500 where !words(ref, dock).contains(time) { try await Task.sleep(for: .milliseconds(10)) }
+                    XCTAssertTrue(words(ref, dock).contains(time), "The widget never showed the engine's return time")
                     try write(try draw(dock.dockView, scale: 2),
                               to: out.appendingPathComponent("widget-face-engine140h-black-\(sizeName)-\(locale).png"))
                     dock.setTETapePreview(wall.addingTimeInterval(3600))
                     XCTAssertNotNil(dock.dockView.teTapeTimeForChecks, "No time-strip preview")
-                    let later = language == .chinese ? "5.8天" : "in 5.8d"
-                    for _ in 0..<500 where !help(ref, dock).contains(later) { try await Task.sleep(for: .milliseconds(10)) }
-                    XCTAssertTrue(help(ref, dock).contains(later), "The preview never showed the time from its instant")
+                    let later = language == .chinese ? "5.8天" : "5.8d"
+                    for _ in 0..<500 where !words(ref, dock).contains(later) { try await Task.sleep(for: .milliseconds(10)) }
+                    XCTAssertTrue(words(ref, dock).contains(later), "The preview never showed the time from its instant")
                     try write(try draw(dock.dockView, scale: 2),
                               to: out.appendingPathComponent("widget-face-preview-black-\(sizeName)-\(locale).png"))
                 }
@@ -221,10 +222,39 @@ import ModelPlanWire
         }
     }
 
-    /// What the widget says of one subscription.
-    private func help(_ id: String, _ dock: StaticDockPreviewHost) -> String {
-        (dock.dockView.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
-            .first { $0.accessibilityIdentifier() == "dock.subscription." + id }?.accessibilityHelp() ?? ""
+    /// The words of one subscription's tile.
+    private func words(_ id: String, _ dock: StaticDockPreviewHost) -> [String] { dock.dockView.teTileWordsForChecks(id) ?? [] }
+
+    /// The engine's finished tiles for these rows (`cli/internal/surfaces` states them in the app). `back` is the return
+    /// time of the used-up one, in days.
+    private func finished(_ tiles: [Tile], _ rows: WireRowsSnapshot, back: String) throws -> WireSurfaces {
+        let vendors = Dictionary(rows.projection.rows.flatMap { row in
+            row.accounts.compactMap { account in account.subscriptionRef.map { ($0, row.vendorKey) } }
+        }, uniquingKeysWith: { first, _ in first })
+        let twins = tiles.firstIndex(of: .secondPlan)
+        return try engineWidget(tiles.enumerated().compactMap { index, tile in
+            let ref = String(format: "%016x", index + 1), vendor = vendors[ref] ?? nil, name = "tile \(index + 1)"
+            let plan = tile == .secondPlan ? ("Max", "Max") : index + 1 == twins ? ("Pro", "Pro") : ("", "")
+            func quota(_ left: Int, _ word: (String, String), _ days: (String, String), _ mark: WireSurfaceMark = .none) throws -> WireSurfaceRow {
+                try engineTile(ref, .normal, vendor: vendor, plan: plan, label: word, value: ("\(left)", "\(left)"), unit: ("%", "%"),
+                               reset: days, mark: mark, lit: Int((Double(left) / 100 * 12).rounded(.up)), spoken: (name, name))
+            }
+            switch tile {
+            case .normal: return try quota(58, ("周", "wk"), ("5天后", "in 5d"))
+            case .secondPlan: return try quota(82, ("周", "wk"), ("6天后", "in 6d"))
+            case .runsOut: return try quota(34, ("周", "wk"), ("5天后", "in 5d"), .inverted)
+            case .monthly: return try quota(47, ("月", "mo"), ("13天后", "in 13d"))
+            case .usedUp: return try engineTile(ref, .usedUp, vendor: vendor, plan: plan, label: ("恢复", "back"), value: (back, back),
+                                                unit: ("天", "d"), lit: 0, spoken: (name, name))
+            case .stale: return try engineTile(ref, .kept, vendor: vendor, plan: plan, label: ("旧", "old"), value: ("53", "53"),
+                                               unit: ("%", "%"), lit: 7, spoken: (name, name))
+            case .reading: return try engineTile(ref, .reading, vendor: vendor, label: ("读取中", "Reading"), value: ("", ""),
+                                                 spoken: (name, name))
+            case .signedOut: return try engineTile(ref, .unreadable, vendor: vendor, label: ("读不到", "No data"), value: ("—", "—"),
+                                                   mark: .question, needsUser: true, spoken: (name, name))
+            case .unreadable: return nil
+            }
+        })
     }
 
     private func output() throws -> URL {
@@ -272,10 +302,12 @@ import ModelPlanWire
     }
 
     /// The app with these rows on the right edge, through its normal entry. `body` runs once the widget holds `count`
-    /// readings. `returnTimeFor` names the used-up account whose return time the engine gives.
+    /// readings. `finished` are the engine's tiles, `previewed` those of a time-strip preview; without them plain tiles
+    /// stand for the readings.
     private func withRows(_ rows: WireRowsSnapshot, count: Int, wall: Date, appearance: SettingsTheme,
                           size: SettingsSize = .medium, language: SettingsLanguage = .english, autoHide: Bool = false,
-                          clock: StripClock? = nil, returnTimeFor: String? = nil, desk: Desk,
+                          clock: StripClock? = nil, finished: (() throws -> WireSurfaces)? = nil,
+                          previewed: (() throws -> WireSurfaces)? = nil, desk: Desk,
                           _ body: @MainActor (StaticDockPreviewHost) async throws -> Void) async throws {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("design-widget-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: profile) }
@@ -285,13 +317,12 @@ import ModelPlanWire
             p.te.appearance = appearance; p.showPercentages = true
             for _ in 0..<16 { p.onboarding.next() }
         }
+        let tiles = try finished?(), later = try previewed?()
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
             dockEnvironment: { desk.environment }, deadlineNow: { wall },
             makeClient: { _, store in
-                let engine = WP15Engine(store: store, rows: rows)
-                guard let returnTimeFor else { return engine }
-                return ReturnTimeEngine(engine: engine, store: store, ref: returnTimeFor)
+                WP15Engine(store: store, rows: rows, finished: tiles, previewed: later.map { later in { _ in later } })
             }, activateSettings: {})
         #if DEBUG
         if let clock {
@@ -305,6 +336,13 @@ import ModelPlanWire
         }
         let shown = dock.dockView.presentedReadingsForChecks.count
         var failure: Error?
+        if let tiles {
+            let expected = tiles.widget.rows.map { language == .chinese ? $0.spoken.zh : $0.spoken.en }
+            for _ in 0..<1000 where dock.dockView.teTilesForChecks.map(\.spoken) != expected {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(dock.dockView.teTilesForChecks.map(\.spoken), expected, "the engine's tiles")
+        }
         if shown != count {
             XCTFail("The widget drew \(shown) of \(count) subscriptions")
         } else {
@@ -477,61 +515,4 @@ import ModelPlanWire
         CGImageDestinationAddImage(writer, image, nil)
         XCTAssertTrue(CGImageDestinationFinalize(writer), "Could not write \(file.lastPathComponent)")
     }
-}
-
-/// The WP-15 engine, which here also answers `surfaces/query` with the widget form of one used-up account whose quota
-/// returns in 140 hours: 5.9 days, as the engine rounds it up, and 5.8 from a previewed instant one hour on. Everything
-/// else is the WP-15 engine's.
-private actor ReturnTimeEngine: EngineClient {
-    let engine: WP15Engine, store: EngineStore, ref: String
-    private var surfaceQueries = 0
-    init(engine: WP15Engine, store: EngineStore, ref: String) {
-        self.engine = engine; self.store = store; self.ref = ref
-    }
-    nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { engine.isCurrent(context) }
-    func surfaces(_ query: WireSurfacesQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion {
-        let context = engine.context
-        let empty = try RowsText(en: "", zh: ""), back = try RowsText(en: "back", zh: "恢复")
-        let days = try RowsText(en: "d", zh: "天")
-        // A preview's query names its instant. Read and written as JSON, so this file also builds without the field.
-        let at = (try JSONSerialization.jsonObject(with: JSONEncoder().encode(query)) as? [String: Any])?["at"] as? String
-        let value = at == nil ? "5.9" : "5.8"
-        let row = try WireSurfaceRow(kind: .subscription, memberId: ref, rowId: ref, markDimmed: true,
-            name: empty, plan: empty, label: back, labelLong: back, value: RowsText(en: value, zh: value),
-            unit: days, detail: empty, mark: .none, emphasis: .value,
-            bar: WireSurfaceBar(lit: 0), peak: false, spoken: back)
-        let widget = try WireSurface(state: .ready, title: empty, range: empty, sentence: empty, note: empty,
-                                     rows: [row], restRows: [], days: [])
-        surfaceQueries += 1
-        let id = WireRequestID.string("capture-surfaces-\(surfaceQueries)")
-        var data = try WireSurfaces(glance: widget, widget: widget)
-        if let at, var object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(data)) as? [String: Any] {
-            object["at"] = at
-            data = try WireDecoder.decode(WireSurfaces.self, from: JSONSerialization.data(withJSONObject: object))
-        }
-        let reply = try EngineReply(envelope: .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,
-            consentGeneration: 1, data: data), delivery: context)
-        await store.consume(.response(requestID: id, .surfaces(reply)))
-        return .init(requestID: id)
-    }
-    func start() async throws -> EngineDeliveryContext { try await engine.start() }
-    func retry() async throws -> EngineDeliveryContext { try await engine.retry() }
-    func stop() async { await engine.stop() }
-    func subscribeRows(timeout: Duration?) async throws -> EngineRequestCompletion { try await engine.subscribeRows(timeout: timeout) }
-    func consent(timeout: Duration?) async throws -> EngineRequestCompletion { try await engine.consent(timeout: timeout) }
-    func grant(_ request: WireConsentGrantParams, userAction: EngineUserAction?, timeout: Duration?) async throws -> EngineRequestCompletion {
-        try await engine.grant(request, userAction: userAction, timeout: timeout)
-    }
-    func refresh(_ request: WireRefreshRequestParams, timeout: Duration?) async throws -> EngineRequestCompletion {
-        try await engine.refresh(request, timeout: timeout)
-    }
-    func history(_ request: WireHistoryQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion {
-        try await engine.history(request, timeout: timeout)
-    }
-    func cockpit(timeout: Duration?) async throws -> EngineRequestCompletion { try await engine.cockpit(timeout: timeout) }
-    func publication(timeout: Duration?) async throws -> EngineRequestCompletion { try await engine.publication(timeout: timeout) }
-    func pluginInstall(_ request: WirePluginInstallParams, timeout: Duration?) async throws -> EngineRequestCompletion {
-        try await engine.pluginInstall(request, timeout: timeout)
-    }
-    func diagnostics(timeout: Duration?) async throws -> EngineRequestCompletion { try await engine.diagnostics(timeout: timeout) }
 }

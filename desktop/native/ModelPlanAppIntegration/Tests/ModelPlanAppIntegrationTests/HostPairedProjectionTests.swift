@@ -474,8 +474,9 @@ actor EntrySyntheticClient: EngineClient {
             invalidRowCount: rows.projection.invalidRowCount))
     }
 
-    /// #3143: the peaks of a cockpit reply reach the widget's bar and the hover card through the normal entry (store,
-    /// provider, paired projection, adapter, host). The rows after the reply are unchanged, so only the peak differs.
+    /// #3143: the peaks of a cockpit reply reach the hover card through the normal entry (store, provider, paired projection,
+    /// adapter, host). The rows after the reply are unchanged, so only the peak differs. The hatch of the tile comes with the
+    /// engine's own row (#3272).
     func testNormalEntryKeepsPublishedPeaksOnTheWidgetAndItsCard() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("paired-peaks-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -499,30 +500,27 @@ actor EntrySyntheticClient: EngineClient {
             try XCTUnwrap(dock.cardContent(for: id, at: wall)).rows.first { $0.id == "te.peak" }?.value
         }
         XCTAssertFalse(try row().hasPeakRules, "no published peak, no rules")
-        XCTAssertEqual(dock.dockView.tePeakIDsForChecks, [])
         XCTAssertNil(try peakLine())
 
         let from = wall.addingTimeInterval(-3600), to = wall.addingTimeInterval(7200)
         try await deliver("confirmed", from: from, to: to, sequence: 8)
         XCTAssertEqual(try row().peaks, [DockPeakWindow(from: from, to: to)])
         XCTAssertTrue(try row().hasPeakRules)
-        XCTAssertEqual(dock.dockView.tePeakIDsForChecks, [id], "the bar is hatched during the peak")
         XCTAssertEqual(try peakLine(), TEWidgetCardWords.peakNow(until: to, chinese: false))
 
         // An unconfirmed window keeps the plan's rules but is never drawn as a peak.
         try await deliver("tentative", from: from, to: to, sequence: 9)
         XCTAssertEqual(try row().peaks, [DockPeakWindow(from: from, to: to, tentative: true)])
         XCTAssertTrue(try row().hasPeakRules)
-        XCTAssertEqual(dock.dockView.tePeakIDsForChecks, [], "the hatch leaves with the peak")
         XCTAssertNil(try peakLine())
     }
 
-    /// `tile-peak` of the state table: a running peak at 34 % left hatches the eight empty cells of the bar and nothing
+    /// `tile-peak` of the state table: a running peak at 33 % left (four lit cells) hatches the eight empty cells of the bar and nothing
     /// else, through the normal entry at S, M and L in both finishes. The same tile before the peak is the comparison.
     func testNormalEntryHatchesOnlyTheEmptyCellsDuringAPeak() async throws {
         let wall = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z"))
         func rows(_ sequence: Int) throws -> WireRowsSnapshot {
-            try Self.rows(weekly: 34, sequence: sequence, weeklyDeadline: "2026-12-06T00:00:00Z", includeSession: false,
+            try Self.rows(weekly: 33, sequence: sequence, weeklyDeadline: "2026-12-06T00:00:00Z", includeSession: false,
                           weeklyObservedAt: "2026-12-01T23:59:00Z")
         }
         let id = "aaaaaaaaaaaaaaaa", scale = 4
@@ -544,21 +542,26 @@ actor EntrySyntheticClient: EngineClient {
                 addTeardownBlock { @MainActor in await app.composition.stop() }
                 await app.prepare(); app.allowDockPresentation(); await app.composition.start()
                 let view = app.composition.dock.dockView
-                XCTAssertEqual(view.presentedReadingsForChecks[id]?.remainingPercent, 34, name)
-                XCTAssertFalse(view.teDrawsFinishedTilesForChecks, name)
-                XCTAssertEqual(view.tePeakIDsForChecks, [], name)
+                XCTAssertEqual(view.presentedReadingsForChecks[id]?.remainingPercent, 33, name)
+                XCTAssertEqual(view.teTilesForChecks.first?.cells, 4, name)
                 let before = try Self.pixels(view, scale: scale)
+                // The same rows as the engine states them during the peak.
+                app.composition.dock.teStatedRowsForChecks = { surface, readings in
+                    TEWidgetRowsForChecks.standIn(surface, readings).flatMap { stated in
+                        try? editedTEWidget(stated) { rows in for index in rows.indices { rows[index]["peak"] = true } }
+                    }
+                }
                 try await deliverPeak("confirmed", from: wall.addingTimeInterval(-3600), to: wall.addingTimeInterval(7200),
                                       then: rows(8), to: app)
-                XCTAssertEqual(view.tePeakIDsForChecks, [id], name)
                 let after = try Self.pixels(view, scale: scale)
                 XCTAssertEqual(before.width, after.width, name)
                 XCTAssertEqual(before.bytes.count, after.bytes.count, name)
                 guard before.bytes.count == after.bytes.count else { return }
 
                 let tile = try XCTUnwrap(TEWidgetLayout(side: side, count: 1).tiles.first)
-                let step = (side - 8) / 12, top = tile.maxY - (side > 56 ? 12 : 7)
-                let cells = (0..<12).map { CGRect(x: tile.minX + 4 + step * CGFloat($0), y: top, width: step - 1, height: 3) }
+                let place = TEWidgetTileLayout.of(side: side), bar = place.bar.offsetBy(dx: tile.minX, dy: tile.minY)
+                let step = (bar.width + place.barGap) / 12
+                let cells = (0..<12).map { CGRect(x: bar.minX + step * CGFloat($0), y: bar.minY, width: step - place.barGap, height: bar.height) }
                 var hatched = Set<Int>(), stray = 0
                 for y in 0..<(before.bytes.count / 4 / before.width) {
                     for x in 0..<before.width {

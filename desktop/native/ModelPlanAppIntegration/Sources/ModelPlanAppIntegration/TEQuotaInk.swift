@@ -4,7 +4,7 @@ import CoreText
 import ModelPlanTEShell
 import ModelPlanWire
 
-/// The ink of one drawing of the native Glance or of a tile of the medium widget: text, marks, bars and lamps in top-left points. It decides no content.
+/// The ink of one drawing of the native Glance or of a tile of the widget: text, marks, bars and lamps in top-left points. It decides no content.
 /// Use it with a flipped graphics context, and once per drawing: `lines` lists the text it drew.
 @MainActor final class TEQuotaInk {
     /// One piece of text as drawn. `cut` means that an ellipsis stands for a part of it.
@@ -88,10 +88,11 @@ import ModelPlanWire
 
     // MARK: Marks
 
-    /// "!" and "?": dark on a light plate, ten wide, its foot two under the baseline.
-    func badge(_ sign: String, x: CGFloat, baseline: CGFloat) {
-        fill(CGRect(x: x, y: baseline - 10, width: 10, height: 12), Self.light)
-        text(sign, x: x, baseline: baseline, width: 10, size: 11, color: .black, bold: true, align: .center)
+    /// "!" and "?": dark on a light plate, ten wide unless told otherwise, its foot `drop` under the baseline.
+    func badge(_ sign: String, x: CGFloat, baseline: CGFloat, plate: CGSize = CGSize(width: 10, height: 12), drop: CGFloat = 2,
+               size: CGFloat = 11) {
+        fill(CGRect(x: x, y: baseline + drop - plate.height, width: plate.width, height: plate.height), Self.light)
+        text(sign, x: x, baseline: baseline, width: plate.width, size: size, color: .black, bold: true, align: .center)
     }
 
     /// The subscription's white mark, else the same monogram the card shows, at the size of its visible drawing.
@@ -183,11 +184,11 @@ import ModelPlanWire
         return text(value, x: x, baseline: baseline, width: room, size: size, color: color, bold: bold, align: align, kern: kern)
     }
 
-    /// Twelve segments one point apart. The pace tick crosses them, 1.5 pt above and below, in their ink and with a dark
+    /// Twelve segments `gap` apart. The pace tick crosses them, 1.5 pt above and below, in their ink and with a dark
     /// gap on each side. `fill` is the opacity of each lit segment while the bar fills after a reset. During a peak the
     /// unlit segments are hatched.
-    func tileBar(lit: Int, needle: Double?, fill levels: [Double]? = nil, peak: Bool = false, in rect: CGRect, ink: NSColor) {
-        let gap: CGFloat = 1
+    func tileBar(lit: Int, needle: Double?, fill levels: [Double]? = nil, peak: Bool = false, in rect: CGRect, gap: CGFloat = 1,
+                 ink: NSColor) {
         let cell = (rect.width - 11 * gap) / 12
         for index in 0..<12 {
             let segment = CGRect(x: rect.minX + CGFloat(index) * (cell + gap), y: rect.minY, width: cell, height: rect.height)

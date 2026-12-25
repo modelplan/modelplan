@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Issue #3051: pictures of the TE widget and hover-card states that no other capture scenario shows: the engine's return
 // time (with two plans of one provider), a kept reading, the empty widget and the card, in both finishes and both
-// languages. The engine's rows are synthetic, built from the checked-in wire capture and the public provider list.
+// languages. The engine's rows and the finished tiles (#3272) are synthetic, built from the checked-in wire capture and the public provider list.
 // states.json names the rows of desktop/tests/shared/states/widget.json that each scene is for, with their words.
 // Headless: no window. The capture is skipped unless the design-captures workflow sets the output directory; a second test
 // runs everywhere and checks the list of pictures and the synthetic rows. It lives with the tests so that the hosted
@@ -62,7 +62,7 @@ import ModelPlanWire
             switch scene.rows {
             case .subs(let subs):
                 XCTAssertEqual(try snapshot(subs).projection.rows.count, subs.count, scene.name)
-                _ = try returnTimes(subs)
+                _ = try tiles(subs, peak: scene.peak)
             case .unreadRow(let consent, let code):
                 XCTAssertEqual(try unreadSnapshot(consent: consent, code: code).projection.rows.count, 1, scene.name)
             case .none, .silent:
@@ -182,8 +182,8 @@ import ModelPlanWire
     private struct WidgetScene {
         let name: String
         var rows: Rows
-        /// What the widget must draw when it has no subscription.
-        var empty: TEWidgetEmpty? = nil
+        /// The engine scene whose one tile a widget without subscriptions draws; "" is the shipped tile without an answer.
+        var empty: String? = nil
         /// The widget has a card that says why it is empty.
         var emptyCard = false
         var paused = false
@@ -235,17 +235,17 @@ import ModelPlanWire
             ])),
             // #3143: a confirmed peak hatches the empty cells of the bar.
             WidgetScene(name: "peak", rows: .subs([Sub(provider: "zai", windows: [week(34)])]), peak: true),
-            WidgetScene(name: "empty-none", rows: .none, empty: .noSubscriptions, emptyCard: true),
-            WidgetScene(name: "empty-reading", rows: .silent, empty: .reading, emptyCard: true),
+            WidgetScene(name: "empty-none", rows: .none, empty: "empty", emptyCard: true),
+            WidgetScene(name: "empty-reading", rows: .silent, empty: "", emptyCard: true),
             WidgetScene(name: "empty-permission", rows: .unreadRow(consent: "unset", code: "consent_required"),
-                        empty: .held, emptyCard: true),
+                        empty: "waiting", emptyCard: true),
             WidgetScene(name: "empty-cannot-read", rows: .unreadRow(consent: "implicit", code: "not_signed_in"),
-                        empty: .held, emptyCard: true),
+                        empty: "causes", emptyCard: true),
             WidgetScene(name: "empty-no-reading-yet", rows: .unreadRow(consent: "implicit", code: "no_usage_windows"),
-                        empty: .held, emptyCard: true),
-            WidgetScene(name: "empty-paused", rows: .none, empty: .held, emptyCard: true, paused: true),
+                        empty: "nothing_to_show", emptyCard: true),
+            WidgetScene(name: "empty-paused", rows: .none, empty: "", emptyCard: true, paused: true),
             WidgetScene(name: "empty-all-hidden", rows: .subs([Sub(provider: "claude", windows: [week(62)])]),
-                        empty: .held, hidden: true),
+                        empty: "all_hidden", hidden: true),
         ]
     }
 
@@ -301,7 +301,12 @@ import ModelPlanWire
         case .unreadRow(let consent, let code): subs = []; rows = try unreadSnapshot(consent: consent, code: code)
         case .none, .silent: subs = []; rows = try snapshot([])
         }
-        let finished = try returnTimes(subs)
+        let finished: WireSurfaces?
+        switch scene.empty {
+        case nil: finished = try tiles(subs, peak: scene.peak)
+        case ""?: finished = nil
+        case let name?: finished = try engineWidget(teWidgetScene(name).rows)
+        }
         let silent: Bool
         if case .silent = scene.rows { silent = true } else { silent = false }
         let now = wall
@@ -328,25 +333,14 @@ import ModelPlanWire
                 dock.pauseForLifecycle()
                 app.allowDockPresentation()
             }
-            if let empty = scene.empty {
-                for _ in 0..<500 where dock.dockView.teEmptyForChecks != empty { try await Task.sleep(for: .milliseconds(10)) }
-                XCTAssertEqual(dock.dockView.teEmptyForChecks, empty, scene.name)
-            } else {
-                // The return times are asked for after the rows arrive: a used-up tile writes one as its number, a tile in
-                // paid use as a line under its number.
-                func writesTime(_ index: Int) -> Bool {
-                    let paidUse = subs[index].windows.contains { $0.full }
-                    return paidUse ? dock.dockView.tePaidUseLineForChecks(Self.ref(index)) != nil
-                        : dock.dockView.teReturnTextForChecks(Self.ref(index)) != nil
-                }
-                let timed = subs.indices.filter { subs[$0].back != nil }
-                for _ in 0..<500 where dock.dockView.presentedReadingsForChecks.count != subs.count
-                    || !timed.allSatisfy({ writesTime($0) }) {
-                    try await Task.sleep(for: .milliseconds(10))
-                }
-                XCTAssertEqual(dock.dockView.presentedReadingsForChecks.count, subs.count, scene.name)
-                XCTAssertTrue(timed.allSatisfy { writesTime($0) }, "\(scene.name): a return time is missing")
+            // The tiles are asked for after the rows arrive.
+            let expected = (finished ?? WireOfflineSurfaces.loading).widget.rows.map { language == .chinese ? $0.spoken.zh : $0.spoken.en }
+            func ready() -> Bool {
+                dock.dockView.teTilesForChecks.map(\.spoken) == expected
+                    && (scene.empty != nil || dock.dockView.presentedReadingsForChecks.count == subs.count)
             }
+            for _ in 0..<500 where !ready() { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertTrue(ready(), "\(scene.name): \(dock.dockView.teTilesForChecks.map(\.spoken))")
             if scene.peak { try await deliverPeak(subs, to: app) }
             try await body(app)
         } catch { failure = error }
@@ -355,8 +349,8 @@ import ModelPlanWire
         if let failure { throw failure }
     }
 
-    /// The engine's cockpit reply with a confirmed peak of the first subscription, then the same rows once more: the
-    /// widget draws a peak with the next rows.
+    /// The engine's cockpit reply with a confirmed peak of the first subscription, then the same rows once more: the card
+    /// names a peak with the next rows. The tile's hatch is in the engine's row.
     private func deliverPeak(_ subs: [Sub], to app: EngineDockMenuApplication) async throws {
         let store = app.composition.store, stamp = ISO8601DateFormatter()
         let delivery = try XCTUnwrap(store.snapshot.delivery)
@@ -375,27 +369,41 @@ import ModelPlanWire
             envelope: .init(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
                 consentGeneration: delivery.floor.generation, data: rows), delivery: delivery),
             invalidRowCount: rows.projection.invalidRowCount))
-        XCTAssertEqual(app.composition.dock.dockView.tePeakIDsForChecks, [Self.ref(0)], "the peak is not drawn")
     }
 
-    /// The engine's widget form for the subscriptions that have a return time: a used-up one is a dimmed mark over a bar,
-    /// one in paid use keeps its number and carries the time as its detail.
-    private func returnTimes(_ subs: [Sub]) throws -> WireSurfaces? {
-        let empty = try RowsText(en: "", zh: ""), back = try RowsText(en: "back", zh: "恢复")
-        let replies = try subs.enumerated().compactMap { index, sub -> WireSurfaceRow? in
-            guard let time = sub.back else { return nil }
-            let paidUse = sub.windows.contains { $0.full }
-            return try WireSurfaceRow(kind: .subscription, memberId: Self.ref(index), rowId: Self.ref(index),
-                markDimmed: !paidUse, name: empty, plan: empty, label: back, labelLong: back,
-                value: RowsText(en: paidUse ? "0" : time.value, zh: paidUse ? "0" : time.value),
-                unit: paidUse ? RowsText(en: "%", zh: "%") : RowsText(en: time.en, zh: time.zh),
-                detail: paidUse ? RowsText(en: time.en, zh: time.zh) : empty,
-                mark: .none, emphasis: .value, bar: WireSurfaceBar(lit: 0), peak: false, spoken: back)
-        }
-        guard !replies.isEmpty else { return nil }
-        let widget = try WireSurface(state: .ready, title: empty, range: empty, sentence: empty, note: empty,
-                                     rows: replies, restRows: [], days: [])
-        return try WireSurfaces(glance: widget, widget: widget)
+    /// The engine's finished tiles for these subscriptions, one each (`cli/internal/surfaces` states them in the app).
+    private func tiles(_ subs: [Sub], peak: Bool) throws -> WireSurfaces {
+        let providers = try XCTUnwrap(json("desktop/tests/cockpit/fidelity/provider-surfaces.json") as? [[String: Any]])
+        return try engineWidget(subs.enumerated().map { index, sub in
+            let provider = try XCTUnwrap(providers.first { $0["id"] as? String == sub.provider }, sub.provider)
+            let vendor = provider["vendorKey"] as? String, name = "\(sub.provider) \(index + 1)"
+            let twin = subs.filter { $0.provider == sub.provider }.count > 1, plan = twin ? (sub.plan, sub.plan) : ("", "")
+            let window = sub.windows.first, left = window?.left ?? 0
+            let word = window?.role == "session" ? ("5时", "5h") : window?.role == "monthly" ? ("月", "mo") : ("周", "wk")
+            if let balance = sub.balance {
+                let amount = String(format: "¥%.2f", balance)
+                return try engineTile(Self.ref(index), .amount, vendor: vendor, plan: plan, label: ("余额", "Balance"),
+                                      value: (amount, amount), spoken: (name, name))
+            }
+            if window?.full == true, let back = sub.back {
+                return try engineTile(Self.ref(index), .paidUse, vendor: vendor, plan: plan, label: ("超额", "Overage"), value: ("0", "0"),
+                                      unit: ("%", "%"), reset: (back.zh + "后恢复", "in " + back.en), spoken: (name, name))
+            }
+            let kept = sub.value == "retained"
+            if left == 0, !kept {
+                return try engineTile(Self.ref(index), .usedUp, vendor: vendor, plan: plan, label: ("恢复", "back"),
+                                      value: (sub.back?.value ?? "—", sub.back?.value ?? "—"), unit: (sub.back?.zh ?? "", sub.back?.en ?? ""),
+                                      lit: 0, spoken: (name, name))
+            }
+            let act = sub.failure == "login_expired", hours = window?.resetHours
+            let days = hours.map { $0 < 24 ? ("\(Int($0.rounded(.up)))时后", "in \(Int($0.rounded(.up)))h")
+                : ("\(Int(($0 / 24).rounded(.up)))天后", "in \(Int(($0 / 24).rounded(.up)))d") }
+            return try engineTile(Self.ref(index), kept ? .kept : .normal, vendor: vendor, plan: plan, label: kept ? ("旧", "old") : word,
+                                  value: (String(left), String(left)), unit: ("%", "%"), reset: kept ? nil : days,
+                                  mark: act ? .question : sub.runOutHours != nil ? .inverted : .none,
+                                  lit: Int((Double(left) / 100 * 12).rounded(.up)), needsUser: act ? true : nil,
+                                  peak: peak && index == 0, spoken: (name, name))
+        })
     }
 
     // MARK: - Synthetic rows

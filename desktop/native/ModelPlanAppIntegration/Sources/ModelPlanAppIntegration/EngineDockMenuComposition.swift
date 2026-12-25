@@ -28,19 +28,14 @@ public struct EngineMenuRefreshResult {
     private let adapter: EngineDockContentProvider
     /// D466: the content provider that owns the shared news clock (the cockpit's news bridge asks it).
     var contentProvider: EngineDockContentProvider { adapter }
-    /// The rows of the native Glance and widget. It asks only while a face wants them: the medium widget does (#2971).
+    /// The rows of the native Glance and widget. It asks only while a face wants them: the widget does at every size (#3272).
     private(set) lazy var teSurfaces = TEEngineSurfaces(store: store, client: client,
         seen: { [weak self] in self?.seenSubscriptions?.ids }, now: { [clock] in clock.now() })
-    /// The rows for the widget; nil while the engine has not answered, cannot answer or may not be shown.
-    private var teWidgetSurface: WireSurface? {
-        let widget = teSurfaces.display.surfaces.widget
-        return widget.rows.contains { !$0.memberId.isEmpty || $0.kind == .add } ? widget : nil
-    }
     private var teWidgetKey: Data?
     private static let teWidgetKeyEncoder: JSONEncoder = { let e = JSONEncoder(); e.outputFormatting = .sortedKeys; return e }()
-    /// Repaints the widget when its rows changed. An engine without the query changes nothing, so it costs no pass.
+    /// Repaints the widget when its rows changed. An answer that changes nothing costs no pass.
     private func teSurfacesChanged() {
-        let key = teWidgetSurface.flatMap { try? Self.teWidgetKeyEncoder.encode($0) }
+        let key = try? Self.teWidgetKeyEncoder.encode(teSurfaces.widget)
         guard key != teWidgetKey else { return }
         teWidgetKey = key
         // Between a withdrawal and the next install, and while suspended, the next install reads the rows.
@@ -229,7 +224,6 @@ public struct EngineMenuRefreshResult {
         get { clock.now }
         set { clock.now = newValue }
     }
-    private var returnTimeFeed: TEWidgetReturnTimeFeed?
     private var resetNotifier:EngineResetNotifier?
     private(set) var desktopNotifier: EngineDesktopNotifier?
     private var desktopNoticeAttachment: UUID?
@@ -248,8 +242,7 @@ public struct EngineMenuRefreshResult {
         setLanguage(value.snapshot.preferences.language.rawValue)
         let preferences = value.snapshot.preferences
         teSurfaces.configure(preferences)
-        teSurfaces.setWidget(wanted: preferences.showDock && preferences.size == .medium && preferences.showPercentages)
-        returnTimeFeed?.configure(value.snapshot.preferences)
+        teSurfaces.setWidget(wanted: preferences.showDock)
         dock.apply(value)
         desktopNotifier?.update(value.snapshot.preferences)
         settingsDidChange?(value)
@@ -302,16 +295,12 @@ public struct EngineMenuRefreshResult {
         }
         dock.newsClock = adapter.newsClock
         _ = pairedProjection
-        let returnTimeFeed = TEWidgetReturnTimeFeed(store: store, client: client) { [weak self] in
-            // Only an admitted face is redrawn: between a withdrawal and the next install, the install reads the values.
-            guard let self, self.admittedCache.isAdmissible(at: self.deadlineWall()) else { return }
-            self.dock.refreshDockContent()
+        dock.teSurface = { [weak self] at in
+            guard let feed = self?.teSurfaces else { return WireOfflineSurfaces.loading.widget }
+            feed.preview(at: at)
+            return feed.widget
         }
-        self.returnTimeFeed = returnTimeFeed
-        dock.teReturnTimes = { [weak returnTimeFeed] in returnTimeFeed?.returnTimes ?? [:] }
-        dock.teSurface = { [weak self] in self?.teWidgetSurface }
         teSurfaces.onChange = { [weak self] in self?.teSurfacesChanged() }
-        dock.tePreviewReturnTimes = { [weak returnTimeFeed] at, members in returnTimeFeed?.preview(at: at, members: members) }
         // G3-136: the empty ring's one line comes from the same admitted rows as the menu.
         dock.emptyStationReason = { [weak self] in
             guard let self else { return nil }
@@ -630,5 +619,5 @@ public struct EngineMenuRefreshResult {
         desktopNoticeAttachment = nil
         desktopNotifier = nil
     }
-    public func stop() async { returnTimeFeed?.stop(); returnTimeFeed = nil; teSurfaces.stop(); finishHeldReading(); activityExpiryTask?.cancel(); activityExpiryTask = nil; resetNotifier?.stop(); stopDesktopNotices(); newsPresence?.stop(); newsPresence = nil; seenBinding?.stop(); seenBinding = nil; deadlineDriver.close(); dock.close(); await client.stop(); if let resetScratch { try? FileManager.default.removeItem(at:resetScratch) } }
+    public func stop() async { teSurfaces.stop(); finishHeldReading(); activityExpiryTask?.cancel(); activityExpiryTask = nil; resetNotifier?.stop(); stopDesktopNotices(); newsPresence?.stop(); newsPresence = nil; seenBinding?.stop(); seenBinding = nil; deadlineDriver.close(); dock.close(); await client.stop(); if let resetScratch { try? FileManager.default.removeItem(at:resetScratch) } }
 }

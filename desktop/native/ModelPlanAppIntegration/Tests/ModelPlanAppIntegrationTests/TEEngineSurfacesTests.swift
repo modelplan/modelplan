@@ -21,7 +21,8 @@ private actor FeedEngine: EngineClient {
     let store: EngineStore
     nonisolated let authority = FeedAuthority()
     private(set) var queries: [WireSurfacesQueryParams] = []
-    private var holds = false, fails = false, trailing = false
+    private var holds = false, trailing = false
+    private var failure: EngineClientError?
     private var nextChangeAt: String?
     private var gates: [Int: CheckedContinuation<Void, Never>] = [:]
     private var finished: Set<Int> = []
@@ -29,7 +30,7 @@ private actor FeedEngine: EngineClient {
     nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { authority.isCurrent(context) }
 
     func hold(_ value: Bool) { holds = value }
-    func fail(_ value: Bool) { fails = value }
+    func fail(_ error: EngineClientError?) { failure = error }
     /// Another accepted reply follows each page before its request completes.
     func trail(_ value: Bool) { trailing = value }
     func change(at stamp: String?) { nextChangeAt = stamp }
@@ -42,7 +43,7 @@ private actor FeedEngine: EngineClient {
         let number = queries.count, stamp = nextChangeAt
         defer { finished.insert(number) }
         guard let delivery = await store.snapshot.delivery else { throw EngineClientError.notReady }
-        if fails { throw EngineClientError.localBusy }
+        if let failure { throw failure }
         if holds { await withCheckedContinuation { gates[number] = $0 } }
         let id = WireRequestID.string("page-\(number)")
         let page = try TEEngineSurfacesTests.page("page \(number)", nextChangeAt: stamp)
@@ -90,6 +91,9 @@ private actor FeedTimer {
         var glance = try XCTUnwrap(root["glance"] as? [String: Any])
         glance["title"] = ["en": title, "zh": title]
         root["glance"] = glance
+        var widget = try XCTUnwrap(root["widget"] as? [String: Any])
+        widget["title"] = glance["title"]
+        root["widget"] = widget
         if let nextChangeAt { root["nextChangeAt"] = nextChangeAt } else { root.removeValue(forKey: "nextChangeAt") }
         return try WireDecoder.decode(WireSurfaces.self, from: JSONSerialization.data(withJSONObject: root))
     }
@@ -212,7 +216,8 @@ private actor FeedTimer {
         XCTAssertEqual(slots, [8, 6], "the same room asks nothing")
     }
 
-    func testPreferenceChangeDropsTheRowsAndAsksWithTheNewOnes() async throws {
+    /// #3272: after a change of the subscriptions the last rows stay until the answer.
+    func testPreferenceChangeKeepsTheRowsAndAsksWithTheNewOnes() async throws {
         let (f, _) = try await shown()
         var next = SettingsPreferences()
         next.theme = .night
@@ -223,7 +228,7 @@ private actor FeedTimer {
         next.percentageMode = .used
         let changes = f.changes
         f.feed.configure(next)
-        XCTAssertNil(f.title, "a hidden subscription leaves at once")
+        XCTAssertEqual(f.title, "page 1", "the last rows stay until the answer")
         XCTAssertGreaterThan(f.changes, changes)
         try await until("the new preferences are answered") { f.title == "page 2" }
         let queries = await f.engine.queries
@@ -237,6 +242,69 @@ private actor FeedTimer {
     }
 
     // MARK: Stale replies
+
+    /// A hidden subscription is gone from the widget at once, before the answer, and so is a Glance that speaks of it.
+    func testAHiddenSubscriptionLeavesBeforeTheAnswer() async throws {
+        let (f, _) = try await shown()
+        let member = "0123456789abcdef"
+        XCTAssertEqual(f.feed.widget.rows.map(\.memberId), [member])
+        await f.engine.hold(true)
+        var next = SettingsPreferences()
+        next.subscriptions = .init(order: [], hiddenIDs: [member])
+        f.feed.configure(next)
+        XCTAssertFalse(f.feed.widget.rows.contains { $0.memberId == member })
+        XCTAssertFalse(f.feed.display.surfaces.glance.rows.contains { $0.memberId == member })
+        try await until("the answer is held") { await f.engine.isHeld(2) }
+        XCTAssertFalse(f.feed.widget.rows.contains { $0.memberId == member })
+        await f.engine.release(2)
+        try await until("the answer is taken") { await f.engine.isFinished(2) }
+    }
+
+    /// #3272: a preview asks for its instant. The present rows stay until the answer; the end of it shows them again.
+    func testAPreviewAsksForItsInstantAndEndsAtOnce() async throws {
+        let (f, _) = try await shown()
+        f.feed.setWidget(wanted: true)
+        let asked = await count(f)
+        await f.engine.hold(true)
+        f.feed.preview(at: Self.clock.addingTimeInterval(3600.4))
+        f.feed.preview(at: Self.clock.addingTimeInterval(3600.8))
+        XCTAssertEqual(f.feed.widget.title.en, "page 1", "the present picture stays")
+        try await until("the preview is asked") { await f.engine.isHeld(asked + 1) }
+        let query = await f.engine.queries.last
+        XCTAssertEqual(query?.at?.rawValue, "2026-12-24T13:00:00Z", "a whole second")
+        var questions = await count(f)
+        XCTAssertEqual(questions, asked + 1, "the same second is asked once")
+        let changes = f.changes
+        await f.engine.release(asked + 1)
+        try await until("the previewed rows are shown") { f.changes > changes && f.feed.widget.title.en == "page \(asked + 1)" }
+        XCTAssertEqual(f.title, "page 1", "the Glance shows now")
+
+        f.feed.preview(at: nil)
+        XCTAssertEqual(f.feed.widget.title.en, "page 1")
+        try await settle()
+        questions = await count(f)
+        XCTAssertEqual(questions, asked + 1, "the end of a preview asks nothing")
+
+        // A sleep clears a preview with everything else.
+        await f.engine.hold(false)
+        f.feed.preview(at: Self.clock.addingTimeInterval(60))
+        f.feed.setSuspended(true)
+        XCTAssertFalse(f.feed.widget.rows.contains { !$0.memberId.isEmpty })
+    }
+
+    /// A full request queue is no failure: the rows stay and are asked for again.
+    func testABusyClientKeepsTheRowsAndAsksAgain() async throws {
+        let (f, first) = try await shown()
+        await f.engine.fail(.localBusy)
+        try await rows(f, first, sequence: 1)
+        try await until("the feed waits") { await f.timer.isArmed() }
+        XCTAssertEqual(f.title, "page 1")
+        let waits = await f.timer.waits
+        XCTAssertEqual(waits, [.seconds(5)])
+        await f.engine.fail(nil)
+        await f.timer.fire()
+        try await until("the next answer is shown") { f.title == "page 3" }
+    }
 
     func testStaleReplyIsDropped() async throws {
         let (f, first) = try await shown()
@@ -263,10 +331,10 @@ private actor FeedTimer {
 
     func testFailureShowsUnreadableUntilTheNextAnswer() async throws {
         let (f, first) = try await shown()
-        await f.engine.fail(true)
+        await f.engine.fail(.protocolViolation)
         try await rows(f, first, sequence: 1)
         try await until("a failed request does not keep old rows") { f.state == .unreadable }
-        await f.engine.fail(false)
+        await f.engine.fail(nil)
         try await rows(f, first, sequence: 2)
         try await until("the next rows recover it") { f.title == "page 3" }
     }
