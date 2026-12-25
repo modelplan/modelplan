@@ -30,7 +30,6 @@ on:
     paths:
       - 'desktop/cockpit/**'
       - 'desktop/tests/cockpit/**'
-      - 'desktop/tests/shared/states/**'
       - 'desktop/official-visuals/**'
       - 'desktop/shared/te/params/**'
       - 'desktop/third-party/fonts/**'
