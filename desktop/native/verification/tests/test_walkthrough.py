@@ -222,55 +222,6 @@ class DragStripTests(unittest.TestCase):
             self.assertAlmostEqual((y - 120) / scale, 32)
 
 
-class TourLogTests(unittest.TestCase):
-    """D641: a walk that misses the tour invite must say which gate input was false, so the tour log is a walk artifact."""
-    def test_d641_walk_app_streams_the_tour_log_into_the_artifacts_and_stops_it(self):
-        streams = []
-
-        class Stream:
-            stopped = False
-            def terminate(self): self.stopped = True
-            def wait(self, timeout=None): return 0
-
-        class Host(FakeHost):
-            def stream_log(self, command, log):
-                streams.append((command, Stream()))
-                log.write("invite inputs: entry=true\n")
-                return streams[-1][1]
-
-        with tempfile.TemporaryDirectory() as out:
-            with mock.patch.object(w, "walk_app_logged", return_value=["ok"]):
-                self.assertEqual(w.walk_app(Host(), None, "exe", "cli", {}, Path(out)), ["ok"])
-            self.assertIn("invite inputs", (Path(out) / "tour.log").read_text(encoding="utf-8"))
-        command, stream = streams[0]
-        self.assertIn('subsystem == "org.modelplan.community" AND category == "tour"', command)
-        self.assertIn("debug", command)
-        self.assertTrue(stream.stopped)
-
-    def test_d641_a_host_that_cannot_stream_still_walks(self):
-        class Host(FakeHost):
-            def stream_log(self, command, log):
-                return None
-        with tempfile.TemporaryDirectory() as out:
-            with mock.patch.object(w, "walk_app_logged", return_value=["ok"]):
-                self.assertEqual(w.walk_app(Host(), None, "exe", "cli", {}, Path(out)), ["ok"])
-
-
-class TourInviteKeyTests(unittest.TestCase):
-    """D641: Esc is the invite's Skip tour key, so no step may press it between the first widget and the invite step."""
-    def test_d641_no_escape_key_between_first_run_done_and_the_invite_step(self):
-        steps = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
-        ids = [s["id"] for s in steps]
-        window = steps[ids.index("first-run-done") + 1:ids.index("tour-invite-skipped")]
-        self.assertIn("widget-found", [s["id"] for s in window])
-        for step in window:
-            keys = [a for a in step["actions"] if a.get("op") == "key"]
-            self.assertEqual(keys, [], step["id"])
-        invite = steps[ids.index("tour-invite-skipped")]
-        self.assertIn({"absent": "ax:tour.skipInvite"}, invite["checks"])
-        self.assertTrue(any(a.get("op") == "await" and a.get("target") == "ax:tour.skipInvite" for a in invite["actions"]))
-
-
 class FakeHost:
     def __init__(self, tree=None, windows=(), stats=None):
         self.tree, self.windows, self.calls, self.clock = tree or {}, list(windows), [], 0.0
@@ -540,8 +491,7 @@ class DogfoodSeed(unittest.TestCase):
 
                 host = TourHost()
                 journey = [step for step in d.select_steps(self.STEPS, self.SEED, language)
-                           if step["id"] == "cockpit-open" or step["id"].startswith("tour-")
-                           and step["id"] != "tour-invite-skipped"]
+                           if step["id"] == "cockpit-open" or step["id"].startswith("tour-")]
                 records = walker(host, Path(out), journey).walk_steps()
                 self.assertEqual([(r["step"], r["status"]) for r in records],
                                  [(step["id"], "pass") for step in journey], records)
@@ -1817,7 +1767,7 @@ class KeychainLeg(unittest.TestCase):
                 host = App(tree, windows=[{"id": 7, "onScreen": True, "bounds": window["frame"]}])
                 walk = walker(host, Path(out), [])
                 walk.seed = {"walk": {"readable": expected}}
-                checks = {c["check"]: c for c in w.walk_app_logged(host, walk, "app", "cli", {}, Path(out))}
+                checks = {c["check"]: c for c in w.walk_app(host, walk, "app", "cli", {}, Path(out))}
                 for name in ("readable-tiles", "restart-readings"):
                     self.assertEqual(checks[name]["status"], status, (name, checks[name]))
                     self.assertEqual(checks[name]["detail"].get("missing") or None, missing, name)

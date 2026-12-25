@@ -243,8 +243,6 @@ class Session:
         ui.op_awaitAbsent({"target": "ax:firstRun.done", "timeout": 20})
         ui.op_park({})
         try:
-            ui.op_await({"target": "ax:tour.skipInvite", "timeout": 20})
-            ui.op_press({"by": "id", "value": "tour.skipInvite"})
         except walk.WalkthroughError:
             pass  # A build without the invitation has nothing to skip.
         ui.op_park({})

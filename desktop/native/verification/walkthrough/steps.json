@@ -125,7 +125,7 @@
     {
       "id": "widget-found",
       "title": "Widget starts expanded after first run",
-      "expected": "A fresh install shows the Quota Gauges expanded after first run (D114, DOCK-3.1.1-02: auto-collapse is off by default), so the walk needs no Settings change and no Find Quota Gauges. Later steps still turn Auto-Collapse on and off and use Find Quota Gauges on purpose. No key is sent here: the tour invite (D641) can already be up, and Esc is its Skip tour key.",
+      "expected": "A fresh install shows the Quota Gauges expanded after first run (D114, DOCK-3.1.1-02: auto-collapse is off by default), so the walk needs no Settings change and no Find Quota Gauges. Later steps still turn Auto-Collapse on and off and use Find Quota Gauges on purpose.",
       "actions": [
         {
           "op": "park"
@@ -144,47 +144,6 @@
           "absent": "ax:settings.sidebar"
         }
       ]
-    },
-    {
-      "id": "tour-invite-skipped",
-      "title": "Tour invite skipped",
-      "expected": "After the first widget the tour asks once; Skip ends it for good, so the hint steps that follow are not held back.",
-      "requires": [
-        "widget-found"
-      ],
-      "actions": [
-        {
-          "op": "await",
-          "target": "ax:tour.skipInvite",
-          "timeout": 20
-        },
-        {
-          "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 0.5
-        },
-        {
-          "op": "press",
-          "by": "id",
-          "value": "tour.skipInvite"
-        },
-        {
-          "op": "wait",
-          "seconds": 1
-        },
-        {
-          "op": "park"
-        }
-      ],
-      "shot": {},
-      "checks": [
-        {
-          "absent": "ax:tour.skipInvite"
-        }
-      ],
-      "requirement": "D641"
     },
     {
       "id": "widget-rest",

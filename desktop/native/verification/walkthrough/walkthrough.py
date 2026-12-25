@@ -248,13 +248,6 @@ class Host:
         """Start another application with one ordinary window at `frame`; it runs until `stop_stream`."""
         return subprocess.Popen([self.helper_path, "cover", *map(str, frame)], stdout=subprocess.DEVNULL)
 
-    def stream_log(self, command, log):
-        """Start a background log reader; a host without the tool (or a refusal) just has no log."""
-        try:
-            return subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
-        except OSError:
-            return None
-
     @staticmethod
     def sleep(seconds):
         time.sleep(seconds)
@@ -1513,11 +1506,6 @@ def report_only_failures(manifest):
     return [r["step"] for r in manifest["steps"] if r["status"] not in ("pass", "skipped") and r.get("reportOnly")]
 
 
-# The first-run tour invite logs which gate input is false (D641); debug level is only kept while a stream reads it.
-TOUR_LOG_COMMAND = ["/usr/bin/log", "stream", "--style", "compact", "--level", "debug",
-                    "--predicate", 'subsystem == "org.modelplan.community" AND category == "tour"']
-
-
 def stop_stream(stream):
     if stream is None:
         return
@@ -1529,15 +1517,6 @@ def stop_stream(stream):
 
 
 def walk_app(host, walkthrough, exe, cli, env, out):
-    with (out / "tour.log").open("w", encoding="utf-8") as tour_log:
-        stream = host.stream_log(TOUR_LOG_COMMAND, tour_log)
-        try:
-            return walk_app_logged(host, walkthrough, exe, cli, env, out)
-        finally:
-            stop_stream(stream)
-
-
-def walk_app_logged(host, walkthrough, exe, cli, env, out):
     checks = []
     with (out / "app.log").open("w", encoding="utf-8") as log:
         # A fresh profile opens the first-run window and shows no widget until Done (#881), so the first

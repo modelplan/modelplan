@@ -1245,11 +1245,7 @@ struct StatusNoticePresentation {
                 return DockStatusHelpAnchor(frame: frame, sharing: window.sharingType, collection: window.collectionBehavior)
             }, cockpitAnchor: { [weak self] in self?.console?.attachmentHintAnchor },
                statusRequestID: { [weak self] in self?.statusHelpRequestID },
-               statusDidDismiss: { [weak self] id in self?.statusHelpDidDismiss(id) },
-               tourSupport: .init(cockpitTourFrames: { [weak self] in self?.console?.tourAnchorFrames ?? [:] },
-                                  refreshCockpitTourFrames: { [weak self] in self?.console?.refreshTourAnchors() },
-                                  openCockpit: { [weak self] in self?.showConsole() },
-                                  hasSubscription: { [weak self] in self?.hasReadings == true }))
+               statusDidDismiss: { [weak self] id in self?.statusHelpDidDismiss(id) })
             dockHelpSetupInProgress = false
             if terminating { await help?.dispose(); return }
             if dockHelp == nil { dockHelp = help }
@@ -1499,8 +1495,7 @@ struct StatusNoticePresentation {
                     if hasReadings { revealFirstWidget(find: find) } else { pendingFirstWidget = find }
                 case .returnToSettings: Task { [weak self] in await self?.settingsHost.present() }
                 case .openCockpit: showConsole()
-                // D641: "See what's here" starts the four-step tour; a build without the cockpit entry keeps the Help map.
-                case .latchOptionHelp: if dockHelp?.startTourFromFirstRun() != true { showHelp() }
+                case .latchOptionHelp: showHelp()
                 case .closeFirstRunPopup: break
                 }
             }

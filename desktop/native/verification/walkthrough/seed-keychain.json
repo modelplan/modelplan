@@ -4,7 +4,7 @@
   "walk": {
     "profile": "keychain",
     "skipFreshProfile": true,
-    "only": ["first-run-window", "keychain-later", "first-run-done", "widget-found", "tour-invite-skipped", "widget-rest", "tile-card-map"],
+    "only": ["first-run-window", "keychain-later", "first-run-done", "widget-found", "widget-rest", "tile-card-map"],
     "readable": ["80%", "50%", "12%", "0%", "41%"]
   },
   "declared": [

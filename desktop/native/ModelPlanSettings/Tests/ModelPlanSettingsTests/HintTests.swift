@@ -198,6 +198,24 @@ final class HintTests: XCTestCase {
             XCTAssertTrue(h.preferences.seen.contains(kind)); XCTAssertTrue(h.cockpitBudgetUsed)
         }
     }
+    /// #2976: a profile that stored the removed native tour's state (skipped, running or damaged) still loads, keeps its
+    /// hints, writes no tour back, and gets no hint that only that tour used to hand out.
+    func testARemovedNativeTourStateIsReadPastAndEnablesNoHint() throws {
+        for tour in [#"{"phase":"skipped","step":1,"completed":[],"interruptions":0}"#, #"{"phase":"running","step":9}"#, "7"] {
+            let stored = Data((#"{"seen":["ringRefresh"],"opens":1,"reveals":2,"tour":"# + tour + "}").utf8)
+            let preferences = try JSONDecoder().decode(FirstUseHintPreferences.self, from: stored)
+            XCTAssertEqual(preferences, FirstUseHintPreferences(seen: [.ringRefresh], opens: 1, reveals: 2))
+            let written = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(preferences)) as? [String: Any])
+            XCTAssertNil(written["tour"])
+            var context = HintContext(dockReveal: UUID()); context.v1MinimalHints = true
+            var hints = FirstUseHints(preferences: preferences)
+            try hints.updateContext(context, at: 0)
+            XCTAssertEqual(hints.reservedDockHint, .drag, "the skipped tour's Launch button hint does not come back")
+            try hints.beginDockRevealDwell(at: 0)
+            XCTAssertNil(try hints.nextOffer(placeable: [.ignition, .drag], at: 0.1), "Drag waits for its dwell")
+            XCTAssertEqual(try hints.nextOffer(placeable: [.ignition, .drag], at: 0.6)?.kind, .drag)
+        }
+    }
     func testStorageContainsKnownFlagsAndBoundedCounters() throws {
         let p = FirstUseHintPreferences(seen: Set(FirstUseHintKind.allCases), opens: Int.max, reveals: Int.max)
         let data = try JSONEncoder().encode(p), dictionary = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
