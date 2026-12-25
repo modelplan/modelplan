@@ -1699,7 +1699,16 @@
       "id": "kiro.runtime",
       "journey": {
         "cases": [
-          { "fixture": "kiro-acp", "remainingPercent": 70 }
+          { "fixture": "kiro-acp", "remainingPercent": 70, "noAccount": true,
+            "omitted": {
+              "keychain": "No Keychain question: the kiro-cli program holds its own sign-in; ModelPlan reads no Keychain item.",
+              "change-of-sign-in": "An answer names no account, so there is no second sign-in to tell apart."
+            },
+            "steps": [
+              { "answer": "unreadable", "state": "failed-reading-no-action", "remainingPercent": 70, "lastFailure": "parse_error", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 55 },
+              { "answer": "signed-out", "state": "failed-no-valid-reading-must-act", "lastFailure": "not_signed_in" }
+            ] }
         ]
       },
       "adapter": "kiro",
