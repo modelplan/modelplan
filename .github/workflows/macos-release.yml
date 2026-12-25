@@ -436,7 +436,7 @@ jobs:
               and (.path | split("@")[0]) == ".github/workflows/train.yml" and (.event == "push" or .event == "workflow_dispatch")
               and ((.display_title // "" | startswith("main train ") | not) or .display_title == "main train " + .head_sha))]
             | max_by(.id) // empty | "\(.id)/\(.run_attempt) \(.status)"')
-          [ "$newest" = "$ACCEPTED_TRAIN completed" ] || { echo "::error::the train proof of $SOURCE_COMMIT changed after it was accepted: run/attempt $ACCEPTED_TRAIN was accepted, the newest is now ${newest:-none}; dispatch the release again"; exit 1; }
+          [ "$newest" = "$ACCEPTED_TRAIN completed" ] || { echo "::error::the train proof of $SOURCE_COMMIT changed after it was accepted: run/attempt $ACCEPTED_TRAIN was accepted, the newest is now ${newest:-none}; nothing was signed; dispatch the release again with the newest proven commit"; exit 1; }
       - name: Import the Developer ID identity into a temporary keychain
         env:
           MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
@@ -574,7 +574,7 @@ jobs:
               and (.path | split("@")[0]) == ".github/workflows/train.yml" and (.event == "push" or .event == "workflow_dispatch")
               and ((.display_title // "" | startswith("main train ") | not) or .display_title == "main train " + .head_sha))]
             | max_by(.id) // empty | "\(.id)/\(.run_attempt) \(.status)"')
-          [ "$newest" = "$ACCEPTED_TRAIN completed" ] || { echo "::error::the train proof of $SOURCE_COMMIT changed after it was accepted: run/attempt $ACCEPTED_TRAIN was accepted, the newest is now ${newest:-none}; dispatch the release again"; exit 1; }
+          [ "$newest" = "$ACCEPTED_TRAIN completed" ] || { echo "::error::the train proof of $SOURCE_COMMIT changed after it was accepted: run/attempt $ACCEPTED_TRAIN was accepted, the newest is now ${newest:-none}; nothing was signed; dispatch the release again with the newest proven commit"; exit 1; }
       - name: Sign the archive with the Sparkle key and add it to the feed
         env:
           SPARKLE_ED25519_PRIVATE_KEY: ${{ secrets.SPARKLE_ED25519_PRIVATE_KEY }}

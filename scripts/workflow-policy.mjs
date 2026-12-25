@@ -1197,8 +1197,17 @@ export function macosReleaseProblems(text, path = "") {
 // accepted and the train run and attempt that proved it. Every other job checks out exactly that commit, once, and names no
 // other. An absent ref would check out the head. A job with an environment may have waited for its approval, so the step
 // right before its first secret compares the accepted train with the newest one, and no secret step runs after a failure.
+// That step's script is RELEASE_RECHECK_RUN to the letter in every such job: a changed one might succeed whatever it reads.
 export const RELEASE_COMMIT = "${{ needs.candidate.outputs.sha }}";
 export const RELEASE_TRAIN = "${{ needs.candidate.outputs.train }}";
+export const RELEASE_RECHECK_RUN = String.raw`set -euo pipefail
+newest=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/train.yml/runs?branch=main&head_sha=$SOURCE_COMMIT&per_page=100" --jq '
+  [.workflow_runs[] | select(.head_sha == env.SOURCE_COMMIT and .head_branch == "main"
+    and (.path | split("@")[0]) == ".github/workflows/train.yml" and (.event == "push" or .event == "workflow_dispatch")
+    and ((.display_title // "" | startswith("main train ") | not) or .display_title == "main train " + .head_sha))]
+  | max_by(.id) // empty | "\(.id)/\(.run_attempt) \(.status)"')
+[ "$newest" = "$ACCEPTED_TRAIN completed" ] || { echo "::error::the train proof of $SOURCE_COMMIT changed after it was accepted: run/attempt $ACCEPTED_TRAIN was accepted, the newest is now ${"${newest:-none}"}; nothing was signed; dispatch the release again with the newest proven commit"; exit 1; }
+`;
 const checkoutSteps = (job) => stepList(job).filter((s) => typeof s.uses === "string" && /^actions\/checkout@/i.test(s.uses));
 function releaseCommitProblems(jobs) {
   const problems = [];
@@ -1220,7 +1229,7 @@ function releaseCommitProblems(jobs) {
     if (job?.environment != null) {
       const steps = stepList(job), secret = (s) => secretUses(s).length > 0;
       const again = steps[steps.findIndex(secret) - 1];
-      if (again?.env?.ACCEPTED_TRAIN !== RELEASE_TRAIN || again.env.SOURCE_COMMIT !== RELEASE_COMMIT || again.if != null || again["continue-on-error"] != null || typeof again.run !== "string")
+      if (again?.env?.ACCEPTED_TRAIN !== RELEASE_TRAIN || again.env.SOURCE_COMMIT !== RELEASE_COMMIT || again.if != null || again["continue-on-error"] != null || again.run !== RELEASE_RECHECK_RUN)
         say(id, "must check the train proof again right before its first secret");
       if (steps.some((s) => secret(s) && /\b(?:always|failure|cancelled)\s*\(/i.test(String(s.if ?? "")))) say(id, "may read no secret after a failed step");
     }

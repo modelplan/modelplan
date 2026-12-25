@@ -47,7 +47,8 @@ of the feeds it writes; the GitHub releases keep every build.
    build number that is not higher than the one the channel's live feed offers. Every later job checks out exactly the
    accepted commit, so the notes in step 1 must be in it. Landing need not pause. The sign and feed jobs read the train
    runs again right before their first key: if the accepted run and attempt is no longer the newest at that commit,
-   for example because a newer train failed while an approval waited, they stop, and the release is dispatched again. The
+   for example because a newer train failed while an approval waited, they stop, and the release is dispatched again
+   with the newest proven commit; whoever starts the release watches it to its end. The
    build job has no secrets. The sign job (environment `macos-release`, owner approval) signs with Developer ID,
    notarizes and staples. The feed job (environment `macos-update`, owner approval again) signs the stapled zip
    with `SPARKLE_ED25519_PRIVATE_KEY`, adds it to the feed and leaves a draft GitHub release with the zip,

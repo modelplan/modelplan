@@ -2227,6 +2227,7 @@ test("#3059: sign and feed refuse to use a key once the accepted train is no lon
       assert.ok(!r.ok, id + ": " + why);
       assert.ok(r.text.includes(`::error::the train proof of ${"a".repeat(40)} changed after it was accepted`), r.text);
       assert.ok(r.text.includes(`the newest is now ${newest};`), why + ": " + r.text);
+      assert.ok(r.text.includes("nothing was signed; dispatch the release again with the newest proven commit"), r.text);
     }
     const unreadable = run(id, [trainAt(7)], { fails: true });
     assert.ok(!unreadable.ok, id);
@@ -2289,6 +2290,9 @@ test("#3059: the policy keeps the second look at the train proof in front of eve
       ["may be skipped", (steps, at) => { steps[at].if = "${{ !inputs.owner_test }}"; }],
       ["another run than the accepted one", (steps, at) => { steps[at].env.ACCEPTED_TRAIN = "7/1"; }],
       ["another commit", (steps, at) => { steps[at].env.SOURCE_COMMIT = "${{ inputs.expected_sha }}"; }],
+      ["a script that always succeeds", (steps, at) => { steps[at].run = "true\n"; }],
+      ["a refusal that succeeds", (steps, at) => { const run = steps[at].run; steps[at].run = run.replace("exit 1;", "exit 0;"); assert.notEqual(steps[at].run, run); }],
+      ["a line ahead of the script", (steps, at) => { steps[at].run = "exit 0\n" + steps[at].run; }],
       ["a key used after it failed", (steps, at) => { steps[at + 1].if = "${{ always() }}"; }, /may read no secret after a failed step/],
     ]) {
       const doc = parseWorkflowYaml(real).doc, steps = doc.jobs[id].steps;
