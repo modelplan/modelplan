@@ -37,14 +37,13 @@
 
 ## 4. conclusion-run-out
 
-- 中文字样：{名称} 周额约 五 15:30 用完（按当前速度）
+- 中文字样：{名称} 周额约 周五 15:30 用完（按当前速度）
 - 英文字样：{name} weekly runs out ~Fri 15:30 (at current pace)
 - 情形：A fresh window will run out before its reset
 - 要看到："!" on the window; line with window, estimated time, basis
 - 操作：Name opens that subscription
 - 不能出现：calm sentence
 - 出处：design v5
-- 代码与设计不同处：Code on main differs: Chinese writes the weekday as "周五".
 
 ## 5. old
 
@@ -178,7 +177,7 @@
 
 ## 17. hidden-one
 
-- 中文字样：隐藏 · 不读
+- 中文字样：已隐藏 · 已停止读取
 - 英文字样：Hidden · reading paused
 - 情形：One subscription hidden, others visible
 - 要看到：Hidden one absent; others unchanged. Subscriptions window says hidden
@@ -242,18 +241,18 @@
 
 ## 23. used-up
 
-- 中文字样：用完；2时后恢复；等它恢复；{名称} 周额 四 12:42 恢复
+- 中文字样：用完；2时后恢复；等它恢复；{名称} 周额 周四 12:42 恢复
 - 英文字样：Used; back in 2h; wait for the reset; {name} weekly back Thu 12:42
 - 情形：A plan window has 0 left
 - 要看到："用完", empty bar, time until it returns; line gives the return time
 - 操作：Name in line opens it
 - 不能出现：percentage, run-out warning
 - 出处：design v5
-- 代码与设计不同处：Code on main differs: English writes "Resets in 2h" for "back in 2h"; the line reads "{name} back Thu 12:42" / "{名称} 周四 12:42 恢复" (no window name; Chinese weekday "周四").
+- 代码与设计不同处：Code on main differs: English writes "Resets in 2h" for "back in 2h"; the line reads "{name} back Thu 12:42" / "{名称} 周四 12:42 恢复" (no window name).
 
 ## 24. used-up-unknown-return
 
-- 中文字样：用完；时间未知
+- 中文字样：用完；恢复时间未知
 - 英文字样：Used; unknown
 - 情形：Used up, return time unknown
 - 要看到："用完" and unknown time
@@ -324,7 +323,6 @@
 - 操作：Previous / next event
 - 不能出现：none
 - 出处：design v5
-- 代码与设计不同处：Code on main differs: Chinese writes the weekday as "周五".
 
 ## 31. confirmed-reset
 
