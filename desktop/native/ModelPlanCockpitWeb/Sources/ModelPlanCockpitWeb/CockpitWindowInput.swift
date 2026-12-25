@@ -214,7 +214,9 @@ import ModelPlanTEShell
   override func hitTest(_ point: NSPoint) -> NSView? {
     guard let hit = super.hitTest(point) else { return nil }
     guard let deck, let under = deck.hitTest(point) else { return hit }
-    return under === deck || under is TEShellView ? hit : nil
+    if under === deck { return hit }
+    // The shell takes no press itself; the ring mark beside the wordmark is a picture inside it.
+    return deck.subviews.contains { $0 is TEShellView && under.isDescendant(of: $0) } ? hit : nil
   }
   /// The press that brings the window forward moves it too, as on a title bar.
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
