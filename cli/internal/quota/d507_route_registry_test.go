@@ -87,6 +87,7 @@ type registryJourneyCase struct {
 		LastFailure      string
 		NewSignIn        bool
 		WithheldOnStart  bool
+		Keychain         string
 	}
 }
 
