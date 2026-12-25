@@ -58,6 +58,16 @@ func (s *RefreshScheduler) Signal(signal wire.SystemSignal) {
 	}
 }
 
+// ReadGrantedHistory schedules the allowed history reads right after a consent commit of this
+// engine, so that a granted history does not wait for the next minute's pass (#3191). It starts
+// no quota read: a grant must not start a login read before the app has asked for it.
+func (s *RefreshScheduler) ReadGrantedHistory() {
+	select {
+	case s.historyWake <- struct{}{}:
+	default:
+	}
+}
+
 func (s *RefreshScheduler) applySignal(signal wire.SystemSignal) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

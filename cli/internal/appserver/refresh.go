@@ -82,6 +82,7 @@ type RefreshScheduler struct {
 	pending        map[string]time.Time
 	observeDone    chan struct{}
 	autoWake       chan struct{}
+	historyWake    chan struct{}
 	autoNext       map[string]time.Time
 	autoReason     map[string]wire.MemberRefreshReason
 	autoLast       map[string]time.Time
@@ -138,7 +139,7 @@ const observeEvery = 30 * time.Second
 
 func NewRefreshScheduler(ctx context.Context, config RefreshConfig) *RefreshScheduler {
 	ctx, cancel := context.WithCancel(ctx)
-	s := &RefreshScheduler{config: config, ctx: ctx, cancel: cancel, done: make(chan struct{}), scheduled: map[string]refreshJob{}, wake: make(chan struct{}, 1), pending: map[string]time.Time{}, credentialWait: map[string]bool{}, observeDone: make(chan struct{}), autoWake: make(chan struct{}, 1), observeWake: make(chan struct{}, 1), autoNext: map[string]time.Time{}, autoReason: map[string]wire.MemberRefreshReason{}, autoLast: map[string]time.Time{}, requested: map[string]bool{}, asked: map[string]Stamp{}, unlockEnds: map[string]bool{}, parked: config.parked}
+	s := &RefreshScheduler{config: config, ctx: ctx, cancel: cancel, done: make(chan struct{}), scheduled: map[string]refreshJob{}, wake: make(chan struct{}, 1), pending: map[string]time.Time{}, credentialWait: map[string]bool{}, observeDone: make(chan struct{}), autoWake: make(chan struct{}, 1), historyWake: make(chan struct{}, 1), observeWake: make(chan struct{}, 1), autoNext: map[string]time.Time{}, autoReason: map[string]wire.MemberRefreshReason{}, autoLast: map[string]time.Time{}, requested: map[string]bool{}, asked: map[string]Stamp{}, unlockEnds: map[string]bool{}, parked: config.parked}
 	go s.work()
 	return s
 }
@@ -510,6 +511,14 @@ func (s *RefreshScheduler) work() {
 		automatic := s.autoStarted
 		s.mu.Unlock()
 
+		select {
+		case <-s.historyWake:
+			if automatic {
+				s.historyPass()
+				continue
+			}
+		default:
+		}
 		if automatic && !autoAt.After(now) {
 			autoAt = s.automaticPass(first, &previous)
 			first = false
@@ -538,6 +547,9 @@ func (s *RefreshScheduler) work() {
 		case <-s.wake:
 		case <-s.autoWake:
 			autoAt = time.Time{}
+		case <-s.historyWake:
+			// Put back for the check above, which runs it.
+			s.ReadGrantedHistory()
 		case <-running:
 			running = nil
 		case <-elapsed:
@@ -550,7 +562,7 @@ func (s *RefreshScheduler) work() {
 
 // idle: nothing runs and no signal waits (tests).
 func (s *RefreshScheduler) idle(running <-chan struct{}) bool {
-	return running == nil && len(s.wake) == 0 && len(s.autoWake) == 0
+	return running == nil && len(s.wake) == 0 && len(s.autoWake) == 0 && len(s.historyWake) == 0
 }
 
 func earlierRefresh(a, b refreshJob, now time.Time) bool {

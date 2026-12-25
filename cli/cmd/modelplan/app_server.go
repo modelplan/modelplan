@@ -118,6 +118,7 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 	broker := &appserver.CredentialBroker{PathsFor: rawPaths, Offline: options.Offline, ReadOnly: options.ReadOnly}
 	paths := broker.Paths
 	var importer *appserver.ImportController
+	var scheduler *appserver.RefreshScheduler
 	// D559: while the publication is stale or its last sync failed, reset events reported by the
 	// AIhot API are added (anonymous GET, at most every 15 minutes, never offline or read-only).
 	aihot := aihotfallback.New("modelplan-cli/" + version)
@@ -127,6 +128,9 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 	}
 	shared, err := appserver.NewSharedBackend(appserver.SharedConfig{
 		Granted: func() {
+			if scheduler != nil {
+				scheduler.ReadGrantedHistory()
+			}
 			if importer != nil {
 				importer.StartOwedAfter(owedGrantDelay, speed.ImportDefaultDays)
 			}
@@ -180,7 +184,6 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 		importer.StartOwedAfter(owedLaunchDelay, speed.ImportDefaultDays)
 	}
 	closeBackend := func() {}
-	var scheduler *appserver.RefreshScheduler
 	var server *appserver.Server
 	if shared != nil {
 		var source queries.HistorySource = sharedHistory{backend: shared, cache: st.Dir}
