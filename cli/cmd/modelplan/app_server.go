@@ -213,6 +213,7 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 			return server.CredentialHold(provider)
 		}})
 		handlers["refresh/request"] = scheduler.Handler()
+		handlers["cockpit/query"] = scheduler.Looks(cockpit)
 		handlers["system/signal"] = scheduler.SignalHandler()
 		handlers["reads/exclude"] = scheduler.ExclusionsHandler()
 		shared.RefreshDeadline = scheduler.PendingDeadline
