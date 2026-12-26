@@ -106,6 +106,7 @@
     "^cli/internal/detect/(catalogue|detect|seen)\\.go$",
     "^cli/internal/detect/opencodego_lock_(other|unix)\\.go$",
     "^cli/internal/localusage/(accounting|cache_namespace|history_[a-z]+|production|projection)\\.go$",
+    "^cli/internal/quota/account_reader_journey_fixture\\.go$",
     "^cli/internal/quota/(admission_policy|browser_session|cache_memo|capture_provenance|connect|day_rate|doctor_readers|erase_claude_quota_history|erase_quota_history|erase_scope|first_read|forget_identity|hidden_account|identity|ledger_feeds|manualkey[a-z_]*|member_refresh|notice_pace|production|provider_registry|quota|quota_native|readbudget|reader_client|reader_errors|readerattempt|readinglease|readerstate|refresh_outcome|refresh_schedule|report_rows|reportedmodels|scope_execute|sources)\\.go$",
     "^cli/internal/quota/(codexbar-pin|routes\\.registry)\\.json$",
     "^cli/internal/quota/antigravity_state\\.go$",

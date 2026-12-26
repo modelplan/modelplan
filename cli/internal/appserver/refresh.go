@@ -146,6 +146,9 @@ const observeEvery = 30 * time.Second
 func NewRefreshScheduler(ctx context.Context, config RefreshConfig) *RefreshScheduler {
 	ctx, cancel := context.WithCancel(ctx)
 	s := &RefreshScheduler{config: config, ctx: ctx, cancel: cancel, done: make(chan struct{}), scheduled: map[string]refreshJob{}, wake: make(chan struct{}, 1), pending: map[string]time.Time{}, credentialWait: map[string]bool{}, observeDone: make(chan struct{}), autoWake: make(chan struct{}, 1), historyWake: make(chan struct{}, 1), observeWake: make(chan struct{}, 1), autoNext: map[string]time.Time{}, autoReason: map[string]wire.MemberRefreshReason{}, autoLast: map[string]time.Time{}, requested: map[string]bool{}, asked: map[string]Stamp{}, unlockEnds: map[string]bool{}, parked: config.parked}
+	if backend, ok := config.Backend.(*SharedBackend); ok {
+		backend.scheduler.Store(s)
+	}
 	go s.work()
 	return s
 }
@@ -848,7 +851,7 @@ func (s *RefreshScheduler) run(job refreshJob) {
 			s.credentialWait[job.key] = true
 			s.pending[job.key] = s.now().Add(wire.RequestTimeout)
 			s.mu.Unlock()
-			_, err := s.config.CredentialRequest(CredentialNeed{Provider: "claude", Scope: job.scope, manualRefresh: manual, member: job.member != nil})
+			_, err := s.config.CredentialRequest(CredentialNeed{Provider: "claude", Scope: job.scope, manualRefresh: manual})
 			keepPending = err == nil
 		}
 		return
@@ -1024,17 +1027,6 @@ func (s *RefreshScheduler) AcceptCredential(ctx context.Context, stamp Stamp, ne
 		return nil
 	}
 	paths := s.paths(admission, ticket)
-	if excluded, _ := s.exclusions(); len(excluded) > 0 && !need.member {
-		// The subscription may have been hidden while the app read the credential.
-		view, err := s.config.Backend.Get(ctx)
-		if err != nil || view.Stamp != stamp {
-			return nil
-		}
-		var ok bool
-		if paths, ok = withoutExcluded(paths, view, need.Scope, excluded); !ok {
-			return nil
-		}
-	}
 	now := s.now()
 	plan, err := s.plan(paths, need.Scope, now)
 	if err != nil || !plan.Admitted || !plan.BudgetKnown || plan.PolicyPending || plan.Deadline(need.manualRefresh).After(now) {
@@ -1076,9 +1068,6 @@ func (s *RefreshScheduler) AcceptCredential(ctx context.Context, stamp Stamp, ne
 	grant.Credential = func(context.Context) ([]byte, string) { return payload, status }
 	paths.ReaderAccess.Grants["claude"] = grant
 	defer func() { payload, result.AccessToken = nil, nil }()
-	if !need.member {
-		ctx = s.withHiddenAccounts(ctx, paths)
-	}
 	run := func(ctx context.Context, started time.Time) error {
 		return s.config.Run(ctx, paths, need.Scope, started)
 	}

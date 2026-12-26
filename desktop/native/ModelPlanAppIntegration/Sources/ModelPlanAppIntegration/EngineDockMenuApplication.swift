@@ -1965,6 +1965,7 @@ struct StatusNoticePresentation {
         performers.showGlance = { [weak self] offers, display in
             self?.teGlance?.show(origin: .mark, offersDeck: offers, display: display); self?.refreshStatusTooltip() }
         performers.closeGlance = { [weak self] in self?.teGlance?.close(); self?.refreshStatusTooltip() }
+        performers.surfaceFollows = { [weak self] in self?.teGlance?.surfaceFollows() }
         performers.expandGlance = { [weak self] scope, display in
             guard let self else { return }
             // Read before Glance hands off: where it was let go, or where it stands (P2-50 rules 3 and 4).

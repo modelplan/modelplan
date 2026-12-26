@@ -146,7 +146,8 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
     // A quota row does not repeat the banked-reset count (item.detail): an expiring reserve has its own row.
     const followup = item.settings ? reminderAction(c, retry ? 'reminder-retry' : 'reminder-settings') : '';
     const tip = item.tip ? ` title="${html(c.local(item.tip))}"` : '';
-    return `<li data-level="${item.level}" data-newest="${item === firstUnread}" data-unread="${unread}" data-forecast="${forecast}"${tip}>
+    const news = item.news ? ` data-news="${html(item.news)}"` : '';
+    return `<li${news} data-level="${item.level}" data-newest="${item === firstUnread}" data-unread="${unread}" data-forecast="${forecast}"${tip}>
       <i aria-hidden="true">${forecast ? '!' : ''}</i><span>${html(sentence)}${last}${followup}</span>${date(item.at)}</li>`;
   }).join('');
 }
