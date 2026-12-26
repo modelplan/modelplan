@@ -81,7 +81,7 @@ func coverageOf(cache string) map[string]bool {
 //   - glm-967-3: a source cleared and granted again in the running engine is imported again.
 func TestOwedHistoryImportThroughTheRealEngine(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "modelplan")
-	if raw, err := exec.Command("go", "build", "-ldflags", "-X main.version=1.0.0", "-o", binary, ".").CombinedOutput(); err != nil {
+	if raw, err := exec.Command("go", "build", "-buildvcs=false", "-ldflags", "-X main.version=1.0.0", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v: %s", err, raw)
 	}
 	t.Run("grant before launch starts nothing", func(t *testing.T) {
