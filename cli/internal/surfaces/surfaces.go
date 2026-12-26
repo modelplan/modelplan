@@ -377,7 +377,7 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 		row.Plan = text("等你同意 · 在完整面板里看要读什么", "waiting for consent · open the Deck to see what is read")
 		row.Value, row.Emphasis = text("还没读", "not read yet"), wire.SurfaceEmphasisPlan
 	case m.api() && m.balance():
-		row.Value, row.Detail = same(money(*m.account.Credits, false)), text("余额", "balance")
+		row.Value, row.Detail = same(rows.Money(*m.account.Credits, false)), text("余额", "balance")
 	case m.left == nil && m.State == rows.QuotaStateFailed:
 		row.Mark, row.Value = wire.SurfaceMarkQuestion, briefCause(m)
 		short, long := b.lastOK(m)
@@ -558,7 +558,7 @@ func (b *builder) widgetRow(m member) wire.SurfaceRow {
 		return row
 	case m.api() && m.balance():
 		caption(text("余额", "Balance")) // a real Credits.Balance only
-		row.Value = same(money(*m.account.Credits, true))
+		row.Value = same(rows.Money(*m.account.Credits, true))
 	case m.left == nil:
 		row.Value, row.Emphasis = same("—"), wire.SurfaceEmphasisNone
 	case spent:
@@ -715,7 +715,7 @@ func (b *builder) spoken(m member) rows.Text {
 	case m.State == rows.QuotaStateFailed && m.left == nil && !m.api():
 		return plus(out, wordf("，读不到额度。%s", ", quota can't be read. %s", cause(m)))
 	case m.api() && m.account.Credits != nil && m.account.Credits.Balance != nil:
-		out = plus(out, wordf("，按量付费，余额 %s", ", pay as you go, balance %s", same(money(*m.account.Credits, false))), running)
+		out = plus(out, wordf("，按量付费，余额 %s", ", pay as you go, balance %s", same(rows.Money(*m.account.Credits, false))), running)
 	case m.left == nil && m.AvailabilityNotice != nil && m.AvailabilityNotice.ShowWithAvailable:
 		// The engine withdrew a reading that is out of date (#2708).
 		return plus(out, text("，读数已过期", ", reading is out of date"), running)

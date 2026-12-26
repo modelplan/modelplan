@@ -8540,7 +8540,21 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "balance": {
+                      "label": {
+                        "en": "Wallet balance",
+                        "zh": "钱包余额"
+                      },
+                      "amount": {
+                        "en": "$18.46",
+                        "zh": "$18.46"
+                      },
+                      "read": {
+                        "en": "last read 02:29",
+                        "zh": "上次成功 02:29"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-15T02:39:00Z",
@@ -8553,7 +8567,21 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "balance": {
+                      "label": {
+                        "en": "Wallet balance",
+                        "zh": "钱包余额"
+                      },
+                      "amount": {
+                        "en": "$18.46",
+                        "zh": "$18.46"
+                      },
+                      "read": {
+                        "en": "last read 02:29",
+                        "zh": "上次成功 02:29"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-15T03:29:00.001Z",
@@ -8577,6 +8605,59 @@
                       "detail": {
                         "en": "Updates after the next successful read.",
                         "zh": "下次成功读取后更新"
+                      }
+                    },
+                    "balance": {
+                      "label": {
+                        "en": "Wallet balance",
+                        "zh": "钱包余额"
+                      },
+                      "amount": {
+                        "en": "$18.46",
+                        "zh": "$18.46"
+                      },
+                      "read": {
+                        "en": "last read 02:29",
+                        "zh": "上次成功 02:29"
+                      }
+                    }
+                  },
+                  {
+                    "from": "2026-12-16T00:00:00Z",
+                    "state": "stale",
+                    "available": false,
+                    "payAsYouGo": true,
+                    "readingUsable": false,
+                    "order": "110000000000000000.00",
+                    "cells": [
+                      {},
+                      {}
+                    ],
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    },
+                    "balance": {
+                      "label": {
+                        "en": "Wallet balance",
+                        "zh": "钱包余额"
+                      },
+                      "amount": {
+                        "en": "$18.46",
+                        "zh": "$18.46"
+                      },
+                      "read": {
+                        "en": "last read 12/15 02:29",
+                        "zh": "上次成功 12/15 02:29"
                       }
                     }
                   }
@@ -11692,7 +11773,21 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "balance": {
+                      "label": {
+                        "en": "Wallet balance",
+                        "zh": "钱包余额"
+                      },
+                      "amount": {
+                        "en": "$18.46",
+                        "zh": "$18.46"
+                      },
+                      "read": {
+                        "en": "last read 02:29",
+                        "zh": "上次成功 02:29"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-15T02:39:00Z",
@@ -11705,7 +11800,21 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "balance": {
+                      "label": {
+                        "en": "Wallet balance",
+                        "zh": "钱包余额"
+                      },
+                      "amount": {
+                        "en": "$18.46",
+                        "zh": "$18.46"
+                      },
+                      "read": {
+                        "en": "last read 02:29",
+                        "zh": "上次成功 02:29"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-15T03:29:00.001Z",
@@ -11729,6 +11838,59 @@
                       "detail": {
                         "en": "Updates after the next successful read.",
                         "zh": "下次成功读取后更新"
+                      }
+                    },
+                    "balance": {
+                      "label": {
+                        "en": "Wallet balance",
+                        "zh": "钱包余额"
+                      },
+                      "amount": {
+                        "en": "$18.46",
+                        "zh": "$18.46"
+                      },
+                      "read": {
+                        "en": "last read 02:29",
+                        "zh": "上次成功 02:29"
+                      }
+                    }
+                  },
+                  {
+                    "from": "2026-12-16T00:00:00Z",
+                    "state": "stale",
+                    "available": false,
+                    "payAsYouGo": true,
+                    "readingUsable": false,
+                    "order": "110000000000000000.00",
+                    "cells": [
+                      {},
+                      {}
+                    ],
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    },
+                    "balance": {
+                      "label": {
+                        "en": "Wallet balance",
+                        "zh": "钱包余额"
+                      },
+                      "amount": {
+                        "en": "$18.46",
+                        "zh": "$18.46"
+                      },
+                      "read": {
+                        "en": "last read 12/15 02:29",
+                        "zh": "上次成功 12/15 02:29"
                       }
                     }
                   }

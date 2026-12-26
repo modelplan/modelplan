@@ -338,7 +338,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
 type Reserve = ReturnType<typeof cardFacts>;
 
 /** Q2, D943: a subscription that lost its last valid reading. The number place holds one inverted "?"; no "!", no bar, no time. */
-const lostReading = (row: QuotaRow) => row.failed && row.windows.every(window => window.remaining === null);
+const lostReading = (row: QuotaRow) => row.failed && !row.display.balance && row.windows.every(window => window.remaining === null);
 const neverReadMark = () => '<span class="te-value te-secondary" data-role="never-read"><span class="te-reading-clip"><b><i class="te-badge" aria-hidden="true">?</i></b></span></span>';
 
 function singleWindows(c: TE, row: QuotaRow, now: number, reserve: Reserve) {
@@ -364,6 +364,12 @@ function singleWindows(c: TE, row: QuotaRow, now: number, reserve: Reserve) {
     <span class="te-home-window-label" role="rowheader"><b class="te-home-line-one">${words.reserve}</b></span>
     <span class="te-home-reserve" role="cell">${reserve.count === null ? '' : `<b class="te-home-line-one">${reserve.count}<sup>${words.reserveUnit}</sup></b>`}</span>
     <span class="te-home-window-note" role="cell"><small class="te-home-line-one">${html(deadline)}</small></span></div>`);
+  // #3289: a pay-as-you-go wallet, current or kept; the engine writes every word.
+  const wallet = row.display.balance;
+  if (wallet) rows.unshift(`<div class="te-home-window-row" data-role="quota-home-balance" role="row">
+    <span class="te-home-window-label" role="rowheader"><b class="te-home-line-one">${html(c.local(wallet.label))}</b></span>
+    <span class="te-value te-payg-value" role="cell"><span class="te-reading-clip"><b>${html(c.local(wallet.amount))}</b></span></span>
+    <span class="te-home-window-note" role="cell"><small class="te-home-line-one">${html(c.local(wallet.read))}</small></span></div>`);
   return rows;
 }
 

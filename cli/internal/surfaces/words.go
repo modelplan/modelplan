@@ -336,25 +336,6 @@ func (b *builder) readAt(m member) (short, long rows.Text) {
 	return wordf("上次 %s", "last %s", when), wordf("上次成功 %s", "last read %s", when)
 }
 
-// money is a wallet balance; short is at most five characters for a widget tile and never more than there is.
-func money(c rows.Credits, short bool) string {
-	sign, ok := map[string]string{"USD": "$", "CNY": "¥", "": ""}[c.Currency]
-	if !ok {
-		sign = c.Currency + " "
-	}
-	v := *c.Balance
-	switch {
-	case !short:
-		return sign + strconv.FormatFloat(v, 'f', 2, 64)
-	case v < 100:
-		// Two decimals, cut and not rounded: the tile never shows more than there is.
-		return sign + strconv.FormatFloat(math.Floor(v*100+1e-6)/100, 'f', 2, 64)
-	case v < 1000:
-		return sign + strconv.FormatFloat(math.Floor(v), 'f', 0, 64)
-	}
-	return sign + strconv.FormatFloat(math.Floor(v/1000), 'f', 0, 64) + "k"
-}
-
 func joinNames(members []member, zh, en string) rows.Text {
 	names := []rows.Text{}
 	for _, m := range members {

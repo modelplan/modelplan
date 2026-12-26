@@ -428,8 +428,6 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
 function checkFigure(facts, { scenario, view, who: { withData } }, add) {
   if (!scenario.endsWith('-production-quota-only') || view.page !== 0) return;
   const balance = scenario === 'provider-deepseek-production-quota-only', glance = view.kind === 'glance';
-  // A pay-as-you-go balance is drawn on Quota's All page; its selected page draws none.
-  if (balance && !glance && view.scope !== 'all') return;
   const drawn = glance ? facts.cards.filter(card => card.member === withData.ref).flatMap(card => card.figures) : facts.figures;
   if (!drawn.some(text => balance ? text.endsWith('$60.00') : text === '60%')) add('provider-field-regression', (glance ? 'Glance card' : 'Quota') + ' figure');
 }
