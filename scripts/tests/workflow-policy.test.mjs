@@ -17,7 +17,9 @@ import { compileRunProblem, GATES_APP_BOT } from "../pr-review/sol.mjs";
 import { spawnSync } from "node:child_process";
 import { FALLBACK_LEGS } from "../train/fallback.mjs";
 import { SHARED_MAC_LEGS } from "../train/shared-mac.mjs";
+import { PUSH_SKIP } from "../merge-gates/hosted.mjs";
 import { WEBKIT_SHARDS } from "../merge-gates/queue-mac.mjs";
+import { prGuiState, SUCCESS } from "../merge-gates/rules.mjs";
 
 // #3368: a test that reads product files. These run also when a pull request leaves the rest of this file out.
 const product = { test: (title, ...rest) => test(`reads product files: ${title}`, ...rest) };
@@ -252,6 +254,46 @@ test("macOS jobs on pull_request are draft-guarded (or dispatch-only) and the wo
   // ubuntu-only and workflow_call-only workflows are outside the rule
   assert.deepEqual(draftGuardProblems("on:\n  pull_request:\njobs:\n  a:\n    runs-on: ubuntu-latest\n"), []);
   assert.deepEqual(draftGuardProblems("on:\n  workflow_call:\njobs:\n  a:\n    runs-on: macos-latest\n"), []);
+});
+
+test("#3478: a job-level PR exclusion covers drafts only when it is required", () => {
+  const check = (condition) => draftGuardProblems(
+    `on:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  mac:
+    if: ${condition}
+    runs-on: macos-latest
+`);
+  const exclude = "github.event_name != 'pull_request'";
+  assert.deepEqual(check(exclude), []);
+  assert.deepEqual(check(`\${{ !cancelled() && ${exclude} && inputs.gui }}`), []);
+  assert.deepEqual(check(`(${exclude}) && inputs.gui`), []);
+  assert.equal(check(`${exclude} || inputs.gui`).length, 1);
+  assert.equal(check(`vars[github.ref_type == 'branch' && ${exclude} && 'SKIP_MAC'] != 'true'`).length, 1);
+  assert.equal(check(`contains('${exclude.replaceAll("'", "''")}', github.ref)`).length, 1);
+  assert.equal(check(`always() # ${exclude}`).length, 1);
+});
+
+test("#3478: the next job's PR exclusion cannot guard a Mac job, even with a header comment", () => {
+  for (const comment of ["", " # manual only"]) {
+    const workflow = `on:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  mac:
+    runs-on: macos-latest
+  upload:${comment}
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+`;
+    assert.ok(draftGuardProblems(workflow).some((problem) => problem.includes("macOS job mac")));
+  }
+});
+
+product.test("#3478: the frozen Rocket report is no longer dispatchable", () => {
+  assert.equal(fs.existsSync(new URL("rocket-widget-report.yml", WF_DIR)), false);
 });
 
 test("every macOS workflow in this repository draft-guards its jobs and keeps a dispatch trigger", () => {
@@ -640,6 +682,7 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
     // D488: in the merge queue a GUI leg runs only when gui-defer said this run owns it (the tail, or any doubt).
     assert.ok(body.includes(" && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) && "), name);
     assert.match(body, /if: \$\{\{ !cancelled\(\) && github\.event_name != 'pull_request' && .*needs\.gui-scope\.result == 'success' && needs\.gui-scope\.outputs\.run == 'true'/, name);
+    assert.doesNotMatch(body, /github\.event\.pull_request\.draft/, name);
     assert.match(body, /\n      gui_classes: \$\{\{ needs\.gui-scope\.outputs\.classes \}\}\n/, name);
   }
   // The queue's GUI flag is computed before, and independently of, the tree-reuse shortcut.
@@ -779,13 +822,35 @@ product.test("D481: a pr+sha dispatch is the PR GUI leg: exact head on its own b
       areas: [{ area: "cli", paths: ["cli/**"], classes: { settings: ["SettingsB5GridTests"] } }] }));
     assert.equal(go({ FILES: rows("cli/main.go"), MAIN_MAP: `${dir}/main-map.json` }).out, "run=true classes=none");
     fs.writeFileSync(`${dir}/bad-map.json`, "{}");
-    // Every mismatch fails the run (no output, nonzero): the gate then sees a failed PR GUI run, never a pass.
+    const draft = { PRJSON: prJson({ draft: true }) };
+    for (const env of [draft, { ...draft, PR_SHA: "" }]) {
+      const skipped = go(env);
+      assert.equal(skipped.status, 0, skipped.err);
+      assert.equal(skipped.out, "run=false classes=none");
+      assert.doesNotMatch(skipped.err, /::notice title=D481 PR GUI/);
+    }
+    // A successful dispatch with skipped legs cannot prove the same head after ready_for_review.
+    const actor = { login: "guanbear", id: 11829005 };
+    const ready = { ...JSON.parse(prJson()), number: 9, base: { repo: { full_name: "o/r" } } };
+    const run = {
+      id: 1, path: DESKTOP_PATH, event: "workflow_dispatch", display_title: `desktop PR GUI #9 @ ${head}`,
+      head_sha: head, head_branch: ready.head.ref, head_repository: ready.head.repo, actor, triggering_actor: actor,
+      status: "completed", conclusion: "success", guiRecord: rec, guiAbsent: "none",
+      jobs: [{ name: "gui-scope", conclusion: "success" }, { name: "native (macos-latest) / native (macos-latest)", conclusion: "skipped" }],
+    };
+    assert.notEqual(prGuiState([run], ready, rec.split(",")).state, SUCCESS);
+    run.jobs[1].conclusion = "success";
+    assert.equal(prGuiState([run], ready, rec.split(",")).state, SUCCESS);
+
+    // Every mismatch fails the run (no output, nonzero).
     for (const [why, env] of [
       ["the branch moved", { GITHUB_SHA: other }],
       ["the PR moved", { PRJSON: prJson({ head: { sha: other, ref: "claude/x", repo: { full_name: "o/r" } } }) }],
       ["another branch", { PRJSON: prJson({ head: { sha: head, ref: "claude/y", repo: { full_name: "o/r" } } }) }],
       ["a fork", { PRJSON: prJson({ head: { sha: head, ref: "claude/x", repo: { full_name: "fork/r" } } }) }],
-      ["a draft", { PRJSON: prJson({ draft: true }) }],
+      ["unknown draft status", { PRJSON: prJson({ draft: null }) }],
+      ["a draft at the wrong SHA", { ...draft, GITHUB_SHA: other }],
+      ["a draft from a fork", { PRJSON: prJson({ draft: true, head: { sha: head, ref: "claude/x", repo: { full_name: "fork/r" } } }) }],
       ["closed", { PRJSON: prJson({ state: "closed" }) }],
       ["not on main", { PRJSON: prJson({ base: { ref: "release" } }) }],
       ["main dispatch", { REF: "refs/heads/main" }],
@@ -1415,7 +1480,7 @@ test("2422: PR-triggered workflows can cancel superseded work, except queued rep
       // #2740: the evidence lookup is read-only and answers pull_request alone; without its answer every step runs.
       assert.deepEqual(doc.permissions, { contents: "read", "pull-requests": "read", issues: "read", actions: "read" });
       const { checks } = doc.jobs, proof = checks.steps.filter((step) => step.id === "proof");
-      assert.deepEqual([checks.permissions, checks.if, proof.length], [undefined, undefined, 1]);
+      assert.deepEqual([checks.permissions, checks.if, proof.length], [undefined, "${{ " + PUSH_SKIP + " }}", 1]);
       assert.equal(proof[0].if, "${{ github.event_name == 'pull_request' }}");
       assert.deepEqual(proof[0].env, { GITHUB_TOKEN: "${{ github.token }}" });
       assert.equal(checks.steps[1], proof[0], "it runs before repository code");
@@ -2010,8 +2075,8 @@ test("test-build-walkthrough: the workflow token never reaches a step that runs 
   const parse = (t) => { const p = parseWorkflowYaml(t); assert.ok(p.doc, p.error ?? "no parsed document"); return p.doc; };
   const ok = walkthroughTokenProblems(parse(text));
   assert.deepEqual(ok.problems, []);
-  assert.deepEqual(ok.carriers.sort(), ["resolve/Find the subject commit and its packaged test app", "walkthrough/Fetch the artifact"]);
-  assert.equal((text.match(/\$\{\{ github\.token \}\}/g) ?? []).length, 2, "the token is named only by those two steps");
+  assert.deepEqual(ok.carriers.sort(), ["resolve/Find the subject commit"]);
+  assert.equal((text.match(/\$\{\{ github\.token \}\}/g) ?? []).length, 1, "only the resolve step names the token");
   for (const [why, bad] of [
     ["a job env token in the geometry job", text.replace("    needs: resolve\n    runs-on: macos-15\n    timeout-minutes: 30\n", "    needs: resolve\n    runs-on: macos-15\n    timeout-minutes: 30\n    env:\n      GH_TOKEN: ${{ github.token }}\n")],
     ["a job env token in the walk job", text.replace("    timeout-minutes: 45\n", "    timeout-minutes: 45\n    env:\n      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n")],
@@ -2019,7 +2084,7 @@ test("test-build-walkthrough: the workflow token never reaches a step that runs 
     ["the token on the swift test step", text.replace("          DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer\n        run: |\n          swift test", "          DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          swift test")],
     ["the token on the walk", text.replace("          LANGUAGE: ${{ matrix.language }}\n", "          LANGUAGE: ${{ matrix.language }}\n          GH_TOKEN: ${{ github.token }}\n")],
     ["the token on the packager", text.replace("          MODELPLAN_EDITION: official\n", "          MODELPLAN_EDITION: official\n          GH_TOKEN: ${{ github.token }}\n")],
-    ["a gh step that also unpacks", text.replace('-D "$RUNNER_TEMP/artifact"', '-D "$RUNNER_TEMP/artifact" && ditto -x -k a.zip b')],
+    ["a gh step that also runs code", text.replace('echo "sha=$sha"', 'python3 check.py && echo "sha=$sha"')],
     ["persisted checkout credentials", text.replace("          ref: ${{ needs.resolve.outputs.sha }}\n          persist-credentials: false", "          ref: ${{ needs.resolve.outputs.sha }}\n          persist-credentials: true")],
   ]) {
     assert.notEqual(bad, text, `mutation applies: ${why}`);
@@ -2036,6 +2101,96 @@ test("test-build-walkthrough resolves its subject once to a full sha before any 
   assert.equal((text.match(/gh api "repos\/\$GITHUB_REPOSITORY\/commits\//g) ?? []).length, 1, "resolved once");
   for (const job of ["walkthrough", "notch-geometry"]) assert.match(text.split(`\n  ${job}:\n`)[1], /^(?:    #.*\n)*(?:    name: .*\n)?    needs: resolve\n/, job);
   assert.doesNotMatch(text.split("\n  walkthrough:\n")[1], /steps\.find\.outputs/, "the jobs read the resolved outputs, not their own");
+});
+
+test("owner builds and walkthroughs verify the engine built from the selected commit (#3541)", { skip: !HAVE_YAML && "PyYAML unavailable" }, () => {
+  const pin = "actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff";
+  const read = name => {
+    const text = fs.readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), "utf8");
+    const steps = Object.values(parseWorkflowYaml(text).doc.jobs).flatMap(job => job.steps ?? []);
+    for (const step of steps.filter(s => s.uses?.startsWith("actions/setup-go@"))) assert.equal(step.uses, pin);
+    return steps;
+  };
+  for (const name of ["macos-release", "desktop"]) {
+    const steps = read(name);
+    const source = steps.find(step => step.run?.includes("source_cli.py"));
+    const release = steps.find(step => step.run?.includes("release.py fetch-cli"));
+    assert.equal(source.if, "${{ inputs.owner_test }}");
+    assert.equal(release.if, "${{ !inputs.owner_test }}");
+    const pack = steps.find(step => step.run?.includes("package-neutral.sh"));
+    const check = steps.find(step => step.run?.includes("check_cli_pin_consistency.py --app") && step.run.includes("--source-sha"));
+    assert.ok(steps.indexOf(source) < steps.indexOf(pack) && steps.indexOf(pack) < steps.indexOf(check));
+    assert.equal(check["continue-on-error"], undefined);
+    if (name === "macos-release") {
+      assert.equal(source.env.SOURCE_COMMIT, "${{ needs.candidate.outputs.sha }}");
+      assert.equal(check.env.SOURCE_COMMIT, source.env.SOURCE_COMMIT);
+      assert.match(check.run, /--source-sha "\$SOURCE_COMMIT"[\s\S]*--require-release-identity/);
+    } else {
+      assert.equal(check.if, source.if);
+      assert.match(check.run, /--source-sha "\$GITHUB_SHA"/);
+      assert.equal(steps.find(s => s.run?.includes("--pin codex/cli-pin.json") && s.run.includes("--app")).if, release.if);
+    }
+  }
+  const steps = read("test-build-walkthrough");
+  assert.ok(!steps.some(step => step.run?.includes("gh run download") || step.run?.includes("native-app-test-")));
+  const pack = steps.find(step => step.run?.includes("source_cli.py"));
+  assert.equal(pack.env.SHA, "${{ needs.resolve.outputs.sha }}");
+  assert.equal(pack["working-directory"], "subject");
+  assert.equal(pack.if, undefined);
+  assert.match(pack.run, /source_cli.py"[\s\S]*--sha "\$SHA"[\s\S]*--owner-test[\s\S]*--source-sha "\$SHA"/);
+  assert.ok(steps.findIndex(s => s.uses === pin) < steps.indexOf(pack));
+});
+
+// #3541: the release workflow comes from main and its tools from the accepted commit, which may be older. Run the
+// workflow's own scripts in both kinds of checkout; the stand-in python3 refuses a script or flag the checkout lacks.
+test("macos-release packages a commit from before the source CLI build and one with it (#3541)", { skip: !HAVE_YAML && "PyYAML unavailable" }, () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/macos-release.yml", import.meta.url), "utf8");
+  const steps = parseWorkflowYaml(text).doc.jobs.build.steps;
+  const at = name => steps.findIndex(step => step.name === name);
+  const fetch = at("Fetch CLI archives from the reviewed native consent pin");
+  const source = at("Build owner CLI archives from the accepted commit");
+  const pack = at("Build the Apple silicon release app (ad-hoc, signed later)");
+  const verify = at("Verify the bundled helper against the accepted source or release pin");
+  assert.ok(fetch >= 0 && source >= 0 && fetch < pack && source < pack && pack < verify);
+  assert.equal(steps[fetch].if, "${{ !inputs.owner_test }}");
+  assert.equal(steps[source].if, "${{ inputs.owner_test }}");
+  assert.deepEqual(steps[source].env, { SOURCE_COMMIT: "${{ needs.candidate.outputs.sha }}" });
+  assert.deepEqual(steps[verify].env, { SOURCE_COMMIT: "${{ needs.candidate.outputs.sha }}", OWNER_TEST: "${{ inputs.owner_test }}" });
+  for (const step of [steps[fetch], steps[source], steps[verify]]) assert.equal(step["continue-on-error"], undefined);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "release-cli-"));
+  const bin = path.join(root, "bin"), log = path.join(root, "calls"), sha = "a".repeat(40);
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, "python3"), '#!/bin/sh\n[ -f "$1" ] || { echo "no such script: $1" >&2; exit 2; }\n'
+    + 'for flag in "$@"; do case "$flag" in --*) grep -qF -- "$flag" "$1" || { echo "unknown $flag" >&2; exit 2; } ;; esac; done\n'
+    + 'echo "$*" >> "$CALLS"\n', { mode: 0o755 });
+  const tools = "desktop/native/tools/distribution/";
+  const checkout = (name, source) => {
+    const dir = path.join(root, name);
+    fs.mkdirSync(path.join(dir, tools), { recursive: true });
+    fs.writeFileSync(path.join(dir, tools, "release.py"), "fetch-cli --pin --output\n");
+    fs.writeFileSync(path.join(dir, tools, "check_cli_pin_consistency.py"),
+      "--app --pin --release-candidate --require-release-identity" + (source ? " --source-sha" : "") + "\n");
+    if (source) fs.writeFileSync(path.join(dir, tools, "source_cli.py"), "--subject --sha --out\n");
+    return dir;
+  };
+  const before = checkout("before", false), after = checkout("after", true);
+  const built = `${tools}source_cli.py --subject . --sha ${sha} --out /tmp/r/cli-archives`;
+  const fetched = `${tools}release.py fetch-cli --pin desktop/native/consent-cli-pin.json --output /tmp/r/cli-archives`;
+  const app = `${tools}check_cli_pin_consistency.py --app /tmp/r/release-build/ModelPlan.app `;
+  const pinned = app + "--pin desktop/native/consent-cli-pin.json";
+  for (const [cwd, owner, expected] of [
+    [before, "true", [fetched, pinned]], [before, "false", [fetched, pinned + " --require-release-identity"]],
+    [after, "true", [built, app + "--source-sha " + sha]], [after, "false", [fetched, pinned + " --require-release-identity"]],
+  ]) {
+    fs.writeFileSync(log, "");
+    for (const step of [steps[owner === "true" ? source : fetch], steps[verify]]) {
+      const run = spawnSync("bash", ["-e", "-c", step.run], { cwd, encoding: "utf8",
+        env: { PATH: bin + ":" + process.env.PATH, CALLS: log, RUNNER_TEMP: "/tmp/r", OWNER_TEST: owner, SOURCE_COMMIT: sha } });
+      assert.equal(run.status, 0, `${cwd} owner=${owner}: ${run.stderr}`);
+    }
+    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"), expected, `${cwd} owner=${owner}`);
+  }
+  fs.rmSync(root, { recursive: true, force: true });
 });
 
 // #3091: the daily run walks one leg at a time, so it holds two hosted Macs at most (geometry runs beside it). A

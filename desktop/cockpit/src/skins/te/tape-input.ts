@@ -3,7 +3,7 @@ import { teRangeNames } from '../../strings/te/common.js';
 import { teQuotaWords, teTapeSpoken } from '../../strings/te/quota.js';
 import { COCKPIT_RANGES, type CockpitRange } from '../../range.js';
 import { inputOwner } from './input.js';
-import { firstQuotaEvent, quotaEvents } from './glance.js';
+import { firstQuotaEvent, quotaEvents } from './quota-events.js';
 import { monthlyOnly } from './quota.js';
 import { after, focusElement } from './state.js';
 import type { TE } from './state.js';
@@ -144,7 +144,7 @@ export function pickRange(c: TE, range: CockpitRange) {
 /** #2607: a quota page with monthly quotas only stands on 30 days. The lever goes along and comes back when the page is left,
  *  unless the user moved it there. The host is not told: its range is still the user's own. */
 export function followMonth(c: TE) {
-  if (c.glance || !c.model || c.root.dataset.tourStep !== undefined) return;
+  if (!c.model || c.root.dataset.tourStep !== undefined) return;
   const selected = c.rows.find(row => row.id === c.scope);
   const scope = c.screenPage !== 0 ? undefined : selected ? (monthlyOnly(selected) ? selected.id : undefined) :
     c.scope === 'all' && c.rows.length && c.rows.every(monthlyOnly) ? 'all' : undefined;
@@ -219,7 +219,7 @@ export function paintTapeCursor(c: TE) {
     ghost.style.setProperty('--te-ghost', String(place));
   }
   const tape = c.lower.querySelector<HTMLElement>('[data-role=quota-tape]');
-  if (!tape || c.glance) return;
+  if (!tape) return;
   tape.toggleAttribute('data-empty', !canPreview(c));
   const zoom = c.tapeZoom, time = Number(zoom?.timer.currentTime ?? 0);
   tape.style.opacity = zoom && still(c) ? String(progress(zoom.timer)) : '';

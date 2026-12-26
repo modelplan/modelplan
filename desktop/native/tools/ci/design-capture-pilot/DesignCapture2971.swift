@@ -9,5 +9,6 @@ import XCTest
         let out = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_OUT"]),
                       isDirectory: true)
         try await TEWidgetTileFaceTests.drawCaptureScenes(into: out)
+        try await DesignCapture3051(selector: NSSelectorFromString("testHostedDesignCapture3051WidgetStates")).drawKeptBalance(into: out)
     }
 }

@@ -313,35 +313,37 @@ func TestSwitchBackOncePerWindow(t *testing.T) {
 	}
 }
 
+func announcedDigest(rs ...json.RawMessage) *digest.Digest {
+	d := fixtureDigest()
+	d.Models = append(d.Models, digest.Model{ID: "astra", Name: "GPT-6 Astra", DeveloperID: "openai", Recommended: "medium",
+		HarnessIDs: map[string][]string{"codex": {"gpt-6-astra"}},
+		Efforts:    []digest.Effort{eff("low", "Low", 48, 2.1), eff("medium", "Med", 51, 3.4), eff("high", "High", 54, 4.1)}})
+	d.Resets = rs
+	return d
+}
+
+func announcedAccount(effort string, observed time.Time, weekUsed float64, weekResets time.Time) quota.Account {
+	a := quota.Account{Source: "codex", Subscription: &quota.Binding{Status: "verified", Ref: "account-a"}, ObservedAt: observed, Harness: &quota.Harness{Model: "gpt-6-astra", Effort: effort},
+		Windows: []quota.Window{
+			{Kind: "five_hour", UsedPercent: f(10), ResetsAt: at(3 * time.Hour), WindowMinutes: 300, ResetMode: "fixed", ObservedAt: observed},
+			{Kind: "weekly", UsedPercent: f(weekUsed), ResetsAt: &weekResets, WindowMinutes: 10080, ResetMode: "fixed", ObservedAt: observed}}}
+	a.ResetReadings = []quota.ResetReading{
+		{Kind: "weekly", Minutes: 10080, At: now.Add(-4 * time.Hour), Reset: now.Add(6 * 24 * time.Hour)},
+		{Kind: "weekly", Minutes: 10080, At: observed, Reset: weekResets},
+	}
+	quota.Evaluate(&a, observed)
+	return a
+}
+
 func TestAnnouncedResetSpendsAheadAndSwitchesBackOnlyOnProof(t *testing.T) {
 	ann := func(id, status string, through time.Duration) json.RawMessage {
 		return json.RawMessage(`{"id":"` + id + `","provider":"openai","eventType":"direct_reset_announced","status":"` + status +
 			`","publishedAt":"` + now.Add(-time.Hour).Format(time.RFC3339) + `","url":"https://x.com/r","schedule":{"precision":"deadline","from":"` +
 			now.Add(through).Format(time.RFC3339) + `","through":"` + now.Add(through).Format(time.RFC3339) + `","label":"before 16:00"}}`)
 	}
-	withResets := func(rs ...json.RawMessage) *digest.Digest {
-		d := fixtureDigest()
-		d.Models = append(d.Models, digest.Model{ID: "astra", Name: "GPT-6 Astra", DeveloperID: "openai", Recommended: "medium",
-			HarnessIDs: map[string][]string{"codex": {"gpt-6-astra"}},
-			Efforts:    []digest.Effort{eff("medium", "Med", 51, 3.4), eff("high", "High", 54, 4.1)}})
-		d.Resets = rs
-		return d
-	}
 	weekReset := now.Add(6 * 24 * time.Hour)
-	codex := func(effort string, observed time.Time, weekUsed float64, weekResets time.Time) quota.Account {
-		a := quota.Account{Source: "codex", ObservedAt: observed, Harness: &quota.Harness{Model: "gpt-6-astra", Effort: effort},
-			Windows: []quota.Window{
-				{Kind: "five_hour", UsedPercent: f(10), ResetsAt: at(3 * time.Hour), WindowMinutes: 300, ResetMode: "fixed", ObservedAt: observed},
-				{Kind: "weekly", UsedPercent: f(weekUsed), ResetsAt: &weekResets, WindowMinutes: 10080, ResetMode: "fixed", ObservedAt: observed}}}
-		a.ResetReadings = []quota.ResetReading{
-			{Kind: "weekly", Minutes: 10080, At: now.Add(-4 * time.Hour), Reset: now.Add(6 * 24 * time.Hour)},
-			{Kind: "weekly", Minutes: 10080, At: observed, Reset: weekResets},
-		}
-		quota.Evaluate(&a, observed)
-		return a
-	}
-	d, s := withResets(ann("r-ann", "upstream-announced", 6*time.Hour)), Load(t.TempDir())
-	es := withoutPace(derive(t, s, d, codex("medium", now.Add(-time.Minute), 48, weekReset)))
+	d, s := announcedDigest(ann("r-ann", "upstream-announced", 6*time.Hour)), Load(t.TempDir())
+	es := withoutPace(derive(t, s, d, announcedAccount("medium", now.Add(-time.Minute), 48, weekReset)))
 	if len(es) != 1 || es[0].Type != AnnouncedSurplus || es[0].Window != "weekly" || *es[0].RemainingPercent != 52 ||
 		es[0].Suggest.Effort != "high" || es[0].Public.ID != "r-ann" || es[0].Public.When != "before 16:00" || *es[0].InMinutes != 360 {
 		t.Fatalf("events = %+v", es)
@@ -353,12 +355,12 @@ func TestAnnouncedResetSpendsAheadAndSwitchesBackOnlyOnProof(t *testing.T) {
 	// After the announced time the week still shows its old reset: not proof, so no switch back.
 	// Having spent ahead, 70% used with most of the week to go is now tight, and says so.
 	later := now.Add(7 * time.Hour)
-	same := withoutPace(Derive(Input{Report: quota.Report{Accounts: []quota.Account{codex("high", later, 70, weekReset)}}, Digest: d, State: s, Now: later}))
+	same := withoutPace(Derive(Input{Report: quota.Report{Accounts: []quota.Account{announcedAccount("high", later, 70, weekReset)}}, Digest: d, State: s, Now: later}))
 	if len(same) != 1 || same[0].Type != WindowTight {
 		t.Fatalf("unproven reset = %v", types(same))
 	}
 	// A reading after it with a restarted week: the reset reached this account, back to ★.
-	fresh := Derive(Input{Report: quota.Report{Accounts: []quota.Account{codex("high", later, 0, later.Add(7*24*time.Hour))}}, Digest: d, State: s, Now: later})
+	fresh := Derive(Input{Report: quota.Report{Accounts: []quota.Account{announcedAccount("high", later, 0, later.Add(7*24*time.Hour))}}, Digest: d, State: s, Now: later})
 	if len(fresh) != 1 || fresh[0].Type != SwitchBack || fresh[0].Suggest.Effort != "medium" || !fresh[0].Suggest.Recommended {
 		t.Fatalf("after proven reset = %+v", fresh)
 	}
@@ -367,15 +369,15 @@ func TestAnnouncedResetSpendsAheadAndSwitchesBackOnlyOnProof(t *testing.T) {
 		d *digest.Digest
 		a quota.Account
 	}{
-		"little left":           {d, codex("medium", now.Add(-time.Minute), 85, weekReset)},
-		"week resets first":     {d, codex("medium", now.Add(-time.Minute), 48, now.Add(5*time.Hour))},
-		"beyond a day":          {withResets(ann("r-far", "upstream-announced", 30*time.Hour)), codex("medium", now.Add(-time.Minute), 48, weekReset)},
-		"withdrawn":             {withResets(ann("r-w", "withdrawn", 6*time.Hour)), codex("medium", now.Add(-time.Minute), 48, weekReset)},
-		"announced time passed": {withResets(ann("r-past", "upstream-announced", -time.Hour)), codex("medium", now.Add(-time.Minute), 48, weekReset)},
+		"little left":           {d, announcedAccount("medium", now.Add(-time.Minute), 85, weekReset)},
+		"week resets first":     {d, announcedAccount("medium", now.Add(-time.Minute), 48, now.Add(5*time.Hour))},
+		"beyond a day":          {announcedDigest(ann("r-far", "upstream-announced", 30*time.Hour)), announcedAccount("medium", now.Add(-time.Minute), 48, weekReset)},
+		"withdrawn":             {announcedDigest(ann("r-w", "withdrawn", 6*time.Hour)), announcedAccount("medium", now.Add(-time.Minute), 48, weekReset)},
+		"announced time passed": {announcedDigest(ann("r-past", "upstream-announced", -time.Hour)), announcedAccount("medium", now.Add(-time.Minute), 48, weekReset)},
 		// D166: banked resets issued are redeemable credits, not a window restart; never spend ahead for them.
-		"reset credit": {withResets(json.RawMessage(`{"id":"r-card","provider":"openai","eventType":"reset_credit_issued","status":"upstream-announced","publishedAt":"` +
+		"reset credit": {announcedDigest(json.RawMessage(`{"id":"r-card","provider":"openai","eventType":"reset_credit_issued","status":"upstream-announced","publishedAt":"` +
 			now.Add(-time.Hour).Format(time.RFC3339) + `","url":"https://x.com/r","schedule":{"precision":"window","from":"` + now.Add(time.Hour).Format(time.RFC3339) +
-			`","through":"` + now.Add(6*time.Hour).Format(time.RFC3339) + `","label":"today"}}`)), codex("medium", now.Add(-time.Minute), 48, weekReset)},
+			`","through":"` + now.Add(6*time.Hour).Format(time.RFC3339) + `","label":"today"}}`)), announcedAccount("medium", now.Add(-time.Minute), 48, weekReset)},
 	} {
 		for _, e := range derive(t, nil, c.d, c.a) {
 			if e.Type == AnnouncedSurplus {
@@ -403,7 +405,7 @@ func TestAnnouncedResetThatAlreadyLandedIsNotSpentAhead(t *testing.T) {
 		return d
 	}
 	codex := func(effort string, observed time.Time, weekUsed float64, weekResets time.Time) quota.Account {
-		a := quota.Account{Source: "codex", ObservedAt: observed, Harness: &quota.Harness{Model: "gpt-6-astra", Effort: effort},
+		a := quota.Account{Source: "codex", Subscription: &quota.Binding{Status: "verified", Ref: "account-a"}, ObservedAt: observed, Harness: &quota.Harness{Model: "gpt-6-astra", Effort: effort},
 			Windows: []quota.Window{{Kind: "weekly", UsedPercent: f(weekUsed), ResetsAt: &weekResets, WindowMinutes: 10080, ResetMode: "fixed", ObservedAt: observed}}}
 		a.ResetReadings = []quota.ResetReading{
 			{Kind: "weekly", Minutes: 10080, At: now.Add(-4 * time.Hour), Reset: now.Add(6 * 24 * time.Hour)},
@@ -747,6 +749,109 @@ func TestAnnouncedResetFirstReadingAfterRestart(t *testing.T) {
 	for _, e := range es {
 		if e.Type == AnnouncedSurplus {
 			t.Fatal("spend-ahead advice without a pre-reset reading")
+		}
+	}
+}
+
+func announcedReport(ref, effort string, restarted bool) Input {
+	d := announcedDigest(json.RawMessage(`{"id":"reset","provider":"openai","eventType":"direct_reset_announced","status":"upstream-announced","publishedAt":"2026-10-14T09:00:00Z","schedule":{"precision":"deadline","through":"2026-10-14T16:00:00Z"}}`))
+	reset := now.Add(6 * 24 * time.Hour)
+	used := 48.0
+	if restarted {
+		reset = now.Add(7*24*time.Hour - 30*time.Minute)
+		used = 0
+	}
+	a := announcedAccount(effort, now, used, reset)
+	a.Plan = "pro"
+	a.Subscription.Ref = ref
+	return Input{Digest: d, Report: quota.Report{Accounts: []quota.Account{a}}, Now: now}
+}
+
+func TestAnnouncedSwitchBackStaysWithItsAccount(t *testing.T) {
+	cache := t.TempDir()
+	first := announcedReport("account-a", "medium", false)
+	first.State = Load(cache)
+	if es := withoutPace(Derive(first)); len(es) != 1 || es[0].Type != AnnouncedSurplus || es[0].Suggest.Effort != "high" {
+		t.Fatalf("initial advice: %+v", es)
+	}
+	if err := first.State.Save(cache, now); err != nil {
+		t.Fatal(err)
+	}
+	other := announcedReport("account-b", "high", true)
+	other.State = Load(cache)
+	if es := Derive(other); len(es) != 0 {
+		t.Fatalf("other account: %+v", es)
+	}
+	original := announcedReport("account-a", "high", true)
+	original.State = other.State
+	if es := Derive(original); len(es) != 1 || es[0].Type != SwitchBack || es[0].Suggest.Effort != "medium" {
+		t.Fatalf("original account: %+v", es)
+	}
+}
+
+func TestAnnouncedSwitchBackNeedsAReference(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		saved, current *quota.Binding
+	}{
+		{"missing", nil, nil},
+		{"empty", &quota.Binding{Status: "verified"}, &quota.Binding{Status: "verified"}},
+		{"unverified", &quota.Binding{Ref: "account-a"}, &quota.Binding{Status: "verified", Ref: "account-a"}},
+		{"unverified now", &quota.Binding{Status: "verified", Ref: "account-a"}, &quota.Binding{Ref: "account-a"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			first := announcedReport("account-a", "medium", false)
+			first.Report.Accounts[0].Subscription = tc.saved
+			first.State = Load(t.TempDir())
+			Derive(first)
+			next := announcedReport("account-a", "high", true)
+			next.Report.Accounts[0].Subscription = tc.current
+			next.State = first.State
+			if es := Derive(next); len(es) != 0 {
+				t.Fatalf("switch-back without verified reference: %+v", es)
+			}
+		})
+	}
+	legacy := announcedReport("account-a", "high", true)
+	legacy.State = Load(t.TempDir())
+	legacy.State.Armed = []Armed{{
+		Key: AnnouncedSurplus + "|codex|pro|weekly|reset", Type: AnnouncedSurplus,
+		Source: "codex", Plan: "pro", Window: "weekly", ResetAt: now.Add(6 * time.Hour),
+		From: &Config{Model: "gpt-6-astra", Effort: "medium"},
+	}}
+	if es := Derive(legacy); len(es) != 0 {
+		t.Fatalf("legacy switch-back: %+v", es)
+	}
+}
+
+func TestAnnouncedHintIsSavedPerAccount(t *testing.T) {
+	cache := t.TempDir()
+	for _, ref := range []string{"account-a", "account-b", "account-a"} {
+		in := announcedReport(ref, "medium", false)
+		if ref == "account-b" {
+			in.Report.Accounts[0].Harness.Effort = "low"
+		}
+		in.State = Load(cache)
+		Derive(in)
+		if err := in.State.Save(cache, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := Load(cache)
+	if len(s.Armed) != 2 || s.Armed[0].From.Effort != "medium" || s.Armed[1].From.Effort != "low" {
+		t.Fatalf("saved hints: %+v", s.Armed)
+	}
+	both := announcedReport("account-a", "high", true)
+	both.Report.Accounts = append(both.Report.Accounts, announcedReport("account-b", "high", true).Report.Accounts[0])
+	both.State = s
+	if es := Derive(both); len(es) != 2 || es[0].Key == es[1].Key {
+		t.Fatalf("simultaneous switch-backs: %+v", es)
+	}
+	for ref, want := range map[string]string{"account-a": "medium", "account-b": "low"} {
+		in := announcedReport(ref, "high", true)
+		in.State = s
+		if es := Derive(in); len(es) != 1 || es[0].Type != SwitchBack || es[0].Suggest.Effort != want {
+			t.Fatalf("%s: %+v", ref, es)
 		}
 	}
 }
