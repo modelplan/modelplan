@@ -68,9 +68,12 @@ test.use({ timezoneId: 'UTC' });
 
 async function recordHeading(page, dailyFrom, {
   recordingSince = null, imported = false, subscription = false, local = false, stale = false, retained = false, countsOnly = false,
-  peak = false, missing = false, unbucketed = false,
+  peak = false, missing = false, unbucketed = false, allRead = false,
 } = {}) {
   const data = usageSample();
+  // An All total is marked "Incomplete" while a listed subscription has no reading (#3513).
+  // "allRead" lists only Codex and Claude Code, the two that have one.
+  if (allRead) data.projection.rows = data.projection.rows.slice(0, 2);
   const history = data.history;
   history.dailyFrom = dailyFrom;
   history.recordingSince = recordingSince;
@@ -236,7 +239,7 @@ test('D63 the Chinese label says where the record starts', async ({ page }) => {
 });
 
 for (const back of [29, 40]) test(`D63 a record of ${back+1} days keeps the plain 30-day label`, async ({ page }) => {
-  const { heading } = await recordHeading(page, back === 29 ? '2026-10-06' : '2026-09-25');
+  const { heading } = await recordHeading(page, back === 29 ? '2026-10-06' : '2026-09-25', { allRead: true });
   await expect(heading).toHaveText('30 days 16M tokens ≈$16 est.');
 });
 
@@ -254,7 +257,7 @@ test('D63 a full week of record keeps the plain 7-day heading', async ({ page })
 });
 
 test('D63 a calendar-invalid first day is not shown as a shifted date', async ({ page }) => {
-  const { heading } = await recordHeading(page, '2026-10-32');
+  const { heading } = await recordHeading(page, '2026-10-32', { allRead: true });
   await expect(heading).toHaveText('30 days 12M tokens ≈$12 est.');
 });
 
