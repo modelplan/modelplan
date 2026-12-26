@@ -122,7 +122,7 @@ public struct FirstRunReading: Sendable, Equatable {
     /// #3344: per tool, why the last press of "Retry" started no read.
     /// #3496: the answer to the menu's Refresh, which asks for every tool, is kept under this name beside those of the tools.
     public static let everyTool = "*"
-    /// The newest reading the engine has sent. A newer one answers a press that named no time.
+    /// The newest reading the engine has sent. A newer one answers the menu's Refresh, whatever time that named.
     private var newestReading = ""
     private var retryNotices: [String: RetryNotice] = [:] {
         didSet { if retryNotices != oldValue { onRetryNoticesChanged?() } }
@@ -384,8 +384,8 @@ public struct FirstRunReading: Sendable, Equatable {
         let newest = value.projection.rows.flatMap(\.accounts).compactMap { $0.observedAt?.rawValue }.max() ?? ""
         let readSince = newest > newestReading
         newestReading = newest
-        retryNotices = retryNotices.filter { key, notice in
-            key == Self.everyTool ? notice.until != nil || !readSince : rowStates[key] != .fresh
+        retryNotices = retryNotices.filter { key, _ in
+            key == Self.everyTool ? !readSince : rowStates[key] != .fresh
         }
         changed()
     }

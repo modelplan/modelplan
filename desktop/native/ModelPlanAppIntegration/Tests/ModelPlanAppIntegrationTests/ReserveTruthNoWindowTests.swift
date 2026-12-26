@@ -86,7 +86,7 @@ private actor ReserveJourneyClient: EngineClient {
         if let nextAccountChange {
             account["nextChangeAt"] = ISO8601DateFormatter().string(from: nextAccountChange)
         }
-        if usageNotReported { row["reason"] = ["code": "usage_not_reported", "text": ["en": "engine text", "zh": "engine text"]] }
+        if usageNotReported { row["reason"] = ["code": "usage_not_reported", "text": ["en": "This plan reports no usage percentage; only the balance is shown", "zh": "该订阅不提供用量百分比，只显示余额"]] }
         // Owner build 14e Grok reply: a current USD balance and no window at all.
         if balanceOnlyNoWindows { account["windows"] = [[String: Any]]() }
         if multiWindowTransition || proofTwoWindows {
@@ -460,7 +460,7 @@ private actor ReserveJourneyClient: EngineClient {
                 let rows = presented?.additionalRows ?? []
                 let line = rows.first { $0.id == "usage-not-reported" }
                 XCTAssertEqual(line?.kind, .footnote)
-                XCTAssertEqual(line?.value, "Codex 不提供用量百分比，只显示余额")
+                XCTAssertEqual(line?.value, "该订阅不提供用量百分比，只显示余额", "the engine's sentence")
                 XCTAssertEqual(rows.last?.id, "usage-not-reported", "the footnote sits below the balance and today rows")
                 XCTAssertEqual(rows.filter { $0.kind == .event || $0.kind == .notice }.count, 0, "no fix line")
                 // A successful read: no failure badge, no action button, and the quota stays unknown.

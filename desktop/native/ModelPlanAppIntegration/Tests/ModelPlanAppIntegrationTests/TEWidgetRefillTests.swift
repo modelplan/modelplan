@@ -74,6 +74,11 @@ import ModelPlanWire
 
     private func spin(_ seconds: TimeInterval) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
 
+    /// The app's own drawing can hold the main thread for a while, so the fill's timer gets up to two seconds to end it.
+    private func endFill(_ view: DockInstrumentView) {
+        for _ in 0..<40 where view.teRefillIDForChecks != nil { spin(0.05) }
+    }
+
     func testAConfirmedResetFillsTheBarCellByCellWithin390Milliseconds() throws {
         for dark in [false, true] {
             let view = makeView()
@@ -285,7 +290,7 @@ import ModelPlanWire
         XCTAssertEqual(view.presentedReadingsForChecks[id]?.remainingPercent, 100)
         XCTAssertEqual(view.teRefillIDForChecks, id, "a newly confirmed reset plays")
         clock += 5
-        spin(0.05)
+        endFill(view)
         XCTAssertNil(view.teRefillIDForChecks)
         try await deliver(rows(100, sequence: 9, at: "2026-12-01T23:00:00Z"))
         XCTAssertNil(view.teRefillIDForChecks, "the same reset in a later delivery does not")
@@ -293,7 +298,7 @@ import ModelPlanWire
         try await deliver(rows(100, sequence: 10, at: "2026-12-01T23:10:00Z"))
         XCTAssertEqual(view.teRefillIDForChecks, id, "a reset confirmed with unchanged numbers is not held back")
         clock += 5
-        spin(0.05)
+        endFill(view)
 
         dock.reportWidgetShownForChecks(false)
         try await deliver(rows(50, sequence: 11, at: "2026-12-01T23:20:00Z"))

@@ -165,4 +165,32 @@ import XCTest
         now = now.addingTimeInterval(241)
         XCTAssertNil(controller.retryNotice(tool: "kiro"))
     }
+
+    /// #3496: the menu's answer to Refresh ends with the next reading, also when a sign-in or a permission brings that
+    /// reading before the time it named. The answer of one tool waits for a reading of that tool.
+    func testANewerReadingTakesTheMenusAnswerAwayBeforeItsTime() throws {
+        func rows(_ observedAt: String) throws -> WireRowsSnapshot {
+            var url = URL(fileURLWithPath: #filePath)
+            for _ in 0..<6 { url.deleteLastPathComponent() }
+            let file = url.appendingPathComponent("schema/app-cli/captures/WireRowsSnapshot.json")
+            var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+            var projection = try XCTUnwrap(json["projection"] as? [String: Any])
+            var row = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
+            var account = try XCTUnwrap((row["accounts"] as? [[String: Any]])?.first)
+            account["observedAt"] = observedAt
+            row["accounts"] = [account]; projection["rows"] = [row]; json["projection"] = projection
+            return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        let controller = makeController()
+        let now = Date(timeIntervalSince1970: 1_000)
+        controller.clock = { now }
+        controller.receiveAcceptedRows(try rows("2026-10-29T12:00:00Z"))
+        let waiting = RetryNotice(text: .init("wait", "等"), short: .init("wait", "等"), until: now.addingTimeInterval(240))
+        for tool in [ScopeConsentController.everyTool, "kiro"] { controller.setRetryNotice(waiting, tool: tool) }
+        controller.receiveAcceptedRows(try rows("2026-10-29T12:00:00Z"))
+        XCTAssertEqual(controller.retryNotice(tool: ScopeConsentController.everyTool), waiting, "the same reading answers nothing")
+        controller.receiveAcceptedRows(try rows("2026-10-29T12:01:00Z"))
+        XCTAssertNil(controller.retryNotice(tool: ScopeConsentController.everyTool), "a read has started since")
+        XCTAssertEqual(controller.retryNotice(tool: "kiro"), waiting, "Kiro was not read")
+    }
 }
