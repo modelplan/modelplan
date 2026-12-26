@@ -50,6 +50,54 @@ final class TEWindowFrameTests: XCTestCase {
     XCTAssertEqual(rocker.selectedSegment, 1)
   }
 
+  /// #3274: the system look's value is exactly its place in the row, so its words sit level with the row's name. The
+  /// value starts empty and without a size, as the pages build it.
+  @MainActor
+  func testWithoutTheReservedBundleAValueSitsLevelWithItsRow() throws {
+    TEWindowLook.forced = false
+    defer { TEWindowLook.forced = nil }
+    let page = TESettingsPage(finish: .silver)
+    let value = TEWindowValueText("", finish: .silver)
+    page.setGroups([.init(id: "g", title: "G", rows: [.init(id: "r", title: "Architecture", controls: [value])])])
+    page.frame = NSRect(x: 0, y: 0, width: 464, height: 200)
+    for text in ["Apple silicon", "Sessions 35 days · Daily totals 371 days"] {
+      value.setText(text)
+      page.layoutSubtreeIfNeeded()
+      let field = try XCTUnwrap(value.subviews.first as? NSTextField)
+      XCTAssertEqual(field.frame, value.bounds, text)
+      XCTAssertLessThanOrEqual(try XCTUnwrap(field.cell).cellSize.width, field.frame.width + 0.5, text)
+      let name = try XCTUnwrap(page.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == "Architecture" })
+      XCTAssertEqual(value.frame.midY, name.frame.midY, accuracy: 1, text)
+    }
+  }
+
+  /// #3274: the system's font is wider than the drawn one; no column of either table cuts its words off.
+  @MainActor
+  func testWithoutTheReservedBundleNoTableColumnCutsItsWordsOff() throws {
+    TEWindowLook.forced = false
+    defer { TEWindowLook.forced = nil }
+    func labels(_ view: NSView) -> [NSTextField] {
+      view.subviews.flatMap { labels($0) } + [view as? NSTextField].compactMap { $0 }
+    }
+    for (method, state) in [("Local sign-in", "OK · pay as you go"), ("本机登录", "正常 · 按量付费")] {
+      let readers = TEWindowTable(heading: "4 subscriptions", rows: [
+        .init(name: "Claude Code", method: method, status: state, time: "12/15"),
+        .init(name: "Antigravity", method: "Status line", status: "Can't read", time: "23:59", failure: true),
+      ], history: false, finish: .silver)
+      let history = TEWindowTable(heading: "1 entry", rows: [.init(name: "All subscriptions", status: state, time: "23:59")],
+                                  history: true, finish: .silver)
+      for table in [readers, history] {
+        table.frame = NSRect(x: 0, y: 0, width: 432, height: table.intrinsicContentSize.height)
+        table.layoutSubtreeIfNeeded()
+        let found = labels(table)
+        XCTAssertGreaterThan(found.count, 3)
+        for label in found {
+          XCTAssertLessThanOrEqual(try XCTUnwrap(label.cell).cellSize.width, label.frame.width + 0.5, label.stringValue)
+        }
+      }
+    }
+  }
+
   @MainActor
   func testD831WindowRetainsSystemChromeAndOrdersItsNineNavigationKeys() throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Metal device required") }

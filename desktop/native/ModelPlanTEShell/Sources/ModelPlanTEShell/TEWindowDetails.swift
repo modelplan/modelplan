@@ -183,13 +183,19 @@ private typealias P = WindowDesign.Page
       }
     }
   }
-  /// The labels of one line take the drawn columns' widths.
+  /// The labels of one line take the drawn columns' widths, or more: the system's font is wider than the drawn one, so
+  /// a column is as wide as its longest text and the state takes what is left.
   private func placeSystemText() {
     header.subviews.first?.frame = header.bounds
+    let designed = (history ? [D.historyTimeWidth, D.nameWidth] : [D.brandSize, D.nameWidth, D.routeWidth]).map { CGFloat($0) }
+    func longest(_ column: Int) -> CGFloat {
+      ceil(lines.compactMap { ($0.subviews[column] as? NSTextField)?.cell?.cellSize.width }.max() ?? 0)
+    }
+    let widths = designed.enumerated().map { max($0.element, longest($0.offset)) }
+    let time = history ? 0 : max(CGFloat(D.timeWidth), longest(widths.count + 1))
     for line in lines {
       var x = CGFloat(D.rowPad)
       let end = line.bounds.width - CGFloat(D.rowPad)
-      let widths = (history ? [D.historyTimeWidth, D.nameWidth] : [D.brandSize, D.nameWidth, D.routeWidth]).map { CGFloat($0) }
       let height = NSFont.smallSystemFontSize + CGFloat(D.rowPad) / 2
       let y = (line.bounds.height - height) / 2
       for (view, width) in zip(line.subviews, widths) {
@@ -200,7 +206,6 @@ private typealias P = WindowDesign.Page
       if history {
         rest.first?.frame = NSRect(x: x, y: y, width: max(0, end - x), height: height)
       } else {
-        let time = CGFloat(D.timeWidth)
         rest.first?.frame = NSRect(x: x, y: y, width: max(0, end - time - CGFloat(P.controlGap) - x), height: height)
         rest.last?.frame = NSRect(x: end - time, y: y, width: time, height: height)
       }

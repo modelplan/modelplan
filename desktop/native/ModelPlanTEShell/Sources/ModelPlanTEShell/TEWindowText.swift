@@ -35,7 +35,6 @@ import AppKit
     setAccessibilityLabel(text)
     if !TEWindowLook.isDrawn {
       let field = systemLabel(text, color: .secondaryLabelColor)
-      field.autoresizingMask = [.width, .height]
       addSubview(field)
       systemField = field
     }
@@ -59,10 +58,21 @@ import AppKit
   }
 
   public override var isFlipped: Bool { false }
+  /// The system look's field is exactly this view. An autoresizing mask would not do: the view has no size yet when
+  /// the field is added, so the field would stay one label taller than it and its words would sit above the row.
+  public override func layout() {
+    super.layout()
+    systemField?.frame = bounds
+  }
+  public override func setFrameSize(_ newSize: NSSize) {
+    super.setFrameSize(newSize)
+    if systemField != nil { needsLayout = true }
+  }
   public override var intrinsicContentSize: NSSize {
     if let systemField {
-      let size = systemField.intrinsicContentSize
-      return NSSize(width: text.isEmpty ? 0 : ceil(size.width), height: max(CGFloat(P.nameHeight), size.height))
+      // The size the label's frame needs; its intrinsic size leaves out the inset it draws its words with.
+      let size = systemField.cell?.cellSize ?? systemField.intrinsicContentSize
+      return NSSize(width: text.isEmpty ? 0 : ceil(size.width), height: max(CGFloat(P.nameHeight), ceil(size.height)))
     }
     return text.isEmpty ? NSSize(width: 0, height: P.nameHeight) : NSSize(width: ink.size().width, height: P.nameHeight)
   }

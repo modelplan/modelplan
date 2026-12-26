@@ -114,6 +114,17 @@ public enum SettingsHostedText: Sendable { case name, note, muted, heading }
             needsDisplay = true
         }
     }
+    /// The system look's words that are pressed keep their font and colour when the title changes: a plain title
+    /// would replace the coloured one with the grey of a borderless button.
+    private var systemWords: [NSAttributedString.Key: Any]?
+    private var isPaintingWords = false
+    override var title: String { didSet { paintSystemWords() } }
+    private func paintSystemWords() {
+        guard let systemWords, !isPaintingWords else { return }
+        isPaintingWords = true
+        defer { isPaintingWords = false }
+        attributedTitle = NSAttributedString(string: title, attributes: systemWords)
+    }
     /// A switch is then the system's checkbox, not the painted track.
     private(set) var isSystemCheckbox = false
     /// A key is already a system button; words that are pressed lose the bezel as links do.
@@ -122,9 +133,11 @@ public enum SettingsHostedText: Sendable { case name, note, muted, heading }
         case .link, .name:
             let isLink = if case .link = asked.face { true } else { false }
             isBordered = false
-            attributedTitle = NSAttributedString(string: title, attributes: [
-                .font: asked.look.font(isLink ? .note : .name), .foregroundColor: isLink ? NSColor.linkColor : .labelColor,
-            ])
+            let line = NSMutableParagraphStyle()
+            line.lineBreakMode = .byTruncatingTail
+            systemWords = [.font: asked.look.font(isLink ? .note : .name), .paragraphStyle: line,
+                           .foregroundColor: isLink ? NSColor.linkColor : NSColor.labelColor]
+            paintSystemWords()
         case .key, .arrow:
             bezelStyle = .rounded
             controlSize = .small

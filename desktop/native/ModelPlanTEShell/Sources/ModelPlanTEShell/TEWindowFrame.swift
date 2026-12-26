@@ -160,6 +160,8 @@ import ModelPlanShellInterface
   }
 
   public func setLegend(_ title: String) {
+    // #3274: a system title bar shows the window's own title, so the page's name goes there.
+    if !drawn { window?.title = title }
     let t = WindowDesign.Typography.self
     let legend = TEWindowDrawing.text(title, size: t.titleSize, weight: t.titleWeight, color: palette.title)
     let style = NSMutableParagraphStyle()

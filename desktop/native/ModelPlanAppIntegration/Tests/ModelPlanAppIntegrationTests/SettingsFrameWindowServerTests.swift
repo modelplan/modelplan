@@ -665,13 +665,15 @@ extension SettingsFrameWindowServerTests {
         XCTAssertEqual(window.titleVisibility, .visible)
         XCTAssertFalse(window.titlebarAppearsTransparent)
         XCTAssertTrue(window.isOpaque)
-        XCTAssertEqual(window.title, "Settings")
+        XCTAssertEqual(window.title, "General", "the title names the page shown")
         XCTAssertEqual(frame.bounds.width, 640)
         XCTAssertEqual(frame.navigationKeys.count, 9)
         XCTAssertTrue(frame.navigationKeys.allSatisfy { type(of: $0) == NSButton.self }, "standard buttons")
         XCTAssertEqual(frame.navigationKeys.first?.state, .on)
         frame.navigationKeys.first?.performClick(nil)
         XCTAssertEqual(frame.navigationKeys.first?.state, .on, "the selected page stays marked")
+        frame.navigationKeys[1].performClick(nil)
+        XCTAssertEqual(window.title, "Appearance")
     }
 
     /// TESettingsDestinationTests says which page each control is on. Both looks build the same pages, so a control or a
@@ -717,6 +719,13 @@ extension SettingsFrameWindowServerTests {
                             XCTAssertTrue(row.bounds.insetBy(dx: -1, dy: -1).contains(box), "\(id) \(part): \(box) in \(row.bounds)")
                         }
                         XCTAssertLessThanOrEqual(row.convert(row.bounds, to: frame.bodyView).maxX, 432 + 8.5, id)
+                        // A name that is pressed to edit it has a row name's ink, also once it reads differently.
+                        let name = try XCTUnwrap(find("subscriptions.name." + id, in: row) as? NSButton, id)
+                        for title in [name.title, "Renamed"] {
+                            name.title = title
+                            XCTAssertEqual(name.attributedTitle.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor,
+                                           .labelColor, "\(id) \(title)")
+                        }
                     }
                 }
             }
