@@ -201,6 +201,54 @@ test("#3052: a mark removed together with any other change of the table fails", 
   ]) f.fails(why, { [TABLE]: table(rows), ...code() });
 });
 
+// #3406: the closing tag of a note says whose words still differ. One who meets the row takes its own name out.
+const TAGGED = [
+  { id: "calm", en: "Lasts to the reset", code_differs: "Code writes another sentence. [differs: engine, web, native]" },
+  { id: "used", en: "Used", code_differs: "[differs: engine, native]" },
+  { id: "old", en: "12m ago", code_differs: "No scene yet." },
+];
+const noted = (id, note) => table(edit(TAGGED, id, { code_differs: note }));
+
+test("#3406: a row may lose names of the closing tag of its note together with product code", (t) => {
+  const f = fixture(t, { files: { [TABLE]: table(TAGGED) } });
+  const text = "Code writes another sentence.";
+  for (const [label, after] of [
+    ["the first name", noted("calm", `${text} [differs: web, native]`)],
+    ["a middle name", noted("calm", `${text} [differs: engine, native]`)],
+    ["the last name in the list", noted("calm", `${text} [differs: engine, web]`)],
+    ["two names", noted("calm", `${text} [differs: web]`)],
+    ["every name, and the tag with its space", noted("calm", text)],
+    ["a name of a note that is only a tag", noted("used", "[differs: native]")],
+    ["the key of a tagged note", table(without(TAGGED, "calm"))],
+    ["a name in one row and the key of another", table(without(edit(TAGGED, "calm", { code_differs: `${text} [differs: web]` }), "used"))],
+  ]) f.passes(label, { [TABLE]: after, ...code() });
+});
+
+test("#3406: any other change of a tagged note fails", (t) => {
+  const f = fixture(t, { files: { [TABLE]: table(TAGGED) } });
+  const text = "Code writes another sentence.";
+  for (const [label, after] of [
+    ["a new name", noted("calm", `${text} [differs: engine, web, native, cli]`)],
+    ["a name replaced", noted("calm", `${text} [differs: engine, cli]`)],
+    ["names reordered", noted("calm", `${text} [differs: native, web, engine]`)],
+    ["fewer names, reordered", noted("calm", `${text} [differs: native, engine]`)],
+    ["a name twice", noted("calm", `${text} [differs: web, web]`)],
+    ["another text before fewer names", noted("calm", "Code writes another word. [differs: web]")],
+    ["another text without the tag", noted("calm", "Code writes another word.")],
+    ["a space left where the tag was", noted("calm", `${text} `)],
+    ["the tag no longer at the end", noted("calm", `${text} [differs: web] Soon.`)],
+    ["an empty tag", noted("calm", `${text} [differs: ]`)],
+    ["an empty note", noted("used", "")],
+    ["a tag added to a note without one", noted("old", "No scene yet. [differs: engine]")],
+    ["fewer names and another word of the row", table(edit(TAGGED, "calm", { code_differs: `${text} [differs: web]`, en: "Lasts" }))],
+    ["fewer names in one row and a new name in another", table(edit(edit(TAGGED, "calm", { code_differs: text }), "used", { code_differs: "[differs: engine, native, web]" }))],
+  ]) f.fails(label, { [TABLE]: after, ...code() });
+  // A tag in the middle of a note is text like any other.
+  const middle = edit(TAGGED, "calm", { code_differs: "Code [differs: engine, web] writes another sentence." });
+  const g = fixture(t, { files: { [TABLE]: table(middle) } });
+  g.fails("a name out of a tag in the middle of a note", { [TABLE]: table(edit(middle, "calm", { code_differs: "Code [differs: web] writes another sentence." })), ...code() });
+});
+
 test("#3052: without a removed mark a changed table counts, and so does a table that cannot be read", (t) => {
   const f = fixture(t);
   f.fails("only the layout changed", { [TABLE]: `${JSON.stringify(ROWS, null, 2)}\n`, ...code() });

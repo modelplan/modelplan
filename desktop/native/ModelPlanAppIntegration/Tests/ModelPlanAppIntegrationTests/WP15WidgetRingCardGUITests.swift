@@ -173,8 +173,7 @@ import ModelPlanWire
             try write(try XCTUnwrap(view.presentedImageForChecks), "te-widget-before-rocket-\(side)-1x.png")
             for dark in [false, true] {
                 let layout = TEWidgetLayout(side: CGFloat(side), count: readings.count)
-                try view.applyTEWidget(readings, layout: layout, dark: dark, locale: "en", marks: [:],
-                    topMark: CockpitEntryGlyph.image, peakIDs: ["zai"], failedIDs: [], consentIDs: [], now: now, deckOpen: true)
+                try view.applyTEReadings(readings, layout: layout, dark: dark, topMark: CockpitEntryGlyph.image, now: now, deckOpen: true)
                 XCTAssertEqual(view.interactionTargets(edge: .right).map(\.id), ids)
                 let finish = dark ? "black" : "silver"
                 try write(widgetImage(view), "te-widget-after-\(finish)-\(side)-1x.png")
@@ -206,15 +205,10 @@ import ModelPlanWire
         let view = DockInstrumentView(frame: .zero)
         defer { view.dispose() }
         view.presentationBackingScale = 1
-        // Blank marks: without a mark the tile draws the name's first two letters wider than the mark box, into the outer columns.
-        let blank = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { _ in true }
         for dark in [false, true] {
             for side in [48, 56, 64] {
                 let layout = TEWidgetLayout(side: CGFloat(side), count: 2)
-                try view.applyTEWidget([riskyReading, calmReading], layout: layout, dark: dark, locale: "en",
-                    marks: ["codex": blank, "claude": blank],
-                    topMark: nil, peakIDs: [], failedIDs: [], consentIDs: [], now: base,
-                    deckOpen: false, showsPercentages: false)
+                try view.applyTEReadings([riskyReading, calmReading], layout: layout, dark: dark, now: base, showsPercentages: false)
                 let bitmap = NSBitmapImageRep(cgImage: try widgetImage(view))
                 func red(_ x: Int, _ y: Int) throws -> CGFloat {
                     try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent
@@ -229,8 +223,11 @@ import ModelPlanWire
                         }
                     }
                 }
-                let badge = TEWidgetLayout.warningBadge(side: CGFloat(side), numberWidth: 0)
-                let x = Int(badge.minX) + 1, y = Int(badge.midY)
+                XCTAssertEqual(view.teTileWordsForChecks("codex")?.contains("!"), true, message)
+                XCTAssertEqual(view.teTileWordsForChecks("claude")?.contains("!"), false, message)
+                // Without its number the tile keeps the badge at the number's place: its plate, left of the sign.
+                let place = TEWidgetTileLayout.of(side: CGFloat(side))
+                let x = Int(place.readoutRect.minX) + 1, y = Int(place.readoutRect.midY)
                 XCTAssertGreaterThan(try red(Int(tile.minX) + x, Int(tile.minY) + y), 0.8, "\(message): the badge")
                 XCTAssertLessThan(try red(Int(control.minX) + x, Int(control.minY) + y), 0.2, "\(message): no forecast, no badge")
             }
@@ -253,11 +250,10 @@ import ModelPlanWire
         for side in [48, 56, 64] {
             let layout = TEWidgetLayout(side: CGFloat(side), count: 1)
             let tile = layout.tiles[0]
-            let row = TEWidgetLayout.warningBadge(side: CGFloat(side), numberWidth: 0)
+            let row = TEWidgetTileLayout.of(side: CGFloat(side)).readoutRect
             /// The red channel of the digits' area, row by row.
             func digits(runsOut: Bool) throws -> [CGFloat] {
-                try view.applyTEWidget([try reading(runsOut: runsOut)], layout: layout, dark: true, locale: "en", marks: [:],
-                    topMark: nil, peakIDs: [], failedIDs: [], consentIDs: [], now: base, deckOpen: false)
+                try view.applyTEReadings([try reading(runsOut: runsOut)], layout: layout, dark: true, now: base)
                 let bitmap = NSBitmapImageRep(cgImage: try widgetImage(view))
                 var reds: [CGFloat] = []
                 for y in Int(tile.minY + row.minY)..<Int(tile.minY + row.maxY) {
@@ -287,13 +283,20 @@ import ModelPlanWire
             input.dataState = .fresh
             let reading = try DockInstrumentProjection.evaluate(input, now: base)
             XCTAssertEqual(reading.remainingPercent, remaining)
-            try view.applyTEWidget([reading], layout: layout, dark: true, locale: "en", marks: [:],
-                topMark: nil, peakIDs: [], failedIDs: [reading.subscriptionID], consentIDs: [],
-                now: base, deckOpen: false)
+            // The engine says that nothing can be read, while a reading of the store is still at hand.
+            try view.applyTEReadings([reading], layout: layout, dark: true, now: base) { rows in
+                rows[0]["tile"] = "unreadable"
+                rows[0]["mark"] = "question"
+                rows[0]["label"] = ["en": "No data", "zh": "读不到"]
+                rows[0]["value"] = ["en": "—", "zh": "—"]
+                rows[0]["unit"] = ["en": "", "zh": ""]
+                rows[0]["bar"] = nil
+                rows[0]["spoken"] = ["en": "Codex, can't read", "zh": "Codex，读不到"]
+            }
             let nodes = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
             let node = try XCTUnwrap(nodes.first { $0.accessibilityIdentifier() == "dock.subscription.codex" })
             XCTAssertNil(node.accessibilityValue())
-            XCTAssertEqual(node.accessibilityHelp(), "Can't read")
+            XCTAssertEqual(node.accessibilityLabel(), "Codex, can't read")
             return try XCTUnwrap(widgetImage(view).dataProvider?.data) as Data
         }
         XCTAssertEqual(try failedTile(remaining: 12), try failedTile(remaining: 80))
@@ -320,9 +323,7 @@ import ModelPlanWire
         defer { view.dispose() }
         view.presentationBackingScale = 1
         for reduceMotion in [false, true] {
-            try view.applyTEWidget([reading], layout: .init(side: 56, count: 1), dark: true,
-                locale: "en", marks: [:], topMark: nil, peakIDs: [], failedIDs: [], consentIDs: [],
-                now: base, deckOpen: false, reduceMotion: reduceMotion)
+            try view.applyTEReadings([reading], layout: .init(side: 56, count: 1), dark: true, now: base, reduceMotion: reduceMotion)
             let anchor = try XCTUnwrap(view.interactionAnchor(id))
             view.teActivityTimeForChecks = 0
             let peak = try lampBrightness(widgetImage(view), anchor: anchor)
@@ -351,15 +352,12 @@ import ModelPlanWire
         let ids = ["codex", "zai", "antigravity", "claude", "kimi", "gemini"]
         let names = ["Codex", "ZCode", "Antigravity", "Claude", "Kimi", "Gemini"]
         let vendors = ["openai", "zai", "antigravity", "claude", "kimi", "gemini"]
-        let marks = Dictionary(uniqueKeysWithValues: zip(ids, vendors).compactMap { id, vendor in
-            StaticDockPreviewHost.teVendorMark(vendor, zaiMarkEnabled: false).map { (id, $0) }
-        })
         let widget = DockInstrumentView(frame: .zero)
         defer { widget.dispose() }
         widget.presentationBackingScale = 1
         let tape = try XCTUnwrap(Calendar.current.date(bySettingHour: 15, minute: 0, second: 0, of: base))
         let tapeStart = tape.addingTimeInterval(-4.3 * 3600)
-        let states = ["normal", "pending", "cant-read", "stale", "consent", "empty", "used-up", "overage", "peak-hatch", "many"]
+        let states = ["normal", "pending", "cant-read", "stale", "empty", "used-up", "overage", "peak-hatch", "many"]
         for (finish, dark) in [("silver", false), ("black", true)] {
             for (size, side) in [(SettingsSize.small, 48), (.medium, 56), (.large, 64)] {
                 for state in states + (language == .chinese ? ["english"] : []) {
@@ -368,7 +366,7 @@ import ModelPlanWire
                     let lifted = state == "peak-hatch"
                     let now = lifted ? tapeStart : base
                     let readings = try ids.prefix(count).enumerated().map { index, id in
-                        let unavailable = index == 1 && ["pending", "cant-read", "consent"].contains(state)
+                        let unavailable = index == 1 && ["pending", "cant-read"].contains(state)
                         let stale = index == 1 && state == "stale"
                         let overage = index == 1 && state == "overage"
                         let remaining = overage || (index == 1 && state == "used-up") ? 0 : index == 3 ? 85 : 85 - 13 * index
@@ -388,16 +386,17 @@ import ModelPlanWire
                             window.runOutAt = now.addingTimeInterval(minutes[index] * 60)
                         }
                         var input = DockInstrumentInput(id: id, name: names[index], windows: unavailable ? [] : [window, second])
-                        input.dataState = unavailable ? .unavailable : stale ? .stale : .fresh
+                        input.vendorResourceKey = vendors[index]
+                        input.dataState = unavailable ? (state == "pending" ? .loading : .unavailable) : stale ? .stale : .fresh
                         if overage { input.fullWindowIDs = [window.id] }
                         if lifted { input = TEWidgetTimeline.preview(input, now: now, at: tape) }
                         return try DockInstrumentProjection.evaluate(input, now: lifted ? tape : now)
                     }
-                    try widget.applyTEWidget(readings, layout: .init(side: CGFloat(side), count: readings.count),
-                        dark: dark, locale: english ? "en" : "zh", marks: marks, topMark: StaticDockPreviewHost.teWidgetTopMark,
-                        peakIDs: state == "peak-hatch" ? ["zai"] : [], failedIDs: state == "cant-read" ? ["zai"] : [],
-                        consentIDs: state == "consent" ? ["zai"] : [], waitingIDs: state == "pending" ? ["zai"] : [],
-                        now: lifted ? tape : now, deckOpen: false, tapeTime: lifted ? tape : nil, font: StaticDockPreviewHost.teWidgetFont)
+                    try widget.applyTEReadings(readings, layout: .init(side: CGFloat(side), count: readings.count),
+                        dark: dark, locale: english ? "en" : "zh", topMark: StaticDockPreviewHost.teWidgetTopMark,
+                        now: lifted ? tape : now, tapeTime: lifted ? tape : nil) { rows in
+                            if state == "peak-hatch" { rows[1]["peak"] = true }
+                        }
                     try write(widgetImage(widget), "\(folder)/\(finish)-\(side)-\(state).png")
                 }
                 try await captureTEHover(finish: finish, dark: dark, size: size, language: language, folder: folder)
@@ -575,8 +574,8 @@ import ModelPlanWire
         }
     }
 
-    /// The empty widget explains the absence of readings and keeps the Settings action.
-    func testEmptyWidgetTileExplainsMissingSubscriptionsAndOpensSettings() async throws {
+    /// The empty widget explains the absence of readings and leads to the consent page (#2976).
+    func testEmptyWidgetTileExplainsMissingSubscriptionsAndOpensTheConsent() async throws {
         let (app, view) = try await launch([], language: .english)
         let host = app.composition.dock
         XCTAssertNotNil(view.emptyStationRectForChecks)
@@ -595,11 +594,13 @@ import ModelPlanWire
         try write(card: host.card, "after-card-empty-en.png")
         view.hoverEmptyStationForChecks(atLocal: nil)
         XCTAssertFalse(host.emptyCardShownForChecks, "leaving the empty widget hides the reason card")
-        // Click: the real pointer dispatcher shows the same reason card while Settings opens.
-        var opened = 0; host.showSettings = { opened += 1 }
+        // Click: the real pointer dispatcher shows the same reason card while the consent page opens. Where the page
+        // leads instead when a tool is already allowed is in FirstRunLaunchJourneyTests.
+        var opened = 0, settings = 0
+        host.showConsent = { opened += 1 }; host.showSettings = { settings += 1 }
         try await Task.sleep(nanoseconds: 400_000_000)
         XCTAssertTrue(view.performPointerPress(atLocal: CGPoint(x: rect.midX, y: rect.midY)))
-        XCTAssertEqual(opened, 1)
+        XCTAssertEqual(opened, 1); XCTAssertEqual(settings, 0)
         XCTAssertTrue(host.emptyCardShownForChecks, "clicking the empty widget also explains why there is no data")
     }
     /// G3-136 (owner 11-18): with nothing to read the widget stays on screen as an empty ring on the regular nozzle
@@ -652,11 +653,13 @@ import ModelPlanWire
         try write(card: host.card, "after-card-empty-en.png")
         view.hoverEmptyStationForChecks(atLocal: nil)
         XCTAssertFalse(host.emptyCardShownForChecks, "leaving the empty widget hides the reason card")
-        // Click: the real pointer dispatcher shows the same reason card while Settings opens.
-        var opened = 0; host.showSettings = { opened += 1 }
+        // Click: the real pointer dispatcher shows the same reason card while the consent page opens. Where the page
+        // leads instead when a tool is already allowed is in FirstRunLaunchJourneyTests.
+        var opened = 0, settings = 0
+        host.showConsent = { opened += 1 }; host.showSettings = { settings += 1 }
         try await Task.sleep(nanoseconds: 400_000_000)
         XCTAssertTrue(view.performPointerPress(atLocal: CGPoint(x: rect.midX, y: rect.midY)))
-        XCTAssertEqual(opened, 1)
+        XCTAssertEqual(opened, 1); XCTAssertEqual(settings, 0)
         XCTAssertTrue(host.emptyCardShownForChecks, "clicking the empty widget also explains why there is no data")
     }
 }

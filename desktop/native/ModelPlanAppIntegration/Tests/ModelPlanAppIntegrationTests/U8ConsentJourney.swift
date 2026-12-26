@@ -106,7 +106,7 @@ private actor U8JourneyEngine:EngineClient {
         try require(!texts(entry.view).joined().contains("canary"),"localized diagnostics must keep the numeric allowlist")
         for signing in [ScopeConsentBuildSigning.unsigned,.signed,.unknown] {
             let view=SettingsScopeConsentView(controller:entry.controller,language:.english,buildSigning:signing)
-            try require(texts(view).contains{$0.contains("needs a signed build")} == (signing == .unsigned),"signed-build notice must describe only an actually unsigned build")
+            try require(texts(view).contains{$0.contains("needs the signed app")} == (signing == .unsigned),"signed-build notice must describe only an actually unsigned build")
             try require(!hasCopy(view),"scope Copy diagnostics must not duplicate About")
             view.retirePresentation()
         }

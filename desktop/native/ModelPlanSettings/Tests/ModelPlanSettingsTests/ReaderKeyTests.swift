@@ -123,16 +123,17 @@ private let fakeKey = "fake-test-key-0001"
     }
     /// #3135: only GLM has a site picker, so only its refusal speaks of a chosen site; the others are named as their row is.
     func testRefusedKeyWithoutASitePickerNamesTheProvider() async {
-        let decided: [(ReaderKeyProvider, String)] = [(.opencodego, "OpenCode Go"), (.deepseek, "DeepSeek API")]
+        // The English article follows the name: "an" before a vowel sound.
+        let decided: [(ReaderKeyProvider, String, String)] = [(.opencodego, "an", "OpenCode Go"), (.deepseek, "a", "DeepSeek API")]
         XCTAssertEqual(decided.map { $0.0 }, ReaderKeyProvider.allCases.filter { !$0.hasRegion })
-        for (provider, name) in decided {
+        for (provider, article, name) in decided {
             for language in [SettingsLanguage.english, .chinese] {
                 let backend = FakeKeyBackend(); backend.setTestOutcome(.keyRefused)
                 let view = made(provider, backend, language: language)
                 type(view, fakeKey); await view.entry.test()
                 let line = find(view, "readerkey.\(provider.rawValue).result", as: NSTextField.self)?.stringValue
                 XCTAssertEqual(line, language == .english
-                    ? "The provider did not accept this key. Check that it is a \(name) key, not a relay or third-party key."
+                    ? "The provider did not accept this key. Check that it is \(article) \(name) key, not a relay or third-party key."
                     : "服务商不接受这个密钥。请确认它是 \(name) 的密钥，而不是中转或第三方服务的密钥。")
             }
         }

@@ -950,13 +950,5 @@ do {
         gate.forget(subscriptionID)
         try expect(offer(fact(12)) == nil && offer(fact(13)) != nil, "a subscription that returns starts from a first snapshot")
     }
-    try test("#2088 empty widget: only an empty list offers to add a subscription") {
-        let all: [TEWidgetEmpty] = [.noSubscriptions, .reading, .held]
-        try expect(all.map(\.sign) == ["+", nil, "—"], "plus, reading dots, dash")
-        try expect(all.map { $0.caption.flatMap { TEWidgetCaption.text($0, period: nil, chinese: false) } } == ["Add", "Reading", nil],
-                   "English words")
-        try expect(all.map { $0.caption.flatMap { TEWidgetCaption.text($0, period: nil, chinese: true) } } == ["接入", "读取中", nil],
-                   "Chinese words")
-    }
     print("PASS \(groups) groups; \(assertions) assertions")
 } catch { fputs("FAIL \(error)\n",stderr);exit(1) }

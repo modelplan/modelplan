@@ -38,6 +38,17 @@ class ReleaseNamesTests(unittest.TestCase):
                     self.assertNotIn('Community', text)
                     self.assertNotIn('社区版', text)
 
+    def test_the_source_build_has_the_settings_layout_and_no_reserved_art(self):
+        # #3274: the neutral app opens the same Settings window with system controls. It needs the MIT layouts for it.
+        neutral = self.package()
+        self.assertEqual(names.reserved_art(neutral), [])
+        self.assertEqual(names.problems(neutral, 'neutral'), [])
+        resources = neutral / 'Contents/Resources'
+        layout = resources / names.TE_LAYOUT
+        self.assertTrue(any(layout.rglob('windows.layout.json')))
+        for bundle in (names.TE_VISUALS, names.TE_MARKS, names.OFFICIAL_DOCK):
+            self.assertFalse((resources / bundle).exists(), bundle)
+
     def test_release_check_accepts_te_templates_only_in_the_official_bundle(self):
         official = self.package('official')
         neutral = self.package()

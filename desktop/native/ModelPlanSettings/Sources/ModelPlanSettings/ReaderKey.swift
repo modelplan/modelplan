@@ -76,7 +76,8 @@ public enum ReaderKeyOutcome: Equatable, Sendable {
         if self == .ok && provider.isAPIAccount { return Self.balanceReadable }
         guard self == .keyRefused && !provider.hasRegion else { return message }
         let name = SettingsScopeConsentView.toolName(provider.rawValue)
-        return .init("The provider did not accept this key. Check that it is a \(name.english) key, not a relay or third-party key.",
+        let article = name.english.first.map { "AEIOU".contains($0) } == true ? "an" : "a"
+        return .init("The provider did not accept this key. Check that it is \(article) \(name.english) key, not a relay or third-party key.",
                      "服务商不接受这个密钥。请确认它是 \(name.chinese) 的密钥，而不是中转或第三方服务的密钥。")
     }
     public var message: SettingsText {
@@ -89,7 +90,7 @@ public enum ReaderKeyOutcome: Equatable, Sendable {
         case .planLapsed: return .init("The key is valid, but this account has no active plan.", "密钥有效，但这个账号目前没有有效的套餐。")
         case .noKey: return .init("Enter a key first.", "请先输入密钥。")
         case .unreachable: return .init("Could not reach the provider. Check the network and try again.", "无法连接服务商，请检查网络后重试。")
-        case .notAccepted: return .init("This text cannot be a key.", "这段文字不可能是密钥。")
+        case .notAccepted: return .init("This does not look like a key.", "这看起来不是密钥。")
         case .fileUnsafe: return .init("The key file can't be read safely, so nothing was changed. Fix or remove reader-keys-v1.json in ModelPlan's support folder, then try again.",
                                        "无法安全读取密钥文件，所以没有做任何更改。请修复或删除 ModelPlan 支持文件夹里的密钥文件后重试。")
         case .notAllowed: return .init("Reading is off for this provider, so the saved key was not tested. Allow it under Permissions first.",

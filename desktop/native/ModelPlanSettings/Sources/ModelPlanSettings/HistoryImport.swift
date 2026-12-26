@@ -122,17 +122,17 @@ import ModelPlanWire
 
 /// All copy of the feature in one place (English, Chinese).
 public enum HistoryImportText {
-    public static let title = SettingsText("Import usage history", "导入使用历史")
+    public static let title = SettingsText("Import usage history", "导入用量记录")
     public static let subtitle = SettingsText("Reads older Claude Code and Codex sessions on this Mac: times, models, effort and token counts, plus each project's folder name per day while project names are shown (never the full path). Never prompts or replies. It stays on this Mac.",
                                               "读取本机较早的 Claude Code 和 Codex 会话：只取时间、模型、档位和令牌数；显示项目名称时，另按天记下项目的文件夹名（不含完整路径）。不读提示词或回复，数据只留在本机。")
     public static let importButton = SettingsText("Import now", "立即导入")
     public static let cancelButton = SettingsText("Cancel", "取消")
-    public static let removeButton = SettingsText("Remove imported history", "删除已导入的历史")
-    public static let daysLabel = SettingsText("Days back", "回溯天数")
+    public static let removeButton = SettingsText("Remove imported history", "删除已导入的记录")
+    public static let daysLabel = SettingsText("Days back", "往回导入几天")
     public static func dayChoice(_ days: Int) -> SettingsText { .init("\(days) days", "\(days) 天") }
-    public static func running(days: Int) -> SettingsText { .init("Importing \(days) days of local history…", "正在导入 \(days) 天的本地历史…") }
-    public static let unavailable = SettingsText("Not available until the engine is ready.", "引擎就绪前不可用。")
-    public static let failed = SettingsText("The import could not run. Nothing was changed.", "导入未能运行，未做任何改动。")
+    public static func running(days: Int) -> SettingsText { .init("Importing \(days) days of local history…", "正在导入 \(days) 天的本机记录…") }
+    public static let unavailable = SettingsText("Not available yet.", "暂时不能导入。")
+    public static let failed = SettingsText("The import could not run. Nothing was changed.", "导入没有运行，未做任何改动。")
     @MainActor public static func line(_ model: HistoryImportModel) -> SettingsText {
         if model.actionFailed { return failed }
         guard let s = model.status else { return model.canStart ? .init("", "") : unavailable }
@@ -145,7 +145,7 @@ public enum HistoryImportText {
             if s.coverage.isEmpty {
                 let skipped = s.sources.contains { $0.status == .skippedNoConsent }
                 return skipped ? .init("Skipped tools without history access. Allow them in Settings › Subscriptions.", "未授权读取历史的工具已跳过。可在 设置 › 订阅 中允许。")
-                    : .init("Nothing imported yet.", "尚未导入。")
+                    : .init("Nothing imported yet.", "还没导入过。")
             }
             let rows = s.importedRows
             let span = s.coverage.map(\.from).min()! + " – " + s.coverage.map(\.through).max()!

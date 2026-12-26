@@ -61,8 +61,8 @@ import AppKit
     private func refreshDraft() {
         if !editing { stringValue = unconfirmedText ?? committed }
         setAccessibilityHelp(unconfirmedText == nil ? nil : language == .english
-            ? "Not saved. Finish editing again to retry, or press Escape to cancel."
-            : "尚未保存。重新结束编辑以重试，或按 Escape 取消。")
+            ? "Not saved. Press Return to retry, or Escape to cancel."
+            : "还没保存。按回车重试，或按 Escape 取消。")
         onStateChanged?()
     }
     func resolveSave(submittedText: String, saved: Bool) {

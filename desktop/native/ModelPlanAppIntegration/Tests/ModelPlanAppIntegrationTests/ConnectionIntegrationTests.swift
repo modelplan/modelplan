@@ -97,6 +97,28 @@ import ModelPlanCommunityHost
         XCTAssertEqual(surface.shows, 1, "the invitation appears once")
         relaunched.dispose()
     }
+    /// The engine's ready signal restores in the background. It must not swallow the press that is opening the page.
+    func testARestoreDuringTheUsersOpenDoesNotDropThePress() async throws {
+        let application = try application(), surface = ConnectionSurfaceFake()
+        let flow = try CommunityConnectionFlow(application: application, canPresent: { true }, showSettings: { _ in XCTFail("unexpected") },
+            makeFirstRun: { _ in surface })
+        await flow.presentSetupAtLaunch()
+        surface.onClosed?()
+        var restores = 0
+        flow.admit = { [weak flow] in restores += 1; await flow?.restoreFirstRunIfNeeded(); return true }
+        await flow.openFirstRun(tool: "codex")
+        XCTAssertEqual(restores, 1); XCTAssertEqual(surface.shows, 2)
+        // A lock during the open still ends it, and the ended press does not hold later restores back.
+        surface.onClosed?()
+        flow.admit = { [weak flow] in flow?.suspend(); return true }
+        await flow.openFirstRun()
+        XCTAssertEqual(surface.shows, 2)
+        flow.admit = { true }
+        await flow.openFirstRun(); flow.suspend()
+        await flow.restoreFirstRunIfNeeded()
+        XCTAssertEqual(surface.shows, 4, "an interrupted page still comes back")
+        flow.dispose()
+    }
     func testSleepTakesAnOpenPageAwayAndBringsItBackWithoutTakingFocus() async throws {
         let application = try application(), surface = ConnectionSurfaceFake(); var activations = 0
         let flow = try CommunityConnectionFlow(application: application, canPresent: { true }, showSettings: { _ in XCTFail("unexpected") },

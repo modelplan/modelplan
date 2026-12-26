@@ -45,8 +45,23 @@ export const isTarget = (path) => TARGET_FILES.some((pattern) => pattern.test(pa
 export const isProduct = (path) => PRODUCT.test(path) && !isTarget(path) && !NOT_SHIPPED.some((pattern) => pattern.test(path))
   && !(DESCRIPTION.test(path) && !PACKED.test(path));
 
-// The one change to a target that may travel with product code: rows of a state table lose their `code_differs` mark and
-// nothing else changes. No row is added, removed, moved or reworded, and at least one mark goes.
+// Whether `now` is the note `was` with names taken out of its closing [differs: ...] tag, the tag of
+// cli/internal/surfaces/table_marks_test.go. The text before the tag stays; the last name takes the tag and its space.
+function fewerNames(was, now) {
+  const closing = /\[differs: ([a-z, ]+)\]$/, old = closing.exec(was);
+  if (!old || !now) return false;
+  const text = was.slice(0, old.index);
+  if (now === text.replace(/ $/, "")) return true;
+  const tag = closing.exec(now), names = old[1].split(", ");
+  if (!tag || now.slice(0, tag.index) !== text) return false;
+  const kept = tag[1].split(", ");
+  let from = 0;
+  return kept.length < names.length && kept.every((name) => (from = names.indexOf(name, from) + 1) > 0);
+}
+
+// The one change to a target that may travel with product code: rows of a state table lose their `code_differs` mark, or
+// only names of its closing tag, and nothing else changes. No row is added, removed, moved or reworded, and at least one
+// mark or name goes.
 export function onlyMarksRemoved(before, after) {
   let was, now;
   try { [was, now] = [JSON.parse(before), JSON.parse(after)]; } catch { return false; }
@@ -55,9 +70,9 @@ export function onlyMarksRemoved(before, after) {
   const allowed = was.every((row, i) => {
     if (isDeepStrictEqual(row, now[i])) return true;
     if (!row || typeof row !== "object" || !Object.hasOwn(row, "code_differs")) return false;
-    const { code_differs: _mark, ...rest } = row;
+    const { code_differs: mark, ...rest } = row, note = now[i]?.code_differs;
     removed += 1;
-    return isDeepStrictEqual(rest, now[i]);
+    return isDeepStrictEqual(fewerNames(mark, note) ? { ...rest, code_differs: note } : rest, now[i]);
   });
   return allowed && removed > 0;
 }
@@ -302,7 +317,7 @@ function judgeTarget({ number, base, head, pr }) {
   if (ok) return console.log(`Approved target of #${number}: ${targets.length} target file(s), ${product.length} product file(s); they do not travel together.`);
   const shown = (paths) => paths.map((path) => JSON.stringify(path)).join(", ");
   annotate("approved target", `Pull request #${number} changes the approved target (${shown(targets)}) together with product code (${shown(product)}).`);
-  console.log("Put the target change in its own pull request and name its decision issue in the body. Only one target change may travel with product code: a state table row loses its `code_differs` mark and nothing else of the table changes.");
+  console.log("Put the target change in its own pull request and name its decision issue in the body. Only one target change may travel with product code: a state table row loses its `code_differs` mark, or only names of the mark's closing `[differs: ...]` tag, and nothing else of the table changes.");
 }
 
 async function startOfWork(argv, env, repo) {

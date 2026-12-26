@@ -6,7 +6,7 @@ import fs from "node:fs";
 import { run } from "../auto-merge/arm.mjs";
 import { MAC_SUBMISSIONS, queueHold, RETRY_AFTER_MS } from "../auto-merge/decide.mjs";
 import { MAC_PATHS, needsMac, recordSubmissions } from "../auto-merge/mac-retry.mjs";
-import { queueEvidence } from "../auto-merge/shadow.mjs";
+import { queueEvidence } from "../auto-merge/admission.mjs";
 import { NOT_ACQUIRED } from "../merge-gates/hosted-retry.mjs";
 import { queueSmokeLayout } from "../merge-gates/queue-mac.mjs";
 import { ciState } from "../merge-gates/rules.mjs";

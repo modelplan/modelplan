@@ -245,7 +245,7 @@ private actor GateProbe {
         let words: [(String, [String], [String])] = [
             ("en-US", ["ModelPlan is setting up\u{2026}", "Continue Setup\u{2026}", "About ModelPlan", "Quit ModelPlan"],
              ["Setup did not finish \u{00B7} nothing was read", "Try Again\u{2026}", "About ModelPlan", "Quit ModelPlan"]),
-            ("zh-CN", ["ModelPlan 正在设置\u{2026}", "继续设置\u{2026}"],
+            ("zh-CN", ["ModelPlan 还在初次设置\u{2026}", "继续设置\u{2026}"],
              ["设置没有完成 \u{00B7} 什么都没读", "重试\u{2026}"]),
         ]
         for (locale, running, failed) in words {

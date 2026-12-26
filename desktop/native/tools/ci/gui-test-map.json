@@ -45,9 +45,9 @@
           "ResourceDockBridgeTests",
           "SubscriptionMarksAreWhiteTests",
           "TEApprovedBehaviourTests",
-          "TEWidgetCaptionTests",
-          "TEWidgetMediumFaceTests",
+          "TEWidgetCardWordsTests",
           "TEWidgetSurfaceRuleTests",
+          "TEWidgetTileFaceTests",
           "WP15WidgetRingCardGUITests",
           "ZaiMarkSwitchTests"
         ]
@@ -96,7 +96,7 @@
           "RingCardHostTimingTests",
           "RingCardTimingTests",
           "SurfaceRecoveryTests",
-          "TEWidgetCaptionTests",
+          "TEWidgetCardWordsTests",
           "WP15WidgetRingCardGUITests"
         ]
       }
@@ -135,7 +135,7 @@
           "RingCardHostTimingTests",
           "RingCardTimingTests",
           "TEApprovedBehaviourTests",
-          "TEWidgetMediumFaceTests",
+          "TEWidgetTileFaceTests",
           "V05CardJourneyTests",
           "WP15WidgetRingCardGUITests",
           "ZaiMarkSwitchTests"
@@ -234,7 +234,7 @@
           "StatusItemLaunchTests",
           "SurfaceRecoveryTests",
           "TEGlanceCloseFocusTests",
-          "TEWidgetMediumFaceTests",
+          "TEWidgetTileFaceTests",
           "U6StatusItemFrameTests",
           "V01TrayTemplateTests",
           "WP15WidgetRingCardGUITests",
@@ -252,7 +252,7 @@
         "app-integration": [
           "CommunityCockpitEntryTests",
           "EngineRowsEntryTests",
-          "TEWidgetMediumFaceTests",
+          "TEWidgetTileFaceTests",
           "WP17LaunchOpenTests",
           "WidgetPrimaryModelTests"
         ]
@@ -333,7 +333,7 @@
           "TEGlanceFinishTests",
           "TEGlanceMountTests",
           "TEGlanceWindowTests",
-          "TEWidgetMediumFaceTests",
+          "TEWidgetTileFaceTests",
           "V05CardJourneyTests",
           "WP15WidgetRingCardGUITests",
           "WP17DockDeliveryCostTests",
@@ -393,9 +393,9 @@
           "RingCardTimingTests",
           "StatusItemLaunchTests",
           "SubscriptionMarksAreWhiteTests",
-          "TEWidgetCaptionTests",
-          "TEWidgetMediumFaceTests",
+          "TEWidgetCardWordsTests",
           "TEWidgetSurfaceRuleTests",
+          "TEWidgetTileFaceTests",
           "V01TrayTemplateTests",
           "WP15WidgetRingCardGUITests"
         ]
@@ -471,9 +471,9 @@
           "RingCardHostTimingTests",
           "RingCardTimingTests",
           "SubscriptionMarksAreWhiteTests",
-          "TEWidgetCaptionTests",
-          "TEWidgetMediumFaceTests",
+          "TEWidgetCardWordsTests",
           "TEWidgetSurfaceRuleTests",
+          "TEWidgetTileFaceTests",
           "WP15WidgetRingCardGUITests"
         ]
       }
@@ -626,13 +626,16 @@
     {
       "area": "te-native-faces",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{TEGlanceFace,TEQuotaInk,TEGlanceAlerts,TEWidgetMediumFace}.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{TEGlanceFace,TEQuotaInk,TEGlanceAlerts,TEWidgetTileFace,TEWidgetTileLayout}.swift"
       ],
       "classes": {
         "app-integration": [
           "TEGlanceFaceTests",
           "TEGlanceNativeContentTests",
-          "TEWidgetMediumFaceTests"
+          "TEWidgetSurfaceRuleTests",
+          "TEWidgetTileFaceTests",
+          "TEWidgetTileLayoutTests",
+          "WP15WidgetRingCardGUITests"
         ]
       }
     }

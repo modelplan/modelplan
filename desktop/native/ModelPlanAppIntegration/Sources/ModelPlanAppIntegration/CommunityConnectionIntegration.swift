@@ -49,6 +49,8 @@ import ModelPlanCommunityHost
     private let makeFirstRun: @MainActor (SettingsEditor) -> any SettingsWindowSurface
     private var surface: (any SettingsWindowSurface)?
     private var generation: UInt64 = 0
+    /// The user's own open of the page that is on its way. A suspend or a newer request ends it by changing `generation`.
+    private var opening: UInt64?
     private var navigation: UUID?
     private var disposed = false
     /// FR-9-09: the launch's first presentation comes to the front. Later restores follow a wake
@@ -100,7 +102,8 @@ import ModelPlanCommunityHost
     /// Brings the page back when sleep or a lock took it away, and shows it when this profile never had it. A page that
     /// the user closed stays closed.
     public func restoreFirstRunIfNeeded() async {
-        if isPresentingSetup { await application.editor.connections.refresh(); return }
+        // The engine became ready while the user's press opens the page: that press wins, or it would be lost.
+        if isPresentingSetup || opening == generation { await application.editor.connections.refresh(); return }
         generation &+= 1; let token = generation
         guard !disposed, !Task.isCancelled else { return }
         await application.reload()
@@ -135,6 +138,8 @@ import ModelPlanCommunityHost
     private func route(_ destination: CommunityConnectionDestination?, forceFirstRun: Bool = false,
                        tool: String? = nil) async {
         generation &+= 1; let token = generation
+        if forceFirstRun { opening = token }
+        defer { if opening == token { opening = nil } }
         guard eligible(token) else { return }
         await application.reload()
         guard eligible(token), let saved = application.editor.snapshot else { return }

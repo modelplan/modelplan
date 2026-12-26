@@ -268,15 +268,17 @@ class PackageNeutralHookTests(unittest.TestCase):
 
     TE_BUNDLES = ('ModelPlanTEMarks', 'ModelPlanTEShellVisuals', 'ModelPlanTEWindowLayout')
 
-    def test_p2_26_only_the_official_package_carries_the_four_artwork_bundles(self):
+    def test_p2_26_only_the_official_package_carries_the_artwork_bundles(self):
         for edition, nested in (('official', '0'), ('official', '1'), ('neutral', '0')):
             with self.subTest(edition=edition, nested=nested), tempfile.TemporaryDirectory() as folder:
                 fixture = PackageNeutralFixture(Path(folder))
                 result = fixture.run(environment={'MODELPLAN_EDITION': edition, 'PACKAGING_NESTED_TE': nested})
                 self.assertEqual(result.returncode, 0, result.stderr)
                 resources = fixture.output / 'ModelPlan.app/Contents/Resources'
-                for name in ('ModelPlanOfficialDock', *self.TE_BUNDLES):
+                for name in ('ModelPlanOfficialDock', 'ModelPlanTEMarks', 'ModelPlanTEShellVisuals'):
                     self.assertEqual((resources / f'{name}_{name}.bundle').is_dir(), edition == 'official', name)
+                # #3274: the MIT window layouts place the Settings window of both editions.
+                self.assertTrue((resources / 'ModelPlanTEWindowLayout_ModelPlanTEWindowLayout.bundle').is_dir())
 
     def test_p2_26_an_official_package_that_cannot_draw_the_deck_is_refused(self):
         cases = [{'PACKAGING_WITHOUT_BUNDLE': name} for name in self.TE_BUNDLES]
