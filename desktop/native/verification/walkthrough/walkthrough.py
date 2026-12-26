@@ -1153,12 +1153,16 @@ def declared_quota(seed, now):
     return quota
 
 
+def admission(consent):
+    return {"storeEpoch": consent["storeEpoch"], "generation": consent["generation"], "scope": "codex.runtime_usage"}
+
+
 def codex_reading(seed, now, consent):
     codex = seed["codex"]
     observed = stamp(now - datetime.timedelta(seconds=codex.get("observedSecondsAgo", 20)))
     return {"schemaVersion": 1, "status": "ok", "observedAt": observed, "plan": codex["plan"],
             "subscriptionRef": codex["subscriptionRef"],
-            "admission": {"storeEpoch": consent["storeEpoch"], "generation": consent["generation"], "scope": "codex.runtime_usage"},
+            "admission": admission(consent),
             "windows": [{"kind": w["kind"], "windowMinutes": w["windowMinutes"], "usedPercent": 100 - w["remainingPercent"],
                          "observedAt": observed, "resetsAt": (None if w["resetMinutes"] is None else
                              stamp(now + datetime.timedelta(minutes=w["resetMinutes"]))),
@@ -1199,19 +1203,35 @@ def consent_call(host, cli, env, arguments, body=None):
     return json.loads(result.stdout)
 
 
+def load_profile(path):
+    path = Path(path).resolve()
+    return dict(json.loads(path.read_text(encoding="utf-8"))["walkthrough"], profile_path=path)
+
+
+def write_profile(path, home, now):
+    cli = Path(__file__).resolve().parents[4] / "cli"
+    subprocess.run(["go", "run", "./internal/usedprofile/cmd/walkthrough", str(path), str(home.resolve()), stamp(now)],
+                   cwd=cli, check=True)
+
+
 def seed_profile(host, cli, home, seed, now):
     """Write invented readings through the same files the bundled CLI reads."""
+    profile = seed.get("profile_path")
+    if profile:
+        write_profile(profile, home, now)
     (home / "tmp").mkdir(parents=True, exist_ok=True)
-    if "codex" in seed:
+    has_codex = profile or "codex" in seed
+    if has_codex:
         (home / ".codex").mkdir(exist_ok=True)
     env = child_environment(home)
     if seed.get("readersOff"):
         env.update(MODELPLAN_READERS="off", MODELPLAN_CODEX_ACCOUNT="off")
     # The tool files first: the grant only accepts a scope whose tool the detector finds (unknown_tool otherwise).
-    dogfood_seed.write_files(home, seed.get("files", []), now)
+    if not profile:
+        dogfood_seed.write_files(home, seed.get("files", []), now)
     consent_call(host, cli, env, ["init"])
     before = consent_call(host, cli, env, [])
-    allow = (["codex.runtime_usage"] if "codex" in seed else []) + list(seed.get("consent", {}).get("allow", []))
+    allow = (["codex.runtime_usage"] if has_codex else []) + list(seed.get("consent", {}).get("allow", []))
     if allow:
         consent_call(host, cli, env, ["grant"], {
             "requestId": "00000000-0000-4000-8000-000000000001", "expectStoreEpoch": before["storeEpoch"],
@@ -1219,12 +1239,18 @@ def seed_profile(host, cli, home, seed, now):
             "allow": allow, "deny": []})
     after = consent_call(host, cli, env, [])
     config = home / ".config/modelplan"
-    config.mkdir(parents=True, exist_ok=True)
-    (config / "local.json").write_text(json.dumps(declared_quota(seed, now)), encoding="utf-8")
+    if not profile:
+        config.mkdir(parents=True, exist_ok=True)
+        (config / "local.json").write_text(json.dumps(declared_quota(seed, now)), encoding="utf-8")
     observed = home / "Library/Caches/modelplan/observed"
     observed.mkdir(parents=True, exist_ok=True)
-    if "codex" in seed:
-        (observed / "codex-account.json").write_text(json.dumps(codex_reading(seed, now, after)), encoding="utf-8")
+    account = observed / "codex-account.json"
+    if profile:
+        reading = json.loads(account.read_text(encoding="utf-8"))
+        reading["admission"] = admission(after)
+        account.write_text(json.dumps(reading), encoding="utf-8")
+    elif "codex" in seed:
+        account.write_text(json.dumps(codex_reading(seed, now, after)), encoding="utf-8")
     # Write the profile's Codex sessions and any history before importing them after sync.
     dogfood_seed.write_sessions(home, seed, now)
     return env
@@ -1548,9 +1574,10 @@ def run(args, host):
     problems = check_bundle(info, args.source_sha)
     if problems:
         raise SystemExit("; ".join(problems))
-    seed = json.loads(Path(args.seed).read_text(encoding="utf-8"))
-    if getattr(args, "acceptance_case", None):
-        seed = acceptance_seed.load_scenario(seed, args.acceptance_case)
+    if args.profile:
+        seed = load_profile(args.profile)
+    else:
+        seed = acceptance_seed.load_scenario(json.loads(Path(args.seed).read_text(encoding="utf-8")), args.acceptance_case)
     walk_config = seed.get("walk", {})
     steps = dogfood_seed.select_steps(json.loads(Path(args.steps).read_text(encoding="utf-8"))["steps"], seed, args.language)
     facts = set_display(host)
@@ -1682,14 +1709,19 @@ def summary(manifest):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for flag in ("app", "out", "home", "helper", "steps", "seed"):
+    for flag in ("app", "out", "home", "helper", "steps"):
         parser.add_argument("--" + flag, required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--profile")
+    source.add_argument("--seed", help="acceptance scenarios")
     parser.add_argument("--acceptance-case", help="case from seed-acceptance.json")
     parser.add_argument("--source-sha")
     parser.add_argument("--artifact")
     parser.add_argument("--language", default="en", choices=("en", "zh-Hans"))
     parser.add_argument("--finish", choices=("silver", "black"))
     args = parser.parse_args()
+    if bool(args.seed) != bool(args.acceptance_case):
+        parser.error("--seed and --acceptance-case must be used together")
     sys.exit(run(args, Host(args.helper)))
 
 

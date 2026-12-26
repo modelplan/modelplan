@@ -706,11 +706,13 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		if x.Provider == "zai" {
 			attemptCtx, observation = observeZaiRead(attemptCtx)
 		}
-		readerCtx := productionReaderContext(attemptCtx, p, x.Provider)
+		fence := state.Fence()
+		readerCtx := productionReaderContext(readers.WithLiveAdmission(attemptCtx, func() bool {
+			return consent.CurrentFence(fence)
+		}), p, x.Provider)
 		// PRIV-05: the read transport checks both the key generation and the
 		// consent fence immediately before each dispatch. Either can change
 		// after the provider-level check or while the app supplies the key.
-		fence := state.Fence()
 		var stopped atomic.Bool
 		keyCtx := readers.WithLiveAdmission(attemptCtx, func() bool {
 			keyCurrent := !ManualKeyProvider(x.Provider) || manualKeyGenerationCurrent(p.Cache, x.Provider, generations[x.Provider])
