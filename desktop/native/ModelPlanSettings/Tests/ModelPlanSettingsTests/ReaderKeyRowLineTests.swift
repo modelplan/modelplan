@@ -213,14 +213,34 @@ import ModelPlanWire
     /// #3404: "no longer detected" is said of a path with a saved choice; one nobody decided was never seen here.
     func testAnUndetectedPathWithoutASavedChoiceIsNotSaidToBeGone() throws {
         let gone = "This tool is no longer detected. Saved permissions can still be revoked or forgotten."
-        for (state, expected) in [("unset", "Not detected on this Mac."), ("denied", gone)] {
-            let controller = controller()
-            controller.receiveAcceptedFacts(try facts([("deepseek.account_usage.api_key", "deepseek", "api_key_api", state, false, false)]))
-            let view = SettingsScopeConsentView(controller: controller, language: .english, compactTools: true)
-            view.setPathDetailsExpanded(true)
-            let said = views(view).compactMap { ($0 as? NSTextField)?.stringValue }
+        for (state, onByDefault, expected) in [("unset", false, "Not detected on this Mac."), ("unset", true, "Not detected on this Mac."),
+                                               ("denied", false, gone)] {
+            let said = try pathWords([("deepseek.account_usage.api_key", "deepseek", "api_key_api", state, false, onByDefault)])
             XCTAssertTrue(said.contains(expected), "\(state): \(said)")
             XCTAssertEqual(said.contains(gone), state == "denied", "\(state): \(said)")
+            // Nothing can be selected under "Not detected": only a saved choice keeps its status line.
+            XCTAssertEqual(said.filter(isStatus).count, state == "denied" ? 1 : 0, "\(state) \(onByDefault): \(said)")
         }
+    }
+
+    /// #3404: a path with nothing to read beside a detected one keeps no status line; the detected one keeps its own.
+    func testAPathWithNothingToReadAsksForNoChoice() throws {
+        for onByDefault in [false, true] {
+            let said = try pathWords([("opencodego.quota.api_key", "opencodego", "api_key_api", "unset", true, onByDefault),
+                                      ("opencodego.quota.stored_key", "opencodego", "saved_login_api", "unset", false, onByDefault)])
+            XCTAssertTrue(said.contains { $0.hasPrefix("Nothing to read on this path") }, "\(said)")
+            XCTAssertEqual(said.filter(isStatus).count, 1, "\(onByDefault): \(said)")
+        }
+    }
+
+    private func isStatus(_ words: String) -> Bool {
+        ["Not granted.", "On by default.", "Not being read right now", "Off. Turn it on"].contains { words.hasPrefix($0) }
+    }
+    private func pathWords(_ paths: [Path]) throws -> [String] {
+        let controller = controller()
+        controller.receiveAcceptedFacts(try facts(paths))
+        let view = SettingsScopeConsentView(controller: controller, language: .english, compactTools: true)
+        view.setPathDetailsExpanded(true)
+        return views(view).compactMap { ($0 as? NSTextField)?.stringValue }
     }
 }

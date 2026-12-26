@@ -1156,10 +1156,10 @@ struct StatusNoticePresentation {
         if context.capabilities.login != .unavailable { context.unavailableControls.removeValue(forKey: .login) }
         else if context.capabilities.loginTranslocated { context.unavailableControls[.login] = .init("macOS is running ModelPlan from a temporary copy. Move it to Applications, then reopen it from there.", "macOS 正从临时副本运行 ModelPlan。请把它移到“应用程序”文件夹，再从那里重新打开。") }
         else if context.capabilities.loginNotInApplications { context.unavailableControls[.login] = .init("ModelPlan isn't in the Applications folder (for example opened from Downloads), so it can't be a login item.", "ModelPlan 不在“应用程序”文件夹里（例如从“下载”直接打开），所以不能设为登录项。") }
-        else { context.unavailableControls[.login] = .init("Unavailable for this copy of the app. Use Login Items in System Settings.", "此应用副本不可用，请使用系统设置中的登录项。") }
+        else { context.unavailableControls[.login] = .init("Not available in this copy. Use Login Items in System Settings", "此副本不支持，请用系统设置里的登录项") }
         if notificationAuthorizationService != nil && observedAuthorization != .unavailable {
             context.unavailableControls.removeValue(forKey: .notificationConsent)
-        } else { context.unavailableControls[.notificationConsent] = .init("Unavailable for this copy of the app. Use Notifications in System Settings.", "此应用副本不可用，请使用系统设置中的通知。") }
+        } else { context.unavailableControls[.notificationConsent] = .init("Not available in this copy. Use Notifications in System Settings", "此副本不支持，请用系统设置里的通知") }
         for key in [SettingKey.websiteLink, .methodologyLink, .privacyLink, .repositoryLink, .feedback] {
             context.unavailableControls.removeValue(forKey: key)
         }

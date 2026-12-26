@@ -994,14 +994,18 @@ import ModelPlanWire
             if scope.route == .savedLoginApi && buildSigning == .unsigned {
                 label(.init("This needs the signed app.", "这种读取方式需要正式签名的应用。"))
             }
+            // #3404: under the two sentences that say the path has nothing, nothing can be selected.
+            var nothingToSelect = false
             if !scope.route.isKnown || scope.route == .knownUnknown {
                 label(.init("This reading path is not recognized. Update the app or check the tool connection; Revoke and Forget remain available.", "尚不识别此读取路径。请更新应用或检查工具连接；仍可撤销或忘记已保存权限。"))
             } else if !scope.retired, !scope.detected, facts.scopes.contains(where: { $0.tool == scope.tool && $0.detected && !$0.retired }) {
                 // The tool is on this Mac but this path has nothing to read (for example no OpenCode Go subscription key).
                 label(.init("Nothing to read on this path: the tool is installed but no key for it was found. Saved permissions can still be revoked or forgotten.", "此读取路径还没有可读内容：已安装该工具，但没有找到对应的密钥；仍可撤销或忘记已保存权限。"))
+                nothingToSelect = true
             } else if !scope.retired, !scope.detected, scope.state == .unset {
                 // #3404: no saved choice and nothing here: it was never said to have been here.
                 label(.init("Not detected on this Mac.", "本机未检测到。"))
+                nothingToSelect = true
             } else if scope.retired || !scope.detected {
                 label(.init("This tool is no longer detected. Saved permissions can still be revoked or forgotten.", "未检测到该工具；仍可撤销或忘记已保存权限。"))
             } else if scope.disabledReason != nil {
@@ -1012,9 +1016,11 @@ import ModelPlanWire
                 label(Self.blockLine(block, tool: scope.tool))
                 arrangedSubviews.last?.setAccessibilityIdentifier("scope.status." + id)
             }
-            // D27: a standard reader is on by default; its row says so and its switch is on.
-            let status = Self.pathStatus(controller, id: id, denied: scope.state == .denied)
-            label(status, secondary: true)
+            // D27: a standard reader is on by default; its row says so and its switch is on. With no saved choice and
+            // nothing to select, no line asks for a choice, on by default or not; a saved choice is still said.
+            if !(nothingToSelect && scope.state == .unset) {
+                label(Self.pathStatus(controller, id: id, denied: scope.state == .denied), secondary: true)
+            }
             let box: ConnectionButton
             if controller.isReading(id) {
                 // Turning a reading path off is a confirmed revoke (the engine records the refusal).

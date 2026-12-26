@@ -90,7 +90,7 @@ import ModelPlanTEShell
                 : t("先把 ModelPlan 放进“应用程序”文件夹", "Move ModelPlan to the Applications folder first")
         } else if capabilities.login == .unavailable {
             // #3387: nothing waits for approval here and the switch is dimmed; the words are the catalogue's own.
-            loginNote = t("此应用副本不可用，请使用系统设置中的登录项", "Unavailable for this copy of the app. Use Login Items in System Settings")
+            loginNote = t("此副本不支持，请用系统设置里的登录项", "Not available in this copy. Use Login Items in System Settings")
         } else if needsSystemSettings {
             loginNote = t("需要在 系统设置 › 登录项 里允许", "Allow it in System Settings › Login Items")
         }

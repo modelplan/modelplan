@@ -46,8 +46,15 @@ test('the login item says why it cannot be switched (#3387)', () => {
     return branch ? found(branch.body, /\bt\("([^"]+", "[^"]+)"\)/).split('", "') : null;
   };
   assert.deepEqual(note('requiresApproval'), ['需要在 系统设置 › 登录项 里允许', 'Allow it in System Settings › Login Items']);
-  assert.deepEqual(note('unavailable'),
-    ['此应用副本不可用，请使用系统设置中的登录项', 'Unavailable for this copy of the app. Use Login Items in System Settings']);
+  const unavailable = ['此副本不支持，请用系统设置里的登录项', 'Not available in this copy. Use Login Items in System Settings'];
+  assert.deepEqual(note('unavailable'), unavailable);
+  // The catalogue says the same, and its notification words are what the Notifications row shows.
+  const catalogue = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineDockMenuApplication.swift');
+  const said = key => found(catalogue, new RegExp(`else \\{ context\\.unavailableControls\\[\\.${key}\\] = \\.init\\(("[^"]+", "[^"]+")\\)`))
+    .slice(1, -1).split('", "');
+  assert.deepEqual(said('login'), [unavailable[1], unavailable[0]]);
+  assert.deepEqual(said('notificationConsent'),
+    ['Not available in this copy. Use Notifications in System Settings', '此副本不支持，请用系统设置里的通知']);
   for (const place of [{ loginNotInApplications: true }, { loginTranslocated: true }]) {
     assert.deepEqual(note('unavailable', place), ['先把 ModelPlan 放进“应用程序”文件夹', 'Move ModelPlan to the Applications folder first']);
   }
@@ -69,6 +76,34 @@ test('only a path with a saved choice is said to be no longer detected (#3404)',
   assert.deepEqual(sentence('denied'), gone);
   assert.deepEqual(sentence('unset', { retired: true }), gone);
   assert.match(sentence('unset', { toolFound: true })[0], /^Nothing to read on this path/);
+});
+
+test('a path with nothing to select has no status line unless a choice is saved (#3404)', () => {
+  const view = settings('SettingsScopeConsentView.swift');
+  const branches = chain(view, 'if !scope.route.isKnown');
+  // The two sentences that say the path has nothing, and no other, mark it as having nothing to select.
+  const marked = branches.filter(({ body }) => /\bnothingToSelect = true\b/.test(body))
+    .map(({ body }) => found(body, /\.init\("([^"]+)"/).split('.')[0]);
+  assert.deepEqual(marked, ['Nothing to read on this path: the tool is installed but no key for it was found', 'Not detected on this Mac']);
+  // The only status line, on by default or not, stands behind that mark and the missing saved choice.
+  const guard = found(view, /\n {12}if (.+) \{\n {16}label\(Self\.pathStatus\(/);
+  assert.equal(view.match(/Self\.pathStatus\(/g).length, 1);
+  const drawn = (nothingToSelect, state) => run(guard, { nothingToSelect, scope: { state } });
+  assert.equal(drawn(true, 'unset'), false);
+  assert.equal(drawn(true, 'allowed'), true);
+  assert.equal(drawn(true, 'denied'), true);
+  assert.equal(drawn(false, 'unset'), true);
+});
+
+test('a disabled window link is dimmed once: only where it paints its own ink (#3404)', () => {
+  const swift = native('ModelPlanTEShell/Sources/ModelPlanTEShell/TEWindowText.swift');
+  const link = swift.slice(swift.indexOf('final class TEWindowLink'));
+  const rule = found(link, /didSet \{ alphaValue = (.+); needsDisplay = true \}/).replace('P.disabledControlOpacity', 'dimmed');
+  const alpha = (isEnabled, drawn) => run(rule, { isEnabled, drawn, dimmed: 'dimmed' });
+  assert.equal(alpha(false, true), 'dimmed');
+  assert.equal(alpha(false, false), 1, "AppKit's link takes the system's disabled colour");
+  assert.equal(alpha(true, true), 1);
+  assert.equal(alpha(true, false), 1);
 });
 
 test("an API account's key field is its one Add key, and is not optional (#3404)", () => {

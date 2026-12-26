@@ -313,9 +313,9 @@ import ModelPlanWire
     func testTheLoginRowKeepsTheKeyThatLeadsToTheFix() async throws {
         let editor = try await editor()
         for (language, words) in [(SettingsLanguage.chinese, ["打开系统设置", "需要在 系统设置 › 登录项 里允许", "先把 ModelPlan 放进“应用程序”文件夹",
-                                                             "此应用副本不可用，请使用系统设置中的登录项"]),
+                                                             "此副本不支持，请用系统设置里的登录项"]),
                                   (.english, ["Open System Settings", "Allow it in System Settings › Login Items", "Move ModelPlan to the Applications folder first",
-                                              "Unavailable for this copy of the app. Use Login Items in System Settings"])] {
+                                              "Not available in this copy. Use Login Items in System Settings"])] {
             try await speak(editor, language)
             for (state, outside, failure) in [(LoginServiceState.requiresApproval, false, nil as String?), (.unavailable, false, nil),
                                               (.unavailable, true, nil), (.notRegistered, false, "No permission.")] {
@@ -837,19 +837,25 @@ import ModelPlanWire
 
     /// #3404: with no notices to show, the row greys its name; the link beside it must not look pressable.
     func testTheLicencesLinkLooksAsUnavailableAsItsRow() async throws {
+        defer { TEWindowLook.forced = nil }
         let editor = try await editor()
         try await speak(editor, .english)
-        let section = TEAboutSection(editor: editor, finish: .silver)
-        for notices in [[], [SettingsLicenseNotice(component: "DM Sans", license: "OFL", text: "Synthetic notice")]] {
-            var context = editor.context
-            context.licenseNotices = notices
-            editor.update(context: context)
-            section.page.frame = NSRect(x: 0, y: 0, width: 464, height: 650)
-            section.page.layoutSubtreeIfNeeded()
-            let link = try XCTUnwrap(section.page.controls.compactMap { $0 as? TEWindowLink }
-                .first { $0.title.hasPrefix("Third-party notices") })
-            XCTAssertEqual(link.isEnabled, !notices.isEmpty)
-            XCTAssertEqual(link.alphaValue, notices.isEmpty ? CGFloat(TEDesignParams.WindowFrame.Page.disabledControlOpacity) : 1, accuracy: 0.001)
+        let dimmed = CGFloat(TEDesignParams.WindowFrame.Page.disabledControlOpacity)
+        // A build from source (the system look) takes AppKit's disabled colour, so no second dimming is added.
+        for drawn in [true, false] {
+            TEWindowLook.forced = drawn
+            for notices in [[], [SettingsLicenseNotice(component: "DM Sans", license: "OFL", text: "Synthetic notice")]] {
+                let section = TEAboutSection(editor: editor, finish: .silver)
+                var context = editor.context
+                context.licenseNotices = notices
+                editor.update(context: context)
+                section.page.frame = NSRect(x: 0, y: 0, width: 464, height: 650)
+                section.page.layoutSubtreeIfNeeded()
+                let link = try XCTUnwrap(section.page.controls.compactMap { $0 as? TEWindowLink }
+                    .first { $0.title.hasPrefix("Third-party notices") })
+                XCTAssertEqual(link.isEnabled, !notices.isEmpty)
+                XCTAssertEqual(link.alphaValue, drawn && notices.isEmpty ? dimmed : 1, accuracy: 0.001, "drawn \(drawn)")
+            }
         }
     }
 
