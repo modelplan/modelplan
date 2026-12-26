@@ -500,7 +500,8 @@
               { "answer": "recovered", "state": "current-one", "remainingPercent": 51 },
               { "answer": "closed", "state": "failed-reading-user-must-act", "remainingPercent": 51, "lastFailure": "runtime_missing" },
               { "answer": "reopened", "state": "current-one", "remainingPercent": 42 },
-              { "answer": "sign-in-ended", "state": "failed-reading-user-must-act", "remainingPercent": 42, "lastFailure": "http_401" }
+              { "answer": "sign-in-ended", "state": "failed-reading-user-must-act", "remainingPercent": 42, "lastFailure": "http_401" },
+              { "answer": "signed-in-again", "state": "current-one", "remainingPercent": 37 }
             ] }
         ]
       },
@@ -745,7 +746,8 @@
               { "answer": "recovered", "state": "current-one", "remainingPercent": 51 },
               { "answer": "closed", "state": "failed-reading-user-must-act", "remainingPercent": 51, "lastFailure": "runtime_missing" },
               { "answer": "reopened", "state": "current-one", "remainingPercent": 42 },
-              { "answer": "sign-in-ended", "state": "failed-reading-user-must-act", "remainingPercent": 42, "lastFailure": "http_401" }
+              { "answer": "sign-in-ended", "state": "failed-reading-user-must-act", "remainingPercent": 42, "lastFailure": "http_401" },
+              { "answer": "signed-in-again", "state": "current-one", "remainingPercent": 37 }
             ] }
         ]
       },
@@ -1822,7 +1824,8 @@
             "steps": [
               { "answer": "unreadable", "state": "failed-reading-no-action", "remainingPercent": 70, "lastFailure": "parse_error", "withheldOnStart": true },
               { "answer": "recovered", "state": "current-one", "remainingPercent": 55 },
-              { "answer": "signed-out", "state": "failed-no-information-no-action", "lastFailure": "not_signed_in", "settingsReason": "Not signed in" }
+              { "answer": "signed-out", "state": "failed-no-information-no-action", "lastFailure": "not_signed_in", "settingsReason": "Not signed in" },
+              { "answer": "signed-in-again", "state": "current-one", "remainingPercent": 43 }
             ] }
         ]
       },
@@ -1891,13 +1894,15 @@
         "cases": [
           { "fixture": "copilot-sdk", "remainingPercent": 75, "noAccount": true,
             "omitted": {
-              "keychain": "No Keychain question: the copilot program holds its own sign-in; ModelPlan reads no Keychain item.",
-              "change-of-sign-in": "An answer names no account, so there is no second sign-in to tell apart."
+              "keychain": "No Keychain question: the copilot program holds its own sign-in; ModelPlan reads no Keychain item."
             },
             "steps": [
               { "answer": "unreadable", "state": "failed-reading-no-action", "remainingPercent": 75, "lastFailure": "parse_error", "withheldOnStart": true },
               { "answer": "recovered", "state": "current-one", "remainingPercent": 61 },
-              { "answer": "signed-out", "state": "failed-no-information-no-action", "lastFailure": "not_signed_in", "settingsReason": "Not signed in" }
+              { "answer": "other-account-failed", "state": "failed-no-valid-reading-must-act", "lastFailure": "login_expired" },
+              { "answer": "other-account-recovered", "state": "current-one", "remainingPercent": 38 },
+              { "answer": "signed-out", "state": "failed-no-information-no-action", "lastFailure": "not_signed_in", "settingsReason": "Not signed in" },
+              { "answer": "signed-in-again", "state": "current-one", "remainingPercent": 29 }
             ] }
         ]
       },
