@@ -193,32 +193,45 @@ enum WP15Rows {
     }
 }
 
-/// An engine that serves the WP-15 rows and counts the card's "重新读取" refresh requests.
-/// The widget form `surfaces/query` gives for one used-up subscription: a dimmed mark over a bar and the return time.
-func engineUsedUp(_ ref: String, hours: Double?, at: WireTimestamp? = nil) throws -> WireSurfaces {
-    let empty = try RowsText(en: "", zh: ""), back = try RowsText(en: "back", zh: "恢复")
-    let time = hours.map { String(Int($0)) } ?? "—"
-    let row = try WireSurfaceRow(kind: .subscription, memberId: ref, rowId: ref, markDimmed: true,
-        name: empty, plan: empty, label: back, labelLong: back, value: RowsText(en: time, zh: time),
-        unit: hours == nil ? empty : RowsText(en: "h", zh: "时"), detail: empty, mark: .none, emphasis: .value,
-        bar: WireSurfaceBar(lit: 0), peak: false, spoken: back)
+/// One finished row of the widget as `surfaces/query` gives it. Words are (Chinese, English).
+func engineTile(_ ref: String, _ tile: WireSurfaceTile, vendor: String? = nil, plan: (String, String) = ("", ""),
+                label: (String, String), value: (String, String), unit: (String, String) = ("", ""), under: (String, String) = ("", ""),
+                reset: (String, String)? = nil, mark: WireSurfaceMark = .none, lit: Int? = nil, needsUser: Bool? = nil,
+                peak: Bool = false, spoken: (String, String)) throws -> WireSurfaceRow {
+    func text(_ words: (String, String)) throws -> RowsText { try RowsText(en: words.1, zh: words.0) }
+    let gray = tile == .kept || tile == .unreadable || tile == .reading
+    return try WireSurfaceRow(kind: .subscription, memberId: ref, rowId: ref, vendorKey: vendor,
+        markDimmed: tile == .unreadable || tile == .reading, name: text(("Synthetic", "Synthetic")), plan: text(plan),
+        label: text(label), labelLong: text(label), value: text(value), unit: text(unit), detail: text(under), mark: mark,
+        emphasis: gray ? .none : .value, bar: lit.map { try WireSurfaceBar(lit: $0) }, tile: tile, reset: reset.map(text),
+        needsUser: needsUser, peak: peak, spoken: text(spoken))
+}
+
+/// The engine's answer with these rows on the widget. No check here reads the Glance.
+func engineWidget(_ rows: [WireSurfaceRow], at: WireTimestamp? = nil) throws -> WireSurfaces {
+    let empty = try RowsText(en: "", zh: "")
     let widget = try WireSurface(state: .ready, title: empty, range: empty, sentence: empty, note: empty,
-                                 rows: [row], restRows: [], days: [])
+                                 rows: rows, restRows: [], days: [])
     return try WireSurfaces(glance: widget, widget: widget, at: at)
 }
 
-/// The widget form for one subscription in paid use: it keeps its number and carries the return time as its detail.
-func enginePaidUse(_ ref: String, zh: String, en: String) throws -> WireSurfaces {
-    let empty = try RowsText(en: "", zh: ""), week = try RowsText(en: "wk", zh: "周余")
-    let row = try WireSurfaceRow(kind: .subscription, memberId: ref, rowId: ref, markDimmed: false,
-        name: empty, plan: empty, label: week, labelLong: week, value: RowsText(en: "0", zh: "0"),
-        unit: RowsText(en: "%", zh: "%"), detail: RowsText(en: en, zh: zh), mark: .none, emphasis: .value,
-        bar: WireSurfaceBar(lit: 0), peak: false, spoken: week)
-    let widget = try WireSurface(state: .ready, title: empty, range: empty, sentence: empty, note: empty,
-                                 rows: [row], restRows: [], days: [])
-    return try WireSurfaces(glance: widget, widget: widget)
+/// One used-up subscription: the return time stands in the number's place, over an empty bar.
+func engineUsedUp(_ ref: String, hours: Double?, at: WireTimestamp? = nil) throws -> WireSurfaces {
+    let time = hours.map { String(Int($0)) }
+    return try engineWidget([engineTile(ref, .usedUp, label: ("恢复", "back"), value: (time ?? "—", time ?? "—"),
+        unit: time == nil ? ("", "") : ("时", "h"), lit: 0,
+        spoken: ("Synthetic，周额度用完，" + (time.map { $0 + "时后恢复" } ?? "恢复时间未知"),
+                 "Synthetic, weekly quota used up, " + (time.map { "back in " + $0 + "h" } ?? "return time unknown")))], at: at)
 }
 
+/// One subscription in paid use: the hours until the included quota is back, over the word for paid use (design ruling on #3331).
+func enginePaidUse(_ ref: String, hours: Int) throws -> WireSurfaces {
+    try engineWidget([engineTile(ref, .paidUse, label: ("恢复", "back"), value: ("\(hours)", "\(hours)"), unit: ("时", "h"),
+        under: ("超额", "Overage"),
+        spoken: ("Synthetic，周额度用完，超额按量，\(hours)时后恢复", "Synthetic, weekly quota used up, pay as you go now, back in \(hours)h"))])
+}
+
+/// An engine that serves the WP-15 rows and counts the card's "重新读取" refresh requests.
 actor WP15Engine: EngineClient {
     nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { true }
     let store: EngineStore, rows: WireRowsSnapshot
@@ -241,8 +254,8 @@ actor WP15Engine: EngineClient {
     }
     func surfaces(_ query: WireSurfacesQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion {
         guard var finished = try answer?(query) ?? finished else { throw EngineClientError.unsupportedCapability }
+        if let at = query.at { previewedAt.append(at) }
         if let at = query.at, let previewed {
-            previewedAt.append(at)
             finished = try previewed(at)
         } else {
             asked.append(query.order)
@@ -330,19 +343,23 @@ actor WP15Engine: EngineClient {
         let hours = Dictionary(uniqueKeysWithValues: refs.enumerated().map { ($0.element, $0.offset + 1) })
         let moved = [refs[8]] + refs.dropLast()
         let rows = try WP15Rows.snapshot([], base: base, sessionForecastKnown: false, sessionRemaining: 0, refs: refs)
-        let (app, _) = try await launch([], snapshot: rows, order: moved,
-                                        answer: { try eightSlotWidget(refs, hours: hours, query: $0) })
-        func expect(_ shown: [String], _ times: @MainActor () -> [String: TEWidgetReturnTime], _ step: String) async throws {
-            for _ in 0..<500 where !shown.allSatisfy({ times()[$0] != nil }) {
+        let (app, engine) = try await launch([], snapshot: rows, order: moved,
+                                             answer: { try eightSlotWidget(refs, hours: hours, query: $0) })
+        let dock = app.composition.dock
+        func expect(_ shown: [String], _ step: String) async throws {
+            func own() -> [String] {
+                dock.dockView.teTilesForChecks.compactMap { if case .subscription(let id) = $0.tile { return id } else { return nil } }
+            }
+            func time(_ ref: String) -> String? { dock.dockView.teTileWordsForChecks(ref)?.first { $0.hasSuffix("h") } }
+            for _ in 0..<500 where own() != shown || shown.contains(where: { time($0) == nil }) {
                 try await Task.sleep(for: .milliseconds(10))
             }
-            for ref in shown {
-                XCTAssertEqual(times()[ref]?.value(chinese: false), hours[ref].map(String.init), "\(step): \(ref)")
-            }
+            XCTAssertEqual(own(), shown, step)
+            for ref in shown { XCTAssertEqual(time(ref), hours[ref].map { "\($0)h" }, "\(step): \(ref)") }
         }
-        let live = { app.composition.dock.teReturnTimes() }
         // Nine tiles do not fit: seven of their own and "+2".
-        try await expect(Array(moved.prefix(7)), live, "moved into view")
+        try await expect(Array(moved.prefix(7)), "moved into view")
+        XCTAssertEqual(dock.dockView.teTilesForChecks.last?.tile, .rest)
 
         // One hidden: eight are left, and each has a tile of its own.
         for _ in 0..<500 where !app.currentSettingsContext.subscriptions.contains(where: { $0.id == refs[0] }) {
@@ -355,23 +372,18 @@ actor WP15Engine: EngineClient {
         coordinator.editor.update(context: app.currentSettingsContext)
         _ = try await coordinator.editor.commit(.visible(refs[0], false))
         let visible = moved.filter { $0 != refs[0] }
-        try await expect(visible, live, "one hidden")
+        try await expect(visible, "one hidden")
 
-        // The time strip asks its own question, on a feed no face redraws here: the eight tiles again, one hidden.
-        let store = EngineStore()
-        let engine = WP15Engine(store: store, rows: rows, answer: { try eightSlotWidget(refs, hours: hours, query: $0) })
-        let feed = TEWidgetReturnTimeFeed(store: store, client: engine) {}
-        defer { feed.stop() }
-        _ = try await engine.start()
-        let at = base.addingTimeInterval(1800)
-        for _ in 0..<500 where feed.preview(at: at, members: visible)?.answered != true {
+        // The time strip asks its own question: the eight tiles again.
+        let asked = await engine?.previewedAt.count ?? 0
+        dock.setTETapePreview(base.addingTimeInterval(1800))
+        for _ in 0..<500 {
+            if await engine?.previewedAt.count ?? 0 > asked { break }
             try await Task.sleep(for: .milliseconds(10))
         }
-        let previewed = try XCTUnwrap(feed.preview(at: at, members: visible))
-        XCTAssertTrue(previewed.answered)
-        for ref in visible {
-            XCTAssertEqual(previewed.times[ref]?.value(chinese: false), hours[ref].map(String.init), "previewed: \(ref)")
-        }
+        let previewed = await engine?.previewedAt.count ?? 0
+        XCTAssertGreaterThan(previewed, asked)
+        try await expect(visible, "previewed")
     }
 
     func testEveryProviderWithAReadingReachesTheWidgetCard() async throws {
@@ -438,9 +450,6 @@ actor WP15Engine: EngineClient {
             XCTAssertTrue(sessionTile.atOverageLimit)
             XCTAssertEqual(sessionTile.remainingPercent, 0)
             XCTAssertEqual(sessionTile.widgetRunOutAt, forecast)
-            let nodes = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
-            let node = try XCTUnwrap(nodes.first { $0.accessibilityIdentifier() == "dock.subscription." + member.ref })
-            XCTAssertTrue(try XCTUnwrap(node.accessibilityHelp()).hasSuffix("0% · Est. out in 20m"))
             let sessionCard = try card(app, member)
 
             for content in [weeklyCard, sessionCard] {
@@ -475,10 +484,6 @@ actor WP15Engine: EngineClient {
                     XCTAssertEqual(try XCTUnwrap(tile.remainingPercent), remaining, accuracy: 0.0001)
                     XCTAssertEqual(tile.widgetRunOutAt, forecast)
                     let conclusion = "Est. out in \(Int(minutes))m"
-                    let nodes = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
-                    let node = try XCTUnwrap(nodes.first { $0.accessibilityIdentifier() == "dock.subscription." + member.ref })
-                    XCTAssertTrue(try XCTUnwrap(node.accessibilityHelp()).hasSuffix("\(Int(remaining.rounded()))% · \(conclusion)"))
-
                     let content = try card(app, member)
                     XCTAssertEqual(content.rows.first?.value, resetKnown ? "! Weekly out ~2 days early" : conclusion)
                     // The weekly window limits under either pin, so its figures stand on the second line.
@@ -495,33 +500,27 @@ actor WP15Engine: EngineClient {
         }
     }
 
-    /// #2850: a time-strip preview writes the engine's return time for the previewed instant, also where only the
-    /// forecast has used the quota up by then. Until the engine has answered, a known time stays and is never "—".
+    /// #2850, #3272: a time-strip preview draws the engine's rows for the previewed instant. Until the engine has answered,
+    /// the present picture stays, and it comes back with the end of the preview.
     func testATimeStripPreviewWritesTheEngineReturnTimeForThatInstant() async throws {
         let ref = WP15Rows.Member.tight.ref, tape = base.addingTimeInterval(3600)
-        let cases: [(weeklyRemaining: Double, forecastMinutes: Double?, live: String?)] = [(0, nil, "140h"), (8, 20, nil)]
-        for fixture in cases {
-            let snapshot = try WP15Rows.snapshot([.tight], base: base, sessionForecastKnown: false,
-                weeklyRemaining: fixture.weeklyRemaining, weeklyForecastMinutes: fixture.forecastMinutes)
-            let (app, engine) = try await launch([.tight], snapshot: snapshot,
-                finished: try engineUsedUp(ref, hours: 140),
-                previewed: { try engineUsedUp(ref, hours: 139, at: $0) })
-            let dock = app.composition.dock
-            func drawn() -> String? { dock.dockView.teReturnTextForChecks(ref) }
-            for _ in 0..<500 where drawn() != fixture.live { try await Task.sleep(for: .milliseconds(10)) }
-            XCTAssertEqual(drawn(), fixture.live)
+        let snapshot = try WP15Rows.snapshot([.tight], base: base, sessionForecastKnown: false, weeklyRemaining: 0)
+        let (app, engine) = try await launch([.tight], snapshot: snapshot, finished: try engineUsedUp(ref, hours: 140),
+                                             previewed: { try engineUsedUp(ref, hours: 139, at: $0) })
+        let dock = app.composition.dock
+        func drawn() -> String? { dock.dockView.teTileWordsForChecks(ref)?.first { $0.hasSuffix("h") } }
+        for _ in 0..<500 where drawn() != "140h" { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(drawn(), "140h")
 
-            dock.setTETapePreview(tape)
-            XCTAssertEqual(drawn(), fixture.live, "the known time stays until the engine has answered")
-            for _ in 0..<500 where drawn() != "139h" { try await Task.sleep(for: .milliseconds(10)) }
-            XCTAssertEqual(drawn(), "139h")
-            XCTAssertEqual(dock.dockView.teNumberTextForChecks(ref), "139h")
-            let previewedAt = await engine?.previewedAt
-            XCTAssertEqual(previewedAt?.last?.rawValue, ISO8601DateFormatter().string(from: tape))
+        dock.setTETapePreview(tape)
+        XCTAssertEqual(drawn(), "140h", "the present picture stays until the engine has answered")
+        for _ in 0..<500 where drawn() != "139h" { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(drawn(), "139h")
+        let previewedAt = await engine?.previewedAt
+        XCTAssertEqual(previewedAt?.last?.rawValue, ISO8601DateFormatter().string(from: tape))
 
-            dock.setTETapePreview(nil)
-            XCTAssertEqual(drawn(), fixture.live)
-        }
+        dock.setTETapePreview(nil)
+        XCTAssertEqual(drawn(), "140h")
     }
 
     func testTECardChecksOverlappingHardLimitsBeforeShowingRecovery() async throws {
@@ -539,20 +538,10 @@ actor WP15Engine: EngineClient {
             let snapshot = try WP15Rows.snapshot([member], base: base, sessionResetKnown: fixture.sessionResetKnown,
                                                  weeklyRemaining: fixture.weekly, weeklyResetKnown: fixture.weeklyResetKnown,
                                                  weeklyForecastMinutes: 50, sessionRemaining: fixture.session)
-            // The tile's return time is the engine's (#2850): a used-up tile's spoken state quotes it.
-            let finished: WireSurfaces? = try fixture.session == 0 ? engineUsedUp(member.ref, hours: fixture.recoveryHours) : nil
-            let (app, _) = try await launch([member], snapshot: snapshot, finished: finished)
+            let (app, _) = try await launch([member], snapshot: snapshot)
             _ = try await app.settingsHost.application.editor.commit(SettingsB20Edit.percentagePin(member.ref, .fiveHour))
             let view = app.composition.dock.dockView
             let tile = try XCTUnwrap(view.presentedReadingsForChecks[member.ref])
-            if fixture.session == 0, fixture.recoveryHours != nil {
-                for _ in 0..<500 where view.teReturnTextForChecks(member.ref) == nil {
-                    try await Task.sleep(for: .milliseconds(10))
-                }
-            }
-            let nodes = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
-            let node = try XCTUnwrap(nodes.first { $0.accessibilityIdentifier() == "dock.subscription." + member.ref })
-            let help = try XCTUnwrap(node.accessibilityHelp())
             let content = try card(app, member)
             XCTAssertFalse(content.rows.contains { $0.id == "te.availability" }, "no seven-day strip")
             let basis = content.rows.first { $0.id == "te.basis" }?.value
@@ -566,19 +555,10 @@ actor WP15Engine: EngineClient {
                 let name = fixture.weekly == 0 ? "Weekly" : "5-hour"
                 XCTAssertEqual(content.rows.first?.value, back.map { "\(name) used up, back in \($0)" } ?? "\(name) used up")
                 XCTAssertNil(tile.widgetRunOutAt)
-                if let hours = fixture.recoveryHours {
-                    let recovery = hours == 58 ? "in 2d 10h" : "in 2h"
-                    XCTAssertNil(basis, "a known return needs no second line")
-                    // The card words its own row; the widget tile speaks the engine's whole hours (#2850).
-                    XCTAssertTrue(help.hasSuffix("0% · Used up · back in \(Int(hours))h"))
-                } else {
-                    XCTAssertEqual(basis, "Reset time unknown")
-                    XCTAssertTrue(help.hasSuffix("0% · Used up"))
-                }
+                XCTAssertEqual(basis, fixture.recoveryHours == nil ? "Reset time unknown" : nil)
             } else {
                 XCTAssertEqual(content.rows.first?.value, fixture.sessionResetKnown ? "! 5-hour out ~1 h early" : "Est. out in 40m")
                 XCTAssertEqual(tile.widgetRunOutAt, base.addingTimeInterval(40 * 60))
-                XCTAssertTrue(help.hasSuffix("9% · Est. out in 40m"))
                 XCTAssertEqual(basis, fixture.sessionResetKnown ? "5h: 9% left, 40% of the time left" : nil)
             }
         }
@@ -872,7 +852,6 @@ actor WP15Engine: EngineClient {
         let peaks = [DockPeakWindow(from: base.addingTimeInterval(-60), to: base.addingTimeInterval(60))]
         row.peaks = peaks
         row.hasPeakRules = true
-        row.walletAmount = "$2.00"
         let subscription = SettingsSubscription(id: "member", name: .init("Synthetic", "合成"), source: .stale)
         let content = DockContent(snapshot: .init(inputs: [input], subscriptions: [subscription],
                                                   presentationRows: ["member": row]))
@@ -891,7 +870,6 @@ actor WP15Engine: EngineClient {
         XCTAssertEqual(kept.paidToday, "$1.00")
         XCTAssertEqual(kept.peaks, peaks)
         XCTAssertTrue(kept.hasPeakRules)
-        XCTAssertEqual(kept.walletAmount, "$2.00")
         let unproved = try XCTUnwrap(try rebuilt([]).snapshot.presentationRows["member"])
         XCTAssertTrue(unproved.lastingWindowIDs.isEmpty)
         XCTAssertNil(unproved.widgetRefill)
@@ -946,24 +924,25 @@ actor WP15Engine: EngineClient {
         }
     }
 
-    /// A widget with no rows draws what its stated reason allows: "+ Add" only for no subscriptions.
-    func testAnEmptyTEWidgetDrawsItsReason() async throws {
-        let wall = base
-        let cases: [(String?, TEWidgetEmpty)] = [
-            (WidgetCardText.noSubscriptions.value(.english), .noSubscriptions), (WidgetCardText.stillReading.value(.english), .reading),
-            (WidgetCardText.noReadingYet.value(.english), .held), (nil, .held),
-        ]
-        for (reason, expected) in cases {
-            let host = StaticDockPreviewHost(currentDate: { wall }, createsNativePanels: false,
-                                             contentProvider: FixedDockContent(.init(snapshot: .init(inputs: []))), usesTEWidget: true)
-            defer { host.close() }
-            host.emptyStationReason = { reason }
-            let root = FileManager.default.temporaryDirectory.appendingPathComponent("wp15-empty-" + UUID().uuidString)
-            addTeardownBlock { try? FileManager.default.removeItem(at: root) }
-            let store = try SettingsStore(url: root.appendingPathComponent("settings.json"))
-            let coordinator = SettingsApplicationCoordinator(store: store) { host.apply($0) }
-            await coordinator.reload(); host.setPresentationAllowed(true); host.refreshDockContent()
-            XCTAssertEqual(host.dockView.teEmptyForChecks, expected, reason ?? "no stated reason")
+    /// #3272: a widget without subscriptions draws the engine's one tile, and without an answer the shipped one.
+    func testAnEmptyTEWidgetDrawsTheEnginesTile() async throws {
+        let host = StaticDockPreviewHost(currentDate: { [base] in base }, createsNativePanels: false,
+                                         contentProvider: FixedDockContent(.init(snapshot: .init(inputs: []))), usesTEWidget: true)
+        defer { host.close() }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("wp15-empty-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let store = try SettingsStore(url: root.appendingPathComponent("settings.json"))
+        _ = try await store.update { $0.language = .english }
+        let coordinator = SettingsApplicationCoordinator(store: store) { host.apply($0) }
+        await coordinator.reload(); host.setPresentationAllowed(true)
+        let surfaces = try [("empty", teWidgetScene("empty")), ("all_hidden", teWidgetScene("all_hidden")),
+                            ("reading", WireOfflineSurfaces.loading.widget), ("unreadable", WireOfflineSurfaces.unreadable.widget)]
+        for (name, surface) in surfaces {
+            host.teStatedRowsForChecks = { _, _, _ in surface }
+            host.refreshDockContent()
+            let row = try XCTUnwrap(surface.rows.first, name)
+            XCTAssertEqual(host.dockView.teTilesForChecks.map(\.tile), [.empty], name)
+            XCTAssertEqual(host.dockView.teTilesForChecks.first?.spoken, row.spoken.en, name)
         }
     }
 
@@ -1173,10 +1152,11 @@ private func eightSlotWidget(_ refs: [String], hours: [String: Int], query: Wire
     let tiles = try listed.prefix(own).map { ref in
         try XCTUnwrap(try engineUsedUp(ref, hours: hours[ref].map(Double.init)).widget.rows.first)
     }
-    let empty = try RowsText(en: "", zh: "")
-    let widget = try WireSurface(state: .ready, title: empty, range: empty, sentence: empty, note: empty,
-                                 rows: tiles, restRows: [], days: [])
-    return try WireSurfaces(glance: widget, widget: widget, at: query.at)
+    let more = String(listed.count - own), word = try RowsText(en: "more", zh: "其余"), empty = try RowsText(en: "", zh: "")
+    let rest = own == listed.count ? [] : [try WireSurfaceRow(kind: .rest, memberId: "", rowId: "", markDimmed: false, name: empty,
+        plan: empty, label: word, labelLong: word, value: RowsText(en: "+" + more, zh: "+" + more), unit: empty, detail: empty,
+        mark: .none, emphasis: .value, tile: .rest, peak: false, spoken: RowsText(en: more + " more", zh: "还有 " + more + " 个"))]
+    return try engineWidget(tiles + rest, at: query.at)
 }
 
 @MainActor private final class FixedDockContent: DockContentProvider {

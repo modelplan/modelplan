@@ -5681,7 +5681,8 @@
         "provider": {
           "enum": [
             "zai",
-            "opencodego"
+            "opencodego",
+            "deepseek"
           ],
           "type": "string"
         },
@@ -5748,7 +5749,8 @@
         "provider": {
           "enum": [
             "zai",
-            "opencodego"
+            "opencodego",
+            "deepseek"
           ],
           "type": "string"
         },
@@ -5800,7 +5802,8 @@
         "provider": {
           "enum": [
             "zai",
-            "opencodego"
+            "opencodego",
+            "deepseek"
           ],
           "type": "string"
         },
@@ -8033,6 +8036,9 @@
         "bar": {
           "$ref": "#/$defs/SurfaceBar"
         },
+        "counted": {
+          "$ref": "#/$defs/Text"
+        },
         "detail": {
           "$ref": "#/$defs/Text"
         },
@@ -8085,10 +8091,16 @@
         "name": {
           "$ref": "#/$defs/Text"
         },
+        "needsUser": {
+          "type": "boolean"
+        },
         "peak": {
           "type": "boolean"
         },
         "plan": {
+          "$ref": "#/$defs/Text"
+        },
+        "reset": {
           "$ref": "#/$defs/Text"
         },
         "rowId": {
@@ -8098,16 +8110,29 @@
           "format": "date-time",
           "type": "string"
         },
-        "secondBar": {
-          "maximum": 12,
-          "minimum": 0,
-          "type": "integer"
-        },
         "short": {
           "$ref": "#/$defs/SurfaceCell"
         },
         "spoken": {
           "$ref": "#/$defs/Text"
+        },
+        "spokenPlain": {
+          "$ref": "#/$defs/Text"
+        },
+        "tile": {
+          "enum": [
+            "reading",
+            "normal",
+            "used_up",
+            "paid_use",
+            "amount",
+            "kept",
+            "unreadable",
+            "nothing",
+            "rest",
+            "add"
+          ],
+          "type": "string"
         },
         "tooltip": {
           "$ref": "#/$defs/Text"

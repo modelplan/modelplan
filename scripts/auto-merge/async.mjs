@@ -3,7 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { completeRollup, HEAD_ROLLUP, ONE, withdrawAutoMerge } from "./arm.mjs";
 import { actionsChecks, decide, inScope, priority, RUNS_UNREADABLE, STACK_SWITCH, TRIAL_EXCLUDED_PRS, unfinishedRun } from "./decide.mjs";
 import { trialDecision, trialEligibility } from "./trial.mjs";
-import { admission, admittedMirrorHead, GATE_CREATOR, queueEvidence } from "./shadow.mjs";
+import { admission, admittedMirrorHead, GATE_CREATOR, queueEvidence } from "./admission.mjs";
 import { all } from "./queue-removals.mjs";
 import { EVIDENCE_TTL, fixedHold, gateMark, readinessMark, requiredEvidence, stackMark } from "./evidence.mjs";
 import { lastRelease, releaseUrl } from "../merge-gates/release.mjs";

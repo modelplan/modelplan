@@ -6,13 +6,13 @@ final class SettingsCatalogueCopyTests: XCTestCase {
     func testGlossaryTermsAreUsedByTheSettingsCatalogue() throws {
         let rows = try SettingsCatalogue.rows(preferences: .init(), context: .init())
         func row(_ key: SettingKey) throws -> SettingsRow { try XCTUnwrap(rows.first { $0.key == key }) }
-        XCTAssertEqual(try row(.percentagePin).subtitle.chinese, "为每个订阅选择最紧的、5小时或每周窗口。")
+        XCTAssertEqual(try row(.percentagePin).subtitle.chinese, "每个订阅可选：剩得最少的、5 小时额度或每周额度。")
         XCTAssertEqual(try row(.detectedReaders).subtitle.english, "Read-only local reader status.")
         XCTAssertEqual(try row(.detectedReaders).subtitle.chinese, "本地读取器的只读状态。")
-        XCTAssertEqual(try row(.menuDisplay).subtitle.chinese, "自动：平时只显示图标，额度偏低时才显示数字；也可选仅图标、最紧的百分比或并列两个窗口。")
+        XCTAssertEqual(try row(.menuDisplay).subtitle.chinese, "自动：平时只显示图标，额度偏低时才显示数字；也可选仅图标、剩得最少的百分比，或并排显示两个时段。")
         XCTAssertEqual(try row(.openShortcut).title.chinese, "打开完整面板快捷键")
         XCTAssertEqual(try row(.opening).title.chinese, "打开完整面板方式")
-        XCTAssertEqual(try row(.resetHints).subtitle.chinese, "重置首次提示及打开完整面板、额度条展开的提示预算。")
+        XCTAssertEqual(try row(.resetHints).subtitle.chinese, "让一次性提示和导览再出现一次。")
         XCTAssertEqual(try row(.reset).subtitle.chinese, "读取到重置时通知。")
         XCTAssertEqual(try row(.expiring).title.english, "Resets expiring")
         XCTAssertEqual(try row(.expiring).title.chinese, "额外重置即将过期")
@@ -42,10 +42,16 @@ final class SettingsCatalogueCopyTests: XCTestCase {
         XCTAssertEqual(row.title.chinese, "找到额度条快捷键")
         XCTAssertFalse(row.title.chinese.contains("隐藏"))
     }
+    /// A verified command-line tool is not yet allowed to read usage, and both languages say so.
+    func testReadyCommandLineToolSaysThatUsagePermissionIsSeparate() {
+        let about = SettingsAbout(cliVersion: "1.2.3", cliState: .ready)
+        XCTAssertEqual(about.cliStatus.english, "CLI component verified (1.2.3). Usage permission is separate.")
+        XCTAssertEqual(about.cliStatus.chinese, "命令行工具正常（1.2.3）；读取用量要另外授权")
+    }
     func testQuotaWindowChoicesUseGlossaryLabelsInBothLanguages() {
         XCTAssertEqual(SettingsWords.option("5h", key: .percentagePin, language: .english), "5h")
         XCTAssertEqual(SettingsWords.option("5h", key: .percentagePin, language: .chinese), "5小时")
-        XCTAssertEqual(SettingsWords.option("tightest", key: .menuDisplay, language: .chinese), "最紧的百分比")
+        XCTAssertEqual(SettingsWords.option("tightest", key: .menuDisplay, language: .chinese), "剩得最少的百分比")
         XCTAssertEqual(SettingsDiagramWords.quotaWindow(.auto, language: .english), "Auto")
         XCTAssertEqual(SettingsDiagramWords.quotaWindow(.fiveHour, language: .english), "5h")
         XCTAssertEqual(SettingsDiagramWords.quotaWindow(.week, language: .english), "Weekly")

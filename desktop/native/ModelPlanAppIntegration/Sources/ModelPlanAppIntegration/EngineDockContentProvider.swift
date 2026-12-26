@@ -571,12 +571,6 @@ public enum EngineDeadlineFacts {
             presentation.mayRunOverWindowIDs = Set(account.windows.filter { $0.full == true }.map(\.id))
             presentation.lastingWindowIDs = lastingWindowIDs(member, forecasts: value.forecasts, now: context.now)
             presentation.payAsYouGo = account.kind == .api
-            if account.kind == .api, member.isStable,
-               row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired,
-               account.valueState == .current || account.valueState == .retained,
-               let credits = displayableCredits(account, now: context.now), let balance = credits.balance, balance.isFinite, balance >= 0 {
-                presentation.walletAmount = Self.apiMoneyText(credits, balance, english: english)
-            }
             if account.kind == .api, member.isStable, let ref = member.subscriptionRef, member.id == ref,
                let figures = todayFigures?(ref), figures.tokens > 0 {
                 presentation.paidToday = figures.cost
@@ -591,7 +585,6 @@ public enum EngineDeadlineFacts {
             let confirmedIDs = Set(memberEvents.filter { $0.status == "confirmed" }.compactMap(\.confirms))
             presentation.officialResets = Self.nextOfficialResets(memberEvents, excluding: confirmedIDs, cardOnly: cardOnlyEventID)
             presentation.hasPeakRules = memberPeaks.hasRules
-            presentation.needsUser = DockCellMustAct.needsUser(codes: ladderCodes, tool: row.id)
             reasons[member.id] = presentation
             if needsKeychain { reasons[member.id]?.actionLabel = english ? "Allow reading" : "允许读取" }
             // DOCK-3.8-53 (WP-15; was D87 slice 9's Settings link): any other named cause offers one more read.

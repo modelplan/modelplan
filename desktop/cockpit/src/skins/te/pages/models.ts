@@ -64,7 +64,9 @@ export function createModelsPage(): ModelsPage {
       const rings = unfilled.some(point => !unknown.has(point.modelId));
       const nothingUsed = usage?.mode === 'models' && !usage.usedCount && !unknown.size && (entry !== undefined || rings);
       // While a tool waits for history permission, All does not say that nothing was used (#2709).
-      const note = !rings && !nothingUsed || nothingUsed && read && waiting.tools.size ? undefined : !read ? words.noHistory :
+      // In 3D the same place says what the open mark is.
+      const note = map.speedless ? '○ ' + words.noSpeed :
+        !rings && !nothingUsed || nothingUsed && read && waiting.tools.size ? undefined : !read ? words.noHistory :
         nothingUsed ? words.noneUsed(words.ranges[c.tapeHome ?? c.range]) : words.ringNote;
       const lower = comparison ?? (!key ? '' : marker ?
         `<h2>${unlistedNameHTML(key.model.name, marker)}</h2><p>${unlistedHTML(marker)}</p><p>${html(words.noScores)}</p>` :
@@ -75,7 +77,9 @@ export function createModelsPage(): ModelsPage {
       const ringed = map.wireframe ? !!key?.unused : unfilled.length > 0;
       // A used model with no published score has no point, so the count says how many the chart cannot draw.
       const unplotted = unscoredCount(v.models);
-      const counted = unplotted ? words.usedCount(count - unplotted) + ' · ' + words.notScored(unplotted) :
+      // Beside the open-mark note there is room only for what the chart cannot draw, so the title stays whole (#3292).
+      const counted = unplotted ? map.speedless ? words.notScoredAlone(unplotted) :
+        words.usedCount(count - unplotted) + ' · ' + words.notScored(unplotted) :
         ringed ? words.usedCount(count) : words.modelCount(count);
       return {
         top: settingsOffer || map.html + beside, lower, labels: '', showsFailed: true,

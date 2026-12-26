@@ -21,6 +21,19 @@ import AppKit
 
 public enum SettingsHostedText: Sendable { case name, note, muted, heading }
 
+/// A text line that a hosting window prints as it prints its own rows: without font smoothing, which makes the same face
+/// and ink look heavier than on the window's other pages. Without a hosting look it draws as any label does.
+final class SettingsHostedLabel: NSTextField {
+    var printsLikeWindow = false { didSet { needsDisplay = true } }
+    override func draw(_ dirtyRect: NSRect) {
+        guard printsLikeWindow, let context = NSGraphicsContext.current?.cgContext else { return super.draw(dirtyRect) }
+        context.saveGState()
+        context.setShouldSmoothFonts(false)
+        super.draw(dirtyRect)
+        context.restoreGState()
+    }
+}
+
 /// One button's face in a hosted look.
 @MainActor struct SettingsButtonDress {
     enum Face {
@@ -180,6 +193,7 @@ extension SettingsHostedLook {
     func dress(_ field: NSTextField, _ role: SettingsHostedText) {
         field.font = font(role)
         field.textColor = color(role)
+        (field as? SettingsHostedLabel)?.printsLikeWindow = true
     }
 
     /// A group heading inside a hosted view: the window's line, then small capitals.

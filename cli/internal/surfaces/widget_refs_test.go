@@ -38,7 +38,6 @@ const widgetSceneGap = "a scene"
 // a recorded gap whose fact is there is refused too.
 var widgetGaps = func() map[string]map[string]int {
 	out := map[string]map[string]int{
-		"tile-current-l":         {"the reset as its own words": 3051},
 		"card-permission-system": {widgetSceneGap: 3051},
 		"card-paid-api":          {widgetSceneGap: 3051},
 		"card-long-names":        {widgetSceneGap: 3051},
@@ -155,21 +154,18 @@ func widgetFacts(t *testing.T) map[string][]widgetFact {
 	}
 	daysLeft := regexp.MustCompile(`^in \d+d$`)
 
-	// wordAndCounting: the tile's label names the window and the counting, as the row writes them.
-	wordAndCounting := func(r wire.SurfaceRow) bool {
-		want := said("tile-counted-used")
-		held := func(label, words string) bool {
-			return !slices.ContainsFunc(regexp.MustCompile(`\s*[;；]\s*`).Split(words, -1), func(w string) bool { return !strings.Contains(label, w) })
-		}
-		return r.Value.EN != "" && held(r.Label.ZH, want.ZH) && held(r.Label.EN, want.EN)
-	}
-
 	return map[string][]widgetFact{
-		"tile-counted-used": {tile("the window word with the counting", wordAndCounting)},
 		"tile-current-l": {
 			tile("the number and its bar", func(r wire.SurfaceRow) bool { return r.Value.EN != "" && r.Bar != nil }),
-			tile("the reset as its own words", func(r wire.SurfaceRow) bool { return r.Label == text("周", "wk") && daysLeft.MatchString(r.Detail.EN) }),
+			tile("the reset as its own words", func(r wire.SurfaceRow) bool {
+				return r.Label == text("周", "wk") && r.Reset != nil && daysLeft.MatchString(r.Reset.EN)
+			}),
 		},
+		// A window over the word that says what the number counts.
+		"tile-counted-used": {tile("the counted word under the window", func(r wire.SurfaceRow) bool {
+			want := said("tile-counted-used")
+			return r.Tile == wire.SurfaceTileNormal && r.Counted != nil && r.Label.ZH+"；"+r.Counted.ZH == want.ZH && r.Label.EN+"; "+r.Counted.EN == want.EN
+		})},
 		"card-current":     {reading, card},
 		"card-all-windows": {account("several windows", func(a rows.Account) bool { return len(a.Windows) >= 3 }), card},
 		"card-reserve": {account("a reserve reset and its expiry", func(a rows.Account) bool {

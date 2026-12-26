@@ -499,7 +499,7 @@ export const teParams = {
       badgeHeight: 13,
       badgeGap: 5,
       brandInk: {
-        openai: 7,
+        openai: 12,
         claude: 13,
         zai: 11,
         antigravity: 10.5,

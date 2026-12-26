@@ -86,7 +86,7 @@ import XCTest
             let off = try row(floating: true, structure)
             XCTAssertEqual(off.availability, .unavailableWhileFloating)
             XCTAssertEqual(off.subtitle.english, "Unavailable while floating")
-            XCTAssertEqual(off.subtitle.chinese, "自由浮动时不可用")
+            XCTAssertEqual(off.subtitle.chinese, "悬浮时不可用")
             XCTAssertEqual(off.value, .toggle(SettingsPreferences().autoHide), "the saved choice is kept")
             let docked = try row(floating: false, structure)
             XCTAssertEqual(docked.availability, .available)

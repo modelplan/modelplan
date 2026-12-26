@@ -59,7 +59,7 @@
 - 不能出现：plan line, paging, lanes beyond three
 - 放不下时：5+ rows: name 108 px (82 with a twin tag, tag ends at x 134); cells 80 px. The bar-end time goes first ("in"/"后" word, then the whole time), never the number.
 - 出处：design v5
-- 代码与设计不同处：Code adds the read time behind a kept row's name and shows run-out rounding and "7 days only" variants of the rest line that the design lacks. main writes "其余 {n} 个都够用到恢复" for "其余 {n} 个都够用到下次重置". [differs: engine]
+- 代码与设计不同处：Code adds the read time behind a kept row's name and shows run-out rounding and "7 days only" variants of the rest line that the design lacks. main writes "其余 {n} 个都够用到恢复" for "其余 {n} 个都够用到下次重置".
 
 ## 6. rows-9-plus
 
@@ -82,7 +82,7 @@
 - 不能出现：individual lanes
 - 放不下时：One 10 px line, ~296 px, ellipsis at end.
 - 出处：design v5
-- 代码与设计不同处：Code also has "其余 N 个没有已知的提前用完 / No early run-out known for the other N" and "N 个都没有当前读数"-type lines. main writes "够用到恢复" for "够用到下次重置", and "还有 {n} 个这 7 天里有变化，看上面的行" for "另有 {n} 个在这 7 天内有变化，见上方各行". [differs: engine]
+- 代码与设计不同处：Code also has "其余 N 个没有已知的提前用完 / No early run-out known for the other N" and "N 个都没有当前读数"-type lines. main writes "够用到恢复" for "够用到下次重置", and "还有 {n} 个这 7 天里有变化，看上面的行" for "另有 {n} 个在这 7 天内有变化，见上方各行".
 
 ## 8. monthly-column-only
 
@@ -250,7 +250,7 @@
 - 不能出现：basis when no room
 - 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
 - 出处：design v5; coordinator 2026-12-24 (D946)
-- 代码与设计不同处：Code says "没有已知的提前用完 / No early run-out known" or "没有当前读数 / No current reading" when the engine made no judgement. The engine writes "读得到的 {n} 个都够用到恢复（按当前速度）". [differs: engine]
+- 代码与设计不同处：Code says "没有已知的提前用完 / No early run-out known" or "没有当前读数 / No current reading" when the engine made no judgement. The engine writes "读得到的 {n} 个都够用到恢复（按当前速度）".
 
 ## 22. conclusion-calm
 
@@ -262,7 +262,7 @@
 - 不能出现：subscription name
 - 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
 - 出处：design v5
-- 代码与设计不同处：Code adds named forms ("周、5时够用到恢复") for a single subscription and "{range}内没有已知变化"; Go says "7天内没有已知变化". main writes "够用到恢复" / "都够用到恢复" in Chinese. [differs: engine]
+- 代码与设计不同处：Code adds named forms ("周、5时够用到恢复") for a single subscription and "{range}内没有已知变化"; Go says "7天内没有已知变化". main writes "够用到恢复" / "都够用到恢复" in Chinese.
 
 ## 23. conclusion-run-out
 

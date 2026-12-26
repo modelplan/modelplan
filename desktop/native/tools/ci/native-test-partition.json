@@ -183,6 +183,14 @@
           "leg": "gui",
           "reason": "requires a display with more than 700 points of usable height for the full cockpit"
         },
+        "CockpitShutterMotionTests/testG3_108ShutterMotionCheckRefusesAnImmediateToggle": {
+          "leg": "gui",
+          "reason": "requires a display with more than 700 points of usable height for the full cockpit"
+        },
+        "CockpitShutterMotionTests/testG3_108ShutterMotionCheckMeasuresAgainAfterAHeldTry": {
+          "leg": "gui",
+          "reason": "requires a display with more than 700 points of usable height for the full cockpit"
+        },
         "CommunityCockpitEntryTests/testG3_108NormalEntryShutterMovesOnlyWhereTheOwnerAsked": {
           "leg": "gui",
           "reason": "requires the GitHub Actions graphical session and a visible frame above 700 by 706 points for the native shell fixture"
@@ -406,7 +414,7 @@
           "reason": "requires the canonical official cockpit and generated pins supplied by the hosted desktop cockpit tests",
           "ownMacSkipsToo": true
         },
-        "TEWidgetMediumFaceTests/testTheShellIsDrawnAgainOnlyForAnotherGeometryOrFinish": {
+        "TEWidgetTileFaceTests/testTheShellIsDrawnAgainOnlyForAnotherGeometryOrFinish": {
           "leg": "gui",
           "reason": "requires a Metal device to render the widget shell whose cache it checks; skips only when no device is available"
         },

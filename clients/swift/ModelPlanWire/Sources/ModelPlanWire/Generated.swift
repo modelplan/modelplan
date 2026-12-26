@@ -7986,11 +7986,13 @@ public struct WireReaderKeyParams: Codable, Sendable {
 public enum WireReaderKeyProvider: Codable, Sendable, Equatable {
     case `zai`
     case `opencodego`
+    case `deepseek`
     case unknown(String)
     public init(rawValue: String) {
         switch rawValue {
         case "zai": self = .`zai`
         case "opencodego": self = .`opencodego`
+        case "deepseek": self = .`deepseek`
         default: self = .unknown(rawValue)
         }
     }
@@ -7998,6 +8000,7 @@ public enum WireReaderKeyProvider: Codable, Sendable, Equatable {
         switch self {
         case .`zai`: return "zai"
         case .`opencodego`: return "opencodego"
+        case .`deepseek`: return "deepseek"
         case .unknown(let value): return value
         }
     }
@@ -9244,6 +9247,7 @@ public struct WireSurfaceRow: Codable, Sendable {
     public let `plan`: RowsText
     public let `label`: RowsText
     public let `labelLong`: RowsText
+    public let `counted`: RowsText?
     public let `value`: RowsText
     public let `unit`: RowsText
     public let `detail`: RowsText
@@ -9252,7 +9256,10 @@ public struct WireSurfaceRow: Codable, Sendable {
     public let `bar`: WireSurfaceBar?
     public let `short`: WireSurfaceCell?
     public let `long`: WireSurfaceCell?
-    public let `secondBar`: Int?
+    public let `tile`: WireSurfaceTile?
+    public let `reset`: RowsText?
+    public let `needsUser`: Bool?
+    public let `spokenPlain`: RowsText?
     public let `runningUntil`: WireTimestamp?
     public let `peak`: Bool
     public let `spoken`: RowsText
@@ -9268,6 +9275,7 @@ public struct WireSurfaceRow: Codable, Sendable {
         case `plan`
         case `label`
         case `labelLong`
+        case `counted`
         case `value`
         case `unit`
         case `detail`
@@ -9276,14 +9284,17 @@ public struct WireSurfaceRow: Codable, Sendable {
         case `bar`
         case `short`
         case `long`
-        case `secondBar`
+        case `tile`
+        case `reset`
+        case `needsUser`
+        case `spokenPlain`
         case `runningUntil`
         case `peak`
         case `spoken`
         case `lane`
         case `tooltip`
     }
-    public init(`kind`: WireSurfaceRowKind, `memberId`: String, `rowId`: String, `vendorKey`: String? = nil, `markDimmed`: Bool, `name`: RowsText, `plan`: RowsText, `label`: RowsText, `labelLong`: RowsText, `value`: RowsText, `unit`: RowsText, `detail`: RowsText, `mark`: WireSurfaceMark, `emphasis`: WireSurfaceEmphasis, `bar`: WireSurfaceBar? = nil, `short`: WireSurfaceCell? = nil, `long`: WireSurfaceCell? = nil, `secondBar`: Int? = nil, `runningUntil`: WireTimestamp? = nil, `peak`: Bool, `spoken`: RowsText, `lane`: WireSurfaceLane? = nil, `tooltip`: RowsText? = nil) throws {
+    public init(`kind`: WireSurfaceRowKind, `memberId`: String, `rowId`: String, `vendorKey`: String? = nil, `markDimmed`: Bool, `name`: RowsText, `plan`: RowsText, `label`: RowsText, `labelLong`: RowsText, `counted`: RowsText? = nil, `value`: RowsText, `unit`: RowsText, `detail`: RowsText, `mark`: WireSurfaceMark, `emphasis`: WireSurfaceEmphasis, `bar`: WireSurfaceBar? = nil, `short`: WireSurfaceCell? = nil, `long`: WireSurfaceCell? = nil, `tile`: WireSurfaceTile? = nil, `reset`: RowsText? = nil, `needsUser`: Bool? = nil, `spokenPlain`: RowsText? = nil, `runningUntil`: WireTimestamp? = nil, `peak`: Bool, `spoken`: RowsText, `lane`: WireSurfaceLane? = nil, `tooltip`: RowsText? = nil) throws {
         self.`kind` = `kind`
         self.`memberId` = `memberId`
         self.`rowId` = `rowId`
@@ -9293,6 +9304,7 @@ public struct WireSurfaceRow: Codable, Sendable {
         self.`plan` = `plan`
         self.`label` = `label`
         self.`labelLong` = `labelLong`
+        self.`counted` = `counted`
         self.`value` = `value`
         self.`unit` = `unit`
         self.`detail` = `detail`
@@ -9301,7 +9313,10 @@ public struct WireSurfaceRow: Codable, Sendable {
         self.`bar` = `bar`
         self.`short` = `short`
         self.`long` = `long`
-        self.`secondBar` = `secondBar`
+        self.`tile` = `tile`
+        self.`reset` = `reset`
+        self.`needsUser` = `needsUser`
+        self.`spokenPlain` = `spokenPlain`
         self.`runningUntil` = `runningUntil`
         self.`peak` = `peak`
         self.`spoken` = `spoken`
@@ -9321,6 +9336,8 @@ public struct WireSurfaceRow: Codable, Sendable {
         self.`plan` = try c.decode(RowsText.self, forKey: .`plan`)
         self.`label` = try c.decode(RowsText.self, forKey: .`label`)
         self.`labelLong` = try c.decode(RowsText.self, forKey: .`labelLong`)
+        if c.contains(.`counted`), try c.decodeNil(forKey: .`counted`) { throw WireDecodeError.invalidIdentity }
+        self.`counted` = try c.decodeIfPresent(RowsText.self, forKey: .`counted`)
         self.`value` = try c.decode(RowsText.self, forKey: .`value`)
         self.`unit` = try c.decode(RowsText.self, forKey: .`unit`)
         self.`detail` = try c.decode(RowsText.self, forKey: .`detail`)
@@ -9332,8 +9349,14 @@ public struct WireSurfaceRow: Codable, Sendable {
         self.`short` = try c.decodeIfPresent(WireSurfaceCell.self, forKey: .`short`)
         if c.contains(.`long`), try c.decodeNil(forKey: .`long`) { throw WireDecodeError.invalidIdentity }
         self.`long` = try c.decodeIfPresent(WireSurfaceCell.self, forKey: .`long`)
-        if c.contains(.`secondBar`), try c.decodeNil(forKey: .`secondBar`) { throw WireDecodeError.invalidIdentity }
-        self.`secondBar` = try c.decodeIfPresent(Int.self, forKey: .`secondBar`)
+        if c.contains(.`tile`), try c.decodeNil(forKey: .`tile`) { throw WireDecodeError.invalidIdentity }
+        self.`tile` = try c.decodeIfPresent(WireSurfaceTile.self, forKey: .`tile`)
+        if c.contains(.`reset`), try c.decodeNil(forKey: .`reset`) { throw WireDecodeError.invalidIdentity }
+        self.`reset` = try c.decodeIfPresent(RowsText.self, forKey: .`reset`)
+        if c.contains(.`needsUser`), try c.decodeNil(forKey: .`needsUser`) { throw WireDecodeError.invalidIdentity }
+        self.`needsUser` = try c.decodeIfPresent(Bool.self, forKey: .`needsUser`)
+        if c.contains(.`spokenPlain`), try c.decodeNil(forKey: .`spokenPlain`) { throw WireDecodeError.invalidIdentity }
+        self.`spokenPlain` = try c.decodeIfPresent(RowsText.self, forKey: .`spokenPlain`)
         if c.contains(.`runningUntil`), try c.decodeNil(forKey: .`runningUntil`) { throw WireDecodeError.invalidIdentity }
         self.`runningUntil` = try c.decodeIfPresent(WireTimestamp.self, forKey: .`runningUntil`)
         self.`peak` = try c.decode(Bool.self, forKey: .`peak`)
@@ -9356,6 +9379,7 @@ public struct WireSurfaceRow: Codable, Sendable {
         try c.encode(`plan`, forKey: .`plan`)
         try c.encode(`label`, forKey: .`label`)
         try c.encode(`labelLong`, forKey: .`labelLong`)
+        try c.encodeIfPresent(`counted`, forKey: .`counted`)
         try c.encode(`value`, forKey: .`value`)
         try c.encode(`unit`, forKey: .`unit`)
         try c.encode(`detail`, forKey: .`detail`)
@@ -9364,7 +9388,10 @@ public struct WireSurfaceRow: Codable, Sendable {
         try c.encodeIfPresent(`bar`, forKey: .`bar`)
         try c.encodeIfPresent(`short`, forKey: .`short`)
         try c.encodeIfPresent(`long`, forKey: .`long`)
-        try c.encodeIfPresent(`secondBar`, forKey: .`secondBar`)
+        try c.encodeIfPresent(`tile`, forKey: .`tile`)
+        try c.encodeIfPresent(`reset`, forKey: .`reset`)
+        try c.encodeIfPresent(`needsUser`, forKey: .`needsUser`)
+        try c.encodeIfPresent(`spokenPlain`, forKey: .`spokenPlain`)
         try c.encodeIfPresent(`runningUntil`, forKey: .`runningUntil`)
         try c.encode(`peak`, forKey: .`peak`)
         try c.encode(`spoken`, forKey: .`spoken`)
@@ -9563,6 +9590,52 @@ public struct WireSurfaceSubject: Codable, Sendable {
     }
 }
 
+public enum WireSurfaceTile: Codable, Sendable, Equatable {
+    case `reading`
+    case `normal`
+    case `usedUp`
+    case `paidUse`
+    case `amount`
+    case `kept`
+    case `unreadable`
+    case `nothing`
+    case `rest`
+    case `add`
+    case unknown(String)
+    public init(rawValue: String) {
+        switch rawValue {
+        case "reading": self = .`reading`
+        case "normal": self = .`normal`
+        case "used_up": self = .`usedUp`
+        case "paid_use": self = .`paidUse`
+        case "amount": self = .`amount`
+        case "kept": self = .`kept`
+        case "unreadable": self = .`unreadable`
+        case "nothing": self = .`nothing`
+        case "rest": self = .`rest`
+        case "add": self = .`add`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`reading`: return "reading"
+        case .`normal`: return "normal"
+        case .`usedUp`: return "used_up"
+        case .`paidUse`: return "paid_use"
+        case .`amount`: return "amount"
+        case .`kept`: return "kept"
+        case .`unreadable`: return "unreadable"
+        case .`nothing`: return "nothing"
+        case .`rest`: return "rest"
+        case .`add`: return "add"
+        case .unknown(let value): return value
+        }
+    }
+    public var isKnown: Bool { if case .unknown = self { return false }; return true }
+    public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
+    public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
+}
 public struct WireSurfaceWindow: Codable, Sendable {
     public let `name`: RowsText
     public let `value`: RowsText

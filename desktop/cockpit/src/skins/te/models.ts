@@ -92,40 +92,35 @@ export function comparisonPoints(models: ModelKey[], chosen?: ModelKey, showAll 
 /** The unstarred fallback tier, taken only from the levels the chart can plot. */
 const referenceEffort = (key: ModelKey | undefined) => key && unusedEffort(key) ? pointEffort(key) ?? null : null;
 
-/** What the flat or the 3D view would plot, and whether 3D, when asked for, can be drawn. */
+/** What the flat or the 3D view would plot, and whether 3D, when asked for, has anything to plot. */
 function ladderPlan(models: ModelKey[], chosen: ModelKey | undefined, wantWireframe: boolean) {
   const ladders = models.filter(key => !key.chartExcluded && (!wantWireframe || !key.unused || key === chosen)).map(key => {
     const points = modelPoints(key);
     const catalogueEffort = key.unused ? pointEffort(key) : null;
     const current = points.find(point => point.effort === (key.current ?? referenceEffort(key) ?? catalogueEffort));
-    const tip = current?.speed != null ? current : undefined;
-    return { key, points, current, tip };
+    return { key, points, current };
   });
   const available = ladders.flatMap(group => group.points);
   const focused = ladders.find(group => group.key === chosen);
-  const withSpeed = available.filter(point => point.speed !== null);
-  const focusedSpeeds = focused?.points.filter(point => point.speed !== null).length ?? 0;
-  // Every plotted model needs a plottable current point for its pole and rocket.
-  const allPlottedHaveTips = ladders.every(({ points, tip }) => points.length === 0 || tip !== undefined);
-  const wireframe = wantWireframe && withSpeed.length > 0 && allPlottedHaveTips &&
-    (!focused || (focusedSpeeds > 0 && focusedSpeeds === focused.points.length));
-  return { ladders, available, focused, withSpeed, focusedSpeeds, wireframe };
+  // #3292: a point with no published speed stands on the floor of the speed axis, so it takes no view away.
+  const wireframe = wantWireframe && available.length > 0;
+  return { ladders, available, focused, wireframe };
 }
 
 export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, preview: string | null, wantWireframe: boolean, locale: Locale, emptyNotice?: string, showAll = false, facts?: ModelFacts) {
   const words = teModelWords[locale];
   const peerNames = models.map(key => key.model.name);
-  const { ladders, available, focused, withSpeed, focusedSpeeds, wireframe } = ladderPlan(models, chosen, wantWireframe);
-  // Whether a press on Models would now give a 3D view: from 3D, or from its flat fallback, it gives the flat one.
+  const { ladders, available, focused, wireframe } = ladderPlan(models, chosen, wantWireframe);
+  // Whether a press on Models would now give a 3D view.
   // The press lights no key, so a point the chart only marks is not there to keep.
   const threeD = !wantWireframe && !emptyNotice && ladderPlan(models, facts?.chartOnly ? undefined : chosen, true).wireframe;
   const view = wireframe ? 'wireframe' : 'ladder';
-  const fallback = wantWireframe && !wireframe;
   const metadata = {
     wireframe,
-    fallback,
     threeD,
-    legend: fallback ? (focusedSpeeds ? words.partialSpeed : words.noSpeed) : wireframe ? words.wireframeLegend : words.ladderLegend,
+    // Whether the 3D view draws an open mark, which the page's mark legend then names.
+    speedless: wireframe && available.some(point => point.speed === null),
+    legend: wireframe ? words.wireframeLegend : words.ladderLegend,
     hint: wireframe ? words.seeFlat : threeD ? words.see3D : words.compareHint,
   };
   // A legend or hint explains something drawn; with no point to draw (no subscription, or nothing scored) there is none (#1850).
@@ -145,7 +140,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     .sort((a, b) => Number(entry && a.lit) - Number(entry && b.lit));
   const lit = entry ? flatPoints.find(point => point.lit) : undefined;
   // The lit model's levels stay inside the axes while folded, so no point moves when the knob unfolds them.
-  const points = wireframe ? withSpeed : [...flatPoints.map(({ point }) => point), ...focused?.points ?? []];
+  const points = wireframe ? available : [...flatPoints.map(({ point }) => point), ...focused?.points ?? []];
   if (!points.length) return { ...metadata, legend: '', hint: '', html: `<p class="te-muted" data-role="te-effort-map" data-view="${view}">${html(emptyNotice ?? words.empty)}</p>` };
   const base = wireframe ? focused?.current?.cost : chosen && modelPoints(chosen).find(point => point.effort === pointEffort(chosen))?.cost;
   const reference = base ?? Math.min(...points.map(point => point.cost));
@@ -165,12 +160,18 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   const tickAbility = Array.from({ length: Math.max(0, Math.floor(highAbility / step) - Math.ceil(lowAbility / step) + 1) },
     (_, i) => (Math.ceil(lowAbility / step) + i) * step);
   const ability = (value: number) => (value - lowAbility) / (highAbility - lowAbility);
-  const speed = axis(withSpeed.map(point => point.speed!));
+  const speed = axis(available.flatMap(point => point.speed ?? []));
   // D26 map19 and map3d19 coordinates, less the 30 px of glass padding and the 40 px title: this drawing owns the whole 413 × 192 area.
   const project = (x: number, y: number, z: number): Position => wireframe ?
     [26 + 260 * x + 92 * y, 166 - 50 * y - 105 * z] : [38 + 362 * x, 160 - 142 * z];
   const at = (point: Point, height = ability(point.ability)) =>
-    project(cost(relative(point)), wireframe ? speed(point.speed!) : 0, height);
+    project(cost(relative(point)), wireframe && point.speed !== null ? speed(point.speed) : 0, height);
+  // In 3D a line goes to no point without a speed, and across none: it breaks there.
+  const runs = (shown: Point[]) => wireframe ? shown.reduce<Point[][]>((all, point) => {
+    if (point.speed === null) all.push([]);
+    else all[all.length - 1]!.push(point);
+    return all;
+  }, [[]]).filter(run => run.length > 1) : [shown];
   const guide = 'class="guide"';
   const axisLabel = 'data-role="te-axis-label"';
   const frame: Position[] = wireframe ? [project(0, 0, 1.05), project(0, 0, 0)] : [[30, 6], [30, 160], [400, 160]];
@@ -213,17 +214,16 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     segments.push(...traceSegments(positions));
     frontierPositions = positions;
   }
-  const seriesData = ladders.map(({ key, points, tip }) => ({
-    key, shown: wireframe ? points.filter(point => point.speed !== null) : !entry && key === chosen ? points : [], tip: wireframe ? tip : undefined,
+  const seriesData = ladders.map(({ key, points, current }) => ({
+    key, shown: wireframe || !entry && key === chosen ? points : [], tip: wireframe ? current : undefined,
   }))
     .filter(group => group.shown.length > 0)
     .sort((a, b) => Number(b.key === chosen) - Number(a.key === chosen));
   const tracks = new Map(seriesData.map(({ key, shown, tip }) => {
-    const positions = shown.map(point => at(point));
-    const trace = traceSegments(positions);
+    const trace = runs(shown).flatMap(run => traceSegments(run.map(point => at(point))));
     // 3D: one pole per model, from the floor to the top of its current tier (D26 map3d19).
     if (tip) trace.push([at(tip, 0), at(tip)]);
-    return [key, trace.length ? trace : [[positions[0], positions[0]] as Segment]];
+    return [key, trace.length ? trace : [[at(shown[0]!), at(shown[0]!)] as Segment]];
   }));
   for (const track of tracks.values()) segments.push(...track);
   const occupied: Bounds[] = wireframe ? [
@@ -359,13 +359,15 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   };
   // Leave room on either side of a marker for the label gap.
   const labelWidth = (409 - 32) / 2 - 12;
-  const labels = new Map(seriesData.map(({ key }) => [
-    key, fitName(shortModelName(key.model.name, peerNames), tierSuffix(key), text => labelMetrics(text, true).width <= labelWidth),
+  // In 3D a model with no current level to plot has no pole, and its name claims no level.
+  const suffix = (key: ModelKey, tip: Point | undefined) => wireframe && !tip ? '' : tierSuffix(key);
+  const labels = new Map(seriesData.map(({ key, tip }) => [
+    key, fitName(shortModelName(key.model.name, peerNames), suffix(key, tip), text => labelMetrics(text, true).width <= labelWidth),
   ]));
   const names = new Map<ModelKey, Annotation>();
-  for (const { key, tip } of seriesData) {
-    if (!tip) continue;
-    const [x, y] = at(tip);
+  for (const { key, shown, tip } of wireframe ? seriesData : []) {
+    // Without a pole the name stands at the model's last point.
+    const [x, y] = at(tip ?? shown[shown.length - 1]!);
     const layout = placeBox(labels.get(key)!, [[x + 10, y - 8, 'start'], [x - 10, y - 8, 'end'], [x, y - 21, 'middle'], [x + 10, y + 6, 'start'],
       [x - 10, y + 6, 'end'], [x + 10, y - 20, 'start'], [x - 10, y - 20, 'end']], key === chosen, key === chosen ? 'first' : 'omit');
     if (layout) names.set(key, layout);
@@ -437,17 +439,22 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       const selectedPoint = !wireframe && focus && comparison.used.some(entry => entry.key === key && entry.point.effort === point.effort);
       const annotation = layout ? leaderHTML(layout) +
         label(layout.x, layout.y, caption, anchorHTML(layout) + ' data-role="te-tier-label"') : '';
-      // 3D keeps the tier points of the selected model only; its current tier is the pole, not a ring.
+      // 3D keeps the tier points of the selected model only; its current tier is the pole, not a ring. A level with a
+      // published speed is a solid dot, one without is an open mark, and one that no line reaches keeps its dot, whoever's model it is.
       const unused = point.effort === referenceEffort(key);
-      if (wireframe && !focus && !unused) return '';
+      const open = wireframe && point.speed === null;
+      const alone = wireframe && point !== tip && !runs(shown).some(run => run.includes(point));
+      if (wireframe && !focus && !unused && !open && !alone) return '';
       const ring = wireframe ? previewed || unused : current || previewed || unused;
-      return `<g ${focus ? levelPress(point.effort, detail) : ''}><title>${html(detail)}</title>
-        <circle cx="${number(x)}" cy="${number(y)}" r="${ring ? (wireframe ? 7 : 6.5) : wireframe ? 2.2 : 2.7}"
-          class="${current && !wireframe ? 'current' : previewed ? 'preview' : unused ? 'unused' : selectedPoint ? 'used-model' : ''}"${selectedPoint ? ' data-role="te-selected-used-point"' : ''}${previewed ? ' data-role="te-preview-point"' : ''}/>
+      const said = open ? detail + ' · ' + words.noSpeed : detail;
+      const solid = wireframe && !open;
+      return `<g ${focus ? levelPress(point.effort, detail) : ''}><title>${html(said)}</title>
+        <circle cx="${number(x)}" cy="${number(y)}" r="${ring ? (wireframe ? 7 : 6.5) : open ? 3.5 : wireframe ? 2.2 : 2.7}"
+          class="${current && !wireframe ? 'current' : previewed ? 'preview' : unused ? 'unused' : selectedPoint ? 'used-model' : ''}${open ? ' no-speed' : solid && !ring ? ' solid' : ''}"${selectedPoint ? ' data-role="te-selected-used-point"' : ''}${previewed ? ' data-role="te-preview-point"' : ''}/>${solid && ring ? `<circle cx="${number(x)}" cy="${number(y)}" r="2.2" class="solid"/>` : ''}
         ${recommended ? '<g data-role="te-recommended-point">' : ''}${annotation}${recommended ? '</g>' : ''}</g>`;
     }).join('');
     const printed = !wireframe && focus ? selectedLabel : labels.get(key)!;
-    const full = key.model.name + tierSuffix(key);
+    const full = key.model.name + suffix(key, tip);
     const position = wireframe ? names.get(key) : focus ? selectedName : place(printed, shown.find(point => point.effort === referenceEffort(key)) ?? shown[shown.length - 1], key, true);
     const name = position ? leaderHTML(position) + label(position.x, position.y, html(printed) +
       (printed === full ? '' : `<title>${html(full)}</title>`),
@@ -457,11 +464,12 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     const [floorX, floorY] = tip ? at(tip, 0) : [0, 0];
     const pole = tip ? `<polyline class="te-pole" points="${number(floorX)},${number(floorY)} ${number(tipX)},${number(tipY)}"/>
       <ellipse class="te-floor" cx="${number(floorX)}" cy="${number(floorY)}" rx="6" ry="2.2"/>` : '';
-    const rocket = tip && !referenceEffort(key) ? `<g class="te-rocket" data-role="te-rocket" transform="translate(${number(tipX)} ${number(tipY - 9)}) scale(.9)" aria-hidden="true">
+    const rocket = tip && !referenceEffort(key) ? `<g class="te-rocket of-${focus ? 'focus' : 'secondary'}" data-role="te-rocket" transform="translate(${number(tipX)} ${number(tipY - 9)}) scale(.9)" aria-hidden="true">
       <path d="M0-8.2C2.8-6.2 4.05-2.7 4.05 1.25V5.9H-4.05V1.25C-4.05-2.7-2.8-6.2 0-8.2Z"/>
       <path d="M-4.05 1.5-6.25 4.8V7L-4.05 6.1M4.05 1.5 6.25 4.8V7L4.05 6.1"/></g>` : '';
-    return `<g class="${focus ? 'focus' : 'secondary'}">${pole}${path(shown.map(point => at(point)))}${nodes}${rocket}${name}</g>`;
-  }).join('');
+    const lines = runs(shown).map(run => path(run.map(point => at(point)))).join('');
+    return { rocket, body: `<g class="${focus ? 'focus' : 'secondary'}">${pole}${lines}${nodes}${name}</g>` };
+  });
   const levels = comparison.mode === 'levels';
   // The point of the model on the lit key is read, not pressed.
   const keyed = (key: ModelKey) => key === chosen && !facts?.chartOnly;
@@ -560,5 +568,5 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       chosen?.model.name ?? '', entry ? '' : preview ?? chosen?.current ?? referenceEffort(chosen) ?? '', chosen?.model.recommended ?? '') +
       (wireframe || facts?.read === false && comparison.rings.length ? '' :
         ' · ' + words.pointSummary(levels ? comparison.used.length : comparison.count,
-          comparison.rings.filter(ring => !ring.key.useUnknown).length)))}">${grid}${axes}${corner}${cross}${frontier}${markers}${series}</svg>` };
+          comparison.rings.filter(ring => !ring.key.useUnknown).length)))}">${grid}${axes}${corner}${cross}${frontier}${markers}${series.map(model => model.rocket).join('')}${series.map(model => model.body).join('')}</svg>` };
 }

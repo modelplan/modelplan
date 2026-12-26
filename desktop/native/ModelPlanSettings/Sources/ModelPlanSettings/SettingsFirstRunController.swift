@@ -192,7 +192,7 @@ import AppKit
             if !touchedLogin { options?.openAtLogin = latest.openAtLogin }
             for id in OptionalReaderID.allCases where !touchedReaders.contains(id) { options?.readerConsent[id] = latest.readerConsent[id] }
             if !touchedLogin && touchedReaders.isEmpty { baseRevision = snapshot.revision }
-            window?.title = SettingsWords.text("First run", "首次运行", language)
+            window?.title = SettingsWords.text("First run", "首次设置", language)
             learnMoreButton.title = FirstRunCopy.learnMore.value(language)
             learnMoreButton.attributedTitle = NSAttributedString(string: learnMoreButton.title, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.linkColor])
             titleLabel.stringValue = SettingsWords.text("Set up ModelPlan", "设置 ModelPlan", language)

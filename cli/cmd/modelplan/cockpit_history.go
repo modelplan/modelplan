@@ -46,64 +46,11 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 	if fence.StoreEpoch != admission.Stamp.Epoch || fence.Generation != admission.Stamp.Generation {
 		return empty, appserver.ProtocolError{Code: wire.CodeConsentChanged}
 	}
-	allowed := map[string]bool{}
-	for _, source := range toolid.LedgerSources() {
-		admitted := toolid.LocalHistoryScope(source)
-		for _, scope := range admission.Scopes {
-			if scope == admitted {
-				allowed[source] = true
-				break
-			}
-		}
-	}
+	allowed := scopedHistorySources(admission.Scopes)
 	now := cockpitHistoryNow()
-	var perf, live *speed.PerfView
-	var imported []speed.PerfRow
-	var importedProjects []speed.ImportProject
 	coverage, costFrom := map[string]string{}, map[string]string{}
-	var impLedger speed.ImportLedger
-	if s.cache != "" && len(allowed) != 0 {
-		ledger, ok := speed.LoadPerf(s.cache)
-		// Imported history (observed/imported.json) counts only for admitted sources, only before a
-		// source's first live day, and only while the file is readable.
-		var impOK bool
-		impLedger, impOK = speed.LoadImported(s.cache)
-		var impRows []speed.PerfRow
-		if impOK && !speed.Off() {
-			for _, r := range impLedger.Rows {
-				if allowed[r.Source] {
-					impRows = append(impRows, r)
-				}
-			}
-			impLedger.Rows = impRows
-			var impProjects []speed.ImportProject
-			for _, p := range impLedger.Projects {
-				if allowed[p.Source] {
-					impProjects = append(impProjects, p)
-				}
-			}
-			impLedger.Projects = impProjects
-		}
-		if ok && ledger.Since.IsZero() && len(impLedger.Rows) != 0 {
-			// Live recording has not written yet: the imported days alone start the record.
-			if d := speed.ImportedFirstDay(impLedger.Rows); d != "" {
-				if t, err := time.ParseInLocation("2006-01-02", d, time.Local); err == nil {
-					ledger.Since = t.UTC()
-				}
-			}
-		}
-		if ok && !ledger.Since.IsZero() {
-			// Long rows carry no grant epoch; the snapshot's scope and cleanup rule is what admits them.
-			long, longOK := speed.LoadLong(s.cache)
-			_, _, long = speed.LegacyAdmitted(speed.Ledger{}, speed.PerfLedger{}, long, current)
-			v := speed.PerfView{Ledger: ledger, Long: long, LongOK: longOK, OK: ok, Recording: !speed.Off(), Now: now}.Admitted(current)
-			live = &v
-			imported = v.ImportedRows(impLedger, current)
-			importedProjects = v.ImportedProjects(impLedger, current)
-			merged := v.WithImported(imported)
-			perf = &merged
-		}
-	}
+	usage := s.admittedUsage(allowed, current, now)
+	perf, live, imported, importedProjects, impLedger := usage.merged, usage.live, usage.imported, usage.projects, usage.ledger
 	section := snapshot.BuildPerfHistory(perf, view.QuotaReport.Accounts, allowed, now)
 	out := wire.CockpitHistory{Version: 1, Sources: []string{}, Coverage: section.Coverage, RecordingSince: section.RecordingSince,
 		Subscriptions: []wire.CockpitSubscriptionHistory{}, Models: emptyCockpitEntityRanking(), Tools: emptyCockpitEntityRanking(), Daily: []wire.CockpitSourceBucket{}, Hourly: []wire.CockpitSourceBucket{}, Projects: emptyCockpitProjects(), Cycles: []wire.CockpitCycleGroup{}}
@@ -154,6 +101,117 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 		projectLocalHistory(&out, s.cache, admission.Scopes, current, view.PublicModels, view.QuotaReport.Accounts, groups, perf, allowed, now)
 	}
 	return out, ctx.Err()
+}
+
+// admittedUsage is the locally recorded usage that the current grant admits: the live ledgers alone, and merged with the
+// imported history of the same sources. Both views are nil without a readable ledger.
+type admittedUsage struct {
+	merged, live *speed.PerfView
+	imported     []speed.PerfRow
+	projects     []speed.ImportProject
+	ledger       speed.ImportLedger
+}
+
+func (s sharedCockpit) admittedUsage(allowed map[string]bool, current consent.Admission, now time.Time) (out admittedUsage) {
+	if s.cache == "" || len(allowed) == 0 {
+		return out
+	}
+	ledger, ok := speed.LoadPerf(s.cache)
+	// Imported history (observed/imported.json) counts only for admitted sources, only before a
+	// source's first live day, and only while the file is readable.
+	var impOK bool
+	out.ledger, impOK = speed.LoadImported(s.cache)
+	var impRows []speed.PerfRow
+	if impOK && !speed.Off() {
+		for _, r := range out.ledger.Rows {
+			if allowed[r.Source] {
+				impRows = append(impRows, r)
+			}
+		}
+		out.ledger.Rows = impRows
+		var impProjects []speed.ImportProject
+		for _, p := range out.ledger.Projects {
+			if allowed[p.Source] {
+				impProjects = append(impProjects, p)
+			}
+		}
+		out.ledger.Projects = impProjects
+	}
+	if ok && ledger.Since.IsZero() && len(out.ledger.Rows) != 0 {
+		// Live recording has not written yet: the imported days alone start the record.
+		if d := speed.ImportedFirstDay(out.ledger.Rows); d != "" {
+			if t, err := time.ParseInLocation("2006-01-02", d, time.Local); err == nil {
+				ledger.Since = t.UTC()
+			}
+		}
+	}
+	if ok && !ledger.Since.IsZero() {
+		// Long rows carry no grant epoch; the snapshot's scope and cleanup rule is what admits them.
+		long, longOK := speed.LoadLong(s.cache)
+		_, _, long = speed.LegacyAdmitted(speed.Ledger{}, speed.PerfLedger{}, long, current)
+		v := speed.PerfView{Ledger: ledger, Long: long, LongOK: longOK, OK: ok, Recording: !speed.Off(), Now: now}.Admitted(current)
+		out.live = &v
+		out.imported = v.ImportedRows(out.ledger, current)
+		out.projects = v.ImportedProjects(out.ledger, current)
+		merged := v.WithImported(out.imported)
+		out.merged = &merged
+	}
+	return out
+}
+
+// spentToday is today's estimated spend by subscription, for the native widget's pay-as-you-go tiles: the same figures as
+// the cockpit's cost section, under the same admission. It reads no ledger while no such account is listed.
+func (s sharedCockpit) spentToday(ctx context.Context, view appserver.View, now time.Time) (map[string]float64, error) {
+	metered := map[string]bool{}
+	for _, row := range view.Projection.Rows {
+		for _, account := range row.Accounts {
+			if account.Kind == rows.AccountKindAPI && account.SubscriptionRef != nil {
+				metered[*account.SubscriptionRef] = true
+			}
+		}
+	}
+	if len(metered) == 0 {
+		return nil, ctx.Err()
+	}
+	current := consent.Capture()
+	if fence := current.Fence(); fence.StoreEpoch != view.Stamp.Epoch || fence.Generation != view.Stamp.Generation {
+		return nil, appserver.ProtocolError{Code: wire.CodeConsentChanged}
+	}
+	allowed, bound := scopedHistorySources(view.Scopes), map[string]string{}
+	for source, ref := range snapshot.SourceBindings(view.QuotaReport.Accounts, now) {
+		if allowed[source] && metered[ref] {
+			bound[source] = ref
+		}
+	}
+	if len(bound) == 0 {
+		return nil, ctx.Err()
+	}
+	usage := s.admittedUsage(allowed, current, now)
+	if usage.merged == nil {
+		return nil, ctx.Err()
+	}
+	cost := cockpitCost(*usage.merged, allowed, view.PublicModels, view.PublicSpeedTiers, now, view.PublicMultipliers...)
+	if cost == nil {
+		return nil, ctx.Err()
+	}
+	out, today := map[string]float64{}, now.Local().Format(time.DateOnly)
+	for _, bucket := range cost.Daily {
+		if ref := bound[bucket.Source]; ref != "" && bucket.At == today && bucket.PricedTokens > 0 {
+			out[ref] += bucket.EstimatedUsd
+		}
+	}
+	return out, ctx.Err()
+}
+
+// scopedHistorySources are the ledger sources whose own history scope is granted.
+func scopedHistorySources(scopes []string) map[string]bool {
+	allowed := map[string]bool{}
+	for _, source := range toolid.LedgerSources() {
+		if slices.Contains(scopes, toolid.LocalHistoryScope(source)) {
+			allowed[source] = true
+		}
+	}
+	return allowed
 }
 
 // Use the history reader's own consent admission and cached availability for every

@@ -42,8 +42,6 @@ public struct DockContentRow: Sendable {
     /// #2088: an API account pays as it goes; `paidToday` is today's spend at list price when the history has it.
     var payAsYouGo = false
     var paidToday: String?
-    /// #2971: a pay-as-you-go wallet's balance as last read, kept through a failed read.
-    var walletAmount: String?
     /// #2392: the confirmed refill of the shown window, as the engine reports it.
     var widgetRefill: TEWidgetRefillFact?
     /// D466: this subscription's published peak windows (empty when the producer sends none); `hasPeakRules` is whether it
@@ -53,8 +51,6 @@ public struct DockContentRow: Sendable {
     /// b8-owner-65: this subscription's announced official resets with a scheduled time (`EngineResetEvent.scheduledResetFact`).
     /// They are timed facts like a window reset, so they stay in "接下来" whether or not the news clock still shows a dot.
     public var officialResets: [DockNextFact] = []
-    /// The failure is one the user has to act on (`DockCellMustAct`).
-    public var needsUser = false
     public init(input: DockInstrumentInput, reason: String, nextStep: String, originalObservedAt: Date? = nil,
                 plan:String="",sourceName:String="",resetTimes:[String:Date]=[:],windowDescriptions:[String:String]=[:],additionalRows:[DockCardRow]=[],resetCountExpiry: Date? = nil,links:[DockCardLink]=[],windowObservations:[String:DockWindowObservation]?=nil,cardReadingState:DockCardReadingState?=nil,runOutTimes:[String:Date]=[:],fullWindowIDs:Set<String>=[]) {
         self.input = input; self.reason = reason; self.nextStep = nextStep; self.runOutTimes = runOutTimes; self.fullWindowIDs = fullWindowIDs

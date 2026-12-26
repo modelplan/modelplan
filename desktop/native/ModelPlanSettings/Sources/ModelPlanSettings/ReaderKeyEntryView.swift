@@ -13,13 +13,13 @@ import AppKit
     private var actions: NSStackView!
     /// #3151: the new window's fonts and faces. Set once on the entry that is reused, so typing is kept.
     var look: (any SettingsHostedLook)? { didSet { if look !== oldValue { dress(from: oldValue) } } }
-    private let help = NSTextField(wrappingLabelWithString: "")
-    private let result = NSTextField(wrappingLabelWithString: "")
-    private let otherKey = NSTextField(wrappingLabelWithString: "")
+    private let help = SettingsHostedLabel(wrappingLabelWithString: "")
+    private let result = SettingsHostedLabel(wrappingLabelWithString: "")
+    private let otherKey = SettingsHostedLabel(wrappingLabelWithString: "")
     /// P2-54: a key found in the Keychain without a record, or one that only the signed app reads.
-    private let keychain = NSTextField(wrappingLabelWithString: "")
+    private let keychain = SettingsHostedLabel(wrappingLabelWithString: "")
     /// #2986: the provider refused the saved key; Replace and Remove are the steps.
-    private let refused = NSTextField(wrappingLabelWithString: "")
+    private let refused = SettingsHostedLabel(wrappingLabelWithString: "")
     private var useFound: ConnectionButton!
     private var test: ConnectionButton!
     private var save: ConnectionButton!
@@ -109,6 +109,7 @@ import AppKit
             help.font = .systemFont(ofSize: 11); help.textColor = .secondaryLabelColor
             for text in [result, refused] { text.font = .systemFont(ofSize: 12); text.textColor = .labelColor }
             for text in [otherKey, keychain] { text.font = .systemFont(ofSize: 12); text.textColor = .secondaryLabelColor }
+            for text in [help, result, refused, otherKey, keychain] { text.printsLikeWindow = false }
             return
         }
         look.dress(title, .name)
@@ -165,7 +166,7 @@ import AppKit
         save.title = isRefused ? SettingsWords.text("Replace", "更换", language) : language == .english ? "Save" : "保存"
         useFound.title = language == .english ? "Use this key" : "使用这个密钥"
         remove.title = language == .english ? "Remove" : "移除"
-        getKey?.title = language == .english ? "Get a key" : "获取 key"
+        getKey?.title = language == .english ? "Get a key" : "获取密钥"
         test.isEnabled = entry.canTest; save.isEnabled = entry.canSave; remove.isEnabled = entry.canRemove
         useFound.isEnabled = entry.canUseFound; useFound.isHidden = !entry.status.foundInKeychain
         keychain.stringValue = entry.status.keychainLine?.value(language) ?? ""
@@ -236,6 +237,6 @@ import AppKit
         heading.stringValue = language == .english ? "Add a key (optional)" : "添加密钥（可选）"
         note.stringValue = language == .english
             ? "A key you enter here is used instead of one found on this Mac."
-            : "在这里填写的密钥会优先于本机找到的密钥使用。"
+            : "填了密钥就用这个，不用本机找到的。"
     }
 }

@@ -14,7 +14,8 @@ import { admissionRefused, retryTrainAcquisition } from "../merge-gates/hosted-r
 import { classifyOutcome, dailyRates } from "../train/outcomes.mjs";
 import { runRed } from "../train/red.mjs";
 import { SHARED_MAC_LEGS, sharedMacJobs } from "../train/shared-mac.mjs";
-import { reservationPlan } from "../train/requeue.mjs";
+import { WINDOW_MS } from "../train/cadence.mjs";
+import { reservationPlan, reserveCandidate } from "../train/requeue.mjs";
 import { buildCheck, deferredEvidence, describe, gitTools, GREEN_RULES, hostedLegs, owedText, POLICY, publish, runnerOk, statusFor, trainVerdict, verify } from "../train/train.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 
@@ -206,6 +207,10 @@ function github({ trains, jobs, green = G, issues = [], candidates = [], head = 
   let lists = 0;
   const at = (path) => /head_sha=([0-9a-f]{40})/.exec(path)?.[1];
   return { writes,
+    pages: async (path) => {
+      const match = /^\/actions\/runs\/(\d+)\/jobs/.exec(path);
+      return { complete: true, items: match ? jobs[match[1]] : trains };
+    },
     all: async (path) => {
       if (path.startsWith("/actions/workflows/train.yml/runs")) { if (!at(path)) { lists++; return onList(lists) ?? trains; } return trains.filter((r) => r.head_sha === at(path)); }
       if (path.startsWith("/actions/workflows/train-ok.yml/runs")) return candidates;
@@ -343,17 +348,38 @@ test("#3053: owed owner evidence stops a public release, not a private owner bui
   assert.deepEqual([flag("release.yml"), flag("desktop.yml")], [[false], [true]], "macos-release.yml: workflow-policy.test.mjs");
 });
 
+test("#3394: reservation accepts a proven historical candidate despite a failed pool selector", async () => {
+  const r = trainRun(A, { event: "workflow_dispatch", conclusion: "failure" });
+  const jobs = jobsOf(r, "owner", { "native-headless": { ...HOSTED, labels: ["macos-latest"] } });
+  jobs.push({ ...jobs[0], id: id++, name: "nongui-pool / pick", conclusion: "failure" });
+  const gh = github({ trains: [r], jobs: { [r.id]: jobs }, head: B, green: B });
+  const release = await verify({ gh, git: line(B, A, G), sha: A });
+  assert.deepEqual([release.ok, release.owed], [true, []]);
+  assert.deepEqual(await reserveCandidate({ gh, sha: A }), { run: null, why: "candidate already has full proof" });
+  assert.deepEqual(gh.writes, []);
+});
+
 test("#3053: owner evidence is owed per release candidate, never per train", async () => {
   const r = trainRun(A, ago(3 * HOLD_MS)), entry = [r, "hosted", { proven: true }];
   assert.deepEqual((await sweep([entry], { inventory: stock(1, 1) })).writes, [], "no incident and no recovery train");
   const issues = [issueBy("<!-- train-owner-deferred since=1 -->")];
   assert.deepEqual((await sweep([entry, [trainRun(B, ago(4 * HOLD_MS)), "hosted"]], { issues })).writes, ["/issues/7/comments", "/issues/7"], "it covers an older deferred train");
   const candidate = { event: "workflow_dispatch", head_branch: "main", conclusion: "success", created_at: new Date(NOW - 3600_000).toISOString(), display_title: "train-ok candidate " + A };
-  const out = await sweep([entry], { candidates: [candidate] });
+  // The reservation joined a running hosted train. Its completion opens the incident inside the admission window.
+  const recent = { ...r, run_started_at: ago(HOLD_MS).run_started_at, updated_at: ago(0).updated_at };
+  const gh = github({ trains: [recent], jobs: { [r.id]: jobsOf(recent, "hosted", { proven: true }) } });
+  assert.match((await reserveCandidate({ gh, sha: A, now: NOW })).why, /within the last three hours/);
+  assert.deepEqual(gh.writes, []);
+  const out = await sweep([[recent, "hosted", { proven: true }]], { candidates: [candidate] });
   assert.deepEqual(out.writes, ["/labels", "/issues"]);
-  assert.match(out.bodies[1].body, /release candidate without owner evidence/);
+  const body = out.bodies[1].body;
+  assert.match(body, /release candidate without owner evidence/);
+  assert.match(body, /requests owner hardware/);
+  assert.ok(body.includes("gh workflow run train-ok.yml --ref main -f candidate_sha=" + A));
+  assert.doesNotMatch(body, /gh workflow run train\.yml/);
   const verdict = judge(r, jobsOf(r, "hosted", { proven: true }));
-  assert.equal(reservationPlan({ runs: [r], sha: A, verdict }).run, r.id, "the candidate can be reserved again for that evidence");
+  assert.equal(reservationPlan({ runs: [r], sha: A, verdict, head: A }).dispatch, true);
+  assert.match(reservationPlan({ runs: [r], sha: A, verdict, head: B }).why, /owner_gui=true/);
 });
 
 test("#3053: the owed list matches the partition: owner classes named with their reasons, headless classes absent", () => {
@@ -371,8 +397,8 @@ test("#3053: the owed list matches the partition: owner classes named with their
 
 test("#2507: a candidate with deferred evidence can be reserved again, for full proof at its exact commit", () => {
   const r = trainRun(A);
-  assert.equal(reservationPlan({ runs: [r], sha: A, verdict: judge(r, jobsOf(r, "hosted")) }).run, r.id);
-  assert.equal(reservationPlan({ runs: [r], sha: A, verdict: judge(r, jobsOf(r, "owner")) }).run, null);
+  assert.equal(reservationPlan({ runs: [r], sha: A, head: A, verdict: judge(r, jobsOf(r, "hosted")) }).dispatch, true);
+  assert.equal(reservationPlan({ runs: [r], sha: A, head: A, verdict: judge(r, jobsOf(r, "owner")) }).why, "candidate already has full proof");
 });
 
 // --- one confirmed miss -----------------------------------------------------------------------------------------------
@@ -664,7 +690,10 @@ test("#2507: the owner pool is read after the miss, on the selector's condition,
 });
 
 // --- obligation and recovery -------------------------------------------------------------------------------------------
-const ago = (ms) => ({ updated_at: new Date(NOW - ms).toISOString() });
+const ago = (ms) => {
+  const time = new Date(NOW - ms).toISOString();
+  return { run_started_at: time, updated_at: time };
+};
 const issueBy = (body = "", user = 41898282) => ({ number: 7, body, user: { id: user } });
 async function sweep(list, { inventory = null, ...rest } = {}) {
   const jobs = Object.fromEntries(list.map(([r, mode, over]) => [r.id, jobsOf(r, mode, over)]));
@@ -715,9 +744,15 @@ test("#2507: only a full train with passing GUI legs on owner hardware resolves 
 
 test("#2507: recovery repeats the deferred train at main's head, only with an idle GUI Mac and an idle train", async () => {
   const D = "/actions/workflows/train.yml/dispatches", inventory = stock(1, 1), incident = ["/labels", "/issues"];
-  const r = trainRun(A, { event: "workflow_dispatch", ...ago(HOLD_MS) });
+  const r = trainRun(A, { event: "workflow_dispatch", ...ago(WINDOW_MS) });
   const ok = await sweep([[r, "hosted"]], { inventory });
-  assert.deepEqual([ok.writes, ok.bodies.at(-1)], [[...incident, D], { ref: "main" }]);
+  assert.deepEqual([ok.writes, ok.bodies.at(-1)], [[...incident, D], { ref: "main", inputs: { expected_sha: A, owner_gui: "true" } }]);
+  for (const age of [HOLD_MS, WINDOW_MS - 1]) {
+    const recent = { ...r, run_started_at: ago(age).run_started_at };
+    assert.deepEqual((await sweep([[recent, "hosted"]], { inventory })).writes, incident);
+  }
+  const rerun = { ...r, run_attempt: 2 };
+  assert.deepEqual((await sweep([[r, "hosted"]], { inventory, onList: (n) => n === 2 ? [rerun] : undefined })).writes, incident);
   for (const bad of [null, stock(0, 0), stock(1, 0), stock(1, 1, NOW - 91_000), { at: NOW, error: "HTTP 401" }]) assert.deepEqual((await sweep([[r, "hosted"]], { inventory: bad })).writes, incident, JSON.stringify(bad));
   assert.deepEqual((await sweep([[r, "owner"]], { inventory })).writes, [], "nothing outstanding");
   assert.deepEqual((await sweep([[r, "hosted"]], { inventory, head: B })).writes, incident, "main moved");
@@ -732,7 +767,7 @@ test("#2732: the publisher and the sweep judge the same train alike, with the sw
   const stepEnv = (workflow, run) => Object.values(parseWorkflowYaml(read(".github/workflows/" + workflow)).doc.jobs).flatMap((j) => j.steps ?? []).find((s) => s.run === run).env;
   const publisher = stepEnv("train-ok.yml", "node scripts/train/train.mjs publish"), sweeper = stepEnv("mac-compile-sweep.yml", "node scripts/train/owner-evidence.mjs");
   // Attempt 1: GUI legs hosted, u11-native recovered by its owner fallback, app-smoke missed. Attempt 2 reran app-smoke.
-  const run = trainRun(A, { event: "workflow_dispatch", run_attempt: 2, ...ago(HOLD_MS) }), other = "hosted-desktop / app-smoke";
+  const run = trainRun(A, { event: "workflow_dispatch", run_attempt: 2, ...ago(WINDOW_MS) }), other = "hosted-desktop / app-smoke";
   const one = jobsOf({ ...run, run_attempt: 1 }, "hosted").map((j) => ([U11, other].includes(j.name) ? missed(j) : j));
   one.push({ ...one.find((j) => j.name === U11), ...NONGUI, id: id++, name: OWNER_U11, conclusion: "success" });
   const attempts = { 1: one, 2: [{ ...one.find((j) => j.name === other), ...HOSTED, id: id++, conclusion: "success", run_attempt: 2 }] };
@@ -897,13 +932,13 @@ test("#2507: a failed train is never repeated by recovery, also when some of its
 
 test("#2507: a pool that never takes the legs gets a bounded number of recovery trains", async () => {
   const { MAX_RECOVERIES } = await import("../train/owner-evidence.mjs"), inventory = stock(1, 1);
-  // Every train falls back again. One sweep per hold for two days, main does not move.
-  const list = [[trainRun(A, { event: "workflow_dispatch", ...ago(HOLD_MS) }), "hosted"]];
+  // Every train falls back again. One sweep per window for two days, main does not move.
+  const list = [[trainRun(A, { event: "workflow_dispatch", ...ago(WINDOW_MS) }), "hosted"]];
   let started = 0;
   for (let n = 0; n < 24; n++) {
     if (!(await sweep(list, { inventory, issues: [issueBy("<!-- train-owner-deferred since=1 -->")] })).dispatched) continue;
     started++;
-    list.unshift([trainRun(A, { event: "workflow_dispatch", ...ago(HOLD_MS) }), "hosted"]);
+    list.unshift([trainRun(A, { event: "workflow_dispatch", ...ago(WINDOW_MS) }), "hosted"]);
   }
   assert.equal(MAX_RECOVERIES, 2);
   assert.equal(started, MAX_RECOVERIES);

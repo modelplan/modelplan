@@ -630,13 +630,13 @@ test("train publisher entry point selects acquisition retries or owner candidate
   const posts = [];
   const gh = {
     async pages(path) { return { complete: true, items: path.includes(`head_sha=${candidate.head_sha}`) ? [candidate] : [] }; },
-    async get() { return { object: { sha: "b".repeat(40) } }; }, // main moved on: an older candidate is rerun (#3250)
+    async get() { return { object: { sha: "b".repeat(40) } }; },
     async post(path) { posts.push(path); },
   };
   await assert.rejects(runTrainRequeue({ gh, env: { ...reservationEnv, GITHUB_TRIGGERING_ACTOR: "other" } }), /owner-only/);
   assert.deepEqual(posts, []);
-  assert.equal((await runTrainRequeue({ gh, env: reservationEnv })).run, candidate.id);
-  assert.deepEqual(posts, [`/actions/runs/${candidate.id}/rerun`]);
+  await assert.rejects(runTrainRequeue({ gh, env: reservationEnv }), /owner_gui=true/);
+  assert.deepEqual(posts, []);
 });
 
 test("#2613 item 2: a raced dispatch does not hide the valid acquisition retry", async () => {

@@ -235,7 +235,7 @@ import AppKit
             } catch {
                 alias?.resolveSave(submittedText: text, saved: false)
                 self.showError(alias != nil
-                    ? .init("This alias is not saved. Check the text and finish editing again to retry, or press Escape to cancel.", "此别名尚未保存。请检查文本并重新结束编辑以重试，或按 Escape 取消。")
+                    ? .init("Not saved. Press Return to retry, or Escape to cancel.", "还没保存。按回车重试，或按 Escape 取消。")
                     : SettingsEditor.saveFailure(error))
             }
         }

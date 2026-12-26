@@ -78,4 +78,17 @@ import ModelPlanWire
     func testZCodeHistoryPathIsTitledWithZCodesName() throws {
         XCTAssertEqual(SettingsScopeConsentView.scopeTitleName(forTool: "zai"), "ZCode")
     }
+
+    /// #3135: a permission is headed by its tool's name. Every tool with a scope in the catalogue has one.
+    func testEveryToolThatCanHaveAPermissionIsHeadedByName() {
+        let tools = Set(GeneratedProviders.catalogue.scopes.flatMap { [$0.owner, String($0.id.prefix { $0 != "." })] })
+        XCTAssertTrue(tools.isSuperset(of: ["deepseek", "opencodego", "opencode", "zai"]), "\(tools)")
+        for tool in tools {
+            let name = SettingsScopeConsentView.scopeTitleName(forTool: tool)
+            XCTAssertNotNil(name, "\(tool) is headed Other tool")
+            XCTAssertNotEqual(name, "Other tool", tool)
+        }
+        XCTAssertEqual(SettingsScopeConsentView.scopeTitleName(forTool: "deepseek"), "DeepSeek API")
+        XCTAssertEqual(SettingsScopeConsentView.scopeTitleName(forTool: "opencodego"), "OpenCode Go")
+    }
 }

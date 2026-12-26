@@ -641,7 +641,7 @@ test("#2541: a lander run is never gate evidence; any other workflow's startup f
   assert.equal(R.ciState([...greenCi, lander]).state, R.SUCCESS);
   assert.equal(evaluated([...greenCi, lander]), R.SUCCESS);
   assert.equal(R.ciState([lander]).state, R.PENDING, "nor does it stand in for ci");
-  for (const f of ["desktop.yml", "lander-shadow.yml", "repo-checks.yml"]) {
+  for (const f of ["desktop.yml", "repo-checks.yml"]) {
     const other = run(`.github/workflows/${f}`, "startup_failure", 9);
     assert.equal(R.ciState([...greenCi, lander, other]).state, R.FAILURE, f);
     // A PR's repo-checks run is judged by its native required result instead (prPolicyRuns).
@@ -5035,6 +5035,13 @@ const removed337 = patchFile("scripts/tests/a.test.mjs", `@@ -1 +0,0 @@\n-test("
 test("#3355 Supersedes by #<issue>: accepted for the issue the PR closes or is part of", () => {
   for (const own of ["Closes #3292", "Part of #3292, left: #3292", "Fixes: modelplan/modelplan#3292", "Closes https://github.com/modelplan/modelplan/issues/3292"])
     assert.notEqual(dt([removed337], `${own}\nSupersedes: D337 by #3292`).state, R.FAILURE, own);
+});
+
+test("#3388 Supersedes by #<issue>: accepted for each of several issues the PR closes or is part of", () => {
+  const own = "Closes #12\nPart of #3292, left: #3400";
+  assert.notEqual(dt([removed337], `${own}\nSupersedes: D337 by #3292`).state, R.FAILURE, "the second own issue");
+  assert.notEqual(dt([removed337], `${own}\nSupersedes: D337 by #12`).state, R.FAILURE, "the first own issue");
+  assert.equal(dt([removed337], `${own}\nSupersedes: D337 by #3400`).state, R.FAILURE, "an issue only mentioned holds nothing");
 });
 
 test("#3355 Supersedes by #<issue>: accepted for another issue named with the address of its deciding comment", () => {

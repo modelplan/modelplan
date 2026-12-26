@@ -17,7 +17,7 @@ const history = (waiting, extra) => ({ version: 1, coverage: 'local-history', da
 /** Codex has four sessions, one running; the tools in `waiting` wait. */
 function sessionsData(waiting) {
   const data = sampleWithDetails();
-  // The 3D view needs a published speed for every level.
+  // A published speed for every level, so the 3D points stand apart in depth.
   for (const model of data.details.publication.models) model.efforts.forEach((level, index) => { level.time = 60 + index * 40; });
   const sessions = [['a', true, 5], ['b', false, 60], ['c', false, 90], ['d', false, 200]].map(([id, running, minutes], index) => {
     const at = new Date(Date.parse(now) - minutes * 60_000).toISOString();
