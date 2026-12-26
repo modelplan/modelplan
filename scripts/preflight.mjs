@@ -531,19 +531,25 @@ async function main() {
 async function runNodeBatch(files, options) {
   const pending = [...files];
   const failures = [];
+  let timedOut = false;
   async function worker() {
     while (pending.length) {
       const file = pending.shift();
       const result = await runGrouped("node", ["--test", "--test-reporter=tap", file], options);
+      timedOut ||= result.timedOut;
       const passed = /^# pass [1-9]\d*$/m.test(result.stdout);
-      const complete = /^# skipped 0$/m.test(result.stdout);
+      // The Deck's Swift replay runs only on Linux. Its skip message is also
+      // used when Linux lacks Swift, so the message alone cannot excuse it.
+      const macDeckSkip = process.platform === "darwin" && file === `${COCKPIT_UNIT}deck-light.test.mjs` &&
+        /^# skipped 1$/m.test(result.stdout) && /^ok \d+ - .* on Linux # SKIP no Swift compiler on this Linux machine; the hosted Mac runs the class$/m.test(result.stdout);
+      const complete = /^# skipped 0$/m.test(result.stdout) || macDeckSkip;
       if (result.status === 0 && passed && complete) continue;
       const reason = result.timedOut ? "timed out" : !passed ? "no passing tests reported" : !complete ? "skipped tests" : "failed";
       failures.push(`${file}: ${reason}\n${result.stdout}\n${result.stderr}`);
     }
   }
   await Promise.all(Array.from({ length: Math.min(files.length, NODE_TEST_CONCURRENCY) }, worker));
-  return { status: failures.length ? 1 : 0, stdout: failures.join("\n"), stderr: "" };
+  return { status: failures.length ? 1 : 0, timedOut, stdout: failures.join("\n"), stderr: "" };
 }
 
 export async function runStep(snap, check, inherited = process.env) {

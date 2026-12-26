@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { createServer, connect } from "node:net";
 import { spawn, spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { runStep, watchTestProgress, readerResults, READER_TESTS, ROUTE_CAP, localRouteContracts, GO_TEST_FLAGS, WEBKIT_CAP, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, teProtoDiffMode, withSnapshot, runBodyCheck } from "../preflight.mjs";
 import { liveStateViolations } from "../test-live-state-lint.mjs";
 import { routeContracts } from "../merge-gates/route-contracts.mjs";
@@ -837,4 +837,84 @@ test("the Playwright watchdog follows completed tests and kills a stalled group"
   assert.equal(stalled.timedOut, true);
   assert.match(stalled.stdout, /✓  5/);
   assert.equal(stalled.status, null);
+});
+
+// Exercise the real CLI and stamp in a small checkout, without a compiler or browser.
+function cockpitRepo(t) {
+  const repo = routeRepo(t);
+  const { dir, git, bin } = repo;
+  const write = (file, text) => {
+    const path = join(dir, file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, text);
+  };
+  writeFileSync(join(bin, "npm"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  for (const file of ["generate-wire.mjs", "sync-livery.mjs", "node_modules/typescript/bin/tsc"]) write("desktop/cockpit/" + file, "");
+  write("desktop/tests/cockpit/unit/host-strings.test.mjs", "import test from 'node:test'; test('audit', () => {});");
+  git("add", "-f", "desktop");
+  git("commit", "-qm", "cockpit fixture");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  return { ...repo, write };
+}
+
+test("a schema change accepts the Deck's Linux-only skip on macOS but refuses missing Swift on Linux", (t) => {
+  const { dir, git, bin, write, preflight } = cockpitRepo(t);
+  const file = "desktop/tests/cockpit/unit/deck-light.test.mjs";
+  symlinkSync(fileURLToPath(new URL("../../" + file, import.meta.url)), join(dir, file));
+  git("add", file);
+  git("commit", "-qm", "Deck test");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  write("schema/fixture.json", "{}");
+  git("add", "schema");
+  git("commit", "-qm", "schema only");
+  const stamp = join(dir, ".git/preflight", git("rev-parse", "HEAD").trim() + ".ok");
+  writeFileSync(join(bin, "swift"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const on = (platform) => {
+    const preload = join(bin, "platform.mjs");
+    writeFileSync(preload, `Object.defineProperty(process, "platform", { value: "${platform}" });`);
+    return preflight({ NODE_OPTIONS: `--import=${pathToFileURL(preload)}` });
+  };
+  const mac = on("darwin");
+  assert.equal(mac.status, 0, mac.stdout + mac.stderr);
+  assert.ok(existsSync(stamp));
+  const linux = on("linux");
+  assert.notEqual(linux.status, 0);
+  assert.match(linux.stdout, /deck-light\.test\.mjs: skipped tests/);
+  assert.ok(!existsSync(stamp));
+});
+
+test("a timed-out cockpit unit batch restores the official bundle before WebKit and withholds the stamp", (t) => {
+  const { dir, git, bin, write, preflight } = cockpitRepo(t);
+  const script = join(dir, "scripts/preflight.mjs");
+  writeFileSync(script, readFileSync(script, "utf8").replace("STEP_TIMEOUT_MS = 600000", "STEP_TIMEOUT_MS = 1500"));
+  write("desktop/cockpit/build.mjs", `
+    import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+    mkdirSync(".tmp/official", { recursive: true });
+    writeFileSync(".tmp/official/bundle-manifest.json", "{}");
+    appendFileSync(process.env.TRACE, "build\\n");
+  `);
+  write("desktop/tests/cockpit/unit/bundle.test.mjs", `
+    import test from "node:test";
+    import { rmSync } from "node:fs";
+    test("interrupted build", () => {
+      rmSync("desktop/cockpit/.tmp/official", { recursive: true });
+      setInterval(() => {}, 1000);
+      return new Promise(() => {});
+    });
+  `);
+  write("desktop/cockpit/node_modules/@playwright/test/cli.js", `
+    const fs = require("node:fs");
+    fs.readFileSync(".tmp/official/bundle-manifest.json");
+    fs.appendFileSync(process.env.TRACE, "webkit\\n");
+  `);
+  write("desktop/tests/cockpit/browser/probe.spec.mjs", "");
+  git("add", "-f", "desktop", "scripts/preflight.mjs");
+  git("commit", "-qm", "interrupted bundle");
+  mkdirSync(join(bin, "webkit-1"));
+  const trace = join(bin, "steps");
+  const result = preflight({ PLAYWRIGHT_BROWSERS_PATH: bin, TRACE: trace });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stdout, /FAIL  cockpit unit tests .*timed out/);
+  assert.equal(readFileSync(trace, "utf8"), "build\nbuild\nwebkit\n");
+  assert.ok(!existsSync(join(dir, ".git/preflight", git("rev-parse", "HEAD").trim() + ".ok")));
 });
