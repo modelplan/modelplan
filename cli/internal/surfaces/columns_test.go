@@ -179,6 +179,19 @@ func TestMCPCountBesideAWeekIsNeverTheMainNumber(t *testing.T) {
 	}
 }
 
+func TestExpiredMCPCountAloneWarnsOnBothSurfaces(t *testing.T) {
+	count := plan("zai", mcp(40, 9*day))
+	count.age = hour + time.Minute
+	s := at(project(count), now)
+	want := text("读数已过期", "Readings are out of date")
+	if s.Glance.Sentence != want {
+		t.Errorf("Glance = %+v, want %+v", s.Glance.Sentence, want)
+	}
+	if s.Widget.Sentence != want {
+		t.Errorf("widget = %+v, want %+v", s.Widget.Sentence, want)
+	}
+}
+
 // #2967: from five subscriptions the small text is the time the white number is back, in one unit rounded up.
 func TestFiveRowsSayWhenTheMainNumberIsBack(t *testing.T) {
 	subs := []sub{codexOK, claudeOK, gravity, kimiMonth, plan("grok", month(0, 12*day+3*hour))}
