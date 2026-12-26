@@ -111,11 +111,12 @@ func (b *builder) peakLegend(m member, lanes []wire.SurfaceStripLane) *rows.Text
 		return nil
 	}
 	peaks, hours, tentative := b.peaksOf(m), []rows.Text{}, 0
-	days := map[string][]rows.Text{}
+	days, starts := map[string][]rows.Text{}, map[string][]time.Time{}
 	for _, p := range peaks {
-		date := p.StartsAt.In(b.in.Zone).Format(time.DateOnly)
+		start := p.StartsAt.In(b.in.Zone)
+		date := start.Format(time.DateOnly)
 		said := b.peakHours(p)
-		days[date] = append(days[date], said)
+		days[date], starts[date] = append(days[date], said), append(starts[date], start)
 		if !slices.Contains(hours, said) {
 			hours = append(hours, said)
 		}
@@ -123,7 +124,7 @@ func (b *builder) peakLegend(m member, lanes []wire.SurfaceStripLane) *rows.Text
 			tentative++
 		}
 	}
-	weekdays, differ := b.weekdayHours(days)
+	weekdays, differ := b.weekdayHours(days, starts)
 	said := joinTexts(hours, "、", ", ")
 	if len(hours) > 2 || differ {
 		said = text("各段时间不同", "hours differ")
@@ -154,29 +155,44 @@ func (b *builder) peakHours(p wire.CockpitPeak) rows.Text {
 	return same(from.Format(layout) + "–" + until.Format(layout))
 }
 
-// weekdayHours returns the full weekday schedule and whether the days differ.
-func (b *builder) weekdayHours(days map[string][]rows.Text) (weekdays []rows.Text, differ bool) {
+// weekdayHours returns the full weekday schedule and whether the days differ. days and starts hold the peaks of each
+// date in order: their hours as said, and when they start.
+func (b *builder) weekdayHours(days map[string][]rows.Text, starts map[string][]time.Time) (weekdays []rows.Text, differ bool) {
 	y, month, d := b.in.Now.In(b.in.Zone).Date()
 	var today []rows.Text
-	for i := 0; i < 7; i++ {
+	var seventh []time.Time // when the peaks of the weekday schedule start on day 7
+	for i := range 8 {
 		day := time.Date(y, month, d+i, 12, 0, 0, 0, b.in.Zone)
-		hours := days[day.Format(time.DateOnly)]
+		date := day.Format(time.DateOnly)
+		hours := days[date]
+		// The strip ends inside day 7, so a day 7 without a drawn peak says nothing.
+		if i == 7 && len(hours) == 0 {
+			break
+		}
 		if day.Weekday() == time.Saturday || day.Weekday() == time.Sunday {
 			if len(hours) > 0 {
 				return nil, false
 			}
 			continue
 		}
-		if i == 0 {
+		switch {
+		case i == 0:
 			today = hours
-			continue
-		}
-		if len(hours) == 0 {
+		case i == 7:
+			// It has the peaks of the schedule that start before the strip ends.
+			drawn := 0
+			for drawn < len(seventh) && seventh[drawn].Sub(b.in.Now) <= b.reach() {
+				drawn++
+			}
+			differ = differ || !slices.Equal(hours, weekdays[:drawn])
+		case len(hours) == 0:
 			return nil, false
-		}
-		if weekdays == nil {
+		case weekdays == nil:
 			weekdays = hours
-		} else if !slices.Equal(weekdays, hours) {
+			for _, start := range starts[date] {
+				seventh = append(seventh, start.AddDate(0, 0, 7-i))
+			}
+		case !slices.Equal(weekdays, hours):
 			differ = true
 		}
 	}

@@ -108,6 +108,35 @@ func TestThePeakLegendIsOneTrueLine(t *testing.T) {
 			t.Errorf("%s: %+v, want %+v", name, got, c.want)
 		}
 	}
+	// The strip reaches seven days, so in the evening it draws the peaks of this weekday next week.
+	evening := time.Date(2026, 12, 15, 11, 0, 0, 0, time.UTC) // Tuesday 19:00 in Shanghai
+	sixDays := []wire.CockpitPeak{}
+	for i := range 14 {
+		if start := weekdays[0].StartsAt.AddDate(0, 0, i); start.Weekday() != time.Sunday {
+			sixDays = append(sixDays, wire.CockpitPeak{RowID: "codex", StartsAt: start, EndsAt: ptr(start.Add(8 * hour)), Status: "confirmed"})
+		}
+	}
+	nextTuesday := len(weekdays) - 1
+	later := slices.Clone(weekdays)
+	later[nextTuesday].StartsAt = later[nextTuesday].StartsAt.Add(4 * hour)
+	noAfternoon := slices.Delete(slices.Clone(split), len(split)-1, len(split))
+	// Its week is still running on Saturday, so the lane has a usable part to hatch.
+	stillRunning := sub{tool: "codex", windows: []rows.WindowInput{judged(week(71, 6*day))}}
+	for name, c := range map[string]struct {
+		peaks []wire.CockpitPeak
+		at    time.Time
+		want  rows.Text
+	}{
+		"also next Saturday":             {sixDays, evening.AddDate(0, 0, 4), text("斜线 = 高峰 10–18", "Hatching = peak, 10–18")},
+		"next Tuesday later":             {later, evening, text("斜线 = 高峰 各段时间不同", "Hatching = peak, hours differ")},
+		"next Tuesday has one peak less": {noAfternoon, evening, text("斜线 = 高峰 各段时间不同", "Hatching = peak, hours differ")},
+		"next Tuesday not drawn":         {weekdays[:nextTuesday], evening, text("斜线 = 高峰 工作日 10–18", "Hatching = peak, weekdays 10–18")},
+	} {
+		got := at(project(stillRunning), c.at, withPeaks(c.peaks)).Glance.PeakLegend
+		if got == nil || *got != c.want {
+			t.Errorf("%s: %+v, want %+v", name, got, c.want)
+		}
+	}
 	if got := at(project(lasting("codex")), now).Glance.PeakLegend; got != nil {
 		t.Errorf("a plan without published peak hours: %+v", got)
 	}
