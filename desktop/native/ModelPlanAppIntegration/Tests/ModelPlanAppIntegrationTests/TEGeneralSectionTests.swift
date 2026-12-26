@@ -312,8 +312,10 @@ import ModelPlanWire
 
     func testTheLoginRowKeepsTheKeyThatLeadsToTheFix() async throws {
         let editor = try await editor()
-        for (language, words) in [(SettingsLanguage.chinese, ["打开系统设置", "需要在 系统设置 › 登录项 里允许", "先把 ModelPlan 放进“应用程序”文件夹"]),
-                                  (.english, ["Open System Settings", "Allow it in System Settings › Login Items", "Move ModelPlan to the Applications folder first"])] {
+        for (language, words) in [(SettingsLanguage.chinese, ["打开系统设置", "需要在 系统设置 › 登录项 里允许", "先把 ModelPlan 放进“应用程序”文件夹",
+                                                             "此应用副本不可用，请使用系统设置中的登录项"]),
+                                  (.english, ["Open System Settings", "Allow it in System Settings › Login Items", "Move ModelPlan to the Applications folder first",
+                                              "Unavailable for this copy of the app. Use Login Items in System Settings"])] {
             try await speak(editor, language)
             for (state, outside, failure) in [(LoginServiceState.requiresApproval, false, nil as String?), (.unavailable, false, nil),
                                               (.unavailable, true, nil), (.notRegistered, false, "No permission.")] {
@@ -338,7 +340,11 @@ import ModelPlanWire
                 open.performClick(nil)
                 XCTAssertEqual(opened, [.loginItems])
                 if let failure { XCTAssertTrue(notes.contains { $0.hasSuffix(failure) }, "\(notes)") }
-                else { XCTAssertTrue(notes.contains(words[1]), "\(notes)") }
+                else {
+                    // #3387: the two states say different things; a dimmed switch never asks for approval.
+                    XCTAssertTrue(notes.contains(words[state == .unavailable ? 3 : 1]), "\(notes)")
+                    XCTAssertFalse(notes.contains(words[state == .unavailable ? 1 : 3]), "\(notes)")
+                }
             }
         }
     }
@@ -921,7 +927,7 @@ import ModelPlanWire
                 let chrome = try XCTUnwrap(window.contentView?.superview)
                 var bounds: NSRect { chrome.bounds }
                 if name == "general" {
-                    XCTAssertEqual(bounds.height, 475, accuracy: 0.5)
+                    XCTAssertEqual(bounds.height, 507, accuracy: 0.5)
                 }
                 func capture(_ stem: String) throws {
                     let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width * 2),
@@ -934,7 +940,12 @@ import ModelPlanWire
                 if name == "about" {
                     let states: [(String, SettingsUpdateState)] = [("latest", .current), ("available", .available),
                         ("checking", .checking), ("not-checked", .notChecked), ("failed", .failed), ("unavailable", .unavailable), ("off", .notChecked)]
+                    // #3387: each picture holds the state it is named for. A kept offer would turn "not checked" and
+                    // "off" into "available", and a saved check date would stand where "not checked" is said.
+                    var pictured = Set<[String]>()
                     for (label, state) in states where !english || label == "latest" {
+                        context.availableUpdateVersion = label == "available" ? "1.0.0-beta.5" : nil
+                        if label == "not-checked" { context.lastUpdateCheckDate = nil }
                         if label == "off" {
                             context.lastUpdateCheckDate = Calendar.current.date(byAdding: .day, value: -6, to: Date())
                             try await editor.store.update { $0.automaticUpdates = false }
@@ -948,7 +959,11 @@ import ModelPlanWire
                         frame.layoutSubtreeIfNeeded()
                         let button = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSButton }.first)
                         XCTAssertEqual(button.isEnabled, label != "checking" && label != "unavailable", label)
-                        if !english { XCTAssertEqual(bounds.height, 634, accuracy: 0.5) }
+                        if !english { XCTAssertEqual(bounds.height, 666, accuracy: 0.5) }
+                        let words = section.page.subviews.compactMap { ($0 as? NSTextField)?.stringValue }
+                        XCTAssertTrue(pictured.insert(words).inserted, "about-\(label) says the same as an earlier picture")
+                        if label == "not-checked" { XCTAssertTrue(words.contains("尚未检查"), "\(words)") }
+                        if label == "off" { XCTAssertTrue(words.contains { $0.hasPrefix("自动检查已关") }, "\(words)") }
                         try capture("about-" + label)
                     }
                     continue
@@ -958,9 +973,10 @@ import ModelPlanWire
                     let initial = context.subscriptions
                     context.subscriptions = [
                         initial[0],
+                        // #3387: both languages picture the same data, a refused Keychain item with its failed refresh.
                         .init(id: "claude", name: .init("Claude Code", "Claude Code"), vendor: "claude",
-                              source: english ? .unavailable : .fresh, causeCode: english ? "keychain_denied" : nil,
-                              tool: "claude", readRoute: .savedLoginApi, observedAt: time(41)),
+                              source: .unavailable, causeCode: "keychain_denied",
+                              tool: "claude", readRoute: .savedLoginApi, observedAt: time(12)),
                         initial[1],
                         .init(id: "antigravity", name: .init("Antigravity", "Antigravity"), vendor: "antigravity", source: .fresh,
                               tool: "antigravity", readRoute: .runtimeRpc, observedAt: time(40)),
@@ -971,7 +987,7 @@ import ModelPlanWire
                     context.refreshHistory = [
                         .init(relativeTime: "10:07", scope: "ZCode", outcome: "读不到", reason: "login_expired"),
                         .init(relativeTime: "10:40", scope: "Antigravity", outcome: "正常", reason: ""),
-                        .init(relativeTime: "10:41", scope: "Claude Code", outcome: "正常", reason: ""),
+                        .init(relativeTime: "10:41", scope: "Claude Code", outcome: "读不到", reason: "keychain_denied"),
                         .init(relativeTime: "10:41", scope: "Codex", outcome: "正常", reason: ""),
                     ]
                     try await editor.store.update { $0.subscriptions.hiddenIDs.insert("kimi") }
@@ -1020,15 +1036,18 @@ import ModelPlanWire
                 }
             }
         }
-        try capturePausedRows(to: out)
+        try capturePausedRows(to: out, surface: surface, device: device, panes: panes)
         // #3291: the Deck, Glance and floating widget with their shadow panels, which no other hosted picture holds.
         try await TEBodyShadowPictures.write(to: out)
     }
 
-    /// #3001: the Subscriptions rows of paused tools at the smallest window's pane width, in both languages, light and
-    /// dark, with the app's maker marks and the reason an unverified row is locked. This test is the one opt-in capture a pull request runs from its own head (design-captures id 2404-te-settings-pages).
-    private func capturePausedRows(to out: URL) throws {
-        let width = SettingsWindowController.minimumPaneWidth - NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
+    /// #3001: the Subscriptions rows of paused tools as the new window draws them, at its one column width, in both
+    /// finishes and both languages, with the app's maker marks and the reason an unverified row is locked. The former
+    /// window's grid rows, which could be narrower and cut names, are not pictured: the app opens only the new window
+    /// (#3387). This test is the one opt-in capture a pull request runs from its own head (design-captures id
+    /// 2404-te-settings-pages).
+    private func capturePausedRows(to out: URL, surface: TELayout.Surface, device: MTLDevice,
+                                   panes: [String: String]) throws {
         let paused = [("kiro", "Kiro", "not_signed_in"), ("cursor", "Cursor", "network"), ("copilot", "GitHub Copilot", "closed")]
         let subscriptions = paused.map { item in
             SettingsSubscription(id: item.0, name: .init(item.1, item.1), vendor: item.0, source: .unavailable, isUnstable: true,
@@ -1037,35 +1056,55 @@ import ModelPlanWire
         let model = SubscriptionRowModel.build(subscriptions: subscriptions, orderedIDs: paused.map { $0.0 }, hiddenIDs: [], tools: [],
                                                facts: [:], isReading: { _ in true }, name: { .init($0, $0) })
         for item in paused { XCTAssertNotNil(ScopeConsentMarks.image(for: item.0), "the picture shows the maker mark of \(item.0)") }
-        let looks: [(language: SettingsLanguage, appearance: NSAppearance.Name, suffix: String)] = [
-            (.english, .aqua, "en-light"), (.english, .darkAqua, "en-dark"),
-            (.chinese, .aqua, "zh-light"), (.chinese, .darkAqua, "zh-dark"),
-        ]
-        for (language, appearance, suffix) in looks {
+        func find(_ id: String, in root: NSView) -> NSView? {
+            root.accessibilityIdentifier() == id ? root : root.subviews.lazy.compactMap { find(id, in: $0) }.first
+        }
+        for (finish, language) in TEWindowFrame.Finish.allCases.flatMap({ [($0, SettingsLanguage.english), ($0, .chinese)] }) {
+            NSApplication.shared.appearance = NSAppearance(named: finish == .black ? .darkAqua : .aqua)
+            var titles = [String: String]()
+            for (key, id) in panes {
+                titles["section-" + key] = SettingsStructure.te.panes.first { $0.id == id }?.title.value(language)
+            }
+            let title = try XCTUnwrap(titles["section-subs"])
+            let frame = try TEWindowFrame(surface: surface, finish: finish, device: device, navigationTitles: titles)
+            let window = frame.makeWindow(title: title)
+            defer { window.close() }
+            frame.maximumContentHeight = 4000
+            frame.selectSection("section-subs")
+            frame.setTitle(title, in: window)
             let view = SubscriptionRowsView(.init(model: model, language: language,
                 mark: { SettingsScopeConsentView.markView($0, image: ScopeConsentMarks.image(for: $0)) }, toolName: { _ in .init("", "") },
                 lockedReason: { id in subscriptions.first { $0.id == id }?.persistenceDisabledReason }, canMutate: true, canSave: true,
                 canResetOrder: false, fixAvailable: { _ in true }, notInstalledExpanded: false, notices: [:], handlers: .init(),
-                highlightedID: nil, mayRead: { _ in true }))
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 420), styleMask: [.titled], backing: .buffered,
-                                  defer: false)
-            window.isReleasedWhenClosed = false
-            window.appearance = NSAppearance(named: appearance)
-            defer { window.close() }
-            let content = try XCTUnwrap(window.contentView)
-            view.translatesAutoresizingMaskIntoConstraints = false
-            content.addSubview(view)
-            NSLayoutConstraint.activate([view.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-                                         view.topAnchor.constraint(equalTo: content.topAnchor),
-                                         view.widthAnchor.constraint(equalToConstant: width)])
+                highlightedID: nil, look: TEHostedLook(finish: finish), mayRead: { _ in true }))
+            let pane = SettingsHostedPane(width: 432)
+            pane.add(view)
+            let page = TESettingsPage(finish: finish)
+            page.setGroups([.init(id: "permissions", content: pane)])
+            frame.layoutSubtreeIfNeeded()
+            page.frame = frame.bodyView.bounds
+            page.autoresizingMask = [.width, .height]
+            frame.bodyView.addSubview(page)
             // A status line's height follows the width the first pass gives it.
-            content.layoutSubtreeIfNeeded(); content.layoutSubtreeIfNeeded()
-            window.setContentSize(NSSize(width: width, height: view.frame.height.rounded(.up)))
-            content.layoutSubtreeIfNeeded()
+            for _ in 0..<2 { page.invalidateRowSizes(); page.layoutSubtreeIfNeeded() }
+            frame.setBodyHeight(page.contentHeight, reduceMotion: true)
+            frame.layoutSubtreeIfNeeded(); page.layoutSubtreeIfNeeded()
             window.displayIfNeeded()
-            let chrome = try XCTUnwrap(content.superview)
-            let bitmap = try XCTUnwrap(chrome.bitmapImageRepForCachingDisplay(in: chrome.bounds))
-            chrome.cacheDisplay(in: chrome.bounds, to: bitmap)
+            XCTAssertEqual(pane.frame.width, 432, accuracy: 0.5, "the window's one column width")
+            for item in paused {
+                let name = try XCTUnwrap((find("subscriptions.alias.locked." + item.0, in: view)
+                    ?? find("subscriptions.name." + item.0, in: view)) as? NSTextField, item.0)
+                XCTAssertEqual(name.stringValue, item.1)
+                XCTAssertLessThanOrEqual(name.intrinsicContentSize.width, name.bounds.width + 1, "cut off: \(item.1)")
+            }
+            let chrome = try XCTUnwrap(window.contentView?.superview)
+            let bounds = chrome.bounds
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width * 2),
+                pixelsHigh: Int(bounds.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            bitmap.size = bounds.size
+            chrome.cacheDisplay(in: bounds, to: bitmap)
+            let suffix = (language == .english ? "en-" : "zh-") + finish.rawValue
             try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
                 .write(to: out.appendingPathComponent("subscriptions-paused-\(suffix).png"))
         }
