@@ -472,16 +472,26 @@ import ModelPlanWire
         return try decoded(root, projection, rows: [row])
     }
 
-    /// `later`: the next delivery of the same rows.
+    static func providerID(for code: String) throws -> String {
+        switch code {
+        case "schema_changed": return "kiro"
+        case "unsupported_client": return "gemini"
+        case "keychain_denied", "saved_key_refused": return "zai"
+        case "network": return "codex"
+        default: throw CocoaError(.coderInvalidValue)
+        }
+    }
+
     /// The same engine rows feed the Deck, the Settings window and the hover cards.
     func failureRows(_ code: String, kept: Bool) throws -> WireRowsSnapshot {
-        let provider = try SettingsWindowCaptureTests.providerID(for: code)
+        let provider = try Self.providerID(for: code)
         let state = code == "keychain_denied" ? "needs_keychain" :
             ["unsupported_client", "saved_key_refused"].contains(code) ? "needs_action" : "failed"
         return try snapshot([Sub(provider: provider, windows: kept ? [week(34)] : [], state: state,
                                  value: kept ? "retained" : "none", age: 4_800, failure: code)])
     }
 
+    /// `later`: the next delivery of the same rows.
     private func snapshot(_ subs: [Sub], later: Bool = false) throws -> WireRowsSnapshot {
         let (wire, projection, template) = try captured()
         var root = wire
@@ -624,7 +634,7 @@ import ModelPlanWire
         let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
         let suffix = "\(dark ? "black" : "silver")-\(locale).png"
         for (code, name) in [("unsupported_client", "retired"), ("keychain_denied", "keychain"), ("network", "network")] {
-            let provider = try SettingsWindowCaptureTests.providerID(for: code)
+            let provider = try Self.providerID(for: code)
             let state = code == "unsupported_client" ? "needs_action" : code == "keychain_denied" ? "needs_keychain" : "failed"
             let kept = Sub(provider: provider, windows: [week(34)], state: state, value: "retained", age: 4_800, failure: code)
             let failed = Sub(provider: provider, windows: [], state: state, value: "none", failure: code)

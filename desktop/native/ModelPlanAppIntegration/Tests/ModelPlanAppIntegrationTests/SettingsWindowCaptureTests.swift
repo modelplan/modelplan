@@ -65,16 +65,6 @@ private actor SettingsSceneEngine: EngineClient {
 /// name and path is invented. Opt-in: the design capture
 /// 3151-te-settings-window (design-capture-pilot/DesignCapture3151.swift) sets TESETTINGS_WINDOW_OUTPUT.
 @MainActor final class SettingsWindowCaptureTests: XCTestCase {
-    static func providerID(for code: String) throws -> String {
-        switch code {
-        case "schema_changed": return "kiro"
-        case "unsupported_client": return "gemini"
-        case "keychain_denied", "saved_key_refused": return "zai"
-        case "network": return "codex"
-        default: throw CocoaError(.coderInvalidValue)
-        }
-    }
-
     private struct NoticeScene { let name, permission: String; let on: Bool }
     private struct Scenes { let now: Date; let rows: WireRowsSnapshot; let tools: [String]; let notices: [NoticeScene] }
 
@@ -281,11 +271,11 @@ private actor SettingsSceneEngine: EngineClient {
         return ["file": file, "section": key, "windowSizePoints": ["width": Double(bounds.width), "height": Double(bounds.height)]]
     }
 
-    func drawKiroSettings(into folder: URL, dark: Bool, locale: String) async throws {
+    /// The caller supplies the rows, so that a scenario can stage this file without another capture harness.
+    func drawKiroSettings(_ states: [(String, WireRowsSnapshot)], tool: String, into folder: URL, dark: Bool,
+                          locale: String) async throws {
         let finish: TEWindowFrame.Finish = dark ? .black : .silver
-        let tool = try Self.providerID(for: "schema_changed")
-        for kept in [false, true] {
-            let rows = try DesignCapture3051(selector: NSSelectorFromString("testHostedDesignCapture3051WidgetStates")).failureRows("schema_changed", kept: kept)
+        for (state, rows) in states {
             let scenes = Scenes(now: Date(), rows: rows, tools: [tool], notices: [])
             let app = try await launch(scenes, finish: finish, english: locale == "en-US")
             defer { app.settingsHost.suspend() }
@@ -293,7 +283,6 @@ private actor SettingsSceneEngine: EngineClient {
             var context = editor.context
             context.capabilities.updateServiceAvailable = true
             editor.update(context: context)
-            let state = kept ? "old" : "none"
             _ = try await picture(app, pane: "subscriptions", key: "section-subs", scenes: scenes,
                 file: "settings-subs-kiro-format-\(state)-\(finish.rawValue)-\(locale).png", into: folder)
         }
