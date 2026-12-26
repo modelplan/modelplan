@@ -262,7 +262,8 @@ func creditsFrom(has, unlimited bool, balance json.RawMessage, at time.Time) *Cr
 
 // Account groups the windows one subscription reports; Claude Code and Codex are separate accounts.
 type Account struct {
-	ResetCards *rows.ResetCards `json:"-"`
+	ResetReadings []ResetReading   `json:"-"`
+	ResetCards    *rows.ResetCards `json:"-"`
 	// ReportedModels (D98): model ids the tool itself lists for this account (Codex model/list), native ids as
 	// the harness names them. Internal: it reaches the cockpit wire mapped to published ids, not this JSON.
 	ReportedModels   []string  `json:"-"`
