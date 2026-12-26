@@ -53,8 +53,7 @@ import XCTest
         let view = DockInstrumentView(frame: .zero)
         defer { view.dispose() }
         let layout = TEWidgetLayout(side: 56, count: 1), body = layout.body
-        try view.applyTEWidget([try workingReading()], layout: layout, dark: false, locale: "en", marks: [:], topMark: nil,
-            peakIDs: [], failedIDs: [], consentIDs: [], now: base, deckOpen: false)
+        try view.applyTEReadings([try workingReading()], layout: layout, dark: false, now: base)
         func twoTimes(_ draw: () -> Void) throws -> NSBitmapImageRep {
             let height = Int(view.bounds.height) * 2
             let context = try XCTUnwrap(CGContext(data: nil, width: Int(view.bounds.width) * 2, height: height,
@@ -121,8 +120,7 @@ import XCTest
         let tile = try XCTUnwrap(layout.tiles.first)
         let lamp = CGPoint(x: tile.maxX - 6, y: tile.minY + 6)
         func brightness(steady: Bool, at time: TimeInterval) throws -> CGFloat {
-            try view.applyTEWidget([reading], layout: layout, dark: true, locale: "en", marks: [:], topMark: nil,
-                peakIDs: [], failedIDs: [], consentIDs: [], now: base, deckOpen: false, steadyLamp: steady)
+            try view.applyTEReadings([reading], layout: layout, dark: true, now: base, steadyLamp: steady)
             view.teActivityTimeForChecks = time
             return try pixel(view, lamp).redComponent
         }
@@ -141,8 +139,7 @@ import XCTest
         let bloom = CGPoint(x: lamp.x - 2.5, y: lamp.y)
         let cap = CGPoint(x: key.minX + 8, y: lamp.y)
         for dark in [false, true] {
-            try view.applyTEWidget([reading], layout: layout, dark: dark, locale: "en", marks: [:], topMark: nil,
-                peakIDs: [], failedIDs: [], consentIDs: [], now: base, deckOpen: false)
+            try view.applyTEReadings([reading], layout: layout, dark: dark, now: base)
             XCTAssertLessThan(try pixel(view, lamp).greenComponent, 0.75, "off is not lit, dark=\(dark)")
             XCTAssertEqual(try pixel(view, bloom).greenComponent, try pixel(view, cap).greenComponent,
                            accuracy: 0.005, "off has no glow, dark=\(dark)")
@@ -163,8 +160,7 @@ import XCTest
         let layout = TEWidgetLayout(side: 56, count: 1)
         let key = layout.topKey
         for dark in [false, true] {
-            try view.applyTEWidget([reading], layout: layout, dark: dark, locale: "en", marks: [:], topMark: nil,
-                peakIDs: [], failedIDs: [], consentIDs: [], now: base, deckOpen: false)
+            try view.applyTEReadings([reading], layout: layout, dark: dark, now: base)
             let context = try XCTUnwrap(CGContext(data: nil, width: Int(view.bounds.width) * 2,
                 height: Int(view.bounds.height) * 2, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))

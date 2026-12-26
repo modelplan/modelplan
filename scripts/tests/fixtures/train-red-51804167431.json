@@ -1,0 +1,57 @@
+{
+  "run": {
+    "id": 51804167431,
+    "name": "main train",
+    "head_sha": "ea0f8b47aa6c68fa43e4e43b6dfcac04f6e34f1e",
+    "run_attempt": 2
+  },
+  "job": {
+    "id": 160173173592,
+    "name": "hosted-mac-checks-v2",
+    "labels": [
+      "macos-15"
+    ],
+    "runner_assigned": true,
+    "conclusion": "failure",
+    "steps": [
+      {
+        "number": 4,
+        "name": "cockpit-spi-tests",
+        "status": "completed",
+        "conclusion": "failure"
+      }
+    ]
+  },
+  "annotations": [
+    {"annotation_level": "failure", "title": "", "message": "Cannot open: File exists"},
+    {"annotation_level": "failure", "title": "", "message": "Cannot open: File exists"},
+    {"annotation_level": "failure", "title": "", "message": "Cannot open: File exists"},
+    {"annotation_level": "failure", "title": "", "message": "Cannot open: File exists"},
+    {"annotation_level": "failure", "title": "", "message": "Cannot open: File exists"},
+    {"annotation_level": "failure", "title": "", "message": "Cannot open: File exists"},
+    {"annotation_level": "failure", "title": "", "message": "Cannot open: File exists"},
+    {"annotation_level": "failure", "title": "", "message": "Cannot open: File exists"},
+    {"annotation_level": "failure", "title": "", "message": "Cannot open: File exists"},
+    {"annotation_level": "failure", "title": "", "message": "Cannot open: File exists"},
+    {"annotation_level": "failure", "title": "", "message": "Cannot open: File exists"},
+    {"annotation_level": "failure", "title": "", "message": "Cannot open: File exists"},
+    {"annotation_level": "failure", "title": "", "message": "Cannot open: File exists"},
+    {"annotation_level": "failure", "title": "", "message": "Cannot open: File exists"},
+    {"annotation_level": "failure", "title": "", "message": "Cannot open: File exists"},
+    {"annotation_level": "failure", "title": "", "message": "Cannot open: File exists"},
+    {"annotation_level": "failure", "title": "", "message": "Cannot open: File exists"},
+    {"annotation_level": "failure", "title": "", "message": "Cannot open: File exists"},
+    {"annotation_level": "failure", "title": "", "message": "Cannot open: File exists"},
+    {"annotation_level": "failure", "title": "", "message": "Cannot open: File exists"},
+    {"annotation_level": "failure", "title": "", "message": "Cannot open: File exists"},
+    {"annotation_level": "failure", "title": "", "message": "Cannot open: File exists"},
+    {"annotation_level": "failure", "title": "", "message": "Cannot open: File exists"},
+    {"annotation_level": "failure", "title": "", "message": "Cannot open: File exists"},
+    {"annotation_level": "failure", "title": "", "message": "Cannot open: File exists"},
+    {"annotation_level": "warning", "title": "", "message": "Node.js 20 deprecation"},
+    {"annotation_level": "warning", "title": "", "message": "Cache restore failed"},
+    {"annotation_level": "warning", "title": "", "message": "Cache restore failed"},
+    {"annotation_level": "warning", "title": "", "message": "Missing go.sum for cache"},
+    {"annotation_level": "warning", "title": "", "message": "Cache warning (detail unavailable)"}
+  ]
+}

@@ -12,6 +12,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
 	"maps"
 	"net/http"
@@ -30,7 +31,7 @@ import (
 // keeps in an environment variable, for the providers connections.json sets to native. The key is
 // read from the environment at the moment of the request, sent only to the vendor's fixed host and
 // never written, logged or cached. Hosts are compiled in; configuration picks a region, never a
-// URL. Like CodexBar's bridge, a refresh runs in the background at most every 10 minutes and the
+// URL. The default interval is 10 minutes. The runtime readers on the shared rhythm use #3166 and the
 // sanitised reading is cached in <cache>/observed/native.json. Ported from CodexBar's providers
 // (MIT, github.com/steipete/CodexBar); see each reader for the upstream revision.
 
@@ -168,6 +169,8 @@ func NativeReader(provider string) (regions []string, keyEnv string, ok bool) {
 const zaiMembershipKey = "zaiMembership"
 
 type nativeSnap struct {
+	// RhythmChanges records the last time each runtime's figures moved (#3345).
+	RhythmChanges map[string]time.Time             `json:"rhythmChanges,omitempty"`
 	SchemaVersion int                              `json:"schemaVersion"`
 	ObservedAt    time.Time                        `json:"observedAt"`
 	Providers     []codexbarEntry                  `json:"providers"`
@@ -333,7 +336,7 @@ func NativeDue(p Paths, now time.Time) bool {
 		}
 	}
 	for _, x := range on {
-		if d, err := legacyRefreshDeadlines(p, x.Provider, by[x.Provider]); err == nil && !now.Before(d.auto) {
+		if d, err := legacyRefreshDeadlines(p, x.Provider, by[x.Provider], now); err == nil && !now.Before(d.auto) {
 			return true
 		}
 	}
@@ -564,9 +567,15 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 	}
 	s := &nativeSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Providers: []codexbarEntry{},
+		RhythmChanges: map[string]time.Time{},
 		ZaiMembership: zaiMembership(p.Cache, old, state), Balances: map[string]*Credits{}, BalanceMarks: map[string]*balanceMarks{}}
 	if old != nil {
 		s.ZaiRefresh = old.ZaiRefresh
+		for provider, at := range old.RhythmChanges {
+			if _, ok := previous[provider]; ok {
+				s.RhythmChanges[provider] = at
+			}
+		}
 		for provider, c := range old.Balances {
 			s.Balances[provider] = c
 		}
@@ -593,7 +602,8 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 		var e codexbarEntry
 		n := nativeReaders[x.Provider]
-		if named, stampScope, hidden := hiddenNative(ctx, p, x, state.Fence()); hidden {
+		named, stampScope, hidden, storeKey := hiddenNative(ctx, p, x, state.Fence())
+		if hidden {
 			if stampScope == "" {
 				stampScope = captureScope(p, x.Provider, false)
 			}
@@ -611,6 +621,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			}
 			delete(s.Balances, x.Provider)
 			delete(s.BalanceMarks, x.Provider)
+			delete(s.RhythmChanges, x.Provider)
 			s.Providers = append(s.Providers, named)
 			continue
 		}
@@ -620,7 +631,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			bb.Route(route)
 		}
 		retry := antigravityRetryFor(p, x.Provider)
-		deadlines, err := legacyRefreshDeadlines(p, x.Provider, previous[x.Provider])
+		deadlines, err := legacyRefreshDeadlines(p, x.Provider, previous[x.Provider], now)
 		if err != nil && !diagnostic && (x.Provider == zaiVendor || IsManualRefresh(ctx)) {
 			return err
 		}
@@ -691,14 +702,14 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			attemptCtx, observation = observeZaiRead(attemptCtx)
 		}
 		readerCtx := productionReaderContext(attemptCtx, p, x.Provider)
-		// PRIV-05: the fence check above runs once per provider; a revocation can commit between it and
-		// the request. keyCtx binds the same fence to every outgoing key request (the read transport asks
-		// it immediately before each dispatch), so an API key is never sent after a consent change commits.
-		// Any such change also discards this refresh at publication, so stopping the dispatch loses nothing.
+		// PRIV-05: the read transport checks both the key generation and the
+		// consent fence immediately before each dispatch. Either can change
+		// after the provider-level check or while the app supplies the key.
 		fence := state.Fence()
 		var stopped atomic.Bool
 		keyCtx := readers.WithLiveAdmission(attemptCtx, func() bool {
-			if consent.CurrentFence(fence) {
+			keyCurrent := !ManualKeyProvider(x.Provider) || manualKeyGenerationCurrent(p.Cache, x.Provider, generations[x.Provider])
+			if keyCurrent && consent.CurrentFence(fence) {
 				sent.Store(true)
 				return true
 			}
@@ -713,7 +724,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		var bal *Credits
 		retainedBalance := false
 		var hasManual, keychainHeld, keyNotGiven bool
-		var stampScope string // the scope the read was sent under, when the route decides it (D529)
+		stampScope = "" // the scope the read was sent under, when the route decides it (D529)
 		if loginRoute {
 			e = collectZaiConfig(readerCtx, nativeClient, p.Cache, now)
 			reading.received(attemptCtx, e, now, false)
@@ -764,7 +775,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 					// D529: with its own consent, the key OpenCode saved in its store, held in memory for this one
 					// pinned request; the scope is checked live before the read and before the dispatch. It is not
 					// kept: the reference below is a keyed hash, as for a detected key.
-					e, key = fetchOpenCodeGoFromStore(keyCtx, nativeClient, fence, x.Region, now)
+					e, key = fetchOpenCodeGoFromStore(keyCtx, nativeClient, fence, x.Region, now, storeKey)
 					stampScope = consent.ScopeOpenCodeGoAccountUsageOpenCodeStore
 				case openCodeGoFromEnv:
 					// D230: the configured key variable (OPENCODE_API_KEY by default) under the key scope.
@@ -819,7 +830,9 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			e.ErrorCode = ""
 		} else {
 			e.ErrorCode = ReaderErrorCode(e.ErrorCode)
-			e.Error = e.ErrorCode
+			if e.kiroExit(x.Provider) == nil {
+				e.Error = e.ErrorCode
+			}
 		}
 		// D506: a transient failure keeps the last good reading and its time; only a definite state (signed
 		// out, expired, consent, runtime missing, ...) clears it (Token Monitor 0afcf6fe: grouped refresh keeps
@@ -918,7 +931,16 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			e.Error = clean(e.Error, home)
 		}
 		next := now.Add(NativeEvery)
+		if runtimeRhythm(x.Provider) && e.Status == "ok" {
+			next = now.Add(readerFloor)
+			old := previous[x.Provider]
+			if old.Status != "ok" || old.ReadingGeneration != e.ReadingGeneration ||
+				!sameReaderValues(&Account{Windows: old.Windows}, &Account{Windows: e.Windows}) {
+				s.RhythmChanges[x.Provider] = now.UTC()
+			}
+		}
 		if e.Status != "ok" {
+			delete(s.RhythmChanges, x.Provider)
 			next = now.Add(nativeRetryAfter)
 			if emptyLimits {
 				next = now.Add(zaiEmptyRetry) // b10-owner-146
@@ -986,6 +1008,13 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 		defer unlockKeys()
 		current := manualKeyGenerations(p.Cache)
+		// A balance and its peak can be carried even when this round has no provider entry.
+		for provider, generation := range current {
+			if generation != generations[provider] {
+				delete(s.Balances, provider)
+				delete(s.BalanceMarks, provider)
+			}
+		}
 		kept := s.Providers[:0]
 		for _, e := range s.Providers {
 			if ManualKeyProvider(e.Provider) && current[e.Provider] != generations[e.Provider] {
@@ -1298,6 +1327,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 		case e.Status != "ok":
 			st.ErrorCode = ReaderErrorCode(e.ErrorCode)
 			st.Status, st.Reason = "unavailable", st.ErrorCode
+			st.kiroExit = e.kiroExit(x.Provider)
 			if (x.Provider == "zai" || readingSurvivesFailure(e.ErrorCode) || e.ErrorCode == "runtime_missing" && stabilityReader(x.Provider)) &&
 				(len(e.Windows) > 0 || bal != nil) && retainedReadingShown(p, x, e) {
 				// D506: the last good reading stays, marked retained (stale), until a read succeeds or a definite state clears it.
@@ -1436,7 +1466,7 @@ func readingSurvivesFailure(code string) bool {
 }
 
 // nativeJoin decides whether the cached aggregate entry belongs to the selected route and the current
-// admission (cache-only: no tool file is opened). ok is whether an entry exists; the result says
+// admission. ok is whether an entry exists; the result says
 // whether it may be projected, with the typed cache's entry for ZCode's provider-file route.
 func nativeJoin(p Paths, x Selection, e codexbarEntry, ok bool, now time.Time) (codexbarEntry, bool) {
 	if x.Provider == "zai" {
@@ -1486,8 +1516,11 @@ func nativeJoin(p Paths, x Selection, e codexbarEntry, ok bool, now time.Time) (
 		!readingGenerationAccepted(p, x.Provider, e.ReadingGeneration, "") {
 		ok = false
 	}
-	if ok && (e.Status == "ok" || len(e.Windows) != 0 || e.Balance != nil || e.expiredQuotaReading) && !captureAllowed(p, x.Provider, e.Admission, false) {
-		ok = false
+	if ok && (e.Status == "ok" || len(e.Windows) != 0 || e.Balance != nil || e.expiredQuotaReading) {
+		ok = captureAllowed(p, x.Provider, e.Admission, false)
+		if ok && x.Provider == toolid.OpenCodeGo && x.Blocked == "" {
+			ok = openCodeGoCacheMatches(p, x, e)
+		}
 	}
 	return e, ok
 }

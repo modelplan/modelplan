@@ -3,8 +3,7 @@
 // (rules.mjs bodyVerdict, which evaluatePr calls too), so the verdicts cannot differ. Every problem comes with the exact fix.
 //   node scripts/check-pr-body.mjs --body-file <file> [--base origin/main] [--offline] [--label reference-none-ok]
 // Same inputs as the gate: citations are resolved through the GitHub contents API (GITHUB_TOKEN or GH_TOKEN optional), labels
-// come from --label, PR_LABELS (comma list) or, failing both, the open PR of this branch (gh), and the D493 decision-test rules
-// apply only when HEAD contains the commit that introduced them (git.mjs decisionTestsIntroduction), as in evaluate.mjs. Only
+// come from --label, PR_LABELS (comma list) or, failing both, the open PR of this branch (gh). Only
 // trusted same-repository PRs are checked here; the gate's data-sync exception (bot PRs) has no local equivalent.
 // Pin approvals come from the branch PR's live comments. Offline or unreadable approvals leave changed pins pending.
 // Exit 0: the gate would admit the body. Exit 1: problems printed. Exit 2: usage. Exit 3: the gate would hold the PR pending.
@@ -15,7 +14,6 @@ import { resolve } from "node:path";
 import { bodyVerdict, feed, portCitations, portTouch, prPaths } from "./merge-gates/rules.mjs";
 import { touchesWorkflows } from "./merge-gates/hosted.mjs";
 import { isTestFile } from "./merge-gates/decision-tests.mjs";
-import { decisionTestsIntroduction, isAncestor } from "./merge-gates/git.mjs";
 import { resolveCitations } from "./merge-gates/port-refs.mjs";
 
 const REF_FORM = "Reference: <app>@<commit-or-tag> <path>[, <path>][; <app>@<ref> <path>]   e.g. Reference: CodexBar@0827f30 Sources/CodexBar/Providers/Codex/CodexUsage.swift";
@@ -66,19 +64,11 @@ export function changedFiles(base, git = (args) => execFileSync("git", args, { e
 }
 
 // {errors, pending, advisory: [{problem, fix}], paths}. portRefs: citation key -> ok|missing|error, as resolveCitations returns;
-// null leaves every citation unverified (pending), as in the gate. decisionTests: the D493 rollout answer for HEAD.
-export function checkBody(body, files, { labels = [], portRefs = null, decisionTests = true, dataSync = false, items = [] } = {}) {
-  const v = bodyVerdict({ body, labels }, files, { portRefs, decisionTests, dataSync, items });
+// null leaves every citation unverified (pending), as in the gate.
+export function checkBody(body, files, { labels = [], portRefs = null, dataSync = false, items = [] } = {}) {
+  const v = bodyVerdict({ body, labels }, files, { portRefs, dataSync, items });
   const item = (problem) => ({ problem, fix: fixFor(problem) });
   return { errors: v.fails.map(item), pending: v.pending ? [item(v.pending)] : [], advisory: v.advisory.map(item), paths: prPaths(files) };
-}
-
-// The gate's D493 rollout answer for the head being checked.
-export function decisionTestsApplyHere(base, cwd = process.cwd()) {
-  try {
-    const since = decisionTestsIntroduction(cwd, base);
-    return !!since && isAncestor(cwd, since, "HEAD");
-  } catch { return false; }
 }
 
 // Labels of the PR: --label, else PR_LABELS, else the open PR of this branch (gh); [] when none can be read.
@@ -120,7 +110,7 @@ async function main(argv) {
     };
     portRefs = await resolveCitations(portCitations(body), get, process.env.MODELPLAN_CHECK_API ? { api: process.env.MODELPLAN_CHECK_API } : {});
   }
-  const options = { labels, portRefs, decisionTests: decisionTestsApplyHere(base) };
+  const options = { labels, portRefs };
   let r = checkBody(body, files, options);
   if (!argv.includes("--offline") && labels.includes("mac-pin-allowed") && r.pending.some(({ problem }) => /mac-pin-allowed/.test(problem))) {
     r = checkBody(body, files, { ...options, items: pinApprovalItems() });

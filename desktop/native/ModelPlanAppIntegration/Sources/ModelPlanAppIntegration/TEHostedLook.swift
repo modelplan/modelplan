@@ -6,6 +6,7 @@ import ModelPlanTEShell
 /// #3151: the window's faces, given to the views it hosts from the former window.
 @MainActor final class TEHostedLook: SettingsHostedLook {
     let finish: TEWindowFrame.Finish
+    var keepsSystemControls: Bool { !TEWindowLook.isDrawn }
     init(finish: TEWindowFrame.Finish) { self.finish = finish }
 
     private static func role(_ role: SettingsHostedText) -> TEWindowFrame.HostedText {

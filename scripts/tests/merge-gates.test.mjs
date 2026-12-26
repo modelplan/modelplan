@@ -49,9 +49,9 @@ const compileOk = { context: "mac-compile", state: "success" };
 const PORTED_BODY = "Reference: CodexBar@0827f30 Sources/a.swift\nPorted from:\n- CodexBar@0827f30 Sources/a.swift:f -> cli/internal/quota/kimi.go:g\nDeviations: none";
 const PORTED_REFS = { "CodexBar@0827f30 Sources/a.swift": "ok" };
 const evalPr = ({ comments = [], reviews = [], files = [file("scripts/tool.mjs")], p = pr(),
-  runs = greenCi.map((r) => ({ ...r, head_sha: p.head.sha })), statuses = [compileOk], verified = () => false, prove, decisionTests = false, portRefs = null, rawPort = false, designMode = "shadow", filesComplete = true } = {}) => {
+  runs = greenCi.map((r) => ({ ...r, head_sha: p.head.sha })), statuses = [compileOk], verified = () => false, prove, portRefs = null, rawPort = false, designMode = "shadow", filesComplete = true } = {}) => {
   if (!rawPort && R.portTouch(R.prPaths(files)) && !R.parseReference(p.body).declared) { p = { ...p, body: `${p.body ?? ""}\n${PORTED_BODY}` }; portRefs ??= PORTED_REFS; }
-  return R.evaluatePr({ pr: p, items: R.feed(comments, reviews), files, runs, statuses, verifiedEdge: verified, proveMainMerges: prove, conf, decisionTests, portRefs, designMode, filesComplete });
+  return R.evaluatePr({ pr: p, items: R.feed(comments, reviews), files, runs, statuses, verifiedEdge: verified, proveMainMerges: prove, conf, portRefs, designMode, filesComplete });
 };
 const evalPrBase = (o) => evalPr(o);
 // D243 (owner 2026-11-13): scenario evidence, Scenarios lines, trains, GLMREV and non-GPT verdict blocks are
@@ -1087,7 +1087,7 @@ function replayQueueJobs(path, extraSteps = []) {
     steps: e.key === "queue-scope" || e.key === "queue-reuse" ? [...outputs.map((out) => ({ name: SCOPE_DECISION(out, true), conclusion: "success" })), ...extraSteps] : [] }));
 }
 
-async function gateReplay(check, { decisionTestRollout = false, extraGroup = false, firstPaths = [], secondPaths = [] } = {}) {
+async function gateReplay(check, { extraGroup = false, firstPaths = [], secondPaths = [] } = {}) {
   const { spawn } = await import("node:child_process");
   const { createServer } = await import("node:http");
   const dir = mkdtempSync(join(tmpdir(), "gate-pr-completion-"));
@@ -1171,12 +1171,6 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
     git("config", "user.email", "test@example.test");
     git("config", "user.name", "Gate test");
     git("remote", "add", "origin", ".");
-    if (decisionTestRollout) {
-      const path = "scripts/merge-gates/decision-tests.mjs";
-      mkdirSync(join(dir, dirname(path)), { recursive: true });
-      writeFileSync(join(dir, path), "// Decision-test rollout fixture\n");
-      git("add", path);
-    }
     const tree = git("write-tree");
     const commit = (name, ...parents) => git("commit-tree", tree, "-m", name, ...parents.flatMap((p) => ["-p", p]));
     const base = commit("main");
@@ -2295,8 +2289,103 @@ test("2311: an unreadable PR head cannot cache a green result that bypasses D493
     assert.equal(recovered.code, 0, recovered.out);
     assert.equal(posts.get(first), R.FAILURE, recovered.out);
     assert.match(statuses.get(first).description, /D493.*D337/);
-  }, { decisionTestRollout: true });
+  });
 });
+
+// The replay repository's history never added decision-tests.mjs, so nothing in it can date the rule.
+test("#3389: D337 stays protected when GitHub leaves out a test file's patch, whatever main's history holds", async () => {
+  const filename = "scripts/tests/protected.test.mjs";
+  await gateReplay(async ({ replay, dir, base, git, pulls, setRefs, intercept, statuses }) => {
+    setRefs([]);
+    pulls.splice(1);
+    const commit = (text, parent) => {
+      git("read-tree", parent);
+      mkdirSync(join(dir, dirname(filename)), { recursive: true });
+      writeFileSync(join(dir, filename), text);
+      git("add", filename);
+      return git("commit-tree", git("write-tree"), "-m", "Change the test file", "-p", parent);
+    };
+    const decided = 'test("D337 approved decision", () => {});\n';
+    const parent = commit(decided, base);
+    git("update-ref", "refs/heads/main", parent);
+    const removal = '@@ -1 +1 @@\n-test("D337 approved decision", () => {});\n+// gone';
+    for (const [name, text, patch, state] of [
+      ["removed, patch left out", "// gone\n", undefined, R.FAILURE],
+      ["removed, patch given", "// gone too\n", removal, R.FAILURE],
+      ["title kept, patch left out", `${decided}// more\n`, undefined, R.SUCCESS],
+    ]) {
+      const head = commit(text, parent);
+      Object.assign(pulls[0], { changed_files: 1, head: { ...pulls[0].head, sha: head }, base: { ...pulls[0].base, sha: parent } });
+      intercept((path) => {
+        if (path === `/compare/${parent}...${head}`) return { files: [{ filename, status: "modified", ...(patch && { patch }) }] };
+      });
+      const r = await replay(undefined, "workflow_dispatch", { pr: "7" });
+      assert.equal(r.code, 0, r.out);
+      assert.equal(statuses.get(head)?.state, state, `${name}: ${r.out}`);
+      if (state === R.FAILURE) assert.match(statuses.get(head).description, /D493.*D337/, name);
+    }
+  });
+});
+
+// The same head and group go green, then lose both the declaration that allowed it and the means to read one patch.
+// 300 listed files: GitHub's list is capped, so the evaluator takes the list and every patch from the commits.
+for (const [title, padding] of [["GitHub's file list", 0], ["a capped file list", 298]]) {
+  test(`#3389: a patch that cannot be read withdraws both approvals as pending and names the file (${title})`, async () => {
+    const decidedFile = "scripts/tests/protected.test.mjs", largeFile = "scripts/tests/large.test.mjs";
+    await gateReplay(async ({ replay, headRun, dir, base, git, pulls, refs, setRefs, intercept, statuses }) => {
+      pulls.splice(1);
+      const commit = (files, parent) => {
+        git("read-tree", parent);
+        for (const [path, text] of Object.entries(files)) {
+          mkdirSync(join(dir, dirname(path)), { recursive: true });
+          writeFileSync(join(dir, path), text);
+          git("add", path);
+        }
+        return git("commit-tree", git("write-tree"), "-m", "Change the test files", "-p", parent);
+      };
+      const parent = commit({ [decidedFile]: 'test("D337 approved decision", () => {});\n', [largeFile]: "// before\n" }, base);
+      git("update-ref", "refs/heads/main", parent);
+      const head = commit({ [decidedFile]: "// gone\n", [largeFile]: "// after\n" }, parent);
+      const group = git("commit-tree", git("rev-parse", `${head}^{tree}`), "-m", "group 7", "-p", parent, "-p", head);
+      const branch = refs[0].ref.slice("refs/heads/".length);
+      setRefs([{ ref: refs[0].ref, object: { sha: group } }]);
+      Object.assign(pulls[0], { changed_files: 2, body: "Scenarios: none\nSupersedes: D337 by D444",
+        head: { ...pulls[0].head, sha: head }, base: { ...pulls[0].base, sha: parent } });
+      intercept((path, query) => {
+        if (path === `/compare/${parent}...${head}`) return { files: [
+          { filename: decidedFile, status: "modified", patch: '@@ -1 +1 @@\n-test("D337 approved decision", () => {});\n+// gone' },
+          { filename: largeFile, status: "modified" },
+          ...Array.from({ length: padding }, (_, i) => file(`docs/${i}.md`)),
+        ] };
+        if (path === "/actions/runs" && query.get("head_sha") === group) return { workflow_runs:
+          R.QUEUE_WORKFLOWS.map((workflow, i) => qrun(workflow, "success", 100 + i, "completed", { head_sha: group, head_branch: branch })) };
+        const sha = /^\/commits\/([0-9a-f]{40})\/status$/.exec(path)?.[1];
+        if (sha) return { statuses: statuses.has(sha) ? [statuses.get(sha)] : [] };
+      });
+      const state = () => [statuses.get(head)?.state, statuses.get(group)?.state];
+      const edited = () => replay({ ...headRun, path: ".github/workflows/merge-gates-probe.yml", head_sha: head });
+      const approved = await edited();
+      assert.equal(approved.code, 0, approved.out);
+      assert.deepEqual(state(), [R.SUCCESS, R.SUCCESS], approved.out);
+
+      pulls[0].body = "Scenarios: none";
+      const blob = git("rev-parse", `${head}:${largeFile}`);
+      const object = join(dir, ".git", "objects", blob.slice(0, 2), blob.slice(2)), offline = join(dir, "offline-blob");
+      renameSync(object, offline);
+      const unread = await edited();
+      assert.equal(unread.code, 0, unread.out);
+      assert.deepEqual(state(), [R.PENDING, R.PENDING], unread.out);
+      for (const sha of [head, group]) assert.ok(statuses.get(sha).description.includes(largeFile), statuses.get(sha).description);
+
+      // No further event: the scheduled run reads again and judges.
+      renameSync(offline, object);
+      const recovered = await replay(undefined, "schedule");
+      assert.equal(recovered.code, 0, recovered.out);
+      assert.deepEqual(state(), [R.FAILURE, R.FAILURE], recovered.out);
+      for (const sha of [head, group]) assert.match(statuses.get(sha).description, /D493.*D337/);
+    });
+  });
+}
 
 test("2323: an unreadable carry proof withdraws green and recovery counts the carried block", async () => {
   for (const explicit of [true, false]) {
@@ -4892,7 +4981,7 @@ test("D488 rollout: no deferral until main's evaluator carries the cover marker"
 // ---- D493: approved decisions are protected by tests ----
 const patchFile = (filename, patch, extra = {}) => file(filename, { status: "modified", patch, ...extra });
 const withBody = (body) => pr({ body });
-const dt = (files, body = "Scenarios: none") => evalPr({ files, p: withBody(body), decisionTests: true });
+const dt = (files, body = "Scenarios: none") => evalPr({ files, p: withBody(body) });
 
 test("D493 rule 1: removing or retitling a test that names a decision fails unless Supersedes names it", () => {
   const removed = patchFile("scripts/tests/a.test.mjs", `@@ -1,3 +1,2 @@\n ctx\n-test("D337 small card shows the readout", () => {\n+test("other", () => {`);
@@ -4910,8 +4999,8 @@ test("D493 rule 1: removing or retitling a test that names a decision fails unle
   // exception
   assert.notEqual(dt([removed], "Supersedes: D337 by D444").state, R.FAILURE);
   assert.equal(dt([removed], "Supersedes: D12 by D444").state, R.FAILURE, "must name the same decision");
-  // not applied before the rollout point
-  assert.notEqual(evalPr({ files: [removed], p: withBody("x") }).state, R.FAILURE);
+  // #3389: no caller has to switch the rule on
+  assert.equal(evalPr({ files: [removed], p: withBody("x") }).state, R.FAILURE);
 });
 
 test("D493 rule 1: a title moved unchanged to another test file is not removed, and not new", () => {

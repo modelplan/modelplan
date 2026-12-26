@@ -15,6 +15,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/tokenacct"
 )
 
@@ -28,7 +29,8 @@ func pricedModels() []digest.Model {
 	}
 }
 
-func historyWithModels(t *testing.T, models []digest.Model) wire.CockpitHistory {
+// costFixture is a cache with the history ledger, a view with one subscription for each of its two sources, and its admission.
+func costFixture(t *testing.T, models []digest.Model) (sharedCockpit, appserver.View, queries.CockpitAdmission) {
 	t.Helper()
 	oldLocal, oldNow := time.Local, cockpitHistoryNow
 	time.Local, cockpitHistoryNow = time.UTC, func() time.Time { return time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC) }
@@ -43,17 +45,74 @@ func historyWithModels(t *testing.T, models []digest.Model) wire.CockpitHistory 
 	now := cockpitHistoryNow()
 	cache := t.TempDir()
 	writeHistoryLedger(t, cache, historyLedger(t, state.StoreEpoch, now))
-	refA, refB := "0123456789abcdef", "fedcba9876543210"
 	view := appserver.View{PublicModels: models, QuotaReport: quota.Report{Accounts: []quota.Account{
-		{Source: "codex", Subscription: &quota.Binding{Ref: refA, Status: "verified", ObservedAt: now.Add(-30 * time.Minute)}},
-		{Source: "claude-code", Subscription: &quota.Binding{Ref: refB, Status: "verified", ObservedAt: now.Add(-30 * time.Minute)}},
+		{Source: "codex", Subscription: &quota.Binding{Ref: "0123456789abcdef", Status: "verified", ObservedAt: now.Add(-30 * time.Minute)}},
+		{Source: "claude-code", Subscription: &quota.Binding{Ref: "fedcba9876543210", Status: "verified", ObservedAt: now.Add(-30 * time.Minute)}},
 	}}}
 	admission := queries.CockpitAdmission{Stamp: appserver.Stamp{Epoch: state.StoreEpoch, Generation: state.Generation}, Scopes: []string{consent.ScopeClaudeLocalHistory, consent.ScopeCodexLocalHistory}}
-	data, err := (sharedCockpit{cache: cache}).cockpitHistory(context.Background(), view, admission, map[string][]wire.CockpitAccount{refA: {}, refB: {}})
+	return sharedCockpit{cache: cache}, view, admission
+}
+
+func historyWithModels(t *testing.T, models []digest.Model) wire.CockpitHistory {
+	t.Helper()
+	cockpit, view, admission := costFixture(t, models)
+	data, err := cockpit.cockpitHistory(context.Background(), view, admission, map[string][]wire.CockpitAccount{"0123456789abcdef": {}, "fedcba9876543210": {}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return data
+}
+
+// #3272: the widget's "today" is the cockpit's own figure, for a pay-as-you-go account alone and under the same consent.
+func TestSpentTodayIsTheCockpitsFigureOfTheMeteredAccounts(t *testing.T) {
+	cockpit, view, admission := costFixture(t, pricedModels())
+	// The day before the fixture's own is the one with priced use.
+	then := time.Date(2026, 11, 4, 23, 0, 0, 0, time.UTC)
+	cockpitHistoryNow = func() time.Time { return then }
+	for i := range view.QuotaReport.Accounts {
+		view.QuotaReport.Accounts[i].Subscription.ObservedAt = then.Add(-time.Minute)
+	}
+	view.Stamp, view.Scopes = admission.Stamp, admission.Scopes
+	codex, claude := "0123456789abcdef", "fedcba9876543210"
+	account := func(ref string, kind rows.AccountKind) rows.Row {
+		return rows.Row{Accounts: []rows.Account{{Kind: kind, SubscriptionRef: &ref}}}
+	}
+	spent := func(v appserver.View) (map[string]float64, error) {
+		return cockpit.spentToday(context.Background(), v, cockpitHistoryNow())
+	}
+	view.Projection.Rows = []rows.Row{account(claude, rows.AccountKindAPI), account(codex, rows.AccountKindAPI)}
+	history, err := cockpit.cockpitHistory(context.Background(), view, admission, map[string][]wire.CockpitAccount{codex: {}, claude: {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := 0.0
+	for _, bucket := range history.Cost.Daily {
+		if bucket.At == "2026-11-04" && bucket.Source == "codex" {
+			want = bucket.EstimatedUsd
+		}
+	}
+	got, err := spent(view)
+	if err != nil || want <= 0 || len(got) != 1 || got[codex] != want {
+		t.Fatalf("spent today = %v, %v; the cockpit says %v", got, err, want)
+	}
+	for name, change := range map[string]func(*appserver.View){
+		"a subscription has no spend":       func(v *appserver.View) { v.Projection.Rows = []rows.Row{account(codex, rows.AccountKindSubscription)} },
+		"the history scope is not granted":  func(v *appserver.View) { v.Scopes = []string{consent.ScopeClaudeLocalHistory} },
+		"no scope is granted":               func(v *appserver.View) { v.Scopes = nil },
+		"the binding is not verified today": func(v *appserver.View) { v.QuotaReport.Accounts = nil },
+		"the models have no public price":   func(v *appserver.View) { v.PublicModels = []digest.Model{{ID: "gpt-5.3"}} },
+	} {
+		changed := view
+		change(&changed)
+		if got, err := spent(changed); err != nil || len(got) != 0 {
+			t.Errorf("%s: %v, %v", name, got, err)
+		}
+	}
+	revoked := view
+	revoked.Stamp.Generation++
+	if got, err := spent(revoked); err == nil || got != nil {
+		t.Errorf("another consent generation: %v, %v", got, err)
+	}
 }
 
 // WP-06 / COST-52, COST-53: one delivery carries ≈cost per day and per model for all three

@@ -100,36 +100,6 @@ import XCTest
         XCTAssertEqual(quiet.spokenLabel(chinese: false), "Quota Bar (tucked away)")
     }
 
-    func testOnlyCausesTheUserCanActOnCount() {
-        for (code, tool) in [("login_expired", "claude-code"), ("no_key", "zai"), ("keychain_confirmation_needed", "claude"),
-                             ("consent_required", "codex"), ("schema_changed", "codex"), ("runtime_missing", "kiro")] {
-            XCTAssertTrue(DockCellMustAct.needsUser(codes: [code], tool: tool), "\(tool) \(code)")
-        }
-        for (code, tool) in [("timeout", "zai"), ("network", "codex"), ("http_429", "codex"), ("http_5xx", "claude"),
-                             ("rpc_error", "codex"), ("runtime_missing", "antigravity"), ("region_refused", "claude-code"),
-                             ("no_plan", "zai"), ("schema_changed", "claude-code"), ("something_new", "codex")] {
-            XCTAssertFalse(DockCellMustAct.needsUser(codes: [code], tool: tool), "\(tool) \(code)")
-        }
-    }
-
-    /// Every cause the shared fixture gives the user a step for is marked: a refused saved key was once left out.
-    func testEverySharedCauseWithAUserStepCounts() throws {
-        struct Fixture: Decodable {
-            struct Case: Decodable {
-                struct Settings: Decodable { let action: [String: String] }
-                let tool: String, rowCode: String, settings: Settings
-            }
-            let cases: [Case]
-        }
-        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../../../tests/shared/reader-causes.json").standardizedFileURL
-        let cases = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url)).cases
-        XCTAssertTrue(cases.contains { $0.rowCode == "saved_key_refused" }, "the fixture no longer holds the case")
-        for item in cases where item.settings.action["en"]?.isEmpty == false {
-            XCTAssertTrue(DockCellMustAct.needsUser(codes: [item.rowCode], tool: item.tool), "\(item.tool) \(item.rowCode)")
-        }
-    }
-
     /// The marks come from the state each cell draws: a "?" only where the user must act, nothing while reading.
     func testCellsGiveTheirOwnMarks() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -145,11 +115,18 @@ import XCTest
         defer { view.dispose() }
         let readings = [try reading("empty", remaining: 0), try reading("failed", remaining: nil),
                         try reading("reading", remaining: nil), try reading("fine", remaining: 60)]
-        try view.applyTEWidget(readings, layout: TEWidgetLayout(side: 56, count: readings.count), dark: true, locale: "en",
-                               marks: [:], topMark: nil, peakIDs: [], failedIDs: ["failed"], consentIDs: [],
-                               waitingIDs: ["reading"], now: now, deckOpen: false)
-        XCTAssertEqual(view.teStripMarks(mustAct: []).map(\.kind), [.usedUp], "a failure with nothing to do has no mark")
-        let marked = view.teStripMarks(mustAct: ["failed", "reading", "fine"])
+        /// Which causes the user can act on is the engine's answer (cli/internal/surfaces, #3272).
+        func marks(mustAct: Bool) throws -> [DockTEStrip.Mark] {
+            try view.applyTEReadings(readings, layout: TEWidgetLayout(side: 56, count: readings.count), dark: true, now: now) { rows in
+                rows[1]["needsUser"] = mustAct
+                rows[2]["tile"] = "reading"
+                rows[2]["needsUser"] = mustAct
+                rows[3]["needsUser"] = mustAct
+            }
+            return view.teStripMarks()
+        }
+        XCTAssertEqual(try marks(mustAct: false).map(\.kind), [.usedUp], "a failure with nothing to do has no mark")
+        let marked = try marks(mustAct: true)
         XCTAssertEqual(marked.map(\.subscriptionID), ["empty", "failed"])
         XCTAssertEqual(marked.map(\.kind), [.usedUp, .unreadable])
         XCTAssertLessThan(try XCTUnwrap(marked.first).cell.upperBound, try XCTUnwrap(marked.last).cell.lowerBound)

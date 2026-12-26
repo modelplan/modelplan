@@ -268,6 +268,10 @@ test("#3032: back in draft or closed cancels only this pull request's older runs
   writeFileSync(path.join(dir, "gh"), `#!/bin/bash
 if [ "$2" = -X ]; then echo "$4" >> "${dir}/posts"; exit 0; fi
 case $2 in */pulls/*) f=pull;; */workflows/*) f=runs;; */jobs) f=jobs-$(basename "$(dirname "$2")");; esac
+# FAIL_READ fails one read; "recheck" fails the second read of the pull request.
+if [ "$f" = pull ] && [ -f "${dir}/seen" ] && [ "$FAIL_READ" = recheck ]; then exit 1; fi
+if [ "$f" = pull ]; then touch "${dir}/seen"; fi
+if [ "$f" = "$FAIL_READ" ]; then exit 1; fi
 jq -r "$4" "${dir}/$f.json"
 # What the pull request is after this read.
 if [ "$f" = pull ] && [ -f "${dir}/then.json" ]; then mv "${dir}/then.json" "${dir}/pull.json"; fi
@@ -280,11 +284,13 @@ if [ "$f" = pull ] && [ -f "${dir}/then.json" ]; then mv "${dir}/then.json" "${d
   put("jobs-1", { jobs: [{ name: "plan", status: "completed" }] });
   put("jobs-2", { jobs: [{ name: "plan", status: "completed" }, { name: "mac / build", status: "queued" }, { name: "mac / verdict", status: "in_progress" }] });
   put("jobs-3", { jobs: [{ name: "mac / build", status: "in_progress" }] });
-  const cancelled = (pull) => {
+  const cancelled = (pull, failRead = "") => {
     put("pull", pull);
     rmSync(path.join(dir, "posts"), { force: true });
-    const r = spawnSync("bash", ["-c", doc.jobs.cancel.steps[0].run], { encoding: "utf8", env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: "o/r", PR: "7", SHA: "a".repeat(40), AT: at } });
-    assert.equal(r.status, 0, r.stdout + r.stderr);
+    rmSync(path.join(dir, "seen"), { force: true });
+    const r = spawnSync("bash", ["-c", doc.jobs.cancel.steps[0].run], { encoding: "utf8", env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: "o/r", PR: "7", SHA: "a".repeat(40), AT: at, FAIL_READ: failRead } });
+    if (failRead) assert.notEqual(r.status, 0, `a failed ${failRead} read ends the step red`);
+    else assert.equal(r.status, 0, r.stdout + r.stderr);
     return existsSync(path.join(dir, "posts")) ? readFileSync(path.join(dir, "posts"), "utf8").trim().split("\n").map((p) => Number(p.split("/").at(-2))) : [];
   };
   assert.deepEqual(cancelled({ state: "open", draft: true, labels: [] }), [1, 2], "not started: in the lane, or waiting for a runner");
@@ -295,6 +301,10 @@ if [ "$f" = pull ] && [ -f "${dir}/then.json" ]; then mv "${dir}/then.json" "${d
   assert.deepEqual(cancelled({ state: "closed", merged: true, draft: false, labels: [] }), []);
   put("then", { state: "open", draft: false, labels: [] });
   assert.deepEqual(cancelled({ state: "open", draft: true, labels: [] }), [], "ready again between the first read and the cancel");
+  // #3389: what cannot be read is not "not due".
+  for (const read of ["pull", "runs", "jobs-1", "recheck"]) {
+    assert.deepEqual(cancelled({ state: "open", draft: true, labels: [] }, read), [], `nothing is cancelled after a failed ${read} read`);
+  }
   rmSync(dir, { recursive: true, force: true });
 });
 
