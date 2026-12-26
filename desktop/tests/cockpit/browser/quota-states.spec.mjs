@@ -989,8 +989,10 @@ for (const locale of LOCALES) test(`transition: a read fails and returns (${loca
     await d.open(make(sub('codex')));
     const before = await facts(page);
     await d.receive('display', { data: make(sub('codex', { failure: 'network' })).data });
-    await d.says('10:39');
+    const status = page.locator(`${STATUS}, .te-home-plan`);
+    await expect(status).toHaveAttribute('title', /10:39/);
     await d.receive('display', { data: make(sub('codex')).data });
+    await expect(status).not.toHaveAttribute('title', /10:39/);
     await expect.poll(() => facts(page)).toEqual(before);
     await d.count('.te-badge, .stale', 0);
   }
