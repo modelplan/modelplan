@@ -44,7 +44,7 @@ from pathlib import Path
 
 MANIFEST = Path(__file__).with_name("native-test-partition.json")
 MANIFEST_PATH = "desktop/native/tools/ci/native-test-partition.json"
-LEGS = ("gui", "headless", "hosted-gui", "owner-gui", "rocket-report")
+LEGS = ("gui", "headless", "hosted-gui", "owner-gui")
 # D62: the GUI share splits further into "hosted-gui" (a hosted Mac's real WindowServer session) and
 # "owner-gui" (the manifest's ownerGui classes, which need the owner's GUI Mac). gui = hosted-gui + owner-gui.
 CLASS_RE = re.compile(r"\bclass\s+(\w+)\s*:\s*XCTestCase\b")
@@ -695,10 +695,6 @@ def plan(pkg: dict, listed: list[str], leg: str, only: list[str] | None = None) 
     if leg not in LEGS:
         raise PartitionError(f"unknown leg {leg!r}")
     module, headless = pkg["testModule"], pkg["headless"]
-    if leg == "rocket-report":
-        report_filters = rocket_report_filters(pkg)
-        report = [i for i in listed if any(re.search(pattern, i) for pattern in report_filters)]
-        return [a for pattern in report_filters for a in ("--filter", pattern)], report, {"suite": len(report)}
     skips = required_exclusion_filters(pkg)
     suite = [i for i in listed if not any(re.search(pattern, i) for pattern in skips)]
     present = {i.split("/")[0] for i in suite}

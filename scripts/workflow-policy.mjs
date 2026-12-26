@@ -305,7 +305,7 @@ export const PR_REVIEW_ENV_TRIGGERS = Object.freeze(["workflow_run", "workflow_d
 const MAIN_GATE = "github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main'";
 const PR_REVIEW_ENV_LINE = /^\s*(?:-\s*)?environment\s*:\s*["']?pr-review["']?\s*(?:#.*)?$|^\s*(?:-\s*)?name\s*:\s*["']?pr-review["']?\s*(?:#.*)?$/im;
 // The top-level && conjuncts of a job condition ("if: ..." text, a folded block joined), or null when it has a top-level ||
-// or cannot be split (unbalanced parentheses or quotes): such a condition never counts as requiring anything.
+// or cannot be split (unbalanced parentheses, brackets or quotes): such a condition never counts as requiring anything.
 export function topConjuncts(cond) {
   let s = String(cond ?? "").trim().replace(/^if:\s*/, "").replace(/^[>|](?:[1-9][+-]?|[+-][1-9]?)?\s+/, "").trim();
   const wrapped = /^\$\{\{([\s\S]*)\}\}$/.exec(s);
@@ -317,8 +317,8 @@ export function topConjuncts(cond) {
     const ch = s[i];
     if (quote) { if (ch === "'") { if (s[i + 1] === "'") i++; else quote = false; } continue; }
     if (ch === "'") quote = true;
-    else if (ch === "(") depth++;
-    else if (ch === ")") { if (--depth < 0) return null; }
+    else if (ch === "(" || ch === "[") depth++;
+    else if (ch === ")" || ch === "]") { if (--depth < 0) return null; }
     else if (depth === 0 && s.startsWith("||", i)) return null;
     else if (depth === 0 && s.startsWith("&&", i)) { out.push(s.slice(start, i).trim()); start = i + 2; i++; }
   }
@@ -1628,7 +1628,7 @@ export function macConcurrencyProblems(text, path = "") {
 // Draft PRs iterate locally (queue rule, 11-05 round 8): a workflow with a pull_request
 // trigger must not start macOS jobs for a draft head. Every job that starts macOS jobs
 // carries a draft guard (the standard `if: github.event_name != 'pull_request' ||
-// !github.event.pull_request.draft`, a dispatch-only if, or a matrix that collapses to
+// !github.event.pull_request.draft`, an exclusion of every PR, a dispatch-only if, or a matrix that collapses to
 // ubuntu on drafts — the u6-engine-store-core pattern), and the workflow keeps a
 // `workflow_dispatch:` trigger so a lane can still request Mac CI for a draft head
 // (a lane can still request Mac CI for a draft head through the workflow_dispatch trigger).
@@ -1640,7 +1640,7 @@ function jobBlocks(text) {
   let cur = null;
   for (const line of lines.slice(start + 1)) {
     if (/^[A-Za-z_"'-]+:/.test(line)) break;               // next top-level key: jobs section ended
-    const job = /^  ([A-Za-z][\w-]*):\s*$/.exec(line);      // exactly 2-space indent: a job name
+    const job = /^  ([A-Za-z][\w-]*):(?:\s+#.*)?\s*$/.exec(line);      // exactly 2-space indent: a job name
     if (job) { cur = { name: job[1], lines: [] }; jobs.push(cur); continue; }
     if (cur) cur.lines.push(line);
   }
@@ -1668,7 +1668,9 @@ function jobDraftGuarded(lines) {
   // Meaning, not the presence of "draft" text: `github.event_name == 'pull_request' ||
   // !github.event.pull_request.draft` is always true on pull_request events (it would run drafts),
   // and a bare `if: github.event.pull_request.draft` runs ONLY drafts — both are rejections.
-  return lines.some((l) => l.includes(STANDARD_GUARD))                              // the standard guard, also inside a larger conjunction
+  const terms = topConjuncts(jobIfText(lines)) ?? [];
+  return terms.some((term) => /^github\.event_name\s*!=\s*'pull_request'$/i.test(term.replace(/^\((.*)\)$/, "$1").trim()))
+    || lines.some((l) => l.includes(STANDARD_GUARD))                              // the standard guard, also inside a larger conjunction
     || lines.some((l) => l.includes(DISPATCH_OR_NOT_DRAFT))                         // dispatch-or-ready (u14-macos shape)
     // a matrix collapse is a draft guard only when the DRAFT branch is ubuntu-only
     // (macrevb-579-3: a collapse whose both branches contain macOS runs macOS on drafts)
