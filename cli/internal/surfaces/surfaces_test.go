@@ -521,6 +521,10 @@ func TestHeldWindowDoesNotHidePlanRunOut(t *testing.T) {
 			if got := surfaces.Glance.Sentence.ZH; got != "按当前速度，Codex 每周额度约 11:00 用完" {
 				t.Errorf("sentence = %q, want the weekly forecast", got)
 			}
+			said := surfaces.Widget.Rows[0].Speech
+			if said == nil || said.Window != text("5时", "5-hour") || said.Timing != text("周额度预计 28分后用完", "weekly quota runs out in 28m") {
+				t.Errorf("speech = %+v, want the weekly run-out under the held window", said)
+			}
 			if row.Mark != wire.SurfaceMarkWarning || surfaces.Widget.Rows[0].Mark != wire.SurfaceMarkInverted {
 				t.Errorf("warnings = %q and %q", row.Mark, surfaces.Widget.Rows[0].Mark)
 			}
@@ -585,7 +589,7 @@ func TestTheCardDoesNotShowAKeptWindowAsCurrent(t *testing.T) {
 	for _, w := range card.Windows {
 		switch w.Name.EN {
 		case "5h":
-			if w.Detail == (rows.Text{}) || w.Bar.Needle == nil || w.Tooltip == nil {
+			if w.Detail == (rows.Text{}) || w.Pace == (rows.Text{}) || w.Bar.Needle == nil || w.Tooltip == nil {
 				t.Errorf("the current window lost its time: %+v", w)
 			}
 		case "Week":
@@ -595,6 +599,34 @@ func TestTheCardDoesNotShowAKeptWindowAsCurrent(t *testing.T) {
 		default:
 			t.Errorf("unexpected window: %+v", w)
 		}
+	}
+}
+
+func TestTheCardsKeptPaidWindowHasNoCountdown(t *testing.T) {
+	card := at(project(sub{tool: "codex", age: 20 * time.Minute, windows: []rows.WindowInput{full(five(0, 2*hour))}}), now).Widget.Rows[0].Card
+	if card == nil || len(card.Windows) != 1 {
+		t.Fatalf("card = %+v", card)
+	}
+	// Paid use writes its countdown into the tooltip; a kept window has its read time there instead.
+	if w := card.Windows[0]; w.Detail != (rows.Text{}) || w.Tooltip == nil || !strings.Contains(w.Tooltip.EN, "last ok") {
+		t.Errorf("window = %+v, tooltip = %+v", w, w.Tooltip)
+	}
+}
+
+func TestSpeechNamesTheUsedUpWindowItTimes(t *testing.T) {
+	build := func(left float64) rows.Projection {
+		return project(sub{tool: "codex", plan: "prolite", windows: []rows.WindowInput{five(left, hour), week(left*2, 26*hour)}})
+	}
+	var holds rows.QuotaWindowHolds
+	initial := build(30)
+	holds.Apply(&initial, "consent", 1, now)
+	spent := build(0)
+	holds.Apply(&spent, "consent", 1, now.Add(time.Minute))
+	row := at(spent, now.Add(time.Minute)).Widget.Rows[0]
+	said := row.Speech
+	// The five hours stay displayed, and the week is the one that comes back last.
+	if said == nil || said.Window != text("周", "weekly") || said.State != text("用完", "used up") || said.Timing != text("1天1时后恢复", "back in 1d 1h") {
+		t.Errorf("speech = %+v, row = %+v", said, row)
 	}
 }
 

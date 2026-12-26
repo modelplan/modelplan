@@ -362,16 +362,25 @@ func (b *builder) card(m member) *wire.SurfaceCard {
 		c.Today, c.SevenDays = b.spend(m, b.in.SpentToday), b.spend(m, b.in.SpentSevenDays)
 	}
 	if m.left != nil {
-		for _, w := range b.listed(m) {
-			line := b.windowRow(m, w)
-			if m.old() {
-				line.Detail, line.Pace, line.PaceBasis = rows.Text{}, rows.Text{}, rows.Text{}
-				line.Mark = wire.SurfaceMarkNone
-				line.Bar.Needle = nil
-			} else if m.display(w).State == rows.QuotaStateStale {
-				// One window can be kept while the one shown is current. The account's last read is not this window's.
-				line.Detail, line.Pace, line.PaceBasis = rows.Text{}, rows.Text{}, rows.Text{}
-				line.Bar.Needle, line.Tooltip = nil, nil
+		// Each window is judged by its own verdict: one can be kept while another is current, and the member then reads as
+		// old although that other window is not.
+		listed := b.listed(m)
+		kept := func(w *rows.Window) bool {
+			state := m.display(w).State
+			return state == rows.QuotaStateStale || state == rows.QuotaStateFailed
+		}
+		mixed := slices.ContainsFunc(listed, func(w *rows.Window) bool { return !kept(w) })
+		for _, w := range listed {
+			own := m
+			own.State = m.display(w).State
+			own.windowState = own.State
+			line := b.windowRow(own, w)
+			if kept(w) {
+				line.Detail, line.Bar.Needle, line.Tooltip = rows.Text{}, nil, nil
+				// The account's last read is not this window's while another window is newer.
+				if _, read := b.lastOK(m); !mixed && read != (rows.Text{}) {
+					line.Tooltip = &read
+				}
 			}
 			c.Windows = append(c.Windows, line)
 		}
@@ -393,6 +402,12 @@ func (b *builder) card(m member) *wire.SurfaceCard {
 
 func (b *builder) speech(m member, tag rows.Text, c *wire.SurfaceCard) *wire.SurfaceSpeech {
 	s := &wire.SurfaceSpeech{Name: m.name, Tag: tag, Running: runningWords(m), NextStep: c.NextStep}
+	// #3206: without a plan-wide window the reading is the engine's headline, one model's or pool's quota. Its parts are
+	// given apart, so that a hidden percentage can be left out here too.
+	said := m.headline()
+	if said != nil {
+		m = m.headlined(said)
+	}
 	if m.old() {
 		_, s.LastRead = b.readAt(m)
 		if c.Cause != (rows.Text{}) {
@@ -402,7 +417,7 @@ func (b *builder) speech(m member, tag rows.Text, c *wire.SurfaceCard) *wire.Sur
 	switch {
 	case m.left == nil && c.Cause != (rows.Text{}):
 		s.State = text("读不到额度", "quota can't be read")
-	case m.api():
+	case m.api() && said == nil:
 		s.State = text("按量付费", "pay as you go")
 		if c.Today != (rows.Text{}) {
 			s.Value = wordf("今天 %s", "today %s", c.Today)
@@ -413,11 +428,20 @@ func (b *builder) speech(m member, tag rows.Text, c *wire.SurfaceCard) *wire.Sur
 	case m.left == nil:
 		s.State = text("还没有读数", "no reading yet")
 	default:
-		_, s.Window = m.words(*m.window)
+		name := func(w *rows.Window) rows.Text {
+			if said != nil {
+				return w.Label // a model's or pool's quota goes by its own name
+			}
+			_, long := m.words(*w)
+			return long
+		}
+		s.Window = name(m.window)
 		switch {
 		case m.displayUsedUp() && !m.old():
 			s.State = text("用完", "used up")
-			s.Timing = b.back(m.returnsAt)
+			if !m.window.OneTime { // a spent grant never returns
+				s.Window, s.Timing = name(m.blocker), b.back(m.returnsAt)
+			}
 		case m.overage() && !m.old():
 			s.State = text("超额", "Overage")
 			s.Timing = b.back(m.window.ResetsAt)
@@ -428,7 +452,10 @@ func (b *builder) speech(m member, tag rows.Text, c *wire.SurfaceCard) *wire.Sur
 			if b.in.Params.Basis == wire.SurfaceBasisUsed {
 				s.State = text("已用", "used")
 			}
-			if m.risk() {
+			if m.risk() && m.forecast != m.window {
+				// The held window is shown, but another one runs out.
+				s.Timing = wordf("%s额度预计 %s后用完", "%s quota runs out in %s", name(m.forecast), b.span(m.runsOutAt))
+			} else if m.risk() {
 				s.Timing = wordf("预计 %s后用完", "runs out in %s", b.span(m.runsOutAt))
 			} else if !m.old() {
 				s.Timing = b.after(m.window.ResetsAt)

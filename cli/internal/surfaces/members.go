@@ -314,6 +314,22 @@ func (m member) headline() *rows.QuotaHeadline {
 	return said
 }
 
+// headlined is the member as its headline reads: with the one quota that the sentence names, and its verdict.
+func (m member) headlined(said *rows.QuotaHeadline) member {
+	for i := range m.account.Windows {
+		w := &m.account.Windows[i]
+		if w.ID != said.WindowID || w.RemainingPercent == nil {
+			continue
+		}
+		m.window, m.windowState, m.State, m.left = w, said.State, said.State, w.RemainingPercent
+		m.blocker, m.returnsAt = w, w.ResetsAt
+		if said.State == rows.QuotaStateRunsOut && w.Forecast != nil {
+			m.forecast, m.runsOutAt = w, w.Forecast.RunsOutAt
+		}
+	}
+	return m
+}
+
 // headlineRoom: such a subscription's reading still counts and its window with the least left is not used up.
 func (m member) headlineRoom() bool {
 	said := m.headline()
