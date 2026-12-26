@@ -67,7 +67,7 @@ import XCTest
     area.mouseUp(with: try click(.leftMouseUp))
     XCTAssertEqual(phases, [.began, .ended], "a release that does arrive is not a second one")
   }
-  func testNewDisplayPlacementSurvivesReleaseOfACancelledSystemDrag() throws {
+  func testNewDisplayPlacementSurvivesReleaseOfACancelledSystemDrag() async throws {
     _ = NSApplication.shared
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -109,6 +109,12 @@ import XCTest
     XCTAssertFalse(area.isDragging)
     let placed = window.frame
     XCTAssertTrue(b.frame.intersects(placed))
+    // The window server can still move the Deck while the button is held.
+    window.setFrameOrigin(start)
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertEqual(window.frame, placed)
+
+    window.setFrameOrigin(CGPoint(x: start.x + 50, y: start.y))
     area.mouseUp(with: try click(.leftMouseUp))
     XCTAssertEqual(window.frame, placed)
   }

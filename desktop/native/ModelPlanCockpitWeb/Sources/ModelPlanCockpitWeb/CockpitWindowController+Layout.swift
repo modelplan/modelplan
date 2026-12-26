@@ -43,7 +43,6 @@ extension CockpitWindowController {
   /// The open TE Deck goes to its place on the app's target display, at once: attached until a record or a pulled Glance
   /// says otherwise.
   private func takePlace(userInitiated: Bool) {
-    dragRegion?.clearPutBack()
     shellSession.detached = false
     prepareOpenPlacement()
     applyLayout()
@@ -52,6 +51,7 @@ extension CockpitWindowController {
     syncPassThrough()
     onShellChanged?()
     onPresenceChanged?(userInitiated)
+    if let window { dragRegion?.movePutBack(to: window.frame) }
   }
   /// P2-50 rule 7: Put back clears the record of the display the panel is on.
   func forgetPlace(_ frame: CGRect) {
