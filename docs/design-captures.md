@@ -43,8 +43,8 @@ successful capture, these are missing:
 
 ## Choosing scenarios
 
-The capture scenario of a new surface lands first, as its own small pull request. The job takes the registry and the
-harness files from `main`, so a scenario that a pull request adds cannot be captured before it is merged.
+A change of a surface that no scenario shows brings its own scenario in the same pull request and declares it. When a
+pull request changes the registry or a harness file, the job takes both from its head; otherwise from `main`.
 
 Add one line to the PR body:
 
@@ -66,17 +66,16 @@ registered ids. An empty line fails too.
 | `2487-te-deck` | the TE Deck with data: Quota overview and single, Usage, Where, Models and the keyboard help | same |
 | `2083-te-deck-light` | the TE Deck (Quota overview) with the experimental light that follows it switched on and the Deck a full display away from its opening place: `deck-light-far-left-*`, `deck-light-far-right-*`, `deck-light-low-*`; silver and black, en, 1x. The harness puts the menu-bar icon at the other side for each side. Only for a PR that contains #2083; without it the light never moves and the scenario fails | same |
 | `2487-te-deck-waiting` | the TE Deck Usage, Where and Models pages while Codex waits for consent. Only for a PR that contains #2416, which makes the keys of the app's Deck open the disclosure | same |
-| `2400-te-quota-glance` | tools that give local token counts only: TE Quota for all and for one subscription, and the quota on Glance from the same data; silver and black, en and zh-CN, 1x. Only for a PR that contains #2400, which adds these counts to the wire | same |
+| `2400-te-quota-counts` | tools that give local token counts only: TE Quota for all and for one subscription; silver and black, en and zh-CN, 1x. Only for a PR that contains #2400, which adds these counts to the wire | same |
 | `2400-te-local-counts` | the same data on TE Usage and Where (a history notice beside the one about local counts), then Models with Qwen counts and no subscription. Only for a PR that contains #2400 | same |
 | `2400-te-mixed-counts` | five subscriptions, one with ledger usage and the rest with local counts only: TE Quota, Usage with the note that local counts are not in the total, and Where with a full session list. Only for a PR that contains #2400 | same |
-| `2981-te-glance-material` | the app's Glance with data, its plate drawn by the Deck material: silver and black, en and zh-CN. `*-2x.png` is the app's body plate asked for at 2x with the page's keys and words drawn over it at 2x; `*-display.png` is the window as the 1x display composes it. The scenario fails with the renderer's error where the material cannot be drawn; it never shows the fallback plate | none |
 | `2365-te-glance-fallback-plate` | the Glance body plate without the Deck material and the two function-key places enlarged 8 times, silver and black, 1x. The key places are read from the app's drawing code | none |
 | `2776-te-widget-lamp` | the TE widget's top lamp off, unread and with the Deck open: silver and black, 1x and 3x. Only for a PR that contains #2776, which adds the unread state | none |
 | `2794-te-widget-float` | the TE widget on the right edge, and released away from every edge: silver and black, the whole display at 1x and the widget at 2x, with the words of the Settings position line in `position-line.txt`. Only for a PR that contains #2794; without it the widget returns to an edge and the scenario fails | none |
-| `2404-te-settings-pages` | the PR's own `TEGeneralSectionTests/testCaptureGeneralWhenRequested`: General in zh-CN and English with its control states, and Appearance, Quota Bar, Models and Data & Privacy in zh-CN; silver and black; and the Subscriptions rows of paused tools (#3001) at the smallest window's pane width, English and zh-CN, light and dark, with the maker marks and the locked state of an unverified row (`subscriptions-paused-{en,zh}-{light,dark}.png`, the rows view in a plain window), and the same view with the answers to a press of Retry (#3344, `subscriptions-retry-{en,zh}-{light,dark}.png`); and the Deck's subscription manager with an answer on two signed-out rows, the native window around the page, which the test builds itself, English and zh-CN, silver and black, 2x (#3344, `subscriptions-manager-retry-{en,zh}-{silver,black}.png`). Only for a PR that contains #2404 | none |
+| `2404-te-settings-pages` | the PR's own `TEGeneralSectionTests/testCaptureGeneralWhenRequested`: General in zh-CN and English with its control states, and Appearance, Quota Bar, Models and Data & Privacy in zh-CN; silver and black; and the Subscriptions rows of paused tools (#3001) as the new window draws them at its one column width, English and zh-CN, silver and black, with the maker marks and the locked state of an unverified row (`subscriptions-paused-{en,zh}-{silver,black}.png`), and the same rows with the answers to a press of Retry (#3344, `subscriptions-retry-{en,zh}-{silver,black}.png`); and the Deck's subscription manager with an answer on two signed-out rows, the native window around the page, which the test builds itself, English and zh-CN, silver and black, 2x (#3344, `subscriptions-manager-retry-{en,zh}-{silver,black}.png`). Only for a PR that contains #2404 | none |
 | `2404-te-window-frames` | the PR's own `TEWindowFrameTests/testD831CaptureFourWindowFramesWhenRequested` (TE shell package): the window frame in silver and black under light and dark system appearance, and the pressed, keyboard-focus and disabled states. `frontmost.png` is added when the runner lets the window become key | none |
 | `2592-te-widget-timeout` | the TE widget after a ZCode quota timeout that follows a good read: S, M and L, silver and black, en and zh-CN, 2x | none |
-| `3151-te-settings-window` | the PR's own `SettingsWindowCaptureTests/testCaptureSettingsWindowWhenRequested`: the new Settings window, opened through the app, one picture per section, the notifications section in each permission state of the engine scenes, Subscriptions once with nine invented subscriptions, and once with the DeepSeek row and its open key field (silver, `settings-subs-deepseek-key-*`); silver and black, en and zh-CN, 2x. Each picture shows the whole page, also where a smaller display would scroll it. A head with #3274 adds `system-*`: every section as a build from source draws it, English, light and dark. Only for a PR that contains #3151 | none |
+| `3151-te-settings-window` | the PR's own `SettingsWindowCaptureTests/testCaptureSettingsWindowWhenRequested`: the new Settings window, opened through the app, one picture per section, the notifications section in each permission state of the engine scenes, Subscriptions once with nine invented subscriptions, and with the DeepSeek row: its open key field (`settings-subs-deepseek-key-*`), its never-detected reading path (`settings-subs-deepseek-paths-*`) and its row after Remove (`settings-subs-deepseek-removed-*`); silver and black, en and zh-CN, 2x. Each picture shows the whole page, also where a smaller display would scroll it. A head with #3274 adds `system-*`: every section as a build from source draws it, English, light and dark. Only for a PR that contains #3151 | none |
 | `3051-te-widget-states` | the TE widget and hover-card states with no other picture: the engine's return time under used-up and paid-use tiles, two plans of one provider, a kept reading, a confirmed peak, and the empty widget (none, reading, permission, cannot be read, no reading yet, paused, all hidden), each S, M and L; the hover card of readings, failures and the empty widget. Silver and black, en and zh-CN, 2x, with the shared state table's words in `states.json`. Only for a PR that contains #2864 | none |
 | `3048-te-card-slide` | the TE widget with its hover card beside it as it slides from the first cell to the second (whose card is taller): at rest, just after the change, halfway and at rest there; docked right, docked left and floating; silver and black, en and zh-CN, 2x, with both frames in `frames.json`. The card's shadow is not drawn. Only for a PR that contains #3142 | none |
 
@@ -104,8 +103,8 @@ verifier's last line, or the missing output. Scenarios after the failed one do n
 before it are uploaded as `design-captures-partial-pr-<pr>-<sha>`, which is not a complete capture. A job that never got a hosted
 runner has no such line; GitHub's own annotation says so, and a re-run is enough.
 
-A compile error in a harness file means `main`'s harness and the PR's code disagree: fix the harness on `main`, or
-merge `main` into the PR.
+A compile error in a harness file means the harness and the PR's code disagree: merge `main` into the PR, or fix the
+harness in the PR, which is then captured with its own.
 
 `lamps not settled after 10.0 s` comes from a `2487-*`, `2525-*` or `2400-*` Deck scenario. Before each image the harness compares the
 lamps of the page, of the native frame and of the hull on screen, and it saves no image while they differ. The message
@@ -119,9 +118,10 @@ it did, the app lost or did not present its last hull drawing: that is a fault t
   condition that starts it, line for line.
 - The declaration is read from the pull request through the API when the job runs, not from the PR's checkout. A new
   body takes effect on the next run (re-run the failed jobs, or dispatch the workflow with `pr` and `sha`).
-- The registry, the parser (`scripts/design-captures-plan.mjs`), the extra harness `.swift` files and the verifier are
-  taken from `main`. PR content never supplies them or any shell text; only validated registry ids reach
-  the job.
+- The parser (`scripts/design-captures-plan.mjs`) is taken from `main` and checks every value of the registry; no shell text
+  comes from it. The registry, the harness `.swift` files and the verifier are `main`'s too, unless the pull request changes
+  them: then they are its own, like the tests this job runs from it anyway, and the run says so. The design reviewer reads
+  that harness change with the pictures.
 - The subject is the verified full head SHA of the PR (the job fails if it is no longer the head when it starts). Each scenario writes
   to `design-captures/<id>/` in the artifact.
 
@@ -132,12 +132,9 @@ compositing, font and Retina judgments still need V1 (#2460).
 
 ## Adding a scenario
 
-The workflow reads the registry, the harness and the verifier from `main`, so a change cannot capture with a scenario
-that only its own branch has: the run ends in `Unknown design-capture scenario`. Land the harness first. Add the
-scenario in a PR of its own, merge it, and declare the id in the change's PR after that.
-
-Add an entry to the registry in that PR: `filter` (`Class/testName`), `harnessFiles` (`.swift` files under the
-integration tests or `desktop/native/tools/ci/`, copied from `main` into the subject's test target), `swiftFlags`
+Add an entry to the registry in the pull request that needs the picture, and declare its id there: `filter`
+(`Class/testName`), `harnessFiles` (`.swift` files under the integration tests or
+`desktop/native/tools/ci/`, copied into the subject's test target), `swiftFlags`
 (`-DNAME`), `npmBuild`, `outputs` (files that must be non-empty) and `verifier` (`null` or a `.py` under
 `desktop/native/tools/ci/`). `node --test scripts/tests/design-captures-plan.test.mjs` checks the shape.
 Add the id to the `surfaces` entry of each directory it shows, once any PR into `main` can run it.
