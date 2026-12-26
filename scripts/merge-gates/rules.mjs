@@ -1202,7 +1202,7 @@ function macPinPending(pr, files, items) {
 // The part of the gate that reads the PR body, labels and pin approvals against the changed files. evaluatePr and scripts/check-pr-body.mjs both call
 // it, so the local check and modelplan-gates cannot disagree. Returns {fail, fails, pending, advisory}: fail (the first of the port
 // gate, then D493) is what the gate stops on; fails lists every independent failure so the local checker can print them all; and
-// pending (unverified citations or Mac pin approval) is what the gate acts on; advisory lists what it only reports in "info:" (Reference outside the
+// pending (unverified citations, Mac pin approval or an unreadable decision follow-up) is what the gate acts on; advisory lists what it only reports in "info:" (Reference outside the
 // port gate, a Scenarios line it cannot read). files: the PR files with their patch; dataSync as evaluatePr.
 export function bodyVerdict(pr, files, { portRefs = null, dataSync = false, items = [], decisionEvidence } = {}) {
   const paths = prPaths(files);
@@ -1213,8 +1213,8 @@ export function bodyVerdict(pr, files, { portRefs = null, dataSync = false, item
   if (refNote) advisory.push(refNote);
   const scen = parseScenarios(pr.body ?? "");
   if (scen.malformed) advisory.push(scen.malformed);
-  const fails = [port?.fail, decision].filter(Boolean);
-  return { fail: fails[0] ?? null, fails, pending: macPinPending(pr, files, items) ?? port?.pending ?? null, advisory };
+  const fails = [port?.fail, decision?.fail].filter(Boolean);
+  return { fail: fails[0] ?? null, fails, pending: macPinPending(pr, files, items) ?? port?.pending ?? decision?.pending ?? null, advisory };
 }
 
 // ---- Trains ----

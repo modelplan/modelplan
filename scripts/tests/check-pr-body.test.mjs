@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { readDecisionEvidence } from "../merge-gates/decision-tests.mjs";
 import * as R from "../merge-gates/rules.mjs";
 import { changedFiles, checkBody, fixFor, prLabels } from "../check-pr-body.mjs";
 import { prBodyFile } from "../preflight.mjs";
@@ -62,6 +63,68 @@ test("#3355 both partial forms require evidence and the same authority as a full
   assert.equal(check(tests.replace(path, "scripts/kept.mjs"), title), 1);
   for (const line of [tests.replace("old page", " "), tests.replace("D13", "D12"), part, tests + ", left: #71", "~~~\n" + tests + "\n~~~"])
     assert.equal(check(line, title), 1);
+});
+
+test("#3355 unreadable issue evidence is pending until the next read succeeds", async () => {
+  const body = "Supersedes: D12 by D13 (part: old page), left: #71";
+  const files = [removedTest];
+  const issue = { number: 71, state: "open", milestone: { number: 4 } };
+  const check = async (get) => {
+    const decisionEvidence = await readDecisionEvidence(body, files, { get });
+    const local = checkBody(body, files, { decisionEvidence });
+    const result = gate(body, files, [], { decisionEvidence });
+    assert.deepEqual(local.errors, []);
+    return { local, result };
+  };
+  for (const get of [async () => { throw new Error("HTTP 503"); }, async () => JSON.parse("{"), async () => null]) {
+    const { local, result } = await check(get);
+    assert.match(local.pending[0]?.problem ?? "", /D493.*#71/);
+    assert.equal(result.state, R.PENDING);
+    assert.match(result.why, /D493.*#71/);
+  }
+  for (const invalid of [{ ...issue, state: "closed" }, { ...issue, milestone: null }]) {
+    const decisionEvidence = await readDecisionEvidence(body, files, { get: async () => invalid });
+    assert.equal(gate(body, files, [], { decisionEvidence }).state, R.FAILURE);
+  }
+  const { local, result } = await check(async () => issue);
+  assert.equal(local.pending.length, 0);
+  assert.doesNotMatch(result.why, /D493/);
+  const invalid = body.replace("D13", "#42");
+  const decisionEvidence = await readDecisionEvidence(invalid, files, { get: async () => JSON.parse("{") });
+  assert.equal(gate(invalid, files, [], { decisionEvidence }).state, R.FAILURE);
+  const other = { ...removedTest, patch: removedTest.patch.replace("D12", "D14") };
+  assert.equal(gate(body, [removedTest, other], [], { decisionEvidence }).state, R.FAILURE);
+});
+
+test("#3355 quoted examples in a test file cannot prove a surviving title", async () => {
+  const path = "scripts/tests/check-pr-body.test.mjs";
+  const body = "Supersedes: D12 by D13 (part: old page), tests: " + path;
+  const files = [removedTest];
+  const decisionEvidence = await readDecisionEvidence(body, files, { cwd: root, head: "HEAD" });
+  assert.ok(decisionEvidence.tests.get(path));
+  assert.equal(gate(body, files, [], { decisionEvidence }).state, R.FAILURE);
+  const title = 'test("D12 list", () => {});';
+  for (const example of ["const sample = '" + title + "';", "const sample = `\n" + title + "\n`;", "const sample = \"it('D12 list', fn)\";"]) {
+    decisionEvidence.tests.set(path, example);
+    assert.equal(checkBody(body, files, { decisionEvidence }).errors.length, 1, example);
+    decisionEvidence.tests.set(path, example + " " + title);
+    assert.equal(checkBody(body, files, { decisionEvidence }).errors.length, 0, example);
+  }
+  const go = "list_test.go";
+  decisionEvidence.tests.set(go, "// D12 list\nfunc helper() {}");
+  assert.equal(checkBody(body.replace(path, go), files, { decisionEvidence }).errors.length, 1);
+  for (const [file, text] of [
+    ["tests/list.spec.ts", 'test.skip(`D12 list`, fn);'],
+    ["list_test.go", 'func TestD12List(t *testing.T) {}'],
+    ["list_test.go", 't.Run("D12 list", fn)'],
+    ["list_test.go", '// D12 list\nfunc TestList(t *testing.T) {}'],
+    ["ListTests.swift", 'func testD12List() {}'],
+  ]) {
+    decisionEvidence.tests.set(file, text);
+    assert.equal(checkBody(body.replace(path, file), files, { decisionEvidence }).errors.length, 0, file);
+    decisionEvidence.tests.set(file, 'const sample = `\n' + text + '\n`;');
+    assert.equal(checkBody(body.replace(path, file), files, { decisionEvidence }).errors.length, 1, file);
+  }
 });
 
 // [name, body, files, labels, whether the gate must fail it, text of the fix]
@@ -221,6 +284,8 @@ const repo = () => {
 const serve = (status) => new Promise((ok) => {
   const s = createServer((req, res) => {
     res.statusCode = status;
+    if (req.url === "/issues/72") { res.statusCode = 503; return res.end("{}"); }
+    if (req.url === "/issues/73") return res.end("{");
     if (req.url === "/issues/71") return res.end(JSON.stringify({ number: 71, state: "open", milestone: { number: 4 } }));
     res.end(status === 200 ? SOURCE_JSON : "{}");
   });
@@ -249,7 +314,13 @@ test("CLI: exact fix for a bad body, exit 0 for a good one, verified citations, 
     assert.equal(kept.status, 0, kept.err);
     const left = partial.replace("tests: " + path, "left: #71");
     assert.equal((await go(left)).status, 0);
-    assert.equal((await run(dir, ["--body-file", body, "--base", "main", "--offline"], {})).status, 1);
+    for (const number of [72, 73]) {
+      const unreadable = await go(left.replace("#71", "#" + number));
+      assert.equal(unreadable.status, 3, unreadable.err);
+      assert.match(unreadable.err, /UNVERIFIED.*D493/);
+    }
+    writeFileSync(body, left);
+    assert.equal((await run(dir, ["--body-file", body, "--base", "main", "--offline"], {})).status, 3);
     const good = await go(`${GOOD}\nSupersedes: D12 by D13`);
     assert.equal(good.status, 0, good.out + good.err);
     assert.match(good.out, /PR body check: ok/);

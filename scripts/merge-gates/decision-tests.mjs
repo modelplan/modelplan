@@ -136,9 +136,9 @@ const partialLines = (body) => supersedesLines(visible(body)).filter((line) => l
 
 // A surviving test can be outside the diff. Read only regular files from the exact head tree.
 export async function readDecisionEvidence(body, files, { cwd, head, get }) {
-  const tests = new Map(), issues = new Map();
+  const tests = new Map(), issues = new Map(), unreadable = new Set();
   const partial = partialLines(body);
-  if (!partial.length) return { tests, issues };
+  if (!partial.length) return { tests, issues, unreadable };
   const removed = new Set(testLineChanges(files).removed.map(({ id }) => id));
   for (const { old, path, left } of partial) {
     if (!removed.has(old)) continue;
@@ -148,15 +148,33 @@ export async function readDecisionEvidence(body, files, { cwd, head, get }) {
       if (blob && entry === blob[0] + path + "\0") tests.set(path, git(cwd, ["cat-file", "blob", blob[1]], { allowFail: true }));
     }
     const number = Number(left);
-    if (left && get && !issues.has(number) && Number.isSafeInteger(number)) {
-      try { issues.set(number, await get("/issues/" + left)); }
-      catch (e) {
-        if (e instanceof RateLimitError) throw e;
-        issues.set(number, null);
-      }
+    if (left && !issues.has(number) && !unreadable.has(number) && Number.isSafeInteger(number)) {
+      // A confirmed closed issue or missing milestone is a failure. An unreadable response needs a fresh read.
+      let issue;
+      try { issue = await get?.("/issues/" + left); }
+      catch (e) { if (e instanceof RateLimitError) throw e; }
+      const readable = Number.isSafeInteger(issue?.number) && ["open", "closed"].includes(issue.state)
+        && (issue.state === "closed" || issue.milestone === null || Number.isSafeInteger(issue.milestone?.number));
+      if (readable) issues.set(number, issue);
+      else unreadable.add(number);
     }
   }
-  return { tests, issues };
+  return { tests, issues, unreadable };
+}
+
+// Scan the whole blob so a quoted example can span lines. At a call, consume its title
+// before the string token. Elsewhere consume strings and comments as a unit.
+const SKIP_TEXT = /\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|(?![\s\S]))|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`/;
+function survivingTitle(path, text, id) {
+  const go = path.endsWith(".go"), swift = path.endsWith(".swift");
+  // A Go title comment belongs to the test immediately below it.
+  const declarations = go ? [GO_RUN, GO_FUNC, /^\s*\/\/\s*D\d+\b[^\n]*\n[ \t]*func\s+Test\w*/] : swift ? [SWIFT_FUNC] : [JS_TEST];
+  const tokens = new RegExp(declarations.map((re) => re.source).join("|") + "|(?<skip>" + SKIP_TEXT.source + ")", "gm");
+  for (const match of text.matchAll(tokens)) {
+    if (match.groups.skip) continue;
+    if (match[0].split("\n").some((line) => testTitle(path, line)?.ids.includes(id))) return true;
+  }
+  return false;
 }
 
 function provesPart({ old, path, left }, evidence) {
@@ -166,20 +184,19 @@ function provesPart({ old, path, left }, evidence) {
   }
   const text = evidence?.tests.get(path);
   if (!isTestFile(path) || !text || text.includes("\0")) return false;
-  let inside = false;
-  for (const raw of text.split("\n")) {
-    const line = withoutBlockComments(raw, inside);
-    inside = line.inside;
-    if (testTitle(path, line.text)?.ids.includes(old)) return true;
-  }
-  return false;
+  return survivingTitle(path, text, old);
 }
 
-export function parseSupersedes(body, repo = REPO, evidence) {
+export function parseSupersedes(body, repo = REPO, evidence, pending = new Map()) {
   const holds = decisionIssue(body, repo);
   const valid = ({ old, by }) => by[0] === "#" ? holds(Number(by.slice(1))) : old !== by;
   const full = supersedesLines(body).filter((line) => !line.part && valid(line));
-  const partial = partialLines(body).filter((line) => valid(line) && provesPart(line, evidence));
+  const partial = partialLines(body).filter((line) => {
+    if (!valid(line)) return false;
+    const number = Number(line.left);
+    if (evidence?.unreadable?.has(number)) pending.set(line.old, number);
+    return provesPart(line, evidence);
+  });
   return new Set([...full, ...partial].map(({ old }) => old));
 }
 
@@ -197,11 +214,12 @@ export function parseDecisions(body) {
 
 const short = (s, max) => (s.length > max ? s.slice(0, max - 1) + "…" : s);
 
-// null, or why the PR falls short (offending test and decision first, so the 140-character description keeps them).
+// A definite failure takes precedence over an unreadable follow-up for a different decision.
 export function decisionTestProblem(pr, files, evidence) {
   const { removed, added } = testLineChanges(files);
-  const superseded = parseSupersedes(pr.body, pr.base?.repo?.full_name ?? REPO, evidence);
-  const gone = removed.filter((r) => !superseded.has(r.id));
+  const pending = new Map();
+  const superseded = parseSupersedes(pr.body, pr.base?.repo?.full_name ?? REPO, evidence, pending);
+  const gone = removed.filter((r) => !superseded.has(r.id) && !pending.has(r.id));
   if (gone.length) {
     const r = gone[0];
     const holds = decisionIssue(pr.body, pr.base?.repo?.full_name ?? REPO);
@@ -213,11 +231,13 @@ export function decisionTestProblem(pr, files, evidence) {
     const file = short(r.path.split("/").pop(), Math.max(1, room - 16));
     const tail = ` in ${file}${count}; ${hint}`;
     // A status is cut at 140 characters (139 and an ellipsis): the test's words give way, so that the hint stays whole.
-    return head + short(r.line, Math.max(16, Math.min(48, room - file.length))) + tail;
+    return { fail: head + short(r.line, Math.max(16, Math.min(48, room - file.length))) + tail };
   }
   const { claimed } = parseDecisions(pr.body);
   const have = new Set(added.map((a) => a.id));
   const lacking = claimed.filter((id) => !have.has(id));
-  if (lacking.length) return `${DECISION_TESTS_RULE}: Decisions claims ${lacking.join(", ")} but no added test title names it (or mark (no-build))`;
+  if (lacking.length) return { fail: `${DECISION_TESTS_RULE}: Decisions claims ${lacking.join(", ")} but no added test title names it (or mark (no-build))` };
+  const waiting = removed.find(({ id }) => !superseded.has(id) && pending.has(id));
+  if (waiting) return { pending: `${DECISION_TESTS_RULE}: ${waiting.id} left: #${pending.get(waiting.id)} unreadable; retry issue check` };
   return null;
 }

@@ -41,6 +41,7 @@ export const FIXES = [
   [/mac-pin-allowed/, "Ask the coordinator to admit each new ref to the Mac runner group, post a comment starting with MAC-PIN-ALLOWED: <full workflow SHA> for each new ref, and apply the mac-pin-allowed label."],
   [/reference citations not verified/, "The gate could not resolve the citations (GitHub unreachable?). Re-run with --online and a GITHUB_TOKEN."],
   [/Scenarios line must be/, "Write 'Scenarios: none' or spec scenario IDs such as 'Scenarios: G3-12, S1-04' (letters, a dash, two or three digits); a free-text note goes in brackets after an ID."],
+  [/D493: .* left: .* unreadable/, "Retry online when GitHub can return the issue and its milestone."],
   [/D493: .* test removed\/retitled/, `Add 'Supersedes: D<n> by D<m>' (a numbered decision) or 'Supersedes: D<n> by #<issue>' (the issue that holds the new decision) to the body for the removed decision test, or put the test title back. ${ISSUE_FORM} For a partial change use 'Supersedes: D<n> by D<m> (part: <what ends>), tests: <path>' or 'Supersedes: D<n> by #<issue> (part: <what ends>), left: #<issue>'. Either successor works with either ending. The test title at HEAD must name D<n>. The issue after left must be open and in a milestone.`],
   [/D493: Decisions claims/, "Add a test whose title names the decision (D<n> as a delimited token), or mark it 'D<n> (no-build)' on the Decisions: line."],
 ];

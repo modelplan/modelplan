@@ -590,6 +590,8 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
     if (sync.mirror.state !== SUCCESS) invalidateEvidence?.();
   }
   const decisionEvidence = await readDecisionEvidence(pr.body, files, { cwd, head, get: (path) => gh.get(path) });
+  // An incomplete answer must be read again even inside the event reuse window.
+  if (decisionEvidence.unreadable.size) invalidateEvidence?.();
   let result = evaluatePr({ decisionEvidence, designMode, filesComplete: Number.isSafeInteger(pr.changed_files) && files.length === pr.changed_files, codex, claudeWait: claudeSelected(env.AUTO_REVIEW_PROVIDER) ? claudeWait(comments, head) : null, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge: (oldSha, newSha) => explicitCarry(oldSha, newSha).ok, reviews, macBuild, proveMainMerges: trackProof(proveMainMerges), conf, members, tiers, sync, glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null, admission });
   if (carryUnreadable) {
     invalidateEvidence?.();
