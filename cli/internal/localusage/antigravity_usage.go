@@ -304,10 +304,11 @@ type agTimedUsage struct {
 	usage agUsage
 }
 
-func (u agUsage) timedCounts(ts int64) agTimedUsage {
+// counts drops the model and the ids: a mirror is known by its counters.
+func (u agUsage) counts() agUsage {
 	u.modelID = 0
 	u.messageID, u.responseID, u.providerMessageID = "", "", ""
-	return agTimedUsage{ts, u}
+	return u
 }
 
 func (u agUsage) tokenBearing() bool {
@@ -331,14 +332,6 @@ func (u agUsage) identityKeys() []string {
 		out = append(out, "message:"+u.messageID)
 	}
 	return out
-}
-
-// A step may omit the model enum recorded on its generation.
-func (u agUsage) mirrorsGeneration(g agUsage) bool {
-	if u.modelID == 0 {
-		u.modelID = g.modelID
-	}
-	return u.isMirrorOf(g)
 }
 
 func (u agUsage) isMirrorOf(primary agUsage) bool {
@@ -1253,7 +1246,7 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 				}
 			}
 			if len(g.stepIdx) == 0 && g.ts > 0 && g.hasUsage() {
-				key := g.usage.timedCounts(g.ts)
+				key := agTimedUsage{g.ts, g.usage.counts()}
 				unlinked[key] = append(unlinked[key], g)
 			}
 		}
@@ -1268,13 +1261,9 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 				continue
 			}
 			if mirror == nil && s.usage != nil && s.ts > 0 {
-				key := s.usage.timedCounts(s.ts)
-				for j, candidate := range unlinked[key] {
-					if s.usage.mirrorsGeneration(*candidate.usage) {
-						mirror = candidate
-						unlinked[key] = slices.Delete(unlinked[key], j, j+1)
-						break
-					}
+				key := agTimedUsage{s.ts, s.usage.counts()}
+				if same := unlinked[key]; len(same) > 0 {
+					mirror, unlinked[key] = same[0], same[1:]
 				}
 			}
 		}
@@ -1298,7 +1287,7 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 			}
 		}
 		for n, r := range s.retries {
-			if mirror != nil && n < len(mirror.retries) && r.mirrorsGeneration(mirror.retries[n]) {
+			if mirror != nil && n < len(mirror.retries) && r.counts() == mirror.retries[n].counts() {
 				continue
 			}
 			c.fallback = agRetryIdentity("step", session, idx, n)
