@@ -36,15 +36,13 @@ const fields = `id number state isDraft baseRefName headRefOid isCrossRepository
   ${HEAD_ROLLUP}
   timelineItems(last: 20, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { ${REMOVAL_FIELDS} }
   ${RELEASE_FIELDS}`;
-export const LIST = `query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {
-  pullRequests(states: OPEN, baseRefName: "main", first: 25, after: $after) { pageInfo { hasNextPage endCursor } nodes { ${fields} } } } }`;
 export const ONE = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {
   pullRequest(number: $number) { ${fields} } } }`;
 const ROLLUP_PAGE = `query($owner: String!, $name: String!, $head: GitObjectID!, $after: String!) {
   repository(owner: $owner, name: $name) { object(oid: $head) { ... on Commit { oid
     statusCheckRollup { contexts(first: 100, after: $after) { ${ROLLUP_PAGE_INFO} ${ROLLUP_NODES} } }
   } } } }`;
-export async function completeRollup(gh, vars, head, first, beforePage) {
+export async function completeRollup(gh, vars, head, first) {
   const nodes = [];
   const seen = new Set();
   for (let page = first; ;) {
@@ -54,7 +52,6 @@ export async function completeRollup(gh, vars, head, first, beforePage) {
     const after = page.pageInfo.endCursor;
     if (typeof after !== "string" || !after || seen.has(after)) throw new Error("incomplete status rollup");
     seen.add(after);
-    await beforePage?.();
     const data = await gh.graphql(ROLLUP_PAGE, { ...vars, head, after });
     const commit = data.repository?.object;
     if (commit?.oid !== head) throw new Error("incomplete status rollup");

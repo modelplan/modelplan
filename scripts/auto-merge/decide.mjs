@@ -22,7 +22,7 @@ export const SWITCH = "AUTO_MERGE_ON_APPROVAL";
 export const STACK_SWITCH = "AUTO_MERGE_STACKS";
 export const HOLD_LABEL = "hold";
 export const OVERLAP_LABEL = "overlap";
-// Every label whose presence alone keeps a PR from landing (hold here, overlap in shadow.mjs's admission). Removing one
+// Every label whose presence alone keeps a PR from landing (hold here, overlap in admission.mjs). Removing one
 // can clear the last blocker, so it wakes the lander; merge-gates-probe.yml's job condition names the same labels.
 export const LANDING_BLOCKERS = Object.freeze([HOLD_LABEL, OVERLAP_LABEL]);
 // Failed checks and manual removals hold a head until a new head or a dispatch with force. The one exception (#2724) is a
@@ -184,7 +184,7 @@ export function releaseFrozen(raw) {
   return !['', 'off', 'false'].includes(String(raw ?? ''));
 }
 
-// Whose PR may be submitted as the owner. mirrorHead (#3183, shadow.mjs admittedMirrorHead): the exact head at which the merge
+// Whose PR may be submitted as the owner. mirrorHead (#3183, admission.mjs admittedMirrorHead): the exact head at which the merge
 // gate's own data-sync admission holds, read live; it says nothing about any other head.
 export const ownPr = (pr) => pr.author?.login === TRUSTED.login && Number(pr.author?.databaseId) === TRUSTED.id;
 export const trustedPr = (pr, { repo, mirrorHead }) => !pr.isCrossRepository && pr.headRepository?.nameWithOwner === repo

@@ -11,7 +11,7 @@ Decided questions are not re-derived. Read the index in [docs/adr/README.md](doc
 
 One pull request per independently verifiable change: ready issues that share an implementation and an acceptance test go into one pull request; a shared file alone is no reason; work stays apart when it has a real prerequisite, its own acceptance or rollback, or needs another approval.
 
-Dependencies between issues are GitHub issue dependencies ("blocked by"), with sub-issues for breakdown. A stack of pull requests uses the real PR base. Do not record a dependency as a line in an issue or PR body: no workflow reads it.
+Dependencies between issues are GitHub issue dependencies ("blocked by"), with sub-issues for breakdown. A stack of pull requests uses the real PR base; no workflow reads a dependency written as a line in an issue or PR body.
 
 Every pull request names its issue or issues, from the first draft push: `Closes #<n>` when it finishes one, `Part of #<n>, left: ...` when it does not; an issue it only mentions with `Refs #<n>`. Each named issue is open, sits in an open milestone other than "Later", has a "Done when" with text and no open blocker. `checks` asks this on every pull request event and again in the merge queue. Before you start, ask it yourself: `GITHUB_TOKEN=... node scripts/approved-target.mjs --issue <n>` (#3052).
 
@@ -26,11 +26,11 @@ Public clients render published verdicts. Method explanations and source weights
 
 ## Implementation and verification
 
-Before every push, commit your work and run `node scripts/preflight.mjs` (D481). It runs, one at a time, only the cheap checks relevant to your diff against `origin/main` (source policy, changelog fragments, the whole cockpit unit suite when `desktop/`, `schema/` or `testdata/` changed, related script tests, Go vet/test when Go is installed, and, when their inputs change, the provider literal inventory, the native test partition check, the workflow policy tests and the label rules; a missing local tool is a recorded skip) and refuses to run with uncommitted changes. On success it writes `preflight/<HEAD sha>.ok` under `git rev-parse --git-common-dir`; a push guard requires that stamp, so a new commit needs a new run. Swift is not checked on Linux. TE visual PRs can add the opt-in `--te-proto-diff` step (prototype vs build report, [desktop/cockpit/README.md](desktop/cockpit/README.md)).
+`node scripts/preflight.mjs` (D481) is the quick local look before a push; commit your work first. It runs, one at a time, only the cheap checks relevant to your diff against `origin/main` (source policy, changelog fragments, the whole cockpit unit suite when `desktop/`, `schema/` or `testdata/` changed, related script tests, Go vet/test when Go is installed, and, when their inputs change, the provider literal inventory, the native test partition check, the workflow policy tests and the label rules; a missing local tool is a recorded skip) and refuses to run with uncommitted changes. Swift is not checked on Linux. TE visual PRs can add the opt-in `--te-proto-diff` step (prototype vs build report, [desktop/cockpit/README.md](desktop/cockpit/README.md)).
 
 A draft gets native pictures from the label `pictures`: the author of a change that draws something native sets it in their last turn, once no conflict is left ([docs/design-captures.md](docs/design-captures.md#pictures-of-a-draft)).
 
-When window behaviour changes, the affected test classes run at the head of the pull request with the existing `desktop.yml` dispatch before `hold` comes off, and the run shows that they really ran. An assertion about words or rules only moves to a test that runs without a Mac.
+An assertion about words or rules only moves to a test that runs without a Mac.
 
 A pull request that changes nothing under `scripts/`, `.github/`, `desktop/native/tools/ci/` or `desktop/native/verification/` leaves out the self-test steps of `repo-checks.yml` that ask for `process-tests` (#3368). In a test file of such a step, write a test that reads product files as `product.test(…)`, so it still runs.
 
