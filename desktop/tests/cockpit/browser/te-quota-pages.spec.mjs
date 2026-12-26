@@ -197,22 +197,26 @@ test('#2712 single Quota shows the visible rows only when the list scrolls', asy
   account.plan.name.en = 'Extended subscription plan for a very long account name';
   await receive('display', { data });
   await expect(list.locator('[role=row]')).toHaveCount(5);
-  await expect(position).toHaveText('1–4 / 5');
+  await expect(position).toHaveText(/^Extended .*…\s1–4 \/ 5$/);
   await expect(position).toBeVisible();
   expect(await position.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   const [header, range] = await Promise.all([title.boundingBox(), position.boundingBox()]);
   expect(range.x + range.width).toBeCloseTo(header.x + header.width, 0);
-  const plan = title.locator('small[title]');
-  await expect(plan).toHaveText(account.plan.name.en);
-  expect(await plan.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+  await expect(position).toHaveAttribute('title', account.plan.name.en);
+  // WebKit can report a negative offset during rubber-band scrolling.
+  await list.evaluate(node => {
+    Object.defineProperty(node, 'scrollTop', { value: -node.firstElementChild.offsetHeight, configurable: true });
+    node.dispatchEvent(new Event('scroll'));
+    delete node.scrollTop;
+  });
+  await expect(position).toHaveText(/^Extended .*…\s1–4 \/ 5$/);
   await list.evaluate(node => { node.scrollTop = node.scrollHeight; });
-  await expect(position).toHaveText('2–5 / 5');
+  await expect(position).toHaveText(/^Extended .*…\s2–5 \/ 5$/);
   account.plan.name.en = 'Short plan';
   await receive('display', { data });
-  await expect(plan).toHaveText('Short plan');
-  await expect(position).toHaveText('2–5 / 5');
+  await expect(position).toHaveText('Short plan 2–5 / 5');
   await list.evaluate(node => { node.scrollTop = 0; });
-  await expect(position).toHaveText('1–4 / 5');
+  await expect(position).toHaveText('Short plan 1–4 / 5');
 });
 
 // #3113: the picture of the plan's daily window kept in its column, with the model's daily window under Usage.

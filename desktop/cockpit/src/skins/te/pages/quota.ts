@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { nameHTML } from '../label.js';
+import { fitName, nameHTML } from '../label.js';
 import { cardFacts } from '../../../calendar-data.js';
 import { dayOffset } from '../../../calendar-time.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
@@ -469,22 +469,32 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
   return quotaRows(c, selected, visible, now, currentDay, countedAt).top;
 }
 
-function quotaPosition(c: TE, total: number) {
+function quotaPosition(c: TE, total: number, label: string, reading: boolean) {
+  const range = (first: number) => `${first}–${first + rowsInView - 1} / ${total}`;
+  // Keep the plan and range together as one right-aligned title, outside the column headings.
+  const suffix = (first: number) => (label ? ' ' : '') + range(first);
   // The screen restores scrollTop synchronously after replacing the title and list.
   queueMicrotask(() => {
     const list = c.top.querySelector<HTMLElement>('[data-role=quota-home-window-scroll]');
     const position = c.top.querySelector<HTMLElement>('[data-role=te-quota-position]');
     if (!list || !position || list.onscroll) return;
+    const last = total - rowsInView + 1;
+    const widest = suffix(last);
+    const fitted = fitName(label, widest, text => {
+      position.textContent = text;
+      return position.scrollWidth <= position.clientWidth;
+    });
+    const prefix = fitted.slice(0, -widest.length);
     const update = () => {
       const height = list.querySelector<HTMLElement>('[role=row]')?.offsetHeight;
       if (!height) return;
-      const first = Math.min(total - rowsInView + 1, Math.round(list.scrollTop / height) + 1);
-      position.textContent = `${first}–${first + rowsInView - 1} / ${total}`;
+      const first = Math.max(1, Math.min(last, Math.round(list.scrollTop / height) + 1));
+      position.textContent = prefix + suffix(first);
     };
     list.onscroll = update;
     update();
   });
-  return `<small data-role="te-quota-position">1–${rowsInView} / ${total}</small>`;
+  return `<small class="te-home-plan" data-role="te-quota-position" title="${html(label)}"${reading ? ' role="status"' : ''}>${html(label + suffix(1))}</small>`;
 }
 
 export function createQuotaPage(): TEPage {
@@ -494,19 +504,19 @@ export function createQuotaPage(): TEPage {
       const selected = !c.glance ? v.selected : undefined;
       const one = c.glance ? glanceSingle(v.rows) : selected;
       const plan = one ? observe(c, one, v.now) || (one.account?.plan.name ? c.local(one.account.plan.name) : '') : '';
-      const reading = selected && c.readingIndicator ?
-        `<small class="te-home-plan" role="status">${teEdgeWords[c.appearance.locale].busy}</small>` : '';
+      const reading = !!(selected && c.readingIndicator);
+      const label = reading ? teEdgeWords[c.appearance.locale].busy : plan;
       const counted = countedDay(v.model?.data.calculatedOn);
       const rows = () => quotaRows(c, v.selected, v.visible, v.now, sameLocalDay(new Date(v.now), new Date(counted)), counted);
       const detail = selected && c.screenPage === 0 ? rows() : undefined;
       const total = detail?.total ?? 0;
-      const label = reading || (plan ? nameHTML(plan, 'small', total > rowsInView ? '' : 'te-home-plan') : '');
       return {
         labels: c.glance ? v.rows.length > 0 && !one && !v.firstRun && !v.focusedTool ? glanceLabels(c, v.visible) : '' : v.rows.length > 0 && !v.selected && !v.firstRun && !v.focusedTool ?
           `<div class="te-column-labels te-quota-home-labels"><span></span><small>${columnRead(v.visible, 0, columnCells) ? c.text('fiveHours') : ''}</small><small>${teLongColumn[v.appearance.locale][longColumn(v.visible, columnCells)]}</small>
             <small data-role="quota-home-usage-header">${tePageNames[v.appearance.locale][1]} · ${teRangeNames[v.appearance.locale][c.tapeHome ?? v.range]}</small></div>` : '',
-        header: total > rowsInView ? () => `<span class="te-where-title-markers te-home-plan">${label}${quotaPosition(c, total)}</span>` :
-          label ? () => label : undefined,
+        header: total > rowsInView ? () => quotaPosition(c, total, label, reading) :
+          reading ? () => `<small class="te-home-plan" role="status">${html(label)}</small>` :
+          plan ? () => nameHTML(plan, 'small', 'te-home-plan') : undefined,
         get top() { return (detail ?? rows()).top; },
         get lower() { return conclusions(c, v.selected, [...v.visible], v.now, v.firstRun); },
       };
