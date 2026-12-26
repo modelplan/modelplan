@@ -44,8 +44,11 @@ private actor JourneyCredentialAgent: CredentialAgent {
         let refusedFirst: Bool
         /// An optional journey requires its named surfaces as well as those showing the first reading.
         let requiredSurfaces: [JourneySurface]
-        /// The language-server reply lists one quota per model and no plan-wide window.
-        var perModelOnly: Bool { id == "antigravity-language-server" }
+        /// The language-server and Gemini replies list quotas per model and no plan-wide window (#3206).
+        var perModelOnly: Bool { id == "antigravity-language-server" || id == "gemini-saved-login" }
+        /// The engine's name for such a quota. Its Gemini reader marks no model as unreviewed (G8), so that quota
+        /// keeps the name of an unnamed limit.
+        var modelName: String { id == "gemini-saved-login" ? "Other limit" : "Other model" }
     }
 
     /// What a reading must show. A case with one quota window names its number; a case with several names
@@ -289,11 +292,10 @@ private actor JourneyCredentialAgent: CredentialAgent {
             if route.id == "zai-claude-code-settings-key" {
                 // As in the Go journey: the grant selects the environment key. The settings file is a choice of
                 // its own, made with `connect --profile`, which the app server reads when it starts again.
-                await application.composition.stop()
-                application.composition.dock.close()
+                await quit(application, surfaces)
                 try await runCLI(["connect", route.tool, "--profile", "claude-code"], input: "y\n",
                                  launcher: launcher, environment: environment)
-                application = try await launch(root: root, launcher: launcher, environment: environment, agent: agent)
+                (application, surfaces) = try await launch(root: root, launcher: launcher, environment: environment, agent: agent)
                 controller = application.scopeConsentEntry.controller
                 try await wait(route, "permission kept with the settings profile", in: application) {
                     controller.canMutate && controller.facts?.scopes.first { $0.scope == route.scope }?.state == .allowed
@@ -377,7 +379,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
         let stage = answer == 0 ? "first reading" : route.steps[answer - 1].answer + " (" + route.steps[answer - 1].state + ")"
         var passed: [JourneySurface] = []
         let expected = JourneyFigures(byRole: quota.byRole ?? quota.percent.map { ["": $0] } ?? [:], reading: reading,
-                                      perModel: route.perModelOnly)
+                                      perModel: route.perModelOnly, modelName: route.modelName)
         for surface in wanted {
             let end = ContinuousClock.now + .seconds(20)
             var problem: String?, drawn: JourneyDrawing?
@@ -536,8 +538,8 @@ private actor JourneyCredentialAgent: CredentialAgent {
         if route.noAccount { XCTAssertNil(shown.member.subscriptionRef, name + " must name no account") }
         XCTAssertEqual(application.composition.accountMembers.members.filter { $0.rowID == route.tool }.count, 1, name)
         let conclusion = shown.card.rows.first { $0.id == "te.conclusion" }?.value ?? ""
-        // The language-server reply lists one quota per model and no plan-wide window. The card's headline then speaks
-        // of the model with the least share left, under the name the engine gives it (#3206).
+        // A reply with one quota per model and no plan-wide window: the card's headline speaks of the model with the
+        // least share left, under the name the engine gives it (#3206).
         let perModelOnly = route.perModelOnly
         var leastName = "", leastLeft = 0
         if perModelOnly {
