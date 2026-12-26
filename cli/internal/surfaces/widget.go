@@ -365,6 +365,10 @@ func (b *builder) card(m member) *wire.SurfaceCard {
 				line.Detail, line.Pace, line.PaceBasis = rows.Text{}, rows.Text{}, rows.Text{}
 				line.Mark = wire.SurfaceMarkNone
 				line.Bar.Needle = nil
+			} else if m.display(w).State == rows.QuotaStateStale {
+				// One window can be kept while the one shown is current. The account's last read is not this window's.
+				line.Detail, line.Pace, line.PaceBasis = rows.Text{}, rows.Text{}, rows.Text{}
+				line.Bar.Needle, line.Tooltip = nil, nil
 			}
 			c.Windows = append(c.Windows, line)
 		}

@@ -563,6 +563,41 @@ func TestHeldWindowRetainsItsOwnFreshness(t *testing.T) {
 	}
 }
 
+func TestTheCardDoesNotShowAKeptWindowAsCurrent(t *testing.T) {
+	build := func(weekly float64) rows.Projection {
+		return project(sub{tool: "codex", plan: "prolite", windows: []rows.WindowInput{five(60, hour), week(weekly, 26*hour)}})
+	}
+	var holds rows.QuotaWindowHolds
+	initial := build(80)
+	holds.Apply(&initial, "consent", 1, now)
+	heldID := initial.Rows[0].Accounts[0].QuotaDisplay[0].LimitingWindowID
+	refreshed := build(45)
+	for i := range refreshed.Rows[0].Accounts[0].Windows {
+		if w := &refreshed.Rows[0].Accounts[0].Windows[i]; w.ID != heldID {
+			w.ObservedAt = in(-11 * time.Minute)
+		}
+	}
+	holds.Apply(&refreshed, "consent", 1, now)
+	card := at(refreshed, now).Widget.Rows[0].Card
+	if card == nil || len(card.Windows) != 2 {
+		t.Fatalf("card = %+v", card)
+	}
+	for _, w := range card.Windows {
+		switch w.Name.EN {
+		case "5h":
+			if w.Detail == (rows.Text{}) || w.Bar.Needle == nil || w.Tooltip == nil {
+				t.Errorf("the current window lost its time: %+v", w)
+			}
+		case "Week":
+			if w.Detail != (rows.Text{}) || w.Pace != (rows.Text{}) || w.Bar.Needle != nil || w.Tooltip != nil || w.Emphasis != wire.SurfaceEmphasisNone {
+				t.Errorf("the kept window reads as current: %+v", w)
+			}
+		default:
+			t.Errorf("unexpected window: %+v", w)
+		}
+	}
+}
+
 func TestRetainedWindowAvailabilityFollowsEngine(t *testing.T) {
 	for _, tc := range []struct {
 		age       time.Duration
