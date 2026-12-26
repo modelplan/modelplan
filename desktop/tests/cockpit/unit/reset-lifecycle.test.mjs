@@ -9,7 +9,7 @@ import {resetState,createReserveLedger,remindsAttention,NO_EVIDENCE,pendingUntil
 const H=3_600_000,T=Date.parse('2026-12-04T08:00:00Z'),iso=t=>new Date(t).toISOString();
 const ev=(id,status,extra={})=>({version:1,id,rowId:'codex',provider:'openai',kind:'direct_reset',status,publishedAt:iso(T),expiresAt:iso(T+30*24*H),source:{kind:'publication',publicationId:'p'},...extra});
 const exact=at=>({from:iso(at),through:iso(at),precision:'exact'});
-const fresh=(extra={})=>({readable:true,fresh:true,weeklyPeriodStart:null,reserveCount:null,reserveBaseline:null,...extra});
+const fresh=(extra={})=>({readable:true,fresh:true,reserveCount:null,reserveBaseline:null,...extra});
 
 test('D537 an announcement walks announced, due (last 24 h), awaiting (past its time) and expires 24 h after its time',()=>{
  const a=ev('a','announced',{schedule:exact(T+48*H)});
@@ -32,20 +32,22 @@ test('a date-only schedule makes no midnight countdown; an undated announcement 
  assert.equal(pendingUntil(short),T+2*H,'never past the event own expiry');
 });
 
-test('confirmed, this Mac still shows the old week: the note says so (and never claims a reset)',()=>{
+test('confirmation alone says nothing about the account',()=>{
  const c=ev('c','confirmed',{confirmedAt:iso(T+H)});
- const s=resetState(c,T+2*H,fresh({weeklyPeriodStart:T-5*24*H}));
- assert.deepEqual(s,{stage:'confirmed',note:'weeklyNotSeen'});
- assert.deepEqual(resetState(c,T+2*H,{...fresh(),fresh:false}),{stage:'confirmed',note:'readingStale'});
- assert.deepEqual(resetState(c,T+2*H,NO_EVIDENCE),{stage:'confirmed',note:'readingUnreadable'});
+ for(const evidence of [fresh(),{...fresh(),fresh:false},NO_EVIDENCE]){
+  assert.deepEqual(resetState(c,T+2*H,evidence),{stage:'confirmed',note:null});
+ }
+ assert.deepEqual(resetState(c,T+2*H,NO_EVIDENCE,'not_arrived'),{stage:'confirmed',note:'weeklyNotSeen'});
+ assert.deepEqual(resetState(c,T+2*H,NO_EVIDENCE,'cannot_tell'),{stage:'confirmed',note:null});
 });
 
-test('a fresh matching weekly period settles it; a period that began before the message does not',()=>{
- const c=ev('c','confirmed',{confirmedAt:iso(T+H),schedule:exact(T+H)});
- assert.deepEqual(resetState(c,T+2*H,fresh({weeklyPeriodStart:T+H+30_000})),{stage:'observed',note:'weeklyObserved'});
- assert.deepEqual(resetState(c,T+2*H,fresh({weeklyPeriodStart:T+H-30_000})),{stage:'observed',note:'weeklyObserved'},'60 s of clock skew');
- assert.equal(resetState(c,T+2*H,fresh({weeklyPeriodStart:T+H-5*60_000})).stage,'confirmed');
- assert.equal(resetState(c,T+2*H,{...fresh({weeklyPeriodStart:T+H+1}),fresh:false}).stage,'confirmed','a stale reading proves nothing');
+test('an arrival can precede confirmation and never changes the public status',()=>{
+ for(const status of ['announced','confirmed']){
+  const c=ev('c',status,{schedule:exact(T+H)});
+  assert.deepEqual(resetState(c,T+2*H,NO_EVIDENCE,'arrived'),{stage:'observed',note:'weeklyObserved'});
+  assert.equal(c.status,status);
+  assert.equal(resetState(c,T+31*24*H,NO_EVIDENCE,'arrived').stage,'expired');
+ }
 });
 
 test('a banked reset is seen only when a count read after the confirmation exceeds the count read before it',()=>{
@@ -53,7 +55,7 @@ test('a banked reset is seen only when a count read after the confirmation excee
  assert.deepEqual(resetState(c,T+2*H,fresh({reserveCount:1,reserveBaseline:1})),{stage:'confirmed',note:'creditNotSeen'});
  assert.deepEqual(resetState(c,T+2*H,fresh({reserveCount:2,reserveBaseline:1})),{stage:'observed',note:'creditObserved'});
  assert.equal(resetState(c,T+2*H,fresh({reserveCount:2,reserveBaseline:null})).stage,'confirmed','no baseline: stays to be checked');
- assert.equal(resetState(c,T+2*H,fresh({reserveCount:5,reserveBaseline:null,weeklyPeriodStart:T+2*H})).stage,'confirmed','a weekly change is not a banked reset');
+ assert.equal(resetState(c,T+2*H,fresh({reserveCount:5,reserveBaseline:null}),'arrived').stage,'confirmed','a direct arrival cannot prove a banked reset');
 });
 
 test('the reserve ledger compares the count before the confirmation with the one after it',()=>{
@@ -70,7 +72,7 @@ test('the reserve ledger compares the count before the confirmation with the one
 
 test('a Mac that missed the announcement shows the current stage directly, with the same answer on every Mac',()=>{
  const c=ev('c','confirmed',{confirmedAt:iso(T+H),confirms:'a'});
- const first=resetState(c,T+10*H,fresh({weeklyPeriodStart:T-24*H})),second=resetState(c,T+10*H,fresh({weeklyPeriodStart:T-24*H}));
+ const first=resetState(c,T+10*H,NO_EVIDENCE,'not_arrived'),second=resetState(c,T+10*H,NO_EVIDENCE,'not_arrived');
  assert.deepEqual(first,second);assert.equal(first.stage,'confirmed');
  assert.equal(resetState(c,T+31*24*H).stage,'expired');
 });
@@ -79,11 +81,11 @@ test('only announced, due and confirmed ask for attention',()=>{
  assert.deepEqual(['announced','due','awaiting','confirmed','observed','expired'].filter(remindsAttention),['announced','due','confirmed']);
 });
 
-test('ghglm-1589-3 an unscheduled direct reset is about its confirmation, never a period that began before it or in the future',()=>{
- const c=ev('d','confirmed',{publishedAt:iso(T),confirmedAt:iso(T+10*H)});
- assert.equal(resetState(c,T+12*H,fresh({weeklyPeriodStart:T+5*H})).stage,'confirmed','a routine restart between publication and confirmation is not the confirmed reset');
- assert.equal(resetState(c,T+12*H,fresh({weeklyPeriodStart:T+11*H})).stage,'observed');
- assert.equal(resetState(c,T+12*H,fresh({weeklyPeriodStart:T+13*H})).stage,'confirmed','a period cannot begin in the future');
+test('ghglm-1589-3 an unscheduled direct reset uses its own answer regardless of the confirmation time',()=>{
+ const c=ev('d','confirmed',{confirmedAt:iso(T+10*H)});
+ assert.equal(resetState(c,T+12*H,NO_EVIDENCE,'arrived').stage,'observed');
+ assert.equal(resetState(c,T+12*H,NO_EVIDENCE,'not_arrived').stage,'confirmed');
+ assert.equal(resetState(c,T+12*H).stage,'confirmed');
 });
 
 test('the reserve ledger clear forgets every subscription',()=>{

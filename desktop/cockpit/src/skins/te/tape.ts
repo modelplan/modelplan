@@ -4,7 +4,7 @@ import { teCopy, teRangeNames } from '../../strings/te/common.js';
 import { escapeHTML, nameHTML } from './label.js';
 import { effectiveAt } from '../../calendar-data.js';
 import { dayOffset } from '../../calendar-time.js';
-import { withoutConfirmedAnnouncements } from '../../reset-events.js';
+import { resetArrival, withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { CockpitRange } from '../../range.js';
 import { providerCatalogue } from '../../../generated/providers.js';
 import type { WireCockpitData, WireText } from '../../../generated/wire.js';
@@ -299,6 +299,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     const notices = !row.account || row.consent || (!compactCurrent && !retained) || row.account.kind === 'api' ? [] :
       announcements.filter(event => event.rowId === row.row.id && Date.parse(event.expiresAt) > now &&
         (!compactName || event.kind !== 'reset_credit') &&
+        resetArrival(event, row.account!.subscriptionRef === row.id ? row.id : null) !== 'arrived' &&
         (!event.planIds?.length || event.planIds.includes(row.account!.plan.id))).flatMap(event => {
         const at = effectiveAt(event.schedule);
         return at !== null && at >= now && at <= end ? [{ event, at }] : [];

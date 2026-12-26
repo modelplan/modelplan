@@ -63,6 +63,22 @@ test('All view: the lane of a stale reading keeps its announced reset',()=>{
  assert.deepEqual(lane.kinds,['retained','retained-reset','retained-reset','glance-announced']);
 });
 
+test('an arrived reset leaves the Glance event list and the tape for its own subscription',()=>{
+ const data=reading(-1,(value,row,account)=>{
+  value.details.resetEvents=[{...announced(row),arrivals:[
+   {subscriptionRef:account.subscriptionRef,state:'arrived',arrivedAt:at(-2)}
+  ]}];
+ });
+ const shown=()=>{
+  const rows=quotaRows(withQuotaDisplay(data),now);
+  const events=quotaEvents({model:{data},glance:true},rows,now).ordered;
+  return [events.some(e=>e.kind==='announced'),lanes(data)[0].kinds.includes('glance-announced')];
+ };
+ assert.deepEqual(shown(),[false,false]);
+ data.details.resetEvents[0].arrivals[0].state='cannot_tell';
+ assert.deepEqual(shown(),[true,true]);
+});
+
 test('each window lane of a selected stale subscription keeps its own reset marker',()=>{
  const drawn=lanes(reading(-25),true);
  assert.deepEqual(drawn.map(lane=>lane.kinds),[['retained','retained-reset'],['retained','retained-reset']]);

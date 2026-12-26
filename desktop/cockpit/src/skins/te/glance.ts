@@ -3,7 +3,7 @@ import { nameHTML } from './label.js';
 import { effectiveAt } from '../../calendar-data.js';
 import { dayOffset } from '../../calendar-time.js';
 import { moneyText } from '../../prototype-data-adapter.js';
-import { withoutConfirmedAnnouncements } from '../../reset-events.js';
+import { resetArrival, withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { WireResetEvent } from '../../../generated/wire.js';
 import { teBackIn, teForecastLead, teForecastWindow, teGlanceConclusion, teGlanceWords, teLongColumn, teMonth, teShortWindow, teQuotaWords, teResetText, teTapeWeekdayWidth, teTapeWords, teWindowPeriod, teWindowWord, teWithoutHours } from '../../strings/te/quota.js';
 import { icon, writeKey } from './controls.js';
@@ -241,7 +241,8 @@ export const isTapeEstimate = (event: QuotaEvent) => eventPriority(event) !== 0;
 
 function appliesReset(event: WireResetEvent, row: QuotaRow, now: number) {
   return event.kind !== 'reset_credit' && event.rowId === row.row.id && Date.parse(event.expiresAt) > now &&
-    !!row.account && (!event.planIds?.length || event.planIds.includes(row.account.plan.id));
+    !!row.account && resetArrival(event, row.account.subscriptionRef === row.id ? row.id : null) !== 'arrived' &&
+    (!event.planIds?.length || event.planIds.includes(row.account.plan.id));
 }
 
 export function glanceResetDeadline(c: TE) {

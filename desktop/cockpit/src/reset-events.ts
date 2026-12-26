@@ -2,7 +2,24 @@
 // D466 / b8-owner-73: one reset message, read the same way on every surface. A confirmation that names its announcement
 // (`confirms`) replaces it: the announcement is not drawn or lit beside the confirmation it led to. When several independent
 // events are live, the one dot and the card show the newest phase (confirmed first on a tie, then the stable id).
-import type {WireResetEvent} from '../generated/wire.js';
+import type {WireAccount,WireResetArrival,WireResetEvent} from '../generated/wire.js';
+
+export type ResetMember={row:{id:string};account:WireAccount;unstable:boolean};
+
+export function appliesToMember(e:WireResetEvent,m:ResetMember):boolean {
+ return m.row.id===e.rowId&&(!e.planIds?.length||e.planIds.includes(m.account.plan.id));
+}
+
+/** resetEvents + resetArrivalsV1: look up only the verified subscription reference. */
+export function resetArrival(e:WireResetEvent,ref:string|null):WireResetArrival['state'] {
+ if(e.kind==='reset_credit'||!ref)return 'cannot_tell';
+ const state=e.arrivals?.find(a=>a.subscriptionRef===ref)?.state;
+ return state==='arrived'||state==='not_arrived'?state:'cannot_tell';
+}
+
+export function memberArrival(e:WireResetEvent,m:ResetMember):WireResetArrival['state'] {
+ return resetArrival(e,m.unstable||!appliesToMember(e,m)?null:m.account.subscriptionRef);
+}
 
 const ms=(v:string|undefined)=>{const t=v?Date.parse(v):NaN;return Number.isFinite(t)?t:null;};
 /** The ids of announcements that a later confirmation names. */
