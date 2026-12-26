@@ -293,7 +293,7 @@ import ModelPlanWire
         return reply
     }
 
-    /// Asks for the previewed instant. What is drawn stays until the answer, and also when there is none.
+    /// Asks for the previewed instant. The last preview stays until the answer unless its clock deadline has passed.
     private func askPreview() {
         previewTask?.cancel()
         previewTask = nil
@@ -331,14 +331,20 @@ import ModelPlanWire
     /// instant that has already passed cannot turn into a busy loop.
     private func wake(at stamp: WireTimestamp?, token: UInt64) {
         guard let next = EngineResetTimestampContract.date(stamp) else { return }
-        askLater(.seconds(max(1, next.timeIntervalSince(now()))), token: token)
+        askLater(.seconds(max(1, next.timeIntervalSince(now()))), token: token, clockDeadline: true)
     }
 
-    private func askLater(_ wait: Duration, token: UInt64) {
+    private func askLater(_ wait: Duration, token: UInt64, clockDeadline: Bool = false) {
         wakeTask = Task { [weak self, sleep] in
             do { try await sleep(wait); try Task.checkCancellation() } catch { return }
             guard let self, self.generation == token else { return }
             self.ask()
+            guard clockDeadline else { return }
+            // The old projection has expired. Show the current rows until the held instant has a fresh answer.
+            let hadPreview = self.previewedRows != nil
+            self.previewedRows = nil
+            self.askPreview()
+            if hadPreview { self.onChange?() }
         }
     }
 }

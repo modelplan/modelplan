@@ -23,6 +23,7 @@ private actor FeedEngine: EngineClient {
     private(set) var queries: [WireSurfacesQueryParams] = []
     private var holds = false, trailing = false
     private var failure: EngineClientError?
+    private var previewFailure: EngineClientError?
     private var nextChangeAt: String?
     private var scene: String?
     private var gates: [Int: CheckedContinuation<Void, Never>] = [:]
@@ -31,6 +32,7 @@ private actor FeedEngine: EngineClient {
     nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { authority.isCurrent(context) }
 
     func hold(_ value: Bool) { holds = value }
+    func failPreview(_ error: EngineClientError) { previewFailure = error }
     func fail(_ error: EngineClientError?) { failure = error }
     /// Another accepted reply follows each page before its request completes.
     func trail(_ value: Bool) { trailing = value }
@@ -47,6 +49,7 @@ private actor FeedEngine: EngineClient {
         defer { finished.insert(number) }
         guard let delivery = await store.snapshot.delivery else { throw EngineClientError.notReady }
         if let failure { throw failure }
+        if query.at != nil, let previewFailure { throw previewFailure }
         if holds { await withCheckedContinuation { gates[number] = $0 } }
         let id = WireRequestID.string("page-\(number)")
         let page = try TEEngineSurfacesTests.page("page \(number)", nextChangeAt: stamp, scene: scene)
@@ -490,6 +493,47 @@ private actor FeedTimer {
     }
 
     // MARK: nextChangeAt
+
+    /// #3596: the strip stays at the same instant through the current rows' clock deadline.
+    private func heldPreview() async throws -> Fixture {
+        let f = Fixture(), first = delivery(1)
+        await f.engine.change(at: "2026-12-24T12:10:00Z")
+        f.feed.configure(SettingsPreferences())
+        f.feed.setWidget(wanted: true)
+        await open(f, first)
+        try await consent(f, first)
+        try await until("the current rows have a deadline") { await f.timer.isArmed() }
+        let waits = await f.timer.waits
+        XCTAssertEqual(waits, [.seconds(600)])
+        await f.engine.change(at: nil)
+        f.feed.preview(at: Self.clock.addingTimeInterval(3600))
+        try await until("the preview is shown") { f.feed.widget.title.en == "page 2" }
+        return f
+    }
+
+    func testAHeldPreviewIsAskedAgainAtTheClockDeadline() async throws {
+        let f = try await heldPreview()
+        await f.timer.fire()
+        try await until("both instants are asked again") { await self.count(f) == 4 }
+        let queries = await f.engine.queries
+        let previews = queries.compactMap { $0.at?.rawValue }
+        XCTAssertEqual(previews, ["2026-12-24T13:00:00Z", "2026-12-24T13:00:00Z"])
+        let page = "page \((queries.lastIndex { $0.at != nil } ?? 0) + 1)"
+        try await until("the refreshed preview is shown") { f.feed.widget.title.en == page }
+    }
+
+    func testAHeldPreviewThatCannotBeRefreshedIsDropped() async throws {
+        let f = try await heldPreview()
+        await f.engine.failPreview(.unsupportedCapability)
+        await f.timer.fire()
+        try await until("both instants are asked again") { await self.count(f) == 4 }
+        try await until("the failed preview gives way to the new current rows") {
+            if let current = f.title, current != "page 1" { return f.feed.widget.title.en == current }
+            return false
+        }
+        let queries = await f.engine.queries
+        XCTAssertEqual(queries.compactMap { $0.at?.rawValue }, ["2026-12-24T13:00:00Z", "2026-12-24T13:00:00Z"])
+    }
 
     func testNextChangeAtAsksAgain() async throws {
         let f = Fixture(), first = delivery(1)
