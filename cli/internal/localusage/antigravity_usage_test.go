@@ -271,6 +271,26 @@ func TestAntigravityStepIndexDedupesUnkeyedMirrorUsage(t *testing.T) {
 	}
 }
 
+func TestAntigravityLinkedStepMergesDifferentCounts(t *testing.T) {
+	a := agAccess(t)
+	path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", "linked.db")
+	answer := agFix{input: 100, totalOut: 10, response: "answer"}
+	step := agFix{input: 90, totalOut: 20}
+	agWriteDB(t, path, agDB{
+		gens:  map[int64][]byte{1: agGenBlob("Gemini 3 Pro", &answer, agBase(), nil, []uint64{7})},
+		steps: map[int64][]byte{7: agStepBlob("", &step, agBase())},
+	})
+	agTypeSteps(t, path)
+	r := agRead(t, a, path)
+	row := agFindRow(r, "gemini-3-pro")
+	if row == nil {
+		t.Fatal("missing answer model")
+	}
+	if n64(row.Input) != 100 || n64(row.Output) != 20 || n64(row.Total) != 120 {
+		t.Fatalf("want 100 input and 20 output, got %d input and %d output", n64(row.Input), n64(row.Output))
+	}
+}
+
 func TestAntigravityRetryMirrorDroppedDistinctRetryKept(t *testing.T) {
 	a := agAccess(t)
 	path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", "retry.db")

@@ -863,6 +863,7 @@ type agContext struct {
 	trajectoryTS     int64
 	session          string
 	fallback         []string
+	linkedStep       bool
 }
 
 func agSat(a, b uint64) uint64 {
@@ -891,7 +892,9 @@ func agAppend(events *[]agEvent, idTS map[string]agStamp, u agUsage, c agContext
 		return false
 	}
 	ids := u.identityKeys()
-	if len(ids) == 0 {
+	// An explicit step link identifies the same answer even when only one
+	// record has a response ID or the two records report different counts.
+	if len(ids) == 0 || c.linkedStep {
 		ids = append(ids, c.fallback...)
 	}
 	var stamp agStamp
@@ -1255,8 +1258,10 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 	for i, s := range steps {
 		idx := stepRows[i].idx
 		var mirror *agGeneration
+		explicitLink := false
 		if typed && !stepRows[i].compaction {
 			mirror = linked[idx]
+			explicitLink = mirror != nil
 			if mirror == nil && s.usage != nil && s.ts > 0 {
 				key := s.usage.timedCounts(s.ts)
 				for j, candidate := range unlinked[key] {
@@ -1280,9 +1285,13 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 		if s.ts > 0 {
 			c.ts, c.hasTS = agStamp{s.ts, 3}, true
 		}
-		if s.usage != nil && (mirror == nil || mirror.usage == nil || !s.usage.mirrorsGeneration(*mirror.usage)) {
-			c.fallback = []string{"step:" + session + ":" + strconv.FormatInt(idx, 10)}
-			if agAppend(&events, idTS, *s.usage, c) {
+		// Unlinked mirrors already matched on counts. Explicitly linked
+		// answers must reach agMerge so each counter can take its maximum.
+		if s.usage != nil && (mirror == nil || explicitLink) {
+			primary := c
+			primary.linkedStep = explicitLink
+			primary.fallback = []string{"step:" + session + ":" + strconv.FormatInt(idx, 10)}
+			if agAppend(&events, idTS, *s.usage, primary) {
 				dropped++
 			}
 		}
@@ -1310,8 +1319,10 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 			c.ts, c.hasTS = agStamp{g.ts, 3}, true
 		}
 		if g.usage != nil {
-			c.fallback = agGenerationIdentities(session, genRows[i].idx, g.stepIdx)
-			if agAppend(&events, idTS, *g.usage, c) {
+			primary := c
+			primary.linkedStep = typed && len(g.stepIdx) > 0
+			primary.fallback = agGenerationIdentities(session, genRows[i].idx, g.stepIdx)
+			if agAppend(&events, idTS, *g.usage, primary) {
 				dropped++
 			}
 		}
