@@ -348,7 +348,9 @@ private actor WakingEngine: EngineClient {
         let far = CGRect(x: (NSScreen.screens.map(\.frame.maxX).max() ?? 0) + 100, y: 0, width: 1920, height: 1080)
         app.statusDisplays = { StatusItemAnchor.Display.system() + [StatusItemAnchor.Display(frame: far, visibleFrame: far)] }
         var activated: [String] = [], inFront = true
-        glance.environment.otherAppInFront = { inFront ? { activated.append("editor") } : nil }
+        // Typed here: inside the ternary the compiler cannot tell which `append` the closure means.
+        let bringEditorBack: @MainActor () -> Void = { activated.append("editor") }
+        glance.environment.otherAppInFront = { inFront ? bringEditorBack : nil }
         glance.environment.holdsKeyboardIdle = { true }
         // An earlier Glance found another app in front; the Deck opened after it.
         app.teEntry.handle(.markClick, display: main)
