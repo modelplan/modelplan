@@ -369,6 +369,37 @@ import XCTest
         }
     }
 
+    func testKeptCausesFitWithoutOverlappingTheResetTimes() throws {
+        let causes = [("Keychain access needed", "需要钥匙串访问权限"), ("No permission to read", "没有读取权限")]
+        for name in ["unreadable", "normal"] {
+            let (scene, now) = try Self.glance(name)
+            let surface = try Self.edited(scene) { rows in
+                for (index, cause) in causes.enumerated() {
+                    rows[index]["mark"] = "question"
+                    Self.keep(&rows[index], plan: Self.text(cause.0, cause.1))
+                }
+            }
+            for chinese in [true, false] {
+                let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "kept-causes-\(name)")
+                for (index, cause) in causes.enumerated() {
+                    let word = chinese ? cause.1 : cause.0
+                    let line = try XCTUnwrap(drawn.lines.first { $0.text == word }, word)
+                    XCTAssertFalse(line.cut, word)
+                    XCTAssertLessThanOrEqual(line.frame.maxX, 246, word)
+                    for other in drawn.lines where other.text != word {
+                        XCTAssertFalse(line.frame.intersects(other.frame), "\(word) overlaps \(other.text)")
+                    }
+                    let row = surface.rows[index]
+                    let short = try XCTUnwrap(row.short)
+                    let long = try XCTUnwrap(row.long)
+                    let times = drawn.lines.filter { $0.frame.midY > 40 + CGFloat(index) * 48 && $0.frame.midY < 88 + CGFloat(index) * 48 }
+                    XCTAssertEqual(times.contains { $0.text == (chinese ? short.detail.zh : short.detail.en) }, chinese, word)
+                    XCTAssertTrue(times.contains { $0.text == (chinese ? long.detail.zh : long.detail.en) }, word)
+                }
+            }
+        }
+    }
+
     /// With no time to place beside the name, the name and "?" are whole, and the tooltip says the cause.
     func testADenseRowTheUserMustActOnKeepsItsWholeName() throws {
         let (scene, now) = try Self.glance("eight")
