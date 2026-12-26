@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
+import { teEdgeFixture } from '../te-edge-fixture.mjs';
 
 const tools = [
   { id: 'codex', name: 'Codex', plan: 'Pro', status: 'reading', attached: true, routes: ['local'],
@@ -28,21 +29,26 @@ async function firstRun(page, locale = 'zh-CN', consent = 'claude', claudeLocati
   if (consent) await page.locator(`[data-first-row=${consent}] button.te-first-open`).click();
 }
 
-async function quota(page, detected = true, locale = 'zh-CN', managed = true) {
+async function openDeck(page, data, locale, managed = true, range = shell.range) {
   await page.setViewportSize({ width: 580, height: 528 });
   await page.clock.setFixedTime(new Date('2026-11-04T12:00:00Z'));
   await page.goto('/?skin=te&pageId=' + pageId);
-  const data = sampleWithDetails();
-  data.projection.rows = [];
-  data.subscriptions = [];
-  data.details = null;
   const send = commands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
-  expect(await receive('load', { appearance: { ...appearance, locale, reduceMotion: true }, shell })).toBe(true);
+  expect(await receive('load', { appearance: { ...appearance, locale, reduceMotion: true }, shell: { ...shell, range } })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   expect(await receive('display', { data })).toBe(true);
   // The Mac app sends its own subscription list; without one, detected tools are listed as waiting rows.
   if (managed) expect(await receive('seen', { ids: [] })).toBe(true);
+  return receive;
+}
+
+async function quota(page, detected = true, locale = 'zh-CN', managed = true) {
+  const data = sampleWithDetails();
+  data.projection.rows = [];
+  data.subscriptions = [];
+  data.details = null;
+  const receive = await openDeck(page, data, locale, managed);
   if (detected === 'history') {
     expect(await receive('detected', { tools: [{ id: 'antigravity', name: 'Antigravity', detected: true, historyConsentPending: true }] })).toBe(true);
     return;
@@ -169,6 +175,19 @@ test('P2-44 B first run 6 fits the English settings action in the button', async
   const button = page.getByRole('button', { name: 'Open System Settings', exact: true });
   await expect(button).toBeVisible();
   expect(await button.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+});
+
+test('Usage shows local counts without a subscription', async ({ page }) => {
+  await openDeck(page, teEdgeFixture('local-counts-unsubscribed'), 'en', true, 'today');
+  await page.keyboard.press('Meta+2');
+  const row = page.locator('.te-usage-row');
+  await expect(row.locator('[data-role=reading-number]')).toHaveText('412.6K');
+});
+
+test('Where explains why local counts are unassigned without a subscription', async ({ page }) => {
+  await openDeck(page, teEdgeFixture('local-counts-unsubscribed'), 'en');
+  await page.keyboard.press('Meta+3');
+  await expect(page.getByText('Local counts cannot be linked to an account’s sessions (unattributed).')).toBeVisible();
 });
 
 for (const [locale, pages] of [['zh-CN', ['用量', '去向']], ['en', ['Usage', 'Where']]]) {

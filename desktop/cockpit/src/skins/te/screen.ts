@@ -19,12 +19,12 @@ import type { PageContext } from './page.js';
 import { PAGE_SIZE, modelKeys, quotaRows, selectedModelID } from './quota.js';
 import { after } from './state.js';
 import type { TE } from './state.js';
-import { fitHistoryNotices } from './usage-data.js';
+import { fitHistoryNotices, localCountWindows } from './usage-data.js';
 import { followMonth, paintTapeCursor, resetTape } from './tape-input.js';
 import { teHardwareWords } from '../../strings/te/hardware.js';
 import { follow } from './tape-push.js';
 import { escapeHTML as html, tapeHTML } from './tape.js';
-import { sameLocalDay } from './usage.js';
+import { countedDay, sameLocalDay } from './usage.js';
 
 export function refresh(c: TE, deliveredAt: number) {
   if (!c.appearance) return;
@@ -101,8 +101,16 @@ export function refresh(c: TE, deliveredAt: number) {
   };
   const open = !firstRun && !focusedTool;
   const openPage = c.pages.list[c.screenPage];
-  // P2-44: without subscriptions Usage and Where have no columns to name, so they draw the Quota page's empty state.
-  const bare = !c.rows.length && (openPage.id === 'usage' || openPage.id === 'where');
+  // P2-44: share Quota's empty state only when there is no history to show either.
+  let bare = !c.rows.length && (openPage.id === 'usage' || openPage.id === 'where');
+  if (bare && c.model?.data.history?.coverage === 'local-history') {
+    const data = c.model.data;
+    const day = countedDay(data.calculatedOn);
+    const dated = c.range === 'today' ? sameLocalDay(new Date(now), new Date(day)) : Number.isFinite(day);
+    const window = c.range === 'today' ? 'today' : c.range === '7d' ? 'recent7d' : 'recent30d';
+    const unassigned = c.model.data.history.usage?.[window].bindings?.some(binding => binding.subscriptionRef === null);
+    bare = !dated || (!unassigned && !localCountWindows(data, c.rows, undefined, c.range).length);
+  }
   const pageView = c.screenPage !== 0 && open && !bare ? openPage.render(c, pageContext) : undefined;
   const pageId = pageView ? openPage.id : undefined;
   const quotaView = c.pages.list[0].render(c, pageContext)!;
