@@ -29,6 +29,8 @@ import AppKit
     var buttons: [ConnectionButton] { [test, save, useFound, remove] }
     /// Called when whether a key is saved changes (after load, save or remove), so the host row can say so.
     var onPresenceChange: (() -> Void)?
+    /// Called when Remove took the key away, before the host hears that none is saved.
+    var onRemoved: (() -> Void)?
     private var lastHasKey = false
 
     /// Inline in a tool row: the heading names the action ("Add a key") or says that a key is saved, not the
@@ -85,6 +87,7 @@ import AppKit
             self.refresh()
             if self.entry.status.hasKey != self.lastHasKey { self.lastHasKey = self.entry.status.hasKey; self.onPresenceChange?() }
         }
+        entry.onRemoved = { [weak self] in self?.onRemoved?() }
         refresh()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
@@ -151,6 +154,8 @@ import AppKit
         let saved = entry.status.present
         title.stringValue = !inline ? entry.provider.title.value(language)
             : saved ? SettingsWords.text("A key is saved", "已保存密钥", language)
+            // #3404: without a key an API account has no reading, so its key is not optional.
+            : entry.provider.isAPIAccount ? SettingsWords.text("Add a key", "添加密钥", language)
             : SettingsWords.text("Add a key (optional)", "添加密钥（可选）", language)
         field.placeholderString = saved ? SettingsWords.text("Paste a new key to replace it", "粘贴新密钥可替换", language)
             : SettingsWords.text("Paste your API key", "粘贴你的密钥", language)
@@ -197,6 +202,8 @@ import AppKit
     var look: (any SettingsHostedLook)? { didSet { for view in entries + Array(inlineEntries.values) { view.look = look } } }
     /// The host re-renders its rows when an inline entry's saved-key presence changes.
     var onPresenceChange: (() -> Void)?
+    /// A row's entry removed its key (#3404: the host keeps that entry where it can be seen).
+    var onKeyRemoved: ((ReaderKeyProvider) -> Void)?
 
     init(backend: ReaderKeyBackend, language: SettingsLanguage) {
         self.language = language; self.backend = backend
@@ -223,6 +230,7 @@ import AppKit
         let view = ReaderKeyEntryView(entry: .init(provider: provider, backend: backend), language: language, inline: true)
         view.look = look
         view.onPresenceChange = { [weak self] in self?.onPresenceChange?() }
+        view.onRemoved = { [weak self] in self?.onKeyRemoved?(provider) }
         inlineEntries[provider] = view
         let model = view.entry; Task { @MainActor in await model.load() }
         return view
