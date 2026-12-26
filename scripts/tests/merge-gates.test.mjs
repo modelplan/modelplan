@@ -8359,6 +8359,17 @@ test("#2425: the last completion decides although every run list of the evaluati
       ? { workflow_runs: runs.get(sha).map((run) => paths.includes(run.path) ? { ...run, status: "in_progress", conclusion: null } : run) } : undefined;
     return () => lists;
   };
+  await stackReplay(async ({ go, groups, runs, endAll, end, wake, state, statuses }) => {
+    const sha = groups[0];
+    endAll(sha, R.ANCHOR_WORKFLOW, desktop);
+    end(sha, desktop, "failure");
+    const lists = old(state, runs, sha, desktop);
+    const result = await go(100, wake(sha, desktop));
+    assert.equal(result.code, 0, result.out);
+    assert.ok(lists() >= 2);
+    assert.equal(statuses.get(sha)?.state, R.FAILURE, result.out);
+    assert.match(statuses.get(sha).description, /desktop\.yml failure/);
+  });
   await stackReplay(async ({ go, heads, runs, start, endAll, wake, state, statuses, conditional, setRefs }) => {
     setRefs([]);
     const head = heads[0];
