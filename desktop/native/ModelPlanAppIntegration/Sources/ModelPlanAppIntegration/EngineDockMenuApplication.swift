@@ -219,6 +219,8 @@ struct StatusNoticePresentation {
     /// D534: set on a real launch; removed on a normal quit so the next launch can tell an unexpected one.
     private var uncleanQuitMarker: UncleanQuitMarker?
     private var lifecycleCoordinator: AppLifecycleCoordinator?
+    // One foreground request covers all the rows pressed while this delivery is becoming ready.
+    private var waitingRetries: Set<String> = []
     /// Recovery step 6: the engine stopped on its own and the supervisor has not brought it back yet.
     var lifecycleEngineStopped: Bool {
         guard case .stopped(let reason) = lifecycleState?.connection else { return false }
@@ -1329,6 +1331,18 @@ struct StatusNoticePresentation {
 
     private func applyLifecycle(previous: AppLifecycleState, current: AppLifecycleState) {
         guard !terminating else { return }
+        if !waitingRetries.isEmpty {
+            if !current.osGateOpen || (previous.delivery != nil && current.delivery != previous.delivery) || current.presentation == .withdrawn {
+                waitingRetries.removeAll()
+            } else if case .unavailable = current.presentation {
+                for tool in waitingRetries { scopeConsentEntry.controller.setRetryNotice(.unanswered, tool: tool) }
+                waitingRetries.removeAll()
+            } else if current.presentation == .ready {
+                let tools = waitingRetries
+                waitingRetries.removeAll()
+                refreshRetries(tools)
+            }
+        }
         if current.presentation == .ready, previous.presentation != .ready {
             lifecycleEverReady = true
             if setupActive { scopeConsentEntry.controller.setFirstRunEngineFailed(false) }
@@ -2719,14 +2733,42 @@ struct StatusNoticePresentation {
     @objc private func showAbout() { Task { await settingsHost.present(paneID:"about",origin:.userInitiated) } }
     /// #3344: "Retry" on one tool's row. It starts a read, or the row says at once why not and when the engine asks again.
     func retryReading(_ tool: String) {
-        if lifecyclePaused || lifecycleEngineStopped { lifecycleCoordinator?.retryPending(); return }
         let controller = scopeConsentEntry.controller
-        controller.setRetryNotice(nil, tool: tool)
+        let reason = lifecycleState?.reason.rawValue ?? "unmanaged"
+        DiagnosticsLog.shared.info("retry", "pressed reason=\(reason)")
+        if let state = lifecycleState, state.presentation != .ready {
+            guard state.osGateOpen, state.presentation == .recovering else {
+                controller.setRetryNotice(.unanswered, tool: tool)
+                lifecycleCoordinator?.retryPending()
+                return
+            }
+            waitingRetries.insert(tool)
+            controller.setRetryNotice(.init(text: EngineRowsText.suspended(state.reason), short: EngineRowsText.waiting),
+                                      tool: tool)
+            return
+        }
+        refreshRetries([tool])
+    }
+
+    private func refreshRetries(_ tools: Set<String>) {
+        let controller = scopeConsentEntry.controller
+        let delivery = lifecycleState?.delivery
         Task { [weak self] in
-            await self?.composition.refresh(onResult: { result in
+            guard let self, !self.terminating, self.lifecycleState?.delivery == delivery else { return }
+            guard !self.lifecyclePaused else {
+                for tool in tools { self.retryReading(tool) }
+                return
+            }
+            DiagnosticsLog.shared.info("retry", "request")
+            await self.composition.refresh(onResult: { result in
+                guard !self.terminating, self.lifecycleState?.delivery == delivery else { return }
                 switch result {
-                case .success(let reply): controller.setRetryNotice(RetryNotice.reply(reply.scheduled, tool: tool), tool: tool)
-                case .failure: controller.setRetryNotice(RetryNotice.unanswered, tool: tool)
+                case .success(let reply):
+                    DiagnosticsLog.shared.info("retry", "reply")
+                    for tool in tools { controller.setRetryNotice(RetryNotice.reply(reply.scheduled, tool: tool), tool: tool) }
+                case .failure:
+                    DiagnosticsLog.shared.info("retry", "failed")
+                    for tool in tools { controller.setRetryNotice(.unanswered, tool: tool) }
                 }
             })
         }
