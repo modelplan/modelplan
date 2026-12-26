@@ -846,8 +846,12 @@ enum DockGripInk {
     /// #2777: a reading whose number ended is replaced even during a readout hold or refresh sweep, which would keep or
     /// paint the old number. A face that cannot take it in place is retired.
     public func replaceExpiredReading(_ reading: DockInstrumentReading) {
-        guard !failed, readings[reading.subscriptionID] != nil else { return }
+        let id = reading.subscriptionID
+        guard !failed, let shown = readings[id] else { return }
         readoutHolds = [:]; refreshSweepRing = nil; cancelRefreshSweep()
+        // A TE tile says the engine's words, which cannot move to another window here: once the window it read has ended,
+        // the tile keeps only its mark, also where another window still has a number (#3483).
+        if shown.selectedWindowID != reading.selectedWindowID { teFace?.endedIDs.insert(id) }
         if (try? replaceReading(reading)) != true { retireOfficialPresentation() }
     }
     @_spi(DockResourceChecks) public func readoutForChecks(_ id: String) -> String? { readings[id]?.readout }
