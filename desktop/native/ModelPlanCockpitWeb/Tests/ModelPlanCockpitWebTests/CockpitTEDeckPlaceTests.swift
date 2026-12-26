@@ -295,6 +295,53 @@ import XCTest
     }
   }
 
+  /// #3156: A and B swap positions under an open Deck that stands where the user dragged it on B. Its old coordinates lie
+  /// on A then, with or without a place on A: it stays on B, at the same distance from B's top-left corner, and no record
+  /// changes. It was dragged in this open, opened at the dragged place, or pulled from Glance.
+  func testADraggedDeckFollowsItsDisplayWhenTheDisplaysSwap() throws {
+    func display(_ like: CockpitScreen, x: CGFloat) -> CockpitScreen {
+      let dx = x - like.frame.minX
+      return .init(frame: like.frame.offsetBy(dx: dx, dy: 0), visibleFrame: like.visibleFrame.offsetBy(dx: dx, dy: 0), identity: like.identity)
+    }
+    let newB = display(b, x: Self.left), newA = display(a, x: Self.left + 2560)
+    let dropped = CGPoint(x: Self.left + 2800, y: 300)
+    for start in ["dragged now", "opened at its place", "pulled from Glance"] {
+      for placeOnOther in [false, true] {
+        let state = "\(start), a place on A \(placeOnOther)"
+        let desk = Desk([a, b], target: start == "dragged now" ? a : b), session = CockpitShellSession()
+        if placeOnOther { remember(placeOnA, on: a, in: session) }
+        if start == "opened at its place" { remember(dropped, on: b, in: session) }
+        if start == "pulled from Glance" { session.nextGlance = .glanceReleased(CGRect(x: dropped.x, y: dropped.y, width: 368, height: 424)) }
+        var send: (@MainActor (CockpitSystemSignal) -> Void)?
+        let page = try deck(desk, session, signals: { handler in send = handler; return {} })
+        defer { page.discard() }
+        page.open()
+        if start == "dragged now" { try drag(page, to: CGRect(origin: dropped, size: try underMark(b).size)) }
+        let before = try XCTUnwrap(page.window).frame
+        let record = try XCTUnwrap(place(on: b, in: session), "fixture: B has the Deck's place, \(state)")
+        XCTAssertFalse(page.isAttached, "fixture, \(state)")
+        XCTAssertEqual(before.origin, record, "fixture: it stands at that place, \(state)")
+        XCTAssertEqual(CockpitScreenSelection.overlapping(before, in: [newA, newB])?.identity, "A", "fixture: the old coordinates are on A, \(state)")
+        let signal = try XCTUnwrap(send, "the page takes the app's signals")
+        let swaps: [(String, [CockpitScreen], CGRect)] = [
+          ("swapped", [newA, newB], before.offsetBy(dx: newB.frame.minX - b.frame.minX, dy: 0)), ("swapped back", [a, b], before),
+        ]
+        for (arrangement, displays, expected) in swaps {
+          desk.displays = displays; desk.target = displays[0].frame
+          for (name, event) in [("changed", CockpitSystemSignal.displaysChanged), ("settled", .displaysSettled)] {
+            signal(event)
+            let at = "\(state), \(arrangement), \(name)"
+            XCTAssertEqual(try XCTUnwrap(page.window).frame, expected, at)
+            XCTAssertEqual(try XCTUnwrap(page.placement()).frame, expected, at)
+            XCTAssertFalse(page.isAttached, at)
+            XCTAssertEqual(place(on: b, in: session), record, "B's place, \(at)")
+            XCTAssertEqual(place(on: a, in: session), placeOnOther ? placeOnA : nil, "A's place, \(at)")
+          }
+        }
+      }
+    }
+  }
+
   /// A click on the title strip is no drag: a Deck that Center put somewhere stays there, and the dragged place stays too.
   func testAClickOnTheTitleStripChangesNoPlace() throws {
     let desk = Desk([a, b], target: a), session = CockpitShellSession()
