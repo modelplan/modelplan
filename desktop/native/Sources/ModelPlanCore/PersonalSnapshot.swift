@@ -206,7 +206,7 @@ public struct SourceStatus: Decodable, Sendable {
     public let source: String
     public let status: String
     public let reason: String?
-    /// The engine's fixed failure code (D87); display mapping lives in ReaderCauseTable.
+    /// The engine's fixed failure code (D87); the engine's rows hold its words.
     public let errorCode: String?
 }
 

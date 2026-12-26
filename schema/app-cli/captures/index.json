@@ -266,7 +266,32 @@
     {
       "file": "RowsFailure.json",
       "type": "RowsFailure",
-      "optional": [],
+      "optional": [
+        {
+          "field": "class",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "text",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "nextStep",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "code",
         "at"
@@ -518,6 +543,14 @@
       "file": "RowsReason.json",
       "type": "RowsReason",
       "optional": [
+        {
+          "field": "class",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
         {
           "field": "lastCause",
           "omission": true,

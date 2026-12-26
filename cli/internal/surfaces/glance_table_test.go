@@ -257,7 +257,7 @@ func TestGlanceTableFailedReading(t *testing.T) {
 	}
 }
 
-// failed-cause-texts: each "?" row names its cause in the table's short words, never in the engine's sentence, and the day
+// failed-cause-texts: each "?" row names its cause in the table's words, which are the engine's sentence, and the day
 // its own account was last read stands under it. Without a recorded time there is no second line.
 func TestGlanceTableCauses(t *testing.T) {
 	s := sceneNamed(t, "causes")
@@ -273,16 +273,15 @@ func TestGlanceTableCauses(t *testing.T) {
 	}
 	signIn, permission := text("登录过期", "Sign-in expired"), text("没有读取权限", "No permission to read")
 	keychain := text("需要钥匙串访问权限", "Keychain access needed")
-	// Every code the user must act on: none reaches the cell as the engine's sentence.
+	// Every code the user must act on has words that fit the cell.
 	for code, want := range map[rows.Code]rows.Text{
 		rows.CodeLoginExpired: signIn, rows.CodeHTTP401: signIn,
 		rows.CodeHTTP403: permission, rows.CodeFileUnreadable: permission, rows.CodeFileLinked: permission,
 		rows.CodeKeychainUnset: keychain, rows.CodeKeychainDenied: keychain, rows.CodeKeychainCanceled: keychain,
 		rows.CodeKeychainNotFound: keychain, rows.CodeKeychainUnavailable: keychain, rows.CodeKeychainConfirmationNeeded: keychain,
-		rows.CodeSavedKeyRefused: text("密钥已失效", "Key no longer works"),
+		rows.CodeSavedKeyRefused: text("保存的密钥已失效", "The saved key no longer works"),
 	} {
-		m := member{account: rows.Account{LastFailure: &rows.Failure{Code: code, At: now}}}
-		if got := cause(m); got != want || rows.Describe(code).Class != rows.ClassUserMustAct {
+		if got := cause(failedMember("claude", code)); got != want || rows.Describe(code).Class != rows.ClassUserMustAct {
 			t.Errorf("%s: %+v, want %+v", code, got, want)
 		}
 	}
@@ -297,6 +296,16 @@ func TestGlanceTableCauses(t *testing.T) {
 			t.Errorf("%s: %s / %+v", name, row.Mark, row.Detail)
 		}
 	}
+}
+
+// failedMember is the subscription of a tool that was read before and whose last read failed, as the engine sends it.
+func failedMember(tool string, code rows.Code) member {
+	row := placeProjection(tool, placeInput{code: string(code), consent: rows.ConsentAllowed, before: true}).Rows[0]
+	m := member{row: row}
+	if len(row.Accounts) > 0 {
+		m.account = row.Accounts[0]
+	}
+	return m
 }
 
 func TestGlanceTablePaidUse(t *testing.T) {

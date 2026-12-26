@@ -1,0 +1,2433 @@
+{
+ "causes": [
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "zai",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "closed",
+   "class": "nothing_to_do",
+   "text": {
+    "en": "The quota could not be read; the reason is unknown",
+    "zh": "读不到额度，原因未知"
+   },
+   "nextStep": {
+    "en": "It retries on its own; reopen the tool if it keeps failing",
+    "zh": "会自动重试；一直失败就重新打开这个工具"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: the quota could not be read; the reason is unknown. No subscription any more?",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：读不到额度，原因未知。订阅已经停了？"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "zai",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "codex_custom_provider",
+   "class": "not_applicable",
+   "text": {
+    "en": "Codex uses another model provider, so there are no ChatGPT plan limits to read",
+    "zh": "Codex 使用的是其他模型服务商，没有 ChatGPT 套餐额度可读"
+   },
+   "nextStep": {
+    "en": "Wait for the next reading",
+    "zh": "等下一次读取"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: Codex uses another model provider, so there are no ChatGPT plan limits to read.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：Codex 使用的是其他模型服务商，没有 ChatGPT 套餐额度可读。"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "consent_denied",
+   "class": "not_applicable",
+   "text": {
+    "en": "Reader consent is denied",
+    "zh": "读取授权已拒绝"
+   },
+   "nextStep": {
+    "en": "Allow it again in Settings",
+    "zh": "在设置重新允许"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: reader consent is denied.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：读取授权已拒绝。"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "consent_required",
+   "class": "not_applicable",
+   "text": {
+    "en": "Reader consent is needed",
+    "zh": "需要读取授权"
+   },
+   "nextStep": {
+    "en": "Review permission in Settings",
+    "zh": "在设置检查授权"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: reader consent is needed.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：需要读取授权。"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "zai",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "file_linked",
+   "class": "user_must_act",
+   "text": {
+    "en": "No permission to read",
+    "zh": "没有读取权限"
+   },
+   "nextStep": {
+    "en": "The sign-in file is behind a link; not read, for safety",
+    "zh": "登录文件的位置是链接，出于安全没有读取"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: no permission to read.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：没有读取权限。"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "zai",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "file_missing",
+   "class": "nothing_to_do",
+   "text": {
+    "en": "The file to read is missing",
+    "zh": "找不到要读的文件"
+   },
+   "nextStep": {
+    "en": "Refresh later",
+    "zh": "稍后再刷新"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: the file to read is missing.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：找不到要读的文件。"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "zai",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "file_unreadable",
+   "class": "user_must_act",
+   "text": {
+    "en": "No permission to read",
+    "zh": "没有读取权限"
+   },
+   "nextStep": {
+    "en": "Allow ModelPlan under System Settings › Privacy \u0026 Security › Full Disk Access",
+    "zh": "在“系统设置 › 隐私与安全性 › 完全磁盘访问”中打开 ModelPlan"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: no permission to read.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：没有读取权限。"
+   }
+  },
+  {
+   "tools": [
+    "claude"
+   ],
+   "code": "http_401",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Open Claude Code and sign in again",
+    "zh": "打开 Claude Code 并重新登录"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "zai",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "http_403",
+   "class": "user_must_act",
+   "text": {
+    "en": "No permission to read",
+    "zh": "没有读取权限"
+   },
+   "nextStep": {
+    "en": "The provider denied the request; check the account's access there",
+    "zh": "服务商拒绝了请求，请到服务商处确认账号权限"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: no permission to read. No subscription any more?",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：没有读取权限。订阅已经停了？"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "zai",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "http_429",
+   "class": "nothing_to_do",
+   "text": {
+    "en": "The provider is limiting requests",
+    "zh": "服务商正在限制请求"
+   },
+   "nextStep": {
+    "en": "No action needed; it retries on its own",
+    "zh": "会自动重试，不用处理"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: the provider is limiting requests.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：服务商正在限制请求。"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "zai",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "http_5xx",
+   "class": "nothing_to_do",
+   "text": {
+    "en": "The provider is temporarily unavailable",
+    "zh": "服务商暂时不可用"
+   },
+   "nextStep": {
+    "en": "No action needed; it retries on its own",
+    "zh": "会自动重试，不用处理"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: the provider is temporarily unavailable.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：服务商暂时不可用。"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "keychain_canceled",
+   "class": "user_must_act",
+   "text": {
+    "en": "Keychain access needed",
+    "zh": "需要钥匙串访问权限"
+   },
+   "nextStep": {
+    "en": "Allow Keychain reading in Settings",
+    "zh": "在设置允许读取钥匙串"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: Keychain access needed.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：需要钥匙串访问权限。"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "keychain_confirmation_needed",
+   "class": "user_must_act",
+   "text": {
+    "en": "Keychain access needed",
+    "zh": "需要钥匙串访问权限"
+   },
+   "nextStep": {
+    "en": "Allow Keychain reading in Settings",
+    "zh": "在设置允许读取钥匙串"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: Keychain access needed.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：需要钥匙串访问权限。"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "keychain_denied",
+   "class": "user_must_act",
+   "text": {
+    "en": "Keychain access needed",
+    "zh": "需要钥匙串访问权限"
+   },
+   "nextStep": {
+    "en": "Allow it again in Settings",
+    "zh": "在设置重新允许"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: Keychain access needed.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：需要钥匙串访问权限。"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "qwen",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax"
+   ],
+   "code": "keychain_not_found",
+   "class": "user_must_act",
+   "text": {
+    "en": "Keychain access needed",
+    "zh": "需要钥匙串访问权限"
+   },
+   "nextStep": {
+    "en": "Allow Keychain reading in Settings",
+    "zh": "在设置允许读取钥匙串"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: Keychain access needed.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：需要钥匙串访问权限。"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "zai",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "keychain_temporarily_unavailable",
+   "class": "nothing_to_do",
+   "text": {
+    "en": "The Keychain is temporarily unavailable; it will retry on its own",
+    "zh": "钥匙串暂时不可用，稍后自动重试"
+   },
+   "nextStep": {
+    "en": "No action needed; it retries on its own",
+    "zh": "会自动重试，不用处理"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: the Keychain is temporarily unavailable.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：钥匙串暂时不可用。"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "keychain_unavailable",
+   "class": "user_must_act",
+   "text": {
+    "en": "Keychain access needed",
+    "zh": "需要钥匙串访问权限"
+   },
+   "nextStep": {
+    "en": "Allow Keychain reading in Settings",
+    "zh": "在设置允许读取钥匙串"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: Keychain access needed.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：需要钥匙串访问权限。"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "keychain_unset",
+   "class": "user_must_act",
+   "text": {
+    "en": "Keychain access needed",
+    "zh": "需要钥匙串访问权限"
+   },
+   "nextStep": {
+    "en": "Allow Keychain reading in Settings",
+    "zh": "在设置允许读取钥匙串"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: Keychain access needed.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：需要钥匙串访问权限。"
+   }
+  },
+  {
+   "tools": [
+    "claude"
+   ],
+   "code": "login_expired",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Open Claude Code and sign in again",
+    "zh": "打开 Claude Code 并重新登录"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "zai",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "network",
+   "class": "nothing_to_do",
+   "text": {
+    "en": "Can't reach the service",
+    "zh": "连不上服务"
+   },
+   "nextStep": {
+    "en": "Check the connection; it retries on its own",
+    "zh": "请检查网络，会自动重试"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: can't reach the service.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：连不上服务。"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "key_missing",
+   "class": "not_applicable",
+   "text": {
+    "en": "Add a key first",
+    "zh": "需要先填密钥"
+   },
+   "nextStep": {
+    "en": "Add a key in Settings",
+    "zh": "在设置中添加密钥"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: add a key first.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：需要先填密钥。"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "zai",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "no_usage_windows",
+   "class": "nothing_to_do",
+   "text": {
+    "en": "No usage windows were reported",
+    "zh": "没有返回额度时段"
+   },
+   "nextStep": {
+    "en": "Wait for the next reading",
+    "zh": "等下一次读取"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: no usage windows were reported. No subscription any more?",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：没有返回额度时段。订阅已经停了？"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "qwen",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "no_plan",
+   "class": "not_applicable",
+   "text": {
+    "en": "This account has no plan to read",
+    "zh": "这个账号没有可读取的套餐"
+   },
+   "nextStep": {
+    "en": "Check the plan with the provider",
+    "zh": "到服务商处查看套餐"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: this account has no plan to read.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：这个账号没有可读取的套餐。"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "zai",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "not_found",
+   "class": "not_applicable",
+   "text": {
+    "en": "The tool command was not found",
+    "zh": "找不到工具命令"
+   },
+   "nextStep": {
+    "en": "Check connected tools in Settings",
+    "zh": "到设置里检查已连接的工具"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: the tool command was not found.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：找不到工具命令。"
+   }
+  },
+  {
+   "tools": [
+    "claude"
+   ],
+   "code": "not_signed_in",
+   "class": "not_applicable",
+   "text": {
+    "en": "Not signed in",
+    "zh": "未登录"
+   },
+   "nextStep": {
+    "en": "Not signed in to Claude Code. ModelPlan reads it after you sign in.",
+    "zh": "未登录 Claude Code。登录后会自动读取。"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: not signed in.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：未登录。"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "zai",
+    "qwen",
+    "opencodego",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "option_rejected",
+   "class": "nothing_to_do",
+   "text": {
+    "en": "This tool version is too old; update it",
+    "zh": "这个工具版本太旧，请更新"
+   },
+   "nextStep": {
+    "en": "Update the tool, then refresh",
+    "zh": "更新这个工具后刷新"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: this tool version is too old; update it.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：这个工具版本太旧，请更新。"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "zai",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "other",
+   "class": "nothing_to_do",
+   "text": {
+    "en": "The reading could not be completed",
+    "zh": "这次没读到"
+   },
+   "nextStep": {
+    "en": "Refresh later",
+    "zh": "稍后再刷新"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: the reading could not be completed. No subscription any more?",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：这次没读到。订阅已经停了？"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "zai",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "parse_error",
+   "class": "nothing_to_do",
+   "text": {
+    "en": "The vendor changed its format",
+    "zh": "这家的接口变了"
+   },
+   "nextStep": {
+    "en": "Refresh later",
+    "zh": "稍后再刷新"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: the vendor changed its format. No subscription any more?",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：这家的接口变了。订阅已经停了？"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "zai",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "region_refused",
+   "class": "not_applicable",
+   "text": {
+    "en": "This address is a third-party relay; its quota cannot be read",
+    "zh": "这个地址是第三方转发服务，查不到额度"
+   },
+   "nextStep": {
+    "en": "Use the official address to read its quota",
+    "zh": "改用官方地址才能读取额度"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: this address is a third-party relay; its quota cannot be read.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：这个地址是第三方转发服务，查不到额度。"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "zai",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "rpc_error",
+   "class": "nothing_to_do",
+   "text": {
+    "en": "The tool background service returned an error",
+    "zh": "工具后台服务返回错误"
+   },
+   "nextStep": {
+    "en": "It retries on its own; reopen the tool if it keeps failing",
+    "zh": "会自动重试；一直失败就重新打开这个工具"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: the tool background service returned an error. No subscription any more?",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：工具后台服务返回错误。订阅已经停了？"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "zai",
+    "qwen",
+    "opencodego",
+    "amp",
+    "droid",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "runtime_missing",
+   "class": "nothing_to_do",
+   "text": {
+    "en": "The tool runtime is missing",
+    "zh": "缺少这个工具的运行环境"
+   },
+   "nextStep": {
+    "en": "Install Node.js, then refresh",
+    "zh": "安装 Node.js 后刷新"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: the tool runtime is missing.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：缺少这个工具的运行环境。"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "zai",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "saved_key_refused",
+   "class": "user_must_act",
+   "text": {
+    "en": "The saved key no longer works",
+    "zh": "保存的密钥已失效"
+   },
+   "nextStep": {
+    "en": "Replace or remove the key in Settings",
+    "zh": "在设置中更换或移除密钥"
+   },
+   "paused": {
+    "en": "The saved key no longer works",
+    "zh": "保存的密钥已失效"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "zai",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "schema_changed",
+   "class": "nothing_to_do",
+   "text": {
+    "en": "The vendor changed its format",
+    "zh": "这家的接口变了"
+   },
+   "nextStep": {
+    "en": "Refresh later",
+    "zh": "稍后再刷新"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: the vendor changed its format.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：这家的接口变了。"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "zai",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "team_unsupported",
+   "class": "not_applicable",
+   "text": {
+    "en": "Team and enterprise usage cannot be read from this tool",
+    "zh": "团队版和企业版的用量无法从这个工具读取"
+   },
+   "nextStep": {
+    "en": "Wait for the next reading",
+    "zh": "等下一次读取"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: team and enterprise usage cannot be read from this tool.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：团队版和企业版的用量无法从这个工具读取。"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "zai",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "timeout",
+   "class": "nothing_to_do",
+   "text": {
+    "en": "Can't reach the service",
+    "zh": "连不上服务"
+   },
+   "nextStep": {
+    "en": "No action needed; it retries on its own",
+    "zh": "会自动重试，不用处理"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: can't reach the service.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：连不上服务。"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "grok",
+    "kimi",
+    "zai",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "unsupported_client",
+   "class": "not_applicable",
+   "text": {
+    "en": "The provider no longer serves this tool for this account; use its replacement",
+    "zh": "服务商已停止为此账户提供这个工具，请改用替代工具"
+   },
+   "nextStep": {
+    "en": "Use the provider's replacement tool",
+    "zh": "改用服务商的替代工具"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: the provider no longer serves this tool for this account; use its replacement.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：服务商已停止为此账户提供这个工具，请改用替代工具。"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "gemini",
+    "grok",
+    "kimi",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "unsupported_login",
+   "class": "not_applicable",
+   "text": {
+    "en": "This sign-in type is not supported",
+    "zh": "还不支持这种登录方式"
+   },
+   "nextStep": {
+    "en": "Use a supported sign-in, then refresh",
+    "zh": "换一种支持的登录方式后刷新"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: this sign-in type is not supported.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：还不支持这种登录方式。"
+   }
+  },
+  {
+   "tools": [
+    "codex"
+   ],
+   "code": "http_401",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Open Codex and sign in again",
+    "zh": "打开 Codex 并重新登录"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "codex"
+   ],
+   "code": "login_expired",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Open Codex and sign in again",
+    "zh": "打开 Codex 并重新登录"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "codex"
+   ],
+   "code": "not_signed_in",
+   "class": "not_applicable",
+   "text": {
+    "en": "Not signed in",
+    "zh": "未登录"
+   },
+   "nextStep": {
+    "en": "Not signed in to Codex. ModelPlan reads it after you sign in.",
+    "zh": "未登录 Codex。登录后会自动读取。"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: not signed in.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：未登录。"
+   }
+  },
+  {
+   "tools": [
+    "codex"
+   ],
+   "code": "schema_changed",
+   "class": "nothing_to_do",
+   "text": {
+    "en": "The Codex CLI is too old; please update it",
+    "zh": "Codex 命令行过旧，请更新"
+   },
+   "nextStep": {
+    "en": "Update the Codex CLI",
+    "zh": "更新 Codex 命令行"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: the Codex CLI is too old; please update it.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：Codex 命令行过旧，请更新。"
+   }
+  },
+  {
+   "tools": [
+    "cursor"
+   ],
+   "code": "http_401",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Open Cursor and sign in again",
+    "zh": "打开 Cursor 并重新登录"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "cursor"
+   ],
+   "code": "login_expired",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Open Cursor and sign in again",
+    "zh": "打开 Cursor 并重新登录"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "cursor"
+   ],
+   "code": "not_signed_in",
+   "class": "not_applicable",
+   "text": {
+    "en": "Not signed in",
+    "zh": "未登录"
+   },
+   "nextStep": {
+    "en": "Not signed in to Cursor. ModelPlan reads it after you sign in.",
+    "zh": "未登录 Cursor。登录后会自动读取。"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: not signed in.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：未登录。"
+   }
+  },
+  {
+   "tools": [
+    "cursor"
+   ],
+   "code": "unsupported_login",
+   "class": "not_applicable",
+   "text": {
+    "en": "Not signed in",
+    "zh": "未登录"
+   },
+   "nextStep": {
+    "en": "Open Cursor and sign in",
+    "zh": "打开 Cursor 并登录"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: not signed in.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：未登录。"
+   }
+  },
+  {
+   "tools": [
+    "copilot"
+   ],
+   "code": "http_401",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Open GitHub Copilot and sign in again",
+    "zh": "打开 GitHub Copilot 并重新登录"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "copilot"
+   ],
+   "code": "login_expired",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Open GitHub Copilot and sign in again",
+    "zh": "打开 GitHub Copilot 并重新登录"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "copilot"
+   ],
+   "code": "not_signed_in",
+   "class": "not_applicable",
+   "text": {
+    "en": "Not signed in",
+    "zh": "未登录"
+   },
+   "nextStep": {
+    "en": "Not signed in to GitHub Copilot. ModelPlan reads it after you sign in.",
+    "zh": "未登录 GitHub Copilot。登录后会自动读取。"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: not signed in.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：未登录。"
+   }
+  },
+  {
+   "tools": [
+    "copilot"
+   ],
+   "code": "unsupported_login",
+   "class": "not_applicable",
+   "text": {
+    "en": "Not signed in",
+    "zh": "未登录"
+   },
+   "nextStep": {
+    "en": "Sign in to GitHub Copilot in your editor or terminal",
+    "zh": "在编辑器或终端中登录 GitHub Copilot"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: not signed in.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：未登录。"
+   }
+  },
+  {
+   "tools": [
+    "gemini"
+   ],
+   "code": "http_401",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Open Gemini CLI and sign in again",
+    "zh": "打开 Gemini CLI 并重新登录"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "gemini"
+   ],
+   "code": "login_expired",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Open Gemini CLI and sign in again",
+    "zh": "打开 Gemini CLI 并重新登录"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "gemini"
+   ],
+   "code": "not_signed_in",
+   "class": "not_applicable",
+   "text": {
+    "en": "Not signed in",
+    "zh": "未登录"
+   },
+   "nextStep": {
+    "en": "Not signed in to Gemini CLI. ModelPlan reads it after you sign in.",
+    "zh": "未登录 Gemini CLI。登录后会自动读取。"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: not signed in.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：未登录。"
+   }
+  },
+  {
+   "tools": [
+    "gemini"
+   ],
+   "code": "unsupported_client",
+   "class": "not_applicable",
+   "text": {
+    "en": "Google ended Gemini CLI for personal, AI Pro and Ultra accounts",
+    "zh": "谷歌已停止个人账号和个人付费订阅使用 Gemini CLI"
+   },
+   "nextStep": {
+    "en": "Use Antigravity instead; it is read on its own row",
+    "zh": "请改用 Antigravity，它会在自己的一行里读取"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: Google ended Gemini CLI for personal, AI Pro and Ultra accounts.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：谷歌已停止个人账号和个人付费订阅使用 Gemini CLI。"
+   }
+  },
+  {
+   "tools": [
+    "grok"
+   ],
+   "code": "http_401",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Open Grok Build and sign in again",
+    "zh": "打开 Grok Build 并重新登录"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "grok"
+   ],
+   "code": "login_expired",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Open Grok Build and sign in again",
+    "zh": "打开 Grok Build 并重新登录"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "grok"
+   ],
+   "code": "not_signed_in",
+   "class": "not_applicable",
+   "text": {
+    "en": "Not signed in",
+    "zh": "未登录"
+   },
+   "nextStep": {
+    "en": "Not signed in to Grok Build. ModelPlan reads it after you sign in.",
+    "zh": "未登录 Grok Build。登录后会自动读取。"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: not signed in.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：未登录。"
+   }
+  },
+  {
+   "tools": [
+    "kimi"
+   ],
+   "code": "http_401",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Open Kimi Code and sign in again",
+    "zh": "打开 Kimi Code 并重新登录"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "kimi"
+   ],
+   "code": "login_expired",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Open Kimi Code and sign in again",
+    "zh": "打开 Kimi Code 并重新登录"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "kimi"
+   ],
+   "code": "not_signed_in",
+   "class": "not_applicable",
+   "text": {
+    "en": "Not signed in",
+    "zh": "未登录"
+   },
+   "nextStep": {
+    "en": "Not signed in to Kimi Code. ModelPlan reads it after you sign in.",
+    "zh": "未登录 Kimi Code。登录后会自动读取。"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: not signed in.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：未登录。"
+   }
+  },
+  {
+   "tools": [
+    "zai"
+   ],
+   "code": "consent_denied",
+   "class": "not_applicable",
+   "text": {
+    "en": "ZCode sign-in found; reading it was not allowed",
+    "zh": "已找到 ZCode 登录，但未允许读取"
+   },
+   "nextStep": {
+    "en": "Allow it again in Settings",
+    "zh": "在设置重新允许"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: ZCode sign-in found; reading it was not allowed.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：已找到 ZCode 登录，但未允许读取。"
+   }
+  },
+  {
+   "tools": [
+    "zai"
+   ],
+   "code": "consent_required",
+   "class": "not_applicable",
+   "text": {
+    "en": "ZCode sign-in found; reading it needs your permission",
+    "zh": "已找到 ZCode 登录，读取需要你的授权"
+   },
+   "nextStep": {
+    "en": "ZCode sign-in found. Allow reading it in Settings to show its quota.",
+    "zh": "已找到 ZCode 登录。在设置中允许读取后显示额度。"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: ZCode sign-in found; reading it needs your permission.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：已找到 ZCode 登录，读取需要你的授权。"
+   }
+  },
+  {
+   "tools": [
+    "zai"
+   ],
+   "code": "http_401",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Check the GLM API key in Settings",
+    "zh": "请在设置中检查 GLM API 密钥"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "zai"
+   ],
+   "code": "keychain_canceled",
+   "class": "user_must_act",
+   "text": {
+    "en": "Keychain access needed",
+    "zh": "需要钥匙串访问权限"
+   },
+   "nextStep": {
+    "en": "ZCode may keep its sign-in key in the Keychain. Allow ModelPlan to read it in Settings; when macOS asks, choose Always Allow.",
+    "zh": "ZCode 的登录密钥可能保存在钥匙串中。请在设置中允许 ModelPlan 读取；macOS 询问时请选择“始终允许”。"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: Keychain access needed.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：需要钥匙串访问权限。"
+   }
+  },
+  {
+   "tools": [
+    "zai"
+   ],
+   "code": "keychain_confirmation_needed",
+   "class": "user_must_act",
+   "text": {
+    "en": "Keychain access needed",
+    "zh": "需要钥匙串访问权限"
+   },
+   "nextStep": {
+    "en": "ZCode may keep its sign-in key in the Keychain. Allow ModelPlan to read it in Settings; when macOS asks, choose Always Allow.",
+    "zh": "ZCode 的登录密钥可能保存在钥匙串中。请在设置中允许 ModelPlan 读取；macOS 询问时请选择“始终允许”。"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: Keychain access needed.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：需要钥匙串访问权限。"
+   }
+  },
+  {
+   "tools": [
+    "zai"
+   ],
+   "code": "keychain_denied",
+   "class": "user_must_act",
+   "text": {
+    "en": "Keychain access needed",
+    "zh": "需要钥匙串访问权限"
+   },
+   "nextStep": {
+    "en": "ZCode may keep its sign-in key in the Keychain. Allow ModelPlan to read it in Settings; when macOS asks, choose Always Allow.",
+    "zh": "ZCode 的登录密钥可能保存在钥匙串中。请在设置中允许 ModelPlan 读取；macOS 询问时请选择“始终允许”。"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: Keychain access needed.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：需要钥匙串访问权限。"
+   }
+  },
+  {
+   "tools": [
+    "zai",
+    "opencodego",
+    "deepseek"
+   ],
+   "code": "keychain_not_found",
+   "class": "user_must_act",
+   "text": {
+    "en": "Keychain access needed",
+    "zh": "需要钥匙串访问权限"
+   },
+   "nextStep": {
+    "en": "Paste the key again in Settings",
+    "zh": "在设置中重新粘贴密钥"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: Keychain access needed.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：需要钥匙串访问权限。"
+   }
+  },
+  {
+   "tools": [
+    "zai"
+   ],
+   "code": "keychain_unavailable",
+   "class": "user_must_act",
+   "text": {
+    "en": "Keychain access needed",
+    "zh": "需要钥匙串访问权限"
+   },
+   "nextStep": {
+    "en": "ZCode may keep its sign-in key in the Keychain. Allow ModelPlan to read it in Settings; when macOS asks, choose Always Allow.",
+    "zh": "ZCode 的登录密钥可能保存在钥匙串中。请在设置中允许 ModelPlan 读取；macOS 询问时请选择“始终允许”。"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: Keychain access needed.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：需要钥匙串访问权限。"
+   }
+  },
+  {
+   "tools": [
+    "zai"
+   ],
+   "code": "keychain_unset",
+   "class": "user_must_act",
+   "text": {
+    "en": "Keychain access needed",
+    "zh": "需要钥匙串访问权限"
+   },
+   "nextStep": {
+    "en": "ZCode may keep its sign-in key in the Keychain. Allow ModelPlan to read it in Settings; when macOS asks, choose Always Allow.",
+    "zh": "ZCode 的登录密钥可能保存在钥匙串中。请在设置中允许 ModelPlan 读取；macOS 询问时请选择“始终允许”。"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: Keychain access needed.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：需要钥匙串访问权限。"
+   }
+  },
+  {
+   "tools": [
+    "zai"
+   ],
+   "code": "login_expired",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Sign in to ZCode again. ModelPlan reads it after you do.",
+    "zh": "请重新登录 ZCode。登录后会自动读取。"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "zai"
+   ],
+   "code": "key_missing",
+   "class": "not_applicable",
+   "text": {
+    "en": "No GLM key found on this Mac",
+    "zh": "本机没有找到 GLM 密钥"
+   },
+   "nextStep": {
+    "en": "Sign in to ZCode, or add a key in Settings",
+    "zh": "在 ZCode 里登录，或在设置里添加密钥"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: no GLM key found on this Mac.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：本机没有找到 GLM 密钥。"
+   }
+  },
+  {
+   "tools": [
+    "zai"
+   ],
+   "code": "no_plan",
+   "class": "not_applicable",
+   "text": {
+    "en": "This key has no GLM Coding Plan",
+    "zh": "这个密钥没有开通 GLM 编程套餐"
+   },
+   "nextStep": {
+    "en": "Use a key with a GLM Coding Plan, or subscribe to one",
+    "zh": "换用已开通 GLM 编程套餐的密钥，或开通套餐"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: this key has no GLM Coding Plan.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：这个密钥没有开通 GLM 编程套餐。"
+   }
+  },
+  {
+   "tools": [
+    "zai"
+   ],
+   "code": "not_signed_in",
+   "class": "not_applicable",
+   "text": {
+    "en": "Not signed in",
+    "zh": "未登录"
+   },
+   "nextStep": {
+    "en": "Not signed in to ZCode / GLM. ModelPlan reads it after you sign in.",
+    "zh": "未登录 ZCode / GLM。登录后会自动读取。"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: not signed in.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：未登录。"
+   }
+  },
+  {
+   "tools": [
+    "zai"
+   ],
+   "code": "unsupported_login",
+   "class": "not_applicable",
+   "text": {
+    "en": "Can't read the ZCode sign-in automatically",
+    "zh": "无法自动读取 ZCode 登录"
+   },
+   "nextStep": {
+    "en": "Can't read the ZCode sign-in automatically · Paste a Zhipu / Z.ai API key to read the quota",
+    "zh": "无法自动读取 ZCode 登录 · 可粘贴智谱 / Z.ai 的 API key 读取额度"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: can't read the ZCode sign-in automatically.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：无法自动读取 ZCode 登录。"
+   }
+  },
+  {
+   "tools": [
+    "qwen"
+   ],
+   "code": "http_401",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Open Qwen and sign in again",
+    "zh": "打开 Qwen 并重新登录"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "qwen"
+   ],
+   "code": "login_expired",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Open Qwen and sign in again",
+    "zh": "打开 Qwen 并重新登录"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "qwen"
+   ],
+   "code": "not_signed_in",
+   "class": "not_applicable",
+   "text": {
+    "en": "Not signed in",
+    "zh": "未登录"
+   },
+   "nextStep": {
+    "en": "Not signed in to Qwen. ModelPlan reads it after you sign in.",
+    "zh": "未登录 Qwen。登录后会自动读取。"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: not signed in.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：未登录。"
+   }
+  },
+  {
+   "tools": [
+    "opencodego"
+   ],
+   "code": "http_401",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Open OpenCode Go and sign in again",
+    "zh": "打开 OpenCode Go 并重新登录"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "opencodego"
+   ],
+   "code": "login_expired",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Open OpenCode Go and sign in again",
+    "zh": "打开 OpenCode Go 并重新登录"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "opencodego"
+   ],
+   "code": "no_plan",
+   "class": "not_applicable",
+   "text": {
+    "en": "This key has no OpenCode Go subscription",
+    "zh": "这个密钥没有开通 OpenCode Go 套餐"
+   },
+   "nextStep": {
+    "en": "Check the plan with the provider",
+    "zh": "到服务商处查看套餐"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: this key has no OpenCode Go subscription.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：这个密钥没有开通 OpenCode Go 套餐。"
+   }
+  },
+  {
+   "tools": [
+    "opencodego"
+   ],
+   "code": "not_signed_in",
+   "class": "not_applicable",
+   "text": {
+    "en": "Not signed in",
+    "zh": "未登录"
+   },
+   "nextStep": {
+    "en": "Not signed in to OpenCode Go. ModelPlan reads it after you sign in.",
+    "zh": "未登录 OpenCode Go。登录后会自动读取。"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: not signed in.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：未登录。"
+   }
+  },
+  {
+   "tools": [
+    "kiro"
+   ],
+   "code": "http_401",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Open Kiro and sign in again",
+    "zh": "打开 Kiro 并重新登录"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "kiro"
+   ],
+   "code": "login_expired",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Open Kiro and sign in again",
+    "zh": "打开 Kiro 并重新登录"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "kiro"
+   ],
+   "code": "not_signed_in",
+   "class": "not_applicable",
+   "text": {
+    "en": "Not signed in",
+    "zh": "未登录"
+   },
+   "nextStep": {
+    "en": "Not signed in to Kiro. ModelPlan reads it after you sign in.",
+    "zh": "未登录 Kiro。登录后会自动读取。"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: not signed in.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：未登录。"
+   }
+  },
+  {
+   "tools": [
+    "kiro"
+   ],
+   "code": "option_rejected",
+   "class": "nothing_to_do",
+   "text": {
+    "en": "This kiro-cli is too old",
+    "zh": "Kiro 命令行工具版本太旧"
+   },
+   "nextStep": {
+    "en": "Update kiro-cli, then refresh",
+    "zh": "更新 Kiro 命令行工具后刷新"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: this kiro-cli is too old.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：Kiro 命令行工具版本太旧。"
+   }
+  },
+  {
+   "tools": [
+    "kiro"
+   ],
+   "code": "runtime_missing",
+   "class": "nothing_to_do",
+   "text": {
+    "en": "kiro-cli was not found or could not start",
+    "zh": "没有找到 Kiro 命令行工具，或它无法启动"
+   },
+   "nextStep": {
+    "en": "Install kiro-cli, or check the kiro-cli path you configured, then refresh",
+    "zh": "安装 Kiro 命令行工具，或检查你配置的 Kiro 命令行工具路径，然后刷新"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: kiro-cli was not found or could not start.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：没有找到 Kiro 命令行工具，或它无法启动。"
+   }
+  },
+  {
+   "tools": [
+    "amp"
+   ],
+   "code": "http_401",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Open Amp and sign in again",
+    "zh": "打开 Amp 并重新登录"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "amp"
+   ],
+   "code": "login_expired",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Open Amp and sign in again",
+    "zh": "打开 Amp 并重新登录"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "amp"
+   ],
+   "code": "not_signed_in",
+   "class": "not_applicable",
+   "text": {
+    "en": "Not signed in",
+    "zh": "未登录"
+   },
+   "nextStep": {
+    "en": "Not signed in to Amp. ModelPlan reads it after you sign in.",
+    "zh": "未登录 Amp。登录后会自动读取。"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: not signed in.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：未登录。"
+   }
+  },
+  {
+   "tools": [
+    "droid"
+   ],
+   "code": "http_401",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Open Droid and sign in again",
+    "zh": "打开 Droid 并重新登录"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "droid"
+   ],
+   "code": "login_expired",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Open Droid and sign in again",
+    "zh": "打开 Droid 并重新登录"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "droid"
+   ],
+   "code": "not_signed_in",
+   "class": "not_applicable",
+   "text": {
+    "en": "Not signed in",
+    "zh": "未登录"
+   },
+   "nextStep": {
+    "en": "Not signed in to Droid. ModelPlan reads it after you sign in.",
+    "zh": "未登录 Droid。登录后会自动读取。"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: not signed in.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：未登录。"
+   }
+  },
+  {
+   "tools": [
+    "antigravity"
+   ],
+   "code": "http_401",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Open Antigravity and sign in again",
+    "zh": "打开 Antigravity 并重新登录"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "antigravity"
+   ],
+   "code": "login_expired",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Open Antigravity and sign in again",
+    "zh": "打开 Antigravity 并重新登录"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "antigravity"
+   ],
+   "code": "not_signed_in",
+   "class": "not_applicable",
+   "text": {
+    "en": "Not signed in",
+    "zh": "未登录"
+   },
+   "nextStep": {
+    "en": "Not signed in to Antigravity. ModelPlan reads it after you sign in.",
+    "zh": "未登录 Antigravity。登录后会自动读取。"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: not signed in.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：未登录。"
+   }
+  },
+  {
+   "tools": [
+    "antigravity"
+   ],
+   "code": "runtime_missing",
+   "class": "nothing_to_do",
+   "text": {
+    "en": "Antigravity is not open",
+    "zh": "Antigravity 没有打开"
+   },
+   "nextStep": {
+    "en": "Open Antigravity to read the quota",
+    "zh": "打开 Antigravity 后读取额度"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: Antigravity is not open.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：Antigravity 没有打开。"
+   }
+  },
+  {
+   "tools": [
+    "antigravity"
+   ],
+   "code": "unsupported_login",
+   "class": "not_applicable",
+   "text": {
+    "en": "Antigravity's local service could not be verified",
+    "zh": "无法确认 Antigravity 的本地服务"
+   },
+   "nextStep": {
+    "en": "Quit and reopen Antigravity, then refresh",
+    "zh": "退出并重新打开 Antigravity 后刷新"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: Antigravity's local service could not be verified.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：无法确认 Antigravity 的本地服务。"
+   }
+  },
+  {
+   "tools": [
+    "minimax"
+   ],
+   "code": "http_401",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Open MiniMax and sign in again",
+    "zh": "打开 MiniMax 并重新登录"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "minimax"
+   ],
+   "code": "login_expired",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Open MiniMax and sign in again",
+    "zh": "打开 MiniMax 并重新登录"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "minimax"
+   ],
+   "code": "not_signed_in",
+   "class": "not_applicable",
+   "text": {
+    "en": "Not signed in",
+    "zh": "未登录"
+   },
+   "nextStep": {
+    "en": "Not signed in to MiniMax. ModelPlan reads it after you sign in.",
+    "zh": "未登录 MiniMax。登录后会自动读取。"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: not signed in.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：未登录。"
+   }
+  },
+  {
+   "tools": [
+    "deepseek"
+   ],
+   "code": "http_401",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Open DeepSeek API and sign in again",
+    "zh": "打开 DeepSeek API 并重新登录"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "deepseek"
+   ],
+   "code": "login_expired",
+   "class": "user_must_act",
+   "text": {
+    "en": "Sign-in expired",
+    "zh": "登录过期"
+   },
+   "nextStep": {
+    "en": "Open DeepSeek API and sign in again",
+    "zh": "打开 DeepSeek API 并重新登录"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+   }
+  },
+  {
+   "tools": [
+    "deepseek"
+   ],
+   "code": "not_signed_in",
+   "class": "not_applicable",
+   "text": {
+    "en": "Not signed in",
+    "zh": "未登录"
+   },
+   "nextStep": {
+    "en": "Not signed in to DeepSeek API. ModelPlan reads it after you sign in.",
+    "zh": "未登录 DeepSeek API。登录后会自动读取。"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: not signed in.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：未登录。"
+   }
+  }
+ ],
+ "comment": "#3313: class, sentence and next step of every cause per tool, as the engine sends them. Written by: go test ./internal/surfaces -run TestEveryCause -args -update-causes"
+}

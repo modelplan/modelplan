@@ -131,15 +131,14 @@ func TestEveryGlanceRowHasATooltip(t *testing.T) {
 	}
 }
 
-// Any failure without words in the table is short in the row and whole in the tooltip; one it names says the same in both.
+// The words of the table are the engine's own sentence of the cause; a cause that the table does not name has its sentence too.
 func TestAFailureSaysTheWordsOfTheTable(t *testing.T) {
 	causes := tableFacts(t, "failed-cause-texts", "")[0]
-	for code, want := range map[rows.Code][2]rows.Text{
-		rows.CodeLoginExpired: {choice(causes, 0), choice(causes, 0)}, rows.CodeHTTP403: {choice(causes, 1), choice(causes, 1)},
-		rows.CodeKeychainDenied: {choice(causes, 2), choice(causes, 2)}, rows.CodeParseError: {text("读不到", "Can't read"), rows.Describe(rows.CodeParseError).Text},
+	for code, want := range map[rows.Code]rows.Text{
+		rows.CodeLoginExpired: choice(causes, 0), rows.CodeHTTP403: choice(causes, 1),
+		rows.CodeKeychainDenied: choice(causes, 2), rows.CodeParseError: rows.Describe(rows.CodeParseError).Text,
 	} {
-		m := member{account: rows.Account{LastFailure: &rows.Failure{Code: code, At: now}}}
-		if got := [2]rows.Text{briefCause(m), cause(m)}; got != want {
+		if got := cause(failedMember("claude", code)); got != want {
 			t.Errorf("%s: %+v, want %+v", code, got, want)
 		}
 	}

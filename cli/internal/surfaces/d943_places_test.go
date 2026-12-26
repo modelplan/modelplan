@@ -45,6 +45,7 @@ type placeInput struct {
 	consent    rows.Consent
 	before     bool
 	kept       time.Duration // the last reading still runs this long; zero: there is none
+	paused     bool          // no read of this tool ever succeeded, and automatic reading has stopped (#3001)
 	want       string
 }
 
@@ -81,7 +82,7 @@ func placeProjection(tool string, c placeInput) rows.Projection {
 	ref := placeRef
 	profile := rows.ProfileState{ToolID: tool, ProfileKey: "p", LatestAttempt: rows.AttemptResultFailed, AttemptedAt: in(0), LastFailure: &rows.FailureInput{Code: c.code, At: in(0)}}
 	input := rows.Input{Now: now,
-		Catalogue: []rows.CatalogueEntry{{ToolID: tool, Detected: true, ReaderExists: true}},
+		Catalogue: []rows.CatalogueEntry{{ToolID: tool, Detected: true, ReaderExists: true, NeverRead: c.paused}},
 		Consents:  []rows.ConsentRecord{{ToolID: tool, State: c.consent}}}
 	if c.kept > 0 {
 		profile.ObservedAt = in(-2 * hour)
@@ -170,6 +171,11 @@ func TestD943EveryToolFollowsTheClassOfItsCause(t *testing.T) {
 			row := placeProjection(tool, c).Rows[0]
 			for i := range row.Accounts {
 				row.Accounts[i].Plan, row.Accounts[i].Kind = rows.Plan{ID: "unknown"}, ""
+				if last := row.Accounts[i].LastFailure; last != nil {
+					// What one tool says instead is checked over all causes in cause_words_test.go.
+					said := rows.Describe(last.Code).Text
+					last.Text, last.NextStep = &said, nil
+				}
 			}
 			accounts, err := json.Marshal(row.Accounts)
 			if err != nil {

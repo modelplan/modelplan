@@ -342,7 +342,7 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 	case m.api() && m.balance():
 		row.Value, row.Detail = same(money(*m.account.Credits, false)), text("余额", "balance")
 	case m.left == nil && m.State == rows.QuotaStateFailed:
-		row.Mark, row.Value = wire.SurfaceMarkQuestion, briefCause(m)
+		row.Mark, row.Value = wire.SurfaceMarkQuestion, cause(m)
 		short, long := b.lastOK(m)
 		row.Detail = short
 		if long != (rows.Text{}) {
@@ -456,47 +456,14 @@ func planName(m member) rows.Text {
 	return rows.Text{}
 }
 
-// failure is the code behind a row that cannot be read now, with the engine's full sentence.
-func failure(m member) (rows.Code, rows.Text) {
-	if last := m.account.LastFailure; last != nil {
-		return last.Code, rows.Describe(last.Code).Text
-	}
-	return m.row.Reason.Code, m.row.Reason.Text
-}
-
-// causeWords are the short words of the Glance state table for a failure; false for one that it does not name.
-func causeWords(code rows.Code) (rows.Text, bool) {
-	switch {
-	case code == rows.CodeLoginExpired || code == rows.CodeHTTP401:
-		return text("登录过期", "Sign-in expired"), true
-	case code == rows.CodeHTTP403 || code == rows.CodeFileUnreadable || code == rows.CodeFileLinked:
-		return text("没有读取权限", "No permission to read"), true
-	case code == rows.CodeSavedKeyRefused:
-		return text("密钥已失效", "Key no longer works"), true
-	case rows.Describe(code).State == rows.StateNeedsKeychain:
-		return text("需要钥匙串访问权限", "Keychain access needed"), true
-	case code == rows.CodeNetwork || code == rows.CodeTimeout:
-		return text("连不上服务", "Can't reach the service"), true
-	}
-	return rows.Text{}, false
-}
-
-// briefCause fits the cells of a row. A failure without words of its own there has its sentence in the tooltip.
-func briefCause(m member) rows.Text {
-	code, _ := failure(m)
-	if words, known := causeWords(code); known {
-		return words
-	}
-	return text("读不到", "Can't read")
-}
-
-// cause is why a subscription has no current reading: the words of the table, else the engine's sentence.
+// cause is why a subscription has no current reading, in the engine's words for its tool (rows/causes.go): the account's
+// own failure, else the row's reason.
 func cause(m member) rows.Text {
-	code, sentence := failure(m)
-	if words, known := causeWords(code); known {
-		return words
+	// A row that needs the Keychain waits for the user whatever its account's last read said, like its class.
+	if last := m.account.LastFailure; m.row.State != rows.StateNeedsKeychain && last != nil && last.Text != nil {
+		return *last.Text
 	}
-	return sentence
+	return m.row.Reason.Text
 }
 
 // behind summarises the members a "+N" stands for: the lowest remaining share of them and whether any is at risk. A

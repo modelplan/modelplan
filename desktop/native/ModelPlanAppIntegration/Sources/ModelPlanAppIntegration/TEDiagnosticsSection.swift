@@ -31,7 +31,7 @@ import ModelPlanWire
 
     /// The name already has a column. Use short labels only in this table, keeping shared help copy intact.
     static func shortReason(_ code: String, tool: String, text t: TESettingsText) -> String? {
-        switch ReaderCauseTable.canonical(code) {
+        switch ReaderRowFix.canonical(code) {
         case "login_expired": return t("登录过期", "Login expired")
         case "not_signed_in": return t("未登录", "Signed out")
         case "not_found": return t("未找到命令", "Not found")

@@ -245,6 +245,28 @@ private actor D41Engine: EngineClient {
         XCTAssertEqual(refreshes, 1, "Read again asks the engine for one refresh")
         let grants = await engine.recorded()
         XCTAssertTrue(grants.isEmpty, "reading again asks the system for nothing")
+        // #3313: this engine gives no reply, and the card that was pressed says so in place.
+        let answer = RetryNotice.unanswered
+        var answered = try card(app)
+        for _ in 0..<300 {
+            if answered.rows.contains(where: { $0.value == answer.text.english }) { break }
+            try await Task.sleep(for: .milliseconds(10))
+            answered = try card(app)
+        }
+        XCTAssertTrue(answered.rows.contains { $0.value == answer.text.english }, "the card shows the answer of its own button")
+        XCTAssertEqual(answered.actionLabel, "Read again", "and the button stays")
+    }
+
+    /// #3313: the menu's Refresh owes every tool that failed an answer; the menu's one problem line gives it.
+    func testTheMenusRefreshShowsItsAnswerInTheProblemLine() async throws {
+        let (app, _) = try await launch(keychain: "allow", rowState: "failed", code: "timeout")
+        func titles() -> [String] { app.liveStatusMenu?.items.map(\.title) ?? [] }
+        app.renderMenu()
+        XCTAssertTrue(titles().contains("Claude Code: Couldn't read · Details…"), "\(titles())")
+        app.refreshRows()
+        let answered = "Claude Code: " + RetryNotice.unanswered.short.english
+        for _ in 0..<300 where !titles().contains(answered) { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(titles().contains(answered), "\(titles())")
     }
 
     func testALoginThatAlreadyReadsAsksNothing() async throws {

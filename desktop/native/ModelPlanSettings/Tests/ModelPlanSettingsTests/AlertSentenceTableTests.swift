@@ -15,7 +15,7 @@ final class AlertSentenceTableTests: XCTestCase {
         let cause: String?, count: Int?, tool: String?
     }
     private struct Case: Decodable { let name: String; let form: String; let input: Input; let en: Pair; let zh: Pair }
-    private struct Fixture: Decodable { let cases: [Case]; let causes: [String: Both]; let notUnreadable: [String] }
+    private struct Fixture: Decodable { let cases: [Case]; let causes: [String: Both] }
 
     private func fixture() throws -> Fixture {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -27,14 +27,17 @@ final class AlertSentenceTableTests: XCTestCase {
     func testALR_50EverySharedCaseReadsTheSame() throws {
         let cases = try fixture().cases
         XCTAssertGreaterThanOrEqual(cases.count, 10)
-        for c in cases {
+        let causes = try fixture().causes
+        // The rows name a cause in the engine's words; the frame around it is the same as in the page's alert list. The
+        // two cases that pick the words by tool are the page's own.
+        for c in cases where c.input.tool == nil {
             let s: AlertSentenceText
             switch c.input.kind {
             case "quota":
                 s = AlertSentence.quota(subscription: text(try XCTUnwrap(c.input.subscription)), window: text(try XCTUnwrap(c.input.window)),
                                         remaining: try XCTUnwrap(c.input.remaining), runOutMinutes: c.input.runOutMinutes, resetMinutes: c.input.resetMinutes)
             case "unreadable":
-                s = AlertSentence.unreadable(subscription: text(try XCTUnwrap(c.input.subscription)), cause: c.input.cause, tool: c.input.tool)
+                s = AlertSentence.unreadable(subscription: text(try XCTUnwrap(c.input.subscription)), cause: c.input.cause.flatMap { causes[$0] }.map(text))
             case "unreadableMany":
                 s = AlertSentence.unreadableMany(try XCTUnwrap(c.input.count))
             default:
@@ -58,25 +61,5 @@ final class AlertSentenceTableTests: XCTestCase {
         XCTAssertFalse(runOuts.isEmpty)
         XCTAssertTrue(runOuts.allSatisfy { $0.zh.text.contains("预计 ") && $0.zh.text.contains(" 后用完") }, "预计 … 后用完")
         XCTAssertFalse(try fixture().cases.contains { $0.zh.text.contains("预" + "估") || $0.zh.short.contains("预" + "估") })
-    }
-
-    func testALR_50CausePhrasesMatchTheSharedTable() throws {
-        let f = try fixture()
-        for (code, phrase) in f.causes { XCTAssertEqual(AlertSentence.cause(code), text(phrase), code) }
-        for code in ["other", "parse_error", "no_plan"] + f.notUnreadable { XCTAssertNil(AlertSentence.cause(code), code) }
-        XCTAssertEqual(AlertSentence.notUnreadable, Set(f.notUnreadable))
-        XCTAssertFalse(AlertSentence.isUnreadable(nil)); XCTAssertFalse(AlertSentence.isUnreadable("not_read_yet"))
-        XCTAssertTrue(AlertSentence.isUnreadable("not_signed_in")); XCTAssertTrue(AlertSentence.isUnreadable("other"))
-    }
-
-    /// G3-218: Antigravity installed but not running says "not running", matching its card; other tools keep "not installed".
-    func testAntigravityRuntimeMissingIsNotRunningNotNotInstalled() {
-        XCTAssertEqual(AlertSentence.cause("runtime_missing", tool: "antigravity"), SettingsText("not running", "未运行"))
-        // D943: a tool that is not open is no unreadable alert; the same code of another tool is one.
-        XCTAssertFalse(AlertSentence.isUnreadable("runtime_missing", tool: "antigravity"))
-        XCTAssertTrue(AlertSentence.isUnreadable("runtime_missing", tool: "codex"))
-        XCTAssertEqual(AlertSentence.cause("runtime_missing", tool: "codex"), SettingsText("not installed", "未安装"))
-        XCTAssertEqual(AlertSentence.cause("runtime_missing"), SettingsText("not installed", "未安装"))
-        XCTAssertEqual(AlertSentence.cause("not_signed_in", tool: "antigravity"), SettingsText("not signed in", "未登录"))
     }
 }

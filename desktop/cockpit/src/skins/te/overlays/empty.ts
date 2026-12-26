@@ -10,12 +10,15 @@ import type { QuotaRow } from '../quota.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html } from '../tape.js';
 
-/** Why the selected subscription has no new reading, from the owner's word table (#2990). "?" stands only where the user must
- * act, which Go decides: a failed verdict. A kept reading after any other failure names its cause and offers the retry. */
+/** Why the selected subscription has no new reading: the engine's sentence for its cause (#3313), with this page's own hint
+ * and button. "?" stands only where the user must act, which Go decides: a failed verdict. A kept reading after any other
+ * failure names its cause and offers the retry. */
 export function unread(c: TE, selected: QuotaRow, now: number) {
   const words = teQuotaWords[c.appearance.locale], subscriptions = teCommonWords[c.appearance.locale].subscriptions;
-  const code = selected.account?.lastFailure?.code ?? selected.row.reason.code;
-  // Busy for now is no lost access (#2157): nothing to grant, so it says what the engine says.
+  // A row that needs the Keychain waits for the user whatever its account's last read said, like its class in Go.
+  const failure = selected.row.state === 'needs_keychain' ? undefined : selected.account?.lastFailure, code = failure?.code ?? selected.row.reason.code;
+  const label = html(c.local(failure?.text ?? selected.row.reason.text));
+  // Busy for now is no lost access (#2157): nothing to grant.
   const keychainBusy = code === 'keychain_temporarily_unavailable';
   const keychain = !keychainBusy && code.startsWith('keychain_');
   const privacy = code === 'privacy_blocked';
@@ -24,8 +27,6 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
   const signIn = ['login_expired', 'not_signed_in', 'http_401'].includes(code);
   const savedKey = code === 'saved_key_refused';
   const linked = code === 'file_linked', denied = code === 'http_403';
-  const label = savedKey ? words.savedKeyRefused : keychain ? words.keychainAccess : keychainBusy ? words.keychainBusy : permission || privacy ? c.text('permissions') : format ? c.text('vendorFormat') :
-    signIn ? c.text(code === 'not_signed_in' ? 'signedOut' : 'signInExpired') : linked || denied ? c.text('cannotRead') : c.text('network');
   const last = Number.isFinite(selected.observed) ? `<small>${html(words.lastOk + readAt(c, selected.observed, now))}</small>` : '';
   if (keptAfterFailure(selected)) {
     const update = code === 'update_required' && c.appearance.teCanUpdate;

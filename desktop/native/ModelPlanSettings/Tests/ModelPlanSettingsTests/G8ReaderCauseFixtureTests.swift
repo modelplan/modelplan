@@ -4,17 +4,15 @@ import XCTest
 
 /// G8 (owner b8-owner-50, b8-owner-58): one provider result gives one reason on every surface. The shared fixture
 /// `desktop/tests/shared/reader-causes.json` is also asserted by the cockpit (`g8-reader-causes.test.mjs`, the overview and
-/// alert list) and by the producer (`g8_reader_causes_test.go`, provider result to row code). Here: the widget footer and
-/// menu line (`AlertSentence`), the widget card (`ReaderCauseTable.entry`, as EngineDockContentProvider shows it) and the
-/// Settings row (`ReaderCauseTable.rowEntry`).
+/// alert list) and by the producer (`g8_reader_causes_test.go`, provider result to row code). Here: the Settings row, with the
+/// engine's sentence and the button that leads out of the cause (`ReaderRowFix`).
 final class G8ReaderCauseFixtureTests: XCTestCase {
     private struct Both: Decodable { let en: String; let zh: String }
     private struct Settings: Decodable { let reason: Both; let action: Both; let target: String; let app: String? }
-    private struct Card: Decodable { let action: Both; let target: String }
     private struct Recovery: Decodable { let kind: String; let tool: String; let rowCode: String }
     private struct Case: Decodable {
         let name: String, tool: String, toolName: String, rowCode: String, reason: String
-        let cause: Both, settings: Settings, card: Card, recovery: Recovery
+        let settings: Settings, recovery: Recovery
     }
     private struct Fixture: Decodable { let signInReason: String; let recoveryTargets: [String: [String]]; let cases: [Case] }
 
@@ -25,33 +23,18 @@ final class G8ReaderCauseFixtureTests: XCTestCase {
     }
     private func text(_ b: Both) -> SettingsText { .init(b.en, b.zh) }
 
-    @MainActor func testG8SameReasonOnWidgetMenuCardAndSettings() throws {
+    @MainActor func testG8TheSettingsRowSaysTheEnginesReasonAndItsButtonRecovers() throws {
         let f = try fixture()
         XCTAssertGreaterThanOrEqual(f.cases.count, 4)
-        let signIn = try XCTUnwrap(AlertSentence.cause("not_signed_in"))
         for c in f.cases {
-            // Widget footer and menu line: the same reason key and words as the cockpit.
-            XCTAssertTrue(AlertSentence.isUnreadable(c.rowCode), c.name)
-            XCTAssertEqual(AlertSentence.causeKey(c.rowCode, tool: c.tool), c.reason, c.name)
-            XCTAssertEqual(AlertSentence.cause(c.rowCode, tool: c.tool), text(c.cause), c.name)
-            let line = AlertSentence.unreadable(subscription: .init(c.toolName, c.toolName), cause: c.rowCode, tool: c.tool)
-            XCTAssertEqual(line.text, SettingsText("\(c.toolName) no reading · \(c.cause.en)", "\(c.toolName) 读不到 · \(c.cause.zh)"), c.name)
-            // Only a signed-out code says "not signed in" (owner 50).
-            if c.reason == f.signInReason { XCTAssertEqual(text(c.cause), signIn, c.name) } else { XCTAssertNotEqual(text(c.cause), signIn, c.name) }
-            // Widget card (EngineDockContentProvider.causeLine) and Settings row: one reason sentence.
-            let card = try XCTUnwrap(ReaderCauseTable.entry(code: c.rowCode, tool: c.tool, toolName: c.toolName), c.name)
-            XCTAssertEqual(card.reason, text(c.settings.reason), c.name)
-            XCTAssertEqual(card.action, text(c.card.action), c.name)
-            XCTAssertEqual(card.target.rawValue, c.card.target, c.name)
-            let row = try XCTUnwrap(ReaderCauseTable.rowEntry(code: c.rowCode, tool: c.tool, toolName: c.toolName, keyEntryAvailable: c.settings.target == "addKey"), c.name)
-            XCTAssertEqual(row.reason, text(c.settings.reason), c.name)
+            XCTAssertEqual(ReaderCause.words(c.rowCode, tool: c.tool).settingsLine(tool: c.tool), text(c.settings.reason), c.name)
+            let row = try XCTUnwrap(ReaderRowFix.entry(code: c.rowCode, tool: c.tool, toolName: c.toolName, keyEntryAvailable: c.settings.target == "addKey"), c.name)
             XCTAssertEqual(row.action, text(c.settings.action), c.name)
             XCTAssertEqual(row.target.rawValue, c.settings.target, c.name)
             XCTAssertFalse(row.isInformational, c.name)
             // The suggested action recovers: its target is one that leads to the fixture's next state, which reads.
             XCTAssertTrue(f.recoveryTargets[c.recovery.kind]?.contains(row.target.rawValue) ?? false, c.name)
-            XCTAssertFalse(AlertSentence.isUnreadable(c.recovery.rowCode), c.name)
-            XCTAssertNil(ReaderCauseTable.rowEntry(code: c.recovery.rowCode, tool: c.recovery.tool), c.name)
+            XCTAssertNil(ReaderRowFix.entry(code: c.recovery.rowCode, tool: c.recovery.tool), c.name)
             // macrevb-1407-2: the button does what it says. An open-app button opens an app this Mac's launcher knows
             // (the fixture's `app`); for a migration or restart that app is the tool that then reads (recovery.tool).
             // A page button opens a page made for this tool, never the generic consent help.
@@ -69,9 +52,6 @@ final class G8ReaderCauseFixtureTests: XCTestCase {
                 // #2986: the button opens the tool's own key field, which offers Replace and Remove (ReaderKeyTests).
                 XCTAssertNotNil(ReaderKeyProvider(rawValue: c.tool), c.name)
                 XCTAssertEqual(c.tool, c.recovery.tool, c.name)
-                let ladder = try XCTUnwrap(ReadingLadder.entry(code: c.rowCode, tool: c.tool, toolName: c.toolName), c.name)
-                XCTAssertEqual(ladder.title, SettingsText("No reading · \(c.settings.reason.en)", "读不到 · \(c.settings.reason.zh)"), c.name)
-                XCTAssertEqual(ladder.action, text(c.settings.action), c.name)
             case .explain, .installTool, .installNode:
                 let url = try XCTUnwrap(SubscriptionFixLauncher.url(for: row.target, tool: c.tool), c.name)
                 if c.reason == f.signInReason { XCTAssertNotEqual(url, SettingsAbout.consentHelpURL, c.name) }
@@ -79,13 +59,6 @@ final class G8ReaderCauseFixtureTests: XCTestCase {
                 XCTFail("\(c.name): unexpected target \(row.target)")
             }
         }
-    }
-
-    /// G8 acceptance 2 on the native side: the Gemini line names the replacement, never 未登录.
-    func testGeminiConsumerTierShowsTheMigrationHint() {
-        let line = AlertSentence.unreadable(subscription: .init("Gemini CLI", "Gemini CLI"), cause: "unsupported_client", tool: "gemini")
-        XCTAssertEqual(line.text.chinese, "Gemini CLI 读不到 · 请改用 Antigravity")
-        XCTAssertFalse(line.text.chinese.contains("未登录"))
     }
 
     /// macrevb-1407-2 ruling, through the production path: the Settings window's Antigravity row shows "Restart Antigravity";
@@ -108,7 +81,7 @@ final class G8ReaderCauseFixtureTests: XCTestCase {
             view.restartAppURL = { $0 == "antigravity" ? app : nil }
             view.restartOps = fake.ops
             let subscription = SettingsSubscription(id: "antigravity", name: .init("Antigravity", "Antigravity"), source: .unavailable,
-                                                    causeCode: "unsupported_login", tool: "antigravity")
+                                                    cause: .words("unsupported_login", tool: "antigravity"), tool: "antigravity")
             view.setSubscriptionRows(SubscriptionRowsContext(subscriptions: [subscription], orderedIDs: ["antigravity"], hiddenIDs: [], canSave: true))
             func all(_ root: NSView) -> [NSView] { [root] + root.subviews.flatMap { all($0) } }
             let button = try XCTUnwrap(all(view).first { $0.accessibilityIdentifier() == "subscriptions.fix.antigravity" } as? ConnectionButton)
@@ -123,8 +96,8 @@ final class G8ReaderCauseFixtureTests: XCTestCase {
                 XCTAssertTrue(all(view).contains { ($0 as? NSTextField)?.stringValue.contains(notice) == true }, "the row shows the notice")
             }
         }
-        // The shared table still says what the button is, and the fixture ties it to the app.
-        let row = try XCTUnwrap(ReaderCauseTable.rowEntry(code: "unsupported_login", tool: "antigravity", toolName: "Antigravity"))
+        // The row still says what the button is, and the fixture ties it to the app.
+        let row = try XCTUnwrap(ReaderRowFix.entry(code: "unsupported_login", tool: "antigravity", toolName: "Antigravity"))
         XCTAssertEqual(row.target, .restartTool)
         XCTAssertEqual(row.action, SettingsText("Restart Antigravity", "重启 Antigravity"))
     }

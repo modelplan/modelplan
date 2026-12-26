@@ -80,7 +80,7 @@ test('one more text is red, with the line it is green, and a line with a wrong n
 
 test('a table member that hands back no words is no text (#3314)', t => {
   const r = repo(t);
-  const asks = r.branch({ [MENU]: START[MENU] + 'if AlertSentence.notOpen(code) { use(AlertSentence.self, AlertSentence.causeKey(code), RunOutWording.tone, TEWidgetCardWords.timeLeft(resetsAt: at)) }\n' });
+  const asks = r.branch({ [MENU]: START[MENU] + 'if RunOutWording.textHex(level) != nil { use(AlertSentence.self, WidgetCardText.age(seconds), RunOutWording.tone, TEWidgetCardWords.timeLeft(resetsAt: at)) }\n' });
   assert.deepEqual(judge(r.root, r.base, asks, ''), []);
   // Words of the same tables still count.
   const words = r.branch({ [MENU]: START[MENU] + 'use(AlertSentence.unreadableMany(2), TEWidgetCardWords.peakNow(until: at))\n' });
@@ -274,7 +274,7 @@ test('the counter reads Swift as Swift: comments are no texts, interpolations ar
   assert.equal(countChosen('let q = #"""#; let zh = "中"'), 1);
   assert.equal(countChosen('let e = ##"""##; let zh = "中"'), 1);
   assert.equal(countChosen('let m = #"""\n引号 """\n"""#; let zh = "中"'), 2);
-  assert.equal(countChosen('let id = ReaderCauseTable.canonical(tool); let w: WidgetCardText.Age; let t = row.name.zh'), 0);
+  assert.equal(countChosen('let id = WidgetCardText.age(seconds); let w: WidgetCardText.Age; let t = row.name.zh'), 0);
   // Regex literals may hold one quote; a division or an operator is none.
   assert.equal(countChosen('let q = /"/; let zh = "中"'), 1);
   assert.equal(countChosen('let e = x.wholeMatch(of: #/[^"]+/#); let zh = "中"'), 1);

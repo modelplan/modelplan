@@ -231,7 +231,7 @@ private actor KeyEngine: EngineClient {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-found-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         var context = SettingsPageContext()
-        context.subscriptions = [.init(id: "zai", name: .init("GLM", "GLM"), source: .unavailable, causeCode: "keychain_not_found", tool: "zai")]
+        context.subscriptions = [.init(id: "zai", name: .init("GLM", "GLM"), source: .unavailable, cause: .words("keychain_not_found", tool: "zai"), tool: "zai")]
         let (manager, entry, _) = try teSubscriptions(facts: zcodeFacts(key: .allowed, history: .allowed), root: root, context: context)
         let keys = ComparedKeys()
         entry.readerKeys = keys
@@ -250,13 +250,13 @@ private actor KeyEngine: EngineClient {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-refused-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         var context = SettingsPageContext()
-        context.subscriptions = [.init(id: "zai", name: .init("GLM", "GLM"), source: .unavailable, causeCode: "saved_key_refused", tool: "zai")]
+        context.subscriptions = [.init(id: "zai", name: .init("GLM", "GLM"), source: .unavailable, cause: .words("saved_key_refused", tool: "zai"), tool: "zai")]
         let (manager, entry, _) = try teSubscriptions(facts: zcodeFacts(key: .allowed, history: .allowed), root: root, context: context)
         entry.readerKeys = ComparedKeys()
         let row = try zcodeRow(manager), actions = try XCTUnwrap(row["actions"] as? [String])
         XCTAssertEqual(row["status"] as? String, "failed"); XCTAssertEqual(row["keyRefused"] as? Bool, true)
         XCTAssertTrue(actions.contains("key")); XCTAssertFalse(actions.contains("retry"))
-        XCTAssertTrue([ReaderCauseTable.savedKeyRefused.english, ReaderCauseTable.savedKeyRefused.chinese].contains(try XCTUnwrap(row["reasonLabel"] as? String)))
+        XCTAssertTrue([ReaderKeyStatus.refusedLine.english, ReaderKeyStatus.refusedLine.chinese].contains(try XCTUnwrap(row["reasonLabel"] as? String)))
 
         let other = FileManager.default.temporaryDirectory.appendingPathComponent("te-refused-reading-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: other) }
@@ -332,7 +332,7 @@ private actor KeyEngine: EngineClient {
         context.subscriptions = [
             .init(id: stable, name: .init("Codex", "Codex"), source: .unavailable, tool: "codex"),
             .init(id: "cursor", name: .init("Cursor", "Cursor"), source: .unavailable, isUnstable: true,
-                  causeCode: "file_unreadable", tool: "cursor"),
+                  cause: .words("file_unreadable", tool: "cursor"), tool: "cursor"),
         ]
         app.update(context: context)
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()

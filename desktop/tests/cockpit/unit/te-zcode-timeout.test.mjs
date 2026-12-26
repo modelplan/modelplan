@@ -7,7 +7,7 @@ import {readFileSync} from 'node:fs';
 import {linkCompiledStudy} from '../compiled-study-link.mjs';
 
 linkCompiledStudy();
-const {quotaTimeline}=await import('../quota-display-fixture.mjs');
+const {quotaTimeline,failed}=await import('../quota-display-fixture.mjs');
 const compiled='../../../cockpit/.tmp/compiled/src/';
 const {quotaRows}=await import(compiled+'skins/te/quota.js');
 const {quotaRowsHTML,createQuotaPage,conclusions}=await import(compiled+'skins/te/pages/quota.js');
@@ -25,6 +25,7 @@ function scene(change=()=>{},name_=timedOut,count=1){
  const found=table.cases.find(entry=>entry.name===name_);
  assert.ok(found,'Go writes the verdict for this reading');
  const account={...structuredClone(found.account),quotaDisplay:structuredClone(found.display)};
+ if(account.lastFailure)account.lastFailure=failed('zai',account.lastFailure.code,account.lastFailure.at);
  change(account);
  const name={en:'ZCode',zh:'ZCode'};
  const data={projection:{rows:[{...found.row,name,surfaces:['dock'],accounts:[account]}]},subscriptions:[]};

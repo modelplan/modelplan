@@ -320,10 +320,9 @@ enum CommunityUnboundDockRows {
                       !text.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { return fallback }
                 return text
             }
-            // D87 slice 4: the shared table names the cause and its one action; no lumped line.
-            func causeResult(_ code: String?) -> (String, String)? {
-                guard let code, let entry = ReaderCauseTable.entry(code: ReaderCauseTable.outsideSettings(code), tool: provider, toolName: title(provider, language)) else { return nil }
-                return (both(entry.reason.english, entry.reason.chinese), next(both(entry.action.english, entry.action.chinese)))
+            // #3313: this feed names a failure by its code only. The engine's rows hold the sentence; here it stays one line.
+            func unavailable() -> (String, String) {
+                (both("Reading unavailable", "读取暂不可用"), next(both("Check reader status in Settings", "在设置检查读取状态")))
             }
             if current { return (both("Local account reading", "本地账户读数"), next(both("Check connected tools in Settings", "在设置检查已连接工具"))) }
             let status = source?.status ?? connection?.quota?.status
@@ -334,7 +333,7 @@ enum CommunityUnboundDockRows {
             if causeCode == nil, provider == "codex" {
                 causeCode = sources.first(where: { $0.source == "codex-account" })?.errorCode
             }
-            if let causeCode, causeCode != "other", let result = causeResult(causeCode) { return result }
+            if let causeCode, causeCode != "other" { return unavailable() }
             if provider == "claude", ["consent_required", "keychain_choice_needed", "keychain_denied"].contains(code ?? "") {
                 return (code == "keychain_denied" ? both("Keychain permission denied", "钥匙串许可被拒绝") : both("Keychain permission required", "需要钥匙串许可"),
                         next(both("Allow Keychain for Claude Code in Settings", "在设置允许Claude Code使用钥匙串")))
@@ -348,11 +347,8 @@ enum CommunityUnboundDockRows {
             case "not_detected": return (both("Reader not detected", "未检测到读取组件"), next(both("Sign in to the tool, then check Settings", "登录工具后在设置检查")))
             case "expired", "stale": return (both("Reading expired", "读数已过期"), next(both("Check this tool in Settings", "在设置检查此工具")))
             case "unsupported_schema": return (both("Reader update required", "需要更新读取组件"), next(both("Check component updates in Settings", "在设置检查组件更新")))
-            case "not_found", "rpc_error", "closed", "region_refused", "no_key", "key_missing":
-                return causeResult(code) ?? (both("Reading unavailable", "读取暂不可用"), next(both("Check reader status in Settings", "在设置检查读取状态")))
-            // A bare `timeout` or `runtime_missing` reason string (no engine errorCode) stays the generic line; the
-            // specific cause above comes from the engine's errorCode.
-            case "reader_error", "parse_error", "timeout", "runtime_missing", "error", "unavailable": return (both("Reading unavailable", "读取暂不可用"), next(both("Check reader status in Settings", "在设置检查读取状态")))
+            case "not_found", "rpc_error", "closed", "region_refused", "no_key", "key_missing",
+                 "reader_error", "parse_error", "timeout", "runtime_missing", "error", "unavailable": return unavailable()
             default: return (both("No current reading", "还没有当前读数"), next(both("Check connected tools in Settings", "在设置检查已连接工具")))
             }
         }

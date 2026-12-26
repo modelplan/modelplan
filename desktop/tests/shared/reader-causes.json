@@ -1,5 +1,5 @@
 {
-  "comment": "G8 (owner b8-owner-50, b8-owner-58, A24): one provider result gives one reason on every surface. Each case is a reader result as the engine records it (`provider`), the row code it projects to (`rowCode`, checked by the Go test cli/internal/quota/g8_reader_causes_test.go), the reason key and short cause the cockpit overview and the widget/menu footer show (alert-sentence.js and AlertSentence.swift), and the Settings row and widget card text (ReaderCauseTable.swift, ReaderRowFix.swift). `recovery` is what the suggested action changes: after it, the named tool reads (`rowCode` ok) and no surface shows a cause. Only `causeSignIn` may say the user is signed out. `settings.app` names the app an openTool button opens (SubscriptionFixLauncher.appName); an explain button opens a page. `otherModel` is the D516 label of an Antigravity quota whose model has no reviewed name (rows.otherModelLabel) and its six-character card form. `provider.credential` `pasted_key` says that the failed read used the key the user saved in Settings; its Settings action opens that row's key field, which offers Replace and Remove.",
+  "comment": "G8 (owner b8-owner-50, b8-owner-58, A24): one provider result gives one reason on every surface. Each case is a reader result as the engine records it (`provider`), the row code it projects to (`rowCode`, checked by the Go test cli/internal/quota/g8_reader_causes_test.go), the reason key and short cause the cockpit overview shows (alert-sentence.js), and the Settings row: the engine's sentence (cli/internal/rows/causes.go) and its button (ReaderRowFix.swift). `recovery` is what the suggested action changes: after it, the named tool reads (`rowCode` ok) and no surface shows a cause. Only `causeSignIn` may say the user is signed out. `settings.app` names the app an openTool button opens (SubscriptionFixLauncher.appName); an explain button opens a page. `otherModel` is the D516 label of an Antigravity quota whose model has no reviewed name (rows.otherModelLabel) and its six-character card form. `provider.credential` `pasted_key` says that the failed read used the key the user saved in Settings; its Settings action opens that row's key field, which offers Replace and Remove.",
   "signInReason": "causeSignIn",
   "recoveryTargets": {
     "signIn": [
@@ -49,13 +49,6 @@
         "target": "openTool",
         "app": "antigravity"
       },
-      "card": {
-        "action": {
-          "en": "Use Antigravity instead; it is read on its own row",
-          "zh": "请改用 Antigravity，它会在自己的一行里读取"
-        },
-        "target": "guidance"
-      },
       "recovery": {
         "kind": "switchTool",
         "tool": "antigravity",
@@ -88,13 +81,6 @@
         "target": "restartTool",
         "app": "antigravity"
       },
-      "card": {
-        "action": {
-          "en": "Quit and reopen Antigravity, then refresh",
-          "zh": "退出并重新打开 Antigravity 后刷新"
-        },
-        "target": "guidance"
-      },
       "recovery": {
         "kind": "restartTool",
         "tool": "antigravity",
@@ -125,13 +111,6 @@
           "zh": "更新 Kiro 命令行工具"
         },
         "target": "installTool"
-      },
-      "card": {
-        "action": {
-          "en": "Update kiro-cli, then refresh",
-          "zh": "更新 Kiro 命令行工具后刷新"
-        },
-        "target": "guidance"
       },
       "recovery": {
         "kind": "updateTool",
@@ -165,13 +144,6 @@
         "target": "openTool",
         "app": "claude"
       },
-      "card": {
-        "action": {
-          "en": "Open Claude Code and sign in",
-          "zh": "打开 Claude Code 并登录"
-        },
-        "target": "guidance"
-      },
       "recovery": {
         "kind": "signIn",
         "tool": "claude",
@@ -194,21 +166,14 @@
       },
       "settings": {
         "reason": {
-          "en": "This sign-in type is not supported for reading",
-          "zh": "还读不了这种登录方式"
+          "en": "This sign-in type is not supported",
+          "zh": "还不支持这种登录方式"
         },
         "action": {
           "en": "Use a supported sign-in",
           "zh": "换一种支持的登录方式"
         },
         "target": "explain"
-      },
-      "card": {
-        "action": {
-          "en": "Use a supported sign-in, then refresh",
-          "zh": "换一种支持的登录方式后刷新"
-        },
-        "target": "guidance"
       },
       "recovery": {
         "kind": "supportedSignIn",
@@ -240,13 +205,6 @@
           "zh": "查看登录方法"
         },
         "target": "explain"
-      },
-      "card": {
-        "action": {
-          "en": "Sign in to Copilot in your editor or terminal",
-          "zh": "在编辑器或终端中登录 Copilot"
-        },
-        "target": "guidance"
       },
       "recovery": {
         "kind": "signIn",
@@ -280,13 +238,6 @@
         },
         "target": "addKey"
       },
-      "card": {
-        "action": {
-          "en": "Replace or remove the key in Settings",
-          "zh": "在设置中更换或移除密钥"
-        },
-        "target": "openSettings"
-      },
       "recovery": {
         "kind": "replaceKey",
         "tool": "zai",
@@ -318,13 +269,6 @@
           "zh": "更换密钥"
         },
         "target": "addKey"
-      },
-      "card": {
-        "action": {
-          "en": "Replace or remove the key in Settings",
-          "zh": "在设置中更换或移除密钥"
-        },
-        "target": "openSettings"
       },
       "recovery": {
         "kind": "replaceKey",

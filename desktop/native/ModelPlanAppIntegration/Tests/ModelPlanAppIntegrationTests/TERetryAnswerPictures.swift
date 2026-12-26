@@ -74,7 +74,7 @@ import ModelPlanWire
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         func signedOut(_ tool: String, _ name: String) -> SettingsSubscription {
-            SettingsSubscription(id: tool, name: .init(name, name), vendor: tool, source: .unavailable, causeCode: "not_signed_in", tool: tool)
+            SettingsSubscription(id: tool, name: .init(name, name), vendor: tool, source: .unavailable, cause: .words("not_signed_in", tool: tool), tool: tool)
         }
         var context = SettingsPageContext()
         context.subscriptions = [signedOut("kiro", "Kiro"), signedOut("cursor", "Cursor"),

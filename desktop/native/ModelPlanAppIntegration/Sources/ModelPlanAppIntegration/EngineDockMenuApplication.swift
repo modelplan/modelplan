@@ -1137,8 +1137,21 @@ struct StatusNoticePresentation {
             } else if let vendor, self.scopeConsentEntry.controller.needsKeychainAccess(tool: vendor), vendor != "claude" {
                 // D380: ZCode's Keychain card asks for its own Keychain choice the same way.
                 Task { await self.scopeConsentEntry.controller.allowKeychain(tool: vendor) }
+            } else if let tool = self.composition.accountMembers.members.first(where: { $0.id == id })?.rowID ?? vendor {
+                self.retryReading(tool)
             } else {
-                Task { await self.composition.refresh() }
+                self.refreshRows()
+            }
+        }
+        composition.dock.retryAnswer = { [weak self] id in
+            guard let self, let tool = self.composition.accountMembers.members.first(where: { $0.id == id })?.rowID else { return nil }
+            return self.retryAnswer(tool: tool, member: id)?.text
+        }
+        scopeConsentEntry.controller.onRetryNoticesChanged = { [weak self] in
+            // In the next turn: a new frame drops an answered notice while it is still being drawn.
+            Task { @MainActor [weak self] in
+                guard let self, !self.terminating, self.liveStatusMenu != nil else { return }
+                self.composition.dock.refreshOpenCard(); self.renderMenu()
             }
         }
         // D87 slice 6: a row's "Retry" asks the engine for one foreground refresh, the same request as the menu's.
@@ -2181,7 +2194,7 @@ struct StatusNoticePresentation {
         var diagnosticFacts = (content.menuRows + content.dockRows).compactMap { row -> ProviderDiagnosticFact? in
             // D636: never read on this Mac -> Settings only.
             guard row.state == .failed, row.accounts.isEmpty, providerReadHistory.hasRead(row.id),
-                  !AlertSentence.notOpen(row.reason.code.rawValue, tool: row.id) else { return nil }
+                  !ReaderCause.notOpen(row.reason.code.rawValue, tool: row.id) else { return nil }
             return .init(providerID: row.id, name: english ? row.name.en : row.name.zh, condition: .failed)
         }
         for member in composition.accountMembers.members {
@@ -2189,7 +2202,7 @@ struct StatusNoticePresentation {
             let condition: ProviderDiagnosticCondition
             switch row.cardReadingState {
             // D943: a tool that is only not open is no problem to report; its old reading says its age itself.
-            case .errorLastGood where AlertSentence.notOpen(member.account.lastFailure?.code.rawValue, tool: member.rowID): condition = .normal
+            case .errorLastGood where ReaderCause.notOpen(member.account.lastFailure?.code.rawValue, tool: member.rowID): condition = .normal
             case .ok: condition = unavailableMemberRefreshes.contains(member.id) ? .refreshUnavailable : .normal
             case .loading: condition = .loading
             case .stale: condition = .stale
@@ -2204,7 +2217,18 @@ struct StatusNoticePresentation {
             let provider = english ? member.row.name.en : member.row.name.zh
             diagnosticFacts.append(.init(providerID: member.rowID, name: provider, condition: condition))
         }
-        let diagnostics = ProviderDiagnosticSummary.lines(diagnosticFacts, english: english)
+        // #3313: a press of Refresh that started no read is answered in the same one line.
+        var answers = [String: String]()
+        for fact in diagnosticFacts where answers[fact.providerID] == nil {
+            let own = composition.accountMembers.members.filter { $0.rowID == fact.providerID }.map(\.id)
+            answers[fact.providerID] = retryAnswer(tool: fact.providerID, member: own.first { isVisibleForRefresh($0) } ?? own.first)?.short.value(language)
+        }
+        let diagnostics = ProviderDiagnosticSummary.lines(diagnosticFacts, answers: answers, english: english)
+        let answered = ProviderDiagnosticSummary.lines(diagnosticFacts.filter { $0.condition != .permission && answers[$0.providerID] != nil },
+                                                       answers: answers, english: english).first
+        // #3496: with no failed tool to answer for, the line says when the next of all quota reads comes.
+        let everyTool = answered == nil ? scopeConsentEntry.controller.retryNotice(tool: ScopeConsentController.everyTool) : nil
+        var answerLine: DockMenuPresentationItem?
         // Master spec S2 / S17 (D474): the grey health line opens Settings › 订阅, where each subscription shows its fix.
         let openDiagnostics: (() -> Void)? = available ? { [weak self] in Task { await self?.settingsHost.present(paneID: "subscriptions", origin: .userInitiated) } } : nil
         // MENU-50: one problem line. Feedback and the paused state come first (paused with a retry is the retry); then
@@ -2214,9 +2238,19 @@ struct StatusNoticePresentation {
             menuItems.append(.init(title: (canRetry ? EngineRowsText.waitingForFresh : EngineRowsText.paused).value(language),
                                    target: canRetry ? self : nil, selector: canRetry ? #selector(refreshRows) : nil))
         } else if diagnostics.count == 1 {
-            menuItems.append(.init(title: diagnostics[0], action: openDiagnostics))
+            let line = DockMenuPresentationItem(title: [diagnostics[0], everyTool?.short.value(language)].compactMap { $0 }.joined(separator: " · "), action: openDiagnostics)
+            menuItems.append(line)
+            if answered != nil || everyTool != nil { answerLine = line }
         } else if diagnostics.count > 1 {
-            menuItems.append(.init(title: EngineRowsText.subscriptionProblems(diagnostics.count).value(language), action: openDiagnostics))
+            let count = EngineRowsText.subscriptionProblems(diagnostics.count).value(language)
+            let answer = answered ?? everyTool?.short.value(language)
+            let line = DockMenuPresentationItem(title: [count, answer].compactMap { $0 }.joined(separator: " · "), action: openDiagnostics)
+            menuItems.append(line)
+            if answer != nil { answerLine = line }
+        } else if let everyTool {
+            let line = DockMenuPresentationItem(title: everyTool.text.value(language))
+            menuItems.append(line)
+            answerLine = line
         } else if let offer = DetectedToolOffer.offers(content.menuRows, english: english).first {
             menuItems.append(.init(title: offer.title, accessibilityID: "status.detected." + offer.rowID,
                 action: available ? { [weak self] in Task { await self?.settingsHost.present(paneID: "subscriptions", origin: .userInitiated) } } : nil))
@@ -2293,6 +2327,8 @@ struct StatusNoticePresentation {
                 help: available && cockpitEntryEnabled ? { [weak self] in self?.showTEHelp() } : nil,
                 feedback: { [weak self] in self?.openFeedback() },
                 update: teUpdateMenuItem(language: language))
+            // This menu has no problem line of its own; a press of Refresh is still answered.
+            if let answerLine { menuItems.insert(answerLine, at: 0) }
         }
         LivePrivateMenus.scrubItems(menu)
         component.replace(with: menuItems)
@@ -2720,22 +2756,48 @@ struct StatusNoticePresentation {
     /// #3344: "Retry" on one tool's row. It starts a read, or the row says at once why not and when the engine asks again.
     func retryReading(_ tool: String) {
         if lifecyclePaused || lifecycleEngineStopped { lifecycleCoordinator?.retryPending(); return }
+        askAgain([tool])
+    }
+    /// One request for every source; each of these tools then shows its own answer.
+    private func askAgain(_ tools: [String]) {
+        let answer = awaitAnswer(tools)
+        Task { [weak self] in await self?.composition.refresh(onResult: answer) }
+    }
+    /// Takes the last answers away and gives each of these tools the one of this press. `everyTool` stands for the whole menu.
+    private func awaitAnswer(_ tools: [String]) -> @MainActor (Result<EngineMenuRefreshResult, Error>) -> Void {
         let controller = scopeConsentEntry.controller
-        controller.setRetryNotice(nil, tool: tool)
-        Task { [weak self] in
-            await self?.composition.refresh(onResult: { result in
+        for tool in tools + [ScopeConsentController.everyTool] { controller.setRetryNotice(nil, tool: tool) }
+        return { result in
+            for tool in tools {
                 switch result {
-                case .success(let reply): controller.setRetryNotice(RetryNotice.reply(reply.scheduled, tool: tool), tool: tool)
+                case .success(let reply):
+                    controller.setRetryNotice(RetryNotice.reply(reply.scheduled, tool: tool == ScopeConsentController.everyTool ? nil : tool), tool: tool)
                 case .failure: controller.setRetryNotice(RetryNotice.unanswered, tool: tool)
                 }
-            })
+            }
         }
+    }
+    /// The answer as a widget card or the menu may show it. The engine does not read a hidden subscription, so its row
+    /// never says that a read follows.
+    private func retryAnswer(tool: String, member: String?) -> RetryNotice? {
+        guard let notice = scopeConsentEntry.controller.retryNotice(tool: tool) else { return nil }
+        if notice.promisesRead, let member, !isVisibleForRefresh(member) { return nil }
+        return notice
+    }
+    /// The tools whose last read failed: the ones a press of Refresh owes an answer.
+    private var toolsWithoutAReading: [String] {
+        composition.provider.dockContent.settingsRows.filter { row in
+            row.state == .failed || row.state == .needsAction ||
+                row.accounts.contains { $0.lastFailure.map { $0.code.rawValue != "ok" } ?? false }
+        }.map(\.id)
     }
     @objc func refreshRows() {
         if lifecyclePaused || lifecycleEngineStopped { lifecycleCoordinator?.retryPending(); return }
-        Task {
-            #if MODELPLAN_U6_DRIVE
-            if let driveGuard {
+        let tools = toolsWithoutAReading + [ScopeConsentController.everyTool]
+        #if MODELPLAN_U6_DRIVE
+        if let driveGuard {
+            let answer = awaitAnswer(tools)
+            Task {
                 // The product handler owns the one RPC; the test hook only observes its result.
                 var observer: U6DriveGuard.RefreshObservation?
                 for _ in 0..<25 where observer == nil {
@@ -2743,12 +2805,12 @@ struct StatusNoticePresentation {
                     if observer == nil { try? await Task.sleep(for: .milliseconds(20)) }
                 }
                 guard let observer else { return }
-                await composition.refresh(prepared: observer.prepared, onResult: observer.result)
-                return
+                await composition.refresh(prepared: observer.prepared, onResult: { result in observer.result(result); answer(result) })
             }
-            #endif
-            await composition.refresh()
+            return
         }
+        #endif
+        askAgain(tools)
     }
     private func retireApplicationSurfaces() {
         helpRevealTask?.cancel(); helpRevealTask = nil

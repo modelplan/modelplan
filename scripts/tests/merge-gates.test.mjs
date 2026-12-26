@@ -3420,7 +3420,7 @@ test("D239: reader, detection and metric PRs name the reference app they follow,
   // Scope: the reader packages and the reader-cause copy table; everything else is untouched by the rule.
   for (const p of ["cli/internal/quota/claude.go", "cli/internal/detect/catalogue.go", "cli/internal/localusage/codex.go",
     "cli/internal/speed/summary.go", "cli/internal/consent/consent.go", "cli/internal/quota/claude_test.go",
-    "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/ReaderCauseTable.swift", "desktop/cockpit/src/reader-causes.ts"])
+    "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/ReaderCause.swift", "desktop/cockpit/src/reader-causes.ts"])
     assert.equal(R.referenceTouch([p]), true, p);
   for (const p of ["cli/internal/quotafix/a.go", "cli/internal/appserver/plugin.go", "docs/readers/integration-standard.md",
     "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/Catalogue.swift", "scripts/merge-gates/rules.mjs"])

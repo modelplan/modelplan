@@ -61,13 +61,10 @@ export const SURFACES = {
     SETTINGS + 'AlertSentence.swift',
   ],
 };
-const TABLES = ['AlertSentence', 'EngineRowsText', 'ReaderCauseTable', 'ReadingLadder', 'RunOutWording', 'TEWidgetCaption',
+const TABLES = ['AlertSentence', 'EngineRowsText', 'RunOutWording', 'TEWidgetCaption',
   'TEWidgetCardWords', 'TEWidgetOverage', 'TEWidgetTime', 'WidgetCardText'];
-// Members of those tables that hand back a yes/no, a number, an id, a key, a set of codes, a colour or an age, never words.
-const NOT_WORDS = new Set(['AlertSentence.causeKey', 'AlertSentence.isUnreadable', 'AlertSentence.notOpen', 'AlertSentence.notUnreadable',
-  'ReaderCauseTable.canonical', 'ReaderCauseTable.isGLM', 'ReaderCauseTable.outsideSettings', 'ReaderCauseTable.rowIsGLM',
-  'ReaderCauseTable.rowIsKeyProvider', 'ReaderCauseTable.rowIsKiro', 'RunOutWording.textHex', 'RunOutWording.textRGB',
-  'RunOutWording.tone', 'TEWidgetCardWords.timeLeft', 'WidgetCardText.age']);
+// Members of those tables that hand back a yes/no, a number, a colour or an age, never words.
+const NOT_WORDS = new Set(['RunOutWording.textHex', 'RunOutWording.textRGB', 'RunOutWording.tone', 'TEWidgetCardWords.timeLeft', 'WidgetCardText.age']);
 const tableRead = new RegExp(`\\b(?:${TABLES.join('|')})\\.(?!self\\b)[a-z]\\w*`, 'g');
 
 /** Splits Swift source into the text of its string literals and the code around them; comments belong to neither. */

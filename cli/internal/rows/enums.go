@@ -265,6 +265,22 @@ const (
 	WindowSourceOther        WindowSource = "other"
 )
 
+// Class is what the cause of a missing reading asks of the user (D943). It alone decides whether a subscription without a
+// valid reading keeps its place on the widget, the Glance and the Deck; no tool or provider name takes part.
+type Class string
+
+const (
+	// ClassReading: there is a reading, so there is no cause.
+	ClassReading Class = "reading"
+	// ClassUserMustAct: a sign-in, a key or macOS access was refused or has ended. Read before, the place stays with "?".
+	ClassUserMustAct Class = "user_must_act"
+	// ClassNothingToDo: the tool or its app is not open, its service closed, a timeout, no network, a provider or format
+	// error. The last valid reading stays with its "old" mark; without one the place comes back with the next good reading.
+	ClassNothingToDo Class = "nothing_to_do"
+	// ClassNotApplicable: signed out, no key, no permission given yet, switched off, not installed or no plan to read. Settings only.
+	ClassNotApplicable Class = "not_applicable"
+)
+
 // QuotaState is the verdict, in priority order. QuotaStateNone is outside §7.4: no reading yet and nothing failed.
 type QuotaState string
 

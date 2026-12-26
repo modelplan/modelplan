@@ -69,12 +69,12 @@ private actor CountingEngine: EngineClient {
 /// disabled Settings while the OS gate was open).
 @MainActor final class Review1124LaunchGateTests: XCTestCase {
     private var engine: CountingEngine?
-    private func makeEntry(_ name: String, fails: Bool = false, settingsSurface: SettingsWindowSurface? = nil, hidden: Set<String> = []) async throws -> EngineDockMenuApplication {
+    private func makeEntry(_ name: String, fails: Bool = false, settingsSurface: SettingsWindowSurface? = nil, hidden: Set<String> = [], readerFailed: Bool = false) async throws -> EngineDockMenuApplication {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(name + "-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let settings = try await completedOnboarding(expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"]))
         if !hidden.isEmpty { try await settings.update { $0.subscriptions.hiddenIDs = hidden } }
-        let rows = try HostPairedProjectionTests.rows(weekly: 75)
+        let rows = try HostPairedProjectionTests.rows(weekly: 75, readerFailed: readerFailed)
         let wall = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z"))
         let surface = settingsSurface ?? ReviewNoWindowSurface()
         var made: CountingEngine?
@@ -154,6 +154,65 @@ private actor CountingEngine: EngineClient {
             for _ in 0..<300 where controller.retryNotice(tool: "kiro") == nil { try await Task.sleep(for: .milliseconds(10)) }
             XCTAssertEqual(controller.retryNotice(tool: "kiro"), RetryNotice.unanswered, name)
         }
+    }
+
+    /// #3496: the Dock card's button answers for its own subscription, not for another tool whose read started.
+    func testReadAgainShowsTheCardsOwnRetryTime() async throws {
+        let app = try await makeEntry("card-retry", readerFailed: true)
+        await app.prepare(); app.allowDockPresentation(); await app.composition.start()
+        app.scopeConsentEntry.controller.clock = { ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z")! }
+        app.renderMenu()
+        let dock = app.composition.dock, engine = try XCTUnwrap(engine)
+        let id = try XCTUnwrap(app.composition.accountMembers.members.first?.id)
+        let waiting = try WireRefreshScheduled(scope: "codex.runtime_usage", at: .init("2026-12-02T00:04:01Z"), disabledReason: .cooldown)
+        let started = try WireRefreshScheduled(scope: "kiro.runtime_usage", at: .init("2026-12-02T00:00:00Z"))
+        let expected = try XCTUnwrap(RetryNotice.reply([waiting], tool: "codex")).text.english
+        func words(_ view: NSView) -> [String] {
+            (view as? NSTextField).map { [$0.stringValue] } ?? view.subviews.flatMap(words)
+        }
+        await engine.answer([started, waiting])
+        dock.showCard(id)
+        XCTAssertEqual(try dock.cardContent(for: id)?.actionLabel, "Read again")
+        XCTAssertFalse(words(dock.card).contains(expected))
+        try XCTUnwrap(dock.card.onAction)(id)
+        for _ in 0..<300 where !words(dock.card).contains(expected) { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(words(dock.card).contains(expected), "\(words(dock.card))")
+
+        // A read that starts takes the answer off the open card.
+        await engine.answer([try .init(scope: "codex.runtime_usage", at: .init("2026-12-02T00:00:00Z"))])
+        try XCTUnwrap(dock.card.onAction)(id)
+        for _ in 0..<300 where words(dock.card).contains(expected) { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(words(dock.card).contains(expected))
+    }
+
+    /// #3496: no quota read starts and no tool failed, so the menu's one line names the earliest of the next reads.
+    func testMenuRefreshShowsTheNextReadAndClearsItOnStart() async throws {
+        let app = try await makeEntry("menu-retry")
+        await app.prepare(); await app.composition.start()
+        app.scopeConsentEntry.controller.clock = { ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z")! }
+        app.renderMenu()
+        let engine = try XCTUnwrap(engine)
+        let waiting = try WireRefreshScheduled(scope: "kiro.runtime_usage", at: .init("2026-12-02T00:04:01Z"), disabledReason: .cooldown)
+        let later = try WireRefreshScheduled(scope: "codex.runtime_usage", at: .init("2026-12-02T00:09:00Z"), disabledReason: .cooldown)
+        let expected = try XCTUnwrap(RetryNotice.reply([waiting], tool: "kiro")).text.english
+        func shows(_ text: String) -> Bool { app.liveStatusMenu?.items.contains { $0.title == text } == true }
+        await engine.answer([later, waiting])
+        app.refreshRows()
+        for _ in 0..<300 where !shows(expected) { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(shows(expected), "\(app.liveStatusMenu?.items.map(\.title) ?? [])")
+
+        let started = try WireRefreshScheduled(scope: "codex.runtime_usage", at: .init("2026-12-02T00:00:00Z"))
+        await engine.answer([started, waiting])
+        app.refreshRows()
+        for _ in 0..<300 where shows(expected) { try await Task.sleep(for: .milliseconds(10)) }
+        try await settle()
+        XCTAssertFalse(shows(expected), "a read started, so nothing is left to say")
+
+        await engine.answer(nil)
+        app.refreshRows()
+        let unanswered = RetryNotice.unanswered.text.english
+        for _ in 0..<300 where !shows(unanswered) { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(shows(unanswered))
     }
 
     func testHidingAndShowingReachTheRunningEngine() async throws {

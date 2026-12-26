@@ -2,6 +2,8 @@
 // Test only. The page draws Go's display object (cli/internal/rows/quota_display.go) and decides nothing, but most web
 // scenarios are a Go capture with hand-changed clocks and values. This adds the object such a reading would have.
 // unit/q2-quota-display.test.mjs holds it to Go's own table (cli/internal/rows/testdata/quota-display.json).
+import {readFileSync} from 'node:fs';
+const {causes}=JSON.parse(readFileSync(new URL('../shared/cause-words.json',import.meta.url),'utf8'));
 const MINUTE=60_000,HOUR=60*MINUTE,STALE=10*MINUTE;
 const ms=value=>value?Date.parse(value):NaN;
 const before=(at,value)=>!(ms(value)<=at); // an absent clock never passes
@@ -9,6 +11,15 @@ const before=(at,value)=>!(ms(value)<=at); // an absent clock never passes
 /** The codes Go gives the class user_must_act (cli/internal/rows/mapping.go); q2-quota-display.test.mjs compares them. */
 export const USER_MUST_ACT=new Set(['login_expired','http_401','saved_key_refused','http_403','file_unreadable','file_linked','keychain_unset','keychain_denied',
  'keychain_canceled','keychain_not_found','keychain_unavailable','keychain_confirmation_needed']);
+
+/** What the engine says about a cause (tests/shared/cause-words.json, written by cli/internal/surfaces/cause_words_test.go). */
+export function causeWords(tool,code){
+ const said=causes.filter(c=>c.code===code);
+ const {class:kind,text,nextStep}=said.find(c=>c.tools.includes(tool))??said[0]??{};
+ return text?{class:kind,text,nextStep}:{};
+}
+/** A failed account as the engine sends it after a test has set its code by hand. */
+export const failed=(tool,code,at)=>({code,at,...causeWords(tool,code)});
 
 // The headline (quota_headline.go).
 const PLAN_KEYS={session:['main','five_hour'],weekly:['main','weekly'],monthly:['main','monthly']};
@@ -111,6 +122,7 @@ export function withQuotaDisplay(value){
   delete row.quotaDisplay;
   if(!row.accounts.length)row.quotaDisplay=quotaTimeline(row,empty);
   for(const account of row.accounts){
+   if(account.lastFailure)account.lastFailure=failed(row.id,account.lastFailure.code,account.lastFailure.at);
    const forecasts=(data.details?.forecasts??[]).filter(f=>f.source===row.id&&f.subscriptionRef===account.subscriptionRef);
    // Go's full window fact and its "full" pace are one fact (rows/values.go).
    for(const w of account.windows)if(forecasts.some(f=>f.windowId===w.id&&f.pace==='full'))w.full=true;

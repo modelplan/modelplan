@@ -19,10 +19,13 @@ public struct RetryNotice: Equatable, Sendable {
     public static let unanswered = RetryNotice(text: .init("Not read: the reader did not answer. Try again", "没有读取：读取服务没有回应，请再试一次"),
                                                short: .init("No reply; try again", "没回应，请重试"))
 
-    /// The engine's reply for `tool`. Nil when a read of its quota started: the row then shows the result itself.
-    public static func reply(_ scheduled: [WireRefreshScheduled], tool: String, timeZone: TimeZone = .current) -> RetryNotice? {
+    /// The engine's reply for `tool`, or for every tool when nil (#3496: the menu's Refresh). Nil when a read of its quota
+    /// started: the row then shows the result itself.
+    public static func reply(_ scheduled: [WireRefreshScheduled], tool: String?, timeZone: TimeZone = .current) -> RetryNotice? {
         // A press asks for every source. The tool's local records say nothing about its quota.
-        let own = scheduled.filter { $0.scope.hasPrefix(tool + ".") && !$0.scope.hasSuffix(".local_history") }
+        var own = scheduled.filter { entry in tool.map { entry.scope.hasPrefix($0 + ".") } ?? true && !entry.scope.hasSuffix(".local_history") }
+        // For every tool, a hidden subscription is the reason only when nothing else was asked.
+        if tool == nil, own.contains(where: { $0.disabledReason != .withheld }) { own.removeAll { $0.disabledReason == .withheld } }
         guard !own.contains(where: { $0.disabledReason == nil }) else { return nil }
         let waiting = own.filter { $0.disabledReason == .cooldown }
         if !waiting.isEmpty {

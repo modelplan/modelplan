@@ -21,7 +21,7 @@ import XCTest
     /// The row the engine publishes for a paused tool: no account, so it is unverified.
     private func paused(_ tool: String = "cursor", _ name: String = "Cursor", lastCause: String? = nil) -> SettingsSubscription {
         SettingsSubscription(id: tool, name: .init(name, name), vendor: tool, source: .unavailable,
-                             isUnstable: true, causeCode: "never_read", tool: tool, lastCauseCode: lastCause)
+                             isUnstable: true, cause: .words("never_read", tool: tool, lastCause: lastCause), tool: tool)
     }
 
     private func model(_ subscription: SettingsSubscription? = nil) -> SubscriptionRowModel {
@@ -39,7 +39,6 @@ import XCTest
         XCTAssertEqual(row.withCapabilityFix.fix?.action.english, "Try again")
         XCTAssertEqual(row.withCapabilityFix.fix?.target, .retry)
         XCTAssertFalse(row.needsAttention)
-        XCTAssertFalse(AlertSentence.isUnreadable(row.causeCode), "no unreadable alert")
     }
 
     /// The pause does not hide a cause the user can act on: the line names it, its button stays beside "Try again" and
@@ -79,10 +78,10 @@ import XCTest
     /// One retry link: where the cause's own button would only read again, the row keeps "Try again" alone.
     func testACauseWhoseButtonOnlyReadsAgainAddsNoSecondLink() throws {
         let cases: [(cause: String, line: SettingsText)] = [
-            ("network", .init("Never read successfully; automatic reading is paused. Last try: the reading could not reach the provider.",
-                              "从未读取成功，已暂停自动读取。上次尝试：无法连接服务商。")),
-            ("http_429", .init("Never read successfully; automatic reading is paused. Last try: the provider is receiving too many requests.",
-                               "从未读取成功，已暂停自动读取。上次尝试：请求太频繁。")),
+            ("network", .init("Never read successfully; automatic reading is paused. Last try: can't reach the service.",
+                              "从未读取成功，已暂停自动读取。上次尝试：连不上服务。")),
+            ("http_429", .init("Never read successfully; automatic reading is paused. Last try: the provider is limiting requests.",
+                               "从未读取成功，已暂停自动读取。上次尝试：服务商正在限制请求。")),
         ]
         for item in cases {
             let built = model(paused(lastCause: item.cause))
@@ -105,23 +104,23 @@ import XCTest
     /// whose only step is reading again adds no second button.
     func testOnlyAnUnexplainedCauseAsksAboutTheSubscription() throws {
         for cause in ["not_signed_in", "login_expired", "network", "runtime_missing", "keychain_temporarily_unavailable"] {
-            let line = ReaderCauseTable.neverRead(lastCause: cause, tool: "kiro", toolName: "Kiro")
+            let line = ReaderCause.words("never_read", tool: "kiro", lastCause: cause).reason
             XCTAssertFalse(line.english.contains("any more?"), line.english)
             XCTAssertFalse(line.english.contains("retry on its own"), line.english)
             XCTAssertFalse(line.chinese.contains("自动重试"), line.chinese)
         }
-        for cause in ["closed", "rpc_error", "other", "no_such_code"] {
-            let line = ReaderCauseTable.neverRead(lastCause: cause, tool: "kiro", toolName: "Kiro")
+        for cause in ["closed", "rpc_error", "other"] {
+            let line = ReaderCause.words("never_read", tool: "kiro", lastCause: cause).reason
             XCTAssertTrue(line.english.hasSuffix("No subscription any more?"), line.english)
             XCTAssertTrue(line.chinese.hasSuffix("订阅已经停了？"), line.chinese)
-            XCTAssertNil(try XCTUnwrap(model(paused(lastCause: cause)).added.first).causeFix, cause)
+            XCTAssertNil(try XCTUnwrap(model(paused("kiro", "Kiro", lastCause: cause)).added.first).causeFix, cause)
         }
     }
 
     /// Before there is any subscription, and on the first-run list, the cause comes from the engine's row facts.
     func testTheFirstRunListAndTheRowWithoutASubscriptionNameTheCause() throws {
         let tool = FirstRunTool(tool: "kiro", scopes: ["kiro.local"], routes: [], block: nil, promptsKeychain: false, detected: true)
-        let facts = ToolRowFacts(state: .off, code: "never_read", lastCause: "not_signed_in")
+        let facts = ToolRowFacts(state: .off, cause: .words("never_read", tool: "kiro", lastCause: "not_signed_in"))
         let line = SettingsText("Never read successfully; automatic reading is paused. Last try: not signed in.",
                                 "从未读取成功，已暂停自动读取。上次尝试：未登录。")
         XCTAssertEqual(SubscriptionRowModel.prerequisite(tool: tool, name: "Kiro", facts: facts).text, line)

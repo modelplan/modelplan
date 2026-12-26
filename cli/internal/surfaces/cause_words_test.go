@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: MIT
+package surfaces
+
+import (
+	"bytes"
+	"encoding/json"
+	"flag"
+	"os"
+	"slices"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/providerdesc"
+	"github.com/modelplan/modelplan/cli/internal/rows"
+)
+
+var updateCauses = flag.Bool("update-causes", false, "write the words of every cause for the Deck and Swift tests")
+
+const causesPath = "../../../desktop/tests/shared/cause-words.json"
+
+// causeWord is one cause for one tool as the app gets it. The hover card draws the reason of a row without a reading and
+// lastFailure of one that keeps it, so both are held to the same words.
+type causeWord struct {
+	Tools    []string   `json:"tools"` // those that say the same
+	Code     rows.Code  `json:"code"`
+	Class    rows.Class `json:"class"`
+	Text     rows.Text  `json:"text"`
+	NextStep rows.Text  `json:"nextStep"`
+	// The row of a tool that was never read and is paused after this cause (#3001).
+	Paused rows.Text `json:"paused"`
+}
+
+// #3313: every failure a reader reports, for every tool: one class and one sentence in both languages on the row, on its
+// kept account, on the Glance and on the widget. The Deck's half (cause-words.test.mjs) and the hover card's half
+// (CauseWordsTests.swift) read the same list.
+func TestEveryCauseHasOneClassAndOneSentenceEverywhere(t *testing.T) {
+	words := []causeWord{}
+	for _, provider := range providerdesc.All().Providers {
+		tool := provider.ID
+		seen := map[rows.Code]bool{}
+		for _, failure := range rows.ReaderFailures() {
+			outcome, known := rows.MapSignal(rows.SignalError, failure)
+			if !known || seen[outcome.Code] || outcome.Code == rows.CodePolicyPending {
+				continue // a policy that is pending stops the read before it starts; it is no failure of one
+			}
+			seen[outcome.Code] = true
+			where := tool + ", " + failure
+			kept := placeProjection(tool, placeInput{code: failure, consent: rows.ConsentAllowed, before: true, kept: hour})
+			account := kept.Rows[0].Accounts[0]
+			last := account.LastFailure
+			if last == nil || last.Text == nil || last.NextStep == nil {
+				t.Errorf("%s: a kept reading without the words of its failure: %+v", where, last)
+				continue
+			}
+			paused := placeProjection(tool, placeInput{code: failure, consent: rows.ConsentAllowed, paused: true}).Rows[0].Reason
+			if last.Code != rows.CodeSavedKeyRefused && (paused.Code != rows.CodeNeverRead || paused.LastCause != last.Code) {
+				t.Errorf("%s: the paused row says %+v", where, paused)
+			}
+			word := causeWord{Code: last.Code, Class: last.Class, Text: *last.Text, NextStep: *last.NextStep, Paused: paused.Text}
+			same := slices.IndexFunc(words, func(w causeWord) bool {
+				return w.Code == word.Code && w.Class == word.Class && w.Text == word.Text && w.NextStep == word.NextStep && w.Paused == word.Paused
+			})
+			if same < 0 {
+				same, words = len(words), append(words, word)
+			}
+			words[same].Tools = append(words[same].Tools, tool)
+			if word.Class != outcome.Class || word.Text.EN == "" || word.Text.ZH == "" || word.NextStep.EN == "" || word.NextStep.ZH == "" {
+				t.Errorf("%s: %+v, want class %s and words in both languages", where, word, outcome.Class)
+			}
+			bare := placeProjection(tool, placeInput{code: failure, consent: rows.ConsentAllowed, before: true})
+			if reason := bare.Rows[0].Reason; reason.Class != word.Class || reason.Text != word.Text {
+				t.Errorf("%s: the row says %+v, its account %+v", where, reason, word)
+			}
+			// The Glance and the widget: "?" exactly when the user must act, and then the sentence itself.
+			s := at(bare, now, func(in *Input) { in.Params.Seen, in.Params.Order = &[]string{}, []string{placeRef} })
+			for form, list := range map[string][]wire.SurfaceRow{"Glance": s.Glance.Rows, "widget": s.Widget.Rows} {
+				i := slices.IndexFunc(list, func(row wire.SurfaceRow) bool { return row.RowID == tool })
+				if asks := i >= 0 && list[i].Mark == wire.SurfaceMarkQuestion; asks != (word.Class == rows.ClassUserMustAct) {
+					t.Errorf("%s: %s asks the user: %t, class %s", where, form, asks, word.Class)
+				} else if asks && form == "Glance" && list[i].Value != word.Text {
+					t.Errorf("%s: the Glance says %+v, want %+v", where, list[i].Value, word.Text)
+				}
+			}
+			if word.Class == rows.ClassUserMustAct && (utf8.RuneCountInString(word.Text.EN) > 30 || utf8.RuneCountInString(word.Text.ZH) > 12) {
+				t.Errorf("%s: %+v does not fit the cells of a Glance row", where, word.Text)
+			}
+			if tip := cause(member{row: kept.Rows[0], account: account}); tip != word.Text {
+				t.Errorf("%s: the tooltip of a kept reading says %+v, want %+v", where, tip, word.Text)
+			}
+		}
+	}
+	b, err := json.MarshalIndent(map[string]any{"comment": "#3313: class, sentence and next step of every cause per tool, as the engine sends them. Written by: go test ./internal/surfaces -run TestEveryCause -args -update-causes", "causes": words}, "", " ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b = append(b, '\n')
+	if *updateCauses {
+		if err := os.WriteFile(causesPath, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want, err := os.ReadFile(causesPath); err != nil || !bytes.Equal(b, want) {
+		t.Errorf("%s is out of date (%v); run: go test ./internal/surfaces -run TestEveryCause -args -update-causes", causesPath, err)
+	}
+}
+
+// The Keychain is what the user must allow now; its account's older failure explains nothing any more.
+func TestARowThatNeedsTheKeychainSaysSoAfterAnOlderFailure(t *testing.T) {
+	kept := placeProjection("claude", placeInput{code: "timeout", consent: rows.ConsentAllowed, before: true, kept: hour})
+	row := kept.Rows[0]
+	if last := row.Accounts[0].LastFailure; last == nil || last.Text == nil {
+		t.Fatalf("no kept failure: %+v", last)
+	}
+	row.State, row.Reason = rows.StateNeedsKeychain, rows.Reason{Code: rows.CodeKeychainUnset, Text: rows.Describe(rows.CodeKeychainUnset).Text}
+	if got := cause(member{row: row, account: row.Accounts[0]}); got != row.Reason.Text || got.EN == "" {
+		t.Errorf("says %+v, want %+v", got, row.Reason.Text)
+	}
+}

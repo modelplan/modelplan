@@ -114,7 +114,7 @@ import ModelPlanWire
     /// Point 4 (D202): a fix is a word in the status line, not a button between the name and the controls.
     func testFixActionIsALinkInTheStatusLine() throws {
         let model = SubscriptionRowModel.build(
-            subscriptions: [SettingsSubscription(id: "kiro", name: .init("Kiro", "Kiro"), vendor: "kiro", source: .unavailable, causeCode: "runtime_missing")],
+            subscriptions: [SettingsSubscription(id: "kiro", name: .init("Kiro", "Kiro"), vendor: "kiro", source: .unavailable, cause: .words("runtime_missing", tool: "kiro"))],
             orderedIDs: ["kiro"], hiddenIDs: [], tools: [], facts: [:], isReading: { _ in false }, name: { .init($0, $0) })
         let view = SubscriptionRowsView(.init(model: model, language: .chinese, mark: { _ in NSView() }, toolName: { _ in .init("", "") },
             lockedReason: { _ in nil }, canMutate: true, canSave: true, canResetOrder: false, fixAvailable: { _ in true },

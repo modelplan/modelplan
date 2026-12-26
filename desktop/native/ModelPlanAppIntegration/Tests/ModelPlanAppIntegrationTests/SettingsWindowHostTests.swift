@@ -87,7 +87,7 @@ import ModelPlanWire
             .init(id: "0000000000000012", name: .init("Codex", "Codex"), plan: "Team", source: .fresh, tool: "codex"),
             .init(id: "claude", name: .init("Claude Code", "Claude Code"), source: .stale, tool: "claude"),
             .init(id: "cursor", name: .init("Cursor", "Cursor"), source: .unavailable, isUnstable: true,
-                  causeCode: "file_unreadable", tool: "cursor"),
+                  cause: .words("file_unreadable", tool: "cursor"), tool: "cursor"),
         ]
         app.update(context: context)
         let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()

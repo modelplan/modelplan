@@ -17,17 +17,18 @@ type title struct {
 	ID, EN, ZH, Vendor string
 	PastedKey          bool // the user pastes a key for this tool in Settings, and the app may keep it (P2-54)
 	NeedsApp           bool // its reader asks the running app, so a missing runtime is an app that is not open (D943)
+	Causes             causeWords
 }
 
 var titles = []title{
-	{"claude", "Claude Code", "Claude Code", "claude", false, false}, {"codex", "Codex", "Codex", "openai", false, false},
-	{"cursor", "Cursor", "Cursor", "cursor", false, false}, {"copilot", "GitHub Copilot", "GitHub Copilot", "copilot", false, false},
-	{"gemini", "Gemini CLI", "Gemini CLI", "", false, false}, {"grok", "Grok Build", "Grok Build", "", false, false},
-	{"kimi", "Kimi Code", "Kimi Code", "kimi", false, false}, {"zai", "ZCode / GLM", "ZCode / GLM", "glm", true, false},
-	{"qwen", "Qwen", "Qwen", "", false, false}, {"opencodego", "OpenCode Go", "OpenCode Go", "opencode", true, false},
-	{"kiro", "Kiro", "Kiro", "", false, false}, {"amp", "Amp", "Amp", "", false, false}, {"droid", "Droid", "Droid", "", false, false},
-	{"antigravity", "Antigravity", "Antigravity", "", false, true}, {"minimax", "MiniMax", "MiniMax", "", false, false},
-	{"deepseek", "DeepSeek API", "DeepSeek API", "", true, false},
+	{"claude", "Claude Code", "Claude Code", "claude", false, false, nil}, {"codex", "Codex", "Codex", "openai", false, false, codexCauses},
+	{"cursor", "Cursor", "Cursor", "cursor", false, false, cursorCauses}, {"copilot", "GitHub Copilot", "GitHub Copilot", "copilot", false, false, copilotCauses},
+	{"gemini", "Gemini CLI", "Gemini CLI", "", false, false, geminiCauses}, {"grok", "Grok Build", "Grok Build", "", false, false, grokCauses},
+	{"kimi", "Kimi Code", "Kimi Code", "kimi", false, false, nil}, {"zai", "ZCode / GLM", "ZCode / GLM", "glm", true, false, glmCauses},
+	{"qwen", "Qwen", "Qwen", "", false, false, nil}, {"opencodego", "OpenCode Go", "OpenCode Go", "opencode", true, false, openCodeGoCauses},
+	{"kiro", "Kiro", "Kiro", "", false, false, kiroCauses}, {"amp", "Amp", "Amp", "", false, false, nil}, {"droid", "Droid", "Droid", "", false, false, nil},
+	{"antigravity", "Antigravity", "Antigravity", "", false, true, antigravityCauses}, {"minimax", "MiniMax", "MiniMax", "", false, false, nil},
+	{"deepseek", "DeepSeek API", "DeepSeek API", "", true, false, nil},
 }
 
 // apiAccountTools are the prepaid pay-as-you-go API accounts (D543/D544): money only, no quota

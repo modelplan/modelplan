@@ -334,6 +334,7 @@ func buildCandidate(in Input, c *candidate) Row {
 	if readBefore, ok := in.Established[c.id]; ok && mayPlace && !f.Declared && !f.Retired && !keepExpired {
 		row.Accounts, kept = keepPlaces(in, readBefore, row)
 	}
+	explainFailures(c.id, row.Accounts, c.sources)
 	if row.Reason.Code == CodeNotSignedIn {
 		// G3-38 (owner D52): a signed-out tool has no ring. Settings and the menu still say why.
 		row.Surfaces = []Surface{SurfaceMenu, SurfaceSettings}
@@ -504,36 +505,8 @@ func applyOutcome(row *Row, in Input, c *candidate, outcome Outcome) {
 	}
 }
 
-// toolStepText: a tool's own next-step sentence for a reason. D369: ZCode's QR-code sign-in was
-// found but its own consent is off, or the sign-in has ended (ModelPlan never renews it).
-func toolStepText(tool string, code Code) (Text, bool) {
-	if code == CodeKeychainNotFound && takesPastedKey(tool) {
-		return Text{EN: "Paste the key again in Settings", ZH: "在设置中重新粘贴密钥"}, true // P2-54
-	}
-	if notOpen(tool, code) {
-		name, _, _ := rowTitle(tool)
-		return Text{EN: "Open " + name.EN + " to read the quota", ZH: "打开 " + name.ZH + " 后读取额度"}, true
-	}
-	if tool != "zai" {
-		return Text{}, false
-	}
-	switch code {
-	case CodeConsentRequired:
-		return Text{EN: "ZCode sign-in found. Allow reading it in Settings to show its quota.", ZH: "已找到 ZCode 登录。在设置中允许读取后显示额度。"}, true
-	case CodeLoginExpired:
-		return Text{EN: "Sign in to ZCode again. ModelPlan reads it after you do.", ZH: "请重新登录 ZCode。登录后会自动读取。"}, true
-	case CodeKeychainUnset, CodeKeychainDenied, CodeKeychainCanceled, CodeKeychainConfirmationNeeded, CodeKeychainUnavailable:
-		// D380: ZCode 3.19+ keeps its sign-in key in the macOS Keychain.
-		return ZCodeKeychainText, true
-	case CodeUnsupportedLogin:
-		// Owner 11-22: a store ModelPlan cannot read automatically offers the pasted-key route.
-		return ZCodeUnreadableText, true
-	}
-	return Text{}, false
-}
-
-// ZCodeKeychainText (D380) and ZCodeUnreadableText (owner 11-22) are ZCode's own next steps. The
-// Swift copies in Settings, first run and the Dock card use the same words; a test pins them.
+// ZCodeKeychainText (D380) and ZCodeUnreadableText (owner 11-22) are ZCode's own next steps. The app
+// draws these words from the row; only its first-run page repeats the unreadable line, and a test pins that copy.
 var (
 	ZCodeKeychainText = Text{EN: "ZCode may keep its sign-in key in the Keychain. Allow ModelPlan to read it in Settings; when macOS asks, choose Always Allow.",
 		ZH: "ZCode 的登录密钥可能保存在钥匙串中。请在设置中允许 ModelPlan 读取；macOS 询问时请选择“始终允许”。"}
@@ -571,19 +544,9 @@ func nextStep(in Input, c *candidate, outcome Outcome) *NextStep {
 	}
 	step := &NextStep{Action: outcome.Action, Text: actionTexts[outcome.Action]}
 	if c != nil {
+		step.Text = causeStep(c.id, outcome.Code)
 		step.Action = stepAction(c.id, outcome)
 		step.Hint = toolHint(c.id, outcome.Code)
-	}
-	if outcome.Code == CodeNoReader {
-		step.Text = Text{EN: "ModelPlan cannot read this tool yet", ZH: "还读不了这个工具"}
-	}
-	if c != nil {
-		if text, ok := toolStepText(c.id, outcome.Code); ok {
-			step.Text = text
-		}
-	}
-	if outcome.Code == CodeNoManualReading {
-		step.Text = Text{EN: "Add a manual reading in Settings", ZH: "在设置中填写手动读数"}
 	}
 	if outcome.Action == ActionRefresh {
 		cooling := c.busy || c.keychain == CodeReaderBusy

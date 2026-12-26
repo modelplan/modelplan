@@ -55,5 +55,9 @@ final class ProviderDiagnosticSummaryTests: XCTestCase {
         XCTAssertEqual(ProviderDiagnosticSummary.lines(facts, english: false), ["Codex：需要读取权限 · 查看…"])
         XCTAssertEqual(ProviderDiagnosticSummary.lines([facts[2]], english: true), ["Codex: Reading stale · Details…"])
         XCTAssertEqual(ProviderDiagnosticSummary.lines([facts[3]], english: false), ["Codex：读取失败 · 查看…"])
+        // #3313: the answer to a press is newer than the failure; a missing permission stays the thing to do.
+        XCTAssertEqual(ProviderDiagnosticSummary.lines([facts[3]], answers: ["a": "Retries at 14:06"], english: true), ["Codex: Retries at 14:06"])
+        XCTAssertEqual(ProviderDiagnosticSummary.lines([facts[3]], answers: ["a": "14:06 自动重试"], english: false), ["Codex：14:06 自动重试"])
+        XCTAssertEqual(ProviderDiagnosticSummary.lines([facts[4]], answers: ["a": "Retries at 14:06"], english: true), ["Codex: Permission needed · Details…"])
     }
 }
