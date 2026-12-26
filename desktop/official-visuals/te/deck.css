@@ -1176,7 +1176,7 @@ details.te-sub-disclosure > summary { padding:0 14px; cursor:pointer }
 .te-home-tick {
   position:absolute; pointer-events:none; left:0; top:var(--te-home-tick-top);
   width:var(--te-home-tick-width); height:var(--te-home-tick-height);
-  background:var(--te-home-marker, var(--te-rule));
+  background:var(--te-home-marker, transparent);
 }
 .te-deck :is(.te-top,.te-snapshot-top) > [data-lcd-key]:is(:hover,:focus-within),
 .te-deck:has([data-role=te-subscription][data-act="0"]:is(:hover,:focus-visible)) :is(.te-top,.te-snapshot-top) > [data-lcd-key="0"],
@@ -1324,6 +1324,9 @@ button.te-first-open { cursor:pointer }
 .te-deck :is(.te-column-labels,.te-usage-labels,.te-snapshot-usage-labels,.te-where-labels):where(:not(.te-glance-labels)) small { color:var(--te-muted); font:500 11px/1.2 var(--te-font); white-space:nowrap }
 .te-deck .te-last-column { display:flex; flex-wrap:wrap; justify-content:space-between; column-gap:10px; height:1.2em; overflow:hidden }
 .te-deck .te-last-column .te-column-plan { max-width:none }
+/* Keep the token heading on the grid. A wider Where plan wraps into the space below it in the 40 px header. */
+.te-deck .te-where-labels .te-last-column { align-content:flex-start; overflow:visible }
+.te-deck .te-where-labels .te-column-plan { margin-left:auto; max-width:100%; pointer-events:auto }
 .te-deck :is(.te-quota-home-row,.te-home-window-row,.te-usage-row,.te-snapshot-usage-row,.te-where-session) {
   position:relative; display:grid; grid-template-columns:var(--te-columns); gap:0; align-items:start; height:48px; min-height:48px }
 .te-deck :is(.te-home-window-row,.te-usage-row,.te-snapshot-usage-row,.te-where-session) { width:412px }
