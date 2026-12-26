@@ -19,6 +19,9 @@
 // cannot tell them apart, so they are in the count. A file that cannot be scanned, at the base or at the head, is left out
 // of both counts with a warning: else it would redden every pull request, also the one that repairs it.
 //
+// #3435: subscription decisions in the three Dock files also have their own ceilings. Each file's base count is its
+// limit, even with a Swift-texts declaration. A removal lowers that limit on the next comparison, with no saved baseline.
+//
 // WHAT IS RED: a surface with more texts than at the base. A surface that needs more for a short time says so in one line
 // of the pull request body, and then has to grow by exactly that number:
 //   Swift-texts: +<n> <widget|hover card|menus>, <reason>
@@ -97,7 +100,12 @@ function scanSwift(source) {
       if (regex) { at += regex[0].length; code += '""'; continue; }
       // `"""` opens a multiline string only before a line break: `#"""#` is a raw string that holds one quote.
       const open = match(/(#*)("""(?=[ \t]*\r?\n)|")/y);
-      if (open) { readString(open[1], open[2]); code += '""'; continue; }
+      if (open) {
+        readString(open[1], open[2]);
+        // Keep empty fallbacks distinct from local wording, without exposing literal contents as code.
+        code += literals.at(-1) ? '"x"' : '""';
+        continue;
+      }
       const char = source[at++];
       if (interpolation && char === '(') depth++;
       if (interpolation && char === ')' && depth-- === 0) return;
@@ -127,7 +135,53 @@ function scanSwift(source) {
 
 export function countChosen(source) {
   const { literals, code } = scanSwift(source);
+  return chosenTexts(literals, code);
+}
+
+function chosenTexts(literals, code) {
   return literals.filter(text => /\p{Script=Han}/u.test(text)).length + (code.match(tableRead) ?? []).filter(read => !NOT_WORDS.has(read)).length;
+}
+
+const owners = new Map([
+  [APP + 'EngineDockContentProvider.swift', 'cli/internal/rows/build.go'],
+  [APP + 'CommunityUnboundDockRows.swift', 'cli/internal/rows/mapping.go'],
+  [APP + 'StaticDockPreviewHost.swift', 'cli/internal/rows/quota_headline.go'],
+]);
+
+// Count locally supplied outcomes. Comparisons and a language pick between engine fields are free.
+// Count the first arm of a state ternary once, including when its second arm is another ternary.
+const states = 'fresh|stale|unavailable|loading|ok|error|errorLastGood|denied|readerDisabled|unreadable|usedUp|failed|pending|needsConsent';
+const outcome = String.raw`(?:[A-Z]\w*\s*)?\.\s*(?:` + states + String.raw`)\b`;
+const stateChoice = new RegExp(
+  String.raw`\b(?:return\s+|(?:cardState|cardReadingState|dataState|sourceState|state)\s*(?:=(?!=)|:)\s*)` + outcome, 'g');
+const statePair = new RegExp(String.raw`\?\s*` + outcome + String.raw`\s*:`, 'g');
+const textField = /\bboth\s*\(\s*"x"|\b(?:conclusion|reason|reasonText|nextStep|nextStepText|stateLabel|keychainReason|status)\s*(?::\s*String\s*)?(?:=(?!=)|:)\s*(?:\w+\s*\?\s*)?"x"/g;
+const localWording = /\breturn\s+(?:\w+\s*\?\s*)?"x"|\?\?\s*"x"|\breturn\s*\(\s*"x"/g;
+// A local quota verdict can also choose between already written headlines.
+const quotaVerdict = /\b(?:usedUp|lasts|overage|blocked)\s*=(?!=)\s*[\w.()?\s]*?(?:&&|\|\||==|!=|>=|<=|\?\s+[^?])/g;
+
+// Follow the decision functions by name, including nested closures, rather than by line range.
+// The scanner has already removed braces in comments and literal text.
+function functionBody(code, name) {
+  const start = new RegExp(String.raw`\bfunc\s+` + name + String.raw`\s*\([^{}]*\)[^{]*\{`).exec(code);
+  if (!start) return '';
+  const body = code.slice(start.index + start[0].length);
+  let depth = 1;
+  for (const brace of body.matchAll(/[{}]/g)) {
+    depth += brace[0] === '{' ? 1 : -1;
+    if (!depth) return body.slice(0, brace.index);
+  }
+  return body;
+}
+
+function decisions(file, code) {
+  const card = file.endsWith('StaticDockPreviewHost.swift');
+  const words = card ? functionBody(code, 'teCardContent') : code;
+  const choices = card ? words : functionBody(code, 'guidance') + ' ' + functionBody(code, 'cardBadge');
+  const reads = (words.replace(/\s*\.\s*/g, '.').match(tableRead) ?? []).filter(read => !NOT_WORDS.has(read));
+  const verdicts = card ? (words.match(quotaVerdict) ?? []).length : 0;
+  return verdicts + reads.length + (code.match(textField) ?? []).length + (choices.match(localWording) ?? []).length
+    + (code.match(stateChoice) ?? []).length + (code.match(statePair) ?? []).length;
 }
 
 const git = (root, ...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -169,6 +223,11 @@ const signed = number => (number > 0 ? '+' : '') + number;
 /** Empty when the change is allowed; else one line per refusal. Throws when a commit cannot be read. `warnings` collects
  *  what is worth a look but refuses nothing. */
 export function judge(root, base, head, body, warnings = []) {
+  return compare(root, base, head, body, warnings).found;
+}
+
+function compare(root, base, head, body, warnings) {
+  let decisionsGrew = false;
   for (const rev of [base, head]) git(root, 'rev-parse', '--verify', `${rev}^{commit}`);
   const before = filesAt(root, base), after = filesAt(root, head), renamed = renames(root, base, head);
   const counts = new Map();
@@ -177,7 +236,10 @@ export function judge(root, base, head, body, warnings = []) {
     const key = `${rev}:${NATIVE_ROOT}${path}`;
     if (!counts.has(key)) {
       const source = git(root, 'show', key);
-      try { counts.set(key, countChosen(source)); } catch (error) {
+      try {
+        const { literals, code } = scanSwift(source);
+        counts.set(key, { texts: chosenTexts(literals, code), code });
+      } catch (error) {
         counts.set(key, null);
         warnings.push(`${key} cannot be scanned (${error.message}); it is left out of the count, at the base and at the head.`);
       }
@@ -190,7 +252,7 @@ export function judge(root, base, head, body, warnings = []) {
   // Renames of a listed file to a name no surface lists.
   const unlisted = [...renamed].filter(([to, from]) => to.endsWith('.swift') && !surfaceFiles(listed, [to]).length && surfaceFiles(listed, [from]).length);
   for (const [to, from] of unlisted) {
-    if (count(head, to) > 0) warnings.push(`${from} was renamed to ${to}: list the new name in SURFACES (scripts/swift-texts.mjs), or its texts are not counted from the next change on.`);
+    if (count(head, to)?.texts > 0) warnings.push(`${from} was renamed to ${to}: list the new name in SURFACES (scripts/swift-texts.mjs), or its texts are not counted from the next change on.`);
   }
   for (const [surface, files] of Object.entries(SURFACES)) {
     const present = [...surfaceFiles(files, after), ...unlisted.filter(([, from]) => surfaceFiles(files, [from]).length).map(([to]) => to)];
@@ -202,20 +264,32 @@ export function judge(root, base, head, body, warnings = []) {
     const broken = new Set([...present.filter(path => count(head, path) === null).map(oldName), ...atBaseFiles.filter(path => count(base, path) === null)]);
     const now = present.filter(path => !broken.has(oldName(path)));
     const was = atBaseFiles.filter(path => !broken.has(path));
-    const total = now.reduce((sum, path) => sum + count(head, path), 0);
-    const atBase = was.reduce((sum, path) => sum + count(base, path), 0);
+    for (const path of now) {
+      const previous = oldName(path);
+      const owner = [...owners.keys()].find(file => surfaceFiles([file], [path, previous]).length);
+      if (!owner) continue;
+      const limit = was.includes(previous) ? decisions(owner, count(base, previous).code) : 0;
+      const actual = decisions(owner, count(head, path).code);
+      if (actual > limit) {
+        decisionsGrew = true;
+        found.push(`${path}: ${actual} subscription decisions in Swift, ${limit} at the base. `
+          + `Let the engine decide in ${owners.get(owner)} (ADR 0002).`);
+      }
+    }
+    const total = now.reduce((sum, path) => sum + count(head, path).texts, 0);
+    const atBase = was.reduce((sum, path) => sum + count(base, path).texts, 0);
     const delta = total - atBase, n = allowed.get(surface);
     if (n === undefined ? delta <= 0 : delta === n) continue;
     if (n !== undefined) {
       found.push(`${surface}: the body says +${n}, the surface changed by ${signed(delta)} (${total} texts, ${atBase} at the base). Write the exact number, or take the line out.`);
       continue;
     }
-    const grown = now.map(path => [path, count(head, path) - (was.includes(renamed.get(path) ?? path) ? count(base, renamed.get(path) ?? path) : 0)])
+    const grown = now.map(path => [path, count(head, path).texts - (was.includes(renamed.get(path) ?? path) ? count(base, renamed.get(path) ?? path).texts : 0)])
       .filter(([, more]) => more > 0).map(([path, more]) => `${path} +${more}`);
     found.push(`${surface}: ${total} texts chosen in Swift, ${atBase} at the base (${grown.join(', ')}). Let the engine send the new text (ADR 0002). `
       + `If it has to stay for a while, say so in the pull request body: Swift-texts: +${delta} ${surface}, <reason>`);
   }
-  return found;
+  return { found, decisionsGrew };
 }
 
 // The body of a pull request, read up to three times: every failure of GitHub or the network counts, a 403 too.
@@ -235,23 +309,24 @@ async function readBody(number, env) {
 
 // The refusals of this change; null when a merge group passes because its body cannot be read.
 async function verdict(root, base, eventFile, env, warnings) {
-  const judged = body => { warnings.length = 0; return judge(root, base, 'HEAD', body, warnings); };
-  if (!eventFile) return judged(env.SWIFT_TEXTS_BODY_FILE ? readFileSync(env.SWIFT_TEXTS_BODY_FILE, 'utf8') : '');
+  const judged = body => { warnings.length = 0; return compare(root, base, 'HEAD', body, warnings); };
+  if (!eventFile) return judged(env.SWIFT_TEXTS_BODY_FILE ? readFileSync(env.SWIFT_TEXTS_BODY_FILE, 'utf8') : '').found;
   const event = JSON.parse(readFileSync(eventFile, 'utf8'));
   if (!event.merge_group) {
     if (!event.pull_request) throw new Error('the event names no pull request');
-    return judged(event.pull_request.body ?? '');
+    return judged(event.pull_request.body ?? '').found;
   }
-  // A merge group event carries no body. Without a surface that grew none is needed.
+  // Only surface growth can require a body in a merge group.
   const unasked = judged('');
-  if (!unasked.length) return unasked;
+  // No body can excuse a new subscription decision, even if the queue cannot read the pull request.
+  if (!unasked.found.length || unasked.decisionsGrew) return unasked.found;
   const [number] = ownNumbers(event);
   let body;
   try { body = await readBody(number, env); } catch (error) {
     warnings.push(`cannot read the body of #${number} (${error.message}). The same change was judged on its pull request, so this merge group passes.`);
     return null;
   }
-  return judged(body);
+  return judged(body).found;
 }
 
 // %, CR and LF would end or alter a workflow command.
