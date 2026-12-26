@@ -181,6 +181,40 @@ test('Q-01 Q-04 Q-05 plan quota stays visible beside an exhausted specialty', as
   await expect(page.locator(role('quota-home-window-scroll'))).toContainText('专项型号');
 });
 
+test('#2712 single Quota shows the visible rows only when the list scrolls', async ({ page }) => {
+  const { data, receive } = await open(page, 'normal', 'day', 'en');
+  const account = data.projection.rows[0].accounts[0];
+  const extra = account.windows.pop();
+  await receive('display', { data });
+  await page.keyboard.press('1');
+  const list = page.locator(role('quota-home-window-scroll'));
+  const title = page.locator('.te-screen-title');
+  const position = title.locator(role('te-quota-position'));
+  await expect(list.locator('[role=row]')).toHaveCount(4);
+  await expect(position).toHaveCount(0);
+
+  account.windows.push(extra);
+  account.plan.name.en = 'Extended subscription plan for a very long account name';
+  await receive('display', { data });
+  await expect(list.locator('[role=row]')).toHaveCount(5);
+  await expect(position).toHaveText('1–4 / 5');
+  await expect(position).toBeVisible();
+  expect(await position.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  const [header, range] = await Promise.all([title.boundingBox(), position.boundingBox()]);
+  expect(range.x + range.width).toBeCloseTo(header.x + header.width, 0);
+  const plan = title.locator('small[title]');
+  await expect(plan).toHaveText(account.plan.name.en);
+  expect(await plan.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+  await list.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  await expect(position).toHaveText('2–5 / 5');
+  account.plan.name.en = 'Short plan';
+  await receive('display', { data });
+  await expect(plan).toHaveText('Short plan');
+  await expect(position).toHaveText('2–5 / 5');
+  await list.evaluate(node => { node.scrollTop = 0; });
+  await expect(position).toHaveText('1–4 / 5');
+});
+
 // #3113: the picture of the plan's daily window kept in its column, with the model's daily window under Usage.
 test('#3113 Quota All keeps the daily plan window beside the model window under Usage', async ({ page }, testInfo) => {
   await open(page, 'normal', 'day', 'en', data => {

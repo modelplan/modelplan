@@ -348,6 +348,8 @@ type Reserve = ReturnType<typeof cardFacts>;
 const lostReading = (row: QuotaRow) => row.failed && row.windows.every(window => window.remaining === null);
 const neverReadMark = () => '<span class="te-value te-secondary" data-role="never-read"><span class="te-reading-clip"><b><i class="te-badge" aria-hidden="true">?</i></b></span></span>';
 
+const rowsInView = 4;
+
 function singleWindows(c: TE, row: QuotaRow, now: number, reserve: Reserve) {
   const words = teHomeQuotaWords[c.appearance.locale];
   const expiry = reserve?.expiries[0];
@@ -386,10 +388,24 @@ function planSlot(row: QuotaRow, window: QuotaWindow | undefined, index: number)
 }
 const columnCells = (row: QuotaRow) => quotaCells(row).fields.map((window, index) => planSlot(row, window, index));
 
-export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: readonly QuotaRow[], now: number, currentDay: boolean, countedAt = NaN) {
+function reserveFor(c: TE, row: QuotaRow, now: number) {
+  return c.model && row.account ? cardFacts(c.model.data, { key: row.id, row: row.row, account: row.account, unstable: false }, now) : null;
+}
+
+function singleDetail(c: TE, row: QuotaRow, now: number, usage: ReturnType<typeof renderHomeUsage>) {
+  const rows = [...singleWindows(c, row, now, reserveFor(c, row, now)), ...usage.detailRows(row)];
+  const overflow = rows.length > rowsInView;
+  const top = `<div class="te-home-single te-home-window-scroll${row.stale ? ' stale' : ''}" role="rowgroup"
+    data-role="quota-home-window-scroll" data-scope="${html(row.id)}" aria-label="${html(teHomeQuotaWords[c.appearance.locale].windows)}"
+    ${overflow ? ' tabindex="0"' : ''}>${rows.join('')}</div>`;
+  return { top, total: rows.length };
+}
+
+function quotaRows(c: TE, selected: QuotaRow | undefined, visible: readonly QuotaRow[], now: number, currentDay: boolean, countedAt = NaN): { top: string; total?: number } {
   const single = c.glance ? glanceSingle(c.rows) : undefined;
-  if (single) return glanceSingleHTML(c, single, now);
+  if (single) return { top: glanceSingleHTML(c, single, now) };
   const usage = !c.glance ? renderHomeUsage(c, currentDay, countedAt, now) : undefined;
+  if (usage && selected && !selected.consent && !lostReading(selected)) return singleDetail(c, selected, now, usage);
   // F05: the engine emits no spend history for pay-as-you-go sources (cockpit_history.go admits only Codex, Claude Code,
   // OpenCode and ZCode), so a PAYG row shows its verified wallet and never a Today / 7 days spend it cannot attribute.
   const paygValue = (amount: string | null, label: string) => {
@@ -401,10 +417,10 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
   const cellLabel = (window: QuotaWindow | undefined, index: number): boolean | string => !!window && (
     planWide(window) && index === 1 && monthlyQuota(window.wire) ? long === 'both' && teLongColumn[c.appearance.locale].prefix :
       !planWide(window) || window.wire.role !== (index === 0 ? 'session' : 'weekly'));
-  return (selected ? [selected] : visible).map((row, index) => {
+  const top = (selected ? [selected] : visible).map((row, index) => {
     const name = c.local(row.row.name);
     const plan = row.account?.plan.name ? c.local(row.account.plan.name) : '';
-    const reserve = c.model && row.account ? cardFacts(c.model.data, { key: row.id, row: row.row, account: row.account, unstable: false }, now) : null;
+    const reserve = reserveFor(c, row, now);
     const reserveText = c.glance ? teGlanceReserveText : teReserveText;
     const status = !selected && expiredStatus(c, row, now) || observe(c, row, now, c.glance || !selected) || [plan, reserve?.count ? reserveText(c.appearance.locale, reserve.count) : ''].filter(Boolean).join(' · ');
     if (c.glance) return glanceRowHTML(c, row, status, now, cellLabel);
@@ -414,13 +430,8 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     const readingClass = 'te-reading' + (row.stale ? ' stale' : '');
     if (selected && lostReading(row)) return `<div class="te-reading" role="row">${summary}</div>`;
     if (selected && !row.consent) {
-      if (!usage) return `<div class="${readingClass} te-window-list" role="rowgroup">
+      return `<div class="${readingClass} te-window-list" role="rowgroup">
         <div role="row">${summary}</div>${row.windows.map(window => windowRow(c, window, row, now)).join('')}</div>`;
-      const windows = singleWindows(c, row, now, reserve);
-      const usageRows = usage.detailRows(row);
-      return `<div class="te-home-single te-home-window-scroll${row.stale ? ' stale' : ''}" role="rowgroup"
-        data-role="quota-home-window-scroll" data-scope="${html(row.id)}" aria-label="${html(teHomeQuotaWords[c.appearance.locale].windows)}"
-        ${windows.length + usageRows.length > 4 ? ' tabindex="0"' : ''}>${windows.join('')}${usageRows.join('')}</div>`;
     }
     const api = row.account?.kind === 'api' && !!row.account.credits;
     const payg = api ? [paygValue(moneyText(row.account?.credits ?? null, c.appearance.locale), c.text('walletBalance')),
@@ -451,6 +462,29 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
           (extra ? `<div class="te-home-usage-value" role="cell">${value(c, extra, row, now, true, !tightest || !slots.includes(tightest), '', true)}</div>` :
             usage?.column(row) ?? '')}</div>`;
   }).join('') + (c.glance ? glanceRestHTML(c) : '');
+  return { top };
+}
+
+export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: readonly QuotaRow[], now: number, currentDay: boolean, countedAt = NaN) {
+  return quotaRows(c, selected, visible, now, currentDay, countedAt).top;
+}
+
+function quotaPosition(c: TE, total: number) {
+  // The screen restores scrollTop synchronously after replacing the title and list.
+  queueMicrotask(() => {
+    const list = c.top.querySelector<HTMLElement>('[data-role=quota-home-window-scroll]');
+    const position = c.top.querySelector<HTMLElement>('[data-role=te-quota-position]');
+    if (!list || !position || list.onscroll) return;
+    const update = () => {
+      const height = list.querySelector<HTMLElement>('[role=row]')?.offsetHeight;
+      if (!height) return;
+      const first = Math.min(total - rowsInView + 1, Math.round(list.scrollTop / height) + 1);
+      position.textContent = `${first}–${first + rowsInView - 1} / ${total}`;
+    };
+    list.onscroll = update;
+    update();
+  });
+  return `<small data-role="te-quota-position">1–${rowsInView} / ${total}</small>`;
 }
 
 export function createQuotaPage(): TEPage {
@@ -462,12 +496,18 @@ export function createQuotaPage(): TEPage {
       const plan = one ? observe(c, one, v.now) || (one.account?.plan.name ? c.local(one.account.plan.name) : '') : '';
       const reading = selected && c.readingIndicator ?
         `<small class="te-home-plan" role="status">${teEdgeWords[c.appearance.locale].busy}</small>` : '';
+      const counted = countedDay(v.model?.data.calculatedOn);
+      const rows = () => quotaRows(c, v.selected, v.visible, v.now, sameLocalDay(new Date(v.now), new Date(counted)), counted);
+      const detail = selected && c.screenPage === 0 ? rows() : undefined;
+      const total = detail?.total ?? 0;
+      const label = reading || (plan ? nameHTML(plan, 'small', total > rowsInView ? '' : 'te-home-plan') : '');
       return {
         labels: c.glance ? v.rows.length > 0 && !one && !v.firstRun && !v.focusedTool ? glanceLabels(c, v.visible) : '' : v.rows.length > 0 && !v.selected && !v.firstRun && !v.focusedTool ?
           `<div class="te-column-labels te-quota-home-labels"><span></span><small>${columnRead(v.visible, 0, columnCells) ? c.text('fiveHours') : ''}</small><small>${teLongColumn[v.appearance.locale][longColumn(v.visible, columnCells)]}</small>
             <small data-role="quota-home-usage-header">${tePageNames[v.appearance.locale][1]} · ${teRangeNames[v.appearance.locale][c.tapeHome ?? v.range]}</small></div>` : '',
-        header: reading || plan ? () => reading || nameHTML(plan, 'small', 'te-home-plan') : undefined,
-        get top() { const counted = countedDay(v.model?.data.calculatedOn); return quotaRowsHTML(c, v.selected, v.visible, v.now, sameLocalDay(new Date(v.now), new Date(counted)), counted); },
+        header: total > rowsInView ? () => `<span class="te-where-title-markers te-home-plan">${label}${quotaPosition(c, total)}</span>` :
+          label ? () => label : undefined,
+        get top() { return (detail ?? rows()).top; },
         get lower() { return conclusions(c, v.selected, [...v.visible], v.now, v.firstRun); },
       };
     },
