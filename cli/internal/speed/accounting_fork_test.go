@@ -268,3 +268,24 @@ func TestAccountingForkMatchesLongestReplay(t *testing.T) {
 		}
 	}
 }
+
+func reviewRollout(id string, start time.Duration, lines ...string) []string {
+	return append([]string{forkMeta(start, id, "parent"), forkLine(start, "turn_context", autoReviewCfg)}, lines...)
+}
+
+func reviewCount(at time.Duration, total int) string {
+	return forkLine(at, "event_msg", fmt.Sprintf(`{"type":"token_count","info":{"total_token_usage":{"input_tokens":%d,"output_tokens":%d},"last_token_usage":{"input_tokens":10,"output_tokens":1}}}`, total, total/10))
+}
+
+func TestAccountingReviewSiblingReplay(t *testing.T) {
+	first := reviewRollout("first", 0,
+		forkRecord(time.Second, "r1", "first", 10), reviewCount(2*time.Second, 10))
+	second := reviewRollout("second", 3*time.Second,
+		reviewCount(4*time.Second, 10),
+		forkRecord(5*time.Second, "r2", "second", 10), reviewCount(6*time.Second, 20))
+	day, a, b := forkUsage(t, first, second)
+	// On main the repeated notification adds one request and 11 tokens.
+	if day != [2]int64{3, 33} || a != [2]int64{1, 11} || b != [2]int64{2, 22} {
+		t.Fatalf("requests and tokens for day, first review, second review = %v, %v, %v", day, a, b)
+	}
+}
