@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The official Usage page inside the native Deck. Each input path starts with a fresh window.
-#if MODELPLAN_CAPTURE_3561
+// Staged by the Design-captures registry into the integration target.
 import AppKit
 import WebKit
 import XCTest
@@ -138,4 +138,3 @@ extension G1SettingsJourneys {
         return [preview, left]
     }
 }
-#endif
