@@ -615,7 +615,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		var e codexbarEntry
 		n := nativeReaders[x.Provider]
 		named, stampScope, hidden, storeKey := hiddenNative(ctx, p, x, state.Fence())
-		if hidden {
+		keepHidden := func(named codexbarEntry) error {
 			if stampScope == "" {
 				stampScope = captureScope(p, x.Provider, false)
 			}
@@ -635,6 +635,12 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			delete(s.BalanceMarks, x.Provider)
 			delete(s.RhythmChanges, x.Provider)
 			s.Providers = append(s.Providers, named)
+			return nil
+		}
+		if hidden {
+			if err := keepHidden(named); err != nil {
+				return err
+			}
 			continue
 		}
 		roundCtx, bb := ctx, (*blackbox.Round)(nil)
@@ -799,6 +805,17 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				// D230: without the OpenCode store scope (D529) only OPENCODE_API_KEY is a detected key for
 				// OpenCode Go; OpenCode's own store is then checked for existence by detection only.
 				e = n.Fetch(keyCtx, nativeClient, x.Region, key, now)
+			}
+			if x.Provider == (kiroAdapter{}).Vendor() && e.Withheld {
+				// Only the handshake ran. Restore the prior wait and publish the hidden
+				// placeholder without counting a usage read.
+				lease.release(true)
+				if err := keepHidden(e); err != nil {
+					return err
+				}
+				bb.Skip("hidden")
+				pendingRounds = pend(pendingRounds, x.Provider, bb)
+				continue
 			}
 			reading.received(attemptCtx, e, now, stopped.Load())
 			reading.end.unsent = stopped.Load() && !sent.Load()
@@ -1519,6 +1536,8 @@ func (s *nativeSnap) nativeJoin(p Paths, x Selection, e codexbarEntry, ok bool, 
 			if ok {
 				e = zaiConfigCachedEntryScope(state, now, access.LoginGeneration, zaiConfigScope(ctx))
 			}
+		case x.Blocked == "no-key":
+			ok = false
 		case ok && e.SubscriptionRef != "" && !IdentityOff():
 			if key := nativeDetectedKey(p, x); key != "" {
 				ok = lookupSubscription(p.Cache, nativeIdentityBasis(x), key) == e.SubscriptionRef
