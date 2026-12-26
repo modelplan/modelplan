@@ -275,6 +275,53 @@ func TestCodexSignInWithoutAnEmailIsNotReadWhileOneIsHidden(t *testing.T) {
 	}
 }
 
+func TestHiddenNativeIdentityOffSkipsKeyFile(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("MODELPLAN_IDENTITY", "off")
+	decideZaiKeyScope(t, true)
+	p := nativePaths(t)
+	// A read of this file fails closed. The fixed member id needs no key.
+	if err := os.MkdirAll(ManualKeyPath(p.Cache), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	x := Selection{Provider: "zai"}
+	ctx := hiding(p.Cache, x.Provider+"#"+string(rows.RouteAPIKeyAPI))
+	e, _, hidden, _ := hiddenNative(ctx, p, x, consent.Capture().Fence())
+	if !hidden || !e.Withheld || e.SubscriptionRef != "" {
+		t.Fatal("the hidden member id must suffice even when the key file is unreadable")
+	}
+}
+
+func TestHiddenNativeDeniedKeySkipsReferenceLookup(t *testing.T) {
+	for _, provider := range []string{"zai", "opencodego", "deepseek"} {
+		t.Run(provider, func(t *testing.T) {
+			isolateHome(t)
+			t.Setenv("MODELPLAN_IDENTITY", "on")
+			p := nativePaths(t)
+			x := Selection{Provider: provider}
+			if err := SetManualKey(p.Cache, provider, "synthetic-key", ""); err != nil {
+				t.Fatal(err)
+			}
+			ref := assignSubscription(p.Cache, nativeIdentityBasis(x), "synthetic-key", time.Now())
+			if ref == "" {
+				t.Fatal("missing fixture reference")
+			}
+			switch provider {
+			case "zai":
+				decideZaiKeyScope(t, false)
+			case "opencodego":
+				d529Set(t, []string{consent.ScopeOpenCodeGoAccountUsageOpenCodeStore}, []string{consent.ScopeOpenCodeGoAccountUsageAPIKey})
+			case "deepseek":
+				productionConsent(t, provider, false)
+			}
+			e, _, hidden, _ := hiddenNative(hiding(p.Cache, ref), p, x, consent.Capture().Fence())
+			if hidden || e.SubscriptionRef != "" {
+				t.Fatal("the denied file key was matched to its reference")
+			}
+		})
+	}
+}
+
 func TestHiddenKeyAccountSendsNothing(t *testing.T) {
 	refuse := readerFixtureRoundTripper(func(*http.Request) (*http.Response, error) { return nil, errors.New("synthetic") })
 	for provider, basis := range map[string]string{"zai": "api-key:zai", "minimax": "api-key:minimax:international",
