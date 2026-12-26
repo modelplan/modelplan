@@ -12,11 +12,14 @@ const confirmations = { history: 'confirmHistory', revoke: 'confirmRevoke',
 const confirmAction = (action: keyof typeof confirmations) => action === 'revoke' ? 'confirm' : 'confirm-' + action;
 const actions = ['allow', 'key', 'retry', 'permissions', 'update', 'history', 'revoke', 'remove', 'paths', 'dismiss', 'restore', 'key-consent', 'store-consent', 'store-decline', 'move', 'alias'] as const;
 const states = ['reading', 'waiting', 'failed', 'signed-out', 'not-found', 'not-open'] as const;
+/** #2976, first-run page only: what the tool's own quota consent stands at. `default`: read without a decision; `unsure`: maybe; `none`: no path. */
+const quotaConsents = ['ask', 'allowed', 'default', 'unsure', 'none'] as const;
+const firstRunEngines = ['ready', 'looking', 'failed', 'stopped'] as const;
 type Route = typeof routes[number];
 type Action = typeof actions[number];
 type Tool = {
   id: string; name: string; plan: string; last: string; location: string; attached: boolean;
-  localLocation?: string; routeFacts?: string[];
+  localLocation?: string; routeFacts?: string[]; quotaConsent?: typeof quotaConsents[number];
   status: typeof states[number]; routes: Route[]; actions: Action[];
   activeRoute?: Route; reason?: string; reasonLabel?: string; age?: string; metered?: boolean;
   tool?: string; dismissed?: boolean; keyRefused?: boolean; detected?: boolean;
@@ -26,6 +29,9 @@ type Tool = {
 export type TESubscriptionSnapshot = {
   subscriptionTools?: Tool[];
   subscriptionFocus?: string;
+  /** #2976, first-run page only: why its list is not there. `ready`: it is, also when it is empty. `failed`: the
+      engine did not start and nothing was read. `stopped`: it failed after it had started. */
+  firstRunEngine?: typeof firstRunEngines[number];
   subscriptionPending?: { id: string; action: keyof typeof confirmations };
   /** The host draws the window chrome (title, Add key, plate and footer): the page is the inside of the black glass only. */
   systemWindowControls?: boolean;
@@ -57,6 +63,7 @@ export function validSubscriptions(value: Record<string, unknown>) {
       (tool.localLocation === undefined || bounded(tool.localLocation, 512)) &&
       (tool.routeFacts === undefined || Array.isArray(tool.routeFacts) && tool.routeFacts.length <= 4 && tool.routeFacts.every((fact: unknown) => bounded(fact, 256))) &&
       (tool.activeRoute === undefined || oneOf(tool.activeRoute, routes)) &&
+      (tool.quotaConsent === undefined || oneOf(tool.quotaConsent, quotaConsents)) &&
       (tool.reason === undefined || bounded(tool.reason, 64)) && (tool.reasonLabel === undefined || bounded(tool.reasonLabel, 180)) &&
       (tool.age === undefined || bounded(tool.age, 64)) && (tool.metered === undefined || typeof tool.metered === 'boolean') &&
       Array.isArray(tool.routes) && tool.routes.length <= routes.length && tool.routes.every((route: unknown) => oneOf(route, routes)) &&
@@ -65,6 +72,7 @@ export function validSubscriptions(value: Record<string, unknown>) {
         tool.attached && tool.routes.length === 0 && tool.actions.length === 0))) return false;
     if (new Set(tools.map(tool => tool.id)).size !== tools.length) return false;
   }
+  if (value.firstRunEngine !== undefined && !oneOf(value.firstRunEngine, firstRunEngines)) return false;
   if (value.subscriptionFocus !== undefined && !bounded(value.subscriptionFocus, 128)) return false;
   const pending = value.subscriptionPending;
   return pending === undefined || !!pending && typeof pending === 'object' &&

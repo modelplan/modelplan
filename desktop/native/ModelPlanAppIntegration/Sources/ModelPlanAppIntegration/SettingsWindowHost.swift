@@ -105,6 +105,11 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
     private var firstRunSubscriptions: TEManagedSubscriptions?
     var firstRunWindow: NSWindow? { firstRunPanel?.window }
     var onFirstRunClosed: (@MainActor () -> Void)?
+    /// Whether the page has its list, and if not, why. `ready` with an empty list means that no tool was found.
+    enum FirstRunEngine: String { case ready, looking, failed, stopped }
+    var firstRunEngine: (@MainActor () -> FirstRunEngine)?
+    /// "Try again" on the page after a failed start: starts the engine again.
+    var onFirstRunRetry: (@MainActor () -> Void)?
 
     private func teSnapshot(_ subscriptions: TEManagedSubscriptions?) -> [String: Any]? {
         let editor = application.editor
@@ -126,9 +131,21 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         return result
     }
 
+    /// What the first-run page is told, over the same accepted facts and engine state that the menu bar has.
+    func firstRunSnapshot(_ subscriptions: TEManagedSubscriptions?) -> [String: Any]? {
+        guard var state = teSnapshot(subscriptions) else { return nil }
+        if let engine = firstRunEngine?() { state["firstRunEngine"] = engine.rawValue }
+        return state
+    }
+
+    /// The engine's state changed: an open first-run page says so.
+    func refreshFirstRun() {
+        if let firstRunPanel, firstRunPanel.window != nil, let state = firstRunSnapshot(firstRunSubscriptions) { firstRunPanel.update(state) }
+    }
+
     private func refreshTE() {
         if let teWindow, let state = teSnapshot(teSubscriptions) { teWindow.update(state) }
-        if let firstRunPanel, firstRunPanel.window != nil, let state = teSnapshot(firstRunSubscriptions) { firstRunPanel.update(state) }
+        refreshFirstRun()
     }
 
     private func observeTE(_ entry: ScopeConsentEntry) {
@@ -149,6 +166,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         case .move(let tool, let target): subscriptions?.move(tool: tool, to: target, window: window)
         case .manage(let tool, let action): subscriptions?.perform(tool: tool, action: action, window: window)
         case .subscriptions: Task { await present(paneID: "subscriptions", origin: .userInitiated) }
+        case .retryEngine: onFirstRunRetry?()
         }
     }
 
@@ -173,7 +191,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         management.refresh = { [weak self] in self?.refreshTE() }
         firstRunSubscriptions = management
         observeTE(entry)
-        guard let state = teSnapshot(management), panel.show(state: state), let window = panel.window else {
+        guard let state = firstRunSnapshot(management), panel.show(state: state), let window = panel.window else {
             firstRunSubscriptions = nil
             firstRunPanel = nil
             return false

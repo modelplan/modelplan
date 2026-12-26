@@ -711,12 +711,6 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         case .glanceDismiss: route?(.glanceDismiss)
         // macrevb-1756-1: the Deck opens on this tool's consent disclosure, whatever it showed before, where the grant works.
         case .glanceConsent(let tool):
-            // #2976: with the official page the consent has its own window. The Deck would only lead there.
-            if owner?.usesTE == true, owner?.verifiedBundle?.edition == "official", let consent = owner?.settingsRow {
-                route?(.glanceDismiss)
-                consent(tool)
-                return
-            }
             coordinator?.requestConsentReview(tool)
             route?(.menuOpenDeck)
         case .retryReadings: owner?.retryReadings?()

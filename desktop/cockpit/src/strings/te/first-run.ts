@@ -3,6 +3,11 @@
 export const teFirstRunWords = {
   en: {
     foundTitle: 'Found {n} sign-ins; we ask about each one before reading', foundOne: 'Found 1 sign-in; we ask before reading it',
+    foundTitleReading: 'Found {n} sign-ins; we ask about each one', foundOneReading: 'Found 1 sign-in; we ask about it',
+    readByDefault: 'Already read by default · you decide', consentTitleReading: '{name} · Already read by default',
+    noQuota: 'No quota to read here',
+    looking: 'Looking for sign-ins on this Mac', engineFailed: 'ModelPlan could not look for sign-ins',
+    nothingRead: 'Nothing was read.', tryAgain: 'Try again',
     privacy: 'Quota only. Windows, amounts and reset times stay on this Mac. Uploads nothing.',
     review: 'See what {name} would read ⏎', consentTitle: '{name} · We ask before reading', localSettings: '{name} local settings',
     allowed: 'Allowed', allowedPlan: 'Allowed · {plan}', needsDisk: 'Needs Full Disk Access',
@@ -30,6 +35,11 @@ export const teFirstRunWords = {
   },
   'zh-CN': {
     foundTitle: '找到 {n} 个订阅的登录，读之前先逐个问你', foundOne: '找到 1 个订阅的登录，读之前先问你',
+    foundTitleReading: '找到 {n} 个订阅的登录，逐个问你', foundOneReading: '找到 1 个订阅的登录，由你决定',
+    readByDefault: '默认已在读 · 由你决定', consentTitleReading: '{name} · 默认已在读',
+    noQuota: '这里没有额度可读',
+    looking: '正在这台 Mac 上找登录', engineFailed: '没能在这台 Mac 上找登录',
+    nothingRead: '什么都没读。', tryAgain: '重试',
     privacy: '只读额度接口；窗口、余量和重置时间只存本机。不上传。',
     review: '先看 {name} 要读什么 ⏎', consentTitle: '{name} · 读之前先问你', localSettings: '{name} 本机设置',
     allowed: '已允许', allowedPlan: '已允许 · {plan}', needsDisk: '要完全磁盘访问',

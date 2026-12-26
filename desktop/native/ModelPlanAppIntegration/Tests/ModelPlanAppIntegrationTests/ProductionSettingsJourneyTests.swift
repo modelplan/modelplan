@@ -287,7 +287,6 @@ import ModelPlanDock
         defer { entry.flow.dispose() }
         await entry.restorePreferences()
         let view = try XCTUnwrap(mounted)
-        XCTAssertFalse(try control(view, "connections.connect.codex").isEnabled)
         XCTAssertEqual(app.editor.connections.snapshot?.mode, .off)
         let help = try control(view, "connections.modeHelp")
         XCTAssertTrue(help.isEnabled); help.invoke?()

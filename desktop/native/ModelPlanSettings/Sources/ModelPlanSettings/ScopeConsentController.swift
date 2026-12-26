@@ -145,7 +145,11 @@ public struct FirstRunTool: Sendable, Equatable {
     private var rowConsent: [String: RowsConsent]?
     public func canChoose(_ id: String) -> Bool {
         guard canMutate, let scope = facts?.scopes.first(where: { $0.scope == id }) else { return false }
-        return scope.route.isKnown && scope.route != .knownUnknown && scope.detected && !scope.retired && scope.disabledReason == nil && scope.state != .allowed && !scope.cleanupPending
+        return isOpen(scope)
+    }
+    /// The path is here and waits for a decision, whether or not a grant can be sent at this moment.
+    private func isOpen(_ scope: WireConsentScope) -> Bool {
+        scope.route.isKnown && scope.route != .knownUnknown && scope.detected && !scope.retired && scope.disabledReason == nil && scope.state != .allowed && !scope.cleanupPending
     }
     @discardableResult public func requestRevoke(_ id: String) -> ScopeConsentConfirmation? {
         requestTightening(id, mutation: .revoke(scope: id))
@@ -395,9 +399,10 @@ public struct FirstRunTool: Sendable, Equatable {
 
     /// #2976: the one path that a tool's consent on the first-run page stands for. The page discloses that path only, so
     /// local history and every further sign-in keep their own question. A path the user refused before is offered again
-    /// (the page opens on the user's own press); nothing here allows it.
+    /// (the page opens on the user's own press); nothing here allows it. It says what the tool waits for, also while the
+    /// engine is away or another grant is on its way: only `allowQuota` needs `canMutate`.
     public func quotaConsentScope(forTool tool: String) -> WireConsentScope? {
-        let open = (facts?.scopes ?? []).filter { $0.tool == tool && canChoose($0.scope) }
+        let open = (facts?.scopes ?? []).filter { $0.tool == tool && isOpen($0) }
         for route in [RowsRoute.runtimeRpc, .statusLine, .savedLoginApi] {
             if let scope = open.first(where: { $0.route == route && !Self.separateOptInScopes.contains($0.scope) }) { return scope }
         }
@@ -411,10 +416,27 @@ public struct FirstRunTool: Sendable, Equatable {
            let scope = open.first(where: { $0.scope == signIn.scope }) { return scope }
         return keys.first(where: \.defaultCheck)
     }
-    /// A path of the tool that can bring its quota is read now. Local history alone is not that.
-    public func isQuotaReading(_ tool: String) -> Bool {
-        (facts?.scopes ?? []).contains { $0.tool == tool && $0.route != .localLog && isReading($0.scope) }
+    /// The paths of the tool that can bring its quota. Local history alone is not that.
+    private func quotaScopes(_ tool: String) -> [WireConsentScope] {
+        (facts?.scopes ?? []).filter { $0.tool == tool && $0.route != .localLog }
     }
+    /// The user allowed a quota path of this tool. A path that is only on by default has no decision and is not that.
+    public func isQuotaAllowed(_ tool: String) -> Bool { quotaScopes(tool).contains { $0.state == .allowed } }
+    /// The engine still erases what a refused quota path of this tool had kept; it can be offered again after that.
+    public func isQuotaCleanupPending(_ tool: String) -> Bool { quotaScopes(tool).contains(where: \.cleanupPending) }
+    /// #2976: whether an undecided quota path is read already. A compiled default alone does not say so: a store that asks
+    /// first ignores it. Only the engine's accepted rows do, so without rows the answer is no.
+    public enum QuotaDefault: Sendable, Equatable { case no, unsure, reading }
+    public func quotaDefault(_ tool: String) -> QuotaDefault {
+        let open = quotaScopes(tool).filter { isOnByDefault($0.scope) }
+        guard !open.isEmpty, let consent = rowConsent?[tool], consent == .implicit || consent == .allowed else { return .no }
+        if rowStates[tool] == .fresh || rowStates[tool] == .stale { return .reading }
+        // The row speaks for the whole tool: "allowed" can stand for its local history only, and "implicit" does not
+        // open a Keychain sign-in.
+        return consent == .implicit && open.contains { $0.keychain == nil || $0.keychain == .allow } ? .reading : .unsure
+    }
+    /// A quota path of the tool is read now: allowed, or by default and the engine says so.
+    public func isQuotaReading(_ tool: String) -> Bool { isQuotaAllowed(tool) || quotaDefault(tool) == .reading }
     /// The user's press on "Allow reading" in that tool's own consent: one grant with that one path and, where the sign-in
     /// is in the Keychain, its Keychain choice, which the page names. Returns false when nothing was sent.
     @discardableResult public func allowQuota(forTool tool: String) async -> Bool {

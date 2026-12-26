@@ -12,15 +12,18 @@ private actor LaunchEngine: EngineClient {
     nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { true }
     let store: EngineStore, facts: WireConsentFacts, rows: WireRowsSnapshot
     let context = EngineDeliveryContext(sessionID: "fr-launch", floor: .init(storeEpoch: "fr-launch", generation: 1), revision: 1)
-    private var released = false, failStart = false, stoppedWhileGated = false
+    private var released = false, stoppedWhileGated = false
     private var gate: CheckedContinuation<Void, Never>?
     private var grants: [WireConsentGrantParams] = []
     private(set) var starts = 0
+    private var failStart: Bool
     init(store: EngineStore, facts: WireConsentFacts, rows: WireRowsSnapshot, failStart: Bool = false) {
         self.store = store; self.facts = facts; self.rows = rows; self.failStart = failStart
     }
     /// The reader answers its handshake.
     func release() { released = true; gate?.resume(); gate = nil }
+    /// The next start is held until `release`, instead of failing.
+    func stopFailing() { failStart = false }
     func recordedGrants() -> [WireConsentGrantParams] { grants }
     func deliverRows(_ snapshot: WireRowsSnapshot? = nil) async throws {
         await store.consume(.rowsChanged(.init(envelope: try .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch, consentGeneration: 1, data: snapshot ?? rows), delivery: context), invalidRowCount: 0))
@@ -74,9 +77,14 @@ private actor GateProbe {
     var fails: Bool
     private(set) var calls: [[String]] = []
     init(fails: Bool = false) { self.fails = fails }
+    private var held = false, waiting: [CheckedContinuation<Void, Never>] = []
     func answer(_ value: Bool) { fails = !value }
-    func run(_ arguments: [String]) throws -> Data {
+    /// The command does not answer until `letGo`.
+    func hold() { held = true }
+    func letGo() { held = false; waiting.forEach { $0.resume() }; waiting = [] }
+    func run(_ arguments: [String]) async throws -> Data {
         calls.append(arguments)
+        if held { await withCheckedContinuation { waiting.append($0) } }
         if fails { throw FirstRunConsentGate.Failure.refused }
         return Data(arguments == ["consent", "--json"]
             ? #"{"storeEpoch":"","mode":"automatic","scopes":[],"tools":[]}"#.utf8 : #"{"storeEpoch":"new"}"#.utf8)
@@ -231,33 +239,79 @@ private actor GateProbe {
                        "consent --json\nconsent reset confirmed --json\n")
     }
 
-    /// No confirmed permission store: no page that promises to wait, no engine, and nothing saved. The icon says so and is
-    /// the way to try again.
+    /// No confirmed permission store: no page that promises to wait, no engine, and nothing saved. The menu says that setup
+    /// did not finish and is the way to try again; its other words stay for the time in which setup really runs.
     func testWithoutAConfirmedStoreNoEngineStartsAndTheIconTriesAgain() async throws {
-        let gate = GateProbe(fails: true)
-        let launch = try await make(gate: gate)
-        let app = launch.app
+        let words: [(String, [String], [String])] = [
+            ("en-US", ["ModelPlan is setting up\u{2026}", "Continue Setup\u{2026}", "About ModelPlan", "Quit ModelPlan"],
+             ["Setup did not finish \u{00B7} nothing was read", "Try Again\u{2026}", "About ModelPlan", "Quit ModelPlan"]),
+            ("zh-CN", ["ModelPlan 正在设置\u{2026}", "继续设置\u{2026}"],
+             ["设置没有完成 \u{00B7} 什么都没读", "重试\u{2026}"]),
+        ]
+        for (locale, running, failed) in words {
+            let gate = GateProbe(fails: true)
+            await gate.hold()
+            let launch = try await make(gate: gate, locale: locale)
+            let app = launch.app
+            func titles() -> [String] { Array(((try? menuTitles(app)) ?? []).prefix(running.count)) }
+            let setup = Task { await app.beginSetupAtLaunch() }
+            try await wait { app.setupActive }
+            XCTAssertEqual(titles(), running, "setup runs")
+            await gate.letGo()
+            await setup.value
+            XCTAssertEqual(titles(), failed, "the attempt is over")
+            startLifecycle(app); await launch.engine.release()
+            try await wait { self.startFailed(app) }
+            XCTAssertEqual(launch.page.shows, 0)
+            XCTAssertTrue(app.setupActive); XCTAssertFalse(widgetIsPainted(app))
+            let starts = await launch.engine.starts
+            XCTAssertEqual(starts, 0, "the engine reads by default, so it may not start")
+            let isSaved = await saved(app)
+            XCTAssertFalse(isSaved, "the next launch asks again")
+            XCTAssertEqual(titles(), failed)
+            let button = NSButton()
+            app.applyStatusContent(to: button, detail: "")
+            XCTAssertEqual(button.title, "\u{00B7}\u{00B7}\u{00B7}", "three small dots, never a number")
+            await gate.answer(true); await gate.hold()
+            let item = try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == failed[1] })
+            _ = (item.target as? NSObject)?.perform(item.action, with: item)
+            try await wait { titles() == running }
+            await gate.letGo()
+            try await wait { launch.page.shows == 1 && !app.lifecyclePaused }
+            let startsAfter = await launch.engine.starts
+            XCTAssertEqual(startsAfter, 1, "the held start follows")
+            let savedAfter = await saved(app)
+            XCTAssertTrue(savedAfter)
+        }
+    }
+
+    /// What the page is told while there is no list: the engine still looks, it failed and nothing was read, or it is
+    /// starting again after "Try again". Its words for each are in te-first-run.spec.mjs.
+    func testThePageSaysWhetherTheEngineLooksOrFailedAndTryAgainStartsIt() async throws {
+        let launch = try await make(failStart: true, emptyRows: true)
+        let app = launch.app, host = app.settingsHost
+        let page = TEManagedSubscriptions(entry: app.scopeConsentEntry, editor: host.application.editor, focus: nil, firstRun: true)
+        func engine() -> String? { host.firstRunSnapshot(page)?["firstRunEngine"] as? String }
+        func tools() -> [[String: Any]] { host.firstRunSnapshot(page)?["subscriptionTools"] as? [[String: Any]] ?? [] }
         await app.beginSetupAtLaunch()
-        startLifecycle(app); await launch.engine.release()
+        XCTAssertEqual(engine(), "looking", "the page is up before the engine")
+        startLifecycle(app)
         try await wait { self.startFailed(app) }
-        XCTAssertEqual(launch.page.shows, 0)
-        XCTAssertTrue(app.setupActive); XCTAssertFalse(widgetIsPainted(app))
-        let starts = await launch.engine.starts
-        XCTAssertEqual(starts, 0, "the engine reads by default, so it may not start")
-        let isSaved = await saved(app)
-        XCTAssertFalse(isSaved, "the next launch asks again")
-        XCTAssertEqual(try menuTitles(app), ["ModelPlan is setting up\u{2026}", "Continue Setup\u{2026}", "About ModelPlan", "Quit ModelPlan"])
-        let button = NSButton()
-        app.applyStatusContent(to: button, detail: "")
-        XCTAssertEqual(button.title, "\u{00B7}\u{00B7}\u{00B7}", "three small dots, never a number")
-        await gate.answer(true)
-        let item = try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == "Continue Setup\u{2026}" })
-        _ = (item.target as? NSObject)?.perform(item.action, with: item)
-        try await wait { launch.page.shows == 1 && !app.lifecyclePaused }
-        let startsAfter = await launch.engine.starts
-        XCTAssertEqual(startsAfter, 1, "the held start follows")
-        let savedAfter = await saved(app)
-        XCTAssertTrue(savedAfter)
+        XCTAssertEqual(engine(), "failed")
+        XCTAssertTrue(tools().isEmpty)
+        let failedStarts = await launch.engine.starts
+        await launch.engine.stopFailing()
+        try XCTUnwrap(host.onFirstRunRetry)()
+        try await wait { engine() == "looking" }
+        var starts = failedStarts
+        for _ in 0..<300 where starts == failedStarts { try await Task.sleep(for: .milliseconds(10)); starts = await launch.engine.starts }
+        XCTAssertEqual(starts, failedStarts + 1, "the key starts the engine again")
+        XCTAssertEqual(engine(), "looking", "the start is held: nothing is claimed yet")
+        XCTAssertTrue(tools().isEmpty)
+        await launch.engine.release()
+        try await wait { engine() == "ready" }
+        XCTAssertEqual(tools().compactMap { $0["tool"] as? String }, ["codex"])
+        XCTAssertEqual(tools().first?["status"] as? String, "waiting")
     }
 
     /// A display change closes the OS gate: during preparation it brings nothing early, beside the page it takes the page

@@ -15,7 +15,7 @@ import WebKit
 @MainActor public final class TEAuxiliaryPanel: NSObject, WKNavigationDelegate, NSWindowDelegate {
     public enum Kind: Sendable { case subscriptions, firstRun }
     public enum Intent: Equatable {
-        case manage(tool: String, action: String), move(tool: String, target: String), subscriptions
+        case manage(tool: String, action: String), move(tool: String, target: String), subscriptions, retryEngine
     }
     struct Request: Decodable {
         let action: String
@@ -233,6 +233,7 @@ import WebKit
     static func intent(_ request: Request, kind: Kind) -> Intent? {
         switch (kind, request.action, request.key, request.value) {
         case (.firstRun, "firstRunSubscriptions", nil, nil): .subscriptions
+        case (.firstRun, "firstRunRetry", nil, nil): .retryEngine
         case (.firstRun, "manage", let tool?, let action?) where ["allow", "permissions", "retry"].contains(action):
             .manage(tool: tool, action: action)
         case (.subscriptions, "manage", let tool?, let action?): .manage(tool: tool, action: action)

@@ -305,6 +305,8 @@ struct StatusNoticePresentation {
     var firstRunConsentGate: FirstRunConsentGate?
     private var consentGateTask: Task<Bool, Never>?
     private var consentGatePassed = false
+    /// The last attempt to confirm the permission store ended without one. The menu says so until the next attempt.
+    private var consentGateFailed = false { didSet { if oldValue != consentGateFailed { renderMenu() } } }
     /// #2976: nothing is read before a tool's own consent. A profile that has not seen the first run may show it, and may
     /// start the engine, only after the engine's permission store waits for each tool. Seen is saved only after that, so a
     /// profile that has seen it needs no second look.
@@ -321,9 +323,10 @@ struct StatusNoticePresentation {
             }
         }
         consentGateTask = task
+        consentGateFailed = false
         let passed = await task.value
         consentGateTask = nil
-        if passed { consentGatePassed = true }
+        if passed { consentGatePassed = true } else { consentGateFailed = true }
         return passed
     }
     private(set) var setupLaunched = false
@@ -1233,6 +1236,8 @@ struct StatusNoticePresentation {
                 makeFirstRun: makeFirstRunSurface ?? { [settingsHost] _ in FirstRunWindowSurface(host: settingsHost) })
             firstRunFlow?.admit = { [weak self] in await self?.passFirstRunConsentGate() ?? false }
             firstRunFlow?.onSetupClosed = { [weak self] in self?.releasePrewarmOnce(); self?.renderMenu() }
+            settingsHost.firstRunEngine = { [weak self] in self?.firstRunEngine ?? .looking }
+            settingsHost.onFirstRunRetry = { [weak self] in self?.lifecycleCoordinator?.retryPending() }
             scopeConsentEntry.controller.onRetryTool = { [weak self] _ in self?.refreshRows() }
         }
         updateSystemAccessibility(SettingsWindowController.systemEnvironment())
@@ -1353,8 +1358,19 @@ struct StatusNoticePresentation {
         await composition.sendReadExclusions()
     }
 
+    /// The first-run page has a list once the engine's facts are in. Before that it says what the engine does.
+    private var firstRunEngine: SettingsWindowHost.FirstRunEngine {
+        guard scopeConsentEntry.controller.facts == nil else { return .ready }
+        guard case .unavailable(let reason) = lifecycleState?.presentation else { return .looking }
+        // "Nothing was read" is only said of an engine that has not answered once since the launch.
+        return reason == .engine && !engineAnswered ? .failed : .stopped
+    }
+    private var engineAnswered = false
+
     private func applyLifecycle(previous: AppLifecycleState, current: AppLifecycleState) {
         guard !terminating else { return }
+        if current.delivery != nil { engineAnswered = true }
+        defer { settingsHost.refreshFirstRun() }
         if current.presentation == .ready, previous.presentation != .ready {
             lifecycleEverReady = true
             composition.dock.resumeFromLifecycle()
@@ -2144,7 +2160,7 @@ struct StatusNoticePresentation {
         let canRetry = lifecyclePaused && dockPresentationGateOpen
         let helpError = helpMapUnavailable ? SettingsText("Help unavailable. Try again when the Quota Bar are visible.", "说明暂不可用，请在额度条可见时重试。").value(language) : nil
         let normalDetail = helpError ?? showFeedbackText(language) ?? (lifecyclePaused ? (canRetry ? EngineRowsText.waitingForFresh : EngineRowsText.paused).value(language) : composition.menuPresentation.detail)
-        let detail = setupActive ? FirstRunCopy.menuTip.value(language) : normalDetail
+        let detail = setupActive ? (consentGateFailed ? FirstRunCopy.menuFailed : FirstRunCopy.menuTip).value(language) : normalDetail
         let cleared = composition.provider.dockContent.status == .cleared
         if cleared { LivePrivateMenus.scrub(menu) }
         let english = language == .english
@@ -2270,8 +2286,8 @@ struct StatusNoticePresentation {
             // Owner 11-12 (E6): while setup is not finished the menu has only the way back, About and Quit.
             statusRangeSelector = nil
             menuItems = [
-                .init(title: FirstRunCopy.menuSettingUp.value(language)),
-                .init(title: FirstRunCopy.menuContinue.value(language), accessibilityID: "status.continueSetup",
+                .init(title: (consentGateFailed ? FirstRunCopy.menuFailed : FirstRunCopy.menuSettingUp).value(language)),
+                .init(title: (consentGateFailed ? FirstRunCopy.menuRetry : FirstRunCopy.menuContinue).value(language), accessibilityID: "status.continueSetup",
                       action: { [weak self] in Task { @MainActor [weak self] in await self?.reopenSetup() } }),
                 .init(title: nil),
                 .init(title: EngineRowsText.about.value(language), action: { [weak self] in self?.showAbout() }),

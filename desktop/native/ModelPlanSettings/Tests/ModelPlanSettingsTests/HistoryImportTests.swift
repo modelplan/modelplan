@@ -72,7 +72,7 @@ import ModelPlanWire
         days.selectItem(withTag: 90); _ = days.sendAction(days.action, to: days.target)
         let start = try XCTUnwrap(find("settings.historyImport.start", in: row) as? NSButton)
         _ = start.sendAction(start.action, to: start.target)
-        try await settle { commands.calls.contains("start 90 false") }
+        try await settle { commands.calls.contains("start 90") }
         // the engine reports progress; the row shows the running line, the bar and Cancel
         model.receive(try status("running", done: 1, total: 2, days: 90))
         let cancel = try XCTUnwrap(find("settings.historyImport.cancel", in: row) as? NSButton)

@@ -353,6 +353,7 @@ private actor LifecycleEngine: EngineClient {
             allowedEnvironment: ["HOME": root.path, "TMPDIR": root.path, "PATH": "/usr/bin:/bin"])
         let app = EngineRowsEntry.make(configuration: configuration, settingsStore: settings,
             createsNativePanels: false, activateSettings: {})
+        app.firstRunConsentGate = nil // the stand-in engine keeps no permission store that could be prepared
         let release = root.appendingPathComponent("rows-release")
         addTeardownBlock { @MainActor in
             try? Data().write(to: release)
@@ -950,7 +951,11 @@ private actor LifecycleEngine: EngineClient {
             #if MODELPLAN_DOCK_NATIVE_JOURNEY
             if native { EngineRowsEntry.nativeJourneyProfile = root }
             #endif
-            let app = try await make(root, topology: Topology(), rows: rows, native: native) { $0.motion = .on }
+            // A set-up profile: a first run saves its own mark when the engine is ready, beside the key's edit.
+            let app = try await make(root, topology: Topology(), rows: rows, native: native) {
+                $0.motion = .on
+                for _ in 0..<16 { $0.onboarding.next() }
+            }
             _ = start(app)
             try await wait { !app.lifecyclePaused }
             let view = app.composition.dock.dockView

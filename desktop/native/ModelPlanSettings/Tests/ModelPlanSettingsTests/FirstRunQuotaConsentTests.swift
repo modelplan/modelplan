@@ -112,6 +112,40 @@ import ModelPlanWire
         let after = await engine.recordedGrants()
         XCTAssertTrue(after.isEmpty)
     }
+    /// Only a decision is "allowed". That an undecided path is read by default is said only when the engine's rows say it:
+    /// `implicit` is that, `allowed` can stand for the local history alone, and neither opens a Keychain sign-in.
+    func testAnUndecidedPathIsReadByDefaultOnlyWhenTheEngineSaysSo() throws {
+        let login = "claude.account_usage.saved_login"
+        let cases: [(String, [Path], [String: String], String, String?, ScopeConsentController.QuotaDefault)] = [
+            ("codex", codex, [:], "off", nil, .no),
+            ("codex", codex, [:], "off", "unset", .no),
+            ("codex", codex, [:], "off", "implicit", .reading),
+            ("codex", codex, [:], "off", "allowed", .unsure),
+            ("codex", codex.map { ($0.scope, $0.route, $0.route == "local_log" ? "allowed" : "unset", true, $0.route == "local_log") }, [:], "off", "allowed", .no),
+            ("claude", claude, [login: "unset"], "off", "implicit", .unsure),
+            ("claude", claude, [login: "allow"], "off", "implicit", .reading),
+        ]
+        for (tool, paths, keychain, state, consent, expected) in cases {
+            let (controller, _) = make(), name = "\(tool) \(consent ?? "no rows") \(keychain)"
+            controller.receiveAcceptedFacts(try facts(paths, keychain: keychain))
+            if let consent { controller.receiveAcceptedRows(try rows(tool, consent: consent, state: state)) }
+            XCTAssertEqual(controller.quotaDefault(tool), expected, name)
+            XCTAssertFalse(controller.isQuotaAllowed(tool), name)
+            XCTAssertEqual(controller.isQuotaReading(tool), expected == .reading, name)
+            XCTAssertNotNil(controller.quotaConsentScope(forTool: tool), name)
+        }
+    }
+    private func rows(_ tool: String, consent: String, state: String) throws -> WireRowsSnapshot {
+        var root = URL(fileURLWithPath: #filePath).resolvingSymlinksInPath().deletingLastPathComponent()
+        let capture = "schema/app-cli/captures/WireRowsSnapshot.json"
+        while root.path != "/", !FileManager.default.fileExists(atPath: root.appendingPathComponent(capture).path) { root.deleteLastPathComponent() }
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent(capture))) as? [String: Any])
+        var projection = try XCTUnwrap(object["projection"] as? [String: Any])
+        var row = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
+        row["id"] = tool; row["consent"] = consent; row["state"] = state
+        projection["rows"] = [row]; object["projection"] = projection
+        return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: object))
+    }
     func testNothingIsSentWithoutAcceptedFactsOrWhileAnotherRequestRuns() async throws {
         let (controller, engine) = make()
         let early = await controller.allowQuota(forTool: "codex")
@@ -120,6 +154,9 @@ import ModelPlanWire
         await engine.holdGrant()
         let first = Task { await controller.allowQuota(forTool: "codex") }
         await engine.waitForGrantStart()
+        for tool in ["codex", "claude"] {
+            XCTAssertNotNil(controller.quotaConsentScope(forTool: tool), "\(tool) still waits while no second grant can be sent")
+        }
         let second = await controller.allowQuota(forTool: "claude")
         XCTAssertFalse(second, "a second press waits for the first answer; it is not added to it")
         await engine.finishGrant()

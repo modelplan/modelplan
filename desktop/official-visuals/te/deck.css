@@ -1291,6 +1291,9 @@ details.te-sub-disclosure > summary { padding:0 14px; cursor:pointer }
 .te-first-open { flex:1; display:grid; grid-template-columns:16px minmax(0,1fr); column-gap:10px; align-items:center;
   min-width:0; padding:5px 14px; border:0; background:none; color:inherit; font:inherit; text-align:start }
 button.te-first-open { cursor:pointer }
+/* #2976: while one tool's grant is on its way, the other rows keep their words and only the filled key dims. */
+button.te-first-open:disabled { cursor:default }
+.te-first :is(.te-sub-primary, .te-sub-outline):disabled { opacity:.4; cursor:default }
 .te-first-name { display:grid; min-width:0 }
 .te-first-name b { font:700 11px/14px var(--te-font) }
 .te-first-name > * { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }

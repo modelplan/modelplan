@@ -11,7 +11,8 @@ import XCTest
     func testTheFirstRunPageAllowsOneNamedToolAndNothingWider() throws {
         XCTAssertEqual(try intent(#"{"action":"manage","key":"codex","value":"allow"}"#, .firstRun), .manage(tool: "codex", action: "allow"))
         XCTAssertEqual(try intent(#"{"action":"firstRunSubscriptions"}"#, .firstRun), .subscriptions)
-        for refused in [#"{"action":"manage","value":"allow"}"#, #"{"action":"allowAll"}"#, #"{"action":"manage","key":"codex","value":"remove"}"#,
+        XCTAssertEqual(try intent(#"{"action":"firstRunRetry"}"#, .firstRun), .retryEngine)
+        for refused in [#"{"action":"firstRunRetry","key":"codex"}"#, #"{"action":"manage","value":"allow"}"#, #"{"action":"allowAll"}"#, #"{"action":"manage","key":"codex","value":"remove"}"#,
                         #"{"action":"manage","key":"codex","value":"key"}"#, #"{"action":"move","key":"codex","value":"kiro"}"#] {
             XCTAssertNil(try intent(refused, .firstRun), refused)
         }
@@ -20,6 +21,7 @@ import XCTest
         XCTAssertEqual(try intent(#"{"action":"manage","key":"codex","value":"remove"}"#, .subscriptions), .manage(tool: "codex", action: "remove"))
         XCTAssertEqual(try intent(#"{"action":"move","key":"codex","value":"kiro"}"#, .subscriptions), .move(tool: "codex", target: "kiro"))
         XCTAssertNil(try intent(#"{"action":"firstRunSubscriptions"}"#, .subscriptions))
+        XCTAssertNil(try intent(#"{"action":"firstRunRetry"}"#, .subscriptions))
     }
     func testEachWindowLoadsItsOwnPage() {
         XCTAssertEqual(TEAuxiliaryPanel.page(.firstRun), "first-run")

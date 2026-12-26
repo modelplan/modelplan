@@ -194,7 +194,7 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
     if (firstRun && current && event.isTrusted && event.key === 'Enter') {
       if (event.repeat) { event.preventDefault(); return; }
       if (event.target instanceof HTMLButtonElement) return;
-      const primary = root.querySelector<HTMLButtonElement>('[data-primary][data-first-action]');
+      const primary = root.querySelector<HTMLButtonElement>('[data-primary][data-first-action]:not(:disabled)');
       if (!primary) return;
       event.preventDefault();
       firstRun.activate(primary);

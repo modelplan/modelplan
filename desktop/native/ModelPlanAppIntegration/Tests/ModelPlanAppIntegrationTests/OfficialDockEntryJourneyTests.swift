@@ -22,7 +22,7 @@ import ModelPlanSettings
         let element = try XCTUnwrap(children.first { $0.accessibilityIdentifier() == "dock.empty" })
         XCTAssertEqual(element.accessibilityLabel(), "No subscriptions found")
         XCTAssertEqual(element.accessibilityHelp(), "Open Settings to connect a subscription")
-        var opened = 0; dock.showSettings = { opened += 1 }
+        var opened = 0; dock.showConsent = { opened += 1 }
         XCTAssertTrue(element.accessibilityPerformPress()); XCTAssertEqual(opened, 1)
         // Exercise the real pointer dispatcher without fabricating a window event or bypassing the host gate.
         let rect = try XCTUnwrap(dock.dockView.emptyStationRectForChecks)
@@ -50,7 +50,7 @@ import ModelPlanSettings
         XCTAssertGreaterThan(rect.width, 8); XCTAssertEqual(view.emptyStationAnchor, rect)
         let children = try XCTUnwrap(view.accessibilityChildren() as? [NSAccessibilityElement])
         let element = try XCTUnwrap(children.first { $0.accessibilityIdentifier() == "dock.empty" })
-        var opened = 0; dock.showSettings = { opened += 1 }
+        var opened = 0; dock.showConsent = { opened += 1 }
         XCTAssertFalse(dock.emptyCardShownForChecks)
         view.hoverEmptyStationForChecks(atLocal: CGPoint(x: rect.midX, y: rect.midY))
         XCTAssertTrue(dock.emptyCardShownForChecks, "hover shows the reason card")

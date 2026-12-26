@@ -9,7 +9,7 @@ import ModelPlanWire
     private struct Row {
         let id: String, tool: String, dismissalKey: String, name: String, plan: String, status: String, location: String
         let last: String, age: String, reason: String, reasonLabel: String, activeRoute: String?, localLocation: String?
-        let metered: Bool
+        let metered: Bool, quotaConsent: String?
         let attached: Bool, detected: Bool, dismissed: Bool, hidden: Bool, canChangeVisibility: Bool, isDeclared: Bool, keyRefused: Bool
         let routes: [String], actions: [String], routeFacts: [String]
         var panelID: String {
@@ -28,6 +28,7 @@ import ModelPlanWire
             if let activeRoute { result["activeRoute"] = activeRoute }
             if let localLocation { result["localLocation"] = localLocation }
             if keyRefused { result["keyRefused"] = true }
+            if let quotaConsent { result["quotaConsent"] = quotaConsent }
             if detected && !attached { result["detected"] = true }
             // Only hiddenIDs stops reading. A connected row that is merely dismissed must not claim to be paused.
             if dismissed && attached && !hidden { result["hidden"] = false }
@@ -119,6 +120,18 @@ import ModelPlanWire
         return localSource(tool, route: scope.route)
     }
 
+    /// #2976: what a tool's quota consent stands at on the first-run page. Only a decision counts as allowed.
+    private func quotaConsent(_ tool: String, asked: WireConsentScope?) -> String {
+        let controller = entry.controller
+        if controller.isQuotaAllowed(tool) { return "allowed" }
+        guard asked != nil || controller.isQuotaCleanupPending(tool) else { return "none" }
+        switch controller.quotaDefault(tool) {
+        case .no: return "ask"
+        case .unsure: return "unsure"
+        case .reading: return "default"
+        }
+    }
+
     private func rows() -> [Row] {
         let controller = entry.controller
         let members = editor.context.subscriptions
@@ -135,19 +148,22 @@ import ModelPlanWire
         let hidden = editor.snapshot?.preferences.subscriptions.hiddenIDs ?? []
         return Array(toolIDs.flatMap { toolID -> [Row] in
             let declared = toolID.hasPrefix("declared:")
+            // A manual reading is no sign-in that the first run could ask about.
+            if firstRun && declared { return [] }
             let tool = catalogue[toolID]?.first
             let accounts = byTool[toolID] ?? []
             let candidates: [SettingsSubscription?] = accounts.isEmpty ? [nil] : accounts.map { Optional($0) }
             let admitted = admittedScopes(toolID)
             // On the first-run page a tool whose local history is read, but whose quota is not, still waits for its consent.
-            let mayRead = firstRun ? controller.isQuotaReading(toolID) : controller.isToolReading(toolID) || !admitted.isEmpty
+            let mayRead = firstRun ? controller.isQuotaAllowed(toolID) : controller.isToolReading(toolID) || !admitted.isEmpty
             let asked = firstRun && !mayRead ? controller.quotaConsentScope(forTool: toolID) : nil
+            let quotaConsent = firstRun ? quotaConsent(toolID, asked: asked) : nil
             let eligible = controller.deckQuotaSources(forTool: toolID)
             let localLocation = firstRun ? askedLocation(asked, tool: toolID) : eligible.isEmpty ? nil : eligible.map { quotaSourceLabel($0, for: toolID) }.joined(separator: " · ")
             return candidates.map { found in
                 let rowID = found?.id ?? toolID
                 let dismissalKey = found?.isUnstable == false ? rowID : toolID
-                let reading = found.map { $0.source == .fresh || $0.source == .stale } ?? mayRead
+                let reading = firstRun && !mayRead ? false : found.map { $0.source == .fresh || $0.source == .stale } ?? mayRead
                 let attached = found != nil || mayRead || scopes(toolID).contains { $0.state != .unset || $0.cleanupPending }
                 let key = entry.readerKeys != nil && providers.contains(toolID)
                 let local = tool?.detected == true && tool?.routes.contains(where: Self.localQuotaRoutes.contains) == true
@@ -162,6 +178,8 @@ import ModelPlanWire
                 let source = asked?.route ?? readRoute.flatMap { Self.localQuotaRoutes.contains($0) ? $0 : nil } ??
                     tool?.routes.first(where: Self.localQuotaRoutes.contains)
                 if tool?.block == .notSignedIn || ["login_expired", "not_signed_in", "http_401"].contains(fixCause) { status = "signed-out" }
+                // An open consent comes before how the last read went. It stays "waiting" while no grant can be sent.
+                else if firstRun, tool?.block != .unsupportedLogin, let quotaConsent, quotaConsent != "allowed", quotaConsent != "none" { status = "waiting" }
                 // A paused row keeps its "failed" state, and with it "Try again" (#3001), whatever its last try said.
                 else if AlertSentence.notOpen(cause, tool: toolID) { status = "not-open" }
                 else if tool?.block == .unsupportedLogin || found?.source == .unavailable || found?.source == .readerDisabled ||
@@ -217,7 +235,7 @@ import ModelPlanWire
                            status: status, location: declared ? text("Manual reading", "手动填写") : localSource(toolID, route: source),
                            last: observed.map { TEDiagnosticsSection.readTime($0) } ?? "",
                            age: observed.map { CommunityObservationAge.cardText(observedAt: $0, now: Date(), english: language == .english) } ?? "",
-                           reason: cause.isEmpty && tool?.block == .notSignedIn ? "not_signed_in" : cause, reasonLabel: label, activeRoute: activeRoute, localLocation: localLocation, metered: found?.payAsYouGo == true,
+                           reason: cause.isEmpty && tool?.block == .notSignedIn ? "not_signed_in" : cause, reasonLabel: label, activeRoute: activeRoute, localLocation: localLocation, metered: found?.payAsYouGo == true, quotaConsent: quotaConsent,
                            attached: attached, detected: tool?.detected == true, dismissed: isDismissed, hidden: isHidden, canChangeVisibility: canChangeVisibility,
                            isDeclared: declared, keyRefused: keyRefused, routes: routes, actions: actions, routeFacts: (controller.facts?.readerRoutes ?? []).filter { $0.scope.hasPrefix(toolID + ".") }.map { SettingsScopeConsentView.routeDiagnosticLine($0).value(language) })
             }

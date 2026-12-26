@@ -398,7 +398,7 @@ actor SettingsJourneyClient: EngineClient {
                        "A migrated language choice takes precedence over the system default")
         XCTAssertEqual(try Data(contentsOf: legacyFile), legacyBytes)
     }
-    func testFoundationStoreRemembersTheShownFirstRunWithoutTouchingConsentOrLogin() async throws {
+    func testFoundationStoreRemembersTheShownFirstRunWithoutTouchingConsent() async throws {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("first-run-foundation-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: profile) }
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["en-US"])
@@ -411,7 +411,7 @@ actor SettingsJourneyClient: EngineClient {
         let restored = await reopened.snapshot()
         XCTAssertTrue(restored.preferences.onboarding.completed)
         XCTAssertEqual(restored.preferences.readerConsent, before.preferences.readerConsent)
-        XCTAssertEqual(restored.preferences.openAtLogin, before.preferences.openAtLogin)
+        XCTAssertFalse(restored.preferences.openAtLogin, "no login item is registered here, and showing the page registers none")
     }
     func testHiddenWidgetCanBeRestoredFromMenuAndSettingsAcrossRelaunch() async throws {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("widget-recovery-" + UUID().uuidString)
