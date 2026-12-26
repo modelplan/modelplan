@@ -52,14 +52,15 @@ function surfaces(seen,locale){
  };
 }
 
-// The All and Glance rows are narrow and take the short words (#2512); the header keeps the long ones. Glance names the last read.
+// Deck All starts with the header wording and keeps it in the title when the failure alone fits. Glance names the last read.
 test('#2592 after a timeout the digits turn old and the quota status says it cannot be read, in Deck All, the header and Glance',()=>{
- for(const [locale,long,short,glance] of [['en',"Can't read · last read ","Can't read · ","Can't read · last "],['zh-CN','读不到 · 上次成功 ','读不到 · ','读不到 · 上次 ']]){
+ for(const [locale,long,short,glance] of [['en',"Can't read · last read ","Can't read","Can't read · last "],['zh-CN','读不到 · 上次成功 ','读不到','读不到 · 上次 ']]){
   const seen=scene(),drawn=surfaces(seen,locale);
   for(const [surface,html] of Object.entries(drawn)){
-   const status=({single:long,deckAll:short,glance}[surface])+clock(seen.observed);
+   const status=(surface==='glance'?glance:long)+clock(seen.observed);
    assert.ok(html.includes(`>${status}</small>`),`${locale} ${surface}: ${status}`);
   }
+  assert.ok(drawn.deckAll.includes(`title="${long}${clock(seen.observed)}" data-compact="${short}"`));
   for(const [surface,greyRow] of [['deckAll',/class="te-reading stale /],['glance',/class="te-glance-row stale"/]]){
    assert.match(drawn[surface],greyRow,locale+' '+surface+' turns the digits old');
    assert.match(drawn[surface],/data-reading="zai#api_key_api:s"\s+data-remaining="60"/,locale+' '+surface+' keeps the numbers');
