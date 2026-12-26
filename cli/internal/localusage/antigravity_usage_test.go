@@ -261,6 +261,59 @@ func TestAntigravityRetryMirrorDroppedDistinctRetryKept(t *testing.T) {
 	}
 }
 
+func TestAntigravityCompactionUsageAcrossForks(t *testing.T) {
+	a := agAccess(t)
+	dir := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations")
+	parent, fork := filepath.Join(dir, "parent.db"), filepath.Join(dir, "fork.db")
+	answer := agFix{modelID: 1535, input: 100, totalOut: 20, response: "answer"}
+	compact := agFix{modelID: 1535, input: 40, cacheRead: 10, totalOut: 6, reasoning: 2, response: "compact"}
+	retry := agFix{modelID: 1535, input: 7, totalOut: 3, provider: "retry"}
+	unknown := agFix{modelID: 9999, input: 30, totalOut: 5, message: "unknown"}
+	metadata := agStepBlob("", &compact, agBase()+1)
+	metadata = agPutBytes(metadata, 28, agRetry(compact))
+	metadata = agPutBytes(metadata, 28, agRetry(retry))
+	metadata = agPutBytes(metadata, 28, agRetry(agFix{input: 7, totalOut: 3}))
+	agWriteDB(t, parent, agDB{
+		gens: map[int64][]byte{1: agGenBlob("Gemini 3 Pro", &answer, agBase(), nil, nil)},
+		steps: map[int64][]byte{
+			1: agStepBlob("", &agFix{input: 100, totalOut: 20}, agBase()),
+			2: metadata,
+			3: agStepBlob("", &unknown, agBase()+2),
+		},
+	})
+	db, err := sql.Open("sqlite", parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec("ALTER TABLE steps ADD COLUMN step_type INTEGER DEFAULT 23")
+	if err == nil {
+		_, err = db.Exec("UPDATE steps SET step_type = 15 WHERE idx = 1")
+	}
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fork, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, paths := range [][]string{{parent}, {parent, fork}} {
+		r := agRead(t, a, paths...)
+		known, missing := agFindRow(r, "gemini-3-pro"), agFindRow(r, agDefaultModel)
+		if r.FilesRead != len(paths) || len(r.Rows) != 2 || known == nil ||
+			n64(known.Input) != 147 || n64(known.CacheRead) != 10 || n64(known.Output) != 27 ||
+			n64(known.Reasoning) != 2 || n64(known.Total) != 186 {
+			t.Fatalf("answer, compaction and retry over %d files: %+v", len(paths), r.Rows)
+		}
+		if missing == nil || n64(missing.Total) != 35 || missing.RecordedCostUSD != nil {
+			t.Fatalf("unpriced compaction over %d files: %+v", len(paths), r.Rows)
+		}
+	}
+}
+
 func TestAntigravityDedupesAcrossRootsAndKeepsBetterModel(t *testing.T) {
 	a := agAccess(t)
 	home := os.Getenv("HOME")
