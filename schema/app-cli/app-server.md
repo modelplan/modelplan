@@ -245,6 +245,7 @@ type ConsentScope struct {
 	Keychain       *string `json:"keychain"`     // null when the scope needs no Keychain
 	CleanupPending bool    `json:"cleanupPending"`
 	Disabled       *string `json:"disabledReason,omitempty"` // e.g. "policy_pending" for a POST read awaiting approval
+	HistoryKept    bool    `json:"historyKept,omitempty"`    // a stopped local_history path whose saved usage is still here
 }
 
 type ConsentFacts struct {

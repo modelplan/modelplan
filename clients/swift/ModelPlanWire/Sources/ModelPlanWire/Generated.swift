@@ -6170,6 +6170,7 @@ public struct WireConsentScope: Codable, Sendable {
     public let `keychain`: WireKeychainChoice?
     public let `cleanupPending`: Bool
     public let `disabledReason`: WireScopeDisabledReason?
+    public let `historyKept`: Bool?
     private enum CodingKeys: String, CodingKey {
         case `scope`
         case `tool`
@@ -6181,8 +6182,9 @@ public struct WireConsentScope: Codable, Sendable {
         case `keychain`
         case `cleanupPending`
         case `disabledReason`
+        case `historyKept`
     }
-    public init(`scope`: String, `tool`: String, `route`: RowsRoute, `detected`: Bool, `retired`: Bool, `state`: WireConsentState, `defaultCheck`: Bool, `keychain`: WireKeychainChoice? = nil, `cleanupPending`: Bool, `disabledReason`: WireScopeDisabledReason? = nil) throws {
+    public init(`scope`: String, `tool`: String, `route`: RowsRoute, `detected`: Bool, `retired`: Bool, `state`: WireConsentState, `defaultCheck`: Bool, `keychain`: WireKeychainChoice? = nil, `cleanupPending`: Bool, `disabledReason`: WireScopeDisabledReason? = nil, `historyKept`: Bool? = nil) throws {
         self.`scope` = `scope`
         self.`tool` = `tool`
         self.`route` = `route`
@@ -6193,6 +6195,7 @@ public struct WireConsentScope: Codable, Sendable {
         self.`keychain` = `keychain`
         self.`cleanupPending` = `cleanupPending`
         self.`disabledReason` = `disabledReason`
+        self.`historyKept` = `historyKept`
         try validate()
     }
     public init(from decoder: Decoder) throws {
@@ -6207,6 +6210,7 @@ public struct WireConsentScope: Codable, Sendable {
         self.`keychain` = try c.decodeIfPresent(WireKeychainChoice.self, forKey: .`keychain`)
         self.`cleanupPending` = try c.decode(Bool.self, forKey: .`cleanupPending`)
         self.`disabledReason` = try? c.decodeIfPresent(WireScopeDisabledReason.self, forKey: .`disabledReason`)
+        self.`historyKept` = try? c.decodeIfPresent(Bool.self, forKey: .`historyKept`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -6222,6 +6226,7 @@ public struct WireConsentScope: Codable, Sendable {
         try c.encode(`keychain`, forKey: .`keychain`)
         try c.encode(`cleanupPending`, forKey: .`cleanupPending`)
         try c.encodeIfPresent(`disabledReason`, forKey: .`disabledReason`)
+        try c.encodeIfPresent(`historyKept`, forKey: .`historyKept`)
     }
     private func validate() throws {
         try WireValidation.identity(`scope`)

@@ -512,7 +512,7 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 			fact.Disabled = &reason
 		}
 		route := wireRoute(fact.Route)
-		scope := wire.ConsentScope{Scope: fact.Scope, Tool: fact.Tool, Route: route, Detected: fact.Detected, Retired: fact.Retired, State: wire.ConsentState(fact.State), DefaultCheck: fact.DefaultCheck, CleanupPending: fact.CleanupPending}
+		scope := wire.ConsentScope{Scope: fact.Scope, Tool: fact.Tool, Route: route, Detected: fact.Detected, Retired: fact.Retired, State: wire.ConsentState(fact.State), DefaultCheck: fact.DefaultCheck, CleanupPending: fact.CleanupPending, HistoryKept: fact.HistoryKept}
 		if fact.Keychain != nil {
 			choice := wire.KeychainUnset
 			switch *fact.Keychain {

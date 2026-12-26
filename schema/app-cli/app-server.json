@@ -3611,6 +3611,9 @@
             }
           ]
         },
+        "historyKept": {
+          "type": "boolean"
+        },
         "keychain": {
           "anyOf": [
             {
