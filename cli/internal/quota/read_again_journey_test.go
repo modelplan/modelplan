@@ -4,6 +4,8 @@ package quota_test
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -11,7 +13,9 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/appserver"
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/store"
 )
 
 // The journeys of #3219: the user acts, or the network comes back, and then expects a read. Each runs
@@ -46,8 +50,13 @@ func (r *readAgainRig) Grant(context.Context, wire.ConsentGrantParams) (appserve
 
 func newReadAgainRig(t *testing.T, name, answer string) *readAgainRig {
 	t.Helper()
+	return startReadAgainRig(t, quota.ReadAgainTools[name], answer)
+}
+
+func startReadAgainRig(t *testing.T, tool func(*testing.T, func() time.Time) quota.ReadAgainTool, answer string) *readAgainRig {
+	t.Helper()
 	r := &readAgainRig{t: t}
-	r.tool = quota.ReadAgainTools[name](t, r.clock)
+	r.tool = tool(t, r.clock)
 	r.now = r.tool.Start
 	r.tool.Answer(answer)
 	r.s = appserver.NewRefreshScheduler(context.Background(), appserver.RefreshConfig{Backend: r, Paths: r.tool.Paths, Now: r.clock,
@@ -157,6 +166,40 @@ func TestReadAgainClaude(t *testing.T) {
 		r.at(6)
 		r.wantNone("a refused sign-in")
 	})
+}
+
+func TestPublicAnswerAfterThreeCodexTimeouts(t *testing.T) {
+	r := startReadAgainRig(t, quota.CodexTimeoutTool, "")
+	r.tool.Answer("timeout")
+	for _, minute := range []time.Duration{5, 11, 22} {
+		r.at(minute)
+		r.wantRead("the next timeout")
+	}
+	if wait := quota.CodexFailureWait(r.tool.Cache); wait != 20*time.Minute {
+		t.Fatalf("after three timeouts the wait is %v", wait)
+	}
+	r.tool.Answer("")
+	// The public pointer answers, even though the next request for the manifest fails.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/publications/current.json" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(`{"schemaVersion":1,"publicationId":"0123456789abcdef01234567","manifestHash":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`))
+	}))
+	defer server.Close()
+	r.at(24)
+	client, err := publication.New(server.URL, &store.Store{Dir: t.TempDir()}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Sync(r.s.ObserveNetwork(context.Background()), false); err == nil {
+		t.Fatal("expected the manifest request to fail")
+	}
+	r.after(27*time.Minute - time.Second)
+	r.wantNone("inside the floor")
+	r.at(27)
+	r.wantRead("the public answer ended the wait at the floor")
 }
 
 func TestReadAgainCodex(t *testing.T) {

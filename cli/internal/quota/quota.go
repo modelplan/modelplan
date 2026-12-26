@@ -433,6 +433,9 @@ type Paths struct {
 	ClaudeKeychainPending       bool                      // a Keychain-only Claude Code login awaits the user's choice (D41)
 	ClaudeSessionAccess         *localusage.HistoryAccess // explicit consent/profile scope for cache-only session projection
 	ReaderAccess                *ReaderAccess             // explicit shared-consent admission for saved-login readers
+	// ProjectionHidden is the app session's live do-not-read list. It restricts
+	// login checks during projection while leaving the cached account visible.
+	ProjectionHidden func(id string) bool
 	ZCodeNoProviderFile         bool                      // ZCode is present on the default route but keeps no provider file (G3-21)
 	ZCodeKeychainPending        string                    // D380: ZCode's Keychain-bound sign-in awaits the Keychain choice ("unset" | "denied")
 	ZCodeLoginConsent           bool                      // ZCode's sign-in is there but its saved-login scope is undecided (D369)
@@ -570,6 +573,7 @@ func expiredQuotaWindows(windows []Window, observedAt, now time.Time, pool strin
 }
 
 type displayReading struct {
+	plan       string
 	windows    []Window
 	lastGoodAt time.Time
 	stale      bool
@@ -587,6 +591,7 @@ type displayReading struct {
 }
 
 type displayAttempt struct {
+	plan       string
 	ok         bool
 	code       string
 	windows    []Window // A balance-only answer supplies no windows.
@@ -636,6 +641,11 @@ func decideDisplay(previous displayReading, attempt displayAttempt, now time.Tim
 	}
 	if attempt.sessions != nil {
 		return decideSessionReport(previous, attempt, now)
+	}
+	// A partial answer can fill gaps only within the same known plan.
+	if attempt.ok && !attempt.observedAt.Before(previous.lastGoodAt) &&
+		previous.plan != "" && attempt.plan != "" && previous.plan != attempt.plan {
+		previous = displayReading{}
 	}
 	current := displayReading{lastGoodAt: previous.lastGoodAt, reason: attempt.code}
 	for _, window := range previous.windows {

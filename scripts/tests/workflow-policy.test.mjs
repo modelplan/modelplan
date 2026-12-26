@@ -1324,7 +1324,7 @@ test("D254: merge_group, push, schedule and dispatch are never path-filtered or 
   assert.ok(nonPrFilterProblems("on:\n  push:\n    paths: ['a', '!**/*.md']\n").length > 0);
 });
 
-test("2422: required heavy families skip draft scope and rerun on ready (#3198: U10 and U11 run whole on a draft, once), and retain path scope", { skip: !HAVE_YAML }, () => {
+test("2422: required heavy families skip draft scope and rerun on ready (U10 runs once, U11 defers WebKit), and retain path scope", { skip: !HAVE_YAML }, () => {
   const required = ["desktop", "official-visuals", "transport-fuzz", "u10-candidate", "u11-cockpit",
     "u11a-aggregate", "u14-engine-drive", "u14-harness", "u4-swift-wire", "u4b-engine-client", "u6-engine-store-core"];
   for (const family of required) {
@@ -1333,9 +1333,9 @@ test("2422: required heavy families skip draft scope and rerun on ready (#3198: 
     const runTitle = (event_name, draft) => new Function("github", "inputs", "return " + title)({
       event_name, event: { pull_request: { draft } },
     }, {});
-    // #3198: U10 and U11 run whole on a draft, result included, so that run is the ready proof and ready starts none.
+    // U11 still decides visual scope and reports its result on drafts.
     const onDrafts = ["u10-candidate", "u11-cockpit"].includes(family);
-    assert.equal(runTitle("pull_request", true), onDrafts ? "Ready-only CI: ready PR" : "Ready-only CI deferred: draft PR (no ready proof)", family);
+    assert.equal(runTitle("pull_request", true), family === "u10-candidate" ? "Ready-only CI: ready PR" : "Ready-only CI deferred: draft PR (no ready proof)", family);
     assert.equal(runTitle("pull_request", false), "Ready-only CI: ready PR", family);
     assert.equal(runTitle("merge_group", false), "", family);
     const scope = doc.jobs["queue-scope"];
@@ -1355,7 +1355,7 @@ test("2422: required heavy families skip draft scope and rerun on ready (#3198: 
     }
     assert.equal(enabled("merge_group", false), true, family);
     for (const queue_run of ["true", "false"]) assert.equal(enabled("merge_group", false, { queue_run }), false, `${family}: the shared decision replaces the local one`);
-    assert.equal(doc.on.pull_request.types.includes("ready_for_review"), !onDrafts, family);
+    assert.equal(doc.on.pull_request.types.includes("ready_for_review"), family !== "u10-candidate", family);
     assert.ok(doc.on.pull_request.types.includes("synchronize"), family);
     const paths = scope.steps.find((step) => step.id === "scope").env.QUEUE_PATHS;
     const matches = new RegExp(paths);
@@ -1430,6 +1430,34 @@ test("2422: PR-triggered workflows can cancel superseded work, except queued rep
     }
     assert.ok(concurrency["cancel-in-progress"] === true ||
       concurrency["cancel-in-progress"].includes("github.event_name == 'pull_request'"), file);
+  }
+});
+
+product.test("#3535: U11 defers WebKit on a draft push and runs all shards on ready at the same head", { skip: !HAVE_YAML }, (t) => {
+  const { doc } = parseWorkflowYaml(fs.readFileSync(new URL("u11-cockpit.yml", WF_DIR), "utf8"));
+  const step = doc.jobs["queue-scope"].steps.find(({ id }) => id === "scope");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "u11-scope-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const script = 'git() { echo desktop/cockpit/src/example.ts; }\n' + step.run;
+  assert.equal(step.env.DRAFT, "${{ github.event.pull_request.draft }}");
+  for (const [action, draft] of [["synchronize", true], ["ready_for_review", false]]) {
+    assert.ok(doc.on.pull_request.types.includes(action));
+    const output = path.join(dir, action);
+    const result = spawnSync("bash", ["-c", script], {
+      encoding: "utf8",
+      env: {
+        ...process.env, ...step.env, EVENT: "pull_request", DRAFT: String(draft),
+        GITHUB_WORKSPACE: fileURLToPath(new URL("../../", import.meta.url)),
+        RUNNER_TEMP: dir, GITHUB_OUTPUT: output,
+      },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const decisions = fs.readFileSync(output, "utf8").trim().split("\n");
+    assert.deepEqual(decisions.sort(), [`run=${!draft}`, "visual=true"]);
+    const condition = doc.jobs["webkit-shard"].if.replace(/^\$\{\{\s*|\s*\}\}$/g, "");
+    const enabled = new Function("needs", "inputs", "cancelled", "return " + condition.replace("needs.queue-scope", "needs.scope"))(
+      { scope: { outputs: { run: decisions[0].split("=")[1] } } }, {}, () => false);
+    assert.deepEqual(enabled ? doc.jobs["webkit-shard"].strategy.matrix.shard : [], draft ? [] : [...WEBKIT_SHARDS]);
   }
 });
 

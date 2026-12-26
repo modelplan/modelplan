@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/netproxy"
+	"github.com/modelplan/modelplan/cli/internal/readers"
 )
 
 // ErrInsideAppBundle: the program lives inside another application's bundle. ModelPlan never runs
@@ -146,6 +147,7 @@ const runTag = "MODELPLAN_TOOL_RUN"
 // Wait reaps the child. An unreaped child (running or a zombie) keeps its process-group id
 // reserved, so a group signal can never reach a recycled group (macrev2-1284-6).
 type runState struct {
+	ctx     context.Context
 	tag     string
 	mu      sync.Mutex
 	reaping bool
@@ -179,7 +181,7 @@ func Command(ctx context.Context, bin string, args ...string) (*exec.Cmd, error)
 		return nil, err
 	}
 	cmd := exec.CommandContext(ctx, bin, args...)
-	runs.Store(cmd, &runState{tag: hex.EncodeToString(tag)})
+	runs.Store(cmd, &runState{ctx: ctx, tag: hex.EncodeToString(tag)})
 	ownProcessGroup(cmd)
 	cmd.Cancel = func() error { KillGroup(cmd); return nil }
 	cmd.WaitDelay = childWaitDelay
@@ -234,8 +236,16 @@ func Start(cmd *exec.Cmd) error {
 		}
 		// A tool probe launched from Finder has no proxy variable; it gets the system proxy like our own requests.
 		cmd.Env = append(netproxy.Default.ChildEnv(env), runTag+"="+st.tag)
+		if err := readers.CheckLiveAdmission(st.ctx); err != nil {
+			runs.Delete(cmd)
+			return err
+		}
 	}
-	return cmd.Start()
+	if err := cmd.Start(); err != nil {
+		runs.Delete(cmd)
+		return err
+	}
+	return nil
 }
 
 // KillGroup stops the child, its process group while the child is not reaped, and every process
@@ -306,7 +316,6 @@ func FinishAfterExit(cmd *exec.Cmd, grace time.Duration) {
 // exited child still holds the group id, and only then reaps it.
 func Run(cmd *exec.Cmd) error {
 	if err := Start(cmd); err != nil {
-		runs.Delete(cmd)
 		return err
 	}
 	if waitExited(cmd.Process.Pid) != nil {

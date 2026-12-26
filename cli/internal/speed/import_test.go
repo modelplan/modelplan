@@ -117,6 +117,37 @@ func TestImportConsentToolForOpenCode(t *testing.T) {
 	}
 }
 
+func TestImportCodexDesktopWorkOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		cliCopy bool
+	}{
+		{"desktop only", false},
+		{"also listed by CLI", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			dir := filepath.Join(f.home, "sessions", "2026", "10")
+			header := cx(-dayS, "session_meta", `{"id":"0199aaaa-0000-7000-8000-000000000001","originator":"codex_work_desktop","source":"user"}`)
+			turn := cxTurnLines(-dayS, high, 30, req{out: 37, gen: 10, ttft: 1})
+			lines := append([]string{header}, turn...)
+			writeLines(t, filepath.Join(dir, "rollout-desktop.jsonl"), lines...)
+			if tc.cliCopy {
+				writeLines(t, filepath.Join(dir, "rollout-cli.jsonl"), lines...)
+			}
+
+			f.run(30, both())
+			l, _ := LoadImported(f.cache)
+			if n, out := total(l, "codex"); n != 1 || out != 37 {
+				t.Fatalf("Codex history: %d requests, %d output tokens, want 1 and 37", n, out)
+			}
+			if n := codexResponses(f.cache); n != 1 {
+				t.Fatalf("Codex accounting: %d responses, want 1", n)
+			}
+		})
+	}
+}
+
 func TestImportReadsBothSourcesTaggedAndPrivate(t *testing.T) {
 	f := newFixture(t)
 	f.claudeLog("s-"+canaryID+".jsonl", -3, -2, -1)

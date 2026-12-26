@@ -589,3 +589,41 @@ func TestKeychainGrantKeepsDeadlineWithoutRecordedProvenance(t *testing.T) {
 		t.Fatal("a cache without provenance skipped its deadline", paths)
 	}
 }
+
+func TestClaudeProfileWithdrawnBeforeReply(t *testing.T) {
+	p := claudeTestPaths(t)
+	withdrawn := make(chan struct{})
+	grant := p.ReaderAccess.Grants["claude"]
+	grant.StillValid = func() bool {
+		select {
+		case <-withdrawn:
+			return false
+		default:
+			return true
+		}
+	}
+	p.ReaderAccess.Grants["claude"] = grant
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/api/oauth/profile" {
+			t.Errorf("unexpected request %s", req.URL.Path)
+			return
+		}
+		close(withdrawn)
+		_, _ = w.Write([]byte(`{"account":{"uuid":"synthetic-account-001"},"organization":{"uuid":"synthetic-org-001"}}`))
+	}))
+	defer srv.Close()
+	old := nativeClient
+	nativeClient = readerFixtureClient(t, srv, "api.anthropic.com")
+	defer func() { nativeClient = old }()
+	if err := RefreshNative(context.Background(), p, claudeTestNow); err == nil {
+		t.Fatal("expected withdrawal to stop publication")
+	}
+	select {
+	case <-withdrawn:
+	default:
+		t.Fatal("profile request never arrived")
+	}
+	if ref := lookupSubscription(p.Cache, "claude-oauth", "synthetic-account-001\x00synthetic-org-001"); ref != "" {
+		t.Fatal("withdrawn profile left a lasting reference")
+	}
+}

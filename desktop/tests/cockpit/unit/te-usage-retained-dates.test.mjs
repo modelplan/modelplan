@@ -160,8 +160,8 @@ const days = [[new Date(2026, 11, 17, 9), 'today'], [new Date(2026, 11, 16, 9), 
 
 test('CKP-08: only a narrow row shortens a failed reading, whatever its age', () => {
   for (const [locale, narrow, wide] of [
-    ['en', ['failed 09:00', 'failed yday', 'failed 12/14'], ["Can't read · 09:00", "Can't read · yesterday", "Can't read · 12/14"]],
-    ['zh-CN', ['读不到 · 09:00', '读不到 · 昨天', '读不到 · 12/14'], ['读不到 · 09:00', '读不到 · 昨天', '读不到 · 12/14']],
+    ['en', ["Can't read · 09:00", "Can't read · yday", "Can't read · 12/14"], ["Can't read · last read 09:00", "Can't read · last read yesterday", "Can't read · last read 12/14"]],
+    ['zh-CN', ['读不到 · 09:00', '读不到 · 昨天', '读不到 · 12/14'], ['读不到 · 上次成功 09:00', '读不到 · 上次成功 昨天', '读不到 · 上次成功 12/14']],
   ]) for (const [index, [at]] of days.entries()) {
     const failed = { observed: at.getTime(), stale: true, failed: true };
     assert.equal(observe(context(locale), failed, now, true), narrow[index], locale);

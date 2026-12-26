@@ -71,7 +71,7 @@ func quotaHeadline(windows []judged, current bool, at time.Time) *QuotaHeadline 
 		gap := earlyGap(least.ResetsAt.Sub(*least.Forecast.RunsOutAt))
 		text = Text{EN: "! " + name.EN + " out ~" + gap.EN + " early", ZH: "! " + name.ZH + "预计早用完约 " + gap.ZH}
 	case current && lastsToReset(least.Window, at):
-		text = Text{EN: name.EN + " lasts to its reset", ZH: name.ZH + "够用到恢复"}
+		text = Text{EN: name.EN + " lasts to its reset", ZH: name.ZH + "够用到下次重置"}
 	default:
 		text = Text{EN: name.EN + " " + left + "% left", ZH: name.ZH + "剩 " + left + "%"}
 	}

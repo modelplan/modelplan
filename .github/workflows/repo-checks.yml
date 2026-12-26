@@ -369,6 +369,9 @@ jobs:
       - name: "source-policy: Claude reviewer tests"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' && steps.scope.outputs.process-tests != 'false' }}
         run: node --test scripts/tests/pr-review-claude.test.mjs
+      - name: "source-policy: borrowed file hashes (#2941)"
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        run: node --test scripts/tests/borrowed-manifest.test.mjs
       - name: "source-policy: no sound or haptics (MOT-2.3-12)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/no-sound-haptics.test.mjs

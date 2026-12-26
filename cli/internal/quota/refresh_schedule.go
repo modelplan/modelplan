@@ -260,7 +260,14 @@ func (d readDeadlines) next(manual bool) time.Time {
 
 // endsWait: something happened after the attempt at last that makes its wait pointless.
 func (p Paths) endsWait(last time.Time, code string, signInChanged bool) bool {
-	return !last.IsZero() && (signInChanged || (code == "network" || code == "timeout") && p.NetworkReturnedAt.After(last))
+	if last.IsZero() {
+		return false
+	}
+	if signInChanged {
+		return true
+	}
+	// A system return or a successful network answer must follow this attempt.
+	return (code == "network" || code == "timeout") && p.NetworkReturnedAt.After(last)
 }
 
 // readAgain applies the rule to a reader that would otherwise wait until next.

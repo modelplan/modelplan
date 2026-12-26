@@ -42,11 +42,11 @@ public struct EngineResetEventWording: Sendable {
         }
     }
 
-    /// D466: the card's second line for a confirmed banked reset: when it was issued and where it went. The reset only
-    /// adds to the Reserve; no window was reset.
+    /// D466: the card's second line for a confirmed banked reset: when it was issued. The reset only adds
+    /// a spare reset; no window was reset.
     public func bankedConfirmedDetail(_ event: EngineResetEvent, now: Date) -> String {
         let at = pastTime(event.confirmedAt ?? event.publishedAt, now: now)
-        return english ? "Issued " + at.replacingOccurrences(of: "Today ", with: "today ") + ": +1 reset, now in Reserve" : at + " 发放，你多了 1 次重置，已在储备里"
+        return english ? "Issued " + at.replacingOccurrences(of: "Today ", with: "today ") + ": +1 spare reset" : at + " 发放，可用重置次数 +1"
     }
 
     /// Reset lifecycle: a banked confirmation first seen late, before this Mac's inventory shows a new count.
@@ -78,14 +78,14 @@ public struct EngineResetEventWording: Sendable {
     public func detail(_ event: EngineResetEvent, reading: Reading, now: Date) -> String {
         if event.status == "confirmed" {
             switch reading {
-            case .unreadable: return english ? "This Mac cannot read the account; the change is to be checked" : "本机读不到，账户变化待核对"
+            case .unreadable: return english ? "This Mac cannot read the account; the change is to be checked" : "本机读不到，账号变化待核对"
             case .stale: return english ? "This Mac's reading is out of date; the change is to be checked" : "本机读数过期，变化待核对"
             case .observed:
                 if event.isResetCredit { return bankedConfirmedDetail(event, now: now) }
                 return english ? "This Mac now reads the new weekly period" : "本机已读到新的每周周期"
             case .notSeen:
                 if event.isResetCredit { return bankedUnverifiedDetail() }
-                return english ? "This Mac's weekly limit has not shown a reset yet" : "本机每周额度尚未见重置"
+                return english ? "This Mac's weekly limit has not shown a reset yet" : "本机读到的每周额度还没重置"
             }
         }
         guard let through = event.scheduledThrough else { return "" }

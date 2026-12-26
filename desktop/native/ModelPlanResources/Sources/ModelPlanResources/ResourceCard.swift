@@ -20,7 +20,7 @@ public struct ResourceCard: Equatable, Sendable {
         public var tinted: Bool
     }
     public var rows: [Row]
-    /// "内存压力 正常 · 交换 0.7 GB"; the sampling cadence is `cadence` and the cockpit entry is the card's footer row.
+    /// "内存压力 正常 · 交换空间 0.7 GB"; the sampling cadence is `cadence` and the cockpit entry is the card's footer row.
     public var footer: String
     public var screenLink: String
     /// D371 B4e: "每 10 秒", shown at the card header's right (it used to end the footer line).
@@ -52,7 +52,7 @@ public struct ResourceCard: Equatable, Sendable {
         case .critical: pressure = zh ? "严重" : "Critical"
         }
         var parts = [(zh ? "内存压力 " : "Memory pressure ") + pressure]
-        if s.swapUsed >= UInt64(1 << 30) / 10 { parts.append((zh ? "交换 " : "swap ") + ResourceFormat.gb(s.swapUsed) + " GB") }
+        if s.swapUsed >= UInt64(1 << 30) / 10 { parts.append((zh ? "交换空间 " : "swap ") + ResourceFormat.gb(s.swapUsed) + " GB") }
         let seconds = Int(interval.rounded())
         cadence = zh ? "每 \(seconds) 秒" : "every \(seconds) s"
         footer = parts.joined(separator: " · ")

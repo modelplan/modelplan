@@ -124,8 +124,8 @@ import ModelPlanEngineClient
     /// widget is turned off from the status menu. Help must show the widget again and then present
     /// the map over it, instead of reporting "Help unavailable".
     func testG312HelpShowsAHiddenWidgetThenPresentsTheMap() async throws {
-        for (language, title, failure) in [("en", "Help…", "Help unavailable. Try again when the Quota Bar are visible."),
-                                           ("zh-CN", "说明…", "说明暂不可用，请在额度条可见时重试。")] {
+        for (language, title, failure) in [("en", "Help…", "Help is unavailable. Try again when the Quota Bar is visible."),
+                                           ("zh-CN", "帮助…", "帮助暂时打不开，请先显示额度条再试。")] {
             let app = try await application(language: language)
             defer { app.composition.dock.close() }
             app.allowDockPresentation()
@@ -158,7 +158,7 @@ import ModelPlanEngineClient
         }
     }
     func testHelpMenuRequestsExistingMapAndReportsFailureInBothLanguages() async throws {
-        for (language, title, failure) in [("en", "Help…", "Help unavailable. Try again when the Quota Bar are visible."), ("zh-CN", "说明…", "说明暂不可用，请在额度条可见时重试。")] {
+        for (language, title, failure) in [("en", "Help…", "Help is unavailable. Try again when the Quota Bar is visible."), ("zh-CN", "帮助…", "帮助暂时打不开，请先显示额度条再试。")] {
             let app = try await application(language: language)
             defer { app.composition.dock.close() }
             var requests = 0, succeeds = true

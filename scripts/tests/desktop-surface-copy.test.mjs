@@ -3,20 +3,84 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-test('D796 desktop runtime copy uses the current surface names', () => {
-  const sources = execFileSync('git', ['ls-files', '-z', '--',
-    'desktop/cockpit/src', 'desktop/cockpit/web', 'desktop/native'], { encoding: 'utf8' });
-  const oldNames = /驾\u9a76舱|额度仪表|操控台/;
+// Only terms that are wrong on every surface belong here. The state tables
+// and the individual copy tests own wording that depends on context or space.
+const forbidden = [
+  /额度仪表|操控台|悬窗|额度挂件|发射场|注意灯|告警激活|主告警/,
+  /今日|预估|会话速率|重置卡|重置于|重置未知|预告/,
+  /\b(?:Quota Widget|Window shutter|Master caution|Alert active|reset card)\b/i,
+];
+
+const roots = [
+  'desktop/cockpit/src', 'desktop/cockpit/web', 'desktop/cockpit/shared/runtime/strings',
+  'desktop/cockpit/study/rocket-r1/strings', 'desktop/native',
+  'cli/internal/surfaces', 'cli/internal/rows', 'desktop/tests/shared/states',
+];
+
+function copyFiles() {
+  const sources = execFileSync('git', ['ls-files', '-z', '--', ...roots], { encoding: 'utf8' });
+  return sources.split('\0').filter(file => {
+    if (file.startsWith('desktop/tests/shared/states/')) return file.endsWith('.json');
+    if (file.startsWith('cli/')) return file.endsWith('.go') && !file.endsWith('_test.go');
+    if (/\/(Tests|LogicChecks|InstrumentProof|ContractChecks|verification|tools)\//.test(file)) return false;
+    return /\.(swift|ts|js|html|strings)$/.test(file);
+  });
+}
+
+function* copy(file, source) {
+  if (file.endsWith('.json')) {
+    for (const row of JSON.parse(source)) {
+      for (const [key, text] of Object.entries(row)) {
+        if (/(^|_)(zh|en)$/.test(key)) yield [row.id + '.' + key, text];
+      }
+    }
+    return;
+  }
+  // Keep quoted text intact, including URLs, while skipping comments. Preserve
+  // line numbers for diagnostics on multiline comments and template literals.
+  const tokens = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->/g;
+  const code = source.replace(tokens, token => {
+    if (token.startsWith('/') || token.startsWith('<!--')) return token.replace(/[^\n]/g, '');
+    return token;
+  });
+  for (const [index, line] of code.split('\n').entries()) yield [index + 1, line];
+}
+
+function checkCopy(file, source) {
   const findings = [];
-  for (const file of sources.split('\0')) {
-    if (!/\.(swift|ts|html|strings)$/.test(file) || /\/(Tests|verification|tools)\//.test(file)) continue;
-    const lines = readFileSync(file, 'utf8').split('\n');
-    for (const [index, line] of lines.entries()) {
-      if (line.trimStart().startsWith('//') || !oldNames.test(line)) continue;
-      findings.push(`${file}:${index + 1}: ${line.trim()}`);
+  for (const [location, text] of copy(file, source)) {
+    for (const pattern of forbidden) {
+      const match = text.match(pattern);
+      if (match) findings.push(`${file}:${location}: ${match[0]}`);
     }
   }
-  assert.equal(findings.length, 0, findings.join('\n'));
+  assert.deepEqual(findings, [], findings.join('\n'));
+}
+
+test('#3497 the same rule rejects retired wording on every surface and accepts the correction', () => {
+  const cases = [
+    ['desktop/cockpit/shared/runtime/strings/host.js', 'const label = "今日"; // 今日'],
+    ['desktop/cockpit/study/rocket-r1/strings/engine.js', 'const label = "今日";'],
+    ['desktop/cockpit/src/strings/te/usage.ts', 'const label = "今日";'],
+    ['desktop/cockpit/web/index.html', '<span>今日</span><!-- 今日 -->'],
+    ['desktop/native/Labels.swift', 'let label = "今日" // 今日'],
+    ['cli/internal/surfaces/words.go', 'const label = "今日" // 今日'],
+    ['cli/internal/rows/catalogue.go', 'const label = "今日"'],
+    ['desktop/tests/shared/states/glance.json', '[{"id":"row","zh":"今日","en":"Today","code_differs":"今日"}]'],
+    ['desktop/tests/shared/states/quota.json', '[{"id":"row","zh":"额度","en":"Quota Widget"}]'],
+    ['desktop/tests/shared/states/widget.json', '[{"id":"row","zh":"今天","en":"Today","tooltip_zh":"今日"}]'],
+  ];
+  for (const [file, source] of cases) {
+    assert.throws(() => checkCopy(file, source), error =>
+      error.name === 'AssertionError' && error.message.includes(file), file);
+    checkCopy(file, source.replace('今日', '今天').replace('Quota Widget', 'Quota Gauges'));
+  }
+});
+
+test('D796 desktop runtime copy uses the current surface names', () => {
+  const files = copyFiles();
+  for (const root of roots) assert.ok(files.some(file => file.startsWith(root + '/')), root);
+  for (const file of files) checkCopy(file, readFileSync(file, 'utf8'));
 });
 
 const native = 'desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/';

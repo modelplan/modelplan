@@ -105,6 +105,22 @@ func subscriptionsPath(cache string) string {
 	return filepath.Join(cache, "observed", "subscriptions.json")
 }
 
+// publishSubscription fences the durable identity write itself. A later check on
+// the reading cannot undo a reference already saved in subscriptions.json.
+func (g ReaderGrant) publishSubscription(cache, basis, identity string, now time.Time) string {
+	var ref string
+	if !publishReaderCache(g.Publish, func() bool {
+		if g.StillValid != nil && !g.StillValid() {
+			return false
+		}
+		ref = assignSubscription(cache, basis, identity, now)
+		return true
+	}) {
+		return ""
+	}
+	return ref
+}
+
 // assignSubscription: the reference for an identity seen by basis, made the first time. "" when
 // the identity is empty or the map cannot be read or written (it is then left as it is).
 func assignSubscription(cache, basis, identity string, now time.Time) string {
@@ -309,11 +325,25 @@ func claudeIdentity(cache string, prev *ccSnapshot, now time.Time) *ccIdentity {
 // unknown. ClaudeSubscription: the one the status line recorded for Claude Code.
 // Both read their cache file only when its metadata moved (cache_memo.go).
 func CodexSubscription(cache string, now time.Time) string {
+	ref, _ := CodexSessionBinding(cache, now)
+	return ref
+}
+
+// CodexSessionBinding reads the reference and the earliest eligible turn from one snapshot.
+func CodexSessionBinding(cache string, now time.Time) (string, time.Time) {
 	s, ok := codexAccountBinding(cache)
 	if !ok || s.status != "ok" || now.Sub(s.observed) > accountKeep || IdentityOff() {
-		return ""
+		return "", time.Time{}
 	}
-	return s.ref
+	return s.ref, s.since
+}
+
+func (s *accountSnap) sessionBindingStart() time.Time {
+	if s.SessionBindingSince != nil {
+		return *s.SessionBindingSince
+	}
+	// Older snapshots may have changed subscriptions without a login file change.
+	return s.ObservedAt
 }
 
 // zcodeLoginBasis is the identity basis of ZCode's QR-code sign-in (D632).

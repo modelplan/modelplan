@@ -711,7 +711,7 @@ actor EntrySyntheticClient: EngineClient {
         XCTAssertFalse(text(dock.card, named: "row.quota:missing-provenance.detail")?.contains("Unknown source · Reading time unknown") == true)
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.chinese))
         XCTAssertTrue(text(dock.card, named: "plan")?.hasSuffix("37 分钟前读到") == true)
-        XCTAssertFalse(text(dock.card, named: "row.quota:weekly:604800:main:main.detail")?.contains("工具运行时 · 11分钟前") == true)
+        XCTAssertFalse(text(dock.card, named: "row.quota:weekly:604800:main:main.detail")?.contains("工具自带接口 · 11分钟前") == true)
         XCTAssertFalse(text(dock.card, named: "row.quota:missing-provenance.detail")?.contains("未知来源 · 读数时间未知") == true)
         _ = try await app.settingsHost.application.editor.commit(SettingsB20Edit.percentagePin(id, .week))
         XCTAssertTrue(text(dock.card, named: "plan")?.hasSuffix("11 分钟前读到") == true)
@@ -762,7 +762,7 @@ actor EntrySyntheticClient: EngineClient {
         _ = try await editor.commit(SettingsB21Edit.language(.chinese))
         XCTAssertTrue(text("plan", in: dock.card)?.contains("上次 ") == true)
         XCTAssertEqual(text("row.quota:restricted-runtime.value", in: dock.card), "38%")
-        XCTAssertFalse(text("row.quota:restricted-runtime.detail", in: dock.card)?.contains("本地历史 · 37分钟前") == true)
+        XCTAssertFalse(text("row.quota:restricted-runtime.detail", in: dock.card)?.contains("本机历史 · 37分钟前") == true)
         XCTAssertNil(try XCTUnwrap(view.presentedReadingsForChecks[restricted]).outer)
         _ = try await editor.commit(SettingsB21Edit.language(.english))
 
@@ -1202,7 +1202,7 @@ actor EntrySyntheticClient: EngineClient {
         try await render(Self.rows(weekly: 75, sequence: 8, resetCardClock: wall, resetConfirmed: true))
         // D166: a confirmation shows its time; the balance stays the local reading.
         XCTAssertTrue(text(dock.card).contains { $0.hasSuffix(" 收到确认") })
-        XCTAssertTrue(text(dock.card).contains("本机每周额度尚未见重置"), "b8-owner-73: say what this Mac shows, not only that the balance is the local reading")
+        XCTAssertTrue(text(dock.card).contains("本机读到的每周额度还没重置"), "b8-owner-73: say what this Mac shows, not only that the balance is the local reading")
         XCTAssertTrue(text(dock.card).contains("官方额度重置"))
         XCTAssertFalse(text(dock.card).contains { $0.hasSuffix("17:00 前") })
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.english))
@@ -1403,7 +1403,7 @@ actor EntrySyntheticClient: EngineClient {
             try XCTUnwrap(app.liveStatusMenu).items.filter { !$0.isSeparatorItem && $0.accessibilityIdentifier() != "status.rangeTotal" }
         }
         let english = ["Time range", "Open Deck", "Bring Deck Back", "Center", "Show Quota Bar", "Find Quota Bar", "Reset Position", "Settings…", "Help…", "Send Feedback…", "Quit ModelPlan"]
-        let chinese = ["时间段", "打开完整面板", "找回完整面板", "居中", "显示额度条", "找到额度条", "重置位置", "设置…", "说明…", "发送反馈…", "退出 ModelPlan"]
+        let chinese = ["时间段", "打开完整面板", "找回完整面板", "居中", "显示额度条", "找到额度条", "重置位置", "设置…", "帮助…", "发送反馈…", "退出 ModelPlan"]
         XCTAssertEqual(try items().map(\.title), english)
         _ = try await editor.commit(SettingsB21Edit.language(.chinese))
         XCTAssertEqual(try items().map(\.title), chinese)

@@ -7,6 +7,9 @@ export declare function encodePublicComponent(component:{schemaVersion:number;da
 export declare function decodePublicComponent(value:unknown):unknown;
 export declare function publicContentHash(bytes:Uint8Array):Promise<string>;
 /** Validates one decoded component of a publication against its manifest; throws a publication_* error. Does not check hashes. */
+export declare function validateComponent(kind:'plans',value:unknown,manifest:unknown):{
+  kind:'plans';schemaVersion:1|2;data:{plans:unknown[];coverage:unknown[];knowledge?:{observations:{workload:{kind:string}}[]}}
+};
 export declare function validateComponent(kind:string,value:unknown,manifest:unknown):void;
 export declare function verifyClientDigest(value:unknown):Promise<void>;
 export declare class ClientDataReader<T = unknown> {

@@ -19,7 +19,7 @@ const notice = html => /<p class="te-muted" data-role="te-usage-unbound">([^<]*)
 
 for (const [locale, line, twoAccounts, beforeCutoff] of [
   ['en', 'History can’t be linked to an account', 'Used under two accounts', 'Before account verification'],
-  ['zh-CN', '历史无法归到账号', '使用过两个账号', '账号验证前'],
+  ['zh-CN', '分不清历史属于哪个账号', '使用过两个账号', '账号验证前'],
 ]) {
   test(`#2668 Usage: the unassigned-history line follows the selected subscription's tool (${locale})`, () => {
     const data = fixture([unbound('zcode', 'two_accounts')]);

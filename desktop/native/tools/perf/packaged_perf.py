@@ -257,31 +257,18 @@ class Session:
         ui.op_park({})
 
     def open_retry(self) -> str:
-        """Open the subscription list and return the id of the failed row's Retry button.
-
-        The list is the Subscriptions pane itself in older builds and its own window behind "Manage…" in newer ones.
-        """
-        ui, manage = self.ui, "ax:settings.subscriptions.manage"
+        """Find the failed row's Retry button on the Subscriptions page in Settings."""
+        ui = self.ui
         ui.op_await({"target": "status-item", "timeout": 45})
         ui.op_click({"target": "status-item", "button": "right"})
         time.sleep(1.2)
         ui.op_press({"by": "title", "value": "Settings…"})
-        pane = {"within": "settings-window", "match": "ax:settings.pane.subscriptions"}
+        pane = {"within": "settings-window", "match": "ax:section-subs"}
         ui.op_await({"target": pane, "timeout": 30})
-        ui.op_clickAlong({"target": pane, "dx": 110})
+        ui.op_click({"target": pane})
         ui.op_park({})
-        opened, deadline = False, time.monotonic() + 45
-        while time.monotonic() < deadline:
-            tree = ui.tree()
-            button = walk.resolve(tree, "ax^:subscriptions.fix.codex")
-            if button is not None:
-                return button["id"]
-            if not opened and walk.resolve(tree, manage) is not None:
-                ui.op_click({"target": manage})
-                ui.op_park({})
-                opened = True
-            time.sleep(0.5)
-        raise MeasurementError("the failed Codex row offered no Retry button")
+        retry = {"within": "settings-window", "match": "ax^:subscriptions.fix.codex"}
+        return ui.await_target(retry, 45)["id"]
 
 
 class Rig:

@@ -64,6 +64,10 @@ type grokAuth struct {
 	Team          string `json:"team_id"`
 }
 
+func (auth grokAuth) identity() string {
+	return auth.User + "\x00" + auth.PrincipalType + "\x00" + auth.Principal + "\x00" + auth.Team
+}
+
 // Pointer fields preserve omitted versus explicitly empty provider values.
 // Provider tables merge only over a base of the same type, as in the pinned
 // first-party GrokComConfigSection; an OIDC table cannot inherit OAuth2 defaults.
@@ -263,7 +267,7 @@ func collectGrok(ctx context.Context, c *http.Client, r readerContext) readerOut
 	}
 	auth, found := store[scope]
 	credentialKey := readerHash(r.Paths.Cache, "grok:credential", auth.Key)
-	identity := auth.User + "\x00" + auth.PrincipalType + "\x00" + auth.Principal + "\x00" + auth.Team
+	identity := auth.identity()
 	accountKey := readerHash(r.Paths.Cache, "grok:account", identity)
 	changed = (meta.CredentialKey != "" && (credentialKey == "" || meta.CredentialKey != credentialKey)) || (meta.AccountKey != "" && (accountKey == "" || meta.AccountKey != accountKey))
 	if !found || (auth.Mode != "oidc" && auth.Mode != "external") || strings.TrimRight(auth.Issuer, "/") != "https://auth.x.ai" || !grokID.MatchString(auth.User) || auth.Key == "" || len(auth.Key) > 16<<10 || strings.ContainsAny(auth.Key, " \t\r\n") {
@@ -335,7 +339,13 @@ func collectGrok(ctx context.Context, c *http.Client, r readerContext) readerOut
 	}
 	// D99: the session-scoped model list on the same host with the same headers; best effort, 3 s.
 	reported := reportedModelsGET(ctx, c, grokHost+"/v1/models", grokHeaders(auth))
-	return readerOutcome{Entry: readerEntry{Status: "ok", Account: a, Notice: notice, ReportedModels: reported, Metadata: readerMetadata{CredentialKey: credentialKey, AccountKey: accountKey, VerifiedAt: r.Now.UTC(), Plan: a.Plan}}}
+	// The display defaults to Grok Build even when billing omits the plan flag.
+	// Only an explicit flag can establish a change of plan.
+	plan := ""
+	if billing.Config.Unified != nil {
+		plan = a.Plan
+	}
+	return readerOutcome{Entry: readerEntry{Status: "ok", Account: a, Notice: notice, ReportedModels: reported, Metadata: readerMetadata{CredentialKey: credentialKey, AccountKey: accountKey, VerifiedAt: r.Now.UTC(), Plan: plan}}}
 }
 
 // grokTeamUnsupported: the billing call refused the request itself (a 4xx other than the

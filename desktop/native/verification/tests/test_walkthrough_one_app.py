@@ -29,6 +29,12 @@ class OneAppTests(unittest.TestCase):
             with self.subTest(names=names):
                 self.assertNotEqual(self.find(*names)[0], 0)
 
+    def test_downloaded_app_signature_is_checked_before_use(self):
+        unpack = WORKFLOW.split("name: Check and unpack the artifact", 1)[1].split("name: Package the ref", 1)[0]
+        self.assertLess(unpack.index('one-app.sh" "$RUNNER_TEMP/subject-app")'),
+                        unpack.index('codesign --verify --deep --strict "$app"'))
+        self.assertLess(unpack.index('codesign --verify --deep --strict "$app"'), unpack.index('echo "APP=$app"'))
+
     def test_both_workflow_paths_use_the_finder_and_either_zip_name(self):
         self.assertEqual(WORKFLOW.count('walkthrough/one-app.sh'), 2)
         self.assertIn('one-app.sh" "$RUNNER_TEMP/subject-app")', WORKFLOW)

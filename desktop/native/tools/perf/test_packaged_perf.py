@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import packaged_fixtures as fixtures
 import packaged_perf as perf
@@ -27,6 +27,18 @@ PS = f"""  100     1   0:10.00  204800 /work/ModelPlan.app/Contents/MacOS/ModelP
 
 
 class SamplingTests(unittest.TestCase):
+    def test_manual_refresh_uses_the_settings_page_retry_button(self):
+        ui = Mock()
+        ui.await_target.return_value = {"id": "subscriptions.fix.codex.account"}
+        with patch("packaged_perf.time.sleep"):
+            button = perf.Session.open_retry(SimpleNamespace(ui=ui))
+        pane = {"within": "settings-window", "match": "ax:section-subs"}
+        ui.op_await.assert_called_with({"target": pane, "timeout": 30})
+        ui.op_click.assert_called_with({"target": pane})
+        ui.await_target.assert_called_once_with(
+            {"within": "settings-window", "match": "ax^:subscriptions.fix.codex"}, 45)
+        self.assertEqual(button, "subscriptions.fix.codex.account")
+
     def test_tree_holds_app_engine_and_new_webkit_only(self):
         found = perf.app_processes(perf.parse_processes(PS), 100, {201, 300}, STAND_INS)
         self.assertEqual(sorted(found), [100, 101, 200])

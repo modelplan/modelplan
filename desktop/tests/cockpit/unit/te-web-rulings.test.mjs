@@ -144,7 +144,7 @@ test('#2005: a full window with no reset and no forecast is not evidence for the
 test('Q23: nobody lasts, but every forecast is known: say so with the pace basis', () => {
   const rows = [exhausted(), other('a', 'Alpha', { pace: 'tight', runOut: now + HOUR })];
   assert.equal(gapText(gapPage('en', rows)), 'No subscription lasts through the gap (at current pace)');
-  assert.equal(gapText(gapPage('zh-CN', rows)), '那段时间没有一直能用的订阅（按当前速度）');
+  assert.equal(gapText(gapPage('zh-CN', rows)), '按当前速度，那段时间没有订阅能一直顶上');
 });
 
 test('Q23: nobody lasts and one forecast is missing: "not enough readings", never "none"', () => {
@@ -214,8 +214,8 @@ test('Q23: a projected gap writes its length: hours under 36, days from 36 hours
   assert.equal(teGapSpan('zh-CN', 5 * HOUR), '5 小时');
   const zcode = row('zcode', 'ZCode', [win(week, { remaining: 40, runOut: now + 12 * HOUR, reset: now + 12 * HOUR + 72 * HOUR, pace: 'tight' })]);
   const rows = [zcode, other('claude', 'Claude Code', { pace: 'on_track' })];
-  assert.equal(/<h2[^>]*><span[^>]*>([^<]*)<\/span>/.exec(gapPage('zh-CN', rows))[1], 'ZCode 周额预计空档约 3 天（按当前速度）');
-  assert.equal(/<h2[^>]*><span[^>]*>([^<]*)<\/span>/.exec(gapPage('en', rows))[1], 'ZCode weekly: projected gap about 3 days (at current pace)');
+  assert.equal(/<h2[^>]*><span[^>]*>([^<]*)<\/span>/.exec(gapPage('zh-CN', rows))[1], '按当前速度，ZCode 周额约有 3 天用不了');
+  assert.equal(/<h2[^>]*><span[^>]*>([^<]*)<\/span>/.exec(gapPage('en', rows))[1], 'At this pace, ZCode weekly is unavailable for about 3 days');
   assert.equal(gapText(gapPage('en', rows)), 'Available through the gap: Claude Code (at current pace)');
 });
 
@@ -263,7 +263,7 @@ test('Q11: the 30 day bars are five weeks counted back from today, each labelled
 test('Q15: used share minus elapsed share, written only when more than 5 points apart', () => {
   const fiveHour = remaining => win(five, { remaining, reset: now + 0.2 * 18_000_000 });
   const r = row('a', 'A', []);
-  const words = { 'zh-CN': ['用得比时间快', '用得比时间慢'], en: ['Above even pace', 'Below even pace'] };
+  const words = { 'zh-CN': ['比匀速用得快', '比匀速用得慢'], en: ['Above even pace', 'Below even pace'] };
   for (const locale of ['zh-CN', 'en']) {
     const c = stub(locale, [r]);
     assert.equal(quotaPace(c, fiveHour(10), r, now), words[locale][0], 'used 90, elapsed 80');
@@ -307,12 +307,12 @@ test('Q2: when the number on screen was read: today a time, yesterday the word, 
   assert.equal(readAt(c, new Date(2026, 10, 2, 9, 0).getTime(), at), '11/2');
 });
 
-test('Q2: a row that failed to read says "Can\'t read · time"; never read says only "Can\'t read"', () => {
-  for (const [locale, word] of [['en', "Can't read"], ['zh-CN', '读不到']]) {
+test('Q2: a row that failed to read says "Can\'t read · last read time"; never read says only "Can\'t read"', () => {
+  for (const [locale, word, lastRead] of [['en', "Can't read", 'last read '], ['zh-CN', '读不到', '上次成功 ']]) {
     const c = stub(locale, []);
     const failed = row('a', 'A', [], { failed: true, observed: new Date(2026, 11, 15, 10, 7).getTime() });
-    assert.equal(observe(c, failed, new Date(2026, 11, 15, 12).getTime()), word + ' · ' + utc(failed.observed));
-    assert.equal(observe(c, { ...failed, observed: new Date(2026, 11, 14, 22).getTime() }, new Date(2026, 11, 15, 1).getTime()), word + ' · ' + teCopy[locale].yesterday);
+    assert.equal(observe(c, failed, new Date(2026, 11, 15, 12).getTime()), word + ' · ' + lastRead + utc(failed.observed));
+    assert.equal(observe(c, { ...failed, observed: new Date(2026, 11, 14, 22).getTime() }, new Date(2026, 11, 15, 1).getTime()), word + ' · ' + lastRead + teCopy[locale].yesterday);
     assert.equal(observe(c, { ...failed, observed: NaN }, now), word);
   }
 });
@@ -358,7 +358,7 @@ test('#2233: the quota conclusion orders a factual return within quota and a for
   forecast.windows[0].runOut = now + HOUR / 2;
   assert.match(conclusions(stub('en', rows), undefined, rows, now, false), /Claude 5-hour runs out ~12:30/);
   const selected = conclusions(stub('zh-CN', rows, { scope: 'cursor' }), metered, rows, now, false);
-  assert.match(selected, /13:00 回到额度内（现在按量）/);
+  assert.match(selected, /13:00 恢复额度（现在按量付费）/);
 });
 
 test('#2233: a retained overage window on a fresh row does not replace a current forecast', () => {
@@ -416,7 +416,7 @@ test('#3050: the English line of one selected subscription opens with a capital'
   // Behind the subscription's name the sentence goes on as before, and Chinese is not touched.
   assert.match(line('en'), /title="Claude weekly resets 13:00"/);
   assert.match(line('en'), />weekly resets 13:00<\/span>/);
-  assert.match(line('zh-CN', 'claude'), /title="周额 13:00 重置"/);
+  assert.match(line('zh-CN', 'claude'), /title="周额度 13:00 重置"/);
 });
 
 test('spec section 5: without a time every event kind reads as the preview text after the plate', () => {
@@ -427,14 +427,14 @@ test('spec section 5: without a time every event kind reads as the preview text 
   };
   assert.deepEqual(texts('en'), ['back', 'back within quota (pay-as-you-go now)', 'weekly runs out',
     'runs out', 'weekly resets', 'resets', 'announced reset (unconfirmed)', 'extra reset (confirmed)']);
-  assert.deepEqual(texts('zh-CN'), ['恢复', '回到额度内（现在按量）', '周额度用完', '用完',
-    '周额重置', '重置', '官宣重置（待确认）', '额外重置（已确认）']);
+  assert.deepEqual(texts('zh-CN'), ['恢复', '恢复额度（现在按量付费）', '周额度用完', '用完',
+    '周额度重置', '重置', '官方公告重置（待确认）', '额外重置（已确认）']);
   // #2501: the short overage line states the same two facts as the full one.
   assert.equal(teGlanceConclusion.en.overageShort('13:00'), 'back within quota 13:00 (PAYG now)');
-  assert.equal(teGlanceConclusion['zh-CN'].overageShort('13:00'), '13:00 回到额度内（现在按量）');
+  assert.equal(teGlanceConclusion['zh-CN'].overageShort('13:00'), '13:00 恢复额度（现在按量付费）');
   // The live line keeps its time.
   assert.equal(teGlanceConclusion.en.reset('weekly', '13:00'), 'weekly resets 13:00');
-  assert.equal(teGlanceConclusion['zh-CN'].reset('周', '13:00'), '周额 13:00 重置');
+  assert.equal(teGlanceConclusion['zh-CN'].reset('周', '13:00'), '周额度 13:00 重置');
   assert.equal(teGlanceConclusion['zh-CN'].reset('', '13:00'), '13:00 重置');
 });
 

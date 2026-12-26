@@ -41,6 +41,7 @@ jobs:
     outputs:
       pr: ${{ steps.plan.outputs.pr }}
       sha: ${{ steps.plan.outputs.sha }}
+      base: ${{ steps.plan.outputs.base }}
       mac: ${{ steps.plan.outputs.mac }}
       captures: ${{ steps.plan.outputs.captures }}
       p0: ${{ steps.plan.outputs.p0 }}
@@ -91,6 +92,7 @@ jobs:
     with:
       pr: ${{ needs.plan.outputs.pr }}
       sha: ${{ needs.plan.outputs.sha }}
+      base: ${{ needs.plan.outputs.base }}
       plan: ${{ needs.plan.outputs.plan }}
       captures: ${{ needs.plan.outputs.captures }}
 
