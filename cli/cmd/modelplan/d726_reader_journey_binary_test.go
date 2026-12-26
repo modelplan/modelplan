@@ -351,7 +351,20 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 				t.Setenv(key, "")
 			}
 			st := &store.Store{Dir: cache}
-			saveFixture(t, st, newPublicationFixture(t, journeyPublication), store.State{CheckedAt: time.Now(), Base: "http://127.0.0.1:1"})
+			saveFixture(t, st, newPublicationFixture(t, func(envelope map[string]json.RawMessage) {
+				journeyPublication(envelope)
+				if tc.Fixture == "minimax-api-key" {
+					// Include the installed tool in the synthetic detector catalogue.
+					var data map[string]json.RawMessage
+					if err := json.Unmarshal(envelope["data"], &data); err != nil {
+						t.Fatal(err)
+					}
+					data["detectorSchemaVersion"] = json.RawMessage("1")
+					data["detectorRevision"] = json.RawMessage("1")
+					data["detectors"] = json.RawMessage(fmt.Sprintf(`[{"providerId":%[1]q,"displayName":%[1]q,"readerId":"native:%[1]s","preferred":"native","minCli":"0.0.0","beta":true,"detectionStatus":"signals","signals":[{"type":"command","name":%[1]q}]}]`, tc.Reader))
+					envelope["data"] = publicationJSON(t, data)
+				}
+			}), store.State{CheckedAt: time.Now(), Base: "http://127.0.0.1:1"})
 			if _, _, err := publication.Load(st); err != nil {
 				t.Fatalf("fixture publication: %v", err)
 			}
@@ -408,6 +421,18 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 			if err := json.Unmarshal(reply["result"], &receipt); err != nil || !receipt.Data.Committed ||
 				receipt.ConsentGeneration <= facts.ConsentGeneration {
 				t.Fatalf("grant did not commit a new consent generation: %s", reply)
+			}
+			if tc.Fixture == "zai-claude-code-settings-key" {
+				// The scope grant selects the environment key. Choosing settings takes an
+				// explicit profile selection, which the app server reads on restart.
+				p.stop(t)
+				cmd := exec.Command(binary, "connect", tc.Reader, "--profile", "claude-code")
+				cmd.Stdin = strings.NewReader("y\n")
+				if output, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("select settings profile: %v: %s", err, output)
+				}
+				p = startQueryBinaryCaps(t, binary, testenv.AppCapabilities(t))
+				view = subscribeJourneyRows(t, p)
 			}
 			if tc.Fixture == "claude-statusline" {
 				captureJourneyStatusline(t, binary, home, "")
