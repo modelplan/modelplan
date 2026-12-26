@@ -4,8 +4,10 @@
 package quota
 
 import (
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +18,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/profile"
+	"github.com/modelplan/modelplan/cli/internal/store"
 	"github.com/modelplan/modelplan/cli/internal/testenv"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
@@ -77,7 +80,9 @@ func init() {
 		j.key = j.token()
 		writeJourneyCursorSession(CursorReadPath(home), j.key)
 	case "minimax-api-key":
-		testenv.WriteJourneyScript(strings.TrimSuffix(route, "-api-key"), "exit 0")
+		tool := strings.TrimSuffix(route, "-api-key")
+		testenv.WriteJourneyScript(tool, "exit 0")
+		publishJourneyDetectors(tool)
 		os.Setenv("MINIMAX_CODING_API_KEY", j.key)
 	case "opencodego-api-key", "opencodego-opencode-store":
 		testenv.WriteJourneyScript(toolid.OpenCodeSource, "exit 0")
@@ -107,6 +112,62 @@ func writeAccountJourneyFile(path, body string) {
 	}
 	if os.MkdirAll(filepath.Dir(path), 0700) != nil || os.WriteFile(path, []byte(body), 0600) != nil {
 		panic("write account journey file")
+	}
+}
+
+// publishJourneyDetectors saves a publication whose catalogue names the installed tool, for a home that has
+// none: the built-in catalogue does not list it, and the journey reaches no publisher. A publication that a
+// journey saved itself stays.
+func publishJourneyDetectors(tool string) {
+	st, err := store.Open()
+	if err != nil {
+		panic("open journey cache")
+	}
+	if state, err := st.State(); err != nil {
+		panic("read journey publication state")
+	} else if state.PublicationID != "" {
+		return
+	}
+	encode := func(v any) []byte {
+		b, err := json.Marshal(v)
+		if err != nil {
+			panic("encode journey publication")
+		}
+		return b
+	}
+	hash := func(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
+	// The components this client does not read are only referenced.
+	unread := strings.Repeat("a", 64)
+	data := testenv.JourneyDetectors(tool)
+	data["units"] = json.RawMessage(`{"ability":"websiteAbility","cost":"usdPerReferenceTask","time":"taskTimeCrossModel"}`)
+	for _, name := range []string{"models", "lineups", "resets", "windows"} {
+		data[name] = json.RawMessage(`[]`)
+	}
+	object := encode(map[string]any{"schemaVersion": 1, "kind": "client", "data": data,
+		"dependencies": map[string]string{"models": unread, "registry": unread, "rules": unread, "calendar": unread}})
+	type reference struct {
+		SchemaVersion int    `json:"schemaVersion"`
+		Hash          string `json:"hash"`
+		Bytes         int    `json:"bytes"`
+	}
+	components := map[string]reference{"client": {1, hash(object), len(object)}}
+	for _, name := range []string{"methods", "registry", "models", "plans", "rules", "news", "calendar"} {
+		components[name] = reference{1, unread, 2}
+	}
+	// The publication ID is the hash of these fields in this order.
+	core := encode(struct {
+		SchemaVersion     int                  `json:"schemaVersion"`
+		ComparisonVersion string               `json:"comparisonVersion"`
+		Methods           map[string]string    `json:"methods"`
+		Components        map[string]reference `json:"components"`
+	}{1, "synthetic-journey", map[string]string{"index": "unified-v03-estimator-0.1.0-internal",
+		"recommendation": "balanced-coding-absolute-v4"}, components})
+	id := hash(core)[:24]
+	manifest := []byte(strings.TrimSuffix(string(core), "}") + `,"publicationId":"` + id + `","publishedAt":"2026-10-24T12:00:00Z"}`)
+	if st.PutObject(hash(object), object) != nil || st.PutManifest(id, manifest) != nil ||
+		st.SaveState(store.State{Base: os.Getenv("MODELPLAN_BASE"), PublicationID: id, ManifestHash: hash(manifest),
+			Component: "client", ComponentHash: hash(object), CheckedAt: time.Now()}) != nil {
+		panic("write journey publication")
 	}
 }
 

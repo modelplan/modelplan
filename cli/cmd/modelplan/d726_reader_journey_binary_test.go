@@ -18,6 +18,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/rows"
@@ -351,6 +352,16 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 				t.Setenv(key, "")
 			}
 			st := &store.Store{Dir: cache}
+			if tc.Fixture == "minimax-api-key" {
+				// The native journey starts without a publication: the fixture app server must find the tool there too.
+				var report detect.Report
+				output, err := exec.Command(binary, "detect", "--json").Output()
+				if err != nil || json.Unmarshal(output, &report) != nil || !slices.ContainsFunc(report.Tools, func(tool detect.Tool) bool {
+					return tool.ProviderID == tc.Reader && tool.Detected
+				}) {
+					t.Fatalf("a fresh home does not detect the installed tool: %v: %s", err, output)
+				}
+			}
 			saveFixture(t, st, newPublicationFixture(t, func(envelope map[string]json.RawMessage) {
 				journeyPublication(envelope)
 				if tc.Fixture == "minimax-api-key" {
@@ -359,9 +370,9 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 					if err := json.Unmarshal(envelope["data"], &data); err != nil {
 						t.Fatal(err)
 					}
-					data["detectorSchemaVersion"] = json.RawMessage("1")
-					data["detectorRevision"] = json.RawMessage("1")
-					data["detectors"] = json.RawMessage(fmt.Sprintf(`[{"providerId":%[1]q,"displayName":%[1]q,"readerId":"native:%[1]s","preferred":"native","minCli":"0.0.0","beta":true,"detectionStatus":"signals","signals":[{"type":"command","name":%[1]q}]}]`, tc.Reader))
+					for field, value := range testenv.JourneyDetectors(tc.Reader) {
+						data[field] = value
+					}
 					envelope["data"] = publicationJSON(t, data)
 				}
 			}), store.State{CheckedAt: time.Now(), Base: "http://127.0.0.1:1"})

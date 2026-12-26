@@ -262,6 +262,19 @@ private actor JourneyCredentialAgent: CredentialAgent {
                 }
                 try await captureStatusline("", root: root, launcher: launcher, environment: environment)
             }
+            if route.id == "zai-claude-code-settings-key" {
+                // As in the Go journey: the grant selects the environment key. The settings file is a choice of
+                // its own, made with `connect --profile`, which the app server reads when it starts again.
+                await application.composition.stop()
+                application.composition.dock.close()
+                try await runCLI(["connect", route.tool, "--profile", "claude-code"], input: "y\n",
+                                 launcher: launcher, environment: environment)
+                application = try await launch(root: root, launcher: launcher, environment: environment, agent: agent)
+                controller = application.scopeConsentEntry.controller
+                try await wait(route, "permission kept with the settings profile", in: application) {
+                    controller.canMutate && controller.facts?.scopes.first { $0.scope == route.scope }?.state == .allowed
+                }
+            }
             // Match the binary journey: read the route after its grant and fixture setup are visible.
             // The ZCode grant reads by itself, and a refresh sent before its Keychain answer holds that read back.
             if route.id != "zcode-signin" {
@@ -572,17 +585,23 @@ private actor JourneyCredentialAgent: CredentialAgent {
         let line = try XCTUnwrap(Self.statuslines[answer], "status line for " + answer)
         try #"{"oauthAccount":{"accountUuid":"\#(line.account)","organizationUuid":"journey-org"}}"#
             .write(to: root.appendingPathComponent(".claude.json"), atomically: true, encoding: .utf8)
+        let reset = Int(Date().addingTimeInterval(6 * 3600).timeIntervalSince1970)
+        let body = #"{"session_id":"d726-statusline-\#(line.account)","rate_limits":{"seven_day":{"used_percentage":\#(line.used),"resets_at":\#(reset)}}}"#
+        try await runCLI(["statusline", "--offline", "--record-only"], input: body, launcher: launcher, environment: environment)
+    }
+
+    /// One command of the fixture-enabled CLI, run while the app is closed or beside it.
+    private func runCLI(_ arguments: [String], input text: String, launcher: URL,
+                        environment: [String: String]) async throws {
         let child = Process(), input = Pipe()
         child.executableURL = launcher
-        child.arguments = ["statusline", "--offline", "--record-only"]
+        child.arguments = arguments
         child.environment = environment
         child.standardOutput = FileHandle.nullDevice
         child.standardError = FileHandle.nullDevice
         child.standardInput = input
         try child.run()
-        let reset = Int(Date().addingTimeInterval(6 * 3600).timeIntervalSince1970)
-        let body = #"{"session_id":"d726-statusline-\#(line.account)","rate_limits":{"seven_day":{"used_percentage":\#(line.used),"resets_at":\#(reset)}}}"#
-        try input.fileHandleForWriting.write(contentsOf: Data(body.utf8))
+        try input.fileHandleForWriting.write(contentsOf: Data(text.utf8))
         try input.fileHandleForWriting.close()
         let end = ContinuousClock.now + .seconds(8)
         while child.isRunning && ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(20)) }
