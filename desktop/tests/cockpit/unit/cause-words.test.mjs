@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {USER_MUST_ACT} from '../quota-display-fixture.mjs';
+import {scene,sub} from '../quota-states-fixture.mjs';
 
 linkCompiledStudy();
 const {unread}=await import('../../../cockpit/.tmp/compiled/src/skins/te/overlays/empty.js');
@@ -44,5 +45,12 @@ test('a row that needs the Keychain says so, whatever its account\'s older read 
   assert.ok(plain(said).includes(reason.text[language]),said);
   assert.ok(!said.includes(timeout.text[language]),said);
   assert.match(said,/data-act="subscriptions"/);
+ }
+});
+
+test('the rows of the quota states fixture say their cause in the words of the engine',()=>{
+ for(const cause of causes)for(const id of ['codex','claude','zai'].filter(tool=>cause.tools.includes(tool))){
+  const row=scene([sub(id,{failure:cause.code})]).data.projection.rows[0];
+  assert.deepEqual(row.reason,{code:cause.code,text:cause.text},id+' '+cause.code);
  }
 });
