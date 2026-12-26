@@ -230,7 +230,8 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     trends.clear();
     for (const binding of bindingRows) {
       const ref = binding.subscriptionRef;
-      const quantity = bindingOutput || !ref && unboundOutput || !binding.tokens.complete ? binding.tokens.output : binding.tokens.total;
+      const output = selected && !ref ? unboundOutput : bindingOutput;
+      const quantity = output || !binding.tokens.complete ? binding.tokens.output : binding.tokens.total;
       const value = { tokens: quantity, priced: cost ? binding.pricedTokens : 0, usd: cost ? binding.costUsd ?? 0 : 0 };
       if (ref) {
         const count = totals.get(ref) ?? zero();

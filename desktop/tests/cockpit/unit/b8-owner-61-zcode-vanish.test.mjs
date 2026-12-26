@@ -140,6 +140,29 @@ test('incomplete session bindings use output tokens throughout the Usage range t
   assert.match(all.lower, /130 output tokens/);
 });
 
+test('output-only account history leaves the unconfirmed heading and grey bar in total tokens', () => {
+  const scenario = PROVIDER_SCENARIOS['provider-zcode-unbound'];
+  const wire = scenario.mut(scenes[scenario.scene]().data);
+  const instant = Date.parse('2026-11-04T12:00:00Z');
+  const rows = quotaRows(wire, instant);
+  const window = wire.history.usage.today;
+  const [unbound] = window.bindings;
+  const slots = value => Array.from({ length: 24 }, (_, hour) => hour === 12 ? value : 0);
+  window.bindings = [
+    { ...unbound, tokens: { ...unbound.tokens, total: 100, output: 20, complete: true }, slots: slots(100) },
+    { ...unbound, subscriptionRef: rows[0].id, state: 'bound', reason: undefined,
+      tokens: { ...unbound.tokens, total: 0, output: 30, complete: false }, slots: slots(30) },
+  ];
+  const render = selected => usageHTML(wire, rows, rows, selected, [], instant, instant, 'today', 'en', () => '', () => '', () => '');
+  const account = render(rows[0]);
+  assert.match(account.lower, /Today 30 output tokens/);
+  assert.match(account.lower, /data-role="te-usage-unconfirmed"[^>]*Sessions without an account · 100 tokens/);
+  assert.match(account.top, /Sessions without an account · 100 tokens/);
+  const all = render(undefined);
+  assert.match(all.lower, /Today 50 output tokens/);
+  assert.match(all.top, /data-reading-value="20" data-reading-unit="output"/);
+});
+
 // Source-wide time buckets cannot describe an account when another session is unbound.
 test('mixed session attribution hides account chart bars across all ranges', () => {
   const scenario = PROVIDER_SCENARIOS['provider-zcode-unbound'];
