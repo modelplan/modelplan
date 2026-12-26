@@ -171,8 +171,8 @@ function shortPlan(plan: string, peers: string[]) {
 
 // Two different plan names never give one tag: those that would keep their full names.
 function planTag(plan: string, peers: string[]) {
-  const names = [...new Set([plan, ...peers])];
-  const tags = new Map(names.map(name => [name, shortPlan(name, names.filter(other => other !== name))]));
+  const all = [plan, ...peers], names = [...new Set(all)];
+  const tags = new Map(names.map(name => [name, shortPlan(name, all.filter((_, at) => at !== all.indexOf(name)))]));
   const clashes = (name: string) => tags.get(name) !== name && names.some(other => other !== name && tags.get(other) === tags.get(name));
   for (let clash = names.find(clashes); clash !== undefined; clash = names.find(clashes)) tags.set(clash, clash);
   return tags.get(plan)!;

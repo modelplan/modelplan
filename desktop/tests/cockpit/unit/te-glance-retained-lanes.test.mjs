@@ -83,6 +83,9 @@ test('#3030 Deck plan tags stay apart beside unrelated plans and never split a b
   for (const [plans, expected] of [
     [['GLM Coding Pro', 'GLM Coding Max', null], ['Pro', 'Max', '']],
     [['Google AI Pro', 'Google AI Ultra', 'Free'], ['Pro', 'Ultra', 'Free']],
+    // Two subscriptions on one plan still read its short tag.
+    [['Google AI Pro', 'Google AI Pro'], ['Pro', 'Pro']],
+    [['GLM Coding Max', 'GLM Coding Max'], ['Max', 'Max']],
     // Two different plans never share a tag.
     [['Google AI Pro', 'Google AI Ultra', 'Pro'], ['Google AI Pro', 'Ultra', 'Pro']],
     [['Coding Pro', 'Coding Max', 'Token Pro', 'Token Max'], ['Coding Pro', 'Coding Max', 'Token Pro', 'Token Max']],
