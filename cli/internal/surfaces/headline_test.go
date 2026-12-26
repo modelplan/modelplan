@@ -10,6 +10,16 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
+func TestGlanceSpentPlanBesideFailedWallet(t *testing.T) {
+	plan := sub{tool: "codex", windows: []rows.WindowInput{noReset(week(0, hour))}}
+	failed := wallet
+	failed.failed = string(rows.CodeNetwork)
+	got := at(project(plan, failed), now).Glance
+	if got.Sentence != text("现在都用不了", "Nothing usable right now") {
+		t.Errorf("a failed wallet read cannot establish that everything is spent: %+v", got.Sentence)
+	}
+}
+
 // model is one weekly quota of one model, as Antigravity's route reports it.
 func model(name string, left float64) rows.WindowInput {
 	w := week(left, 3*day)

@@ -824,7 +824,7 @@ func (b *builder) backAt(m *member) rows.Text {
 // spentForGood: used up, or an empty wallet, with no return that is known.
 func (m member) spentForGood() bool {
 	if m.api() {
-		return !m.Available
+		return m.ReadingUsable && m.balance() && *m.account.Credits.Balance == 0
 	}
 	return m.ReadingUsable && m.blocker != nil && m.returnsAt == nil
 }
