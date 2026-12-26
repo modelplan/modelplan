@@ -20,7 +20,7 @@ test('Q22: TE tour shows five accessible steps, no n / 5 in the title, finishes 
   await expect(guide).toBeVisible();
   await expect(guide.getByRole('heading')).toBeFocused();
   await expect(guide.getByRole('heading')).toHaveText('Number keys = pick a subscription');
-  await expect(guide).toContainText('Press 1–4 to pick one. All goes back. Page shows the next four');
+  await expect(guide).toContainText('Press 1–4 to pick one. All goes back. Next shows the next four');
   await expect(guide).toContainText('Orange lamp: where you are. White lamp on a number key: running');
   await expect(guide.locator('.te-tour-progress i')).toHaveCount(5);
   await expect(guide.locator('.te-tour-progress i.on')).toHaveCount(1);
@@ -124,7 +124,7 @@ test('D712: tour copy belongs to the lower display and the dial demonstration re
   expect(lastLine.x + lastLine.width).toBeLessThanOrEqual(keys.x);
   expect(await copy.last().evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   await page.keyboard.press('ArrowRight');
-  await expect(page.getByText(/^点菜单栏标志开速览/)).toBeVisible();
+  await expect(page.getByText(/^点菜单栏图标打开速览/)).toBeVisible();
 });
 
 async function openTour(page, locale = 'en', theme = 'day') {

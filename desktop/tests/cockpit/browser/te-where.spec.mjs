@@ -575,9 +575,9 @@ test('#2050: Where lists running sessions first, then by recent activity, never 
   // One subscription counts its running sessions without "first", as the approved design words it.
   await expect(summary).toContainText(/Today · 6 sessions · 1 project 2 running(?! first)/);
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
-  await expect(summary).toContainText(/今天 6 个会话 · 1 个项目 运行中 2 个(?!在前)/);
+  await expect(summary).toContainText(/今天 6 个会话 · 1 个项目 运行中 2 个(?!排在前面)/);
   await page.getByRole('button', { name: '全部', exact: true }).click();
-  await expect(summary).toContainText('运行中 2 个在前');
+  await expect(summary).toContainText('运行中的 2 个排在前面');
 });
 
 function pagedWhereData() {
@@ -633,13 +633,13 @@ test('D732 Where pages the listed sessions while keeping the full six-subscripti
   await expect(projects.locator('li strong')).toHaveText('24K');
   await expect(projects.locator('h2')).toHaveText('Today · 4 sessions · 1 project 1 running first');
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
-  await expect.soft(title).toHaveText('去向 · 全部 6 家', { timeout: 1500 });
+  await expect.soft(title).toHaveText('去向 · 全部 6 个', { timeout: 1500 });
 
   const today = data.history.usage.today;
   today.sessions = today.sessions.slice(0, 2);
   today.otherSessions = { ...other, count: 2, tokens: tokens(14_000) };
   expect(await receive('display', { data })).toBe(true);
-  await expect.soft(sessions).toContainText('可能还有未列出', { timeout: 1500 });
+  await expect.soft(sessions).toContainText('可能还有会话没列出', { timeout: 1500 });
   await expect(sessions).not.toContainText('没有会话记录');
   await expect.soft(names).toHaveCount(0, { timeout: 1500 });
   await expect(bank).toHaveText('2/2');
@@ -688,7 +688,7 @@ test('F06 / D732: Where distinguishes capped and empty banks across six subscrip
   await capture('silver-capped');
   expect(await receive('appearance', { ...appearance, theme: 'night', locale: 'zh-CN' })).toBe(true);
   await expect(sessions).toContainText('2 个会话未列出');
-  await expect(projects.locator('h2')).toHaveText('今天 已列出 2 个会话 · 1 个项目 运行中 1 个在前');
+  await expect(projects.locator('h2')).toHaveText('今天 已列出 2 个会话 · 1 个项目 运行中的 1 个排在前面');
   await capture('black-capped');
   expect(await receive('appearance', appearance)).toBe(true);
 
@@ -900,7 +900,7 @@ test('#2044: unassigned sessions count towards the visible range and can be reac
   await expect(page.locator('[data-role=te-where-position]')).toHaveText('1–4 / 6');
   // The account sentence stands under the projects, not over a row.
   await expect(page.locator('[data-role=te-where-more]')).toHaveCount(0);
-  await expect(page.locator('[data-role=te-where-account]')).toContainText('3 unassigned sessions');
+  await expect(page.locator('[data-role=te-where-account]')).toContainText('3 sessions without an account');
   await page.keyboard.press('End');
   await expectInList(sessions, rows.last());
 });
@@ -1043,7 +1043,7 @@ for (const [locale, words] of Object.entries({
     allow: 'Allow history…', missing: 'Local history not found', unread: 'No readings yet',
     undated: ['12 sessions', '2 running · From the listed sessions'], dated: ['12 sessions listed', 'As of Nov 4 · 2 running'] },
   'zh-CN': { quota: '额度', usage: '用量', models: '模型', where: '去向', asOf: '截至 11月4日', offer: '尚未授权读取历史',
-    allow: '允许读取历史…', missing: '没有找到本地历史', unread: '还没有读数',
+    allow: '允许读取历史…', missing: '没有找到本机历史', unread: '还没有读数',
     undated: ['12 个会话', '运行中 2 个 · 按列表中的会话统计'], dated: ['已列出 12 个会话', '截至 11月4日 · 运行中 2 个'] },
 })) {
   const openLocalised = async (page, data, range, at = '2026-11-04T23:59:00Z') => {
@@ -1179,10 +1179,10 @@ for (const range of ['7d', '30d']) {
 
 // #2501 design round 2: the account sentences have the full line under the projects, whole, in both languages.
 const accountWords = {
-  en: { plain: 'History can’t be linked to an account · 3 unassigned sessions', zcode: 'ZCode history can’t be linked to an account · 3 unassigned sessions',
+  en: { plain: 'History can’t be linked to an account · 3 sessions without an account', zcode: 'ZCode history can’t be linked to an account · 3 sessions without an account',
     reason: 'Used under two accounts', may: 'May not be all', more: 'More not listed' },
-  'zh-CN': { plain: '历史无法归到账号 · 3 个会话未归属', zcode: 'ZCode 历史无法归到账号 · 3 个会话未归属',
-    reason: '使用过两个账号', may: '可能还有未列出', more: '还有会话未列出' },
+  'zh-CN': { plain: '分不清历史属于哪个账号 · 3 个会话没对上账号', zcode: '分不清 ZCode 历史属于哪个账号 · 3 个会话没对上账号',
+    reason: '使用过两个账号', may: '可能还有会话没列出', more: '还有会话未列出' },
 };
 /** The line is whole, has no ellipsis to use, stands in the glass under the projects and covers none of them. */
 async function expectWholeLine(page, line) {
