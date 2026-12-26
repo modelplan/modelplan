@@ -22,9 +22,11 @@ import { canPush } from '../tape-push.js';
 import { countedDay, sameLocalDay } from '../usage.js';
 
 /** A labelled window's line (#1849): the time is always written whole and only the label is cut; the title carries the full sentence. */
-function labelReset(c: TE, label: string, time: string, reset: string, depleted: boolean) {
+function labelReset(c: TE, label: string, time: string, reset: string, waiting: string, depleted: boolean) {
   const full = label + ' · ' + teResetText(c.appearance.locale, reset, depleted);
-  return `<small class="te-label-reset" title="${html(full)}"><span class="te-label-name">${html(label)}</span><span class="te-label-time"> · ${html(time)}</span></small>`;
+  const forms = reset === waiting ? '' :
+    ` data-spelled="${html(time)}" data-compact="${html(teResetText(c.appearance.locale, waiting, false))}"`;
+  return `<small class="te-label-reset" title="${html(full)}"><span class="te-label-name">${html(label)}</span><span class="te-label-time"${forms}> · ${html(time)}</span></small>`;
 }
 
 export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now: number, showLabel: boolean | string, emphasized: boolean, compactWindow = '', narrow = false): string {
@@ -48,8 +50,8 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
   const label = typeof showLabel === 'string' ? showLabel : showLabel ? c.local(window.wire.label) : '';
   // After the month's prefix the line runs on: no capital, and the short word for a time nobody knows.
   const monthPrefix = label === teLongColumn[c.appearance.locale].prefix;
-  // A window name shares the line with the countdown. Keep the short units there and in narrow billed lines.
-  const reset = c.glance || label || (narrow && window.full && remaining <= 0) ? waiting : teSpelledDuration(waiting);
+  // The month prefix and narrow billed lines keep the short units. Other named lines are measured after rendering.
+  const reset = c.glance || monthPrefix || (narrow && window.full && remaining <= 0) ? waiting : teSpelledDuration(waiting);
   const seconds = window.wire.durationSeconds;
   const needle = reset && seconds ? Math.round(percent(until / (seconds * 10)) / 100 * 11) : undefined;
   // Design review #1716 r3 (AUD-07): at the limit but able to run over reads 0%, with "超额按量 · …后恢复" below.
@@ -97,7 +99,7 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
         // #2932: in the Glance the month's mark is never cut; a line without room for it drops "in" / "后".
         c.glance && monthPrefix && description && !overage ? `<small data-forms="${html(JSON.stringify([joined(label, description), joined(label, reset)]))}" title="${
           html(joined(label, teResetText(c.appearance.locale, reset, remaining === 0)))}">${html(joined(label, description))}</small>` :
-        label && description && !overage ? labelReset(c, label, description, monthPrefix ? reset : teSpelledDuration(reset), remaining === 0) :
+        label && description && !overage ? labelReset(c, label, description, reset, waiting, remaining === 0) :
         label || description ? `<small${overage ? ` class="te-overage-reset"${!narrow ? '' : ` data-forms="${html(JSON.stringify([joined(label, description), joined(label, payg), payg]))}" title="${html(teOverageReset(c.appearance.locale, reset))}"`}` : ''}>${html(joined(label, description))}</small>` : ''}</span>`;
 }
 

@@ -194,8 +194,8 @@ export function refresh(c: TE, deliveredAt: number) {
   }
   if (repaintTop && c.glance) fitGlance(c);
   if (repaintTop && !c.glance) {
-    fitQuotaStatus(c.top);
-    if (document.fonts.status === 'loading') void document.fonts.ready.then(() => fitQuotaStatus(c.top));
+    fitQuotaLines(c.top);
+    if (document.fonts.status === 'loading') void document.fonts.ready.then(() => fitQuotaLines(c.top));
   }
   if (!c.tapeOffset && (repaintTop || readingContextChanged)) animateReadings(c);
   const touringTape = c.root.dataset.tourStep === '4' && !c.glance ? c.model?.data : undefined;
@@ -242,7 +242,13 @@ export function refresh(c: TE, deliveredAt: number) {
   if (repaintTop) c.modelChartRepainted?.(focusedChartModel);
 }
 
-function fitQuotaStatus(top: HTMLElement) {
+function fitQuotaLines(top: HTMLElement) {
+  // The time has a fixed place. Shorten it only if the name would be cut, including after the fonts load.
+  for (const time of top.querySelectorAll<HTMLElement>('.te-label-time[data-spelled]')) {
+    const name = time.previousElementSibling!;
+    time.textContent = ' · ' + time.dataset.spelled;
+    if (name.scrollWidth > name.clientWidth) time.textContent = ' · ' + time.dataset.compact;
+  }
   // Keep the date beside a failure. Shorten the reserve wording before giving up the plan name.
   for (const status of top.querySelectorAll<HTMLElement>('.te-reading strong small[data-compact]')) {
     status.textContent = status.title;

@@ -2864,6 +2864,23 @@ test.describe('#2086 Deck Quota layout', () => {
     await expect(rows.nth(1).getByRole('cell').first()).toHaveText('1 次');
   });
 
+  test('#3543 Chinese Quota All spells out the named countdown when the whole line fits', async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, locale: 'zh-CN', reduceMotion: true } });
+    const data = quotaHomeDesignFixture();
+    const windows = data.projection.rows[0].accounts[0].windows;
+    const reset = new Date(now.valueOf() + 2 * 3_600_000).toISOString();
+    windows[0].resetsAt = reset;
+    Object.assign(windows[2], { remainingPercent: 0, resetsAt: reset });
+    expect(await receive('display', { data })).toBe(true);
+    const codex = page.locator('.te-quota-home-row').filter({ hasText: 'Codex' });
+    const line = codex.locator('.te-home-usage-value .te-label-reset');
+    await page.evaluate(() => document.fonts.ready);
+    await expect(codex.locator('.te-home-quota-cell').first().locator('small')).toHaveText('2 小时后');
+    await expect(line).toHaveText('专项型号 · 2 小时后');
+    await expect(line.locator('.te-label-name')).toHaveText('专项型号');
+    expect(await line.evaluate(node => [node, ...node.children].every(part => part.scrollWidth <= part.clientWidth))).toBe(true);
+  });
+
   test('fourth overview column replaces usage only for the strictly most used extra window or an exhausted extra', async ({ page }) => {
     const { receive } = await open(page, 'day', { appearance: { ...appearance, locale: 'zh-CN', reduceMotion: true } });
     const data = quotaHomeDesignFixture();
@@ -2893,6 +2910,12 @@ test.describe('#2086 Deck Quota layout', () => {
     expect(clientWidth).toBeGreaterThan(0);
     expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
     await expect(fourth('ZCode')).toContainText('MCP · 3天20时后');
+    const line = fourth('ZCode').locator('.te-label-reset');
+    await expect(line).toHaveAttribute('title', 'MCP · 3 天 20 小时后恢复');
+    expect(await line.evaluate(node => {
+      const time = node.querySelector('.te-label-time');
+      return time.scrollWidth <= time.clientWidth && time.getBoundingClientRect().right <= node.getBoundingClientRect().right;
+    })).toBe(true);
     await expect(fourth('Codex')).toHaveAttribute('data-role', 'quota-home-usage');
     const extra = zcode.accounts[0].windows[2];
     extra.remainingPercent = main.remainingPercent;
