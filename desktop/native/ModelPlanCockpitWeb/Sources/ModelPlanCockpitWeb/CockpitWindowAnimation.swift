@@ -60,12 +60,14 @@ import QuartzCore
     moveDeckLight()
   }
 
-  /// A drag or another command ends the previous move before starting its own.
+  /// A drag or another command ends the previous move before starting its own. A detach ended short of its landing
+  /// stands where it stopped, so no later layout takes it on to the landing.
   func finishMotion() {
     guard animation.isMoving else { return }
     let wasReturningHome = returningHome
     stopMotion()
     if wasReturningHome { latch() }
+    else if shellSession.detached, let window { stand(at: window.frame) }
     moveDeckLight()
   }
 
