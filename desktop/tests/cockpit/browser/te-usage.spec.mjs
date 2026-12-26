@@ -5,6 +5,7 @@ import { PROVIDER_SCENARIOS } from '../fidelity/fixtures.mjs';
 import { assertChartOrder } from '../chart-order.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 import { withEffortComparisons } from '../te-comparison-fixture.mjs';
+import { teEdgeFixture, unconfirmedScenes } from '../te-edge-fixture.mjs';
 
 const now = new Date('2026-11-04T12:30:00Z');
 const independentCost = JSON.parse(readFileSync(new URL('../../../../testdata/cost-fixture/independent-cost.json', import.meta.url), 'utf8'));
@@ -1306,5 +1307,20 @@ for (const locale of ['en', 'zh-CN']) for (const mixed of [false, true]) {
       (mixed ? '1 session' : '0 confirmed sessions') : (mixed ? '1 个会话' : '0 个已确认会话'));
     if (!mixed) await expect(page.locator('.te-where-projects')).not.toContainText(locale === 'en' ? 'No projects recorded' : '没有项目记录');
     await page.screenshot({ path: info.outputPath('where.png'), animations: 'disabled' });
+  });
+}
+
+// #3293: the states the native capture pictures. On a Mac its harness presses these keys and waits for these words.
+for (const [scene, { keys, shown }] of Object.entries(unconfirmedScenes)) for (const locale of ['en', 'zh-CN']) {
+  test(`#3293: the capture state ${scene} shows what its harness waits for, ${locale}`, async ({ page }, info) => {
+    const receive = await openUsage(page, teEdgeFixture(scene, now.toISOString()));
+    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+    await page.locator('[data-role=te-range-key]').nth(1).click();
+    const key = { 'key-sub-1': page.locator('[data-role=te-subscription]').first(),
+      'key-page-usage': page.locator('[data-role=te-page-key]').nth(1), 'key-page-where': page.locator('[data-role=te-page-key]').nth(2) };
+    for (const id of keys) await key[id].click();
+    await expect.poll(() => page.evaluate(shown)).toBe(true);
+    await expect(page.locator('.te-ghost')).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath(scene + '.png'), animations: 'disabled' });
   });
 }

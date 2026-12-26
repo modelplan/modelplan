@@ -116,7 +116,15 @@
         "where-other-sessions-silver-en-US.png",
         "where-other-sessions-silver-zh-CN.png",
         "where-other-sessions-black-en-US.png",
-        "where-other-sessions-black-zh-CN.png"
+        "where-other-sessions-black-zh-CN.png",
+        "where-unconfirmed-only-silver-en-US.png",
+        "where-unconfirmed-only-silver-zh-CN.png",
+        "where-unconfirmed-only-black-en-US.png",
+        "where-unconfirmed-only-black-zh-CN.png",
+        "where-unconfirmed-mixed-silver-en-US.png",
+        "where-unconfirmed-mixed-silver-zh-CN.png",
+        "where-unconfirmed-mixed-black-en-US.png",
+        "where-unconfirmed-mixed-black-zh-CN.png"
       ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
     },
@@ -137,7 +145,19 @@
         "usage-unpublished-silver-en-US.png",
         "usage-unpublished-silver-zh-CN.png",
         "usage-unpublished-black-en-US.png",
-        "usage-unpublished-black-zh-CN.png"
+        "usage-unpublished-black-zh-CN.png",
+        "usage-unconfirmed-mixed-silver-en-US.png",
+        "usage-unconfirmed-mixed-silver-zh-CN.png",
+        "usage-unconfirmed-mixed-black-en-US.png",
+        "usage-unconfirmed-mixed-black-zh-CN.png",
+        "usage-unconfirmed-only-silver-en-US.png",
+        "usage-unconfirmed-only-silver-zh-CN.png",
+        "usage-unconfirmed-only-black-en-US.png",
+        "usage-unconfirmed-only-black-zh-CN.png",
+        "usage-unconfirmed-all-silver-en-US.png",
+        "usage-unconfirmed-all-silver-zh-CN.png",
+        "usage-unconfirmed-all-black-en-US.png",
+        "usage-unconfirmed-all-black-zh-CN.png"
       ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
     },
@@ -1520,7 +1540,11 @@
         "settings-subs-wallet-silver-en-US.png",
         "settings-subs-wallet-silver-zh-CN.png",
         "settings-subs-wallet-black-en-US.png",
-        "settings-subs-wallet-black-zh-CN.png"
+        "settings-subs-wallet-black-zh-CN.png",
+        "settings-diag-unconfirmed-silver-en-US.png",
+        "settings-diag-unconfirmed-silver-zh-CN.png",
+        "settings-diag-unconfirmed-black-en-US.png",
+        "settings-diag-unconfirmed-black-zh-CN.png"
       ],
       "verifier": null
     },
