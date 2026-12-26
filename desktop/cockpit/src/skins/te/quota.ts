@@ -525,7 +525,7 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     if (Date.parse(entry.lastObservedAt) >= since) see(entry.model, entry.effort, entry.lastObservedAt);
   }
   const ladderFor = (model: ModelKey['model'], current: string) => publicationMatches ?
-    comparisons?.ladders.find(candidate => candidate.model === model.id && candidate.current === current && candidate.efforts.includes(current)) :
+    comparisons?.ladders?.find(candidate => candidate.model === model.id && candidate.current === current && candidate.efforts.includes(current)) :
     undefined;
   const levelled = (key: ModelKey): ModelKey => {
     const current = latest.get(key.model.id)?.effort;
