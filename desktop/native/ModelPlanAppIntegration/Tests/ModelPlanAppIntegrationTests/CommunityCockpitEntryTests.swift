@@ -322,6 +322,9 @@ final class CommunityCockpitEntryTests:XCTestCase {
         let first=try XCTUnwrap(pages.first)
         let window=try XCTUnwrap(first.window)
         first.setAttached(false)
+        // The flight ends before the window is moved by hand: one still running carries it on to the landing.
+        if first.animation.isMoving { _ = first.animation.stepMotion(at:.infinity) }
+        XCTAssertFalse(first.animation.isMoving,"fixture: the Deck landed")
         let origin=CGPoint(x:window.frame.minX-20,y:window.frame.minY+20)
         window.setFrameOrigin(origin)
         app.toggleConsole() // G3-40: only the status icon toggles; the menu item only opens
