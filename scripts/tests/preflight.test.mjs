@@ -598,6 +598,12 @@ test("live-state lint rejects seeded network and remote-ref reads, accepts fixtu
   assert.deepEqual(liveStateViolations("seed.test.mjs", fixture("valid")), []);
 });
 
+test("changed Deck pages select their browser state specs without direct imports", () => {
+  const spec = `${B}te-glance-states.spec.mjs`;
+  const c = selectChecks({ changed: ["desktop/cockpit/src/skins/te/glance.ts"], browserSpecs: { [spec]: "renders Glance" } });
+  assert.deepEqual(webkitArgs(c), ["browser/te-glance-states\\.spec\\.mjs$"]);
+});
+
 test("a quota change selects the state table among changed specs and builds once", () => {
   const state = `${B}quota-states.spec.mjs`;
   const changed = ["desktop/cockpit/src/strings/te/quota.ts", ...Object.keys(specs)];
@@ -631,25 +637,32 @@ for (const mode of ["incomplete", "timeout", "missing tool"]) {
   test(`a previously passing head loses its stamp on ${mode}`, (t) => {
     const { dir, git, preflight, bin } = routeRepo(t);
     const path = join(dir, "scripts/preflight.mjs");
+    if (mode === "incomplete") {
+      writeFileSync(join(dir, "scripts", "probe.test.mjs"), "import test from 'node:test'; test.skip('probe', () => {});");
+    }
     // Shorten the existing per-process timeout only in the disposable checkout.
     if (mode === "timeout") writeFileSync(path, readFileSync(path, "utf8").replace("cmd: \"go\", args: [\"vet\"", "cmd: \"go\", timeoutMs: 1000, args: [\"vet\""));
     writeFileSync(join(dir, "cli", "probe.go"), "package probe\n");
     git("add", "-A");
     git("commit", "-qm", "probe");
     const stamp = join(dir, ".git", "preflight", git("rev-parse", "HEAD").trim() + ".ok");
-    const first = preflight();
-    assert.equal(first.status, 0, first.stdout + first.stderr);
-    assert.ok(existsSync(stamp));
+    if (mode === "incomplete") {
+      // An earlier successful run of the same HEAD must not survive an empty result.
+      mkdirSync(dirname(stamp), { recursive: true });
+      writeFileSync(stamp, "preflight v1\n");
+    } else {
+      const first = preflight();
+      assert.equal(first.status, 0, first.stdout + first.stderr);
+      assert.ok(existsSync(stamp));
+    }
     if (mode === "missing tool") {
       writeFileSync(join(bin, "go"), "#!/usr/bin/env node\nprocess.exit(1);\n");
     } else if (mode === "timeout") {
       writeFileSync(join(bin, "go"), "#!/usr/bin/env node\nif (process.argv[2] === 'vet') setInterval(() => {}, 1000);\n");
-    } else {
-      writeFileSync(join(dir, "cli", "probe.go"), "uncommitted");
     }
     const result = preflight();
     assert.notEqual(result.status, 0);
-    assert.match(result.stdout + result.stderr, /timed out|go is not on PATH|uncommitted changes/);
+    assert.match(result.stdout + result.stderr, /timed out|go is not on PATH|no passing tests reported/);
     assert.ok(!existsSync(stamp));
   });
 }

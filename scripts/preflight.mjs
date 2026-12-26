@@ -68,16 +68,17 @@ export function relatedWebkitSpecs(changed, browserSpecs) {
   const mentionable = watched.map((f) => basename(f)).filter((n) => n.length >= 8 && !GENERIC_NAMES.has(n));
   // Page state specs exercise the rendered UI through Playwright, without importing its implementation.
   // The quota table covers both the Deck page and its wording, including the five-hour heading.
-  const quotaPage = watched.some((f) => /^desktop\/cockpit\/src\/(skins\/te\/(pages\/)?|strings\/te\/)quota\.ts$/.test(f));
+  const pages = new Set(watched.filter((f) => /^desktop\/cockpit\/src\/(skins\/te\/|strings\/te\/)/.test(f)).map(stem));
   const out = [];
   for (const [spec, text] of Object.entries(browserSpecs)) {
     let score = 0;
-    if (quotaPage && spec === `${BROWSER}quota-states.spec.mjs`) score = 4;
+    if (pages.has("quota") && spec === `${BROWSER}quota-states.spec.mjs`) score = 4;
     else if (changedSet.has(spec)) score = 3;
     else {
       const imports = importedPaths(spec, text).flatMap((p) => [p, ...changed.filter((c) => c.startsWith(`${p}/`))]);
-      const page = stem(spec).replace(/-states\.spec$/, "");
-      if (imports.some((p) => changedSet.has(p)) || watched.some((f) => stem(f) === page)) score = 2;
+      const page = stem(spec).replace(/\.spec$/, "").replace(/-states$/, "");
+      const pageSpec = pages.has(page) || (page.startsWith("te-") && pages.has(page.slice(3)));
+      if (imports.some((p) => changedSet.has(p)) || pageSpec) score = 2;
       else if (mentionable.some((n) => text.includes(n)) || watched.some((c) => stem(c) === stem(spec).replace(/\.spec$/, ""))) score = 1;
     }
     if (score) out.push({ spec, score });
@@ -471,7 +472,6 @@ export async function runChecks({ root, snap, head, base, bodyFile = null, tePro
   const ran = [];
   const skipped = [];
   let failed = 0;
-  const port = String(await freePort());
   // One source of truth for PR-body rules: the gate's own code (scripts/check-pr-body.mjs). It reads the body file and the diff
   // against origin/main, so it runs in the worktree (clean, HEAD committed) rather than the snapshot.
   const format = prFormatReport(bodyFile ? readFileSync(bodyFile, "utf8") : null, changed);
@@ -512,7 +512,7 @@ export async function runChecks({ root, snap, head, base, bodyFile = null, tePro
     allWebkit: process.argv.includes("--all-webkit"), teProtoDiff,
     teProtoDiffOut: teProtoDiff ? resolve(common, "preflight", "te-proto-diff") : null,
   });
-  console.log(`preflight: ${changed.length} changed file(s) vs ${base.slice(0, 9)} (merge-base with origin/main), HEAD ${head.slice(0, 9)}, checked in a detached snapshot of that commit`);
+  console.log(`preflight: ${changed.length} changed file(s) vs ${base.slice(0, 9)}, HEAD ${head.slice(0, 9)}, checked in a detached snapshot of that commit`);
   for (const c of checks) {
     if (c.kind === "note") {
       console.log(`${c.skipped ? "SKIP" : "NOTE"}  ${c.name}: ${c.note}`);
@@ -529,8 +529,10 @@ export async function runChecks({ root, snap, head, base, bodyFile = null, tePro
     const args = c.args[0] === "--test"
       ? ["--test", "--test-reporter=tap", `--test-concurrency=${NODE_TEST_CONCURRENCY}`, ...c.args.slice(1)] : c.args;
     const label = `${c.name}: ${[c.cmd, ...args].join(" ")}`;
+    // A timed-out Playwright server can still be shutting down when the next spec starts.
+    const port = c.name === "webkit spec" ? { COCKPIT_TEST_PORT: String(await freePort()) } : {};
     const started = Date.now();
-    const r = await runGrouped(c.cmd, args, { cwd: resolve(snap, c.cwd ?? "."), env: { ...process.env, COCKPIT_TEST_PORT: port, ...(c.env ?? {}) }, ...(c.timeoutMs ? { timeoutMs: c.timeoutMs } : {}) });
+    const r = await runGrouped(c.cmd, args, { cwd: resolve(snap, c.cwd ?? "."), env: { ...process.env, ...port, ...(c.env ?? {}) }, ...(c.timeoutMs ? { timeoutMs: c.timeoutMs } : {}) });
     const took = `${Math.round((Date.now() - started) / 1000)}s`;
     if (c.reader && r.status === 0) {
       const sources = {};
@@ -538,10 +540,14 @@ export async function runChecks({ root, snap, head, base, bodyFile = null, tePro
         const path = resolve(snap, "cli/internal/quota", file);
         if (existsSync(path)) sources[file] = readFileSync(path, "utf8");
       }
-      for (const result of readerResults(r.stdout, sources)) {
-        const detail = result.missing.length ? result.missing.join(", ") : "no tests found";
+      const results = readerResults(r.stdout, sources);
+      for (const result of results) {
+        const detail = result.file in sources ? result.missing.join(", ") || "no tests found" : "missing from this commit";
         console.log(result.passed ? `PASS  ${result.file}` : `FAIL  ${result.file}: ${detail}`);
-        if (!result.passed) failed++;
+      }
+      if (results.some((result) => !result.passed)) {
+        failed++;
+        continue;
       }
     }
     const output = `${r.stdout}\n${r.stderr}`;
@@ -562,7 +568,10 @@ export async function runChecks({ root, snap, head, base, bodyFile = null, tePro
     } else {
       failed++;
       console.log(`FAIL  ${label} (${took})`);
-      process.stdout.write(`${output}${r.error ? `${r.error.message}\n` : ""}`.split("\n").slice(-40).join("\n"));
+      const lines = `${output}${r.error ? `${r.error.message}\n` : ""}`.split("\n");
+      // In a long batch the failure may be far above the summary.
+      const failures = lines.filter((line) => /^not ok |^\s*\d+\) |^--- FAIL/.test(line));
+      console.log([...failures, ...lines.slice(-40)].join("\n"));
     }
   }
   if (failed || skipped.length) {
