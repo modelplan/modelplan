@@ -57,6 +57,20 @@ func TestPeaksStandOnTheUsablePartOfTheirLane(t *testing.T) {
 
 func TestThePeakLegendIsOneTrueLine(t *testing.T) {
 	weekdays := weekdayPeaks("codex", "confirmed")
+	var split []wire.CockpitPeak
+	for _, p := range weekdays {
+		morning, afternoon := p, p
+		morning.StartsAt = p.StartsAt.Add(-hour)
+		morning.EndsAt = ptr(p.StartsAt.Add(2 * hour))
+		afternoon.StartsAt = p.StartsAt.Add(4 * hour)
+		split = append(split, morning, afternoon)
+	}
+	between := now.Add(150 * time.Minute) // 13:00 in Shanghai
+	got := at(project(lasting("codex")), between, withPeaks(split)).Glance.PeakLegend
+	want := text("斜线 = 高峰 工作日 09–12、14–18", "Hatching = peak, weekdays 09–12, 14–18")
+	if got == nil || *got != want {
+		t.Errorf("between weekday peaks: %+v, want %+v", got, want)
+	}
 	alternating := slices.Clone(weekdays)
 	for i := 1; i < len(alternating); i += 2 {
 		alternating[i].StartsAt = alternating[i].StartsAt.Add(2 * hour)

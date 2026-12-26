@@ -123,12 +123,12 @@ func (b *builder) peakLegend(m member, lanes []wire.SurfaceStripLane) *rows.Text
 			tentative++
 		}
 	}
-	said := joinTexts(hours, "、", ", ")
 	weekdays, differ := b.weekdayHours(days)
+	said := joinTexts(hours, "、", ", ")
 	if len(hours) > 2 || differ {
 		said = text("各段时间不同", "hours differ")
-	} else if weekdays {
-		said = plus(text("工作日 ", "weekdays "), said)
+	} else if weekdays != nil {
+		said = plus(text("工作日 ", "weekdays "), joinTexts(weekdays, "、", ", "))
 	}
 	tail := rows.Text{}
 	switch tentative {
@@ -154,32 +154,37 @@ func (b *builder) peakHours(p wire.CockpitPeak) rows.Text {
 	return same(from.Format(layout) + "–" + until.Format(layout))
 }
 
-// weekdayHours reports whether the peaks form a weekday schedule and whether its clock times differ.
-func (b *builder) weekdayHours(days map[string][]rows.Text) (weekdays, differ bool) {
+// weekdayHours returns the full weekday schedule and whether the days differ.
+func (b *builder) weekdayHours(days map[string][]rows.Text) (weekdays []rows.Text, differ bool) {
 	y, month, d := b.in.Now.In(b.in.Zone).Date()
-	var first []rows.Text
+	var today []rows.Text
 	for i := 0; i < 7; i++ {
 		day := time.Date(y, month, d+i, 12, 0, 0, 0, b.in.Zone)
 		hours := days[day.Format(time.DateOnly)]
 		if day.Weekday() == time.Saturday || day.Weekday() == time.Sunday {
 			if len(hours) > 0 {
-				return false, false
+				return nil, false
 			}
 			continue
 		}
-		if i == 0 && len(hours) == 0 {
+		if i == 0 {
+			today = hours
 			continue
 		}
 		if len(hours) == 0 {
-			return false, false
+			return nil, false
 		}
-		if first == nil {
-			first = hours
-		} else if !slices.Equal(first, hours) {
+		if weekdays == nil {
+			weekdays = hours
+		} else if !slices.Equal(weekdays, hours) {
 			differ = true
 		}
 	}
-	return true, differ
+	// peaksOf has already dropped today's ended peaks.
+	if len(today) > len(weekdays) || !slices.Equal(today, weekdays[len(weekdays)-len(today):]) {
+		differ = true
+	}
+	return weekdays, differ
 }
 
 // hasQuota: a subscription with a quota window. A prepaid balance, ZCode's count of MCP calls alone and a tool that was

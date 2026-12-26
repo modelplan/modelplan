@@ -278,8 +278,12 @@ func (b *builder) threeLanes(list []member) ([]wire.SurfaceStripLane, *rows.Text
 	rest := slices.DeleteFunc(slices.Clone(list), func(m member) bool {
 		return slices.ContainsFunc(picked, func(p member) bool { return p.id == m.id })
 	})
-	if len(picked) == 0 && !slices.ContainsFunc(rest, member.api) {
-		line := wordf("%s 个都没有当前读数", "None of the %s has a current reading", same(strconv.Itoa(len(rest))))
+	if len(picked) == 0 {
+		plans := len(slices.DeleteFunc(rest, func(m member) bool { return !m.hasQuota() }))
+		if plans == 0 {
+			return lanes, nil
+		}
+		line := wordf("%s 个都没有当前读数", "None of the %s has a current reading", same(strconv.Itoa(plans)))
 		return lanes, &line
 	}
 	if len(rest) == 0 {
