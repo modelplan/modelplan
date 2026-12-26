@@ -475,8 +475,8 @@ export function auditGatePath(path) {
   return !TEST_RE.test(path) && (GATE_PATH.test(path) || AUDIT_ONLY_GATE_PATHS.some((pattern) => pattern.test(path)) || REQUIRED_CHECK_PATHS.has(path));
 }
 // #3594 (#3571 landed over its own "VERDICT: block"): a process change (label process, or the line of the
-// description) that reaches a gate path lands only on a merge of its independent review at the exact head. No other pull
-// request is looked at. The program that marks drafts ready follows the same rule.
+// description) that reaches a gate path lands only on a merge of its independent review at the exact head. A block at that
+// head holds every pull request, whatever its label, description or files say by now. The program that marks drafts ready follows the same rule.
 const PROCESS_LINE = /^\W*process change:(?!\W*no\b)/im;
 const REVIEWED_ALWAYS = /^\.github\/(workflows|actions)\/|(^|\/)AGENTS\.md$|(^|\/)rocket-frozen\.json$/;   // also in a test directory
 const REVIEWED_SHIPS = /^desktop\/native\/tools\/(distribution\/|[^/]*(identity|sign|seal|bundle))|^scripts\/(lander\/|[^/]*(release|sign|notar))|^cli\/internal\/releaseguard\/|^cli\/(internal\/cliupdate\/|cmd\/modelplan\/update\.go$)|^install\.sh$|^scripts\/install|(^|\/)(fetch|install)-cli\.sh$|\/AppUpdate\.swift$|^desktop\/native\/ModelPlanCredentialAgent\/tools\//;
@@ -487,20 +487,32 @@ export function needsIndependentReview(pr, files, complete = true) {
   if (!complete || !files.length || files.length >= FILE_LIST_LIMIT || files.some((f) => (f.status === "renamed" || f.status === "copied") && !f.previous_filename)) return true;
   return prPaths(files).some((p) => REVIEWED_ALWAYS.test(p) || !p.endsWith(".md") && (REVIEWED_SHIPS.test(p) && !REVIEWED_EXEMPT.test(p) || auditGatePath(p)));
 }
+// The last non-empty line outside a code fence. A fence closes only on its own character, at least as long and with nothing
+// behind it (CommonMark), so an example that shows a fence cannot end the one around it.
+function lastUnfencedLine(body) {
+  let fence = null, last = "";
+  for (const l of lines(body)) {
+    const mark = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)$/.exec(l);
+    if (fence) {
+      if (mark && mark[1][0] === fence[0] && mark[1].length >= fence.length && !mark[2].trim()) fence = null;
+    } else if (mark) fence = mark[1];
+    else if (l.trim()) last = l.trimEnd();
+  }
+  return last;
+}
 // What the independent review of exactly this head says: "block", "merge" or null. A trusted comment whose first line starts
-// with "Independent review" and names the head; "VERDICT: merge" is a line of its own outside a code block. A block wins.
+// with "Independent review" and names this full head and no other; only its last line outside a code fence is the verdict,
+// and a head named there is this one too. Anything else is no verdict. A block wins.
 export function independentVerdict(items, head) {
   let said = null;
   for (const x of items) {
     if (x.kind !== "comment" || !isTrusted(x.user)) continue;
-    const [first, ...rest] = lines(x.body);
-    if (!first.startsWith("Independent review") || !first.includes(head)) continue;
-    let fenced = false;
-    for (const l of rest) {
-      if (/^ {0,3}(```|~~~)/.test(l)) fenced = !fenced;
-      else if (/^VERDICT: block\b/i.test(l)) return "block";
-      else if (!fenced && l.trimEnd() === "VERDICT: merge") said = "merge";
-    }
+    const first = lines(x.body)[0], named = first.match(/\b[0-9a-f]{40}\b/g) ?? [];
+    if (!first.startsWith("Independent review") || !named.length || named.some((sha) => sha !== head)) continue;
+    const verdict = lastUnfencedLine(x.body), at = /^VERDICT: \w+ at\b\W*(\w*)/i.exec(verdict);
+    if (at && at[1] !== head) continue;
+    if (/^VERDICT: block\b/i.test(verdict)) return "block";
+    if (verdict === "VERDICT: merge" || verdict === `VERDICT: merge at ${head}`) said = "merge";
   }
   return said;
 }
@@ -1552,8 +1564,10 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
     if (unproven) return res(mirror.state === PENDING ? PENDING : FAILURE, `data mirror not proven: ${mirror.why}`);
     dataSync = true;
   }
-  // #3594: read before the fallback filters below drop older items.
-  const independent = needsIndependentReview(pr, files, filesComplete) ? independentVerdict(items, head) ?? "missing" : null;
+  // #3594: read before the fallback filters below drop older items. The process mark decides only whether a merge is required:
+  // label and description can change at the same head, so a block never depends on them.
+  const reviewed = independentVerdict(items, head);
+  const independent = reviewed === "block" ? reviewed : needsIndependentReview(pr, files, filesComplete) ? reviewed ?? "missing" : null;
   const design = designTouch(files, conf, filesComplete);
   const designDecision = design.touching ? designVerdict(items, head) : "not-required";
   const paths = prPaths(files);

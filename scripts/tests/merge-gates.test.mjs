@@ -8794,3 +8794,57 @@ test("#3594: a process change that reaches a gate path lands only on a merge of 
     assert.doesNotMatch(result.why, asks);
   }
 });
+
+test("#3594: an independent block holds its head whatever the label or the description say afterwards", () => {
+  const gated = [file("scripts/merge-gates/rules.mjs")], green = comment(v("merge", H, "macrev2"));
+  const own = (word, sha = H) => comment(`Independent review of ${sha}\n\n> a finding\n\nVERDICT: ${word}${word === "block" ? ` at ${sha}` : ""}`);
+  const both = (p, comments, files = gated) => {
+    const prResult = evalPr({ p, files, comments: [green, ...comments] });
+    return [prResult, R.evaluateGroup({ steps: [{ pr: 7, prResult, mergeProof: { ok: true } }], queueRuns: greenQueue })];
+  };
+  const process = [{ name: "process" }];
+  const marks = { line: pr({ body: "Process change: yes" }), "line says no": pr({ body: "Process change: no" }), "line removed": pr({ body: "" }), label: pr({ labels: process }), "label removed": pr({ labels: [] }) };
+  for (const [name, p] of Object.entries(marks)) for (const comments of [[own("block")], [own("block"), own("merge")]])
+    for (const result of both(p, comments)) {
+      assert.equal(result.state, R.FAILURE, `${name}: ${result.why}`);
+      assert.match(result.why, /independent review says block/, name);
+    }
+  // Unrelated: no independent review, one of another head, one from an untrusted account. No merge is asked for either.
+  for (const comments of [[], [own("block", OLDER)], [{ ...own("block"), user: { login: "someone", id: 1 } }]]) for (const files of [gated, [file("scripts/tool.mjs")]])
+    for (const result of both(pr(), comments, files)) {
+      assert.equal(result.state, R.SUCCESS, result.why);
+      assert.doesNotMatch(result.why, /independent review/i);
+    }
+});
+
+test("#3594: only the last line outside a code fence of a review of this full head is its verdict", () => {
+  const said = (...bodies) => R.independentVerdict(R.feed(bodies.map((b) => comment(b)), []), H);
+  const of = (...rest) => [`Independent review of ${H}`, "", ...rest].join("\n");
+  const merge = "VERDICT: merge", block = `VERDICT: block at ${H}`;
+  for (const [body, want] of [
+    [of(merge), "merge"], [of(`${merge}  `, "", ""), "merge"], [of(merge).replaceAll("\n", "\r\n"), "merge"], [of(`${merge} at ${H}`), "merge"],
+    [of(block), "block"], [of("VERDICT: block"), "block"],
+    // An example in the middle proves nothing, in either direction.
+    [of(merge, "Review incomplete."), null], [of("VERDICT: block", "is how a block looks.", merge), "merge"], [of(merge, block), "block"],
+    // Fenced examples, a longer or other fence around one, and a fence that never closes.
+    [of("```", block, "```", merge), "merge"], [of("```", merge, "```", block), "block"], [of("```", merge, "```"), null], [of("```", block, "```"), null],
+    [of("````", "```", block, "```", "````", merge), "merge"], [of("~~~", "```", merge, "~~~", "Review incomplete."), null],
+    [of("````", "```", merge), null], [of("```", "``` text", merge), null], [of("```inline``` code", merge), "merge"],
+    [of(`> ${merge}`), null], [of(`    ${merge}`), null], [of(`${merge} once the finding is repaired`), null],
+    // The reviewed head: whole, the only one in the first line, and the one in the verdict.
+    [`Independent review of ${H.slice(0, 12)}\n\n${merge}`, null], [`Independent review of ${H}0\n\n${merge}`, null],
+    [`Independent review of ${OLD}, not ${H}\n\n${merge}`, null], [`Independent review\n\n${H}\n\n${merge}`, null],
+    [of(`VERDICT: block at ${OLD}`), null], [of(`VERDICT: merge at ${H.slice(0, 12)}`), null],
+  ]) assert.equal(said(body), want, body);
+  // A genuine block wins over a merge in either order; an example of a block does not.
+  assert.equal(said(of(merge), of(block)), "block");
+  assert.equal(said(of(block), of(merge)), "block");
+  assert.equal(said(of("```", block, "```", "Review incomplete."), of(merge)), "merge");
+  // The two replayed outcomes, through both gates.
+  const gate = (body) => {
+    const prResult = evalPr({ p: pr({ labels: [{ name: "process" }] }), files: [file("scripts/merge-gates/rules.mjs")], comments: [comment(v("merge", H, "macrev2")), comment(body)] });
+    return [prResult.state, R.evaluateGroup({ steps: [{ pr: 7, prResult, mergeProof: { ok: true } }], queueRuns: greenQueue }).state];
+  };
+  assert.deepEqual(gate(of(merge, "Review incomplete.")), [R.PENDING, R.FAILURE]);
+  assert.deepEqual(gate(of("```", block, "```", merge)), [R.SUCCESS, R.SUCCESS]);
+});
