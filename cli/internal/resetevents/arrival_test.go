@@ -46,6 +46,17 @@ func TestAccountResetArrival(t *testing.T) {
 			Windows: []quota.Window{{Kind: "weekly", WindowMinutes: 10080, ResetMode: "fixed", ObservedAt: last.At, ResetsAt: &last.Reset, UsedPercent: &used}},
 		}
 	}
+	// beside adds another long window of which the account kept no earlier reading.
+	beside := func(change func(*quota.Window)) func(*quota.Account) {
+		return func(a *quota.Account) {
+			w := a.Windows[0]
+			w.Limit = "another"
+			if change != nil {
+				change(&w)
+			}
+			a.Windows = append(a.Windows, w)
+		}
+	}
 	old := read(now.Add(-2*time.Hour), now.Add(3*24*time.Hour))
 	landed := read(now, first.Add(week))
 	regular := read(now.Add(-2*time.Hour), first)
@@ -80,6 +91,12 @@ func TestAccountResetArrival(t *testing.T) {
 			}
 		}, CannotTell, time.Time{}, ""},
 		{"banked", []json.RawMessage{credit, a}, []quota.ResetReading{old, landed}, nil, Arrived, first, ""},
+		{"a second long window without an earlier reading", []json.RawMessage{a}, []quota.ResetReading{old, unchanged}, beside(nil), CannotTell, time.Time{}, ""},
+		{"a second long window that is stale", []json.RawMessage{a}, []quota.ResetReading{old, unchanged}, beside(func(w *quota.Window) { w.Stale = true }), CannotTell, time.Time{}, ""},
+		{"a restart is seen beside a window that cannot be compared", []json.RawMessage{a}, []quota.ResetReading{old, landed}, beside(nil), Arrived, first, ""},
+		{"a rolling window restarts nothing", []json.RawMessage{a}, []quota.ResetReading{old, unchanged}, beside(func(w *quota.Window) { w.ResetMode = "rolling" }), NotArrived, time.Time{}, ""},
+		{"a disabled window is not read", []json.RawMessage{a}, []quota.ResetReading{old, unchanged}, beside(func(w *quota.Window) { w.Disabled = true }), NotArrived, time.Time{}, ""},
+		{"a short window needs no comparison", []json.RawMessage{a}, []quota.ResetReading{old, unchanged}, beside(func(w *quota.Window) { w.WindowMinutes = 300 }), NotArrived, time.Time{}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			account := accountFor(tc.readings)

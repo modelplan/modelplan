@@ -33,15 +33,15 @@ func Assess(records []json.RawMessage, account *quota.Account, now time.Time) ma
 		return answers
 	}
 	events := announcements(records, account.Plan, now)
-	observed, baseline, restarts := evidence(account, now)
+	observed, baseline, restarts, gap := evidence(account, now)
 	for _, event := range events {
 		answer := rows.ResetArrival{State: CannotTell}
 		if !observed.Before(event.post) {
 			lower := event.start.Add(-earlyAllowance)
 			// Two reads of a period already in progress cannot establish how
-			// it began. Only a baseline predating the possible restart can
-			// support a negative answer.
-			if baseline.Before(lower) {
+			// it began. A negative answer needs every long window compared
+			// from a baseline predating the possible restart.
+			if !gap && baseline.Before(lower) {
 				answer.State = NotArrived
 			}
 			for i, at := range restarts {
@@ -96,14 +96,21 @@ func announcements(records []json.RawMessage, plan string, now time.Time) []anno
 }
 
 // evidence returns the latest observation, the latest start among the first
-// retained periods, and the distinct early restarts seen since those periods.
-func evidence(account *quota.Account, now time.Time) (time.Time, time.Time, []time.Time) {
+// retained periods, the distinct early restarts seen since those periods, and
+// whether some long window could not be compared and so may hide a restart.
+func evidence(account *quota.Account, now time.Time) (time.Time, time.Time, []time.Time, bool) {
 	var restarts []time.Time
 	var observed, baseline time.Time
+	gap := false
 	if !account.Stale {
 		for _, w := range account.Windows {
+			// Only an enabled fixed window past five hours has a period to restart.
+			if w.Disabled || w.ResetMode != "fixed" || w.WindowMinutes <= 300 {
+				continue
+			}
 			clock, ok := w.ResetClock()
 			if !ok || w.Stale || !clock.Reset.After(now) || clock.At.After(now) || now.Sub(clock.At) > quota.ObservationFreshness {
+				gap = true
 				continue
 			}
 			var readings []quota.ResetReading
@@ -113,18 +120,21 @@ func evidence(account *quota.Account, now time.Time) (time.Time, time.Time, []ti
 				}
 			}
 			if len(readings) < 2 {
+				gap = true
 				continue
 			}
 			last := readings[len(readings)-1]
 			if !last.At.Equal(clock.At) || !last.Reset.Equal(clock.Reset) {
+				gap = true
 				continue
 			}
 			first := readings[0]
 			if first.At.IsZero() || !first.Reset.After(first.At) || !first.At.Before(last.At) {
+				gap = true
 				continue
 			}
 			duration := time.Duration(w.WindowMinutes) * time.Minute
-			// A gap in any eligible window leaves a possible restart unobserved.
+			// The latest baseline bounds what every compared window has seen.
 			if start := first.Reset.Add(-duration); start.After(baseline) {
 				baseline = start
 			}
@@ -145,7 +155,7 @@ func evidence(account *quota.Account, now time.Time) (time.Time, time.Time, []ti
 	}
 	slices.SortFunc(restarts, time.Time.Compare)
 	restarts = slices.CompactFunc(restarts, time.Time.Equal)
-	return observed, baseline, restarts
+	return observed, baseline, restarts, gap
 }
 
 // AttachArrivals joins only the verified subscriptions present in this projection.
