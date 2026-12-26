@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -194,5 +195,55 @@ func TestZaiConfigSameGenerationFailureRetainsOriginalAge(t *testing.T) {
 	r := RefreshConfiguredZai(ctx, cache, source, now.Add(10*time.Minute))
 	if r.Reading == nil || !r.ObservedAt.Equal(now) || r.Freshness != "stale" || r.Availability != "expired_login" {
 		t.Fatal(r)
+	}
+}
+
+// #3348: Z.ai also refuses a key inside an HTTP 200 answer. The configured-tool route gives the state and the
+// next step of HTTP 401 or 403 for it, and holds the key the same way.
+func TestZaiConfigRefusalInTheBodyMatchesTheHTTPRefusal(t *testing.T) {
+	type answer struct {
+		status     int
+		body, code string
+		refused    bool
+	}
+	cases := []answer{{status: 401, code: "http_401", refused: true}, {status: 403, code: "http_403", refused: true},
+		{status: 200, body: `{"success":false,"code":1302}`, code: "http_429"}}
+	for code, want := range map[int]string{401: "http_401", 1000: "http_401", 1001: "http_401", 1003: "http_401", 1005: "http_401", 403: "http_403", 1220: "http_403"} {
+		cases = append(cases, answer{status: 200, body: fmt.Sprintf(`{"success":false,"code":%d}`, code), code: want, refused: true},
+			answer{status: 200, body: fmt.Sprintf(`{"error":{"code":"%d"}}`, code), code: want, refused: true})
+	}
+	for _, tc := range cases {
+		t.Run(fmt.Sprintf("%d %s", tc.status, tc.body), func(t *testing.T) {
+			isolateHome(t)
+			calls := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+			useClient(t, server, "api.z.ai")
+			key := strings.Join([]string{"refused", "key", "canary"}, "-")
+			source := ZaiConfigSource{Tool: "claude-code", SettingsPath: zaiConfigTestFile(t, `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/api/anthropic","ANTHROPIC_AUTH_TOKEN":"`+key+`"}}`)}
+			ctx := WithZaiConfigAccess(context.Background(), ZaiConfigAccess{Allowed: true, LoginGeneration: strings.Repeat("a", 64)})
+			cache := t.TempDir()
+			state := "upstream_changed"
+			if tc.refused {
+				state = "expired_login"
+			}
+			r := RefreshConfiguredZai(ctx, cache, source, now)
+			if calls != 1 || r.Availability != state || r.NextStep != zaiConfigNext(state) || r.ErrorCode != tc.code {
+				t.Fatalf("calls %d, %+v", calls, r)
+			}
+			// Past every failure back-off a refused key is still held; another failure is tried again.
+			RefreshConfiguredZai(ctx, cache, source, now.Add(2*time.Hour))
+			want := 2
+			if tc.refused {
+				want = 1
+			}
+			if calls != want {
+				t.Fatalf("calls after the back-off = %d, want %d", calls, want)
+			}
+		})
 	}
 }

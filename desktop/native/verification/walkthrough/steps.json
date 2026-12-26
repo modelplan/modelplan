@@ -627,7 +627,7 @@
     {
       "id": "card-empty-quota",
       "title": "Exhausted tile’s hover card",
-      "expected": "Hover the exhausted tile to show the TE used-up conclusion.",
+      "expected": "Hover the exhausted tile: the TE conclusion names the used-up window and when it is back.",
       "prototype": "TE Widget",
       "requires": [
         "widget-rest"
@@ -650,9 +650,9 @@
           "cardNamed": true
         },
         {
-          "valueIs": {
+          "valueMatches": {
             "target": "ax:dock.card.text.te.conclusion",
-            "value": "Used up"
+            "pattern": "5-hour used up, back in \\d+m"
           }
         }
       ]
@@ -686,11 +686,10 @@
         "dogfood"
       ],
       "title": "Refresh seeded live Codex sessions",
-      "expected": "After the live rollouts are refreshed, the observer counts the seeded GPT-6.1 Sol turn and records its medium effort.",
+      "expected": "After the live rollouts are refreshed, the observer counts the seeded medium-effort turns and records their effort.",
       "actions": [
         {
           "op": "freshenSessions",
-          "model": "gpt-6.1-sol",
           "effort": "medium"
         }
       ],
@@ -1593,14 +1592,11 @@
     {
       "id": "deck-knob",
       "title": "Turn the model effort knob",
-      "expected": "A real scroll detent changes GPT-6.1 Sol from its observed medium effort to a different published effort preview.",
+      "expected": "A real scroll detent changes a seeded model from its observed medium effort to a different published effort preview.",
       "actions": [
         {
-          "op": "click",
-          "target": {
-            "within": "window:ModelPlan",
-            "match": "label:GPT-6.1 Sol M"
-          }
+          "op": "pressSeededModel",
+          "effort": "medium"
         },
         {
           "op": "assertAbsent",
@@ -1621,11 +1617,7 @@
           "direction": "down"
         },
         {
-          "op": "await",
-          "target": {
-            "within": "window:ModelPlan",
-            "match": "label^:Preview GPT-6.1 Sol "
-          },
+          "op": "awaitKnobPreview",
           "timeout": 5
         },
         {
@@ -1652,10 +1644,7 @@
           }
         },
         {
-          "opened": {
-            "within": "window:ModelPlan",
-            "match": "label^:Preview GPT-6.1 Sol "
-          }
+          "knobPreview": true
         },
         {
           "differsFrom": {
@@ -2208,7 +2197,7 @@
     {
       "id": "glance-open",
       "title": "Open Glance from the menu-bar mark",
-      "expected": "The real status-item click opens the 352 × 396 Glance window and shows its web content.",
+      "expected": "The real status-item click opens the Glance window at the size the product states (TEGlanceGeometry.size) and shows the native face.",
       "actions": [
         {
           "op": "click",
@@ -2218,14 +2207,6 @@
           "op": "await",
           "target": "ax:te.glance",
           "timeout": 25
-        },
-        {
-          "op": "await",
-          "target": {
-            "within": "ax:te.glance",
-            "match": "role:AXWebArea"
-          },
-          "timeout": 20
         },
         {
           "op": "await",
@@ -2256,10 +2237,7 @@
         {
           "frameSize": {
             "target": "ax:te.glance",
-            "size": [
-              352,
-              396
-            ]
+            "size": "TEGlanceGeometry.size"
           }
         },
         {

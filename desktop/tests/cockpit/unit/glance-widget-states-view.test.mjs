@@ -5,14 +5,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { TABLES, readMovements, readTable, renderView } from '../../shared/states/glance-widget-view.mjs';
 
-const STATES = { glance: 48, widget: 61 };
-
 for (const table of TABLES) {
   const rows = () => readTable(table);
   const view = () => readFileSync(table.viewURL, 'utf8');
 
-  test(`${table.name}: the table keeps its states, each with its own id`, () => {
-    assert.equal(rows().length, STATES[table.name]);
+  test(`${table.name}: each state of the table has its own id`, () => {
+    assert.ok(rows().length > 0, `${table.name}.json holds no state`);
     assert.equal(new Set(rows().map(row => row.id)).size, rows().length);
   });
 

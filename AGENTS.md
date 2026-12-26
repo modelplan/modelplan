@@ -9,9 +9,11 @@ Decided questions are not re-derived. Read the index in [docs/adr/README.md](doc
 - Design and visual work takes maker colours from `desktop/cockpit/src/livery-table.ts` only ([ADR 0007](docs/adr/0007-maker-colours-one-table.md)); a test fails on hard-coded maker colours elsewhere.
 - Reader, detection and metric work follows a reference app and names it in the PR's `Reference:` line ([ADR 0008](docs/adr/0008-reference-apps-for-readers.md)).
 
+One pull request per independently verifiable change: ready issues that share an implementation and an acceptance test go into one pull request; a shared file alone is no reason; work stays apart when it has a real prerequisite, its own acceptance or rollback, or needs another approval.
+
 Dependencies between issues are GitHub issue dependencies ("blocked by"), with sub-issues for breakdown. A stack of pull requests uses the real PR base. Do not record a dependency as a line in an issue or PR body: no workflow reads it.
 
-Every pull request belongs to exactly one issue, from the first draft push: `Closes #<n>` when it finishes the issue, `Part of #<n>, left: ...` when it does not; any other issue only with `Refs #<n>`. The issue is open, sits in an open milestone other than "Later", has a "Done when" with text and no open blocker. `checks` asks this on every pull request event and again in the merge queue. Before you start, ask it yourself: `GITHUB_TOKEN=... node scripts/approved-target.mjs --issue <n>` (#3052).
+Every pull request names its issue or issues, from the first draft push: `Closes #<n>` when it finishes one, `Part of #<n>, left: ...` when it does not; an issue it only mentions with `Refs #<n>`. Each named issue is open, sits in an open milestone other than "Later", has a "Done when" with text and no open blocker. `checks` asks this on every pull request event and again in the merge queue. Before you start, ask it yourself: `GITHUB_TOKEN=... node scripts/approved-target.mjs --issue <n>` (#3052).
 
 ## Source, data, visual and license changes
 
@@ -29,6 +31,8 @@ Before every push, commit your work and run `node scripts/preflight.mjs` (D481).
 A draft gets native pictures from the label `pictures`: the author of a change that draws something native sets it in their last turn, once no conflict is left ([docs/design-captures.md](docs/design-captures.md#pictures-of-a-draft)).
 
 When window behaviour changes, the affected test classes run at the head of the pull request with the existing `desktop.yml` dispatch before `hold` comes off, and the run shows that they really ran. An assertion about words or rules only moves to a test that runs without a Mac.
+
+A pull request that changes nothing under `scripts/`, `.github/`, `desktop/native/tools/ci/` or `desktop/native/verification/` leaves out the self-test steps of `repo-checks.yml` that ask for `process-tests` (#3368). In a test file of such a step, write a test that reads product files as `product.test(…)`, so it still runs.
 
 Keep the community build complete without private files, credentials or a sibling private checkout. Run the applicable checks documented in CONTRIBUTING.md, plus `npm ci --prefix reader && npm test --prefix reader` for reader changes. Preserve generated plugin runtime bundles and dependency locks. Hosted runners are the default; owner-only Mac checks may use the pinned reusable workflow under [the Mac CI admission contract](docs/mac-ci.md). Public PR code never uses private publishing runners.
 

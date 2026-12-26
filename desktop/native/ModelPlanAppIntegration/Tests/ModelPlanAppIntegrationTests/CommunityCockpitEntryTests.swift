@@ -334,13 +334,15 @@ final class CommunityCockpitEntryTests:XCTestCase {
         try await Task.sleep(for:.milliseconds(400))
         let scale=web.pageZoom, canvas=web.frame.size
         let band=((253-CockpitShellLayout.closedSlabBand)*scale).rounded(.down)
+        var times:[ContinuousClock.Instant]=[] // #3376: when each frame of the last toggle was read
         func toggle() async throws -> [CGRect] {
             var frames=[window.frame]
+            times=[ContinuousClock.now]
             page.toggleShutter()
             let deadline=ContinuousClock.now + .seconds(2)
             var still=0
             while ContinuousClock.now < deadline, still < 20 {
-                frames.append(window.frame)
+                frames.append(window.frame);times.append(ContinuousClock.now)
                 XCTAssertEqual(content.bounds.size.width,window.frame.width,accuracy:0.5,"never rescaled")
                 XCTAssertEqual(content.bounds.size.height,window.frame.height,accuracy:0.5,"never rescaled")
                 XCTAssertEqual(web.frame.size,canvas,"the page canvas never changes");XCTAssertEqual(web.frame.minY,0)
@@ -352,11 +354,18 @@ final class CommunityCockpitEntryTests:XCTestCase {
         }
         // Attached.
         let start=window.frame
-        let closing=try await toggle()
+        // #3376: a held Mac shows no frame in between; the same toggle is then measured again from the open frame.
+        var closing:[CGRect]=[], motion=MotionCheck(motion:CockpitWindowController.shutterDuration)
+        while motion.needsATry {
+            if motion.isRepeat { _=try await toggle();XCTAssertEqual(window.frame,start,"open again for another try") }
+            let frames=try await toggle()
+            closing+=frames
+            motion.record(between:frames.contains { $0.minY > start.minY+1 && $0.minY < start.minY+band-1 },at:times)
+        }
         XCTAssertTrue(owner.shell.shutterClosed)
         for frame in closing { XCTAssertEqual(frame.maxY,start.maxY,accuracy:0.5,"attached, the top edge stays under the icon") }
         XCTAssertEqual(window.frame.minY-start.minY,band,accuracy:0.5,"the body rose by the porthole band")
-        XCTAssertTrue(closing.contains { $0.minY > start.minY+1 && $0.minY < start.minY+band-1 },"one motion, not a jump: \(closing.map(\.minY))")
+        XCTAssertTrue(motion.passed,"one motion, not a jump: \(motion.report); \(closing.map(\.minY))")
         let opening=try await toggle()
         for frame in opening { XCTAssertEqual(frame.maxY,start.maxY,accuracy:0.5) }
         XCTAssertEqual(window.frame,start)

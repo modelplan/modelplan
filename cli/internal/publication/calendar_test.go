@@ -33,7 +33,10 @@ func calJSON(t *testing.T, v any) []byte {
 }
 func calHash(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
 
-func calendarServer(t *testing.T, mode string) (*httptest.Server, time.Time, string, *atomic.Int32) {
+// calendarTables replaces the two record tables of calendarServer.
+type calendarTables struct{ rules, calendar string }
+
+func calendarServer(t *testing.T, mode string, tables ...calendarTables) (*httptest.Server, time.Time, string, *atomic.Int32) {
 	t.Helper()
 	d, at := contracttest.WeekdayCalendar()
 	placeholder := strings.Repeat("a", 64)
@@ -51,6 +54,9 @@ func calendarServer(t *testing.T, mode string) (*httptest.Server, time.Time, str
 		version = 2
 		ruleData = `{"format":"record-table-v1","shapes":[["rules"],["id","provider","kind","models","clients","generations","planIds","region","timezone","priority"]],"texts":["weekday-peak","zai","Asia/Shanghai"],"records":[{"o":[1,{"s":0},{"s":1},"peak",["GLM-5.3"],[],[],["synthetic-pro"],"global",{"s":2},10]}],"data":{"o":[0,[{"r":0}]]}}`
 		calendarData = `{"format":"record-table-v1","shapes":[["from","to","providers"],["zai"],["en"],["provider","timezone","from","to","events"],["start","end","kind","multiplier","status","eligibility","ruleIds"]],"texts":["2026-10-31","2026-11-04","zai","UTC","weekday-peak"],"records":[{"o":[4,"2026-11-02T06:00:00Z","2026-11-02T10:00:00Z","peak",3,"CONFIRMED","eligible",[{"s":4}]]}],"data":{"o":[0,"2026-10-31T00:00:00Z","2026-11-04T00:00:00Z",{"o":[1,{"o":[2,{"o":[3,{"s":2},{"s":3},{"s":0},{"s":1},[{"r":0}]]}]}]}]}}`
+	}
+	for _, table := range tables {
+		version, ruleData, calendarData = 2, table.rules, table.calendar
 	}
 	rules := calJSON(t, map[string]any{"schemaVersion": version, "kind": "rules", "dependencies": map[string]string{"plans": placeholder}, "data": json.RawMessage(ruleData)})
 	ruleHash := calHash(rules)

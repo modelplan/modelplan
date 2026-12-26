@@ -33,20 +33,27 @@ STUB = """#!/usr/bin/env python3
 import json, os, re, sys, time
 stub = os.environ["STUB_DIR"]
 plan = json.load(open(stub + "/plan.json"))
+cases = [(c, t) for c, ts in plan["listed"].items() for t in (ts if isinstance(ts, list) else [ts])]
 open(stub + "/calls", "a").write(" ".join(sys.argv[1:]) + "\\n")
 if sys.argv[2] == "list":
-    print("\\n".join(f"M.{c}/{t}".replace("M.", "ModelPlanAppIntegrationTests.") for c, t in plan["listed"].items()))
+    print("\\n".join(f"ModelPlanAppIntegrationTests.{c}/{t}" for c, t in cases))
     sys.exit(plan.get("list_status", 0))
 wanted = [re.compile(sys.argv[i + 1]) for i, a in enumerate(sys.argv) if a == "--filter"]
+unwanted = [re.compile(sys.argv[i + 1]) for i, a in enumerate(sys.argv) if a == "--skip"]
 status = 0
-for name, test in plan["listed"].items():
-    if not any(w.search(f"ModelPlanAppIntegrationTests.{name}/{test}") for w in wanted) or name in plan.get("silent", []):
+for name, test in cases:
+    if any(u.search(f"ModelPlanAppIntegrationTests.{name}/{test}") for u in unwanted) or not any(w.search(f"ModelPlanAppIntegrationTests.{name}/{test}") for w in wanted) or name in plan.get("silent", []):
         continue
     said = lambda what: print(f"Test Case '-[ModelPlanAppIntegrationTests.{name} {test}]' {what}", flush=True)
     said("started.")
     if name in plan.get("fails_then_waits", []):
         said("failed (0.1 seconds).")
     time.sleep(plan.get("seconds", {}).get(name, 0))
+    if name in plan.get("skips", {}):
+        print(f"{name}.swift:1: -[ModelPlanAppIntegrationTests.{name} {test}] : Test skipped - {plan['skips'][name]}", flush=True)
+        said("skipped (0.1 seconds).")
+        print(f"Test Suite '{name}' passed at 2026-12-25 07:42:38.641.", flush=True)
+        continue
     result = "failed" if name in plan.get("fails", []) else "passed"
     said(result + " (0.1 seconds).")
     print(f"Test Suite '{name}' {result} at 2026-12-25 07:42:38.641.", flush=True)
@@ -64,7 +71,7 @@ class Repo(unittest.TestCase):
         for rel, text in {**FILES, **SOURCES}.items():
             self.write(rel, text)
         self.write(f"{TOOLS}/native-test-partition.json", json.dumps({**MANIFEST, "windowServerMarkers": [], "panelFactories": [], "packages": {"app-integration": PACKAGE}}))
-        for name in ("gui_test_selection.py", "native_test_partition.py", "pr-gui-classes.sh", "gui-watchdog.pl", "gui-unstable.json"):
+        for name in ("gui_test_selection.py", "native_test_partition.py", "pr-gui-classes.sh", "gui-watchdog.pl", "gui-unstable.json", "gui-left-out.json"):
             shutil.copy(selection.ROOT / TOOLS / name, self.root / TOOLS / name)
         self.git("init", "-q")
         self.base = self.commit()
@@ -150,6 +157,146 @@ class TypesTests(Repo):
         self.assertEqual(self.pick(), "full")
 
 
+class StateRowTests(Repo):
+    """#3053: a changed row of a state table picks the GUI classes that read the table or name the row."""
+    TABLE = "desktop/tests/shared/states/cards.json"
+    SCENES = "desktop/tests/shared/glance-scenes.json"
+
+    def setUp(self):
+        super().setUp()
+        self.table({"open": 1, "close": 1})
+        self.write(self.SCENES, json.dumps([{"id": "calm", "scene": "normal"}, {"id": "late", "scene": "used_up"}]))
+        self.write(selection.SCENES, json.dumps({"version": 1, "scenes": [{"name": "normal", "n": 1}, {"name": "used_up", "n": 1}]}))
+        self.write(f"{TESTS}/RowSupport.swift", 'struct CardRow { static let table = "../../desktop/tests/shared/states/cards.json" }\n')
+        self.write(f"{TESTS}/AlphaTests.swift", 'final class AlphaTests: XCTestCase { func testA() { _ = CardRow.named("open") } }\n')
+        self.write(f"{TESTS}/BetaTests.swift", 'final class BetaTests: XCTestCase { func testB() { _ = CardRow.named("close") } }\n')
+        self.write(f"{TESTS}/GammaTests.swift", 'final class GammaTests: XCTestCase { func testG() { read("desktop/tests/shared/glance-scenes.json"); _ = "open" } }\n')
+        self.base = self.commit()
+
+    def table(self, rows):
+        self.write(self.TABLE, json.dumps([{"id": k, "ms": v} for k, v in rows.items()]))
+
+    pick = TypesTests.pick
+
+    def test_the_class_that_names_the_changed_row_and_no_other(self):
+        self.table({"open": 2, "close": 1})
+        self.assertEqual(self.pick(), "AlphaTests", "GammaTests spells the word but reads another table")
+
+    def test_a_removed_row_counts_and_an_unchanged_table_does_not(self):
+        self.table({"open": 1})
+        self.assertEqual(self.pick(), "BetaTests")
+        self.write(self.TABLE, json.dumps([{"id": "close", "ms": 1}, {"id": "open", "ms": 1}], indent=1))
+        self.assertEqual(self.pick(), "none", "another layout and order")
+
+    def test_a_class_that_reads_the_table_itself(self):
+        self.write(self.SCENES, json.dumps([{"id": "calm", "scene": "used_up"}, {"id": "late", "scene": "used_up"}]))
+        self.assertEqual(self.pick(), "GammaTests")
+
+    def test_a_glance_row_reaches_the_class_that_names_it_through_the_scene_list(self):
+        glance = "desktop/tests/shared/states/glance.json"
+        self.write(glance, json.dumps([{"id": "open", "en": "a"}, {"id": "calm", "en": "a"}]))
+        self.base = self.commit()
+        self.write(glance, json.dumps([{"id": "open", "en": "b"}, {"id": "calm", "en": "a"}]))
+        self.assertEqual(self.pick(), "GammaTests")
+        self.git("reset", "-q", "--hard", self.base)
+        self.write(glance, json.dumps([{"id": "open", "en": "a"}, {"id": "calm", "en": "b"}]))
+        self.assertEqual(self.pick(), "none", "no class names that row")
+
+    def test_a_changed_scene_stands_for_the_rows_it_shows(self):
+        self.write(f"{TESTS}/AlphaTests.swift", 'final class AlphaTests: XCTestCase { func testA() { _ = CardRow.named("late") } }\n')
+        self.write(f"{TESTS}/RowSupport.swift", 'struct CardRow { static let table = "schema/app-cli/surfaces/scenes.json" }\n')
+        self.base = self.commit()
+        self.write(selection.SCENES, json.dumps({"version": 1, "scenes": [{"name": "normal", "n": 1}, {"name": "used_up", "n": 2}]}))
+        self.assertEqual(self.pick(), "AlphaTests,GammaTests")
+
+    def test_a_changed_scene_picks_a_class_that_reads_only_the_row_table(self):
+        self.write(f"{TESTS}/AlphaTests.swift", 'final class AlphaTests: XCTestCase { func testA() { _ = CardRow.named("late") } }\n')
+        self.write(f"{TESTS}/BetaTests.swift", 'final class BetaTests: XCTestCase { func testB() { _ = CardRow.named("calm") } }\n')
+        self.write(f"{TESTS}/RowSupport.swift", 'struct CardRow { static let table = "desktop/tests/shared/glance-scenes.json" }\n')
+        self.base = self.commit()
+        self.write(selection.SCENES, json.dumps({"version": 1, "scenes": [{"name": "normal", "n": 1}, {"name": "used_up", "n": 2}]}))
+        self.assertEqual(self.pick(), "AlphaTests,GammaTests", "BetaTests names a row of another scene")
+
+    def test_a_table_spelled_by_its_file_name_alone_is_found(self):
+        self.write(f"{TESTS}/RowSupport.swift", 'struct CardRow { static let table = folder.appendingPathComponent("cards.json") }\n')
+        self.base = self.commit()
+        self.table({"open": 2, "close": 1})
+        self.assertEqual(self.pick(), "AlphaTests")
+
+    def test_a_table_that_cannot_be_read_is_the_whole_share(self):
+        self.write(self.TABLE, "not json")
+        self.assertEqual(self.pick(), "full")
+
+
+def refused_if_selected(root, ref):
+    """Every GUI class as if a change named it: (classes the hosted plan runs, tests of any class that it does not run with their
+    reasons, tests that would be refused). What runs comes from the plan itself, not from the code that gives the reasons."""
+    manifest = partition.load_manifest(root / TOOLS / "native-test-partition.json")
+    partition.load_rocket_report(manifest, partition.trusted_frozen(root, ref))
+    pkg = partition.package(manifest, "app-integration")
+    module, gui = pkg["testModule"], set(partition.source_classes(root, pkg)) - set(pkg["headless"])
+    codes, lists = selection.class_codes(root, pkg, gui | set(pkg["headless"])), selection.LeftOut(root, ref)
+    suite = [f"{module}.{name}/{test}" for name in codes for test in sorted(selection.tests_with(codes[name], name, set()))]
+    planned = {i.removeprefix(module + ".") for i in partition.plan(pkg, suite, "hosted-gui")[1]}
+    every = {f"{name}/{test}": why for name in sorted(gui) for test, why in lists.reasons(name, codes[name]).items()}
+    reasons = {test: why for test, why in every.items() if test not in planned}
+    return sorted({i.split("/")[0] for i in planned}), reasons, sorted(t for t, why in reasons.items() if why is None)
+
+
+class LeftOutListTests(Repo):
+    def test_every_entry_needs_a_valid_name_and_a_reason(self):
+        good = {"schemaVersion": 1, "skips": {"ATests/testA": "no Metal device"}, "buildFlags": {"MODELPLAN_X": "runs elsewhere"}}
+        self.assertEqual(partition.left_out_entries(good)["skips"], good["skips"])
+        for bad in ({**good, "skips": {"ATests/testA": " "}}, {**good, "skips": {"ATests": "x"}}, {**good, "buildFlags": {"DEBUG": "x"}},
+                    {**good, "schemaVersion": 2}, {**good, "skip": {}}, {"schemaVersion": 1, "skips": {}}, []):
+            with self.assertRaises(partition.PartitionError):
+                partition.left_out_entries(bad)
+            self.write(partition.LEFT_OUT_PATH, json.dumps(bad))
+            self.assertEqual(len(partition.left_out_problems(self.root)), 1)
+
+    def test_the_list_in_this_repository_holds_no_build_input_and_every_flag(self):
+        self.assertEqual(partition.left_out_problems(selection.ROOT), [])
+        listed = partition.left_out_entries(json.loads((selection.ROOT / partition.LEFT_OUT_PATH).read_text()))
+        for test, reason in listed["skips"].items():
+            self.assertNotRegex(reason, r"(?i)\bpins\b|canonical|synthetic|\bCLI\b", test)
+
+    def test_every_test_of_every_gui_class_runs_here_or_has_a_reason(self):
+        # So no pull request meets a refusal it did not cause.
+        runs, reasons, refused = refused_if_selected(selection.ROOT, "HEAD")
+        self.assertEqual(refused, [])
+        self.assertGreater(len(runs), 100)
+        self.assertGreater(len(reasons), 50)
+        pkg = partition.package(partition.load_manifest(), "app-integration")
+        gui = set(partition.source_classes(selection.ROOT, pkg)) - set(pkg["headless"])
+        self.assertEqual(gui - set(runs) - {t.split("/")[0] for t in reasons}, set(), "a class without a test")
+
+    def test_a_skip_of_the_headless_leg_is_judged_by_the_same_list(self):
+        # #3351: the reader journey skipped in the pull request's headless leg, and the manifest called that allowed.
+        pkg = partition.package(partition.load_manifest(), "app-integration")
+        case = "D726ReaderRouteJourneys/testD726_ConsentToRealReaderCardByRoute"
+        name, method = case.split("/")
+        log = f"a.swift:1: -[M.{name} {method}] : Test skipped - no app server\nTest Case '-[M.{name} {method}]' skipped (0.1 seconds).\n"
+        pkg = {**pkg, "testModule": "M"}
+        self.assertEqual(partition.verify(pkg, [f"M.{case}"], log, "headless"), [], "the main train's own legs keep their rule")
+        listed = partition.left_out_entries(json.loads((selection.ROOT / partition.LEFT_OUT_PATH).read_text()))
+        self.assertEqual(partition.verify(pkg, [f"M.{case}"], log, "headless", listed["skips"]),
+                         [f"skipped, and a skipped test is not a passed one: M.{case} (no app server)"])
+
+    def test_the_reason_of_every_form_of_skip_is_named(self):
+        for said, reason in (("Test skipped - no display", "no display"), ("Test skipped: required true value but got false - no display",
+                             "required true value but got false - no display"), ("Test skipped", "no reason given")):
+            log = f"a.swift:1: -[M.ATests testA] : {said}\nTest Case '-[M.ATests testA]' skipped (0.1 seconds).\n"
+            self.assertIn(f"M.ATests/testA ({reason})", partition.verify({"testModule": "M"}, ["M.ATests/testA"], log, "headless", {})[0])
+
+    def test_only_the_trusted_ref_counts(self):
+        self.write(partition.LEFT_OUT_PATH, json.dumps({"schemaVersion": 1, "skips": {"XTests/testX": "mine"}, "buildFlags": {}}))
+        self.assertNotIn("XTests/testX", partition.trusted_left_out(self.root, "origin/main")["skips"])
+        self.assertEqual(partition.trusted_left_out(self.root, "origin/gone"), {"skips": {}, "buildFlags": {}}, "an unreadable ref allows nothing")
+        (self.root / partition.LEFT_OUT_PATH).write_text("not json")
+        self.git("update-ref", "refs/remotes/origin/main", self.commit())
+        self.assertEqual(partition.trusted_left_out(self.root, "origin/main"), {"skips": {}, "buildFlags": {}}, "an invalid list allows nothing")
+
+
 class UnstableListTests(Repo):
     ENTRY = {"issue": 7, "until": "2027-01-15", "evidence": "https://github.com/o/r/actions/runs/1"}
 
@@ -195,7 +342,7 @@ class JobStepTests(Repo):
         (self.stub / "swift").write_text(STUB)
         (self.stub / "swift").chmod(0o755)
         self.suite = {"AlphaTests": "testA", "BetaTests": "testB", "GammaTests": "testG", "OwnerTests": "testO", "FastTests": "testA",
-                      "WidgetTests": "testA", "WindowTests": "testA", **{f"Filler{i}Tests": "testA" for i in range(1, 7)},
+                      "WidgetTests": ["testA", "testB"], "WindowTests": "testA", **{f"Filler{i}Tests": "testA" for i in range(1, 7)},
                       **{f"Plain{i}Tests": "testA" for i in range(1, 6)}}
 
     def run_step(self, base=None, cap="60", idle="90", **plan):
@@ -248,11 +395,177 @@ class JobStepTests(Repo):
         self.assertIn("absent from the built suite: BetaTests", out)
         self.assertNotEqual(self.run_step(list_status=1)[0], 0, "the listing failed")
 
+    def left_out_on_main(self, skips=(), flags=()):
+        self.git("reset", "-q", "--hard", self.base)
+        self.write(partition.LEFT_OUT_PATH, json.dumps({"schemaVersion": 1, "skips": dict(skips), "buildFlags": dict(flags)}))
+        self.base = self.commit()
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
+
+    def test_a_skipped_test_is_red_and_named_with_its_reason(self):
+        self.change_beta()
+        why = "Generate the build-time pins for the canonical cockpit"
+        status, line, out = self.run_step(skips={"BetaTests": why})
+        self.assertNotEqual(status, 0)
+        self.assertIn(f"skipped, and a skipped test is not a passed one: ModelPlanAppIntegrationTests.BetaTests/testB ({why})", out)
+        self.assertIn("FAILED", line)
+
+    def test_a_skip_that_main_allows_is_green_and_the_pull_request_cannot_allow_its_own(self):
+        self.left_out_on_main(skips={"BetaTests/testB": "no Metal device"})
+        self.change_beta()
+        status, line, out = self.run_step(skips={"BetaTests": "No Metal device"})
+        self.assertEqual(status, 0, out)
+        self.assertIn("BetaTests (its tests skipped)", line)
+        self.left_out_on_main()
+        self.change_beta()
+        self.write(partition.LEFT_OUT_PATH, json.dumps({"schemaVersion": 1, "skips": {"BetaTests/testB": "mine"}, "buildFlags": {}}))
+        self.assertNotEqual(self.run_step(skips={"BetaTests": "No Metal device"})[0], 0)
+
+    def test_a_class_behind_a_build_flag_is_refused_unless_main_gives_the_reason(self):
+        def hide():
+            self.change_alpha_and_beta()
+            text = (self.root / TESTS / "BetaTests.swift").read_text()
+            self.write(f"{TESTS}/BetaTests.swift", f"#if MODELPLAN_NEW\n{text}#endif\n")
+            return self.run_step(listed={c: t for c, t in self.suite.items() if c != "BetaTests"})
+        status, line, out = hide()
+        self.assertNotEqual(status, 0, out)
+        self.assertIn("1 ran", line, "the others still ran")
+        self.assertIn("REFUSED, left out although the change names their subject: BetaTests", line)
+        self.left_out_on_main(flags={"MODELPLAN_NEW": "runs in another job"})
+        status, line, out = hide()
+        self.assertEqual(status, 0, out)
+        self.assertIn("1 asked for but not run here: BetaTests (build flag MODELPLAN_NEW)", line)
+
+    def two_tests(self):
+        """BetaTests with testB and testMore on main; both are in the built suite."""
+        self.write(f"{TESTS}/BetaTests.swift", "final class BetaTests: XCTestCase {\n  func testB() { _ = Beta() }\n  func testMore() {}\n}\n")
+        self.base = self.commit()
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
+        self.suite["BetaTests"] = ["testB", "testMore"]
+
+    def test_one_test_behind_a_new_build_flag_is_refused_until_main_names_the_flag(self):
+        self.two_tests()
+        def hide():
+            self.change_beta()
+            self.edit(f"{TESTS}/BetaTests.swift", "  func testB() { _ = Beta() }\n", "#if MODELPLAN_NEW\n  func testB() { _ = Beta() }\n#endif\n")
+            return self.run_step(listed={**self.suite, "BetaTests": ["testMore"]})
+        status, line, out = hide()
+        self.assertNotEqual(status, 0, out)
+        self.assertRegex(line, r"1 ran, 16 left out; REFUSED, [^:]*: BetaTests/testB; FAILED")
+        self.left_out_on_main(flags={"MODELPLAN_NEW": "runs in another job"})
+        status, line, out = hide()
+        self.assertEqual(status, 0, out)
+        self.assertIn("1 asked for but not run here: BetaTests/testB (build flag MODELPLAN_NEW)", line)
+
+    def test_one_test_in_the_heads_own_preexisting_skip_is_refused_and_mains_counts(self):
+        self.two_tests()
+        path = f"{TOOLS}/native-test-partition.json"
+        def skip():
+            manifest = json.loads((self.root / path).read_text())
+            manifest["packages"]["app-integration"]["preexistingSkip"] = ["BetaTests/testB"]
+            self.write(path, json.dumps(manifest))
+        self.change_beta()
+        skip()
+        status, line, out = self.run_step()
+        self.assertNotEqual(status, 0, out)
+        self.assertRegex(line, r"REFUSED, [^:]*: BetaTests/testB; FAILED")
+        self.assertIn("expected on the hosted-gui leg but not executed: ModelPlanAppIntegrationTests.BetaTests/testB", out)
+        self.git("reset", "-q", "--hard", self.base)
+        skip()
+        self.base = self.commit()
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
+        self.change_beta()
+        status, line, out = self.run_step()
+        self.assertEqual(status, 0, out)
+        self.assertIn("BetaTests/testB (preexistingSkip)", line)
+
+    def test_a_long_list_with_a_reason_is_cut_in_the_line_and_whole_in_the_log(self):
+        self.left_out_on_main(flags={"MODELPLAN_NEW": "runs in another job"})
+        self.change_beta()
+        tests = "".join(f"  func testFar{i}() {{}}\n" for i in range(7))
+        self.write(f"{TESTS}/BetaMore.swift", f"#if MODELPLAN_NEW\nextension BetaTests {{\n{tests}}}\n#endif\n")
+        status, line, out = self.run_step()
+        self.assertEqual(status, 0, out)
+        self.assertIn("7 asked for but not run here: BetaTests/testFar0, ", line)
+        self.assertIn("BetaTests/testFar4 and 2 more (build flag MODELPLAN_NEW)", line)
+        self.assertIn("BetaTests/testFar5, BetaTests/testFar6", out)
+
+    def test_a_test_of_an_extension_in_another_file_counts(self):
+        self.two_tests()
+        self.change_beta()
+        self.write(f"{TESTS}/BetaMore.swift", "#if MODELPLAN_NEW\nextension BetaTests {\n  func testFar() {}\n}\n#endif\n")
+        status, line, out = self.run_step()
+        self.assertNotEqual(status, 0, out)
+        self.assertRegex(line, r"REFUSED, [^:]*: BetaTests/testFar; FAILED")
+
+    def test_the_headless_leg_expects_a_test_that_only_the_head_leaves_out(self):
+        path = f"{TOOLS}/native-test-partition.json"
+        manifest = json.loads((self.root / path).read_text())
+        name = manifest["packages"]["app-integration"]["headless"][0]
+        manifest["packages"]["app-integration"]["preexistingSkip"] = [f"{name}/testLater"]
+        self.write(path, json.dumps(manifest))
+        names = manifest["packages"]["app-integration"]["headless"]
+        ids = [f"ModelPlanAppIntegrationTests.{n}/testA" for n in names]
+        (self.tmp / "list").write_text("\n".join([*ids, f"ModelPlanAppIntegrationTests.{name}/testLater"]))
+        (self.tmp / "log").write_text("".join(f"Test Case '-[{i.replace('/', ' ')}]' passed (0.1 seconds).\n" for i in ids))
+        verify = lambda *more: subprocess.run([sys.executable, f"{TOOLS}/native_test_partition.py", "verify", "--static", "--package", "app-integration", "--leg", "headless",
+                                               "--list", str(self.tmp / "list"), "--log", str(self.tmp / "log"), *more], cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(verify().returncode, 0, "without the option as before")
+        done = verify("--left-out-ref", "origin/main")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn(f"expected on the headless leg but not executed: ModelPlanAppIntegrationTests.{name}/testLater", done.stderr)
+
+    def rocket_cases(self, *cases, on_main=True):
+        self.git("reset", "-q", "--hard", self.base)
+        self.write(partition.FROZEN_PATH, json.dumps({"nativeGuiCases": {f"app-integration:{case}": "Rocket only" for case in cases}}))
+        if on_main:
+            self.base = self.commit()
+            self.git("update-ref", "refs/remotes/origin/main", self.base)
+
+    def test_a_class_whose_cases_are_all_in_the_rocket_report_is_named_alone_and_beside_another(self):
+        self.rocket_cases("BetaTests/testB")
+        self.change_beta()
+        status, line, out = self.run_step()
+        self.assertEqual(status, 0, out)
+        self.assertRegex(line, r"^GUI classes: 0 ran, 17 left out; 1 asked for but not run here: BetaTests \(Rocket report\); passed")
+        self.edit(f"{LIB}/Two.swift", "secret = 1", "secret = 2")
+        status, line, out = self.run_step()
+        self.assertEqual(status, 0, out)
+        self.assertRegex(line, r"^GUI classes: 1 ran, 16 left out; 1 asked for but not run here: BetaTests \(Rocket report\); passed")
+
+    def test_a_case_that_is_not_in_the_rocket_report_and_did_not_run_is_refused(self):
+        self.write(f"{TESTS}/BetaTests.swift", "final class BetaTests: XCTestCase { func testB() { _ = Beta() }; func testMore() {} }\n")
+        self.base = self.commit()
+        self.rocket_cases("BetaTests/testB")
+        self.change_alpha_and_beta()
+        status, line, out = self.run_step()  # the built suite lacks testMore
+        self.assertNotEqual(status, 0, out)
+        self.assertIn("BetaTests/testMore", line.split("REFUSED")[1])
+        self.assertNotIn("BetaTests/testB,", line.split("REFUSED")[1])
+
+    def test_a_rocket_case_only_in_the_pull_requests_own_head_is_refused(self):
+        self.rocket_cases("BetaTests/testB", on_main=False)
+        self.change_alpha_and_beta()
+        status, line, out = self.run_step(silent=["BetaTests"])
+        self.assertNotEqual(status, 0, out)
+        self.assertRegex(line, r"1 ran, 16 left out; REFUSED, left out although the change names their subject: BetaTests; FAILED")
+
+    def test_a_pull_request_cannot_hand_its_class_to_the_owners_mac(self):
+        self.change_alpha_and_beta()
+        path = f"{TOOLS}/native-test-partition.json"
+        manifest = json.loads((self.root / path).read_text())
+        package = manifest["packages"]["app-integration"]
+        package["ownerGui"] = ["BetaTests", "OwnerTests"]
+        package["ownerGuiReasons"]["BetaTests"] = "second display"
+        self.write(path, json.dumps(manifest))
+        status, line, out = self.run_step()
+        self.assertNotEqual(status, 0, out)
+        self.assertIn("REFUSED, left out although the change names their subject: BetaTests", line)
+
     def test_no_named_type_runs_nothing_and_says_so(self):
         self.write("docs/a.md", "b\n")
         status, line, _ = self.run_step()
         self.assertEqual((status, self.calls), (0, []))
-        self.assertRegex(line, r"^GUI classes: 0 ran, 17 left out; none names a changed type; passed")
+        self.assertRegex(line, r"^GUI classes: 0 ran, 17 left out; none names a changed type or state row; passed")
 
     def test_a_selection_that_cannot_be_made_runs_the_whole_hosted_share(self):
         self.write("docs/a.md", "b\n")
@@ -271,7 +584,7 @@ class JobStepTests(Repo):
         self.edit(f"{LIB}/OwnerOnly.swift", "{}", "{ }")
         status, line, out = self.run_step()
         self.assertEqual(status, 0, out)
-        self.assertRegex(line, r"0 ran, 17 left out; 1 asked for but not run here \([^)]*\): OwnerTests")
+        self.assertIn("0 ran, 17 left out; 1 asked for but not run here: OwnerTests (second display)", line)
 
     def test_the_time_cap_names_what_did_not_fit_and_does_not_fail(self):
         self.change_alpha_and_beta()
@@ -279,6 +592,7 @@ class JobStepTests(Repo):
         self.assertEqual(status, 0, out)
         self.assertRegex(line, r"^GUI classes: 1 ran, 16 left out; 1 did not fit into the time cap and stay in the train: BetaTests; passed in \d+ s$")
         self.assertLess(int(line.split()[-2]), 14)
+        self.assertIn("::warning title=GUI classes held for the main train::did not fit into the time cap: BetaTests", out)
 
     def test_batches_after_the_cap_are_named_too(self):
         self.change_alpha_and_beta()

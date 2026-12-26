@@ -1,0 +1,1 @@
+The merge gate accepts a decision that is recorded in an issue: `Supersedes: D<n> by #<issue>`, for the issue the pull request closes or is part of, or one whose deciding comment's address is in the body (#3355).

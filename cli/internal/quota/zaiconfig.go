@@ -266,9 +266,10 @@ func fetchZaiConfigKey(ctx context.Context, c *http.Client, now time.Time) (code
 	if e.Status == "ok" {
 		e.Region = region
 	} else {
-		// Existing parser messages can contain provider text; never propagate it.
+		// Existing parser messages can contain provider text; never propagate it. The code decides,
+		// so a refusal inside a 200 body counts as HTTP 401 or 403 does (#3348).
 		state = "upstream_changed"
-		if strings.Contains(e.Error, "rejected") {
+		if zaiKeyRefusal(e.ErrorCode) {
 			state = "expired_login"
 		}
 		e.Error = zaiConfigNext(state)
