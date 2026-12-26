@@ -473,10 +473,10 @@ test("#3053: the hosted GUI leg has no way to end as a success without its tests
 test("#3053: a hosted-only dispatch starts no owner Mac", { skip: !HAVE_YAML }, () => {
   const { on, jobs } = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/desktop.yml", import.meta.url), "utf8")).doc;
   assert.deepEqual(on.workflow_dispatch.inputs.gui_pool.options, ["default", "hosted", "hosted-only", "owner-mac"]);
-  const force = jobs["gui-pool"].steps.at(-1).env.FORCE;
+  const force = jobs["gui-pool"].steps.find((s) => s.id === "pick").env.FORCE;
   const value = (gui_pool, mode = "") => new Function("inputs", "vars", "return " + force.replace(/^\$\{\{|\}\}$/g, ""))({ gui_pool }, { MAC_CI_GUI_POOL: mode });
   assert.deepEqual(["default", "hosted", "hosted-only", "owner-mac"].map((v) => value(v)), ["", "hosted", "hosted", "owner-mac"]);
-  assert.equal(jobs["gui-pool"].steps.at(-1).env.HOSTED_ONLY, "${{ inputs.gui_pool == 'hosted-only' }}");
+  assert.equal(jobs["gui-pool"].steps.find((s) => s.id === "pick").env.HOSTED_ONLY, "${{ inputs.gui_pool == 'hosted-only' }}");
   assert.match(jobs["native-owner-gui"].if, /outputs\.owner_gui == 'true'/, "select.mjs reports owner_gui=false then (pool-select.test.mjs)");
   assert.match(jobs.native.if, /outputs\.pool == 'owner-mac'/, "forced hosted never selects it");
 });
@@ -627,7 +627,7 @@ test("D169/D246 reverted: the owner Macs admit the merge queue for the GUI tasks
   assert.ok(second > 0 && TRUSTED_MAC_ROUTE.indexOf(extra) > second);
 });
 
-test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and on the nightly, and passes the selection", () => {
+test("D169: desktop.yml passes the GUI selection on dispatch, in the queue and to the hosted nightly", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/desktop.yml", import.meta.url), "utf8");
   const job = (name) => new RegExp(`^  ${name}:\\n((?:(?:    .*)?\\n)+)`, "m").exec(text)?.[1] ?? "";
   assert.match(text, /^  schedule:\n    - cron: "[0-9]+ [0-9]+ \* \* \*"\n/m, "a nightly schedule");
@@ -674,6 +674,8 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
   const sh = /run: \|\n((?:          .*\n|\n)+)/.exec(scope)[1].replace(/^          /gm, "");
   const dir = fs.mkdtempSync("/tmp/d169-scope-");
   fs.mkdirSync(`${dir}/desktop/native/tools/ci`, { recursive: true });
+  const manifestPath = "desktop/native/tools/ci/native-test-partition.json";
+  fs.copyFileSync(manifestPath, `${dir}/${manifestPath}`);
   // gh answers the runs query with $RUNS and a run's jobs query with $JOBS_<id>, filtered by the step's own --jq
   // expression (real jq).
   fs.writeFileSync(`${dir}/gh`, '#!/bin/bash\n[ -n "${GH_FAIL:-}" ] && exit 1\nurl="$2"\nwhile [ $# -gt 0 ]; do [ "$1" = --jq ] && f="$2"; shift; done\n' +
@@ -699,12 +701,16 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
     for (const REF of ["refs/heads/main", "refs/heads/release/v1", "refs/tags/v1"]) assert.equal(go({ ...branch, REF }), "run=true classes=full", REF);
     assert.equal(go({ EVENT: "merge_group", REF: "refs/heads/gh-readonly-queue/main/pr-1-a" }), "run=true classes=full");
     assert.equal(go({ EVENT: "schedule", REF: "refs/heads/main" }), "run=true classes=full");
+    const ownerClasses = Object.values(JSON.parse(fs.readFileSync(manifestPath)).packages).flatMap((pkg) => pkg.ownerGui ?? []);
+    const summary = fs.readFileSync(`${dir}/summary`, "utf8").split("\n");
+    assert.ok(summary.includes("Owner GUI classes owed before a public release (not run tonight)"));
+    assert.deepEqual(summary.filter((line) => line.startsWith("- ")), ownerClasses.map((name) => "- " + name));
     const runs = (...r) => JSON.stringify({ workflow_runs: r });
     const self = { id: 7, status: "in_progress", conclusion: null };
     const night = (RUNS, jobs = {}) => go({ EVENT: "schedule", REF: "refs/heads/main", GITHUB_RUN_ID: "7", RUNS, ...jobs });
     const jobs = (...j) => JSON.stringify({ jobs: j.map(([name, conclusion]) => ({ name, conclusion })) });
-    const guiPassed = jobs(["gui-scope", "success"], ["native (macos-latest) / native (macos-latest)", "success"]);
-    const guiSkipped = jobs(["gui-scope", "success"], ["native (macos-latest) / native (macos-latest)", "skipped"], ["native-owner-gui (macos-latest)", "skipped"]);
+    const guiPassed = jobs(["gui-scope", "success"], ["native-hosted (macos-15) / native-hosted-gui (macos-15)", "success"]);
+    const guiSkipped = jobs(["gui-scope", "success"], ["native-hosted (macos-15) / native-hosted-gui (macos-15)", "skipped"]);
     assert.equal(night(runs(self)), "run=true classes=full", "only this run at the head");
     const ok5 = { id: 5, status: "completed", conclusion: "success" };
     assert.equal(night(runs(self, ok5), { JOBS_5: guiPassed }), "run=false classes=full", "same main head already passed its GUI leg");
@@ -714,16 +720,14 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
     assert.equal(night(runs(self, a, ok5), { JOBS_5: guiSkipped }), "run=true classes=full", "a skipped-GUI success does not count");
     assert.equal(night(runs(self, ok5)), "run=true classes=full", "unreadable jobs -> run");
     assert.equal(night(runs(self, ok5), { JOBS_5: guiPassed, JOBS_FAIL: "1" }), "run=true classes=full", "jobs query fails -> run");
-    // The hosted pool's GUI leg is the pair native-hosted + native-owner-gui; one of them alone is not a pass.
-    const hosted = ["native-hosted (macos-15) / native-hosted-gui (macos-15)", "success"], owner = ["native-owner-gui (macos-latest) / native-owner-gui (macos-latest)", "success"];
-    assert.equal(night(runs(self, ok5), { JOBS_5: jobs(hosted, owner) }), "run=false classes=full", "hosted pair passed");
-    assert.equal(night(runs(self, ok5), { JOBS_5: jobs(hosted, [owner[0], "failure"]) }), "run=true classes=full", "only half the pair");
+    assert.equal(night(runs(self, ok5), { JOBS_5: jobs(["native (macos-latest) / native (macos-latest)", "success"]) }), "run=true classes=full", "an owner job cannot substitute for hosted");
+    assert.equal(night(runs(self, ok5), { JOBS_5: jobs(["native-hosted (macos-15) / native-hosted-gui (macos-15)", "failure"]) }), "run=true classes=full", "retry a hosted failure");
     assert.equal(night(runs(self, ok5), { JOBS_5: jobs(["native (macos-latest) / native-headless (macos-latest)", "success"]) }), "run=true classes=full", "a non-GUI task is not a GUI pass");
     // An older GUI pass still counts when a newer skipped success sits next to it.
     assert.equal(night(runs(self, ok5, { id: 6, status: "completed", conclusion: "success" }), { JOBS_5: guiSkipped, JOBS_6: guiPassed }), "run=false classes=full");
     assert.equal(night(runs(self, a), { JOBS_4: guiPassed }), "run=false classes=full", "a Linux budget failure does not invalidate a passed GUI leg");
     assert.equal(night(runs(self, a), { JOBS_4: guiSkipped }), "run=true classes=full", "an unsuccessful GUI leg is retried");
-    // glm-866-2: an earlier nightly still queued or running at the same head already holds the GUI Mac for it.
+    // glm-866-2: an earlier nightly still queued or running at the same head already covers the hosted share.
     for (const status of ["queued", "in_progress", "waiting"])
       assert.equal(night(runs(self, { id: 5, status, conclusion: null })), "run=false classes=full", status);
     assert.equal(go({ EVENT: "schedule", REF: "refs/heads/main", GH_FAIL: "1" }), "run=true classes=full", "unreadable -> run");

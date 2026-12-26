@@ -63,7 +63,7 @@ export const TRAIN_LEGS = Object.freeze([
   { workflow: DESKTOP, key: "native-owner-gui", name: /^native-owner-gui \([^)/]*\)(?: \/ [^/]+)?$/, kind: MAC },
   { workflow: DESKTOP, key: "native-headless", name: /^native-headless \([^)/]*\)(?: \/ [^/]+)?$/, kind: MAC },
   // desktop.yml GUI plumbing on Linux runners: selection, the D488 waiter, pool choice, owner deferral and alerts.
-  ...["gui-scope", "gui-defer", "gui-pool", "gui-owner-deferral", "gui-owner-unavailable", "gui-deferral-alert"]
+  ...["gui-scope", "gui-defer", "gui-pool", "gui-owner-deferral", "gui-deferral-alert"]
     .map((key) => ({ workflow: DESKTOP, key, name: new RegExp(`^${key}$`), kind: WAITER })),
   // The live runner inventory for gui-pool (#2430). It calls runner-inventory.yml, whose jobs skip merge groups.
   { workflow: DESKTOP, key: "gui-inventory", name: /^gui-inventory(?: \/ [^/]+)?$/, kind: WAITER },

@@ -322,7 +322,7 @@ test("a job queued longer than the fallback means the pool is saturated or offli
 
 test("native-owner-gui has work only when the selection includes an ownerGui class", () => {
   const manifest = { packages: { a: { ownerGui: ["D41KeychainJourneyTests", "DockAccessibilityFrameTests"] }, b: {} } };
-  assert.equal(ownerGuiNeeded("full", manifest), true, "merge queue, nightly, main: the whole share");
+  assert.equal(ownerGuiNeeded("full", manifest), true, "merge queue, main: the whole share");
   assert.equal(ownerGuiNeeded("none", manifest), false);
   assert.equal(ownerGuiNeeded("SettingsWindowHostTests,S1GalleryTests", manifest), false);
   assert.equal(ownerGuiNeeded("S1GalleryTests,DockAccessibilityFrameTests", manifest), true);
@@ -385,8 +385,10 @@ test("desktop.yml: gui-pool picks the pool, the three GUI jobs follow it, truste
   assert.ok(job_(text, "native-owner-gui").includes("needs.gui-pool.outputs.owner_gui == 'true'"), "no ownerGui class selected: native-owner-gui is skipped, not queued");
   assert.match(job_(text, "native"), /owner_admitted == 'true'/);
   assert.match(job_(text, "native-owner-gui"), /owner_admitted == 'true'/);
-  assert.match(job_(text, "gui-owner-unavailable"), /owner_admitted != 'true'/);
-  assert.match(job_(text, "gui-owner-unavailable"), /exit 1/);
+  assert.equal(job_(text, "gui-owner-unavailable"), "");
+  const guard = parseWorkflowYaml(text).doc.jobs["gui-pool"].steps.at(-1);
+  assert.match(guard.if, /owner_admitted != 'true'/);
+  assert.match(guard.run, /exit 1/);
   assert.match(pool, /GUI_CLASSES: \$\{\{ needs\.gui-scope\.outputs\.classes \}\}/);
 });
 
@@ -435,7 +437,7 @@ test("a deferral is recorded by the job, the gate accepts nothing else", async (
   assert.equal(R.guiLegState([queueScope, covered], { cover, groupSha: "c".repeat(40), runId: 1 }).state, R.SUCCESS, "earlier entry covered by a deferred tail");
 });
 
-test("nightly alert names the PRs deferred since the last green nightly", async () => {
+test("nightly alert names the PRs deferred since the last owner GUI pass", async () => {
   const run = (id, pr, min) => ({ id, event: "merge_group", head_branch: `gh-readonly-queue/main/pr-${pr}-abc`, head_sha: "f".repeat(40), created_at: new Date(now - min * 60000).toISOString() });
   const deferred = new Set([1, 3]);
   const list = await collectDeferrals({ runs: [run(1, 11, 60), run(2, 12, 50), run(3, 13, 600)], jobsOf: async (r) => deferred.has(r.id) ? [{ name: "gui-owner-deferral", conclusion: "success" }] : [{ name: "gui-owner-deferral", conclusion: "skipped" }], sinceMs: now - 120 * 60000 });
@@ -752,12 +754,12 @@ test("a targeted partition migration requires the whole owner leg", async (t) =>
       : { workflow_runs: [{ id: 1 }] } }));
   const env = { LABEL: L, OWNER_VALUE: "owner-mac", OWNER_GUI_ELIGIBLE: "true", OWNER_GUI_RUNNER_MODE: "self-hosted", GUI_CLASSES: "MigratingTests", PARTITION_MANIFEST: manifest, EVENT_NAME: "workflow_dispatch", GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "modelplan/modelplan", OWN_RUN_ID: "99" };
   await main({ ...env, RUNNER_INVENTORY: live(0, 1) });
-  assert.match(fs.readFileSync(output, "utf8"), /^pool=hosted$/m, "#2430: online but busy: gui-owner-unavailable fails the run instead of queueing it");
+  assert.match(fs.readFileSync(output, "utf8"), /^pool=hosted$/m, "#2430: online but busy: gui-pool fails the run instead of queueing it");
   for (const RUNNER_INVENTORY of [undefined, live(0, 0), JSON.stringify({ at: Date.now(), error: "HTTP 401" }), JSON.stringify(inventory(1, 1, Date.now() - 120_000))]) {
     fs.writeFileSync(output, "");
     await main({ ...env, RUNNER_INVENTORY });
     assert.match(fs.readFileSync(output, "utf8"), /^pool=hosted$/m, `#2430: ${RUNNER_INVENTORY} never routes the migration to the owner pool`);
-    assert.match(fs.readFileSync(output, "utf8"), /^partition_aligned=false$/m, "gui-owner-unavailable then fails the run");
+    assert.match(fs.readFileSync(output, "utf8"), /^partition_aligned=false$/m, "gui-pool then fails the run");
   }
   fs.writeFileSync(output, "");
   await main({ ...env, FORCE: "hosted" });
@@ -766,7 +768,7 @@ test("a targeted partition migration requires the whole owner leg", async (t) =>
   assert.match(forced, /^partition_aligned=false$/m);
   const desktop = read(".github/workflows/desktop.yml");
   assert.match(job_(desktop, "native-hosted"), /partition_aligned == 'true'/);
-  assert.match(job_(desktop, "gui-owner-unavailable"), /partition_aligned != 'true'/);
+  assert.match(job_(desktop, "gui-pool"), /partition_aligned != 'true'/);
 });
 
 test("hosted GUI leg disabled in an older manifest: every non-empty selection needs the owner leg, so no GUI class is left unrun (macrevb-1485-6)", () => {
@@ -781,7 +783,7 @@ test("hosted GUI leg disabled in an older manifest: every non-empty selection ne
   assert.equal(hostedGuiDisabled(real), false, "#3053: the repository manifest has no off switch");
 });
 
-test("hosted GUI leg disabled in an older manifest: the owner leg is never deferred to the nightly run (it is the only GUI coverage)", async (t) => {
+test("hosted GUI leg disabled in an older manifest: the owner leg is never deferred (it is the only GUI coverage)", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pool-select-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const output = path.join(dir, "output");
@@ -939,7 +941,7 @@ test("#2459: train native-headless selects idle owner capacity and falls back on
   assert.match(headless, /fallback_attempt: .*needs\.nongui-pool\.result == 'success' && needs\.nongui-pool\.outputs\.pool == 'owner' && needs\.nongui-pool\.outputs\.attempt/);
 });
 
-test("#3053: a hosted-only dispatch asks for no owner GUI Mac, and only a dispatch can be one", async (t) => {
+test("#3053: a hosted-only dispatch asks for no owner GUI Mac, and nightlies independently select hosted", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pool-select-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   t.mock.method(globalThis, "fetch", async () => ({ ok: false, status: 503 }));
@@ -953,5 +955,5 @@ test("#3053: a hosted-only dispatch asks for no owner GUI Mac, and only a dispat
   assert.deepEqual(await run({}), ["hosted", "false", "false", "true"]);
   assert.deepEqual(await run({ RUNNER_INVENTORY: JSON.stringify(gone) }), ["hosted", "false", "false", "true"], "an absent owner Mac is no failure of this run");
   assert.deepEqual(await run({ HOSTED_ONLY: "false" }), ["hosted", "true", "false", "true"]);
-  for (const over of [{ EVENT_NAME: "merge_group" }, { EVENT_NAME: "schedule" }, { FORCE: "owner-mac" }]) assert.equal((await run(over))[1], "true", JSON.stringify(over));
+  for (const over of [{ EVENT_NAME: "merge_group" }, { FORCE: "owner-mac" }]) assert.equal((await run(over))[1], "true", JSON.stringify(over));
 });

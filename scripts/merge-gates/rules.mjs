@@ -1818,11 +1818,12 @@ export const GUI_COVER_MARKER = "D547-v1";
 // retired baselines, until main's rules.mjs carries this exact line, i.e. until this evaluator judges its reports.
 export const VISUAL_DIFF_MARKER = "D489-v1";
 export const GUI_DEFER_JOB = "gui-defer";
-// Owner 2026-12-02 (gui-pool): in the merge queue native-owner-gui may be deferred to the nightly main GUI run when the owner
+// Owner 2026-12-02 (gui-pool): in the merge queue native-owner-gui may be deferred when the owner
 // GUI Macs started no GUI job for 30 minutes. desktop.yml's gui-owner-deferral job (and its recording step) then runs in place
 // of that leg; native-hosted must still be green. The marker lets desktop.yml defer only once main's gate can verify it.
 export const GUI_OWNER_DEFER_MARKER = "D530-v1";
 export const GUI_OWNER_DEFER_JOB = "gui-owner-deferral";
+// Historical step name is part of the gate record.
 export const GUI_OWNER_DEFER_STEP = "Owner GUI leg deferred to the nightly main GUI run";
 export const ownerLegDeferred = (jobs) => jobs.some((j) => j.name === GUI_OWNER_DEFER_JOB && j.conclusion === "success" && (j.steps ?? []).some((s) => s.name === GUI_OWNER_DEFER_STEP && s.conclusion === "success"));
 export const GUI_COVERED_STEP = "GUI covered by a later group";
@@ -1851,7 +1852,7 @@ export function coverGuiState(jobs) {
   if (!Array.isArray(jobs)) return { state: PENDING, why: "covering run's jobs not read" };
   if (!jobs.some((j) => j.name === "gui-scope" && j.conclusion === "success")) return { state: PENDING, why: "covering run has no successful gui-scope job" };
   // A covering run whose owner leg was validly deferred (recorded gui-owner-deferral, hosted half green) covers like the
-  // tail's own leg does: the nightly main GUI run stands in for the owner leg of every group that run covers.
+  // tail's own leg does. Owner evidence remains owed for a public release.
   const ownerSkipped = ownerLegDeferred(jobs);
   const leg = guiPoolState(jobs, { ownerSkipped });
   if (leg.missing) return { state: PENDING, why: "covering run's GUI leg has not run" };
