@@ -2,13 +2,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { createServer, connect } from "node:net";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { watchTestProgress, readerResults, READER_TESTS, ROUTE_CAP, localRouteContracts, GO_TEST_FLAGS, WEBKIT_CAP, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, teProtoDiffMode, withSnapshot, runBodyCheck } from "../preflight.mjs";
+import { runStep, watchTestProgress, readerResults, READER_TESTS, ROUTE_CAP, localRouteContracts, GO_TEST_FLAGS, WEBKIT_CAP, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, teProtoDiffMode, withSnapshot, runBodyCheck } from "../preflight.mjs";
 import { liveStateViolations } from "../test-live-state-lint.mjs";
 import { routeContracts } from "../merge-gates/route-contracts.mjs";
 
@@ -595,7 +595,7 @@ if (a[0] === "test") console.log(JSON.stringify({ Action: "pass", Test: a[a.inde
   git("add", "-A");
   git("commit", "-qm", "base");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
-  const preflight = () => spawnSync(process.execPath, ["scripts/preflight.mjs"], { cwd: dir, env, encoding: "utf8" });
+  const preflight = (overrides = {}) => spawnSync(process.execPath, ["scripts/preflight.mjs"], { cwd: dir, env: { ...env, ...overrides }, encoding: "utf8" });
   return { dir, git, preflight, bin };
 }
 
@@ -668,6 +668,7 @@ test("reader changes verify both files in one quota package run", () => {
     const runs = checks.filter((c) => c.args?.at(-1) === "./internal/quota" && c.args[0] === "test");
     assert.equal(runs.length, 1);
     assert.ok(runs[0].reader && runs[0].args.includes("-json"));
+    assert.equal(runs[0].env.GOFLAGS, "");
   }
   const sources = {
     [READER_TESTS[0]]: "func TestTable(t *testing.T) {}",
@@ -685,6 +686,7 @@ for (const mode of ["incomplete", "timeout", "missing tool"]) {
     const { dir, git, preflight, bin } = routeRepo(t);
     const path = join(dir, "scripts/preflight.mjs");
     if (mode === "incomplete") {
+      writeFileSync(join(dir, "scripts", "passing.test.mjs"), "import test from 'node:test'; test('passes', () => {});");
       writeFileSync(join(dir, "scripts", "probe.test.mjs"), "import test from 'node:test'; test.skip('probe', () => {});");
     }
     // Shorten the existing per-process timeout only in the disposable checkout.
@@ -713,3 +715,126 @@ for (const mode of ["incomplete", "timeout", "missing tool"]) {
     assert.ok(!existsSync(stamp));
   });
 }
+
+test("a malformed registry invalidates the stamp before gate imports", (t) => {
+  const { dir, git, preflight } = routeRepo(t);
+  const stamp = join(dir, ".git", "preflight", git("rev-parse", "HEAD").trim() + ".ok");
+  const first = preflight();
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  assert.ok(existsSync(stamp));
+  writeFileSync(join(dir, "cli/internal/quota/routes.registry.json"), "{");
+  const result = preflight();
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /routes.registry.json/);
+  assert.ok(!existsSync(stamp));
+});
+
+test("a missing jq refuses the stamp even when the capture file has passing tests", (t) => {
+  const { dir, git, preflight, bin } = routeRepo(t);
+  const file = "scripts/tests/design-captures-plan.test.mjs";
+  mkdirSync(dirname(join(dir, file)), { recursive: true });
+  // Exercise the shipped test and its actual integration skips in a disposable checkout.
+  symlinkSync(fileURLToPath(new URL("./design-captures-plan.test.mjs", import.meta.url)), join(dir, file));
+  git("add", file);
+  git("commit", "-qm", "capture checks");
+  const stamp = join(dir, ".git", "preflight", git("rev-parse", "HEAD").trim() + ".ok");
+  writeFileSync(join(bin, "jq"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const result = preflight();
+  assert.notEqual(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /design-captures-plan\.test\.mjs: skipped tests/);
+  assert.match(result.stdout, /# pass [1-9]/);
+  assert.match(result.stdout, /# skipped [1-9]/);
+  assert.ok(!existsSync(stamp));
+});
+
+test("the quota reader step runs nested cases despite an inherited Go skip filter", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "reader-filter-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const quota = join(dir, "cli/internal/quota");
+  mkdirSync(quota, { recursive: true });
+  writeFileSync(join(dir, "cli/go.mod"), "module example.test/fixture\n\ngo 1.20\n");
+  writeFileSync(join(quota, "reader.go"), "package quota\n");
+  writeFileSync(join(quota, READER_TESTS[0]), `package quota
+import "testing"
+func TestTable(t *testing.T) {}
+`);
+  writeFileSync(join(quota, READER_TESTS[1]), `package quota
+import "testing"
+func TestReadAgainKimiKey(t *testing.T) {
+  t.Run("refresh", func(t *testing.T) {})
+}
+`);
+  const checks = selectChecks({ changed: ["cli/internal/quota/reader.go"], goAvailable: true });
+  const step = checks.find((c) => c.reader);
+  const result = await runStep(dir, step, { ...process.env, GOWORK: "off", GOFLAGS: "-skip=^TestReadAgainKimiKey$/.*" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /"Action":"pass".*"Test":"TestReadAgainKimiKey\/refresh"/);
+});
+
+const quotaRenderer = "desktop/cockpit/src/skins/te/quota-home-usage.ts";
+function quotaStep() {
+  const spec = `${B}quota-states.spec.mjs`;
+  const checks = selectChecks({ changed: [quotaRenderer], browserSpecs: { [spec]: "clicks the Usage button" } });
+  assert.deepEqual(webkitArgs(checks), ["browser/quota-states\\.spec\\.mjs$"]);
+  return checks.find((c) => c.name === "webkit spec");
+}
+
+test("a renderer-only change selects the quota state spec and serves the snapshot bundle", async (t) => {
+  const step = quotaStep();
+  const dir = mkdtempSync(join(tmpdir(), "preflight-browser-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const old = join(dir, "old");
+  const official = join(dir, "desktop/cockpit/.tmp/official");
+  for (const root of [old, official]) mkdirSync(root, { recursive: true });
+  writeFileSync(join(old, "index.html"), '<button data-act="page1">Usage</button>');
+  writeFileSync(join(official, "index.html"), '<button disabled data-act="page1">Usage</button>');
+  const cli = join(dir, step.cwd, step.args[0]);
+  mkdirSync(dirname(cli), { recursive: true });
+  writeFileSync(cli, `
+    const { spawn } = require("node:child_process");
+    const server = spawn(process.execPath, [${JSON.stringify(SERVE)}], { stdio: "inherit" });
+    (async () => {
+      try {
+        const url = "http://127.0.0.1:" + process.env.COCKPIT_TEST_PORT;
+        for (let i = 0; i < 100; i++) {
+          const response = await fetch(url).catch(() => null);
+          if (!response) { await new Promise(r => setTimeout(r, 25)); continue; }
+          const text = await response.text();
+          if (text.includes("disabled")) throw Error("Usage button disabled");
+          return;
+        }
+        throw Error("server unavailable");
+      } finally { server.kill(); }
+    })().catch(e => { console.error(e.message); process.exitCode = 1; });
+  `);
+  const result = await runStep(dir, step, { ...process.env, COCKPIT_TEST_ROOT: old });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Usage button disabled/);
+});
+
+test("the Playwright watchdog follows completed tests and kills a stalled group", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "preflight-playwright-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const step = quotaStep();
+  const cli = join(dir, step.cwd, step.args[0]);
+  mkdirSync(dirname(cli), { recursive: true });
+  writeFileSync(cli, `
+    let count = 0;
+    const timer = setInterval(() => {
+      if (count === 5) {
+        if (!process.env.STALL) clearInterval(timer);
+        else console.log("  6 running");
+        return;
+      }
+      console.log("  ✓  " + (++count) + " [behaviour] › fixture (400ms)");
+    }, 400);
+  `);
+  step.timeoutMs = 1800;
+  const pass = await runStep(dir, step);
+  assert.equal(pass.status, 0, pass.stdout + pass.stderr);
+  assert.match(pass.stdout, /✓  5/);
+  const stalled = await runStep(dir, step, { ...process.env, STALL: "1" });
+  assert.equal(stalled.timedOut, true);
+  assert.match(stalled.stdout, /✓  5/);
+  assert.equal(stalled.status, null);
+});

@@ -18,10 +18,14 @@ import { createServer } from "node:net";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { findRouteContracts, replayPassed, routeContracts } from "./merge-gates/route-contracts.mjs";
-import { portTouch, referenceGroups } from "./merge-gates/rules.mjs";
-import { parseVisualChange, visualPathsChanged } from "./merge-gates/visual.mjs";
-import { missingDeclaration } from "./design-captures-plan.mjs";
+// A gate can throw while loading a working-tree registry. Invalidate the old
+// receipt before loading any repository modules, only when invoked as a CLI.
+const cli = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const startup = cli ? prepareRun() : null;
+const { findRouteContracts, replayPassed, routeContracts } = await import("./merge-gates/route-contracts.mjs");
+const { portTouch, referenceGroups } = await import("./merge-gates/rules.mjs");
+const { parseVisualChange, visualPathsChanged } = await import("./merge-gates/visual.mjs");
+const { missingDeclaration } = await import("./design-captures-plan.mjs");
 
 export const STAMP_HEADER = "preflight v1";
 const COCKPIT_UNIT = "desktop/tests/cockpit/unit/";
@@ -70,10 +74,11 @@ export function relatedWebkitSpecs(changed, browserSpecs) {
   // Page state specs exercise the rendered UI through Playwright, without importing its implementation.
   // The quota table covers both the Deck page and its wording, including the five-hour heading.
   const pages = new Set(watched.filter((f) => /^desktop\/cockpit\/src\/(skins\/te\/|strings\/te\/)/.test(f)).map(stem));
+  const quotaPage = [...pages].some((page) => page === "quota" || page.startsWith("quota-"));
   const out = [];
   for (const [spec, text] of Object.entries(browserSpecs)) {
     let score = 0;
-    if (pages.has("quota") && spec === `${BROWSER}quota-states.spec.mjs`) score = 4;
+    if (quotaPage && spec === `${BROWSER}quota-states.spec.mjs`) score = 4;
     else if (changedSet.has(spec)) score = 3;
     else {
       const imports = importedPaths(spec, text).flatMap((p) => [p, ...changed.filter((c) => c.startsWith(`${p}/`))]);
@@ -295,7 +300,7 @@ export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goA
       for (const pkg of tests) {
         const verifyReader = reader && pkg === "./internal/quota";
         const args = ["test", ...GO_TEST_FLAGS, ...(verifyReader ? ["-json"] : []), pkg];
-        checks.push({ name: "go test (changed packages)", kind: "run", cmd: "go", args, cwd: "cli", timeoutMs: GO_STEP_TIMEOUT_MS, perPackage: true, reader: verifyReader });
+        checks.push({ name: "go test (changed packages)", kind: "run", cmd: "go", args, cwd: "cli", timeoutMs: GO_STEP_TIMEOUT_MS, perPackage: true, reader: verifyReader, ...(verifyReader ? { env: { GOFLAGS: "" } } : {}) });
       }
     } else skip("go", "Go files or module metadata changed; Go checks run in CI (go is not on PATH)");
   }
@@ -338,12 +343,15 @@ for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => { sweep
 const STEP_TIMEOUT_MS = 600000;
 
 // TAP results can be split across stdout chunks. Only a complete result extends the watchdog.
-export function watchTestProgress(timer) {
+export function watchTestProgress(timer, playwright = false) {
+  // The list reporter marks a test only on completion. Test starts, arbitrary
+  // output and a stalled browser must not keep the process group alive.
+  const result = playwright ? /^\s*(?:✓|✘|ok|x)\s+\d+\s/ : /^(?:not )?ok \d+ /;
   let pending = "";
   return (chunk) => {
     const lines = (pending + chunk).split("\n");
     pending = lines.pop();
-    if (lines.some((line) => /^(?:not )?ok \d+ /.test(line))) timer.refresh();
+    if (lines.some((line) => result.test(line))) timer.refresh();
   };
 }
 
@@ -358,7 +366,8 @@ export function runGrouped(cmd, args, { cwd, env, timeoutMs = STEP_TIMEOUT_MS } 
     // A batch has no wall-clock budget. The group watchdog still kills a blocked
     // runner that stops reporting results.
     const timer = setTimeout(() => { timedOut = true; killGroup(child.pid); }, timeoutMs);
-    const progress = args[0] === "--test" ? watchTestProgress(timer) : null;
+    const playwright = args.includes("--reporter=list");
+    const progress = args[0] === "--test" || playwright ? watchTestProgress(timer, playwright) : null;
     child.stdout.on("data", (d) => {
       stdout += d;
       progress?.(d);
@@ -414,7 +423,9 @@ export function prFormatReport(body, paths) {
   return { fails, needs };
 }
 
-const git = (args, cwd) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+function git(args, cwd) {
+  return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+}
 
 // Go directories (relative to cli/) present in the tree, and for each the cli packages it imports.
 function goInfo(root) {
@@ -489,13 +500,17 @@ const webkitInstalled = () => {
   return existsSync(dir) && readdirSync(dir).some((d) => /^webkit-\d+$/.test(d));
 };
 
-async function main() {
+function prepareRun() {
   const root = git(["rev-parse", "--show-toplevel"], process.cwd());
   const head = git(["rev-parse", "HEAD"], root);
   const common = resolve(root, git(["rev-parse", "--git-common-dir"], root));
   const stamp = resolve(common, "preflight", `${head}.ok`);
-  // Invalidate before any operation that can throw, time out or be interrupted.
   rmSync(stamp, { force: true });
+  return { root, head, common, stamp };
+}
+
+async function main() {
+  const { root, head, common, stamp } = startup;
   if (git(["status", "--porcelain"], root)) {
     console.error("preflight: refusing to run with uncommitted changes. Commit (or move them out) first; the checks read a commit.");
     return 2;
@@ -509,6 +524,41 @@ async function main() {
   writeFileSync(stamp, `${STAMP_HEADER}\n${result.join("\n")}\n`);
   console.log(`preflight: all ${result.length} check(s) passed; stamp ${stamp}`);
   return 0;
+}
+
+// A single TAP summary cannot distinguish a skipped file from a passing neighbor.
+// Keep the existing process bound, with one independently checked report per file.
+async function runNodeBatch(files, options) {
+  const pending = [...files];
+  const failures = [];
+  async function worker() {
+    while (pending.length) {
+      const file = pending.shift();
+      const result = await runGrouped("node", ["--test", "--test-reporter=tap", file], options);
+      const passed = /^# pass [1-9]\d*$/m.test(result.stdout);
+      const complete = /^# skipped 0$/m.test(result.stdout);
+      if (result.status === 0 && passed && complete) continue;
+      const reason = result.timedOut ? "timed out" : !passed ? "no passing tests reported" : !complete ? "skipped tests" : "failed";
+      failures.push(`${file}: ${reason}\n${result.stdout}\n${result.stderr}`);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(files.length, NODE_TEST_CONCURRENCY) }, worker));
+  return { status: failures.length ? 1 : 0, stdout: failures.join("\n"), stderr: "" };
+}
+
+export async function runStep(snap, check, inherited = process.env) {
+  const env = { ...inherited, ...check.env };
+  const options = { cwd: resolve(snap, check.cwd ?? "."), env, timeoutMs: check.timeoutMs };
+  if (check.args[0] === "--test") return runNodeBatch(check.args.slice(1), options);
+  if (check.name === "webkit spec") {
+    // The server otherwise gives the caller's bundle precedence over the checked commit.
+    env.COCKPIT_TEST_ROOT = resolve(snap, "desktop/cockpit/.tmp/official");
+    env.COCKPIT_TEST_PORT = String(await freePort());
+    env.PLAYWRIGHT_FORCE_TTY = "0";
+    env.FORCE_COLOR = "0";
+    return runGrouped(check.cmd, [...check.args, "--reporter=list"], options);
+  }
+  return runGrouped(check.cmd, check.args, options);
 }
 
 // Historical replays can use the same checks on a detached checkout, without issuing a push stamp.
@@ -574,13 +624,9 @@ export async function runChecks({ root, snap, head, base, bodyFile = null, tePro
       mkdirSync(compiled, { recursive: true });
       for (const dir of ["study", "shared"]) symlinkSync(resolve(snap, c.cwd, dir), resolve(compiled, dir), "dir");
     }
-    const args = c.args[0] === "--test"
-      ? ["--test", "--test-reporter=tap", `--test-concurrency=${NODE_TEST_CONCURRENCY}`, ...c.args.slice(1)] : c.args;
-    const label = `${c.name}: ${[c.cmd, ...args].join(" ")}`;
-    // A timed-out Playwright server can still be shutting down when the next spec starts.
-    const port = c.name === "webkit spec" ? { COCKPIT_TEST_PORT: String(await freePort()) } : {};
+    const label = `${c.name}: ${[c.cmd, ...c.args].join(" ")}`;
     const started = Date.now();
-    const r = await runGrouped(c.cmd, args, { cwd: resolve(snap, c.cwd ?? "."), env: { ...process.env, ...port, ...(c.env ?? {}) }, ...(c.timeoutMs ? { timeoutMs: c.timeoutMs } : {}) });
+    const r = await runStep(snap, c);
     const took = `${Math.round((Date.now() - started) / 1000)}s`;
     if (c.reader && r.status === 0) {
       const sources = {};
@@ -613,11 +659,6 @@ export async function runChecks({ root, snap, head, base, bodyFile = null, tePro
       continue;
     }
     // go test can exit zero without running the named test, so a route contract also needs its pass event.
-    if (args[0] === "--test" && r.status === 0 && !/^# pass [1-9]\d*$/m.test(r.stdout)) {
-      failed++;
-      console.log(`FAIL  ${label}: no passing tests reported`);
-      continue;
-    }
     if (r.status === 0 && (!c.mustPass || replayPassed(r.stdout, c.mustPass))) { console.log(`PASS  ${label} (${took})`); ran.push(label); }
     else if (stepSkip(c, output)) {
       const note = stepSkip(c, output);
@@ -632,7 +673,8 @@ export async function runChecks({ root, snap, head, base, bodyFile = null, tePro
         if (line.startsWith("not ok ")) return lines.slice(index, index + 12);
         return /^\s*\d+\) |^--- FAIL/.test(line) ? [line] : [];
       });
-      console.log([...failures, ...lines.slice(-40)].join("\n"));
+      const incomplete = lines.filter((line) => /: (?:no passing tests reported|skipped tests|timed out)$/.test(line));
+      console.log([...incomplete, ...failures, ...lines.slice(-40)].join("\n"));
     }
   }
   if (failed || skipped.length) {
@@ -642,4 +684,4 @@ export async function runChecks({ root, snap, head, base, bodyFile = null, tePro
   return ran;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exit(await main());
+if (cli) process.exit(await main());
