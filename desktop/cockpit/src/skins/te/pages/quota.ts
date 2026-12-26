@@ -4,7 +4,7 @@ import { cardFacts } from '../../../calendar-data.js';
 import { dayOffset } from '../../../calendar-time.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
-import { teEdgeWords, teExpiryText, teForecastLead, teForecastWindow, teGapSpan, teGlanceConclusion, teGlanceReserveText, teGlanceWords, teHomeQuotaWords, teLongColumn, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teTapeWeekdayWidth, teWindowPeriod, teWindowWord, teWithoutHours, teQuotaNoun } from '../../../strings/te/quota.js';
+import { teEdgeWords, teExpiryText, teForecastLead, teForecastWindow, teGapSpan, teGlanceConclusion, teGlanceReserveText, teGlanceWords, teHomeQuotaWords, teLongColumn, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord, teWithoutHours, teQuotaNoun, teSpelledDuration } from '../../../strings/te/quota.js';
 import { expiredHeading, expiredRows, expiredStatus, expiryLead, glanceCells, glanceConclusion, glanceLabels, glanceRestHTML, glanceRowHTML, glanceSingle, glanceSingleHTML, isTapeEstimate, tapeEventMark } from '../glance.js';
 import { compare } from '../overlays/comparison.js';
 import { consentLocationsHTML, consentPanel, laterConsent } from '../overlays/consent.js';
@@ -44,20 +44,24 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
   const until = window.reset - now - readingOffset(c, now);
   // A window that has reset by the preview's instant has no countdown, whatever time the plate shows.
   const left = window.reset - now - countdownOffset(c, now);
-  const reset = !failedDetail && !keptWindow && until > 0 && left > 0 ? c.since(left / 60_000) : '';
+  const waiting = !failedDetail && !keptWindow && until > 0 && left > 0 ? c.since(left / 60_000) : '';
+  const label = typeof showLabel === 'string' ? showLabel : showLabel ? c.local(window.wire.label) : '';
+  // After the month's prefix the line runs on: no capital, and the short word for a time nobody knows.
+  const monthPrefix = label === teLongColumn[c.appearance.locale].prefix;
+  // The longer units do not fit after that prefix, nor in a billed line that shares its row with another reading.
+  const reset = c.glance || monthPrefix || narrow && window.full && remaining <= 0 ? waiting : teSpelledDuration(waiting);
   const seconds = window.wire.durationSeconds;
   const needle = reset && seconds ? Math.round(percent(until / (seconds * 10)) / 100 * 11) : undefined;
   // Design review #1716 r3 (AUD-07): at the limit but able to run over reads 0%, with "超额按量 · …后恢复" below.
   const overage = window.full && remaining <= 0;
-  const label = typeof showLabel === 'string' ? showLabel : showLabel ? c.local(window.wire.label) : '';
-  // After the month's prefix the line runs on: no capital, and the short word for a time nobody knows.
-  const monthPrefix = label === teLongColumn[c.appearance.locale].prefix;
   const sentence = overage && (reset || failedDetail) ? teOverageReset(c.appearance.locale, reset, narrow) :
     !reset ? '' :
     teResetText(c.appearance.locale, reset, remaining === 0 && !showLabel);
   const description = monthPrefix ? sentence.replace(/^In /, 'in ') : sentence;
   const words = teQuotaWords[c.appearance.locale];
   const unknownWords = monthPrefix ? words.unknownAfterLabel : words.unknownReset;
+  // Beside a window label the longer sentence cuts the label, so that line keeps the shorter words.
+  const besideLabel = monthPrefix ? words.unknownAfterLabel : words.unknownBesideLabel;
   // In a Glance column of 84 to 90 a line that does not fit takes a shorter form, the longest that does (fitGlance).
   const forms = (...texts: string[]) => narrow ? ` data-forms="${html(JSON.stringify(texts))}" title="${html(texts[0]!)}"` : '';
   const joined = (...parts: string[]) => parts.filter(Boolean).join(' · ');
@@ -88,7 +92,7 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
       ${failedDetail ? (overage ? `<small class="te-overage-reset">${html(description)}</small>` : '') :
         keptWindow ? `<small class="te-kept-line"${forms(keptLine, ...narrow ? [readWords()] : [])}>${html(keptLine)}</small>` :
         expiry < Infinity ? `<small>${label ? html(label) + ' · ' : ''}<span>${html(teExpiryText(c.appearance.locale, c.since((lapsesAt(window) - now - countdownOffset(c, now)) / 60_000)))}</span></small>` :
-        unknownReset ? (label && !c.glance ? `<small class="te-label-reset" title="${html(joined(label, unknownWords))}"><span class="te-label-name">${html(label)}</span><span class="te-label-time"> · <span>${unknownWords}</span></span></small>` :
+        unknownReset ? (label && !c.glance ? `<small class="te-label-reset" title="${html(joined(label, besideLabel))}"><span class="te-label-name">${html(label)}</span><span class="te-label-time"> · <span>${besideLabel}</span></span></small>` :
           `<small${forms(joined(label, unknownWords), joined(label, words.unknownAfterLabel), words.unknownAfterLabel)}>${label ? html(label) + ' · ' : ''}<span>${unknownWords}</span></small>`) :
         // #2932: in the Glance the month's mark is never cut; a line without room for it drops "in" / "后".
         c.glance && monthPrefix && description && !overage ? `<small data-forms="${html(JSON.stringify([joined(label, description), joined(label, reset)]))}" title="${
@@ -283,8 +287,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const pageNote = !selected && bank !== c.page ? events.page(bank + 1) : '';
   // Spec section 5: in the preview the time is on the plate, so the event text carries none.
   // #2086: the Deck conclusion line writes the Chinese weekday as one character; row notes and Glance keep two.
-  const weekday = teTapeWeekdayWidth[locale];
-  const when = (week = false) => c.tapeOffset ? '' : tapeEventTime(locale, event!.at, now, week, event!.dateOnly, weekday).text;
+  const when = (week = false) => c.tapeOffset ? '' : tapeEventTime(locale, event!.at, now, week, event!.dateOnly).text;
   // #3050: with one subscription selected no name leads the line, so an English event starts it with a capital.
   // #3192: a forecast opens with what it assumes, so that sentence starts there and keeps its lower case.
   const pace = event?.kind === 'forecast' ? teForecastLead[locale] : '';

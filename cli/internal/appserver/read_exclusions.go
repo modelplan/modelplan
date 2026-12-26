@@ -154,10 +154,10 @@ func (s *RefreshScheduler) exclusions() (map[string]bool, uint64) {
 // withHiddenAccounts lets the reader stop once it knows whose login it reads. The rows cannot tell on
 // a first read, after another sign-in or a new grant, and once a failed reading has aged out.
 func (s *RefreshScheduler) withHiddenAccounts(ctx context.Context, paths quota.Paths) context.Context {
-	if excluded, _ := s.exclusions(); len(excluded) == 0 {
-		return ctx
-	}
-	return quota.WithHiddenAccounts(ctx, paths.Cache, s.hiddenMember)
+	return quota.WithHiddenAccounts(ctx, paths.Cache, func() map[string]bool {
+		excluded, _ := s.exclusions()
+		return excluded
+	})
 }
 
 func (s *RefreshScheduler) hiddenMember(id string) bool {

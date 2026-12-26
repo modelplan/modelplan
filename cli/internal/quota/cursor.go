@@ -131,7 +131,7 @@ func readCursorSessionAt(ctx context.Context, path string, now time.Time) (curso
 		query += "&immutable=1"
 	}
 	u := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: query}
-	if err := readers.CheckLiveAdmission(ctx); err != nil {
+	if err := readers.CheckLiveAdmission(ctx); errors.Is(err, readers.ErrAdmissionWithdrawn) {
 		return session, codeError("consent_required", "Cursor saved-login consent required")
 	}
 	db, err := sql.Open("sqlite", u.String())

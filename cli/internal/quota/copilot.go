@@ -137,11 +137,16 @@ func askCopilotModels(ctx context.Context, bin string) (json.RawMessage, []strin
 	if err != nil {
 		return nil, nil, errors.New("Copilot output unavailable")
 	}
-	if toolcli.Start(cmd) != nil {
+	stop, err := startRuntime(ctx, cmd, in, out)
+	if err != nil {
 		return nil, nil, codeError("runtime_missing", copilotNext("not_detected"))
 	}
-	markReadingDispatched(ctx)
-	defer func() { _ = in.Close(); _ = out.Close(); _ = toolcli.Finish(cmd) }()
+	defer func() {
+		stop()
+		_ = in.Close()
+		_ = out.Close()
+		_ = toolcli.Finish(cmd)
+	}()
 	raw, models, err := copilotRPC(ctx, out, in, true)
 	if err == nil && len(raw) > 0 {
 		// The quota answered: a deadline that expires during the optional models.list stage only costs the
@@ -168,7 +173,7 @@ func copilotRPC(ctx context.Context, out io.Reader, in io.Writer, withModels boo
 	r := bufio.NewReader(io.LimitReader(out, 4*nativeMaxBody))
 	call := func(id int, method string) (json.RawMessage, int, error) {
 		body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": map[string]any{}})
-		if _, err := fmt.Fprintf(in, "Content-Length: %d\r\n\r\n%s", len(body), body); err != nil {
+		if _, err := fmt.Fprintf(runtimeWriter{ctx, in}, "Content-Length: %d\r\n\r\n%s", len(body), body); err != nil {
 			return nil, 0, codeError("rpc_error", "Copilot request failed")
 		}
 		for n := 0; n < 32; n++ {

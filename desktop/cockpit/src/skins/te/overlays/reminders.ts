@@ -123,10 +123,12 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
           words.runOut.replace('{time}', moment(Math.floor(Math.round(now + runOutMinutes * 60_000) / (HOUR / 4)) * (HOUR / 4))) :
           words.remaining.replace('{pct}', remaining < 1 ? '<1' : String(Math.round(remaining))) +
             (resetMinutes === null ? '' : words.restore.replace('{time}', duration(resetMinutes)));
-      // #2988: the name takes 额 unless it says it already or is numbered; a number keeps a space before 约.
-      const noun = teQuotaNoun(locale, words.windows[window[lang]] ?? window[lang]);
-      const gap = remaining > 0 && runOutMinutes !== null && /\d$/.test(noun) ? words.runOutGap : '';
-      sentence = name + ' ' + condition.replace('{window}', noun + gap);
+      // #2988: the name takes 额 unless it says it already or is numbered; a number keeps a space before 约 or 已.
+      // #3192: a forecast names the quota in full (每周额度, never 周额) and opens with what it assumes.
+      const forecasts = remaining > 0 && runOutMinutes !== null;
+      const noun = teQuotaNoun(locale, forecasts && locale === 'zh-CN' ? window[lang] : words.windows[window[lang]] ?? window[lang], forecasts);
+      const gap = (remaining <= 0 || forecasts) && /\d$/.test(noun) ? words.runOutGap : '';
+      sentence = (forecasts ? words.runOutLead : '') + name + ' ' + condition.replace('{window}', noun + gap);
     } else if (name && item.peak && item.at != null) {
       sentence = name + ' ' + (item.at > now ? words.peakSoon.replace('{time}', duration((item.at - now) / 60_000)) : words.peakNow);
       if (item.at > now && item.peak.endsAt !== null) {
