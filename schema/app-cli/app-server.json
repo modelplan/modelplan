@@ -5681,7 +5681,8 @@
         "provider": {
           "enum": [
             "zai",
-            "opencodego"
+            "opencodego",
+            "deepseek"
           ],
           "type": "string"
         },
@@ -5748,7 +5749,8 @@
         "provider": {
           "enum": [
             "zai",
-            "opencodego"
+            "opencodego",
+            "deepseek"
           ],
           "type": "string"
         },
@@ -5800,7 +5802,8 @@
         "provider": {
           "enum": [
             "zai",
-            "opencodego"
+            "opencodego",
+            "deepseek"
           ],
           "type": "string"
         },

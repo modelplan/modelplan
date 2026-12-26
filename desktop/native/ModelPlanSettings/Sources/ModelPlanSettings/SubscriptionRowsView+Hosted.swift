@@ -253,7 +253,7 @@ extension SubscriptionRowsView {
 
     func hostedNotInstalledRow(_ row: SubscriptionRow, look: any SettingsHostedLook) {
         _ = hostedShell(row, look: look, name: hostedLabel(row, text(row.name), look: look), controls: [],
-                        below: hostedBelow(row, look: look, fix: nil, first: nil))
+                        below: hostedBelow(row, look: look, fix: fixButton(row, prefix: "subscriptions."), first: nil))
     }
 }
 

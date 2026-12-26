@@ -686,8 +686,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		now := time.Now()
 		groups := advise.Windows(d, advise.WindowFilter{Provider: *provider, Plan: *planFlag, Model: *modelFlag, Region: *region}, now)
+		refused := publication.CalendarRefusalText(d.CalendarRefusal, c.lang)
 		if c.json {
-			return printJSON(stdout, map[string]any{"schemaVersion": 1, "publicationId": d.PublicationID, "evaluatedAt": now.UTC(), "horizon": d.MultiplierHorizon, "groups": groups})
+			out := map[string]any{"schemaVersion": 1, "publicationId": d.PublicationID, "evaluatedAt": now.UTC(), "horizon": d.MultiplierHorizon, "groups": groups}
+			if refused != "" {
+				out["calendarRefusal"] = map[string]string{"reason": d.CalendarRefusal, "message": refused}
+			}
+			return printJSON(stdout, out)
+		}
+		if refused != "" {
+			fmt.Fprintln(stdout, refused)
 		}
 		style.Windows(stdout, groups)
 	case "lineup", "plan":

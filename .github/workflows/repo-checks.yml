@@ -182,8 +182,8 @@ jobs:
         env:
           MODELPLAN_REQUIRE_YAML: '1'
         run: node scripts/check-source-policy.mjs
-      # #3052: a product pull request may not change the approved target (docs/design-reference.md), and every pull request
-      # belongs to one open issue in an open milestone, with a done-when and no open blocker. Issues change while a head does
+      # #3052: a product pull request may not change the approved target (docs/design-reference.md), and each issue a pull
+      # request names is open, in an open milestone, with a done-when and no open blocker. Issues change while a head does
       # not, so this runs on every pull request event and again on a merge group, for each pull request it adds. The rule is
       # the base branch's; a merge group takes main's. The repository variable ISSUE_CHECK=off switches the issue question off.
       # The step reads the variable as well: a rule that does not load cannot, and no repair of it could pass. A rule that

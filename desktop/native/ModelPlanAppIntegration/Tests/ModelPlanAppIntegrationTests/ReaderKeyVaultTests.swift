@@ -87,10 +87,13 @@ private final class MemoryItems: ReaderKeyItems, @unchecked Sendable {
     func exists(_ account: String) -> Bool { note("exists", account); return lock.withLock { keys[account] != nil } }
 }
 
-/// The engine's side of `readerkey/*` for one provider (zai): a key in its file, or a record that the app has it.
+/// The engine's side of `readerkey/*` for one provider (zai unless a test says another): a key in its file, or a record
+/// that the app has it.
 private actor VaultEngine: EngineClient {
     enum Refusal { case none, refused, noAnswer, movedElsewhere }
-    private let store: EngineStore, journal: Journal
+    private let store: EngineStore, journal: Journal, provider: WireReaderKeyProvider
+    /// The provider each `readerkey/*` request named, in order.
+    private(set) var askedFor: [WireReaderKeyProvider] = []
     nonisolated let live = LiveConsent()
     private(set) var fileKey: String?
     private(set) var inKeychain: Bool
@@ -100,8 +103,8 @@ private actor VaultEngine: EngineClient {
     private var testOutcome = WireReaderKeyOutcome.ok
     private var calls = 0
     private let context = EngineDeliveryContext(sessionID: "synthetic-vault", floor: .init(storeEpoch: "synthetic-vault", generation: 1), revision: 1)
-    init(_ store: EngineStore, _ journal: Journal, fileKey: String? = nil, inKeychain: Bool = false) {
-        self.store = store; self.journal = journal; self.fileKey = fileKey; self.inKeychain = inKeychain
+    init(_ store: EngineStore, _ journal: Journal, provider: WireReaderKeyProvider = .zai, fileKey: String? = nil, inKeychain: Bool = false) {
+        self.store = store; self.journal = journal; self.provider = provider; self.fileKey = fileKey; self.inKeychain = inKeychain
     }
     func refuse(_ value: Refusal) { refusal = value }
     func answerTest(_ value: WireReaderKeyOutcome) { testOutcome = value }
@@ -122,13 +125,14 @@ private actor VaultEngine: EngineClient {
     }
 
     func readerKey(_ method: EngineReaderKeyMethod, _ params: WireReaderKeyParams, timeout: Duration?) async throws -> EngineRequestCompletion {
-        let zai = params.provider == .zai
-        if method != .status, zai { journal.add(method.rawValue) }
+        askedFor.append(params.provider)
+        let own = params.provider == provider
+        if method != .status, own { journal.add(method.rawValue) }
         calls += 1
         let id = WireRequestID.string("vault-\(calls)")
         if method == .handoff {
-            let key = zai && !handed ? fileKey ?? "" : ""
-            if zai { handed = true }
+            let key = own && !handed ? fileKey ?? "" : ""
+            if own { handed = true }
             let value = try WireReaderKeyHandoff(schemaVersion: 1, provider: params.provider, region: .none, key: key)
             await store.consume(.response(requestID: id, .readerKeyHandoff(.init(envelope: try envelope(value), delivery: context))))
             return .init(requestID: id)
@@ -147,9 +151,9 @@ private actor VaultEngine: EngineClient {
             outcome = testOutcome
             if params.key.isEmpty { outcome = try await testSavedKey() }
         }
-        let present = zai && (fileKey != nil || inKeychain)
+        let present = own && (fileKey != nil || inKeychain)
         let value = try WireReaderKeyResult(schemaVersion: 1, provider: params.provider, region: present ? .global : .none, present: present,
-                                            inKeychain: zai && inKeychain, otherKeyFound: false, outcome: outcome)
+                                            inKeychain: own && inKeychain, otherKeyFound: false, outcome: outcome)
         await store.consume(.response(requestID: id, .readerKey(.init(envelope: try envelope(value), delivery: context))))
         return .init(requestID: id)
     }
@@ -194,6 +198,24 @@ private actor VaultEngine: EngineClient {
         let engine = VaultEngine(store, journal, fileKey: fileKey, inKeychain: inKeychain)
         let vault = ReaderKeyVault(items: items, keepsKeys: keepsKeys)
         return .init(backend: .init(client: engine, store: store, vault: vault, allow: { _ in journal.add("allow"); return grant() }), engine: engine, items: items, vault: vault, journal: journal)
+    }
+    /// #3135: a DeepSeek key is saved, and its reading allowed, under DeepSeek's own name and scope.
+    func testSavingADeepSeekKeyNamesDeepSeekAndItsScope() async {
+        let journal = Journal(), store = EngineStore()
+        let items = MemoryItems(journal)
+        let engine = VaultEngine(store, journal, provider: .deepseek)
+        let backend = AppServerReaderKeyBackend(client: engine, store: store, vault: ReaderKeyVault(items: items, keepsKeys: true),
+                                                allow: { scope in journal.add("allow " + scope); return true })
+        let saved = await backend.set(.deepseek, key: keyA, region: nil)
+        let allowed = await backend.allowReading(.deepseek)
+        XCTAssertEqual(saved.outcome, .saved)
+        XCTAssertTrue(saved.status.present)
+        XCTAssertTrue(allowed)
+        let askedFor = await engine.askedFor
+        XCTAssertFalse(askedFor.isEmpty)
+        XCTAssertTrue(askedFor.allSatisfy { $0 == .deepseek }, "\(askedFor)")
+        XCTAssertEqual(items.key("deepseek"), keyA, "the app's Keychain item carries the provider's name")
+        XCTAssertEqual(journal.take().filter { $0.hasPrefix("allow") }, ["allow deepseek.account_usage.api_key"])
     }
     private func operation(_ provider: String = "zai", scope: String = "zai.account_usage.api_key", interactive: Bool = false, seconds: Double = 5,
                            confirm: @escaping @Sendable () async -> Bool = { true }) throws -> EngineCredentialOperation {

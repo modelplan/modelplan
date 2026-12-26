@@ -34,7 +34,13 @@ import ModelPlanWire
         _ = store.attach(self)
     }
     private func key(_ id: WireRequestID) -> String { String(describing: id) }
-    private func wire(_ provider: ReaderKeyProvider) -> WireReaderKeyProvider { provider == .zai ? .zai : .opencodego }
+    private func wire(_ provider: ReaderKeyProvider) -> WireReaderKeyProvider {
+        switch provider {
+        case .zai: return .zai
+        case .opencodego: return .opencodego
+        case .deepseek: return .deepseek
+        }
+    }
     private func wire(_ region: ReaderKeyRegion?) -> WireReaderKeyRegion {
         switch region { case .some(.global): return .global; case .some(.china): return .china; case .none: return WireReaderKeyRegion.none }
     }
@@ -234,7 +240,11 @@ import ModelPlanWire
         await allow(scope(provider))
     }
     private func scope(_ provider: ReaderKeyProvider) -> String {
-        provider == .zai ? "zai.account_usage.api_key" : "opencodego.account_usage.api_key"
+        switch provider {
+        case .zai: return "zai.account_usage.api_key"
+        case .opencodego: return "opencodego.account_usage.api_key"
+        case .deepseek: return "deepseek.account_usage.api_key"
+        }
     }
 
     func acceptedEvent(_ event: EngineClientEvent) {
