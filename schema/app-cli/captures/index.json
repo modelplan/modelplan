@@ -533,6 +533,24 @@
       ]
     },
     {
+      "file": "RowsResetArrival.json",
+      "type": "RowsResetArrival",
+      "optional": [
+        {
+          "field": "arrivedAt",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "subscriptionRef",
+        "state"
+      ]
+    },
+    {
       "file": "RowsResetCardItem.json",
       "type": "RowsResetCardItem",
       "optional": [
@@ -597,6 +615,14 @@
       "file": "RowsResetEvent.json",
       "type": "RowsResetEvent",
       "optional": [
+        {
+          "field": "arrivals",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
         {
           "field": "kind",
           "omission": true,

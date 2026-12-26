@@ -47,7 +47,7 @@ func TestScopedCLIReportsDurableReceiptAfterReadOnlyCleanup(t *testing.T) {
 	overlayFile := filepath.Join(dir, "overlay.json")
 	os.WriteFile(overlayFile, overlay, 0600)
 	binary := filepath.Join(dir, "modelplan")
-	build := exec.Command("go", "build", "-overlay="+overlayFile, "-o", binary, "./cmd/modelplan")
+	build := exec.Command("go", "build", "-buildvcs=false", "-overlay="+overlayFile, "-o", binary, "./cmd/modelplan")
 	build.Dir = filepath.Join(root, "cli")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatal(err, string(out))

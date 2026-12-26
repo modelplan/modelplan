@@ -78,6 +78,10 @@ public struct FirstRunTool: Sendable, Equatable {
     private var rowLastCauses: [String: RowsCode] = [:]
     /// #2991: the engine's local usage state per tool; no entry for a tool whose figures come from the history ledgers.
     private var rowLocalUsage: [String: String] = [:]
+    /// #3344: per tool, why the last press of "Retry" started no read.
+    private var retryNotices: [String: RetryNotice] = [:]
+    /// The time a Retry notice is measured by; injectable, so that tests move it without waiting.
+    public var clock: @MainActor () -> Date = { Date() }
     private var observers: [UUID: @MainActor () -> Void] = [:]
     /// "Try again" on one row that did not answer in time: the host asks the reader to read that tool.
     public var onRetryTool: (@MainActor (String) -> Void)?
@@ -259,13 +263,38 @@ public struct FirstRunTool: Sendable, Equatable {
         rowStates = Dictionary(value.projection.rows.map { ($0.id, $0.state) }, uniquingKeysWith: { first, _ in first })
         rowLastCauses = Dictionary(value.projection.rows.compactMap { row in row.reason.lastCause.map { (row.id, $0) } }, uniquingKeysWith: { first, _ in first })
         rowLocalUsage = Dictionary(value.projection.rows.compactMap { row in row.localUsage.map { (row.id.lowercased(), $0) } }, uniquingKeysWith: { first, _ in first })
+        // A current reading answers the press.
+        retryNotices = retryNotices.filter { rowStates[$0.key] != .fresh }
         changed()
+    }
+    /// #3344: the answer to a press of "Retry" for this tool; nil takes the last one away.
+    public func setRetryNotice(_ notice: RetryNotice?, tool: String) {
+        guard retryNotices[tool] != notice else { return }
+        retryNotices[tool] = notice; changed()
+        guard let notice, let until = notice.until else { return }
+        let wait = max(0, until.timeIntervalSince(clock()))
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(wait + 1))
+            // The engine reads now; a newer press has its own answer.
+            guard let self, self.retryNotices[tool] == notice else { return }
+            self.setRetryNotice(nil, tool: tool)
+        }
+    }
+    /// What the row says under its reason until the time it names has come.
+    public func retryNotice(tool: String) -> RetryNotice? {
+        guard let notice = retryNotices[tool], notice.until.map({ $0 > clock() }) ?? true else { return nil }
+        return notice.promisesRead && isSwitchedOff(tool) ? nil : notice
+    }
+    /// Every quota source of the tool is known and none of them may be read, so the engine drops a read that was planned.
+    private func isSwitchedOff(_ tool: String) -> Bool {
+        let own = facts?.scopes.filter { $0.tool == tool && $0.route != .localLog && $0.route != .localSqlite } ?? []
+        return !own.isEmpty && !own.contains { isAllowed($0.scope) || isOnByDefault($0.scope) }
     }
     public func clearAcceptedPrivateState() {
         lastIntentRequestID = nil; pluginToken = nil; pluginPhase = .idle; expectedPluginTool = nil; completedPluginRequestID = nil; pendingPluginResults = []
         activeRequestToken = nil; inspectionToken = nil; diagnosticsToken = nil; diagnosticsSummary = nil;diagnosticsPresentation=nil; notice = .none
         facts = nil; rowsSummary = nil; claudeRowState = nil; rowConsent = nil; selectedIDs = []; phase = .idle
-        rowCodes = [:]; rowStates = [:]; rowLastCauses = [:]; rowLocalUsage = [:]; changed()
+        rowCodes = [:]; rowStates = [:]; rowLastCauses = [:]; rowLocalUsage = [:]; retryNotices = [:]; changed()
     }
     /// D41: Claude Code's saved-login path, when it is here and usable.
     private var claudeSavedLogin: WireConsentScope? {

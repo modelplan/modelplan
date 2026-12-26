@@ -90,7 +90,9 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         if let frame = framePreview?.hostWindow, frame.isVisible { return frame }
         return (surface as? NativeSettingsWindowSurface)?.controller.window
     }
-    var makeTEWindow: (@MainActor (TEAuxiliaryPanel.Kind) async -> TEAuxiliaryPanel?)?
+    var makeTEWindow: (@MainActor () async -> TEAuxiliaryPanel?)?
+    /// #2976: the window of the one-page first run; a build without the page sets none.
+    var makeFirstRunWindow: (@MainActor () async -> TEAuxiliaryPanel?)?
     var checkTEUpdates: (() -> Void)?
     private var teWindow: TEAuxiliaryPanel?
     private var framePreview: SettingsFramePreview?
@@ -172,8 +174,8 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
 
     /// Makes the page's window ready before the flow checks once more whether it may be shown.
     func prepareFirstRun() async {
-        guard firstRunPanel == nil, scopeConsentEntry != nil, let makeTEWindow else { return }
-        firstRunPanel = await makeTEWindow(.firstRun)
+        guard firstRunPanel == nil, scopeConsentEntry != nil, let makeFirstRunWindow else { return }
+        firstRunPanel = await makeFirstRunWindow()
     }
 
     /// False where this build has no first-run page; the caller then opens the per-tool switches in Settings.
@@ -263,7 +265,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         guard current == request, canPresent() else { return }
         if paneID == "subscriptions", teSubscriptionsAllowed, let entry = scopeConsentEntry, let makeTEWindow {
             let panel: TEAuxiliaryPanel?
-            if let teWindow { panel = teWindow } else { panel = await makeTEWindow(.subscriptions) }
+            if let teWindow { panel = teWindow } else { panel = await makeTEWindow() }
             guard current == request, canPresent() else { return }
             if let panel {
                 teWindow = panel

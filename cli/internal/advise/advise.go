@@ -19,6 +19,8 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/lineup"
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/resetevents"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
 // Event types, most urgent first (Rank).
@@ -62,11 +64,6 @@ const (
 	// the longer window is left and that window would not reset on its own before it.
 	announcedLead    = 24 * time.Hour
 	announcedMinLeft = 20.0
-	// A reset can land before the post that announces it is seen, or a little before the post
-	// itself: a window that began within announcedTrail before the post already had it. A window
-	// with announcedRise points more left than when we advised had it too.
-	announcedTrail = 6 * time.Hour
-	announcedRise  = 10.0
 	// Another model is worth naming when it costs at most betterSaving of the current
 	// configuration. Once told, the status line keeps it for betterShown, and the hint is not
 	// repeated for betterFor: a user still on that model a week later chose it.
@@ -182,6 +179,8 @@ func harnessOf(source string) string {
 	return ""
 }
 
+type arrivals map[*quota.Account]map[string]rows.ResetArrival
+
 // Derive lists the current events, most urgent first. With a State it also arms
 // "switch back" for the windows it advised on and reports those whose reset has passed.
 func Derive(in Input) []Event {
@@ -189,12 +188,17 @@ func Derive(in Input) []Event {
 	var out []Event
 	sources := map[string]bool{}
 	var linked map[string]bool
+	answers := arrivals{}
 	if in.Digest != nil {
 		linked = linkedPlans(in.Report, in.Digest)
 	}
 	for i := range in.Report.Accounts {
 		a := &in.Report.Accounts[i]
 		sources[a.Source] = true
+		if in.Digest != nil {
+			answers[a] = resetevents.Assess(in.Digest.Resets, a, now)
+		}
+		local := answers[a]
 		if harnessOf(a.Source) != "" && !a.ObservedAt.IsZero() && now.Sub(a.ObservedAt) > harnessQuiet {
 			continue
 		}
@@ -213,7 +217,7 @@ func Derive(in Input) []Event {
 		var es []Event
 		// A declared plan a session is linked to is advised through that session.
 		if !(a.Source == "user" && linked[strings.ToLower(a.Plan)]) {
-			es = append(accountEvents(a, in.Digest, now, plan), announcedEvents(a, in.Digest, in.State, now)...)
+			es = append(accountEvents(a, in.Digest, now, plan), announcedEvents(a, in.Digest, local, now)...)
 			es = append(es, paceEvents(a, in.State, now)...)
 		}
 		if in.State != nil {
@@ -233,7 +237,7 @@ func Derive(in Input) []Event {
 		}
 	}
 	if in.State != nil {
-		out = append(out, in.State.switchBack(in.Report, in.Digest, now)...)
+		out = append(out, in.State.switchBack(in.Report, in.Digest, now, answers)...)
 	}
 	if in.Digest != nil {
 		// A spend hint already carries its announcement; do not repeat it as news.
@@ -243,7 +247,7 @@ func Derive(in Input) []Event {
 				covered[e.Public.ID] = true
 			}
 		}
-		for _, e := range publicEvents(in.Digest, sources, in.Report, in.State, now) {
+		for _, e := range publicEvents(in.Digest, sources, answers, now) {
 			if !covered[e.Public.ID] {
 				out = append(out, e)
 			}
@@ -709,7 +713,7 @@ type resetSummary struct {
 // window is armed for the announced time; switching back waits for a reading that shows the
 // window really restarted (State.switchBack). Nothing once the reset has reached this account,
 // whatever the announcement still says: spending ahead would spend the restored allowance.
-func announcedEvents(a *quota.Account, d *digest.Digest, s *State, now time.Time) []Event {
+func announcedEvents(a *quota.Account, d *digest.Digest, local map[string]rows.ResetArrival, now time.Time) []Event {
 	if d == nil || harnessOf(a.Source) == "" || a.Headroom == "conserve" || a.Headroom == "exhausted" {
 		return nil
 	}
@@ -729,8 +733,7 @@ func announcedEvents(a *quota.Account, d *digest.Digest, s *State, now time.Time
 		if err != nil || !t.After(now) || t.Sub(now) > announcedLead || !w.ResetsAt.After(t) {
 			continue
 		}
-		// Only a reading taken after the post can tell whether the reset already came.
-		if landed, known := announcedLanded(a, w, s, r); landed || !known {
+		if local[r.ID].State != resetevents.NotArrived {
 			continue
 		}
 		if best == nil || t.Before(bestAt) {
@@ -766,18 +769,6 @@ func longerWindow(a *quota.Account) *quota.Window {
 	return w
 }
 
-// announcedLanded: whether an announced reset already reached this account. A window that began
-// after the post, or within announcedTrail before it, had it; so did one we advised on that has
-// since restarted or has more left. known is false when the reading predates the post.
-func announcedLanded(a *quota.Account, w *quota.Window, s *State, r resetSummary) (landed, known bool) {
-	p, err := time.Parse(time.RFC3339, r.PublishedAt)
-	if err != nil || w.ObservedAt.Before(p) {
-		return false, false
-	}
-	began := w.ResetsAt.Add(-time.Duration(w.WindowMinutes) * time.Minute)
-	return began.After(p.Add(-announcedTrail)) || s.reachedKey(a, announcedKey(a, w, r.ID)), true
-}
-
 func announcedKey(a *quota.Account, w *quota.Window, id string) string {
 	return strings.Join([]string{AnnouncedSurplus, a.Source, a.Plan, w.Kind, id}, "|")
 }
@@ -785,7 +776,7 @@ func announcedKey(a *quota.Account, w *quota.Window, id string) string {
 // providerSource: whose public resets matter to which local account.
 var providerSource = map[string]string{"openai": "codex"}
 
-func publicEvents(d *digest.Digest, sources map[string]bool, rep quota.Report, s *State, now time.Time) []Event {
+func publicEvents(d *digest.Digest, sources map[string]bool, answers arrivals, now time.Time) []Event {
 	var out []Event
 	for _, raw := range d.Resets {
 		var r resetSummary
@@ -807,7 +798,7 @@ func publicEvents(d *digest.Digest, sources map[string]bool, rep quota.Report, s
 			}
 		}
 		// Nor once the local reading shows it already reached the account: "will reset" would mislead.
-		if r.EventType == "direct_reset_announced" && announcedReached(rep, s, src, r) {
+		if r.EventType == "direct_reset_announced" && allArrived(answers, src, r.ID) {
 			continue
 		}
 		out = append(out, Event{Type: PublicReset, Key: PublicReset + "|" + r.ID, Severity: "info", Source: src,
@@ -816,19 +807,18 @@ func publicEvents(d *digest.Digest, sources map[string]bool, rep quota.Report, s
 	return out
 }
 
-func announcedReached(rep quota.Report, s *State, src string, r resetSummary) bool {
-	for i := range rep.Accounts {
-		a := &rep.Accounts[i]
-		if a.Source != src {
+func allArrived(answers arrivals, source, id string) bool {
+	found := false
+	for account, local := range answers {
+		if account.Source != source {
 			continue
 		}
-		if w := longerWindow(a); w != nil {
-			if landed, _ := announcedLanded(a, w, s, r); landed {
-				return true
-			}
+		if local[id].State != resetevents.Arrived {
+			return false
 		}
+		found = true
 	}
-	return false
+	return found
 }
 
 // rateEvents: a published quota-rate boundary for this declared plan within the next hour. A

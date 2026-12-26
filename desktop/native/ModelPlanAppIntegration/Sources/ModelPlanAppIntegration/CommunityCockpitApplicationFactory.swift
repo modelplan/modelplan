@@ -199,7 +199,7 @@ import ModelPlanTEWindowLayout
         }
         application.firstRunConsentGate = .engine(executable: configuration.executableURL, environment: configuration.allowedEnvironment)
         if owner.usesTE && makeSettingsSurface == nil {
-            application.settingsHost.makeTEWindow = { [weak owner] kind in
+            let window: @MainActor (TEAuxiliaryPanel.Kind) async -> TEAuxiliaryPanel? = { [weak owner] kind in
                 guard let owner else { return nil }
                 owner.prepare()
                 await owner.awaitPreparedBundle()
@@ -211,6 +211,8 @@ import ModelPlanTEWindowLayout
                 SettingsFramePreview.configureTypography()
                 return TEAuxiliaryPanel(bundle: bundle, surface: surface, kind: kind)
             }
+            application.settingsHost.makeTEWindow = { await window(.subscriptions) }
+            application.settingsHost.makeFirstRunWindow = { await window(.firstRun) }
         }
         owner.checkTEUpdates = { [weak application] in application?.updateService?.checkNow() }
         owner.canCheckTEUpdates = { [weak application] in application?.updateService != nil }

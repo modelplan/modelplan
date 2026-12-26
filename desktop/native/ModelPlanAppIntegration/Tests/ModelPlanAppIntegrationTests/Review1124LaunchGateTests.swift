@@ -42,8 +42,16 @@ private actor CountingEngine: EngineClient {
     func grant(_ request: WireConsentGrantParams, userAction: EngineUserAction?, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
     func refresh(_ request: WireRefreshRequestParams, timeout: Duration?) async throws -> EngineRequestCompletion {
         log.append(request.member == nil && request.scopes == nil ? "refresh" : "refresh of one")
+        if let scheduled {
+            let envelope = try WireEnvelope<[WireRefreshScheduled]>(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,
+                                                                    consentGeneration: 1, data: scheduled)
+            await store.consume(.response(requestID: .string("review-refresh"), .refresh(.init(envelope: envelope, delivery: context))))
+        }
         return .init(requestID: .string("review-refresh"))
     }
+    /// What the engine answers to a refresh; nil: no reply reaches the app.
+    private var scheduled: [WireRefreshScheduled]?
+    func answer(_ value: [WireRefreshScheduled]?) { scheduled = value }
     func history(_ request: WireHistoryQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
     func cockpit(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
     func publication(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
@@ -120,6 +128,33 @@ private actor CountingEngine: EngineClient {
         }
     }
 
+    /// #3344: a press of Retry starts a read, or the row says at once why not and when. Both subscription lists use it.
+    func testAPressOfRetryIsNeverWithoutAnAnswer() async throws {
+        let app = try await makeEntry("retry-answer")
+        await app.prepare(); await app.composition.start()
+        let controller = app.scopeConsentEntry.controller, engine = try XCTUnwrap(engine)
+        controller.clock = { ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z")! }
+        let settingsRow = try XCTUnwrap(app.scopeConsentEntry.view.rowActions.retry), managerRow = try XCTUnwrap(controller.onRetryTool)
+        for name in ["settings row", "manager row"] {
+            func press() { if name == "settings row" { settingsRow("kiro") } else { managerRow("kiro") } }
+            await engine.answer([try .init(scope: "kiro.runtime_usage", at: .init("2026-12-02T00:04:00Z"), disabledReason: .cooldown)])
+            press()
+            for _ in 0..<300 where controller.retryNotice(tool: "kiro") == nil { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertTrue(controller.retryNotice(tool: "kiro")?.text.english.hasPrefix("Asked too recently; it will retry on its own at ") == true, name)
+
+            // A read that starts needs no words.
+            await engine.answer([try .init(scope: "kiro.runtime_usage", at: .init("2026-12-02T00:00:00Z"))])
+            press()
+            try await settle()
+            XCTAssertNil(controller.retryNotice(tool: "kiro"), name)
+
+            await engine.answer(nil)
+            press()
+            for _ in 0..<300 where controller.retryNotice(tool: "kiro") == nil { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(controller.retryNotice(tool: "kiro"), RetryNotice.unanswered, name)
+        }
+    }
+
     func testHidingAndShowingReachTheRunningEngine() async throws {
         let app = try await makeEntry("hidden-change")
         await app.prepare(); await app.composition.start()
@@ -146,6 +181,13 @@ private actor CountingEngine: EngineClient {
             try .init(scope: "codex.runtime_usage", at: .init("2026-12-02T00:00:00Z"), disabledReason: .withheld)])
         XCTAssertEqual(result.english, "Skipped (hidden): 1")
         XCTAssertEqual(result.chinese, "已隐藏，跳过 1 项")
+    }
+
+    func testAReadWithUnreadableLimitsIsNotCalledJustRefreshed() throws {
+        let result = EngineDockMenuApplication.refreshResult([
+            try .init(scope: "codex.runtime_usage", at: .init("2026-12-02T00:00:00Z"), disabledReason: .budgetUnknown)])
+        XCTAssertEqual(result.english, "Skipped (read limits unavailable): 1")
+        XCTAssertEqual(result.chinese, "查不到读取限额，跳过 1 项")
     }
 
     func testACompletedProfileLaunchStartsNoEngineWhileTheOSGateIsClosed() async throws {

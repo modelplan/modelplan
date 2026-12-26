@@ -123,7 +123,7 @@ import ModelPlanWire
                     let settings = SettingsApplicationCoordinator(store: store, apply: { _ in })
                     await settings.reload()
                     let host = SettingsWindowHost(application: settings, canPresent: { true }, activate: {}, scopeConsentEntry: entry)
-                    host.makeTEWindow = { kind in TEAuxiliaryPanel(bundle: bundle, surface: surface, kind: kind) }
+                    host.makeFirstRunWindow = { TEAuxiliaryPanel(bundle: bundle, surface: surface, kind: .firstRun) }
                     host.firstRunEngine = { scene.engine }
                     await host.prepareFirstRun()
                     XCTAssertTrue(host.showFirstRun(focus: scene.focus), file)

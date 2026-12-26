@@ -457,6 +457,7 @@ struct StatusNoticePresentation {
             case .offline: why = ("offline", "离线")
             case .policyPending: why = ("waiting for update rules", "等待更新规则")
             case .withheld: why = ("hidden", "已隐藏")
+            case .budgetUnknown: why = ("read limits unavailable", "查不到读取限额")
             case .unknown: why = ("not available", "暂不可用")
             }
             english.append("Skipped (\(why.0)): \(reasons.count)"); chinese.append("\(why.1)，跳过 \(reasons.count) 项")
@@ -1191,7 +1192,7 @@ struct StatusNoticePresentation {
             }
         }
         // D87 slice 6: a row's "Retry" asks the engine for one foreground refresh, the same request as the menu's.
-        scopeConsentEntry.view.rowActions.retry = { [weak self] _ in Task { await self?.composition.refresh() } }
+        scopeConsentEntry.view.rowActions.retry = { [weak self] tool in self?.retryReading(tool) }
         context.loginServiceObserved = true
         context.notificationServiceObserved = true
         context.capabilities.diagnosticsExportAvailable = exportDiagnostics != nil
@@ -1244,7 +1245,7 @@ struct StatusNoticePresentation {
             firstRunFlow?.onSetupClosed = { [weak self] in self?.releasePrewarmOnce(); self?.renderMenu() }
             settingsHost.firstRunEngine = { [weak self] in self?.firstRunEngine ?? .looking }
             settingsHost.onFirstRunRetry = { [weak self] in self?.lifecycleCoordinator?.retryPending() }
-            scopeConsentEntry.controller.onRetryTool = { [weak self] _ in self?.refreshRows() }
+            scopeConsentEntry.controller.onRetryTool = { [weak self] tool in self?.retryReading(tool) }
         }
         updateSystemAccessibility(SettingsWindowController.systemEnvironment())
         await settings.reload()
@@ -2752,6 +2753,20 @@ struct StatusNoticePresentation {
         }
     }
     @objc private func showAbout() { Task { await settingsHost.present(paneID:"about",origin:.userInitiated) } }
+    /// #3344: "Retry" on one tool's row. It starts a read, or the row says at once why not and when the engine asks again.
+    func retryReading(_ tool: String) {
+        if lifecyclePaused || lifecycleEngineStopped { lifecycleCoordinator?.retryPending(); return }
+        let controller = scopeConsentEntry.controller
+        controller.setRetryNotice(nil, tool: tool)
+        Task { [weak self] in
+            await self?.composition.refresh(onResult: { result in
+                switch result {
+                case .success(let reply): controller.setRetryNotice(RetryNotice.reply(reply.scheduled, tool: tool), tool: tool)
+                case .failure: controller.setRetryNotice(RetryNotice.unanswered, tool: tool)
+                }
+            })
+        }
+    }
     @objc func refreshRows() {
         if lifecyclePaused || lifecycleEngineStopped { lifecycleCoordinator?.retryPending(); return }
         Task {
