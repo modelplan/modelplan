@@ -184,3 +184,51 @@ func TestAccountResetArrival(t *testing.T) {
 		})
 	}
 }
+
+func TestExpiredAnnouncementDoesNotClaimALaterRestart(t *testing.T) {
+	now := time.Date(2026, 12, 26, 23, 0, 0, 0, time.UTC)
+	began := now.Add(-30 * time.Minute)
+	reset := began.Add(7 * 24 * time.Hour)
+	account := quota.Account{Source: "codex",
+		Windows: []quota.Window{{Kind: "weekly", WindowMinutes: 10080, ResetMode: "fixed", ObservedAt: now, ResetsAt: &reset, UsedPercent: new(float64)}},
+		ResetReadings: []quota.ResetReading{
+			{Kind: "weekly", Minutes: 10080, At: now.Add(-2 * time.Hour), Reset: now.Add(3 * 24 * time.Hour)},
+			{Kind: "weekly", Minutes: 10080, At: now, Reset: reset},
+		},
+	}
+	post := func(id string, published time.Time, schedule *Schedule) json.RawMessage {
+		data, err := json.Marshal(record{ID: id, Provider: "openai", EventType: "direct_reset_announced", Status: "upstream-announced", PublishedAt: published, Schedule: schedule})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	deadline := func(at time.Time) *Schedule {
+		return &Schedule{Precision: "deadline", From: at, Through: at}
+	}
+	newer := post("new", now.Add(-time.Hour), deadline(now.Add(12*time.Hour)))
+	for _, tc := range []struct {
+		name   string
+		older  json.RawMessage
+		winner string
+	}{
+		{"expired deadline", post("old", now.Add(-72*time.Hour), deadline(now.Add(-48*time.Hour))), "new"},
+		{"expired without time", post("old", now.Add(-72*time.Hour), nil), "new"},
+		{"inside deadline", post("old", now.Add(-48*time.Hour), deadline(now.Add(-24*time.Hour))), "old"},
+		{"inside without time", post("old", now.Add(-48*time.Hour), nil), "old"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Assess([]json.RawMessage{newer, tc.older}, &account, now)
+			for _, id := range []string{"old", "new"} {
+				a := got[id]
+				if id == tc.winner {
+					if a.State != Arrived || a.ArrivedAt == nil || !a.ArrivedAt.Equal(began) {
+						t.Fatalf("%s: %+v", id, a)
+					}
+				} else if a.State != NotArrived || a.ArrivedAt != nil {
+					t.Fatalf("%s: %+v", id, a)
+				}
+			}
+		})
+	}
+}
