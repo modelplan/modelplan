@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/readers"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"net/http"
 	"os"
@@ -319,7 +320,7 @@ func collectCopilot(ctx context.Context, _ *http.Client, cache string, now time.
 		reason := runtimeReadStopReason(ctx, blocked)
 		return codexbarEntry{Status: "error", ErrorCode: reason, ObservedAt: now.UTC(), Error: copilotNext(reason)}
 	}
-	ctx, who := trackCopilotSignIn(ctx)
+	ctx, who := trackCopilotSignIn(readers.WithLiveAdmission(ctx, access.StillValid))
 	e := fetchCopilot(ctx, nil, "local", "", now)
 	account := copilotAccountKey(cache, who)
 	// CLIJIT cancels in-flight reads on revocation. Never republish their result.

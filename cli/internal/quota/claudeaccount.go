@@ -282,7 +282,7 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 		proven = changed && meta.AccountKey != "" && meta.AccountKey == before.AccountKey &&
 			meta.OrganizationKey != "" && meta.OrganizationKey == before.OrganizationKey
 		if !IdentityOff() {
-			ref := assignSubscription(r.Paths.Cache, "claude-oauth", account+"\x00"+org, r.Now)
+			ref := r.Grant.publishSubscription(r.Paths.Cache, "claude-oauth", account+"\x00"+org, r.Now)
 			if ref != "" {
 				binding = &Binding{Ref: ref, Status: "verified", Basis: "claude-oauth", ObservedAt: r.Now.UTC()}
 			}

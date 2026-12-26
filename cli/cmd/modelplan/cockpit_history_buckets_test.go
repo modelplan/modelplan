@@ -9,6 +9,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/history"
+	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 )
 
@@ -70,11 +71,11 @@ func TestCockpitModelRankingCarriesOnlyPublishedModels(t *testing.T) {
 }
 
 // The real ledger path: Groups lists newest first, and an open cycle sits above the closed ones.
-func paceCycles(source, plan, limit string, now time.Time, closed int, newest time.Duration) []history.PaceCycle {
-	out := []history.PaceCycle{{Source: source, Plan: plan, Limit: limit, Kind: "five_hour", ResetsAt: now.Add(time.Hour), FirstObservedAt: now.Add(-time.Hour), LastObservedAt: now, Points: 99}}
+func paceCycles(ref, source, plan, limit string, now time.Time, closed int, newest time.Duration) []history.PaceCycle {
+	out := []history.PaceCycle{{SubscriptionRef: ref, Source: source, Plan: plan, Limit: limit, Kind: "five_hour", ResetsAt: now.Add(time.Hour), FirstObservedAt: now.Add(-time.Hour), LastObservedAt: now, Points: 99}}
 	for i := 0; i < closed; i++ {
 		reset := now.Add(-newest - time.Duration(i)*5*time.Hour)
-		out = append(out, history.PaceCycle{Source: source, Plan: plan, Limit: limit, Kind: "five_hour", ResetsAt: reset, FirstObservedAt: reset.Add(-4 * time.Hour), LastObservedAt: reset.Add(-time.Hour), Points: float64(i + 1),
+		out = append(out, history.PaceCycle{SubscriptionRef: ref, Source: source, Plan: plan, Limit: limit, Kind: "five_hour", ResetsAt: reset, FirstObservedAt: reset.Add(-4 * time.Hour), LastObservedAt: reset.Add(-time.Hour), Points: float64(i + 1),
 			Spent: []history.Share{{Model: "sol", Effort: "high", Points: 1}, {Model: "local-alias", Effort: "custom", Points: 1}}})
 	}
 	return out
@@ -82,7 +83,7 @@ func paceCycles(source, plan, limit string, now time.Time, closed int, newest ti
 
 func TestCockpitCyclesListTheNewestTenClosedOldestFirst(t *testing.T) {
 	ref, now := "0123456789abcdef", time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC)
-	view := history.PaceView{OK: true, Recording: true, Now: now, Ledger: history.PaceLedger{SchemaVersion: 1, Since: now.Add(-1000 * time.Hour), Cycles: paceCycles("codex", "plus", "", now, 12, time.Hour)}}
+	view := history.PaceView{OK: true, Recording: true, Now: now, Ledger: history.PaceLedger{SchemaVersion: 1, Since: now.Add(-1000 * time.Hour), Cycles: paceCycles(ref, "codex", "plus", "", now, 12, time.Hour)}}
 	got := cockpitCycles(view.GroupsShowing(cockpitCycleScan), map[string]string{"codex": ref}, map[string]bool{"codex": true}, map[string][]wire.CockpitAccount{ref: {}}, []digest.Model{{ID: "sol"}})
 	if len(got) != 1 || len(got[0].Cycles) != 10 {
 		t.Fatalf("groups = %+v", got)
@@ -105,7 +106,7 @@ func TestCockpitCyclesListTheNewestTenClosedOldestFirst(t *testing.T) {
 
 func TestCockpitCyclesPickTheMainLimitThenTheCurrentPlan(t *testing.T) {
 	ref, now := "0123456789abcdef", time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC)
-	cycles := append(append(paceCycles("codex", "a-old-plan", "", now, 1, 100*time.Hour), paceCycles("codex", "b-new-plan", "", now, 2, time.Hour)...), paceCycles("codex", "z", "code_review", now, 3, time.Minute)...)
+	cycles := append(append(paceCycles(ref, "codex", "a-old-plan", "", now, 1, 100*time.Hour), paceCycles(ref, "codex", "b-new-plan", "", now, 2, time.Hour)...), paceCycles(ref, "codex", "z", "code_review", now, 3, time.Minute)...)
 	view := history.PaceView{OK: true, Recording: true, Now: now, Ledger: history.PaceLedger{SchemaVersion: 1, Since: now.Add(-1000 * time.Hour), Cycles: cycles}}
 	got := cockpitCycles(view.GroupsShowing(cockpitCycleScan), map[string]string{"codex": ref, "denied": ref}, map[string]bool{"codex": true}, map[string][]wire.CockpitAccount{ref: {}}, nil)
 	if len(got) != 1 || len(got[0].Cycles) != 2 {
@@ -166,5 +167,27 @@ func TestCockpitBucketsKeepThirtyDenseDaysAfterAReload(t *testing.T) {
 	}
 	if len(days) != 30 || len(hours) != len(want) {
 		t.Fatalf("%d days, %d buckets, want 30 and %d", len(days), len(hours), len(want))
+	}
+}
+
+func TestCockpitCyclesExcludePreviousAccount(t *testing.T) {
+	cache := t.TempDir()
+	now := time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC)
+	for i, ref := range []string{"account-a", "account-b"} {
+		at := now.Add(time.Duration(i) * time.Minute)
+		used, reset := 10.0, at.Add(time.Hour)
+		report := quota.Report{Accounts: []quota.Account{{
+			Source: "codex", Plan: "plus", Subscription: &quota.Binding{Ref: ref, Status: "verified"},
+			Windows: []quota.Window{{Kind: "five_hour", UsedPercent: &used, ObservedAt: at, ResetsAt: &reset}},
+		}}}
+		if err := history.Observe(cache, report, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ledger, ok := history.LoadPace(cache)
+	view := history.PaceView{OK: ok, Ledger: ledger, Now: now.Add(2 * time.Hour)}
+	got := cockpitCycles(view.Groups(), map[string]string{"codex": "account-b"}, map[string]bool{"codex": true}, map[string][]wire.CockpitAccount{"account-b": {}}, nil)
+	if len(got) != 1 || len(got[0].Cycles) != 1 || !got[0].Cycles[0].StartedAt.Equal(now.Add(time.Minute)) {
+		t.Fatalf("account B's history: %+v", got)
 	}
 }

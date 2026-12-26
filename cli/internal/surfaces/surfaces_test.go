@@ -411,7 +411,7 @@ func TestConclusionFollowsTheFrozenOrder(t *testing.T) {
 		{"only a wallet is left", "额度都用完了 · 按量可用：DeepSeek API", "最早恢复的是 Cursor：12天22时后", []sub{spent("cursor", month(0, 310*hour)), wallet}},
 		{"nothing usable, back after the range", "Cursor 12月28日 08:30 恢复", "", []sub{spent("cursor", month(0, 310*hour)), spent("codex", week(0, 340*hour))}},
 		{"a first run, no permission given yet", "找到 1 个订阅的登录，读之前先逐个问你", "", []sub{{tool: "codex", consent: rows.ConsentUnset}}},
-		{"one granted, its first read running", "正在读取额度…", "读取服务重启时会自动重试", []sub{{tool: "codex", unread: true}, {tool: "zai", consent: rows.ConsentUnset}}},
+		{"one granted, its first read running", "正在读取额度…", "ModelPlan 会自动重试", []sub{{tool: "codex", unread: true}, {tool: "zai", consent: rows.ConsentUnset}}},
 	} {
 		got := at(project(c.subs...), now).Glance
 		if got.Sentence.ZH != c.zh || got.Note.ZH != c.note {

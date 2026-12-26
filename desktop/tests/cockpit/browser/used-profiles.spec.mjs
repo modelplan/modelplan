@@ -76,7 +76,7 @@ async function checkDeck(page, data, entry, expectations) {
   const values = row.locator('[data-role=quota-value]');
   if (want.state === 'failed') {
     await expect(row).toHaveClass(/\bstale\b/);
-    await expect(status).toHaveText(/^failed /);
+    await expect(status).toHaveText(/^Can't read · /);
   } else if (want.state === 'stale') {
     await expect(row).toHaveClass(/\bstale\b/);
     await expect(status).toHaveText(/ago$|^Last read /);

@@ -114,7 +114,7 @@ func (t *ReadTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, ErrRequestNotAllowed
 	}
 	// The live consent check runs last, immediately before the dispatch it guards.
-	if err := checkLiveAdmission(req.Context()); err != nil {
+	if err := CheckLiveAdmission(req.Context()); err != nil {
 		t.stopped = err
 		return nil, err
 	}

@@ -473,7 +473,7 @@ public enum EngineDeadlineFacts {
                     }
                     if let number { reserve.append(.init(id:"credits",kind:.reserve,label:english ? "Reserve":"储备",value:number+(english ? " credits":" 点数"),detail:reserveDetail(),hint:"credits")) }
                 case "money" where account.kind == .api:
-                    // D544: the balance with the basis it is measured against ("观测基准 ¥60.00 · 剩余 60%"); the
+                    // D544: the balance with the basis it is measured against ("起始余额 ¥60.00 · 剩余 60%"); the
                     // ring shows the same fraction. Balance only, or no denominator yet: just the money.
                     let money = Self.apiMoneyText(credits, balance, english: english)
                     let choice = apiBalanceBasis(member.id)
@@ -489,7 +489,7 @@ public enum EngineDeadlineFacts {
                     if let code = credits.currency, let money = M5CreditsDisplayFormat.currencyText(balance, code: code, english: english) {
                         reserve.append(.init(id:"credits",kind:.reserve,label:english ? "Balance":"余额",value:money,detail:reserveDetail(),hint:"money"))
                     } else {
-                        reserve.append(.init(id:"credits",kind:.reserve,label:english ? "Balance":"余额",value:M5CreditsDisplayFormat.moneyText(balance,english:english),detail:reserveDetail(english ? "Currency not reported":"未报告币种"),hint:"money"))
+                        reserve.append(.init(id:"credits",kind:.reserve,label:english ? "Balance":"余额",value:M5CreditsDisplayFormat.moneyText(balance,english:english),detail:reserveDetail(english ? "Currency not reported":"未说明币种"),hint:"money"))
                     }
                 default:
                     let unit=M5CreditsDisplayFormat.Unit(identifier:credits.unit)
@@ -798,8 +798,8 @@ public enum EngineDeadlineFacts {
               facts.count != nil || facts.earliestExpiresAt != nil else { return nil }
         let title = facts.count.map { "↺\($0)" } ?? "↺"
         var details: [String] = []
-        if facts.state == .partial { details.append(english ? "Reported subset" : "已报告部分") }
-        if facts.truncated { details.append(english ? "Details truncated" : "明细已截断") }
+        if facts.state == .partial { details.append(english ? "Reported subset" : "只含已给出的部分") }
+        if facts.truncated { details.append(english ? "Details truncated" : "明细没有列全") }
         if account.valueState == .retained || row.state != .fresh ||
             (date(row.expiresAt).map { now >= $0 } ?? false) ||
             (date(account.freshUntil).map { now >= $0 } ?? false) {
@@ -894,8 +894,8 @@ public enum EngineDeadlineFacts {
     static func sourceName(_ route: RowsRoute, english: Bool) -> String {
         switch route {
         case .savedLoginApi:return english ? "Saved sign-in":"已有登录"
-        case .runtimeRpc:return english ? "Tool runtime":"工具运行时"
-        case .localLog,.localSqlite:return english ? "Local history":"本地历史"
+        case .runtimeRpc:return english ? "Tool runtime":"工具自带接口"
+        case .localLog,.localSqlite:return english ? "Local history":"本机历史"
         case .apiKeyApi:return english ? "Configured key":"已配置密钥"
         case .browserSession:return english ? "Browser session":"浏览器会话"
         case .statusLine:return english ? "Tool status line":"工具状态栏"
