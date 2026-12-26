@@ -40,6 +40,8 @@ concurrency:
 
 jobs:
   checks:
+    # A train call inherits the push event but keeps train.yml as the caller.
+    if: ${{ (github.event_name != 'push' || vars.MAIN_TRAIN != 'on' || startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -498,8 +500,8 @@ jobs:
       workflow: .github/workflows/repo-checks.yml
       paths: '*'
 
-  # The third-party notices macOS leg evaluates the Swift manifests. Ready PRs run it only when a manifest or
-  # the notices inputs changed; main pushes and manual runs always do.
+  # The train runs the Swift manifest check on its shared Mac. With the train off, the post-merge
+  # report reads this job from the push run.
   notices-macos:
     needs: [checks, mac-tail]
     if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.mac-tail.outputs.mac == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || needs.checks.outputs.notices-mac == 'true') && github.event_name != 'pull_request' && !startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}
