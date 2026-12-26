@@ -338,9 +338,16 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
       return;
     }
     if (page === 1) {
-      if (variant === 'older-session' && readerModel !== provider.model) regression('Antigravity reader model attribution');
-      const key = 'usage:30d:' + ref + (scope === 'all' ? '' : ':' + provider.model);
-      if (!facts.usage.some(([id, tokens]) => id === key && tokens === 9300)) regression('Historic Usage model and tokens');
+      if (variant === 'older-session') {
+        if (readerModel !== provider.model) regression('Antigravity reader model attribution');
+        // #2112: the source has no account binding, even for an older session.
+        const account = 'usage:30d:' + ref;
+        if (facts.usage.some(([id]) => id === account || id.startsWith(account + ':'))) regression('Historic Usage privacy');
+        if (scope === 'all' && !facts.usage.some(([id, tokens]) => id === 'usage:30d:unbound:' + provider.source && tokens === 9300)) regression('Historic Usage unbound tokens');
+      } else {
+        const key = 'usage:30d:' + ref + (scope === 'all' ? '' : ':' + provider.model);
+        if (!facts.usage.some(([id, tokens]) => id === key && tokens === 9300)) regression('Historic Usage model and tokens');
+      }
     }
     if (page === 2) {
       // Neither history belongs to the account: an import has no session identity, and Antigravity's binding policy is none (#2112).

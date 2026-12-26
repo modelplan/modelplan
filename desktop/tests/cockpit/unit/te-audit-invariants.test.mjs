@@ -227,11 +227,24 @@ test('older Antigravity history is expected unassigned in Destination, with no n
   }]);
   // #2151: Where lists only real session records.
   assert.deepEqual(judge({ ...clean(), provider: { ...facts, whereNotice: [] } }, state), []);
-  // Usage and Models still owe the older session.
-  const on = (page, provided) => judge({ ...clean(), provider: provided },
-    { ...state, view: { ...state.view, page } }).map(v => v.detail);
-  assert.deepEqual(on(1, { usage: [] }), ['Historic Usage model and tokens']);
-  assert.deepEqual(on(3, { usedChart: [], keys: [] }), ['Historic Models chart', 'Historic Model keys']);
+  assert.deepEqual(judge({ ...clean(), provider: { usedChart: [], keys: [] } },
+    { ...state, view: { ...state.view, page: 3 } }).map(v => v.detail), ['Historic Models chart', 'Historic Model keys']);
+});
+
+test('#3495: older session Usage belongs under All and must never claim an account', () => {
+  const provider = SCENARIOS['provider-antigravity-ten-days'].provider;
+  const check = (scope, usage, readerModel = provider.model) => judge({ ...clean(), provider: { usage } },
+    ctx({ view: { kind: 'deck', page: 1, range: '30d', scope }, who: who({ withData: { ref: 'member', quota: true } }),
+      expect: { provider, variant: 'older-session', readerModel } })).map(v => v.detail);
+  const unbound = ['usage:30d:unbound:' + provider.source, 9300];
+  const account = 'usage:30d:member';
+  assert.deepEqual(check(0, []), []);
+  assert.deepEqual(check('all', [unbound]), []);
+  assert.deepEqual(check('all', []), ['Historic Usage unbound tokens']);
+  assert.deepEqual(check('all', [[unbound[0], 9299]]), ['Historic Usage unbound tokens']);
+  assert.deepEqual(check('all', [unbound, [account, 9300]]), ['Historic Usage privacy']);
+  assert.deepEqual(check(0, [[account + ':' + provider.model, 9300]]), ['Historic Usage privacy']);
+  assert.deepEqual(check(0, [], 'other'), ['Antigravity reader model attribution']);
 });
 
 // Render the engine-ranked list rather than a hand-built list of display models.
