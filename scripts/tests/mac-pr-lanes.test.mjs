@@ -170,29 +170,60 @@ test("#3163: a read that does not answer is given up after 5 s", async () => {
   assert.match(why, /timeout/i);
 });
 
-// The plan itself, run as the workflow runs it, against an invented GitHub and a repository of one native change.
-async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSettings/Sources/A.swift" }) {
+// The plan itself, run as the workflow runs it, against an invented GitHub and a temporary repository.
+async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSettings/Sources/A.swift", stack }) {
   const dir = mkdtempSync(path.join(tmpdir(), "mac-lane-"));
   const asked = [];
+  let upper, parent, membership;
   const server = createServer((req, res) => {
     const send = (status, body) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     const lane = /^\/repos\/o\/r\/actions\/concurrency_groups\/(.+)$/.exec(req.url)?.[1];
     if (lane) { asked.push(lane); const count = lanes[MAC_PR_LANES.indexOf(lane)]; return count === null ? send(500, {}) : count ? send(200, group(count)) : send(404, {}); }
-    if (req.url === "/repos/o/r/pulls/3037") return send(200, { state: "open", head: { sha, repo: { full_name: "o/r" } }, base: { ref: "main" }, draft: false, body: "", labels: labels.map((name) => ({ name })), changed_files: 1 });
+    if (req.url === "/repos/o/r/pulls/3037") return send(200, upper);
+    if (req.url === "/repos/o/r/stacks?pull_request=3037&per_page=100")
+      return stack.unreadable ? send(403, {}) : send(200, stack.undeclared ? [] : [membership]);
+    if (req.url === "/repos/o/r/pulls?state=open&per_page=100") return send(200, membership?.pull_requests ?? [parent, upper]);
     if (req.url.startsWith("/repos/o/r/actions/workflows/")) return send(200, { workflow_runs: [] });
     send(404, {});
   });
   const git = (...args) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
   const put = (name, text) => { mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); writeFileSync(path.join(dir, name), text); git("add", name); };
-  let sha;
   try {
     git("init", "-q");
     put("desktop/native/tools/ci/design-capture-registry.json", readFileSync(new URL("../../desktop/native/tools/ci/design-capture-registry.json", import.meta.url), "utf8"));
     git("commit", "-qm", "base");
     git("update-ref", "refs/remotes/origin/main", "HEAD");
+    const repo = { full_name: "o/r" };
+    const main = { ref: "main", sha: git("rev-parse", "HEAD"), repo };
+    const pull = (number, ref, base) => ({
+      number, state: "open", merged_at: null, draft: false, body: "", labels: [], changed_files: 1,
+      head: { ref, sha: git("rev-parse", "HEAD"), repo }, base,
+    });
+    if (stack) {
+      put("desktop/native/ModelPlanSettings/Sources/Parent.swift", "// parent\n");
+      git("commit", "-qm", "parent");
+      parent = pull(3036, "parent", main);
+      if (stack.diverged) git("checkout", "-q", "--detach", main.sha);
+    }
     put(file, "// head\n");
     git("commit", "-qm", "head");
-    sha = git("rev-parse", "HEAD");
+    upper = pull(3037, "upper", parent?.head ?? main);
+    upper.labels = labels.map((name) => ({ name }));
+    const sha = upper.head.sha;
+    if (stack && !stack.undeclared) {
+      parent.stack = upper.stack = { number: 1 };
+      membership = { id: 10, number: 1, open: true, base: main, pull_requests: [parent, upper] };
+      if (stack.missing) {
+        parent.head.sha = "f".repeat(40);
+      }
+      if (stack.deep) {
+        const bottom = { ...parent, number: 3035, head: { ref: "bottom", sha: main.sha, repo } };
+        parent.base = bottom.head;
+        membership.pull_requests.unshift(bottom);
+      }
+      if (stack.stale) upper.base = { ...parent.head, sha: main.sha };
+      if (stack.outside) parent.base = membership.base = { ...main, ref: "other" };
+    }
     await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
     const output = path.join(dir, "output"), summary = path.join(dir, "summary");
     const env = { PATH: process.env.PATH, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GITHUB_REPOSITORY: "o/r", GITHUB_TOKEN: "t",
@@ -204,6 +235,32 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+test("#3393: only the upper layer's changes decide whether the plan asks for a Mac", async () => {
+  const options = { stack: {}, lanes: [0, 0, 0, 0] };
+  const docs = await runPlan({ ...options, file: "docs/a.md" });
+  assert.match(docs.output, /^mac=false$/m);
+  assert.deepEqual(docs.asked, []);
+  const native = await runPlan(options);
+  assert.match(native.output, /^mac=true$/m);
+});
+
+test("#3393: an unproven base stops the plan even for documentation", async () => {
+  for (const [reason, expected] of [
+    ["undeclared", /base is open PR #3036/],
+    ["unreadable", /stack membership could not be established/],
+    ["stale", /immediate base disagrees/],
+    ["outside", /native stack must target main/],
+    ["deep", /native stack exceeds 2 open layers/],
+    ["missing", /cannot prove this head contains current parent #3036/],
+    ["diverged", /cannot prove this head contains current parent #3036/],
+  ]) {
+    await assert.rejects(runPlan({ file: "docs/a.md", stack: { [reason]: true } }), (error) => {
+      assert.match(error.stdout, expected, reason);
+      return true;
+    });
+  }
+});
 
 test("#3163: the plan gives out the lane it read, and does not fail when it cannot read one", async () => {
   const free = await runPlan({ lanes: [1, 1, 0, 2] });

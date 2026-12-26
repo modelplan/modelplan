@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { CAPTURES_DONE_STEP, CAPTURES_TRIED_STEP, decide, doneBy, refusal, reused } from "../mac-compile/pr.mjs";
+import { CAPTURES_DONE_STEP, CAPTURES_TRIED_STEP, comparisonBase, decide, doneBy, reused } from "../mac-compile/pr.mjs";
 import * as R from "../merge-gates/rules.mjs";
 
 const conf = R.parseDesignConf(readFileSync(new URL("../merge-gates/design-paths.conf", import.meta.url), "utf8"));
@@ -137,12 +137,23 @@ test("point 7: one head, one Mac job, whichever of its two events came first", a
   assert.ok(workflow.includes(`- name: ${CAPTURES_TRIED_STEP}\n`), "the planner knows the step by this name");
 });
 
+test("#3393: stack membership cannot admit a closed, foreign or superseded pull request", async () => {
+  const at = { repo: REPO, number: 7, sha: H };
+  const pr = { state: "open", base: { ref: "parent" }, head: { sha: H, repo: { full_name: REPO } } };
+  await assert.rejects(comparisonBase({ ...pr, state: "closed" }, at), /not an open pull request/);
+  await assert.rejects(comparisonBase({ ...pr, head: { sha: H, repo: { full_name: "other/repo" } } }, at), /not an open pull request/);
+  await assert.rejects(comparisonBase(pr, { ...at, sha: OLD }), /superseded/);
+});
+
 test("B1: a head refused for its base is planned by a re-run after the retarget", async () => {
   const at = { repo: REPO, number: 7, sha: H };
-  const pull = (ref) => ({ state: "open", draft: false, labels: [], body: "", base: { ref }, head: { sha: H, repo: { full_name: REPO } } });
+  const repo = { full_name: REPO };
+  const pull = (ref) => ({ number: 7, state: "open", draft: false, labels: [], body: "",
+    base: { ref, sha: OLD, repo }, head: { ref: "upper", sha: H, repo } });
   const sentence = "base is not main: retarget it to main, then re-run this run";
-  assert.equal(refusal(pull("feature/below"), at), `PR #7: ${sentence}`);
-  assert.equal(refusal(pull("main"), at), null);
+  const pages = async (path) => ({ complete: true, items: path.startsWith("/stacks") ? [] : [pull("feature/below")] });
+  await assert.rejects(comparisonBase(pull("feature/below"), { ...at, gh: { pages } }),
+    /base is outside main/);
   const says = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
   assert.ok(says("../../docs/mac-ci.md").includes(sentence));
   // In the gate's status "this run" would not be the mac pr run, so the stack check names it.

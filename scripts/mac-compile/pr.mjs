@@ -11,11 +11,12 @@
 //
 // Whether a head needs the Mac is needsMac (merge-gates/rules.mjs), the merge gate's own answer. A draft gets the job by itself
 // only with the label "pictures" and a native change or a declared capture; a dispatch on the branch gets it for any such head.
-import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { declares, missingDeclaration, visualChange } from "../design-captures-plan.mjs";
+import { git as runGit, isAncestor } from "../merge-gates/git.mjs";
 import { client } from "../merge-gates/github.mjs";
+import { readStackMembership } from "../merge-gates/native-stacks.mjs";
 import { MAC_PR_WORKFLOW, macAffected, macBuildJob, macPrRunsOf, needsMac } from "../merge-gates/rules.mjs";
 import { forHosted, HOSTED_NEVER_RUN, LIMITED_PACKAGE, NEVER_RUN, plan, ROOT, toTsv, withTestTargets } from "./plan.mjs";
 
@@ -100,12 +101,26 @@ export async function reused(gh, repo, number, sha, runId, captures, event, atte
   return doneBy(gh, repo, number, sha, runId, captures, rerun);
 }
 
-// Why this run may not build the pull request at all, or null. A base change fires no event here, so the text names the way.
-export function refusal(pr, { repo, number, sha }) {
-  if (pr.state !== "open" || pr.head.repo?.full_name !== repo) return `PR #${number} is not an open pull request from a branch of ${repo}`;
-  if (pr.base.ref !== "main") return `PR #${number}: base is not main: retarget it to main, then re-run this run`;
-  if (pr.head.sha !== sha) return `superseded, nothing built: PR #${number} is at ${pr.head.sha}, this run is for ${sha}`;
-  return null;
+const git = (...args) => runGit(".", args);
+
+// A base change fires no event here, so the refusal names the way to retry.
+export async function comparisonBase(pr, { gh, repo, number, sha }) {
+  if (pr.state !== "open" || pr.head.repo?.full_name !== repo)
+    throw new Error(`PR #${number} is not an open pull request from a branch of ${repo}`);
+  if (pr.head.sha !== sha)
+    throw new Error(`superseded, nothing built: PR #${number} is at ${pr.head.sha}, this run is for ${sha}`);
+  if (pr.base.ref === "main") return git("merge-base", "origin/main", sha).trim();
+
+  const membership = await readStackMembership({ gh, repo, pr });
+  const [parent, upper] = membership.stack?.members ?? [];
+  if (membership.state !== "success" || upper?.number !== Number(number) || parent.sha !== pr.base.sha) {
+    throw new Error(`PR #${number}: ${membership.why ?? "base is not main: retarget it to main, then re-run this run"}`);
+  }
+
+  // Membership proves the live base, but only Git can show that this head contains it.
+  if (!isAncestor(".", parent.sha, sha))
+    throw new Error(`PR #${number}: cannot prove this head contains current parent #${parent.number}; update the stack`);
+  return parent.sha;
 }
 
 // The earlier run of this workflow that already did this job for this pull request at this head, or null.
@@ -144,12 +159,8 @@ async function main() {
     throw new Error(`start this on the pull request's branch: the dispatched ref is at ${RUN_SHA}, not at ${SHA}`);
   const gh = client({ repo, token, api });
   const pr = await gh.get(`/pulls/${PR}`);
-  const refused = refusal(pr, { repo, number: PR, sha: SHA });
-  if (refused) throw new Error(refused);
-
-  const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 << 20 });
+  const base = await comparisonBase(pr, { gh, repo, number: PR, sha: SHA });
   const list = (...args) => git(...args).split("\0").filter(Boolean);
-  const base = git("merge-base", "origin/main", SHA).trim();
   const paths = list("diff", "--no-renames", "--name-only", "-z", base, SHA);
   const registry = JSON.parse(readFileSync(REGISTRY, "utf8"));
   let { mac, captures, why } = decide({ pr, paths, registry, event: EVENT });
