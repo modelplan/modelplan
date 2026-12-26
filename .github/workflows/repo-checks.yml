@@ -208,14 +208,6 @@ jobs:
             exit 0
           fi
           node "$RUNNER_TEMP/approved-target.mjs"
-      - name: Provider literal inventory and shrink-only baseline
-        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
-        env:
-          # PR merge commits and historical train dispatches use their own first parent.
-          PROVIDER_LITERAL_BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event_name == 'push' && github.event.before || 'HEAD^1' }}
-        run: |
-          git rev-parse --verify "$PROVIDER_LITERAL_BASE^{commit}" >/dev/null
-          node desktop/tests/cockpit/unit/provider-literal-baseline.test.mjs --check-inventory
       - name: "source-policy: i18n pairs (D18)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node scripts/check-i18n-pairs.mjs && node --test scripts/tests/i18n-pairs.test.mjs
@@ -386,6 +378,10 @@ jobs:
       - name: "source-policy: cockpit unit tests (#2933)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         timeout-minutes: 10
+        env:
+          # PR merge commits and historical train dispatches use their own first parent.
+          PROVIDER_LITERAL_BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event_name == 'push' && github.event.before || 'HEAD^1' }}
+          PROVIDER_LITERAL_CHECK_INVENTORY: '1'
         run: npm ci --ignore-scripts --no-audit --no-fund --prefix desktop/cockpit && npm test --prefix desktop/cockpit
       - name: "source-policy: reader tests"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
