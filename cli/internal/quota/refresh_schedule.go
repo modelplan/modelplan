@@ -52,8 +52,12 @@ func PlanScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 	return plan, err
 }
 
-// signedInAgain: Codex, or a managed reader, saw a new sign-in or grant since its last failure.
+// signedInAgain reports a new sign-in or grant since the last failure.
 func signedInAgain(p Paths, tool string) bool {
+	if tool == zaiVendor {
+		_, moved := zcodeGenerationRetryAt(p)
+		return moved || zcodeRepeatedSignIn(p)
+	}
 	if tool == toolid.Codex {
 		return codexSignedInAgain(p.Cache, CodexHome())
 	}
@@ -256,7 +260,14 @@ func (d readDeadlines) next(manual bool) time.Time {
 
 // endsWait: something happened after the attempt at last that makes its wait pointless.
 func (p Paths) endsWait(last time.Time, code string, signInChanged bool) bool {
-	return !last.IsZero() && (signInChanged || (code == "network" || code == "timeout") && p.NetworkReturnedAt.After(last))
+	if last.IsZero() {
+		return false
+	}
+	if signInChanged {
+		return true
+	}
+	// A system return or a successful network answer must follow this attempt.
+	return (code == "network" || code == "timeout") && p.NetworkReturnedAt.After(last)
 }
 
 // readAgain applies the rule to a reader that would otherwise wait until next.

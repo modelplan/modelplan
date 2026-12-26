@@ -18,6 +18,7 @@ const swiftPath = join(root, "clients/swift/ModelPlanEngineClient/Sources/ModelP
 const NOT_DECLARED = new Map([
   ["refreshDecisionsV1", "opt-in refresh decisions payload; no app surface consumes it yet"],
   ["forecastProducerV1", "server-side fact read by the app through supportsCapability; not a client opt-in"],
+  ["resetArrivalsV1", "The engine publishes account arrivals in the first part of #3395. The Swift client will declare this capability when the app reads arrivals in the follow-up."],
   ["resetEventFallbackV1", "staged engine-only producer (D559, modelplan #1484): the app renders no aihot-fallback event until its UI follow-up declares it; undeclared clients never receive one"],
 ]);
 

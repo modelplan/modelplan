@@ -316,3 +316,28 @@ func TestObserverNeverCommitsAnEarlierBindingUnderALaterGrant(t *testing.T) {
 		t.Fatal("no performance ledger")
 	}
 }
+
+func TestCodexDiscoveryAfterAccountSwitch(t *testing.T) {
+	h := newObserverHome(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	h.accountCaches("account-a", "", now.Add(-time.Hour))
+	h.write(speed.PerfPath(h.st.Dir), fmt.Sprintf(`{"schemaVersion":1,"since":%q,"rows":[]}`, now.Add(-time.Hour).Format(time.RFC3339Nano)), now.Add(-time.Hour))
+	turn := now.Add(-2*time.Minute)
+	h.write(filepath.Join(h.codex, "sessions", now.Format("2006/01/02"), "rollout-synthetic.jsonl"),
+		fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"task_started"}}
+{"timestamp":%q,"type":"turn_context","payload":{"model":"synthetic-model"}}
+{"timestamp":%q,"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"output_tokens":600}}}}
+{"timestamp":%q,"type":"event_msg","payload":{"type":"task_complete","duration_ms":30000}}
+`, turn.Format(time.RFC3339), turn.Format(time.RFC3339), turn.Add(12*time.Second).Format(time.RFC3339), turn.Add(30*time.Second).Format(time.RFC3339)), turn.Add(30*time.Second))
+	switched := now.Add(-time.Minute)
+	h.write(filepath.Join(h.st.Dir, "observed", "codex-account.json"),
+		fmt.Sprintf(`{"schemaVersion":1,"status":"ok","subscriptionRef":"account-b","observedAt":%q,"loginChangedAt":%q}`, switched.Format(time.RFC3339), switched.Format(time.RFC3339)), switched)
+	observeForAppIn(h.st, &logindex.Inventory{})(now)
+	ledger, ok := speed.LoadPerf(h.st.Dir)
+	if !ok || len(ledger.Sessions) != 1 {
+		t.Fatal("expected the discovered session")
+	}
+	if s := ledger.Sessions[0]; s.SubscriptionRef != "" || s.SessionBindingReason() != speed.BeforeCutoff {
+		t.Fatalf("session finished before the switch was filed under %q with reason %q", s.SubscriptionRef, s.SessionBindingReason())
+	}
+}

@@ -68,6 +68,33 @@ func (h quotaHookTest) reading(source string, observed time.Time, windows ...quo
 	}
 }
 
+// comparedReading writes a weekly reading and, for Codex, an earlier one of the same period: the
+// engine says an announced reset has not reached the account only after such a comparison.
+func (h quotaHookTest) comparedReading(source string, observed time.Time, w quota.Window) {
+	h.t.Helper()
+	w.WindowMinutes = 7 * 24 * 60
+	h.reading(source, observed, w)
+	if source != "codex" {
+		return
+	}
+	p := filepath.Join(h.st.Dir, "observed", "codex-account.json")
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	var data map[string]any
+	if err := json.Unmarshal(raw, &data); err != nil {
+		h.t.Fatal(err)
+	}
+	earlier := quota.ResetReading{Kind: w.Kind, Minutes: w.WindowMinutes, At: observed.Add(-12 * time.Hour), Reset: *w.ResetsAt}
+	latest := earlier
+	latest.At = observed
+	data["resetReadings"] = []quota.ResetReading{earlier, latest}
+	if err := os.WriteFile(p, publicationJSON(h.t, data), 0600); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
 func (h quotaHookTest) prompt(thread string, now time.Time) string {
 	h.t.Helper()
 	var out bytes.Buffer
@@ -604,7 +631,7 @@ func TestHookAgentSurplusAnnouncement(t *testing.T) {
 					h := newQuotaHookTest(t, harness, lang)
 					h.publish(`"resets":[]`, `"resets":`+string(announcement))
 					// The announcement cannot override a real day-one pace warning.
-					h.reading(harness, now, hookWindow("weekly", 60, reset))
+					h.comparedReading(harness, now, hookWindow("weekly", 60, reset))
 					short := quotaLine(lang,
 						"Weekly quota: 40% used, day 1 of 7 begun (even share 14%); at the average pace so far it runs out in about 36 hours (resets in 6 days).",
 						"每周额度：已用 40%，已进入第 1 天（共 7 天，均匀份额 14%）；按目前的平均速度，约 36 小时后用完（6 天后重置）。")
@@ -615,13 +642,23 @@ func TestHookAgentSurplusAnnouncement(t *testing.T) {
 						t.Fatalf("after warning: %q", got)
 					}
 				})
+				t.Run("one reading", func(t *testing.T) {
+					h := newQuotaHookTest(t, harness, lang)
+					h.publish(`"resets":[]`, `"resets":`+string(announcement))
+					w := hookWindow("weekly", 86, reset)
+					w.WindowMinutes = 7 * 24 * 60
+					h.reading(harness, now, w)
+					if got := h.prompt("one", now); strings.Contains(got, "public announcement") || strings.Contains(got, "公开公告") {
+						t.Fatalf("announcement without a comparison: %q", got)
+					}
+				})
 				h := newQuotaHookTest(t, harness, lang)
 				h.publish(`"resets":[]`, `"resets":`+string(announcement))
 				d, _, err := publication.Load(h.st)
 				if err != nil || len(d.Resets) != 1 {
 					t.Fatalf("cached announcement: %v", err)
 				}
-				h.reading(harness, now, hookWindow("weekly", 86, reset))
+				h.comparedReading(harness, now, hookWindow("weekly", 86, reset))
 				got := h.prompt("thread", now)
 				if harness == "claude-code" {
 					if strings.Contains(got, "public announcement") || strings.Contains(got, "公开公告") {

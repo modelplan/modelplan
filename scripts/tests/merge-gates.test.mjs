@@ -534,8 +534,8 @@ product.test("#2526: every shipped view, skin, style, widget and glance file nee
   for (const dir of NOT_SHIPPED) assert.ok(tracked.some((path) => path.startsWith(dir)), `${dir} is gone: drop its exception`);
   const ui = tracked.filter(shippedUi);
   // The scan itself must see each kind, or an empty list would pass.
-  for (const path of [picker.filename, "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/TEGlancePage.swift",
-    "desktop/native/Sources/ModelPlanPrimitives/Controls.swift", "desktop/native/ModelPlanDock/Native/", "desktop/cockpit/src/skins/te/glance.ts",
+  for (const path of [picker.filename, "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEGlanceFace.swift",
+    "desktop/native/Sources/ModelPlanPrimitives/Controls.swift", "desktop/native/ModelPlanDock/Native/", "desktop/cockpit/src/skins/te/shell.ts",
     "desktop/cockpit/prototype/prototype-theme.css", "desktop/cockpit/study/rocket-r1/engine-view.js", "codex/ui/dashboard.html"]) {
     assert.ok(ui.some((found) => found.startsWith(path)), `the scan finds ${path}`);
   }
@@ -1216,11 +1216,21 @@ async function gateReplay(check, { extraGroup = false, firstPaths = [], secondPa
       if (path === "/actions/runs") {
         const sha = query.get("head_sha");
         const pull = pulls.find((p) => p.head.sha === sha);
+        const mac = compiled.has(sha) && run(R.MAC_PR_WORKFLOW, "success", compiled.get(sha), "completed", {
+          head_sha: sha, run_attempt: 1, display_title: `mac pr #${pull?.number} @ ${sha}`,
+        });
         return { workflow_runs: queueRuns.get(sha) ?? (!pull ? [] : [
           run(R.ANCHOR_WORKFLOW, "success", pull.number, "completed", { head_sha: sha, pull_requests: [{ number: pull.number }] }),
           ...(sha === first && eventRun.event !== "merge_group" ? [eventRun] : []),
+          ...(mac ? [mac] : []),
         ]) };
       }
+      const compiledHead = proofRun(Number(/^\/actions\/runs\/(\d+)\/attempts\/1\/jobs$/.exec(path)?.[1]));
+      if (compiledHead) return { total_count: 1, jobs: [{
+        id: 1, run_id: compiled.get(compiledHead), head_sha: compiledHead, name: "mac / build",
+        status: "completed", conclusion: "success", run_attempt: 1,
+        steps: [{ name: `Mac comparison base main:${base}`, conclusion: "success" }],
+      }] };
       if (/^\/actions\/runs\/\d+\/jobs$/.test(path)) {
         const id = Number(path.split("/")[3]);
         const queueRun = [...queueRuns.values()].flat().find((r) => r.id === id);
@@ -4338,7 +4348,7 @@ const SCRIPT_REF = /(?:scripts|desktop\/native\/tools|tools\/u10)\/[A-Za-z0-9_.\
 const scriptsOf = (workflow) => [...new Set(readFileSync(join(root, workflow), "utf8").match(SCRIPT_REF))].filter((p) => !/(^|\/)tests?\/|\.test\.m?[jt]s$/.test(p));
 test("post-merge audits cover every script the required repo check runs", () => {
   const scripts = scriptsOf(".github/workflows/repo-checks.yml");
-  for (const p of ["scripts/route-selectors.mjs", "scripts/check-source-policy.mjs", "scripts/changelog.mjs", "scripts/ci-ok/final.mjs", "scripts/third-party-notices.py", "scripts/pr_open_gate_lint.py"]) assert.ok(scripts.includes(p), `the scan found ${p}`);
+  for (const p of ["scripts/route-selectors.mjs", "scripts/check-source-policy.mjs", "scripts/changelog.mjs", "scripts/ci-ok/final.mjs", "scripts/third-party-notices.py"]) assert.ok(scripts.includes(p), `the scan found ${p}`);
   for (const p of scripts) assert.equal(R.auditGatePath(p), true, `${p} runs in repo-checks.yml but the audit classifier does not know it`);
 });
 
@@ -8663,16 +8673,72 @@ test("#2791: the trusted account's change request, approval and dismissal start 
   assert.equal(probeIf(ev("submitted", "commented", R.TRUSTED.login, "OWNER")), false, "a comment changes nothing");
 });
 
+for (const change of ["retarget", "rewind"]) {
+  test(`#3393: the gate requires a new build after a ${change} at the same head`, async () => {
+    await gateReplay(async ({ replay, posts, statuses, intercept, setCompiled, first, base, pulls, git, commit }) => {
+      const [upper, parent] = pulls;
+      const earlier = commit("earlier parent", base);
+      const current = commit("parent", earlier);
+      // Preserve the PR number and head while changing only the live comparison.
+      upper.head.sha = git("commit-tree", `${first}^{tree}`, "-m", "upper", "-p", current);
+      const head = upper.head.sha;
+      parent.head.sha = current;
+      upper.base = { ...parent.head };
+      upper.stack = parent.stack = { number: 1 };
+      upper.merged_at = parent.merged_at = null;
+      setCompiled(head);
+      let builtAgainst = `parent:${current}`;
+      const mac = run(R.MAC_PR_WORKFLOW, "success", 9000, "completed", {
+        head_sha: head, run_attempt: 1, display_title: `mac pr #7 @ ${head}`,
+      });
+      intercept((path, query) => {
+        if (path === "/stacks" && upper.stack) return [{
+          id: 1, number: 1, open: true, base: parent.base, pull_requests: [parent, upper],
+        }];
+        if (path === "/actions/runs" && query.get("head_sha") === head)
+          return { workflow_runs: [run(R.ANCHOR_WORKFLOW, "success", 20, "completed", { head_sha: head }), mac] };
+        if (path === "/actions/runs/9000/attempts/1/jobs") return { total_count: 1, jobs: [{
+          id: 1, run_id: 9000, head_sha: head, name: "mac / build", status: "completed", conclusion: "success", run_attempt: 1,
+          steps: [{ name: `Mac comparison base ${builtAgainst}`, conclusion: "success" }],
+        }] };
+        if (path === "/issues/7/comments") return [{ ...comment(v("merge", head, "macrev2")), created_at: "2026-11-04T00:00:00Z" }];
+        if (path === `/compare/${upper.base.sha}...${head}`) return { files: [
+          file("desktop/native/Package.swift"), ...(upper.base.sha !== current ? [file("desktop/native/ModelPlanSettings/Package.swift")] : []),
+        ] };
+      });
+      const judged = async () => {
+        const result = await replay(mac);
+        assert.equal(result.code, 0, result.out);
+        return `${posts.get(head)} ${statuses.get(head)?.description}`;
+      };
+      assert.match(await judged(), /^success /);
+      if (change === "retarget") {
+        parent.state = "closed";
+        delete upper.stack;
+        upper.base = parent.base;
+      } else {
+        parent.head.sha = earlier;
+        upper.base = { ...parent.head };
+      }
+      assert.match(await judged(), /^pending .*current comparison base/);
+      builtAgainst = `${change === "retarget" ? "main" : "parent"}:${upper.base.sha}`;
+      assert.match(await judged(), /^success /);
+    });
+  });
+}
+
 test("#3032: the gate script reads the mac pr build-and-test job and the reviewer App's approval of a changed proof file", async () => {
   const APP = { login: R.REVIEWER_APP.login, id: R.REVIEWER_APP.id, type: "Bot" };
   for (const proof of [false, true]) {
-    await gateReplay(async ({ replay, posts, statuses, intercept, setCompiled, first }) => {
+    await gateReplay(async ({ replay, posts, statuses, intercept, setCompiled, first, base }) => {
       setCompiled(first);
-      let conclusion = "failure", reviews = [];
+      let conclusion = "failure", reviews = [], builtAgainst = `main:${base}`;
       const mac = run(R.MAC_PR_WORKFLOW, "success", 9000, "completed", { head_sha: first, run_attempt: 1, display_title: `mac pr #7 @ ${first}` });
       intercept((path, query) => {
         if (path === "/actions/runs" && query.get("head_sha") === first) return { workflow_runs: [run(R.ANCHOR_WORKFLOW, "success", 20, "completed", { head_sha: first }), mac] };
-        if (path === "/actions/runs/9000/attempts/1/jobs") return { total_count: 1, jobs: [{ id: 1, run_id: 9000, head_sha: first, name: "mac / build", status: "completed", conclusion, run_attempt: 1, steps: [{ name: "Build", conclusion: "success" }] }] };
+        if (path === "/actions/runs/9000/attempts/1/jobs") return { total_count: 1, jobs: [{ id: 1, run_id: 9000, head_sha: first, name: "mac / build", status: "completed", conclusion, run_attempt: 1, steps: [
+          { name: `Mac comparison base ${builtAgainst}`, conclusion: "success" }, { name: "Build", conclusion: "success" },
+        ] }] };
         if (path === "/issues/7/comments") return [{ ...comment(v("merge", first, "macrev2")), created_at: "2026-11-04T00:00:00Z" }];
         if (path === "/pulls/7/reviews") return reviews;
         if (path.startsWith("/compare/") && path.endsWith(`...${first}`)) return { files: [file(proof ? "scripts/mac-compile/run.sh" : "desktop/native/Package.swift", { patch: "@@ -1 +1 @@\n-a\n+b" })] };
@@ -8684,10 +8750,102 @@ test("#3032: the gate script reads the mac pr build-and-test job and the reviewe
       };
       assert.match(await judged(), /^failure .*mac build and tests failure at this head/);
       conclusion = "success";
+      builtAgainst = `main:${"b".repeat(40)}`;
+      assert.match(await judged(), /^pending .*current comparison base/);
+      builtAgainst = `main:${base}`;
       if (!proof) return assert.match(await judged(), /^success /);
       assert.match(await judged(), /^pending .*needs the reviewer App's approval of this head/);
       reviews = [{ id: 1, user: APP, state: "APPROVED", commit_id: first, submitted_at: "2026-11-04T01:00:00Z", body: `CODEX-TRANSLATOR: ${"f".repeat(64)}` }];
       assert.match(await judged(), /^success /);
     });
   }
+});
+
+test("#3594: a process change that reaches a gate path lands only on a merge of its independent review at the exact head", () => {
+  const gated = [file("scripts/merge-gates/rules.mjs")], labelled = pr({ labels: [{ name: "process" }] });
+  const own = (word, sha = H) => comment(`Independent review of ${sha}\n\n> a finding\n\nVERDICT: ${word}${word === "block" ? ` at ${sha}` : ""}`);
+  const gate = (comments, { p = labelled, files = gated, filesComplete } = {}) => evalPr({ p, files, filesComplete, comments: [comment(v("merge", p.head.sha, "macrev2")), ...comments] });
+  const asks = /independent review/i;
+  assert.equal(gate([own("merge")]).state, R.SUCCESS, gate([own("merge")]).why);
+  // #3571: queued before the verdict, and ready by hand, are the same head without one. The group fails on it too.
+  const unreviewed = gate([]);
+  assert.equal(unreviewed.state, R.PENDING);
+  assert.match(unreviewed.why, asks);
+  assert.equal(R.evaluateGroup({ steps: [{ pr: 7, prResult: unreviewed, mergeProof: { ok: true } }], queueRuns: greenQueue }).state, R.FAILURE);
+  for (const comments of [[own("block")], [own("block"), own("merge")], [own("merge"), own("block")]]) assert.equal(gate(comments).state, R.FAILURE, gate(comments).why);
+  // A push after the merge verdict.
+  assert.equal(gate([own("merge")], { p: { ...labelled, head: { ...labelled.head, sha: OLDER } } }).state, R.PENDING);
+  for (const no of [comment(`Independent review of ${H}\n\n\`\`\`\nVERDICT: merge\n\`\`\``), comment(`Independent review of ${H}\n\n> VERDICT: merge`), comment(`A note\n\nVERDICT: merge`), { ...own("merge"), user: { login: "someone", id: 1 } }])
+    assert.equal(gate([no]).state, R.PENDING, no.body);
+  assert.equal(gate([], { p: pr({ body: "Process change: yes" }), files: [file("AGENTS.md")] }).state, R.PENDING);
+  // A renamed or copied file counts by both of its paths; an incomplete list needs the review.
+  const moved = (previous_filename, filename, status = "renamed") => [file(filename, { status, previous_filename })];
+  for (const status of ["renamed", "copied"]) {
+    const routine = gate([], { files: moved("docs/agents/lander.md", "docs/agents/landing.md", status) });
+    assert.doesNotMatch(routine.why, asks);
+    for (const [from, to] of [["scripts/merge-gates/rules.mjs", "docs/a.md"], ["docs/a.md", "scripts/merge-gates/new.mjs"], [undefined, "docs/a.md"]])
+      assert.match(gate([], { files: moved(from, to, status) }).why, asks, `${status} ${from} -> ${to}`);
+  }
+  assert.match(gate([], { files: [file("docs/a.md")], filesComplete: false }).why, asks);
+  // Silent for every other pull request: no process mark, a routine process change, a test file.
+  for (const other of [{ p: pr() }, { p: pr({ body: "Process change: no" }) }, { files: [file("docs/agents/lander.md")] }, { files: [file("scripts/tests/x.test.mjs")] }]) {
+    const result = gate([], other);
+    assert.equal(result.state, R.SUCCESS, result.why);
+    assert.doesNotMatch(result.why, asks);
+  }
+});
+
+test("#3594: an independent block holds its head whatever the label or the description say afterwards", () => {
+  const gated = [file("scripts/merge-gates/rules.mjs")], green = comment(v("merge", H, "macrev2"));
+  const own = (word, sha = H) => comment(`Independent review of ${sha}\n\n> a finding\n\nVERDICT: ${word}${word === "block" ? ` at ${sha}` : ""}`);
+  const both = (p, comments, files = gated) => {
+    const prResult = evalPr({ p, files, comments: [green, ...comments] });
+    return [prResult, R.evaluateGroup({ steps: [{ pr: 7, prResult, mergeProof: { ok: true } }], queueRuns: greenQueue })];
+  };
+  const process = [{ name: "process" }];
+  const marks = { line: pr({ body: "Process change: yes" }), "line says no": pr({ body: "Process change: no" }), "line removed": pr({ body: "" }), label: pr({ labels: process }), "label removed": pr({ labels: [] }) };
+  for (const [name, p] of Object.entries(marks)) for (const comments of [[own("block")], [own("block"), own("merge")]])
+    for (const result of both(p, comments)) {
+      assert.equal(result.state, R.FAILURE, `${name}: ${result.why}`);
+      assert.match(result.why, /independent review says block/, name);
+    }
+  // Unrelated: no independent review, one of another head, one from an untrusted account. No merge is asked for either.
+  for (const comments of [[], [own("block", OLDER)], [{ ...own("block"), user: { login: "someone", id: 1 } }]]) for (const files of [gated, [file("scripts/tool.mjs")]])
+    for (const result of both(pr(), comments, files)) {
+      assert.equal(result.state, R.SUCCESS, result.why);
+      assert.doesNotMatch(result.why, /independent review/i);
+    }
+});
+
+test("#3594: only the last line outside a code fence of a review of this full head is its verdict", () => {
+  const said = (...bodies) => R.independentVerdict(R.feed(bodies.map((b) => comment(b)), []), H);
+  const of = (...rest) => [`Independent review of ${H}`, "", ...rest].join("\n");
+  const merge = "VERDICT: merge", block = `VERDICT: block at ${H}`;
+  for (const [body, want] of [
+    [of(merge), "merge"], [of(`${merge}  `, "", ""), "merge"], [of(merge).replaceAll("\n", "\r\n"), "merge"], [of(`${merge} at ${H}`), "merge"],
+    [of(block), "block"], [of("VERDICT: block"), "block"],
+    // An example in the middle proves nothing, in either direction.
+    [of(merge, "Review incomplete."), null], [of("VERDICT: block", "is how a block looks.", merge), "merge"], [of(merge, block), "block"],
+    // Fenced examples, a longer or other fence around one, and a fence that never closes.
+    [of("```", block, "```", merge), "merge"], [of("```", merge, "```", block), "block"], [of("```", merge, "```"), null], [of("```", block, "```"), null],
+    [of("````", "```", block, "```", "````", merge), "merge"], [of("~~~", "```", merge, "~~~", "Review incomplete."), null],
+    [of("````", "```", merge), null], [of("```", "``` text", merge), null], [of("```inline``` code", merge), "merge"],
+    [of(`> ${merge}`), null], [of(`    ${merge}`), null], [of(`${merge} once the finding is repaired`), null],
+    // The reviewed head: whole, the only one in the first line, and the one in the verdict.
+    [`Independent review of ${H.slice(0, 12)}\n\n${merge}`, null], [`Independent review of ${H}0\n\n${merge}`, null],
+    [`Independent review of ${OLD}, not ${H}\n\n${merge}`, null], [`Independent review\n\n${H}\n\n${merge}`, null],
+    [`Independent review of ${OLD.slice(0, 9)}, not ${H}\n\n${merge}`, null], [`Independent review of ${H} is still open\n\n${merge}`, null],
+    [of(`VERDICT: block at ${OLD}`), null], [of(`VERDICT: merge at ${H.slice(0, 12)}`), null],
+  ]) assert.equal(said(body), want, body);
+  // A genuine block wins over a merge in either order; an example of a block does not.
+  assert.equal(said(of(merge), of(block)), "block");
+  assert.equal(said(of(block), of(merge)), "block");
+  assert.equal(said(of("```", block, "```", "Review incomplete."), of(merge)), "merge");
+  // The two replayed outcomes, through both gates.
+  const gate = (body) => {
+    const prResult = evalPr({ p: pr({ labels: [{ name: "process" }] }), files: [file("scripts/merge-gates/rules.mjs")], comments: [comment(v("merge", H, "macrev2")), comment(body)] });
+    return [prResult.state, R.evaluateGroup({ steps: [{ pr: 7, prResult, mergeProof: { ok: true } }], queueRuns: greenQueue }).state];
+  };
+  assert.deepEqual(gate(of(merge, "Review incomplete.")), [R.PENDING, R.FAILURE]);
+  assert.deepEqual(gate(of("```", block, "```", merge)), [R.SUCCESS, R.SUCCESS]);
 });

@@ -239,7 +239,7 @@ import ModelPlanWire
         XCTAssertTrue(chineseMenu.delegate is DockStatusMenu)
         let chineseDockMenu = dock.menu()
         XCTAssertTrue(chineseDockMenu.delegate is DockSliverMenu)
-        XCTAssertEqual(chineseMenu.items.filter { !$0.isSeparatorItem && $0.accessibilityIdentifier() != "status.rangeTotal" }.map(\.title), ["时间段", "打开完整面板", "找回完整面板", "居中", "显示额度条", "找到额度条", "重置位置", "设置…", "说明…", "发送反馈…", "退出 ModelPlan"])
+        XCTAssertEqual(chineseMenu.items.filter { !$0.isSeparatorItem && $0.accessibilityIdentifier() != "status.rangeTotal" }.map(\.title), ["时间段", "打开完整面板", "找回完整面板", "居中", "显示额度条", "找到额度条", "重置位置", "设置…", "帮助…", "发送反馈…", "退出 ModelPlan"])
         XCTAssertEqual(Array(chineseDockMenu.items.filter { !$0.isSeparatorItem }.suffix(5)).map(\.title), ["打开完整面板", "自动收起", "设置…", "重置位置", "退出 ModelPlan"])
         XCTAssertTrue(chineseMenu.items.contains { $0.title == "设置…" })
         XCTAssertTrue(chineseMenu.items.contains { $0.title == "打开完整面板" })
@@ -286,9 +286,13 @@ import ModelPlanWire
         await unavailable.prepare()
         let unavailableEditor = unavailable.settingsHost.application.editor
         let unavailableRows = try SettingsCatalogue.rows(preferences: try XCTUnwrap(unavailableEditor.snapshot).preferences, context: unavailableEditor.context)
-        for key in [SettingKey.login, .notificationConsent] {
+        let unavailableWords: [SettingKey: String] = [
+            .login: "Not available in this copy. Use Login Items in System Settings",
+            .notificationConsent: "Not available in this copy. Use Notifications in System Settings",
+        ]
+        for (key, words) in unavailableWords {
             XCTAssertEqual(unavailableRows.first { $0.key == key }?.availability, .serviceUnavailable)
-            XCTAssertTrue(unavailableRows.first { $0.key == key }?.subtitle.english.contains("Unavailable") == true)
+            XCTAssertEqual(unavailableRows.first { $0.key == key }?.subtitle.english, words)
         }
         XCTAssertEqual(unavailableLogin.registrations, 0); XCTAssertEqual(unavailableNotifications.requests, 0)
         await unavailable.composition.stop()

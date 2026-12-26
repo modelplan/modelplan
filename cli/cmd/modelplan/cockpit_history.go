@@ -314,7 +314,7 @@ func cockpitCycles(groups []history.PaceGroup, bindings map[string]string, allow
 	var order [][2]string
 	for _, g := range groups {
 		ref, ok := bindings[g.Source]
-		if _, known := verified[ref]; !ok || !known || !allowed[g.Source] {
+		if _, known := verified[ref]; !ok || !known || !allowed[g.Source] || ref == "" || g.SubscriptionRef != ref {
 			continue
 		}
 		candidate := slot{group: g}

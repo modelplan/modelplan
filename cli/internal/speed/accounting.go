@@ -49,6 +49,10 @@ type usageRecord struct {
 	At       time.Time `json:"at"`
 	Model    string    `json:"model"`
 	usageBuckets
+	// Review identifies cumulative and last counters on an automatic review notice.
+	// Only an identified response or a possible inherited opening notice carries it.
+	Review      string `json:"review,omitempty"`
+	ReviewHead  bool   `json:"reviewHead,omitempty"`
 	Sidechain   bool   `json:"sidechain,omitempty"`
 	Replay      string `json:"replay,omitempty"`
 	Requestless bool   `json:"requestless,omitempty"`
@@ -72,19 +76,20 @@ type usageRecord struct {
 	Tier string `json:"tier,omitempty"`
 }
 type usageFile struct {
-	LiveObserved bool          `json:"liveObserved,omitempty"` // Size/Modified describe a real live scan, not an import
-	Tiered       bool          `json:"tiered,omitempty"`       // the records carry their speed tier (WP-06); older entries are rescanned
-	Pending      bool          `json:"pending,omitempty"`      // the file holds a response dated after the scan; it is read again until the clock passes it
-	Ownership    int           `json:"ownership,omitempty"`    // how far the records' Own is known: ownershipUnread and following (Codex only)
-	Markers      bool          `json:"markers,omitempty"`      // the log's fork header and thread markers were read under the current rules (#2741); older Codex entries are rescanned
-	Session      string        `json:"session,omitempty"`
-	Parent       string        `json:"parent,omitempty"`
-	Started      time.Time     `json:"started,omitempty"`
-	Source       string        `json:"source"`
-	Epoch        *GrantEpoch   `json:"epoch"`
-	Size         int64         `json:"size"`
-	Modified     int64         `json:"modified"`
-	Records      []usageRecord `json:"records"`
+	LiveObserved  bool          `json:"liveObserved,omitempty"`  // Size/Modified describe a real live scan, not an import
+	Tiered        bool          `json:"tiered,omitempty"`        // the records carry their speed tier (WP-06); older entries are rescanned
+	Pending       bool          `json:"pending,omitempty"`       // the file holds a response dated after the scan; it is read again until the clock passes it
+	Ownership     int           `json:"ownership,omitempty"`     // how far the records' Own is known: ownershipUnread and following (Codex only)
+	ReviewScanned bool          `json:"reviewScanned,omitempty"` // Codex fork read with review snapshot evidence
+	Markers       bool          `json:"markers,omitempty"`       // the log's fork header and thread markers were read under the current rules (#2741); older Codex entries are rescanned
+	Session       string        `json:"session,omitempty"`
+	Parent        string        `json:"parent,omitempty"`
+	Started       time.Time     `json:"started,omitempty"`
+	Source        string        `json:"source"`
+	Epoch         *GrantEpoch   `json:"epoch"`
+	Size          int64         `json:"size"`
+	Modified      int64         `json:"modified"`
+	Records       []usageRecord `json:"records"`
 	// Cutoff: the recording-day start under which this file was scanned. A zone change can
 	// make additional responses eligible even when the previous scan already found records.
 	Cutoff time.Time `json:"cutoff,omitempty"`
@@ -107,6 +112,7 @@ func keepOwnership(r *usageRecord, read map[string]usageRecord, old int) bool {
 	if now, ok := read[r.Key]; ok {
 		r.Own, r.Prior, r.Copied = now.Own, now.Prior, now.Copied
 		r.Compacted, r.CompactedAt = now.Compacted, now.CompactedAt
+		r.Review, r.ReviewHead = now.Review, now.ReviewHead
 		return true
 	}
 	return old == ownershipRead
@@ -270,7 +276,7 @@ func observeAccounting(cache, source string, paths []string, now time.Time) erro
 		}
 		key := fileKey(path)
 		old, exists := l.Files[key]
-		unread := source == toolid.Codex && (old.Ownership == ownershipUnread || !old.Markers)
+		unread := source == toolid.Codex && (old.Ownership == ownershipUnread || !old.Markers || old.Parent != "" && !old.ReviewScanned)
 		if exists && old.LiveObserved && old.Source == source && sameEpoch(old.Epoch, epoch) && old.Tiered && !unread && !old.Pending && old.Size == fi.Size() && old.Modified == fi.ModTime().UnixNano() && old.Cutoff.Equal(start) && old.RetentionFrom != "" && retention >= old.RetentionFrom {
 			continue
 		}
@@ -292,10 +298,9 @@ func observeAccounting(cache, source string, paths []string, now time.Time) erro
 		if err != nil {
 			continue
 		}
-		// A legacy file (untiered, or a Codex log whose thread ownership was never read, or read under older
-		// marker rules) is rescanned once to learn them. The recording-day start is
-		// computed in today's time zone and may be later than when the file was first recorded, so an
-		// unchanged legacy file keeps every record it already has and only gains them by response identity.
+		// Rescan older files once for tiers, thread ownership, marker rules or review snapshots.
+		// Today's time zone can move the recording-day start forward. An unchanged legacy file
+		// therefore keeps its recorded responses and adds new ones by identity.
 		legacy := exists && old.LiveObserved && (!old.Tiered || unread) && old.Source == source && sameEpoch(old.Epoch, epoch) && old.Size == fi.Size() && old.Modified == fi.ModTime().UnixNano()
 		// A response this file already recorded live, under this grant, stays eligible on every reparse (an append
 		// too, sampling 11-21 S12): the recomputed recording-day start never drops it. Only live records count: an
@@ -348,7 +353,7 @@ func observeAccounting(cache, source string, paths []string, now time.Time) erro
 				records = append(records, r)
 			}
 		}
-		next := usageFile{LiveObserved: true, Tiered: true, Ownership: ownership, Markers: source == toolid.Codex, Pending: pending, Source: source, Epoch: epoch, Size: fi.Size(), Modified: fi.ModTime().UnixNano(), Records: records, Session: usageHash(p.session), Parent: p.parent, Started: p.started, Cutoff: start, RetentionFrom: retention}
+		next := usageFile{LiveObserved: true, Tiered: true, Ownership: ownership, Markers: source == toolid.Codex, ReviewScanned: p.parent != "", Pending: pending, Source: source, Epoch: epoch, Size: fi.Size(), Modified: fi.ModTime().UnixNano(), Records: records, Session: usageHash(p.session), Parent: p.parent, Started: p.started, Cutoff: start, RetentionFrom: retention}
 		// Re-reading a pending file changes nothing until the clock passes its response; an
 		// identical entry is not a change, so the ledger is not rewritten meanwhile.
 		if len(records) == 0 {
@@ -450,11 +455,12 @@ func accountingRowsBySession(cache string) ([]PerfRow, map[string]bool, map[stri
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
+	reviews := reviewResponses(l, clear.floor(toolid.Codex))
 	for _, key := range keys {
 		f := l.Files[key]
 		sources[f.Source] = true
 		for _, r := range withoutForkReplay(f, l) {
-			if r.At.Before(clear.floor(f.Source)) {
+			if r.At.Before(clear.floor(f.Source)) || r.ReviewHead && reviews.replayed(f, r) {
 				continue
 			}
 			id := usageHash(f.Source, "\x00", f.Epoch, "\x00", r.Key)
@@ -729,6 +735,9 @@ type accountingParser struct {
 	spawned                      bool                      // Codex: the header names the thread that spawned this subagent
 	foreign                      int                       // Codex: 1 + the records read before the first marker naming another thread; 0 none
 	tier                         string                    // Codex: the latest thread_settings_applied service tier
+	reviewStartBlocked           bool
+	reviewStart                  [6]int64
+	reviewStartKey               string
 	previous                     map[string]int64
 	records                      []usageRecord
 	occurrences                  map[string]int
@@ -839,6 +848,9 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 				Message   claudeUsageMessage `json:"message"`
 			} `json:"message"`
 		} `json:"data"`
+	}
+	if p.source == toolid.Codex && p.parent != "" && len(p.records) == 0 && !p.reviewStartBlocked {
+		p.reviewStartBlocked = reviewBoundary(b)
 	}
 	if p.source == "codex" && !bytes.Contains(b, []byte("token_count")) && !bytes.Contains(b, []byte("token_usage_record")) && !bytes.Contains(b, []byte("turn_context")) && !bytes.Contains(b, []byte("session_meta")) && !bytes.Contains(b, []byte("compacted")) && !bytes.Contains(b, []byte("thread_settings_applied")) {
 		return
@@ -1057,6 +1069,7 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 	if e.Payload.Model != "" {
 		model = e.Payload.Model
 	}
+	review := autoReview(model) && p.parent != "" && p.session != "" && p.header == p.session
 	if autoReview(model) {
 		model = "" // the tokens stay in the Codex total; the reviewer id is not a model
 	}
@@ -1094,16 +1107,25 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 			}
 		}
 	} else {
+		identified := e.Payload.ResponseID != ""
 		if pending, ok := p.pending[p.latest]; ok {
 			matches := pending.usageBuckets == buckets
 			if totals, ok := p.pendingTotals[p.latest]; ok && e.Payload.Info != nil && e.Payload.Info.Total != nil {
 				matches = matches || totals == codexBuckets(e.Payload.Info.Total)
 			}
 			if matches {
+				identified = identified || pending.Own && pending.Model == "" && pending.usageBuckets == buckets
 				delete(p.pending, p.latest)
 				p.emitted[p.latest] = true
 				p.paired[p.latest] = pairedResponse{record: len(p.records), at: pending.At}
 			}
+		}
+		if len(p.records) == 1 && p.reviewStartKey != "" {
+			// A second event must confirm the opening snapshot, even on an append.
+			p.records[0].Review, p.records[0].ReviewHead = "", false
+		}
+		if review && countUsage && len(e.Payload.Info.Total) > 0 && len(e.Payload.Info.Last) > 0 {
+			p.reviewNotice(&record, e.Payload.Info.Total, e.Payload.Info.Last, identified)
 		}
 		p.records = append(p.records, record)
 	}
@@ -1187,6 +1209,90 @@ func (p *accountingTee) line(start, end int64, b []byte) {
 	p.usage.line(start, end, b)
 }
 func (p *accountingTee) finish() ([]turn, int64) { p.usage.finish(); return p.parser.finish() }
+
+// Tokei 505b5e7, usage.30s.py: _codex_initial_notification. A request or
+// output before the first count rules out an inherited opening notification.
+func reviewBoundary(line []byte) bool {
+	header := cxHeader.FindSubmatch(line[:min(len(line), 512)])
+	if header == nil {
+		return false
+	}
+	switch string(header[3]) {
+	case "user_message", "function_call_output", "custom_tool_call_output", "task_started":
+		return true
+	case "item_completed":
+		return bytes.Contains(line, []byte(`"type":"AgentMessage"`)) || bytes.Contains(line, []byte(`"type":"Reasoning"`))
+	}
+	return false
+}
+
+// Tokei 505b5e7, usage.30s.py: _codex_review_head. A notification alone
+// can be an independent request. A second identified response must extend
+// the opening counters by exactly its own usage.
+func (p *accountingParser) reviewNotice(r *usageRecord, total, last map[string]int64, identified bool) {
+	cumulative, delta := codexCumulative(total), codexCumulative(last)
+	// The reported total_tokens is derived. Compare the individual counters.
+	if len(p.records) == 1 && p.reviewStartKey != "" {
+		extends := identified
+		for i := range cumulative[:5] {
+			extends = extends && cumulative[i]-delta[i] == p.reviewStart[i]
+		}
+		if extends {
+			p.records[0].Review, p.records[0].ReviewHead = p.reviewStartKey, true
+		}
+	}
+	if identified {
+		r.Review = usageHash(cumulative[:5], "/", delta[:5])
+	} else if len(p.records) == 0 && !p.reviewStartBlocked {
+		p.reviewStart = cumulative
+		p.reviewStartKey = usageHash(cumulative[:5], "/", delta[:5])
+		if !slices.Equal(cumulative[:5], delta[:5]) {
+			r.Review, r.ReviewHead = p.reviewStartKey, true
+		}
+	}
+}
+
+// Tokei 505b5e7, usage.30s.py: _codex_review_replays.
+// A review can open with a sibling's last notification. Keep the evidence on the
+// original records so that a later import or removal can change the match.
+type reviewSnapshot struct {
+	parent, counters string
+	epoch            GrantEpoch
+}
+
+type reviewIndex map[reviewSnapshot]map[string]time.Time
+
+func reviewResponses(l accountingLedger, floor time.Time) reviewIndex {
+	index := reviewIndex{}
+	for _, f := range l.Files {
+		if f.Source != toolid.Codex || f.Parent == "" || f.Parent == f.Session {
+			continue
+		}
+		for _, r := range f.Records {
+			if r.Review == "" || r.ReviewHead || r.Copied || r.At.Before(floor) {
+				continue
+			}
+			key := reviewSnapshot{f.Parent, r.Review, bindingDayEpoch(f.Epoch)}
+			if index[key] == nil {
+				index[key] = map[string]time.Time{}
+			}
+			if at, ok := index[key][f.Session]; !ok || r.At.Before(at) {
+				index[key][f.Session] = r.At
+			}
+		}
+	}
+	return index
+}
+
+func (index reviewIndex) replayed(f usageFile, r usageRecord) bool {
+	key := reviewSnapshot{f.Parent, r.Review, bindingDayEpoch(f.Epoch)}
+	for session, at := range index[key] {
+		if session != f.Session && at.Before(r.At) {
+			return true
+		}
+	}
+	return false
+}
 
 // Forks replay the parent's usage: from its first record, or from a later one when the
 // parent's earlier history was compacted away. Usage no parent usage matches is the fork's own,
@@ -1558,6 +1664,7 @@ func mergeImportedUsage(old, incoming usageFile, ranges []span) usageFile {
 	if incoming.Source == toolid.Codex {
 		incoming.Ownership, owned = ownershipRead, readOwnership(incoming.Records)
 		incoming.Markers = true
+		incoming.ReviewScanned = incoming.Parent != ""
 	}
 	if old.Source != incoming.Source || !sameEpoch(old.Epoch, incoming.Epoch) {
 		return incoming
@@ -1569,6 +1676,7 @@ func mergeImportedUsage(old, incoming usageFile, ranges []span) usageFile {
 		// must not mark an older scan's records as tiered, or the next observation skips the rescan.
 		incoming.Tiered = old.Tiered
 		incoming.Pending = old.Pending
+		incoming.ReviewScanned = old.ReviewScanned
 		incoming.Markers = old.Markers // as Tiered: the next observation still reads an older scan again
 	}
 	for _, r := range old.Records {

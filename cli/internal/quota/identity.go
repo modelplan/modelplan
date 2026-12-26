@@ -105,6 +105,40 @@ func subscriptionsPath(cache string) string {
 	return filepath.Join(cache, "observed", "subscriptions.json")
 }
 
+// publishSubscription fences all durable changes, including a known reference's
+// hourly recency update. Contention must not hide that reference from the reader.
+func (g ReaderGrant) publishSubscription(cache, basis, identity string, now time.Time) string {
+	identity = strings.TrimSpace(identity)
+	if cache == "" || identity == "" || g.StillValid != nil && !g.StillValid() {
+		return ""
+	}
+	known := lookupSubscriptionItem(cache, basis, identity)
+	if known.Ref != "" && now.Sub(known.LastAt) < time.Hour {
+		return known.Ref
+	}
+	var ref string
+	write := func() error {
+		if g.StillValid != nil && !g.StillValid() {
+			return consent.ErrChanged
+		}
+		ref = writeSubscription(cache, basis, identity, now, known.Ref)
+		return nil
+	}
+	var err error
+	if g.Publish == nil {
+		err = write()
+	} else {
+		err = g.Publish(write)
+	}
+	if err == nil {
+		return ref
+	}
+	if errors.Is(err, consent.ErrBusy) && (g.StillValid == nil || g.StillValid()) {
+		return known.Ref
+	}
+	return ""
+}
+
 // assignSubscription: the reference for an identity seen by basis, made the first time. "" when
 // the identity is empty or the map cannot be read or written (it is then left as it is).
 func assignSubscription(cache, basis, identity string, now time.Time) string {
@@ -113,16 +147,17 @@ func assignSubscription(cache, basis, identity string, now time.Time) string {
 		return ""
 	}
 	// A fresh reference needs no write, so it is answered without the lock (G3-147).
-	if m, ok := readSubscriptionMap(cache); ok {
-		if key := m.installationKey(); key != nil {
-			if it, seen := m.Refs[subscriptionID(key, basis, identity)]; seen && now.Sub(it.LastAt) < time.Hour {
-				return it.Ref
-			}
-		}
+	if it := lookupSubscriptionItem(cache, basis, identity); it.Ref != "" && now.Sub(it.LastAt) < time.Hour {
+		return it.Ref
 	}
+	return writeSubscription(cache, basis, identity, now, "")
+}
+
+// A recency update must never recreate an entry removed while publication waited.
+func writeSubscription(cache, basis, identity string, now time.Time, expectedRef string) string {
 	unlock, ok := consent.TryCacheLock(filepath.Join(cache, "observed", "subscriptions.lock"))
 	if !ok {
-		return ""
+		return expectedRef
 	}
 	defer unlock()
 	m := subscriptionMap{SchemaVersion: 1, Refs: map[string]subscriptionItem{}}
@@ -149,6 +184,9 @@ func assignSubscription(cache, basis, identity string, now time.Time) string {
 	}
 	id := subscriptionID(key, basis, identity)
 	it, seen := m.Refs[id]
+	if expectedRef != "" && it.Ref != expectedRef {
+		return ""
+	}
 	if !seen {
 		r := randomBytes(8)
 		if r == nil {
@@ -172,7 +210,7 @@ func assignSubscription(cache, basis, identity string, now time.Time) string {
 	}
 	out, _ := json.MarshalIndent(m, "", "  ")
 	if os.MkdirAll(filepath.Dir(subscriptionsPath(cache)), 0o700) != nil || writeAtomic(subscriptionsPath(cache), append(out, '\n')) != nil {
-		return ""
+		return expectedRef
 	}
 	return it.Ref
 }
@@ -309,11 +347,25 @@ func claudeIdentity(cache string, prev *ccSnapshot, now time.Time) *ccIdentity {
 // unknown. ClaudeSubscription: the one the status line recorded for Claude Code.
 // Both read their cache file only when its metadata moved (cache_memo.go).
 func CodexSubscription(cache string, now time.Time) string {
+	ref, _ := CodexSessionBinding(cache, now)
+	return ref
+}
+
+// CodexSessionBinding reads the reference and the earliest eligible turn from one snapshot.
+func CodexSessionBinding(cache string, now time.Time) (string, time.Time) {
 	s, ok := codexAccountBinding(cache)
 	if !ok || s.status != "ok" || now.Sub(s.observed) > accountKeep || IdentityOff() {
-		return ""
+		return "", time.Time{}
 	}
-	return s.ref
+	return s.ref, s.since
+}
+
+func (s *accountSnap) sessionBindingStart() time.Time {
+	if s.SessionBindingSince != nil {
+		return *s.SessionBindingSince
+	}
+	// Older snapshots may have changed subscriptions without a login file change.
+	return s.ObservedAt
 }
 
 // zcodeLoginBasis is the identity basis of ZCode's QR-code sign-in (D632).
@@ -506,18 +558,22 @@ func claudeAccount(file string) (string, error) {
 
 // lookupSubscription checks a cached binding without creating or updating it.
 func lookupSubscription(cache, basis, identity string) string {
-	b, status := readBounded(subscriptionsPath(cache), 256<<10)
-	var m subscriptionMap
-	if status != "" || json.Unmarshal(b, &m) != nil || m.SchemaVersion != 1 {
-		return ""
+	return lookupSubscriptionItem(cache, basis, strings.TrimSpace(identity)).Ref
+}
+
+func lookupSubscriptionItem(cache, basis, identity string) subscriptionItem {
+	if cache == "" || identity == "" {
+		return subscriptionItem{}
 	}
-	key, err := hex.DecodeString(m.Key)
-	if err != nil || len(key) != 32 || strings.TrimSpace(identity) == "" {
-		return ""
+	m, ok := readSubscriptionMap(cache)
+	if !ok {
+		return subscriptionItem{}
 	}
-	h := hmac.New(sha256.New, key)
-	h.Write([]byte(basis + "\x00" + strings.TrimSpace(identity)))
-	return m.Refs[hex.EncodeToString(h.Sum(nil))].Ref
+	key := m.installationKey()
+	if key == nil {
+		return subscriptionItem{}
+	}
+	return m.Refs[subscriptionID(key, basis, identity)]
 }
 
 // lookupReaderHash uses the existing installation key without creating a key,

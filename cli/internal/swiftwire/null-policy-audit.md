@@ -132,6 +132,8 @@ containers and failure ID retain their required-key checks.
 | rows.Row.ExpiresAt | coalesced | Same projection/decoder: absent/null both have no expiry. |
 | rows.Row.StateAfterExpiry | coalesced | Same projection/decoder: absent/null both have no expiry-state override. |
 | rows.ExpiryState.NextStep | coalesced | [build.go:304](../rows/build.go#L304), expiry-latch projection; `RowsExpiryState` absent/null both have no post-expiry action. |
+| rows.ResetArrival.ArrivedAt | forbidden | Only an arrived reading carries a time. |
+| rows.ResetEvent.Arrivals | forbidden | Omission means local arrival is unknown or unavailable to this client. |
 | rows.ResetEvent.Kind | coalesced | Absent/null both mean an older producer; the App reads it as a direct reset. |
 | rows.ResetEvent.ConfirmedAt | coalesced | Absent/null both mean no confirmation time; the App falls back to the event's publishedAt. |
 | rows.ResetEvent.ConfirmedAtBasis | coalesced | Absent/null both mean the basis is unstated; the App shows the time without a qualifier only for published or observed. |

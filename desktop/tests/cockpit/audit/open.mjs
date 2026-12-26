@@ -71,17 +71,17 @@ export const SCENARIOS = {
 const load = (finish, lang) => ({ ...appearance, theme: finish === 'silver' ? 'day' : 'night', locale: lang === 'zh' ? 'zh-CN' : 'en', reduceMotion: true });
 
 /** Load the skin; resolves to { data, errors } where errors keeps filling with console errors and uncaught exceptions. */
-export async function openState(page, base, scenario, { finish = 'silver', lang = 'zh', form = 'deck' } = {}) {
+export async function openState(page, base, scenario, { finish = 'silver', lang = 'zh' } = {}) {
   const errors = [];
   page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
   page.on('pageerror', e => errors.push('exception: ' + e.message));
-  await page.setViewportSize(form === 'glance' ? { width: 368, height: 424 } : { width: 580, height: 528 });
+  await page.setViewportSize({ width: 580, height: 528 });
   await page.clock.setFixedTime(new Date(NOW));
   await page.addInitScript(() => { window.sent = []; window.webkit = { messageHandlers: { cockpit: { postMessage: r => window.sent.push(JSON.parse(r)) } } }; });
   const spec = SCENARIOS[scenario];
   const sc = spec ? scenes[spec.scene]() : acceptanceFixture(scenario);
   const data = spec?.mut ? spec.mut(sc.data) : sc.data;
-  await page.goto(base + '/?skin=te&pageId=' + pageId + '&form=' + form);
+  await page.goto(base + '/?skin=te&pageId=' + pageId);
   const send = commands();
   const rc = (t, p) => page.evaluate(r => window.modelPlanCockpit.receive(r), send(t, p));
   await rc('load', { appearance: load(finish, lang), shell, ...(sc.load || {}) });

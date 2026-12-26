@@ -57,6 +57,9 @@ public struct SubscriptionRow: Equatable, Sendable, Identifiable {
         guard let capability, capability.hasProblem else { return self }
         var copy = self; copy.fix = capability.fix; return copy
     }
+    /// #3344: the row has a button that asks the reader for this tool: its own step, or "Try again" of a paused tool,
+    /// which stands beside the cause's step.
+    var offersRetry: Bool { isNeverRead || withCapabilityFix.fix?.target == .retry }
     /// A row for a tool that is reading but has no subscription yet: no visibility switch or order controls.
     public var isPending: Bool { section == .added && position == nil }
     /// #3001: never read once, and automatic reading is paused until the user asks again.

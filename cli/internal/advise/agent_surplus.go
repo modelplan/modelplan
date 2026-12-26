@@ -7,6 +7,9 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/quota"
 )
 
+// A week is newly reset for this long after it began.
+const freshTrail = 6 * time.Hour
+
 // AgentSurplus carries only the window and an absolute boundary. The model may keep
 // this context long after a balance or countdown would have gone stale.
 type AgentSurplus struct {
@@ -51,7 +54,7 @@ func (s *State) SurplusNotice(thread string, a *quota.Account, events []Event, n
 	}
 
 	// A newly reset week cannot yet lead the clock by the full pace margin.
-	// Use the existing reset trail and the same twofold comparison as the
+	// Use the fresh trail and the same twofold comparison as the
 	// weekly warning, here against the elapsed share of the actual cycle.
 	w, _ := freshNoticeWindow(longerWindow(a), now)
 	if w == nil || w.Stale || w.UsedPercent == nil || w.RunsOutInMinutes != nil || w.Pace != "on_track" {
@@ -59,7 +62,7 @@ func (s *State) SurplusNotice(thread string, a *quota.Account, events []Event, n
 	}
 	began := windowBegan(w)
 	age := now.Sub(began)
-	if age <= 0 || age > announcedTrail || w.ObservedAt.Before(began) {
+	if age <= 0 || age > freshTrail || w.ObservedAt.Before(began) {
 		return nil
 	}
 	elapsed := 100 * age.Minutes() / float64(w.WindowMinutes)

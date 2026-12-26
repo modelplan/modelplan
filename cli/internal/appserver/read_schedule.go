@@ -11,6 +11,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/netproxy"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
@@ -38,6 +39,28 @@ type failureRecord struct {
 	// Recovering: the newest result was a temporary Keychain failure inside its retry window. It
 	// is no failed read of the provider, so it starts no streak; the last reading stays.
 	Recovering bool `json:"recovering,omitempty"`
+}
+
+// ObserveNetwork lets ordinary requests supply the same evidence as a system
+// return for failure pacing. A response does not change the system route or
+// release a hold installed by a loss report.
+func (s *RefreshScheduler) ObserveNetwork(ctx context.Context) context.Context {
+	return netproxy.WithAnswerObserver(ctx, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.noteNetworkReturn(s.now()) {
+			s.wakeAutomatic()
+		}
+	})
+}
+
+// The caller holds s.mu. A delayed system report cannot move the clock back.
+func (s *RefreshScheduler) noteNetworkReturn(at time.Time) bool {
+	if last := s.networkReturnedAt.Load(); last != nil && !at.After(*last) {
+		return false
+	}
+	s.networkReturnedAt.Store(&at)
+	return true
 }
 
 // Signal applies one report from the app. It may arrive with the handshake or later.
@@ -86,9 +109,7 @@ func (s *RefreshScheduler) applySignal(signal wire.SystemSignal) {
 		}
 	case wire.SignalNetworkReturned:
 		s.networkLostAt = time.Time{}
-		if last := s.networkReturnedAt.Load(); last == nil || at.After(*last) {
-			s.networkReturnedAt.Store(&at)
-		}
+		s.noteNetworkReturn(at)
 	case wire.SignalUnlock:
 		// Only a read that stopped at a temporarily unavailable Keychain goes early, and only once
 		// per unlock: the reader state decides that from the instant (quota.Paths.UnlockedAt). A
@@ -102,6 +123,10 @@ func (s *RefreshScheduler) applySignal(signal wire.SystemSignal) {
 			clear(s.unlockEnds)
 		}
 	}
+	s.wakeAutomatic()
+}
+
+func (s *RefreshScheduler) wakeAutomatic() {
 	select {
 	case s.autoWake <- struct{}{}:
 	default:
@@ -169,7 +194,7 @@ func (s *RefreshScheduler) UserRead(ctx context.Context, paths quota.Paths, scop
 }
 func (s *RefreshScheduler) settled(ctx context.Context, paths quota.Paths, scope string, read func(context.Context, time.Time) error, settle func(refreshOutcome, bool)) error {
 	started := s.now()
-	err := read(ctx, started)
+	err := read(s.ObserveNetwork(ctx), started)
 	settle(s.readOutcome(paths, scope, started, err), s.ctx.Err() != nil || ctx.Err() != nil)
 	return err
 }
@@ -180,6 +205,20 @@ func (s *RefreshScheduler) settled(ctx context.Context, paths quota.Paths, scope
 func (s *RefreshScheduler) userActed(tool string, stamp Stamp) {
 	s.quietEnded = true
 	s.asked[tool] = stamp
+}
+
+// revealFailure lets an explicit Refresh show the completed attempt even when
+// the next read must wait. A provisional mark for a running read has neither
+// a streak nor a recovery result. The caller holds s.mu, as in beginRead.
+func revealFailure(cache, tool string, stamp Stamp) bool {
+	record := readFailureRecord(cache, tool)
+	if !record.Withheld || (record.Streak == 0 && !record.Recovering) {
+		return false
+	}
+	record.Withheld = false
+	return consent.Publish(fenceOf(stamp), func() error {
+		return writeFailureRecord(cache, tool, record)
+	}) == nil
 }
 
 // HoldUpdates reports whether ordinary view updates wait for the end of the quiet time. The worker

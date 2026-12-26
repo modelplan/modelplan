@@ -349,7 +349,11 @@ extension CockpitWindowController {
     drag.systemMoves = { [weak self] in self?.usesTE == true && self?.dragStart?.detached == true }
     panel.onDragEscape = { [weak drag] in drag?.escape() ?? false }
     drag.inputOwned = { [weak self] in self?.deckInputOwned == true }
-    drag.event = { [weak self] phase, point in self?.titleDrag(phase, point: point) }
+    drag.event = { [weak self] phase, point in
+      self?.titleDrag(phase, point: point)
+      self?.moveDeckLight(phase == .began ? .settle : nil)
+    }
+    drag.systemMoved = { [weak self] in self?.moveDeckLight() }
     drag.contextMenu = { [weak view] event in view?.rightMouseDown(with: event) }
     root.addSubview(drag); dragRegion = drag
     porthole?.attach(web: view, root: root)
@@ -729,7 +733,7 @@ extension CockpitWindowController {
   }
   /// D454 (macrev2-1269-1): every move of the window (a drag, a key detach or put-back flight, an animated layout, the
   /// system) can bring the flame strip under a still pointer or take it away, so the pass-through follows the frame.
-  public func windowDidMove(_ notification: Notification) { syncPassThrough() }
+  public func windowDidMove(_ notification: Notification) { syncPassThrough(); moveDeckLight() }
   public func requestClose() {
     #if MODELPLAN_TEST_ONLY_SPI
     verificationCloseOrigin?("requested")

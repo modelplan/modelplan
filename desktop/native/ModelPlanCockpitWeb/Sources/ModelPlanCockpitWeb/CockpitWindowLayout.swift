@@ -48,7 +48,16 @@ import ModelPlanShellInterface
     return clickDisplay()
   }
   func recordKey() -> String? { recordDisplay().map { recordKey(of: $0) } }
-  /// Where a detached cockpit was: where a command put it, else the origin remembered for its display, else the laid-out
+  /// #3156: a dragged place keeps its display as a commanded one does. After the displays are rearranged the window's old
+  /// coordinates can lie on another display, so the open TE Deck's place is kept with the display it was first laid out
+  /// on. It is kept unclamped, as the record has it.
+  private func keepDisplay() {
+    guard usesTE(), shellSession.detached, shellSession.placed == nil, let screen = recordDisplay() else { return }
+    let key = recordKey(of: screen)
+    guard let origin = shellSession.origin(for: key, on: screen.frame) else { return }
+    shellSession.placed = .init(origin: origin, key: key, display: screen.frame)
+  }
+  /// Where a detached cockpit was: the open TE Deck's kept place (a command's or its record's), else the origin remembered for its display, else the laid-out
   /// window's own.
   private var detachedOrigin: CGPoint? {
     if let placed = shellSession.placed {
@@ -114,6 +123,13 @@ import ModelPlanShellInterface
   /// rack and the put back all use this one frame; a detached layout's own frame can be another display's
   /// (post-merge sample 11-11: after a drop on another display the put back must still go home).
   func attachedHome() -> CGRect? { attachedFit()?.fit.frame }
+  /// The attached place on one display, whichever display the app aims at.
+  func attachedHome(on screen: CockpitScreen) -> CGRect? {
+    if placementOverride() != nil { return attachedHome() }
+    let icon = anchor().flatMap { screen.frame.intersects($0) ? $0 : nil } ?? CockpitShellLayout.menuBarEdgeAnchor(screen: screen)
+    return CockpitShellLayout.fit(usable: screen.visibleFrame, anchor: icon, shutterClosed: shellSession.shutterClosed, size: size(),
+                                  screenWidth: screen.frame.width, basis: sizeBasis(), keepingScale: shutterScale(), usesTE: usesTE())?.frame
+  }
   /// The attached fit, the usable frame and the icon rect it was fitted to.
   func attachedFit() -> (fit: CockpitShellLayout, usable: CGRect, icon: CGRect)? {
     let detached = shellSession.detached
@@ -148,6 +164,7 @@ import ModelPlanShellInterface
   /// origin is replayed only while it is still on some display; otherwise the cockpit takes its attached place on
   /// the display `environment()` chose (attached: the app's target, D627; detached: the click's).
   func placement(keepingScale: CGFloat? = nil) -> (fit: CockpitShellLayout, frame: CGRect)? {
+    keepDisplay()
     guard let (usable, icon) = environment(),
           let fit = CockpitShellLayout.fit(usable: usable, anchor: icon, shutterClosed: shellSession.shutterClosed, size: size(), screenWidth: screenWidth(usable),
                                            basis: sizeBasis(), keepingScale: keepingScale, usesTE: usesTE()) else { return nil }

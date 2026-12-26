@@ -200,6 +200,8 @@ import ModelPlanTEShell
   var contextMenu: ((NSEvent) -> Void)?
   /// The native Deck under this view (a sibling), asked at each press what lies there. Nil: the whole frame is free.
   weak var deck: NSView?
+  /// #2083: called while the system moves the window, at the pace of the watch for the release, and never after it.
+  var systemMoved: (() -> Void)?
   /// Asked after `.began`: the system moves the window, and only the press and the release are reported.
   var systemMoves: (() -> Bool)?
   /// Seams for a test, which has no real press to give to the window server.
@@ -208,7 +210,7 @@ import ModelPlanTEShell
   private(set) var isDragging = false
   private var bySystem = false
   /// Where a system drag that was taken back started: the window server follows the pointer until the button is up.
-  private var putBack: CGRect?
+  private(set) var putBack: CGRect?
   private var release: Task<Void, Never>?
 
   override func hitTest(_ point: NSPoint) -> NSView? {
@@ -260,6 +262,7 @@ import ModelPlanTEShell
         guard !Task.isCancelled, let self else { return }
         guard self.buttonHeld() else { self.finish(at: NSEvent.mouseLocation); return }
         self.holdPutBack()
+        if self.isDragging { self.systemMoved?() }
       }
     }
   }

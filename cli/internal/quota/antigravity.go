@@ -3,6 +3,7 @@ package quota
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -63,12 +64,14 @@ func (antigravityAdapter) ParseWindows(raw json.RawMessage, now time.Time) codex
 
 // AntigravityServer contains transient local connection metadata, never OAuth.
 // A descriptor can be supplied by CLIJIT after consent. Ambiguous discovery is
-// unavailable: no port scanning, probing, network fallback or app launch.
+// unavailable: only OS-reported loopback listeners of the selected process are eligible.
 type AntigravityServer struct {
 	PID  int
 	Port int
-	CSRF string
-	TLS  bool
+	// Keep the argv port for process revalidation when dialing another listener.
+	declaredPort int
+	CSRF         string
+	TLS          bool
 	// Hub: Antigravity 2.34 hub mode; Port and CSRF come from its descriptor file, not argv.
 	Hub bool
 	// Kind is Token Monitor's process kind ("app", "cli" or "ide"); empty means "app".
@@ -134,17 +137,21 @@ func antigravityServers(raw []byte) []AntigravityServer {
 			out = append(out, AntigravityServer{PID: pid, Hub: true, Kind: antigravityProcessKind(line)})
 			continue
 		}
-		port, err := strconv.Atoi(antigravityFlag(f, "--extension_server_port"))
-		if err != nil || port < 1 || port > 65535 {
-			antigravityDebug(line, "no usable extension_server_port")
-			continue
+		var port int
+		if flag := antigravityFlag(f, "--extension_server_port"); flag != "" {
+			var err error
+			port, err = strconv.Atoi(flag)
+			if err != nil || port < 1 || port > 65535 {
+				antigravityDebug(line, "no usable extension_server_port")
+				continue
+			}
 		}
 		token := antigravityFlag(f, "--csrf_token")
 		if !antigravityCSRF(token) {
 			antigravityDebug(line, "no usable csrf_token")
 			continue
 		}
-		out = append(out, AntigravityServer{PID: pid, Port: port, CSRF: token, Kind: antigravityProcessKind(line)})
+		out = append(out, AntigravityServer{PID: pid, Port: port, declaredPort: port, CSRF: token, Kind: antigravityProcessKind(line)})
 	}
 	return out
 }
@@ -379,11 +386,57 @@ func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravitySe
 		}
 		s.Port, s.CSRF = port, token
 	}
-	if s.PID <= 0 || s.Port < 1 || s.Port > 65535 || !antigravityCSRF(s.CSRF) {
+	fixed := s.Hub || ctx.Value(antigravityServerKey{}) != nil
+	if s.PID <= 0 || s.Port < 0 || s.Port > 65535 || (fixed && s.Port == 0) || !antigravityCSRF(s.CSRF) {
 		e.Error = antigravityNext("not_supported_yet")
 		e.ErrorCode = "unsupported_login"
 		return e
 	}
+	if fixed {
+		s.declaredPort = s.Port
+		return fetchAntigravityEndpoint(ctx, c, s, now, keepGrouped)
+	}
+	// Token Monitor@b16bdcb5 probe.js: listeningPortsPosix and endpointCandidates.
+	// A declared extension port is only a hint. Even the fallback must pass
+	// the same listener and connected socket ownership checks.
+	if _, blocked := antigravityAdmission(ctx); blocked != "" || ctx.Err() != nil {
+		e.ErrorCode = runtimeReadStopReason(ctx, blocked)
+		return e
+	}
+	ports := antigravityListeningPorts(ctx, s.PID)
+	if len(ports) == 0 {
+		if s.Port == 0 {
+			e.Error = antigravityNext("not_supported_yet")
+			e.ErrorCode = "unsupported_login"
+			return e
+		}
+		ports = []int{s.Port}
+	}
+	for _, port := range ports {
+		s.Port = port
+		for _, secure := range []bool{true, false} {
+			if _, blocked := antigravityAdmission(ctx); blocked != "" || ctx.Err() != nil {
+				e.ErrorCode = runtimeReadStopReason(ctx, blocked)
+				return e
+			}
+			s.TLS = secure
+			// Leave time for later listeners if one accepts connections but stalls.
+			attempt, cancel := context.WithTimeout(ctx, 3*time.Second)
+			got := fetchAntigravityEndpoint(attempt, c, s, now, keepGrouped)
+			cancel()
+			if got.Status == "ok" || got.ErrorCode == "consent_required" {
+				return got
+			}
+			if e.ErrorCode == "" || got.Error == antigravityNext("expired_login") || e.ErrorCode == "unsupported_login" {
+				e = got
+			}
+		}
+	}
+	return e
+}
+
+func fetchAntigravityEndpoint(ctx context.Context, c *http.Client, s AntigravityServer, now time.Time, keepGrouped bool) codexbarEntry {
+	e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
 	if antigravityVerify(ctx, s) != nil {
 		e.Error = antigravityNext("not_supported_yet")
 		e.ErrorCode = "unsupported_login"
@@ -410,6 +463,11 @@ func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravitySe
 	// This RPC is bound to a verified loopback listener. Supplied system/proxy
 	// policy must not route its nonce through a proxy or block the local dial.
 	local.Proxy = nil
+	if s.TLS && !s.Hub && ctx.Value(antigravityServerKey{}) == nil {
+		// The language server uses a local certificate. The dialer below
+		// authenticates the peer by PID and exact socket before the handshake.
+		local.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+	}
 	baseDial := local.DialContext
 	if baseDial == nil {
 		baseDial = (&net.Dialer{Timeout: nativeTimeout}).DialContext
@@ -424,6 +482,10 @@ func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravitySe
 			return nil, err
 		}
 		// Revalidate after connect, before Transport sends HTTP headers/nonce.
+		if _, blocked := antigravityAdmission(dialCtx); blocked != "" || dialCtx.Err() != nil {
+			conn.Close()
+			return nil, errors.New("Antigravity read stopped")
+		}
 		if err := antigravityVerify(dialCtx, s); err != nil {
 			conn.Close()
 			return nil, err
@@ -439,7 +501,7 @@ func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravitySe
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	sink, _ := ctx.Value(antigravityRawKey{}).(antigravityRawSink)
 	allowed, _ := ctx.Value(antigravityRawMethodsKey{}).(map[string]bool)
-	rpc := func(method, body string) ([]byte, *codexbarEntry) {
+	rpc := func(ctx context.Context, method, body string) ([]byte, *codexbarEntry) {
 		fail := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
 		if sink != nil && !allowed[method] {
 			// a shape capture requests only the responses its user approved
@@ -452,8 +514,8 @@ func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravitySe
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Connect-Protocol-Version", "1")
 		req.Header.Set("X-Codeium-Csrf-Token", s.CSRF)
-		if _, blocked := antigravityAdmission(ctx); blocked != "" {
-			fail.ErrorCode = "consent_required"
+		if _, blocked := antigravityAdmission(ctx); blocked != "" || ctx.Err() != nil {
+			fail.ErrorCode = runtimeReadStopReason(ctx, blocked)
 			return nil, &fail
 		}
 		markReadingDispatched(ctx)
@@ -486,14 +548,16 @@ func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravitySe
 			}
 			return nil, &fail
 		}
-		blackboxAnswer(ctx, "antigravity.quota", resp.StatusCode, "application/json", b)
+		if !s.Hub || method != "GetUserStatus" {
+			blackboxAnswer(ctx, "antigravity.quota", resp.StatusCode, "application/json", b)
+		}
 		if sink != nil {
 			sink(method, b)
 		}
 		return b, nil
 	}
 	if s.Hub {
-		body, fail := rpc("RetrieveUserQuotaSummary", `{"forceRefresh":true}`)
+		body, fail := rpc(ctx, "RetrieveUserQuotaSummary", `{"forceRefresh":true}`)
 		if fail != nil {
 			if keepGrouped || fail.Error == antigravityNext("expired_login") {
 				return *fail
@@ -501,6 +565,14 @@ func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravitySe
 		} else if sink == nil {
 			got := parseAntigravitySummary(body, now)
 			if got.Status == "ok" {
+				// Token Monitor@b16bdcb5 probe.js: groupedQuotaFromCandidates.
+				// Only the plan is optional. Keep the summary even if the status
+				// lookup fails or the runtime has no per-model quota.
+				planCtx, cancel := context.WithTimeout(ctx, time.Second)
+				defer cancel()
+				if status, failed := rpc(planCtx, "GetUserStatus", antigravityStatusBody); failed == nil {
+					got.Plan = antigravityPlan(status)
+				}
 				return got
 			}
 			if keepGrouped {
@@ -513,7 +585,7 @@ func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravitySe
 		// First reads can still use GetUserStatus for older Hub builds.
 		// The doctor can explicitly request either or both response shapes.
 	}
-	b, fail := rpc("GetUserStatus", antigravityStatusBody)
+	b, fail := rpc(ctx, "GetUserStatus", antigravityStatusBody)
 	if fail != nil {
 		return *fail
 	}
@@ -537,7 +609,11 @@ func antigravityPlan(b []byte) string {
 			} `json:"userTier"`
 			PlanStatus *struct {
 				Info *struct {
-					Name string `json:"planName"`
+					PlanDisplayName string `json:"planDisplayName"`
+					DisplayName     string `json:"displayName"`
+					ProductName     string `json:"productName"`
+					Name            string `json:"planName"`
+					ShortName       string `json:"planShortName"`
 				} `json:"planInfo"`
 			} `json:"planStatus"`
 		} `json:"userStatus"`
@@ -564,7 +640,12 @@ func antigravityPlan(b []byte) string {
 		}
 	}
 	if r.UserStatus.PlanStatus != nil && r.UserStatus.PlanStatus.Info != nil {
-		return clean(r.UserStatus.PlanStatus.Info.Name)
+		info := r.UserStatus.PlanStatus.Info
+		for _, name := range []string{info.PlanDisplayName, info.DisplayName, info.ProductName, info.Name, info.ShortName} {
+			if n := clean(name); n != "" {
+				return n
+			}
+		}
 	}
 	return ""
 }
@@ -998,7 +1079,7 @@ func verifyAntigravityServer(ctx context.Context, s AntigravityServer) error {
 		if port, token, ok := readAntigravityHubDescriptor(s.PID); !candidates[0].Hub || !ok || port != s.Port || token != s.CSRF {
 			return errors.New("Antigravity process changed")
 		}
-	} else if candidates[0].Hub || candidates[0].Port != s.Port || candidates[0].CSRF != s.CSRF {
+	} else if candidates[0].Hub || candidates[0].Port != s.declaredPort || candidates[0].CSRF != s.CSRF {
 		return errors.New("Antigravity process changed")
 	}
 	bin := antigravityLsof()
@@ -1006,37 +1087,55 @@ func verifyAntigravityServer(ctx context.Context, s AntigravityServer) error {
 	if err != nil {
 		return errors.New("Antigravity listener unavailable")
 	}
-	pid, uid := -1, -1
-	matched := false
+	if !slices.Contains(antigravityLoopbackPorts(raw, s.PID), s.Port) {
+		return errors.New("Antigravity loopback listener unavailable")
+	}
+	return nil
+}
+
+func antigravityListeningPorts(ctx context.Context, pid int) []int {
+	raw, err := antigravityCommand(ctx, antigravityLsof(), "-nP", "-a", "-p", strconv.Itoa(pid), "-i4TCP", "-sTCP:LISTEN", "-Fpun")
+	if err != nil {
+		return nil
+	}
+	return antigravityLoopbackPorts(raw, pid)
+}
+
+// Reject mixed owners and accept only exact IPv4 loopback listeners.
+func antigravityLoopbackPorts(raw []byte, pid int) []int {
+	var ports []int
+	var process, user bool
 	for _, line := range strings.Split(string(raw), "\n") {
 		if len(line) < 2 {
 			continue
 		}
 		switch line[0] {
 		case 'p':
-			pid, err = strconv.Atoi(line[1:])
-			if err != nil || pid != s.PID {
-				return errors.New("Antigravity listener owner changed")
+			if line[1:] != strconv.Itoa(pid) {
+				return nil
 			}
-			uid = -1
+			process, user = true, false
 		case 'u':
-			uid, err = strconv.Atoi(line[1:])
-			if err != nil || uid != os.Getuid() {
-				return errors.New("Antigravity listener user changed")
+			if line[1:] != strconv.Itoa(os.Getuid()) {
+				return nil
 			}
+			user = true
 		case 'n':
-			if pid != s.PID || uid != os.Getuid() {
-				return errors.New("Antigravity listener unverified")
+			if !process || !user {
+				return nil
 			}
-			if line[1:] == net.JoinHostPort("127.0.0.1", strconv.Itoa(s.Port)) {
-				matched = true
+			host, text, err := net.SplitHostPort(line[1:])
+			if err != nil || host != "127.0.0.1" {
+				continue
+			}
+			port, err := strconv.Atoi(text)
+			if err == nil && port > 0 && port <= 65535 {
+				ports = append(ports, port)
 			}
 		}
 	}
-	if !matched {
-		return errors.New("Antigravity loopback listener unavailable")
-	}
-	return nil
+	slices.Sort(ports)
+	return slices.Compact(ports)
 }
 
 // antigravityWindowNames gives each per-model quota of one reading its own label, whatever the order. A slug the

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+import hashlib
 import io
 import json
 import os
@@ -9,7 +10,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import packaged_fixtures as fixtures
 import packaged_perf as perf
@@ -27,6 +28,18 @@ PS = f"""  100     1   0:10.00  204800 /work/ModelPlan.app/Contents/MacOS/ModelP
 
 
 class SamplingTests(unittest.TestCase):
+    def test_manual_refresh_uses_the_settings_page_retry_button(self):
+        ui = Mock()
+        ui.await_target.return_value = {"id": "subscriptions.fix.codex.account"}
+        with patch("packaged_perf.time.sleep"):
+            button = perf.Session.open_retry(SimpleNamespace(ui=ui))
+        pane = {"within": "settings-window", "match": "ax:section-subs"}
+        ui.op_await.assert_called_with({"target": pane, "timeout": 30})
+        ui.op_click.assert_called_with({"target": pane})
+        ui.await_target.assert_called_once_with(
+            {"within": "settings-window", "match": "ax^:subscriptions.fix.codex"}, 45)
+        self.assertEqual(button, "subscriptions.fix.codex.account")
+
     def test_tree_holds_app_engine_and_new_webkit_only(self):
         found = perf.app_processes(perf.parse_processes(PS), 100, {201, 300}, STAND_INS)
         self.assertEqual(sorted(found), [100, 101, 200])
@@ -56,6 +69,11 @@ class LogTests(unittest.TestCase):
     def test_fresh_line_time(self):
         self.assertIsNone(perf.fresh_at(self.LINES[:2]))
         self.assertAlmostEqual(perf.fresh_at(self.LINES) % 60, 1.25, places=3)
+
+    def test_a_press_without_a_reading_says_what_followed(self):
+        self.assertEqual(perf.after_press(0, []), "0 readings asked after the press, row then: unchanged")
+        self.assertEqual(perf.after_press(1, self.LINES[:2]),
+                         "1 readings asked after the press, row then: state=failed cause=rpc_error")
 
     def test_log_reads_only_complete_new_lines(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -163,16 +181,46 @@ class ArchiveTests(unittest.TestCase):
             (subject / "codex/cli-pin.json").write_text('{"version": "1.2.3"}')
             (subject / "cli/THIRD-PARTY-NOTICES.md").write_text("notices")
 
-            def build(command, **_):
-                self.assertIn("-X main.version=1.2.3+perf." + "b" * 12, command)
+            (subject / "LICENSE").write_text("license")
+            native = subject / perf.source_cli.PIN
+            native.parent.mkdir(parents=True)
+            native.write_text('{"version": "2.3.4"}')
+
+            def build(command, env, **_):
+                self.assertEqual((env["GOOS"], env["CGO_ENABLED"]), ("darwin", "0"))
+                self.assertIn(env["GOARCH"], ("arm64", "amd64"))
+                self.assertIn(flags, command)
                 Path(command[command.index("-o") + 1]).write_text("engine")
-            with patch.object(perf.subprocess, "check_output", return_value="b" * 40 + "\n"), \
-                    patch.object(perf.subprocess, "run", side_effect=build):
-                perf.build_archives(subject, out)
-            for line in (out / "checksums.txt").read_text().splitlines():
-                name = line.split("  ")[1]
-                with tarfile.open(out / name) as archive:
-                    self.assertIn(name.removesuffix(".tar.gz") + "/modelplan", archive.getnames())
+
+            sha = "b" * 40
+            with patch.dict(os.environ, SUBJECT_SHA=sha), patch.object(perf.subprocess, "run", side_effect=build):
+                flags = "-X main.version=1.2.3+perf." + sha[:12]
+                with patch.object(perf.subprocess, "check_output", side_effect=[sha, ""]):
+                    perf.build_archives(subject, out)
+                flags = "-s -w -X main.version=2.3.4+owner." + sha[:12]
+                with patch.object(perf.subprocess, "check_output", side_effect=[sha, ""]):
+                    perf.source_cli.build_archives(subject, sha, out.with_name("owner"))
+            for folder in (out, out.with_name("owner")):
+                lines = (folder / "checksums.txt").read_text().splitlines()
+                self.assertEqual(len(lines), 2)
+                for arch in ("arm64", "amd64"):
+                    name = f"modelplan_darwin_{arch}"
+                    path = folder / (name + ".tar.gz")
+                    self.assertIn(hashlib.sha256(path.read_bytes()).hexdigest() + "  " + path.name, lines)
+                    with tarfile.open(path) as archive:
+                        for member in ("modelplan", "LICENSE", "THIRD-PARTY-NOTICES.md"):
+                            self.assertIn(name + "/" + member, archive.getnames())
+
+    def test_wrong_sha_and_dirty_checkout_fail_before_building(self):
+        with tempfile.TemporaryDirectory() as directory:
+            subject = Path(directory)
+            out = subject / "out"
+            sha = "b" * 40
+            for responses, reason in [(["a" * 40], "HEAD"), ([sha, "?? extra.go"], "clean")]:
+                with patch.object(perf.subprocess, "check_output", side_effect=responses):
+                    with self.assertRaisesRegex(ValueError, reason):
+                        perf.source_cli.build_archives(subject, sha, out)
+                self.assertFalse(out.exists())
 
 
 class GuardTests(unittest.TestCase):

@@ -758,6 +758,12 @@ export type WireReason = {
   readonly "text": WireText;
 };
 
+export type WireResetArrival = {
+  readonly "arrivedAt"?: string;
+  readonly "state": "arrived" | "not_arrived" | "cannot_tell";
+  readonly "subscriptionRef": string;
+};
+
 export type WireResetCardItem = {
   readonly "expiresAt": string | null;
   readonly "id": string;
@@ -778,6 +784,7 @@ export type WireResetCards = {
 };
 
 export type WireResetEvent = {
+  readonly "arrivals"?: ReadonlyArray<WireResetArrival>;
   readonly "confirmedAt"?: string;
   readonly "confirmedAtBasis"?: "published" | "observed" | "firstSeen";
   readonly "confirms"?: string;
@@ -4973,6 +4980,32 @@ export const definitions: Readonly<Record<string, Schema>> = {
     ],
     "type": "object"
   },
+  "ResetArrival": {
+    "additionalProperties": false,
+    "properties": {
+      "arrivedAt": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "state": {
+        "enum": [
+          "arrived",
+          "not_arrived",
+          "cannot_tell"
+        ],
+        "type": "string"
+      },
+      "subscriptionRef": {
+        "maxLength": 160,
+        "type": "string"
+      }
+    },
+    "required": [
+      "subscriptionRef",
+      "state"
+    ],
+    "type": "object"
+  },
   "ResetCardItem": {
     "additionalProperties": false,
     "properties": {
@@ -5067,6 +5100,13 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "ResetEvent": {
     "additionalProperties": false,
     "properties": {
+      "arrivals": {
+        "items": {
+          "$ref": "#/$defs/ResetArrival"
+        },
+        "maxItems": 128,
+        "type": "array"
+      },
       "confirmedAt": {
         "description": "Confirmed events only: the publication's confirmation time, or when the CLI first read the confirmation (see confirmedAtBasis).",
         "format": "date-time",

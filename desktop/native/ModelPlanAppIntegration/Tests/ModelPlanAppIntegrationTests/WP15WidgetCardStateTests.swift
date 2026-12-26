@@ -421,7 +421,7 @@ actor WP15Engine: EngineClient {
             XCTAssertTrue(tile.atOverageLimit, "the pinned window still carries its own overage fact")
             let content = try card(app, member)
             XCTAssertEqual(content.rows.first?.value, resetKnown ? "Weekly used up, back in 2d 10h" : "Weekly used up")
-            XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value, resetKnown ? "this one is certain" : "Reset time unknown",
+            XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value, resetKnown ? nil : "Reset time unknown",
                            "the paid session's reset does not release the weekly limit")
             XCTAssertEqual(content.rows.first { $0.id == "quota:" + WP15Rows.weekly }?.value, "used")
             XCTAssertEqual(content.rows.first { $0.id == "quota:" + WP15Rows.session }?.value, "0%", "paid, not used up")
@@ -555,7 +555,7 @@ actor WP15Engine: EngineClient {
                 let name = fixture.weekly == 0 ? "Weekly" : "5-hour"
                 XCTAssertEqual(content.rows.first?.value, back.map { "\(name) used up, back in \($0)" } ?? "\(name) used up")
                 XCTAssertNil(tile.widgetRunOutAt)
-                XCTAssertEqual(basis, fixture.recoveryHours == nil ? "Reset time unknown" : "this one is certain")
+                XCTAssertEqual(basis, fixture.recoveryHours == nil ? "Reset time unknown" : nil)
             } else {
                 XCTAssertEqual(content.rows.first?.value, fixture.sessionResetKnown ? "! 5-hour out ~1 h early" : "Est. out in 40m")
                 XCTAssertEqual(tile.widgetRunOutAt, base.addingTimeInterval(40 * 60))
@@ -612,7 +612,7 @@ actor WP15Engine: EngineClient {
             XCTAssertEqual(content.rows.first?.id, "te.conclusion")
             XCTAssertEqual(content.rows.first?.value, conclusion)
             XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value,
-                           en ? "5h: 9% left, 40% of the time left" : "5时额剩 9%，时间还剩 40%")
+                           en ? "5h: 9% left, 40% of the time left" : "5时额剩 9%，本周期时间还剩 40%")
             XCTAssertEqual(five.value, "9%"); XCTAssertEqual(five.detail, en ? "in 2h" : "2时后")
             XCTAssertEqual(try XCTUnwrap(five.timeLeftFraction), 2.0 / 5, accuracy: 0.0001)
             XCTAssertEqual(five.secondLine, "")
@@ -652,9 +652,9 @@ actor WP15Engine: EngineClient {
             let (app, _) = try await launch([.tight], language: language, sessionForecastKnown: false)
             let en = language == .english
             let content = try card(app, .tight)
-            XCTAssertEqual(content.rows.first?.value, en ? "Quota available" : "当前额度可用", "no forecast is no claim")
+            XCTAssertEqual(content.rows.first?.value, en ? "Quota available" : "现在有额度可用", "no forecast is no claim")
             XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value,
-                           en ? "5h: 9% left, 40% of the time left" : "5时额剩 9%，时间还剩 40%")
+                           en ? "5h: 9% left, 40% of the time left" : "5时额剩 9%，本周期时间还剩 40%")
             let session = try XCTUnwrap(content.rows.first { $0.id == "quota:" + WP15Rows.session })
             XCTAssertEqual(session.value, "9%")
             XCTAssertEqual(session.detail, en ? "in 2h" : "2时后")
@@ -673,7 +673,7 @@ actor WP15Engine: EngineClient {
         XCTAssertEqual(week.value, "63%"); XCTAssertEqual(week.tone, .unknown); XCTAssertEqual(week.detail, "5天5时后")
         XCTAssertEqual(week.secondLine, "", "a kept reading makes no claim on line 2")
         XCTAssertFalse(recent.rows.contains { $0.kind == .alert }, "a kept reading never alerts")
-        XCTAssertEqual(recent.rows.first?.value, "周额上次剩 63%")
+        XCTAssertEqual(recent.rows.first?.value, "周额度上次剩 63%")
         XCTAssertNil(recent.rows.first { $0.id == "te.basis" })
         XCTAssertNil(recent.rows.first { $0.id == "today" }, "no today half: no today row, never -- · -- t/s")
         XCTAssertFalse(recent.rows.contains { $0.id == "te.availability" }, "no seven-day strip")
@@ -697,9 +697,9 @@ actor WP15Engine: EngineClient {
             let (app, _) = try await launch([member], language: language, snapshot: snapshot)
             let content = try card(app, member)
             XCTAssertEqual(content.rows.first?.value,
-                           language == .english ? "! Weekly out ~3 days early" : "! 周额预计早用完约 3 天")
+                           language == .english ? "! Weekly out ~3 days early" : "! 周额度预计早用完约 3 天")
             XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value,
-                           language == .english ? "Week: 8% left, 44% of the time left" : "周额剩 8%，时间还剩 44%")
+                           language == .english ? "Week: 8% left, 44% of the time left" : "周额度剩 8%，本周期时间还剩 44%")
         }
     }
 
@@ -712,11 +712,11 @@ actor WP15Engine: EngineClient {
                 let (app, _) = try await launch([member], language: language, snapshot: snapshot)
                 let content = try card(app, member)
                 let lasts = windows.count == 2
-                XCTAssertEqual(content.rows.first?.value, lasts ? (en ? "5-hour lasts to its reset" : "5时额够用到恢复")
-                               : (en ? "Quota available" : "当前额度可用"))
+                XCTAssertEqual(content.rows.first?.value, lasts ? (en ? "5-hour lasts to its reset" : "5时额够用到下次重置")
+                               : (en ? "Quota available" : "现在有额度可用"))
                 XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value,
-                               lasts ? (en ? "quota left 9%, time left 40%" : "额度剩 9%，时间剩 40%")
-                               : (en ? "5h: 9% left, 40% of the time left" : "5时额剩 9%，时间还剩 40%"))
+                               lasts ? (en ? "quota left 9%, time left 40%" : "额度剩 9%，本周期时间剩 40%")
+                               : (en ? "5h: 9% left, 40% of the time left" : "5时额剩 9%，本周期时间还剩 40%"))
             }
         }
     }
@@ -727,8 +727,8 @@ actor WP15Engine: EngineClient {
             let snapshot = try WP15Rows.snapshot([member], base: base, weeklyRemaining: 0, weeklyResetKnown: resetKnown)
             let (app, _) = try await launch([member], language: .chinese, snapshot: snapshot)
             let content = try card(app, member)
-            XCTAssertEqual(content.rows.first?.value, resetKnown ? "周额已用完，2天10时后恢复" : "周额已用完")
-            XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value, resetKnown ? "这是确定的" : "恢复时间未知")
+            XCTAssertEqual(content.rows.first?.value, resetKnown ? "周额度已用完，2天10时后恢复" : "周额度已用完")
+            XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value, resetKnown ? nil : "恢复时间未知")
             XCTAssertEqual(content.rows.first { $0.id == "quota:" + WP15Rows.weekly }?.value, "用完")
         }
     }
@@ -762,9 +762,9 @@ actor WP15Engine: EngineClient {
 
     func testTECardNamesTheUsedUpWeeklyWindowInChinese() async throws {
         try await assertHeadlines(.week, .chinese,
-            unknown: ("周额已用完", "恢复时间未知", "用完"),
-            usedUp: (58 * 3600, "周额已用完，2天10时后恢复"),
-            runOut: (86_400, 3 * 86_400, "! 周额预计早用完约 2 天"))
+            unknown: ("周额度已用完", "恢复时间未知", "用完"),
+            usedUp: (58 * 3600, "周额度已用完，2天10时后恢复"),
+            runOut: (86_400, 3 * 86_400, "! 周额度预计早用完约 2 天"))
     }
 
     func testTECardNamesTheUsedUpFiveHourWindowInEnglish() async throws {
@@ -896,7 +896,7 @@ actor WP15Engine: EngineClient {
             input.dataState = .stale
             let row = DockContentRow(input: input, reason: "", nextStep: "", plan: "Pro", cardReadingState: .stale)
             let content = try await suppliedCard(row, language: language)
-            XCTAssertEqual(content.rows.first?.value, en ? "Weekly was 0%" : "周额上次剩 0%")
+            XCTAssertEqual(content.rows.first?.value, en ? "Weekly was 0%" : "周额度上次剩 0%")
             XCTAssertNil(content.rows.first { $0.id == "te.basis" }, "nothing is certain about an old reading")
             XCTAssertEqual(content.plan, en ? "Pro · read 30 min ago" : "Pro · 30 分钟前读到")
         }

@@ -19,12 +19,12 @@ type hiddenAccountsKey struct{}
 
 type hiddenAccounts struct {
 	cache  string
-	hidden func(string) bool
+	hidden func() map[string]bool
 }
 
-// WithHiddenAccounts tells the readers which member ids are hidden. Without it, or for the user's own
+// WithHiddenAccounts supplies the current immutable list at each check. Without it, or for the user's own
 // refresh of one subscription, every account is read.
-func WithHiddenAccounts(ctx context.Context, cache string, hidden func(string) bool) context.Context {
+func WithHiddenAccounts(ctx context.Context, cache string, hidden func() map[string]bool) context.Context {
 	return context.WithValue(ctx, hiddenAccountsKey{}, &hiddenAccounts{cache: cache, hidden: hidden})
 }
 
@@ -47,7 +47,7 @@ func (h *hiddenAccounts) account(basis, identity string) (string, bool) {
 }
 
 func (h *hiddenAccounts) ref(ref string) bool {
-	return h != nil && ref != "" && h.hidden(ref)
+	return h != nil && ref != "" && h.hidden()[ref]
 }
 
 // unverified reports whether a tool's account without a reference is hidden. Its member id is the
@@ -58,7 +58,7 @@ func (h *hiddenAccounts) unverified(tool string) bool {
 	if tool == toolid.Codex {
 		route = "runtime_rpc"
 	}
-	return h != nil && h.hidden(tool+"#"+route)
+	return h != nil && h.hidden()[tool+"#"+route]
 }
 
 // codex is the check of both Codex routes, made before the usage request.
@@ -123,15 +123,22 @@ func hiddenNative(ctx context.Context, p Paths, x Selection, fence consent.Fence
 		return e, "", false, nil
 	}
 	e = codexbarEntry{Status: "ok", Withheld: true}
+	if zcodeLoginRoute(p, x.Provider) {
+		return e, "", false, nil
+	}
+	if IdentityOff() {
+		return e, "", h.unverified(x.Provider), nil
+	}
 	key := ""
 	manual, pasted, err := p.pastedKey(x.Provider)
 	g, granted := p.ReaderAccessGrant(x.Provider)
 	switch {
 	case err != nil:
 		return e, "", false, nil // the read fails closed by itself
-	case zcodeLoginRoute(p, x.Provider):
-		return e, "", false, nil
 	case pasted:
+		if !nativePastedKeyAdmitted(p, x.Provider) {
+			return e, "", false, nil
+		}
 		key = manual.Key
 	case granted && g.ConfigSource != nil:
 		return e, "", false, nil
@@ -157,9 +164,6 @@ func hiddenNative(ctx context.Context, p Paths, x Selection, fence consent.Fence
 	}
 	if key == "" {
 		return e, "", false, storeKey // a key in the Keychain is checked once the app has handed it over (hiddenManualKey)
-	}
-	if IdentityOff() {
-		return e, scope, h.unverified(x.Provider), storeKey
 	}
 	e.SubscriptionRef, hidden = h.account(nativeKeyBasis(x, scope), key)
 	return e, scope, hidden, storeKey
