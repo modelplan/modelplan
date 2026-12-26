@@ -2245,6 +2245,7 @@ test("#2966: a head that merged main is judged by its own files, not by the olde
     git("update-ref", "refs/heads/main", main);
     let head = commit("docs/a.md", "own", old, main);
     if (restored) head = commit(gate, "old", head);
+    Object.assign(pulls[0], { changed_files: 136 });   // GitHub's count against the old base (#3674)
     pulls[0].head.sha = head;
     const group = git("commit-tree", `${head}^{tree}`, "-m", "group 7", "-p", main, "-p", head);
     setRefs([{ ...refs[0], object: { sha: group } }]);
@@ -2253,9 +2254,10 @@ test("#2966: a head that merged main is judged by its own files, not by the olde
       if (path.startsWith("/compare/")) return { files: git("diff", "--name-only", path.slice(9)).split("\n").filter(Boolean).map((name) => file(name)) };
       if (path === "/actions/runs" && query.get("head_sha") === group) return { workflow_runs: R.QUEUE_WORKFLOWS.map((name, i) => qrun(name, "success", 100 + i, "completed", { head_sha: group, head_branch: refs[0].ref.slice(11) })) };
     });
-    const r = await replay(undefined, "workflow_dispatch", { wake: "1" });
+    const enforce = { DESIGN_VERDICT_MODE: "enforce" };
+    const r = await replay(undefined, "workflow_dispatch", { wake: "1" }, undefined, enforce);
     assert.equal(posts.get(head), state, r.out);
-    const queued = await replay(undefined, "workflow_dispatch", { group_sha: group });
+    const queued = await replay(undefined, "workflow_dispatch", { group_sha: group }, undefined, enforce);
     assert.equal(posts.get(group) === R.SUCCESS, !restored, queued.out);
   });
 });
@@ -2320,7 +2322,7 @@ test("#3389: D337 stays protected when GitHub leaves out a test file's patch, wh
       ["title kept, patch left out", `${decided}// more\n`, undefined, R.SUCCESS],
     ]) {
       const head = commit(text, parent);
-      Object.assign(pulls[0], { changed_files: 1, head: { ...pulls[0].head, sha: head }, base: { ...pulls[0].base, sha: parent } });
+      Object.assign(pulls[0], { head: { ...pulls[0].head, sha: head }, base: { ...pulls[0].base, sha: parent } });
       intercept((path) => {
         if (path === `/compare/${parent}...${head}`) return { files: [{ filename, status: "modified", ...(patch && { patch }) }] };
       });
@@ -2354,7 +2356,7 @@ for (const [title, padding] of [["GitHub's file list", 0], ["a capped file list"
       const group = git("commit-tree", git("rev-parse", `${head}^{tree}`), "-m", "group 7", "-p", parent, "-p", head);
       const branch = refs[0].ref.slice("refs/heads/".length);
       setRefs([{ ref: refs[0].ref, object: { sha: group } }]);
-      Object.assign(pulls[0], { changed_files: 2, body: "Scenarios: none\nSupersedes: D337 by D444",
+      Object.assign(pulls[0], { body: "Scenarios: none\nSupersedes: D337 by D444",
         head: { ...pulls[0].head, sha: head }, base: { ...pulls[0].base, sha: parent } });
       intercept((path, query) => {
         if (path === `/compare/${parent}...${head}`) return { files: [
@@ -6342,7 +6344,6 @@ test("#2526: an enforced designer wake withdraws its own PR first, then serves t
   await gateReplay(async ({ replay, pulls, statuses, first, unrelated, refs, setRefs, intercept, headRun, base }) => {
     // The queue's head group belongs to another PR; the group of the designer's PR is behind it.
     setRefs([refs[2]]);
-    pulls[0].changed_files = pulls[2].changed_files = 1;
     const veto = comment(`Design-conformance review\nDESIGN: fail @ ${first}\nEVIDENCE: capture/123`);
     intercept((path) => {
       if (path === "/issues/7/comments") return [veto];
@@ -6363,7 +6364,6 @@ test("#2526: in shadow a designer event makes the writes of any ordinary comment
   await gateReplay(async ({ replay, pulls, statuses, requests, first, group, refs, setRefs, intercept, headRun, setCompiled }) => {
     setCompiled(first);
     setRefs(refs.slice(0, 1));
-    pulls[0].changed_files = 1;
     const approval = comment(`Design-conformance review\nDESIGN: pass @ ${first}\nEVIDENCE: capture/123`);
     const veto = { ...approval, body: approval.body.replace("pass", "fail") };
     let evidence = [];
@@ -6404,7 +6404,6 @@ test("#2526: only an enforced verdict replaces GitHub's patch of the pin file wi
   for (const [mode, decision] of [["shadow", "not-required"], ["enforce", "missing"]]) {
     await gateReplay(async ({ replay, pulls, first, base, setRefs, intercept, headRun }) => {
       setRefs([]);
-      pulls[0].changed_files = 1;
       intercept((path) => (path === `/compare/${base}...${first}` ? { files: [file(factory, { patch })] } : undefined));
       const result = await replay(headRun, "workflow_run", undefined, undefined, { DESIGN_VERDICT_MODE: mode });
       assert.equal(result.code, 0, result.out);
@@ -6417,7 +6416,6 @@ test("#2526: designer comment creation, edit and deletion refresh the PR and its
   await gateReplay(async ({ replay, pulls, posts, first, group, refs, setRefs, intercept, headRun, setCompiled }) => {
     setCompiled(first);
     setRefs(refs.slice(0, 1));
-    pulls[0].changed_files = 1;
     const approval = comment(`Design-conformance review\nDESIGN: pass @ ${first}\nEVIDENCE: capture/123`);
     const veto = { ...approval, body: approval.body.replace("pass", "fail") };
     let evidence = [];
@@ -6445,7 +6443,6 @@ test("#2526: a designer comment edit or deletion during publication voids the he
     await gateReplay(async ({ replay, pulls, statuses, posts, first, group, refs, setRefs, intercept, headRun, setCompiled }) => {
       setCompiled(first);
       setRefs(queued ? refs.slice(0, 1) : []);
-      pulls[0].changed_files = 1;
       const approval = comment(`Design-conformance review\nDESIGN: pass @ ${first}\nEVIDENCE: capture/123`);
       let evidence = [approval];
       intercept((path) => {
@@ -7257,7 +7254,6 @@ const designed = (sha, decision = "pass") => comment(`Design-conformance review\
 const greenDesign = ({ state, statuses, pulls, setRefs, refs, base, first, second, group, descendant, setCompiled }) => {
   setCompiled(first);
   setRefs(refs.slice(0, 2));
-  pulls[0].changed_files = 1;
   const at = new Date().toISOString();
   for (const sha of [first, second, group, descendant]) statuses.set(sha, { context: R.CONTEXT, state: R.SUCCESS, id: 1, created_at: at,
     target_url: "https://github.com/modelplan/modelplan/actions/runs/77" });

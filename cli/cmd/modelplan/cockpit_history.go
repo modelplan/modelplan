@@ -159,9 +159,9 @@ func (s sharedCockpit) admittedUsage(allowed map[string]bool, current consent.Ad
 	return out
 }
 
-// spentToday is today's estimated spend by subscription, for the native widget's pay-as-you-go tiles: the same figures as
+// surfaceSpend is today and the last seven days of estimated spend by subscription, for the native widget's pay-as-you-go tiles: the same figures as
 // the cockpit's cost section, under the same admission. It reads no ledger while no such account is listed.
-func (s sharedCockpit) spentToday(ctx context.Context, view appserver.View, now time.Time) (map[string]float64, error) {
+func (s sharedCockpit) surfaceSpend(ctx context.Context, view appserver.View, now time.Time) (map[string]float64, map[string]float64, error) {
 	metered := map[string]bool{}
 	for _, row := range view.Projection.Rows {
 		for _, account := range row.Accounts {
@@ -171,11 +171,11 @@ func (s sharedCockpit) spentToday(ctx context.Context, view appserver.View, now 
 		}
 	}
 	if len(metered) == 0 {
-		return nil, ctx.Err()
+		return nil, nil, ctx.Err()
 	}
 	current := consent.Capture()
 	if fence := current.Fence(); fence.StoreEpoch != view.Stamp.Epoch || fence.Generation != view.Stamp.Generation {
-		return nil, appserver.ProtocolError{Code: wire.CodeConsentChanged}
+		return nil, nil, appserver.ProtocolError{Code: wire.CodeConsentChanged}
 	}
 	allowed, bound := scopedHistorySources(view.Scopes), map[string]string{}
 	for source, ref := range snapshot.SourceBindings(view.QuotaReport.Accounts, now) {
@@ -184,23 +184,28 @@ func (s sharedCockpit) spentToday(ctx context.Context, view appserver.View, now 
 		}
 	}
 	if len(bound) == 0 {
-		return nil, ctx.Err()
+		return nil, nil, ctx.Err()
 	}
 	usage := s.admittedUsage(allowed, current, now)
 	if usage.merged == nil {
-		return nil, ctx.Err()
+		return nil, nil, ctx.Err()
 	}
 	cost := cockpitCost(*usage.merged, allowed, view.PublicModels, view.PublicSpeedTiers, now, view.PublicMultipliers...)
 	if cost == nil {
-		return nil, ctx.Err()
+		return nil, nil, ctx.Err()
 	}
-	out, today := map[string]float64{}, now.Local().Format(time.DateOnly)
+	out, week := map[string]float64{}, map[string]float64{}
+	today := now.Local().Format(time.DateOnly)
+	first := now.Local().AddDate(0, 0, -6).Format(time.DateOnly)
 	for _, bucket := range cost.Daily {
-		if ref := bound[bucket.Source]; ref != "" && bucket.At == today && bucket.PricedTokens > 0 {
-			out[ref] += bucket.EstimatedUsd
+		if ref := bound[bucket.Source]; ref != "" && bucket.At >= first && bucket.At <= today && bucket.PricedTokens > 0 {
+			week[ref] += bucket.EstimatedUsd
+			if bucket.At == today {
+				out[ref] += bucket.EstimatedUsd
+			}
 		}
 	}
-	return out, ctx.Err()
+	return out, week, ctx.Err()
 }
 
 // scopedHistorySources are the ledger sources whose own history scope is granted.

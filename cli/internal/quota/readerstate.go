@@ -875,8 +875,12 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		// D943: before the state that says the login or grant changed, so no later read finds the old references.
 		// A read that succeeds says nothing of a change, so the account it names is compared with the one before.
 		otherAccount := e.Status == "ok" && previous.Metadata.AccountKey != "" && previous.Metadata.AccountKey != e.Metadata.AccountKey
-		if e.LoginChanged || e.GenerationChanged || otherAccount {
-			if err := forgetReadBeforeAccounts(p.Cache, rows.CanonicalTool(provider)); err != nil {
+		if generationChanged || e.GenerationChanged || e.LoginChanged || otherAccount {
+			locator := ""
+			if !generationChanged && !e.GenerationChanged {
+				locator = readerProfileLocator(p.Cache, provider, profileKey)
+			}
+			if err := forgetReadBeforeAccounts(p.Cache, rows.CanonicalTool(provider), locator); err != nil {
 				return err
 			}
 		}
