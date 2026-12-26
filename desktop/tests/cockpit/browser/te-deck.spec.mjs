@@ -41,14 +41,14 @@ function readings() {
   return data;
 }
 
-async function open(page, theme = 'day', load = {}, form = 'deck') {
-  await page.setViewportSize(form === 'glance' ? { width: 368, height: 424 } : { width: 580, height: 528 });
+async function open(page, theme = 'day', load = {}) {
+  await page.setViewportSize({ width: 580, height: 528 });
   await page.clock.setFixedTime(now);
   await page.addInitScript(() => {
     window.sent = [];
     window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
   });
-  await page.goto('/?skin=te&pageId=' + pageId + '&form=' + form);
+  await page.goto('/?skin=te&pageId=' + pageId);
   const send = commands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
   expect(await receive('load', { appearance: { ...appearance, theme }, shell, ...load })).toBe(true);
@@ -843,37 +843,35 @@ test('Signed Deck redesign: row ticks mirror the numbered key and arrow focus st
   await expect(page.getByRole('table')).toHaveAccessibleName('Quota · Claude Code');
 });
 
-for (const form of ['deck', 'glance']) {
-  test(`D772: ${form} suppresses browser chrome while preserving text input and keyboard focus`, async ({ page }) => {
-    const { receive } = await open(page, 'day', {}, form);
-    expect(await receive('display', { data: readings() })).toBe(true);
-    const instrument = page.locator('[data-role=te-deck]');
-    const title = instrument.locator('.te-screen-title');
-    const key = instrument.locator(form === 'glance' ? '[data-role=glance-row-open]' : '[data-role=te-subscription]').first();
-    await expect(title).toHaveCSS('-webkit-user-select', 'none');
-    const caption = await title.locator('b').boundingBox();
-    await page.mouse.move(caption.x + 4, caption.y + 4);
-    await page.mouse.down();
-    await page.mouse.move(caption.x + caption.width - 4, caption.y + 4, { steps: 4 });
-    await page.mouse.up();
-    expect(await page.evaluate(() => getSelection().toString())).toBe('');
-    await expect(instrument.locator('.te-top')).toHaveCSS('overscroll-behavior', 'none');
-    await expect(page.locator('html')).toHaveCSS('overscroll-behavior', 'none');
-    await expect(key).toHaveCSS('cursor', 'default');
-    await key.focus();
-    await expect(key).toBeFocused();
-    await expect(key).toHaveCSS('outline-style', 'none');
-    expect(await title.evaluate(node => ['contextmenu', 'dragstart'].map(type =>
-      node.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }))))).toEqual([false, false]);
-    expect(await instrument.evaluate(root => {
-      const field = root.appendChild(document.createElement('input'));
-      field.value = 'Typed text';
-      field.focus();
-      field.select();
-      return [getComputedStyle(field).getPropertyValue('-webkit-user-select'), field.selectionEnd];
-    })).toEqual(['text', 10]);
-  });
-}
+test('D772: the Deck suppresses browser chrome while preserving text input and keyboard focus', async ({ page }) => {
+  const { receive } = await open(page);
+  expect(await receive('display', { data: readings() })).toBe(true);
+  const instrument = page.locator('[data-role=te-deck]');
+  const title = instrument.locator('.te-screen-title');
+  const key = instrument.locator('[data-role=te-subscription]').first();
+  await expect(title).toHaveCSS('-webkit-user-select', 'none');
+  const caption = await title.locator('b').boundingBox();
+  await page.mouse.move(caption.x + 4, caption.y + 4);
+  await page.mouse.down();
+  await page.mouse.move(caption.x + caption.width - 4, caption.y + 4, { steps: 4 });
+  await page.mouse.up();
+  expect(await page.evaluate(() => getSelection().toString())).toBe('');
+  await expect(instrument.locator('.te-top')).toHaveCSS('overscroll-behavior', 'none');
+  await expect(page.locator('html')).toHaveCSS('overscroll-behavior', 'none');
+  await expect(key).toHaveCSS('cursor', 'default');
+  await key.focus();
+  await expect(key).toBeFocused();
+  await expect(key).toHaveCSS('outline-style', 'none');
+  expect(await title.evaluate(node => ['contextmenu', 'dragstart'].map(type =>
+    node.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }))))).toEqual([false, false]);
+  expect(await instrument.evaluate(root => {
+    const field = root.appendChild(document.createElement('input'));
+    field.value = 'Typed text';
+    field.focus();
+    field.select();
+    return [getComputedStyle(field).getPropertyValue('-webkit-user-select'), field.selectionEnd];
+  })).toEqual(['text', 10]);
+});
 
 for (const theme of ['day', 'night']) {
   test(`D772: ${theme} uses the D24 shell layers and a single moving range indicator`, async ({ page }) => {
@@ -2152,39 +2150,35 @@ for (const [theme, finish, ink] of [
   });
 }
 
-test('D771 b14-owner-39: Deck and Glance show the widget’s seen subscriptions and leave pending tools to Subscriptions', async ({ page }) => {
+test('D771 b14-owner-39: the Deck shows the widget’s seen subscriptions and leave pending tools to Subscriptions', async ({ page }) => {
   test.setTimeout(120_000);
-  for (const form of ['deck', 'glance']) {
-    await page.setViewportSize(form === 'deck' ? { width: 580, height: 528 } : { width: 368, height: 424 });
-    await page.clock.setFixedTime(now);
-    await page.goto('/?skin=te&form=' + form + '&pageId=' + pageId);
-    const send = commands();
-    const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
-    const data = readings();
-    const [codex, claude, cursor, gemini] = data.projection.rows;
-    claude.state = 'failed';
-    claude.accounts[0].valueState = 'none';
-    cursor.state = 'needs_consent'; cursor.consent = 'unset'; cursor.accounts = [];
-    gemini.surfaces = ['settings']; gemini.accounts = [];
-    expect(await receive('load', { appearance, shell })).toBe(true);
-    expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
-    expect(await receive('seen', { ids: [] })).toBe(true);
-    expect(await receive('display', { data })).toBe(true);
-    expect(await receive('detected', { tools: [{ id: 'cursor', name: 'Cursor', detected: true }] })).toBe(true);
-    const screen = page.locator('[data-role=te-screen]');
-    const subscriptionKey = name => form === 'glance'
-      ? screen.locator('[data-role=glance-row-open]').filter({ hasText: name }).first() // one subscription has a row per window
-      : page.getByRole('button', { name: new RegExp(' · ' + name + '$') });
-    await expect(subscriptionKey('Codex')).toBeVisible();
-    await expect(screen.getByText('Cursor', { exact: true })).toHaveCount(0);
-    await expect(screen.getByText('Claude Code', { exact: true })).toHaveCount(0);
-    await expect(screen.getByText('Gemini CLI', { exact: true })).toHaveCount(0);
-    expect(await receive('seen', { ids: ['claude#' + claude.accounts[0].route] })).toBe(true);
-    await expect(screen.getByText('Claude Code', { exact: true })).toHaveCount(0);
-    claude.accounts[0].valueState = 'retained';
-    expect(await receive('display', { data })).toBe(true);
-    await expect(subscriptionKey('Claude Code')).toBeVisible();
-  }
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.clock.setFixedTime(now);
+  await page.goto('/?skin=te&pageId=' + pageId);
+  const send = commands();
+  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  const data = readings();
+  const [codex, claude, cursor, gemini] = data.projection.rows;
+  claude.state = 'failed';
+  claude.accounts[0].valueState = 'none';
+  cursor.state = 'needs_consent'; cursor.consent = 'unset'; cursor.accounts = [];
+  gemini.surfaces = ['settings']; gemini.accounts = [];
+  expect(await receive('load', { appearance, shell })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  expect(await receive('seen', { ids: [] })).toBe(true);
+  expect(await receive('display', { data })).toBe(true);
+  expect(await receive('detected', { tools: [{ id: 'cursor', name: 'Cursor', detected: true }] })).toBe(true);
+  const screen = page.locator('[data-role=te-screen]');
+  const subscriptionKey = name => page.getByRole('button', { name: new RegExp(' · ' + name + '$') });
+  await expect(subscriptionKey('Codex')).toBeVisible();
+  await expect(screen.getByText('Cursor', { exact: true })).toHaveCount(0);
+  await expect(screen.getByText('Claude Code', { exact: true })).toHaveCount(0);
+  await expect(screen.getByText('Gemini CLI', { exact: true })).toHaveCount(0);
+  expect(await receive('seen', { ids: ['claude#' + claude.accounts[0].route] })).toBe(true);
+  await expect(screen.getByText('Claude Code', { exact: true })).toHaveCount(0);
+  claude.accounts[0].valueState = 'retained';
+  expect(await receive('display', { data })).toBe(true);
+  await expect(subscriptionKey('Claude Code')).toBeVisible();
 });
 
 for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
@@ -2273,31 +2267,29 @@ test('D791 P2-58: Deck stays open and shows the engine’s readers-off message',
   const empty = structuredClone(data);
   empty.projection.rowsSummary = { ...empty.projection.rowsSummary, state: 'empty',
     reason: { code: 'no_dock_rows', text: { en: 'No Dock reading', zh: '尚无 Dock 读数' } } };
-  for (const form of ['deck', 'glance']) {
-    for (const [locale, disabled, noSubscriptions] of [
-      ['en', texts.en, 'No subscriptions yet'],
-      ['zh-CN', texts.zh, '还没有订阅'],
-    ]) {
-      await test.step(`${form} · ${locale}`, async () => {
-        const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } }, form);
-        const heading = page.getByRole('heading', { name: disabled, exact: true });
-        const emptyHeading = page.getByRole('heading', { name: noSubscriptions, exact: true });
-        expect(await receive('display', { data })).toBe(true);
-        await expect(heading).toBeVisible();
-        await expect(emptyHeading).toHaveCount(0);
+  for (const [locale, disabled, noSubscriptions] of [
+    ['en', texts.en, 'No subscriptions yet'],
+    ['zh-CN', texts.zh, '还没有订阅'],
+  ]) {
+    await test.step(locale, async () => {
+      const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
+      const heading = page.getByRole('heading', { name: disabled, exact: true });
+      const emptyHeading = page.getByRole('heading', { name: noSubscriptions, exact: true });
+      expect(await receive('display', { data })).toBe(true);
+      await expect(heading).toBeVisible();
+      await expect(emptyHeading).toHaveCount(0);
 
-        expect(await receive('display', { data: empty })).toBe(true);
-        await expect(emptyHeading).toBeVisible();
-        expect(await receive('shell', { ...shell, readersOffText: texts })).toBe(true);
-        await expect(heading).toBeVisible();
-        expect(await receive('shell', shell)).toBe(true);
-        await expect(emptyHeading).toBeVisible();
-        expect(await receive('display', { data: readings() })).toBe(true);
-        if (form === 'deck') await expect(page.locator('[data-role=reading-number]').first()).toBeVisible();
-        await expect(heading).toHaveCount(0);
-        await expect(emptyHeading).toHaveCount(0);
-      });
-    }
+      expect(await receive('display', { data: empty })).toBe(true);
+      await expect(emptyHeading).toBeVisible();
+      expect(await receive('shell', { ...shell, readersOffText: texts })).toBe(true);
+      await expect(heading).toBeVisible();
+      expect(await receive('shell', shell)).toBe(true);
+      await expect(emptyHeading).toBeVisible();
+      expect(await receive('display', { data: readings() })).toBe(true);
+      await expect(page.locator('[data-role=reading-number]').first()).toBeVisible();
+      await expect(heading).toHaveCount(0);
+      await expect(emptyHeading).toHaveCount(0);
+    });
   }
 });
 
@@ -3202,7 +3194,7 @@ test.describe('#2087 Deck page details', () => {
     expect(await whole(own), 'own page').toEqual([0, 0, 0, 0]);
   });
 
-  test('Deck and Glance have no pointing-hand cursor and Esc leaves an unfocused strip alone', async ({ page, context }) => {
+  test('the Deck has no pointing-hand cursor and Esc leaves an unfocused strip alone', async ({ page }) => {
     const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true } });
     expect(await receive('display', { data: readings() })).toBe(true);
     const pointerCount = target => target.locator('[data-role=te-deck]').evaluate(deck =>
@@ -3218,11 +3210,6 @@ test.describe('#2087 Deck page details', () => {
     await page.keyboard.press('Escape');
     expect(await tape.innerHTML()).toBe(before);
     expect(await page.evaluate(() => window.sent.length)).toBe(messages);
-    const glance = await context.newPage();
-    const { receive: glanceReceive } = await open(glance, 'day', { appearance: { ...appearance, reduceMotion: true } }, 'glance');
-    expect(await glanceReceive('display', { data: readings() })).toBe(true);
-    expect(await pointerCount(glance)).toBe(0);
-    await glance.close();
   });
 
   for (const locale of ['en', 'zh-CN']) {

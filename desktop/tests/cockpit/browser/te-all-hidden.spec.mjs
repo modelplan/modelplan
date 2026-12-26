@@ -6,15 +6,15 @@ import { appearance, commands, pageId, sample, shell } from '../fixture.mjs';
 
 const COPY = { en: 'All subscriptions are hidden', 'zh-CN': '订阅已全部隐藏' };
 
-for (const [locale, title] of Object.entries(COPY)) for (const form of ['deck', 'glance']) for (const managed of [true, false]) {
-  test(`all hidden (${locale}, ${form}, ${managed ? 'host with seen' : 'older host'}) leads to the Subscriptions list`, async ({ page }) => {
-    await page.setViewportSize(form === 'glance' ? { width: 368, height: 424 } : { width: 580, height: 528 });
+for (const [locale, title] of Object.entries(COPY)) for (const managed of [true, false]) {
+  test(`all hidden (${locale}, ${managed ? 'host with seen' : 'older host'}) leads to the Subscriptions list`, async ({ page }) => {
+    await page.setViewportSize({ width: 580, height: 528 });
     await page.clock.setFixedTime(new Date('2026-11-04T12:00:00Z'));
     await page.addInitScript(() => {
       window.sent = [];
       window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
     });
-    await page.goto('/?skin=te&pageId=' + pageId + '&form=' + form);
+    await page.goto('/?skin=te&pageId=' + pageId);
     const send = commands();
     const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
     const data = sample();
@@ -40,9 +40,9 @@ for (const [locale, title] of Object.entries(COPY)) for (const form of ['deck', 
 
 const MIXED = { en: 'No quota to show', 'zh-CN': '没有额度可以显示' };
 
-for (const [locale, title] of Object.entries(MIXED)) for (const form of ['deck', 'glance']) {
-  test(`some hidden (${locale}, ${form}): not called all hidden or a first run`, async ({ page }) => {
-    await page.setViewportSize(form === 'glance' ? { width: 368, height: 424 } : { width: 580, height: 528 });
+for (const [locale, title] of Object.entries(MIXED)) {
+  test(`some hidden (${locale}): not called all hidden or a first run`, async ({ page }) => {
+    await page.setViewportSize({ width: 580, height: 528 });
     await page.clock.setFixedTime(new Date('2026-11-04T12:00:00Z'));
     await page.addInitScript(() => {
       window.sent = [];
@@ -50,7 +50,7 @@ for (const [locale, title] of Object.entries(MIXED)) for (const form of ['deck',
     });
     for (const managed of [true, false]) for (const visible of ['failed', 'consent']) {
       const scene = `${visible} tool, ${managed ? 'host with seen' : 'older host'}`;
-      await page.goto('/?skin=te&pageId=' + pageId + '&form=' + form);
+      await page.goto('/?skin=te&pageId=' + pageId);
       const send = commands();
       const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
       const data = sample();
@@ -104,11 +104,11 @@ for (const [locale, title] of Object.entries(COPY)) {
 
 // #2693: from the window's own Hide. The host records the row's dismissal key (a member key, or the tool id of an entry
 // with no account; SettingsWindowHostTests covers that half) and sends it to the page in the hidden list.
-const ROWS = { deck: '.te-quota-home-row', glance: '.te-glance-row' };
+const ROWS = '.te-quota-home-row';
 
-for (const [locale, title] of Object.entries(COPY)) for (const form of ['deck', 'glance']) {
-  test(`Hide in the window (${locale}, ${form}) reaches the page, and Restore brings the subscription back`, async ({ page, context }) => {
-    await page.setViewportSize(form === 'glance' ? { width: 368, height: 424 } : { width: 580, height: 528 });
+for (const [locale, title] of Object.entries(COPY)) {
+  test(`Hide in the window (${locale}) reaches the page, and Restore brings the subscription back`, async ({ page, context }) => {
+    await page.setViewportSize({ width: 580, height: 528 });
     await page.clock.setFixedTime(new Date('2026-11-04T12:00:00Z'));
     const window_ = await context.newPage();
     await window_.setViewportSize({ width: 536, height: 448 });
@@ -116,7 +116,7 @@ for (const [locale, title] of Object.entries(COPY)) for (const form of ['deck', 
       window.sent = [];
       window.webkit = { messageHandlers: { [name]: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
     }, handler);
-    await page.goto('/?skin=te&pageId=' + pageId + '&form=' + form);
+    await page.goto('/?skin=te&pageId=' + pageId);
     await window_.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
     await window_.waitForFunction(() => !!window.modelPlanTEPanel);
 
@@ -152,7 +152,7 @@ for (const [locale, title] of Object.entries(COPY)) for (const form of ['deck', 
     expect(await receive('seen', { ids: [ref] })).toBe(true);
     expect(await receive('display', { data })).toBe(true);
     expect(await show()).toBe(true);
-    const columns = page.locator(ROWS[form]), all = page.locator('[data-role=te-all-hidden]'), some = page.locator('[data-role=te-some-hidden]');
+    const columns = page.locator(ROWS), all = page.locator('[data-role=te-all-hidden]'), some = page.locator('[data-role=te-some-hidden]');
     await expect(columns).toHaveCount(1);
 
     await press('Codex', 'dismiss');
@@ -161,11 +161,9 @@ for (const [locale, title] of Object.entries(COPY)) for (const form of ['deck', 
     await press('Claude Code', 'dismiss');
     await expect(all).toHaveText(title);
     await expect(window_.getByRole('heading', { name: title, exact: true })).toBeVisible();
-    if (form === 'deck') {
-      await page.locator('[data-act=page3]').first().click();
-      await expect(all).toHaveText(title);
-      await page.locator('[data-act=page0]').first().click();
-    }
+    await page.locator('[data-act=page3]').first().click();
+    await expect(all).toHaveText(title);
+    await page.locator('[data-act=page0]').first().click();
 
     await press('Claude Code', 'restore');
     await expect(all).toHaveCount(0);

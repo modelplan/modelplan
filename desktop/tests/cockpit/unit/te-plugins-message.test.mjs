@@ -36,19 +36,17 @@ const fromApp = sequence => `{"version":2,"pageId":"${pageId}","requestId":"6F96
   `"sessionId":"${sessionId}","storeEpoch":"epoch-z","generation":"41","viewRevision":"3","sequence":"${sequence}",` +
   `"type":"plugins","plugins":{"entries":[],"settings":{},"version":1}}`;
 
-for (const form of ['deck', 'glance']) {
-  test(`the TE ${form} takes the app's plugin message`, () => {
-    const mounted = createTESkin(form).mount(node(), { action: () => true, acknowledge: () => true });
-    const posted = [];
-    const bridge = new CockpitBridge(pageId, source.origin, raw => posted.push(JSON.parse(raw).type), mounted.view, () => pageId);
-    const send = rawCommands();
-    bridge.documentHidden(false); bridge.ready();
-    assert.equal(bridge.receive(send('load', { appearance, shell }), source), true, bridge.lastReject);
-    assert.equal(bridge.receive(fromApp(2), source), true, bridge.lastReject);
-    assert.equal(bridge.lastReject, 'none');
-    // It has nothing to show for them: no reading is asked for, and none is taken.
-    assert.deepEqual(posted, ['ready']);
-    assert.equal(bridge.receive(fromApp(3).replace('"type":"plugins","plugins":{"entries":[],"settings":{},"version":1}', '"type":"pluginData","id":"resources","data":{}'), source), false);
-    assert.equal(bridge.lastReject, 'pluginData.refused');
-  });
-}
+test("the TE Deck takes the app's plugin message", () => {
+  const mounted = createTESkin().mount(node(), { action: () => true, acknowledge: () => true });
+  const posted = [];
+  const bridge = new CockpitBridge(pageId, source.origin, raw => posted.push(JSON.parse(raw).type), mounted.view, () => pageId);
+  const send = rawCommands();
+  bridge.documentHidden(false); bridge.ready();
+  assert.equal(bridge.receive(send('load', { appearance, shell }), source), true, bridge.lastReject);
+  assert.equal(bridge.receive(fromApp(2), source), true, bridge.lastReject);
+  assert.equal(bridge.lastReject, 'none');
+  // It has nothing to show for them: no reading is asked for, and none is taken.
+  assert.deepEqual(posted, ['ready']);
+  assert.equal(bridge.receive(fromApp(3).replace('"type":"plugins","plugins":{"entries":[],"settings":{},"version":1}', '"type":"pluginData","id":"resources","data":{}'), source), false);
+  assert.equal(bridge.lastReject, 'pluginData.refused');
+});

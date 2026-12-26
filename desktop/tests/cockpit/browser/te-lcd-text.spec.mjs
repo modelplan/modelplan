@@ -8,13 +8,13 @@ import { appearance, commands, pageId, shell } from '../fixture.mjs';
 
 const now = new Date('2026-11-04T12:00:00Z');
 
-async function open(page, { name = 'normal', locale = 'en', theme = 'day', form = 'deck', range, data: given } = {}) {
+async function open(page, { name = 'normal', locale = 'en', theme = 'day', range, data: given } = {}) {
   const { scene, mut } = FIXTURES[name].skin;
   const made = scenes[scene]();
   const data = given ?? (mut ? mut(made.data) : made.data);
-  await page.setViewportSize(form === 'glance' ? { width: 368, height: 424 } : { width: 580, height: 528 });
+  await page.setViewportSize({ width: 580, height: 528 });
   await page.clock.setFixedTime(now);
-  await page.goto('/?skin=te' + (form === 'glance' ? '&form=glance' : '') + '&pageId=' + pageId);
+  await page.goto('/?skin=te&pageId=' + pageId);
   await page.waitForFunction(() => typeof window.modelPlanCockpit?.receive === 'function');
   const send = commands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
@@ -42,7 +42,7 @@ const measure = node => { const r = node.getBoundingClientRect(); return { x: r.
 const box = (page, selector, index = 0) => page.locator(selector).nth(index).evaluate(measure);
 
 for (const theme of ['day', 'night']) {
-  test('LCD A/B: the deck draws antialiased text, the title is 11/700 with its spaces, the Glance title stays 14 (' + theme + ')', async ({ page }) => {
+  test('LCD A/B: the deck draws antialiased text, the title is 11/700 with its spaces (' + theme + ')', async ({ page }) => {
     await open(page, { locale: 'zh-CN', theme });
     const root = page.locator('[data-role=te-deck]');
     await expect(root).toHaveCSS('-webkit-font-smoothing', 'antialiased');
@@ -51,11 +51,6 @@ for (const theme of ['day', 'night']) {
     await expect(page.locator('.te-screen-title > b')).toHaveCSS('letter-spacing', 'normal');
     await expect(page.locator('.te-screen-title > b')).toHaveCSS('word-spacing', '0px');
     expect((await box(page, '.te-screen-title > b')).x).toBeCloseTo(138, 0);
-    await open(page, { form: 'glance', theme });
-    await expect(page.locator('[data-role=te-deck]')).toHaveCSS('-webkit-font-smoothing', 'antialiased');
-    // #2607: one glass, one title size.
-    await expect(page.locator('.te-screen-title > b')).toHaveCSS('font-size', '11px');
-    await expect(page.locator('.te-screen-title > b')).toHaveCSS('font-weight', '700');
   });
 
   test('LCD C/D/E/F/G: used-up, baselines, marks, bar cells and the lines (' + theme + ')', async ({ page }) => {

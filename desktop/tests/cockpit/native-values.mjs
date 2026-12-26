@@ -42,7 +42,6 @@ export const acceptanceSeedHash = 'a2811007c551fad20e97b1db7ffb57acb604aa16404a7
 export const edgeCountsShown = `const all = selector => [...document.querySelectorAll(selector)];
 const text = selector => document.querySelector(selector)?.textContent ?? '';
 switch (state) {
-  case 'glance': return all('[data-role=glance-row-open]').filter(row => /[0-9]/.test(row.querySelector('[data-role=reading-number]')?.textContent ?? '')).length === 4;
   case 'quota-all': return all('[data-role=quota-home-usage] b').filter(figure => /[0-9]/.test(figure.textContent)).length === 4;
   case 'quota-single': return text('.te-screen-title').includes(names.first)
     && /[0-9]/.test(text('[data-role=quota-home-single-usage] .te-home-usage-value b'));

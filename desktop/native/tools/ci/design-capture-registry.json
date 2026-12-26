@@ -581,8 +581,8 @@
       ],
       "verifier": null
     },
-    "2400-te-quota-glance": {
-      "filter": "G1SettingsJourneys/testHostedDesignCapture2400QuotaGlance",
+    "2400-te-quota-counts": {
+      "filter": "G1SettingsJourneys/testHostedDesignCapture2400QuotaCounts",
       "harnessFiles": [
         "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
         "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
@@ -602,11 +602,7 @@
         "deck-counts-quota-single-silver-en-US.png",
         "deck-counts-quota-single-silver-zh-CN.png",
         "deck-counts-quota-single-black-en-US.png",
-        "deck-counts-quota-single-black-zh-CN.png",
-        "glance-counts-silver-en-US.png",
-        "glance-counts-silver-zh-CN.png",
-        "glance-counts-black-en-US.png",
-        "glance-counts-black-zh-CN.png"
+        "deck-counts-quota-single-black-zh-CN.png"
       ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
     },
@@ -667,30 +663,6 @@
         "deck-mixed-where-black-zh-CN.png"
       ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
-    },
-    "2981-te-glance-material": {
-      "filter": "G1SettingsJourneys/testHostedDesignCapture2487GlanceMaterial",
-      "harnessFiles": [
-        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
-        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
-        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
-      ],
-      "swiftFlags": [
-        "-DMODELPLAN_TEST_ONLY_SPI"
-      ],
-      "npmBuild": true,
-      "outputs": [
-        "manifest.json",
-        "glance-material-silver-en-US-2x.png",
-        "glance-material-silver-en-US-display.png",
-        "glance-material-silver-zh-CN-2x.png",
-        "glance-material-silver-zh-CN-display.png",
-        "glance-material-black-en-US-2x.png",
-        "glance-material-black-en-US-display.png",
-        "glance-material-black-zh-CN-2x.png",
-        "glance-material-black-zh-CN-display.png"
-      ],
-      "verifier": null
     },
     "glance-face": {
       "filter": "DesignCapture2970/testHostedDesignCapture2970GlanceFace",

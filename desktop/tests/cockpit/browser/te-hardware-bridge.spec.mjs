@@ -71,8 +71,8 @@ test('a key on the glass asks for focus in a frame that answers no input, again 
   expect((await clear(5)).frame.focus).toBeUndefined();
 });
 
-test('the mode is off unless the host asks for it, and the Glance has none', async ({ page }) => {
-  for (const query of ['', '&hardware=on', '&form=glance&hardware=native']) {
+test('the mode is off unless the host asks for it', async ({ page }) => {
+  for (const query of ['', '&hardware=on']) {
     const { receive, input, frames } = await load(page, query);
     expect(await page.evaluate(() => document.querySelector('[data-hardware]'))).toBeNull();
     expect(await receive(input(commit('key-page-usage', 1)))).toBe('hardware.off');

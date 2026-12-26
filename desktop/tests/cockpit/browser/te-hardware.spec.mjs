@@ -42,7 +42,7 @@ async function open(page, { native, name = 'normal', load = {}, data: given, thr
       ['/src/bridge.js', '/src/deck-model.js', '/src/skins/te/index.js'].map(path => import(path)));
     window.sent = []; window.frames = [];
     const root = document.getElementById('cockpit');
-    const skin = createTESkin('deck', native ? { frame: (frame, input) => window.frames.push(structuredClone({ frame, input })) } : undefined);
+    const skin = createTESkin(native ? { frame: (frame, input) => window.frames.push(structuredClone({ frame, input })) } : undefined);
     let bridge;
     const mounted = skin.mount(root, { action: (...call) => bridge.action(...call), acknowledge: ids => bridge.acknowledgeCautions(ids), pin() {}, plugins: {} });
     bridge = new CockpitBridge(pageId, location.origin, raw => window.sent.push(JSON.parse(raw)),
@@ -1385,9 +1385,9 @@ test('the design captures read the same lamps from the page as the native frame 
   await settled({ 'key-all-lamp': 'off', 'key-sub-1-lamp': 'orange', 'key-page-usage-lamp': 'orange' });
 });
 
-test('the count-only design captures wait for each page to show its local counts, and for the quota on Glance (#2400)', async ({ page }) => {
+test('the count-only design captures wait for each page to show its local counts (#2400)', async ({ page }) => {
   const script = edgeCountsShown;
-  const states = ['glance', 'quota-all', 'quota-single', 'usage', 'where', 'models'];
+  const states = ['quota-all', 'quota-single', 'usage', 'where', 'models'];
   // Exactly the state on screen is shown, so a capture cannot be taken one page too early.
   const shown = expected => expect.poll(() => page.evaluate(([source, states, names]) =>
     states.filter(state => new Function('state', 'names', source)(state, names)), [script, states, countTools])).toEqual(expected);
@@ -1413,19 +1413,6 @@ test('the count-only design captures wait for each page to show its local counts
   await shown([]);
   expect(await receive('display', { data: teEdgeFixture('local-counts-unsubscribed') })).toBe(true);
   await shown(['models']);
-
-  // Glance draws the quota of the same data on its own page, and no usage (#2607).
-  await page.setViewportSize({ width: 368, height: 424 });
-  await page.addInitScript(() => { window.webkit = { messageHandlers: { cockpit: { postMessage() {} } } }; });
-  await page.goto('/?skin=te&form=glance&pageId=' + pageId);
-  const send = commands();
-  const glance = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
-  expect(await glance('load', { appearance: { ...appearance, theme: 'day' }, shell })).toBe(true);
-  expect(await glance('visibility', { visible: true, occluded: false, key: true })).toBe(true);
-  await shown([]);
-  expect(await glance('display', { data })).toBe(true);
-  await shown(['glance']);
-  await expect(page.locator('[data-role=te-deck]')).toHaveAttribute('data-finish', 'silver');
 });
 
 test('local counts keep their captions in their own rows, stay out of the total aloud, and keep the Where note whole', async ({ page }) => {
