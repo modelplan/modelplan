@@ -56,8 +56,8 @@ function run(t, event) {
 const pr = (number, body = "") => ({ pull_request: { number, body } });
 const group = (number) => ({ merge_group: { head_ref: `refs/heads/gh-readonly-queue/main/pr-${number}-${"a".repeat(40)}` } });
 
-test("#3094: the step runs on the pull request and in the merge group, never skipped by evidence reuse", () => {
-  assert.equal(step().if, "${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}");
+test("#3094: the step runs on the current pull request and in the merge group, never skipped by evidence reuse", () => {
+  assert.equal(step().if, "${{ !cancelled() && (steps.metadata.outputs.current == 'true' || github.event_name == 'merge_group') }}");
 });
 
 test("#3094: a marked number is refused with file and line, on the pull request and in the group", (t) => {

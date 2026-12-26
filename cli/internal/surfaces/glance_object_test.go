@@ -82,7 +82,7 @@ func TestGlanceTableOneSubscription(t *testing.T) {
 		t.Errorf("times: %+v / %+v / %+v", weekly.Detail, short.Detail, monthly.Detail)
 	}
 	// The run-out is written as the sentence writes it, its basis apart.
-	if weekly.Pace != text("约 五 15:30 用完", "runs out ~Fri 15:30") || weekly.PaceBasis != paceBasis || weekly.Mark != wire.SurfaceMarkWarning {
+	if weekly.Pace != text("约 周五 15:30 用完", "runs out ~Fri 15:30") || weekly.PaceBasis != paceBasis || weekly.Mark != wire.SurfaceMarkWarning {
 		t.Errorf("run-out: %+v %+v %q", weekly.Pace, weekly.PaceBasis, weekly.Mark)
 	}
 	// 80 % used with 20 % of five hours gone, and with 70 % of the month gone: the words are the quota table's.
@@ -293,7 +293,7 @@ func TestGlanceTableAnnouncedReset(t *testing.T) {
 	// A date has no time of day.
 	dated := event
 	dated.Schedule = &rows.ResetSchedule{Precision: "date", From: now.Add(3 * day), Through: now.Add(3 * day)}
-	if got := at(p, now, told(dated)).Glance.Sentence; got != text("Codex 官宣 五 重置", "Codex announced reset Fri") {
+	if got := at(p, now, told(dated)).Glance.Sentence; got != text("Codex 官方公告 周五 重置", "Codex announced reset Fri") {
 		t.Errorf("date: %+v", got)
 	}
 	// An old reading keeps its mark and announces nothing.

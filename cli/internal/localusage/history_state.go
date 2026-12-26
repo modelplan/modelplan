@@ -55,7 +55,8 @@ func UsageState(cache, tool string, scopes []string, admission consent.Admission
 		return result.Availability
 	}
 	from := now.UTC().AddDate(0, 0, -29).Format("2006-01-02")
-	if len(result.Unallocated) > 0 || slices.ContainsFunc(result.Rows, func(row HistoryRow) bool { return row.Day >= from }) {
+	inRange := func(row HistoryRow) bool { return row.Day == "" || row.Day >= from }
+	if slices.ContainsFunc(result.Unallocated, inRange) || slices.ContainsFunc(result.Rows, inRange) {
 		return UsageNotCounted
 	}
 	if result.Availability == "ok" {

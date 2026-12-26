@@ -33,9 +33,11 @@ type Input struct {
 	Unread []wire.UnreadRecord
 	// SpentToday is today's estimated spend in US dollars by subscription reference, only where usage has a public price.
 	SpentToday map[string]float64
-	Params     wire.SurfacesQueryParams
-	Zone       *time.Location
-	Now        time.Time
+	// SpentSevenDays covers today and the six preceding local dates, by the same subscription reference.
+	SpentSevenDays map[string]float64
+	Params         wire.SurfacesQueryParams
+	Zone           *time.Location
+	Now            time.Time
 }
 
 // member is one subscription as every row, the sentence and the spoken text read it, so they cannot disagree.
@@ -107,6 +109,15 @@ func (b *builder) members() []member {
 			continue
 		}
 		if !dock(row) {
+			if row.State == rows.StateFailed {
+				for _, a := range row.Accounts {
+					if a.SubscriptionRef != nil && slices.Contains(b.in.Params.Hidden, *a.SubscriptionRef) {
+						b.hidden = true
+					} else {
+						b.withoutReading = true
+					}
+				}
+			}
 			if firstRead(row) {
 				candidates = append(candidates, member{reading: true, seat: seat, row: row, account: rows.Account{ValueState: rows.ValueStateNone}, QuotaDisplay: rows.QuotaDisplay{State: rows.QuotaStateNone}})
 			}
@@ -142,6 +153,9 @@ func (b *builder) members() []member {
 			}
 		}
 		if !b.shows(m) {
+			if m.account.LastFailure != nil && !slices.Contains(b.in.Params.Hidden, m.id) {
+				b.withoutReading = true
+			}
 			continue
 		}
 		if slices.Contains(b.in.Params.Hidden, m.id) {
@@ -300,6 +314,22 @@ func (m member) headline() *rows.QuotaHeadline {
 	return said
 }
 
+// headlined is the member as its headline reads: with the one quota that the sentence names, and its verdict.
+func (m member) headlined(said *rows.QuotaHeadline) member {
+	for i := range m.account.Windows {
+		w := &m.account.Windows[i]
+		if w.ID != said.WindowID || w.RemainingPercent == nil {
+			continue
+		}
+		m.window, m.windowState, m.State, m.left = w, said.State, said.State, w.RemainingPercent
+		m.blocker, m.returnsAt = w, w.ResetsAt
+		if said.State == rows.QuotaStateRunsOut && w.Forecast != nil {
+			m.forecast, m.runsOutAt = w, w.Forecast.RunsOutAt
+		}
+	}
+	return m
+}
+
 // headlineRoom: such a subscription's reading still counts and its window with the least left is not used up.
 func (m member) headlineRoom() bool {
 	said := m.headline()
@@ -367,7 +397,7 @@ func (b *builder) leaveOutCount(m *member, plan []*rows.Window) {
 	}
 	if len(plan) == 0 {
 		// A count alone says nothing about the plan: neither available nor used up.
-		m.countOnly, m.LimitingWindowID, m.Available, m.ReadingUsable, m.AvailabilityNotice = true, "", false, false, nil
+		m.countOnly, m.LimitingWindowID, m.Available, m.ReadingUsable = true, "", false, false
 		if m.State == rows.QuotaStateUsedUp || m.State == rows.QuotaStateRunsOut {
 			m.State = rows.QuotaStateNormal
 		}
