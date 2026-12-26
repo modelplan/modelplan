@@ -205,6 +205,27 @@ import ModelPlanWire
         }
     }
 
+    func testTickingOnlyZCodeSignInRetriesARefusedSave() async throws {
+        let engine = ScopeConsentTestClient(), controller = controller(engine)
+        let zai = "zai.account_usage.api_key", login = "zai.account_usage.saved_login", gemini = ScopeConsentFixtures.gemini
+        controller.receiveAcceptedFacts(try facts([(zai, "zai", .unset), (login, "zai", .unset), (gemini, "gemini", .unset)]))
+        let first = try await partlySavedDone(controller, engine, refused: ["zai"],
+            then: try facts([(zai, "zai", .unset), (login, "zai", .unset), (gemini, "gemini", .allowed)]))
+        XCTAssertFalse(first.finished)
+        XCTAssertTrue(first.sent.allow.contains(zai))
+        XCTAssertFalse(first.sent.allow.contains(login))
+        XCTAssertTrue(controller.isFirstRunRefused("zai"))
+        XCTAssertNil(controller.firstRunChoiceIntent())
+
+        controller.chooseFirstRunOptIn(login, chosen: true)
+        XCTAssertTrue(controller.isFirstRunOptInChosen(login))
+        let retry = try await partlySavedDone(controller, engine, refused: [],
+            then: try facts([(zai, "zai", .allowed), (login, "zai", .allowed), (gemini, "gemini", .allowed)]))
+        XCTAssertTrue(retry.finished)
+        XCTAssertEqual(retry.sent.allow, [zai, login])
+        XCTAssertEqual(retry.sent.deny, [])
+    }
+
     /// Issue #2984: ZCode's sign-in was saved with the tool, and the page stays open for Cursor. Unticking ZCode withdraws
     /// the sign-in too, and only ZCode: the row says "Not read", so nothing of it may stay allowed.
     func testUntickingAJustSavedToolWithdrawsItsSavedLogin() async throws {

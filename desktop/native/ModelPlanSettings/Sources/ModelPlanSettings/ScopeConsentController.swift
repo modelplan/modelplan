@@ -831,6 +831,9 @@ public struct FirstRunReading: Sendable, Equatable {
     }
     public func chooseFirstRunOptIn(_ scope: String, chosen: Bool) {
         guard canMutate, let entry = facts?.scopes.first(where: { $0.scope == scope }), firstRunOptIn(forTool: entry.tool) != nil else { return }
+        if chosen && firstRunRefusedTools.remove(entry.tool) != nil {
+            firstRunToolChoices[entry.tool] = true
+        }
         firstRunOptInChoices[scope] = chosen; changed()
     }
     /// D529: an OpenCode Go row that reads nothing for want of a key, while OpenCode's own store has one and that path was
