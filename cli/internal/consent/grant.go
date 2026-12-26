@@ -25,6 +25,8 @@ type Grant struct {
 	Deny               []string          `json:"deny"`
 	Forget             []string          `json:"forget,omitempty"`
 	Keychain           map[string]string `json:"keychain,omitempty"`
+	// StopHistory withdraws access while preserving the capture epoch and saved usage.
+	StopHistory []string `json:"stopHistory,omitempty"`
 	// Partial saves the choices that can be admitted and names the tools that cannot in the
 	// receipt. Without it one such tool refuses the whole grant (#2984).
 	Partial bool `json:"partial,omitempty"`
@@ -97,12 +99,17 @@ func ApplyGrant(file string, grant Grant, hooks GrantHooks) (GrantReceipt, error
 		return result, errors.New("invalid_request")
 	}
 	seen := map[string]bool{}
-	for _, ids := range [][]string{grant.Allow, grant.Deny, grant.Forget} {
+	for _, ids := range [][]string{grant.Allow, grant.Deny, grant.Forget, grant.StopHistory} {
 		for _, id := range ids {
 			if !ValidScope(id) || seen[id] {
 				return result, errors.New("invalid_request")
 			}
 			seen[id] = true
+		}
+	}
+	for _, id := range grant.StopHistory {
+		if !strings.HasSuffix(id, ".local_history") {
+			return result, errors.New("invalid_request")
 		}
 	}
 	for id, choice := range grant.Keychain {
@@ -263,6 +270,8 @@ func ApplyGrant(file string, grant Grant, hooks GrantHooks) (GrantReceipt, error
 		}
 		for _, id := range cleanup {
 			s.RevokeScope(id)
+		}
+		for _, id := range append(slices.Clone(cleanup), grant.StopHistory...) {
 			r := s.Scopes[id]
 			r.Allowed, r.ConsentTextVersion, r.At = false, TextVersion, time.Now().UTC()
 			if grant.Keychain[id] == "deny" {

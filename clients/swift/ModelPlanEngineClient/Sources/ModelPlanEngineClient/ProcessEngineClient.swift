@@ -612,7 +612,7 @@ public actor ProcessEngineClient: EngineClient {
     static func supported(_ value: WireConsentGrantParams, by capabilities: Set<String>) throws -> WireConsentGrantParams {
         guard value.partial != nil, !capabilities.contains(partialGrant) else { return value }
         return try WireConsentGrantParams(requestId: value.requestId, expectStoreEpoch: value.expectStoreEpoch, expectGeneration: value.expectGeneration,
-            consentTextVersion: value.consentTextVersion, allow: value.allow, deny: value.deny, forget: value.forget, keychain: value.keychain)
+            consentTextVersion: value.consentTextVersion, allow: value.allow, deny: value.deny, stopHistory: value.stopHistory, forget: value.forget, keychain: value.keychain)
     }
     public func grant(_ requested: WireConsentGrantParams, userAction: EngineUserAction? = nil, timeout: Duration? = nil) async throws -> EngineRequestCompletion {
         let value = try Self.supported(requested, by: capabilities)

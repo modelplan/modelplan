@@ -9,6 +9,7 @@ public enum ScopeConsentMutation: Sendable, Equatable {
     case revoke(scope: String)
     case revokeTool(scopes: [String])
     case forget(scopes: [String])
+    case remove(scopes: [String])
     /// G3-45: the first-run choices, sent once on Done through the same grant request:
     /// checked tools are allowed, unchecked ones refused.
     case choose(allow: [String], deny: [String], keychain: [String])
@@ -27,7 +28,17 @@ public struct ScopeConsentIntent: Sendable, Equatable {
     public var denyIDs: [String] {
         switch mutation { case .revoke(let id): return [id]; case .revokeTool(let ids): return ids.sorted(); case .choose(_, let ids, _): return ids.sorted(); default: return [] }
     }
-    public var forgetIDs: [String] { if case .forget(let ids) = mutation { return ids.sorted() }; return [] }
+    public var forgetIDs: [String] {
+        switch mutation {
+        case .forget(let ids): return ids.sorted()
+        case .remove(let ids): return ids.filter { !$0.hasSuffix(".local_history") }.sorted()
+        default: return []
+        }
+    }
+    public var stopHistoryIDs: [String] {
+        guard case .remove(let ids) = mutation else { return [] }
+        return ids.filter { $0.hasSuffix(".local_history") }.sorted()
+    }
     public var keychainIDs: [String] {
         switch mutation { case .allow(_, let ids), .choose(_, _, let ids): return ids.sorted(); default: return [] }
     }
@@ -66,6 +77,7 @@ public enum ScopeConsentCommandFailure: Error, Sendable { case notReady, missing
         let keychain = request.keychain ?? [:]
         guard request.requestId == intent.requestID, intent.partial || request.partial != true,
               same(request.allow, intent.allowIDs), same(request.deny, intent.denyIDs),
+              same(request.stopHistory ?? [], intent.stopHistoryIDs),
               same(request.forget ?? [], intent.forgetIDs), same(Array(keychain.keys), intent.keychainIDs),
               keychain.values.allSatisfy({ $0 == .allow }) else { throw ScopeConsentCommandFailure.intentMismatch }
         return try await client.grant(request, userAction: userAction, timeout: nil)

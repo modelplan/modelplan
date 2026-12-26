@@ -3467,6 +3467,12 @@
         },
         "requestId": {
           "type": "string"
+        },
+        "stopHistory": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [

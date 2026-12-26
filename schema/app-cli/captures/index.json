@@ -2803,6 +2803,14 @@
       "type": "WireConsentGrantParams",
       "optional": [
         {
+          "field": "stopHistory",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        },
+        {
           "field": "forget",
           "omission": true,
           "null": true,

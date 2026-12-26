@@ -629,7 +629,7 @@ func (b *SharedBackend) grant(ctx context.Context, p wire.ConsentGrantParams, cl
 			tools[tool.ProviderID] = tool
 		}
 	}
-	grant := consent.Grant{RequestID: p.RequestID, ExpectStoreEpoch: p.ExpectStoreEpoch, ExpectGeneration: p.ExpectGeneration, ConsentTextVersion: p.TextVersion, Allow: p.Allow, Deny: p.Deny, Forget: p.Forget, Keychain: keychain, Partial: p.Partial}
+	grant := consent.Grant{RequestID: p.RequestID, ExpectStoreEpoch: p.ExpectStoreEpoch, ExpectGeneration: p.ExpectGeneration, ConsentTextVersion: p.TextVersion, Allow: p.Allow, Deny: p.Deny, Forget: p.Forget, StopHistory: p.StopHistory, Keychain: keychain, Partial: p.Partial}
 	receipt, err := consent.ApplyGrant(consent.Path(), grant, consent.GrantHooks{Admit: func(definition consent.ScopeDefinition) (consent.Record, error) {
 		tool, ok := tools[definition.Tool]
 		if !ok {

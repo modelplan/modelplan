@@ -24,6 +24,113 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/store"
 )
 
+func TestRemoveSubscriptionKeepsLocalUsage(t *testing.T) {
+	home := consentFixtureHome(t)
+	t.Setenv("MODELPLAN_HISTORY", "")
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	cache := filepath.Join(home, "modelplan-cache")
+	dir := filepath.Join(home, ".codex", "sessions")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := consent.EnsureStore(consent.Path()); err != nil {
+		t.Fatal(err)
+	}
+	hooks := consent.GrantHooks{
+		Admit: func(consent.ScopeDefinition) (consent.Record, error) { return consent.Record{}, nil },
+		Cleanup: func(scope string, forget bool) error {
+			return quota.EraseScope(quota.Paths{Cache: cache}, scope, forget)
+		},
+	}
+	apply := func(g consent.Grant) {
+		t.Helper()
+		state := consent.Capture().State()
+		g.ExpectStoreEpoch, g.ExpectGeneration = state.StoreEpoch, state.Generation
+		g.ConsentTextVersion = consent.TextVersion
+		if receipt, err := consent.ApplyGrant(consent.Path(), g, hooks); err != nil || !receipt.Committed || len(receipt.CleanupPending) != 0 {
+			t.Fatalf("%s: %+v, %v", g.RequestID, receipt, err)
+		}
+	}
+	scopes := []string{consent.ScopeCodexRuntimeUsage, consent.ScopeCodexAccountUsageSavedLogin, consent.ScopeCodexLocalHistory}
+	apply(consent.Grant{RequestID: "connect", Allow: scopes[:1]})
+	apply(consent.Grant{RequestID: "login", Allow: scopes[1:2]})
+	apply(consent.Grant{RequestID: "history", Allow: scopes[2:]})
+	now := time.Now().UTC()
+	writeTurn := func(name string, at time.Time, tokens int) string {
+		t.Helper()
+		path := filepath.Join(dir, "rollout-"+name+".jsonl")
+		event := func(seconds int, kind, payload string) string {
+			return fmt.Sprintf(`{"timestamp":%q,"type":%q,"payload":%s}`, at.Add(time.Duration(seconds)*time.Second).Format(time.RFC3339Nano), kind, payload)
+		}
+		lines := []string{
+			event(0, "event_msg", `{"type":"task_started"}`),
+			event(0, "turn_context", `{"model":"synthetic","effort":"high"}`),
+			event(2, "event_msg", fmt.Sprintf(`{"type":"token_count","info":{"last_token_usage":{"output_tokens":%d}}}`, tokens)),
+			event(3, "event_msg", `{"type":"task_complete","duration_ms":3000}`),
+		}
+		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	importUsage := func(until time.Time) {
+		t.Helper()
+		opts := speed.ImportOptions{Now: until, Days: 7, Codex: &speed.ImportRoot{Dir: filepath.Dir(dir)}, NoProjectNames: true}
+		if _, err := speed.Import(context.Background(), cache, opts); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkUsage := func(requests, tokens int64) {
+		t.Helper()
+		ledger, ok := speed.LoadImported(cache)
+		if !ok {
+			t.Fatal("unreadable imported history")
+		}
+		var count, output int64
+		for _, row := range (speed.PerfView{}).ImportedRows(ledger, consent.Capture()) {
+			count += int64(row.ObservedRequests)
+			output += row.ObservedOutputTokens
+		}
+		if count != requests || output != tokens {
+			t.Fatalf("usage %d requests, %d tokens, want %d and %d", count, output, requests, tokens)
+		}
+	}
+	old := writeTurn("old", now.Add(-48*time.Hour), 37)
+	importUsage(now.Add(-24 * time.Hour))
+	checkUsage(1, 37)
+	if err := os.Remove(old); err != nil {
+		t.Fatal(err)
+	}
+	quotaPath := filepath.Join(cache, "observed", "codex-account.json")
+	if err := os.WriteFile(quotaPath, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(speed.ImportPath(cache))
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply(consent.Grant{RequestID: "remove", Forget: scopes[:2], StopHistory: scopes[2:]})
+	if _, err := os.Stat(quotaPath); !os.IsNotExist(err) {
+		t.Fatalf("quota survived removal: %v", err)
+	}
+	for _, id := range scopes {
+		if consent.Capture().State().AllowsScope(id, consent.Automatic) {
+			t.Fatalf("still admitted: %s", id)
+		}
+	}
+	writeTurn("new", now.Add(-time.Hour), 53)
+	importUsage(now)
+	checkUsage(0, 0)
+	if after, err := os.ReadFile(speed.ImportPath(cache)); err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("removal changed local usage: %v", err)
+	}
+	apply(consent.Grant{RequestID: "reconnect", Allow: scopes[2:]})
+	checkUsage(1, 37)
+	importUsage(now)
+	importUsage(now)
+	checkUsage(2, 90)
+}
+
 func TestHistoryRevokeAndForgetEraseAllLedgersAndDesktop(t *testing.T) {
 	for _, forget := range []bool{false, true} {
 		t.Run(map[bool]string{false: "revoke-with-retry", true: "forget"}[forget], func(t *testing.T) {

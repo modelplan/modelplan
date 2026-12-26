@@ -6010,6 +6010,7 @@ public struct WireConsentGrantParams: Codable, Sendable {
     public let `consentTextVersion`: Int
     public let `allow`: [String]
     public let `deny`: [String]
+    public let `stopHistory`: [String]?
     public let `forget`: [String]?
     public let `keychain`: [String: WireKeychainChoice]?
     public let `partial`: Bool?
@@ -6020,17 +6021,19 @@ public struct WireConsentGrantParams: Codable, Sendable {
         case `consentTextVersion`
         case `allow`
         case `deny`
+        case `stopHistory`
         case `forget`
         case `keychain`
         case `partial`
     }
-    public init(`requestId`: String, `expectStoreEpoch`: String, `expectGeneration`: UInt64, `consentTextVersion`: Int, `allow`: [String], `deny`: [String], `forget`: [String]? = nil, `keychain`: [String: WireKeychainChoice]? = nil, `partial`: Bool? = nil) throws {
+    public init(`requestId`: String, `expectStoreEpoch`: String, `expectGeneration`: UInt64, `consentTextVersion`: Int, `allow`: [String], `deny`: [String], `stopHistory`: [String]? = nil, `forget`: [String]? = nil, `keychain`: [String: WireKeychainChoice]? = nil, `partial`: Bool? = nil) throws {
         self.`requestId` = `requestId`
         self.`expectStoreEpoch` = `expectStoreEpoch`
         self.`expectGeneration` = `expectGeneration`
         self.`consentTextVersion` = `consentTextVersion`
         self.`allow` = `allow`
         self.`deny` = `deny`
+        self.`stopHistory` = `stopHistory`
         self.`forget` = `forget`
         self.`keychain` = `keychain`
         self.`partial` = `partial`
@@ -6044,6 +6047,7 @@ public struct WireConsentGrantParams: Codable, Sendable {
         self.`consentTextVersion` = try c.decode(Int.self, forKey: .`consentTextVersion`)
         self.`allow` = try c.decode([String].self, forKey: .`allow`)
         self.`deny` = try c.decode([String].self, forKey: .`deny`)
+        self.`stopHistory` = try c.decodeIfPresent([String].self, forKey: .`stopHistory`)
         self.`forget` = try c.decodeIfPresent([String].self, forKey: .`forget`)
         self.`keychain` = try c.decodeIfPresent([String: WireKeychainChoice].self, forKey: .`keychain`)
         self.`partial` = try c.decodeIfPresent(Bool.self, forKey: .`partial`)
@@ -6058,6 +6062,7 @@ public struct WireConsentGrantParams: Codable, Sendable {
         try c.encode(`consentTextVersion`, forKey: .`consentTextVersion`)
         try c.encode(`allow`, forKey: .`allow`)
         try c.encode(`deny`, forKey: .`deny`)
+        try c.encodeIfPresent(`stopHistory`, forKey: .`stopHistory`)
         try c.encodeIfPresent(`forget`, forKey: .`forget`)
         try c.encodeIfPresent(`keychain`, forKey: .`keychain`)
         try c.encodeIfPresent(`partial`, forKey: .`partial`)

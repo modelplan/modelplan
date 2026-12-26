@@ -834,6 +834,7 @@ func filterCachedSourceWithWriter(path, name, tool string, history bool, legacy 
 	if name == "perf.json" {
 		keys = []string{"rows", "shed", "sessions", "hourly", "live"}
 	}
+	removed := false
 	for _, key := range keys {
 		if doc[key] == nil || string(doc[key]) == "null" {
 			continue
@@ -862,7 +863,13 @@ func filterCachedSourceWithWriter(path, name, tool string, history bool, legacy 
 				kept = append(kept, row)
 			}
 		}
+		removed = removed || len(kept) != len(rows)
 		doc[key], _ = json.Marshal(kept)
+	}
+	// Quota cleanup can remove provider readings from these mixed ledgers.
+	// Leave the usage files alone when no such readings were present.
+	if !history && !removed && (name == "speed.json" || name == "perf.json" || name == "daily-long.json" || name == "imported.json") {
+		return nil
 	}
 	if history && (name == "speed.json" || name == "perf.json") {
 		if err := dropToolLedgerState(doc, tool, legacy); err != nil {

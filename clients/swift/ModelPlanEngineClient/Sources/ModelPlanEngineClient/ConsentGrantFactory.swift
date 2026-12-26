@@ -9,12 +9,14 @@ public protocol EngineConsentGrantIntent: Sendable {
     var allowIDs: [String] { get }
     var denyIDs: [String] { get }
     var forgetIDs: [String] { get }
+    var stopHistoryIDs: [String] { get }
     var keychainIDs: [String] { get }
     /// Issue #2984: save every tool the engine can admit; the receipt names the others.
     var partial: Bool { get }
 }
 public extension EngineConsentGrantIntent {
     var partial: Bool { false }
+    var stopHistoryIDs: [String] { [] }
 }
 
 public enum EngineConsentGrantError: Error, Sendable, Equatable {
@@ -52,7 +54,8 @@ public enum EngineConsentGrantError: Error, Sendable, Equatable {
             throw EngineConsentGrantError.invalidConsentTextVersion
         }
         let allow = intent.allowIDs, deny = intent.denyIDs, forget = intent.forgetIDs, keychain = intent.keychainIDs
-        let scopes = allow + deny + forget
+        let stopHistory = intent.stopHistoryIDs
+        let scopes = allow + deny + forget + stopHistory
         guard Set(scopes).count == scopes.count,
               Set(keychain).count == keychain.count,
               Set(keychain).isSubset(of: Set(allow)) else { throw EngineConsentGrantError.invalidIntent }
@@ -60,7 +63,7 @@ public enum EngineConsentGrantError: Error, Sendable, Equatable {
             return try WireConsentGrantParams(requestId: intent.requestID,
                 expectStoreEpoch: context.floor.storeEpoch, expectGeneration: context.floor.generation,
                 consentTextVersion: consent.envelope.data.consentTextVersion,
-                allow: allow, deny: deny, forget: forget,
+                allow: allow, deny: deny, stopHistory: stopHistory.isEmpty ? nil : stopHistory, forget: forget,
                 keychain: Dictionary(uniqueKeysWithValues: keychain.map { ($0, .allow) }),
                 partial: intent.partial ? true : nil)
         } catch { throw EngineConsentGrantError.invalidIntent }

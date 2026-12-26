@@ -6,6 +6,18 @@ import ModelPlanWire
 @testable import ModelPlanSettings
 
 @MainActor final class ScopeConsentFlowTests: XCTestCase {
+    func testRemoveSeparatesLocalHistoryFromQuotaCleanup() {
+        let history = "tool.local_history"
+        let quota = "tool.runtime_usage"
+        let remove = ScopeConsentIntent(mutation: .remove(scopes: [history, quota]))
+        XCTAssertEqual(remove.stopHistoryIDs, [history])
+        XCTAssertEqual(remove.forgetIDs, [quota])
+        XCTAssertTrue(remove.denyIDs.isEmpty)
+        let erase = ScopeConsentIntent(mutation: .forget(scopes: [history]))
+        XCTAssertEqual(erase.forgetIDs, [history])
+        XCTAssertTrue(erase.stopHistoryIDs.isEmpty)
+    }
+
     func testChangingSurfaceLanguagePreservesDraft() throws {
         let commands = EngineClientScopeConsentCommands(client: ScopeConsentTestClient(), ready: { true }, makeGrant: { intent in
             try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic", expectGeneration: 1, consentTextVersion: 17, allow: intent.allowIDs, deny: intent.denyIDs)

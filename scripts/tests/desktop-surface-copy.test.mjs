@@ -104,6 +104,13 @@ test('D796 native dialogs use the accepted titles and actions', () => {
   }
 });
 
+test('#3621 Remove stops reading, deletes quota records and keeps local usage history', () => {
+  const source = readFileSync(native + 'TEManagedSubscriptions.swift', 'utf8');
+  assert.ok(source.includes('controller.requestRemoval(forTool: tool)'));
+  assert.ok(source.includes('This stops all reading, deletes its quota records on this Mac and keeps its local usage history.'));
+  assert.ok(source.includes('停止所有读取，删除它在这台 Mac 上的额度记录，保留本地用量历史。'));
+});
+
 test('D831 Hide Instead uses the shared subscription visibility preference', () => {
   const source = readFileSync(native + 'TEManagedSubscriptions.swift', 'utf8');
   assert.ok(/reply == \.alertSecondButtonReturn\s*\{\s*self\.setVisibility\(false, row: row, window: window\)/.test(source),
