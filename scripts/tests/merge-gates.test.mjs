@@ -2329,13 +2329,19 @@ test("#3389: D337 stays protected when GitHub leaves out a test file's patch, wh
 
 // The same head and group go green, then lose both the declaration that allowed it and the means to read one patch.
 // 300 listed files: GitHub's list is capped, so the evaluator takes the list and every patch from the commits.
-for (const [title, padding] of [["GitHub's file list", 0], ["a capped file list", 298]]) {
-  test(`#3389: a patch that cannot be read withdraws both approvals as pending and names the file (${title})`, async () => {
+for (const [title, padding, wake] of [
+  ["GitHub's file list", 0], ["a capped file list", 298],
+  ["#3403 a PR batch and a stacked group completion", 0, "stack"],
+  ["#3403 rename detection with 300 changed files", 298, "rename"],
+]) {
+  test(`#3389: an unreadable comparison withdraws approvals as pending (${title})`, async () => {
     const decidedFile = "scripts/tests/protected.test.mjs", largeFile = "scripts/tests/large.test.mjs";
     await gateReplay(async ({ replay, headRun, dir, base, git, pulls, refs, setRefs, intercept, statuses }) => {
-      pulls.splice(1);
+      const stacked = wake === "stack", renamed = wake === "rename";
+      pulls.splice(stacked ? 2 : 1);
       const commit = (files, parent) => {
         git("read-tree", parent);
+        if (renamed && parent !== base) git("update-index", "--force-remove", "scripts/tests/old.test.mjs");
         for (const [path, text] of Object.entries(files)) {
           mkdirSync(join(dir, dirname(path)), { recursive: true });
           writeFileSync(join(dir, path), text);
@@ -2343,45 +2349,75 @@ for (const [title, padding] of [["GitHub's file list", 0], ["a capped file list"
         }
         return git("commit-tree", git("write-tree"), "-m", "Change the test files", "-p", parent);
       };
-      const parent = commit({ [decidedFile]: 'test("D337 approved decision", () => {});\n', [largeFile]: "// before\n" }, base);
+      const shared = "unchanged line of the renamed test\n".repeat(20);
+      const before = renamed ? { "scripts/tests/old.test.mjs": shared + "// before\n" } : { [largeFile]: "// before\n" };
+      const parent = commit({ [decidedFile]: 'test("D337 approved decision", () => {});\n', ...before }, base);
       git("update-ref", "refs/heads/main", parent);
-      const head = commit({ [decidedFile]: "// gone\n", [largeFile]: "// after\n" }, parent);
+      const extra = renamed ? Object.fromEntries(Array.from({ length: padding }, (_, i) => [`docs/${i}.md`, "new\n"])) : {};
+      const head = commit({ [decidedFile]: "// gone\n", [largeFile]: (renamed ? shared : "") + "// after\n", ...extra }, parent);
       const group = git("commit-tree", git("rev-parse", `${head}^{tree}`), "-m", "group 7", "-p", parent, "-p", head);
-      const branch = refs[0].ref.slice("refs/heads/".length);
-      setRefs([{ ref: refs[0].ref, object: { sha: group } }]);
-      Object.assign(pulls[0], { changed_files: 2, body: "Scenarios: none\nSupersedes: D337 by D444",
+      const groups = [group];
+      if (stacked) {
+        const second = commit({ "docs/second.md": "second\n" }, parent);
+        pulls[1].head.sha = second;
+        pulls[1].base.sha = parent;
+        groups.push(git("commit-tree", git("merge-tree", "--write-tree", group, second), "-m", "group 8", "-p", group, "-p", second));
+      }
+      setRefs(groups.map((sha, i) => ({ ref: refs[i].ref, object: { sha } })));
+      Object.assign(pulls[0], { changed_files: renamed ? 300 : 2, body: "Scenarios: none\nSupersedes: D337 by D444",
         head: { ...pulls[0].head, sha: head }, base: { ...pulls[0].base, sha: parent } });
       intercept((path, query) => {
+        if (renamed && path === "/pulls/7/reviews") return [{ user: { ...R.REVIEWER_APP }, state: "APPROVED", commit_id: head, submitted_at: "2026-12-23T01:00:00Z", body: `REVIEWER-APP: merge @ ${head} (ghclaude)` }];
         if (path === `/compare/${parent}...${head}`) return { files: [
           { filename: decidedFile, status: "modified", patch: '@@ -1 +1 @@\n-test("D337 approved decision", () => {});\n+// gone' },
           { filename: largeFile, status: "modified" },
           ...Array.from({ length: padding }, (_, i) => file(`docs/${i}.md`)),
         ] };
-        if (path === "/actions/runs" && query.get("head_sha") === group) return { workflow_runs:
-          R.QUEUE_WORKFLOWS.map((workflow, i) => qrun(workflow, "success", 100 + i, "completed", { head_sha: group, head_branch: branch })) };
+        if (stacked && path === `/compare/${parent}...${pulls[1].head.sha}`) return { files: [file("docs/second.md")] };
+        const index = groups.indexOf(query.get("head_sha"));
+        if (path === "/actions/runs" && index >= 0) return { workflow_runs:
+          R.QUEUE_WORKFLOWS.map((workflow, i) => qrun(workflow, "success", 100 + i, "completed", {
+            head_sha: groups[index], head_branch: refs[index].ref.slice(11), updated_at: "2026-12-23T01:00:00Z",
+          })) };
         const sha = /^\/commits\/([0-9a-f]{40})\/status$/.exec(path)?.[1];
         if (sha) return { statuses: statuses.has(sha) ? [statuses.get(sha)] : [] };
       });
-      const state = () => [statuses.get(head)?.state, statuses.get(group)?.state];
-      const edited = () => replay({ ...headRun, path: ".github/workflows/merge-gates-probe.yml", head_sha: head });
+      const subjects = [head, ...groups];
+      const state = () => subjects.map((sha) => statuses.get(sha)?.state);
+      const expect = (value, result) => {
+        assert.equal(result.code, 0, result.out);
+        assert.deepEqual(state(), subjects.map(() => value), result.out);
+      };
+      const env = renamed ? { LOCAL_REVIEW_SCOPE: "off" } : {};
+      const edited = () => replay({ ...headRun, path: ".github/workflows/merge-gates-probe.yml", head_sha: head }, "workflow_run", undefined, undefined, env);
       const approved = await edited();
-      assert.equal(approved.code, 0, approved.out);
-      assert.deepEqual(state(), [R.SUCCESS, R.SUCCESS], approved.out);
+      expect(R.SUCCESS, approved);
 
       pulls[0].body = "Scenarios: none";
       const blob = git("rev-parse", `${head}:${largeFile}`);
       const object = join(dir, ".git", "objects", blob.slice(0, 2), blob.slice(2)), offline = join(dir, "offline-blob");
       renameSync(object, offline);
-      const unread = await edited();
-      assert.equal(unread.code, 0, unread.out);
-      assert.deepEqual(state(), [R.PENDING, R.PENDING], unread.out);
-      for (const sha of [head, group]) assert.ok(statuses.get(sha).description.includes(largeFile), statuses.get(sha).description);
+      if (stacked) {
+        // The head group has already seen its completed CI, so the batch need only evaluate PRs.
+        const green = subjects.map((sha) => ({ ...statuses.get(sha), created_at: "2026-12-23T02:00:00Z",
+          target_url: "https://github.com/modelplan/modelplan/actions/runs/20" }));
+        const restore = () => subjects.forEach((sha, i) => statuses.set(sha, green[i]));
+        restore();
+        const batch = await replay(undefined, "workflow_dispatch", { wake: "1" });
+        assert.doesNotMatch(batch.out, /"groupReads"/);
+        expect(R.PENDING, batch);
+
+        restore();
+        const completion = await replay({ ...headRun, event: "merge_group", head_sha: groups[1], head_branch: refs[1].ref.slice(11) });
+        assert.doesNotMatch(completion.out, /"group":\[7\]/);
+        expect(R.PENDING, completion);
+      } else expect(R.PENDING, await edited());
+      for (const sha of subjects) assert.ok(statuses.get(sha).description.includes(renamed ? "rename detection" : largeFile), statuses.get(sha).description);
 
       // No further event: the scheduled run reads again and judges.
       renameSync(offline, object);
-      const recovered = await replay(undefined, "schedule");
-      assert.equal(recovered.code, 0, recovered.out);
-      assert.deepEqual(state(), [R.FAILURE, R.FAILURE], recovered.out);
+      const recovered = await replay(undefined, "schedule", undefined, undefined, env);
+      expect(R.FAILURE, recovered);
       for (const sha of [head, group]) assert.match(statuses.get(sha).description, /D493.*D337/);
     });
   });
