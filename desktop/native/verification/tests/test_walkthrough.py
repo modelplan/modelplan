@@ -205,6 +205,30 @@ def widget(x=0.0, y=100.0, side=56.0):
     }
 
 
+def widget_png(drawn, side=56, scale=1):
+    """Invent two quota tiles with a bright mark, lamp and bar even when the figures are blank."""
+    width, height = side * scale, (28 + 2 * side) * scale
+    rows = []
+    for y in range(height):
+        line = bytearray()
+        for x in range(width):
+            px = x // scale
+            py = y // scale - 26
+            tile, py = divmod(py, side + 2)
+            bright = (6 <= px < 24 and 5 <= py < 23 or 48 <= px < 51 and 4 <= py < 7
+                      or 6 <= px < 50 and 45 <= py < 48)
+            if tile in drawn and 30 <= py < 40 and (px in (9, 10, 15, 16) or 13 <= px < 23 and py == 34):
+                bright = True
+            line.extend(b"\xef\xef\xef" if bright else b"\x20\x22\x24")
+        rows.append(b"\0" + line)
+
+    def chunk(kind, body):
+        return w.struct.pack(">I", len(body)) + kind + body + w.struct.pack(">I", w.zlib.crc32(kind + body))
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", w.struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", w.zlib.compress(b"".join(rows))) + chunk(b"IEND", b""))
+
+
 class DragStripTests(unittest.TestCase):
     """G3-43: the drag starts inside the app's title drag region, whatever the window scale and shape."""
     def start(self, frame):
@@ -642,8 +666,26 @@ class DogfoodSeed(unittest.TestCase):
             with tempfile.TemporaryDirectory() as out:
                 window = widget()
                 host = FakeHost({"windows": [window]}, windows=[{"id": 7, "onScreen": True, "bounds": window["frame"]}])
+                host.capture_window = lambda path, _: path.write_bytes(widget_png({0, 1}))
                 record = walker(host, Path(out), [rest]).walk_steps()[0]
                 self.assertEqual(record["status"], "pass", record)
+
+    def test_widget_rest_requires_strokes_on_each_seeded_quota_tile(self):
+        rest = next(s for s in self.STEPS if s["id"] == "widget-rest")
+        window = widget(x=12, y=100)
+        first = window["children"][1]
+        del first["value"]
+        first["label"] = "A, 5-hour quota 50% left"
+        with tempfile.TemporaryDirectory() as out:
+            host = FakeHost({"windows": [window]}, windows=[{"id": 7, "onScreen": True, "bounds": window["frame"]}])
+            for drawn, status in ((set(), "fail"), ({0}, "fail"), ({0, 1}, "pass")):
+                host.capture_window = lambda path, _: path.write_bytes(widget_png(drawn, scale=2))
+                record = walker(host, Path(out), [rest]).walk_steps()[0]
+                self.assertEqual(record["status"], status, record)
+                self.assertEqual(len(record["measures"]["figureStrokeArea"]), 2)
+                if status == "fail":
+                    self.assertIn("no visible figure on", record["reason"])
+                    self.assertIn("dock.subscription.b", record["reason"])
 
     def test_profile_actions_filter_nested_actions(self):
         actions = [{"op": "a"}, {"op": "when", "then": [{"op": "b", "profiles": ["dogfood"]}, {"op": "c"}]}, {"op": "d", "profiles": ["synthetic"]}]
@@ -992,7 +1034,7 @@ class Script(unittest.TestCase):
     def test_every_check_kind_is_known(self):
         known = {"differsFrom", "matches", "exists", "opened", "absent", "checked", "on", "moved", "changed", "cardNamed",
                  "collapsed", "allOnScreen", "fits", "frameSize", "sameFrame", "leftEdge", "valueIs", "valueMatches", "knobPreview", "newWindow", "noNewWindow", "windowClosed", "nonblank", "noGaps",
-                 "noSelection", "finish", "rows", "anyOf", "emptyBody"}
+                 "noSelection", "finish", "rows", "anyOf", "emptyBody", "tileFigures"}
         for step in self.STEPS:
             for check in step.get("checks", []):
                 self.assertIn(next(iter(check)), known, step["id"])
