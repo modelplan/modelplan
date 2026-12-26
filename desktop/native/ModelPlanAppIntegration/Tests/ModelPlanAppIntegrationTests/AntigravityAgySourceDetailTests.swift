@@ -31,6 +31,6 @@ final class AntigravityAgySourceDetailTests: XCTestCase {
         XCTAssertEqual(EngineDockContentProvider.sourceName(agy, tool: "kiro", english: false), "工具命令行")
         let server = try XCTUnwrap(row("antigravity", detail: nil).accounts.first)
         XCTAssertEqual(EngineDockContentProvider.sourceName(server, tool: "antigravity", english: true), "Tool runtime")
-        XCTAssertEqual(EngineDockContentProvider.sourceName(server, tool: "antigravity", english: false), "工具运行时")
+        XCTAssertEqual(EngineDockContentProvider.sourceName(server, tool: "antigravity", english: false), "工具自带接口")
     }
 }
