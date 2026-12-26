@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
-import { acceptanceSeedHash, baseReserve, bellRow, deckClickFixtureHashes, edgeCountsShown, edgePageLamps, openHullEdge, retryAnswers } from '../native-values.mjs';
+import { acceptanceSeedHash, deckClickFixtureHashes, edgeCountsShown, edgePageLamps, retryAnswers } from '../native-values.mjs';
 
 const native = path => readFileSync(new URL('../../../native/' + path, import.meta.url), 'utf8');
 
@@ -14,15 +14,6 @@ test('the native USD balance uses the engine dollar sign in both languages (#327
   const currency = swift.slice(swift.indexOf('static func currencyText('), swift.indexOf('static func moneyText('));
   // The engine's fresh and kept wallet rows both carry $18.46. Foundation's zh_CN default adds US.
   assert.match(currency, /formatter\.currencyCode = code\s+if code == "USD" \{ formatter\.currencySymbol = "\$" \}/);
-});
-
-test('the copied CockpitShellLayout numbers match the Swift source', () => {
-  const swift = native('ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/CockpitShellLayout.swift');
-  const table = /static let openHullEdge: \[CGPoint\] = \[([^\]]*)\]/.exec(swift)?.[1] ?? '';
-  assert.deepEqual([...table.matchAll(/CGPoint\(x: (\d+(?:\.\d+)?), y: (\d+(?:\.\d+)?)\)/g)].map(m => [Number(m[1]), Number(m[2])]), openHullEdge);
-  const number = name => Number(new RegExp(`static let ${name}: CGFloat = (\\d+(?:\\.\\d+)?)`).exec(swift)?.[1]);
-  assert.equal(number('baseReserve'), baseReserve);
-  assert.equal(number('bellRow'), bellRow);
 });
 
 test('the copied design-capture lamp script matches the Swift source (#2487)', () => {

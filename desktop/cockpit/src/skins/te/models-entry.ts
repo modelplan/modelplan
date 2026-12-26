@@ -11,7 +11,7 @@ import { effortMark } from './dot.js';
 import { fitName, escapeHTML as html } from './label.js';
 import { buildModelsComparison } from './models-comparison.js';
 import { abilityChange, multiplier } from './overlays/comparison.js';
-import { publishedModelLookup, type ModelKey, type QuotaRow } from './quota.js';
+import { modelAdmission, publishedModelLookup, type ModelKey, type QuotaRow } from './quota.js';
 
 type Locale = keyof typeof teModelWords;
 
@@ -77,10 +77,7 @@ export function modelUsage(data: WireCockpitData | undefined, rows: readonly Quo
   const usedEfforts = new Map<string, Set<string>>();
   if (!data) return { lastUsedAt, usedEfforts };
   const hidden = !selected && hasHiddenMembers(data);
-  const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
-  const refs = new Set(rows.flatMap(row =>
-    row.account?.subscriptionRef === row.id && verified.has(row.id) ? [row.id] : []));
-  const visible = (ref: string | null) => ref === null ? !selected && !hidden : refs.has(ref);
+  const { refs, session: admitted, unbound, ranking } = modelAdmission(data, rows, !selected);
   const today = new Date(now);
   const daysBack = range === 'today' ? 0 : range === '7d' ? 6 : 29;
   const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - daysBack).getTime();
@@ -94,7 +91,7 @@ export function modelUsage(data: WireCockpitData | undefined, rows: readonly Quo
   const windows = [usage?.today, usage?.recent7d, usage?.recent30d];
   for (const session of [...windows.flatMap(window => window?.sessions ?? []),
     ...data.details?.recentSessions ?? [], ...data.details?.sessions ?? []]) {
-    if (visible(session.subscriptionRef) && !('modelApprox' in session && session.modelApprox)) {
+    if (admitted(session) && (!hidden || session.subscriptionRef !== null) && !('modelApprox' in session && session.modelApprox)) {
       note(session.model, session.effort, session.lastObservedAt);
     }
   }
@@ -102,12 +99,12 @@ export function modelUsage(data: WireCockpitData | undefined, rows: readonly Quo
     for (const scope of window?.subscriptionProjects ?? []) {
       if (refs.has(scope.subscriptionRef)) for (const model of scope.models ?? []) note(model.model, model.effort, model.lastObservedAt);
     }
-    if (visible(null)) for (const model of window?.unboundModels ?? []) note(model.model, model.effort, model.lastObservedAt);
+    for (const model of unbound(window) ?? []) note(model.model, model.effort, model.lastObservedAt);
   }
   const comparisons = data.details?.effortComparisons;
   const scope = selected ? [...refs][0] : hidden ? undefined : 'all';
-  for (const window of comparisons ? [comparisons.today, comparisons.recent7d, comparisons.recent30d] : []) {
-    const ranked = window.find(entry => entry.scope === scope);
+  for (const period of comparisons ? ['today', 'recent7d', 'recent30d'] as const : []) {
+    const ranked = ranking(period, scope);
     for (const entry of [...ranked?.models ?? [], ...ranked?.liveModels ?? []]) {
       if (entry.current) note(entry.model, entry.current.effort, entry.current.observedAt);
     }

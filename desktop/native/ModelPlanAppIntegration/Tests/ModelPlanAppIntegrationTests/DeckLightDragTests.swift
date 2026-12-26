@@ -82,8 +82,8 @@ import XCTest
 
     private func lamp(_ window: CGRect, on screen: CockpitScreen) throws -> TEDeckLight.Lamp {
         let anchor = screen == a ? mark : CockpitShellLayout.menuBarEdgeAnchor(screen: screen)
-        let home = try XCTUnwrap(CockpitShellLayout.fit(usable: screen.visibleFrame, anchor: anchor, shutterClosed: false,
-                                                        basis: CockpitSizeBasis(screens: [a, b]), usesTE: true)).frame
+        let home = try XCTUnwrap(CockpitShellLayout.fit(usable: screen.visibleFrame, anchor: anchor,
+                                                        basis: CockpitSizeBasis(screens: [a, b]))).frame
         return TEDeckLight.lamp(window: window, on: .init(frame: screen.frame, usable: screen.visibleFrame, opening: home), black: false)
     }
 
@@ -162,10 +162,10 @@ import XCTest
             let opened = deck.metal.lightDrawRequests
             deck.page.runMotion(0.02, step: { if cut || $0 >= 1 { window.setFrameOrigin(last) } }, done: {})
             if cut {
-                deck.page.finishEntrance()
+                deck.page.finishMotion()
             } else {
                 Thread.sleep(forTimeInterval: 0.04)
-                deck.page.rackTick()
+                deck.page.motionTick()
             }
             XCTAssertFalse(deck.page.animation.isMoving, "fixture: the motion is over")
             let place = try lamp(window.frame, on: a)
@@ -177,7 +177,7 @@ import XCTest
             deck.metal.tickLight()
             XCTAssertEqual(deck.metal.light.drawn, place, "the exact place")
             XCTAssertEqual(deck.metal.lightDrawRequests, opened + 1, "one draw")
-            deck.page.rackTick()
+            deck.page.motionTick()
             XCTAssertFalse(deck.metal.isLightTickingForTests, "and nothing after it")
             XCTAssertEqual(deck.metal.lightDrawRequests, opened + 1)
         }

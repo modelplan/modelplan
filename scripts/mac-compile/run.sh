@@ -79,7 +79,11 @@ while IFS=$'\t' read -r dir scratch mode filter skip flags; do
       skip) limited swift test ${resolve[@]+"${resolve[@]}"} --package-path "$dir" --scratch-path "$sp" --skip "$skip" ${fl[@]+"${fl[@]}"} >"$tlog" 2>&1; trc=$? ;;
       *) trc=0 ;; # the one build above already built the test targets
     esac
-    tail -60 "$tlog"; echo "::endgroup::"
+    # Show every XCTest outcome once, even when it falls outside the diagnostic tail.
+    results="^Test Case '.*' (passed|failed|skipped)"
+    grep -E "$results" "$tlog"
+    grep -vE "$results" "$tlog" | tail -60
+    echo "::endgroup::"
     if [ "$mode" = build-tests ]; then
       test="build-tests $([ "$trc" = 0 ] && echo ok || echo fail)"
     else

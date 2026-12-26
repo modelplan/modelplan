@@ -734,7 +734,7 @@ actor WP15Engine: EngineClient {
     }
 
     /// The TE card of one supplied row.
-    private func suppliedCard(_ row: DockContentRow, language: SettingsLanguage) async throws -> DockCardContent {
+    private func suppliedCard(_ row: DockContentRow, language: SettingsLanguage, preview: Date? = nil) async throws -> DockCardContent {
         let subscription = SettingsSubscription(id: row.input.id, name: .init(row.input.name, row.input.name))
         let provider = FixedDockContent(.init(snapshot: .init(inputs: [row.input], subscriptions: [subscription],
                                                               presentationRows: [row.input.id: row])))
@@ -748,6 +748,7 @@ actor WP15Engine: EngineClient {
         _ = try await store.update { $0.language = language }
         let coordinator = SettingsApplicationCoordinator(store: store) { host.apply($0) }
         await coordinator.reload(); host.setPresentationAllowed(true); host.refreshDockContent()
+        host.setTETapePreview(preview)
         return try XCTUnwrap(host.cardContent(for: row.input.id, at: wall))
     }
 
@@ -814,13 +815,14 @@ actor WP15Engine: EngineClient {
             window.isGeneral = false
             return window
         }
-        func card(_ headline: DockHeadline?, remaining: Double = 20, state: DockDataState = .fresh) async throws -> DockCardContent {
+        func card(_ headline: DockHeadline?, remaining: Double = 20, state: DockDataState = .fresh,
+                  preview: Date? = nil) async throws -> DockCardContent {
             var input = DockInstrumentInput(id: "models", name: "Models",
                                             windows: [window("Flash", 80), window("Pro", remaining)])
             input.dataState = state
             input.headline = headline
             return try await suppliedCard(DockContentRow(input: input, reason: "", nextStep: "", plan: "Pro"),
-                                          language: .english)
+                                          language: .english, preview: preview)
         }
         func said(_ text: String, kept: Bool = false, usedUp: Bool = false) -> DockHeadline {
             DockHeadline(windowID: "Pro", text: text, kept: kept, usedUp: usedUp)
@@ -830,6 +832,14 @@ actor WP15Engine: EngineClient {
         XCTAssertEqual(current.rows.first { $0.id == "te.basis" }?.value.hasPrefix("quota left 20%"), true)
         let spent = try await card(said("Pro used up", usedUp: true), remaining: 0)
         XCTAssertEqual(spent.rows.first?.value, "Pro used up, back in 2d 10h")
+        // #3631: the sentence and the model row must describe the same instant.
+        let exhausted = said("Pro used up", usedUp: true)
+        let before = try await card(exhausted, remaining: 0, preview: base.addingTimeInterval(57 * 3600))
+        XCTAssertEqual(before.rows.first?.value, "Pro used up, back in 1h")
+        let after = try await card(exhausted, remaining: 0, preview: base.addingTimeInterval(59 * 3600))
+        XCTAssertEqual(after.rows.first { $0.id == "quota:Pro" }?.value, "100%")
+        XCTAssertEqual(after.rows.first?.value, "Pro 100% left")
+        XCTAssertNil(after.rows.first { $0.id == "te.basis" })
         let kept = try await card(said("Pro was 20%", kept: true), state: .stale)
         XCTAssertEqual(kept.rows.first?.value, "Pro was 20%")
         XCTAssertNil(kept.rows.first { $0.id == "te.basis" })

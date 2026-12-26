@@ -8,7 +8,6 @@ import {quotaTimeline} from '../quota-display-fixture.mjs';
 linkCompiledStudy();
 const {quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
 const {conclusions}=await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
-const {glanceConclusion}=await import('../../../cockpit/.tmp/compiled/src/skins/te/glance.js');
 
 const table=JSON.parse(readFileSync(new URL('../../../../cli/internal/rows/testdata/quota-display.json',import.meta.url),'utf8'));
 const now=Date.parse(table.now),base=table.cases.find(c=>c.name==='normal over normal');
@@ -23,20 +22,14 @@ const perModel=()=>{
  const data={projection:{rows:[{...base.row,name:{en:'Antigravity',zh:'Antigravity'},surfaces:['dock'],accounts:[{...account,quotaDisplay:display}]}]},subscriptions:[]};
  return quotaRows(data,now)[0];
 };
-const page=(row,glance)=>({appearance:{locale:'en'},local:text=>text.en,text:key=>key,since:String,shortTime:String,
- tapeOffset:0,glance,gap:false,preview:false,holdingDial:false,page:0,rows:[row],models:[],modelID:'',scope:'',range:'7d',
+const page=row=>({appearance:{locale:'en'},local:text=>text.en,text:key=>key,since:String,shortTime:String,
+ tapeOffset:0,gap:false,preview:false,holdingDial:false,page:0,rows:[row],models:[],modelID:'',scope:'',range:'7d',
  model:undefined,note:undefined,engineBusy:false,readersOffText:undefined});
 
 test('#3206: the Deck leads with the headline, not with "unknown" above the per-model quotas',()=>{
- const row=perModel(),html=conclusions(page(row,false),row,[row],now,false);
+ const row=perModel(),html=conclusions(page(row),row,[row],now,false);
  assert.match(html,/>Pro 20% left</);
  assert.doesNotMatch(html,/unknown|Nothing available|No known changes/);
-});
-
-test('#3206: the Glance leads with the same words',()=>{
- const row=perModel(),html=glanceConclusion(page(row,true),row,[row],now);
- assert.match(html,/Pro 20% left/);
- assert.doesNotMatch(html,/No early run-out|No known changes/);
 });
 
 test('#3206: an overage with nothing left is used up, not lasting to its reset',()=>{
@@ -50,7 +43,7 @@ test('#3206: when the one reading failed, the Deck says that nothing can be read
  const row=perModel();
  const kept={...row,stale:true,failed:false,account:{...row.account,valueState:'retained',lastFailure:{code:'network'}},
   display:{...row.display,state:'stale',readingUsable:false,available:false}};
- const html=conclusions(page(kept,false),undefined,[kept],now,false);
+ const html=conclusions(page(kept),undefined,[kept],now,false);
  assert.match(html,/Nothing can be read now/);
  assert.doesNotMatch(html,/Pro 20% left/);
 });
