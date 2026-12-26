@@ -21,7 +21,7 @@ import ModelPlanTEShell
             case .available: return .available(version ?? "")
             case .checking: return .checking
             case .failed: return .failed
-            case .current: return automatic ? .latest : .off
+            case .current: return .latest
             // A version with no check yet is the offer kept from the last launch.
             case .notChecked: return version.map { .available($0) } ?? (automatic ? .notChecked : .off)
             case .unavailable: return .unavailable

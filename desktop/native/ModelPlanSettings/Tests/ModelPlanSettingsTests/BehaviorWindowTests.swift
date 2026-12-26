@@ -78,6 +78,15 @@ import XCTest
         context.availableUpdateVersion = nil
         editor.update(context: context)
         try verify("Automatic checks off", enabled: true, picture: "about-automatic-checks-off")
+        for (state, result) in [(SettingsUpdateState.current, "Up to date"), (.failed, "Could not check for updates")] {
+            context.updateState = .checking
+            editor.update(context: context)
+            context.updateState = state
+            editor.update(context: context)
+            let displayed = labels(try XCTUnwrap(controller.window?.contentView))
+            XCTAssertTrue(displayed.contains(result))
+            XCTAssertFalse(displayed.contains("Automatic checks off"))
+        }
         context.capabilities.updateServiceAvailable = false
         editor.update(context: context)
         try verify("Cannot check for updates", enabled: false, picture: "about-service-unavailable")

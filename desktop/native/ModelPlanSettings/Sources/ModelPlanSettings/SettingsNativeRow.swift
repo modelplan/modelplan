@@ -225,7 +225,7 @@ public enum SettingsLoginGuidance {
                 }
                 if !context.capabilities.updateServiceAvailable {
                     subtitle.stringValue = SettingsWords.text("Cannot check for updates", "暂时无法检查更新", language)
-                } else if !p.automaticUpdates && context.availableUpdateVersion == nil && context.updateState != .checking {
+                } else if !p.automaticUpdates && context.availableUpdateVersion == nil && context.updateState == .notChecked {
                     subtitle.stringValue = SettingsWords.text("Automatic checks off", "自动检查已关闭", language)
                 } else {
                     subtitle.stringValue = SettingsWords.text(words.0, words.1, language)

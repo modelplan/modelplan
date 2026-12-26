@@ -416,11 +416,28 @@ struct StatusNoticePresentation {
         if usesTEMenuBar { renderMenu() }
     }
 
+    private func recordRefresh(_ result: SettingsText) {
+        guard !terminating else { return }
+        var context = settings.editor.context
+        // The page formats the time and result in its current language.
+        let attempt = SettingsRefreshAttempt(at: composition.currentDate(), result: result)
+        context.refreshHistory = Array(((context.refreshHistory ?? []) + [attempt]).suffix(20))
+        settings.update(context: context)
+    }
+
+    private static func startedRefreshes(_ count: Int) -> SettingsText {
+        .init("Refresh started: \(count)", "开始刷新 \(count) 项")
+    }
+
     static func refreshResult(_ scheduled: [WireRefreshScheduled]) -> SettingsText {
         guard !scheduled.isEmpty else { return .init("Nothing to refresh", "没有可刷新的项目") }
         var english: [String] = [], chinese: [String] = []
         let started = scheduled.filter { $0.disabledReason == nil }.count
-        if started > 0 { english.append("Refresh started: \(started)"); chinese.append("开始刷新 \(started) 项") }
+        if started > 0 {
+            let result = startedRefreshes(started)
+            english.append(result.english)
+            chinese.append(result.chinese)
+        }
         let skipped = Dictionary(grouping: scheduled.compactMap(\.disabledReason), by: \.rawValue)
         for key in skipped.keys.sorted() {
             guard let reasons = skipped[key], let reason = reasons.first else { continue }
@@ -481,12 +498,7 @@ struct StatusNoticePresentation {
             self.renderMenu()
         }
         _ = composition.store.observeRefreshReplies { [weak self] _, scheduled in
-            guard let self, !self.terminating else { return }
-            var context = self.settings.editor.context
-            // The time and both wordings are stored, so the page formats them in its current language.
-            let attempt = SettingsRefreshAttempt(at: deadlineNow(), result: Self.refreshResult(scheduled))
-            context.refreshHistory = Array(((context.refreshHistory ?? []) + [attempt]).suffix(20))
-            self.settings.update(context: context)
+            self?.recordRefresh(Self.refreshResult(scheduled))
         }
         CommunityPlacementBinding.install(on: composition.dock, application: settings)
         // MENU-52: a range chosen anywhere (menu, title bar, big-screen key, T) shows in the next menu. An open menu is
@@ -581,6 +593,7 @@ struct StatusNoticePresentation {
             guard !self.terminating, self.composition.client.isCurrent(delivery), self.memberRefreshAdapter == nil else { return }
             guard supported else { return }
             let adapter = AppServerMemberRefreshAdapter(client: self.composition.client, store: self.composition.store)
+            adapter.onStarted = { [weak self] in self?.recordRefresh(Self.startedRefreshes(1)) }
             adapter.isHidden = { [weak self] id in self?.composition.isHidden(id) ?? true }
             self.memberRefreshAdapter = adapter
         }

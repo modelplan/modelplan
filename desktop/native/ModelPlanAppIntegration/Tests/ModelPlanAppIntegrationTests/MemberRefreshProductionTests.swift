@@ -3,6 +3,7 @@ import Foundation
 import XCTest
 import ModelPlanEngineClient
 import ModelPlanEngineStore
+import ModelPlanSettings
 import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
@@ -106,10 +107,25 @@ private actor MemberRefreshTestClient: EngineClient {
         let engine = try XCTUnwrap(client)
         let context = engine.context
         XCTAssertEqual(adapter.admission(for: member, delivery: context, now: Date()), .ready)
+        let moment = Date()
+        app.composition.currentDate = { moment }
+        let settings = app.settingsCoordinatorForChecks
+        var page = settings.editor.context
+        let previous = (0..<20).map {
+            SettingsRefreshAttempt(at: Date(timeIntervalSince1970: Double($0)), result: .init("Earlier", "Earlier"))
+        }
+        page.refreshHistory = previous
+        settings.update(context: page)
+
         try await adapter.request(member: member, delivery: context)
+        let history = try XCTUnwrap(settings.editor.context.refreshHistory)
+        let latest = SettingsRefreshAttempt(at: moment, result: .init("Refresh started: 1", "开始刷新 1 项"))
+        XCTAssertEqual(history, Array(previous.dropFirst()) + [latest])
+
         await engine.setOutcome(try .init(outcome: .deferred, notBefore: .init("2099-01-01T00:00:00Z"), reason: .floor))
         try await adapter.request(member: member, delivery: context)
         XCTAssertEqual(adapter.admission(for: member, delivery: context, now: Date()), .deferred)
+        XCTAssertEqual(settings.editor.context.refreshHistory, history)
         let requestCount = await engine.requestCount()
         XCTAssertEqual(requestCount, 2)
         let unsupported = AppServerMemberRefreshAdapter(client: engine, store: app.composition.store)
