@@ -99,9 +99,6 @@ func TestAnswerFields(t *testing.T) {
 							if format == "kiro" && (field == "data.bonusCredits" || field == "data.addOnCredits") && !reflect.DeepEqual(child, []any{}) {
 								t.Errorf("%s: only an empty list is covered by the reason", field)
 							}
-							if codexGroupFlag(format, field) {
-								t.Errorf("%s: a quota refusal cannot be ignored", field)
-							}
 							if strings.TrimSpace(reason) == "" {
 								t.Errorf("%s: missing reason", field)
 							}
@@ -121,10 +118,6 @@ func TestAnswerFields(t *testing.T) {
 						node[key] = child
 						if !used {
 							used = probeAnswerField(format, field, root, node, key, result, read)
-						}
-						if !used && codexGroupFlag(format, field) {
-							t.Logf("%s: reported reader defect, see TestAnswerCodexGroupRefusal", field)
-							continue
 						}
 						if !used {
 							t.Errorf("%s: field has no effect on the reader and no reason in answer-fields.ignored.json", field)
@@ -229,17 +222,6 @@ func TestAnswerFields(t *testing.T) {
 			}
 		}
 	}
-}
-
-func codexGroupFlag(format, field string) bool {
-	if format != "codex-http" {
-		return false
-	}
-	switch field {
-	case "rate_limit.allowed", "rate_limit.limit_reached", "additional_rate_limits[].rate_limit.allowed", "additional_rate_limits[].rate_limit.limit_reached":
-		return true
-	}
-	return false
 }
 
 func probeAnswerField(format, field string, root, node map[string]any, key string, result func() any, read func(json.RawMessage) any) bool {
@@ -479,19 +461,21 @@ func TestAnswerConflictingSignals(t *testing.T) {
 	}
 }
 
-// The group flags are a reported reader defect. Keep the evidence visible
-// until the reader can enforce the Pulse rule for the fullest window.
-func TestAnswerCodexGroupRefusal(t *testing.T) {
+// #3347 (routes.registry.json) follows CodexBar for saved sign-in usage.
+// Neither group flag alone changes the weekly percentage. Lower the reserve
+// usage from 100% so a flag that marks it spent would change the result.
+func TestAnswerCodexGroupFlagsFollowCodexBar3347(t *testing.T) {
 	raw := answerData(t, "codex-oauth/wham-usage.json")
 	raw = bytes.Replace(raw, []byte(`"used_percent": 100`), []byte(`"used_percent": 55`), 1)
 	for _, tc := range []struct {
 		field, original, refused string
 		limit                    string
+		wantLeft                 float64
 	}{
-		{"rate_limit.allowed", `"allowed": true`, `"allowed": false`, ""},
-		{"rate_limit.limit_reached", `"limit_reached": false`, `"limit_reached": true`, ""},
-		{"additional_rate_limits[].rate_limit.allowed", `"allowed": true`, `"allowed": false`, "reserve"},
-		{"additional_rate_limits[].rate_limit.limit_reached", `"limit_reached": false`, `"limit_reached": true`, "reserve"},
+		{"rate_limit.allowed", `"allowed": true`, `"allowed": false`, "", 57},
+		{"rate_limit.limit_reached", `"limit_reached": false`, `"limit_reached": true`, "", 57},
+		{"additional_rate_limits[].rate_limit.allowed", `"allowed": true`, `"allowed": false`, "reserve", 45},
+		{"additional_rate_limits[].rate_limit.limit_reached", `"limit_reached": false`, `"limit_reached": true`, "reserve", 45},
 	} {
 		t.Run(tc.field, func(t *testing.T) {
 			pos := bytes.Index(raw, []byte(tc.original))
@@ -511,8 +495,8 @@ func TestAnswerCodexGroupRefusal(t *testing.T) {
 				if window.RemainingPercent == nil {
 					t.Fatal("missing remaining quota")
 				}
-				if left := *window.RemainingPercent; left != 0 {
-					t.Logf("Known Codex reader defect: %s reports %.0f%% left, want 0%%", tc.field, left)
+				if left := *window.RemainingPercent; left != tc.wantLeft {
+					t.Errorf("%s: weekly quota left = %g%%, want %g%%", tc.field, left, tc.wantLeft)
 				}
 				return
 			}

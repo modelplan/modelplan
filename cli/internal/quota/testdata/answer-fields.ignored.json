@@ -10,7 +10,11 @@
   "codex-http": {
     "user_id": "The sign-in supplies identity. The quota response is not an identity source.",
     "account_id": "The sign-in supplies the account binding.",
-    "email": "The usage reader does not collect contact details."
+    "email": "The usage reader does not collect contact details.",
+    "rate_limit.allowed": "#3347 in routes.registry.json follows CodexBar a26ca57b and v0.83.0. Neither decodes this group flag, so it does not override the reported usage.",
+    "rate_limit.limit_reached": "#3347 in routes.registry.json follows CodexBar a26ca57b and v0.83.0. Neither decodes this group flag, so it does not override the reported usage.",
+    "additional_rate_limits[].rate_limit.allowed": "#3347 in routes.registry.json follows CodexBar a26ca57b and v0.83.0. Neither decodes this group flag, so it does not override the reported usage.",
+    "additional_rate_limits[].rate_limit.limit_reached": "#3347 in routes.registry.json follows CodexBar a26ca57b and v0.83.0. Neither decodes this group flag, so it does not override the reported usage."
   },
   "codex-rpc": {
     "accountId": "The separate account read supplies the identity binding.",
