@@ -1628,7 +1628,7 @@ export function macConcurrencyProblems(text, path = "") {
 // Draft PRs iterate locally (queue rule, 11-05 round 8): a workflow with a pull_request
 // trigger must not start macOS jobs for a draft head. Every job that starts macOS jobs
 // carries a draft guard (the standard `if: github.event_name != 'pull_request' ||
-// !github.event.pull_request.draft`, a dispatch-only if, or a matrix that collapses to
+// !github.event.pull_request.draft`, an exclusion of every PR, a dispatch-only if, or a matrix that collapses to
 // ubuntu on drafts — the u6-engine-store-core pattern), and the workflow keeps a
 // `workflow_dispatch:` trigger so a lane can still request Mac CI for a draft head
 // (a lane can still request Mac CI for a draft head through the workflow_dispatch trigger).
@@ -1668,7 +1668,9 @@ function jobDraftGuarded(lines) {
   // Meaning, not the presence of "draft" text: `github.event_name == 'pull_request' ||
   // !github.event.pull_request.draft` is always true on pull_request events (it would run drafts),
   // and a bare `if: github.event.pull_request.draft` runs ONLY drafts — both are rejections.
-  return lines.some((l) => l.includes(STANDARD_GUARD))                              // the standard guard, also inside a larger conjunction
+  const terms = topConjuncts(jobIfText(lines)) ?? [];
+  return terms.some((term) => /^github\.event_name\s*!=\s*'pull_request'$/i.test(term.replace(/^\((.*)\)$/, "$1").trim()))
+    || lines.some((l) => l.includes(STANDARD_GUARD))                              // the standard guard, also inside a larger conjunction
     || lines.some((l) => l.includes(DISPATCH_OR_NOT_DRAFT))                         // dispatch-or-ready (u14-macos shape)
     // a matrix collapse is a draft guard only when the DRAFT branch is ubuntu-only
     // (macrevb-579-3: a collapse whose both branches contain macOS runs macOS on drafts)

@@ -271,7 +271,6 @@ jobs:
 
   native-smoke:
     needs: queue-scope
-    # Keep the standard draft guard for workflow-policy.mjs, even though the event guard excludes PRs.
     # !cancelled() && !failure(): under ci.yml's shared scope the queue-scope job above is skipped.
     if: ${{ !cancelled() && !failure() && github.event_name == 'merge_group' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.queue-scope.outputs.smoke_mac == 'true' || inputs.queue_smoke_mac == 'true') }}
     runs-on: macos-15
@@ -422,7 +421,7 @@ jobs:
 
   cockpit-spi-tests:
     needs: [queue-scope, pr-ref, pr-scope, gui-defer]
-    if: ${{ !cancelled() && (!inputs.pr || needs.pr-ref.result == 'success') && !inputs.mac_ci_probe && !inputs.perf && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.hosted == 'true' || inputs.queue_hosted == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || needs.pr-scope.outputs.mac == 'true') && github.event_name != 'pull_request' && !startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}
+    if: ${{ !cancelled() && (!inputs.pr || needs.pr-ref.result == 'success') && !inputs.mac_ci_probe && !inputs.perf && github.event_name != 'schedule' && (github.event_name != 'merge_group' || needs.queue-scope.outputs.hosted == 'true' || inputs.queue_hosted == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || needs.pr-scope.outputs.mac == 'true') && github.event_name != 'pull_request' && !startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}
     # The ModelPlanCockpitWeb test classes (or test methods) behind #if MODELPLAN_TEST_ONLY_SPI are not compiled
     # by the pinned trusted-mac.yml U11 job, which runs `swift test` without the flag. Compile and run them here on a
     # hosted Mac, only those classes. test_spi_gated_tests_run.py (native-partition) fails if a gated class is in no workflow.
@@ -482,7 +481,7 @@ jobs:
       actions: read
       checks: read
     needs: [queue-scope, pr-ref, pr-scope, gui-defer]
-    if: ${{ !cancelled() && (!inputs.pr || needs.pr-ref.result == 'success') && !inputs.mac_ci_probe && !inputs.perf && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.hosted == 'true' || inputs.queue_hosted == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || needs.pr-scope.outputs.mac == 'true') && github.event_name != 'pull_request' && !startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}
+    if: ${{ !cancelled() && (!inputs.pr || needs.pr-ref.result == 'success') && !inputs.mac_ci_probe && !inputs.perf && github.event_name != 'schedule' && (github.event_name != 'merge_group' || needs.queue-scope.outputs.hosted == 'true' || inputs.queue_hosted == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || needs.pr-scope.outputs.mac == 'true') && github.event_name != 'pull_request' && !startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}
     # The actual Apple silicon Community bundle, with no secrets, live reader or displayed UI.
     runs-on: macos-latest
     timeout-minutes: 25
@@ -641,22 +640,32 @@ jobs:
           set -eu
           classes=full
           run=true
-          if [ "$EVENT" = workflow_dispatch ] && [ -n "${PR_SHA:-}" ]; then
-            # D481 PR GUI leg: the PR's exact head, on its own branch, only the mapped classes. Any mismatch fails the run.
-            fail() { echo "::error::$1"; exit 1; }
+          draft=false
+          fail() { echo "::error::$1"; exit 1; }
+          if [ "$EVENT" = workflow_dispatch ] && [ -n "${PR:-}${PR_SHA:-}" ]; then
             case $PR in ''|*[!0-9]*) fail "pr must be a PR number, got '$PR'";; esac
+            j=$(gh api "repos/$REPO/pulls/$PR")
+            [ "$(jq -r .state <<<"$j")" = open ] || fail "PR #$PR is not open"
+            draft=$(jq -r '.draft | booleans' <<<"$j")
+            case $draft in true|false) ;; *) fail "PR #$PR draft status unreadable";; esac
+          fi
+          if [ "$EVENT" = workflow_dispatch ] && [ -n "${PR_SHA:-}" ]; then
+            # D481: validate the exact head and branch even when the PR is a draft.
             [[ $PR_SHA =~ ^[0-9a-f]{40}$ ]] || fail "sha must be the PR head's full sha"
             if [[ $REF != refs/heads/* ]] || [ "$REF" = refs/heads/main ] || [[ $REF == refs/heads/release* ]]; then
               fail "dispatch the PR's own head branch (--ref <branch>), not $REF"
             fi
             [ "$GITHUB_SHA" = "$PR_SHA" ] || fail "the branch is at $GITHUB_SHA, not $PR_SHA: the PR moved, dispatch its new head"
-            j=$(gh api "repos/$REPO/pulls/$PR")
-            [ "$(jq -r .state <<<"$j")" = open ] || fail "PR #$PR is not open"
-            [ "$(jq -r .draft <<<"$j")" = false ] || fail "PR #$PR is a draft: no GUI run for drafts"
             [ "$(jq -r .base.ref <<<"$j")" = main ] || fail "PR #$PR does not target main"
             [ "$(jq -r .head.repo.full_name <<<"$j")" = "$REPO" ] || fail "PR #$PR is not from this repository"
             [ "$(jq -r .head.sha <<<"$j")" = "$PR_SHA" ] || fail "PR #$PR is at $(jq -r .head.sha <<<"$j"), not $PR_SHA"
             [ "refs/heads/$(jq -r .head.ref <<<"$j")" = "$REF" ] || fail "PR #$PR's head branch is $(jq -r .head.ref <<<"$j"), not $REF"
+          fi
+          if [ "$draft" = true ]; then
+            echo "PR #$PR is a draft: GUI deferred until ready" >> "$GITHUB_STEP_SUMMARY"
+            run=false
+            classes=none
+          elif [ "$EVENT" = workflow_dispatch ] && [ -n "${PR_SHA:-}" ]; then
             # The same file list the gate reads (renames carry their old path), one JSON object per line.
             gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[] | {filename, previous_filename}' > "$RUNNER_TEMP/d481-files.jsonl"
             maps=(--map "$GUI_MAP")
@@ -757,12 +766,12 @@ jobs:
   # Work already queued on an owner Mac cannot be moved independently of its workflow.
   gui-inventory:
     needs: [gui-scope, gui-defer]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) }}
     uses: ./.github/workflows/runner-inventory.yml
 
   gui-pool:
     needs: [gui-scope, gui-defer, gui-inventory]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -813,7 +822,7 @@ jobs:
   # main GUI run runs the ownerGui classes and its gui-deferral-alert names the deferred PRs if it fails. Keep job and step names.
   gui-owner-deferral:
     needs: [gui-scope, gui-defer, gui-pool]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) && github.event_name == 'merge_group' && needs.gui-pool.outputs.pool == 'hosted' && needs.gui-pool.outputs.owner_gui == 'true' && needs.gui-pool.outputs.deferred == 'true' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) && github.event_name == 'merge_group' && needs.gui-pool.outputs.pool == 'hosted' && needs.gui-pool.outputs.owner_gui == 'true' && needs.gui-pool.outputs.deferred == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -868,9 +877,9 @@ jobs:
     # The GUI-native job occupies the ONE GUI test machine (runner label modelplan-mac-gui), and GitHub
     # schedules that machine FIFO with everything else, so urgent runs (owner test builds, ledger fixes)
     # waited behind routine ones. When it runs is decided by gui-scope above. pull_request events never
-    # start a GUI leg; the draft clause is redundant and kept for scripts/workflow-policy.mjs.
+    # start a GUI leg.
     needs: [gui-scope, gui-defer, gui-pool]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) && needs.gui-pool.outputs.pool == 'owner-mac' && needs.gui-pool.outputs.owner_admitted == 'true' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) && needs.gui-pool.outputs.pool == 'owner-mac' && needs.gui-pool.outputs.owner_admitted == 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -888,7 +897,7 @@ jobs:
     # session, so several PRs' GUI legs run in parallel instead of queueing for the one GUI Mac. Selected by
     # MAC_CI_GUI_POOL=hosted or a gui_pool=hosted (or hosted-only) dispatch; same triggers as the job above.
     needs: [gui-scope, gui-defer, gui-pool]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) && needs.gui-pool.outputs.pool == 'hosted' && needs.gui-pool.outputs.partition_aligned == 'true' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) && needs.gui-pool.outputs.pool == 'hosted' && needs.gui-pool.outputs.partition_aligned == 'true' }}
     concurrency:
       group: desktop-hosted-gui-${{ needs.gui-pool.outputs.hosted_slot }}
       queue: max
@@ -910,7 +919,7 @@ jobs:
     # include no ownerGui class (nothing for the owner Mac to do); with ownerGui classes in scope it waits for a GUI Mac.
     # A gui_pool=hosted-only dispatch never starts it: gui-pool reports no owner work then.
     needs: [gui-scope, gui-defer, gui-pool]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) && needs.gui-pool.outputs.pool == 'hosted' && needs.gui-pool.outputs.partition_aligned == 'true' && needs.gui-pool.outputs.owner_gui == 'true' && needs.gui-pool.outputs.deferred != 'true' && needs.gui-pool.outputs.owner_gone != 'true' && needs.gui-pool.outputs.owner_admitted == 'true' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) && needs.gui-pool.outputs.pool == 'hosted' && needs.gui-pool.outputs.partition_aligned == 'true' && needs.gui-pool.outputs.owner_gui == 'true' && needs.gui-pool.outputs.deferred != 'true' && needs.gui-pool.outputs.owner_gone != 'true' && needs.gui-pool.outputs.owner_admitted == 'true' }}
     uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@166ab3a817fcfd373c8c3564893a8f7fdfac1d98
     with:
       task: native-owner-gui
@@ -941,7 +950,7 @@ jobs:
   native-headless:
     name: native-headless (macos-latest)
     needs: [queue-scope, pr-scope, gui-defer, nongui-pool]
-    if: ${{ !cancelled() && !startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@') && !inputs.mac_ci_probe && !inputs.perf && !inputs.sha && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.headless == 'true' || inputs.queue_headless == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || ((needs.queue-scope.outputs.run == 'true' || inputs.queue_run == 'true') && needs.pr-scope.outputs.mac == 'true')) && github.event_name != 'pull_request' && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}
+    if: ${{ !cancelled() && !startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@') && !inputs.mac_ci_probe && !inputs.perf && !inputs.sha && github.event_name != 'schedule' && (github.event_name != 'merge_group' || needs.queue-scope.outputs.headless == 'true' || inputs.queue_headless == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || ((needs.queue-scope.outputs.run == 'true' || inputs.queue_run == 'true') && needs.pr-scope.outputs.mac == 'true')) && github.event_name != 'pull_request' && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}
     concurrency:
       group: ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' && inputs.pr) && !(needs.nongui-pool.outputs.pool == 'owner' && needs.nongui-pool.outputs.attempt == github.run_attempt) && ((endsWith(github.event.pull_request.number || inputs.pr, '0') || endsWith(github.event.pull_request.number || inputs.pr, '1')) && 'mac-pr-lane-0-3' || (endsWith(github.event.pull_request.number || inputs.pr, '2') || endsWith(github.event.pull_request.number || inputs.pr, '3')) && 'mac-pr-lane-2-3' || (endsWith(github.event.pull_request.number || inputs.pr, '4') || endsWith(github.event.pull_request.number || inputs.pr, '5') || endsWith(github.event.pull_request.number || inputs.pr, '6')) && 'mac-pr-lane-4-6' || 'mac-pr-lane-7-9') || format('mac-outside-lanes-headless-{0}', github.run_id) }}
       queue: max

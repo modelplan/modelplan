@@ -18,6 +18,7 @@ import { spawnSync } from "node:child_process";
 import { FALLBACK_LEGS } from "../train/fallback.mjs";
 import { SHARED_MAC_LEGS } from "../train/shared-mac.mjs";
 import { WEBKIT_SHARDS } from "../merge-gates/queue-mac.mjs";
+import { prGuiState, SUCCESS } from "../merge-gates/rules.mjs";
 
 // #3368: a test that reads product files. These run also when a pull request leaves the rest of this file out.
 const product = { test: (title, ...rest) => test(`reads product files: ${title}`, ...rest) };
@@ -252,6 +253,29 @@ test("macOS jobs on pull_request are draft-guarded (or dispatch-only) and the wo
   // ubuntu-only and workflow_call-only workflows are outside the rule
   assert.deepEqual(draftGuardProblems("on:\n  pull_request:\njobs:\n  a:\n    runs-on: ubuntu-latest\n"), []);
   assert.deepEqual(draftGuardProblems("on:\n  workflow_call:\njobs:\n  a:\n    runs-on: macos-latest\n"), []);
+});
+
+test("#3478: a job-level PR exclusion covers drafts only when it is required", () => {
+  const check = (condition) => draftGuardProblems(
+    `on:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  mac:
+    if: ${condition}
+    runs-on: macos-latest
+`);
+  const exclude = "github.event_name != 'pull_request'";
+  assert.deepEqual(check(exclude), []);
+  assert.deepEqual(check(`\${{ !cancelled() && ${exclude} && inputs.gui }}`), []);
+  assert.deepEqual(check(`(${exclude}) && inputs.gui`), []);
+  assert.equal(check(`${exclude} || inputs.gui`).length, 1);
+  assert.equal(check(`contains('${exclude.replaceAll("'", "''")}', github.ref)`).length, 1);
+  assert.equal(check(`always() # ${exclude}`).length, 1);
+});
+
+product.test("#3478: the frozen Rocket report is no longer dispatchable", () => {
+  assert.equal(fs.existsSync(new URL("rocket-widget-report.yml", WF_DIR)), false);
 });
 
 test("every macOS workflow in this repository draft-guards its jobs and keeps a dispatch trigger", () => {
@@ -640,6 +664,7 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
     // D488: in the merge queue a GUI leg runs only when gui-defer said this run owns it (the tail, or any doubt).
     assert.ok(body.includes(" && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) && "), name);
     assert.match(body, /if: \$\{\{ !cancelled\(\) && github\.event_name != 'pull_request' && .*needs\.gui-scope\.result == 'success' && needs\.gui-scope\.outputs\.run == 'true'/, name);
+    assert.doesNotMatch(body, /github\.event\.pull_request\.draft/, name);
     assert.match(body, /\n      gui_classes: \$\{\{ needs\.gui-scope\.outputs\.classes \}\}\n/, name);
   }
   // The queue's GUI flag is computed before, and independently of, the tree-reuse shortcut.
@@ -779,13 +804,35 @@ product.test("D481: a pr+sha dispatch is the PR GUI leg: exact head on its own b
       areas: [{ area: "cli", paths: ["cli/**"], classes: { settings: ["SettingsB5GridTests"] } }] }));
     assert.equal(go({ FILES: rows("cli/main.go"), MAIN_MAP: `${dir}/main-map.json` }).out, "run=true classes=none");
     fs.writeFileSync(`${dir}/bad-map.json`, "{}");
-    // Every mismatch fails the run (no output, nonzero): the gate then sees a failed PR GUI run, never a pass.
+    const draft = { PRJSON: prJson({ draft: true }) };
+    for (const env of [draft, { ...draft, PR_SHA: "" }]) {
+      const skipped = go(env);
+      assert.equal(skipped.status, 0, skipped.err);
+      assert.equal(skipped.out, "run=false classes=none");
+      assert.doesNotMatch(skipped.err, /::notice title=D481 PR GUI/);
+    }
+    // A successful dispatch with skipped legs cannot prove the same head after ready_for_review.
+    const actor = { login: "guanbear", id: 11829005 };
+    const ready = { ...JSON.parse(prJson()), number: 9, base: { repo: { full_name: "o/r" } } };
+    const run = {
+      id: 1, path: DESKTOP_PATH, event: "workflow_dispatch", display_title: `desktop PR GUI #9 @ ${head}`,
+      head_sha: head, head_branch: ready.head.ref, head_repository: ready.head.repo, actor, triggering_actor: actor,
+      status: "completed", conclusion: "success", guiRecord: rec, guiAbsent: "none",
+      jobs: [{ name: "gui-scope", conclusion: "success" }, { name: "native (macos-latest) / native (macos-latest)", conclusion: "skipped" }],
+    };
+    assert.notEqual(prGuiState([run], ready, rec.split(",")).state, SUCCESS);
+    run.jobs[1].conclusion = "success";
+    assert.equal(prGuiState([run], ready, rec.split(",")).state, SUCCESS);
+
+    // Every mismatch fails the run (no output, nonzero).
     for (const [why, env] of [
       ["the branch moved", { GITHUB_SHA: other }],
       ["the PR moved", { PRJSON: prJson({ head: { sha: other, ref: "claude/x", repo: { full_name: "o/r" } } }) }],
       ["another branch", { PRJSON: prJson({ head: { sha: head, ref: "claude/y", repo: { full_name: "o/r" } } }) }],
       ["a fork", { PRJSON: prJson({ head: { sha: head, ref: "claude/x", repo: { full_name: "fork/r" } } }) }],
-      ["a draft", { PRJSON: prJson({ draft: true }) }],
+      ["unknown draft status", { PRJSON: prJson({ draft: null }) }],
+      ["a draft at the wrong SHA", { ...draft, GITHUB_SHA: other }],
+      ["a draft from a fork", { PRJSON: prJson({ draft: true, head: { sha: head, ref: "claude/x", repo: { full_name: "fork/r" } } }) }],
       ["closed", { PRJSON: prJson({ state: "closed" }) }],
       ["not on main", { PRJSON: prJson({ base: { ref: "release" } }) }],
       ["main dispatch", { REF: "refs/heads/main" }],

@@ -29,13 +29,12 @@ def log(cases):
 
 
 class PlanTests(unittest.TestCase):
-    def test_d709_frozen_tests_are_reported_without_disabling_their_behaviour_neighbours(self):
+    def test_frozen_tests_are_excluded_and_the_report_leg_is_rejected(self):
         pkg = {**PKG, "rocketReport": ["FastLater", "Window/testC"]}
         _, required, _ = partition.plan(pkg, LISTED, "gui")
-        args, report, _ = partition.plan(pkg, LISTED, "rocket-report")
         self.assertEqual(required, ["Mod.Window/testHostedOnly"])
-        self.assertEqual(report, ["Mod.FastLater/testB", "Mod.Window/testC"])
-        self.assertEqual(args, ["--filter", r"^Mod\.FastLater/", "--filter", r"^Mod\.Window/testC$"])
+        with self.assertRaisesRegex(partition.PartitionError, "unknown leg"):
+            partition.plan(pkg, LISTED, "rocket-report")
 
     def test_legs_partition_the_listed_suite_exactly(self):
         _, gui, summary = partition.plan(PKG, LISTED, "gui")
@@ -705,14 +704,11 @@ class TrustedRocketExclusionTests(unittest.TestCase):
                                                        ("Mod.Window/testHostedOnly", "skipped")]), "gui")
         self.assertIn("failed: Mod.Window/testC", errors)
 
-    def test_an_approved_exclusion_leaves_the_required_leg_and_runs_in_the_report_leg(self):
+    def test_an_approved_exclusion_leaves_the_required_leg(self):
         root = self.repo(self.frozen("Window"), self.frozen("Window"))
         pkg = {**PKG, **self.packages(partition.trusted_frozen(root))}
         _, required, _ = partition.plan(pkg, LISTED, "gui")
-        args, report, _ = partition.plan(pkg, LISTED, "rocket-report")
         self.assertEqual(required, ["Mod.FastLater/testB"])
-        self.assertEqual(report, ["Mod.Window/testC", "Mod.Window/testHostedOnly"])
-        self.assertEqual(args, ["--filter", r"^Mod\.Window/"])
 
     def test_an_exclusion_removed_in_the_head_is_still_excluded_until_it_merges_and_a_missing_base_excludes_nothing(self):
         root = self.repo(self.frozen("Window"), {})
