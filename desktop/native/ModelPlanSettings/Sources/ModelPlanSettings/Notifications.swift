@@ -86,6 +86,8 @@ public struct NotificationPolicy: Sendable {
               ledger.entries.filter({ $0.expiresAt > now }).count < 4096 else { return nil }
         return .init(kind: notice.kind, projectName: preferences.showProjectNames ? notice.projectName : nil)
     }
+    /// Whether this episode is in the ledger, whatever the preferences say now.
+    public func recorded(_ notice: SettingsNotice) -> Bool { ledger.entries.contains { $0.key == key(notice) } }
     public mutating func recordDelivered(_ notice: SettingsNotice, preferences: SettingsPreferences, now: Date) {
         guard delivery(for: notice, preferences: preferences, now: now) != nil else { return }
         ledger.entries.removeAll { $0.expiresAt <= now }

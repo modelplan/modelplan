@@ -103,10 +103,11 @@ the CLT runner does not claim to execute XCTest.
 
 The provider derives one `DockSubscriptionSignal` per admitted member from
 explicit public events. Linked confirmations supersede their announcements;
-wire expiry caps the shared notice lifetime and a current restarted reading
-clears a confirmed notice. The App notification sink uses the Settings
-`NotificationPolicy` and `NotificationLedger`, keyed by row and `id:status`,
-and persists only the shared ledger. Dock/menu acknowledgements belong to the
+wire expiry caps the shared notice lifetime, and an account the engine says the
+reset has arrived on has no dot (#3494; the app has no rule of its own for it).
+The App notification sink uses the Settings `NotificationPolicy` and
+`NotificationLedger`, keyed by the event and either the row (a confirmation) or
+the account (an arrival), and persists only the shared ledger. Dock/menu acknowledgements belong to the
 host's in-memory `DockAttentionState`; they are not notification deduplication.
 The test exercises these projections and a synthetic delivery/restart path.
 The host's `DockContent.signals` integration remains pending #397, so this

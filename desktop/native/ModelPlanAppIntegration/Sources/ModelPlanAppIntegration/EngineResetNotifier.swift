@@ -5,6 +5,7 @@ import UserNotifications
 import ModelPlanEngineStore
 import ModelPlanEngineClient
 import ModelPlanSettings
+import ModelPlanWire
 
 /// Serializes event admission and delivery using the shared Settings notification policy.
 @MainActor final class EngineResetNotifier:EngineStoreSink {
@@ -65,8 +66,8 @@ import ModelPlanSettings
         guard delivers else { return }
         applyQuotaResets(snapshot)
         guard case .available(let events)=EngineRowsEventDecoder.decode(snapshot.rows) else { return }
-        // D166: a forecast never notifies; exactly one notification follows its confirmation.
-        for event in events where event.status == "confirmed" {
+        // D166 / #3494: a forecast never notifies. A reset tells each account once: when it arrives there, or when it is confirmed.
+        for event in events where event.status == "confirmed" || event.hasArrival {
             let key = event.rowID + "#" + event.id
             guard pending.insert(key).inserted else { continue }
             Task { @MainActor [weak self] in await self?.sendIfAllowed(event, key: key) }
@@ -95,6 +96,15 @@ import ModelPlanSettings
         }
     }
 
+    /// The accounts a reset is counted for: those the engine can name, or else the row's own reading.
+    private static func audience(of event: EngineResetEvent, in composition: EngineDockMenuComposition) -> [EngineAccountMember] {
+        let members = composition.accountMembers.members.filter { member in
+            member.rowID == event.rowID && (event.planIDs.map { $0.contains(member.account.plan.id) } ?? true)
+        }
+        let named = members.filter { $0.subscriptionRef != nil }
+        return named.isEmpty ? members : named
+    }
+
     private func sendIfAllowed(_ observed: EngineResetEvent, key: String) async {
         defer { pending.remove(key) }
         guard let composition, attachment != nil, await authorizeDelivery() else { return }
@@ -103,31 +113,60 @@ import ModelPlanSettings
         // status after suspension so a confirmation can replace an in-flight announcement.
         guard attachment != nil, let event = currentEvent(matching: observed, in: composition) else { return }
         let now = composition.currentDate()
-        guard event.status == "confirmed", event.publishedAt <= now, now < event.expiresAt else { return }
+        guard event.publishedAt <= now, now < event.expiresAt else { return }
         // A later confirmation can carry the same event ID beyond the announcement's expiry.
         // Keep delivered identities within the policy's existing bounded ledger.
-        let notice = SettingsNotice(kind: .official, subscriptionID: event.rowID, episodeID: event.id,
-            beganAt: event.publishedAt, expiresAt: .distantFuture)
-        guard consumer.delivery(for: notice, snapshot: snapshot, now: now) != nil,
-              !wasDeliveredByPreviousVersion(notice, snapshot: snapshot, now: now) else { return }
+        func notice(_ kind: NotificationKind, _ subscriptionID: String) -> SettingsNotice {
+            SettingsNotice(kind: kind, subscriptionID: subscriptionID, episodeID: event.id,
+                beganAt: event.publishedAt, expiresAt: .distantFuture)
+        }
+        // The row's confirmation notice covers every account of the row.
+        let row = notice(.official, event.rowID)
+        guard !consumer.policy.recorded(row), !wasDeliveredByPreviousVersion(row, snapshot: snapshot, now: now) else { return }
+        let audience = Self.audience(of: event, in: composition)
+        let untold = audience.filter { member in
+            !consumer.policy.recorded(notice(.official, member.id)) && !consumer.policy.recorded(notice(.reset, member.id))
+        }
         let english = snapshot.preferences.language == .english
-        let text = EngineResetEventWording(english: english).notification(event, rose: Self.localReadingRose(after: event, in: composition))
-        await send(notice, identifier: "reset-" + event.rowID + "-" + notice.episodeID, snapshot: snapshot, now: now,
-                   title: text.title, body: text.body)
+        let wording = EngineResetEventWording(english: english)
+        // An account told of the arrival hears nothing about the same reset again, also not its confirmation.
+        if event.status == "confirmed", untold.count == audience.count,
+           consumer.delivery(for: row, snapshot: snapshot, now: now) != nil {
+            let text = wording.notification(event, rose: audience.contains { event.arrivedAt(for: $0.account) != nil })
+            await send(row, identifier: "reset-" + event.rowID + "-" + event.id, snapshot: snapshot, now: now,
+                       title: text.title, body: text.body)
+            return
+        }
+        for member in untold {
+            guard attachment != nil, let since = event.arrivedAt(for: member.account) else { continue }
+            // "Official reset" or "Quota reset": either choice asks to hear of this.
+            guard let admitted = [notice(.official, member.id), notice(.reset, member.id)].first(where: {
+                consumer.delivery(for: $0, snapshot: snapshot, now: now) != nil
+            }) else { continue }
+            let (title, body) = Self.arrivalText(event, since: since, now: now, name: member.name(english: english),
+                english: english, showNames: snapshot.preferences.showProjectNames)
+            await send(admitted, identifier: "reset-" + member.id + "-" + event.id, snapshot: snapshot, now: now,
+                       title: title, body: body)
+        }
     }
-    /// A current reading of the event's row whose window restarted after the confirmation (direct resets only;
-    /// banked resets wait for the user to redeem them). An observation for the wording, never a confirmation.
-    static func localReadingRose(after event: EngineResetEvent, in composition: EngineDockMenuComposition) -> Bool {
-        let now = composition.currentDate()
-        return composition.accountMembers.members.contains { member in
-            member.rowID == event.rowID && (event.planIDs.map { $0.contains(member.account.plan.id) } ?? true) &&
-            event.restartedReading(in: member.account, at: now)
+    /// #3494: the period that began with an official reset's arrival is told by that reset, not as a second "quota reset".
+    private static func arrivalStarted(_ window: RowsWindow, reset: Date, of member: EngineAccountMember,
+                                       events: [EngineResetEvent], at now: Date) -> Bool {
+        guard let duration = window.durationSeconds else { return false }
+        let start = reset.addingTimeInterval(-TimeInterval(duration))
+        return events.contains { event in
+            guard event.rowID == member.rowID, event.publishedAt <= now, now < event.expiresAt,
+                  let since = event.arrivedAt(for: member.account) else { return false }
+            return abs(start.timeIntervalSince(since)) <= 60
         }
     }
     /// "Quota reset" (Settings kind `.reset`): a current reading of a member window reports a
     /// later reset instant than the one read before, after that earlier instant passed.
     private func applyQuotaResets(_ snapshot:EngineStoreSnapshot) {
         let members=EngineAccountMemberCatalogue(rows:snapshot.rows?.projection.rows ?? []).members
+        var events:[EngineResetEvent]=[]
+        if case .available(let decoded)=EngineRowsEventDecoder.decode(snapshot.rows) { events=decoded }
+        let now=composition?.currentDate() ?? Date()
         for member in members where member.account.valueState == .current {
             for window in member.account.windows where window.current {
                 guard let reset=EngineResetTimestampContract.date(window.resetsAt),
@@ -135,7 +174,8 @@ import ModelPlanSettings
                 let key=member.id+"|"+window.id
                 let previous=readResets[key]
                 if previous == nil || reset > previous! { readResets[key]=reset }
-                guard let previous,reset > previous,previous <= observed else { continue }
+                guard let previous,reset > previous,previous <= observed,
+                      !Self.arrivalStarted(window,reset:reset,of:member,events:events,at:now) else { continue }
                 let episode="quota:"+window.id+":"+String(Int(previous.timeIntervalSince1970))
                 let pendingKey=member.id+"#"+episode
                 guard pending.insert(pendingKey).inserted else { continue }
@@ -158,6 +198,16 @@ import ModelPlanSettings
     static func quotaResetText(name:String,english:Bool,showNames:Bool) -> (String,String) {
         if english { return ("Quota reset",showNames ? name+": a new quota cycle was read." : "A new quota cycle was read.") }
         return ("额度已重置",showNames ? name+"：已读取到新的额度周期。" : "已读取到新的额度周期。")
+    }
+    /// #3494: an arrival's notification is the "quota reset" one of its account, saying since when. With project names off
+    /// the banner names no account, so its body does not point at "this" one.
+    static func arrivalText(_ event:EngineResetEvent,since:Date,now:Date,name:String,english:Bool,showNames:Bool) -> (String,String) {
+        let wording=EngineResetEventWording(english:english),title=quotaResetText(name:name,english:english,showNames:showNames).0
+        guard showNames else {
+            let at=wording.time(since,now:now)
+            return (title,english ? "One of your accounts has reset since \(at)." : "有账号 \(at) 起已重置。")
+        }
+        return (title,name+(english ? ": " : "：")+wording.title(event,arrivedAt:since,now:now)+(english ? "." : "。"))
     }
     /// Authorization is the system's current state; this never requests permission (Settings' opt-in does that).
     private func authorizeDelivery() async -> Bool {

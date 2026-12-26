@@ -252,18 +252,6 @@ final class D466CalendarWidgetTests: XCTestCase {
 
     // MARK: a banked reset is not a window reset
 
-    func testBankedResetNeverWaitsForAWindowRestart() {
-        let now = at("2026-11-26T20:00:00Z")
-        var banked = DockResetSignal(id: "banked-1", status: .confirmed, confirmedAt: now.addingTimeInterval(-60))
-        banked.kind = .resetCredit
-        banked.restartedReading = true
-        XCTAssertFalse(banked.readingRetiresDot, "a reading is no evidence for a banked reset")
-        XCTAssertNotNil(DockNoticeProjection.selected(for: signal(banked), at: now), "only the news clock retires it")
-        var direct = banked; direct.kind = .directReset
-        XCTAssertTrue(direct.readingRetiresDot)
-        XCTAssertNil(DockNoticeProjection.selected(for: signal(direct), at: now), "a direct limit reset is cleared by a restarted window")
-    }
-
     func testBankedConfirmationWordsAddToTheReserve() throws {
         let event = EngineResetEvent(id: "banked-1", rowID: "codex", provider: "openai", status: "confirmed",
             publishedAt: at("2026-11-26T08:00:00Z"), expiresAt: at("2026-11-27T08:29:00Z"), planIDs: nil, confirms: "banked-1",
@@ -274,23 +262,6 @@ final class D466CalendarWidgetTests: XCTestCase {
         XCTAssertEqual(en.title(event, now: now), "Confirmation received 00:29")
         XCTAssertEqual(zh.bankedConfirmedDetail(event, now: now), "今天 00:29 发放，可用重置次数 +1")
         XCTAssertEqual(en.bankedConfirmedDetail(event, now: now), "Issued today 00:29: +1 spare reset")
-        XCTAssertFalse(event.restartedReading(in: try restartedAccount(after: event), at: now), "a banked reset is never a window reset")
-    }
-
-    private func restartedAccount(after event: EngineResetEvent) throws -> RowsAccount {
-        let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
-        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
-        let projection = try XCTUnwrap(root["projection"] as? [String: Any])
-        var raw = try XCTUnwrap(((projection["rows"] as? [[String: Any]])?.first?["accounts"] as? [[String: Any]])?.first)
-        var window = try XCTUnwrap((raw["windows"] as? [[String: Any]])?.first)
-        let confirmed = event.confirmedAt ?? event.publishedAt, iso = ISO8601DateFormatter()
-        window.removeValue(forKey: "modelScope"); window["current"] = true; window["durationSeconds"] = 604800
-        // A weekly window that began after the confirmation: what would retire a direct reset (macrev2-1289-4).
-        window["observedAt"] = iso.string(from: confirmed.addingTimeInterval(120))
-        window["resetsAt"] = iso.string(from: confirmed.addingTimeInterval(60 + 604800))
-        raw["valueState"] = "current"; raw["windows"] = [window]
-        return try WireDecoder.decode(RowsAccount.self, from: JSONSerialization.data(withJSONObject: raw))
     }
 
     // MARK: the card's 接下来 block
