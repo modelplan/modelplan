@@ -1882,14 +1882,14 @@ export const providerCatalogue = {
     {
       "id": "opencodego.api_key",
       "owner": "opencodego",
-      "adapter": "",
+      "adapter": "opencodego",
       "scope": "opencodego.account_usage.api_key",
       "configSource": ""
     },
     {
       "id": "opencodego.opencode_store",
       "owner": "opencodego",
-      "adapter": "",
+      "adapter": "opencodego",
       "scope": "opencodego.account_usage.opencode_store",
       "configSource": ""
     },
