@@ -1255,7 +1255,8 @@ async function voidUnapprovedDesign(number) {
   if (!ready(pr)) return;
   const files = await filesAtPrHead(pr).catch((e) => { if (e instanceof RateLimitError) throw e; return null; });
   if (!designTouch(files, conf, files?.length === pr.changed_files).touching) return;
-  if (designVerdict(feed(await gh.all(`/issues/${number}/comments`), []), pr.head.sha) === "pass") return;
+  const comments = await gh.pages(`/issues/${number}/comments`, null, 3000);
+  if (comments.complete && designVerdict(feed(comments.items, []), pr.head.sha) === "pass") return;
   const combined = await gh.get(`/commits/${pr.head.sha}/status`);
   if (!Array.isArray(combined?.statuses)) throw new Error("PR status evidence unreadable");
   const gate = gateStatus(combined.statuses);
