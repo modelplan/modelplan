@@ -40,6 +40,10 @@ func TestAntigravityLocalRPCAndCache(t *testing.T) {
 	fail := false
 	desc, _ := antigravityTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		calls++
+		if strings.HasSuffix(r.URL.Path, "/RetrieveUserQuotaSummary") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		if r.Method != "POST" || r.URL.Path != "/exa.language_server_pb.LanguageServerService/GetUserStatus" || r.Header.Get("X-Codeium-Csrf-Token") != "csrf-canary" {
 			t.Error("wrong RPC")
 		}
@@ -62,13 +66,13 @@ func TestAntigravityLocalRPCAndCache(t *testing.T) {
 		t.Fatal(e)
 	}
 	collectAntigravity(ctx, nil, cache, readAt.Add(time.Minute))
-	if calls != 1 {
+	if calls != 2 {
 		t.Fatal(calls)
 	}
 	fail = true
 	collectAntigravity(ctx, nil, cache, readAt.Add(10*time.Minute))
 	r := ReadAntigravityCache(ctx, cache, readAt.Add(11*time.Minute))
-	if calls != 2 || !r.Beta || r.Freshness != "stale" || !r.ObservedAt.Equal(readAt) || r.Reading == nil {
+	if calls != 4 || !r.Beta || r.Freshness != "stale" || !r.ObservedAt.Equal(readAt) || r.Reading == nil {
 		t.Fatal(r)
 	}
 	b, _ := os.ReadFile(antigravityStatePath(cache))
@@ -256,7 +260,7 @@ func TestAntigravityVerifiedLoopbackBypassesSuppliedProxy(t *testing.T) {
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: nativeTimeout}
 	e := fetchAntigravity(WithAntigravityServer(context.Background(), desc), client, "", "", now)
-	if e.Status != "ok" || localCalls != 1 || proxyCalls != 0 || verifications != 2 {
+	if e.Status != "ok" || localCalls != 2 || proxyCalls != 0 || verifications != 2 {
 		t.Fatalf("entry=%+v local=%d proxy=%d verification=%d", e, localCalls, proxyCalls, verifications)
 	}
 	if transport.Proxy == nil {
@@ -328,6 +332,10 @@ func TestAntigravityLanguageServerTriesListeningPorts(t *testing.T) {
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 	})
 	tlsServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/RetrieveUserQuotaSummary") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		if r.Header.Get("X-Codeium-Csrf-Token") != first.CSRF || !strings.HasSuffix(r.URL.Path, "/GetUserStatus") {
 			http.Error(w, "wrong request", http.StatusForbidden)
 			return
@@ -384,5 +392,25 @@ func TestAntigravityLoopbackPorts(t *testing.T) {
 		if got := antigravityLoopbackPorts([]byte(listeners+extra), 42); len(got) != 0 {
 			t.Fatalf("mixed owners: %v", got)
 		}
+	}
+}
+
+func TestAntigravityLanguageServerGroupedQuota(t *testing.T) {
+	isolateHome(t)
+	desc, _ := antigravityTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/RetrieveUserQuotaSummary") {
+			var body map[string]bool
+			if json.NewDecoder(r.Body).Decode(&body) != nil || !body["forceRefresh"] {
+				t.Error("missing forced summary")
+			}
+			_, _ = w.Write([]byte(antigravitySummaryFixture))
+			return
+		}
+		_, _ = w.Write([]byte(antigravityFixture))
+	})
+	windows := antigravityRows(t, WithAntigravityServer(t.Context(), desc))
+	want := "claude_gpt C/GPT session 73 2026-10-14T12:52:10Z\nclaude_gpt C/GPT weekly 64 2026-10-20T00:39:54Z\nmain 5 hours session 91 -\nmain Weekly weekly 82 -"
+	if got := describeRows(windows); got != want {
+		t.Fatalf("expected grouped quota, got %s", got)
 	}
 }
