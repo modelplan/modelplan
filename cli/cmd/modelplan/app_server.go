@@ -214,7 +214,7 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 		}
 		scheduler = appserver.NewRefreshScheduler(ctx, refresh)
 		nativeForms, err := queries.SurfacesHandler(queries.SurfacesConfig{
-			State: shared, Peaks: surfacePeaks(st), Spent: local.spentToday, GlanceOpened: scheduler.Looked,
+			State: shared, Peaks: surfacePeaks(st), Spent: local.surfaceSpend, GlanceOpened: scheduler.Looked,
 		})
 		if err != nil {
 			scheduler.Close()

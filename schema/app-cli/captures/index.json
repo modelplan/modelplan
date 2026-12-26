@@ -3750,6 +3750,14 @@
       "type": "WireSurface",
       "optional": [
         {
+          "field": "unread",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "rangeDays",
           "omission": true,
           "null": false,
@@ -3885,6 +3893,40 @@
       ]
     },
     {
+      "file": "WireSurfaceCard.json",
+      "type": "WireSurfaceCard",
+      "optional": [
+        {
+          "field": "reserve",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "peakUntil",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "name",
+        "plan",
+        "windows",
+        "lastOk",
+        "cause",
+        "nextStep",
+        "today",
+        "sevenDays",
+        "balance",
+        "resetEvent"
+      ]
+    },
+    {
       "file": "WireSurfaceCell.json",
       "type": "WireSurfaceCell",
       "optional": [
@@ -3990,6 +4032,30 @@
       "file": "WireSurfaceRow.json",
       "type": "WireSurfaceRow",
       "optional": [
+        {
+          "field": "card",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "speech",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "refill",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
         {
           "field": "vendorKey",
           "omission": true,
@@ -4122,6 +4188,22 @@
         "memberId",
         "plan",
         "windows"
+      ]
+    },
+    {
+      "file": "WireSurfaceSpeech.json",
+      "type": "WireSurfaceSpeech",
+      "optional": [],
+      "required": [
+        "name",
+        "tag",
+        "window",
+        "value",
+        "state",
+        "timing",
+        "running",
+        "lastRead",
+        "nextStep"
       ]
     },
     {
