@@ -199,10 +199,15 @@ import ModelPlanWire
         if english { return ("Quota reset",showNames ? name+": a new quota cycle was read." : "A new quota cycle was read.") }
         return ("额度已重置",showNames ? name+"：已读取到新的额度周期。" : "已读取到新的额度周期。")
     }
-    /// #3494: an arrival's notification is the "quota reset" one of its account, saying since when.
+    /// #3494: an arrival's notification is the "quota reset" one of its account, saying since when. With project names off
+    /// the banner names no account, so its body does not point at "this" one.
     static func arrivalText(_ event:EngineResetEvent,since:Date,now:Date,name:String,english:Bool,showNames:Bool) -> (String,String) {
-        let body=EngineResetEventWording(english:english).title(event,arrivedAt:since,now:now)+(english ? "." : "。")
-        return (quotaResetText(name:name,english:english,showNames:showNames).0,showNames ? name+(english ? ": " : "：")+body : body)
+        let wording=EngineResetEventWording(english:english),title=quotaResetText(name:name,english:english,showNames:showNames).0
+        guard showNames else {
+            let at=wording.time(since,now:now)
+            return (title,english ? "One of your accounts has reset since \(at)." : "有账号 \(at) 起已重置。")
+        }
+        return (title,name+(english ? ": " : "：")+wording.title(event,arrivedAt:since,now:now)+(english ? "." : "。"))
     }
     /// Authorization is the system's current state; this never requests permission (Settings' opt-in does that).
     private func authorizeDelivery() async -> Bool {

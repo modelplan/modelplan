@@ -234,6 +234,16 @@ final class D166ResetCreditTests: XCTestCase {
         let ahead = EngineResetEvent(id: "ahead", rowID: "codex", provider: "openai", status: "announced", publishedAt: confirmed.addingTimeInterval(-3600),
             expiresAt: confirmed.addingTimeInterval(86400), planIDs: nil, confirms: nil, arrivals: [ref: .notArrived])
         XCTAssertEqual(EngineDockContentProvider.cardEvent([direct, ahead], account: account, at: later)?.id, "ahead", "a second reset stays ahead")
+        // An older announcement takes the card only while its window is open, a direct reset and an extra one alike.
+        for kind in ["direct_reset", "reset_credit"] {
+            func older(through: Date) -> EngineResetEvent {
+                EngineResetEvent(id: "older", rowID: "codex", provider: "openai", status: "announced", publishedAt: confirmed.addingTimeInterval(-3600),
+                    expiresAt: confirmed.addingTimeInterval(86400), planIDs: nil, confirms: nil, scheduledFrom: confirmed.addingTimeInterval(-3600),
+                    scheduledThrough: through, schedulePrecision: "window", kind: kind, arrivals: kind == "direct_reset" ? [ref: .notArrived] : [:])
+            }
+            XCTAssertEqual(EngineDockContentProvider.cardEvent([direct, older(through: later)], account: account, at: later)?.id, "direct", kind)
+            XCTAssertEqual(EngineDockContentProvider.cardEvent([direct, older(through: later.addingTimeInterval(1))], account: account, at: later)?.id, "older", kind)
+        }
         // An announcement whose window has passed is awaiting confirmation for 24 h, then the record retires.
         let through = confirmed.addingTimeInterval(3600)
         let announced = EngineResetEvent(id: "a", rowID: "codex", provider: "openai", status: "announced", publishedAt: confirmed.addingTimeInterval(-3600),

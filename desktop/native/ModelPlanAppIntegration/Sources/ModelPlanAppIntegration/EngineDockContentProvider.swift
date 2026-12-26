@@ -265,7 +265,7 @@ public enum EngineDeadlineFacts {
     /// news clock only say "there is something new"; the card also answers "what became of this announcement" until the
     /// record is settled: an announcement stays (awaiting confirmation once its window has passed) until the pending cap,
     /// a confirmation until it expires. An event that has arrived on this account (#3494) gives way to an announcement
-    /// that is still ahead. A second Mac that never saw the dot (or whose clock ran out) still shows it.
+    /// that is still ahead, not to one whose window has ended. A second Mac that never saw the dot (or whose clock ran out) still shows it.
     static func cardEvent(_ events: [EngineResetEvent], account: RowsAccount, at now: Date) -> EngineResetEvent? {
         let confirmedIDs = Set(events.filter { $0.status == "confirmed" }.compactMap(\.confirms))
         let shown = events.filter { event in
@@ -274,8 +274,9 @@ public enum EngineDeadlineFacts {
         }
         let newest = shown.max { $0.publishedAt < $1.publishedAt }
         guard newest?.arrivedAt(for: account) != nil else { return newest }
-        return shown.filter { $0.status == "announced" && $0.arrivedAt(for: account) == nil }
-            .max { $0.publishedAt < $1.publishedAt } ?? newest
+        return shown.filter { event in
+            event.status == "announced" && event.arrivedAt(for: account) == nil && (event.scheduledThrough.map { now < $0 } ?? true)
+        }.max { $0.publishedAt < $1.publishedAt } ?? newest
     }
     /// The announced official resets the card's Next block lists: those with a scheduled time, minus announcements a confirmation
     /// took over or that have arrived on this account, and the one the card already says in its own notice (after its dot).

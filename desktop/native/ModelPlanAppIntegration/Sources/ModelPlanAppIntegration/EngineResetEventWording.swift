@@ -142,7 +142,7 @@ public struct EngineResetEventWording: Sendable {
     }
     /// Today: "今天 00:29" / "Today 00:29"; another day: the day and the clock. Forecast times in the future on the
     /// same day keep the plain clock ("预计 13:04–15:00 之间").
-    private func time(_ date: Date, now: Date) -> String {
+    func time(_ date: Date, now: Date) -> String {
         calendar.isDate(date, inSameDayAs: now) ? clock(date) : day(date) + " " + clock(date)
     }
     /// "今天 16:00" / "明天 16:00" / "12月5日 16:00" (English: Today / Tomorrow / Dec 5).

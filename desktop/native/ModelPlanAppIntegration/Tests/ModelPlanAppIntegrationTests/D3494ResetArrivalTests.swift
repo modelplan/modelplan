@@ -91,9 +91,9 @@ import ModelPlanSettings
 
     /// One run of the app. A second call on the same test is a restart: the same settings and notification ledger.
     private func launch(_ snapshot: WireRowsSnapshot, kinds: Set<NotificationKind> = [.official],
-                        byKind: Bool = false) async throws -> EngineDockMenuApplication {
+                        byKind: Bool = false, language: SettingsLanguage = .english) async throws -> EngineDockMenuApplication {
         let store = try SettingsStore(url: directory.appendingPathComponent("settings.json"))
-        _ = try await store.update { $0.language = .english; $0.notifications.optedIn = true; $0.notifications.kinds = kinds }
+        _ = try await store.update { $0.language = language; $0.notifications.optedIn = true; $0.notifications.kinds = kinds }
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/never-launched"),
             applicationVersion: "d3494", allowedEnvironment: [:], offline: true, readOnly: true),
             settingsStore: store, createsNativePanels: false, cockpitEntryEnabled: true,
@@ -215,6 +215,26 @@ import ModelPlanSettings
         XCTAssertEqual(try card(app, a, second).value, "Reset on this account since " + clockText(-600))
     }
 
+    func testAnOverdueAnnouncementDoesNotTakeTheCardFromAnArrival() async throws {
+        let newer = event(second, "announced", published: -3_600, through: 3_600, arrivals: [arrived(a, at: -600)])
+        let titles: [(SettingsLanguage, String)] = [(.english, "Reset on this account since " + clockText(-600)),
+                                                    (.chinese, "本账号 " + clockText(-600) + " 起已重置")]
+        for kind in ["direct_reset", "reset_credit"] {
+            var overdue = event(first, "announced", published: -7_200, through: -60,
+                                arrivals: kind == "direct_reset" ? [answer(a, "not_arrived")] : nil)
+            overdue["kind"] = kind
+            for (language, title) in titles {
+                sent = []
+                try? FileManager.default.removeItem(at: directory)
+                let app = try await launch(rows([overdue, newer]), language: language)
+                let seen = try await notifications(1)
+                XCTAssertEqual(seen.count, 1, "the rows are in once the arrival was told")
+                XCTAssertEqual(try card(app, a, second).value, title, kind)
+                await app.composition.stop()
+            }
+        }
+    }
+
     func testARestartOfTheAppKeepsOneNotificationPerReset() async throws {
         let before = try await launch(rows([event(first, "announced", published: -3_600, through: 3_600,
                                                   arrivals: [answer(a, "not_arrived")])]))
@@ -281,6 +301,15 @@ import ModelPlanSettings
         XCTAssertEqual(chinese.1, "Codex：本账号 " + clockText(-600) + " 起已重置。")
         let english = EngineResetNotifier.arrivalText(announced, since: since, now: now, name: "Codex", english: true, showNames: false)
         XCTAssertEqual(english.0, "Quota reset")
-        XCTAssertEqual(english.1, "Reset on this account since " + clockText(-600) + ".", "no name with project names off")
+        XCTAssertEqual(english.1, "One of your accounts has reset since " + clockText(-600) + ".", "no name and no \"this\" with project names off")
+        let unnamed = EngineResetNotifier.arrivalText(announced, since: since, now: now, name: "Codex", english: false, showNames: false)
+        XCTAssertEqual(unnamed.0, "额度已重置")
+        XCTAssertEqual(unnamed.1, "有账号 " + clockText(-600) + " 起已重置。")
+        // Another day keeps its date, as the card title writes it.
+        let yesterday = now.addingTimeInterval(-86_400)
+        let dated = en.title(announced, arrivedAt: yesterday, now: now).replacingOccurrences(of: "Reset on this account since ", with: "")
+        XCTAssertNotEqual(dated, clockText(-86_400))
+        XCTAssertEqual(EngineResetNotifier.arrivalText(announced, since: yesterday, now: now, name: "Codex", english: true, showNames: false).1,
+                       "One of your accounts has reset since " + dated + ".")
     }
 }
