@@ -1501,6 +1501,7 @@
       "journey": {
         "reason": "Needs a synthetic saved login and regional budget response through native consent."
       },
+      "adapter": "kimi",
       "reader": "kimi",
       "scope": "kimi.account_usage.saved_login",
       "status": "unmigrated",
@@ -1546,6 +1547,7 @@
       "journey": {
         "reason": "Needs a native API-key opt-in and a synthetic regional quota response independent of the saved login."
       },
+      "adapter": "kimi",
       "reader": "kimi",
       "scope": "kimi.account_usage.api_key",
       "status": "unmigrated",
