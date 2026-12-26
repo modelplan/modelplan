@@ -18,7 +18,8 @@ public struct EngineResetEventWording: Sendable {
     public func title(_ event: EngineResetEvent, arrivedAt: Date? = nil, now: Date) -> String {
         // #3494: what this account's own reading shows, with or without a public confirmation, and only about this account.
         if let since = arrivedAt {
-            return english ? "Reset on this account since " + time(since, now: now) : "本账号 " + time(since, now: now) + " 起已重置"
+            let at = time(since, now: now)
+            return english ? "Reset on this account since \(at)" : "本账号 \(at) 起已重置"
         }
         if event.status == "confirmed" {
             // b8-owner-73: the time the confirmation arrived, in plain words ("20:40 收到确认"); the state is the line's own tag.
@@ -83,10 +84,7 @@ public struct EngineResetEventWording: Sendable {
 
     public func detail(_ event: EngineResetEvent, reading: Reading, now: Date) -> String {
         // #3494: an arrival is said with or without a confirmation, and then there is no deadline left to wait for.
-        if event.status != "confirmed", reading == .observed {
-            return english ? "This Mac now reads the new weekly period" : "本机已读到新的每周周期"
-        }
-        if event.status == "confirmed" {
+        if event.status == "confirmed" || reading == .observed {
             switch reading {
             case .unreadable: return english ? "This Mac cannot read the account; the change is to be checked" : "本机读不到，账户变化待核对"
             case .cannotTell: return ""
@@ -119,11 +117,6 @@ public struct EngineResetEventWording: Sendable {
     public func detail(rose: Bool) -> String {
         if rose { return english ? "Local reading rose · your balance is the local reading" : "本机读数已回升 · 余量以本机读数为准" }
         return english ? "Your balance is the local reading" : "余量以本机读数为准"
-    }
-
-    /// #3494: the one notification of an account the reset has arrived at, when no confirmation told it first.
-    public func arrivalNotification(_ event: EngineResetEvent, since: Date, now: Date) -> (title: String, body: String) {
-        (english ? "Quota reset" : "额度已重置", title(event, arrivedAt: since, now: now) + (english ? "." : "。"))
     }
 
     /// One notification for the whole row, on confirmation.

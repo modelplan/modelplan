@@ -276,11 +276,11 @@ import ModelPlanSettings
         XCTAssertEqual(zh.title(announced, arrivedAt: since, now: now), "本账号 " + clockText(-600) + " 起已重置")
         XCTAssertEqual(en.title(announced, arrivedAt: since, now: now), "Reset on this account since " + clockText(-600))
         XCTAssertEqual(zh.detail(announced, reading: .observed, now: now), "本机已读到新的每周周期")
-        let chinese = zh.arrivalNotification(announced, since: since, now: now)
-        XCTAssertEqual(chinese.title, "额度已重置")
-        XCTAssertEqual(chinese.body, "本账号 " + clockText(-600) + " 起已重置。")
-        let english = en.arrivalNotification(announced, since: since, now: now)
-        XCTAssertEqual(english.title, "Quota reset")
-        XCTAssertEqual(english.body, "Reset on this account since " + clockText(-600) + ".")
+        let chinese = EngineResetNotifier.arrivalText(announced, since: since, now: now, name: "Codex", english: false, showNames: true)
+        XCTAssertEqual(chinese.0, "额度已重置")
+        XCTAssertEqual(chinese.1, "Codex：本账号 " + clockText(-600) + " 起已重置。")
+        let english = EngineResetNotifier.arrivalText(announced, since: since, now: now, name: "Codex", english: true, showNames: false)
+        XCTAssertEqual(english.0, "Quota reset")
+        XCTAssertEqual(english.1, "Reset on this account since " + clockText(-600) + ".", "no name with project names off")
     }
 }

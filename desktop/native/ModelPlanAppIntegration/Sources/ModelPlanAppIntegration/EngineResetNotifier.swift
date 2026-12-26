@@ -143,10 +143,10 @@ import ModelPlanWire
             guard let admitted = [notice(.official, member.id), notice(.reset, member.id)].first(where: {
                 consumer.delivery(for: $0, snapshot: snapshot, now: now) != nil
             }) else { continue }
-            let text = wording.arrivalNotification(event, since: since, now: now)
-            let body = snapshot.preferences.showProjectNames ? member.name(english: english) + (english ? ": " : "：") + text.body : text.body
+            let (title, body) = Self.arrivalText(event, since: since, now: now, name: member.name(english: english),
+                english: english, showNames: snapshot.preferences.showProjectNames)
             await send(admitted, identifier: "reset-" + member.id + "-" + event.id, snapshot: snapshot, now: now,
-                       title: text.title, body: body)
+                       title: title, body: body)
         }
     }
     /// #3494: the period that began with an official reset's arrival is told by that reset, not as a second "quota reset".
@@ -198,6 +198,11 @@ import ModelPlanWire
     static func quotaResetText(name:String,english:Bool,showNames:Bool) -> (String,String) {
         if english { return ("Quota reset",showNames ? name+": a new quota cycle was read." : "A new quota cycle was read.") }
         return ("额度已重置",showNames ? name+"：已读取到新的额度周期。" : "已读取到新的额度周期。")
+    }
+    /// #3494: an arrival's notification is the "quota reset" one of its account, saying since when.
+    static func arrivalText(_ event:EngineResetEvent,since:Date,now:Date,name:String,english:Bool,showNames:Bool) -> (String,String) {
+        let body=EngineResetEventWording(english:english).title(event,arrivedAt:since,now:now)+(english ? "." : "。")
+        return (quotaResetText(name:name,english:english,showNames:showNames).0,showNames ? name+(english ? ": " : "：")+body : body)
     }
     /// Authorization is the system's current state; this never requests permission (Settings' opt-in does that).
     private func authorizeDelivery() async -> Bool {
