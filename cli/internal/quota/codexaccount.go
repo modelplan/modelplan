@@ -112,6 +112,8 @@ type accountSnap struct {
 	UsageAdmission       *consent.CaptureStamp `json:"usageAdmission,omitempty"`
 	// SubscriptionRef: the account's reference (identity.go); the identity itself is not kept.
 	SubscriptionRef string `json:"subscriptionRef,omitempty"`
+	// SessionBindingSince is the first observation of this uninterrupted subscription.
+	SessionBindingSince *time.Time `json:"sessionBindingSince,omitempty"`
 	// ReportedModels (D98): the model ids Codex itself lists for the signed-in account (app-server
 	// model/list), ids only, read with the same refresh and never more often. Empty when Codex did not
 	// answer or is too old to list models; then the published plan list and the developer match decide.
@@ -912,6 +914,13 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	commit := func(s *accountSnap) error {
 		s.CLI = codexCLIInfo(ctx, cache, codex)
 		s.LoginGeneration = loginGeneration
+		if s.Status == "ok" && s.SubscriptionRef != "" {
+			since := s.ObservedAt
+			if previous != nil && previous.Status == "ok" && previous.SubscriptionRef == s.SubscriptionRef && !previous.loginChanged(loginGeneration) {
+				since = previous.sessionBindingStart()
+			}
+			s.SessionBindingSince = &since
+		}
 		// macrev2-1493-6: a saved-sign-in reading belongs to its own scope, so revoking or
 		// forgetting that scope withdraws it; a runtime reading keeps the runtime scope.
 		scope := consent.ScopeCodexRuntimeUsage
