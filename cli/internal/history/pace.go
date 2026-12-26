@@ -45,10 +45,10 @@ type PaceCycle struct {
 	Drops int `json:"drops"`
 	// Points: every rise observed; GapPoints the part seen only after a gap (configuration
 	// unknown). Spent: the rest, by the configuration of the reading that saw it.
-	Points    float64 `json:"points"`
-	GapPoints float64 `json:"gapPoints"`
-	Spent     []Share `json:"spent,omitempty"`
-	SubscriptionRef string `json:"subscriptionRef,omitempty"`
+	Points          float64 `json:"points"`
+	GapPoints       float64 `json:"gapPoints"`
+	Spent           []Share `json:"spent,omitempty"`
+	SubscriptionRef string  `json:"subscriptionRef,omitempty"`
 	// Feeds: as Cycle.Feeds.
 	Feeds []string `json:"feeds,omitempty"`
 }
@@ -88,7 +88,7 @@ func PacePath(cache string) string { return filepath.Join(cache, "observed", "pa
 func LoadPace(cache string) (PaceLedger, bool) {
 	l, ok := loadPace(cache)
 	if ok {
-		withdrawn := withdrawnHistory(PacePath(cache))
+		withdrawn := withdrawnHistory(PacePath(cache), l.feedKeys())
 		l.Cycles = slices.DeleteFunc(l.Cycles, func(c PaceCycle) bool {
 			return withdrawn(c.feedKey(), c.Feeds)
 		})
@@ -100,6 +100,14 @@ func (c PaceCycle) feedKey() quota.LedgerFeed {
 	key := feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastObservedAt, c.LastUsed, c.Readings)
 	key.SubscriptionRef = c.SubscriptionRef
 	return key
+}
+
+func (l PaceLedger) feedKeys() []quota.LedgerFeed {
+	keys := make([]quota.LedgerFeed, len(l.Cycles))
+	for i, c := range l.Cycles {
+		keys[i] = c.feedKey()
+	}
+	return keys
 }
 
 // loadPace includes withdrawn entries so a writer can preserve them for Forget.
@@ -132,10 +140,11 @@ func observePace(cache string, r quota.Report, now time.Time) error {
 		l.Since = now.UTC().Truncate(time.Second)
 	}
 	side, sideOK := loadFeeds(PacePath(cache))
+	keys := l.feedKeys()
 	for i := range l.Cycles {
 		c := &l.Cycles[i]
 		if len(c.Feeds) == 0 { // as in observe (A01)
-			c.Feeds = quota.MatchLedgerFeed(side, c.feedKey())
+			c.Feeds = quota.MatchLedgerFeed(side, keys, keys[i])
 		}
 	}
 	changed := false
@@ -278,12 +287,12 @@ type PaceCycleView struct {
 
 // PaceGroup keeps a verified subscription separate from other accounts and unattributed cycles.
 type PaceGroup struct {
-	Source        string `json:"source"`
-	Plan          string `json:"plan,omitempty"`
-	Limit         string `json:"limit,omitempty"`
-	Kind          string `json:"kind"`
-	WindowMinutes int    `json:"windowMinutes,omitempty"`
-	Attribution   string `json:"attribution"`
+	Source          string `json:"source"`
+	Plan            string `json:"plan,omitempty"`
+	Limit           string `json:"limit,omitempty"`
+	Kind            string `json:"kind"`
+	WindowMinutes   int    `json:"windowMinutes,omitempty"`
+	Attribution     string `json:"attribution"`
 	SubscriptionRef string `json:"-"`
 	// ValidCycles: closed cycles without a drop and with a span, the basis of the rate.
 	ClosedCycles int `json:"closedCycles"`
