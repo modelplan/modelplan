@@ -116,6 +116,7 @@ var observedFiles = []string{
 	"speed.json", "perf.json", "imported.json", "daily-long.json", "cleared.json", "accounting.json.gz",
 	"project-key", "project-worktrees.json", "project-roots.json", "manual-key-generations.json",
 	"native.json", "codexbar.json", "codex-account.json", "codex-cli.json", "claude-code.json", "subscriptions.json",
+	"manual-key-providers.json",
 	"observe-decisions.json", "zcode-login.json", "zcode-provider-keyless.json", "zai-deferred.json",
 	"zai-refused-keys.json", "x-subscription-attempt.json", "amp-v1.json", "antigravity-v1.json",
 	"copilot-v1.json", "kimi-attempt-v1.json", "zai-config-v1.json", "qwen-usage-gate-v1.json",
@@ -156,7 +157,8 @@ func knownCachePath(path string, mode fs.FileMode) bool {
 	case "observed/blackbox":
 		return name == "ring.lock" || blackboxFile.MatchString(name)
 	case "observed":
-		if slices.Contains(dataLocks, name) || slices.Contains(observedFiles, name) || observedVariable.MatchString(name) {
+		// Claude's session history has a name of its own (localusage/projection.go).
+		if slices.Contains(dataLocks, name) || slices.Contains(observedFiles, name) || observedVariable.MatchString(name) || historyRecord("claude-projection", name) {
 			return true
 		}
 	case "first-read", "read-schedule", "observed/readers", "observed/reader-attempts":
@@ -168,7 +170,7 @@ func knownCachePath(path string, mode fs.FileMode) bool {
 			dest := nodeTemp.ReplaceAllString(name, "")
 			return dest == "manifest.json" || objectFile.MatchString(dest) || temporaryFile.MatchString(name)
 		}
-		return helperDir.MatchString(dir) && name == "CodexBarCLI"
+		return helperDir.MatchString(dir) && (name == "CodexBarCLI" || name == "VERSION")
 	}
 	return knownToolFile(dir, name)
 }
@@ -193,15 +195,18 @@ func knownToolFile(dir, name string) bool {
 				return true
 			}
 		case "observed":
-			if name == "history-"+id+"-gate-v1.json" || name == "history-"+id+".lock" {
-				return true
-			}
-			if hash, ok := strings.CutPrefix(name, "history-v1-"+id+"-"); ok && objectFile.MatchString(hash) {
+			if historyRecord(id, name) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// historyRecord: the gate, lock and checkpoint of one local history reader (localusage).
+func historyRecord(tool, name string) bool {
+	hash, checkpoint := strings.CutPrefix(name, "history-v1-"+tool+"-")
+	return name == "history-"+tool+"-gate-v1.json" || name == "history-"+tool+".lock" || checkpoint && objectFile.MatchString(hash)
 }
 
 func consentLock(name string) bool {

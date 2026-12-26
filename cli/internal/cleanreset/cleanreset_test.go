@@ -2,6 +2,7 @@
 package cleanreset
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/history"
+	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/store"
 	"github.com/modelplan/modelplan/cli/internal/testenv"
@@ -721,5 +723,57 @@ func TestResetAfterAChangedProfile(t *testing.T) {
 	apply(t)
 	if !clearedData(chosen) || exists(settings) || !exists(outside) || !exists(plan.OtherCache) {
 		t.Error("the reset removed something else than it named")
+	}
+}
+
+// What ModelPlan's own writers leave in a chosen data folder does not stop its reset.
+func TestChosenDataFolderAcceptsItsOwnRecords(t *testing.T) {
+	for name, write := range map[string]func(*testing.T, string){
+		"a pasted key and the record of its provider": func(t *testing.T, cache string) {
+			if err := quota.SetManualKey(cache, "zai", "synthetic-key", "global"); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"the local history of Claude's sessions": func(t *testing.T, cache string) {
+			access := localusage.HistoryAccess{Allowed: true, ProfileRef: strings.Repeat("b", 64), Key: []byte(strings.Repeat("k", 32))}
+			keep := func(_ context.Context, s localusage.ProjectionState, _ localusage.ProjectionBatch) (localusage.ProjectionState, error) {
+				return s, nil
+			}
+			localusage.RefreshProjection(context.Background(), "claude", t.TempDir(), cache, access, time.Now(), keep)
+			for _, pattern := range []string{"history-claude-projection-gate-v1.json", "history-v1-claude-projection-*.json"} {
+				if written, _ := filepath.Glob(filepath.Join(cache, "observed", pattern)); len(written) != 1 {
+					t.Fatalf("the reader did not write %s", pattern)
+				}
+			}
+			put(t, cache, "observed", "history-claude-projection.lock") // left by a stopped refresh
+		},
+		// The installer unpacks every file of the helper's archive (quota/codexbar_test.go).
+		"the helper's version file": func(t *testing.T, cache string) {
+			put(t, cache, "codexbar", "0.83.0", "CodexBarCLI")
+			put(t, cache, "codexbar", "0.83.0", "VERSION")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := home(t)
+			cache := filepath.Join(h, "chosen")
+			t.Setenv("MODELPLAN_CACHE", cache)
+			write(t, cache)
+			for _, other := range []string{
+				"codexbar/VERSION", "codexbar/0.83.0/VERSION.txt", "observed/manual-key-providers.json.bak",
+				"observed/history-claude-other.lock", "observed/history-v1-claude-projection-notes.json",
+			} {
+				path := put(t, cache, other)
+				if _, err := New(); !errors.Is(err, ErrForeign) || !exists(path) {
+					t.Fatalf("%s: %v", other, err)
+				}
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			apply(t)
+			if !clearedData(cache) {
+				t.Error("the data folder was not cleared")
+			}
+		})
 	}
 }
