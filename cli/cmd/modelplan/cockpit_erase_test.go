@@ -17,7 +17,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/appserver"
+	"github.com/modelplan/modelplan/cli/internal/appserver/queries"
+	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/snapshot"
 	"github.com/modelplan/modelplan/cli/internal/speed"
@@ -27,6 +31,176 @@ import (
 func TestRemoveSubscriptionKeepsLocalUsage(t *testing.T) {
 	t.Run("Codex", testRemoveCodexSubscription)
 	t.Run("ClaudeCode", testRemoveClaudeSubscription)
+	for _, removed := range []string{"codex", "claude-code"} {
+		t.Run("Desktop/"+removed, func(t *testing.T) { testRemovedSubscriptionLeavesTheViews(t, removed) })
+	}
+}
+
+// #3621: two tools record usage in every ledger, then one is removed as the app removes it. The desktop snapshot
+// and the Deck's history hold nothing of it, their totals are the other tool's parts alone, and reconnecting its
+// history brings every record back.
+func testRemovedSubscriptionLeavesTheViews(t *testing.T, removed string) {
+	consentFixtureHome(t)
+	t.Setenv("MODELPLAN_HISTORY", "")
+	t.Setenv("MODELPLAN_CODEX_ACCOUNT", "off")
+	t.Setenv("MODELPLAN_CODEXBAR", "off")
+	st, err := store.Locate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := []struct {
+		source, tool, history, ref string
+		tokens                     int64
+	}{
+		{"codex", "codex", consent.ScopeCodexLocalHistory, "1111111111111111", 100},
+		{"claude-code", "claude", consent.ScopeClaudeLocalHistory, "2222222222222222", 7000},
+	}
+	apply := subscriptionGrants(t, st.Dir)
+	apply(consent.Grant{RequestID: "connect", Allow: []string{consent.ScopeCodexLocalHistory, consent.ScopeClaudeLocalHistory}})
+
+	now := time.Now().UTC()
+	day := func(back int) string { return now.Local().AddDate(0, 0, -back).Format(time.DateOnly) }
+	epoch := &speed.GrantEpoch{StoreEpoch: consent.Capture().State().StoreEpoch}
+	since := now.AddDate(0, 0, -10)
+	ledger := speed.Ledger{SchemaVersion: 1}
+	perf := speed.PerfLedger{SchemaVersion: 1, Since: since}
+	long := speed.LongLedger{SchemaVersion: 1, Since: since}
+	imported := speed.ImportLedger{SchemaVersion: 1}
+	for _, x := range tools {
+		model, project := "model-of-"+x.source, "project-of-"+x.source
+		ledger.Rows = append(ledger.Rows, speed.Row{Source: x.source, Day: day(0), Model: model, Requests: 5, OutputTokens: x.tokens, GenMs: 1000})
+		perf.Rows = append(perf.Rows, speed.PerfRow{GrantEpoch: epoch, Source: x.source, Day: day(0), Model: model,
+			ObservedRequests: 1, ObservedOutputTokens: x.tokens})
+		perf.Hourly = append(perf.Hourly, speed.Hourly{GrantEpoch: epoch, Source: x.source, Model: model,
+			Hour: now.Local().Truncate(time.Hour).Format(time.RFC3339), ObservedRequests: 1, ObservedOutputTokens: x.tokens})
+		perf.Live = append(perf.Live, speed.LiveRecord{GrantEpoch: epoch, Ref: x.ref, Source: x.source, Model: model,
+			ProjectRef: project, StartedAt: now.Add(-time.Minute), LastAt: now.Add(-time.Second)})
+		perf.Sessions = append(perf.Sessions, speed.PerfSession{GrantEpoch: epoch, Ref: x.ref, Key: x.ref, Source: x.source,
+			ProjectRef: project, FirstAt: now.Add(-time.Minute), LastAt: now.Add(-time.Second),
+			Days: []speed.SessionDay{{Day: day(0), Model: model, ObservedRequests: 1, ObservedOutputTokens: x.tokens}}})
+		long.Rows = append(long.Rows, speed.Daily{Source: x.source, Day: day(0), Model: model, ObservedRequests: 1, ObservedOutputTokens: x.tokens})
+		imported.Rows = append(imported.Rows, speed.PerfRow{GrantEpoch: epoch, Source: x.source, Day: day(3), Model: "imported-" + model,
+			Origin: speed.OriginImport, ObservedRequests: 1, ObservedOutputTokens: x.tokens})
+		imported.Projects = append(imported.Projects, speed.ImportProject{GrantEpoch: epoch, Source: x.source, Day: day(3),
+			Name: "imported-" + project, ObservedOutputTokens: x.tokens, Turns: 1})
+	}
+	if err := os.MkdirAll(filepath.Join(st.Dir, "observed"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for path, value := range map[string]any{speed.Path(st.Dir): ledger, speed.PerfPath(st.Dir): perf,
+		speed.LongPath(st.Dir): long, speed.ImportPath(st.Dir): imported} {
+		data, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	check := func(removedShown bool) {
+		t.Helper()
+		var output bytes.Buffer
+		if code := desktopCmd(&output, st, common{offline: true}, true, false); code != 0 {
+			t.Fatalf("desktop exit %d", code)
+		}
+		var desktop snapshot.Snapshot
+		if err := json.Unmarshal(output.Bytes(), &desktop); err != nil {
+			t.Fatal(err)
+		}
+		admission := consent.Capture()
+		var scopes []string
+		for _, x := range tools {
+			if admission.State().AllowsScope(x.history, admission.Mode()) {
+				scopes = append(scopes, x.history)
+			}
+		}
+		fence := admission.Fence()
+		var models []digest.Model // published, so the Deck's model ranking names them
+		for _, x := range tools {
+			models = append(models, digest.Model{ID: "model-of-" + x.source}, digest.Model{ID: "imported-model-of-" + x.source})
+		}
+		deck, err := (sharedCockpit{cache: st.Dir}).cockpitHistory(context.Background(), appserver.View{PublicModels: models},
+			queries.CockpitAdmission{Stamp: appserver.Stamp{Epoch: fence.StoreEpoch, Generation: fence.Generation}, Scopes: scopes},
+			map[string][]wire.CockpitAccount{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sections := map[string]any{
+			"measured speed": desktop.Measured, "live sessions": desktop.LiveSessions, "today's totals": desktop.TodayTotals,
+			"hourly": desktop.Hourly, "performance figures": desktop.PerfStats, "daily": desktop.Daily, "long daily": desktop.DailyLong,
+			"session ranking": desktop.SessionRanking, "project ranking": desktop.ProjectRanking,
+			"Deck daily": deck.Daily, "Deck hourly": deck.Hourly, "Deck models": deck.Models, "Deck tools": deck.Tools,
+			"Deck projects": deck.Projects,
+		}
+		for name, section := range sections {
+			data, err := json.Marshal(section)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, x := range tools {
+				// A project ranking names no source, so each tool is also known by its model, project and session.
+				traced := false
+				for _, mark := range []string{`"` + x.source + `"`, "model-of-" + x.source, "project-of-" + x.source, x.ref} {
+					traced = traced || strings.Contains(string(data), mark)
+				}
+				if want := x.source != removed || removedShown; traced != want {
+					t.Errorf("%s: %s shown = %v, want %v: %s", name, x.source, traced, want, data)
+				}
+			}
+		}
+		var want int64
+		var projects int
+		for _, x := range tools {
+			if x.source != removed || removedShown {
+				want, projects = want+x.tokens, projects+1
+			}
+		}
+		for name, got := range map[string]int64{
+			"session ranking": desktop.SessionRanking.Recent7d.TotalObservedOutputTokens,
+			"project ranking": desktop.ProjectRanking.Recent7d.TotalObservedOutputTokens,
+		} {
+			if got != want {
+				t.Errorf("%s: total %d, want %d, the tools it lists", name, got, want)
+			}
+		}
+		if got := desktop.ProjectRanking.Recent7d.Projects; got != projects {
+			t.Errorf("project ranking: %d projects, want %d", got, projects)
+		}
+		// The Deck counts the imported day too, once per tool it shows.
+		var got int64
+		for _, project := range deck.Projects.Recent7d {
+			got += project.ObservedOutputTokens
+		}
+		for name, got := range map[string]int64{
+			"Deck projects": got,
+			"Deck models":   deck.Models.Recent7d.TotalObservedOutputTokens,
+			"Deck tools":    deck.Tools.Recent7d.TotalObservedOutputTokens,
+		} {
+			if got != 2*want {
+				t.Errorf("%s: total %d, want %d, live and imported of the tools it lists", name, got, 2*want)
+			}
+		}
+	}
+
+	check(true)
+	var forget, stop []string
+	for _, definition := range consent.Definitions() {
+		for _, x := range tools {
+			if x.source != removed || definition.Tool != x.tool {
+				continue
+			}
+			if definition.ID == x.history {
+				stop = append(stop, definition.ID)
+			} else {
+				forget = append(forget, definition.ID)
+			}
+		}
+	}
+	apply(consent.Grant{RequestID: "remove", Forget: forget, StopHistory: stop})
+	check(false)
+	apply(consent.Grant{RequestID: "reconnect", Allow: stop})
+	check(true)
 }
 
 func subscriptionGrants(t *testing.T, cache string) func(consent.Grant) {
