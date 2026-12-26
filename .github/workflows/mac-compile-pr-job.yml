@@ -226,7 +226,8 @@ jobs:
           PACKAGE_MINUTES: "45"
         run: bash "$TRUSTED/scripts/mac-compile/run.sh" "$RUNNER_TEMP/mac-pr-plan.tsv" "$RUNNER_TEMP/mac-pr" "$SHA"
 
-      # Design captures (docs/design-captures.md): the registry, the parser, the harness files and the verifier are main's.
+      # Design captures (docs/design-captures.md): the parser is main's; so are the registry, the harness
+      # files and the verifier, unless the pull request changes scenes.
       # They are a report: none of these steps fails the job, and each has its own time limit.
       - name: Read the Design-captures declaration
         id: captures
@@ -244,7 +245,17 @@ jobs:
           # The changed files show whether a declaration is missing. Only their names are read.
           export CHANGED_FILES="$RUNNER_TEMP/design-capture-files.txt"
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)' > "$CHANGED_FILES"
-          node "$TRUSTED/scripts/design-captures-plan.mjs" "$TRUSTED/desktop/native/tools/ci/design-capture-registry.json"
+          # A pull request that brings scenes is captured with its own: this job runs its tests anyway and holds no secret.
+          SCENES="$TRUSTED"
+          if grep -Eq '^desktop/native/tools/ci/design-capture-(registry\.json$|pilot/)|/DesignCapture[^/]*\.swift$' "$CHANGED_FILES"; then
+            SCENES="$RUNNER_TEMP/own-scenes"
+            mkdir -p "$SCENES"
+            git archive HEAD -- desktop/native/tools/ci desktop/native/ModelPlanAppIntegration/Tests | tar -x -C "$SCENES"
+            echo "MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA=$SHA" >> "$GITHUB_ENV"
+            echo "::notice::The scenes and their harness are this pull request's own"
+          fi
+          echo "SCENES=$SCENES" >> "$GITHUB_ENV"
+          node "$TRUSTED/scripts/design-captures-plan.mjs" "$SCENES/desktop/native/tools/ci/design-capture-registry.json"
       - name: Capture the declared scenarios
         id: capture
         if: ${{ !cancelled() && steps.captures.outcome == 'success' }}
@@ -269,12 +280,12 @@ jobs:
             log="$RUNNER_TEMP/design-capture-$id.log"
             export MODELPLAN_DESIGN_CAPTURE_OUT="$RUNNER_TEMP/design-captures/$id"
             mkdir -p "$MODELPLAN_DESIGN_CAPTURE_OUT"
-            # Every scenario starts from the PR's own test target, then gets its trusted harness files.
+            # Every scenario starts from the PR's own test target, then gets its harness files.
             tests=desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests
             git checkout -q -- "$tests"
             git clean -fdq -- "$tests"
             while IFS= read -r file; do
-              cp "$TRUSTED/$file" "$tests/$(basename "$file")"
+              cp "$SCENES/$file" "$tests/$(basename "$file")"
             done < <(jq -r '.harnessFiles[]' <<< "$s")
             if [ "$(jq -r .npmBuild <<< "$s")" = true ] && [ -z "$built" ]; then
               npm ci --prefix desktop/cockpit --ignore-scripts || fail "npm ci of the cockpit failed"
@@ -295,7 +306,7 @@ jobs:
               fail "${reason:-swift test failed; see the log of this step}"
             fi
             verifier=$(jq -r '.verifier // empty' <<< "$s")
-            if [ -n "$verifier" ] && ! python3 "$TRUSTED/$verifier" 2>&1 | tee "$log"; then
+            if [ -n "$verifier" ] && ! python3 "$SCENES/$verifier" 2>&1 | tee "$log"; then
               fail "verifier: $(tail -n 1 "$log")"
             fi
             while IFS= read -r out; do

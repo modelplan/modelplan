@@ -267,7 +267,7 @@ import { parseWorkflowYaml } from "../workflow-policy.mjs";
 const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
 const HAVE_JQ = spawnSync("jq", ["--version"]).status === 0;
 const jobSteps = () => parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/mac-compile-pr-job.yml", import.meta.url), "utf8")).doc.jobs.build.steps;
-const stepEnv = (dir) => ({ TRUSTED: path.join(dir, "trusted"), HEADLESS_SCRATCH: path.join(dir, "headless") });
+const stepEnv = (dir) => ({ TRUSTED: path.join(dir, "trusted"), SCENES: path.join(dir, "trusted"), GITHUB_ENV: path.join(dir, "env"), HEADLESS_SCRATCH: path.join(dir, "headless") });
 
 function stagedRun(t) {
     const step = jobSteps().find((item) => item.name === "Capture the declared scenarios");
@@ -402,6 +402,34 @@ test("the job's declaration step fails before any capture on a missing declarati
     assert.equal(/^::error::This PR changes .*Design-captures: <id>/m.test(r.stdout), body === "Visual-change: deck", r.stdout);
     assert.equal(/^::error::no time left for captures/m.test(r.stdout), started !== now, r.stdout);
     assert.equal(fs.readFileSync(output, "utf8").includes("plan="), status === 0);
+  }
+});
+
+test("a pull request that changes scenes is captured with its own registry and harness, any other with main's", { skip: !HAVE_YAML }, (t) => {
+  const step = jobSteps().find((item) => item.id === "captures");
+  const registryFile = "desktop/native/tools/ci/design-capture-registry.json", pilot = "desktop/native/tools/ci/design-capture-pilot/DesignCapture9999.swift";
+  for (const [changed, own] of [[registryFile, true], [pilot, true], [SETTINGS, false]]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "design-captures-own-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const head = path.join(dir, "head");
+    for (const file of ["scripts/design-captures-plan.mjs", registryFile]) fs.cpSync(new URL(`../../${file}`, import.meta.url), path.join(dir, "trusted", file));
+    fs.mkdirSync(path.join(head, path.dirname(pilot)), { recursive: true });
+    fs.mkdirSync(path.join(head, "desktop/native/ModelPlanAppIntegration/Tests"), { recursive: true });
+    fs.writeFileSync(path.join(head, "desktop/native/ModelPlanAppIntegration/Tests/a.swift"), "head");
+    fs.writeFileSync(path.join(head, pilot), "head");
+    const scenes = { ...registry, scenarios: { ...registry.scenarios, "9999-own": { ...registry.scenarios[registry.default], harnessFiles: [pilot] } } };
+    fs.writeFileSync(path.join(head, registryFile), JSON.stringify(scenes));
+    const git = (...args) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: head, encoding: "utf8" });
+    for (const args of [["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "x"]]) assert.equal(git(...args).status, 0);
+    fs.writeFileSync(path.join(dir, "gh"), `#!/bin/bash\ncase "$*" in *"/pulls/7/files"*) echo ${changed};; *) echo 'Design-captures: 9999-own';; esac\n`, { mode: 0o755 });
+    const env = stepEnv(dir);
+    const r = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step.run], { cwd: head, encoding: "utf8", env: { PATH: `${dir}:${process.env.PATH}`,
+      RUNNER_TEMP: dir, GITHUB_OUTPUT: path.join(dir, "output"), GITHUB_REPOSITORY: "o/r", PR: "7", SHA: "head-sha", STARTED: String(Math.floor(Date.now() / 1000)), ...env } });
+    assert.equal(r.status, own ? 0 : 1, r.stdout + r.stderr);
+    const from = path.join(dir, own ? "own-scenes" : "trusted");
+    assert.match(fs.readFileSync(env.GITHUB_ENV, "utf8"), new RegExp(`^SCENES=${from}$`, "m"));
+    if (own) assert.equal(fs.readFileSync(path.join(from, pilot), "utf8"), "head");
+    else assert.match(r.stdout, /Unknown design-capture scenario "9999-own"/);
   }
 });
 
