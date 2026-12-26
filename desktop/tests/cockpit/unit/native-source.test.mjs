@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
-import { acceptanceSeedHash, baseReserve, bellRow, deckClickFixtureHashes, edgeCountsShown, edgePageLamps, openHullEdge } from '../native-values.mjs';
+import { acceptanceSeedHash, baseReserve, bellRow, deckClickFixtureHashes, edgeCountsShown, edgePageLamps, openHullEdge, retryAnswers } from '../native-values.mjs';
 
 const native = path => readFileSync(new URL('../../../native/' + path, import.meta.url), 'utf8');
 
@@ -26,6 +26,13 @@ test('the copied design-capture lamp script matches the Swift source (#2487)', (
 test('the copied count-only capture wait matches the Swift source (#2400)', () => {
   const harness = native('tools/ci/design-capture-pilot/DesignCapture2487.swift');
   assert.equal(/edgeCountsShown = """\n([\s\S]*?)\n"""/.exec(harness)?.[1], edgeCountsShown);
+});
+
+test('the copied short answers to Retry match the Swift source (#3344)', () => {
+  const swift = native('ModelPlanSettings/Sources/ModelPlanSettings/RetryNotice.swift');
+  const answers = [...swift.matchAll(/short: \.init\("([^"]+)", "([^"]+)"\)/g)].map(match => match.slice(1).map(text => text.replace('\\(at)', '{at}')));
+  assert.equal(answers.length, swift.match(/short: \.init\(/g).length, 'every short answer is two plain strings');
+  assert.deepEqual(answers, retryAnswers, 'copy the words to native-values.mjs, so that te-subscriptions.spec.mjs measures them');
 });
 
 test('a changed Deck click fixture reaches the browser spec through its hash', () => {

@@ -48,3 +48,14 @@ To run it on Linux, unpack the program of a published release and name it:
 ```sh
 (cd cli && MODELPLAN_PREVIOUS_BINARY=/path/to/modelplan go test -count=1 ./cmd/modelplan -run '^TestUpdate')
 ```
+
+## Hosted walkthrough
+
+The three profiles in `walkthrough/` use only `home/` files. The walkthrough checks their surfaces through
+`desktop/native/verification/walkthrough/steps.json`, so these profiles have empty `expect` lists and sit
+outside the engine, cockpit and update test inventory. The `walkthrough` object supplies the step subset,
+translations, extra grants, session recipes and reset news for the runner.
+
+The runner calls `cli/internal/usedprofile/cmd/walkthrough` for each empty home, including the synthetic
+fresh-profile probe. It binds the Codex reading to the bundled CLI's live consent grant, generates dated
+rollouts and adds reset news after sync. The separate acceptance scenarios still use `seed-acceptance.json`.

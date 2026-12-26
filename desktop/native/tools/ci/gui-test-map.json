@@ -9,7 +9,7 @@
     {
       "area": "dock-ring-presentation",
       "paths": [
-        "desktop/native/ModelPlanDock/Native/{DockInstrumentRenderer,DockWhiteMark,DockInstrumentView,DockArtwork,DockReorderLayers,DockSkinScaling}.swift",
+        "desktop/native/ModelPlanDock/Native/{DockInstrumentRenderer,DockWhiteMark,DockInstrumentView,DockArtwork,DockReorderLayers,DockSkinScaling,TEWidgetFace}.swift",
         "desktop/native/ModelPlanDock/Logic/DockInstrumentModel.swift"
       ],
       "classes": {
@@ -44,6 +44,7 @@
           "ProviderMarkSurfacesTests",
           "ResourceDockBridgeTests",
           "SubscriptionMarksAreWhiteTests",
+          "SurfaceRecoveryTests",
           "TEApprovedBehaviourTests",
           "TEWidgetCardWordsTests",
           "TEWidgetSurfaceRuleTests",
@@ -425,6 +426,7 @@
           "CockpitSavedOrderTests",
           "CommunityCockpitEntryTests",
           "CredentialNormalEntryTests",
+          "DeckLightDragTests",
           "DockPulsePlacementNormalEntryTests",
           "DockRingCarryOrderTests",
           "EngineLifecycleNormalEntryTests",
@@ -472,6 +474,7 @@
           "RingCardHostTimingTests",
           "RingCardTimingTests",
           "SubscriptionMarksAreWhiteTests",
+          "SurfaceRecoveryTests",
           "TEWidgetCardWordsTests",
           "TEWidgetSurfaceRuleTests",
           "TEWidgetTileFaceTests",
@@ -489,6 +492,7 @@
           "CommunityCockpitEntryTests",
           "CommunityDockSnapshotTests",
           "CommunityPlacementSaveTests",
+          "DeckLightDragTests",
           "DockBehaviourTests",
           "DockContentProviderTests",
           "DockWidgetStripJourneyTests",
@@ -599,6 +603,7 @@
           "CockpitDetachedDeckTests",
           "CockpitMetalDragTests",
           "CommunityCockpitEntryTests",
+          "DeckLightDragTests",
           "NativeDeckMountTests"
         ]
       }
@@ -627,6 +632,7 @@
       ],
       "classes": {
         "app-integration": [
+          "SurfaceRecoveryTests",
           "TEGlanceFaceTests",
           "TEGlanceNativeContentTests",
           "TEWidgetSurfaceRuleTests",

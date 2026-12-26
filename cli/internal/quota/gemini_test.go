@@ -422,3 +422,28 @@ func assertGeminiCachePrivate(t *testing.T, cache string) {
 		t.Fatal(err)
 	}
 }
+
+func TestGeminiQuotaWithdrawnBeforeReply(t *testing.T) {
+	p := geminiTestPaths(t)
+	mode := "ok"
+	var paths []string
+	geminiServer(t, &mode, &paths)
+	grant := p.ReaderAccess.Grants["gemini"]
+	withdrawn := false
+	grant.StillValid = func() bool { return !withdrawn }
+	p.ReaderAccess.Grants["gemini"] = grant
+	transport := nativeClient.Transport
+	nativeClient.Transport = readerFixtureRoundTripper(func(req *http.Request) (*http.Response, error) {
+		resp, err := transport.RoundTrip(req)
+		if req.URL.Path == "/v1internal:retrieveUserQuota" {
+			withdrawn = true
+		}
+		return resp, err
+	})
+	if err := RefreshNative(context.Background(), p, geminiNow); err == nil || !withdrawn {
+		t.Fatal("expected withdrawal during quota request to stop publication")
+	}
+	if ref := lookupSubscription(p.Cache, "gemini-cli-account-project", "synthetic-google-subject\x00synthetic-project-001"); ref != "" {
+		t.Fatal("withdrawn quota reply left a lasting reference")
+	}
+}

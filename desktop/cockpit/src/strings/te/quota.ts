@@ -305,7 +305,9 @@ export function teShortWindow(locale: keyof typeof teCopy, seconds: number | nul
 /** `narrow`: a reading sits in the next column, so the line may not use two cells; the time is kept whole, the verb goes. */
 export function teOverageReset(locale: keyof typeof teCopy, duration: string, narrow = false): string {
   if (narrow) return locale === 'zh-CN' ? `按量 · ${duration}后` : `PAYG · in ${duration}`;
-  return locale === 'zh-CN' ? `超额按量 · ${duration}后恢复` : `Overage · resets in ${duration}`;
+  const note = locale === 'zh-CN' ? '超额按量' : 'Overage';
+  if (!duration) return note;
+  return note + (locale === 'zh-CN' ? ` · ${duration}后恢复` : ` · resets in ${duration}`);
 }
 
 /** Design review #1716 r3: a pay-as-you-go or overage subscription in the availability line (same mark as teEarlyRunOut). */

@@ -51,11 +51,15 @@ func filterQuotaHistoryRows(path, lastKey string, drop func(row map[string]json.
 	}
 	kept := make([]map[string]json.RawMessage, 0, len(rows))
 	var keptFeeds []LedgerFeed
-	for _, row := range rows {
-		id, ok := ledgerRowFeed(row, lastKey)
+	ids, readable := make([]LedgerFeed, len(rows)), make([]bool, len(rows))
+	for i, row := range rows {
+		ids[i], readable[i] = ledgerRowFeed(row, lastKey)
+	}
+	for i, row := range rows {
+		id, ok := ids[i], readable[i]
 		var feeds []string
 		if ok {
-			feeds = MatchLedgerFeed(entries, id)
+			feeds = MatchLedgerFeed(entries, ids, id)
 		}
 		malformed := false
 		if feeds == nil {

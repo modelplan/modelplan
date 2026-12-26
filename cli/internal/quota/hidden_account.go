@@ -19,12 +19,12 @@ type hiddenAccountsKey struct{}
 
 type hiddenAccounts struct {
 	cache  string
-	hidden func(string) bool
+	hidden func() map[string]bool
 }
 
-// WithHiddenAccounts tells the readers which member ids are hidden. Without it, or for the user's own
+// WithHiddenAccounts supplies the current immutable list at each check. Without it, or for the user's own
 // refresh of one subscription, every account is read.
-func WithHiddenAccounts(ctx context.Context, cache string, hidden func(string) bool) context.Context {
+func WithHiddenAccounts(ctx context.Context, cache string, hidden func() map[string]bool) context.Context {
 	return context.WithValue(ctx, hiddenAccountsKey{}, &hiddenAccounts{cache: cache, hidden: hidden})
 }
 
@@ -47,7 +47,7 @@ func (h *hiddenAccounts) account(basis, identity string) (string, bool) {
 }
 
 func (h *hiddenAccounts) ref(ref string) bool {
-	return h != nil && ref != "" && h.hidden(ref)
+	return h != nil && ref != "" && h.hidden()[ref]
 }
 
 // unverified reports whether a tool's account without a reference is hidden. Its member id is the
@@ -58,7 +58,7 @@ func (h *hiddenAccounts) unverified(tool string) bool {
 	if tool == toolid.Codex {
 		route = "runtime_rpc"
 	}
-	return h != nil && h.hidden(tool+"#"+route)
+	return h != nil && h.hidden()[tool+"#"+route]
 }
 
 // codex is the check of both Codex routes, made before the usage request.
@@ -117,51 +117,56 @@ func hiddenOutcome(r readerContext, source string, binding *Binding, meta reader
 // hiddenNative is the check of the readers that share native.json. A key names its account by itself;
 // Kiro, Copilot and Antigravity name none, so their one member id decides. Nothing is sent, and no
 // attempt or budget is used. The Z.ai configuration and sign-in routes check in their own collector.
-func hiddenNative(ctx context.Context, p Paths, x Selection, fence consent.Fence) (e codexbarEntry, scope string, hidden bool) {
+func hiddenNative(ctx context.Context, p Paths, x Selection, fence consent.Fence) (e codexbarEntry, scope string, hidden bool, storeKey *string) {
 	h := hiddenAccountsOf(ctx)
 	if h == nil {
-		return e, "", false
+		return e, "", false, nil
 	}
 	e = codexbarEntry{Status: "ok", Withheld: true}
+	if zcodeLoginRoute(p, x.Provider) {
+		return e, "", false, nil
+	}
+	if IdentityOff() {
+		return e, "", h.unverified(x.Provider), nil
+	}
 	key := ""
 	manual, pasted, err := p.pastedKey(x.Provider)
 	g, granted := p.ReaderAccessGrant(x.Provider)
 	switch {
 	case err != nil:
-		return e, "", false // the read fails closed by itself
-	case zcodeLoginRoute(p, x.Provider):
-		return e, "", false
+		return e, "", false, nil // the read fails closed by itself
 	case pasted:
+		if !nativePastedKeyAdmitted(p, x.Provider) {
+			return e, "", false, nil
+		}
 		key = manual.Key
 	case granted && g.ConfigSource != nil:
-		return e, "", false
+		return e, "", false, nil
 	case x.Provider == toolid.OpenCodeGo:
 		switch openCodeGoSource(p, x.KeyEnv) {
 		case openCodeGoFromStore:
 			scope = consent.ScopeOpenCodeGoAccountUsageOpenCodeStore
 			if !openCodeGoStoreLive(fence)() {
-				return e, "", false
+				return e, "", false, nil
 			}
 			key = readOpenCodeGoStoredKey()
+			storeKey = &key // the dispatch must use the very key checked here
 		case openCodeGoFromEnv:
 			scope = consent.ScopeOpenCodeGoAccountUsageAPIKey
 			key = nativeDetectedKey(p, x)
 		default:
-			return e, "", false
+			return e, "", false, nil
 		}
 	case nativeReaders[x.Provider].KeyEnv != "":
 		key = nativeDetectedKey(p, x)
 	default:
-		return e, "", h.unverified(x.Provider)
+		return e, "", h.unverified(x.Provider), nil
 	}
 	if key == "" {
-		return e, "", false // a key in the Keychain is checked once the app has handed it over (hiddenManualKey)
-	}
-	if IdentityOff() {
-		return e, scope, h.unverified(x.Provider)
+		return e, "", false, storeKey // a key in the Keychain is checked once the app has handed it over (hiddenManualKey)
 	}
 	e.SubscriptionRef, hidden = h.account(nativeKeyBasis(x, scope), key)
-	return e, scope, hidden
+	return e, scope, hidden, storeKey
 }
 
 // hiddenManualKey is the check of a pasted key that the app keeps in the Keychain. Only the key names

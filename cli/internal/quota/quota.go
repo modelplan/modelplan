@@ -262,7 +262,8 @@ func creditsFrom(has, unlimited bool, balance json.RawMessage, at time.Time) *Cr
 
 // Account groups the windows one subscription reports; Claude Code and Codex are separate accounts.
 type Account struct {
-	ResetCards *rows.ResetCards `json:"-"`
+	ResetReadings []ResetReading   `json:"-"`
+	ResetCards    *rows.ResetCards `json:"-"`
 	// ReportedModels (D98): model ids the tool itself lists for this account (Codex model/list), native ids as
 	// the harness names them. Internal: it reaches the cockpit wire mapped to published ids, not this JSON.
 	ReportedModels   []string  `json:"-"`
@@ -376,6 +377,7 @@ func (a *Account) InPool(w *Window) bool {
 }
 
 type SourceStatus struct {
+	kiroExit  *rows.KiroExit
 	ErrorCode string `json:"errorCode,omitempty"`
 	Beta      bool   `json:"beta,omitempty"`
 	Source    string `json:"source"`
@@ -568,6 +570,7 @@ func expiredQuotaWindows(windows []Window, observedAt, now time.Time, pool strin
 }
 
 type displayReading struct {
+	plan       string
 	windows    []Window
 	lastGoodAt time.Time
 	stale      bool
@@ -585,6 +588,7 @@ type displayReading struct {
 }
 
 type displayAttempt struct {
+	plan       string
 	ok         bool
 	code       string
 	windows    []Window // A balance-only answer supplies no windows.
@@ -634,6 +638,11 @@ func decideDisplay(previous displayReading, attempt displayAttempt, now time.Tim
 	}
 	if attempt.sessions != nil {
 		return decideSessionReport(previous, attempt, now)
+	}
+	// A partial answer can fill gaps only within the same known plan.
+	if attempt.ok && !attempt.observedAt.Before(previous.lastGoodAt) &&
+		previous.plan != "" && attempt.plan != "" && previous.plan != attempt.plan {
+		previous = displayReading{}
 	}
 	current := displayReading{lastGoodAt: previous.lastGoodAt, reason: attempt.code}
 	for _, window := range previous.windows {

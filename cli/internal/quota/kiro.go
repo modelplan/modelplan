@@ -7,6 +7,7 @@ import (
 	"errors"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/readers/contract"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"io"
 	"math"
@@ -68,6 +69,25 @@ var kiroBin = func() string {
 	return toolcli.Find(home, "kiro-cli")
 }
 
+// The native cache keeps the closed code and a bounded detail in its existing
+// error slot. Decode only the two known steps and a canonical byte, never text.
+func (e codexbarEntry) kiroExit(provider string) *rows.KiroExit {
+	if provider != (kiroAdapter{}).Vendor() || e.Status != "error" || e.ErrorCode != "closed" {
+		return nil
+	}
+	detail, ok := strings.CutPrefix(e.Error, "closed:")
+	step, number, found := strings.Cut(detail, ":")
+	code, err := strconv.ParseUint(number, 10, 8)
+	if !ok || !found || err != nil || strconv.FormatUint(code, 10) != number {
+		return nil
+	}
+	exit := &rows.KiroExit{ExitCode: uint8(code), Step: step}
+	if !exit.Valid() {
+		return nil
+	}
+	return exit
+}
+
 func fetchKiro(ctx context.Context, _ *http.Client, _, _ string, now time.Time) codexbarEntry {
 	e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
 	adapter := kiroAdapter{}
@@ -125,7 +145,7 @@ func askKiroWith(ctx context.Context, bin string, args []string) (raw json.RawMe
 	return raw, initialized, err
 }
 
-func askKiroOnce(ctx context.Context, bin string, args []string, initialized *bool) (json.RawMessage, error) {
+func askKiroOnce(ctx context.Context, bin string, args []string, initialized *bool) (raw json.RawMessage, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*kiroTimeout)
 	defer cancel()
 	cmd, err := toolcli.CommandContext(ctx, bin, args...)
@@ -147,13 +167,14 @@ func askKiroOnce(ctx context.Context, bin string, args []string, initialized *bo
 	if err != nil {
 		return nil, err
 	}
-	if err := toolcli.Start(cmd); err != nil {
+	stop, err := startRuntime(ctx, cmd, in, out)
+	if err != nil {
+		_ = stderrPipe.Close()
 		if ctx.Err() != nil {
 			return nil, codeError(transportErrorCode(ctx.Err()), "Kiro read canceled")
 		}
 		return nil, codeError("runtime_missing", "kiro-cli did not start")
 	}
-	markReadingDispatched(ctx)
 	go func() { _, _ = io.Copy(stderr, stderrPipe); close(stderrDone) }()
 	// closedError names a rejected --agent-engine flag when the CLI printed that before it went away. The CLI's
 	// stderr drains on its own goroutine, so give it a moment to finish instead of racing the closed pipe.
@@ -175,11 +196,34 @@ func askKiroOnce(ctx context.Context, bin string, args []string, initialized *bo
 		return codeError("closed", "kiro-cli closed")
 	}
 	// Stop the whole process group, not only kiro-cli: nothing it started outlives the read.
-	defer func() { _ = in.Close(); _ = toolcli.Finish(cmd) }()
+	defer func() {
+		stop()
+		_ = in.Close()
+		if err == nil || errorCode(err) != "closed" {
+			_ = toolcli.Finish(cmd)
+			return
+		}
+		// EOF and a broken pipe can precede the exit. A signal (including our
+		// cleanup) has no exit status and must not masquerade as a CLI failure.
+		toolcli.FinishAfterExit(cmd, 250*time.Millisecond)
+		if ctx.Err() != nil {
+			err = codeError("timeout", "timed out")
+			return
+		}
+		if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() < 0 || cmd.ProcessState.ExitCode() > 255 {
+			return
+		}
+		step := "initialize"
+		if *initialized {
+			step = "getUsage"
+		}
+		err = codeError("closed", "closed:"+step+":"+strconv.Itoa(cmd.ProcessState.ExitCode()))
+	}()
 	// A write to a CLI that already closed its stdin (or exited) is the closed state, not an uncoded failure.
+	writer := runtimeWriter{ctx, in}
 	send := func(v any) error {
 		b, _ := json.Marshal(v)
-		if _, err := in.Write(append(b, '\n')); err != nil {
+		if _, err := writer.Write(append(b, '\n')); err != nil {
 			if ctx.Err() != nil {
 				return codeError("timeout", "timed out")
 			}
