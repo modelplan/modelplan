@@ -452,40 +452,35 @@ actor S4RowsClient: EngineClient {
         let originalProjection=captured["projection"] as! [String:Any]
         let originalRow=(originalProjection["rows"] as! [[String:Any]])[0]
         let originalAccount=(originalRow["accounts"] as! [[String:Any]])[0]
-        // macrev2-1289-4 (round 4), the shared rule (desktop/tests/shared/direct-reset-restart.json): only a window longer
-        // than 5 h whose cycle began within 60 s of the confirmation proves the reset. A 5-hour cycle restarting around the
-        // confirmation while the weekly cycle began a day earlier keeps the notice; then the weekly cycle restarts.
+        // #3494: only the engine says whether the reset has reached an account. A weekly period that started at the
+        // confirmation, without an arrival from the engine, leaves the notice where it was.
         let template=(originalAccount["windows"] as! [[String:Any]])[0]
-        func window(_ id:String,_ role:String,duration:Int,cycleStart:TimeInterval) -> [String:Any] {
-            var w=template;w.removeValue(forKey:"modelScope");w["id"]=id;w["role"]=role;w["current"]=true;w["durationSeconds"]=duration
-            w["observedAt"]=formatter.string(from:confirmationClock)
-            w["resetsAt"]=formatter.string(from:confirmationClock.addingTimeInterval(cycleStart+TimeInterval(duration)))
-            return w
-        }
-        func reading(weeklyCycleStart:TimeInterval) throws -> WireRowsSnapshot {
-            var eventRows=projection["rows"] as! [[String:Any]], eventAccounts=eventRows[0]["accounts"] as! [[String:Any]]
-            eventAccounts[0]["valueState"]="current"
-            eventAccounts[0]["windows"]=[window("five","session",duration:18000,cycleStart:-30),window("week","weekly",duration:604800,cycleStart:weeklyCycleStart)]
-            eventRows[0]["accounts"]=eventAccounts;projection["rows"]=eventRows;data["projection"]=projection
-            return try WireDecoder.decode(WireRowsSnapshot.self,from:JSONSerialization.data(withJSONObject:data))
-        }
-        try await synthetic.replaceRows(reading(weeklyCycleStart:-86400))
+        var week=template;week.removeValue(forKey:"modelScope");week["id"]="week";week["role"]="weekly";week["current"]=true
+        week["durationSeconds"]=604800;week["observedAt"]=formatter.string(from:confirmationClock)
+        week["resetsAt"]=formatter.string(from:confirmationClock.addingTimeInterval(604800))
+        var eventRows=projection["rows"] as! [[String:Any]], eventAccounts=eventRows[0]["accounts"] as! [[String:Any]]
+        eventAccounts[0]["valueState"]="current";eventAccounts[0]["windows"]=[week]
+        eventRows[0]["accounts"]=eventAccounts;projection["rows"]=eventRows;data["projection"]=projection
+        try await synthetic.replaceRows(WireDecoder.decode(WireRowsSnapshot.self,from:JSONSerialization.data(withJSONObject:data)))
         try await Task.sleep(for:.milliseconds(50))
-        guard let fiveHourOnly=entry.composition.resetSignals.first(where:{$0.id == matching.id}) else { throw Failure(description:"member missing after the 5-hour restart") }
-        try require(fiveHourOnly.reset?.status == .confirmed && DockNoticeProjection.selected(for:fiveHourOnly,at:confirmationClock) != nil,"a 5-hour cycle restarting never clears the confirmed notice")
-        let restarted=try reading(weeklyCycleStart:0)
-        try await synthetic.replaceRows(restarted)
-        // DOCK-3.7-03 / C19 (D474, macrev2-1289-4): once the current reading shows the window restarted after the
-        // confirmation, the confirmed direct reset is no longer news on any surface: the signal carries no reset (so no
-        // dot, menu notice or card block), where D166 kept the event and only flagged the restart. Wait for that reading.
-        func restartedMember() -> DockSubscriptionSignal? { entry.composition.resetSignals.first(where:{$0.id == matching.id}) }
-        func cleared() -> Bool { restartedMember()?.reset == nil && entry.noticeIndicator.notice == nil && entry.composition.menuPresentation.title.isEmpty }
+        guard let unanswered=entry.composition.resetSignals.first(where:{$0.id == matching.id}) else { throw Failure(description:"member missing before the arrival") }
+        try require(unanswered.reset?.status == .confirmed && DockNoticeProjection.selected(for:unanswered,at:confirmationClock) != nil,"a new period alone must not clear the confirmed notice")
+        // The engine's answer for this account: the dot and the menu notice clear, the card says since when.
+        var arrivedEvent=events[0]
+        arrivedEvent["arrivals"]=[["subscriptionRef":matching.id,"state":"arrived","arrivedAt":formatter.string(from:confirmationClock)]]
+        projection["resetEvents"]=[superseded,arrivedEvent];data["projection"]=projection
+        try await synthetic.replaceRows(WireDecoder.decode(WireRowsSnapshot.self,from:JSONSerialization.data(withJSONObject:data)))
+        func arrivedMember() -> DockSubscriptionSignal? { entry.composition.resetSignals.first(where:{$0.id == matching.id}) }
+        func cleared() -> Bool { arrivedMember()?.reset == nil && entry.noticeIndicator.notice == nil && entry.composition.menuPresentation.title.isEmpty }
         for _ in 0..<100 where !cleared() { try await Task.sleep(for:.milliseconds(10)) }
-        guard let restartedSignal=restartedMember() else { throw Failure(description:"restarted member missing") }
-        try require(restartedSignal.reset == nil && DockNoticeProjection.selected(for:restartedSignal,at:confirmationClock) == nil,"a current reading restarted after confirmation must clear the confirmed notice")
-        try require(entry.noticeIndicator.notice == nil && entry.composition.menuPresentation.title.isEmpty,"the restarted reading must leave no menu-bar notice")
-        let restartedCard=try entry.composition.dock.cardContent(for:matching.id)
-        try require(restartedCard?.rows.contains(where:{$0.id.hasPrefix("reset-event:"+decoded[0].id)}) != true,"the card news block must clear with the dot")
+        guard let arrivedSignal=arrivedMember() else { throw Failure(description:"arrived member missing") }
+        try require(arrivedSignal.reset == nil && DockNoticeProjection.selected(for:arrivedSignal,at:confirmationClock) == nil,"an arrived reset must clear the confirmed notice")
+        try require(entry.noticeIndicator.notice == nil && entry.composition.menuPresentation.title.isEmpty,"an arrived reset must leave no menu-bar notice")
+        let arrivedCard=try entry.composition.dock.cardContent(for:matching.id)
+        let arrivedRow=arrivedCard?.rows.first(where:{$0.id.hasPrefix("reset-event:"+decoded[0].id)})
+        try require(arrivedRow?.value.hasPrefix("Reset on this account since ") == true,"the card must say that the reset arrived on this account: \(arrivedRow?.value ?? "no row")")
+        try require(deliveries.count == 1,"an arrival after the confirmation notice must not notify again")
+        projection["resetEvents"]=[superseded,events[0]];data["projection"]=projection
         events[0].removeValue(forKey:"confirms");projection["resetEvents"]=events;data["projection"]=projection
         let unlinked=try WireDecoder.decode(WireRowsSnapshot.self,from:JSONSerialization.data(withJSONObject:data))
         try await synthetic.replaceRows(unlinked)

@@ -1,0 +1,1 @@
+The app now reads the engine's answer on whether an official Codex reset has reached an account: the card says since when, without waiting for a public confirmation, and each account is notified once per reset.

@@ -183,74 +183,6 @@ final class D166ResetCreditTests: XCTestCase {
         XCTAssertEqual(EngineResetEventWording(english: true, calendar: shanghai).title(event, now: confirmed), "Confirmation received 18:20")
     }
 
-    /// macrev2-862-3: a routine refresh of a window that began before the confirmation is not a restart;
-    /// only a current window that began after it is. Reset credits never claim one.
-    /// macrev2-1289-4 (round 4): the evidence is a window longer than 5 h (here the weekly one); a 5-hour window restarts on
-    /// its own schedule and never proves a reset. The cases moved from 5-hour to weekly windows with the same intent.
-    func testRestartedReadingNeedsAWindowThatBeganAfterTheConfirmation() throws {
-        let confirmed = at("2026-11-12T10:00:00Z"), now = confirmed.addingTimeInterval(180), week: Int64 = 604800
-        let direct = EngineResetEvent(id: "e", rowID: "codex", provider: "openai", status: "confirmed", publishedAt: confirmed.addingTimeInterval(-3600),
-            expiresAt: confirmed.addingTimeInterval(86400), planIDs: nil, confirms: "e", kind: "direct_reset", confirmedAt: confirmed, confirmedAtBasis: "published")
-        let credit = EngineResetEvent(id: "e", rowID: "codex", provider: "openai", status: "confirmed", publishedAt: confirmed.addingTimeInterval(-3600),
-            expiresAt: confirmed.addingTimeInterval(86400), planIDs: nil, confirms: "e", kind: "reset_credit", confirmedAt: confirmed, confirmedAtBasis: "published")
-        // 10:01 refresh of the weekly window that began a day earlier: unchanged quota, no claim.
-        let routine = try currentAccount(observed: confirmed.addingTimeInterval(60), resets: confirmed.addingTimeInterval(TimeInterval(week) - 86400), duration: week)
-        XCTAssertFalse(direct.restartedReading(in: routine, at: now), "a routine refresh is not a restart")
-        // A weekly window that began at 10:01, read at 10:02: a restart.
-        let restarted = try currentAccount(observed: confirmed.addingTimeInterval(120), resets: confirmed.addingTimeInterval(60 + TimeInterval(week)), duration: week)
-        XCTAssertTrue(direct.restartedReading(in: restarted, at: now))
-        XCTAssertFalse(credit.restartedReading(in: restarted, at: now), "banked resets wait for the user to redeem them")
-        // A 5-hour window that began at 10:01 is its own schedule, not evidence.
-        let fiveHour = try currentAccount(observed: confirmed.addingTimeInterval(120), resets: confirmed.addingTimeInterval(60 + 18000))
-        XCTAssertFalse(direct.restartedReading(in: fiveHour, at: now), "a 5-hour restart never proves a reset")
-        // The cycle start may precede the confirmation by clock skew only (60 s, the cockpit's NEWS_RESTART_SKEW_MS);
-        // a cycle that began minutes earlier is the previous one.
-        for (start, expected) in [(-30.0, true), (-EngineResetEvent.restartSkew, true), (-EngineResetEvent.restartSkew - 1, false), (-240, false)] {
-            let skewed = try currentAccount(observed: confirmed.addingTimeInterval(120), resets: confirmed.addingTimeInterval(start + TimeInterval(week)), duration: week)
-            XCTAssertEqual(direct.restartedReading(in: skewed, at: now), expected, "cycle start \(start) s from the confirmation")
-        }
-        let zh = EngineResetEventWording(english: false, calendar: shanghai)
-        XCTAssertEqual(zh.notification(direct, rose: direct.restartedReading(in: routine, at: now)).body, "余量以本机读数为准。")
-    }
-
-    /// macrev2-1289-4 acceptance: the widget reads the same fixture as the cockpit (`news-clock.test.mjs`), so the same
-    /// readings give the same decision on both surfaces: the predicate and the widget's news choice (dot and card block).
-    @MainActor func testSharedRestartFixtureGivesTheCockpitDecision() throws {
-        struct Fixture: Decodable {
-            struct Window: Decodable { let durationSeconds: Int64; let cycleStartOffsetSeconds: Double }
-            struct Case: Decodable { let name: String; let kind: String; let windows: [Window]; let retired: Bool }
-            let confirmedAt: String, now: String, cases: [Case]
-        }
-        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../../../tests/shared/direct-reset-restart.json").standardizedFileURL
-        let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url))
-        let confirmed = at(fixture.confirmedAt), now = at(fixture.now), iso = ISO8601DateFormatter()
-        XCTAssertGreaterThanOrEqual(fixture.cases.count, 8)
-        for c in fixture.cases {
-            let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-                .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
-            let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
-            let projection = try XCTUnwrap(root["projection"] as? [String: Any])
-            var raw = try XCTUnwrap(((projection["rows"] as? [[String: Any]])?.first?["accounts"] as? [[String: Any]])?.first)
-            let template = try XCTUnwrap((raw["windows"] as? [[String: Any]])?.first)
-            raw["valueState"] = "current"
-            raw["windows"] = c.windows.enumerated().map { index, w -> [String: Any] in
-                var window = template
-                window.removeValue(forKey: "modelScope"); window["id"] = "w\(index)"; window["current"] = true
-                window["role"] = w.durationSeconds <= 18000 ? "session" : "weekly"; window["durationSeconds"] = w.durationSeconds
-                window["observedAt"] = iso.string(from: now)
-                window["resetsAt"] = iso.string(from: confirmed.addingTimeInterval(w.cycleStartOffsetSeconds + TimeInterval(w.durationSeconds)))
-                return window
-            }
-            let account = try WireDecoder.decode(RowsAccount.self, from: JSONSerialization.data(withJSONObject: raw))
-            let e = event("shared", kind: c.kind, confirmed: confirmed)
-            if c.kind == "direct_reset" { XCTAssertEqual(e.restartedReading(in: account, at: now), c.retired, c.name) }
-            else { XCTAssertFalse(e.restartedReading(in: account, at: now), c.name) }
-            let shown = EngineDockContentProvider.newsEvent([e], account: account, clock: DockNewsClockStore(), at: now)
-            XCTAssertEqual(shown == nil, c.retired, "widget news: " + c.name)
-        }
-    }
-
     private func currentAccount(observed: Date, resets: Date, duration: Int64 = 18000) throws -> RowsAccount {
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
@@ -264,51 +196,53 @@ final class D166ResetCreditTests: XCTestCase {
         raw["valueState"] = "current"; raw["windows"] = [window]
         return try WireDecoder.decode(RowsAccount.self, from: JSONSerialization.data(withJSONObject: raw))
     }
-    private func event(_ id: String, kind: String, confirmed: Date) -> EngineResetEvent {
+    private func event(_ id: String, kind: String, confirmed: Date, arrivals: [String: EngineResetArrival] = [:]) -> EngineResetEvent {
         EngineResetEvent(id: id, rowID: "codex", provider: "openai", status: "confirmed", publishedAt: confirmed.addingTimeInterval(-60),
-            expiresAt: confirmed.addingTimeInterval(86400), planIDs: nil, confirms: id, kind: kind, confirmedAt: confirmed, confirmedAtBasis: "published")
+            expiresAt: confirmed.addingTimeInterval(86400), planIDs: nil, confirms: id, kind: kind, confirmedAt: confirmed, confirmedAtBasis: "published",
+            arrivals: arrivals)
     }
 
-    /// macrev2-1289-4 (DOCK-3.7-03, C19): once the window reading restarts, a confirmed direct reset is no longer news on the
-    /// widget (dot and card block both come from this one choice), as in the cockpit; a banked reset stays news.
-    @MainActor func testARestartedReadingRetiresDirectResetNewsButNotBankedNews() throws {
+    /// #3494: once the engine says the reset has reached this account, a direct reset has no dot left; a banked reset has
+    /// no arrival, so it stays news whatever an answer under its identity says.
+    @MainActor func testAnArrivedResetRetiresDirectResetNewsButNotBankedNews() throws {
         let confirmed = at("2026-11-12T10:00:00Z"), now = confirmed.addingTimeInterval(180)
-        // macrev2-1289-4 (round 4): weekly windows; only a window longer than 5 h proves the reset.
-        let week: Int64 = 604800
-        let routine = try currentAccount(observed: confirmed.addingTimeInterval(60), resets: confirmed.addingTimeInterval(TimeInterval(week) - 86400), duration: week)
-        let restarted = try currentAccount(observed: confirmed.addingTimeInterval(120), resets: confirmed.addingTimeInterval(60 + TimeInterval(week)), duration: week)
+        let account = try currentAccount(observed: confirmed.addingTimeInterval(60), resets: confirmed.addingTimeInterval(86400))
+        let ref = try XCTUnwrap(account.subscriptionRef)
+        let arrived = [ref: EngineResetArrival.arrived(since: confirmed.addingTimeInterval(-60))]
         let clock = DockNewsClockStore()
-        let direct = event("direct", kind: "direct_reset", confirmed: confirmed), banked = event("banked", kind: "reset_credit", confirmed: confirmed)
-        XCTAssertEqual(EngineDockContentProvider.newsEvent([direct], account: routine, clock: clock, at: now)?.id, "direct")
-        XCTAssertNil(EngineDockContentProvider.newsEvent([direct], account: restarted, clock: clock, at: now), "restarted: the direct reset is not news")
-        XCTAssertEqual(EngineDockContentProvider.newsEvent([banked], account: restarted, clock: clock, at: now)?.id, "banked",
-                       "a banked reset never waits for or clears with a window restart")
+        for answer in [EngineResetArrival.notArrived, .cannotTell] {
+            let unanswered = event("direct", kind: "direct_reset", confirmed: confirmed, arrivals: [ref: answer])
+            XCTAssertEqual(EngineDockContentProvider.newsEvent([unanswered], account: account, clock: clock, at: now)?.id, "direct")
+        }
+        let direct = event("direct", kind: "direct_reset", confirmed: confirmed, arrivals: arrived)
+        let banked = event("banked", kind: "reset_credit", confirmed: confirmed, arrivals: arrived)
+        XCTAssertNil(EngineDockContentProvider.newsEvent([direct], account: account, clock: clock, at: now), "arrived: no dot")
+        XCTAssertEqual(banked.arrival(for: account), .cannotTell, "a banked reset has no arrival")
+        XCTAssertEqual(EngineDockContentProvider.newsEvent([banked], account: account, clock: clock, at: now)?.id, "banked")
     }
 
     /// Reset lifecycle: the dot goes out with the news clock, the card keeps saying the message until the record settles,
-    /// the same on a second Mac that never saw the dot.
-    @MainActor func testCardKeepsTheMessageAfterTheDotAndSettlesOnTheLocalReadingOrCap() throws {
-        let confirmed = at("2026-11-12T10:00:00Z"), week: Int64 = 604800
-        let routine = try currentAccount(observed: confirmed.addingTimeInterval(60), resets: confirmed.addingTimeInterval(TimeInterval(week) - 86400), duration: week)
-        let restarted = try currentAccount(observed: confirmed.addingTimeInterval(120), resets: confirmed.addingTimeInterval(60 + TimeInterval(week)), duration: week)
-        let direct = event("direct", kind: "direct_reset", confirmed: confirmed)
-        let clock = DockNewsClockStore(), now = confirmed.addingTimeInterval(180)
-        clock.look([DockNewsClock.key(eventID: "direct", status: "confirmed")], at: now)
-        let later = now.addingTimeInterval(DockNewsClock.lookGrace)
-        XCTAssertNil(EngineDockContentProvider.newsEvent([direct], account: routine, clock: clock, at: later), "the dot is out 30 min after the look")
-        XCTAssertEqual(EngineDockContentProvider.cardEvent([direct], account: routine, at: later)?.id, "direct", "the card still says it")
-        XCTAssertNil(EngineDockContentProvider.cardEvent([direct], account: restarted, at: later), "the local reading caught up: the block is gone")
+    /// the same on a second Mac that never saw the dot. #3494: an arrival stays on the card too, and gives way only to an
+    /// announcement that is still ahead.
+    @MainActor func testCardKeepsTheArrivalAndGivesWayToAResetStillAhead() throws {
+        let confirmed = at("2026-11-12T10:00:00Z")
+        let account = try currentAccount(observed: confirmed.addingTimeInterval(60), resets: confirmed.addingTimeInterval(86400))
+        let ref = try XCTUnwrap(account.subscriptionRef)
+        let direct = event("direct", kind: "direct_reset", confirmed: confirmed, arrivals: [ref: .arrived(since: confirmed)])
+        let later = confirmed.addingTimeInterval(180)
+        XCTAssertEqual(EngineDockContentProvider.cardEvent([direct], account: account, at: later)?.id, "direct", "the card says it arrived")
+        let ahead = EngineResetEvent(id: "ahead", rowID: "codex", provider: "openai", status: "announced", publishedAt: confirmed.addingTimeInterval(-3600),
+            expiresAt: confirmed.addingTimeInterval(86400), planIDs: nil, confirms: nil, arrivals: [ref: .notArrived])
+        XCTAssertEqual(EngineDockContentProvider.cardEvent([direct, ahead], account: account, at: later)?.id, "ahead", "a second reset stays ahead")
         // An announcement whose window has passed is awaiting confirmation for 24 h, then the record retires.
         let through = confirmed.addingTimeInterval(3600)
         let announced = EngineResetEvent(id: "a", rowID: "codex", provider: "openai", status: "announced", publishedAt: confirmed.addingTimeInterval(-3600),
             expiresAt: confirmed.addingTimeInterval(30 * 86400), planIDs: nil, confirms: nil, scheduledFrom: through, scheduledThrough: through, schedulePrecision: "deadline")
-        XCTAssertEqual(EngineDockContentProvider.cardEvent([announced], account: routine, at: through.addingTimeInterval(23 * 3600))?.id, "a")
-        XCTAssertNil(EngineDockContentProvider.cardEvent([announced], account: routine, at: through.addingTimeInterval(24 * 3600)))
-        // An announcement a confirmation names gives way to it; a banked confirmation stays until it expires.
-        let credit = event("credit", kind: "reset_credit", confirmed: confirmed)
-        XCTAssertEqual(EngineDockContentProvider.cardEvent([credit], account: restarted, at: later)?.id, "credit")
-        // Second Mac: a clock with no entry for this event and a confirmed event first seen late still shows the card.
-        XCTAssertEqual(EngineDockContentProvider.cardEvent([direct], account: routine, at: confirmed.addingTimeInterval(20 * 3600))?.id, "direct")
+        XCTAssertEqual(EngineDockContentProvider.cardEvent([announced], account: account, at: through.addingTimeInterval(23 * 3600))?.id, "a")
+        XCTAssertNil(EngineDockContentProvider.cardEvent([announced], account: account, at: through.addingTimeInterval(24 * 3600)))
+        // A second Mac: a clock with no entry for a confirmed event first seen late still shows the card.
+        let unanswered = event("late", kind: "direct_reset", confirmed: confirmed)
+        XCTAssertEqual(EngineDockContentProvider.cardEvent([unanswered], account: account, at: confirmed.addingTimeInterval(20 * 3600))?.id, "late")
     }
 
     /// macrev2-1586: late banked confirmation is unverified; a forecast ahead lives in Next only; the cap never outlives expiry.

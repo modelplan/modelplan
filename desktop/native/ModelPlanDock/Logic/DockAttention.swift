@@ -26,9 +26,6 @@ public struct DockResetSignal: Sendable {
     public var expiresAt: Date?
     /// Overrides the wall-clock dot lifetime (PR 2: presence-counted); still capped by `confirmedDotHardCap`.
     public var confirmedDotUntil: Date?
-    /// A restarted local reading clears a direct limit reset's dot. A banked reset (`.resetCredit`) never restarts a
-    /// window: it only adds to the reserve, so a reading is never evidence for it (D466, DOCK-3.7-03).
-    public var restartedReading = false
     /// D466 / DOCK-3.7-05: false once the shared news clock (`DockNewsClock`) retired this event: 30 minutes after a
     /// look, 3 present hours, or 24 hours. The provider sets it from the clock on every refresh.
     public var newsLive = true
@@ -36,8 +33,6 @@ public struct DockResetSignal: Sendable {
     public var newsID: String?
     /// The news-clock key of this event and status.
     public var newsKey: String { DockNewsClock.key(eventID: newsID ?? id, status: status == .confirmed ? "confirmed" : "announced") }
-    /// Whether a restarted reading retires the dot: only for a direct reset.
-    public var readingRetiresDot: Bool { kind == .directReset && restartedReading }
     /// The last moment the confirmed dot may show, or nil without a confirmation time.
     public var confirmedDotEnd: Date? {
         guard let at = confirmedAt else { return nil }
@@ -115,7 +110,7 @@ public enum DockNoticeProjection {
                 let observed = reset.announcedAt.map { $0 <= now } ?? (reset.scheduledThrough != nil)
                 if observed, let until, until > now { append(.resetAnnounced, [reset.id], DockNotice.resetAnnouncedTone, .hollow, banked: reset.kind == .resetCredit) }
             case .confirmed:
-                if !reset.readingRetiresDot, let at = reset.confirmedAt, at <= now, let end = reset.confirmedDotEnd, now < end {
+                if let at = reset.confirmedAt, at <= now, let end = reset.confirmedDotEnd, now < end {
                     append(.resetConfirmed, [reset.id], DockNotice.resetConfirmedTone)
                 }
             }
