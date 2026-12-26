@@ -77,8 +77,8 @@ func TestSpentTodayIsTheCockpitsFigureOfTheMeteredAccounts(t *testing.T) {
 	account := func(ref string, kind rows.AccountKind) rows.Row {
 		return rows.Row{Accounts: []rows.Account{{Kind: kind, SubscriptionRef: &ref}}}
 	}
-	spent := func(v appserver.View) (map[string]float64, error) {
-		return cockpit.spentToday(context.Background(), v, cockpitHistoryNow())
+	spent := func(v appserver.View) (map[string]float64, map[string]float64, error) {
+		return cockpit.surfaceSpend(context.Background(), v, cockpitHistoryNow())
 	}
 	view.Projection.Rows = []rows.Row{account(claude, rows.AccountKindAPI), account(codex, rows.AccountKindAPI)}
 	history, err := cockpit.cockpitHistory(context.Background(), view, admission, map[string][]wire.CockpitAccount{codex: {}, claude: {}})
@@ -86,12 +86,19 @@ func TestSpentTodayIsTheCockpitsFigureOfTheMeteredAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := 0.0
+	weekWant := map[string]float64{}
 	for _, bucket := range history.Cost.Daily {
+		if bucket.At >= "2026-10-29" && bucket.At <= "2026-11-04" && bucket.PricedTokens > 0 {
+			weekWant[bucket.Source] += bucket.EstimatedUsd
+		}
 		if bucket.At == "2026-11-04" && bucket.Source == "codex" {
 			want = bucket.EstimatedUsd
 		}
 	}
-	got, err := spent(view)
+	got, week, err := spent(view)
+	if len(week) != 2 || week[codex] != weekWant["codex"] || week[claude] != weekWant["claude-code"] || week[claude] <= 0 {
+		t.Fatalf("seven days %v, want %v", week, weekWant)
+	}
 	if err != nil || want <= 0 || len(got) != 1 || got[codex] != want {
 		t.Fatalf("spent today = %v, %v; the cockpit says %v", got, err, want)
 	}
@@ -104,13 +111,13 @@ func TestSpentTodayIsTheCockpitsFigureOfTheMeteredAccounts(t *testing.T) {
 	} {
 		changed := view
 		change(&changed)
-		if got, err := spent(changed); err != nil || len(got) != 0 {
+		if got, week, err := spent(changed); err != nil || len(got) != 0 || (name != "the history scope is not granted" && len(week) != 0) || (name == "the history scope is not granted" && (len(week) != 1 || week[claude] != weekWant["claude-code"])) {
 			t.Errorf("%s: %v, %v", name, got, err)
 		}
 	}
 	revoked := view
 	revoked.Stamp.Generation++
-	if got, err := spent(revoked); err == nil || got != nil {
+	if got, week, err := spent(revoked); err == nil || got != nil || week != nil {
 		t.Errorf("another consent generation: %v, %v", got, err)
 	}
 }

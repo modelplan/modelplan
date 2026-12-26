@@ -101,6 +101,14 @@ func (b *builder) previewed(m member, now time.Time) member {
 func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 	row := b.base(m)
 	row.Plan = twin
+	if !m.reading {
+		row.Card = b.card(m)
+		row.Refill = m.account.WidgetRefill
+		row.Speech = b.speech(m, twin, row.Card)
+		if twin != (rows.Text{}) {
+			row.Spoken = plus(m.name, text("，", ", "), twin, text(strings.TrimPrefix(row.Spoken.ZH, m.name.ZH), strings.TrimPrefix(row.Spoken.EN, m.name.EN)))
+		}
+	}
 	caption := func(t rows.Text) { row.Label, row.LabelLong = t, t }
 	old := func(tile wire.SurfaceTile) wire.SurfaceRow {
 		caption(text("旧", "old"))
@@ -132,6 +140,10 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 		return row
 	}
 	row.SpokenPlain = b.spokenPlain(m)
+	if twin != (rows.Text{}) {
+		plain := *row.SpokenPlain
+		*row.SpokenPlain = plus(m.name, text("，", ", "), twin, text(strings.TrimPrefix(plain.ZH, m.name.ZH), strings.TrimPrefix(plain.EN, m.name.EN)))
+	}
 	if m.api() && (m.balance() || failed && balance) {
 		row.Tile, row.Value = wire.SurfaceTileAmount, same(money(*m.account.Credits, true))
 		if m.old() {
@@ -147,7 +159,7 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 			row.Tile, row.Value = wire.SurfaceTileAmount, paid
 			caption(text("今天", "today"))
 			row.Detail = row.Label
-			row.Spoken = plus(m.name, wordf("，按量付费，今天 %s", ", pay as you go, today %s", paid), runningWords(m))
+			row.Spoken = plus(m.name, wordf("，按量付费，今天 %s", ", pay as you go, today %s", row.Card.Today), runningWords(m))
 			said := plus(m.name, text("，按量付费", ", pay as you go"), runningWords(m))
 			row.SpokenPlain = &said
 			return row
@@ -226,11 +238,23 @@ func (b *builder) balanceKept(m member) bool {
 }
 
 // spentToday is what a pay-as-you-go account without a balance has used today.
-func (b *builder) spentToday(m member) (usd float64, ok bool) {
+func (b *builder) spend(m member, amounts map[string]float64) rows.Text {
+	usd, ok := b.spent(m, amounts)
+	if !ok {
+		return rows.Text{}
+	}
+	return same("$" + strings.TrimSuffix(strconv.FormatFloat(usd, 'f', 2, 64), ".00"))
+}
+
+func (b *builder) spentToday(m member) (float64, bool) {
+	return b.spent(m, b.in.SpentToday)
+}
+
+func (b *builder) spent(m member, amounts map[string]float64) (usd float64, ok bool) {
 	if !m.api() || m.account.SubscriptionRef == nil || m.old() {
 		return 0, false
 	}
-	usd, ok = b.in.SpentToday[*m.account.SubscriptionRef]
+	usd, ok = amounts[*m.account.SubscriptionRef]
 	return usd, ok && usd >= 0 && !math.IsInf(usd, 0)
 }
 
@@ -307,4 +331,108 @@ func twinWords(list []member, aliases []wire.SurfaceAlias) map[string]rows.Text 
 		}
 	}
 	return out
+}
+
+// card keeps the last successful read independently of the availability of the figures.
+func (b *builder) card(m member) *wire.SurfaceCard {
+	c := &wire.SurfaceCard{Name: m.name, Plan: planLine(m), Windows: []wire.SurfaceWindow{}, Reserve: b.reserve(m)}
+	c.LastOK, _ = b.lastOK(m)
+	if m.State == rows.QuotaStateFailed || m.keptAfterFailure() {
+		c.Cause = cause(m)
+		code, _ := failure(m)
+		switch code {
+		case rows.CodeLoginExpired, rows.CodeHTTP401:
+			c.NextStep = wordf("重新登录 %s 后再读", "Sign in to %s again", text(strings.TrimSuffix(m.row.Name.ZH, " CLI"), strings.TrimSuffix(m.row.Name.EN, " CLI")))
+		case rows.CodeFileUnreadable, rows.CodeFileLinked:
+			c.NextStep = text("系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan", "System Settings › Privacy & Security › Full Disk Access › ModelPlan")
+		default:
+			if rows.Describe(code).State == rows.StateNeedsKeychain {
+				c.NextStep = text("在订阅管理中查看该工具的钥匙串访问权限", "Review this tool’s Keychain access in Subscriptions.")
+			} else if rows.Describe(code).Class == rows.ClassUserMustAct && m.row.NextStep != nil {
+				c.NextStep = m.row.NextStep.Text
+			}
+		}
+	}
+	if m.api() && (m.balance() || m.State == rows.QuotaStateFailed && m.account.Credits != nil && m.account.Credits.Balance != nil && b.balanceKept(m)) {
+		c.Balance = same(money(*m.account.Credits, false))
+	} else if m.api() && m.left == nil {
+		c.Today, c.SevenDays = b.spend(m, b.in.SpentToday), b.spend(m, b.in.SpentSevenDays)
+	}
+	if m.left != nil {
+		for _, w := range b.listed(m) {
+			line := b.windowRow(m, w)
+			if m.old() {
+				line.Detail, line.Pace, line.PaceBasis = rows.Text{}, rows.Text{}, rows.Text{}
+				line.Mark = wire.SurfaceMarkNone
+				line.Bar.Needle = nil
+			}
+			c.Windows = append(c.Windows, line)
+		}
+	}
+	for _, peak := range b.peaksOf(m) {
+		if peak.Status == "confirmed" && !peak.StartsAt.After(b.in.Now) && peak.EndsAt != nil && peak.EndsAt.After(b.in.Now) {
+			c.PeakUntil = peak.EndsAt
+			break
+		}
+	}
+	c.ResetEvent = b.confirmedReset([]member{m})
+	if _, next := b.nextAnnouncement([]member{m}); c.ResetEvent == (rows.Text{}) && !next.at.IsZero() {
+		when := b.announcedTime(next)
+		when.ZH = strings.TrimPrefix(when.ZH, "周")
+		c.ResetEvent = wordf("官宣 %s 重置（待确认）", "announced reset %s (unconfirmed)", when)
+	}
+	return c
+}
+
+func (b *builder) speech(m member, tag rows.Text, c *wire.SurfaceCard) *wire.SurfaceSpeech {
+	s := &wire.SurfaceSpeech{Name: m.name, Tag: tag, Running: runningWords(m), NextStep: c.NextStep}
+	if m.old() {
+		_, s.LastRead = b.readAt(m)
+		if c.Cause != (rows.Text{}) {
+			s.LastRead = joined(" · ", text("读不到", "can't read"), c.LastOK)
+		}
+	}
+	switch {
+	case m.left == nil && c.Cause != (rows.Text{}):
+		s.State = text("读不到额度", "quota can't be read")
+	case m.api():
+		s.State = text("按量付费", "pay as you go")
+		if c.Today != (rows.Text{}) {
+			s.Value = wordf("今天 %s", "today %s", c.Today)
+		}
+		if c.Balance != (rows.Text{}) {
+			s.Value = wordf("余额 %s", "balance %s", c.Balance)
+		}
+	case m.left == nil:
+		s.State = text("还没有读数", "no reading yet")
+	default:
+		_, s.Window = m.words(*m.window)
+		switch {
+		case m.displayUsedUp() && !m.old():
+			s.State = text("用完", "used up")
+			s.Timing = b.back(m.returnsAt)
+		case m.overage() && !m.old():
+			s.State = text("超额", "Overage")
+			s.Timing = b.back(m.window.ResetsAt)
+		default:
+			value, unit := b.number(m.window)
+			s.Value = plus(value, unit)
+			s.State = text("剩", "left")
+			if b.in.Params.Basis == wire.SurfaceBasisUsed {
+				s.State = text("已用", "used")
+			}
+			if m.risk() {
+				s.Timing = wordf("预计 %s后用完", "runs out in %s", b.span(m.runsOutAt))
+			} else if !m.old() {
+				s.Timing = b.after(m.window.ResetsAt)
+				if m.window.ResetsAt != nil && m.window.ResetsAt.After(b.in.Now) {
+					s.Timing = wordf("%s后重置", "resets in %s", b.span(m.window.ResetsAt))
+				}
+				if m.window.OneTime {
+					s.Timing = b.expires(m.window.ExpiresAt)
+				}
+			}
+		}
+	}
+	return s
 }

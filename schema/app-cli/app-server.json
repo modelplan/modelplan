@@ -7831,6 +7831,10 @@
         },
         "title": {
           "$ref": "#/$defs/Text"
+        },
+        "unread": {
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -7903,6 +7907,64 @@
       },
       "required": [
         "lit"
+      ],
+      "type": "object"
+    },
+    "SurfaceCard": {
+      "additionalProperties": false,
+      "properties": {
+        "balance": {
+          "$ref": "#/$defs/Text"
+        },
+        "cause": {
+          "$ref": "#/$defs/Text"
+        },
+        "lastOk": {
+          "$ref": "#/$defs/Text"
+        },
+        "name": {
+          "$ref": "#/$defs/Text"
+        },
+        "nextStep": {
+          "$ref": "#/$defs/Text"
+        },
+        "peakUntil": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "plan": {
+          "$ref": "#/$defs/Text"
+        },
+        "reserve": {
+          "$ref": "#/$defs/SurfaceReserve"
+        },
+        "resetEvent": {
+          "$ref": "#/$defs/Text"
+        },
+        "sevenDays": {
+          "$ref": "#/$defs/Text"
+        },
+        "today": {
+          "$ref": "#/$defs/Text"
+        },
+        "windows": {
+          "items": {
+            "$ref": "#/$defs/SurfaceWindow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "plan",
+        "windows",
+        "lastOk",
+        "cause",
+        "nextStep",
+        "today",
+        "sevenDays",
+        "balance",
+        "resetEvent"
       ],
       "type": "object"
     },
@@ -8070,6 +8132,9 @@
         "bar": {
           "$ref": "#/$defs/SurfaceBar"
         },
+        "card": {
+          "$ref": "#/$defs/SurfaceCard"
+        },
         "counted": {
           "$ref": "#/$defs/Text"
         },
@@ -8134,6 +8199,9 @@
         "plan": {
           "$ref": "#/$defs/Text"
         },
+        "refill": {
+          "$ref": "#/$defs/WidgetRefill"
+        },
         "reset": {
           "$ref": "#/$defs/Text"
         },
@@ -8146,6 +8214,9 @@
         },
         "short": {
           "$ref": "#/$defs/SurfaceCell"
+        },
+        "speech": {
+          "$ref": "#/$defs/SurfaceSpeech"
         },
         "spoken": {
           "$ref": "#/$defs/Text"
@@ -8225,6 +8296,50 @@
         "memberId",
         "plan",
         "windows"
+      ],
+      "type": "object"
+    },
+    "SurfaceSpeech": {
+      "additionalProperties": false,
+      "properties": {
+        "lastRead": {
+          "$ref": "#/$defs/Text"
+        },
+        "name": {
+          "$ref": "#/$defs/Text"
+        },
+        "nextStep": {
+          "$ref": "#/$defs/Text"
+        },
+        "running": {
+          "$ref": "#/$defs/Text"
+        },
+        "state": {
+          "$ref": "#/$defs/Text"
+        },
+        "tag": {
+          "$ref": "#/$defs/Text"
+        },
+        "timing": {
+          "$ref": "#/$defs/Text"
+        },
+        "value": {
+          "$ref": "#/$defs/Text"
+        },
+        "window": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "required": [
+        "name",
+        "tag",
+        "window",
+        "value",
+        "state",
+        "timing",
+        "running",
+        "lastRead",
+        "nextStep"
       ],
       "type": "object"
     },

@@ -13,6 +13,7 @@
 - 不能出现：none
 - 放不下时：Key 76 x 24 px: mark + word centred; 4 px gap in English (design), mark never dropped.
 - 出处：decision (D935)
+- 引擎场景：normal
 - 代码与设计不同处：Main writes 展开 / "Expand" (D908, superseded in wording by D935 of 2026-12-22); design v5 shows Full panel.
 
 ## 2. top-key-alerts
@@ -25,6 +26,7 @@
 - 不能出现：conclusion, strip
 - 放不下时：Four 20 px rows; subscription name 70 px, message ellipsis, time right-aligned.
 - 出处：design v5
+- 引擎场景：normal
 
 ## 3. rows-1
 
@@ -36,7 +38,7 @@
 - 不能出现：second column headings, usage rows
 - 放不下时：48 px rows, four fit; label 112 px, value at x 150, pace note x 246-330 (two lines in code).
 - 出处：design v5
-- 代码与设计不同处：Code shows windows only (up to four): no reserve row. Code writes "Every 7 days" style periods, and no single view after a failed read. The engine writes "Reserve {n}×" / "储备 {n} 次" for "Spare resets {n}×" / "可重置 {n} 次". [differs: engine]
+- 引擎场景：one
 
 ## 4. rows-2-4
 
@@ -48,6 +50,7 @@
 - 不能出现：usage column, paging
 - 放不下时：2-4 rows: name 112 px incl. arrow (x 30-142), plan 112 px under it; two 80 px cells at x 150 and 246. Name ends with an ellipsis; plan ellipsis; numbers and times never cut.
 - 出处：design v5
+- 引擎场景：calm
 
 ## 5. rows-5-8
 
@@ -59,7 +62,7 @@
 - 不能出现：plan line, paging, lanes beyond three
 - 放不下时：5+ rows: name 108 px (82 with a twin tag, tag ends at x 134); cells 80 px. The bar-end time goes first ("in"/"后" word, then the whole time), never the number.
 - 出处：design v5
-- 代码与设计不同处：Code adds the read time behind a kept row's name and shows run-out rounding and "7 days only" variants of the rest line that the design lacks. main writes "其余 {n} 个都够用到恢复" for "其余 {n} 个都够用到下次重置".
+- 引擎场景：calm_six
 
 ## 6. rows-9-plus
 
@@ -71,6 +74,7 @@
 - 不能出现：rows 8 and beyond, paging
 - 放不下时：One 10 px line x 30-330: "N more" (max 90 px) then names with ellipsis; names are cut first.
 - 出处：design v5
+- 引擎场景：nine
 
 ## 7. lanes-rest
 
@@ -82,7 +86,7 @@
 - 不能出现：individual lanes
 - 放不下时：One 10 px line, ~296 px, ellipsis at end.
 - 出处：design v5
-- 代码与设计不同处：Code also has "其余 N 个没有已知的提前用完 / No early run-out known for the other N" and "N 个都没有当前读数"-type lines. main writes "够用到恢复" for "够用到下次重置", and "还有 {n} 个这 7 天里有变化，看上面的行" for "另有 {n} 个在这 7 天内有变化，见上方各行".
+- 引擎场景：some_judged_six
 
 ## 8. monthly-column-only
 
@@ -94,6 +98,7 @@
 - 不能出现：5h and week columns, 7-day range
 - 放不下时：Header 40 px: title from x 30, column words at x 150 and 246; a column word is left out if the title reaches it; plan at right edge gives way to column words.
 - 出处：design v5
+- 引擎场景：months
 
 ## 9. second-column-mixed
 
@@ -105,6 +110,7 @@
 - 不能出现：the week of a subscription whose month is tighter
 - 放不下时：5+ rows: name 108 px (82 with a twin tag, tag ends at x 134); cells 80 px. The bar-end time goes first ("in"/"后" word, then the whole time), never the number.
 - 出处：design v5
+- 引擎场景：week_and_month
 - 代码与设计不同处：Code adds words for other windows (日 / 其他 / "{name} is tighter, not shown here").
 
 ## 10. monthly-mcp
@@ -117,6 +123,7 @@
 - 不能出现：MCP count
 - 放不下时：Nothing drawn.
 - 出处：design v5
+- 引擎场景：mcp
 
 ## 11. current
 
@@ -128,6 +135,7 @@
 - 不能出现：none
 - 放不下时：80 px cell, 10 px second line. Design has no fallback for 2-4 rows; code (fitGlance) takes a shorter form: words before the time drop first.
 - 出处：design v5
+- 引擎场景：normal
 
 ## 12. old
 
@@ -139,6 +147,7 @@
 - 不能出现：run-out warning, running lamp, lane pattern (announced mark and peak hatching stay)
 - 放不下时：2-4 rows: name 112 px incl. arrow (x 30-142), plan 112 px under it; two 80 px cells at x 150 and 246. Name ends with an ellipsis; plan ellipsis; numbers and times never cut.
 - 出处：design v5
+- 引擎场景：old
 - 代码与设计不同处：Code writes "{time} 读到 / read {time}" under a kept window.
 
 ## 13. kept-dense-old
@@ -151,6 +160,7 @@
 - 不能出现：bar-end time of the kept window
 - 放不下时：behind the name; the name gives way first, never the time
 - 出处：coordinator 2026-12-24 (D946)
+- 引擎场景：dense_old
 - 代码与设计不同处：Code shows the bare read time behind the name; design greys the figure with no time at all.
 
 ## 14. failed-reading-no-action
@@ -165,7 +175,7 @@
 - 不能出现："?" mark, run-out warning
 - 放不下时：2-4 rows: name 112 px incl. arrow (x 30-142), plan 112 px under it; two 80 px cells at x 150 and 246. Name ends with an ellipsis; plan ellipsis; numbers and times never cut.
 - 出处：design v5; coordinator 2026-12-24 (D946)
-- 代码与设计不同处：Design string is the v5 row short form; the quota table's "连不上服务 · 上次成功 09:20" is the full sentence (tooltip / spoken here). Design "?" rows for errors are overridden by D943. main writes "failed 09:20" / "读不到 · 09:20". [differs: engine]
+- 引擎场景：failed_kept
 
 ## 15. failed-reading-user-must-act
 
@@ -177,6 +187,7 @@
 - 不能出现：run-out warning, pace note
 - 放不下时：From x 150 to the glass edge (~180 px; design caps the cause at 160 px with an ellipsis); second line 10 px.
 - 出处：decision (owner 2026-12-24, quota table); coordinator 2026-12-24 (D946)
+- 引擎场景：unreadable
 - 代码与设计不同处：Design replaces the cells with "?" + cause + hint and shows no numbers. Code keeps grey numbers and shows the read status in the plan line.
 
 ## 16. failed-no-valid-reading-must-act
@@ -189,6 +200,7 @@
 - 不能出现：numbers, bars, times, lane values
 - 放不下时：From x 150 to the glass edge (~180 px; design caps the cause at 160 px with an ellipsis); second line 10 px.
 - 出处：decision (owner 2026-12-24, quota table); coordinator 2026-12-24 (D946)
+- 引擎场景：causes
 - 代码与设计不同处：Code writes "? 读不到 / ? Can't read" with no cause in the cells; lane says "读不到".
 
 ## 17. failed-cause-texts
@@ -201,6 +213,7 @@
 - 不能出现：hint line when no room
 - 放不下时：From x 150 to the glass edge (~180 px; design caps the cause at 160 px with an ellipsis); second line 10 px.
 - 出处：decision (owner 2026-12-24, quota table); D943 (#2990) for the causes with a row
+- 引擎场景：causes
 - 代码与设计不同处：The Glance page on main names no cause: it says "读不到" / "Can't read" for every failure, and a network or format failure with no valid reading still has a "?" row.
 
 ## 18. failed-without-last-reading
@@ -213,6 +226,7 @@
 - 不能出现：whole row and lane
 - 放不下时：Nothing drawn.
 - 出处：decision (D942, D943)
+- 引擎场景：never_read
 
 ## 19. failed-no-information-no-action
 
@@ -224,6 +238,7 @@
 - 不能出现：whole row and lane
 - 放不下时：Nothing drawn.
 - 出处：decision (D943)
+- 引擎场景：no_information
 
 ## 20. all-failed-kept
 
@@ -235,6 +250,7 @@
 - 不能出现：run-out and reset conclusions
 - 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
 - 出处：design v5
+- 引擎场景：all_kept
 
 ## 21. some-unreadable-rest-last
 
@@ -250,7 +266,7 @@
 - 不能出现：basis when no room
 - 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
 - 出处：design v5; coordinator 2026-12-24 (D946)
-- 代码与设计不同处：Code says "没有已知的提前用完 / No early run-out known" or "没有当前读数 / No current reading" when the engine made no judgement. The engine writes "读得到的 {n} 个都够用到恢复（按当前速度）".
+- 引擎场景：some_unread
 
 ## 22. conclusion-calm
 
@@ -262,7 +278,7 @@
 - 不能出现：subscription name
 - 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
 - 出处：design v5
-- 代码与设计不同处：Code adds named forms ("周、5时够用到恢复") for a single subscription and "{range}内没有已知变化"; Go says "7天内没有已知变化". main writes "够用到恢复" / "都够用到恢复" in Chinese.
+- 引擎场景：calm
 
 ## 23. conclusion-run-out
 
@@ -274,7 +290,7 @@
 - 不能出现：calm sentence
 - 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
 - 出处：design v5
-- 代码与设计不同处：main writes "五 15:30" for "周五 15:30": a one-character weekday. [differs: engine]
+- 引擎场景：friday_risk
 
 ## 24. used-up
 
@@ -286,7 +302,7 @@
 - 不能出现：percentage, run-out warning
 - 放不下时：80 px cell, 10 px second line. Design has no fallback for 2-4 rows; code (fitGlance) takes a shorter form: words before the time drop first.
 - 出处：design v5
-- 代码与设计不同处：The web dense cell writes "{t}后" alone. The web Glance writes "Resets in {t}" for "back in {t}", and "{名称} 四 12:42 恢复" with a one-character weekday, as does the engine. [differs: engine]
+- 引擎场景：thursday_return
 
 ## 25. used-up-unknown-return
 
@@ -298,7 +314,7 @@
 - 不能出现：countdown, time needle
 - 放不下时：80 px cell, 10 px second line. Design has no fallback for 2-4 rows; code (fitGlance) takes a shorter form: words before the time drop first.
 - 出处：design v5
-- 代码与设计不同处：Code writes "Time unknown"; Go "time unknown". In Chinese both write "时间未知" for "恢复时间未知". [differs: engine]
+- 引擎场景：used_up_unknown
 
 ## 26. everything-used-up
 
@@ -310,7 +326,7 @@
 - 不能出现：percentages
 - 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
 - 出处：design v5
-- 代码与设计不同处：Code says "现在都用不了 · 最早 {名称} {时间} 恢复 / None available · {name} back {time}" (English shorter form fixed on unmerged branch for #2932). Its {时间} has a one-character weekday ("四 12:42"), as does the engine's "{名称} 四 12:42 恢复". [differs: engine]
+- 引擎场景：thursday_return
 
 ## 27. everything-used-up-unknown
 
@@ -322,6 +338,7 @@
 - 不能出现：name, times
 - 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
 - 出处：coordinator 2026-12-24 (D946)
+- 引擎场景：all_used_up_unknown
 - 代码与设计不同处：Design has no such sentence (it would fall to the "lasts" sentence).
 
 ## 28. paid-use-api
@@ -334,7 +351,7 @@
 - 不能出现：bars, reset
 - 放不下时：2-4 rows: name 112 px incl. arrow (x 30-142), plan 112 px under it; two 80 px cells at x 150 and 246. Name ends with an ellipsis; plan ellipsis; numbers and times never cut.
 - 出处：design v5
-- 代码与设计不同处：Code has no spend history for these accounts (F05): wallet balance or an empty row.
+- 引擎场景：spent_today
 
 ## 29. paid-use-overage
 
@@ -348,6 +365,7 @@
 - 不能出现："用完"
 - 放不下时：80 px cell, 10 px second line. Design has no fallback for 2-4 rows; code (fitGlance) takes a shorter form: words before the time drop first.
 - 出处：decision (owner 2026-12-24, quota table); coordinator 2026-12-24 (D946)
+- 引擎场景：overage
 - 代码与设计不同处：Code cell writes "按量 {t}后 / PAYG in {t}".
 
 ## 30. prepaid-balance
@@ -362,6 +380,7 @@
 - 不能出现：bars, reset times, spend
 - 放不下时：Amount in the second column; label below (2-4 rows) or in the 5h column (5+, code). Long amounts drop cents, then go compact; never cut.
 - 出处：decision (owner 2026-12-24, quota table); coordinator 2026-12-24 (D946)
+- 引擎场景：eight
 - 代码与设计不同处：Go row says "余额 / Balance".
 
 ## 31. announced-reset
@@ -374,7 +393,7 @@
 - 不能出现：calm sentence
 - 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
 - 出处：design v5
-- 代码与设计不同处：On main the English line is cut and can drop the name (#2919); a compact form is on an unmerged branch. In Chinese main writes "官宣 五 20:42 重置（待确认）". [differs: engine]
+- 引擎场景：announced
 
 ## 32. confirmed-reset
 
@@ -386,6 +405,7 @@
 - 不能出现："unconfirmed"
 - 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
 - 出处：decision (owner 2026-12-24, quota table)
+- 引擎场景：confirmed_reset
 
 ## 33. strip
 
@@ -397,6 +417,7 @@
 - 不能出现：previous/next keys, preview plate, range switch
 - 放不下时：Lane label 68 px (ellipsis); lane x 104-330. A segment end time is left out when the segment is too short.
 - 出处：design v5
+- 引擎场景：normal
 
 ## 34. peak-known-one
 
@@ -408,6 +429,7 @@
 - 不能出现：legend with several subscriptions and on 30 days
 - 放不下时：Legend from x 112 at the bottom, ~218 px, one line.
 - 出处：design v5
+- 引擎场景：peak_one
 - 代码与设计不同处：Code builds the hours from published rules (also "各段时间不同 / hours differ").
 
 ## 35. peak-known-many
@@ -420,6 +442,7 @@
 - 不能出现：legend
 - 放不下时：Lane label 68 px (ellipsis); lane x 104-330. A segment end time is left out when the segment is too short.
 - 出处：design v5
+- 引擎场景：peak
 
 ## 36. peak-unavailable
 
@@ -431,6 +454,7 @@
 - 不能出现：hatching
 - 放不下时：Same legend slot.
 - 出处：decision (owner 2026-12-24, quota table); coordinator 2026-12-24 (D946)
+- 引擎场景：peak_unavailable
 - 代码与设计不同处：Code puts the words only in the lane tooltip / spoken label.
 
 ## 37. peak-tentative
@@ -443,6 +467,7 @@
 - 不能出现：none
 - 放不下时：Same legend slot.
 - 出处：decision (owner 2026-12-24, quota table)
+- 引擎场景：peak_tentative
 
 ## 38. long-name
 
@@ -454,6 +479,7 @@
 - 不能出现：end of name; arrow (code) before name text
 - 放不下时：2-4 rows: name 112 px incl. arrow (x 30-142), plan 112 px under it; two 80 px cells at x 150 and 246. Name ends with an ellipsis; plan ellipsis; numbers and times never cut.
 - 出处：design v5
+- 引擎场景：twins
 - 代码与设计不同处：Code gives the row arrow's room to the text first (name max 118 px, not 112).
 
 ## 39. running
@@ -466,6 +492,7 @@
 - 不能出现：lamp when old or failed
 - 放不下时：3 px dot left of the logo.
 - 出处：decision (D905)
+- 引擎场景：normal
 
 ## 40. hidden-one
 
@@ -477,6 +504,7 @@
 - 不能出现：its row and lane
 - 放不下时：Nothing drawn.
 - 出处：decision (owner 2026-12-24, quota table)
+- 引擎场景：one_hidden
 
 ## 41. all-hidden
 
@@ -488,7 +516,7 @@
 - 不能出现：rows, strip
 - 放不下时：Row link 280 px (x 30-310), 14 px; second line 10 px grey.
 - 出处：decision (owner 2026-12-24, quota table); coordinator 2026-12-24 (D946)
-- 代码与设计不同处：Web main has no such state (falls to "还没有订阅").
+- 引擎场景：all_hidden
 
 ## 42. some-hidden-rest-empty
 
@@ -500,7 +528,7 @@
 - 不能出现：rows, strip
 - 放不下时：Row link 280 px (x 30-310), 14 px; second line 10 px grey.
 - 出处：decision (owner 2026-12-24, quota table); coordinator 2026-12-24 (D946)
-- 代码与设计不同处：No such state in code.
+- 引擎场景：hidden_and_nothing
 
 ## 43. nothing-readable-none-has-information
 
@@ -512,7 +540,7 @@
 - 不能出现：rows, strip
 - 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
 - 出处：design v5; coordinator 2026-12-24 (D946)
-- 代码与设计不同处：Code keeps "?" rows and says "读不到 / Can't read".
+- 引擎场景：nothing_to_show
 
 ## 44. no-tool
 
@@ -524,6 +552,7 @@
 - 不能出现：strip, columns
 - 放不下时：Row link 280 px (x 30-310), 14 px; second line 10 px grey.
 - 出处：design v5
+- 引擎场景：empty
 - 代码与设计不同处：Web: "还没有订阅 · 在订阅管理里接入一家"; Go: "接入订阅 · 在设置 › 订阅 里加".
 
 ## 45. readers-off
@@ -536,6 +565,7 @@
 - 不能出现：strip, columns
 - 放不下时：Row link 280 px (x 30-310), 14 px; second line 10 px grey.
 - 出处：design v5
+- 引擎场景：readers_off
 - 代码与设计不同处：Web prints the host-provided readers-off text with a Subscriptions button.
 
 ## 46. reading
@@ -548,6 +578,7 @@
 - 不能出现：rows, strip
 - 放不下时：Two lines; main 300 px, note below.
 - 出处：decision (owner 2026-12-24, quota table)
+- 引擎场景：loading
 
 ## 47. consent-first-run
 
@@ -559,6 +590,7 @@
 - 不能出现：numbers, strip
 - 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
 - 出处：decision (owner 2026-12-24, quota table); coordinator 2026-12-24 (D946)
+- 引擎场景：waiting
 
 ## 48. consent-later
 
@@ -570,6 +602,7 @@
 - 不能出现：whole row
 - 放不下时：Nothing drawn.
 - 出处：decision (D943)
+- 引擎场景：consent_later
 
 ## 动效（movements）
 

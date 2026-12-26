@@ -24,6 +24,7 @@ func (b *builder) shape(glance *wire.Surface, list []member) {
 		m := list[0]
 		glance.Title = wordf("额度 · %s", "Quota · %s", m.name)
 		windows := b.listed(m)
+		windows = windows[:min(len(windows), 3)]
 		single := &wire.SurfaceSingle{MemberID: m.id, Plan: planName(m), Windows: []wire.SurfaceWindow{}, Reserve: b.reserve(m)}
 		if m.old() {
 			single.Plan, _ = b.readAt(m)
@@ -55,7 +56,7 @@ func (b *builder) readable(m member) bool {
 	return m.hasQuota() && m.State != rows.QuotaStateConsent && m.State != rows.QuotaStateFailed && !m.keptAfterFailure() && len(b.listed(m)) > 0
 }
 
-// listed are the windows with a row of their own, three at most: the week, the five hours, then the plan's others and last
+// listed are the windows with a row of their own: the week, the five hours, then the plan's others and last
 // the model's or pool's, the least left first. ZCode's MCP count is not shown on the Glance.
 func (b *builder) listed(m member) []*rows.Window {
 	out := []*rows.Window{}
@@ -78,7 +79,7 @@ func (b *builder) listed(m member) []*rows.Window {
 	slices.SortStableFunc(out, func(x, y *rows.Window) int {
 		return cmp.Or(rank(x)-rank(y), cmp.Compare(*x.RemainingPercent, *y.RemainingPercent))
 	})
-	return out[:min(len(out), 3)]
+	return out
 }
 
 // windowName is "Week", "5h" or "Month" for the plan's own window of that length. Any other window, and a further limit
@@ -131,7 +132,7 @@ func (b *builder) pace(m member, w *rows.Window) (note, basis rows.Text) {
 		return rows.Text{}, rows.Text{}
 	}
 	if shown.State == rows.QuotaStateRunsOut && shown.RunsOutAt != nil {
-		return wordf("约 %s 用完", "runs out ~%s", b.when(*shown.RunsOutAt, true)), paceBasis
+		return wordf("约 %s 用完", "runs out ~%s", b.glanceTime(*shown.RunsOutAt, true)), paceBasis
 	}
 	if w.ResetsAt == nil || w.DurationSeconds == nil || *w.DurationSeconds <= 0 {
 		return rows.Text{}, rows.Text{}
@@ -216,7 +217,7 @@ func (b *builder) reserve(m member) *wire.SurfaceReserve {
 		return nil
 	}
 	n := same(strconv.Itoa(*cards.Count))
-	out := &wire.SurfaceReserve{Name: text("储备", "Reserve"), Value: wordf("%s 次", "%s×", n)}
+	out := &wire.SurfaceReserve{Name: text("可重置", "Spare resets"), Value: wordf("%s 次", "%s×", n)}
 	if first := cards.EarliestExpiresAt; first != nil && first.After(b.in.Now) {
 		b.wake(*first)
 		local := first.In(b.in.Zone)
