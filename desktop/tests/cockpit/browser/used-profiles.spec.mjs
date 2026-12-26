@@ -15,7 +15,8 @@ test.use({ timezoneId: 'UTC', viewport: { width: 580, height: 528 } });
 test.beforeAll(() => {
   test.setTimeout(300_000);
   binaries = mkdtempSync(join(tmpdir(), 'cockpit-binaries-'));
-  execFileSync('go', ['build', '-o', binaries, './cmd/modelplan', './internal/usedprofile/cockpit'], { cwd: cli });
+  execFileSync('go', ['build', '-o', join(binaries, 'modelplan'), './cmd/modelplan'], { cwd: cli });
+  execFileSync('go', ['test', '-c', '-o', join(binaries, 'cockpit.test'), './internal/usedprofile/cockpit'], { cwd: cli });
 });
 
 test.afterAll(() => {
@@ -23,8 +24,11 @@ test.afterAll(() => {
 });
 
 async function open(page, name) {
-  const { now, data } = JSON.parse(execFileSync(join(binaries, 'cockpit'), [join(binaries, 'modelplan'), name],
-    { cwd: cli, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 }));
+  const display = join(binaries, name + '.json');
+  execFileSync(join(binaries, 'cockpit.test'), [
+    '-test.run=^TestLoadCockpitProfile$', '-profile', name, '-modelplan', join(binaries, 'modelplan'), '-display', display,
+  ], { cwd: cli });
+  const { now, data } = JSON.parse(readFileSync(display, 'utf8'));
   await page.clock.setFixedTime(new Date(now));
   await page.addInitScript(() => {
     window.webkit = { messageHandlers: { cockpit: { postMessage() {} } } };

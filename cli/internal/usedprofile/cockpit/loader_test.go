@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: MIT
 
-// Command cockpit loads one used profile for the WebKit test. Only the display
-// reply crosses into the browser. The app server gets an isolated, offline home.
-package main
+// The WebKit spec builds this test helper separately so the app server can
+// inherit the entire isolated profile environment, including its root.
+package cockpit
 
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
-	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"testing"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver"
@@ -20,12 +21,21 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/usedprofile"
 )
 
-func main() {
-	if len(os.Args) != 3 {
-		log.Fatal("usage: cockpit <modelplan binary> <profile name>")
+var (
+	profileName = flag.String("profile", "", "used profile to load for WebKit")
+	modelplan   = flag.String("modelplan", "", "path to the built CLI")
+	display     = flag.String("display", "", "path for the cockpit display reply")
+)
+
+func TestLoadCockpitProfile(t *testing.T) {
+	if *profileName == "" {
+		t.Skip("the WebKit spec supplies the profile")
 	}
-	if err := load(os.Args[1], os.Args[2]); err != nil {
-		log.Fatal(err)
+	if *modelplan == "" || *display == "" {
+		t.Fatal("the WebKit spec must supply -modelplan and -display")
+	}
+	if err := load(*modelplan, *profileName); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -66,7 +76,11 @@ func load(binary, name string) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
-	return json.NewEncoder(os.Stdout).Encode(map[string]any{"now": now, "data": data})
+	reply, err := json.Marshal(map[string]any{"now": now, "data": data})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(*display, reply, 0600)
 }
 
 func query(binary, root string) (json.RawMessage, error) {
