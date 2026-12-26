@@ -643,7 +643,8 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 		}
 	}
 	files := []string{}
-	if tool == "claude" && history {
+	quotaOnly := strings.HasSuffix(scope, ".local_history"+consent.QuotaOnlySuffix)
+	if tool == "claude" && (history || quotaOnly) {
 		files = append(files, "claude-code.json")
 	}
 	if tool == "codex" && scopeClass != consent.Bridge {
@@ -658,6 +659,18 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 		}
 	}
 	names := []string{"native.json", "codexbar.json"}
+	if quotaOnly {
+		// Quota cycles include unprefixed status-line and runtime readings.
+		// Filter their provenance sidecars with them under the same locks.
+		if err := filterQuotaHistoryLedgers(observed, func(row map[string]json.RawMessage, _ string, _ []string, _ bool) bool {
+			var source string
+			_ = json.Unmarshal(row["source"], &source)
+			source = strings.TrimPrefix(strings.TrimPrefix(source, "native:"), "codexbar:")
+			return source == tool || toolid.LedgerTool(source) == tool
+		}); err != nil {
+			return err
+		}
+	}
 	if history || identity {
 		// A01: the quota-history ledgers' provenance sidecars name the tool's cycles too.
 		names = append(names, "cycles.json", "cycles-feeds.json", "pace.json", "pace-feeds.json", "speed.json", "perf.json", "daily-long.json", "imported.json")

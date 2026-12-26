@@ -25,14 +25,12 @@ import (
 )
 
 func TestRemoveSubscriptionKeepsLocalUsage(t *testing.T) {
-	home := consentFixtureHome(t)
-	t.Setenv("MODELPLAN_HISTORY", "")
-	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
-	cache := filepath.Join(home, "modelplan-cache")
-	dir := filepath.Join(home, ".codex", "sessions")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
+	t.Run("Codex", testRemoveCodexSubscription)
+	t.Run("ClaudeCode", testRemoveClaudeSubscription)
+}
+
+func subscriptionGrants(t *testing.T, cache string) func(consent.Grant) {
+	t.Helper()
 	if _, err := consent.EnsureStore(consent.Path()); err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +40,7 @@ func TestRemoveSubscriptionKeepsLocalUsage(t *testing.T) {
 			return quota.EraseScope(quota.Paths{Cache: cache}, scope, forget)
 		},
 	}
-	apply := func(g consent.Grant) {
+	return func(g consent.Grant) {
 		t.Helper()
 		state := consent.Capture().State()
 		g.ExpectStoreEpoch, g.ExpectGeneration = state.StoreEpoch, state.Generation
@@ -51,6 +49,18 @@ func TestRemoveSubscriptionKeepsLocalUsage(t *testing.T) {
 			t.Fatalf("%s: %+v, %v", g.RequestID, receipt, err)
 		}
 	}
+}
+
+func testRemoveCodexSubscription(t *testing.T) {
+	home := consentFixtureHome(t)
+	t.Setenv("MODELPLAN_HISTORY", "")
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	cache := filepath.Join(home, "modelplan-cache")
+	dir := filepath.Join(home, ".codex", "sessions")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	apply := subscriptionGrants(t, cache)
 	scopes := []string{consent.ScopeCodexRuntimeUsage, consent.ScopeCodexAccountUsageSavedLogin, consent.ScopeCodexLocalHistory}
 	apply(consent.Grant{RequestID: "connect", Allow: scopes[:1]})
 	apply(consent.Grant{RequestID: "login", Allow: scopes[1:2]})
@@ -129,6 +139,85 @@ func TestRemoveSubscriptionKeepsLocalUsage(t *testing.T) {
 	importUsage(now)
 	importUsage(now)
 	checkUsage(2, 90)
+}
+
+func testRemoveClaudeSubscription(t *testing.T) {
+	cache := filepath.Join(consentFixtureHome(t), "modelplan-cache")
+	apply := subscriptionGrants(t, cache)
+	history := consent.ScopeClaudeLocalHistory
+	login := consent.ScopeClaudeAccountUsageSavedLogin
+	apply(consent.Grant{RequestID: "connect", Allow: []string{login, history}})
+	now := time.Now().UTC()
+	var input quota.StatuslineInput
+	if err := json.Unmarshal([]byte(`{"session_id":"synthetic","rate_limits":{"five_hour":{"used_percentage":30}}}`), &input); err != nil {
+		t.Fatal(err)
+	}
+	if err := quota.RecordClaudeCode(cache, input, now); err != nil {
+		t.Fatal(err)
+	}
+	observed := filepath.Join(cache, "observed")
+	write := func(name string, data []byte) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(observed, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(name string) []byte {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(observed, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	for _, name := range []string{"native.json", "codexbar.json"} {
+		write(name, []byte(`{"schemaVersion":1,"providers":[{"provider":"claude"},{"provider":"codex"}]}`))
+	}
+	for _, name := range []string{"cycles.json", "pace.json"} {
+		write(name, []byte(`{"schemaVersion":1,"cycles":[{"source":"claude-code"},{"source":"native:claude"},{"source":"codexbar:claude"},{"source":"codex"}]}`))
+	}
+	epoch := &speed.GrantEpoch{StoreEpoch: consent.Capture().State().StoreEpoch}
+	row := speed.PerfRow{Source: "claude-code", Day: now.Local().Format("2006-01-02"), Model: "synthetic",
+		Origin: speed.OriginImport, GrantEpoch: epoch, ObservedRequests: 1, ObservedOutputTokens: 37}
+	usage, err := json.Marshal(speed.ImportLedger{SchemaVersion: 1, Rows: []speed.PerfRow{row}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("imported.json", usage)
+	write("perf.json", []byte(`{"schemaVersion":1,"rows":[{"source":"claude-code"}],"files":{"synthetic":{"offset":42}}}`))
+	if err := speed.MarkCleared(cache, "claude", now.Add(-48*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	before := map[string][]byte{}
+	for _, name := range []string{"imported.json", "perf.json", "cleared.json"} {
+		before[name] = read(name)
+	}
+	checkQuota := func() {
+		t.Helper()
+		if _, err := os.Stat(filepath.Join(observed, "claude-code.json")); !os.IsNotExist(err) {
+			t.Errorf("status-line quota survived: %v", err)
+		}
+		for _, name := range []string{"native.json", "codexbar.json", "cycles.json", "pace.json"} {
+			data := read(name)
+			if bytes.Contains(data, []byte("claude")) || !bytes.Contains(data, []byte(`"codex"`)) {
+				t.Errorf("unexpected quota records in %s: %s", name, data)
+			}
+		}
+	}
+	apply(consent.Grant{RequestID: "remove", Forget: []string{login}, StopHistory: []string{history}})
+	checkQuota()
+	for name, data := range before {
+		if !bytes.Equal(read(name), data) {
+			t.Errorf("removal changed %s", name)
+		}
+	}
+	apply(consent.Grant{RequestID: "reconnect", Allow: []string{history}})
+	checkQuota()
+	ledger, ok := speed.LoadImported(cache)
+	rows := (speed.PerfView{}).ImportedRows(ledger, consent.Capture())
+	if !ok || len(rows) != 1 || rows[0].ObservedOutputTokens != 37 {
+		t.Fatalf("unexpected restored usage: %+v", rows)
+	}
 }
 
 func TestHistoryRevokeAndForgetEraseAllLedgersAndDesktop(t *testing.T) {

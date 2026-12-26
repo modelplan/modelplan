@@ -101,7 +101,7 @@ func ApplyGrant(file string, grant Grant, hooks GrantHooks) (GrantReceipt, error
 	seen := map[string]bool{}
 	for _, ids := range [][]string{grant.Allow, grant.Deny, grant.Forget, grant.StopHistory} {
 		for _, id := range ids {
-			if !ValidScope(id) || seen[id] {
+			if !ValidScope(id) || strings.HasSuffix(id, ".local_history"+QuotaOnlySuffix) || seen[id] {
 				return result, errors.New("invalid_request")
 			}
 			seen[id] = true
@@ -121,7 +121,11 @@ func ApplyGrant(file string, grant Grant, hooks GrantHooks) (GrantReceipt, error
 	hash := sha256.Sum256(raw)
 	requestHash := hex.EncodeToString(hash[:])
 	key := ReceiptKey(grant.ExpectStoreEpoch, grant.RequestID)
-	cleanup := append(append([]string{}, grant.Deny...), grant.Forget...)
+	revoke := append(append([]string{}, grant.Deny...), grant.Forget...)
+	cleanup := slices.Clone(revoke)
+	for _, id := range grant.StopHistory {
+		cleanup = append(cleanup, quotaCleanupID(id))
+	}
 	var runtimeInFlight bool
 	err := Transaction(file, func(s *State) error {
 		// Check the epoch before tuple-keyed receipt lookup, even at the same numeric generation.
@@ -268,10 +272,10 @@ func ApplyGrant(file string, grant Grant, hooks GrantHooks) (GrantReceipt, error
 			}
 			s.Tools[d.Tool] = tool
 		}
-		for _, id := range cleanup {
+		for _, id := range revoke {
 			s.RevokeScope(id)
 		}
-		for _, id := range append(slices.Clone(cleanup), grant.StopHistory...) {
+		for _, id := range append(slices.Clone(revoke), grant.StopHistory...) {
 			r := s.Scopes[id]
 			r.Allowed, r.ConsentTextVersion, r.At = false, TextVersion, time.Now().UTC()
 			if grant.Keychain[id] == "deny" {
@@ -300,7 +304,7 @@ func ApplyGrant(file string, grant Grant, hooks GrantHooks) (GrantReceipt, error
 		if len(cleanup) > 0 {
 			result.Code = "cleanup_pending"
 			result.CleanupError = "cleanup_incomplete"
-			result.CleanupPending = cleanup
+			result.CleanupPending = pendingScopes(cleanup)
 		}
 		encoded, _ := json.Marshal(result)
 		if s.Requests == nil {
@@ -338,7 +342,7 @@ func ApplyGrant(file string, grant Grant, hooks GrantHooks) (GrantReceipt, error
 				pending = append(pending, id)
 			}
 		}
-		result.CleanupPending = pending
+		result.CleanupPending = pendingScopes(pending)
 		result.Code = "ok"
 		result.CleanupError = ""
 		if len(pending) > 0 {
