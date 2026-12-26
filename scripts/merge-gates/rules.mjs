@@ -501,14 +501,13 @@ function lastUnfencedLine(body) {
   return last;
 }
 // What the independent review of exactly this head says: "block", "merge" or null. A trusted comment whose first line starts
-// with "Independent review" and names this full head and no other; only its last line outside a code fence is the verdict,
-// and a head named there is this one too. Anything else is no verdict. A block wins.
+// is "Independent review of <full head>" and nothing more; only its last line outside a code fence is the verdict, and a
+// head named there is this one too. Anything else is no verdict. A block wins.
 export function independentVerdict(items, head) {
   let said = null;
   for (const x of items) {
     if (x.kind !== "comment" || !isTrusted(x.user)) continue;
-    const first = lines(x.body)[0], named = first.match(/\b[0-9a-f]{40}\b/g) ?? [];
-    if (!first.startsWith("Independent review") || !named.length || named.some((sha) => sha !== head)) continue;
+    if (lines(x.body)[0].trimEnd() !== `Independent review of ${head}`) continue;
     const verdict = lastUnfencedLine(x.body), at = /^VERDICT: \w+ at\b\W*(\w*)/i.exec(verdict);
     if (at && at[1] !== head) continue;
     if (/^VERDICT: block\b/i.test(verdict)) return "block";

@@ -8834,6 +8834,7 @@ test("#3594: only the last line outside a code fence of a review of this full he
     // The reviewed head: whole, the only one in the first line, and the one in the verdict.
     [`Independent review of ${H.slice(0, 12)}\n\n${merge}`, null], [`Independent review of ${H}0\n\n${merge}`, null],
     [`Independent review of ${OLD}, not ${H}\n\n${merge}`, null], [`Independent review\n\n${H}\n\n${merge}`, null],
+    [`Independent review of ${OLD.slice(0, 9)}, not ${H}\n\n${merge}`, null], [`Independent review of ${H} is still open\n\n${merge}`, null],
     [of(`VERDICT: block at ${OLD}`), null], [of(`VERDICT: merge at ${H.slice(0, 12)}`), null],
   ]) assert.equal(said(body), want, body);
   // A genuine block wins over a merge in either order; an example of a block does not.
