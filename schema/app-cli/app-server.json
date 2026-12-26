@@ -3467,6 +3467,12 @@
         },
         "requestId": {
           "type": "string"
+        },
+        "stopHistory": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -3604,6 +3610,9 @@
               "type": "null"
             }
           ]
+        },
+        "historyKept": {
+          "type": "boolean"
         },
         "keychain": {
           "anyOf": [

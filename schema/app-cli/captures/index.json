@@ -2803,6 +2803,14 @@
       "type": "WireConsentGrantParams",
       "optional": [
         {
+          "field": "stopHistory",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        },
+        {
           "field": "forget",
           "omission": true,
           "null": true,
@@ -2894,6 +2902,14 @@
         },
         {
           "field": "disabledReason",
+          "omission": true,
+          "null": true,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "coalesced"
+        },
+        {
+          "field": "historyKept",
           "omission": true,
           "null": true,
           "wrongType": true,
