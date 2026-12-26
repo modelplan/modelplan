@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 import argparse
 import datetime
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -69,8 +70,8 @@ class AcceptanceSeedTests(unittest.TestCase):
         self.assertEqual(tokens, [8000, 6000, 4000, 2000])
         self.assertEqual(sum(tokens), 20000)
         self.assertEqual({Path(rollout[0]["payload"]["cwd"]).name for rollout in rollouts}, {"Workshop"})
-        first = min(datetime.datetime.fromisoformat(rollout[0]["timestamp"]) for rollout in rollouts)
-        last = max(datetime.datetime.fromisoformat(rollout[-1]["timestamp"]) for rollout in rollouts)
+        first = min(datetime.datetime.fromisoformat(rollout[0]["timestamp"].replace("Z", "+00:00")) for rollout in rollouts)
+        last = max(datetime.datetime.fromisoformat(rollout[-1]["timestamp"].replace("Z", "+00:00")) for rollout in rollouts)
         self.assertEqual(last - first, datetime.timedelta(minutes=114))
         self.assertEqual(last, self.now - datetime.timedelta(minutes=5))
 
@@ -366,16 +367,15 @@ class WidgetTargets(unittest.TestCase):
         self.assertIsNone(w.resolve({"windows": [settings]}, w.DECK_WINDOW))
         self.assertIs(w.resolve({"windows": [settings, deck]}, w.DECK_WINDOW), deck)
 
-    def test_settings_ready_target_accepts_native_controls_or_a_rendered_te_panel(self):
-        search = {"id": "settings.search", "role": "AXTextField", "frame": [10, 10, 80, 24]}
-        manage = {"title": "Manage…", "role": "AXButton", "frame": [10, 50, 70, 24]}
-        target = {"within": "settings-window", "match": ["ax:settings.search", "label:Manage…"]}
-        window = {"role": "AXWindow", "title": "Settings", "frame": [0, 0, 200, 240], "children": [search]}
-        self.assertIs(w.resolve({"windows": [window]}, target), search)
-        window.update(title="ModelPlan Settings", children=[manage])
-        self.assertIs(w.resolve({"windows": [window]}, target), manage)
-        window["children"] = []
-        self.assertIsNone(w.resolve({"windows": [window]}, target))
+    def test_settings_ready_target_requires_the_navigation_key_in_settings(self):
+        target = next(s for s in DogfoodSeed.STEPS if s["id"] == "settings-window")["actions"][3]["target"]
+        key = {"id": "section-subs", "role": "AXButton", "frame": [10, 10, 144, 28]}
+        window = {"role": "AXWindow", "title": "Settings", "frame": [0, 0, 200, 240], "children": []}
+        other = dict(window, title="ModelPlan", children=[key])
+        tree = {"windows": [other, window]}
+        self.assertIsNone(w.resolve(tree, target))
+        window.update(title="设置", children=[key])
+        self.assertIs(w.resolve(tree, target), key)
 
     def test_te_top_key_resolves_widget_window_and_tiles_in_order(self):
         tree = {"windows": [widget()]}
@@ -396,20 +396,85 @@ class Bundle(unittest.TestCase):
         self.assertTrue(w.check_bundle(self.INFO, "b" * 40))
 
 
+PROFILES = ROOT.parents[2] / "tests/shared/used-profiles/walkthrough"
+QUOTA = ".config/modelplan/local.json"
+ACCOUNT = "Library/Caches/modelplan/observed/codex-account.json"
+
+
+def profile(name):
+    return w.load_profile(PROFILES / (name + ".json"))
+
+
+def files(seed):
+    document = json.loads(seed["profile_path"].read_text(encoding="utf-8"))
+    return {path.removeprefix("home/"): value for path, value in document["files"].items()}
+
+
+def written_home(test, seed, now):
+    directory = tempfile.TemporaryDirectory()
+    test.addCleanup(directory.cleanup)
+    home = Path(directory.name)
+
+    class Recording(FakeHost):
+        def run(self, command, env=None, stdin=None, timeout=None):
+            if command[2] == "grant":
+                self.present = {path for path in files(seed) if (home / path).exists()}
+                self.allow = json.loads(stdin)["allow"]
+            return argparse.Namespace(returncode=0, stdout=json.dumps(
+                {"storeEpoch": "e", "generation": 3, "consentTextVersion": "v"}), stderr="")
+
+    host = Recording()
+    w.seed_profile(host, "cli", home, seed, now)
+    return home, host
+
+
 class Seed(unittest.TestCase):
     NOW = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
-    SEED = json.loads((ROOT / "seed.json").read_text(encoding="utf-8"))
+    SEED = profile("synthetic")
 
     def test_declared_shape(self):
-        value = w.declared_quota(self.SEED, self.NOW)
+        value = json.loads((written_home(self, self.SEED, self.NOW)[0] / QUOTA).read_text())
         self.assertEqual(len(value["plans"]), len(value["windows"]))
         self.assertTrue(all(p["planId"].startswith("synthetic-") for p in value["plans"]))
         self.assertEqual(value["windows"][0]["observedAt"], "2025-12-31T23:59:45Z")
 
     def test_codex_reading_binds_the_granted_consent(self):
-        value = w.codex_reading(self.SEED, self.NOW, {"storeEpoch": "e", "generation": 3})
+        value = json.loads((written_home(self, self.SEED, self.NOW)[0] / ACCOUNT).read_text())
         self.assertEqual(value["admission"], {"storeEpoch": "e", "generation": 3, "scope": "codex.runtime_usage"})
         self.assertEqual(value["windows"][0]["usedPercent"], 37)
+
+    def test_used_profiles_write_the_old_seed_homes(self):
+        # Captured from seed_profile at 71ee8d488 with this clock and consent response.
+        # Compare the entire tree, ignoring JSON serialization and the temporary HOME.
+        now = datetime.datetime(2026, 11, 27, 9, tzinfo=datetime.timezone.utc)
+        expected = {
+            "synthetic": "fae5ef19c47e22e1043d295f76a08adb7f061fba0f6215a583cd351ab600ab75",
+            "dogfood": "c1d769998b04ad084a30fc4029e89f363a23db0dd32dc190161f303a9b550bdf",
+            "keychain": "bc782f734a02e935986591f1b73a82076ff84b332b33fa1420c779ce2ece9c2f",
+        }
+        for name, digest in expected.items():
+            with self.subTest(profile=name):
+                home, host = written_home(self, profile(name), now)
+                self.assertEqual(host.allow, ["codex.runtime_usage"] + ([
+                    "codex.local_history", "claude.account_usage.saved_login", "kiro.runtime_usage",
+                    "antigravity.runtime_usage"] if name == "dogfood" else []))
+                entries = {}
+                for path in sorted(home.rglob("*")):
+                    relative = str(path.relative_to(home))
+                    if path.is_dir():
+                        entries[relative] = None
+                        continue
+                    text = path.read_text(encoding="utf-8").replace(str(home), "{{home}}")
+                    if path.suffix == ".jsonl":
+                        # The UUID hashes the absolute cwd. Check it before normalizing the path-dependent value.
+                        session_id = json.loads(text.splitlines()[0])["payload"]["id"]
+                        self.assertTrue(relative.endswith("-" + session_id + ".jsonl"))
+                        text = text.replace(session_id, "UUID")
+                        # Two sessions can start in the same second.
+                        relative = relative.replace(session_id, hashlib.sha256(text.encode()).hexdigest())
+                    self.assertNotIn(relative, entries)
+                    entries[relative] = [os.access(path, os.X_OK), json.loads(text) if path.suffix == ".json" else text]
+                self.assertEqual(hashlib.sha256(json.dumps(entries, sort_keys=True).encode()).hexdigest(), digest)
 
     def test_child_gets_the_synthetic_home_and_nothing_else_of_the_runner(self):
         env = w.child_environment(Path("profile"))
@@ -418,20 +483,21 @@ class Seed(unittest.TestCase):
 
 
 class DogfoodSeed(unittest.TestCase):
-    """seed-dogfood.json (owner build 6, 2026-11-27): realistic data, a step subset in zh-Hans and en."""
+    """walkthrough/dogfood.json (owner build 6, 2026-11-27): realistic data, a step subset in zh-Hans and en."""
     NOW = datetime.datetime(2026, 11, 27, 9, 0, tzinfo=datetime.timezone.utc)
-    SEED = json.loads((ROOT / "seed-dogfood.json").read_text(encoding="utf-8"))
+    SEED = profile("dogfood")
     STEPS = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
     STRINGS = ROOT.parents[2] / "cockpit/src/strings/te"
 
     def test_realistic_shape(self):
-        codex = w.codex_reading(self.SEED, self.NOW, {"storeEpoch": "e", "generation": 3})
+        home, _ = written_home(self, self.SEED, self.NOW)
+        codex = json.loads((home / ACCOUNT).read_text())
         self.assertEqual(codex["plan"], "prolite")  # Pro 100
         self.assertEqual(codex["credits"]["count"], len(codex["credits"]["items"]))
         self.assertTrue(codex["credits"]["identityObserved"] and all(re.fullmatch("[0-9a-f]{64}", i["id"]) for i in codex["credits"]["items"]))
         self.assertEqual(codex["usageCredits"]["balance"], 1865)
         self.assertEqual({x["resetMode"] for x in codex["windows"]}, {"fixed"})
-        quota = w.declared_quota(self.SEED, self.NOW)
+        quota = json.loads((home / QUOTA).read_text())
         self.assertEqual({x["kind"] for x in quota["windows"]}, {"five_hour", "weekly", "monthly"})
         self.assertEqual(quota["resetCards"][0]["expiresAt"], "2026-11-28T15:00:00Z")
         models = {s["model"] for s in self.SEED["sessions"]} | {m["model"] for m in self.SEED["history"]["models"]}
@@ -440,27 +506,15 @@ class DogfoodSeed(unittest.TestCase):
 
     def test_seed_files_exist_before_the_consent_grant(self):
         """1298-1: the grant answers unknown_tool for a scope whose tool the detector cannot find yet."""
-        home = Path(tempfile.mkdtemp())
-        seen = {}
-
-        class Recording(FakeHost):
-            def run(self, command, env=None, stdin=None, timeout=None):
-                args = command[2:]
-                if args[:1] == ["grant"]:
-                    seen["grant"] = {f["path"]: (home / f["path"]).exists() for f in self.SEED_FILES}
-                    seen["allow"] = json.loads(stdin)["allow"]
-                return argparse.Namespace(returncode=0, stdout=json.dumps(
-                    {"storeEpoch": "e", "generation": 1, "consentTextVersion": "v"}), stderr="")
-        Recording.SEED_FILES = self.SEED["files"]
-        w.seed_profile(Recording(), "cli", home, self.SEED, self.NOW)
-        self.assertTrue(seen["grant"] and all(seen["grant"].values()), seen)
-        self.assertIn("antigravity.runtime_usage", seen["allow"])
+        home, host = written_home(self, self.SEED, self.NOW)
+        self.assertEqual(host.present, set(files(self.SEED)))
+        self.assertIn("antigravity.runtime_usage", host.allow)
         self.assertTrue((home / ".gemini/antigravity").is_dir())  # the detector's Antigravity signal
 
     def test_old_seed_shape_is_unchanged(self):
-        seed = json.loads((ROOT / "seed.json").read_text(encoding="utf-8"))
-        self.assertNotIn("resetCards", w.declared_quota(seed, self.NOW))
-        self.assertNotIn("credits", w.codex_reading(seed, self.NOW, {"storeEpoch": "e", "generation": 1}))
+        seed = profile("synthetic")
+        self.assertNotIn("resetCards", files(seed)[QUOTA])
+        self.assertNotIn("credits", files(seed)[ACCOUNT])
         self.assertEqual([s["id"] for s in d.select_steps(self.STEPS, seed, "en")], [s["id"] for s in self.STEPS if not s.get("profiles")])
 
     def test_step_subset_keeps_its_requirements_and_order(self):
@@ -473,18 +527,23 @@ class DogfoodSeed(unittest.TestCase):
 
     def test_retarget_uses_the_te_page_and_tour_labels(self):
         chosen = {s["id"]: s for s in d.select_steps(self.STEPS, self.SEED, "zh-Hans")}
+        heading = {"within": "window:ModelPlan", "match": "role:AXHeading"}
         self.assertEqual(chosen["j-page-breakdown"]["checks"],
                          [{"on": "label:去向"}, {"opened": "label^:去向 · "},
                           {"nonblank": {"target": "label^:去向 · ",
                                         "orText": {"within": "window:ModelPlan", "match": "value:没有项目记录"}}},
-                          {"opened": {"within": "window:ModelPlan", "match": "title^:项目"}}])
-        self.assertEqual(chosen["j-page-subscription"]["checks"][-1],
-                         {"opened": {"within": "window:ModelPlan", "match": "title^:7天 · 每天"}})
+                          {"anyOf": [{"opened": {"within": heading, "match": "value~:个会话"}},
+                                     {"opened": {"within": "window:ModelPlan", "match": "value:没有项目记录"}}]}])
+        self.assertEqual(chosen["j-page-subscription"]["checks"][-2:],
+                         [{"opened": {"within": heading, "match": "title^:7天"}},
+                          {"absent": {"within": heading, "match": "value~:个会话"}}])
         self.assertEqual(chosen["j-alert-open"]["actions"][0]["target"],
                          {"within": w.DECK_WINDOW, "match": ["ax:key-alert", "label:提醒", "label^:提醒 · "]})
         self.assertEqual(chosen["settings-window"]["checks"][0], {"opened": "settings-window"})
         self.assertEqual(chosen["settings-window"]["actions"][3]["target"],
-                         {"within": "settings-window", "match": ["ax:settings.search", "ax:settings.subscriptions.manage"]})
+                         {"within": "settings-window", "match": "ax:section-subs"})
+        self.assertEqual(chosen["subscriptions-window"]["actions"][2]["target"],
+                         {"within": "settings-window", "match": "label:订阅管理…"})
         self.assertEqual(chosen["deck-range-30d"]["checks"][0], {"anyOf": [
             {"valueIs": {"target": {"within": w.DECK_WINDOW, "match": "ax:range-lever"}, "value": "30天"}},
             {"on": {"within": w.DECK_WINDOW, "match": "label:30天"}},
@@ -571,7 +630,7 @@ class DogfoodSeed(unittest.TestCase):
             self.assertEqual([c for c in english.host.calls if c[0] == "press"], [("press", 42, "title", "Quit ModelPlan")])
 
     def test_te_walk_covers_the_widget_and_tour_on_all_legs(self):
-        synthetic = json.loads((ROOT / "seed.json").read_text(encoding="utf-8"))
+        synthetic = profile("synthetic")
         for seed, language in ((synthetic, "en"), (self.SEED, "en"), (self.SEED, "zh-Hans")):
             steps = {s["id"]: s for s in d.select_steps(self.STEPS, seed, language)}
             self.assertTrue({"widget-rest", "widget-hover", "tile-card-map", "popup-card", "card-pointer-away",
@@ -688,7 +747,8 @@ class DogfoodSeed(unittest.TestCase):
 
     def test_freshen_uses_the_recording_boundary_when_the_ledger_starts_late(self):
         recording_started = self.NOW + datetime.timedelta(seconds=150)
-        model, effort = "gpt-6.1-sol", "medium"
+        models, effort = {"gpt-6.2-sol", "gpt-6.1-sol"}, "medium"
+        late = "gpt-6.1-sol"
 
         class RecordingHost(FakeHost):
             polls = 0
@@ -697,18 +757,20 @@ class DogfoodSeed(unittest.TestCase):
                 super().sleep(seconds)
                 if self.clock < recording_started.timestamp():
                     return
-                saved = {"since": d.stamp(recording_started)}
+                saved = {"since": d.stamp(recording_started), "live": [], "sessions": []}
+                self.polls += any((home / ".codex/sessions").glob("*/*/*/rollout-*.jsonl"))
                 for path in (home / ".codex/sessions").glob("*/*/*/rollout-*.jsonl"):
                     lines = [json.loads(line) for line in path.read_text().splitlines()]
-                    if lines[2]["payload"]["model"] != model:
+                    model = lines[2]["payload"]["model"]
+                    if model not in models:
                         continue
+                    # One of the two is first seen at an old time, then not yet counted: both must be there.
                     completed = lines[-1]["timestamp"].replace(".000Z", "Z")
-                    self.polls += 1
-                    saved["live"] = [{"source": "codex", "model": model, "effort": effort,
-                                      "key": "knob", "lastAt": completed if self.polls > 1 else saved["since"]}]
-                    if self.polls != 2:
-                        saved["sessions"] = [{"source": "codex", "key": "knob"}]
-                    break
+                    fresh = model != late or self.polls > 1
+                    saved["live"].append({"source": "codex", "model": model, "effort": effort,
+                                          "key": model, "lastAt": completed if fresh else saved["since"]})
+                    if model != late or self.polls != 2:
+                        saved["sessions"].append({"source": "codex", "key": model})
                 ledger.write_text(json.dumps(saved), encoding="utf-8")
 
         with tempfile.TemporaryDirectory() as out:
@@ -719,10 +781,10 @@ class DogfoodSeed(unittest.TestCase):
             host.clock = recording_started.timestamp() - 3
             walk = walker(host, out, [])
             walk.home, walk.seed = home, self.SEED
-            walk.op_freshenSessions({"model": model, "effort": effort})
+            walk.op_freshenSessions({"effort": effort})
             self.assertEqual(walk.measures["recordingSince"], d.stamp(recording_started))
             self.assertEqual(host.polls, 3)
-            self.assertEqual(walk.measures["knobSession"]["model"], model)
+            self.assertEqual(set(walk.measures["knobSessions"]["lastAt"]), models)
             written = list((home / ".codex/sessions").glob("*/*/*/rollout-*.jsonl"))
             self.assertEqual(len(written), sum(1 for session in self.SEED["sessions"] if session.get("live")))
             for path in written:
@@ -742,7 +804,8 @@ class DogfoodSeed(unittest.TestCase):
             self.assertEqual(lines[0]["type"], "session_meta")
             self.assertTrue(lines[0]["payload"]["cwd"].startswith(home))
             self.assertTrue(all(re.search(r"/\.codex/sessions/\d{4}/\d\d/\d\d/rollout-.*\.jsonl$", str(p)) for p in every))
-            d.write_files(home, self.SEED["files"], self.NOW)
+        with tempfile.TemporaryDirectory() as home:
+            w.write_profile(self.SEED["profile_path"], Path(home), self.NOW)
             kiro = Path(home) / ".local/bin/kiro-cli"
             self.assertTrue(os.access(kiro, os.X_OK))
             state = json.loads((Path(home) / "Library/Caches/modelplan/observed/antigravity-v1.json").read_text())
@@ -857,6 +920,35 @@ class DogfoodSeed(unittest.TestCase):
 class Script(unittest.TestCase):
     STEPS = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
 
+    def test_settings_targets_follow_the_swift_window_and_its_navigation_layout(self):
+        native = ROOT.parents[1]
+        shell = native / "ModelPlanTEShell/Sources/ModelPlanTEShell"
+        integration = native / "ModelPlanAppIntegration/Sources/ModelPlanAppIntegration"
+        frame = (shell / "TEWindowFrame.swift").read_text()
+        preview = (integration / "SettingsFramePreview.swift").read_text()
+        section = (integration / "TESubscriptionsSection.swift").read_text()
+        layout = json.loads((native.parent / "shared/te/layout/windows.layout.json").read_text())
+        parts = next(surface["parts"] for surface in layout["surfaces"] if surface["id"] == "settings")
+        # TEWindowFrame assigns the layout part's id to each navigation button.
+        self.assertIn("button.setAccessibilityIdentifier(part.id)", frame)
+        keys = {part["id"] for part in parts if part["kind"] == "key" and part["section"] == "navigation"}
+        subscription_key = re.search(r'case "([^"]+)":\s*page = TESubscriptionsSection', preview).group(1)
+        self.assertIn(subscription_key, keys)
+        english, chinese = re.search(r'makeWindow\(title: english \? "([^"]+)" : "([^"]+)"', preview).groups()
+        self.assertIn(english, w.SURFACE_TITLES["settings-window"])
+        self.assertIn(chinese, w.SURFACE_TITLES["settings-window"])
+        zh, en = re.search(r'let manageKey = TEWindowFrame.makeKey\(t\("([^"]+)", "([^"]+)"', section).groups()
+        for language, title in (("en", en), ("zh-Hans", zh)):
+            steps = {s["id"]: s for s in d.select_steps(self.STEPS, DogfoodSeed.SEED, language)}
+            settings = steps["settings-window"]
+            subscriptions = steps["subscriptions-window"]
+            key = {"within": "settings-window", "match": "ax:" + subscription_key}
+            manage = {"within": "settings-window", "match": "label:" + title}
+            self.assertIn({"opened": key}, settings["checks"])
+            self.assertEqual(settings["actions"][3]["target"], key)
+            self.assertEqual([(a["op"], a["target"]) for a in subscriptions["actions"][:3]],
+                             [("click", key), ("await", manage), ("click", manage)])
+
     def test_every_step_has_what_the_manifest_needs_and_only_known_verbs(self):
         ids = [s["id"] for s in self.STEPS]
         self.assertEqual(len(ids), len(set(ids)))
@@ -883,23 +975,23 @@ class Script(unittest.TestCase):
         self.assertGreater(step["actions"].index(wait), step["actions"].index(done))
 
     def test_every_dogfood_variant_has_the_packaged_d766_capture_states(self):
-        seed = json.loads((ROOT / "seed-dogfood.json").read_text(encoding="utf-8"))
+        seed = profile("dogfood")
         expected = {"glance", "settings", "subscriptions", "quota-4plans", "quota-cmd-a", "quota-range-today",
                     "quota-range-7d", "quota-range-30d", "models-ladder", "knob-preview", "usage-7d", "where-all", "alerts"}
         for language in ("en", "zh-Hans"):
             captures = {s["d766State"]: s["shot"]["window"] for s in d.select_steps(self.STEPS, seed, language) if "d766State" in s}
             self.assertTrue(expected <= captures.keys(), captures)
         workflow = (ROOT.parents[3] / ".github/workflows/test-build-walkthrough.yml").read_text(encoding="utf-8")
-        variants = re.findall(r"seed: seed-dogfood\.json\s+language: (\S+)\s+finish: (\S+)", workflow)
+        variants = re.findall(r"profile: dogfood\s+language: (\S+)\s+finish: (\S+)", workflow)
         self.assertCountEqual(variants, [(language, finish) for language in ("en", "zh-Hans") for finish in ("silver", "black")])
 
     def test_the_seed_has_a_tile_at_zero(self):
-        seed = json.loads((ROOT / "seed.json").read_text(encoding="utf-8"))
-        self.assertIn(0, [p["remainingPercent"] for p in seed["declared"]])
+        seed = profile("synthetic")
+        self.assertIn(0, [p["remainingPercent"] for p in files(seed)[QUOTA]["windows"]])
 
     def test_every_check_kind_is_known(self):
         known = {"differsFrom", "matches", "exists", "opened", "absent", "checked", "on", "moved", "changed", "cardNamed",
-                 "collapsed", "allOnScreen", "fits", "frameSize", "sameFrame", "leftEdge", "valueIs", "newWindow", "noNewWindow", "windowClosed", "nonblank", "noGaps",
+                 "collapsed", "allOnScreen", "fits", "frameSize", "sameFrame", "leftEdge", "valueIs", "valueMatches", "knobPreview", "newWindow", "noNewWindow", "windowClosed", "nonblank", "noGaps",
                  "noSelection", "finish", "rows", "anyOf", "emptyBody"}
         for step in self.STEPS:
             for check in step.get("checks", []):
@@ -982,7 +1074,7 @@ class RaiseFromWidget(unittest.TestCase):
 
     def test_the_walk_detaches_the_deck_first_and_the_gating_leg_runs_the_step(self):
         steps = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
-        chosen = {s["id"]: s for s in d.select_steps(steps, json.loads((ROOT / "seed.json").read_text(encoding="utf-8")), "en")}
+        chosen = {s["id"]: s for s in d.select_steps(steps, profile("synthetic"), "en")}
         step = chosen["cockpit-widget-raise"]
         ops = [a["op"] for a in step["actions"]]
         self.assertLess(ops.index("dragStrip"), ops.index("raiseFromWidget"))
@@ -1083,6 +1175,33 @@ class RecordedPageTrees(unittest.TestCase):
                 with self.subTest(leg=leg, page=page):
                     self.run_checks(step, recorded(leg, page), self.stats(leg, page))
 
+    @staticmethod
+    def new_page(page, title):
+        """The recorded trees show Usage and Where before the #2501 layout and stay as recorded. No tree of the new pages
+        exists yet (it takes a Mac), so this puts one new conclusion line, written by hand, into the recorded synthetic one."""
+        tree = recorded("syn", page)
+        heading = nodes_of(tree, "AXHeading")[0]
+        heading["title"] = title
+        heading["children"] = [dict(heading["children"][0], value=title)]
+        return tree
+
+    def test_the_new_conclusion_lines_prove_their_own_page(self):
+        stats = self.stats("syn", "usage")
+        for title in ("7 days 20M tokens", "7 days"):
+            usage = self.new_page("usage", title)
+            self.run_checks("j-page-subscription", usage, stats)
+            with self.assertRaises(w.WalkthroughError):
+                self.run_checks("j-page-effort", usage, stats, only=("absent",))
+        where = self.new_page("where", "7 days \u00b7 0 sessions")
+        self.run_checks("j-page-breakdown", where, self.stats("syn", "where"))
+        with self.assertRaises(w.WalkthroughError):
+            self.run_checks("j-page-effort", where, stats, only=("absent",))
+        # Where's line starts with the range too: its session count keeps it from passing for Usage.
+        nodes_of(where, "AXTable")[0]["label"] = nodes_of(recorded("syn", "usage"), "AXTable")[0]["label"]
+        with self.assertRaises(w.WalkthroughError) as raised:
+            self.run_checks("j-page-subscription", where, stats, only=("opened", "absent"))
+        self.assertIn("still on screen", str(raised.exception))
+
     def test_no_recorded_tree_carries_a_dom_value_so_no_step_may_ask_for_one(self):
         for leg in LEGS:
             for page in ("quota", *PAGE_STEPS):
@@ -1131,8 +1250,8 @@ class RecordedPageTrees(unittest.TestCase):
         """Connector thread on 0214cd7df: the synthetic leg has no model ladder, so its knob would stay disabled. The step is
         profile-gated: the synthetic seed never selects it, every dogfood variant does (and it passed there in 49513172435)."""
         steps = list(self.STEPS.values())
-        synthetic = json.loads((ROOT / "seed.json").read_text(encoding="utf-8"))
-        dogfood = json.loads((ROOT / "seed-dogfood.json").read_text(encoding="utf-8"))
+        synthetic = profile("synthetic")
+        dogfood = profile("dogfood")
         self.assertEqual(self.STEPS["deck-knob"]["profiles"], ["dogfood"])
         for language in ("en", "zh-Hans"):
             self.assertNotIn("deck-knob", [s["id"] for s in d.select_steps(steps, synthetic, language)])
@@ -1192,11 +1311,11 @@ class RecordedPageTrees(unittest.TestCase):
     def test_zh_words_are_the_cockpit_strings(self):
         """No zh leg has run: every zh witness word must be the string table's own text."""
         strings = ROOT.parents[2] / "cockpit/src/strings/te"
-        zh = json.loads((ROOT / "seed-dogfood.json").read_text(encoding="utf-8"))["walk"]["targets"]["zh-Hans"]
-        source = {name: (strings / (name + ".ts")).read_text(encoding="utf-8") for name in ("usage", "where", "common")}
-        wanted = {  # witness target: (file, English entry, zh entry, the zh text the target starts or equals)
-            "title^:7 days · daily": ("usage", '"7d": "7 days · daily"', '"7d": "7天 · 每天"', "7天 · 每天"),
-            "title^:Projects": ("where", 'projects: "Projects"', 'projects: "项目"', "项目"),
+        zh = profile("dogfood")["walk"]["targets"]["zh-Hans"]
+        source = {name: (strings / (name + ".ts")).read_text(encoding="utf-8") for name in ("where", "common")}
+        wanted = {  # witness target: (file, English entry, zh entry, the zh text the target starts, contains or equals)
+            "title^:7 days": ("common", "'7d': '7 days'", "'7d': '7天'", "7天"),
+            "value~: session": ("where", 'count: "{n} sessions"', 'count: "{n} 个会话"', "个会话"),
             "value:No projects recorded": ("where", 'noProjects: "No projects recorded"', 'noProjects: "没有项目记录"', "没有项目记录"),
             "value~:Compare only, nothing changes": ("common", 'compare: "Compare only, nothing changes', 'compare: "只是比较，不改任何设置', "只是比较，不改任何设置"),
         }
@@ -1207,7 +1326,7 @@ class RecordedPageTrees(unittest.TestCase):
         # The zh legs ask for Chinese words: no English witness text is left in the retargeted page steps.
         for step_id in PAGE_STEPS.values():
             retargeted = json.dumps(d.retarget(self.STEPS[step_id]["checks"], zh), ensure_ascii=False)
-            for english in ("daily", "Projects", "Compare only", "No projects recorded"):
+            for english in ("7 days", "session", "Compare only", "No projects recorded"):
                 self.assertNotIn(english, retargeted, step_id)
 
 
@@ -1309,8 +1428,8 @@ class Steps(unittest.TestCase):
 
     def test_press_passes_the_scope_to_the_helper(self):
         host = FakeHost()
-        walker(host, self.out, []).op_press({"by": "subrole", "value": "AXCloseButton", "within": "settings.sidebar"})
-        self.assertEqual(host.calls[-1], ("press", 42, "subrole", "AXCloseButton", "settings.sidebar"))
+        walker(host, self.out, []).op_press({"by": "subrole", "value": "AXCloseButton", "within": "section-subs"})
+        self.assertEqual(host.calls[-1], ("press", 42, "subrole", "AXCloseButton", "section-subs"))
 
     STEPS = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
 
@@ -1328,6 +1447,24 @@ class Steps(unittest.TestCase):
         self.assertEqual(step["actions"][0], {"op": "click", "target": "status-item"})
         self.assertEqual(step["shot"]["window"], "ax:te.glance")
         self.assertIn({"absent": w.DECK_WINDOW}, step["checks"])
+
+    def test_glance_must_have_the_size_its_geometry_states(self):
+        check = next(c for s in self.STEPS if s["id"] == "glance-open" for c in s["checks"] if "frameSize" in c)
+        width, height = w.glance_size()
+        for size, status in (([width, height], True), ([width - 16, height - 28], False), ([width, height + 1], False)):
+            glance = {"windows": [{"id": "te.glance", "frame": [100, 30] + size, "children": []}]}
+            walk = walker(FakeHost(glance), self.out, [])
+            with self.subTest(size=size):
+                if status:
+                    walk.check(check, self.out, {})
+                else:
+                    with self.assertRaisesRegex(w.WalkthroughError, "te.glance measures"):
+                        walk.check(check, self.out, {})
+        line = "    static let size = CGSize(width: 10, height: 20)\n"
+        self.assertEqual(w.glance_size(line), [10, 20])
+        for source in ("", line + line, "    // static let size = CGSize(width: 10, height: 20)\n"):
+            with self.assertRaisesRegex(w.WalkthroughError, "expected once"):
+                w.glance_size(source)
 
     def test_the_first_reading_is_timed_from_the_hook_not_from_launch(self):
         tree = {"windows": [{"frame": [0, 0, 9, 9], "children": [{"id": "dock.subscription.0", "frame": [1, 1, 2, 2]}]}]}
@@ -1642,6 +1779,27 @@ class NewChecks(unittest.TestCase):
                 if status == "fail":
                     self.assertIn("card shows 'A', expected 'B'", report["reason"])
 
+    @staticmethod
+    def published(name, efforts=("low", "medium", "high")):
+        """One model as `modelplan publication --json` writes it (testdata/contract-v1/F01-publication.json)."""
+        native = "-".join(["gpt", name.split()[0][4:], name.split()[1].lower()])
+        return {"id": native + "-published", "name": name, "harnessIds": {"codex": [native]}, "efforts": [{"effort": e} for e in efforts]}
+
+    def test_the_published_models_come_from_the_run_and_only_from_a_good_answer(self):
+        class Result:
+            def __init__(self, code, text):
+                self.returncode, self.stdout = code, text
+
+        contract = (ROOT.parents[3] / "testdata/contract-v1/F01-publication.json").read_text(encoding="utf-8")
+        models = w.published_models(Result(0, contract))
+        self.assertTrue(models)
+        two = next(m for m in models if len(m["efforts"]) > 1)
+        session = {"model": two["harnessIds"]["codex"][0], "effort": two["efforts"][0]["effort"]}
+        self.assertEqual(w.published_model(models, session), two)
+        self.assertIsNone(w.published_model(models, {**session, "effort": "unlisted"}))
+        for bad in (Result(3, contract), Result(0, ""), Result(0, "[]"), Result(0, "{}")):
+            self.assertEqual(w.published_models(bad), [])
+
     def test_knob_requires_the_seeded_models_preview_and_changed_pixels_in_both_languages(self):
         frame = [50, 30, 580, 528]
         windows = [{"id": 11, "bounds": frame, "onScreen": True}]
@@ -1653,30 +1811,74 @@ class NewChecks(unittest.TestCase):
         ):
             steps = d.select_steps(DogfoodSeed.STEPS, DogfoodSeed.SEED, language)
             step = next(s for s in steps if s["id"] == "deck-knob")
-            for shown, changed, status in (("GPT-6.1 Sol", 0.1, "pass"), ("GPT-6.2 Sol", 0.1, "fail"),
-                                           ("GPT-6.1 Sol", 0, "fail")):
-                with self.subTest(language=language, finish=finish, shown=shown, changed=changed):
+            # The keys as the runs of 2026-12-24 and 2026-12-25 recorded them: the later one shows no effort for GPT-6.1 Sol.
+            before = (("Sol 6.1 M", "GPT-6.1 Sol"), ("Sol 6.2 M", "GPT-6.2 Sol"), ("Astra 6.2 H", "GPT-6.2 Astra"))
+            after = (("Sol 6.1 ", "GPT-6.1 Sol"), ("Sol 6.2 M", "GPT-6.2 Sol"), ("Astra 6.2 ", "GPT-6.2 Astra"))
+            sol61, sol62 = self.published("GPT-6.1 Sol"), self.published("GPT-6.2 Sol")
+            for keys, models, display, shown, changed, status in (
+                (before, [sol61, sol62], "", "GPT-6.2 Sol", 0.1, "pass"), (after, [sol62], "", "GPT-6.2 Sol", 0.1, "pass"),
+                (before, [sol61], "", "GPT-6.1 Sol", 0.1, "pass"),  # the next publication may drop the other one
+                (before[:1], [sol61, sol62], "", "GPT-6.1 Sol", 0.1, "pass"),  # the first one is under More
+                (after, [sol62], "", "GPT-6.1 Sol", 0.1, "fail"),  # a preview of another model
+                (after, [sol62], "", "GPT-6.2 Sol", 0, "fail"),  # nothing drawn differently
+                (after, [sol62], "★", "GPT-6.2 Sol", 0.1, "fail"),  # a recommendation, not the observed effort
+                (after, [sol61], "", "GPT-6.1 Sol", 0.1, "fail"),  # published with the effort, but the key lost it
+                (before, [], "", "GPT-6.2 Sol", 0.1, "fail"),  # the screen alone does not choose a model
+                (before, [self.published("GPT-6.2 Sol", ("medium",))], "", "GPT-6.2 Sol", 0.1, "fail"),  # nothing to turn to
+            ):
+                with self.subTest(language=language, finish=finish, keys=keys, models=models, display=display, shown=shown, changed=changed):
+                    names = [name for _, name in keys]
                     class KnobHost(FakeHost):
                         def helper(self, *args):
+                            display_node = self.tree["windows"][0]["children"][-1]
+                            if args[0] == "click" and args[2] == 510:
+                                display_node["label"] = names[int(args[1] - 120) // 100] + " " + display + "M"
                             if args[0] == "scroll":
-                                self.tree["windows"][0]["children"][-1]["label"] = preview + shown + " H"
+                                display_node["label"] = preview + shown + " L · now M"
                                 self.share = changed
                             return super().helper(*args)
 
                     tree = {"windows": [{"role": "AXWindow", "title": "ModelPlan", "frame": frame, "children": [
                         {"label": model_label, "value": "1", "frame": [150, 450, 80, 40]},
-                        {"title": "GPT-6.1 Sol M", "value": "1", "frame": [80, 490, 80, 40]},
+                        *({"id": "key-model-%d" % (n + 1), "label": key, "value": "0", "frame": [80 + 100 * n, 490, 80, 40]}
+                          for n, (key, _) in enumerate(keys)),
                         {"label": knob_label, "frame": [480, 440, 80, 80]},
-                        {"label": "GPT-6.1 Sol M", "frame": [400, 440, 50, 80]},
+                        {"label": "", "frame": [400, 440, 50, 80]},
                     ]}]}
                     host = KnobHost(tree, windows)
                     walk = walker(host, self.out, [step])
-                    walk.finish = finish
+                    walk.finish, walk.seed, walk.published = finish, DogfoodSeed.SEED, models
+                    walk.targets = d.targets_for(DogfoodSeed.SEED, language)
                     walk.statuses["j-page-effort"] = "pass"
                     walk.crops["j-page-effort"] = "models.crop.png"
                     record = walk.run_step(1, step)
                     self.assertEqual(record["status"], status, record["reason"])
-                    self.assertIn(("scroll", "down"), host.calls)
+                    if status == "pass":
+                        self.assertIn(("scroll", "down"), host.calls)
+
+    def test_a_tile_that_says_a_sentence_opens_the_card_of_its_name(self):
+        # Labels of run 51820178963; the used-up card's conclusion is the one #2864 rules.
+        sentence = "Unknown plan · 2, 5-hour quota used up, back in 24m"
+        for label, name, same in (
+            ("Codex", "Codex", True), ("Codex, 5-hour quota 15% left, runs out in 30m", "Codex", True),
+            ("Codex，5时额度剩 15%，预计 30分后用完", "Codex", True), (sentence, "Unknown plan · 2", True),
+            (sentence, "Unknown plan", False), ("Unknown plan, 5-hour quota 12% left", "Unknown plan · 2", False),
+            ("Codex, 5-hour quota 15% left", "Z.ai Coding Max", False), ("Codex, 5-hour quota 15% left", "", False),
+            ("Codex, 5-hour quota 15% left", None, False), ("", "", False)):
+            with self.subTest(label=label, name=name):
+                self.assertEqual(w.names_tile(name, label), same)
+        check = next(s for s in DogfoodSeed.STEPS if s["id"] == "card-empty-quota")["checks"][-1]
+        for value, status in (("5-hour used up, back in 24m", True), ("Used up", False), ("5-hour used up", False),
+                              ("Quota available", False), (None, False)):
+            card = {"windows": [{"frame": [0, 0, 9, 9], "children": [
+                {"id": "dock.card.text.te.conclusion", "value": value, "frame": [1, 1, 5, 5]}]}]}
+            walk = walker(FakeHost(card), self.out, [])
+            with self.subTest(value=value):
+                if status:
+                    walk.check(check, self.out, {})
+                else:
+                    with self.assertRaises(w.WalkthroughError):
+                        walk.check(check, self.out, {})
 
     def test_collapsed_means_gone_or_much_smaller(self):
         big = {"windows": [{"frame": [0, 0, 90, 300], "children": [{"id": "g", "frame": [1, 1, 5, 5]}]}]}
@@ -1745,20 +1947,17 @@ class KeychainLeg(unittest.TestCase):
     """#2587: the reported launch had one reader that needs Keychain access beside readable ones."""
     STEPS = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
 
-    def seed(self, name):
-        return json.loads((ROOT / name).read_text(encoding="utf-8"))
-
     def test_the_seed_holds_a_claude_sign_in_that_only_the_keychain_has(self):
-        seed, plain = self.seed("seed-keychain.json"), self.seed("seed.json")
-        self.assertEqual([f["path"] for f in seed["files"]], [".claude/settings.json"])  # no .credentials.json
+        seed, plain = profile("keychain"), profile("synthetic")
+        self.assertEqual(set(files(seed)) - set(files(plain)), {".claude/settings.json"})  # no .credentials.json
         self.assertNotIn("consent", seed)  # first run grants it, with the Keychain left for later
-        self.assertEqual((seed["declared"], seed["codex"]), (plain["declared"], plain["codex"]))
+        self.assertEqual({k: files(seed)[k] for k in (QUOTA, ACCOUNT)}, files(plain))
         ids = [s["id"] for s in d.select_steps(self.STEPS, seed, "en")]
         self.assertEqual(ids, seed["walk"]["only"])
         self.assertEqual(ids[:3], ["first-run-window", "keychain-later", "first-run-done"])
         self.assertNotIn("keychain-later", [s["id"] for s in d.select_steps(self.STEPS, plain, "en")])
         workflow = (ROOT.parents[3] / ".github/workflows/test-build-walkthrough.yml").read_text(encoding="utf-8")
-        self.assertRegex(workflow, r"- leg: keychain\s+seed: seed-keychain\.json\s+language: en\s")
+        self.assertRegex(workflow, r"- leg: keychain\s+profile: keychain\s+language: en\s")
 
     def test_a_readable_tile_missing_at_launch_or_after_restart_fails(self):
         class Process:
@@ -1782,7 +1981,17 @@ class KeychainLeg(unittest.TestCase):
 
         window = widget()  # its tiles read 50% and 20%
         tree = {"windows": [window], "extras": {"children": [{"role": "AXMenuBarItem", "frame": [700, 0, 60, 24]}]}}
-        for expected, status, missing in ((["20%", "50%"], "pass", None), (["50%", "20%", "41%"], "fail", ["41%"])):
+        spoken = json.loads(json.dumps(window))  # the medium widget: a sentence, no value, the reading in the help
+        for tile, label, tip in zip(spoken["children"][1:], ("A, 5-hour quota 50% left", "B, 5-hour quota used up, back in 23m"),
+                                    ("5h · 50%", "5h · 0% · Used up · back in 23m")):
+            del tile["value"]
+            tile.update(label=label, help=tip)
+        silent = json.loads(json.dumps(spoken))  # an unreadable tile names its window at most
+        silent["children"][2]["help"] = "Can't read"
+        for shown, expected, status, missing in (
+                (window, ["20%", "50%"], "pass", None), (window, ["50%", "20%", "41%"], "fail", ["41%"]),
+                (spoken, ["0%", "50%"], "pass", None), (silent, ["50%", "0%"], "fail", ["0%"])):
+            tree["windows"] = [shown]
             with tempfile.TemporaryDirectory() as out:
                 host = App(tree, windows=[{"id": 7, "onScreen": True, "bounds": window["frame"]}])
                 walk = walker(host, Path(out), [])

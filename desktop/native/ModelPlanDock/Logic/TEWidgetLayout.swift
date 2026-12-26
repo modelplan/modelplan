@@ -7,20 +7,15 @@ public struct TEWidgetLayout: Sendable, Equatable {
     public let tiles: [CGRect]
     public let grip: CGRect
     public let dragStrip: CGRect
-    public let hidden: Int
 
-    /// The early run-out band inside one tile, in tile-local points with a top-left origin. The approved widget inverts
-    /// only the number row: a full-width light band behind the number, while the mark, the label, the segment bar and
-    /// the time tick stay light on black. Read from the prototype's tile drawing (y = padding + mark side, height =
-    /// numeral cap height + 6): S 17 / 18, M 19 / 20, L 22 / 22.
-    public static func riskBand(side: CGFloat) -> CGRect {
-        let (top, height): (CGFloat, CGFloat) = side <= 48 ? (17, 18) : side <= 56 ? (19, 20) : (22, 22)
-        return CGRect(x: 0, y: top, width: side, height: height)
+    /// #2645: at most one cell carries the orange line. It is the subscription an open Deck shows (none while the Deck
+    /// shows all of them), and with the Deck closed the cell whose card is open.
+    public static func markedSubscriptionID(deckShowing: Bool, deckSubscriptionID: String?, cardID: String?) -> String? {
+        deckShowing ? deckSubscriptionID : cardID
     }
 
     public init(side: CGFloat, count: Int, horizontal: Bool = false) {
         let shown = max(1, min(8, count))
-        hidden = count > 8 ? count - 7 : 0
         func orient(_ rect: CGRect) -> CGRect {
             horizontal ? CGRect(x: rect.minY, y: rect.minX, width: rect.height, height: rect.width) : rect
         }

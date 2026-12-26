@@ -73,6 +73,39 @@ public enum DockWidgetCardPlacement {
     public static let hasControls = false
 }
 
+/// #3048: the open card going to another cell. Its top edge and height (the whole frame, linearly) follow the easing
+/// of opening, cubic Bezier (0.2, 0.8, 0.2, 1). A change during the movement is a new one from the frame shown then.
+public struct DockWidgetCardMove: Equatable, Sendable {
+    public let from: CGRect, to: CGRect, start: TimeInterval
+    public init(from: CGRect, to: CGRect, start: TimeInterval) { self.from = from; self.to = to; self.start = start }
+
+    public func isDone(at now: TimeInterval) -> Bool { now - start >= DockWidgetSpec.cardMove }
+
+    public func frame(at now: TimeInterval) -> CGRect {
+        if isDone(at: now) { return to }
+        if now <= start { return from }
+        let share = CGFloat(Self.eased((now - start) / DockWidgetSpec.cardMove))
+        func between(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * share }
+        return CGRect(x: between(from.minX, to.minX), y: between(from.minY, to.minY),
+                      width: between(from.width, to.width), height: between(from.height, to.height))
+    }
+
+    /// The share of the way at the share `time` of the duration: the curve's parameter is found by halving, as its
+    /// time axis (control points 0.2 and 0.2) only rises.
+    static func eased(_ time: Double) -> Double {
+        func curve(_ t: Double, _ first: Double, _ second: Double) -> Double {
+            let rest = 1 - t
+            return 3 * rest * rest * t * first + 3 * rest * t * t * second + t * t * t
+        }
+        var low = 0.0, high = 1.0
+        for _ in 0..<32 {
+            let middle = (low + high) / 2
+            if curve(middle, 0.2, 0.2) < time { low = middle } else { high = middle }
+        }
+        return curve((low + high) / 2, 0.8, 1)
+    }
+}
+
 public enum DockWidgetHoverPhase: Equatable, Sendable { case hidden, opening, open, closing }
 
 /// Hover card timing with an injected clock.

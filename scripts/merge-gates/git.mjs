@@ -16,10 +16,10 @@ export function gitEnv(base = process.env) {
 let timeLimit = null;
 export const limitTime = (left) => { timeLimit = left; };
 
-export function git(cwd, args, { allowFail = false, negativeExit } = {}) {
+export function git(cwd, args, { allowFail = false, negativeExit, encoding = "utf8" } = {}) {
   try {
     // Replace refs and grafts would let a fetched ref rewrite a commit's parents or tree under every proof below.
-    return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 << 20,
+    return execFileSync("git", args, { cwd, encoding, stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 << 20,
       env: gitEnv(), ...(timeLimit && { timeout: timeLimit() }) });
   } catch (e) {
     if (allowFail || (negativeExit !== undefined && e.status === negativeExit)) return null;
@@ -39,12 +39,6 @@ export function ensure(cwd, sha) {
 export const parents = (cwd, sha) => git(cwd, ["rev-list", "--parents", "-n", "1", sha]).trim().split(" ").slice(1);
 export const tree = (cwd, sha) => git(cwd, ["rev-parse", `${sha}^{tree}`]).trim();
 export const isAncestor = (cwd, a, b) => git(cwd, ["merge-base", "--is-ancestor", a, b], { allowFail: true }) !== null;
-// D493 rollout: the commit that first added decision-tests.mjs to mainRef, or null. The decision-test rules judge only heads that
-// contain it; evaluate.mjs and scripts/check-pr-body.mjs both ask here.
-export function decisionTestsIntroduction(cwd, mainRef) {
-  const out = git(cwd, ["log", mainRef, "--diff-filter=A", "--format=%H", "--", "scripts/merge-gates/decision-tests.mjs"]).trim().split("\n").filter(Boolean);
-  return out.at(-1) ?? null;
-}
 export const mergeBase = (cwd, a, b) => (git(cwd, ["merge-base", a, b], { allowFail: true }) ?? "").trim() || null;
 
 // For a carry proof, Git's negative answer is conclusive only at exit 1. Missing

@@ -179,6 +179,16 @@ func ResetEventsEnabled(ctx context.Context) bool {
 // ModelPlan has not confirmed. Without the capability such events are never sent.
 const CapabilityResetEventFallbackV1 = "resetEventFallbackV1"
 
+// CapabilityResetArrivalsV1 opts into account-local evidence on reset events.
+const CapabilityResetArrivalsV1 = "resetArrivalsV1"
+
+type resetArrivalsContextKey struct{}
+
+func ResetArrivalsEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(resetArrivalsContextKey{}).(bool)
+	return enabled
+}
+
 // CapabilityResetEventLinksV1 opts into typed links on reset events.
 const CapabilityResetEventLinksV1 = "resetEventLinksV1"
 
@@ -223,6 +233,26 @@ type windowExpiryContextKey struct{}
 
 func WindowExpiryEnabled(ctx context.Context) bool {
 	enabled, _ := ctx.Value(windowExpiryContextKey{}).(bool)
+	return enabled
+}
+
+// CapabilityLocalUsageV1 opts in to rows.Row.LocalUsage, what is known of a tool's local usage records (#2991).
+const CapabilityLocalUsageV1 = "localUsageV1"
+
+type localUsageContextKey struct{}
+
+func LocalUsageEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(localUsageContextKey{}).(bool)
+	return enabled
+}
+
+// CapabilityLastCauseV1 opts in to rows.Reason.LastCause, how the last try of a paused row ended (#3001).
+const CapabilityLastCauseV1 = "lastCauseV1"
+
+type lastCauseContextKey struct{}
+
+func LastCauseEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(lastCauseContextKey{}).(bool)
 	return enabled
 }
 
@@ -354,6 +384,10 @@ const CapabilityMemberRefresh = "memberRefreshV1"
 // a client that declares it may answer credentials/request with temporarily_unavailable, and an
 // engine that advertises it accepts that outcome and the unlock system signal.
 const CapabilityCredentialRecoveryV1 = "credentialRecoveryV1"
+
+// CapabilityPartialGrantV1 says that consent/grant takes `partial` (issue #2984): the choices that can be
+// admitted are saved and the receipt names each refused tool with its reason.
+const CapabilityPartialGrantV1 = "partialGrantV1"
 
 type memberRefreshContextKey struct{}
 

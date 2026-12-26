@@ -10,11 +10,15 @@ public struct TESettingsRow {
   public var controls: [NSView]
   public var enabled: Bool
   public var indented: Bool
+  /// Controls whose enabled state the host sets itself; the row only disables them with the whole row.
+  public var hostEnabled: [NSView] = []
   /// Controls that stay usable while the row is not: the key that leads to what would make it usable.
   public var alwaysEnabled: [NSView]
+  public enum NoteStyle { case regular, path, checking }
+  public var noteStyle: NoteStyle
 
   public init(id: String, title: String, note: String = "", controls: [NSView] = [], enabled: Bool = true,
-              indented: Bool = false, alwaysEnabled: [NSView] = []) {
+              indented: Bool = false, alwaysEnabled: [NSView] = [], noteStyle: NoteStyle = .regular) {
     self.id = id
     self.title = title
     self.note = note
@@ -22,6 +26,7 @@ public struct TESettingsRow {
     self.enabled = enabled
     self.indented = indented
     self.alwaysEnabled = alwaysEnabled
+    self.noteStyle = noteStyle
   }
 }
 
@@ -29,11 +34,32 @@ public struct TESettingsGroup {
   public var id: String
   public var title: String
   public var rows: [TESettingsRow]
+  let content: NSView?
+  /// The focusable views of a content block that has its own: they join the key loop after the page's rows.
+  let keyViews: (() -> [NSView])?
+  let compact: Bool
+  /// A key on the group's title line, against the right edge. It needs a title.
+  let accessory: NSControl?
 
-  public init(id: String, title: String, rows: [TESettingsRow]) {
+  public init(id: String, title: String, rows: [TESettingsRow], compact: Bool = false, accessory: NSControl? = nil) {
     self.id = id
     self.title = title
     self.rows = rows
+    self.compact = compact
+    self.accessory = accessory
+    content = nil
+    keyViews = nil
+  }
+
+  /// A full-width block such as the About identity or a diagnostics display.
+  public init(id: String, title: String = "", content: NSView, keyViews: (() -> [NSView])? = nil) {
+    self.id = id
+    self.title = title
+    self.content = content
+    self.keyViews = keyViews
+    compact = false
+    accessory = nil
+    rows = []
   }
 }
 
@@ -46,6 +72,7 @@ public struct TESettingsGroup {
   private var labels: [NSTextField] = []
   private var controlViews: [NSView] = []
   private var lineYs: [CGFloat] = []
+  private var checkingOrigin: NSPoint?
   private var laidOutWidth: CGFloat = 0
   private var dirty = true
   /// The controls in reading order; the window frame links them into its key view loop.
@@ -75,6 +102,15 @@ public struct TESettingsGroup {
     controls = []
     groups = value
     for group in groups {
+      if let block = group.content {
+        addSubview(block)
+        controlViews.append(block)
+      }
+      if let accessory = group.accessory {
+        addSubview(accessory)
+        controlViews.append(accessory)
+        controls.append(accessory)
+      }
       for row in group.rows {
         for control in row.controls {
           addSubview(control)
@@ -104,7 +140,8 @@ public struct TESettingsGroup {
     }
   }
 
-  func invalidateRowSizes() {
+  /// A control or a content block changed size.
+  public func invalidateRowSizes() {
     dirty = true
     needsLayout = true
   }
@@ -153,24 +190,42 @@ public struct TESettingsGroup {
     for label in labels { label.removeFromSuperview() }
     labels = []
     lineYs = []
+    checkingOrigin = nil
     let left = CGFloat(P.padLeft)
     let width = max(0, bounds.width - P.padLeft - P.padRight)
     var y: CGFloat = 0
     for (groupIndex, group) in groups.enumerated() {
-      let first = groupIndex == 0
-      if first {
-        y += P.groupFirstPadTop
-      } else {
-        y += P.groupMarginTop
-        lineYs.append(y)
-        y += 1 + P.groupPadTop
+      if !group.title.isEmpty {
+        let first = groupIndex == 0
+        if first {
+          y += P.groupFirstPadTop
+        } else {
+          y += P.groupMarginTop
+          lineYs.append(y)
+          y += 1 + P.groupPadTop
+        }
+        let title = attributed(group.title, size: P.groupSize, weight: P.groupWeight, lineHeight: P.groupHeight,
+                               color: palette.ink2, tracking: P.groupTracking)
+        let key = group.accessory?.intrinsicContentSize ?? .zero
+        let line = max(P.groupHeight, key.height)
+        let titleWidth = width - (key.width > 0 ? key.width + P.rowGap : 0)
+        _ = makeLabel(title, frame: NSRect(x: left, y: y + (line - P.groupHeight) / 2, width: titleWidth, height: P.groupHeight))
+        if let accessory = group.accessory {
+          place(accessory, in: NSRect(x: left + width - key.width, y: y + (line - key.height) / 2,
+                                      width: key.width, height: key.height))
+        }
+        y += line + P.groupPadBottom
       }
-      let title = attributed(group.title, size: P.groupSize, weight: P.groupWeight, lineHeight: P.groupHeight,
-                             color: palette.ink2, tracking: P.groupTracking)
-      _ = makeLabel(title, frame: NSRect(x: left, y: y, width: width, height: P.groupHeight))
-      y += P.groupHeight + P.groupPadBottom
+      if let block = group.content {
+        // A hosted block's height depends on the column's width, so it takes the width before it is asked.
+        block.setFrameSize(NSSize(width: width, height: block.frame.height))
+        block.layoutSubtreeIfNeeded()
+        let height = block.intrinsicContentSize.height
+        block.frame = NSRect(x: left, y: y, width: width, height: height)
+        y += height
+      }
       for row in group.rows {
-        y += layout(row, left: left, width: width, top: y)
+        y += layout(row, left: left, width: width, top: y, compact: group.compact)
       }
     }
     let height = ceil(y + P.padBottom)
@@ -181,32 +236,45 @@ public struct TESettingsGroup {
     setNeedsDisplay(bounds)
   }
 
+  /// A system control draws its bezel around the box its content size names; the drawn ones fill the box.
+  private func place(_ control: NSView, in box: NSRect) {
+    control.frame = TEWindowLook.isDrawn ? box : control.frame(forAlignmentRect: box)
+  }
+
   /// Places one row and returns its height.
-  private func layout(_ row: TESettingsRow, left: CGFloat, width: CGFloat, top: CGFloat) -> CGFloat {
+  private func layout(_ row: TESettingsRow, left: CGFloat, width: CGFloat, top: CGFloat, compact: Bool) -> CGFloat {
     let sizes: [NSSize] = row.controls.map { $0.intrinsicContentSize }
     let controlsWidth = sizes.map(\.width).reduce(0, +) + P.controlGap * CGFloat(max(0, sizes.count - 1))
     let controlsHeight = sizes.map(\.height).max() ?? 0
     let indent = row.indented ? P.indent : 0
     let labelWidth = max(40, width - indent - (controlsWidth > 0 ? controlsWidth + P.rowGap : 0))
     let name = attributed(row.title, size: P.nameSize, weight: WindowDesign.Typography.controlWeight,
-                          lineHeight: P.nameHeight, color: row.enabled ? palette.ink : palette.ink3)
+                          lineHeight: P.nameHeight, color: (row.enabled || row.noteStyle == .checking) ? palette.ink : palette.ink3)
     let note = attributed(row.note, size: P.noteSize, weight: WindowDesign.Typography.controlWeight,
                           lineHeight: P.noteHeight, color: palette.ink2)
     let nameHeight = height(of: name, width: labelWidth)
-    let noteHeight = height(of: note, width: labelWidth)
+    typealias D = WindowDesign.Details
+    // The system look has no step squares; the note says what is being checked.
+    let prefix = row.noteStyle == .checking && TEWindowLook.isDrawn ? 3 * D.stepSize + 2 * D.stepGap + D.stepPadding : 0
+    let noteHeight = height(of: note, width: labelWidth - prefix)
     let textHeight = nameHeight + (noteHeight > 0 ? P.noteTop + noteHeight : 0)
-    let rowHeight = max(P.rowMinHeight, P.rowPadY * 2 + max(textHeight, controlsHeight))
+    let rowHeight = max(compact ? WindowDesign.Details.linkRow : P.rowMinHeight, P.rowPadY * 2 + max(textHeight, controlsHeight))
     let textTop = top + (rowHeight - textHeight) / 2
     _ = makeLabel(name, frame: NSRect(x: left + indent, y: textTop, width: labelWidth, height: nameHeight))
     if noteHeight > 0 {
-      _ = makeLabel(note, frame: NSRect(x: left + indent, y: textTop + nameHeight + P.noteTop, width: labelWidth, height: noteHeight))
+      let y = textTop + nameHeight + P.noteTop
+      if row.noteStyle == .checking && TEWindowLook.isDrawn {
+        checkingOrigin = NSPoint(x: left + indent, y: y + (P.noteHeight - D.stepSize) / 2)
+      }
+      let lift = row.noteStyle == .path ? WindowDesign.Key.textLift : 0
+      _ = makeLabel(note, frame: NSRect(x: left + indent + prefix, y: y - lift, width: labelWidth - prefix, height: noteHeight))
     }
     var x = left + width - controlsWidth
     for (control, size) in zip(row.controls, sizes) {
-      control.frame = NSRect(x: x, y: top + (rowHeight - size.height) / 2, width: size.width, height: size.height)
+      place(control, in: NSRect(x: x, y: top + (rowHeight - size.height) / 2, width: size.width, height: size.height))
       x += size.width + P.controlGap
       let enabled = row.enabled || row.alwaysEnabled.contains { $0 === control }
-      (control as? NSControl)?.isEnabled = enabled
+      if !enabled || !row.hostEnabled.contains(where: { $0 === control }) { (control as? NSControl)?.isEnabled = enabled }
       (control as? TEWindowRocker)?.isEnabled = enabled
       if control is TEWindowReadout { control.alphaValue = row.enabled ? 1 : P.disabledControlOpacity }
     }
@@ -216,6 +284,14 @@ public struct TESettingsGroup {
   public override func draw(_ dirtyRect: NSRect) {
     let left = CGFloat(P.padLeft)
     let width = max(0, bounds.width - P.padLeft - P.padRight)
+    if let origin = checkingOrigin {
+      typealias D = WindowDesign.Details
+      for index in 0..<3 {
+        (index < 2 ? palette.lcdInk : TEWindowPalette.rgb(D.stepOff)).setFill()
+        NSRect(x: origin.x + CGFloat(index) * (D.stepSize + D.stepGap), y: origin.y,
+               width: D.stepSize, height: D.stepSize).fill()
+      }
+    }
     for y in lineYs {
       palette.groupLine.setFill()
       NSRect(x: left, y: y, width: width, height: 1).fill()
@@ -229,11 +305,15 @@ public struct TESettingsGroup {
     entryView = entry
     exitView = exit
     var previous = entry
-    for control in controls {
+    let blocks = groups.flatMap { $0.keyViews?() ?? [] }
+    for control in controls + blocks {
       previous?.nextKeyView = control
       previous = control
     }
     previous?.nextKeyView = exit
   }
+
+  /// Links again between the same neighbours, after a block redrew its controls.
+  public func relinkKeyViews() { linkKeyViews(after: entryView, before: exitView) }
 }
 #endif

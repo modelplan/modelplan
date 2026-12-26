@@ -95,7 +95,8 @@ import ModelPlanWire
         XCTAssertEqual(try sessionValue(), "9%")
         host.setTETapePreview(base.addingTimeInterval(3600))
         XCTAssertEqual(view.presentedReadingsForChecks[tightID]?.remainingPercent, 0)
-        XCTAssertEqual(try sessionValue(), "0%")
+        // A used-up window row says so in words (#2088); the reading above is still 0.
+        XCTAssertEqual(try sessionValue(), "用完")
         let preview = base.addingTimeInterval(6 * 3600)
         host.setTETapePreview(preview)
         XCTAssertEqual(view.teTapeTimeForChecks, preview)
@@ -140,7 +141,7 @@ import ModelPlanWire
             let host = app.composition.dock
             try presentSyntheticHostCard(host, id: WP15Rows.Member.tight.ref)
             let fields = host.card.subviews.flatMap { [$0] + $0.subviews }.compactMap { $0 as? NSTextField }
-            for id in ["te.conclusion", "row.reserve.value", "row.reserve.detail", "te.availability"] {
+            for id in ["te.conclusion", "te.basis", "row.reserve.value", "row.reserve.detail"] {
                 let label = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text." + id }, id)
                 let font = try XCTUnwrap(label.font)
                 let textWidth = ceil((label.stringValue as NSString).size(withAttributes: [.font: font]).width)
@@ -173,8 +174,7 @@ import ModelPlanWire
             try write(try XCTUnwrap(view.presentedImageForChecks), "te-widget-before-rocket-\(side)-1x.png")
             for dark in [false, true] {
                 let layout = TEWidgetLayout(side: CGFloat(side), count: readings.count)
-                try view.applyTEWidget(readings, layout: layout, dark: dark, locale: "en", marks: [:],
-                    topMark: CockpitEntryGlyph.image, peakIDs: ["zai"], failedIDs: [], consentIDs: [], now: now, deckOpen: true)
+                try view.applyTEReadings(readings, layout: layout, dark: dark, topMark: CockpitEntryGlyph.image, now: now, deckOpen: true)
                 XCTAssertEqual(view.interactionTargets(edge: .right).map(\.id), ids)
                 let finish = dark ? "black" : "silver"
                 try write(widgetImage(view), "te-widget-after-\(finish)-\(side)-1x.png")
@@ -184,9 +184,9 @@ import ModelPlanWire
         }
     }
 
-    /// A forecast that the quota will not last until the reset inverts only the number band (approved prototype: a light
-    /// band across the tile's width behind the number; mark, label, segment bar and tick stay light on black; no "!").
-    /// The name is kept so the decision test stays paired; it used to invert the whole tile.
+    /// #2088: a forecast that the quota will not last until the reset puts a "!" badge beside the number. The tile is
+    /// never inverted and there is no band behind the number. The title is the decision test's and stays until a decision
+    /// number supersedes D826.
     func testD826_WidgetForecastInvertsTileWithoutABadge() throws {
         var risky = DockQuotaWindowInput(id: "week", period: .week, label: "Week",
             remainingPercent: 12, resetsAt: base.addingTimeInterval(7200), durationSeconds: 604_800)
@@ -195,7 +195,7 @@ import ModelPlanWire
         riskyInput.dataState = .fresh
         let riskyReading = try DockInstrumentProjection.evaluate(riskyInput, now: base)
         XCTAssertEqual(riskyReading.widgetRunOutAt, risky.runOutAt)
-        // Low quota alone is not a forecast: the control tile stays entirely black.
+        // Low quota alone is not a forecast: the control tile has no badge.
         let calm = DockQuotaWindowInput(id: "week", period: .week, label: "Week",
             remainingPercent: 12, resetsAt: base.addingTimeInterval(7200), durationSeconds: 604_800)
         var calmInput = DockInstrumentInput(id: "claude", name: "Claude", windows: [calm])
@@ -206,76 +206,70 @@ import ModelPlanWire
         let view = DockInstrumentView(frame: .zero)
         defer { view.dispose() }
         view.presentationBackingScale = 1
-        // Blank marks: without a mark the tile draws the name's first two letters wider than the mark box, into the outer columns.
-        let blank = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { _ in true }
-        // The prototype's band for each size: y and height inside the tile, full width.
-        let prototypeBand: [Int: (y: Int, height: Int)] = [48: (17, 18), 56: (19, 20), 64: (22, 22)]
         for dark in [false, true] {
             for side in [48, 56, 64] {
                 let layout = TEWidgetLayout(side: CGFloat(side), count: 2)
-                try view.applyTEWidget([riskyReading, calmReading], layout: layout, dark: dark, locale: "en",
-                    marks: ["codex": blank, "claude": blank],
-                    topMark: nil, peakIDs: [], failedIDs: [], consentIDs: [], now: base,
-                    deckOpen: false, showsPercentages: false)
+                try view.applyTEReadings([riskyReading, calmReading], layout: layout, dark: dark, now: base, showsPercentages: false)
                 let bitmap = NSBitmapImageRep(cgImage: try widgetImage(view))
                 func red(_ x: Int, _ y: Int) throws -> CGFloat {
                     try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent
                 }
-                let expected = try XCTUnwrap(prototypeBand[side])
-                let band = TEWidgetLayout.riskBand(side: CGFloat(side))
-                XCTAssertEqual(Int(band.minY), expected.y)
-                XCTAssertEqual(Int(band.height), expected.height)
-                XCTAssertEqual(band.width, CGFloat(side))
                 let message = "\(side) \(dark ? "black" : "silver")"
                 let tile = layout.tiles[0], control = layout.tiles[1]
-                // The outer columns carry no mark, label, bar or lamp, so they show only the plate and the band.
-                for column in [Int(tile.minX) + 1, Int(tile.minX) + 2, Int(tile.maxX) - 2, Int(tile.maxX) - 1] {
-                    let top = Int(tile.minY) + expected.y, bottom = top + expected.height
-                    for y in top..<bottom {
-                        XCTAssertGreaterThan(try red(column, y), 0.8, "\(message): band row \(y - Int(tile.minY)) is light")
-                    }
-                    // The mark and label area above the band and the segment bar area below it stay black.
-                    for y in (Int(tile.minY) + 4)..<top {
-                        XCTAssertLessThan(try red(column, y), 0.2, "\(message): row \(y - Int(tile.minY)) above the band is black")
-                    }
-                    for y in bottom..<(Int(tile.maxY) - 4) {
-                        XCTAssertLessThan(try red(column, y), 0.2, "\(message): row \(y - Int(tile.minY)) below the band is black")
-                    }
-                    for y in (Int(control.minY) + 4)..<(Int(control.maxY) - 4) {
-                        XCTAssertLessThan(try red(column, y), 0.2, "\(message): the control tile has no band")
+                // The outer columns carry no mark, label, bar or lamp, so they show only the plate.
+                for one in [tile, control] {
+                    for column in [Int(one.minX) + 1, Int(one.minX) + 2, Int(one.maxX) - 2, Int(one.maxX) - 1] {
+                        for y in (Int(one.minY) + 4)..<(Int(one.maxY) - 4) {
+                            XCTAssertLessThan(try red(column, y), 0.2, "\(message): no band at row \(y - Int(one.minY))")
+                        }
                     }
                 }
+                XCTAssertEqual(view.teTileWordsForChecks("codex")?.contains("!"), true, message)
+                XCTAssertEqual(view.teTileWordsForChecks("claude")?.contains("!"), false, message)
+                // Without its number the tile keeps the badge at the number's place: its plate, left of the sign.
+                let place = TEWidgetTileLayout.of(side: CGFloat(side))
+                let x = Int(place.readoutRect.minX) + 1, y = Int(place.readoutRect.midY)
+                XCTAssertGreaterThan(try red(Int(tile.minX) + x, Int(tile.minY) + y), 0.8, "\(message): the badge")
+                XCTAssertLessThan(try red(Int(control.minX) + x, Int(control.minY) + y), 0.2, "\(message): no forecast, no badge")
             }
         }
     }
 
-    /// With the numbers shown, the digits are black on the band (not light on light).
-    func testWidgetForecastNumberIsBlackOnTheBand() throws {
+    /// With the numbers shown, the digits stay light on the dark tile: the number is never inverted.
+    func testWidgetForecastNumberIsNeverInverted() throws {
         var window = DockQuotaWindowInput(id: "week", period: .week, label: "Week",
             remainingPercent: 42, resetsAt: base.addingTimeInterval(7200), durationSeconds: 604_800)
-        window.runOutAt = base.addingTimeInterval(3600)
-        var input = DockInstrumentInput(id: "codex", name: "Codex", windows: [window])
-        input.dataState = .fresh
-        let reading = try DockInstrumentProjection.evaluate(input, now: base)
+        func reading(runsOut: Bool) throws -> DockInstrumentReading {
+            window.runOutAt = runsOut ? base.addingTimeInterval(3600) : nil
+            var input = DockInstrumentInput(id: "codex", name: "Codex", windows: [window])
+            input.dataState = .fresh
+            return try DockInstrumentProjection.evaluate(input, now: base)
+        }
         let view = DockInstrumentView(frame: .zero)
         defer { view.dispose() }
         view.presentationBackingScale = 1
         for side in [48, 56, 64] {
             let layout = TEWidgetLayout(side: CGFloat(side), count: 1)
-            try view.applyTEWidget([reading], layout: layout, dark: true, locale: "en", marks: [:],
-                topMark: nil, peakIDs: [], failedIDs: [], consentIDs: [], now: base, deckOpen: false)
-            let bitmap = NSBitmapImageRep(cgImage: try widgetImage(view))
             let tile = layout.tiles[0]
-            let band = TEWidgetLayout.riskBand(side: CGFloat(side))
-            var dark = 0, light = 0
-            for y in Int(tile.minY + band.minY)..<Int(tile.minY + band.maxY) {
-                for x in Int(tile.minX) + 4..<Int(tile.minX) + 30 {
-                    let red = try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent
-                    if red < 0.2 { dark += 1 } else if red > 0.8 { light += 1 }
+            let row = TEWidgetTileLayout.of(side: CGFloat(side)).readoutRect
+            /// The red channel of the digits' area, row by row.
+            func digits(runsOut: Bool) throws -> [CGFloat] {
+                try view.applyTEReadings([try reading(runsOut: runsOut)], layout: layout, dark: true, now: base)
+                let bitmap = NSBitmapImageRep(cgImage: try widgetImage(view))
+                var reds: [CGFloat] = []
+                for y in Int(tile.minY + row.minY)..<Int(tile.minY + row.maxY) {
+                    for x in Int(tile.minX) + 4..<Int(tile.minX) + 30 {
+                        reds.append(try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent)
+                    }
                 }
+                return reds
             }
-            XCTAssertGreaterThan(dark, 25, "\(side): black digits are drawn on the band")
-            XCTAssertGreaterThan(light, dark, "\(side): the band behind the digits stays light")
+            let forecast = try digits(runsOut: true)
+            let dark = forecast.filter { $0 < 0.2 }.count, light = forecast.filter { $0 > 0.8 }.count
+            XCTAssertGreaterThan(light, 5, "\(side): light digits are drawn")
+            // Bold digits fill much of their own area, so dark only has to lead; inverted digits or a band would not.
+            XCTAssertGreaterThan(dark, light, "\(side): on a dark tile, with no band behind them")
+            XCTAssertEqual(forecast, try digits(runsOut: false), "\(side): a forecast leaves the number as it was")
         }
     }
 
@@ -290,13 +284,20 @@ import ModelPlanWire
             input.dataState = .fresh
             let reading = try DockInstrumentProjection.evaluate(input, now: base)
             XCTAssertEqual(reading.remainingPercent, remaining)
-            try view.applyTEWidget([reading], layout: layout, dark: true, locale: "en", marks: [:],
-                topMark: nil, peakIDs: [], failedIDs: [reading.subscriptionID], consentIDs: [],
-                now: base, deckOpen: false)
+            // The engine says that nothing can be read, while a reading of the store is still at hand.
+            try view.applyTEReadings([reading], layout: layout, dark: true, now: base) { rows in
+                rows[0]["tile"] = "unreadable"
+                rows[0]["mark"] = "question"
+                rows[0]["label"] = ["en": "No data", "zh": "读不到"]
+                rows[0]["value"] = ["en": "—", "zh": "—"]
+                rows[0]["unit"] = ["en": "", "zh": ""]
+                rows[0]["bar"] = nil
+                rows[0]["spoken"] = ["en": "Codex, can't read", "zh": "Codex，读不到"]
+            }
             let nodes = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
             let node = try XCTUnwrap(nodes.first { $0.accessibilityIdentifier() == "dock.subscription.codex" })
             XCTAssertNil(node.accessibilityValue())
-            XCTAssertEqual(node.accessibilityHelp(), "Can't read")
+            XCTAssertEqual(node.accessibilityLabel(), "Codex, can't read")
             return try XCTUnwrap(widgetImage(view).dataProvider?.data) as Data
         }
         XCTAssertEqual(try failedTile(remaining: 12), try failedTile(remaining: 80))
@@ -323,9 +324,7 @@ import ModelPlanWire
         defer { view.dispose() }
         view.presentationBackingScale = 1
         for reduceMotion in [false, true] {
-            try view.applyTEWidget([reading], layout: .init(side: 56, count: 1), dark: true,
-                locale: "en", marks: [:], topMark: nil, peakIDs: [], failedIDs: [], consentIDs: [],
-                now: base, deckOpen: false, reduceMotion: reduceMotion)
+            try view.applyTEReadings([reading], layout: .init(side: 56, count: 1), dark: true, now: base, reduceMotion: reduceMotion)
             let anchor = try XCTUnwrap(view.interactionAnchor(id))
             view.teActivityTimeForChecks = 0
             let peak = try lampBrightness(widgetImage(view), anchor: anchor)
@@ -354,15 +353,12 @@ import ModelPlanWire
         let ids = ["codex", "zai", "antigravity", "claude", "kimi", "gemini"]
         let names = ["Codex", "ZCode", "Antigravity", "Claude", "Kimi", "Gemini"]
         let vendors = ["openai", "zai", "antigravity", "claude", "kimi", "gemini"]
-        let marks = Dictionary(uniqueKeysWithValues: zip(ids, vendors).compactMap { id, vendor in
-            StaticDockPreviewHost.teVendorMark(vendor, zaiMarkEnabled: false).map { (id, $0) }
-        })
         let widget = DockInstrumentView(frame: .zero)
         defer { widget.dispose() }
         widget.presentationBackingScale = 1
         let tape = try XCTUnwrap(Calendar.current.date(bySettingHour: 15, minute: 0, second: 0, of: base))
         let tapeStart = tape.addingTimeInterval(-4.3 * 3600)
-        let states = ["normal", "pending", "cant-read", "stale", "consent", "empty", "used-up", "overage", "peak-hatch", "many"]
+        let states = ["normal", "pending", "cant-read", "stale", "empty", "used-up", "overage", "peak-hatch", "many"]
         for (finish, dark) in [("silver", false), ("black", true)] {
             for (size, side) in [(SettingsSize.small, 48), (.medium, 56), (.large, 64)] {
                 for state in states + (language == .chinese ? ["english"] : []) {
@@ -371,7 +367,7 @@ import ModelPlanWire
                     let lifted = state == "peak-hatch"
                     let now = lifted ? tapeStart : base
                     let readings = try ids.prefix(count).enumerated().map { index, id in
-                        let unavailable = index == 1 && ["pending", "cant-read", "consent"].contains(state)
+                        let unavailable = index == 1 && ["pending", "cant-read"].contains(state)
                         let stale = index == 1 && state == "stale"
                         let overage = index == 1 && state == "overage"
                         let remaining = overage || (index == 1 && state == "used-up") ? 0 : index == 3 ? 85 : 85 - 13 * index
@@ -391,16 +387,17 @@ import ModelPlanWire
                             window.runOutAt = now.addingTimeInterval(minutes[index] * 60)
                         }
                         var input = DockInstrumentInput(id: id, name: names[index], windows: unavailable ? [] : [window, second])
-                        input.dataState = unavailable ? .unavailable : stale ? .stale : .fresh
+                        input.vendorResourceKey = vendors[index]
+                        input.dataState = unavailable ? (state == "pending" ? .loading : .unavailable) : stale ? .stale : .fresh
                         if overage { input.fullWindowIDs = [window.id] }
                         if lifted { input = TEWidgetTimeline.preview(input, now: now, at: tape) }
                         return try DockInstrumentProjection.evaluate(input, now: lifted ? tape : now)
                     }
-                    try widget.applyTEWidget(readings, layout: .init(side: CGFloat(side), count: readings.count),
-                        dark: dark, locale: english ? "en" : "zh", marks: marks, topMark: StaticDockPreviewHost.teWidgetTopMark,
-                        peakIDs: state == "peak-hatch" ? ["zai"] : [], failedIDs: state == "cant-read" ? ["zai"] : [],
-                        consentIDs: state == "consent" ? ["zai"] : [], waitingIDs: state == "pending" ? ["zai"] : [],
-                        now: lifted ? tape : now, deckOpen: false, tapeTime: lifted ? tape : nil, font: StaticDockPreviewHost.teWidgetFont)
+                    try widget.applyTEReadings(readings, layout: .init(side: CGFloat(side), count: readings.count),
+                        dark: dark, locale: english ? "en" : "zh", topMark: StaticDockPreviewHost.teWidgetTopMark,
+                        now: lifted ? tape : now, tapeTime: lifted ? tape : nil) { rows in
+                            if state == "peak-hatch" { rows[1]["peak"] = true }
+                        }
                     try write(widgetImage(widget), "\(folder)/\(finish)-\(side)-\(state).png")
                 }
                 try await captureTEHover(finish: finish, dark: dark, size: size, language: language, folder: folder)
@@ -441,7 +438,7 @@ import ModelPlanWire
                                            size: size, appearance: appearance, overage: overage)
         let host = app.composition.dock
         let id = WP15Rows.Member.tight.ref
-        host.tePrimaryModel = { ref, _ in ref == id ? "GLM-5.4 ★H" : nil }
+        host.tePrimaryModel = { ref, _ in ref == id ? (value: "GLM-5.4 ★H", partial: false) : nil }
         try host.setWorkingSignals([.init(subscriptionID: id, bindingVerified: true, fresh: true,
                                           observedOutput: true, expiresAt: base.addingTimeInterval(240))])
         XCTAssertEqual(view.presentedReadingsForChecks[id]?.isWorking, true)
@@ -565,11 +562,11 @@ import ModelPlanWire
             let texts = host.card.subviews.flatMap { [$0] + $0.subviews }.compactMap { ($0 as? NSTextField)?.stringValue }
             switch member {
             case .tight:
-                XCTAssertTrue(texts.contains("预计40 分钟后用完"))
-                XCTAssertTrue(texts.contains("按近期速度估算"))
+                XCTAssertTrue(texts.contains("! 5时额预计早用完约 1 小时"))
+                XCTAssertTrue(texts.contains("5时额剩 9%，本周期时间还剩 40%"))
                 XCTAssertTrue(texts.contains("2时后"))
             case .keptOld:
-                XCTAssertTrue(texts.contains("3 小时前更新")); XCTAssertTrue(texts.contains("63%"))
+                XCTAssertTrue(texts.contains { $0.contains("上次 ") }); XCTAssertTrue(texts.contains("63%"))
             default:
                 XCTFail("Unexpected visible subscription: \(member)")
             }

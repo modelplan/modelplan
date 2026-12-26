@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // The TE widget as the hosted app draws it, headless: its top lamp off, unread and with the Deck open (#2776), at rest
-// on an edge and away from every edge (#2794), its auto-hide strip at rest, under the pointer and opened (#2848), and its
-// face with 1, 3 and 8 subscriptions (#2088). The engine's rows are synthetic. Staged by the Design-captures registry
-// into the integration target. It compiles against main; the one call that only #2776 has is behind a flag of that scenario.
+// on an edge and away from every edge (#2794), its auto-hide strip at rest, with the keyboard, under the pointer and opened
+// (#2848), its face with 1, 3 and 8 subscriptions (#2088), and its used-up tile with and without the engine's return time
+// (#2850). The engine's rows are synthetic. Staged by the Design-captures registry into the integration target. It compiles
+// against main; the one call that only #2776 has is behind a flag of that scenario.
 import AppKit
 import ImageIO
 import XCTest
@@ -31,11 +32,19 @@ import ModelPlanWire
     }
     /// One subscription of the synthetic rows, named for the state the widget shows for it (#2088).
     private enum Tile {
-        case normal, secondPlan, runsOut, usedUp, stale, monthly, reading, unreadable
+        case normal, secondPlan, runsOut, usedUp, stale, monthly, reading, unreadable, signedOut
+        /// One early run-out, one used-up and one "?" the user has to act on: every mark of the collapsed strip.
+        static let marked: [Tile] = [.normal, .runsOut, .usedUp, .signedOut]
         static let three: [Tile] = [.normal, .runsOut, .usedUp]
         static let eight: [Tile] = [.normal, .secondPlan, .runsOut, .usedUp, .stale, .monthly, .reading, .unreadable]
     }
+    /// Key without a window server, so the strip in it draws the focus line it has with the keyboard.
+    private final class KeyWindow: NSWindow {
+        override var isKeyWindow: Bool { true }
+    }
     private static let finishes: [(name: String, appearance: SettingsTheme)] = [("silver", .day), ("black", .night)]
+    private static let sizes: [(name: String, size: SettingsSize)] = [("small", .small), ("medium", .medium), ("large", .large)]
+    private static let locales: [(name: String, language: SettingsLanguage)] = [("en-US", .english), ("zh-CN", .chinese)]
 
     /// The lamp's three states, at 1x and 3x. The scenario fails unless the lamp's pixels show the state
     /// each picture is named for.
@@ -58,7 +67,8 @@ import ModelPlanWire
                     let name = "\(finish.name) \(state)"
                     switch state {
                     case "off":
-                        XCTAssertLessThan(core.redComponent, 0.28, name)
+                        // The unlit lens is pale on the silver widget, but never as bright as a lit lamp.
+                        XCTAssertLessThan(core.greenComponent, 0.75, name)
                         XCTAssertEqual(bloom.greenComponent, cap.greenComponent, accuracy: 0.01, name)
                     case "unread":
                         XCTAssertGreaterThan(core.greenComponent, 0.85, name)
@@ -122,19 +132,32 @@ import ModelPlanWire
     }
 
     #if DEBUG
-    /// The auto-hidden widget's strip at rest, with the pointer on it before the dwell ends, and the widget the dwell
-    /// then opens: the whole display at 1x, and the strip or widget at 2x.
+    /// The auto-hidden widget's strip at rest, with keyboard focus, with the pointer on it before the dwell ends, and the
+    /// widget the dwell then opens: the whole display at 1x, and the strip or widget at 2x.
     func testHostedDesignCapture2848WidgetStrip() async throws {
         let out = try output()
         let wall = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
-        let rows = try syntheticRows(Tile.three, base: wall)
+        let rows = try syntheticRows(Tile.marked, base: wall)
         for finish in Self.finishes {
             let desk = Desk(), clock = StripClock()
-            try await withRows(rows, count: Tile.three.count, wall: wall, appearance: finish.appearance, autoHide: true,
-                               clock: clock, desk: desk) { dock in
+            try await withRows(rows, count: Tile.marked.count, wall: wall, appearance: finish.appearance, autoHide: true,
+                               clock: clock, finished: { try self.finished(Tile.marked, rows, back: "1.2") }, desk: desk) { dock in
                 XCTAssertEqual(dock.edgePresentation?.state, .sliver)
                 let frame = try XCTUnwrap(dock.edgePresentation?.paintedFrame)
-                try capture(dock, desk, "rest", finish.name, to: out, view: dock.prepareSliver(size: frame.size), prefix: "strip")
+                let strip = try dock.prepareSliver(size: frame.size)
+                // The pictures are evidence only when the strip holds the three marks they are taken for.
+                let spoken = strip.accessibilityLabel() ?? ""
+                for words in ["runs out early", "used up", "unreadable"] { XCTAssertTrue(spoken.contains(words), spoken) }
+                try capture(dock, desk, "rest", finish.name, to: out, view: strip, prefix: "strip")
+                let window = KeyWindow(contentRect: CGRect(origin: .zero, size: frame.size), styleMask: .borderless,
+                                       backing: .buffered, defer: true)
+                window.isReleasedWhenClosed = false
+                window.contentView = strip
+                XCTAssertTrue(window.makeFirstResponder(strip), "The strip took no focus")
+                XCTAssertTrue(strip.hasKeyboardFocus)
+                try capture(dock, desk, "focus", finish.name, to: out, view: strip, prefix: "strip")
+                window.makeFirstResponder(nil)
+                window.contentView = nil
                 desk.pointer = CGPoint(x: frame.midX, y: frame.midY)
                 dock.refreshPresence()
                 XCTAssertEqual(dock.edgePresentation?.state, .sliver, "The widget opened before its dwell")
@@ -148,17 +171,19 @@ import ModelPlanWire
     }
     #endif
 
-    /// The widget's face with 1, 3 and 8 subscriptions: S, M and L, silver and black, en and zh-CN, at 2x.
+    /// The widget's face with 1, 3 and 8 subscriptions: S, M and L, silver and black, en and zh-CN, at 2x. Then, black only, the used-up tile with the engine's time of a quota that returns in
+    /// 140 hours, and the same widget in a time-strip preview one hour on, where the engine counts from then.
     func testHostedDesignCapture2088WidgetFace() async throws {
         let out = try output()
         let wall = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
         for tiles in [[Tile.normal], Tile.three, Tile.eight] {
             let rows = try syntheticRows(tiles, base: wall)
             for finish in Self.finishes {
-                for (sizeName, size) in [("small", SettingsSize.small), ("medium", .medium), ("large", .large)] {
-                    for (locale, language) in [("en-US", SettingsLanguage.english), ("zh-CN", .chinese)] {
+                for (sizeName, size) in Self.sizes {
+                    for (locale, language) in Self.locales {
                         try await withRows(rows, count: tiles.count, wall: wall, appearance: finish.appearance, size: size,
-                                           language: language, desk: Desk()) { dock in
+                                           language: language, finished: { try self.finished(tiles, rows, back: "1.2") },
+                                           desk: Desk()) { dock in
                             // The pictures are evidence only when the widget holds the states they are taken for.
                             let readings = dock.dockView.presentedReadingsForChecks.values
                             if tiles.contains(.runsOut) {
@@ -172,6 +197,64 @@ import ModelPlanWire
                 }
             }
         }
+        // `syntheticRows` names each account by its place: the used-up tile is the third of the three.
+        let rows = try syntheticRows(Tile.three, base: wall, usedUpHours: 140), ref = String(format: "%016x", 3)
+        for (sizeName, size) in Self.sizes {
+            for (locale, language) in Self.locales {
+                try await withRows(rows, count: Tile.three.count, wall: wall, appearance: .night, size: size,
+                                   language: language, finished: { try self.finished(Tile.three, rows, back: "5.9") },
+                                   previewed: { try self.finished(Tile.three, rows, back: "5.8") }, desk: Desk()) { dock in
+                    // The app asks the engine after the rows arrive.
+                    let time = language == .chinese ? "5.9天" : "5.9d"
+                    for _ in 0..<500 where !words(ref, dock).contains(time) { try await Task.sleep(for: .milliseconds(10)) }
+                    XCTAssertTrue(words(ref, dock).contains(time), "The widget never showed the engine's return time")
+                    try write(try draw(dock.dockView, scale: 2),
+                              to: out.appendingPathComponent("widget-face-engine140h-black-\(sizeName)-\(locale).png"))
+                    dock.setTETapePreview(wall.addingTimeInterval(3600))
+                    XCTAssertNotNil(dock.dockView.teTapeTimeForChecks, "No time-strip preview")
+                    let later = language == .chinese ? "5.8天" : "5.8d"
+                    for _ in 0..<500 where !words(ref, dock).contains(later) { try await Task.sleep(for: .milliseconds(10)) }
+                    XCTAssertTrue(words(ref, dock).contains(later), "The preview never showed the time from its instant")
+                    try write(try draw(dock.dockView, scale: 2),
+                              to: out.appendingPathComponent("widget-face-preview-black-\(sizeName)-\(locale).png"))
+                }
+            }
+        }
+    }
+
+    /// The words of one subscription's tile.
+    private func words(_ id: String, _ dock: StaticDockPreviewHost) -> [String] { dock.dockView.teTileWordsForChecks(id) ?? [] }
+
+    /// The engine's finished tiles for these rows (`cli/internal/surfaces` states them in the app). `back` is the return
+    /// time of the used-up one, in days.
+    private func finished(_ tiles: [Tile], _ rows: WireRowsSnapshot, back: String) throws -> WireSurfaces {
+        let vendors = Dictionary(rows.projection.rows.flatMap { row in
+            row.accounts.compactMap { account in account.subscriptionRef.map { ($0, row.vendorKey) } }
+        }, uniquingKeysWith: { first, _ in first })
+        let twins = tiles.firstIndex(of: .secondPlan)
+        return try engineWidget(tiles.enumerated().compactMap { index, tile in
+            let ref = String(format: "%016x", index + 1), vendor = vendors[ref] ?? nil, name = "tile \(index + 1)"
+            let plan = tile == .secondPlan ? ("Max", "Max") : index + 1 == twins ? ("Pro", "Pro") : ("", "")
+            func quota(_ left: Int, _ word: (String, String), _ days: (String, String), _ mark: WireSurfaceMark = .none) throws -> WireSurfaceRow {
+                try engineTile(ref, .normal, vendor: vendor, plan: plan, label: word, value: ("\(left)", "\(left)"), unit: ("%", "%"),
+                               reset: days, mark: mark, lit: Int((Double(left) / 100 * 12).rounded(.up)), spoken: (name, name))
+            }
+            switch tile {
+            case .normal: return try quota(58, ("周", "wk"), ("5天后", "in 5d"))
+            case .secondPlan: return try quota(82, ("周", "wk"), ("6天后", "in 6d"))
+            case .runsOut: return try quota(34, ("周", "wk"), ("5天后", "in 5d"), .inverted)
+            case .monthly: return try quota(47, ("月", "mo"), ("13天后", "in 13d"))
+            case .usedUp: return try engineTile(ref, .usedUp, vendor: vendor, plan: plan, label: ("恢复", "back"), value: (back, back),
+                                                unit: ("天", "d"), lit: 0, spoken: (name, name))
+            case .stale: return try engineTile(ref, .kept, vendor: vendor, plan: plan, label: ("旧", "old"), value: ("53", "53"),
+                                               unit: ("%", "%"), lit: 7, spoken: (name, name))
+            case .reading: return try engineTile(ref, .reading, vendor: vendor, label: ("读取中", "Reading"), value: ("", ""),
+                                                 spoken: (name, name))
+            case .signedOut: return try engineTile(ref, .unreadable, vendor: vendor, label: ("读不到", "No data"), value: ("—", "—"),
+                                                   mark: .question, needsUser: true, spoken: (name, name))
+            case .unreadable: return nil
+            }
+        })
     }
 
     private func output() throws -> URL {
@@ -219,11 +302,13 @@ import ModelPlanWire
     }
 
     /// The app with these rows on the right edge, through its normal entry. `body` runs once the widget holds `count`
-    /// readings.
+    /// readings. `finished` are the engine's tiles, `previewed` those of a time-strip preview; without them plain tiles
+    /// stand for the readings.
     private func withRows(_ rows: WireRowsSnapshot, count: Int, wall: Date, appearance: SettingsTheme,
                           size: SettingsSize = .medium, language: SettingsLanguage = .english, autoHide: Bool = false,
-                          clock: StripClock? = nil, desk: Desk,
-                          _ body: @MainActor (StaticDockPreviewHost) throws -> Void) async throws {
+                          clock: StripClock? = nil, finished: (() throws -> WireSurfaces)? = nil,
+                          previewed: (() throws -> WireSurfaces)? = nil, desk: Desk,
+                          _ body: @MainActor (StaticDockPreviewHost) async throws -> Void) async throws {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("design-widget-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: profile) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
@@ -232,10 +317,13 @@ import ModelPlanWire
             p.te.appearance = appearance; p.showPercentages = true
             for _ in 0..<16 { p.onboarding.next() }
         }
+        let tiles = try finished?(), later = try previewed?()
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
             dockEnvironment: { desk.environment }, deadlineNow: { wall },
-            makeClient: { _, store in WP15Engine(store: store, rows: rows) }, activateSettings: {})
+            makeClient: { _, store in
+                WP15Engine(store: store, rows: rows, finished: tiles, previewed: later.map { later in { _ in later } })
+            }, activateSettings: {})
         #if DEBUG
         if let clock {
             EngineRowsEntry.installDockVisibilityTimingForChecks(on: app, clock: { clock.now }, scheduler: clock)
@@ -248,10 +336,17 @@ import ModelPlanWire
         }
         let shown = dock.dockView.presentedReadingsForChecks.count
         var failure: Error?
+        if let tiles {
+            let expected = tiles.widget.rows.map { language == .chinese ? $0.spoken.zh : $0.spoken.en }
+            for _ in 0..<1000 where dock.dockView.teTilesForChecks.map(\.spoken) != expected {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(dock.dockView.teTilesForChecks.map(\.spoken), expected, "the engine's tiles")
+        }
         if shown != count {
             XCTFail("The widget drew \(shown) of \(count) subscriptions")
         } else {
-            do { try body(dock) } catch { failure = error }
+            do { try await body(dock) } catch { failure = error }
         }
         dock.close()
         await app.composition.stop()
@@ -266,8 +361,9 @@ import ModelPlanWire
     }
 
     /// Synthetic engine rows: one row per provider of the public fixture, except that `secondPlan` is a second account
-    /// of the row before it. `unreadable` is the one kind of subscription the widget keeps without any reading.
-    private func syntheticRows(_ tiles: [Tile], base: Date) throws -> WireRowsSnapshot {
+    /// of the row before it. `unreadable` and `signedOut` use the one kind of subscription the widget keeps without any
+    /// reading, so only one of them fits in a set.
+    private func syntheticRows(_ tiles: [Tile], base: Date, usedUpHours: Double = 26.5) throws -> WireRowsSnapshot {
         let descriptors = try XCTUnwrap(object("schema/app-cli/provider-descriptors.json") as? [String: Any])
         let scopes = try XCTUnwrap(descriptors["scopes"] as? [[String: Any]])
         let placeholder = try XCTUnwrap(scopes.first { $0["id"] as? String == "zai.account_usage.api_key" }?["owner"] as? String)
@@ -305,7 +401,7 @@ import ModelPlanWire
         var rows: [[String: Any]] = [], forecasts: [[String: Any]] = []
         for (index, tile) in tiles.enumerated() {
             var provider = kept
-            if tile != .unreadable, tile != .secondPlan { provider = try XCTUnwrap(others.next()) }
+            if tile != .unreadable, tile != .signedOut, tile != .secondPlan { provider = try XCTUnwrap(others.next()) }
             let ref = String(format: "%016x", index + 1)
             let observed = base.addingTimeInterval(tile == .stale ? -25 * 60 : -120)
             let plan = tile == .secondPlan ? "Max" : "Pro"
@@ -323,7 +419,7 @@ import ModelPlanWire
             case .normal: account["windows"] = [read("session", 71, 3.5), read("weekly", 58, 100)]
             case .secondPlan: account["windows"] = [read("weekly", 82, 130)]
             case .runsOut: account["windows"] = [read("weekly", 34, 100)]
-            case .usedUp: account["windows"] = [read("weekly", 0, 26.5)]
+            case .usedUp: account["windows"] = [read("weekly", 0, usedUpHours)]
             case .stale:
                 account["valueState"] = "retained"; account["freshUntil"] = stamp(base.addingTimeInterval(125 * 3600))
                 account["windows"] = [read("weekly", 53, 125)]
@@ -331,7 +427,7 @@ import ModelPlanWire
             case .reading:
                 account["valueState"] = "none"; account.removeValue(forKey: "observedAt"); account["freshUntil"] = NSNull()
                 account["windows"] = [window("session", remaining: nil, hours: nil, observed: nil, current: false)]
-            case .unreadable:
+            case .unreadable, .signedOut:
                 account = ["route": "unknown", "plan": ["id": "unknown"], "beta": false, "valueState": "none",
                            "windows": [[String: Any]]()]
             }
@@ -360,6 +456,9 @@ import ModelPlanWire
                 row["state"] = "pending"; reason("not_read_yet", "Not read yet", "尚未读取")
             case .unreadable:
                 row["state"] = "failed"; reason("timeout", "Reading unavailable", "读数不可用")
+                row.removeValue(forKey: "expiresAt"); row.removeValue(forKey: "stateAfterExpiry")
+            case .signedOut:
+                row["state"] = "needs_action"; reason("login_expired", "The saved sign-in has expired", "已保存的登录已过期")
                 row.removeValue(forKey: "expiresAt"); row.removeValue(forKey: "stateAfterExpiry")
             case .runsOut:
                 forecasts.append(["source": id, "subscriptionRef": ref, "windowId": "weekly:604800:main:main",

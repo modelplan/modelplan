@@ -86,7 +86,16 @@
       "needle": 0.5
     }
   },
-  "secondBar": 7,
+  "tile": "normal",
+  "reset": {
+    "en": "Weekly",
+    "zh": "周"
+  },
+  "needsUser": true,
+  "spokenPlain": {
+    "en": "Weekly",
+    "zh": "周"
+  },
   "runningUntil": "2026-10-29T12:00:00Z",
   "peak": false,
   "spoken": {
@@ -97,7 +106,15 @@
     "bands": [
       {
         "usable": true,
-        "until": "2026-10-29T12:00:00Z"
+        "until": "2026-10-29T12:00:00Z",
+        "time": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "timeShort": {
+          "en": "Weekly",
+          "zh": "周"
+        }
       },
       {
         "usable": false
@@ -105,6 +122,20 @@
     ],
     "resets": [
       "2026-10-29T12:00:00Z"
+    ],
+    "announced": [
+      "2026-10-29T12:00:00Z"
+    ],
+    "peaks": [
+      {
+        "from": "2026-10-29T12:00:00Z",
+        "until": "2026-10-29T12:00:00Z",
+        "tentative": true
+      }
     ]
+  },
+  "tooltip": {
+    "en": "Weekly",
+    "zh": "周"
   }
 }

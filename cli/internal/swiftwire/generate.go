@@ -20,6 +20,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/appserver/wireschema"
+	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
@@ -102,7 +103,7 @@ func load(root string) (*model, error) {
 			files = append(files, "reset_events.go")
 		}
 		if pkg == "wire" {
-			files = append(files, "cockpit.go", "cockpit_history.go", "results.go", "unread.go", "surfaces.go")
+			files = append(files, "cockpit.go", "cockpit_history.go", "results.go", "unread.go", "surfaces.go", "desktop_notices.go")
 		}
 		for _, file := range files {
 			f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, "cli/internal", dir, file), nil, 0)
@@ -151,6 +152,10 @@ func load(root string) (*model, error) {
 				}
 			}
 		}
+	}
+	// As in the schema: the providers that take a pasted key come from the provider descriptor.
+	if d := m.Types["wire.ReaderKeyProvider"]; d != nil {
+		d.Enum = quota.ManualKeyProviders()
 	}
 	return m, nil
 }
@@ -592,6 +597,7 @@ func emitStruct(b *bytes.Buffer, d *declaration) {
         self.expiresAt = nil
         self.stateAfterExpiry = nil
         self.quotaDisplay = nil
+        self.localUsage = nil
         self.invalid = true
     }`)
 	}

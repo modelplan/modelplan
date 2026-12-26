@@ -49,14 +49,14 @@ Do not click the wallpaper in a step: macOS then sweeps every window aside, the 
 
 ## Synthetic readers
 
-The packaged app has no scenario input, so the profile is seeded through the files the bundled CLI already
+The hosted legs load profiles from `desktop/tests/shared/used-profiles/walkthrough/`. The Go writer creates the files the bundled CLI already
 reads, in a fresh `HOME` (`CFFIXED_USER_HOME` too):
 
 - `.config/modelplan/local.json`: declared plans, as the Dock real-server journeys write it.
 - `Library/Caches/modelplan/observed/codex-account.json`: a Codex reading, bound to a real `consent grant`
   of `codex.runtime_usage` in that profile, as `DockQuotaWindowsRealServerTests` writes it.
 
-`seed.json` holds the invented values. No credential exists in the profile, so no reader can reach a provider,
+`synthetic.json` holds the invented values. No credential exists in the profile, so no reader can reach a provider,
 and the runner's Keychain is empty. Never put real readings here.
 
 Before the walk the tool runs `modelplan sync`, because the app's normal entry does not fetch public data by
@@ -67,10 +67,10 @@ itself (see `publication-fresh-profile` below). That is the only network use, an
 | File | Purpose |
 |---|---|
 | `steps.json` | The fixed script: per step the actions, what to expect, what to compare with, and scripted checks |
-| `seed.json` | Invented readings (synthetic leg) |
-| `seed-dogfood.json` | Realistic invented readings, the step subset and the zh-Hans target names (dogfood legs) |
-| `seed-keychain.json` | The synthetic readings beside one reader that needs Keychain access (keychain leg) |
-| `dogfood_seed.py` | Builds and writes the dogfood seed's files; tested in `tests/test_walkthrough.py` |
+| `synthetic.json` | Invented readings (synthetic leg) |
+| `dogfood.json` | Realistic invented readings, the step subset and the zh-Hans target names (dogfood legs) |
+| `keychain.json` | The synthetic readings beside one reader that needs Keychain access (keychain leg) |
+| `dogfood_seed.py` | Builds sessions and reset news; tested in `tests/test_walkthrough.py` |
 | `walkthrough.py` | Runner, checks, manifest. Pure parts are tested in `tests/test_walkthrough.py` |
 | `walkthrough_input.swift` | Reads windows and accessibility for one PID, posts mouse and keys, measures a picture |
 
@@ -79,10 +79,11 @@ itself (see `publication-fresh-profile` below). That is the only network use, an
 The Widget walk checks hover cards against their tiles’ accessibility frames, carries and snaps the widget by its
 painted body, and measures S/M/L tiles at 48/56/64 points. It captures the collapsed edge sliver separately, then
 hovers it to recover the previous placement. After the Deck closes, a click on the real menu-bar item opens Glance
-and the walk checks its localized Alerts label. The Widget top key opens
+and the walk checks its localized Alerts label and that the window has the size in `TEGlanceGeometry.swift`, read from the
+walkthrough's own checkout; the Swift tests of that file hold the approved numbers. The Widget top key opens
 the Deck for the guide, subscription selection, Today/7 days/30 days, Usage, Where, Models and Alerts. The walk drags the
 Deck away from the menu bar and back to its original frame and checks Command-A against both accessibility
-selection and the previous Deck crop. The dogfood profiles also scroll the effort knob to an actual preview. Command-comma opens Settings, and Manage opens Subscriptions for a separate window shot.
+selection and the previous Deck crop. The dogfood profiles also scroll the effort knob to an actual preview. Command-comma opens Settings. Select Subscriptions, then Manage Subscriptions for a separate window shot.
 
 The synthetic leg ends with `cockpit-widget-raise` (#2097). It drags the Deck off the menu bar, starts a second
 application (`walkthrough_input cover`) and clicks its window, which lies over part of the Deck. The step first requires that
@@ -114,7 +115,8 @@ for people and is also the job summary.
 `measures`. An `await` with `timed` records `secondsTo:<target>`: compare `cockpit-reopen` with `cockpit-open` for
 the second open (G3-42). `setDisplay` records the display it set and `fits` the frame it measured.
 
-The card name must match the hovered tile. The hover observation supplies the card's saved tree, capture frame and checks.
+The card name must match the hovered tile. A tile of the medium widget says the engine's whole sentence and has no value
+of its own (#3138), so the card must carry the name that sentence begins with. The hover observation supplies the card's saved tree, capture frame and checks.
 The collapse step requires a visible sliver and no expanded tile.
 Auto-Collapse is turned off again after every passed collapse, also when the reveal step failed.
 The reveal step compares the widget window with its earlier frame. The Deck must fit between the menu
@@ -150,11 +152,11 @@ with the approved designs. Each run packages and walks the following profiles in
 | `dogfood-en-black` | Black | en | `walkthrough-dogfood-en-black-<sha>` |
 | `keychain` | Default | en | `walkthrough-keychain-<sha>` |
 
-The synthetic leg uses `seed.json`. The four dogfood legs use the `walk.only` steps in `seed-dogfood.json` and save the
+The synthetic leg uses `synthetic.json`. The four dogfood legs use the `walk.only` steps in `dogfood.json` and save the
 finish and language through the packaged app's settings file. Their jobs retain `continue-on-error` so the coordinator
 can inspect each evidence gap. The `notch-geometry` job is described below.
 
-`seed-dogfood.json` holds, all invented and written through the files the bundled CLI reads:
+`dogfood.json` holds, all invented and written through the files the bundled CLI reads:
 
 - Codex Pro 100 (`plan: prolite`) with a five-hour window at 15 % (red), a weekly window at 59 % with fixed reset
   (amber run-out forecast), one banked reset expiring in 29 days (`credits`, identity observed) and 1,865 points
@@ -171,9 +173,12 @@ can inspect each evidence gap. The `notch-geometry` job is described below.
   their earlier rollouts, so its live inputs are still within the five-minute activity window. The rewrite is one short
   turn per session. It waits for the app's recording ledger, records its `since` timestamp in the manifest and
   waits until every rewritten turn can start after that boundary and finish before the rewrite. Before opening the
-  Deck, the runner watches for a counted GPT-6.1 Sol session and its matching live medium effort with the completion
-  time of the rewritten turn. The knob step selects that model and sends a scroll event across the Deck's detent
-  threshold. It requires that model's localized Preview label and a changed Deck capture.
+  Deck, the runner watches for a counted session of every seeded live model at medium effort, each with the completion
+  time of its rewritten turn. The knob step takes the first of those models that the run's own publication
+  (`modelplan publication --json --offline`) lists with that effort, presses its key, requires the display beside the knob
+  to show the published name with that effort, and sends a scroll event across the Deck's detent threshold.
+  It requires that model's localized Preview label and a changed Deck capture. The step names no model: the live
+  publication decides which models have effort levels, and the Deck selects the running one by itself (#2495).
 - A 30-day Codex history over four models and four project paths, imported before launch with
   `modelplan history --import --first-run --offline` (the first-run import path). The manifest checks that the CLI
   imported Codex turns.
@@ -192,12 +197,16 @@ The synthetic leg also captures a third tile and the exhausted tile. The 13-inch
 
 ### Keychain leg (#2587)
 
-`seed-keychain.json` is `seed.json` plus a Claude Code settings file with no credential file, so on macOS Claude Code's
+`keychain.json` is `synthetic.json` plus a Claude Code settings file with no credential file, so on macOS Claude Code's
 sign-in can only be in the Keychain. On its first-run row the `keychain-later` step presses Later: the reader is allowed,
 stays without Keychain access, and nothing reads the Keychain. `walk.readable` lists the readings of the readable
 subscriptions. The `readable-tiles` check (after the walk) and `restart-readings` (after quit and relaunch) require a
-widget tile for each, so the unreadable reader may not hide them. The job does not fail the workflow
-(`continue-on-error`).
+widget tile for each, so the unreadable reader may not hide them. A tile without a value reports its percentage in its
+help.
+
+Every leg decides the result of the run: one red leg makes it red, and the others still walk and report (`fail-fast:
+false`). Before #3362 only the synthetic leg decided, so an older run that reads `success` can hold red dogfood or
+keychain jobs.
 
 ### Two displays and the notch
 
@@ -223,12 +232,16 @@ coordinator, not in this repository, because the approved designs are private.
 
 WebKit exposes no `dom` attribute and no id for unnamed groups, so a page step cannot ask for a body id. The Usage, Models and
 Where steps (`j-page-subscription`, `j-page-effort`, `j-page-breakdown`) pass only on text or structure that is really in the
-recorded trees: Usage on its range heading ("7 days · daily"), Where on its "Projects" heading, Models on its "Compare only,
+recorded trees: Usage on the start of its range heading ("7 days …", never a figure) and no session count in it, Where on a
+session count in its heading or its "No projects recorded" line, Models on its "Compare only,
 nothing changes" line or, with no scored model, on a table whose body holds no rows and no text (`anyOf` + `emptyBody`), and
-Models also needs the other bodies' headings absent. Quota's body under the right key and title fails each of them.
+Models also needs the other bodies' headings absent. Quota's body under the right key and title fails each of them. The
+upper screen is an accessibility table, so its column titles are not in the tree and cannot be witnesses.
 `nonblank` with `orText` lets an empty state count as drawn when its own text is in the tree and has ink of its own
 (recorded: 30 colours, 0.98 dominant for the table on the black desktop, 18 colours for the "No projects recorded" line);
 a really empty render still fails. `tests/fixtures/walk1841` holds the recorded trees (synthetic data) the tests replay.
+The recorded Usage and Where trees predate the #2501 layout and are kept as recorded; the test of the new conclusion lines
+puts a hand-written heading into the synthetic ones, because a tree of the new pages takes a Mac to record.
 
 ## Beta.5 acceptance data
 

@@ -241,7 +241,7 @@ for (const locale of ['en', 'zh-CN']) {
       const short = await conclusion(page);
       expect(short.name).toBe('Codex');
       expect(short.text).toContain(verb);
-      expect(short.text).toMatch(zh ? /Codex (周额)?重置$/ : /Codex (weekly )?resets$/);
+      expect(short.text).toMatch(zh ? /Codex (周额度)?重置$/ : /Codex (weekly )?resets$/);
       once(short.text);
       once(await page.locator('.te-quota-conclusion').getAttribute('title'));
       expect(short.text).not.toContain('…');
@@ -301,7 +301,7 @@ for (const locale of ['en', 'zh-CN']) {
     await deck.tape.press('Shift+ArrowRight');
     await expect(deck.plate).toHaveText('13:00');
     for (let i = 0; i < 23; i++) await deck.tape.press('Shift+ArrowRight');
-    await expect(deck.plate).toHaveText(zh ? '四 12:00' : 'Thu 12:00');
+    await expect(deck.plate).toHaveText(zh ? '周四 12:00' : 'Thu 12:00');
     await page.keyboard.press('Escape');
     // A week ahead is the same weekday at the same time: only a date tells it from now.
     expect(await deck.receive('shell', { ...deck.today, range: '7d' })).toBe(true);
@@ -313,6 +313,57 @@ for (const locale of ['en', 'zh-CN']) {
     await expect(deck.tape.locator('.te-tape-ruler-plate')).toHaveText(zh ? '11月11日 12:00' : 'Nov 11 12:00');
   });
 }
+
+test('#2883 holding and releasing the knob keeps a tape preview', async ({ page }) => {
+  const deck = await open(page, { locale: 'en' }, data => { withEffortComparisons(withFiveEffortSessions(data)); });
+  await deck.tape.press('Shift+ArrowRight');
+  const moment = await deck.moment();
+  const dial = page.locator('[data-role=te-dial]');
+  await expect(dial).toBeEnabled();
+  await dial.hover();
+  await page.mouse.down();
+  // Hold past the knob's 260 ms comparison threshold.
+  await page.waitForTimeout(400);
+  await expect(deck.plate).toHaveText(moment);
+  await page.mouse.up();
+  await expect(deck.plate).toHaveText(moment);
+  await expect(deck.ghost).toHaveAttribute('data-on', 'true');
+});
+
+test('#2883 after a mouse scrub the arrows move the tape', async ({ page }) => {
+  const deck = await open(page, { locale: 'en' }, data => {
+    withEffortComparisons(withFiveEffortSessions(data));
+    for (const row of data.projection.rows) {
+      for (const window of row.accounts[0].windows) window.resetsAt = '2026-11-04T17:00:00Z';
+    }
+    codexWeekAtOne(data);
+  });
+  await page.mouse.move(deck.band.x + deck.band.width / 4, deck.y);
+  await page.mouse.down();
+  await page.mouse.move(deck.band.x + deck.band.width / 2, deck.y);
+  await page.mouse.up();
+  await expect(deck.tape).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect(deck.plate).toHaveText('17:00');
+  await expect(deck.tape).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect(deck.plate).toHaveText('13:00');
+  await page.keyboard.press('ArrowRight');
+  await expect(deck.plate).toHaveText('17:00');
+});
+
+test('#2883 the preview plate clears the conclusion', async ({ page }) => {
+  const deck = await open(page, { locale: 'en' });
+  await page.mouse.click(deck.band.x + deck.band.width / 2, deck.y);
+  await expect(deck.plate).toBeVisible();
+  // The current Deck shows the quota conclusion above the ruler in place of the old Available line.
+  const line = page.locator('.te-quota-conclusion');
+  const ruler = deck.tape.locator('.te-tape-ruler-plate');
+  await expect(line).toContainText('Preview');
+  await expect(ruler).toBeVisible();
+  const [heading, plate] = await Promise.all([line.boundingBox(), ruler.boundingBox()]);
+  expect(plate.y).toBeGreaterThanOrEqual(heading.y + heading.height);
+});
 
 test('turning the knob goes back to now first', async ({ page }) => {
   const deck = await open(page, {}, data => { withEffortComparisons(withFiveEffortSessions(data)); });
@@ -526,8 +577,8 @@ test('TS-12 dragging snaps with hysteresis and rounds a free release', async ({ 
 
 test('TS-03 TS-04 TS-05 next and previous preview the same event as the conclusion', async ({ page }) => {
   await open(page, {}, codexWeekAtOne);
-  const previous = page.getByRole('button', { name: '上一件' });
-  const next = page.getByRole('button', { name: '下一件' });
+  const previous = page.getByRole('button', { name: '上一个变化' });
+  const next = page.getByRole('button', { name: '下一个变化' });
   const conclusion = page.locator('.te-quota-conclusion');
   await expect(previous).toBeDisabled();
   await expect(next).toBeEnabled();
@@ -565,7 +616,7 @@ test('TS-18 next event on the second bank leaves the first bank on screen', asyn
   }, 'multi-page');
   await expect(page.locator('[data-role=page-index]')).toHaveText('1/2');
   await expect(page.locator('.te-quota-conclusion')).toContainText('（第 2 页）');
-  await page.getByRole('button', { name: '下一件' }).click();
+  await page.getByRole('button', { name: '下一个变化' }).click();
   await expect(page.locator('[data-role=page-index]')).toHaveText('1/2');
   await expect(page.locator('.te-quota-conclusion')).toContainText('（第 2 页）');
 });
@@ -582,7 +633,9 @@ test('TS-16 overage shows a thin band and the reset says back within quota', asy
   const lane = page.locator('[data-role=tape-lane]').filter({ hasText: 'Gemini CLI' });
   await expect(lane.locator('.te-tape-metered')).toHaveCount(1);
   await expect(lane.locator('.te-tape-available')).toHaveCount(1);
-  await expect(page.locator('.te-quota-conclusion')).toHaveText('Gemini CLI back within quota 13:00 (pay-as-you-go now)');
+    // #2501: the whole sentence is wider than the line, so the short form stands and the hover keeps the rest.
+  await expect(page.locator('.te-quota-conclusion')).toHaveText('Gemini CLI back within quota 13:00 (PAYG now)');
+  await expect(page.locator('.te-quota-conclusion')).toHaveAttribute('title', 'Gemini CLI back within quota 13:00 (pay-as-you-go now)');
 });
 
 test('TS-01 the divider sits at glass y 264.5 and four lanes share the ruler origin', async ({ page }) => {
@@ -707,7 +760,7 @@ test('designer captures day and night in English and Chinese at Now, the right e
       await expect(deck.line).toBeHidden();
       await shot('now');
       await deck.reachEnd();
-      const moment = locale === 'en' ? 'Thu 12:00' : '四 12:00';
+      const moment = locale === 'en' ? 'Thu 12:00' : '周四 12:00';
       await expect(deck.plate).toHaveText(moment);
       if ((theme === 'day' && locale === 'zh-CN') || (theme === 'night' && locale === 'en')) {
         // The designer asked for English in the black capture, with the filename supplied by the brief.
@@ -812,7 +865,7 @@ test('P2-49 unused session reset is drawn and skipped by the event key and scrub
   await page.mouse.click(deck.band.x + deck.band.width * 1.25 / 24, deck.y);
   await expect.poll(deck.moment).toContain('13:15');
   await deck.tape.press('Escape');
-  await page.getByRole('button', { name: 'Next event' }).click();
+  await page.getByRole('button', { name: 'Next change' }).click();
   await expect.poll(deck.moment).toContain('17:00');
 });
 
@@ -887,6 +940,42 @@ test('P2-49 the strip paints forecasts dotted and distinguishes open announcemen
   await expect(conclusion.locator('.te-tape-event-mark')).toHaveAttribute('data-mark', '◇');
   expect(await conclusion.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
 });
+
+// #2501 design review, item 1: the fourth column counts the home range, and its heading keeps naming it while the ruler is wider.
+test('#2501: after a push widens the ruler, the Usage heading and its figures still name the home range', async ({ page }) => {
+  const deck = await open(page);
+  const header = page.locator('[data-role=quota-home-usage-header]'), cells = page.locator('[data-role=quota-home-usage]');
+  await expect(header).toHaveText('用量 · 今天');
+  // The rows without an extra window hold usage before and after; the push may only add one back to the column.
+  const figures = () => cells.evaluateAll(nodes => Object.fromEntries(nodes.map(node =>
+    [node.closest('[role=row]').querySelector('.te-reading-name').textContent, node.textContent])));
+  const before = await figures();
+  await deck.reachEnd();
+  await page.mouse.move(deck.band.x + deck.band.width + 28, deck.y);
+  await expect(deck.tape).toHaveAttribute('data-range', '7d');
+  await expect(header).toHaveText('用量 · 今天');
+  expect(await figures()).toMatchObject(before);
+});
+
+// #2501 design review: the conclusion states the time and that use is paid now, in both languages, with the longest names.
+for (const [locale, line_] of [['en', name => name + ' back within quota 13:00 (PAYG now)'], ['zh-CN', name => name + ' 13:00 恢复额度（现在按量付费）']]) {
+  for (const name of ['Gemini CLI', 'Claude Code', 'GitHub Copilot']) {
+    test(`#2501: the ${locale} overage conclusion keeps "${name}" whole and clear of the arrow keys`, async ({ page }) => {
+      await open(page, { locale }, data => {
+        for (const [index, row] of data.projection.rows.entries()) {
+          if (index === 3) row.name = { en: name, zh: name };
+          for (const window of row.accounts[0].windows) window.resetsAt = index === 3 ? '2026-11-04T13:00:00Z' : '2026-11-06T13:00:00Z';
+        }
+      });
+      const heading = page.locator('.te-quota-conclusion'), member = heading.locator('.te-tape-event-name');
+      await expect(heading).toHaveText(line_(name));
+      expect(await member.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+      expect(await heading.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+      const [line, keys] = await Promise.all([heading.boundingBox(), page.locator('.te-tape-event-controls').boundingBox()]);
+      expect(line.x + line.width).toBeLessThanOrEqual(keys.x);
+    });
+  }
+}
 
 // The pointer's label and the ruler's words that are still painted and meet it.
 const covered = page => page.evaluate(() => {
@@ -970,17 +1059,19 @@ for (const [locale, thursday, friday] of [['en', 'Thu', 'Fri'], ['zh-CN', '四',
       return box.x + box.width / 2;
     };
     let at = await midnight(thursday);
+    // The tape writes a day as one character; the pointer label writes the whole weekday.
+    const said = day => (locale === 'en' ? '' : '周') + day;
     await page.mouse.move(at - 8, deck.y);
     await expect(tip).toHaveText(/^2[23]:\d\d$/);
     await page.mouse.move(at + 8, deck.y);
-    await expect(tip).toHaveText(new RegExp(`^${thursday} 0[01]:\\d\\d$`));
+    await expect(tip).toHaveText(new RegExp(`^${said(thursday)} 0[01]:\\d\\d$`));
     await page.locator('[data-role=te-range-key][data-act="7d"]').click();
     await expect(deck.tape).toHaveAttribute('data-range', '7d');
     at = await midnight(friday);
     await page.mouse.move(at - 3, deck.y);
-    await expect(tip).toHaveText(new RegExp(`^${thursday} 2[23]:\\d\\d$`));
+    await expect(tip).toHaveText(new RegExp(`^${said(thursday)} 2[23]:\\d\\d$`));
     await page.mouse.move(at + 3, deck.y);
-    await expect(tip).toHaveText(new RegExp(`^${friday} 0[01]:\\d\\d$`));
+    await expect(tip).toHaveText(new RegExp(`^${said(friday)} 0[01]:\\d\\d$`));
     for (const fraction of QUARTERS) {
       await page.mouse.move(along(deck, fraction), deck.y);
       const found = await covered(page), box = await tip.boundingBox();

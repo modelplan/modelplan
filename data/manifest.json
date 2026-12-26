@@ -1,6 +1,6 @@
 {
   "source": "https://modelplan.ai/open-data.json",
-  "version": "0.24.112",
+  "version": "0.27.27",
   "license": {
     "id": "CC-BY-SA-4.0",
     "url": "https://creativecommons.org/licenses/by-sa/4.0/",
@@ -20,7 +20,7 @@
       "path": "data/client-harness-aliases.json",
       "description": "Model names as Claude Code, Codex and other clients report them",
       "license": "CC-BY-SA-4.0",
-      "sha256": "8bee612f458d5c35cb13d62c045ac3edb944e2c61d26cc546206f2dc7100de15"
+      "sha256": "49090a1507d8b83fb26a0e00324d9f305f94a951d061d33ad3bf997bf6904086"
     },
     {
       "path": "data/model-developers.json",
@@ -32,13 +32,13 @@
       "path": "data/model-identities.json",
       "description": "Reviewed model identities and names",
       "license": "CC-BY-SA-4.0",
-      "sha256": "72f5af692167a980e66f52083ff54d896f8d465e73822eeab307ea34f6dc9268"
+      "sha256": "42a4066bdabd96c710d6d00976c232d613ba75c590c30adc6b93288a2a5a5658"
     },
     {
       "path": "data/plan-reader-aliases.json",
       "description": "Plan names as coding-tool readers report them, mapped to catalogue plans",
       "license": "CC-BY-SA-4.0",
-      "sha256": "df5ca2f116c8d79fcb1613abdcb9b8ea0e552c3146212d0dafab76525e3d606e"
+      "sha256": "8ab8bfd043d98e6f96a834a364c69318b8ef18a6d0d3fb1e8b084edba06b9b58"
     },
     {
       "path": "data/real-api-pricing/LICENSE",
@@ -50,7 +50,7 @@
       "path": "data/real-api-pricing/README.md",
       "description": "Real API Pricing seed (third party, MIT)",
       "license": "MIT",
-      "sha256": "643ca3e732d10a45eaf8b5e461a53ddc6a9a9b5a1e468210c0848a3b7bc07df4"
+      "sha256": "54d247b5ee7798c924ebe667b3d994f7678d55b7c57555bf54cc2d2380327355"
     },
     {
       "path": "data/real-api-pricing/mapping.json",

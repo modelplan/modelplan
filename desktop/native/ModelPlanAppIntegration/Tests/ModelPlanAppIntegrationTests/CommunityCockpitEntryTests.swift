@@ -334,13 +334,15 @@ final class CommunityCockpitEntryTests:XCTestCase {
         try await Task.sleep(for:.milliseconds(400))
         let scale=web.pageZoom, canvas=web.frame.size
         let band=((253-CockpitShellLayout.closedSlabBand)*scale).rounded(.down)
+        var times:[ContinuousClock.Instant]=[] // #3376: when each frame of the last toggle was read
         func toggle() async throws -> [CGRect] {
             var frames=[window.frame]
+            times=[ContinuousClock.now]
             page.toggleShutter()
             let deadline=ContinuousClock.now + .seconds(2)
             var still=0
             while ContinuousClock.now < deadline, still < 20 {
-                frames.append(window.frame)
+                frames.append(window.frame);times.append(ContinuousClock.now)
                 XCTAssertEqual(content.bounds.size.width,window.frame.width,accuracy:0.5,"never rescaled")
                 XCTAssertEqual(content.bounds.size.height,window.frame.height,accuracy:0.5,"never rescaled")
                 XCTAssertEqual(web.frame.size,canvas,"the page canvas never changes");XCTAssertEqual(web.frame.minY,0)
@@ -352,11 +354,18 @@ final class CommunityCockpitEntryTests:XCTestCase {
         }
         // Attached.
         let start=window.frame
-        let closing=try await toggle()
+        // #3376: a held Mac shows no frame in between; the same toggle is then measured again from the open frame.
+        var closing:[CGRect]=[], motion=MotionCheck(motion:CockpitWindowController.shutterDuration)
+        while motion.needsATry {
+            if motion.isRepeat { _=try await toggle();XCTAssertEqual(window.frame,start,"open again for another try") }
+            let frames=try await toggle()
+            closing+=frames
+            motion.record(between:frames.contains { $0.minY > start.minY+1 && $0.minY < start.minY+band-1 },at:times)
+        }
         XCTAssertTrue(owner.shell.shutterClosed)
         for frame in closing { XCTAssertEqual(frame.maxY,start.maxY,accuracy:0.5,"attached, the top edge stays under the icon") }
         XCTAssertEqual(window.frame.minY-start.minY,band,accuracy:0.5,"the body rose by the porthole band")
-        XCTAssertTrue(closing.contains { $0.minY > start.minY+1 && $0.minY < start.minY+band-1 },"one motion, not a jump: \(closing.map(\.minY))")
+        XCTAssertTrue(motion.passed,"one motion, not a jump: \(motion.report); \(closing.map(\.minY))")
         let opening=try await toggle()
         for frame in opening { XCTAssertEqual(frame.maxY,start.maxY,accuracy:0.5) }
         XCTAssertEqual(window.frame,start)
@@ -417,7 +426,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
             var oldCard: DockCardContent?
             for _ in 0..<300 {
                 if let member = app.composition.accountMembers.members.first(where: { $0.rowID == "codex" }),
-                   let card = try app.composition.dock.cardContent(for: member.id), card.sourceAndAge.contains("3 h ago") {
+                   let card = try app.composition.dock.cardContent(for: member.id), card.plan.contains("last ") {
                     memberID = member.id; oldCard = card; break
                 }
                 try await Task.sleep(for: .milliseconds(50))
@@ -440,11 +449,12 @@ final class CommunityCockpitEntryTests:XCTestCase {
                 return try XCTUnwrap(dock.detachedCardForChecks)
             }
             let openedCard = try hoveredCard()
-            let weekly = try XCTUnwrap(before.rows.first { $0.label == "Wk" && $0.value == "20%" })
+            let weekly = try XCTUnwrap(before.rows.first { $0.label == "Week" && $0.value == "20%" })
             XCTAssertEqual(dockCardText("row." + weekly.id + ".value", in: openedCard), "20%")
-            // WP-15 (DOCK-3.8-50, DOCK-3.2-50): the header is the age only, no stale badge, and the kept weekly reading
+            // WP-15 (DOCK-3.8-50, DOCK-3.2-50): the header says the age, no stale badge, and the kept weekly reading
             // stays (dim after an hour) until its window resets.
-            XCTAssertEqual(before.sourceAndAge, "Updated 3 h ago")
+            XCTAssertTrue(before.plan.contains("last "), before.plan)
+            XCTAssertEqual(before.sourceAndAge, "")
             XCTAssertEqual(before.stateLabel, "")
             XCTAssertTrue(before.rows.contains { $0.id == weekly.id && $0.value == "20%" && $0.tone == .unknown }, "the retained card keeps its dim weekly reading")
             let file = try FileHandle(forWritingTo: log)

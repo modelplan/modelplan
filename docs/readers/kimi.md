@@ -27,6 +27,7 @@ Supported legacy usage/limit counters and explicit five-hour, seven-day, monthly
 ## Incidents and pitfalls
 
 The reference links above are source-reported behavior/pitfalls, not new incidents observed with a real account by this card.
+- [CodexBar@0b23a3d6c](https://github.com/steipete/CodexBar/blob/0b23a3d6c0a551a9a08caf9f33e806d89f9377a4/Sources/CodexBarCore/Providers/Kimi/KimiAPIError.swift#L39-L44) classifies expired Code credentials as authentication failures. ModelPlan reports `login_expired` when the saved expiry or the token expiry falls inside the one-minute safety margin. `TestKimiChangedInvalidBindingNeverInheritsQuota` checks both paths without sending a request.
 - A login file does not establish international issuing region; guessed host switching could expose a credential. → fixture [TestKimiLoginUnsupportedModesMakeNoRequests](https://github.com/modelplan/modelplan/blob/670fe9e7f9c2ac44ec64ac22e647b3baac73f11e/cli/internal/quota/kimi_login_test.go) (`TestKimiLoginUnsupportedModesMakeNoRequests`).
 - Changed expired/unsupported credentials or a missing device ID must not inherit old quota. → fixture [TestKimiChangedInvalidBindingNeverInheritsQuota](https://github.com/modelplan/modelplan/blob/670fe9e7f9c2ac44ec64ac22e647b3baac73f11e/cli/internal/quota/kimi_review_test.go) (`TestKimiChangedInvalidBindingNeverInheritsQuota`).
 - Other durations and overlapping monthly counters must not be mislabelled or added twice. → fixture [TestKimiOtherDurationRetainsLabel](https://github.com/modelplan/modelplan/blob/670fe9e7f9c2ac44ec64ac22e647b3baac73f11e/cli/internal/quota/kimi_login_test.go) (`TestKimiOtherDurationRetainsLabel`).
@@ -36,6 +37,7 @@ The reference links above are source-reported behavior/pitfalls, not new inciden
 - Chosen path and tier: Key route: H/K, standard key; explicitly configured ModelPlan keys keep enabled behavior, an environment-only key is offered unchecked. Login route: L→H/O, standard, not pre-selected; Automatic consent only. A blocked new login grant does not fall back to the legacy key route.
 - Why: The fixed usage endpoint returns coding-plan windows. Separate scopes preserve the distinction between an explicitly supplied plan key and another tool’s saved login/device identity.
 - Licence: Independent Go adapter. CodexBar MIT and Pulse Apache-2.0 are schema/behavior comparisons, with no code or upstream account fixture copied by this card.
+- [CodexBar@0b23a3d6c](https://github.com/steipete/CodexBar/blob/0b23a3d6c0a551a9a08caf9f33e806d89f9377a4/Sources/CodexBarCore/Providers/Kimi/KimiAPIError.swift#L39-L44) classifies expired Code credentials as authentication failures. ModelPlan reports `login_expired` when the saved expiry or the token expiry falls inside the one-minute safety margin. `TestKimiChangedInvalidBindingNeverInheritsQuota` checks both paths without sending a request.
 - Rejected paths and their red lines are listed in Candidate paths. No W/web scraping, automatic source waterfall or catalogue-driven authority expansion is admitted.
 
 ### Fixed request set
@@ -59,7 +61,7 @@ Refresh behavior: None by ModelPlan. It never launches Kimi, creates a device ID
 
 ### Budget and stop rules
 
-Exactly one selected-region GET, no cross-region/source retry, with the native 20-second/1-MiB bounds. Key route uses 10-minute success/30-minute error cadence; login route uses a five-minute floor, adaptive 10/15/30 success cadence and 10/20/40/60 failures plus Retry-After. Both share provider/source gates; Forget/reconnect must preserve their union.
+Exactly one selected-region GET, no cross-region/source retry, with the native 20-second/1-MiB bounds. Key route uses 10-minute success/30-minute error cadence; login route uses a five-minute floor, the shared read rhythm after success (../claude-native-quota.md) and 10/20/40/60 failures plus Retry-After. Both share provider/source gates; Forget/reconnect must preserve their union.
 
 One guarded client is created for the whole logical read. HTTP 401/403 and every 3xx response terminate further calls through that transport; it is never recreated to retry a rejection. A failed/missing credential or unsupported shape never grants a new source. Expired/absent values stay unknown. The auth stop lasts for this read, so later backoff-based attempts are a known limit, not a claimed durable stop.
 

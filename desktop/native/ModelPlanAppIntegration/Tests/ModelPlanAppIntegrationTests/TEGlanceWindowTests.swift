@@ -56,49 +56,90 @@ import XCTest
         waitFor(.hidden, glance)
         XCTAssertFalse(panel.isVisible)
     }
-    func testD696ACloseDuringTheOpenReversesFromWhereItIs() throws {
+    /// The shadow lies around the body, in the finish of the body, fades and grows with it and leaves with it.
+    func testTheShadowMovesWithTheBody() throws {
         let glance = glance()
         glance.slowFactor = 10
         glance.show(origin: .mark, offersDeck: false, display: nil)
-        wait(0.6)
-        let mid = glance.currentProgress()
-        XCTAssertGreaterThan(mid, 0.05); XCTAssertLessThan(mid, 0.995)
-        glance.close()
-        XCTAssertEqual(glance.phase, .closing)
-        XCTAssertEqual(glance.currentProgress(), mid, accuracy: 0.15)
-        // And open again during that close: it turns around, it never jumps closed first.
-        wait(0.1)
-        let back = glance.currentProgress()
-        glance.show(origin: .mark, offersDeck: false, display: nil)
-        XCTAssertEqual(glance.phase, .opening)
-        XCTAssertGreaterThan(glance.currentProgress(), back * 0.5)
+        let panel = try XCTUnwrap(glance.panel), shadow = try XCTUnwrap(glance.shadow)
+        XCTAssertTrue(shadow.parent === panel)
+        XCTAssertFalse(panel.hasShadow, "one shadow: the window server draws none")
+        XCTAssertTrue(shadow.ignoresMouseEvents)
+        XCTAssertEqual(shadow.frame, panel.frame.insetBy(dx: -36, dy: -36))
+        XCTAssertEqual(shadow.casts.map(\.shadowOpacity), [0.42, 0.30])
+        let body = try XCTUnwrap(panel.contentView?.layer), under = try XCTUnwrap(shadow.contentView?.layer)
+        XCTAssertEqual(body.animationKeys()?.sorted(), under.animationKeys()?.sorted())
         glance.slowFactor = 1
-        waitFor(.open, glance)
-        glance.handOffToDeck()
+        glance.close()
+        waitFor(.hidden, glance)
+        XCTAssertFalse(shadow.isVisible)
+        XCTAssertEqual(under.opacity, body.opacity)
+    }
+    func testD696ACloseDuringTheOpenReversesFromWhereItIs() throws {
+        // #3376: both reads are by the clock. A Mac held past a movement's end reads its end state; that try says nothing
+        // and a fresh Glance is measured. A close from where the open stands at 0.6 s takes at least this long.
+        var motion = MotionCheck(motion: TEGlanceMotion.duration(opening: false, from: 0.8, reduceMotion: false, slow: 10))
+        while motion.needsATry {
+            let glance = glance()
+            glance.slowFactor = 10
+            var times = [ContinuousClock.now]
+            glance.show(origin: .mark, offersDeck: false, display: nil)
+            wait(0.6)
+            let mid = glance.currentProgress()
+            times.append(ContinuousClock.now)
+            glance.close()
+            XCTAssertEqual(glance.phase, .closing)
+            XCTAssertEqual(glance.currentProgress(), mid, accuracy: 0.15)
+            // And open again during that close: it turns around, it never jumps closed first.
+            wait(0.1)
+            let back = glance.currentProgress()
+            times.append(ContinuousClock.now)
+            let underWay = mid > 0.05 && mid < 0.995 && back > 0
+            motion.record(between: underWay, at: times)
+            guard underWay else { glance.closeAtOnce(); continue }
+            glance.show(origin: .mark, offersDeck: false, display: nil)
+            XCTAssertEqual(glance.phase, .opening)
+            XCTAssertGreaterThan(glance.currentProgress(), back * 0.5)
+            glance.slowFactor = 1
+            waitFor(.open, glance)
+            glance.handOffToDeck()
+        }
+        XCTAssertTrue(motion.passed, "read in the middle of the open and of the close: \(motion.report)")
     }
     /// ghglm-1704-5: the model transform is always the end state, so the motion itself is read: the grow animation's
     /// start value and the presentation mid-fade. Without Reduce Motion the same open starts at 90 %.
     func testD696ReduceMotionIsAFadeWithoutScale() throws {
         for reduce in [true, false] {
-            let glance = glance(reduceMotion: reduce)
-            glance.slowFactor = 10
-            glance.show(origin: .mark, offersDeck: false, display: nil)
-            let layer = try XCTUnwrap(glance.panel?.contentView?.layer)
-            let grow = try XCTUnwrap(layer.animation(forKey: "te.glance.sublayerTransform") as? CABasicAnimation)
-            let start = try XCTUnwrap((grow.fromValue as? NSValue)?.caTransform3DValue)
-            XCTAssertNotNil(layer.animation(forKey: "te.glance.opacity"), "both opens fade")
-            wait(0.4)
-            let mid = layer.presentation() ?? layer
-            XCTAssertGreaterThan(mid.opacity, 0.02); XCTAssertLessThan(mid.opacity, 0.98)
-            if reduce {
-                XCTAssertTrue(CATransform3DIsIdentity(start), "Reduce Motion: the grow starts at full size")
-                XCTAssertTrue(CATransform3DIsIdentity(mid.sublayerTransform), "Reduce Motion: no scale mid-fade")
-            } else {
-                XCTAssertEqual(start.m11, 0.9, accuracy: 0.001, "the D696 grow starts at 90 %")
-                XCTAssertFalse(CATransform3DIsIdentity(mid.sublayerTransform))
+            // #3376: a read by the clock. The open leaves the band below at the first time its progress reaches 0.98.
+            let full = TEGlanceMotion.duration(opening: true, from: 0, reduceMotion: reduce, slow: 10)
+            let visible = try XCTUnwrap(stride(from: 0, through: full, by: 0.01).first {
+                TEGlanceMotion.progress(opening: true, from: 0, at: $0, reduceMotion: reduce, slow: 10) >= 0.98
+            })
+            var fade = MotionCheck(motion: visible)
+            while fade.needsATry {
+                let glance = glance(reduceMotion: reduce)
+                glance.slowFactor = 10
+                let shown = ContinuousClock.now
+                glance.show(origin: .mark, offersDeck: false, display: nil)
+                let layer = try XCTUnwrap(glance.panel?.contentView?.layer)
+                let grow = try XCTUnwrap(layer.animation(forKey: "te.glance.sublayerTransform") as? CABasicAnimation)
+                let start = try XCTUnwrap((grow.fromValue as? NSValue)?.caTransform3DValue)
+                XCTAssertNotNil(layer.animation(forKey: "te.glance.opacity"), "both opens fade")
+                wait(0.4)
+                let mid = layer.presentation() ?? layer
+                let underWay = mid.opacity > 0.02 && mid.opacity < 0.98
+                fade.record(between: underWay, at: [shown, ContinuousClock.now])
+                if reduce {
+                    XCTAssertTrue(CATransform3DIsIdentity(start), "Reduce Motion: the grow starts at full size")
+                    if underWay { XCTAssertTrue(CATransform3DIsIdentity(mid.sublayerTransform), "Reduce Motion: no scale mid-fade") }
+                } else {
+                    XCTAssertEqual(start.m11, 0.9, accuracy: 0.001, "the D696 grow starts at 90 %")
+                    if underWay { XCTAssertFalse(CATransform3DIsIdentity(mid.sublayerTransform)) }
+                }
+                glance.slowFactor = 1
+                glance.handOffToDeck()
             }
-            glance.slowFactor = 1
-            glance.handOffToDeck()
+            XCTAssertTrue(fade.passed, "reduce motion \(reduce): read mid-fade: \(fade.report)")
         }
     }
     func testD695ClickAwayClosesThroughTheStateMachineButAClickOnTheMarkDoesNot() throws {

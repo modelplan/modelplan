@@ -44,7 +44,7 @@ const CAUSES = {
   update_required: 'causeUpdate', schema_changed: 'causeUpdate',
   network: 'causeNetwork', timeout: 'causeNetwork', http_5xx: 'causeNetwork', http_429: 'causeNetwork', http_403: 'causeNetwork',
 };
-const NOT_UNREADABLE = new Set(['ok', 'estimated', 'not_read_yet', 'reader_busy', 'usage_not_reported', 'no_plan', 'no_usage_windows', 'stale_reading', 'catalogue_off', 'readers_off', 'no_dock_rows', 'not_admitted', 'cleanup_pending', 'keychain_temporarily_unavailable']);
+const NOT_UNREADABLE = new Set(['ok', 'estimated', 'not_read_yet', 'reader_busy', 'usage_not_reported', 'never_read', 'no_plan', 'no_usage_windows', 'stale_reading', 'catalogue_off', 'readers_off', 'no_dock_rows', 'not_admitted', 'cleanup_pending', 'keychain_temporarily_unavailable']);
 // G3-218: Antigravity's reader reads the running app (no install step, no Node.js), so its runtime_missing means the
 // app is not running, and its unsupported_login means the running app's local service could not be verified (G8).
 // G8 (owner 50): Gemini's retired consumer tier names its replacement; Copilot and Cursor report a signed-out tool as
@@ -66,7 +66,9 @@ export function unreadableCause(code, tool = null) {
   return key ? both(key) : null;
 }
 /** A failure that means the subscription cannot be read (grey), not one still being read or with nothing to read. */
-export const isUnreadable = code => !!code && !NOT_UNREADABLE.has(code);
+export const isUnreadable = (code, tool = null) => !!code && !NOT_UNREADABLE.has(code) && !notOpen(code, tool);
+/** D943: the tool is only read while its app runs, and the app is not open. No error, no reminder: Settings says to open it. */
+export const notOpen = (code, tool = null) => !!code && unreadableCauseKey(code, tool) === 'causeNotRunning';
 
 export function alertSentence(input) {
   if (input.kind === 'unreadableMany') { const s = both('unreadMany', () => ({n: String(input.count)})); return {form: 'unreadableMany', text: s, short: s}; }

@@ -23,6 +23,9 @@ type SurfacesQueryParams struct {
 	TimeZone string `json:"timeZone" schema:"minLength=1,maxLength=64"`
 	// GlanceSlots is how many rows the client draws, from 4 to 8 (D880). The 368 x 424 Glance (D925) draws eight.
 	GlanceSlots int `json:"glanceSlots" schema:"minimum=4,maximum=8"`
+	// At is the later instant the Deck's time strip previews (#2850): the widget's numbers, bars and return times are those
+	// of that instant (#3272). An old reading keeps showing now.
+	At *time.Time `json:"at,omitempty" null:"forbidden"`
 }
 
 type SurfaceAlias struct {
@@ -37,6 +40,8 @@ type Surfaces struct {
 	Widget Surface `json:"widget"`
 	// NextChangeAt is the first instant at which any of this reads differently from the clock alone. Ask again then.
 	NextChangeAt *time.Time `json:"nextChangeAt,omitempty" null:"forbidden"`
+	// At repeats the query's previewed instant, so the client tells such a reply from one for now.
+	At *time.Time `json:"at,omitempty" null:"forbidden"`
 }
 
 type Surface struct {
@@ -53,6 +58,11 @@ type Surface struct {
 	// the strip's marks, and Note is that notice's second line.
 	Sentence rows.Text `json:"sentence"`
 	Note     rows.Text `json:"note"`
+	// NoteDrops: the Glance's note is only what a forecast assumes and goes first when there is no room. Any other note is
+	// always written.
+	NoteDrops bool `json:"noteDrops,omitempty" null:"forbidden"`
+	// Subject is the one subscription the Glance's sentence is about. Absent when the sentence names none, or several.
+	Subject *SurfaceSubject `json:"subject,omitempty" null:"forbidden"`
 	// Rows is all there is to draw. The Glance has no page turning (D925), so RestRows is always empty; it stays for clients
 	// of surfacesV1 that expect it.
 	Rows     []SurfaceRow `json:"rows" schema:"maxItems=8"`
@@ -60,6 +70,78 @@ type Surface struct {
 	// Days label the Glance's time strip, left to right. The strip runs from now to RangeDays later; every instant on it
 	// is at (at - now) / RangeDays of its width. Empty on the widget.
 	Days []SurfaceDay `json:"days" schema:"maxItems=8"`
+	// Single is the one listed subscription as one row per window. A client that draws it draws it in place of Rows, without
+	// column titles. Absent with more subscriptions, without a readable value, after a failed read and on the widget.
+	Single *SurfaceSingle `json:"single,omitempty" null:"forbidden"`
+	// Lanes are the lanes of the time strip in the order they are drawn: one per window of Single, else one per
+	// subscription, and three of them from five subscriptions on. Where present, a client draws these and not the lanes of
+	// Rows. Absent on the widget and without a strip.
+	Lanes *[]SurfaceStripLane `json:"lanes,omitempty" null:"forbidden" schema:"maxItems=4"`
+	// LanesRest is the one line under the lanes about the subscriptions that have none. Absent when there is nothing to say.
+	LanesRest *rows.Text `json:"lanesRest,omitempty" null:"forbidden"`
+	// PeakLegend explains the hatching of the one subscription, or says that its peak rules cannot be read. Absent with
+	// several subscriptions, on thirty days and on the widget.
+	PeakLegend *rows.Text `json:"peakLegend,omitempty" null:"forbidden"`
+}
+
+// SurfaceSubject is whose sentence it is. Sentence is Name followed by Rest, after what a forecast assumes, so a client
+// can cut the name alone and leave that lead out first.
+type SurfaceSubject struct {
+	// MemberID opens the Deck on this subscription.
+	MemberID string    `json:"memberId"`
+	Name     rows.Text `json:"name"`
+	Rest     rows.Text `json:"rest"`
+	// Mark is "warning" before a run-out, else "none".
+	Mark   SurfaceMark `json:"mark"`
+	Spoken rows.Text   `json:"spoken"`
+}
+
+// SurfaceSingle is the Glance of exactly one subscription. Its name stands in Title.
+type SurfaceSingle struct {
+	// MemberID opens the Deck on this subscription.
+	MemberID string `json:"memberId"`
+	// Plan stands beside the title: the plan's name, or how old an old reading is.
+	Plan    rows.Text       `json:"plan"`
+	Windows []SurfaceWindow `json:"windows" schema:"minItems=1,maxItems=3"`
+	// Reserve is the row of banked resets, under the windows.
+	Reserve *SurfaceReserve `json:"reserve,omitempty" null:"forbidden"`
+}
+
+// SurfaceWindow is one window's row: its share and bar, the time until something happens to it, its period and pace.
+type SurfaceWindow struct {
+	Name rows.Text `json:"name"`
+	// Value with a unit is a number; without one it is "used up". Detail is the time.
+	Value  rows.Text `json:"value"`
+	Unit   rows.Text `json:"unit"`
+	Detail rows.Text `json:"detail"`
+	// Period is how often the window refills; empty when it does not or its length is unknown.
+	Period rows.Text `json:"period"`
+	// Pace compares what is used with the time gone by, or says when the window runs out; empty when neither is known.
+	// PaceBasis is what a run-out assumes, drawn smaller and dropped first.
+	Pace      rows.Text       `json:"pace"`
+	PaceBasis rows.Text       `json:"paceBasis"`
+	Mark      SurfaceMark     `json:"mark"`
+	Emphasis  SurfaceEmphasis `json:"emphasis"`
+	Bar       *SurfaceBar     `json:"bar,omitempty" null:"forbidden"`
+	// Tooltip is what pointing at the row shows.
+	Tooltip *rows.Text `json:"tooltip,omitempty" null:"forbidden"`
+}
+
+// SurfaceReserve is the banked resets: "Reserve", how many, and when the first one lapses (empty when unknown).
+type SurfaceReserve struct {
+	Name   rows.Text `json:"name"`
+	Value  rows.Text `json:"value"`
+	Expiry rows.Text `json:"expiry"`
+}
+
+// SurfaceStripLane is one lane of the time strip with whose it is. Name is the subscription's name, or the window's under
+// Single.
+type SurfaceStripLane struct {
+	MemberID  string      `json:"memberId"`
+	RowID     string      `json:"rowId"`
+	VendorKey *string     `json:"vendorKey,omitempty" null:"forbidden"`
+	Name      rows.Text   `json:"name"`
+	Lane      SurfaceLane `json:"lane"`
 }
 
 // SurfaceColumns name what stands in each column of the Glance: "5h", and "Week", "Month" or "Week / Month" (#2607). A title
@@ -97,14 +179,20 @@ type SurfaceRow struct {
 	// MarkDimmed draws the brand mark at 45 %.
 	MarkDimmed bool      `json:"markDimmed"`
 	Name       rows.Text `json:"name"`
-	Plan       rows.Text `json:"plan"`
-	// Label is the window column of the Glance and the caption of a widget tile; LabelLong the caption of size L.
+	// Plan on the widget is the word that tells two subscriptions of one provider apart, and empty without a second one.
+	Plan rows.Text `json:"plan"`
+	// Label is the window column of the Glance and the word of a widget tile. LabelLong is the one-line caption of a large
+	// tile in clients before Reset; no present client draws it.
 	Label     rows.Text `json:"label"`
 	LabelLong rows.Text `json:"labelLong"`
+	// Counted stands under Label while a tile's percentage counts what is used ("已用" / "used"), on a kept reading too.
+	// Absent on every other tile, on the Glance and from an older engine.
+	Counted *rows.Text `json:"counted,omitempty" null:"forbidden"`
 	// Value to Bar are the main number: the plan's quota that stops the user first, never ZCode's MCP call count. Value with
 	// a unit is a number; without one it is a word or an amount and is set smaller.
-	Value  rows.Text   `json:"value"`
-	Unit   rows.Text   `json:"unit"`
+	Value rows.Text `json:"value"`
+	Unit  rows.Text `json:"unit"`
+	// Detail on a tile in paid use and on one with an amount of money is the word under the figure.
 	Detail rows.Text   `json:"detail"`
 	Mark   SurfaceMark `json:"mark"`
 	// Emphasis is the one part drawn white; the others are grey. "none" greys the whole reading (an old value).
@@ -114,14 +202,26 @@ type SurfaceRow struct {
 	// Absent without such a quota, on a row that shows no quota, and on the widget.
 	Short *SurfaceCell `json:"short,omitempty" null:"forbidden"`
 	Long  *SurfaceCell `json:"long,omitempty" null:"forbidden"`
-	// SecondBar is the thin second bar of widget size L: the lit segments of the next plan-wide window.
-	SecondBar *int `json:"secondBar,omitempty" null:"forbidden" schema:"minimum=0,maximum=12"`
+	// Tile is the state of a widget tile; absent on the Glance.
+	Tile SurfaceTile `json:"tile,omitempty" null:"forbidden"`
+	// Reset is when the window of a tile starts again, in finished words ("4天后" / "in 4d"). Absent when that
+	// is unknown, on every other tile and on the Glance.
+	Reset *rows.Text `json:"reset,omitempty" null:"forbidden"`
+	// NeedsUser: the last read of this tile's subscription failed for a cause the user has to act on. Absent means no.
+	NeedsUser bool `json:"needsUser,omitempty" null:"forbidden"`
+	// SpokenPlain is Spoken without the tile's number, for a client that hides percentages. Absent when the tile has none.
+	// In paid use it still says when the quota is back.
+	SpokenPlain *rows.Text `json:"spokenPlain,omitempty" null:"forbidden"`
 	// RunningUntil lights the running lamp; it goes out at that instant.
 	RunningUntil *time.Time `json:"runningUntil,omitempty" null:"forbidden"`
 	Peak         bool       `json:"peak"`
 	Spoken       rows.Text  `json:"spoken"`
-	// Lane is this subscription on the Glance's time strip; absent on the widget, "+N", "add" and a tool without a member.
+	// Lane is this subscription on the Glance's time strip; absent on the widget, "+N", "add", a tool without a member and
+	// an account without a quota window, such as a prepaid balance.
 	Lane *SurfaceLane `json:"lane,omitempty" null:"forbidden"`
+	// Tooltip is what pointing at a Glance row shows: the full sentence behind a short form, and when it was read. Absent on
+	// the widget, "add" and a first read.
+	Tooltip *rows.Text `json:"tooltip,omitempty" null:"forbidden"`
 }
 
 // SurfaceDay is one day label. Without At it stands at the left edge, the moment now.
@@ -135,11 +235,27 @@ type SurfaceLane struct {
 	// Bands follow each other from now on without a gap; the last one has no end and runs to the right edge.
 	Bands  []SurfaceBand `json:"bands"`
 	Resets []time.Time   `json:"resets"`
+	// Announced are the places of official resets that are announced and not yet confirmed.
+	Announced []time.Time `json:"announced,omitempty" null:"forbidden" schema:"maxItems=8"`
+	// Peaks are the official peak hours in which the subscription can be used, or all of them on an old reading. None on
+	// thirty days.
+	Peaks []SurfacePeak `json:"peaks,omitempty" null:"forbidden" schema:"maxItems=32"`
+}
+
+// SurfacePeak is a hatched part of a lane. Without Until it goes on to the right edge.
+type SurfacePeak struct {
+	From      time.Time  `json:"from"`
+	Until     *time.Time `json:"until,omitempty" null:"forbidden"`
+	Tentative bool       `json:"tentative"`
 }
 
 type SurfaceBand struct {
 	Usable bool       `json:"usable"`
 	Until  *time.Time `json:"until,omitempty" null:"forbidden"`
+	// Time is the end of the segment, or the return past the strip's range, as finished text; TimeShort is what to write
+	// when it does not fit; it never leaves out another day. Both absent without a known end and on an old reading.
+	Time      *rows.Text `json:"time,omitempty" null:"forbidden"`
+	TimeShort *rows.Text `json:"timeShort,omitempty" null:"forbidden"`
 }
 
 type SurfaceBar struct {

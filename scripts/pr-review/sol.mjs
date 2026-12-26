@@ -3,7 +3,7 @@
 // review from the interactive lanes into Actions. decideSol() picks whether one PR head gets a review, solPolicy() is
 // the maintainers' consult policy text, buildSolPrompt() the whole request, parseAnswer() checks the answer,
 // renderSolComment() writes the PR comment and agreement() compares a shadow verdict with the lane verdict.
-import { DEFAULT_GLM_TIERS, GPT_FALLBACK_MARKER, IMPORTANT, NORMAL, hasRename, needsCompile, eligibleLanes, gptFallbackVerdict, gptLabelled, isShadowLane, isTrusted, ledgerPr, pairLane, prPaths, prReview, reviewerLane, stickyLanes, tierOverride, verdicts, withoutStaleGlm, withoutPreFallbackVerdicts, REVIEW_LANES, SOL_LANES } from "../merge-gates/rules.mjs";
+import { DEFAULT_GLM_TIERS, GPT_FALLBACK_MARKER, IMPORTANT, MAC_PR_WORKFLOW, NORMAL, hasRename, needsCompile, eligibleLanes, gptFallbackVerdict, gptLabelled, isShadowLane, isTrusted, ledgerPr, pairLane, prPaths, prReview, reviewerLane, stickyLanes, tierOverride, verdicts, withoutStaleGlm, withoutPreFallbackVerdicts, REVIEW_LANES, SOL_LANES } from "../merge-gates/rules.mjs";
 import { verdictLines } from "./brief.mjs";
 import { rulingsSection } from "./rulings.mjs";
 import { GLM_MODEL } from "./providers.mjs";
@@ -51,7 +51,7 @@ export const prClass = (pr, files, items = [], codexDecides = false, localScope 
 // A fork or a stranger's PR (D395-4): reviewed only on the owner's dispatch, by GLM, as advice.
 export const outsidePr = (pr) => !isTrusted(pr?.user) || !pr?.head?.repo?.full_name || pr.head.repo.full_name !== pr.base?.repo?.full_name;
 // The paths themselves live in rules.mjs: the merge gate needs them too (a native PR cannot merge without mac-compile).
-export { COMPILE_PATHS, needsCompile } from "../merge-gates/rules.mjs";
+export { MAC_UNAFFECTED, macAffected, needsCompile } from "../merge-gates/rules.mjs";
 // Verdict lanes whose earlier comments (findings and R19 record) a review carries forward.
 const GPT_LANES = new Set([...REVIEW_LANES, "(gh-terra-shadow)", `(${SOL_SHADOW_LANE})`, `(${GLM_SHADOW_LANE})`]);
 const MAX_EARLIER = 4;
@@ -223,6 +223,7 @@ export function solPolicy(base, sha) {
 - First pass (D426): list ALL blockers at once, most severe first. Ordinary blockers are capped at 5; anything beyond the fifth goes under FOLLOW-UP. A protected finding (security, privacy, credential or data loss) is never capped or demoted: each one stays a blocker even below fifth place.
 - From round 2 (R20, consults included, D426): a NEW blocker counts only if the delta introduced it AND it is at least as severe as what it repairs, or it is security, privacy, credential or data loss. Everything else is FOLLOW-UP.
 - Severity (D526, owner 2026-12-01): BLOCKER only for a realistic failure, and its trigger must be something a user, CI or the owner will plausibly hit. Fault injection, crash-between-writes, races that need contrived timing, theoretical edge cases and test-strength nits go under a final list headed 'NOTES (non-blocking)' and never block.
+- Flow: only if the change adds, alters or removes a step of the process (workflow, gate, queue, train, review or release script): list every way the step can end (success, failure, blocked or refused, never started or hanging) and read in the source what each one starts. BLOCKER, despite the lines above, never a FOLLOW-UP: an ending that this change adds, alters or leaves as the only path starts nothing and does not tell whoever must act, unless the issue accepts that loss. An issue, label, comment, file or log line tells somebody only if the source shows what reads it and starts the next step; name that reader. An ending where nobody has to act is recorded as such. Injected crashes stay excluded (D526). Record it as 'Flow: <ending> -> <what it starts or whom it tells>'; several endings may share one line.
 - Concise output (D426): findings, then the Record block, then VERDICT. Do not restate the diff.
 - Say closed/open for every earlier finding you were given. After two failed repairs of one finding, propose a reproducer and an acceptance condition instead of another patch (R20).
 - Before the verdict write a compact Record block of at most 15 lines starting 'Record: <reviewed SHA>': each criterion as 'criterion -> disposition + evidence pointer', the open finding IDs and their closure tests. For a delta, list only the dispositions that changed plus one line 'unchanged: all other criteria as in the record at <earlier SHA>' (R19).
@@ -235,12 +236,15 @@ const MAX_BODY_CHARS = 8000;
 const MAX_EARLIER_CHARS = 6000;
 
 // Generated, reproducible files whose diff is left out of the review request (the request budget is characters and a
-// bundle diff alone can be larger than all of it). Each entry names the CI check that proves the committed file matches
-// its sources: ci.yml job `codex`, steps "The Node 22/24 bundle and its notices are committed as built"
-// (`npm run build` in codex/, then `git diff --exit-code`). Keep this list explicit; the pattern rules below it (D428) are
+// bundle diff alone can be larger than all of it). Each entry names the command that writes the file and the CI check that
+// proves the committed file matches its sources: ci.yml job `codex`, steps "The Node 22/24 bundle and its notices are
+// committed as built" (`npm run build` in codex/, then `git diff --exit-code`); ci.yml job `cli`, step "CLI tests"
+// (`go test ./...` compares the program's output with the committed file byte for byte). Keep this list explicit; the pattern rules below it (D428) are
 // the only other way a file is left out.
 export const GENERATED_DIFF_OMITTED = Object.freeze({
   "codex/server.bundle.mjs": "`npm run build` in codex/ and checked by the ci.yml `codex` job (committed-as-built steps)",
+  "schema/app-cli/surfaces/scenes.json": "`go test ./internal/surfaces -args -update-surfaces` in cli/ and checked by the ci.yml `cli` job (TestScenesMatchTheGoldenFile)",
+  "desktop/tests/shared/provider-surfaces.json": "`MODELPLAN_UPDATE_PROVIDER_SURFACES=1 go test ./cmd/modelplan -run '^TestProviderSurfaceWire$'` in cli/ and checked by the ci.yml `cli` job (TestProviderSurfaceWire)",
 });
 
 // Paths whose diff is left out of the budget by rule (D428): binary baselines, generated wire code and capture files.
@@ -613,15 +617,24 @@ export function compileStatusRun(s, repo) {
 export function compileRunIdentityProblem(run, repo, sha, pr) {
   if (!run) return "mac-compile run not found";
   if (run.repository?.full_name !== repo) return "mac-compile run is from another repository";
+  // #3032: the pull request job runs the pull request's own definition for its head; its "verdict" job posts the status
+  // from the build step's result, so the run may still be testing, or have failed later.
+  if (isMacPrRun(run)) {
+    if (!["pull_request", "workflow_dispatch"].includes(run.event)) return "the mac pr run has an unexpected event";
+    if (run.head_repository?.full_name !== repo) return "the mac pr run is for another repository's branch";
+    return run.head_sha === sha ? null : "the mac pr run was for another head";
+  }
   if (run.path !== ".github/workflows/mac-compile.yml") return "the status run is not mac-compile.yml";
   if (run.head_branch !== "main" || !["workflow_run", "workflow_dispatch"].includes(run.event)) return "the mac-compile run is not main's definition";
   const title = run.event === "workflow_run" ? `mac-compile ${sha}` : `mac-compile PR #${pr} @ ${sha}`;
   if (run.display_title !== title) return "the mac-compile run was for another head";
   return null;
 }
+export const isMacPrRun = (run) => String(run?.path ?? "").split("@")[0] === MAC_PR_WORKFLOW;
 export function compileRunProblem(run, repo, sha, pr) {
-  return compileRunIdentityProblem(run, repo, sha, pr) ??
-    (run.status === "completed" && run.conclusion === "success" ? null : `the mac-compile run is ${run.conclusion ?? run.status}`);
+  const identity = compileRunIdentityProblem(run, repo, sha, pr);
+  if (identity || isMacPrRun(run)) return identity;
+  return (run.status === "completed" && run.conclusion === "success" ? null : `the mac-compile run is ${run.conclusion ?? run.status}`);
 }
 
 // The head a mac-compile run compiled, and the PR a dispatch named, from its title (null when the title names none).

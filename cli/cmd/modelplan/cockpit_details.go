@@ -146,7 +146,7 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 	}
 	if view.ResetEvents != nil {
 		result.Sources = append(result.Sources, "reset-events")
-		result.ResetEvents = append(result.ResetEvents, wire.WithoutFallbackEvents(wire.ProjectResetEventLinks(*view.ResetEvents, appserver.ResetEventLinksEnabled(ctx)))...)
+		result.ResetEvents = append(result.ResetEvents, wire.WithoutFallbackEvents(wire.ProjectResetEvents(*view.ResetEvents, appserver.ResetEventLinksEnabled(ctx), appserver.ResetArrivalsEnabled(ctx)))...)
 		sort.Slice(result.ResetEvents, func(i, j int) bool { return result.ResetEvents[i].ID < result.ResetEvents[j].ID })
 		if len(result.ResetEvents) > 64 {
 			result.ResetEvents = result.ResetEvents[:64]
@@ -307,12 +307,14 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 		result.EffortComparisons = cockpitComparisons(perf, published, sources, verified, admission.HiddenSubscriptions, cockpitSubscriptionOrder(view.Projection)...)
 	}
 	if appserver.CockpitSessionsEnabled(ctx) {
-		result.RecentSessions = cockpitRecentSessions(perf.Ledger.Sessions, allowed, sourceScope, byRef, labels, view.PublicModels, now)
+		sessions := cockpitWindowSessions(perf.Ledger.Sessions, allowed, sourceScope, byRef, labels, view.PublicModels, now)
 		var pricer speed.Pricer
 		if publishesPrices(view.PublicModels) {
 			pricer = newPublicationPricer(view.PublicModels, view.PublicSpeedTiers, view.PublicMultipliers...)
 		}
-		enrichRecentSessions(result.RecentSessions, perf, pricer)
+		applyRecentSessionTotals(sessions, perf.SessionTotals(pricer))
+		cockpitMainModels(sessions, byRef, view.PublicModels)
+		result.RecentSessions = sessions[:min(len(sessions), cockpitRecentSessionLimit)]
 	}
 	inUse := map[string]bool{}
 	for _, session := range result.Sessions {

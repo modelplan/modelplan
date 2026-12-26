@@ -307,7 +307,7 @@ func TestSwitchBackOncePerWindow(t *testing.T) {
 		{Type: WindowTight, Key: "b", Source: "claude-code", Window: "five_hour", At: &r2},
 		{Type: ResetSoonSurplus, Key: "c", Source: "claude-code", Window: "five_hour", At: &r2},
 	})
-	es := s.switchBack(quota.Report{Accounts: []quota.Account{claudeAt("high", now)}}, fixtureDigest(), now)
+	es := s.switchBack(quota.Report{Accounts: []quota.Account{claudeAt("high", now)}}, fixtureDigest(), now, nil)
 	if len(es) != 1 || !es[0].At.Equal(r2) || es[0].Suggest.Effort != "medium" {
 		t.Fatalf("events = %+v", es)
 	}
@@ -333,6 +333,10 @@ func TestAnnouncedResetSpendsAheadAndSwitchesBackOnlyOnProof(t *testing.T) {
 			Windows: []quota.Window{
 				{Kind: "five_hour", UsedPercent: f(10), ResetsAt: at(3 * time.Hour), WindowMinutes: 300, ResetMode: "fixed", ObservedAt: observed},
 				{Kind: "weekly", UsedPercent: f(weekUsed), ResetsAt: &weekResets, WindowMinutes: 10080, ResetMode: "fixed", ObservedAt: observed}}}
+		a.ResetReadings = []quota.ResetReading{
+			{Kind: "weekly", Minutes: 10080, At: now.Add(-4 * time.Hour), Reset: now.Add(6 * 24 * time.Hour)},
+			{Kind: "weekly", Minutes: 10080, At: observed, Reset: weekResets},
+		}
 		quota.Evaluate(&a, observed)
 		return a
 	}
@@ -401,6 +405,10 @@ func TestAnnouncedResetThatAlreadyLandedIsNotSpentAhead(t *testing.T) {
 	codex := func(effort string, observed time.Time, weekUsed float64, weekResets time.Time) quota.Account {
 		a := quota.Account{Source: "codex", ObservedAt: observed, Harness: &quota.Harness{Model: "gpt-6-astra", Effort: effort},
 			Windows: []quota.Window{{Kind: "weekly", UsedPercent: f(weekUsed), ResetsAt: &weekResets, WindowMinutes: 10080, ResetMode: "fixed", ObservedAt: observed}}}
+		a.ResetReadings = []quota.ResetReading{
+			{Kind: "weekly", Minutes: 10080, At: now.Add(-4 * time.Hour), Reset: now.Add(6 * 24 * time.Hour)},
+			{Kind: "weekly", Minutes: 10080, At: observed, Reset: weekResets},
+		}
 		quota.Evaluate(&a, observed)
 		return a
 	}
@@ -445,18 +453,17 @@ func TestAnnouncedResetThatAlreadyLandedIsNotSpentAhead(t *testing.T) {
 		t.Fatalf("landed early = %+v", es)
 	}
 
-	// A reset that clears usage but keeps the week's end shows as more left than when advised.
+	// A balance correction with the same deadline cannot prove a restart.
 	s = Load(t.TempDir())
 	derive(t, s, d, codex("medium", now.Add(-time.Minute), 48, weekReset))
 	es = Derive(Input{Report: quota.Report{Accounts: []quota.Account{codex("high", landed, 2, weekReset)}}, Digest: d, State: s, Now: landed})
-	var back []Event
-	for _, e := range es {
-		if e.Type != ResetSoonSurplus { // the restored week is itself room to spare
-			back = append(back, e)
-		}
+	if !spends(es) {
+		t.Fatalf("same deadline = %v", types(es))
 	}
-	if len(back) != 1 || back[0].Type != SwitchBack {
-		t.Fatalf("cleared in place = %+v", es)
+	for _, e := range es {
+		if e.Type == SwitchBack {
+			t.Fatal("a balance correction triggered switch-back")
+		}
 	}
 	// Spending more in the same week is not a reset.
 	s = Load(t.TempDir())
@@ -689,5 +696,57 @@ func TestProvisionalConfigurationsStayOutOfCrossModelAlternatives(t *testing.T) 
 	}
 	if alt := setup(func(astra, _ *digest.Model) { astra.Efforts[1].Provisional = true }).Alternative; alt != nil {
 		t.Fatalf("a provisional current configuration is not compared across models: %+v", alt)
+	}
+}
+
+func TestAnnouncedResetTwoPostsOneRestart(t *testing.T) {
+	base := time.Date(2026, 12, 26, 23, 0, 0, 0, time.UTC)
+	post := func(id string, published, deadline time.Time) json.RawMessage {
+		return json.RawMessage(`{"id":"` + id + `","provider":"openai","eventType":"direct_reset_announced","status":"upstream-announced","publishedAt":"` + published.Format(time.RFC3339) + `","schedule":{"precision":"deadline","through":"` + deadline.Format(time.RFC3339) + `"}}`)
+	}
+	d := fixtureDigest()
+	d.Resets = []json.RawMessage{post("second", base.Add(-10*time.Minute), base.Add(12*time.Hour)), post("first", base.Add(-23*time.Hour), base.Add(-time.Hour))}
+	for _, began := range []time.Time{base.Add(-90 * time.Minute), base.Add(-20 * time.Minute)} {
+		reset := began.Add(7 * 24 * time.Hour)
+		a := quota.Account{Source: "codex", ObservedAt: base, Windows: []quota.Window{{Kind: "weekly", ResetMode: "fixed", WindowMinutes: 10080, UsedPercent: f(48), ResetsAt: &reset, ObservedAt: base}}}
+		quota.Evaluate(&a, base)
+		a.ResetReadings = []quota.ResetReading{{Kind: "weekly", Minutes: 10080, At: base.Add(-2 * time.Hour), Reset: base.Add(3 * 24 * time.Hour)}, {Kind: "weekly", Minutes: 10080, At: base, Reset: reset}}
+		input := Input{Report: quota.Report{Accounts: []quota.Account{a}}, Digest: d, Now: base}
+		es := withoutPace(Derive(input))
+		if len(es) != 1 || es[0].Type != AnnouncedSurplus || es[0].Public.ID != "second" {
+			t.Fatalf("%s: %v", began, types(es))
+		}
+		input.Report.Accounts[0].Windows[0].UsedPercent = f(90)
+		quota.Evaluate(&input.Report.Accounts[0], base)
+		found := false
+		for _, e := range Derive(input) {
+			if e.Type == PublicReset && e.Public.ID == "second" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("second post missing from news")
+		}
+	}
+}
+
+func TestAnnouncedResetFirstReadingAfterRestart(t *testing.T) {
+	post := time.Date(2026, 12, 26, 20, 0, 0, 0, time.UTC)
+	now := post.Add(20 * time.Minute)
+	reset := post.Add(10*time.Minute + 7*24*time.Hour)
+	d := fixtureDigest()
+	d.Resets = []json.RawMessage{json.RawMessage(`{"id":"first","provider":"openai","eventType":"direct_reset_announced","status":"upstream-announced","publishedAt":"2026-12-26T20:00:00Z","schedule":{"precision":"deadline","through":"2026-12-27T06:00:00Z"}}`)}
+	a := quota.Account{Source: "codex", ObservedAt: now, Windows: []quota.Window{
+		{Kind: "weekly", WindowMinutes: 10080, ResetMode: "fixed", ObservedAt: now, ResetsAt: &reset, UsedPercent: f(48)},
+	}, ResetReadings: []quota.ResetReading{
+		{Kind: "weekly", Minutes: 10080, At: post.Add(15 * time.Minute), Reset: reset},
+		{Kind: "weekly", Minutes: 10080, At: now, Reset: reset},
+	}}
+	quota.Evaluate(&a, now)
+	es := Derive(Input{Report: quota.Report{Accounts: []quota.Account{a}}, Digest: d, Now: now})
+	for _, e := range es {
+		if e.Type == AnnouncedSurplus {
+			t.Fatal("spend-ahead advice without a pre-reset reading")
+		}
 	}
 }

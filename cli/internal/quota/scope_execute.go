@@ -72,6 +72,9 @@ func ExecuteScopeRefresh(ctx context.Context, p Paths, scope string, now time.Ti
 			return nil
 		}
 		home, _ := os.UserHomeDir()
+		if manual, _ := ctx.Value(manualRefreshKey{}).(bool); !manual {
+			ctx = localusage.OwnRead(ctx)
+		}
 		_ = localusage.RefreshProductionHistory(ctx, home, p.Cache, definition.Tool, now)
 		if definition.Tool == "claude" {
 			unlock, err := consent.ReaderLockContext(ctx)
@@ -83,9 +86,8 @@ func ExecuteScopeRefresh(ctx context.Context, p Paths, scope string, now time.Ti
 		}
 		return ctx.Err()
 	}
-	if scope == consent.ScopeCodexRuntimeUsage {
-		home, _ := os.UserHomeDir()
-		return refreshCodexAccount(ctx, p, codexDiscover(p.Cache, home), now)
+	if collector, ok := readerAdapters[definition.Tool].(accountCollector); ok {
+		return collector.CollectAccount(ctx, p, now)
 	}
 	return RefreshNativeProviders(context.WithValue(ctx, refreshScopeKey{}, scope), p, now, []string{definition.Tool})
 }

@@ -8,7 +8,7 @@ public enum ScopeConsentMutation: Sendable, Equatable {
     case allow(scopes: [String], keychain: [String])
     case revoke(scope: String)
     case revokeTool(scopes: [String])
-    case forget(scope: String)
+    case forget(scopes: [String])
     /// G3-45: the first-run choices, sent once on Done through the same grant request:
     /// checked tools are allowed, unchecked ones refused.
     case choose(allow: [String], deny: [String], keychain: [String])
@@ -16,8 +16,10 @@ public enum ScopeConsentMutation: Sendable, Equatable {
 public struct ScopeConsentIntent: Sendable, Equatable {
     public let requestID: String
     public let mutation: ScopeConsentMutation
-    public init(requestID: String = UUID().uuidString, mutation: ScopeConsentMutation) {
-        self.requestID = requestID; self.mutation = mutation
+    /// Issue #2984: first-run Done saves every tool that can be admitted. Every other gesture is saved whole or not at all.
+    public let partial: Bool
+    public init(requestID: String = UUID().uuidString, mutation: ScopeConsentMutation, partial: Bool = false) {
+        self.requestID = requestID; self.mutation = mutation; self.partial = partial
     }
     public var allowIDs: [String] {
         switch mutation { case .allow(let ids, _), .choose(let ids, _, _): return ids.sorted(); default: return [] }
@@ -25,7 +27,7 @@ public struct ScopeConsentIntent: Sendable, Equatable {
     public var denyIDs: [String] {
         switch mutation { case .revoke(let id): return [id]; case .revokeTool(let ids): return ids.sorted(); case .choose(_, let ids, _): return ids.sorted(); default: return [] }
     }
-    public var forgetIDs: [String] { if case .forget(let id) = mutation { return [id] }; return [] }
+    public var forgetIDs: [String] { if case .forget(let ids) = mutation { return ids.sorted() }; return [] }
     public var keychainIDs: [String] {
         switch mutation { case .allow(_, let ids), .choose(_, _, let ids): return ids.sorted(); default: return [] }
     }
@@ -62,7 +64,7 @@ public enum ScopeConsentCommandFailure: Error, Sendable { case notReady, missing
             actual.count == expected.count && Set(actual) == Set(expected) && actual.count == Set(actual).count
         }
         let keychain = request.keychain ?? [:]
-        guard request.requestId == intent.requestID,
+        guard request.requestId == intent.requestID, intent.partial || request.partial != true,
               same(request.allow, intent.allowIDs), same(request.deny, intent.denyIDs),
               same(request.forget ?? [], intent.forgetIDs), same(Array(keychain.keys), intent.keychainIDs),
               keychain.values.allSatisfy({ $0 == .allow }) else { throw ScopeConsentCommandFailure.intentMismatch }

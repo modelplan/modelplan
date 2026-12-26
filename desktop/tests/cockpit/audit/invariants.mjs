@@ -72,10 +72,10 @@ export function snapshot() {
   const chartPoints = shown('svg[data-role=te-effort-map] circle', screen);
   out.comparison = {
     used: shown('.used-model', screen).length,
-    focus: shown('[data-role=te-effort-map] g.focus', screen).length,
+    lit: shown('[data-role=te-effort-map] g.lit', screen).length,
     // The horizontal SVG cross has width but zero height in its bounding rect.
     selected: shown('[data-role=te-selected-cross]', screen, true).length,
-    names: shown('[data-role=te-effort-map] g.focus title', screen).map(el => el.textContent),
+    names: shown('[data-role=te-effort-map] g.lit title', screen).map(el => el.textContent),
     text: screen.textContent,
   };
   out.provider = {
@@ -86,17 +86,20 @@ export function snapshot() {
     sessions: readings('[data-role=te-where-sessions] [data-reading]').map(el => el.dataset.readingOwner),
     projects: shown('[data-role=te-where-projects] li', screen).filter(el => el.querySelector('strong')?.textContent.trim()).length,
     usageNotice: shown('[data-role=te-usage-unbound]', screen).map(el => el.textContent.trim()),
-    whereNotice: shown('[data-role=te-where-sessions] p', screen).map(el => el.textContent.trim()),
+    whereNotice: shown('[data-role=te-where-sessions] p, [data-role=te-where-local]', screen).map(el => el.textContent.trim()),
     chart: chartPoints.map(el => el.parentElement.querySelector('title')?.textContent ?? ''),
-    // A published model nobody used is drawn too, as a ring: it is not evidence of this provider's usage.
-    usedChart: chartPoints.filter(el => !el.classList.contains('unused-model')).map(el => el.parentElement.querySelector('title')?.textContent ?? ''),
+    // A published model not seen used is drawn too, as a ring, whole or broken: it is not evidence of this provider's usage.
+    usedChart: chartPoints.filter(el => !el.matches('.unused-model, .unknown-model')).map(el => el.parentElement.querySelector('title')?.textContent ?? ''),
     // The chart's own count of used and unused models, and the marks only a used model gets.
     chartSummary: screen.querySelector('[data-role=te-effort-map]')?.getAttribute('aria-label') ?? '',
     usedMarks: screen.querySelectorAll('[data-role=te-effort-map] circle.current, [data-role=te-effort-map] circle.used-model').length,
-    nonRingPoints:chartPoints.filter(el => !el.classList.contains('unused-model')).length,
+    nonRingPoints:chartPoints.filter(el => !el.matches('.unused-model, .unknown-model')).length,
     keys: shown('[data-role=te-model-key]:enabled').filter(el => el.innerText.trim()).map(el => el.title),
+    // The figures as painted: a percentage, or a pay-as-you-go balance.
+    figures: shown('[data-role=quota-value] [data-role=reading-number], .te-payg-value b', screen).map(el => el.textContent.trim()),
     cards: shown('[data-role=glance-row-open]', screen).map(el => ({
       member: el.dataset.member,
+      figures: shown('[data-role=quota-value] [data-role=reading-number], .te-glance-wallet b', el).map(b => b.textContent.trim()),
       quota: readings('[data-role=quota-value]', el).length,
     })),
   };
@@ -178,6 +181,7 @@ export function judge(s, ctx) {
   }
   if (ctx.expect.provider) {
     checkProvider(s.provider, ctx, add);
+    checkFigure(s.provider, ctx, add);
     if (ctx.scenario === 'provider-zcode-production-quota-only' && ctx.view.kind === 'deck' && ctx.view.page === 0 && ctx.view.scope === 0 &&
         !s.provider.windowLabels.some(label => label === '5 hours' || label === '5 小时')) {
       add('provider-field-regression', 'GLM five-hour window label');
@@ -187,9 +191,10 @@ export function judge(s, ctx) {
     add('provider-field-regression', 'Retained login quota rendered as current');
   }
   if (ctx.scenario === 'provider-codex-comparison' && ctx.view.kind === 'deck' && ctx.view.page === 3 && ctx.view.scope === 'all') {
-    if (s.comparison.used !== 8) add('provider-field-regression', 'Comparison eight used positions');
-    if (ctx.view.beyondCap && (s.comparison.focus !== 1 || !s.comparison.selected)) {
-      add('provider-field-regression', 'Comparison selected model beyond cap');
+    // #2098: every used model has its point (the fixture uses ten); the lit one stands under the dotted cross.
+    if (s.comparison.used !== 10) add('provider-field-regression', 'Comparison used positions');
+    if (ctx.view.beyondCap && (s.comparison.lit !== 1 || !s.comparison.selected)) {
+      add('provider-field-regression', 'Comparison selected model beyond name cap');
     }
   }
   if (ctx.expect.variant === 'bound' && ctx.expect.provider?.shortModelName && ctx.view.page === 1 && ctx.view.scope !== 'all') {
@@ -280,9 +285,12 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
     }
     if (page === 0 && !historyOnly && (!scopedOnly || scope !== 'all') && !facts.quota.some(key => key.startsWith(ref + ':'))) missing('Quota');
     if (page === 1 && !facts.usage.some(([id, tokens]) => tokens === 9300 && (historyOnly || id === 'usage:' + range + ':' + ref + (scope === 'all' ? '' : ':' + provider.model)))) regression('Local-count Usage model and tokens');
-    if (page === 2 && !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text))) regression('Local-count Destination attribution notice');
+    if (page === 2 && !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|分不清[^·]*属于哪个账号|无法归到账号/i.test(text))) regression('Local-count Destination attribution notice');
     if (page === 3) {
-      if (!facts.usedChart.some(label => label.startsWith(provider.modelName + ' · '))) regression('Local-count Models chart');
+      // With no subscription, Models is the Quota page's empty block (#1863): nothing is drawn; the counted model keeps its key.
+      if (historyOnly) {
+        if (facts.chart.length) regression('Local-count Models chart without a subscription');
+      } else if (!facts.usedChart.some(label => label.startsWith(provider.modelName + ' · '))) regression('Local-count Models chart');
       if (!facts.keys.includes(provider.modelName)) regression('Local-count Model keys');
     }
     return;
@@ -320,7 +328,7 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
         if (scope === 'all' && !facts.usage.some(([id, tokens]) => id === 'usage:30d:unbound:' + provider.source && tokens === unbound)) regression('Historic Usage unbound tokens');
         if (!facts.usageNotice?.some(Boolean)) regression('Historic Usage attribution notice');
       }
-      if (page === 2 && (facts.sessions.includes(ref) || !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text)))) regression('Imported Destination attribution notice');
+      if (page === 2 && (facts.sessions.includes(ref) || !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|分不清[^·]*属于哪个账号|无法归到账号/i.test(text)))) regression('Imported Destination attribution notice');
       if (page === 3) {
         // Outside All nothing of the model may be drawn; in All it must be drawn as used.
         const shown = (scope === 'all' ? facts.usedChart : facts.chart).some(label => label.startsWith(provider.modelName + ' · '));
@@ -339,10 +347,15 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
       const imported = variant === 'imported';
       if (facts.sessions.includes(ref)) missing('Destination privacy (' + (imported ? 'imported' : 'older-session') + ' history attributed to account)');
       // Where lists only real session records, so an older session owes no notice there (#2151).
-      if (imported && !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text))) regression('Imported Destination attribution notice');
+      if (imported && !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|分不清[^·]*属于哪个账号|无法归到账号/i.test(text))) regression('Imported Destination attribution notice');
     }
     if (page === 3) {
-      if (!facts.usedChart.some(label => label.startsWith(provider.modelName + ' · '))) regression('Historic Models chart');
+      // #2098: a model alone is drawn level by level, and a level is "used" only with effort evidence, which a local count
+      // does not carry. Usage has reached Models when the model is drawn and no point of it says it was not used.
+      const own = (facts.chart ?? []).filter(label => label.startsWith(provider.modelName + ' · '));
+      const reached = facts.usedChart.some(label => label.startsWith(provider.modelName + ' · ')) ||
+        own.length > 0 && !own.some(label => / · (Unused|没用过)( · |$)/.test(label));
+      if (!reached) regression('Historic Models chart');
       if (!facts.keys.includes(provider.modelName)) regression('Historic Model keys');
     }
     return;
@@ -399,7 +412,7 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
   if (page === 2 && variant === 'unbound') {
     // Unbound sessions must never be displayed as a verified account's activity.
     if (facts.sessions.includes(ref)) missing('Destination privacy (unexpected account attribution)');
-    if (provider.source === 'zcode' && !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text))) {
+    if (provider.source === 'zcode' && !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|分不清[^·]*属于哪个账号|无法归到账号/i.test(text))) {
       missing('Destination attribution notice');
     }
   }
@@ -409,6 +422,16 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
     if (!facts.chart.some(label => label.startsWith(provider.modelName + ' · '))) missing('Models chart');
     if (!facts.keys.includes(provider.modelName)) missing('Model keys');
   }
+}
+
+/** #3239: the figure the production quota payloads hold, written here and not read back from the payload under check. */
+function checkFigure(facts, { scenario, view, who: { withData } }, add) {
+  if (!scenario.endsWith('-production-quota-only') || view.page !== 0) return;
+  const balance = scenario === 'provider-deepseek-production-quota-only', glance = view.kind === 'glance';
+  // A pay-as-you-go balance is drawn on Quota's All page; its selected page draws none.
+  if (balance && !glance && view.scope !== 'all') return;
+  const drawn = glance ? facts.cards.filter(card => card.member === withData.ref).flatMap(card => card.figures) : facts.figures;
+  if (!drawn.some(text => balance ? text.endsWith('$60.00') : text === '60%')) add('provider-field-regression', (glance ? 'Glance card' : 'Quota') + ' figure');
 }
 
 export function providerNameViolations(names, { modelName, shortModelName }) {

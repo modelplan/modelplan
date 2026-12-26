@@ -1,0 +1,144 @@
+# SPDX-License-Identifier: MIT
+# #3032: the one hosted Mac job of a pull request head: one checkout, one build, then the tests, then the design captures
+# when the pull request needs them (docs/mac-ci.md, "Pull request Mac job"). The job and its compile verdict are in
+# mac-compile-pr-job.yml; this file decides whether it runs and in which lane.
+#
+# Trust boundary (public repository): pull_request runs the pull request's own definition, only for branches of this
+# repository, with no secret and no runner of our own. A start by hand for one head is a dispatch on the pull request's
+# branch with its number and head SHA.
+name: mac pr
+run-name: "mac pr #${{ github.event.pull_request.number || inputs.pr }} @ ${{ github.event.pull_request.head.sha || inputs.sha }}"
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number
+        type: string
+        required: true
+      sha:
+        description: Full current PR head SHA; dispatch on the pull request's branch
+        type: string
+        required: true
+permissions:
+  contents: read
+# One running and one waiting run per pull request: a newer head replaces the waiting one, never the running one. A run
+# that will start no job (another label, a draft without "pictures") gets a group of its own, so it replaces nothing.
+concurrency:
+  group: mac-pr-${{ (github.event_name == 'workflow_dispatch' || (!github.event.pull_request.draft && github.event.action != 'labeled') || (github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'pictures') && (github.event.action != 'labeled' || github.event.label.name == 'pictures'))) && format('pr-{0}', github.event.pull_request.number || inputs.pr) || format('none-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: ${{ github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && ((!github.event.pull_request.draft && github.event.action != 'labeled') || (github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'pictures') && (github.event.action != 'labeled' || github.event.label.name == 'pictures'))))) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      pr: ${{ steps.plan.outputs.pr }}
+      sha: ${{ steps.plan.outputs.sha }}
+      base: ${{ steps.plan.outputs.base }}
+      mac: ${{ steps.plan.outputs.mac }}
+      captures: ${{ steps.plan.outputs.captures }}
+      p0: ${{ steps.plan.outputs.p0 }}
+      lane: ${{ steps.plan.outputs.lane }}
+      plan: ${{ steps.plan.outputs.plan }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - id: plan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number || inputs.pr }}
+          SHA: ${{ github.event.pull_request.head.sha || inputs.sha }}
+          EVENT: ${{ github.event_name }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          RUN_SHA: ${{ github.sha }}
+        run: |
+          set -eu
+          [[ $SHA =~ ^[0-9a-f]{40}$ ]] || { echo "::error::need the full 40-character head SHA"; exit 1; }
+          git fetch -q --no-tags --filter=blob:none origin "$SHA"
+          # Bootstrap only: until the change that adds this plan is on main, the scripts come from the head.
+          [ -f scripts/mac-compile/pr.mjs ] || git checkout -q "$SHA" -- scripts desktop/native/tools/ci/design-capture-registry.json
+          node scripts/mac-compile/pr.mjs
+
+  mac:
+    needs: plan
+    if: ${{ needs.plan.outputs.mac == 'true' }}
+    # #3032, #3163: one of the four pull request Mac lanes, the free one as plan read it; a priority:P0 pull request takes
+    # none, and anything but the four names takes the last lane (docs/mac-ci.md).
+    concurrency:
+      group: ${{ needs.plan.outputs.p0 == 'true' && format('mac-outside-lanes-pr-{0}', github.run_id) || contains(fromJSON('["mac-pr-lane-0-3","mac-pr-lane-2-3","mac-pr-lane-4-6","mac-pr-lane-7-9"]'), needs.plan.outputs.lane) && needs.plan.outputs.lane || 'mac-pr-lane-7-9' }}
+      queue: max
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+      statuses: write
+    uses: ./.github/workflows/mac-compile-pr-job.yml
+    with:
+      pr: ${{ needs.plan.outputs.pr }}
+      sha: ${{ needs.plan.outputs.sha }}
+      base: ${{ needs.plan.outputs.base }}
+      plan: ${{ needs.plan.outputs.plan }}
+      captures: ${{ needs.plan.outputs.captures }}
+
+  # The captures' own visible result. It is a report: red here fails neither the run nor any required check.
+  captures:
+    name: design captures (report only)
+    needs: [plan, mac]
+    if: ${{ !cancelled() && needs.plan.outputs.captures == 'true' && needs.mac.result != 'skipped' }}
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - env:
+          MADE: ${{ needs.mac.outputs.captures }}
+        run: '[ "$MADE" = made ] || { echo "::error::the design captures of this head were not made; see the Mac job"; exit 1; }'
+
+  # Red when the Mac job was needed and failed, was cancelled or did not run.
+  result:
+    name: mac pr result
+    needs: [plan, mac]
+    if: ${{ always() && needs.plan.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/ci-ok
+          persist-credentials: false
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+          EXPECT: >-
+            {"plan": "success", "mac": "${{ needs.plan.outputs.mac == 'true' && 'success' || needs.plan.outputs.mac == 'false' && 'skipped' || 'unreadable' }}"}
+        run: node scripts/ci-ok/final.mjs
+      # #3053: a green Mac job that cannot say how many GUI classes ran and were left out is not a pass.
+      - name: GUI classes that ran and were left out
+        if: ${{ !cancelled() }}
+        env:
+          MAC: ${{ needs.mac.result }}
+          GUI: ${{ needs.mac.outputs.gui }}
+        run: |
+          [ "$MAC" != skipped ] || GUI="GUI classes: no Mac job in this run"
+          if [ -z "$GUI" ]; then
+            [ "$MAC" != success ] || { echo "::error::the Mac job passed without saying which GUI classes ran"; exit 1; }
+            GUI="GUI classes: not reached, the Mac job ended before them"
+          fi
+          echo "::notice title=mac pr result::$GUI"
+          echo "$GUI" >> "$GITHUB_STEP_SUMMARY"

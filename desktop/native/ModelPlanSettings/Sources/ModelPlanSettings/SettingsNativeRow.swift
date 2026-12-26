@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 
+/// What a login item macOS cannot find tells its owner to do, in both Settings windows.
+public enum SettingsLoginGuidance {
+    public static let howTo = SettingsText("Drag ModelPlan into the Applications folder, then reopen it from there.",
+                                           "把 ModelPlan 拖到“应用程序”文件夹，然后从那里重新打开。")
+}
+
 @MainActor final class SettingsNativeRow: NSStackView {
     let key: SettingKey
     let titleLabel = NSTextField(labelWithString: "")
@@ -209,7 +215,7 @@ import AppKit
                 let words: (String, String)
                 switch context.updateState {
                 case .checking: words = ("Checking for updates…", "正在检查更新…")
-                case .unavailable: words = ("Update service unavailable", "更新服务不可用")
+                case .unavailable: words = ("Cannot check for updates", "暂时无法检查更新")
                 case .notChecked: words = ("Not checked", "尚未检查")
                 case .current: words = ("Up to date", "已是最新版本")
                 case .available:
@@ -218,7 +224,7 @@ import AppKit
                 case .failed: words = ("Could not check for updates", "无法检查更新")
                 }
                 if !context.capabilities.updateServiceAvailable {
-                    subtitle.stringValue = SettingsWords.text("Update service unavailable", "更新服务不可用", language)
+                    subtitle.stringValue = SettingsWords.text("Cannot check for updates", "暂时无法检查更新", language)
                 } else if !p.automaticUpdates && context.availableUpdateVersion == nil && context.updateState != .checking {
                     subtitle.stringValue = SettingsWords.text("Automatic checks off", "自动检查已关闭", language)
                 } else {
@@ -295,7 +301,7 @@ import AppKit
             if key == .countdown { popup.isEnabled = popup.isEnabled && holdAvailable && p.opening == .hold }
             if key == .opening { popup.itemArray.first { $0.representedObject as? String == "hold" }?.isEnabled = holdAvailable }
             popup.setAccessibilityLabel([row.title.value(language), label].filter { !$0.isEmpty }.joined(separator: " · "))
-            popup.setAccessibilityHelp(unstableReason ?? (enabled || row.availability == .unavailableWhileFloating ? row.subtitle.value(language) : SettingsWords.text("Not editable in this build.", "此版本暂不提供编辑。", language)))
+            popup.setAccessibilityHelp(unstableReason ?? (enabled || row.availability == .unavailableWhileFloating ? row.subtitle.value(language) : SettingsWords.text("Not editable in this build.", "这个版本还改不了", language)))
             popup.toolTip = unstableReason
         }
         if case .readers(let readers) = row.value, !readers.isEmpty {
@@ -309,8 +315,8 @@ import AppKit
             readout.isHidden = false
             if key == .percentagePin || key == .visible { readout.stringValue = SettingsWords.text("No subscriptions detected", "尚未检测到订阅", language) }
             else if key == .captureHiding { readout.stringValue = SettingsWords.text("Unavailable", "不可用", language) }
-            else if key == .retention { readout.stringValue = SettingsWords.text("Sessions: 35 days\nDaily totals: 371 days\nManaged by the CLI", "会话：35 天\n每日汇总：371 天\n由 CLI 管理", language) }
-            else if key == .clearCLI { readout.stringValue = SettingsWords.text("Unavailable; CLI-owned data", "不可用：CLI 管理的数据", language) }
+            else if key == .retention { readout.stringValue = SettingsWords.text("Sessions: 35 days\nDaily totals: 371 days\nManaged by the command-line tool", "会话：35 天\n每日汇总：371 天\n由命令行工具管理", language) }
+            else if key == .clearCLI { readout.stringValue = SettingsWords.text("Unavailable; CLI-owned data", "这里清不了（数据归命令行工具管）", language) }
             else if key == .architecture {
                 readout.stringValue = context.about.architecture == .intelUntested ? SettingsAbout.intelNote.value(language) : SettingsWords.text("Apple silicon", "Apple 芯片", language)
             }
@@ -325,7 +331,7 @@ import AppKit
                 readout.isSelectable = true
             }
             else if case .text(let text) = row.value { readout.stringValue = text }
-            else { readout.stringValue = SettingsWords.text("Not available in this build", "此版本暂不可用", language) }
+            else { readout.stringValue = SettingsWords.text("Not available in this build", "这个版本还没有", language) }
         }
         let status: String
         switch key {
@@ -340,17 +346,10 @@ import AppKit
             if !notInApps { loginHowShown = false }
             loginHowLabel.isHidden = !notInApps || !loginHowShown
         case .automaticUpdates: status = context.capabilities.updateServiceAvailable
-            ? SettingsWords.text("Update service available", "更新服务可用", language)
-            : SettingsWords.text("Update service unavailable", "更新服务不可用", language)
+            ? SettingsWords.text("Updates can be checked", "可以检查更新", language)
+            : SettingsWords.text("Cannot check for updates", "暂时无法检查更新", language)
         case .opening, .countdown: status = holdAvailable ? "" : SettingsWords.text("Currently opens quickly", "当前使用快速打开", language)
-        case .notificationConsent:
-            switch context.notificationAuthorization {
-            case .notDetermined: status = SettingsWords.text("System permission not requested", "尚未请求系统权限", language)
-            case .authorized: status = SettingsWords.text("System permission authorized", "系统权限已允许", language)
-            case .provisional: status = SettingsWords.text("System permission provisional", "系统为临时授权", language)
-            case .denied: status = SettingsWords.text("System permission denied", "系统权限被拒绝", language)
-            case .unavailable: status = SettingsWords.text("System notifications unavailable", "系统通知不可用", language)
-            }
+        case .notificationConsent: status = context.notificationAuthorization.settingsStatus.value(language)
         default: status = ""
         }
         if !status.isEmpty {
@@ -440,14 +439,14 @@ import AppKit
         if let reason = context.unavailableControls[key] {
             status = reason.value(language)
         } else if chord.isUnassigned {
-            status = SettingsWords.text("No shortcut assigned", "尚未设置快捷键", language)
+            status = SettingsWords.text("No shortcut set", "还没设置快捷键", language)
         } else {
             switch state {
-            case .registered: status = SettingsWords.text("Global shortcut registered", "全局快捷键已注册", language)
-            case .conflict: status = SettingsWords.text("Global conflict; works in app", "全局冲突；应用内可用", language)
-            case .denied: status = SettingsWords.text("Global access denied; works in app", "全局访问被拒绝；应用内可用", language)
-            case .unavailable: status = SettingsWords.text("Global unavailable; works in app", "全局不可用；应用内可用", language)
-            case .notRequested: status = SettingsWords.text("Not registered; works in app", "未注册；应用内可用", language)
+            case .registered: status = SettingsWords.text("Works in every app", "快捷键在所有应用里可用", language)
+            case .conflict: status = SettingsWords.text("Used by another app; works inside ModelPlan only", "和别的应用冲突，只在 ModelPlan 里可用", language)
+            case .denied: status = SettingsWords.text("Not allowed by macOS; works inside ModelPlan only", "系统没有允许，只在 ModelPlan 里可用", language)
+            case .unavailable: status = SettingsWords.text("Works inside ModelPlan only", "只在 ModelPlan 里可用", language)
+            case .notRequested: status = SettingsWords.text("Works inside ModelPlan only", "只在 ModelPlan 里可用", language)
             }
         }
         subtitle.stringValue = status
@@ -456,10 +455,7 @@ import AppKit
     private var loginHowShown = false
     @objc private func toggleLoginHow() { loginHowShown.toggle(); loginHowLabel.isHidden = !loginHowShown }
     /// G3-69 / D87: no self-move (signing risk); the app only says what to do.
-    static func loginHowTo(language: SettingsLanguage) -> String {
-        SettingsWords.text("Drag ModelPlan into the Applications folder, then reopen it from there.",
-                           "把 ModelPlan 拖到“应用程序”文件夹，然后从那里重新打开。", language)
-    }
+    static func loginHowTo(language: SettingsLanguage) -> String { SettingsLoginGuidance.howTo.value(language) }
     static func loginStatus(_ state: LoginServiceState, notInApplications: Bool = false, translocated: Bool = false, failureReason: String? = nil, language: SettingsLanguage) -> String {
         if let failureReason, state != .enabled {
             return SettingsWords.text("Couldn't turn on Open at login: \(failureReason) Use Open Login Items below.",
@@ -474,10 +470,10 @@ import AppKit
                                       "ModelPlan 不在“应用程序”文件夹里（例如从“下载”直接打开），所以不能设为登录项。", language)
         }
         switch state {
-        case .notRegistered: return SettingsWords.text("System: not registered", "系统：未注册", language)
-        case .enabled: return SettingsWords.text("System: enabled", "系统：已开启", language)
-        case .requiresApproval: return SettingsWords.text("System: approval required", "系统：需要批准", language)
-        case .unavailable: return SettingsWords.text("System service unavailable", "系统服务不可用", language)
+        case .notRegistered: return SettingsWords.text("Not set", "未设置", language)
+        case .enabled: return SettingsWords.text("On", "已开启", language)
+        case .requiresApproval: return SettingsWords.text("Approve in System Settings", "需要在系统设置里批准", language)
+        case .unavailable: return SettingsWords.text("Open at login is unavailable", "现在设不了开机启动", language)
         }
     }
     private static func sourceStatus(_ value: String, language: SettingsLanguage) -> String {
@@ -486,9 +482,9 @@ import AppKit
         let raw = parts[0]
         switch SubscriptionSourceState(rawValue: raw) {
         case .fresh: return SettingsWords.text("Current", "最新", language)
-        case .stale: return SettingsWords.text("Stale", "数据已过时", language)
+        case .stale: return SettingsWords.text("Stale", "读数过期", language)
         case .denied: return SettingsWords.text("Access denied", "访问被拒绝", language)
-        case .readerDisabled: return SettingsWords.text("Reader disabled", "读取器已关闭", language)
+        case .readerDisabled: return SettingsWords.text("Reader disabled", "读取已关闭", language)
         default: return SettingsWords.text("Unavailable", "不可用", language)
         }
     }

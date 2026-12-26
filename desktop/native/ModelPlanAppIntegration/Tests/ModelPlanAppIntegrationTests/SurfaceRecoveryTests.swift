@@ -19,7 +19,25 @@ private actor RestartingEngine: EngineClient {
     private var publishesAtStart = true
     private(set) var starts = 0
     private(set) var surfaceQueries = 0
-    init(store: EngineStore, rows: WireRowsSnapshot) { self.store = store; self.rows = rows }
+    private let stated: (member: String, number: String)?
+    init(store: EngineStore, rows: WireRowsSnapshot, stating stated: (member: String, number: String)?) {
+        self.store = store; self.rows = rows; self.stated = stated
+    }
+
+    /// The widget draws its tiles from this answer (#3272). The capture's own tile names a subscription that `rows` does not
+    /// have, so a test that presses a tile states the one of its account.
+    private func answer(_ title: String) throws -> WireSurfaces {
+        let page = try TEEngineSurfacesTests.page(title, nextChangeAt: nil)
+        guard let stated else { return page }
+        func text(_ value: String) throws -> RowsText { try RowsText(en: value, zh: value) }
+        let tile = try WireSurfaceRow(kind: .subscription, memberId: stated.member, rowId: "codex", markDimmed: false,
+            name: text("Synthetic account"), plan: text(""), label: text("wk"), labelLong: text("Week"), value: text(stated.number),
+            unit: text("%"), detail: text(""), mark: .none, emphasis: .value, tile: .normal, peak: false,
+            spoken: text("stated by the engine"))
+        let widget = try WireSurface(state: .ready, title: page.widget.title, range: page.widget.range,
+            sentence: page.widget.sentence, note: page.widget.note, rows: [tile], restRows: [], days: [])
+        return try WireSurfaces(glance: page.glance, widget: widget)
+    }
 
     /// The child dies: the client clears under the floor it still holds, then waits to restart.
     func lose() async {
@@ -66,7 +84,7 @@ private actor RestartingEngine: EngineClient {
         guard let value = current else { throw EngineClientError.notReady }
         surfaceQueries += 1
         let id = WireRequestID.string("restart-surfaces-\(surfaceQueries)")
-        let page = try TEEngineSurfacesTests.page("session \(sessions)", nextChangeAt: nil)
+        let page = try answer("session \(sessions)")
         await store.consume(.response(requestID: id, .surfaces(.init(envelope: try .init(sessionId: value.sessionID,
             storeEpoch: value.floor.storeEpoch, consentGeneration: value.floor.generation, data: page), delivery: value))))
         return .init(requestID: id)
@@ -94,16 +112,20 @@ private actor RestartingEngine: EngineClient {
         let clock: RecoveryClock, workspace: NotificationCenter, recoveries: RecoveryCount
     }
 
-    private func start(_ rows: WireRowsSnapshot) async throws -> Running {
+    private func start(_ rows: WireRowsSnapshot, showDock: Bool = true,
+                       stating: (member: String, number: String)? = nil) async throws -> Running {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("surface-recovery-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        _ = try await settings.update { $0.size = .medium; $0.showDock = showDock }
         let clock = RecoveryClock(), workspace = NotificationCenter(), recoveries = RecoveryCount()
         var client: RestartingEngine?
         let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { clock.now },
-            makeClient: { _, store in let value = RestartingEngine(store: store, rows: rows); client = value; return value },
+            makeClient: { _, store in
+                let value = RestartingEngine(store: store, rows: rows, stating: stating); client = value; return value
+            },
             activateSettings: {})
         addTeardownBlock { @MainActor in await app.stopLifecycle(); app.composition.dock.close() }
         app.cockpitRecovery = { recoveries.value += 1 }
@@ -208,11 +230,12 @@ private actor RestartingEngine: EngineClient {
 
     /// #2969: the app's own sleep and wake reach the Glance and widget rows. Before, only the resume call existed.
     func testSleepAndWakeReachTheSurfaceRows() async throws {
-        let r = try await start(try twoAccounts()), feed = r.app.composition.teSurfaces
+        // The widget asks at every size (#3272), so it is off here: no face wants rows until the Glance opens.
+        let r = try await start(try twoAccounts(), showDock: false), feed = r.app.composition.teSurfaces
         func title() -> String { feed.display.surfaces.glance.title.en }
         try await Task.sleep(for: .milliseconds(50))
         var asked = await r.engine.surfaceQueries
-        XCTAssertEqual(asked, 0, "no face is mounted, so the app asks nothing")
+        XCTAssertEqual(asked, 0, "no face wants rows, so the app asks nothing")
         feed.setGlance(on: CGRect(x: 0, y: 0, width: 1440, height: 875))
         try await until("the first session answers") { title() == "session 1" }
 
@@ -229,9 +252,14 @@ private actor RestartingEngine: EngineClient {
     /// #2777: fails before, the held widget kept the ended number until the drag ended.
     func testHeldWindowExpiringDuringADragLeavesTheFaceWithoutEndingTheDrag() async throws {
         for allExpire in [false, true] {
+            let id = "aaaaaaaaaaaaaaaa"
+            // The weekly window binds, so the engine's tile says its 40.
             let r = try await start(try HostPairedProjectionTests.rows(weekly: 40, fiveHour: 90,
-                weeklyDeadline: "2026-12-02T00:05:00Z", accountFreshUntil: "2027-01-01T00:00:00Z")), app = r.app
-            let dock = app.composition.dock, view = dock.dockView, id = "aaaaaaaaaaaaaaaa"
+                weeklyDeadline: "2026-12-02T00:05:00Z", accountFreshUntil: "2027-01-01T00:00:00Z"), stating: (id, "40")), app = r.app
+            let dock = app.composition.dock, view = dock.dockView
+            // The press must meet the engine's own tile, not one the checks state while it has not answered.
+            try await until("the engine's tile is on the widget") { view.teTilesForChecks.map(\.spoken) == ["stated by the engine"] }
+            XCTAssertEqual(view.teTileWordsForChecks(id)?.contains("40%"), true, "the tile paints the number")
             let frame = try XCTUnwrap(dock.edgePresentation?.paintedFrame)
             let anchor = try XCTUnwrap(view.interactionAnchor(id))
             let local = CGPoint(x: anchor.midX, y: anchor.midY)
@@ -252,6 +280,8 @@ private actor RestartingEngine: EngineClient {
                 let readout = view.readoutForChecks(id)
                 XCTAssertNotEqual(readout?.contains("40"), true, message)
                 if allExpire { XCTAssertNotEqual(readout?.contains("90"), true, message) }
+                // The face paints the engine's words, so the number has to leave the tile too.
+                XCTAssertNotEqual(view.teTileWordsForChecks(id)?.contains("40%"), true, "the tile, \(message)")
             }
             assertEnded("during the drag")
             if !allExpire { XCTAssertEqual(view.readoutForChecks(id)?.contains("90"), true, "the live window remains") }

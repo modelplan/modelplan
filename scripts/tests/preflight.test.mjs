@@ -212,6 +212,39 @@ test("Swift, GUI map or merge-gate changes run the GUI map test and every script
   assert.deepEqual(g.find((x) => x.name === "GUI map tests").args, ["--test", "scripts/tests/gui-test-map.test.mjs"]);
 });
 
+const scriptRuns = (changed, scriptTests, repoChecks) => selectChecks({ changed, scriptTests, repoChecks })
+  .filter((c) => c.name === "script tests for changed files" || c.name === "GUI map tests").flatMap((c) => c.args.slice(1));
+
+test("#3450: a script test the checks job runs in full is left out, an uncovered one stays, and a removed one comes back", () => {
+  const M = "scripts/tests/merge-gates.test.mjs", G = "scripts/tests/gui-test-map.test.mjs", R = "scripts/tests/route-contracts.test.mjs";
+  const scriptTests = { [M]: "rules.mjs gui-test-map", [G]: "rules.mjs", [R]: "rules.mjs" };
+  const real = readFileSync(new URL("../../.github/workflows/repo-checks.yml", import.meta.url), "utf8");
+  const changed = ["scripts/merge-gates/rules.mjs"];
+  assert.deepEqual(scriptRuns(changed, scriptTests, real), [R]);
+  const removed = real.replace(`run: node --test ${M}\n`, "run: true\n");
+  assert.notEqual(removed, real);
+  assert.deepEqual(scriptRuns(changed, scriptTests, removed), [M, R]);
+  // No process file changed: the steps that ask for one do not run, so their tests stay; the other covered one is left out.
+  assert.deepEqual(scriptRuns(["desktop/native/Sources/A/b.swift"], scriptTests, real), [M]);
+});
+
+test("#3450: conditional, partial or unreadable coverage keeps the script test here", () => {
+  const A1 = "scripts/tests/a.test.mjs", scriptTests = { [A1]: "x.mjs" };
+  const job = (step) => `jobs:\n  checks:\n    steps:\n      - name: a\n${step}\n  other:\n    steps:\n      - run: node --test ${A1}\n`;
+  const runs = (step) => scriptRuns(["scripts/x.mjs"], scriptTests, job(step));
+  assert.deepEqual(runs(`        run: node --test ${A1}`), []);
+  assert.deepEqual(runs(`        run: |\n          set -eu\n          node --test ${A1}`), []);
+  for (const step of [
+    "        run: true",
+    `        if: \${{ !cancelled() && github.event_name == 'pull_request' }}\n        run: node --test ${A1}`,
+    `        if: \${{ steps.scope.outputs.process-tests != 'false' }}\n        run: node --test ${A1}`, // no scope pattern to read
+    `        continue-on-error: true\n        run: node --test ${A1}`,
+    `        run: "node --test --test-name-pattern='^a' ${A1}"`,
+    `        run: node --test ${A1} || true`,
+    `        run: |\n          if false; then\n            node --test ${A1}\n          fi`,
+  ]) assert.deepEqual(runs(step), [A1], step);
+});
+
 // #2872: the cheap repository checks. Each must run the command the named workflow runs, picked by its inputs alone.
 const workflowText = (name) => readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8");
 const step = (name, changed, options = {}) => selectChecks({ changed: [changed], goAvailable: true, ...options }).find((x) => x.name === name);
@@ -235,6 +268,17 @@ test("#2872: provider literal inputs run the inventory and shrink-only baseline 
   assert.deepEqual(c.env, { PROVIDER_LITERAL_BASE: "abc123" });
   assert.ok(workflowText("repo-checks.yml").includes([c.cmd, ...c.args].join(" ")), "repo-checks.yml runs the same command");
   skipped(name, "cli/internal/quota/a.go", { goAvailable: false }, /go, which is not on PATH/);
+});
+
+test("#3314: Swift sources run the Swift-chosen texts check against the merge base, with the body draft", () => {
+  const name = "Swift-chosen texts";
+  selectsOnly(name, ["desktop/native/Sources/A/b.swift", "scripts/swift-texts.mjs", ".github/workflows/repo-checks.yml"],
+    ["README.md", "desktop/native/README.md", "desktop/cockpit/src/members.ts", "cli/internal/quota/a.go"]);
+  const c = step(name, "desktop/native/Sources/A/b.swift", { base: "abc123", bodyFile: "/tmp/body.md", goAvailable: false });
+  assert.deepEqual([c.cmd, ...c.args], ["node", "scripts/swift-texts.mjs"]);
+  assert.deepEqual(c.env, { SWIFT_TEXTS_BASE: "abc123", SWIFT_TEXTS_BODY_FILE: "/tmp/body.md" });
+  assert.deepEqual(step(name, "desktop/native/Sources/A/b.swift", { base: "abc123" }).env, { SWIFT_TEXTS_BASE: "abc123" });
+  assert.ok(workflowText("repo-checks.yml").includes(`${c.args.join(" ")} "$event"`), "repo-checks.yml runs the same script");
 });
 
 test("#2872: native test sources and the partition manifest run the partition check", () => {
@@ -522,7 +566,7 @@ function routeRepo(t) {
   t.after(() => { for (const d of [dir, bin]) rmSync(d, { recursive: true, force: true }); });
   const source = fileURLToPath(new URL("../../", import.meta.url));
   const copy = (path) => { mkdirSync(dirname(join(dir, path)), { recursive: true }); cpSync(join(source, path), join(dir, path), { recursive: true }); };
-  for (const path of ["scripts/preflight.mjs", "scripts/design-captures-plan.mjs", "desktop/native/tools/ci/design-capture-registry.json", "scripts/merge-gates", "scripts/ci-ok", "cli/internal/quota/routes.registry.json", "cli/go.mod",
+  for (const path of ["scripts/preflight.mjs", "scripts/approved-target.mjs", "scripts/design-captures-plan.mjs", "desktop/native/tools/ci/design-capture-registry.json", "scripts/merge-gates", "scripts/ci-ok", "cli/internal/quota/routes.registry.json", "cli/go.mod",
     ...new Set(routeContracts.flatMap(({ inputs }) => inputs))]) copy(path);
   for (const stub of ["scripts/check-source-policy.mjs", "scripts/changelog.mjs", "scripts/third-party-notices.py"]) writeFileSync(join(dir, stub), "");
   writeFileSync(join(bin, "go"), `#!/usr/bin/env node

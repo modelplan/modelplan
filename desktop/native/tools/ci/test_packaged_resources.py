@@ -15,9 +15,10 @@ from test_package_neutral_hook import PackageNeutralFixture  # noqa: E402
 MENU_BAR = 'desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityMenuBar.swift'
 ALLOWED = {'desktop/native/ContractChecks/Checks.swift': ['let indexURL = Bundle.module.url('],
            MENU_BAR: ['static var buildBundleURL: URL { Bundle.module.', 'packagedBundleURL(appURL: appURL) ?? Bundle.module.']}
-# D57/D321: reserved artwork and the TE parts ship in the official edition only.
-OFFICIAL_ONLY = {'ModelPlanOfficialDock', 'ModelPlanTEShellVisuals', 'ModelPlanTEMarks', 'ModelPlanTEWindowLayout'}
-BOTH_EDITIONS = {'ModelPlanAppIntegration', 'ModelPlanDockResources'}
+# D57/D321: reserved artwork ships in the official edition only. #3274: the window layouts are MIT and place the
+# Settings window, which both editions open, so both carry them.
+OFFICIAL_ONLY = {'ModelPlanOfficialDock', 'ModelPlanTEShellVisuals', 'ModelPlanTEMarks'}
+BOTH_EDITIONS = {'ModelPlanAppIntegration', 'ModelPlanDockResources', 'ModelPlanTEWindowLayout'}
 MODULE = re.compile(r'(?<!module: )(?:\bBundle)?\.module\b')
 ASKED = re.compile(r'ResourceLookup\.file\("(\w+)"|"(\w+)_\2\.bundle"')
 

@@ -20,6 +20,9 @@ type Name struct {
 type Reason struct {
 	Code Code `json:"code"`
 	Text Text `json:"text"`
+	// LastCause (lastCauseV1, #3001) is how the last read of a paused never_read row ended: the client
+	// keeps that cause's own words and button. Absent on every other row.
+	LastCause Code `json:"lastCause,omitempty" null:"forbidden"`
 }
 
 type NextStep struct {
@@ -57,6 +60,9 @@ type Row struct {
 	StateAfterExpiry *ExpiryState `json:"stateAfterExpiry" null:"coalesced"`
 	// QuotaDisplay (Q2, quotaDisplayV1) is the verdict of a row that has no account, such as one waiting for consent.
 	QuotaDisplay []QuotaDisplay `json:"quotaDisplay,omitempty" null:"forbidden" schema:"maxItems=24"`
+	// LocalUsage (localUsageV1, #2991) is what is known of the tool's local usage records, the same code the cockpit's
+	// provider history carries: not_offered, consent_required, empty, not_counted or the reader's own failure code.
+	LocalUsage string `json:"localUsage,omitempty" null:"forbidden" schema:"maxLength=32"`
 }
 
 // ExpiryState is a conservative, non-fresh latch, never another full row.
@@ -132,6 +138,7 @@ type Account struct {
 	WidgetRefill *WidgetRefill `json:"widgetRefill,omitempty" null:"forbidden"`
 
 	expiredQuotaReading bool `json:"-"` // The builder discarded a quota value at its display deadline.
+	keepsPlace          bool `json:"-"` // The placeholder of a subscription that was read before and needs the user (D943).
 }
 
 // WidgetRefill identifies a confirmed new reading for one quota window. Consumers
@@ -279,6 +286,17 @@ type QuotaDisplay struct {
 	Windows []QuotaWindowDisplay `json:"windows"`
 	// AvailabilityNotice is the contribution to the All conclusion when this account has no usable quota.
 	AvailabilityNotice *QuotaAvailabilityNotice `json:"availabilityNotice,omitempty" null:"forbidden"`
+	// Headline is what a card says when it shows no five-hour, weekly or monthly window of the whole plan. Absent on any
+	// other card, and on one without a value to show.
+	Headline *QuotaHeadline `json:"headline,omitempty" null:"forbidden"`
+}
+
+// QuotaHeadline is the sentence of such a card (#3206): the window with the least share left, in the words a plan window
+// has. State is that window's, so a client can add what only it can count down.
+type QuotaHeadline struct {
+	WindowID string     `json:"windowId"`
+	State    QuotaState `json:"state"`
+	Text     Text       `json:"text"`
 }
 
 // QuotaAvailabilityNotice carries ready-to-render copy and its precedence across visible accounts.

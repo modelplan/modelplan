@@ -29,6 +29,7 @@ Ground rules:
 - Never switch the user's model or effort; advise only.
 - Keep English and Chinese text in step (READMEs, Skill answers, CLI strings). Release notes are English only.
 - Keep PRs small and focused, describe the change clearly, and make sure CI passes.
+- A draft, from a fork too, also runs the Linux jobs of the U10 candidate and U11 cockpit workflows when its paths match them, and their required result checks report on it; marking it ready for review does not run them again.
 
 ### Reader and release regression checks
 

@@ -1391,7 +1391,7 @@ const catalogueJSON = `{
     },
     {
       "sessionDisplay": false,
-      "firstRunTitle": false,
+      "firstRunTitle": true,
       "firstRunPresence": {
         "order": 10,
         "commands": [],
@@ -1797,14 +1797,14 @@ const catalogueJSON = `{
     {
       "id": "codex.oauth",
       "owner": "codex",
-      "adapter": "",
+      "adapter": "codex",
       "scope": "codex.runtime_usage",
       "configSource": ""
     },
     {
       "id": "codex.app_server",
       "owner": "codex",
-      "adapter": "",
+      "adapter": "codex",
       "scope": "codex.runtime_usage",
       "configSource": ""
     },

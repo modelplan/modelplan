@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: MIT
+package quota
+
+import (
+	"context"
+	"database/sql"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func Test3427RemovedKeyBeforeDispatch(t *testing.T) {
+	isolateHome(t)
+	p := nativePaths(t)
+	ks := &keyServer{body: goOKBody}
+	useClient(t, ks.serve(t), "opencode.ai")
+	if err := KeepManualKeyInKeychain(p.Cache, "opencodego", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "opencodego", Backend: BackendNative, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	p.ManualKeychain = func(context.Context, string) (string, string) {
+		if err := RemoveManualKey(p.Cache, "opencodego"); err != nil {
+			t.Fatal(err)
+		}
+		return fakeGoKey, "ok"
+	}
+	if err := RefreshNative(context.Background(), p, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if ManualKeyPresent(p.Cache, "opencodego") {
+		t.Fatal("the key was not removed")
+	}
+	if len(ks.seen()) != 0 {
+		t.Fatal("sent the removed key")
+	}
+}
+
+func Test3427StoredTestAnswersAfterReplacement(t *testing.T) {
+	isolateHome(t)
+	p := nativePaths(t)
+	arrived, release := make(chan struct{}), make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(arrived)
+		<-release
+		w.Write([]byte(goOKBody))
+	}))
+	t.Cleanup(srv.Close)
+	useClient(t, srv, "opencode.ai")
+
+	if err := SetManualKey(p.Cache, "opencodego", fakeGoKey, ""); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan string, 1)
+	go func() {
+		done <- TestStoredManualKey(context.Background(), nil, p.Cache, "opencodego", time.Now(), nil)
+	}()
+	select {
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("no test request")
+	case <-arrived:
+	}
+	err := SetManualKey(p.Cache, "opencodego", fakeOtherKey, "")
+	close(release)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := <-done; got != ManualKeyFailed {
+		t.Fatalf("test of the previous key returned %s", got)
+	}
+}
+
+func Test3427RemovedDeepSeekBalanceDuringOtherRefresh(t *testing.T) {
+	_, paths := deepseekPastedSetup(t)
+	cache := paths().Cache
+	if err := SetManualKey(cache, "deepseek", fakeDeepSeekKey, ""); err != nil {
+		t.Fatal(err)
+	}
+	deepseekRead(t, paths(), deepseekNow)
+	if s := loadNative(cache); s.Balances["deepseek"] == nil || s.BalanceMarks["deepseek"] == nil {
+		t.Fatal("missing initial balance or peak")
+	}
+	productionConsent(t, "opencodego", true)
+	ks := &keyServer{body: goOKBody}
+	useClient(t, ks.serve(t), "opencode.ai")
+	if err := KeepManualKeyInKeychain(cache, "opencodego", ""); err != nil {
+		t.Fatal(err)
+	}
+	p := paths()
+	p.ManualKeychain = func(context.Context, string) (string, string) {
+		if err := RemoveManualKey(cache, "deepseek"); err != nil {
+			t.Fatal(err)
+		}
+		return fakeGoKey, "ok"
+	}
+	if err := RefreshNativeProviders(context.Background(), p, deepseekNow.Add(time.Hour), []string{"opencodego"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(ks.seen()) != 1 || ManualKeyPresent(cache, "deepseek") {
+		t.Fatal("other refresh did not run through removal")
+	}
+	s := loadNative(cache)
+	if s.Balances["deepseek"] != nil || s.BalanceMarks["deepseek"] != nil {
+		t.Fatal("restored the removed balance or its peak")
+	}
+}
+
+func openCodeChangeFixture(t *testing.T) (Paths, *keyServer) {
+	t.Helper()
+	isolateHome(t)
+	t.Setenv("OPENCODE_API_KEY", "")
+	p := nativePaths(t)
+	d529Grant(t, true)
+	openCodeSavedLogin(t)
+	if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "opencodego", Backend: BackendNative, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	ks := &keyServer{body: goOKBody}
+	useClient(t, ks.serve(t), "opencode.ai")
+	old := readOpenCodeGoStoredKey
+	t.Cleanup(func() { readOpenCodeGoStoredKey = old })
+	return p, ks
+}
+
+func Test3427OpenCodeHiddenKeyChangesBetweenReads(t *testing.T) {
+	p, ks := openCodeChangeFixture(t)
+	now := time.Now()
+	ref := assignSubscription(p.Cache, openCodeStoreIdentityBasis, fakeOtherKey, now)
+	key := fakeGoKey
+	readOpenCodeGoStoredKey = func() string {
+		held := key
+		key = fakeOtherKey
+		return held
+	}
+	if ref == "" {
+		t.Fatal("missing hidden reference")
+	}
+	if err := RefreshNative(hiding(p.Cache, ref), p, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := ks.seen(); len(got) != 1 || got[0] != "Bearer "+fakeGoKey {
+		t.Fatal("the request did not use the visible key checked for this read")
+	}
+	if err := RefreshNative(hiding(p.Cache, ref), p, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if len(ks.seen()) != 1 || !nativeEntry(t, p.Cache, "opencodego").Withheld {
+		t.Fatal("the hidden account was not withheld on the next refresh")
+	}
+}
+
+func Test3427OpenCodePreviousKeyAfterRestart(t *testing.T) {
+	p, _ := openCodeChangeFixture(t)
+	now := time.Now()
+	if err := RefreshNative(context.Background(), p, now); err != nil {
+		t.Fatal(err)
+	}
+	if !hasOpenCodeGoAccount(Read(p, now)) {
+		t.Fatal("initial account missing")
+	}
+	db, err := sql.Open("sqlite", filepath.Join(openCodeGoDataDir(), "opencode.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`UPDATE credential SET value = ? WHERE integration_id = 'opencode-go'`, `{"type":"key","key":"`+fakeOtherKey+`"}`)
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if openCodeGoStoredKey() != fakeOtherKey {
+		t.Fatal("store did not switch accounts")
+	}
+	p = Paths{Cache: p.Cache, ConnectionsFile: p.ConnectionsFile, CLIVersion: p.CLIVersion}
+	if hasOpenCodeGoAccount(ReadPermitted(p, now.Add(time.Minute))) {
+		t.Fatal("showed the previous account after a store key change")
+	}
+}

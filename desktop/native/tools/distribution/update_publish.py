@@ -7,6 +7,10 @@ Runs only in the feed job of .github/workflows/macos-release.yml (environment ma
   receipt  check the sign job's build receipt (Developer ID, notarized, stapled, this version and build, this feed)
            and copy the archive under its never-reused feed name ModelPlan-<version>-<build>-arm64.zip
 
+In that workflow's candidate job, before anything is built (#3059):
+
+  check-build  the build number of the commit to release must be higher than every build the channel's own live feed offers
+
 Uploading to the update host is manual for now (CR-1796701374). Before any write to the bucket the owner runs, on
 their own Mac:
 
@@ -22,7 +26,8 @@ After the upload, on any machine and daily in .github/workflows/macos-publicatio
 
   publication   one record per signed build: signing, upload, live archive digest, live feed digest and GitHub
                 publication, each with an owner and a deadline (#2755). Exits non-zero for a step that is open past its
-                deadline. It only reads (GitHub runs, artifacts and published releases, the public update host).
+                deadline, except for a build withheld on purpose (withheld-builds.json, #3311) or older than a published
+                build of its channel. It only reads (GitHub runs, artifacts and published releases, the public update host).
 """
 import argparse
 from datetime import datetime, timedelta, timezone
@@ -59,6 +64,8 @@ PUBLICATION_STEPS = (
 # Runs older than this are not listed: the signed artifact is kept 90 days and a run can be re-run for 30.
 PUBLICATION_WINDOW_DAYS = 120
 RELEASE_WORKFLOW = '.github/workflows/macos-release.yml'
+# #3311: the signed builds that are not published on purpose, each with its reason and the decision.
+WITHHELD_FILE = Path(__file__).with_name('withheld-builds.json')
 UPDATE_ARTIFACT = 'modelplan-macos-update-signed'
 ARCHIVE_NAME = re.compile(r'ModelPlan-[0-9]+\.[0-9]+\.[0-9]+(?:-(?:beta|rc)\.[0-9]+)?-[0-9]+-arm64\.zip')
 
@@ -212,6 +219,26 @@ def check_upload(draft, approved, fetch_live, *, feed=FEED_URL, download_base=DO
                 continue  # A stable release older than the live beta leaves the beta feed alone.
         plan.append({'file': draft / name, 'key': f'macos/{name}', 'url': url, 'contentType': CONTENT_TYPES['xml']})
     return plan
+
+
+def check_build(build, channel, fetch_live, *, feed=FEED_URL):
+    """#3059: the newest build the channel's own live feed offers (None without one), or PublishError unless build is higher.
+
+    Only the channel's own feed counts, as in check_upload: a stable release may repeat or trail the live beta's number.
+    A feed the host does not have passes here; check_upload still wants --first-publication for it."""
+    feeds = _feed_module()
+    name, url = feeds.feed_files(feed, channel)[0]
+    live = fetch_live(url)
+    if live is None:
+        return None
+    try:
+        live_builds = [each.findtext(f'{{{feeds.NS}}}version') for each in feeds.items(feeds.parse_feed(live, url))]
+        newest = max(live_builds, key=feeds.build_version, default=None)
+    except (ValueError, feeds.ET.ParseError) as error:
+        raise PublishError(f'the live {name} is not a valid feed: {error}') from None
+    if newest is not None and feeds.build_version(str(build)) <= feeds.build_version(newest):
+        raise PublishError(f'build {build} is not higher than build {newest}, which the live {name} already offers')
+    return newest
 
 
 def _gh(args):
@@ -397,27 +424,64 @@ def publication_record(build, successors, now, *, fetch_live, archive_digest, pu
     return result
 
 
+def withheld_builds(path=WITHHELD_FILE):
+    """{(version, build): entry} of the withheld list. A list that is not exactly as written here refuses."""
+    try:
+        rows = json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError) as error:
+        raise PublishError(f'{Path(path).name} could not be read ({type(error).__name__})') from None
+    listed = {}
+    for row in rows if isinstance(rows, list) else [None]:
+        if not (isinstance(row, dict) and set(row) == {'build', 'version', 'reason', 'decision'} and type(row['build']) is int
+                and all(isinstance(row[key], str) and row[key].strip() for key in ('version', 'reason', 'decision'))
+                and row['decision'].startswith('https://')):
+            raise PublishError(f'{Path(path).name} must list only build (number), version, reason and decision (https link)')
+        listed[(row['version'], str(row['build']))] = row
+    return listed
+
+
+def _stable(build):
+    return 'appcast.xml' in build['digests']  # only stable artifacts hold it
+
+
 def publication(now, *, gh=_gh, fetch_live=fetch_public, archive_digest=live_archive_digest):
     """(Markdown records, problems) for every signed build. Reads only."""
+    listed = withheld_builds()
     builds, notes = signed_builds(now, gh=gh)
     lines, problems = ['## Signed macOS builds: publication records', ''], []
     if not builds:
         lines += ['No signed build to check.', '']
     readable = [each for each in builds if 'error' not in each]
+    records = {}
+    for build in readable:
+        # #2817: one commit gives a beta and a stable release the same build number, and check_upload lets the stable one
+        # keep the live beta feed, or take it from a beta that never went up.
+        successors = [each for each in readable if int(each['build']) > int(build['build'])
+                      or (int(each['build']) == int(build['build']) and _stable(each) != _stable(build))]
+        records[build['run']] = publication_record(build, successors, now, fetch_live=fetch_live, archive_digest=archive_digest,
+                                                   published=lambda tag: github_published(tag, gh=gh))
+    # #3311: published means users got it: the signed archive is live and the GitHub release is public.
+    published = [each for each in readable
+                 if records[each['run']]['archive'][0] == records[each['run']]['github'][0] == 'done']
     for build in builds:
         if 'error' in build:
             problems.append(f'run {build["run"]}: {build["error"]}')
             lines += [f'### Run {build["run"]}', '', build['error'], '']
             continue
         name = f'{build["version"]} (build {build["build"]})'
-        # #2817: one commit gives a beta and a stable release the same build number, and check_upload lets the stable one
-        # keep the live beta feed, or take it from a beta that never went up. Only stable artifacts hold appcast.xml.
-        successors = [each for each in readable if int(each['build']) > int(build['build'])
-                      or (int(each['build']) == int(build['build'])
-                          and ('appcast.xml' in each['digests']) != ('appcast.xml' in build['digests']))]
-        record = publication_record(build, successors, now, fetch_live=fetch_live, archive_digest=archive_digest,
-                                    published=lambda tag: github_published(tag, gh=gh))
-        lines += [f'### {name}, run {build["run"]}', '', '| Step | State | Owner | Deadline (UTC) | Detail |', '| --- | --- | --- | --- | --- |']
+        record = records[build['run']]
+        entry = listed.get((build['version'], build['build']))
+        newer = max((int(each['build']) for each in published
+                     if _stable(each) == _stable(build) and int(each['build']) > int(build['build'])), default=None)
+        heading, note = f'### {name}, run {build["run"]}', []
+        if entry:
+            record = {key: (state if state == 'done' else 'withheld', detail) for key, (state, detail) in record.items()}
+            heading, note = f'{heading}: withheld', [f'{entry["reason"]} Decision: {entry["decision"]}', '']
+        elif newer is not None and any(state in ('open', 'overdue') for state, _ in record.values()):
+            record = {key: ('superseded' if state in ('open', 'overdue') else state, detail)
+                      for key, (state, detail) in record.items()}
+            note = [f'Build {newer} of the same channel is published, so this build is not due any more.', '']
+        lines += [heading, '', *note, '| Step | State | Owner | Deadline (UTC) | Detail |', '| --- | --- | --- | --- | --- |']
         for key, label, owner, hours in PUBLICATION_STEPS:
             state, detail = record[key]
             due = (build['signed'] + timedelta(hours=hours)).strftime('%Y-%m-%d %H:%M')
@@ -444,6 +508,9 @@ def main(argv=None):
     c.add_argument('--run-id', required=True, help='the owner-approved macos-release run that made this draft')
     c.add_argument('--first-publication', action='append', default=[], metavar='NAME',
                    help='a feed file that has never been published (appcast.xml or appcast-beta.xml)')
+    b = sub.add_parser('check-build', help='read-only: refuse a build number that is not higher than the published one')
+    b.add_argument('--build', required=True)
+    b.add_argument('--channel', choices=('beta', 'stable'), required=True)
     sub.add_parser('publication', help='read-only: the publication record of every signed build; fails when a step is overdue')
     args = parser.parse_args(argv)
     if args.stage == 'publication':
@@ -453,6 +520,11 @@ def main(argv=None):
             print(f'::error::{problem}', file=sys.stderr)
         if problems:
             raise PublishError(f'{len(problems)} publication step(s) need attention')
+        return
+    if args.stage == 'check-build':
+        newest = check_build(args.build, args.channel, fetch_public)
+        print(f'build {args.build} is higher than the published build {newest}' if newest is not None else
+              f'no published {args.channel} build yet; check-upload asks for --first-publication')
         return
     if args.stage == 'check-upload':
         approved = approved_from_run(args.run_id)

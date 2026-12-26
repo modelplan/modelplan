@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/idlework"
+	"github.com/modelplan/modelplan/cli/internal/speed"
 )
 
 // The app-server's 30-second observation binds what it records to the accounts in ModelPlan's
@@ -77,6 +78,7 @@ type codexBinding struct {
 	status   string
 	observed time.Time
 	ref      string
+	since    time.Time
 }
 
 func codexAccountBinding(cache string) (codexBinding, bool) {
@@ -88,7 +90,7 @@ func codexAccountBinding(cache string) (codexBinding, bool) {
 		if json.Unmarshal(b, &s) != nil || s.SchemaVersion != 1 {
 			return nil, false
 		}
-		return codexBinding{status: s.Status, observed: s.ObservedAt, ref: s.SubscriptionRef}, true
+		return codexBinding{status: s.Status, observed: s.ObservedAt, ref: s.SubscriptionRef, since: s.sessionBindingStart()}, true
 	})
 	if !ok {
 		return codexBinding{}, false
@@ -96,16 +98,25 @@ func codexAccountBinding(cache string) (codexBinding, bool) {
 	return v.(codexBinding), true
 }
 
-func claudeSnapshotRef(cache string) string {
+// claudeSnapshot is what the memo keeps of the status-line snapshot: the signed-in account, and for
+// each session it names where the status line saw it run.
+type claudeSnapshot struct {
+	ref   string
+	ranOn map[string]speed.ClaudeEndpoint
+}
+
+func claudeSnapshotRef(cache string) string { return readClaudeSnapshot(cache).ref }
+
+func readClaudeSnapshot(cache string) claudeSnapshot {
 	v, ok := memoCacheFile(snapshotPath(cache), 64<<10, func(b []byte) (any, bool) {
 		var s ccSnapshot
 		if json.Unmarshal(b, &s) != nil || s.Identity == nil {
 			return nil, false
 		}
-		return s.Identity.Ref, true
+		return claudeSnapshot{s.Identity.Ref, s.sessionsRanOn()}, true
 	})
 	if !ok {
-		return ""
+		return claudeSnapshot{}
 	}
-	return v.(string)
+	return v.(claudeSnapshot)
 }

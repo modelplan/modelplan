@@ -128,6 +128,7 @@ const (
 	CodeConsentChanged                 Code = "consent_changed"
 	CodeNoManualReading                Code = "no_manual_reading"
 	CodeNoUsageWindows                 Code = "no_usage_windows"
+	CodeNeverRead                      Code = "never_read"
 	CodeConsentRequired                Code = "consent_required"
 	CodeConsentDenied                  Code = "consent_denied"
 	CodeConsentOutdated                Code = "consent_outdated"
@@ -160,6 +161,7 @@ const (
 	CodeCleanupPending                 Code = "cleanup_pending"
 	CodeFileMissing                    Code = "file_missing"
 	CodeFileUnreadable                 Code = "file_unreadable"
+	CodeFileLinked                     Code = "file_linked" // #3081: the file is reached through a link and is refused
 	CodeParseError                     Code = "parse_error"
 	CodeSchemaChanged                  Code = "schema_changed"
 	CodeHTTP403                        Code = "http_403"

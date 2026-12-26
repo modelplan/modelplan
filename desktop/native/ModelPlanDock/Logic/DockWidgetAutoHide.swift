@@ -49,10 +49,15 @@ public enum DockWidgetStripKeyboard {
         public init(intent: DockVisibilityIntent, focusTopKey: Bool) { self.intent = intent; self.focusTopKey = focusTopKey }
     }
     public static func isTabStop(surface: DockSurfaceState, place: DockWidgetPlace) -> Bool {
-        place.edge != .floating && surface == .sliver
+        isTabStop(surface: surface, floating: place.edge == .floating)
     }
     public static func activate(_ key: Key, surface: DockSurfaceState, place: DockWidgetPlace) -> Activation? {
-        guard isTabStop(surface: surface, place: place), key == .enter || key == .space else { return nil }
+        activate(key, surface: surface, floating: place.edge == .floating)
+    }
+    /// The same rules for a host whose widget can also sit on the top or bottom edge, which `DockWidgetPlace` has no case for.
+    public static func isTabStop(surface: DockSurfaceState, floating: Bool) -> Bool { !floating && surface == .sliver }
+    public static func activate(_ key: Key, surface: DockSurfaceState, floating: Bool) -> Activation? {
+        guard isTabStop(surface: surface, floating: floating), key == .enter || key == .space else { return nil }
         return Activation(intent: .reveal, focusTopKey: true)
     }
 }

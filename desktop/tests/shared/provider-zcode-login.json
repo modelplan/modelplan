@@ -38,7 +38,7 @@
           "stateAfterExpiry": null,
           "quotaDisplay": [
             {
-              "state": "failed",
+              "state": "none",
               "available": false,
               "payAsYouGo": false,
               "readingUsable": false,
@@ -107,15 +107,15 @@
           "reason": {
             "code": "stale_reading",
             "text": {
-              "en": "A retained reading is shown",
-              "zh": "正在显示保留的旧读数"
+              "en": "Showing the last reading",
+              "zh": "显示的是上次读到的数"
             }
           },
           "nextStep": {
             "action": "refresh",
             "text": {
-              "en": "Refresh when permitted",
-              "zh": "在允许时刷新"
+              "en": "Refresh later",
+              "zh": "稍后再刷新"
             }
           },
           "accounts": [
@@ -737,15 +737,15 @@
             "reason": {
               "code": "stale_reading",
               "text": {
-                "en": "A retained reading is shown",
-                "zh": "正在显示保留的旧读数"
+                "en": "Showing the last reading",
+                "zh": "显示的是上次读到的数"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             }
           }
@@ -1285,15 +1285,15 @@
             "reason": {
               "code": "stale_reading",
               "text": {
-                "en": "A retained reading is shown",
-                "zh": "正在显示保留的旧读数"
+                "en": "Showing the last reading",
+                "zh": "显示的是上次读到的数"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             }
           }
@@ -1585,15 +1585,15 @@
           "reason": {
             "code": "stale_reading",
             "text": {
-              "en": "A retained reading is shown",
-              "zh": "正在显示保留的旧读数"
+              "en": "Showing the last reading",
+              "zh": "显示的是上次读到的数"
             }
           },
           "nextStep": {
             "action": "refresh",
             "text": {
-              "en": "Refresh when permitted",
-              "zh": "在允许时刷新"
+              "en": "Refresh later",
+              "zh": "稍后再刷新"
             }
           },
           "accounts": [
@@ -1664,7 +1664,7 @@
               "nextChangeAt": "2026-11-04T15:00:00Z",
               "quotaDisplay": [
                 {
-                  "state": "failed",
+                  "state": "stale",
                   "available": false,
                   "payAsYouGo": false,
                   "readingUsable": false,
@@ -1682,11 +1682,11 @@
                   "windows": [
                     {
                       "id": "session:18000:main:main",
-                      "state": "failed"
+                      "state": "stale"
                     },
                     {
                       "id": "weekly:604800:main:main",
-                      "state": "failed"
+                      "state": "stale"
                     }
                   ],
                   "availabilityNotice": {
@@ -1699,7 +1699,7 @@
                 },
                 {
                   "from": "2026-11-04T15:00:00Z",
-                  "state": "failed",
+                  "state": "stale",
                   "available": false,
                   "payAsYouGo": false,
                   "readingUsable": false,
@@ -1717,7 +1717,7 @@
                   "windows": [
                     {
                       "id": "weekly:604800:main:main",
-                      "state": "failed"
+                      "state": "stale"
                     }
                   ],
                   "availabilityNotice": {
@@ -1730,18 +1730,14 @@
                 },
                 {
                   "from": "2026-11-05T12:00:00Z",
-                  "state": "failed",
+                  "state": "none",
                   "available": false,
                   "payAsYouGo": false,
                   "readingUsable": false,
                   "order": "000000000000000000.00",
                   "cells": [
-                    {
-                      "windowId": "session:18000:main:main"
-                    },
-                    {
-                      "windowId": "weekly:604800:main:main"
-                    }
+                    {},
+                    {}
                   ],
                   "windows": [],
                   "availabilityNotice": {
@@ -1848,7 +1844,7 @@
               "nextChangeAt": "2026-11-04T15:00:00Z",
               "quotaDisplay": [
                 {
-                  "state": "failed",
+                  "state": "stale",
                   "available": false,
                   "payAsYouGo": false,
                   "readingUsable": false,
@@ -1866,11 +1862,11 @@
                   "windows": [
                     {
                       "id": "session:18000:main:main",
-                      "state": "failed"
+                      "state": "stale"
                     },
                     {
                       "id": "weekly:604800:main:main",
-                      "state": "failed"
+                      "state": "stale"
                     }
                   ],
                   "availabilityNotice": {
@@ -1883,7 +1879,7 @@
                 },
                 {
                   "from": "2026-11-04T15:00:00Z",
-                  "state": "failed",
+                  "state": "stale",
                   "available": false,
                   "payAsYouGo": false,
                   "readingUsable": false,
@@ -1901,7 +1897,7 @@
                   "windows": [
                     {
                       "id": "weekly:604800:main:main",
-                      "state": "failed"
+                      "state": "stale"
                     }
                   ],
                   "availabilityNotice": {
@@ -1914,18 +1910,14 @@
                 },
                 {
                   "from": "2026-11-05T12:00:00Z",
-                  "state": "failed",
+                  "state": "none",
                   "available": false,
                   "payAsYouGo": false,
                   "readingUsable": false,
                   "order": "000000000000000000.00",
                   "cells": [
-                    {
-                      "windowId": "session:18000:main:main"
-                    },
-                    {
-                      "windowId": "weekly:604800:main:main"
-                    }
+                    {},
+                    {}
                   ],
                   "windows": [],
                   "availabilityNotice": {
@@ -2215,15 +2207,15 @@
             "reason": {
               "code": "stale_reading",
               "text": {
-                "en": "A retained reading is shown",
-                "zh": "正在显示保留的旧读数"
+                "en": "Showing the last reading",
+                "zh": "显示的是上次读到的数"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             }
           }
@@ -2763,15 +2755,15 @@
             "reason": {
               "code": "stale_reading",
               "text": {
-                "en": "A retained reading is shown",
-                "zh": "正在显示保留的旧读数"
+                "en": "Showing the last reading",
+                "zh": "显示的是上次读到的数"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             }
           }
@@ -3054,7 +3046,6 @@
           },
           "vendorKey": "glm",
           "surfaces": [
-            "dock",
             "menu",
             "settings"
           ],
@@ -3064,125 +3055,64 @@
             "code": "other",
             "text": {
               "en": "The reading could not be completed",
-              "zh": "无法完成读取"
+              "zh": "这次没读到"
             }
           },
           "nextStep": {
             "action": "refresh",
             "text": {
-              "en": "Refresh when permitted",
-              "zh": "在允许时刷新"
+              "en": "Refresh later",
+              "zh": "稍后再刷新"
             }
           },
-          "accounts": [
-            {
-              "route": "unknown",
-              "subscriptionRef": "0123456789abcdef",
-              "accountLocator": null,
-              "plan": {
-                "id": "unknown"
-              },
-              "beta": false,
-              "credits": null,
-              "valueState": "none",
-              "observedAt": null,
-              "freshUntil": null,
-              "lastFailure": {
-                "code": "other",
-                "at": "2026-11-04T12:01:00Z"
-              },
-              "windows": [],
-              "quotaDisplay": [
-                {
-                  "state": "failed",
-                  "available": false,
-                  "payAsYouGo": false,
-                  "readingUsable": false,
-                  "order": "000000000000000000.00",
-                  "cells": [
-                    {},
-                    {}
-                  ],
-                  "windows": [],
-                  "availabilityNotice": {
-                    "priority": 2,
-                    "heading": {
-                      "en": "Quota availability is unknown",
-                      "zh": "暂不清楚哪些订阅可用"
-                    }
-                  }
-                }
-              ]
-            }
-          ],
+          "accounts": [],
           "expiresAt": null,
-          "stateAfterExpiry": null
+          "stateAfterExpiry": null,
+          "quotaDisplay": [
+            {
+              "state": "none",
+              "available": false,
+              "payAsYouGo": false,
+              "readingUsable": false,
+              "order": "000000000000000000.00",
+              "cells": [
+                {},
+                {}
+              ],
+              "windows": [],
+              "availabilityNotice": {
+                "priority": 2,
+                "heading": {
+                  "en": "Quota availability is unknown",
+                  "zh": "暂不清楚哪些订阅可用"
+                }
+              }
+            }
+          ]
         }
       ],
       "rowsSummary": {
-        "state": "ok",
+        "state": "empty",
         "reason": {
-          "code": "ok",
+          "code": "no_dock_rows",
           "text": {
-            "en": "Readings and actions are available",
-            "zh": "读数或操作可用"
+            "en": "No quota to show yet",
+            "zh": "还没有可显示的额度"
           }
         },
         "text": {
-          "en": "Readings and actions are available",
-          "zh": "读数或操作可用"
+          "en": "No quota to show yet",
+          "zh": "还没有可显示的额度"
         },
-        "nextStep": null
+        "nextStep": {
+          "action": "open_settings_consent",
+          "text": {
+            "en": "Review reader consent in Settings",
+            "zh": "在设置中检查读取授权"
+          }
+        }
       }
     },
-    "subscriptions": [
-      {
-        "subscriptionRef": "0123456789abcdef",
-        "accounts": [
-          {
-            "tool": "zai",
-            "account": {
-              "route": "unknown",
-              "subscriptionRef": "0123456789abcdef",
-              "accountLocator": null,
-              "plan": {
-                "id": "unknown"
-              },
-              "beta": false,
-              "credits": null,
-              "valueState": "none",
-              "observedAt": null,
-              "freshUntil": null,
-              "lastFailure": {
-                "code": "other",
-                "at": "2026-11-04T12:01:00Z"
-              },
-              "windows": [],
-              "quotaDisplay": [
-                {
-                  "state": "failed",
-                  "available": false,
-                  "payAsYouGo": false,
-                  "readingUsable": false,
-                  "order": "000000000000000000.00",
-                  "cells": [
-                    {},
-                    {}
-                  ],
-                  "windows": [],
-                  "availabilityNotice": {
-                    "priority": 2,
-                    "heading": {
-                      "en": "Quota availability is unknown",
-                      "zh": "暂不清楚哪些订阅可用"
-                    }
-                  }
-                }
-              ]
-            }
-          }
-        ]
-      }
-    ]
+    "subscriptions": []
   }
 }

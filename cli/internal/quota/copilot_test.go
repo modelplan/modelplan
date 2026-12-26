@@ -52,8 +52,11 @@ func TestCopilotHelperProcess(t *testing.T) {
 			}
 		case "account.getQuota":
 			result = os.Getenv("MODELPLAN_TEST_COPILOT_QUOTA")
-			if result == "" {
+			switch result {
+			case "":
 				result = copilotQuota
+			case "hang":
+				time.Sleep(30 * time.Second)
 			}
 		case "models.list": // D99: the one method added to the allowlist
 			switch m := os.Getenv("MODELPLAN_TEST_COPILOT_MODELS"); m {

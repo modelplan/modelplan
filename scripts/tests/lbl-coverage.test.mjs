@@ -98,14 +98,14 @@ test("LBL-2.2-06 string length budgets", todo("LBL-2.2-06"), () => {
 });
 
 const englishTokensAllowed = ["ALERT", "MCP", "Codex", "GLM", "ZCode", "Z.ai", "OpenCode", "Cursor", "Copilot",
-  "Qwen", "Kimi", "Kiro", "Grok", "MiniMax", "Gemini", "Claude", "Antigravity", "Amp", "Droid", "token", "Token",
+  "Qwen", "Kimi", "Kiro", "Grok", "MiniMax", "DeepSeek", "api.deepseek.com", "Gemini", "Claude", "Antigravity", "Amp", "Droid", "token", "Token",
   "API", "JSON", "CLI", "3D", "Esc", "Escape", "macOS", "Mac", "MIT",
   // D327 resource plugin: the CPU readout ("CPU 96%") and the GB unit stay as written in the Chinese UI.
   "CPU", "GB",
   "Go", "Node.js", "api.z.ai", "z.ai", "open.bigmodel.cn", "bigmodel.cn", "opencode.ai"];
 const englishPhrasesAllowed = ["Claude Code", "ModelPlan", "Model Plan", "Intel",
   // environment variable names the user must type exactly (never translated)
-  "OPENCODE_API_KEY",
+  "OPENCODE_API_KEY", "DEEPSEEK_API_KEY",
   // owner 11-22 (D380 follow-up): the GLM pasted-key copy keeps "key" as written
   "API key", "粘贴 key", "获取 key"];
 test("LBL-2.2-07 no English inside the Chinese UI except ALERT, model names and units", todo("LBL-2.2-07"), () => {

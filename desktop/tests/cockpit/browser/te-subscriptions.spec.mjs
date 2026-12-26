@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { pageId } from '../fixture.mjs';
+import { retryAnswers } from '../native-values.mjs';
 
 // D24 changes the DOM on pointer-down. Send the physical gesture to a verified on-screen hit target.
 async function clickControl(page, control) {
@@ -42,11 +43,9 @@ test('D25: TE subscription management discloses one route at a time and waits fo
   expect(await page.evaluate(() => window.sent)).toHaveLength(0);
   await clickControl(page, page.getByRole('button', { name: 'Agree and connect' }));
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'codex', value: 'allow' });
-  await clickControl(page, page.getByRole('button', { name: 'Remove', exact: true }));
+  await clickControl(page, page.getByRole('button', { name: 'Remove…', exact: true }));
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'codex', value: 'remove' });
-  expect(await receive({ ...snapshot, subscriptionPending: { id: 'codex', action: 'remove' } })).toBe(true);
-  await clickControl(page, page.getByRole('button', { name: 'Confirm removal' }));
-  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'codex', value: 'confirm' });
+  await expect(page.getByRole('button', { name: 'Confirm removal' })).toHaveCount(0);
 
   await clickControl(page, page.getByRole('button', { name: 'Add…' }));
   await clickControl(page, page.getByRole('button', { name: /ZCode/ }));
@@ -215,6 +214,89 @@ test('D712: English subscription actions fit and login help stays in the status 
   })).toBe(true);
 });
 
+// #3344: the app writes the answer to Retry in one line under the row's state; no picture shows this line.
+test('every short answer to Retry fits the state column in both languages', async ({ page }) => {
+  const answers = retryAnswers.map(([en, zh]) => ({ en, 'zh-CN': zh }));
+  // The digits differ in width: every digit takes each place of the time once.
+  const times = [...'0123456789'].map(digit => `${digit}${digit}:${digit}${digit}`);
+  await page.setViewportSize({ width: 536, height: 448 });
+  await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
+  const overflow = (locale, status, notice) => page.evaluate(([locale, status, notice]) => {
+    const accepted = window.modelPlanTEPanel.receive({
+      version: 1, locale, theme: 'day', reduceMotion: true, appearance: 'system', motion: 'system',
+      contrast: false, channel: 'stable', canUpdate: false, keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3',
+      subscriptionTools: [{ id: 'kiro', name: 'Kiro', plan: '', last: '', location: '', status, reason: status === 'failed' ? 'rpc_error' : 'not_signed_in',
+        attached: true, routes: ['local'], actions: ['retry'], notice }],
+    });
+    const line = document.querySelector('.te-sub-status small[role=status]');
+    const text = document.createRange();
+    text.selectNodeContents(line);
+    const column = line.closest('.te-sub-status').getBoundingClientRect();
+    return { accepted, shown: line.textContent, lines: text.getClientRects().length,
+      over: text.getBoundingClientRect().right - column.right };
+  }, [locale, status, notice]);
+  await overflow('en', 'failed', 'Offline');
+  expect(await page.evaluate(async () => (await document.fonts.load("500 11px 'DM Sans'")).length)).toBeGreaterThan(0);
+  for (const locale of ['en', 'zh-CN']) for (const status of ['failed', 'signed-out']) {
+    for (const answer of answers) for (const time of answer[locale].includes('{at}') ? times : ['']) {
+      const text = answer[locale].replace('{at}', time);
+      const fit = await overflow(locale, status, text);
+      expect(fit, `${locale} ${status} "${text}"`).toMatchObject({ accepted: true, shown: text, lines: 1 });
+      expect(fit.over, `${locale} ${status} "${text}" past the column by`).toBeLessThanOrEqual(0);
+    }
+    // The long sentence of the native rows does not fit: this measurement can fail.
+    const long = locale === 'en' ? 'Asked too recently; it will retry on its own at 14:06' : '没有读取：读取服务没有回应，请再试一次';
+    expect((await overflow(locale, status, long)).over).toBeGreaterThan(0);
+  }
+});
+
+// #3344: "Retries at" alone would say that waiting is enough, but a signed-out tool still needs its sign-in.
+test('a signed-out row keeps the sign-in line above the answer to Retry, clear of the button and the next row', async ({ page }) => {
+  await page.setViewportSize({ width: 536, height: 448 });
+  await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
+  const tool = (id, name, notice) => ({ id, name, plan: 'Pro', last: '', location: '', status: 'signed-out', reason: 'not_signed_in',
+    attached: true, routes: ['local'], actions: ['retry', 'dismiss'], ...(notice ? { notice } : {}) });
+  for (const theme of ['day', 'night']) for (const [locale, signIn, answer] of [
+    ['en', 'Sign in from Terminal first', 'Retries at 14:06'], ['zh-CN', '先去终端登录', '14:06 自动重试'],
+  ]) {
+    expect(await page.evaluate(([locale, theme, subscriptionTools]) => window.modelPlanTEPanel.receive({
+      version: 1, locale, theme, reduceMotion: true, appearance: 'system', motion: 'system',
+      contrast: false, channel: 'stable', canUpdate: false, keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3',
+      subscriptionTools,
+    }), [locale, theme, [tool('kiro', 'Kiro', answer), tool('cursor', 'Cursor', answer), tool('copilot', 'GitHub Copilot')]])).toBe(true);
+    await page.evaluate(() => document.fonts.ready);
+    const rows = await page.locator('.te-sub-manage-row').evaluateAll(rows => rows.map(row => {
+      const box = node => { const { left, right, top, bottom } = node.getBoundingClientRect(); return { left, right, top, bottom }; };
+      const column = row.querySelector('.te-sub-status'), words = document.createRange();
+      words.selectNodeContents(column.querySelector('span'));
+      return { row: box(row), column: box(column), button: box(row.querySelector('.te-sub-row-action button')), words: box(words),
+        lines: [...column.querySelectorAll('small')].map(line => {
+          const text = document.createRange();
+          text.selectNodeContents(line);
+          return { text: line.textContent, rects: text.getClientRects().length, ...box(text) };
+        }) };
+    }));
+    const where = `${theme} ${locale}`;
+    expect(rows.map(row => row.lines.map(line => line.text)), where).toEqual([[signIn, answer], [signIn, answer], [signIn]]);
+    rows.forEach((row, index) => {
+      for (const line of row.lines) {
+        expect(line.rects, `${where} "${line.text}" lines`).toBe(1);
+        expect(line.right, `${where} "${line.text}" beside the button`).toBeLessThanOrEqual(row.button.left);
+      }
+      // The English sign-in line is 131 px wide and passes the column's end by 16 px with or without an answer, into the
+      // free part before the button. The answer itself stays in the column and moves nothing sideways.
+      expect(row.lines[0].right, `${where} the sign-in line stays where it was`).toBeCloseTo(rows[2].lines[0].right, 1);
+      if (row.lines.length > 1) {
+        expect(row.lines[1].right, `${where} the answer in its column`).toBeLessThanOrEqual(row.column.right);
+        expect(row.lines[1].top, `${where} answer under the sign-in line`).toBeGreaterThanOrEqual(row.lines[0].bottom - 0.5);
+      }
+      expect(row.words.top, `${where} row ${index} above`).toBeGreaterThanOrEqual(row.row.top);
+      expect(row.words.bottom, `${where} row ${index} below`).toBeLessThanOrEqual(row.row.bottom);
+      if (rows[index + 1]) expect(row.words.bottom, `${where} next row`).toBeLessThanOrEqual(rows[index + 1].words.top);
+    });
+  }
+});
+
 const zcode = {
   id: 'zai', name: 'ZCode', plan: 'GLM Pro', status: 'reading', attached: true,
   location: '~/.zcode/config.json', last: '14:20',
@@ -291,16 +373,19 @@ test('D771 b14-owner-11/12: Subscriptions asks for native state and lets a user 
     return [frame.width, frame.height, row.getBoundingClientRect().height,
       row.querySelector('.te-sub-status').getBoundingClientRect().left];
   });
-  expect(d24).toEqual([512, 356, 48, 230]);
+  // The frozen prototype (te-windows-final, subsWin) puts the status column 8 px gap and 132/116 px columns from the right edge.
+  expect(d24).toEqual([512, 356, 48, 252]);
   expect(await receive({ ...state, subscriptionTools: [...accounts, failed] })).toBe(true);
   await page.getByRole('button', { name: /Cursor/ }).press('Enter');
   await page.getByRole('button', { name: '隐藏', exact: true }).press('Enter');
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'cursor', value: 'dismiss' });
 
   expect(await receive({ ...state, subscriptionTools: [...accounts, { ...failed, dismissed: true, actions: ['restore'] }] })).toBe(true);
-  await expect(page.getByRole('heading', { name: '4 个订阅' })).toBeVisible();
-  await page.getByText('已隐藏的订阅', { exact: true }).press('Enter');
-  await page.getByRole('button', { name: '恢复', exact: true }).press('Enter');
+  // Prototype: a hidden subscription stays in the main list at its place, dimmed, with the state 已隐藏 · 已停止读取 and a 显示 key.
+  await expect(page.getByRole('heading', { name: '5 个订阅' })).toBeVisible();
+  await expect(page.locator('details')).toHaveCount(0);
+  await expect(page.locator('[data-sub-row=cursor] .te-sub-status')).toContainText('已隐藏 · 已停止读取');
+  await page.getByRole('button', { name: '显示 Cursor', exact: true }).press('Enter');
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'cursor', value: 'restore' });
 });
 
@@ -335,6 +420,153 @@ test('D772 ports D24’s layered window and selects a subscription from its whol
   await expect(page.getByRole('heading', { name: '1 subscription' })).toBeVisible();
 });
 
+test('P2-43: subscription handles send row identities in order and alias opens native entry', async ({ page }) => {
+  await page.setViewportSize({ width: 536, height: 448 });
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: { tePanel: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+  });
+  await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
+  expect(await page.evaluate(() => window.modelPlanTEPanel.receive({
+    version: 1, locale: 'en', theme: 'day', reduceMotion: true, appearance: 'system', motion: 'system',
+    contrast: false, channel: 'stable', canUpdate: false, keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3',
+    subscriptionTools: ['codex', 'claude'].map(id => ({
+      id, name: id, plan: '', status: 'reading', attached: true, routes: [], location: '', last: '', actions: ['move', 'alias'],
+    })),
+  }))).toBe(true);
+  await page.getByRole('button', { name: 'Reorder codex' }).press('ArrowDown');
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'move', key: 'codex', value: 'claude' });
+  await page.locator('button[data-sub-action=expand][data-sub-id=codex]').press('Enter');
+  await page.getByRole('button', { name: 'Edit alias…' }).press('Enter');
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'codex', value: 'alias' });
+});
+
+test('P2-43: the opened row keeps history, system permission and update as secondary actions without repeating the primary one', async ({ page }) => {
+  await openZCode(page, { status: 'failed', reason: 'file_unreadable', routes: ['local'], activeRoute: 'local',
+    actions: ['permissions', 'update', 'history', 'revoke', 'remove', 'dismiss'] });
+  const disclosure = page.locator('#te-sub-zai');
+  await expect(disclosure.getByRole('button', { name: 'Check for updates' })).toHaveCount(1);
+  await expect(disclosure.getByRole('button', { name: 'Also read local history…' })).toHaveCount(1);
+  await expect(disclosure.getByRole('button', { name: 'Open System Settings' })).toHaveCount(0);
+  await clickControl(page, disclosure.getByRole('button', { name: 'Check for updates' }));
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'zai', value: 'update' });
+});
+
+test('P2-43: with a host-drawn frame the page is the black glass only, with the prototype row on one line', async ({ page }) => {
+  await page.setViewportSize({ width: 512, height: 352 });
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: { tePanel: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+  });
+  await page.goto('/?skin=te&panel=subscriptions&chrome=host&pageId=' + pageId);
+  await expect(page.locator('[data-panel=subscriptions]')).toHaveAttribute('data-chrome', 'host');
+  await expect(page.locator('header, .te-sub-frame, .te-sub-panel-note')).toHaveCount(0);
+  const tool = (id, name, extra = {}) => ({ id, name, plan: 'Pro', status: 'reading', attached: true, routes: ['local'], location: '',
+    last: '', actions: ['move', 'dismiss', 'alias'], ...extra });
+  const state = {
+    version: 1, locale: 'en', theme: 'night', reduceMotion: true, appearance: 'system', motion: 'system', contrast: false,
+    channel: 'stable', canUpdate: false, keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3', systemWindowControls: true,
+    subscriptionTools: [tool('codex', 'Codex'), tool('claude', 'Claude Code'),
+      tool('gemini', 'Gemini CLI', { attached: false, status: 'waiting', location: '~/.gemini', actions: ['allow'] })],
+  };
+  expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value), state)).toBe(true);
+  // No title, Add key, close key, plate or footer of its own.
+  await expect(page.locator('header, h1, .te-sub-frame, .te-sub-panel-note, .te-panel-close')).toHaveCount(0);
+  const screen = await page.locator('.te-sub-manage-screen').boundingBox();
+  expect([screen.x, screen.y, screen.width, screen.height]).toEqual([0, 0, 512, 352]);
+  // The host's Add key reaches the page through setAdding.
+  expect(await page.evaluate(() => window.modelPlanTEPanel.setAdding(true))).toBe(true);
+  await expect(page.getByRole('heading', { name: 'Add a subscription' })).toBeVisible();
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'adding', value: 'true' });
+  expect(await page.evaluate(() => window.modelPlanTEPanel.setAdding(false))).toBe(true);
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'adding', value: 'false' });
+
+  // Prototype row: 48 pt, grip x 10, checkbox x 26, mark x 46, name x 70, all on one line; the plan line leaves room to the next row.
+  const geometry = await page.locator('[data-sub-row=codex]').evaluate(row => {
+    const origin = row.getBoundingClientRect();
+    const at = selector => { const r = row.querySelector(selector).getBoundingClientRect(); return [r.x - origin.x, r.y - origin.y, r.width, r.height]; };
+    const name = at('.te-sub-name b'), plan = at('.te-sub-name small');
+    return { height: origin.height, grip: at('.te-sub-grip'), check: at('.te-sub-check'), mark: at('.te-sub-mark'), name, plan };
+  });
+  expect(geometry.height).toBe(48);
+  expect(geometry.grip.slice(0, 1)).toEqual([10]);
+  expect(geometry.check.slice(0, 1)).toEqual([26]);
+  expect(geometry.mark[0]).toBe(46);
+  expect(geometry.name[0]).toBe(70);
+  expect(Math.abs(geometry.name[1] - 9)).toBeLessThanOrEqual(0.5); // 16 + 14 pt of text centred in a 48 pt row with a 1 pt rule
+  expect(48 - (geometry.plan[1] + geometry.plan[3])).toBeGreaterThanOrEqual(8);
+  const middle = row => row[1] + row[3] / 2;
+  for (const part of [geometry.grip, geometry.check, geometry.mark]) expect(Math.abs(middle(part) - 24)).toBeLessThanOrEqual(1);
+
+  // The display checkbox hides the row through the same native request as the Hide key.
+  await clickControl(page, page.getByRole('checkbox', { name: /Codex/ }));
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'codex', value: 'dismiss' });
+
+  // The Add control of a found tool is a small key, not a box across its column.
+  const add = await page.locator('[data-sub-row=gemini] .te-sub-outline').boundingBox();
+  expect(add.width).toBeLessThan(80);
+  expect(add.height).toBe(18);
+  await clickControl(page, page.getByRole('button', { name: 'Add Gemini CLI' }));
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'adding', value: 'true' });
+  await clickControl(page, page.getByRole('button', { name: /Agree and connect/ }));
+  expect(await page.evaluate(() => window.sent.slice(-2))).toEqual([
+    { action: 'manage', key: 'gemini', value: 'allow' },
+    { action: 'adding', value: 'false' },
+  ]);
+});
+
+test('P2-43: a hidden subscription stays in the list at its place, dimmed, unchecked, and keyboard and drag order include it', async ({ page }) => {
+  await page.setViewportSize({ width: 512, height: 352 });
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: { tePanel: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+  });
+  await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
+  const tool = (id, name, extra = {}) => ({ id, name, plan: 'Pro', status: 'reading', attached: true, routes: ['local'], location: '',
+    last: '', actions: ['move', 'dismiss', 'alias'], ...extra });
+  const base = { version: 1, locale: 'en', theme: 'night', reduceMotion: true, appearance: 'system', motion: 'system', contrast: false,
+    channel: 'stable', canUpdate: false, keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3', systemWindowControls: true };
+  const receive = tools => page.evaluate(value => window.modelPlanTEPanel.receive(value), { ...base, subscriptionTools: tools });
+  const ids = () => page.locator('[data-sub-row]').evaluateAll(rows => rows.map(row => row.dataset.subRow));
+  const live = [tool('codex', 'Codex'), tool('claude', 'Claude Code'), tool('gemini', 'Gemini CLI')];
+  expect(await receive(live)).toBe(true);
+  expect(await ids()).toEqual(['codex', 'claude', 'gemini']);
+  const box = await page.locator('[data-sub-row=claude]').boundingBox();
+
+  // Unchecking asks native to hide it; the row stays under the pointer until native answers, and then stays at its index.
+  await clickControl(page, page.getByRole('checkbox', { name: /Claude Code/ }));
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'claude', value: 'dismiss' });
+  expect(await ids()).toEqual(['codex', 'claude', 'gemini']);
+  const hidden = [live[0], tool('claude', 'Claude Code', { dismissed: true, actions: ['move', 'alias', 'restore'] }), live[2]];
+  expect(await receive(hidden)).toBe(true);
+  expect(await ids()).toEqual(['codex', 'claude', 'gemini']);
+  expect(await page.locator('[data-sub-row=claude]').boundingBox()).toEqual(box);
+  await expect(page.locator('details')).toHaveCount(0);
+  const check = page.getByRole('checkbox', { name: /Claude Code/ });
+  await expect(check).toHaveAttribute('aria-checked', 'false');
+  await expect(page.locator('[data-sub-row=claude] .te-sub-status')).toContainText('Hidden · reading paused');
+  expect(await page.locator('[data-sub-row=claude] .te-sub-name b').evaluate(el => getComputedStyle(el).opacity)).toBe('0.4');
+  expect(await page.locator('[data-sub-row=claude] .te-sub-mark').evaluate(el => getComputedStyle(el).opacity)).toBe('0.4');
+  expect(await page.locator('[data-sub-row=codex] .te-sub-name b').evaluate(el => getComputedStyle(el).opacity)).toBe('1');
+  await expect(page.getByRole('heading', { name: '3 subscriptions' })).toBeVisible();
+
+  // Keyboard and drag order include the hidden row.
+  await page.getByRole('button', { name: 'Reorder Codex' }).press('ArrowDown');
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'move', key: 'codex', value: 'claude' });
+  await page.getByRole('button', { name: 'Reorder Gemini CLI' }).press('ArrowUp');
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'move', key: 'gemini', value: 'claude' });
+  await page.locator('[data-sub-move=gemini]').dragTo(page.locator('[data-sub-row=claude]'));
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'move', key: 'gemini', value: 'claude' });
+
+  // Checking again restores in place.
+  await clickControl(page, check);
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'claude', value: 'restore' });
+  expect(await receive(live)).toBe(true);
+  expect(await ids()).toEqual(['codex', 'claude', 'gemini']);
+  expect(await page.locator('[data-sub-row=claude]').boundingBox()).toEqual(box);
+  await expect(page.getByRole('checkbox', { name: /Claude Code/ })).toHaveAttribute('aria-checked', 'true');
+});
+
 // #2145: independent OpenCode permissions have distinct native confirmations.
 test('OpenCode Go quota route permissions are individually actionable', async ({ page }) => {
   await page.setViewportSize({ width: 536, height: 448 });
@@ -363,3 +595,168 @@ test('OpenCode Go quota route permissions are individually actionable', async ({
   await clickControl(page, page.getByRole('button', { name: 'Confirm stored key access' }));
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'opencodego', value: 'confirm-store-consent' });
 });
+
+// PR #2413 design review, changes 1 to 3.
+const reviewState = (locale, subscriptionTools) => ({
+  version: 1, locale, theme: 'night', reduceMotion: true, appearance: 'system', motion: 'system', contrast: false, channel: 'stable',
+  canUpdate: false, keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3', systemWindowControls: true, subscriptionTools,
+});
+
+async function openReview(page, locale, tools) {
+  await page.setViewportSize({ width: 512, height: 352 });
+  await page.goto('/?skin=te&panel=subscriptions&chrome=host&pageId=' + pageId);
+  expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value), reviewState(locale, tools))).toBe(true);
+}
+
+const reviewTool = (id, extra = {}) => ({ id, name: id, plan: '', status: 'reading', attached: true, routes: ['local'],
+  location: '', last: '', actions: [], ...extra });
+
+for (const [locale, word] of [['en', 'Reading'], ['zh-CN', '读取中']]) {
+  test(`the reading state claims nothing about how old the figures are (${locale})`, async ({ page }) => {
+    // Fresh, stale without a cause, and permitted but never read all arrive as "reading".
+    await openReview(page, locale, [reviewTool('codex', { age: '2 min ago' }), reviewTool('claude', { age: '3d ago' }), reviewTool('kimi')]);
+    await expect(page.locator('.te-sub-status')).toHaveText([`${word} · 2 min ago`, `${word} · 3d ago`, word]);
+  });
+}
+
+for (const [locale, heading, keys] of [['en', 'Found on this Mac, not connected', ['Add codex', 'Add gemini']],
+  ['zh-CN', '本机找到，还没接入', ['接入 codex', '接入 gemini']]]) {
+  test(`with nothing connected the found tools are in view without scrolling (${locale})`, async ({ page }) => {
+    await openReview(page, locale, ['codex', 'gemini'].map(id => reviewTool(id, { attached: false, status: 'waiting', actions: ['allow'] })));
+    await expect(page.locator('.te-sub-empty')).toHaveCount(0);
+    for (const target of [page.getByRole('heading', { name: heading }), ...keys.map(name => page.getByRole('button', { name }))]) {
+      await expect(target).toBeInViewport({ ratio: 1 });
+    }
+    expect(await page.locator('.te-sub-manage-screen').evaluate(screen => screen.scrollTop)).toBe(0);
+  });
+}
+
+for (const locale of ['en', 'zh-CN']) {
+  for (const history of [false, true]) {
+    test(`an opened row keeps its wrapped key lines apart (${locale}, history key ${history})`, async ({ page }) => {
+      const actions = ['alias', ...history ? ['history'] : [], 'revoke', 'remove', 'paths', 'dismiss'];
+      await openReview(page, locale, [reviewTool('codex', { actions })]);
+      await page.locator('button[data-sub-action=expand]').press('Enter');
+      const keys = page.locator('.te-sub-disclosure-actions button');
+      await expect(keys).toHaveCount(actions.length);
+      const boxes = await keys.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()));
+      const tops = [...new Set(boxes.map(box => box.top))].sort((a, b) => a - b);
+      expect(tops.length).toBeGreaterThan(1);
+      for (let line = 1; line < tops.length; line++) {
+        const above = Math.max(...boxes.filter(box => box.top === tops[line - 1]).map(box => box.bottom));
+        expect(tops[line] - above).toBeGreaterThanOrEqual(6);
+      }
+    });
+  }
+}
+
+// PR #2413 second design review: the header tip is true only when a connected row can be clicked.
+for (const [locale, count, tip] of [['en', ['0 subscriptions', '1 subscription'], 'Click a row for details'],
+  ['zh-CN', ['0 个订阅', '1 个订阅'], '点一行看详情']]) {
+  test(`the header offers row details only with a connected row (${locale})`, async ({ page }) => {
+    const found = ['codex', 'gemini'].map(id => reviewTool(id, { attached: false, status: 'waiting', actions: ['allow'] }));
+    await openReview(page, locale, found);
+    const heading = page.locator('.te-sub-heading').first();
+    await expect(heading.locator('h2')).toHaveText(count[0]);
+    await expect(heading.locator('small')).toHaveText('');
+    expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value),
+      reviewState(locale, [reviewTool('claude'), ...found]))).toBe(true);
+    await expect(heading.locator('h2')).toHaveText(count[1]);
+    await expect(heading.locator('small')).toHaveText(tip);
+  });
+}
+
+// Merge of #2986 into this list: the refused-key step is the longest row key and must be read whole.
+for (const [locale, label] of [['en', 'Replace or remove key…'], ['zh-CN', '更换或移除密钥…']]) {
+  test(`the refused-key row key is not cut (${locale})`, async ({ page }) => {
+    await openReview(page, locale, [reviewTool('codex', { status: 'failed', reason: 'saved_key_refused', keyRefused: true,
+      routes: ['local', 'key'], actions: ['move', 'alias', 'key', 'paths', 'dismiss'] })]);
+    const key = page.locator('.te-sub-row-action button');
+    await expect(key).toHaveText(label);
+    expect(await key.evaluate(node => [node.scrollWidth <= node.clientWidth, node.scrollHeight <= node.clientHeight]))
+      .toEqual([true, true]);
+  });
+}
+
+// Ruling on the design check at fa876a0d: the key that opens the removal sheet says more is to come.
+for (const [locale, label] of [['en', 'Remove…'], ['zh-CN', '移除…']]) {
+  test(`the row key that opens the removal sheet carries an ellipsis (${locale})`, async ({ page }) => {
+    await openReview(page, locale, [reviewTool('codex', { actions: ['remove'] })]);
+    await page.locator('button[data-sub-action=expand]').press('Enter');
+    await expect(page.locator('.te-sub-disclosure-actions button[data-sub-action=remove]')).toHaveText(label);
+  });
+}
+
+for (const [locale, hide, title, show] of [['en', 'Hide', 'Hidden subscriptions', 'Show gemini'],
+  ['zh-CN', '隐藏', '已隐藏的订阅', '显示 gemini']]) {
+  test(`a found, not connected row is hidden from its opened row and shown again (${locale})`, async ({ page }) => {
+    const found = reviewTool('gemini', { attached: false, status: 'waiting', actions: ['allow', 'dismiss'] });
+    await page.addInitScript(() => {
+      window.sent = [];
+      window.webkit = { messageHandlers: { tePanel: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+    });
+    await openReview(page, locale, [reviewTool('codex', { actions: ['dismiss'] }), found]);
+    const row = page.locator('[data-sub-row=gemini]');
+    await row.locator('button[data-sub-action=expand]').press('Enter');
+    const key = page.locator('#te-sub-gemini .te-sub-disclosure-actions').getByRole('button', { name: hide, exact: true });
+    await expect(key).toHaveClass('te-sub-outline');
+    await key.press('Enter');
+    expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'gemini', value: 'dismiss' });
+
+    const receive = tool => page.evaluate(value => window.modelPlanTEPanel.receive(value),
+      reviewState(locale, [reviewTool('codex', { actions: ['dismiss'] }), tool]));
+    expect(await receive({ ...found, dismissed: true, actions: ['restore'] })).toBe(true);
+    const hidden = page.locator('details');
+    await expect(hidden.locator('summary')).toHaveText(title);
+    await expect(hidden.locator('[data-sub-row=gemini]')).toHaveCount(1);
+    await expect(row).toBeHidden();
+    await hidden.locator('summary').click();
+    await hidden.getByRole('button', { name: show, exact: true }).press('Enter');
+    expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'gemini', value: 'restore' });
+    expect(await receive(found)).toBe(true);
+    await expect(page.locator('details')).toHaveCount(0);
+    await expect(row.locator('button[data-sub-action=pick]')).toBeVisible();
+  });
+}
+
+for (const [locale, key, add] of [['en', 'API key', 'Add deepseek'], ['zh-CN', 'API 密钥', '接入 deepseek']]) {
+  test(`a detected tool that connects by API key is listed as found (${locale})`, async ({ page }) => {
+    const keyOnly = (id, extra) => reviewTool(id, { attached: false, status: 'waiting', routes: ['key'], actions: ['key'], ...extra });
+    await openReview(page, locale, [keyOnly('deepseek', { detected: true }), keyOnly('kimi')]);
+    await expect(page.locator('[data-sub-row]')).toHaveCount(1);
+    await expect(page.locator('[data-sub-row=deepseek] .te-sub-name small')).toContainText(key);
+    await expect(page.getByRole('button', { name: add })).toBeVisible();
+  });
+}
+
+for (const [locale, hidden, paused] of [['en', 'Hidden', 'Hidden · reading paused'], ['zh-CN', '已隐藏', '已隐藏 · 已停止读取']]) {
+  test(`a dismissed row that is still read does not say reading is paused (${locale})`, async ({ page }) => {
+    const dismissed = (id, extra) => reviewTool(id, { dismissed: true, actions: ['restore'], ...extra });
+    await openReview(page, locale, [dismissed('codex', { hidden: false }), dismissed('claude')]);
+    await expect(page.locator('[data-sub-row=codex] .te-sub-status')).toHaveText(hidden);
+    await expect(page.locator('[data-sub-row=claude] .te-sub-status')).toHaveText(paused);
+  });
+}
+
+for (const [locale, route, paused] of [['en', 'Local sign-in', 'Hidden · reading paused'], ['zh-CN', '本机登录', '已隐藏 · 已停止读取']]) {
+  test(`found and hidden rows are read whole (${locale})`, async ({ page }) => {
+    const found = (id, extra) => reviewTool(id, { attached: false, status: 'waiting', actions: ['allow'], ...extra });
+    await openReview(page, locale, [
+      found('codex', { localLocation: 'Codex local app server (account/rateLimits/read)' }),
+      found('antigravity', { localLocation: 'Antigravity language server at 127.0.0.1 or the local Antigravity CLI' }),
+      found('kimi', { dismissed: true, actions: ['restore'] })]);
+    await page.locator('details > summary').click();
+    const lines = page.locator('.te-sub-manage-row .te-sub-name small');
+    await expect(lines).toHaveCount(3);
+    for (const line of await lines.all()) await expect(line).toBeVisible();
+    for (const line of await lines.all()) await expect(line).toContainText(route);
+    const status = page.locator('[data-sub-row=kimi] .te-sub-status');
+    await expect(status).toHaveText(paused);
+    for (const box of [...await lines.all(), status]) {
+      expect(await box.evaluate(node => [node, ...node.querySelectorAll('*')]
+        .every(part => part.scrollWidth <= part.clientWidth || getComputedStyle(part).display === 'inline'))).toBe(true);
+    }
+    expect((await status.boundingBox()).height).toBeLessThan(20);
+  });
+}
+

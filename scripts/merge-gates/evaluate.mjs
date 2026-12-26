@@ -23,13 +23,14 @@ import { isTestFile } from "./decision-tests.mjs";
 import { canHaveCapacityMiss, readHostedRetry } from "./hosted-retry.mjs";
 import { HOSTED_WORKFLOWS, touchesWorkflows } from "./hosted.mjs";
 import { TRAIN, queueMacMode, readQueueJobs, queueFamilyRun, queueFamilyRuns, queueRunSources, smokeRun, memberVisualRuns, SHARED_SCOPE_OUTPUTS, producerJobsState, touchesProducerScope } from "./queue-mac.mjs";
-import { DRAIN_MS, NOTHING_TO_DO, PROGRESS_TITLE, SERVE_TRIES, headOrPr, judge, progressNotice, readPulls, setTries, triesOf, waitingRuns, waitingSubjects } from "./waiting.mjs";
+import { DRAIN_MS, NOTHING_TO_DO, PICKS_TITLE, PROGRESS_TITLE, SERVE_TRIES, headOrPr, judge, lostPending, pendingPulls, picksNotice, progressNotice, readPulls, setTries, triesOf, waitingRuns, waitingSubjects } from "./waiting.mjs";
 import { groupRuns, headRuns, unfinishedRequired } from "./unfinished.mjs";
 import { VISUAL_JOB, VISUAL_WORKFLOW, queueBase, skinSplit, visualRequiredFromDiff } from "./visual.mjs";
 import { resolveCitations } from "./port-refs.mjs";
 import { readCodexForLoop, readDataSyncEvidence } from "./codex.mjs";
+import { readMirror } from "./open-data.mjs";
 import { ABSENT_TITLE, MAP_PATH, RECORD_TITLE, advisoryMaps, parseMap } from "./gui-map.mjs";
-import { CI_FILE, MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, selectRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, prGuiRunScope, isPrGuiRun, RETRY_WORKFLOWS, prPolicyRuns, queueNativeSmoke, DESKTOP_WORKFLOW, PR_GUI_TITLE, PENDING, FAILURE, ownerGuiList, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, parseLocalScope, description, prRunScope, evaluateGroup, evaluatePr, designTouch, designVerdict, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers, claudeSelected, claudeWait, dataSyncRunId, DATA_SYNC, queuePrOf, changesRequestedBy } from "./rules.mjs";
+import { CI_FILE, MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, selectRuns, macBuildJob, macPrRunsOf, newestMacBuild, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, prGuiRunScope, isPrGuiRun, RETRY_WORKFLOWS, prPolicyRuns, queueNativeSmoke, DESKTOP_WORKFLOW, PR_GUI_TITLE, PENDING, FAILURE, ownerGuiList, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, parseLocalScope, description, prRunScope, evaluateGroup, evaluatePr, designTouch, designVerdict, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers, claudeSelected, claudeWait, dataSyncProblem, dataSyncRunId, mirrorVersion, DATA_SYNC, queuePrOf, changesRequestedBy } from "./rules.mjs";
 
 const env = process.env;
 const argv = process.argv.slice(2);
@@ -299,6 +300,24 @@ async function readJobs(runs) {
   }));
 }
 
+// #3032: the build-and-test job that decides this head's mac-compile proof (rules.mjs newestMacBuild).
+async function readMacBuild(pr, runs) {
+  try {
+    return await newestMacBuild(macPrRunsOf(runs, { number: pr.number, head: pr.head.sha, repo }), async (r) => {
+      let jobs = await gh.runJobs(r);
+      // An attempt that built nothing replaces no earlier attempt's build.
+      for (let n = r.run_attempt - 1; n > 0 && !macBuildJob(jobs); n--)
+        jobs = await gh.runJobs({ ...r, run_attempt: n, status: "completed" }, 500, { historical: true });
+      return jobs;
+    });
+  } catch (e) {
+    if (e instanceof RateLimitError) throw e;
+    invalidateEvidence?.();
+    log({ pr: pr.number, macBuild: `unreadable: ${String(e).slice(0, 120)}` });
+    return { unreadable: true };
+  }
+}
+
 const supportsHostedRetry = (r) => RETRY_WORKFLOWS.includes(r.path);
 
 async function readHostedRetries(runs) {
@@ -441,27 +460,6 @@ async function readVisual(runs, scope, pr = null) {
   }
 }
 
-// D493 rollout: the decision-test rules judge only heads that contain the commit that added decision-tests.mjs to main
-// ("newer than the merge of the PR that introduced them"), so open PRs are not failed retroactively. Any git error or an
-// unknown introduction commit means "not applied" (logged); the rules never fail a PR on a doubt about the rollout.
-let decisionTestsSince;
-function decisionTestsApply(headSha) {
-  try {
-    if (decisionTestsSince === undefined) {
-      G.git(cwd, ["fetch", "-q", "--no-tags", "--filter=blob:none", "origin", `+refs/heads/main:${MAIN}`]);
-      decisionTestsSince = G.decisionTestsIntroduction(cwd, MAIN);
-    }
-    if (decisionTestsSince && !G.ensure(cwd, headSha)) throw new Error("PR head unavailable");
-    const apply = !!decisionTestsSince && G.isAncestor(cwd, decisionTestsSince, headSha);
-    log({ decisionTests: apply, since: decisionTestsSince });
-    return apply;
-  } catch (e) { if (e instanceof RateLimitError) throw e;
-    invalidateEvidence?.();
-    log({ decisionTests: `rollout unreadable: ${String(e?.message || e).split("\n")[0]}` });
-    return false;
-  }
-}
-
 // WP4b: the official Codex review of one head (codex.mjs readCodexForLoop). A failed read is never a pass and never
 // stops this evaluation from publishing a status (macrev2-1483-4); findings that cannot be read at all hold that status pending (#2519).
 // V3-4: who may clear a Codex P0/P1 thread follows the review loop's switch (vars.CODEX_LOOP_MODE), exactly as in the request workflow.
@@ -475,37 +473,47 @@ const sameEvidencePr = (a, b) => samePr(a, b) && a.body === b.body && a.title ==
   a.base.sha === b.base.sha && JSON.stringify(a.labels) === JSON.stringify(b.labels);
 const gateStatus = (statuses) => statuses?.find((s) => s.context === CONTEXT) ?? null;
 
-async function filesAtPrHead(pr) {
-  const base = pr.base.sha, head = pr.head.sha;
-  if (!SHA.test(base ?? "") || !SHA.test(head ?? "")) throw new Error("PR comparison requires full base and head SHAs");
-  const { files } = await gh.get(`/compare/${base}...${head}?per_page=1`);
+// #3389: a patch that cannot be read is no reason to end without a verdict, which would leave an earlier approval standing.
+class UnreadPatch extends Error {
+  constructor(file, cause) { super(`cannot read the patch of ${file}`, { cause }); }
+}
+
+async function comparisonAtPrHead(pr) {
+  const head = pr.head.sha;
+  // #2966: GitHub keeps base.sha from an earlier moment. Against it, a head that merged main lists main's files and hides one
+  // put back to its state there. A stack layer keeps its base.sha: the admission proves it is the parent's live head.
+  if (pr.base.ref === "main") refreshMain();
+  const base = !G.ensure(cwd, head) ? null : pr.base.ref === "main" ? G.mergeBase(cwd, MAIN, head) : pr.base.sha;
+  if (base === head || !G.ensure(cwd, base)) throw new Error("PR comparison commits unavailable");
+  const range = `${base}...${head}`;
+  const patch = (file, paths) => {
+    try { return G.git(cwd, ["--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", range, "--", ...paths]); }
+    catch (e) { throw new UnreadPatch(file, e); }
+  };
+  const { files } = await gh.get(`/compare/${range}?per_page=1`);
   if (!Array.isArray(files)) throw new Error("PR comparison returned no file list");
   if (files.length < 300) {
-    // GitHub can omit a patch for a large file. Pin changes still need the complete workflow diff. An enforced design
+    // GitHub can omit a patch for a large file. Workflow pins and protected tests need the complete diff. An enforced design
     // verdict reads the pin file's own diff; in shadow GitHub's patch serves, so that no fetch can stop an evaluation.
-    const missing = files.filter((f) => (touchesWorkflows(prPaths([f])) && typeof f.patch !== "string") || conf.pinonly.some(({ re }) => re.test(f.filename)) && (designMode === "enforce" || typeof f.patch !== "string"));
-    if (missing.length) {
-      if (!G.ensure(cwd, base) || !G.ensure(cwd, head)) throw new Error("PR comparison commits unavailable");
-      for (const f of missing) f.patch = G.git(cwd, ["--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", `${base}...${head}`, "--", ...prPaths([f])]);
-    }
-    return files;
+    const missing = files.filter((f) => {
+      const omitted = typeof f.patch !== "string";
+      return (omitted && (isTestFile(f.filename) || touchesWorkflows(prPaths([f]))))
+        || ((omitted || designMode === "enforce") && conf.pinonly.some(({ re }) => re.test(f.filename)));
+    });
+    for (const f of missing) f.patch = patch(f.filename, prPaths([f]));
+    return { base, files };
   }
   // GitHub caps compare's file list at 300. Read the complete comparison from the same commits.
-  if (!G.ensure(cwd, base) || !G.ensure(cwd, head)) throw new Error("PR comparison commits unavailable");
-  const range = `${base}...${head}`;
   const fields = G.git(cwd, ["diff", "--name-status", "-z", "--find-renames", range]).split("\0");
   const complete = [];
-  for (let i = 0; i < fields.length - 1;) {
-    const renamed = fields[i++].startsWith("R");
-    const previous_filename = renamed ? fields[i++] : undefined;
-    const filename = fields[i++];
-    const paths = renamed ? [previous_filename, filename] : [filename];
+  while (fields.length > 1) {
+    const paths = fields.splice(0, fields[0].startsWith("R") ? 3 : 2).slice(1);
+    const filename = paths.at(-1);
     // CI_FILE: sensitiveReview reads these patches, so the gate classifies the head as the request and prepare scripts do.
-    const patch = isTestFile(filename) || touchesWorkflows(paths) || paths.some((p) => CI_FILE.test(p)) || conf.pinonly.some(({ re }) => re.test(filename)) ?
-      G.git(cwd, ["--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", range, "--", ...paths]) : undefined;
-    complete.push({ filename, previous_filename, patch });
+    const read = isTestFile(filename) || touchesWorkflows(paths) || paths.some((p) => CI_FILE.test(p)) || conf.pinonly.some(({ re }) => re.test(filename));
+    complete.push({ filename, previous_filename: paths.at(-2), patch: read ? patch(filename, paths) : undefined });
   }
-  return complete;
+  return { base, files: complete };
 }
 
 async function readReviewEvidence(number) {
@@ -536,18 +544,26 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
     invalidateEvidence?.();
     return { pr, result: { ...admission, head, admissionPending: admission.state === PENDING, previousGate: gateStatus(combined.statuses) } };
   }
-  const [reviewEvidence, files, runs, members] = await Promise.all([
+  let unread;
+  const [reviewEvidence, comparison, runs, members] = await Promise.all([
     readReviewEvidence(number),
-    filesAtPrHead(pr),
+    comparisonAtPrHead(pr).catch((e) => { if (!(e instanceof UnreadPatch)) throw e; unread = e; }),
     gh.all(`/actions/runs?head_sha=${head}`, "workflow_runs", 500),
     readTrainMembers(pr),
   ]);
+  if (unread) {
+    invalidateEvidence?.();
+    log({ pr: number, head, unreadPatch: unread.message, git: String(unread.cause?.stderr || unread.cause).slice(0, 200) });
+    return { pr, result: { state: PENDING, why: `${unread.message}; a later run reads it again`, head, unreadPatch: true, previousGate: gateStatus(combined.statuses) } };
+  }
+  const { files, base: macBase } = comparison;
   const { comments, reviews } = reviewEvidence;
   combined.statuses = await effectiveCompileStatuses(gh, repo, head, number, combined.statuses ?? [], () => activeCompileRuns(gh));
   const policyRuns = prPolicyRuns(runs, prPaths(files), { dataSync: !!dataSyncRunId(pr), base: pr.base.ref, strictVisual: skinSplit(pr) });
   const current = await selectRuns(policyRuns.filter((r) => !isPrGuiRun(r)), prRunScope(pr), classifyCancellation);
   await readJobs(current.filter((r) => !Array.isArray(r.jobs) && !(r.status === "completed" && ["success", "skipped", "neutral"].includes(r.conclusion))));
   await readHostedRetries(current);
+  const macBuild = await readMacBuild(pr, runs);
   await readPrGuiJobs(pr, runs);
   const { maps, error: guiMapError } = strictGui ? { maps: await guiMaps(pr, files), error: null } : await advisoryMaps(() => guiMaps(pr, files));
   const ownerGui = ownerGuiClasses();
@@ -566,7 +582,15 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
     return proof;
   };
   const explicitCarry = trackProof(proveCarry);
-  let result = evaluatePr({ designMode, filesComplete: Number.isSafeInteger(pr.changed_files) && files.length === pr.changed_files, codex, claudeWait: claudeSelected(env.AUTO_REVIEW_PROVIDER) ? claudeWait(comments, head) : null, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge: (oldSha, newSha) => explicitCarry(oldSha, newSha).ok, proveMainMerges: trackProof(proveMainMerges), conf, members, tiers, sync: await readDataSyncEvidence(gh, pr), glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, decisionTests: decisionTestsApply(head), portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null, admission });
+  // #3183: an admitted data mirror is compared with the published release at this exact head. Until it is proven, no evidence is
+  // kept: the release is not among the recorded reads, so the next sweep has to look again.
+  const sync = await readDataSyncEvidence(gh, pr);
+  if (sync && !dataSyncProblem({ pr, files, sync, requireVerdict: false })) {
+    sync.mirror = await readMirror({ cwd, gh, head, parent: sync.commit.parents[0].sha, version: mirrorVersion(pr) });
+    log({ pr: number, head, mirror: sync.mirror });
+    if (sync.mirror.state !== SUCCESS) invalidateEvidence?.();
+  }
+  let result = evaluatePr({ designMode, filesComplete: Number.isSafeInteger(pr.changed_files) && files.length === pr.changed_files, codex, claudeWait: claudeSelected(env.AUTO_REVIEW_PROVIDER) ? claudeWait(comments, head) : null, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge: (oldSha, newSha) => explicitCarry(oldSha, newSha).ok, reviews, macBuild, macBase, proveMainMerges: trackProof(proveMainMerges), conf, members, tiers, sync, glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null, admission });
   if (carryUnreadable) {
     invalidateEvidence?.();
     if (result.state !== FAILURE) result = { ...result, state: PENDING, why: "carry proof temporarily unavailable", carryUnreadable };
@@ -1058,6 +1082,7 @@ async function groupResultOnce(groupSha, reads) {
     });
     if (pr.head.sha !== p[1]) return { state: PENDING, why: `#${pr.number} head moved` };
     if (!result) return { state: PENDING, why: `#${pr.number} is draft, held or closed` };
+    if (result.unreadPatch) return { state: PENDING, why: `#${pr.number}: ${result.why}` };
     steps.unshift({ pr: pulls[0].number, prResult: result, mergeProof, sha: c, snapshot: pr, release, reviewEvidence });
     c = p[0];
   }
@@ -1229,7 +1254,8 @@ async function evaluateGroupWake(groupSha, { created = false, pr = null, complet
 async function voidUnapprovedDesign(number) {
   const pr = await gh.get(`/pulls/${number}`);
   if (!ready(pr)) return;
-  const files = await filesAtPrHead(pr).catch((e) => { if (e instanceof RateLimitError) throw e; return null; });
+  const comparison = await comparisonAtPrHead(pr).catch((e) => { if (e instanceof RateLimitError) throw e; return null; });
+  const files = comparison?.files;
   if (!designTouch(files, conf, files?.length === pr.changed_files).touching) return;
   if (designVerdict(feed(await gh.all(`/issues/${number}/comments`), []), pr.head.sha) === "pass") return;
   const combined = await gh.get(`/commits/${pr.head.sha}/status`);
@@ -1238,9 +1264,30 @@ async function voidUnapprovedDesign(number) {
   if (gate?.state === SUCCESS || (await groupsForPrHead(pr.head.sha)).length) await voidHeadAndGroups(pr, "designer evidence changed; re-evaluation required", gate);
 }
 
+// #3267: after everything else, a drain evaluates one PR whose wake may be lost: ready, its checks finished, its gate pending
+// (waiting.mjs lostPending). It is the evaluation that a wake of this PR would get. Like the head group's serving it takes nothing
+// from the run's own work: it starts only within the drain's time and while the budget covers later work, and an error only ends it.
+async function servePending(subjects, pulls, picks, name, seen) {
+  const stopped = (why) => log({ warning: "pending PR not evaluated", why: String(why).slice(0, 200) });
+  try {
+    const candidates = pendingPulls(pulls, subjects, picks);
+    if (!candidates.length) return;
+    const budget = await gh.rateLimit();
+    if (!(budget?.remaining >= SERVE_MIN_REMAINING)) return stopped(`${budget?.remaining ?? "unknown"} requests left, ${SERVE_MIN_REMAINING} needed`);
+    const before = gh.stats.requests, pick = await lostPending(gh, repo, candidates, picks);
+    if (!pick) return;
+    // Noted before the evaluation, so one that fails gives way to the others too.
+    picks.set(pick.head, Date.now());
+    log({ pendingPr: pick.number, head: pick.head, since: new Date(pick.since).toISOString(), candidates: candidates.length });
+    // A queued workflow run without a job has no check run yet.
+    if (!await waitsForRequired(pick.head, headRuns)) await evaluatePrHeads(stopped, { pr: pick.number, open: pulls.open }, name, seen);
+    log({ pendingPrRequests: gh.stats.requests - before });
+  } catch (e) { stopped(e); }
+}
+
 // #2737: one run serves every ordinary wake that waits. The wakes were listed before any of their evidence is read here, so
 // one evaluation serves all runs of a subject, and a wake that arrives later is served by a later run. First the heads whose
-// success must be withdrawn, then the head group, then the rest, oldest first (#2823).
+// success must be withdrawn, then the head group, then the rest, oldest first (#2823), then one PR whose wake may be lost (#3267).
 async function drain(name, own) {
   // Tests shorten the limit; it can never grow.
   const until = Date.now() + Math.min(DRAIN_MS, Number(env.GATE_DRAIN_MS) || DRAIN_MS);
@@ -1252,7 +1299,7 @@ async function drain(name, own) {
     log({ warning: "waiting wakes unreadable", why: String(e).slice(0, 160) });
     return null;
   });
-  const { runs, progress } = listed ?? { runs: [], progress: { through: 0, tries: new Map() } };
+  const { runs, progress } = listed ?? { runs: [], progress: { through: 0, tries: new Map(), picks: new Map() } };
   const { all, subjects } = waitingSubjects(runs, progress, own);
   const pulls = await readPulls(batchGh, repo, subjects).catch((e) => log({ warning: "open PRs unreadable", why: String(e).slice(0, 160) }) ?? null);
   const left = new Set(subjects.flatMap((subject) => subject.runs));
@@ -1310,7 +1357,9 @@ async function drain(name, own) {
     const head = await serveHeadGroup(new Set(rest.map(({ group }) => group).filter(Boolean)));
     if (head) rest.unshift(...rest.splice(rest.findIndex(({ group }) => group === head), 1));
     await each(rest);
+    if (Date.now() <= until) await servePending(subjects, pulls, progress.picks, name, seen);
   } finally {
+    if (listed && progress.picks.size) console.log(`::notice title=${PICKS_TITLE}::${picksNotice(progress.picks, pulls)}`);
     if (listed) console.log(`::notice title=${PROGRESS_TITLE}::${progressNotice(progress, [...runs, own], [...left], listedAt)}`);
   }
 }

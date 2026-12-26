@@ -40,3 +40,20 @@ func TestToolAliases(t *testing.T) {
 		t.Errorf("LedgerSources() = %v, want the four stored source names", got)
 	}
 }
+
+func TestAliases(t *testing.T) {
+	for _, tc := range []struct {
+		tool string
+		want []string
+	}{
+		{"zai", []string{"glm", "zcode"}},
+		{"claude", []string{"claude-code"}},
+		{"opencodego", []string{"opencode"}},
+		{"codex", nil},
+		{"zcode", nil},
+	} {
+		if got := Aliases(tc.tool); !slices.Equal(got, tc.want) {
+			t.Errorf("Aliases(%q) = %v, want %v", tc.tool, got, tc.want)
+		}
+	}
+}

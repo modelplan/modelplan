@@ -14,6 +14,10 @@ import AppKit
     private let note = NSTextField(wrappingLabelWithString: "")
     private let list = NSStackView()
     private var busy = false
+    /// #3151: the new window's fonts and faces; nil keeps the former window's look.
+    public var look: (any SettingsHostedLook)? { didSet { if look !== oldValue { headingLine(); rebuild() } } }
+    private var groupLine: SettingsGroupLineView?
+    private weak var stack: NSStackView?
     /// Wrapping labels of the current rows; they take their column's width so long sentences wrap.
     private var wrapping: [NSTextField] = []
     public init(model: CockpitPluginSettingsModel, language: SettingsLanguage) {
@@ -28,6 +32,7 @@ import AppKit
         list.orientation = .vertical; list.alignment = .leading; list.spacing = 0
         let stack = NSStackView(views: [heading, note, list])
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 8
+        self.stack = stack
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
@@ -60,6 +65,23 @@ import AppKit
         heading.isHidden = query.isEmpty
         rebuild()
     }
+    /// Under another page's rows (the new Settings window) the section is always shown, with its own heading.
+    public func applyEmbedded(language: SettingsLanguage) {
+        self.language = language
+        isHidden = false
+        heading.isHidden = false
+        rebuild()
+    }
+    /// In the new window the section begins with the group line, like the page's own groups.
+    private func headingLine() {
+        groupLine?.removeFromSuperview(); groupLine = nil
+        guard let look, let stack else { return }
+        let line = SettingsGroupLineView(look: look)
+        stack.insertArrangedSubview(line, at: 0)
+        line.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        stack.setCustomSpacing(12, after: line)
+        groupLine = line
+    }
     private func text(_ en: String, _ zh: String) -> String { SettingsWords.text(en, zh, language) }
     public override func layout() {
         super.layout()
@@ -79,6 +101,12 @@ import AppKit
         rebuildCountForChecks += 1
         heading.stringValue = text("Plugins", "插件")
         note.stringValue = text("Plugin columns come after your subscriptions.", "插件列显示在订阅后面")
+        if let look {
+            look.dress(note, .note)
+            heading.attributedStringValue = NSAttributedString(string: text("Plugins", "插件").uppercased(), attributes: [
+                .font: look.font(.heading), .foregroundColor: look.color(.heading), .kern: 0.8,
+            ])
+        }
         for view in list.arrangedSubviews { list.removeArrangedSubview(view); view.removeFromSuperview() }
         wrapping = []
         let prefs = model.preferences.materialized(model.catalogue)
@@ -89,20 +117,28 @@ import AppKit
             guard let plugin = listed.first(where: { $0.id == entry.id }) else { continue }
             let view = row(plugin, entry: entry, first: index == 0, last: index == known.count - 1, prefs: prefs, order: order)
             list.addArrangedSubview(view); view.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
-            if index < known.count - 1 {
+            if look == nil, index < known.count - 1 {
                 let line = SettingsGrid.divider(); list.addArrangedSubview(line); line.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
             }
         }
     }
+    /// The window's look where it draws controls of its own.
+    private var drawnLook: (any SettingsHostedLook)? { look?.keepsSystemControls == true ? nil : look }
     /// An arrow in a 26 pt column: a picture, so no bordered text button is clipped.
     private func arrow(_ symbol: String, id: String, label: String, action: Selector, pluginID: String, enabled: Bool) -> NSButton {
-        let b = NSButton(title: "", target: self, action: action)
+        let b = SettingsDressableButton(frame: .zero)
+        b.title = ""; b.target = self; b.action = action
         b.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         b.imagePosition = .imageOnly; b.bezelStyle = .smallSquare; b.controlSize = .small
         b.isEnabled = enabled && !busy
         b.setAccessibilityIdentifier(id); b.setAccessibilityLabel(label); b.identifier = .init(pluginID)
         b.translatesAutoresizingMaskIntoConstraints = false
-        b.widthAnchor.constraint(equalToConstant: SettingsGrid.step).isActive = true
+        if let look {
+            b.title = symbol == "arrow.up" ? "↑" : "↓"; b.image = nil
+            b.dress = .init(look: look, face: .arrow)
+        } else {
+            b.widthAnchor.constraint(equalToConstant: SettingsGrid.step).isActive = true
+        }
         return b
     }
     private func label(_ value: String, size: CGFloat = 12, secondary: Bool = true) -> NSTextField {
@@ -123,7 +159,8 @@ import AppKit
         on.state = entry.enabled ? .on : .off; on.identifier = .init(plugin.id); on.isEnabled = !busy
         on.setAccessibilityIdentifier(base + ".enabled"); on.setAccessibilityLabel(plugin.title.value(language))
         on.translatesAutoresizingMaskIntoConstraints = false
-        on.widthAnchor.constraint(equalToConstant: SettingsGrid.toggle).isActive = true
+        if let look { on.dress = .init(look: look, face: .toggle(language)) }
+        else { on.widthAnchor.constraint(equalToConstant: SettingsGrid.toggle).isActive = true }
         let pin = PlainSwitchButton(frame: .zero)
         pin.title = text("Pin to Deck page 1", "固定到完整面板第 1 页")
         pin.target = self; pin.action = #selector(togglePinned(_:))
@@ -131,7 +168,8 @@ import AppKit
         pin.isEnabled = !busy && (entry.pinned || prefs.canPin(plugin.id, model.catalogue))
         pin.setAccessibilityIdentifier(base + ".pinned"); pin.setAccessibilityLabel(pin.title)
         pin.translatesAutoresizingMaskIntoConstraints = false
-        pin.widthAnchor.constraint(equalToConstant: SettingsGrid.toggle).isActive = true
+        if let look { pin.dress = .init(look: look, face: .toggle(language)) }
+        else { pin.widthAnchor.constraint(equalToConstant: SettingsGrid.toggle).isActive = true }
         if !entry.pinned, entry.enabled, !prefs.canPin(plugin.id, model.catalogue) {
             pin.toolTip = text("Two plugins are already pinned.", "已经固定了两个插件。")
         }
@@ -156,7 +194,14 @@ import AppKit
         summary.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
         let main = SubscriptionDropRow(frame: .zero)
         main.dragType = Self.dragType; main.rowID = plugin.id
-        let cells: [NSView] = [SettingsGrid.cell(icon, width: SettingsGrid.mark), column, SettingsGrid.spacer(SettingsGrid.alias), on, handle, up, down]
+        // The new window's column has no alias cell and a narrower mark.
+        let markWidth = look == nil ? SettingsGrid.mark : SubscriptionRowsView.hostedMark
+        let aliasCell = look == nil ? [SettingsGrid.spacer(SettingsGrid.alias)] : []
+        if let look {
+            look.dress(name, .name); look.dress(summary, .note)
+            icon.contentTintColor = look.color(.name); handle.contentTintColor = look.color(.note)
+        }
+        let cells: [NSView] = [SettingsGrid.cell(icon, width: markWidth), column] + aliasCell + [on, handle, up, down]
         for view in cells { main.addArrangedSubview(view) }
         main.orientation = .horizontal; main.alignment = .centerY; main.distribution = .fill; main.spacing = SettingsGrid.gap
         main.heightAnchor.constraint(greaterThanOrEqualToConstant: SettingsGrid.rowHeight).isActive = true
@@ -168,7 +213,7 @@ import AppKit
         }
         // The small indented line under the row: the plugin's options on the left, "Pin to cockpit page 1" on the right
         // in the switch column.
-        var subViews: [NSView] = [SettingsGrid.spacer(SettingsGrid.mark + SettingsGrid.gap)]
+        var subViews: [NSView] = [SettingsGrid.spacer(markWidth + SettingsGrid.gap)]
         // The per-plugin settings slot: one stepper per declared setting, or one segmented control when the
         // setting lists its choices (the resource plugin's 2 / 5 / 10 s, D324).
         for spec in plugin.settings {
@@ -179,7 +224,7 @@ import AppKit
                 control.segmentCount = spec.choices.count; control.trackingMode = .selectOne
                 for (i, choice) in spec.choices.enumerated() {
                     control.setLabel(text("\(choice) s", "\(choice) 秒"), forSegment: i)
-                    control.setWidth(0, forSegment: i)
+                    control.setWidth(drawnLook.map { ($0.switchSize([text("\(choice) s", "\(choice) 秒")]).width - 4) } ?? 0, forSegment: i)
                 }
                 control.selectedSegment = spec.choices.firstIndex(of: value) ?? -1
                 control.controlSize = .small
@@ -187,6 +232,8 @@ import AppKit
                 control.target = self; control.action = #selector(chooseSetting(_:))
                 control.setAccessibilityIdentifier(base + "." + spec.key)
                 control.setAccessibilityLabel(spec.title.value(language))
+                control.look = drawnLook
+                if let look { look.dress(title, .note) }
                 subViews += [title, control]
                 continue
             }
@@ -198,16 +245,30 @@ import AppKit
             stepper.target = self; stepper.action = #selector(changeSetting(_:))
             stepper.setAccessibilityIdentifier(base + "." + spec.key)
             stepper.setAccessibilityLabel(spec.title.value(language))
+            if let look { look.dress(title, .note); look.dress(shown, .name) }
             subViews += [title, shown, stepper]
         }
         let flexible = NSView(); flexible.translatesAutoresizingMaskIntoConstraints = false
         flexible.setContentHuggingPriority(.init(1), for: .horizontal)
         flexible.setContentCompressionResistancePriority(.init(1), for: .horizontal)
-        subViews += [flexible, label(pin.title), pin, SettingsGrid.spacer(SettingsGrid.orderColumns)]
+        let pinTitle = label(pin.title)
+        if let look { look.dress(pinTitle, .note) }
+        var pinLine: [NSView] = []
+        if look == nil { subViews += [flexible, pinTitle, pin, SettingsGrid.spacer(SettingsGrid.orderColumns)] }
+        else {
+            // Options and the pin switch do not fit one line of the window's column.
+            subViews.append(flexible)
+            let gap = NSView(); gap.translatesAutoresizingMaskIntoConstraints = false
+            gap.setContentHuggingPriority(.init(1), for: .horizontal)
+            let line = NSStackView(views: [SettingsGrid.spacer(markWidth + SettingsGrid.gap), pinTitle, gap, pin])
+            line.orientation = .horizontal; line.alignment = .centerY; line.distribution = .fill; line.spacing = 0
+            line.setCustomSpacing(SettingsGrid.gap, after: pinTitle)
+            pinLine = [line]
+        }
         let sub = NSStackView(views: subViews)
         sub.orientation = .horizontal; sub.alignment = .centerY; sub.distribution = .fill; sub.spacing = SettingsGrid.gap
         sub.setAccessibilityIdentifier(base + ".options")
-        var lines: [NSView] = [main, sub]
+        var lines: [NSView] = [main, sub] + pinLine
         // D376: the resource plugin's cadence, directly under the options line at the same 38 pt indent; dimmed with
         // the control while the plugin is off.
         if let note = Self.samplingNote(plugin.id) {
@@ -217,7 +278,8 @@ import AppKit
             hint.setAccessibilityIdentifier(base + ".samplingNote")
             hint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             wrapping.append(hint)
-            let line = NSStackView(views: [SettingsGrid.spacer(SettingsGrid.mark + SettingsGrid.gap), hint])
+            if let look { hint.font = look.font(.note); hint.textColor = look.color(entry.enabled ? .note : .muted) }
+            let line = NSStackView(views: [SettingsGrid.spacer(markWidth + SettingsGrid.gap), hint])
             line.orientation = .horizontal; line.alignment = .centerY; line.spacing = 0; line.distribution = .fill
             line.setAccessibilityIdentifier(base + ".samplingLine")
             lines.append(line)
@@ -270,6 +332,21 @@ import AppKit
     let pluginID: String
     let key: String
     let choices: [Int]
+    /// The window's two-to-four position switch in place of the system's segments.
+    var look: (any SettingsHostedLook)? { didSet { if look != nil { focusRingType = .none; invalidateIntrinsicContentSize() } } }
+    private var labels: [String] { (0..<segmentCount).map { label(forSegment: $0) ?? "" } }
+    override var isFlipped: Bool { look == nil ? super.isFlipped : false }
+    override var intrinsicContentSize: NSSize { look?.switchSize(labels) ?? super.intrinsicContentSize }
+    override var alignmentRectInsets: NSEdgeInsets {
+        look == nil ? super.alignmentRectInsets : NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
+    }
+    override var canBecomeKeyView: Bool { look == nil ? super.canBecomeKeyView : isEnabled && !isHiddenOrHasHiddenAncestor }
+    override func becomeFirstResponder() -> Bool { needsDisplay = true; return super.becomeFirstResponder() }
+    override func resignFirstResponder() -> Bool { needsDisplay = true; return super.resignFirstResponder() }
+    override func draw(_ dirtyRect: NSRect) {
+        guard let look else { return super.draw(dirtyRect) }
+        look.drawSwitch(labels, selected: selectedSegment, in: bounds, enabled: isEnabled, focused: window?.firstResponder === self)
+    }
     init(pluginID: String, key: String, choices: [Int]) {
         self.pluginID = pluginID; self.key = key; self.choices = choices
         super.init(frame: .zero)

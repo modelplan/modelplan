@@ -21,6 +21,8 @@ type SurfacesConfig struct {
 	State appserver.Backend
 	// Peaks reads the published peak windows from the verified local cache; nil means none are known.
 	Peaks func(context.Context, appserver.View, time.Time) ([]wire.CockpitPeak, error)
+	// Spent reads today's estimated spend by subscription from the admitted local usage records; nil means none is known.
+	Spent func(context.Context, appserver.View, time.Time) (map[string]float64, error)
 	Now   func() time.Time
 }
 
@@ -46,11 +48,20 @@ func SurfacesHandler(config SurfacesConfig) (appserver.Handler, error) {
 			return appserver.Reply{}, protocol(wire.CodeConsentChanged)
 		}
 		in := surfaces.Input{Projection: view.Projection, Params: p, Zone: zone, Now: config.Now()}
+		// Only a client that opted into reset events gets them; no surfaces client declares the third-party fallback.
+		if view.ResetEvents != nil && appserver.ResetEventsEnabled(ctx) {
+			in.ResetEvents = wire.WithoutFallbackEvents(*view.ResetEvents)
+		}
 		if view.Unread != nil {
 			in.Unread = view.Unread.Records
 		}
 		if config.Peaks != nil {
 			if in.Peaks, err = config.Peaks(ctx, view, in.Now); err != nil {
+				return appserver.Reply{}, err
+			}
+		}
+		if config.Spent != nil {
+			if in.SpentToday, err = config.Spent(ctx, view, in.Now); err != nil {
 				return appserver.Reply{}, err
 			}
 		}
@@ -71,7 +82,8 @@ func surfacesParams(raw json.RawMessage) (p wire.SurfacesQueryParams, zone *time
 		return p, nil, invalid
 	}
 	var presence map[string]json.RawMessage
-	if json.Unmarshal(raw, &presence) != nil || bytes.Equal(bytes.TrimSpace(presence["seen"]), []byte("null")) {
+	null := func(key string) bool { return bytes.Equal(bytes.TrimSpace(presence[key]), []byte("null")) }
+	if json.Unmarshal(raw, &presence) != nil || null("seen") || null("at") {
 		return p, nil, invalid
 	}
 	lists := [][]string{p.Order, p.Hidden}

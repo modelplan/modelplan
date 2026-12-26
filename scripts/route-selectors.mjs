@@ -9,6 +9,8 @@
 //                                                       "ours" symbol exists in this repository, every order names known routes.
 //   node scripts/route-selectors.mjs --check --online   also fetches each pinned file at its pinned commit and proves the stored
 //                                                       bodyHash (pin integrity; fails on mismatch), then compares with upstream.
+//                                                       Files are read through the GitHub API (GITHUB_TOKEN or GH_TOKEN optional),
+//                                                       and from raw.githubusercontent.com when the API does not answer.
 //   node scripts/route-selectors.mjs --upstream [--json] fetches each pinned function at the reference's default branch and reports
 //                                                       unchanged / changed / moved / missing per provider, and lists our recorded
 //                                                       deviations. Exit 10 when any selector changed upstream, 11 when
@@ -252,10 +254,31 @@ export function extract(src, path, symbol) {
 export function loadRegistry(path = REGISTRY) { return JSON.parse(readFileSync(path, "utf8")); }
 export function loadReferenceMap(path = REFERENCE_MAP) { return JSON.parse(readFileSync(path, "utf8")); }
 
-// Every pinned reference function of a selection, as {provider, role, app, repo, commit, path, symbol, lines, bodyHash}.
+// The selections and the one read rhythm (#3166), which is pinned and compared the same way under the name "rhythm".
+// The rhythm belongs to no one tool, so its authorities name their own app.
+const pinned = (registry) => [...(registry.selections ?? []), ...(registry.rhythm ? [{ ...registry.rhythm, provider: "rhythm" }] : [])];
+
+// A copy of the registry with each authority's app and repo filled in. The primary is declared once, in reference-map.json:
+// the tool's quota primary (its local primary for a local-history route). An authority that states its own app keeps it.
+export function withPrimaries(registry, referenceMap = loadReferenceMap()) {
+  const full = structuredClone(registry);
+  const tools = new Map((referenceMap.tools ?? []).map((t) => [t.tool, t]));
+  const fill = (authority, tool, aspect) => {
+    const app = tools.get(tool)?.aspects?.[aspect]?.primary?.app;
+    if (!authority || authority.app || !app) return;
+    authority.app = Object.keys(MAP_APP).find((name) => MAP_APP[name] === app) ?? app;
+    authority.repo = referenceMap.repos?.[app]?.replace("https://github.com/", "");
+  };
+  const toolOf = (provider) => (full.selections ?? []).find((s) => s.provider === provider)?.mapTool ?? provider;
+  for (const r of full.routes ?? []) fill(r.authority, toolOf(r.reader), r.status === "local" ? "local" : "quota");
+  for (const s of full.selections ?? []) fill(s.authority, s.mapTool ?? s.provider, "quota");
+  return full;
+}
+
+// Every pinned reference function, as {provider, role, app, repo, commit, path, symbol, lines, bodyHash}.
 export function pins(registry) {
   const out = [];
-  for (const s of registry.selections ?? []) {
+  for (const s of pinned(withPrimaries(registry))) {
     const refs = [];
     if (s.authority) refs.push(["authority", s.authority]);
     for (const a of s.alsoCovered ?? []) refs.push(["alsoCovered", a]);
@@ -264,15 +287,43 @@ export function pins(registry) {
   return out;
 }
 
+// What a selection and the rhythm share: our function, the tests, the pinned reference bodies and the deviations.
+function checkPinned(problems, where, s, readOurs) {
+  if (!s.ours?.path || !s.ours?.symbol) problems.push(where + ": ours needs a path and a symbol");
+  else {
+    let src = null;
+    try { src = readOurs(s.ours.path); } catch { problems.push(where + ": ours " + s.ours.path + " is not in this repository"); }
+    if (src !== null) { const e = extract(src, s.ours.path, s.ours.symbol); if (e.error) problems.push(where + ": ours " + s.ours.path + ": " + e.error); }
+  }
+  if (!Array.isArray(s.guards) || s.guards.length === 0) problems.push(where + ": guards must name the tests that exercise this order");
+  if (!s.authority && !(s.noAuthority && s.noAuthority.length >= 20)) problems.push(where + ": no authority and no searched-apps reason (noAuthority)");
+  const refs = [s.authority, ...(s.alsoCovered ?? [])].filter(Boolean);
+  for (const a of refs) {
+    if (PANEL[a.app] !== a.repo) problems.push(where + ": " + a.app + " (" + a.repo + ") is not a reference-panel app and repo");
+    if (!SHA.test(a.commit ?? "")) problems.push(where + ": " + a.app + " pin " + a.commit + " is not a full commit");
+    if (!a.licence) problems.push(where + ": " + a.app + " has no licence at the pin");
+    if (!Array.isArray(a.functions) || a.functions.length === 0) problems.push(where + ": " + a.app + " pins no function");
+    for (const f of a.functions ?? []) {
+      if (!f.path || !f.symbol || !/^\d+-\d+$/.test(f.lines ?? "") || !HASH.test(f.bodyHash ?? "")) problems.push(where + ": " + a.app + " function " + JSON.stringify(f) + " needs path, symbol, lines and a sha256 bodyHash");
+    }
+  }
+  for (const d of s.deviations ?? []) {
+    if (!d.behaviour || !d.reason || !/^(D\d+|b\d+-owner-\d+|#\d+)/.test(d.decision ?? "")) problems.push(where + ": deviation " + JSON.stringify(d) + " needs behaviour, reason and the decision row (Dnnn) that allows it");
+  }
+}
+
 // Offline consistency problems (strings); empty means consistent.
 export function checkOffline(registry, referenceMap, readOurs = (p) => readFileSync(join(ROOT, p), "utf8")) {
   const problems = [];
   const routeIds = new Set((registry.routes ?? []).map((r) => r.id));
   const seen = new Set();
-  const sels = registry.selections ?? [];
+  const sels = withPrimaries(registry, referenceMap).selections ?? [];
   if (sels.length === 0) problems.push("routes.registry.json has no selections");
+  if (!registry.rhythm) problems.push("routes.registry.json has no rhythm");
+  else checkPinned(problems, "rhythm", registry.rhythm, readOurs);
   for (const s of sels) {
     const where = "selection " + s.provider;
+    if (!(s.choice && s.choice.length >= 20)) problems.push(where + ": no choice between two readings");
     if (!s.provider || seen.has(s.provider)) problems.push(where + ": provider missing or listed twice");
     seen.add(s.provider);
     if (!Array.isArray(s.order) || s.order.length === 0) problems.push(where + ": no order");
@@ -282,27 +333,7 @@ export function checkOffline(registry, referenceMap, readOurs = (p) => readFileS
       for (const c of s[k]) if (!FAILURE_CLASSES.includes(c)) problems.push(where + ": " + k + " has unknown failure class " + c);
     }
     for (const c of s.fallbackOn ?? []) if ((s.stopOn ?? []).includes(c)) problems.push(where + ": " + c + " is both a fallback and a stop");
-    if (!s.ours?.path || !s.ours?.symbol) problems.push(where + ": ours needs a path and a symbol");
-    else {
-      let src = null;
-      try { src = readOurs(s.ours.path); } catch { problems.push(where + ": ours " + s.ours.path + " is not in this repository"); }
-      if (src !== null) { const e = extract(src, s.ours.path, s.ours.symbol); if (e.error) problems.push(where + ": ours " + s.ours.path + ": " + e.error); }
-    }
-    if (!Array.isArray(s.guards) || s.guards.length === 0) problems.push(where + ": guards must name the tests that exercise this order");
-    if (!s.authority && !(s.noAuthority && s.noAuthority.length >= 20)) problems.push(where + ": no authority and no searched-apps reason (noAuthority)");
-    const refs = [s.authority, ...(s.alsoCovered ?? [])].filter(Boolean);
-    for (const a of refs) {
-      if (PANEL[a.app] !== a.repo) problems.push(where + ": " + a.app + " (" + a.repo + ") is not a reference-panel app and repo");
-      if (!SHA.test(a.commit ?? "")) problems.push(where + ": " + a.app + " pin " + a.commit + " is not a full commit");
-      if (!a.licence) problems.push(where + ": " + a.app + " has no licence at the pin");
-      if (!Array.isArray(a.functions) || a.functions.length === 0) problems.push(where + ": " + a.app + " pins no function");
-      for (const f of a.functions ?? []) {
-        if (!f.path || !f.symbol || !/^\d+-\d+$/.test(f.lines ?? "") || !HASH.test(f.bodyHash ?? "")) problems.push(where + ": " + a.app + " function " + JSON.stringify(f) + " needs path, symbol, lines and a sha256 bodyHash");
-      }
-    }
-    for (const d of s.deviations ?? []) {
-      if (!d.behaviour || !d.reason || !/^(D\d+|b\d+-owner-\d+|#\d+)/.test(d.decision ?? "")) problems.push(where + ": deviation " + JSON.stringify(d) + " needs behaviour, reason and the decision row (Dnnn) that allows it");
-    }
+    checkPinned(problems, where, s, readOurs);
   }
   // reference-map.json: each tool's "selection" names the authority's first pinned function.
   const tools = new Map((referenceMap.tools ?? []).map((t) => [t.tool, t]));
@@ -321,28 +352,61 @@ export function checkOffline(registry, referenceMap, readOurs = (p) => readFileS
 
 // ---- online -----------------------------------------------------------------------------------------------------------------
 
-export async function fetchRaw(repo, ref, path, get = globalThis.fetch) {
-  const url = "https://raw.githubusercontent.com/" + repo + "/" + ref + "/" + path.split("/").map(encodeURIComponent).join("/");
-  const r = await get(url, { headers: { "user-agent": "modelplan-route-selectors" } });
-  if (r.status === 404) return null;
-  if (!r.ok) throw new Error("GET " + url + ": HTTP " + r.status);
-  return await r.text();
+const RETRY_MS = 3000, TIMEOUT_MS = 20_000;
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// One GET, asked again once after a few seconds when the host answers 5xx.
+async function ask(url, headers, get, sleep) {
+  const once = () => get(url, { headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  const r = await once();
+  if (r.status < 500) return r;
+  await sleep(RETRY_MS);
+  return await once();
+}
+
+// The file's text, or null when it is not there (404). The GitHub API is asked first, the raw download host only when the API
+// does not answer (any other status, such as a 403 or 429 rate limit, or no response). Throws when neither way reads the file.
+// The optional token (GITHUB_TOKEN or GH_TOKEN) goes to api.github.com only.
+export async function fetchRaw(repo, ref, path, get = globalThis.fetch, { env = process.env, sleep = pause } = {}) {
+  const file = path.split("/").map(encodeURIComponent).join("/");
+  const agent = { "user-agent": "modelplan-route-selectors" };
+  const token = (env.GITHUB_TOKEN || env.GH_TOKEN || "").trim();
+  const api = "https://api.github.com/repos/" + repo + "/contents/" + file + "?ref=" + encodeURIComponent(ref);
+  let apiFailure;
+  try {
+    const r = await ask(api, { ...agent, accept: "application/vnd.github.raw+json", ...(token && { authorization: "Bearer " + token }) }, get, sleep);
+    if (r.status === 404) return null;
+    if (r.ok) return await r.text();
+    apiFailure = "HTTP " + r.status;
+  } catch {
+    // The error's own text is dropped: fetch quotes a header value it rejects, which here would be the token.
+    apiFailure = "no response";
+  }
+  const url = "https://raw.githubusercontent.com/" + repo + "/" + ref + "/" + file;
+  try {
+    const r = await ask(url, agent, get, sleep);
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return await r.text();
+  } catch (e) {
+    throw new Error("GET " + url + ": " + (e.message ?? e) + " (GitHub API first: " + apiFailure + ")");
+  }
 }
 
 // Compares one pin with a ref: {state: unchanged|changed|moved|missing|error, lines?, bodyHash?, detail?}.
-export async function comparePin(pin, ref, get) {
+export async function comparePin(pin, ref, get, options) {
   let src;
-  try { src = await fetchRaw(pin.repo, ref, pin.path, get); } catch (e) { return { state: "error", detail: String(e.message ?? e) }; }
+  try { src = await fetchRaw(pin.repo, ref, pin.path, get, options); } catch (e) { return { state: "error", detail: String(e.message ?? e) }; }
   if (src === null) return { state: "missing", detail: pin.path + " is not in " + pin.repo + "@" + ref };
   const e = extract(src, pin.path, pin.symbol);
   if (e.error) return { state: "moved", detail: e.error + " in " + pin.path };
   return { state: e.bodyHash === pin.bodyHash ? "unchanged" : "changed", lines: e.lines, bodyHash: e.bodyHash };
 }
 
-export async function verifyPins(registry, get) {
+export async function verifyPins(registry, get, options) {
   const problems = [];
   await Promise.all(pins(registry).map(async (p) => {
-    const r = await comparePin(p, p.commit, get);
+    const r = await comparePin(p, p.commit, get, options);
     if (r.state === "error") problems.push(p.provider + " " + p.app + " " + p.symbol + ": could not fetch the pinned file (" + r.detail + ")");
     else if (r.state !== "unchanged") problems.push(p.provider + " " + p.app + " " + p.symbol + ": the pin does not match " + p.app + "@" + p.commit.slice(0, 8) + " (" + r.state + (r.detail ? ": " + r.detail : "") + ")");
     else if (r.lines !== p.lines) problems.push(p.provider + " " + p.app + " " + p.symbol + ": lines are " + r.lines + " at the pin, the registry says " + p.lines);
@@ -350,9 +414,9 @@ export async function verifyPins(registry, get) {
   return problems.sort();
 }
 
-export async function upstreamReport(registry, get) {
-  const rows = await Promise.all(pins(registry).map(async (p) => ({ ...p, result: await comparePin(p, "HEAD", get) })));
-  const deviations = (registry.selections ?? []).flatMap((s) => (s.deviations ?? []).map((d) => ({ provider: s.provider, ...d })));
+export async function upstreamReport(registry, get, options) {
+  const rows = await Promise.all(pins(registry).map(async (p) => ({ ...p, result: await comparePin(p, "HEAD", get, options) })));
+  const deviations = pinned(registry).flatMap((s) => (s.deviations ?? []).map((d) => ({ provider: s.provider, ...d })));
   // incomplete: some pinned file could not be fetched (network, rate limit, 5xx); not drift, retry later (macrevb-1503-4).
   return { rows, deviations, changed: rows.some((r) => r.result.state !== "unchanged" && r.result.state !== "error"), incomplete: rows.some((r) => r.result.state === "error") };
 }
@@ -370,15 +434,19 @@ export function formatReport(rep) {
 }
 
 async function repin(registry, provider, get) {
-  const s = (registry.selections ?? []).find((x) => x.provider === provider);
+  const s = provider === "rhythm" ? registry.rhythm : (registry.selections ?? []).find((x) => x.provider === provider);
   if (!s) throw new Error("no selection " + provider);
-  for (const a of [s.authority, ...(s.alsoCovered ?? [])].filter(Boolean)) {
-    const r = await get("https://api.github.com/repos/" + a.repo + "/commits/HEAD", { headers: { accept: "application/vnd.github.sha", "user-agent": "modelplan-route-selectors" } });
-    if (!r.ok) throw new Error(a.repo + " HEAD: HTTP " + r.status);
+  // Repositories come from the filled copy; only commits, lines and hashes are written back to the registry.
+  const full = provider === "rhythm" ? s : withPrimaries(registry).selections.find((x) => x.provider === provider);
+  const refs = (x) => [x.authority, ...(x.alsoCovered ?? [])].filter(Boolean);
+  for (const [i, a] of refs(s).entries()) {
+    const { repo, app } = refs(full)[i];
+    const r = await get("https://api.github.com/repos/" + repo + "/commits/HEAD", { headers: { accept: "application/vnd.github.sha", "user-agent": "modelplan-route-selectors" } });
+    if (!r.ok) throw new Error(repo + " HEAD: HTTP " + r.status);
     const head = (await r.text()).trim();
     for (const f of a.functions) {
-      const c = await comparePin({ ...f, repo: a.repo }, head, get);
-      if (c.state !== "unchanged" && c.state !== "changed") throw new Error(a.app + " " + f.symbol + ": " + c.state + " " + (c.detail ?? ""));
+      const c = await comparePin({ ...f, repo }, head, get);
+      if (c.state !== "unchanged" && c.state !== "changed") throw new Error(app + " " + f.symbol + ": " + c.state + " " + (c.detail ?? ""));
       f.lines = c.lines; f.bodyHash = c.bodyHash;
     }
     a.commit = head;

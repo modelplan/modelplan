@@ -9,7 +9,7 @@ Answer with live ModelPlan data (modelplan.ai), never with remembered rankings o
 
 ## 1. Get the data
 
-With the `modelplan` CLI (`command -v modelplan`, else `~/.local/bin/modelplan` or the bundled plugin copy at `~/.cache/modelplan-cli/modelplan`):
+With the `modelplan` CLI (`command -v modelplan`, else `~/.local/bin/modelplan` or the bundled plugin copy at `~/.cache/modelplan-cli/<version>/modelplan`):
 
 ```sh
 modelplan sync                                   # once per answer; later reads are offline
@@ -33,7 +33,7 @@ The CLI adds local quota readings when available, remembered `advise` hints, acc
 
 For model or effort questions, use public data without an installation prompt. When the user asks about **their own quota** and no CLI is available, first read `~/.config/modelplan/cli-install-choice` if present and respect any earlier answer in this conversation or a plugin. With no prior answer, ask once: **“Install the ModelPlan CLI? It is checksum-checked and installs into ~/.local/bin.”** Wait for an explicit yes; asking is not permission to install.
 
-Record the answer as `accepted` or `declined` in `~/.config/modelplan/cli-install-choice` (create its parent directory if needed). After a no, never ask again, including in future sessions; continue with public data and available fallback readings, and mark unknown quota as unknown. If the choice cannot be saved, remember it in the conversation and explain that it was not persisted. A later explicit request to install is a new yes. A previous acceptance followed by an unavailable CLI is an installation problem to report, not a reason to repeat the question or retry silently.
+Record the answer as `accepted` or `declined` in `~/.config/modelplan/cli-install-choice` (create its parent directory if needed). After a no, never ask again, including in future sessions; continue with public data and any available engine readings, and mark unknown quota as unknown. If the choice cannot be saved, remember it in the conversation and explain that it was not persisted. A later explicit request to install is a new yes. A previous acceptance followed by an unavailable CLI is an installation problem to report, not a reason to repeat the question or retry silently.
 
 Only after a yes, run:
 

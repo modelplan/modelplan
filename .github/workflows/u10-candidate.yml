@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 name: U10 candidate interface
-run-name: "${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'Ready-only CI deferred: draft PR (no ready proof)' || 'Ready-only CI: ready PR') || '' }}"
+# #3198: a draft's run is the head's ready proof (merge gate readyOnlyPending), so ready starts no second run.
+run-name: "${{ github.event_name == 'pull_request' && 'Ready-only CI: ready PR' || '' }}"
 on:
   # D587 WP2: the main train (train.yml) calls this workflow at its commit, so its macOS legs run on every train.
   # Merge queue (#2312): ci.yml calls this workflow on the group commit with the decisions of its one shared scope job.
@@ -14,7 +15,7 @@ on:
       contracts:
         value: ${{ jobs.contracts.result }}
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened]
   push:
     branches: [main]
     paths:
@@ -38,7 +39,7 @@ jobs:
   # Under ci.yml's shared scope this job is skipped, and its other name keeps it out of the gate's local scope records.
   queue-scope:
     name: ${{ inputs.queue_run && 'queue-scope (shared)' || 'queue-scope' }}
-    if: ${{ ((github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'merge_group') && !inputs.queue_run }}
+    if: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !inputs.queue_run }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     outputs:
@@ -86,7 +87,7 @@ jobs:
 
   contracts:
     needs: queue-scope
-    if: ${{ !cancelled() && !failure() && (!(github.event_name == 'pull_request' || github.event_name == 'merge_group') || needs.queue-scope.outputs.run == 'true' || inputs.queue_run == 'true') }}
+    if: ${{ !cancelled() && !failure() && (!(github.event_name == 'pull_request' || github.event_name == 'merge_group') || needs.queue-scope.outputs.run == 'true' || inputs.queue_run == 'true') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on' || startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -131,7 +132,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    # Drafts run portable contracts first; macOS starts when ready, or by manual dispatch.
+    # A pull request runs the portable contracts only; macOS starts in a merge group, on a main push, in the train or by dispatch.
     needs: [queue-scope, mac-tail, contracts]
     runs-on: macos-latest
     timeout-minutes: 35
@@ -204,8 +205,7 @@ jobs:
   result:
     name: u10-candidate result
     needs: [queue-scope, contracts]
-    # GitHub reports this named result check as skipped on draft PRs; the run title records the reason.
-    if: ${{ always() && ((github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'merge_group') && !inputs.queue_run }}
+    if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !inputs.queue_run }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -221,6 +221,6 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           EXPECT: >-
-            {"queue-scope": "${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'skipped' || 'success' }}",
-            "contracts": "${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'skipped' || needs.queue-scope.outputs.run == 'true' && 'success' || needs.queue-scope.outputs.run == 'false' && 'skipped' || 'unreadable' }}"}
+            {"queue-scope": "success",
+            "contracts": "${{ needs.queue-scope.outputs.run == 'true' && 'success' || needs.queue-scope.outputs.run == 'false' && 'skipped' || 'unreadable' }}"}
         run: node scripts/ci-ok/final.mjs

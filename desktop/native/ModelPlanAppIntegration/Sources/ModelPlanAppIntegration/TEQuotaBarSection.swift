@@ -6,8 +6,9 @@ import ModelPlanTEShell
 /// P2-40 Quota Bar (settings table, "额度条"): show, size, position (left, right or free float), display, full-screen
 /// hiding, auto-collapse with its reveal delay, and the subscription order. The percentage rows, magnification,
 /// captureHiding and sliverAlert are retired; their stored values stay on disk.
-@MainActor final class TEQuotaBarSection: NSObject, TESettingsSection {
+@MainActor final class TEQuotaBarSection: NSObject, TESettingsSavingSection {
     let page: TESettingsPage
+    var status = TESettingsStatus()
     private let editor: SettingsEditor
     private let finish: TEWindowFrame.Finish
     private let manageSubscriptions: () -> Void
@@ -71,14 +72,14 @@ import ModelPlanTEShell
         }
         // A setting must not offer what the app cannot do yet: Free float appears only when the widget host reports it.
         let canFloat = editor.context.capabilities.dockFloatingAvailable
-        let positionLabels = [t("左", "Left"), t("右", "Right")] + (canFloat ? [t("自由浮动", "Free float")] : [])
+        let positionLabels = [t("左", "Left"), t("右", "Right")] + (canFloat ? [t("悬浮", "Floating")] : [])
         let position = rocker(positionLabels, name: t("位置", "Position")) { [weak self] i in
             // Left and Right dock at the saved height; free float keeps the saved edge and height.
             let edit: SettingsB21Edit = i == 2 ? .dockMode(edge: nil, floating: true) : .dockMode(edge: i == 0 ? .left : .right, floating: false)
             self?.commit { try await $0.commit(edit) }
         }
         var ids: [String?] = [nil, nil]
-        var names = [t("主显示器", "Main display"), t("跟随活动屏", "Follow active display")]
+        var names = [t("主显示器", "Main display"), t("跟随当前屏幕", "Follow active display")]
         for choice in displays where choice.id != "primary" { ids.append(choice.id); names.append(choice.name) }
         if let saved = p.dockDisplayID, !ids.contains(where: { $0 == saved }) {
             ids.append(saved)
@@ -94,7 +95,7 @@ import ModelPlanTEShell
             self?.commit { try await $0.commit(SettingsB21Edit.fullscreen(i != 1)) }
         }
         let autoHide = rocker(offOn, name: t("自动收起", "Auto-collapse")) { [weak self] i in self?.commit { try await $0.commit(SettingsB21Edit.autoHide(i == 1)) } }
-        let reveal = rocker([t("马上", "Instantly"), t("停一下", "After a pause")], name: t("唤出", "Reveal")) { [weak self] i in
+        let reveal = rocker([t("马上", "Instantly"), t("停一下", "After a pause")], name: t("展开方式", "Reveal")) { [weak self] i in
             self?.commit { try await $0.commit(SettingsB21Edit.reveal(i == 0 ? 100 : 150)) }
         }
         (self.show, self.size, self.position, self.display, self.fullscreen, self.autoHide, self.reveal) = (show, size, position, popup, fullscreen, autoHide, reveal)
@@ -112,7 +113,7 @@ import ModelPlanTEShell
             ]),
             .init(id: "collapse", title: t("自动收起", "AUTO-COLLAPSE"), rows: [
                 .init(id: "autoHide", title: t("自动收起", "Auto-collapse"), controls: [autoHide]),
-                .init(id: "reveal", title: t("唤出", "Reveal"),
+                .init(id: "reveal", title: t("展开方式", "Reveal"),
                       note: t("停一下：指针停稳片刻才展开，路过不误开", "After a pause: the bar opens only once the pointer rests on it"),
                       controls: [reveal], indented: true),
             ]),
@@ -141,7 +142,7 @@ import ModelPlanTEShell
                     note: floating ? t("停在你放下的位置；放到屏幕边缘时会贴边。", "Stays where you leave it. Dropped at a screen edge, it docks there.")
                                    : t("贴在屏幕\(edgeName)，可以沿边上下拖", "Docked to the \(edgeName) edge of the screen; drag it up or down along the edge"))
         page.update(row: "autoHide", enabled: !floating,
-                    note: floating ? t("自由浮动时不收起；位置改成左或右才能用", "A free-floating bar does not collapse; set Position to Left or Right to use it")
+                    note: floating ? t("悬浮时不收起；位置改成左或右才能用", "A floating bar does not collapse; set Position to Left or Right to use it")
                                    : t("指针离开后缩成贴边的细条", "Shrinks to a thin strip on the edge when the pointer leaves"))
         page.update(row: "reveal", enabled: !floating && p.autoHide)
     }
@@ -161,7 +162,7 @@ import ModelPlanTEShell
     private func commit(_ perform: @escaping (SettingsEditor) async throws -> Void) {
         Task { @MainActor [weak self] in
             guard let self else { return }
-            try? await perform(editor)
+            await status.save { try await perform(self.editor) }
             refresh()
         }
     }

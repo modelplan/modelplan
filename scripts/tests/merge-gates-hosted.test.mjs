@@ -519,10 +519,7 @@ const TRUSTED_USES = /^modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.y
 const eventsOf = (doc) => { const on = doc?.on; return typeof on === "string" ? [on] : Array.isArray(on) ? on : Object.keys(on ?? {}); };
 const LITERAL_LINUX = /^ubuntu-[\w.-]+$/;
 // Jobs with an expression or a reusable workflow that start only on Linux (or the CI pool), never on a Mac; one reason each.
-const PR_LINUX_EXPRESSION_JOBS = [{
-  workflow: ".github/workflows/desktop.yml", key: "nongui-pool",
-  why: "the reusable selector reads Actions jobs on Ubuntu without running a Mac check",
-}];
+const PR_LINUX_EXPRESSION_JOBS = [];
 export function unlistedPrJobs(files, macListed = Hs.PR_MAC_EXCEPTIONS, linuxListed = PR_LINUX_EXPRESSION_JOBS) {
   const out = [];
   for (const path of [...files.keys()].sort()) {
@@ -553,7 +550,8 @@ test("D890: a job a pull_request can start on a Mac is skipped, Linux, or on a c
     assert.ok(needed.has(e.workflow + ":" + e.key), e.workflow + ":" + e.key + " no longer needs listing: drop it");
     assert.ok(e.why.length > 20, e.key + ": reason");
   }
-  for (const e of PR_LINUX_EXPRESSION_JOBS) {
+  // #3032: desktop.yml's selector no longer starts for a pull request; what it calls still runs on Linux only.
+  for (const e of [{ workflow: ".github/workflows/desktop.yml", key: "nongui-pool" }]) {
     assert.ok(!Hs.PR_MAC_EXCEPTIONS.some((m) => m.workflow === e.workflow && m.key === e.key), e.key + " is on both lists");
     const caller = parseWorkflowYaml(files.get(e.workflow)).doc.jobs[e.key];
     assert.equal(caller.uses, "./.github/workflows/nongui-pool.yml");
@@ -566,7 +564,7 @@ test("D890: a job a pull_request can start on a Mac is skipped, Linux, or on a c
     }
   }
   for (const e of Hs.PR_MAC_EXCEPTIONS) assert.ok(!Hs.HOSTED_MAC_LEGS.some((l) => l.workflow === e.workflow && l.key === e.key), e.key + " is a table leg");
-  assert.deepEqual(Hs.PR_MAC_EXCEPTIONS.map((e) => e.key), ["native-headless", "smoke", "compile", "design-captures"]);
+  assert.deepEqual(Hs.PR_MAC_EXCEPTIONS.map((e) => e.key), ["mac", "smoke", "compile"]);
   // transport and sequences skip pull requests; dispatch still runs the macOS copy.
   for (const key of ["transport", "sequences"]) {
     const l = Hs.TRAIN_OWN_LEGS.find((x) => x.key === key);
@@ -609,7 +607,7 @@ test("AUD-1942: a Mac job with a top-level pull request alternative is listed", 
 });
 
 test("D890: transport-linux and sequences-linux have exactly the known if:, which a pull_request always passes", () => {
-  const known = "${{ !cancelled() && !failure() && (!(github.event_name == 'pull_request' || github.event_name == 'merge_group') || needs.queue-scope.outputs.run == 'true' || inputs.queue_run == 'true') }}";
+  const known = "${{ !cancelled() && !failure() && (!(github.event_name == 'pull_request' || github.event_name == 'merge_group') || needs.queue-scope.outputs.run == 'true' || inputs.queue_run == 'true') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}";
   for (const [file, key] of [[U4B, "transport-linux"], [U6, "sequences-linux"]]) {
     const cond = String(parseWorkflowYaml(wfText(file)).doc.jobs[key].if ?? "");
     assert.equal(cond, known);

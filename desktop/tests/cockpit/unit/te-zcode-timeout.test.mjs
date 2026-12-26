@@ -21,7 +21,7 @@ const clock=at=>{const date=new Date(at);return String(date.getHours()).padStart
 const timedOut="a ZCode key's reading kept through a timeout reads as old";
 
 // The pasted ZCode key of the table's case, read one minute ago and then kept through a timeout.
-function scene(change=()=>{},name_=timedOut){
+function scene(change=()=>{},name_=timedOut,count=1){
  const found=table.cases.find(entry=>entry.name===name_);
  assert.ok(found,'Go writes the verdict for this reading');
  const account={...structuredClone(found.account),quotaDisplay:structuredClone(found.display)};
@@ -29,7 +29,7 @@ function scene(change=()=>{},name_=timedOut){
  const name={en:'ZCode',zh:'ZCode'};
  const data={projection:{rows:[{...found.row,name,surfaces:['dock'],accounts:[account]}]},subscriptions:[]};
  const rows=quotaRows(data,now);
- assert.equal(rows.length,1);
+ assert.equal(rows.length,count);
  return {data,rows,observed:Date.parse(account.observedAt)};
 }
 
@@ -52,12 +52,12 @@ function surfaces(seen,locale){
  };
 }
 
-// The All and Glance rows are narrow and take the short words (#2512); the header keeps the long ones. Chinese is one wording.
+// The All and Glance rows are narrow and take the short words (#2512); the header keeps the long ones. Glance names the last read.
 test('#2592 after a timeout the digits turn old and the quota status says it cannot be read, in Deck All, the header and Glance',()=>{
- for(const [locale,long,short] of [['en',"Can't read · ",'failed '],['zh-CN','读不到 · ','读不到 · ']]){
+ for(const [locale,long,short,glance] of [['en',"Can't read · last read ","Can't read · ","Can't read · last "],['zh-CN','读不到 · 上次成功 ','读不到 · ','读不到 · 上次 ']]){
   const seen=scene(),drawn=surfaces(seen,locale);
   for(const [surface,html] of Object.entries(drawn)){
-   const status=(surface==='single'?long:short)+clock(seen.observed);
+   const status=({single:long,deckAll:short,glance}[surface])+clock(seen.observed);
    assert.ok(html.includes(`>${status}</small>`),`${locale} ${surface}: ${status}`);
   }
   for(const [surface,greyRow] of [['deckAll',/class="te-reading stale /],['glance',/class="te-glance-row stale"/]]){
@@ -81,16 +81,12 @@ test('#2592 an old reading with no failed read still says how old it is',()=>{
  }
  const alone=surfaces(seen,'en').glance;
  assert.match(alone,/data-window="s"/,'alone it shows its windows');
- assert.ok(!alone.includes("Can't read")&&!alone.includes('failed '));
+ assert.ok(!alone.includes("Can't read"));
 });
 
 const said={
- en:{reason:"Can't reach the service",lastOk:'last ok ',greyed:'Greyed numbers are from then; a new read replaces them',
-  retry:'Retry now',unread:'Nothing can be read right now',calm:'No known changes',
-  never:'There is no previous reading for this subscription.',lastRead:'Last successful read '},
- 'zh-CN':{reason:'连不上服务',lastOk:'上次成功 ',greyed:'上面是那时读到的数，已经变灰；读到新的会自动换掉',
-  retry:'现在重试',unread:'现在都读不到',calm:'没有已知变化',
-  never:'这项订阅还没有成功读取的额度',lastRead:'上次成功 '},
+ en:{reason:"Can't reach the service",lastOk:'last ok ',greyed:'Greyed numbers are from then',retry:'Retry now',unread:'Nothing can be read now',calm:'No known changes'},
+ 'zh-CN':{reason:'连不上服务',lastOk:'上次成功 ',greyed:'灰色数字是上次读到的',retry:'现在重试',unread:'现在都读不到',calm:'没有已知变化'},
 };
 
 // The lower half of the Quota page: of one subscription when one is selected, else of All or of Glance.
@@ -104,14 +100,12 @@ test('#2592 after a timeout the lower half of one subscription says why and offe
  for(const locale of ['en','zh-CN']){
   const seen=scene(),words=said[locale],selected=seen.rows[0];
   const html=lower(seen,locale,{selected});
-  assert.ok(html.includes(`${words.reason}<small>${words.lastOk}${clock(seen.observed)}</small></h2>`),locale+' '+html);
-  assert.ok(html.includes(`<p class="te-muted">${words.greyed}</p>`),locale);
-  assert.ok(html.includes(`data-act="retry">${words.retry} ⏎</button>`),locale);
-  assert.match(html,/data-act="subscriptions"/,locale);
+  // The owner's words (#2990): the cause, the last good read and the retry; the user need not act, so there is no "?".
+  assert.equal(html,`<h2>${words.reason}<small>${words.lastOk}${clock(seen.observed)}</small></h2><button type="button" data-primary data-act="retry">${words.retry}</button>`,locale);
   assert.ok(!html.includes(words.calm)&&!html.includes('data-role="quota-tape"'),locale+' draws no conclusion line or strip');
   const top=quotaRowsHTML(context(seen,locale,false),selected,seen.rows,now,true);
   for(const window of ['s','w'])assert.ok(top.includes(`data-reading="zai#api_key_api:${window}"`),locale+' keeps window '+window);
-  assert.match(top,/class="te-home-single stale"/,locale+' keeps them grey');
+  assert.match(top,/class="te-home-single (?:te-home-window-scroll )?stale"/,locale+' keeps them grey');
   assert.match(top,/data-role="quota-home-single-usage"/,locale+' keeps the usage row');
  }
 });
@@ -142,29 +136,14 @@ test('#2592 All and Glance do not call a ZCode timeout calm beside a subscriptio
  }
 });
 
-// A first read that timed out: the account has its reason and no window, and Go calls it failed.
-test('#2592 a timeout with no earlier reading says there is none, not that greyed numbers are from then',()=>{
- for(const locale of ['en','zh-CN']){
-  const seen=scene(account=>{Object.assign(account,{valueState:'none',windows:[],observedAt:null,freshUntil:null});});
-  const [row]=seen.data.projection.rows,[account]=row.accounts;
-  row.state='failed';
-  account.quotaDisplay=quotaTimeline(row,account,[],now);
-  const rows=quotaRows(seen.data,now),words=said[locale];
-  assert.ok(rows[0].failed,'the verdict is failed');
-  const html=lower({...seen,rows},locale,{selected:rows[0]});
-  assert.ok(html.includes(`<p class="te-muted">${words.never}</p>`),locale+' '+html);
-  assert.ok(!html.includes(words.greyed)&&!html.includes(words.lastOk),locale+' '+html);
- }
-});
-
-test('#2592 a reading kept through another failure draws no greyed numbers, so the block does not speak of them',()=>{
- for(const locale of ['en','zh-CN']){
-  const seen=scene(()=>{},'after another failure the same reading reads as failed'),words=said[locale],selected=seen.rows[0];
-  assert.ok(selected.failed&&selected.account.valueState==='retained','kept, and failed');
-  const html=lower(seen,locale,{selected});
-  assert.ok(html.includes(`<small>${words.lastRead}${clock(seen.observed)}</small></h2>`),locale+' '+html);
-  assert.ok(!html.includes(words.greyed),locale+' '+html);
- }
+// A first read that timed out has nothing to show and asks for nothing.
+test('#2592 a timeout with no earlier reading has no place',()=>{
+ const seen=scene(account=>{Object.assign(account,{valueState:'none',windows:[],observedAt:null,freshUntil:null});},timedOut,0);
+ const [row]=seen.data.projection.rows,[account]=row.accounts;
+ row.state='failed';
+ account.quotaDisplay=quotaTimeline(row,account,[],now);
+ assert.equal(account.quotaDisplay[0].state,'none');
+ for(const managed of [true,false])assert.deepEqual(quotaRows(seen.data,now,managed),[]);
 });
 
 // A prepaid balance has no window, so the page of one subscription draws no kept number.
@@ -176,8 +155,8 @@ test('#2592 a wallet kept through a timeout gives the time of the last good read
   const rows=quotaRows(seen.data,now),words=said[locale],[selected]=rows;
   assert.ok(selected.stale&&!selected.failed&&!selected.windows.length&&account.valueState==='retained','the verdict keeps the wallet as old');
   const html=lower({...seen,rows},locale,{selected});
-  assert.ok(html.includes(`${words.reason}<small>${words.lastRead}${clock(seen.observed)}</small></h2>`),locale+' '+html);
-  assert.ok(html.includes(`data-act="retry">${words.retry} ⏎</button>`),locale);
+  assert.ok(html.includes(`${words.reason}<small>${words.lastOk}${clock(seen.observed)}</small></h2>`),locale+' '+html);
+  assert.ok(html.includes(`data-act="retry">${words.retry}</button>`),locale);
   assert.ok(!html.includes(words.greyed),locale+' '+html);
  }
 });

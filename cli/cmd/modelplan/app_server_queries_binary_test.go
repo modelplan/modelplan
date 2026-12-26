@@ -55,6 +55,13 @@ func startQueryBinaryCapsArgs(t *testing.T, binary string, capabilities []string
 // startQueryBinaryFor bounds the app-server's whole life by limit (it is killed after it).
 func startQueryBinaryFor(t *testing.T, limit time.Duration, binary string, capabilities []string, args ...string) *queryBinary {
 	t.Helper()
+	return startQueryBinarySignals(t, limit, binary, capabilities, nil, args...)
+}
+
+// startQueryBinarySignals also reports signals in the handshake. The server applies them before it
+// starts any read of its own.
+func startQueryBinarySignals(t *testing.T, limit time.Duration, binary string, capabilities []string, signals []wire.SystemSignal, args ...string) *queryBinary {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	cmd := exec.CommandContext(ctx, binary, append([]string{"app-server"}, args...)...)
 	in, err := cmd.StdinPipe()
@@ -95,7 +102,7 @@ func startQueryBinaryFor(t *testing.T, limit time.Duration, binary string, capab
 			t.Errorf("unexpected app-server stderr: %s", b)
 		}
 	})
-	p.initialize = p.call("initialize", map[string]any{"sessionId": "u3c-binary", "protocolVersion": "1.0", "appVersion": "test", "capabilities": capabilities})
+	p.initialize = p.call("initialize", wire.InitializeParams{SessionID: "u3c-binary", ProtocolVersion: "1.0", AppVersion: "test", Capabilities: capabilities, Signals: signals})
 	return p
 }
 func (p *queryBinary) call(method string, params any) map[string]json.RawMessage {
@@ -140,7 +147,7 @@ func binaryQueryCode(t *testing.T, msg map[string]json.RawMessage) int {
 }
 func TestU3cHistorySelectorsRealBinary(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "modelplan")
-	if raw, err := exec.Command("go", "build", "-ldflags", "-X main.version=1.0.0", "-o", binary, ".").CombinedOutput(); err != nil {
+	if raw, err := exec.Command("go", "build", "-buildvcs=false", "-ldflags", "-X main.version=1.0.0", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v: %s", err, raw)
 	}
 	home := setupQueryHome(t)
@@ -382,7 +389,7 @@ func queryTestBarrier(ctx context.Context,kind string){
 		t.Fatal(err)
 	}
 	binary := filepath.Join(dir, "modelplan-delayed")
-	if raw, err := exec.Command("go", "build", "-overlay="+overlayPath, "-ldflags", "-X main.version=1.0.0", "-o", binary, ".").CombinedOutput(); err != nil {
+	if raw, err := exec.Command("go", "build", "-buildvcs=false", "-overlay="+overlayPath, "-ldflags", "-X main.version=1.0.0", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build delayed executable: %v: %s", err, raw)
 	}
 	return binary

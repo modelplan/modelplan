@@ -164,21 +164,27 @@ type hubFixture struct {
 	local    atomic.Int32
 	tokenHdr atomic.Value
 	summary  string
+	status   string
 	methods  []string
+	refuse   atomic.Bool // answers 401
 }
 
 func newHubFixture(t *testing.T, owned bool) *hubFixture {
 	t.Helper()
-	h := &hubFixture{owned: owned}
+	h := &hubFixture{owned: owned, status: antigravityFixture}
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h.requests.Add(1)
 		h.tokenHdr.Store(r.Header.Get("X-Codeium-Csrf-Token"))
 		h.methods = append(h.methods, r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:])
+		if h.refuse.Load() || (h.status == "" && strings.HasSuffix(r.URL.Path, "/GetUserStatus")) {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
 		if h.summary != "" && strings.HasSuffix(r.URL.Path, "/RetrieveUserQuotaSummary") {
 			_, _ = w.Write([]byte(h.summary))
 			return
 		}
-		_, _ = w.Write([]byte(antigravityFixture))
+		_, _ = w.Write([]byte(h.status))
 	}))
 	srv.Config.ConnState = func(c net.Conn, st http.ConnState) {
 		if st == http.StateNew {
@@ -274,8 +280,9 @@ func TestAntigravityHubPrefersQuotaSummary(t *testing.T) {
 	isolateHome(t)
 	h := newHubFixture(t, true)
 	h.summary = antigravitySummaryFixture
+	h.status = `{"userStatus":{"userTier":{"name":"Google AI Ultra"},"planStatus":{"planInfo":{"planName":"Pro"}}}}`
 	e := fetchAntigravity(context.Background(), nil, "", "", now)
-	if e.Status != "ok" || strings.Join(h.methods, ",") != "RetrieveUserQuotaSummary" {
+	if e.Status != "ok" || e.Plan != "Ultra" || strings.Join(h.methods, ",") != "RetrieveUserQuotaSummary,GetUserStatus" {
 		t.Fatalf("%+v %v", e, h.methods)
 	}
 	var got []string
@@ -292,6 +299,17 @@ func TestAntigravityHubPrefersQuotaSummary(t *testing.T) {
 	h2.summary = `{"response":{"groups":[]}}`
 	if e := fetchAntigravity(context.Background(), nil, "", "", now); e.Status != "ok" || strings.Join(h2.methods, ",") != "RetrieveUserQuotaSummary,GetUserStatus" {
 		t.Fatalf("%+v %v", e, h2.methods)
+	}
+}
+
+func TestAntigravityHubPlanLookupFailureKeepsSummary(t *testing.T) {
+	isolateHome(t)
+	h := newHubFixture(t, true)
+	h.summary = antigravitySummaryFixture
+	h.status = ""
+	e := fetchAntigravity(context.Background(), nil, "", "", now)
+	if e.Status != "ok" || e.Plan != "" || len(e.Windows) != 4 || h.requests.Load() != 2 {
+		t.Fatalf("%+v requests=%d", e, h.requests.Load())
 	}
 }
 
@@ -323,7 +341,7 @@ func TestAntigravityGroupedQuotaSurvivesIncompleteRefresh(t *testing.T) {
 	if retained == nil || !retained.Stale || !retained.ObservedAt.Equal(first.ObservedAt) || len(retained.Windows) != len(first.Windows) {
 		t.Fatalf("grouped reading after transient refresh: %+v, original: %+v", retained, first)
 	}
-	if got := strings.Join(h.methods, ","); got != "RetrieveUserQuotaSummary,RetrieveUserQuotaSummary" {
+	if got := strings.Join(h.methods, ","); got != "RetrieveUserQuotaSummary,GetUserStatus,RetrieveUserQuotaSummary" {
 		t.Fatalf("grouped refresh called %s", got)
 	}
 

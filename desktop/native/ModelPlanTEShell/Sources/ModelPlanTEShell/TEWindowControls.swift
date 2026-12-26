@@ -2,6 +2,7 @@
 #if canImport(AppKit)
 import AppKit
 
+/// With the system look every colour is the system's own, which follows the window's appearance.
 struct TEWindowPalette {
   typealias S = WindowDesign.Silver
   typealias B = WindowDesign.Black
@@ -9,7 +10,7 @@ struct TEWindowPalette {
   let finish: TEWindowFrame.Finish
   private var dark: Bool { finish == .black }
   var appearance: NSAppearance? { NSAppearance(named: dark ? .darkAqua : .aqua) }
-  var title: NSColor { color(S.title, B.title) }
+  @MainActor var title: NSColor { color(S.title, B.title, system: .windowFrameTextColor) }
   var seam: NSColor { color(S.controlSeam, B.controlSeam) }
   var highlight: NSColor { .white.withAlphaComponent(dark ? B.highlightOpacity : S.highlightOpacity) }
   var lightInk: NSColor { color(S.lightInk, B.lightInk) }
@@ -18,11 +19,15 @@ struct TEWindowPalette {
   var rockerOn: NSColor { color(S.rockerOn, B.rockerOn) }
   var rockerOnInk: NSColor { color(S.rockerOnInk, B.rockerOnInk) }
   var rockerOffInk: NSColor { color(S.rockerOffInk, B.rockerOffInk) }
-  var ink: NSColor { color(S.ink, B.ink) }
-  var ink2: NSColor { color(S.ink2, B.ink2) }
-  var ink3: NSColor { color(S.ink3, B.ink3) }
-  var groupLine: NSColor { NSColor.black.withAlphaComponent(dark ? B.groupLineOpacity : S.groupLineOpacity) }
-  var groupLight: NSColor { NSColor.white.withAlphaComponent(dark ? B.groupLightOpacity : S.groupLightOpacity) }
+  @MainActor var ink: NSColor { color(S.ink, B.ink, system: .labelColor) }
+  @MainActor var ink2: NSColor { color(S.ink2, B.ink2, system: .secondaryLabelColor) }
+  @MainActor var ink3: NSColor { color(S.ink3, B.ink3, system: .tertiaryLabelColor) }
+  @MainActor var groupLine: NSColor {
+    TEWindowLook.isDrawn ? NSColor.black.withAlphaComponent(dark ? B.groupLineOpacity : S.groupLineOpacity) : .separatorColor
+  }
+  @MainActor var groupLight: NSColor {
+    TEWindowLook.isDrawn ? NSColor.white.withAlphaComponent(dark ? B.groupLightOpacity : S.groupLightOpacity) : .clear
+  }
   var lcdFace: NSColor { color(S.lcdFace, B.lcdFace) }
   var lcdInk: NSColor { color(S.lcdInk, B.lcdInk) }
   var lcdEmptyInk: NSColor { color(S.lcdEmptyInk, B.lcdEmptyInk) }
@@ -55,7 +60,14 @@ struct TEWindowPalette {
   }
 
   private func color(_ silver: [Double], _ black: [Double]) -> NSColor {
-    let rgb = dark ? black : silver
+    Self.rgb(dark ? black : silver)
+  }
+
+  @MainActor private func color(_ silver: [Double], _ black: [Double], system: NSColor) -> NSColor {
+    TEWindowLook.isDrawn ? color(silver, black) : system
+  }
+
+  static func rgb(_ rgb: [Double]) -> NSColor {
     return NSColor(srgbRed: rgb[0] / 255, green: rgb[1] / 255, blue: rgb[2] / 255, alpha: 1)
   }
 }
@@ -68,6 +80,10 @@ struct TEWindowPalette {
   static func text(_ title: String, size: CGFloat = T.controlSize, weight: Double = T.controlWeight,
                    color: NSColor, tracking: Double = 0) -> NSMutableAttributedString {
     let style: NSFont.Weight = weight == WindowDesign.Page.lcdWeight ? .bold : weight == T.titleWeight ? .semibold : .medium
+    guard TEWindowLook.isDrawn else {
+      let font = NSFont.systemFont(ofSize: size, weight: weight == T.titleWeight ? .semibold : .regular)
+      return NSMutableAttributedString(string: title, attributes: [.font: font, .foregroundColor: color])
+    }
     let latin = TEWindowFrame.latinFont(size, style)
     let result = NSMutableAttributedString(string: title, attributes: [.font: latin, .foregroundColor: color])
     if tracking != 0 { result.addAttribute(.kern, value: tracking, range: NSRange(location: 0, length: result.length)) }
@@ -87,6 +103,7 @@ struct TEWindowPalette {
   }
 
   static func printText(_ body: () -> Void) {
+    guard TEWindowLook.isDrawn else { return body() }
     let context = NSGraphicsContext.current?.cgContext
     context?.saveGState()
     context?.setShouldSmoothFonts(false)
@@ -158,6 +175,79 @@ struct TEWindowPalette {
     content(pressed && darkPrimary ? palette.ink(style).withAlphaComponent(K.pressedInkOpacity) : palette.ink(style))
     if !enabled { ctx?.endTransparencyLayer() }
     ctx?.restoreGState()
+  }
+}
+
+extension TEWindowDrawing {
+  /// The popup face: a light key, the title and the prototype's chevron.
+  static func drawPopup(_ ink: NSAttributedString, in bounds: NSRect, palette: TEWindowPalette, pressed: Bool, enabled: Bool,
+                        focused: Bool) {
+    let p = WindowDesign.Popup.self
+    drawKey(bounds, radius: p.radius, palette: palette, style: .light, pressed: pressed, enabled: enabled) { color in
+      let label = NSRect(x: bounds.minX + p.leftPad, y: bounds.minY, width: ink.size().width, height: bounds.height)
+      text(ink, in: label, leading: true)
+      // The prototype chevron: an 8 x 12 box, two round-capped arms (path points in box coordinates, y down).
+      let x = label.maxX + p.gap
+      let top = bounds.midY + p.arrowHeight / 2
+      let q = p.chevron
+      for arm in 0..<2 {
+        let path = NSBezierPath()
+        let base = arm * 6
+        for point in 0..<3 {
+          let at = NSPoint(x: x + q[base + point * 2], y: top - q[base + point * 2 + 1])
+          if point == 0 { path.move(to: at) } else { path.line(to: at) }
+        }
+        path.lineWidth = p.strokeWidth
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        color.withAlphaComponent(p.arrowOpacity).setStroke()
+        path.stroke()
+      }
+      if focused { focus(bounds, ink: color) }
+    }
+  }
+
+  static func rockerWidths(_ labels: [String]) -> [CGFloat] {
+    let r = WindowDesign.Rocker.self
+    return labels.map { label in
+      let ink = text(label, color: .black)
+      return max(r.segmentMinWidth, round(ink.size().width + 2 * r.textPad))
+    }
+  }
+
+  static func drawRocker(_ labels: [String], widths: [CGFloat], selected: Int, in bounds: NSRect, palette: TEWindowPalette,
+                         focused: Bool) {
+    let r = WindowDesign.Rocker.self
+    fill(bounds.insetBy(dx: -r.outsideEdge, dy: -r.outsideEdge), radius: r.radius,
+         color: .black.withAlphaComponent(r.outsideDark))
+    fill(bounds, radius: r.radius, color: palette.well)
+    clipped(bounds, radius: r.radius) {
+      let fadeEnd = (r.upperShade - r.upperSolid) / r.upperShade
+      let gradient = NSGradient(colors: [palette.well, palette.wellShade, palette.wellShade],
+                                atLocations: [0, fadeEnd, 1], colorSpace: .sRGB)
+      gradient?.draw(in: NSRect(x: bounds.minX, y: bounds.maxY - r.upperShade, width: bounds.width, height: r.upperShade), angle: 90)
+    }
+    clipped(bounds, radius: r.radius) {
+      let side = NSGradient(colors: [palette.wellSideShade, palette.well])
+      side?.draw(in: NSRect(x: bounds.minX, y: bounds.minY, width: r.sideShade, height: bounds.height), angle: 0)
+      side?.draw(in: NSRect(x: bounds.maxX - r.sideShade, y: bounds.minY, width: r.sideShade, height: bounds.height), angle: 180)
+    }
+    var left = bounds.minX + r.inset
+    for (index, width) in widths.enumerated() {
+      let segment = NSRect(x: left, y: bounds.minY + r.inset, width: width, height: bounds.height - 2 * r.inset)
+      let active = index == selected
+      if active {
+        fill(segment, radius: r.segmentRadius, color: palette.rockerOn)
+        clipped(segment, radius: r.segmentRadius) {
+          NSColor.black.withAlphaComponent(r.lowerDark).setFill()
+          NSRect(x: left, y: segment.minY, width: width, height: r.lowerEdge).fill()
+        }
+      }
+      let ink = active ? palette.rockerOnInk : palette.rockerOffInk
+      text(text(index < labels.count ? labels[index] : "", color: ink), in: segment)
+      left += width
+    }
+    if focused { focus(bounds, ink: palette.lightInk) }
   }
 }
 
@@ -270,30 +360,8 @@ struct TEWindowPalette {
   }
 
   override func draw(_ dirtyRect: NSRect) {
-    let p = WindowDesign.Popup.self
-    TEWindowDrawing.drawKey(bounds, radius: p.radius, palette: palette, style: .light,
-                           pressed: cell?.isHighlighted == true, enabled: isEnabled) { color in
-      let label = NSRect(x: p.leftPad, y: 0, width: ink.size().width, height: bounds.height)
-      TEWindowDrawing.text(ink, in: label, leading: true)
-      // The prototype chevron: an 8 x 12 box, two round-capped arms (path points in box coordinates, y down).
-      let x = label.maxX + p.gap
-      let top = bounds.midY + p.arrowHeight / 2
-      let q = p.chevron
-      for arm in 0..<2 {
-        let path = NSBezierPath()
-        let base = arm * 6
-        for point in 0..<3 {
-          let at = NSPoint(x: x + q[base + point * 2], y: top - q[base + point * 2 + 1])
-          if point == 0 { path.move(to: at) } else { path.line(to: at) }
-        }
-        path.lineWidth = p.strokeWidth
-        path.lineCapStyle = .round
-        path.lineJoinStyle = .round
-        color.withAlphaComponent(p.arrowOpacity).setStroke()
-        path.stroke()
-      }
-      if window?.firstResponder === self { TEWindowDrawing.focus(bounds, ink: color) }
-    }
+    TEWindowDrawing.drawPopup(ink, in: bounds, palette: palette, pressed: cell?.isHighlighted == true, enabled: isEnabled,
+                              focused: window?.firstResponder === self)
   }
 }
 
@@ -306,44 +374,16 @@ struct TEWindowPalette {
   override func resignFirstResponder() -> Bool { needsDisplay = true; return super.resignFirstResponder() }
 
   override func draw(_ dirtyRect: NSRect) {
-    let r = WindowDesign.Rocker.self
-    TEWindowDrawing.fill(bounds.insetBy(dx: -r.outsideEdge, dy: -r.outsideEdge), radius: r.radius,
-                         color: .black.withAlphaComponent(r.outsideDark))
-    TEWindowDrawing.fill(bounds, radius: r.radius, color: palette.well)
-    TEWindowDrawing.clipped(bounds, radius: r.radius) {
-      let fadeEnd = (r.upperShade - r.upperSolid) / r.upperShade
-      let gradient = NSGradient(colors: [palette.well, palette.wellShade, palette.wellShade],
-                                atLocations: [0, fadeEnd, 1], colorSpace: .sRGB)
-      gradient?.draw(in: NSRect(x: 0, y: bounds.maxY - r.upperShade, width: bounds.width, height: r.upperShade), angle: 90)
-    }
-    TEWindowDrawing.clipped(bounds, radius: r.radius) {
-      let side = NSGradient(colors: [palette.wellSideShade, palette.well])
-      side?.draw(in: NSRect(x: 0, y: 0, width: r.sideShade, height: bounds.height), angle: 0)
-      side?.draw(in: NSRect(x: bounds.maxX - r.sideShade, y: 0, width: r.sideShade, height: bounds.height), angle: 180)
-    }
-    var left = r.inset
-    for index in 0..<segmentCount {
-      let width = self.width(forSegment: index)
-      let segment = NSRect(x: left, y: r.inset, width: width, height: bounds.height - 2 * r.inset)
-      let active = index == selectedSegment
-      if active {
-        TEWindowDrawing.fill(segment, radius: r.segmentRadius, color: palette.rockerOn)
-        TEWindowDrawing.clipped(segment, radius: r.segmentRadius) {
-          NSColor.black.withAlphaComponent(r.lowerDark).setFill()
-          NSRect(x: left, y: segment.minY, width: width, height: r.lowerEdge).fill()
-        }
-      }
-      let ink = active ? palette.rockerOnInk : palette.rockerOffInk
-      TEWindowDrawing.text(TEWindowDrawing.text(label(forSegment: index) ?? "", color: ink), in: segment)
-      left += width
-    }
-    if window?.firstResponder === self { TEWindowDrawing.focus(bounds, ink: palette.lightInk) }
+    let indices = 0..<segmentCount
+    TEWindowDrawing.drawRocker(indices.map { label(forSegment: $0) ?? "" }, widths: indices.map { width(forSegment: $0) },
+                               selected: selectedSegment, in: bounds, palette: palette,
+                               focused: window?.firstResponder === self)
   }
 }
 
 /// AppKit handles input and accessibility. The lever machine keeps the detent selection consistent.
 @MainActor public final class TEWindowRocker: NSView {
-  private let segments: TEWindowRockerSegments
+  private let segments: NSSegmentedControl
   private let machine: TELeverMachine
   private let size: NSSize
   public var onSelection: ((Int) -> Void)?
@@ -355,7 +395,8 @@ struct TEWindowPalette {
     get { segments.isEnabled }
     set {
       segments.isEnabled = newValue
-      alphaValue = newValue ? 1 : WindowDesign.Page.disabledControlOpacity
+      // A system control dims itself.
+      alphaValue = newValue || !TEWindowLook.isDrawn ? 1 : WindowDesign.Page.disabledControlOpacity
     }
   }
 
@@ -364,15 +405,20 @@ struct TEWindowPalette {
     var params = TEControlParameters.d26.lever
     params.positions = max(1, labels.count)
     machine = TELeverMachine(selected: selected, params: params, clock: TESystemClock())
-    let widths = labels.map { label in
-      let ink = TEWindowDrawing.text(label, color: .black)
-      return max(r.segmentMinWidth, round(ink.size().width + 2 * r.textPad))
+    let drawn = TEWindowLook.isDrawn
+    let widths = drawn ? TEWindowDrawing.rockerWidths(labels) : []
+    if drawn {
+      let face = TEWindowRockerSegments(labels: labels, trackingMode: .selectOne, target: nil, action: nil)
+      face.palette = TEWindowPalette(finish: finish)
+      face.focusRingType = .none
+      segments = face
+      size = NSSize(width: widths.reduce(2 * r.inset, +), height: r.height)
+    } else {
+      let control = NSSegmentedControl(labels: labels, trackingMode: .selectOne, target: nil, action: nil)
+      segments = control
+      size = control.intrinsicContentSize
     }
-    size = NSSize(width: widths.reduce(2 * r.inset, +), height: r.height)
-    segments = TEWindowRockerSegments(labels: labels, trackingMode: .selectOne, target: nil, action: nil)
     super.init(frame: NSRect(origin: .zero, size: size))
-    segments.palette = TEWindowPalette(finish: finish)
-    segments.focusRingType = .none
     segments.target = self
     segments.action = #selector(selectNativeSegment)
     segments.selectedSegment = machine.selected

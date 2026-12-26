@@ -3,6 +3,7 @@ import AppKit
 import Metal
 @testable import ModelPlanCockpitWeb
 import ModelPlanSettings
+import ModelPlanShellInterface
 import ModelPlanTEShell
 import ModelPlanTEWindowLayout
 import WebKit
@@ -137,7 +138,7 @@ import XCTest
             owner.makeDeck = { try NativeDeckMount(appearance: $0, bundle: $1, resources: package) }
             let page = try built(owner)
             let window = try XCTUnwrap(page.window)
-            let shadow = try XCTUnwrap(window.childWindows?.first)
+            let shadow = try XCTUnwrap(window.childWindows?.first as? TEOuterShadowPanel)
             XCTAssertTrue(page.hasNativeDeck)
             XCTAssertEqual(window.childWindows?.count, 1)
             XCTAssertFalse(window.hasShadow)
@@ -151,11 +152,10 @@ import XCTest
             let deck = try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first)
             deck.place(in: CGRect(x: 14, y: 12, width: 290, height: 264), scale: 0.5)
             page.windowDidResize(Notification(name: NSWindow.didResizeNotification, object: window))
-            let casts = try XCTUnwrap(shadow.contentView?.layer?.sublayers)
-            XCTAssertEqual(casts.count, 1)
+            XCTAssertEqual(shadow.casts.map(\.shadowOpacity), theme == .night ? [0.48, 0.35] : [0.42, 0.30])
             let visibleHull = window.convertToScreen(deck.convert(deck.bounds, to: nil))
             XCTAssertNotEqual(visibleHull, window.frame)
-            let path = try XCTUnwrap(casts.first?.shadowPath)
+            let path = try XCTUnwrap(shadow.casts.first?.shadowPath)
             XCTAssertEqual(shadow.convertToScreen(path.boundingBoxOfPath), visibleHull)
         }
     }

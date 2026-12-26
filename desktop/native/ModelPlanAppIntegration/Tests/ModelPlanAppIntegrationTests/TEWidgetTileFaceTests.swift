@@ -1,0 +1,931 @@
+// SPDX-License-Identifier: MIT
+import AppKit
+import Metal
+import ModelPlanSettings
+import ModelPlanTEShell
+import ModelPlanWire
+import XCTest
+@_spi(DockResourceChecks) import ModelPlanDock
+@testable import ModelPlanAppIntegration
+
+/// #2971, #3272: the widget at small, medium and large, drawn from the scenes Go wrote for it
+/// (schema/app-cli/surfaces/scenes.json), and its slots under the pointer and VoiceOver. Headless: no window.
+@MainActor final class TEWidgetTileFaceTests: XCTestCase {
+    private struct Fixture: Decodable {
+        struct Scene: Decodable { let name: String; let surfaces: WireSurfaces }
+        let now: Date
+        let scenes: [Scene]
+    }
+
+    private static func fixture() throws -> Fixture {
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<6 { root.deleteLastPathComponent() }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(Fixture.self, from: Data(contentsOf: root.appendingPathComponent("schema/app-cli/surfaces/scenes.json")))
+    }
+
+    private static func widget(_ name: String) throws -> (WireSurface, Date) {
+        let all = try fixture()
+        return (try XCTUnwrap(all.scenes.first { $0.name == name }, name).surfaces.widget, all.now)
+    }
+
+    /// The native readings beside a scene's rows, which only bring the card, the lamp and the window of a refill: one for
+    /// each tile, and as many more as its last tile counts.
+    private static func readings(_ surface: WireSurface, now: Date) throws -> [DockInstrumentReading] {
+        let shown = surface.rows.map(\.memberId).filter { !$0.isEmpty }
+        let hidden = surface.rows.first { $0.kind == .rest }.flatMap { Int($0.value.en.dropFirst()) } ?? 0
+        return try (shown + (0..<hidden).map { "hidden-\($0)" }).map { id in
+            let input = DockInstrumentInput(id: id, name: id, windows: [
+                DockQuotaWindowInput(id: "week", period: .week, label: "Week", remainingPercent: 34,
+                                     resetsAt: now.addingTimeInterval(86_400), durationSeconds: nil),
+            ])
+            return try DockInstrumentProjection.evaluate(input, now: now)
+        }
+    }
+
+    private static let sides: [CGFloat] = [48, 56, 64]
+
+    private func face(_ surface: WireSurface, chinese: Bool = false, showsPercentages: Bool = true) -> TEWidgetTileFace {
+        TEWidgetTileFace(surface, chinese: chinese, zaiMarkEnabled: true, showsPercentages: showsPercentages)
+    }
+
+    private struct Picture {
+        let lines: [TEQuotaInk.Line]
+        let bitmap: NSBitmapImageRep
+        var texts: [String] { lines.map(\.text) }
+        /// The red byte at a point of the tile. The tiles have no colour of their own.
+        @MainActor func red(_ x: CGFloat, _ y: CGFloat) -> Int {
+            var samples = [Int](repeating: 0, count: max(4, bitmap.samplesPerPixel))
+            bitmap.getPixel(&samples, atX: Int(x * 2), y: Int(y * 2))
+            return samples[0]
+        }
+    }
+
+    /// One tile alone on black, at 2x.
+    private func picture(_ face: TEWidgetTileFace, _ row: WireSurfaceRow, side: CGFloat = 56,
+                         moment: TEWidgetTiles.Moment = .init()) throws -> Picture {
+        let pixels = Int(side * 2)
+        let context = try XCTUnwrap(CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
+            space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: pixels, height: pixels))
+        context.translateBy(x: 0, y: side * 2)
+        context.scaleBy(x: 2, y: -2)
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        let lines = face.draw(row, in: CGRect(x: 0, y: 0, width: side, height: side), moment: moment)
+        return Picture(lines: lines, bitmap: NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage())))
+    }
+
+    /// Nothing leaves the tile, lies on something else or is set tighter than the face sets it, and nothing is cut but a
+    /// user's own or a plan's word (`free`), which may be of any length.
+    private func assertLaidOut(_ picture: Picture, _ side: CGFloat = 56, _ place: String, free: [String] = [],
+                               file: StaticString = #filePath, line: UInt = #line) {
+        let ink = TEQuotaInk()
+        /// A figure ends on its baseline, a word has descenders.
+        func box(_ text: TEQuotaInk.Line) -> CGRect {
+            let figure = text.text.allSatisfy { $0.isNumber || $0 == "." || $0 == "—" }
+            return CGRect(x: text.frame.minX, y: text.frame.minY, width: text.frame.width, height: text.size * (figure ? 0.82 : 1))
+                .insetBy(dx: 0.2, dy: 0.2)
+        }
+        for (index, text) in picture.lines.enumerated() {
+            XCTAssertFalse(text.cut && !free.contains(text.text), "\(place): \(text)", file: file, line: line)
+            if !text.cut {
+                XCTAssertTrue([false, true].contains { abs(ink.width(text.text, size: text.size, bold: $0) - text.frame.width) < 0.05 },
+                              "\(place): \(text) is set tighter", file: file, line: line)
+            }
+            XCTAssertGreaterThanOrEqual(text.size, 8, "\(place): \(text)", file: file, line: line)
+            XCTAssertTrue(CGRect(x: 0, y: 0, width: side, height: side).insetBy(dx: -0.1, dy: -0.1).contains(text.frame), "\(place): \(text)", file: file, line: line)
+            for other in picture.lines[(index + 1)...] {
+                XCTAssertFalse(box(text).intersects(box(other)), "\(place): \(text) and \(other)",
+                               file: file, line: line)
+            }
+        }
+    }
+
+    /// The mark's box, left of the words and over the number.
+    private func inked(_ picture: Picture, side: CGFloat = 56) -> CGRect {
+        var found = CGRect.null
+        let right: CGFloat = side < 50 ? 22 : side < 60 ? 26 : 30, bottom: CGFloat = side < 50 ? 21 : side < 60 ? 25 : 28
+        for x in stride(from: CGFloat(0.25), to: right, by: 0.5) {
+            for y in stride(from: CGFloat(0.25), to: bottom, by: 0.5) where picture.red(x, y) > 60 {
+                found = found.union(CGRect(x: x - 0.25, y: y - 0.25, width: 0.5, height: 0.5))
+            }
+        }
+        return found
+    }
+
+    private func brightestMark(_ picture: Picture) -> Int {
+        stride(from: CGFloat(6.25), to: 24, by: 0.5).flatMap { x in
+            stride(from: CGFloat(5.25), to: 23, by: 0.5).map { y in picture.red(x, y) }
+        }.max() ?? 0
+    }
+
+    /// The approved widget: marks of 15, 18 and 21 pt, the word at 23, 27 and 31, the number's baseline at 35, 41 and 47
+    /// (the bar's centre is held by the tick's test).
+    func testTheMarkAndTheLinesStandWhereTheApprovedWidgetHasThem() throws {
+        let (surface, _) = try Self.widget("normal"), face = face(surface)
+        for (side, mark, word, number) in [(48, 15, 23, 35), (56, 18, 27, 41), (64, 21, 31, 47)] as [(CGFloat, CGFloat, CGFloat, CGFloat)] {
+            for row in surface.rows {
+                let picture = try picture(face, row, side: side), ink = inked(picture, side: side), place = "\(row.name.en) at \(side)"
+                XCTAssertEqual(max(ink.width, ink.height), mark, accuracy: 1, "\(place): \(ink)")
+                let label = try XCTUnwrap(picture.lines.first { $0.text == row.label.en }, place)
+                XCTAssertEqual(label.frame.minX, word, accuracy: 0.5, place)
+                let value = try XCTUnwrap(picture.lines.first { $0.text == row.value.en }, place)
+                XCTAssertEqual(value.frame.minY + 0.8 * value.size, number, accuracy: 0.5, place)
+            }
+        }
+    }
+
+    /// `tile-used-up`: the mark is not dimmed.
+    func testAUsedUpTileKeepsItsMarkWhite() throws {
+        let (surface, _) = try Self.widget("used_up"), face = face(surface)
+        for row in surface.rows {
+            XCTAssertGreaterThan(brightestMark(try picture(face, row)), 230, row.name.en)
+        }
+    }
+
+    // MARK: The scenes
+
+    /// A row of each state, from the engine's scenes where one has it. The rest are edits of a scene's row as
+    /// `cli/internal/surfaces/widget.go` writes them.
+    private static func states() throws -> [(state: WireSurfaceTile, surface: WireSurface)] {
+        func only(_ scene: String, _ state: WireSurfaceTile) throws -> (WireSurfaceTile, WireSurface) {
+            let surface = try editedTEWidget(widget(scene).0) { rows in
+                let name = try XCTUnwrap(String(data: JSONEncoder().encode(state), encoding: .utf8)).trimmingCharacters(in: ["\""])
+                rows = [try XCTUnwrap(rows.first { $0["tile"] as? String == name }, "\(scene): \(name)")]
+            }
+            return (state, surface)
+        }
+        func failed(_ state: String, _ mark: String, _ word: [String: String]) throws -> WireSurface {
+            try editedTEWidget(only("unreadable", .kept).1) { rows in
+                for (key, value) in ["tile": state, "value": ["en": "—", "zh": "—"], "unit": ["en": "", "zh": ""], "mark": mark,
+                                     "label": word, "labelLong": word] as [String: Any] { rows[0][key] = value }
+                rows[0].removeValue(forKey: "bar")
+            }
+        }
+        return try [only("normal", .normal), only("used_up", .usedUp), only("paid_use", .paidUse), only("eight", .amount), only("unreadable", .kept),
+                    (.unreadable, failed("unreadable", "question", ["en": "No data", "zh": "读不到"])),
+                    (.nothing, failed("nothing", "none", ["en": "No quota", "zh": "无额度"])),
+                    only("loading", .reading), only("nine", .rest), only("empty", .add)]
+    }
+
+    /// #3272: every state at the three sizes, alone and as one of two of its provider, against the lists of
+    /// `TEWidgetTileLayoutTests`: each line of the list is painted with the engine's words, and nothing else is.
+    func testEveryStatePaintsItsListOfLinesAtTheThreeSizes() throws {
+        XCTAssertTrue(StaticDockPreviewHost.hasTEFont, "The words are measured in the widget's own face")
+        let states = try Self.states()
+        for entry in TEWidgetTileLayoutTests.lines {
+            let scene = try XCTUnwrap(states.first { $0.state == entry.state }, "\(entry.state)").surface
+            let surface = try editedTEWidget(scene) { rows in
+                if entry.twin { rows[0]["plan"] = ["en": "Max 20x", "zh": "Max 20x"] }
+                if entry.counted { rows[0]["counted"] = ["en": "used", "zh": "已用"] }
+            }
+            let row = surface.rows[0]
+            for (side, list) in zip(Self.sides, [entry.small, entry.medium, entry.large]) {
+                for chinese in [true, false] {
+                    func words(_ text: RowsText?) -> String { text.map { chinese ? $0.zh : $0.en } ?? "" }
+                    let expected = TEWidgetTileLayoutTests.parts(list).flatMap { part -> [String] in
+                        switch part {
+                        case "plan": return [words(row.plan)]
+                        case "label", "foot": return [words(row.label)]
+                        case "counted": return [words(row.counted)]
+                        case "under": return [words([.unreadable, .nothing, .reading].contains(entry.state) ? row.label : row.detail)]
+                        case "reset": return [words(row.reset)]
+                        case "number": return [words(row.value), words(row.unit)]
+                        case "badge": return row.mark == .question ? ["?"] : row.mark == .inverted ? ["!"] : []
+                        case "count", "sign": return [words(row.value)]
+                        default: return []
+                        }
+                    }.filter { !$0.isEmpty }
+                    let picture = try picture(face(surface, chinese: chinese), row, side: side)
+                    let place = "\(entry.state), twin \(entry.twin), counted \(entry.counted), \(side), zh \(chinese)"
+                    XCTAssertEqual(picture.texts.sorted(), expected.sorted(), place)
+                    assertLaidOut(picture, side, place, free: ["Max 20x"])
+                }
+            }
+        }
+    }
+
+    /// Every scene of the engine fits at the three sizes, with the running lamp and without the percentages too.
+    func testEverySceneFitsItsTilesAtTheThreeSizes() throws {
+        let all = try Self.fixture()
+        XCTAssertGreaterThanOrEqual(all.scenes.count, 9)
+        for scene in all.scenes {
+            for chinese in [true, false] {
+                for shows in [true, false] {
+                    let face = face(scene.surfaces.widget, chinese: chinese, showsPercentages: shows)
+                    for row in scene.surfaces.widget.rows {
+                        for side in Self.sides {
+                            let place = "\(scene.name), \(side), zh \(chinese)"
+                            let picture = try picture(face, row, side: side, moment: .init(lamp: 1))
+                            XCTAssertFalse(picture.lines.isEmpty, place)
+                            assertLaidOut(picture, side, place, free: [row.plan.en, row.plan.zh])
+                            if !shows, row.unit.en == "%" { XCTAssertFalse(picture.texts.contains("%"), place) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Design ruling on #3331: every fixed word of a tile fits its room at small at 8 points, in every language. A word that
+    /// does not fit is replaced, not squeezed. The engine's scenes hold no fixed word that is missing here.
+    func testEveryFixedWordFitsItsRoomAtSmallInEveryLanguage() throws {
+        XCTAssertTrue(StaticDockPreviewHost.hasTEFont, "The words are measured in the widget's own face")
+        let at = TEWidgetTileLayout.small
+        let places: [(name: String, room: CGFloat, text: TEWidgetTileLayout.Text, words: [String])] = [
+            ("beside the mark", 23, at.lowerCaption, ["5h", "5时", "wk", "周", "mo", "月", "back", "恢复", "old", "旧", "used", "已用"]),
+            ("under the figure", 41, at.under, ["Balance", "余额", "today", "今天", "Overage", "超额",
+                                                "Reading", "读取中", "No data", "读不到"]),
+            ("foot", 44, at.foot, ["Add", "接入", "Hidden", "已隐藏"]),
+        ]
+        let ink = TEQuotaInk()
+        for place in places {
+            XCTAssertEqual(place.text.width, place.room, place.name)
+            XCTAssertEqual(place.text.sizes.last, 8, place.name)
+            for word in place.words { XCTAssertLessThanOrEqual(ink.width(word, size: 8), place.room, "\(place.name): \(word)") }
+        }
+        let rows = try Self.fixture().scenes.flatMap(\.surfaces.widget.rows) + WireOfflineSurfaces.loading.widget.rows
+            + WireOfflineSurfaces.unreadable.widget.rows
+        for row in rows {
+            for part in TEWidgetTileLayout.parts(row, size: .small) {
+                let found: (Int, RowsText)?
+                switch part {
+                case .label: found = (0, row.label)
+                case .counted: found = row.counted.map { (0, $0) }
+                case .under: found = (1, TEWidgetTileLayout.under(row))
+                case .foot: found = (2, row.label)
+                default: found = nil
+                }
+                guard let (place, text) = found else { continue }
+                for word in [text.en, text.zh] where !word.isEmpty {
+                    XCTAssertTrue(places[place].words.contains(word), "\(places[place].name): \(word) is not measured here")
+                }
+            }
+        }
+    }
+
+    /// Second design look on #3331: a kept reading that counts what is used says so at every size, "old" over "used", or a
+    /// twin's plan word over it.
+    func testAKeptReadingSaysThatItCountsWhatIsUsed() throws {
+        let (scene, _) = try Self.widget("kept_used")
+        XCTAssertEqual(scene.rows.map(\.tile), [.kept, .kept])
+        // The engine's own order: Claude Code, only old, then Codex, whose sign-in the user must renew.
+        XCTAssertEqual(scene.rows.map(\.mark), [.none, .question])
+        let twins = try editedTEWidget(scene) { rows in for index in rows.indices { rows[index]["plan"] = ["en": "Pro", "zh": "Pro"] } }
+        for (surface, first) in [(scene, ["old", "旧"]), (twins, ["Pro", "Pro"])] {
+            for side in Self.sides {
+                for row in surface.rows {
+                    for (chinese, upper, lower) in [(false, first[0], "used"), (true, first[1], "已用")] {
+                        let picture = try picture(face(surface, chinese: chinese), row, side: side), place = "\(row.name.en), \(upper), \(side)"
+                        let top = try XCTUnwrap(picture.lines.first { $0.text == upper }, place)
+                        let under = try XCTUnwrap(picture.lines.first { $0.text == lower }, place)
+                        XCTAssertLessThanOrEqual(top.frame.minY + 0.8 * top.size, under.frame.minY + 0.2 * under.size, "\(place): \(lower) stands under it")
+                        XCTAssertEqual(top.frame.minX, under.frame.minX, accuracy: 0.5, place)
+                        XCTAssertEqual(picture.texts.contains("?"), row.mark == .question, place)
+                        assertLaidOut(picture, side, place)
+                    }
+                }
+            }
+        }
+    }
+
+    /// At small a twin that counts what is used has 18 points for its plan word beside a running lamp: the word ends before
+    /// the lamp, whole or cut, and "used" stands whole under it.
+    func testATwinThatCountsWhatIsUsedLeavesTheRunningLampFreeAtSmall() throws {
+        let (scene, _) = try Self.widget("counted_used")
+        for plan in ["Pro", "Max 20x"] {
+            let surface = try editedTEWidget(scene) { rows in rows[0]["plan"] = ["en": plan, "zh": plan] }
+            for (chinese, used) in [(false, "used"), (true, "已用")] {
+                let picture = try picture(face(surface, chinese: chinese), surface.rows[0], side: 48, moment: .init(lamp: 1))
+                let place = "\(plan), zh \(chinese)"
+                let word = try XCTUnwrap(picture.lines.first { $0.text == plan }, place)
+                let under = try XCTUnwrap(picture.lines.first { $0.text == used }, place)
+                XCTAssertEqual(word.frame.minX, 23, accuracy: 0.5, place)
+                XCTAssertLessThanOrEqual(word.frame.width, 18, place)
+                XCTAssertLessThanOrEqual(word.frame.maxX, 41.5, "\(place): the lamp's left edge")
+                XCTAssertEqual(word.cut, plan == "Max 20x", place)
+                XCTAssertFalse(under.cut, place)
+                assertLaidOut(picture, 48, place, free: [plan])
+            }
+        }
+    }
+
+    /// Second design look on #3331: the word under a dash or the three dots starts where the figure starts, and only the word
+    /// of a tile without a mark stands in the middle.
+    func testTheWordUnderAFigureStartsWithIt() throws {
+        for (state, surface) in try Self.states() where [.unreadable, .nothing, .reading, .paidUse, .amount].contains(state) {
+            for (side, left, baseline) in [(48, 5, 43), (56, 6, 50), (64, 7, 57)] as [(CGFloat, CGFloat, CGFloat)] {
+                let row = surface.rows[0], word = try XCTUnwrap(try picture(face(surface), row, side: side).lines.first {
+                    $0.text == (state == .paidUse || state == .amount ? row.detail.en : row.label.en)
+                }, "\(state) \(side)")
+                XCTAssertEqual(word.frame.minX, left, accuracy: 0.5, "\(state) \(side)")
+                XCTAssertEqual(word.frame.minY + 0.8 * word.size, baseline, accuracy: 0.6, "\(state) \(side)")
+            }
+        }
+        let (empty, _) = try Self.widget("empty")
+        for side in Self.sides {
+            let add = try XCTUnwrap(try picture(face(empty), empty.rows[0], side: side).lines.first { $0.text == "Add" })
+            XCTAssertEqual(add.frame.midX, side / 2, accuracy: 0.5, "\(side)")
+        }
+    }
+
+    /// With the percentages hidden the tile stays as it is without its number, and VoiceOver does not say it either.
+    func testHiddenPercentagesLeaveTheNumberOutAndUnspoken() throws {
+        let (surface, _) = try Self.widget("normal"), row = surface.rows[0]
+        for chinese in [true, false] {
+            let hidden = face(surface, chinese: chinese, showsPercentages: false), number = chinese ? row.value.zh : row.value.en
+            for side in Self.sides {
+                let with = try picture(face(surface, chinese: chinese), row, side: side), without = try picture(hidden, row, side: side)
+                XCTAssertEqual(with.texts.filter { $0 != number && $0 != "%" }, without.texts, "\(side)")
+            }
+            let spoken = hidden.tiles.facts[0].spoken
+            XCTAssertFalse(spoken.contains(number), spoken)
+            XCTAssertFalse(spoken.contains("%"), spoken)
+            XCTAssertTrue(spoken.hasPrefix(chinese ? row.name.zh : row.name.en), spoken)
+        }
+    }
+
+    /// The strings the widget reports as painted are the face's, a number together with its unit.
+    func testTheWidgetReportsWhatTheFacePaints() throws {
+        for (scene, expected) in [("nine", ["64%", "周", "+2"]), ("used_up", ["5.9天", "恢复"]), ("paid_use", ["5.9天", "恢复", "超额"])] {
+            for side in Self.sides {
+                let (surface, now) = try Self.widget(scene), view = DockInstrumentView(frame: .zero)
+                defer { view.dispose() }
+                try apply(surface, to: view, now: now, side: side, chinese: true)
+                var failure: Error?
+                let strings = view.teStringsPaintedForChecks { do { _ = try rendered(view) } catch { failure = error } }
+                if let failure { throw failure }
+                for text in expected { XCTAssertTrue(strings.contains(text), "\(scene) \(side): \(text) in \(strings)") }
+                XCTAssertFalse(strings.contains("%"), scene)
+                XCTAssertFalse(strings.contains("其余"), "+N stands alone")
+            }
+        }
+    }
+
+    /// The bar of each size: its left edge, the pitch of its cells and its centre.
+    private static let bars: [(side: CGFloat, left: CGFloat, pitch: CGFloat, width: CGFloat, middle: CGFloat)] =
+        [(48, 5, 3, 35, 40.5), (56, 6, 3.75, 44, 47), (64, 7, 4, 47, 53.5)]
+
+    /// A run-out keeps its white number on black and gets a "!"; there is no inverted band. The pace tick crosses the bar
+    /// with a dark gap on each side.
+    func testARunOutIsABadgeAndThePaceTickCrossesTheBar() throws {
+        let (surface, _) = try Self.widget("normal"), face = face(surface)
+        XCTAssertTrue(surface.rows.contains { $0.mark == .inverted })
+        for at in Self.bars {
+            for row in surface.rows {
+                let picture = try picture(face, row, side: at.side), bar = try XCTUnwrap(row.bar), needle = try XCTUnwrap(bar.needle)
+                let place = "\(row.name.en) at \(at.side)"
+                XCTAssertEqual(picture.texts.contains("!"), row.mark == .inverted, place)
+                XCTAssertEqual(picture.lines.first { $0.text == row.value.en }?.white, true, place)
+                XCTAssertLessThan(picture.red(3, at.side / 2 + 2), 20, "\(place): the tile stays black beside the number")
+                let tick = at.left + at.width * CGFloat(needle)
+                for cell in 0..<12 {
+                    let x = at.left + CGFloat(cell) * at.pitch + 1
+                    if abs(x - tick) < 2.5 { continue }
+                    let level = picture.red(x, at.middle)
+                    if cell < bar.lit { XCTAssertGreaterThan(level, 200, "\(place) cell \(cell)") }
+                    else { XCTAssertLessThan(level, 90, "\(place) cell \(cell)") }
+                }
+                for y: CGFloat in [-2.25, 0, 2.25] { XCTAssertGreaterThan(picture.red(tick, at.middle + y), 150, "\(place) at \(y)") }
+                for side: CGFloat in [-1.25, 1.25] { XCTAssertLessThan(picture.red(tick + side, at.middle), 60, "\(place): the gap") }
+            }
+        }
+    }
+
+    /// `tile-peak` (#3272): with a third left the four lit cells are solid and the hatch lies on the eight empty ones, at
+    /// every size, and nothing stands beside the bar.
+    func testAPeakHatchesTheUnlitCellsOnly() throws {
+        let (scene, _) = try Self.widget("peak_third")
+        let surface = try editedTEWidget(scene) { rows in
+            var bar = try XCTUnwrap(rows[0]["bar"] as? [String: Any])
+            bar.removeValue(forKey: "needle")
+            rows[0]["bar"] = bar
+        }
+        let calm = try editedTEWidget(surface) { rows in rows[0]["peak"] = false }
+        XCTAssertTrue(surface.rows[0].peak)
+        XCTAssertEqual(surface.rows[0].bar?.lit, 4, "33 % left")
+        for at in Self.bars {
+            func levels(_ picture: Picture, cell: Int) -> [Int] {
+                let left = at.left + CGFloat(cell) * at.pitch
+                return stride(from: left + 0.5, to: left + at.pitch - 1, by: 0.5).flatMap { x in
+                    stride(from: at.middle - 1, to: at.middle + 1.5, by: 0.5).map { y in picture.red(x, y) }
+                }
+            }
+            /// The pixels that lie wholly inside the cell: at M a cell is 2.75 pt wide and its last half point is a blend.
+            func inside(_ picture: Picture, cell: Int) -> [Int] {
+                let left = at.left + CGFloat(cell) * at.pitch, right = left + at.pitch - 1
+                return stride(from: (left * 2).rounded(.up) / 2, through: right - 0.5, by: 0.5).flatMap { x in
+                    stride(from: at.middle - 1, to: at.middle + 1.5, by: 0.5).map { y in picture.red(x, y) }
+                }
+            }
+            let hatched = try picture(face(surface), surface.rows[0], side: at.side), plain = try picture(face(calm), calm.rows[0], side: at.side)
+            for cell in 0..<12 {
+                let peak = levels(hatched, cell: cell), rest = levels(plain, cell: cell), place = "\(at.side), cell \(cell)"
+                if cell < 4 {
+                    XCTAssertEqual(peak, rest, "\(place): a lit cell is solid")
+                    XCTAssertGreaterThan(try XCTUnwrap(inside(hatched, cell: cell).min()), 200, place)
+                } else {
+                    XCTAssertGreaterThan(try XCTUnwrap(peak.max()), 100, place)
+                    XCTAssertLessThan(try XCTUnwrap(rest.max()), 90, place)
+                }
+            }
+            for x in stride(from: at.left + at.width + 1, to: at.side - 2, by: 1.5) {
+                XCTAssertLessThan(hatched.red(x, at.middle), 20, "\(at.side): nothing right of the bar")
+            }
+        }
+    }
+
+    /// `tile-old`: a kept number or wallet amount is grey beside "old", its mark stays white, and "?" stands there only
+    /// where the engine says that the user has to act.
+    func testAKeptReadingIsGreyBesideItsWord() throws {
+        let kept = try Self.widget("unreadable").0
+        let wallet = try editedTEWidget(Self.widget("eight").0) { rows in
+            let index = try XCTUnwrap(rows.firstIndex { ($0["label"] as? [String: String])?["en"] == "Balance" })
+            rows = [rows[index].merging(["tile": "kept", "emphasis": "none", "label": ["en": "old", "zh": "旧"]]) { _, new in new }]
+        }
+        XCTAssertEqual(kept.rows.filter { $0.mark == .question }.count, 1, "one of them needs the user")
+        for row in kept.rows + wallet.rows {
+            for chinese in [true, false] {
+                for side in Self.sides {
+                    let picture = try picture(face(kept, chinese: chinese), row, side: side), place = "\(row.name.en) \(side) zh \(chinese)"
+                    XCTAssertEqual(picture.lines.first { $0.text == (chinese ? row.value.zh : row.value.en) }?.white, false, place)
+                    XCTAssertTrue(picture.texts.contains(chinese ? "旧" : "old"), "\(place): \(picture.texts)")
+                    XCTAssertEqual(picture.texts.contains("?"), row.mark == .question, place)
+                    XCTAssertFalse(picture.texts.contains("!"), place)
+                    if side == 56 { XCTAssertGreaterThan(brightestMark(picture), 230, "\(place): the mark stays white") }
+                }
+            }
+        }
+    }
+
+    /// Today's spend of a pay-as-you-go account stands in the engine's row with its word, and VoiceOver says it.
+    func testATileWithTodaysSpendShowsAndSaysThatAmount() throws {
+        let (surface, _) = try Self.widget("spent_today")
+        let row = try XCTUnwrap(surface.rows.first { $0.label.en == "today" })
+        for chinese in [true, false] {
+            let face = face(surface, chinese: chinese), value = chinese ? row.value.zh : row.value.en
+            for side in Self.sides { XCTAssertTrue(try picture(face, row, side: side).texts.contains(value), "\(side)") }
+            let spoken = try XCTUnwrap(face.tiles.facts.first { $0.tile == .subscription(row.memberId) }).spoken
+            XCTAssertTrue(spoken.contains(chinese ? "今天" : "today"), spoken)
+        }
+    }
+
+    /// The running lamp is the dot of the state table (`tile-running`) and nothing round it: a tile with it differs from the
+    /// same tile without it in those three points alone (design ruling on #3331).
+    func testTheRunningLampIsADotAndNothingRoundIt() throws {
+        for name in ["normal", "counted_used"] {
+            let (surface, _) = try Self.widget(name)
+            for side in Self.sides {
+                let dot = TEWidgetTileLayout.of(side: side).lampRect.insetBy(dx: -0.5, dy: -0.5)
+                let lit = try picture(face(surface), surface.rows[0], side: side, moment: .init(lamp: 1))
+                let dark = try picture(face(surface), surface.rows[0], side: side)
+                assertLaidOut(lit, side, name)
+                XCTAssertEqual(lit.lines, dark.lines, "\(name) \(side): the lamp moves no word")
+                XCTAssertGreaterThan(lit.red(dot.midX, dot.midY), 200, "\(name) \(side)")
+                for y in stride(from: CGFloat(0.25), to: side, by: 0.5) {
+                    for x in stride(from: CGFloat(0.25), to: side, by: 0.5) where !dot.contains(CGPoint(x: x, y: y)) && lit.red(x, y) != dark.red(x, y) {
+                        return XCTFail("\(name) \(side): the lamp reaches \(x), \(y)")
+                    }
+                }
+            }
+        }
+    }
+
+    /// The lamp of a running subscription at each size, beside a plan word, and a tile in paid use.
+    func testTheLampStandsBesideTheWordsAndPaidUseHasNoBar() throws {
+        let (scene, _) = try Self.widget("normal")
+        let surface = try editedTEWidget(scene) { rows in rows[0]["plan"] = ["en": "Max 20x", "zh": "Max 20x"] }
+        let (paid, _) = try Self.widget("paid_use"), index = try XCTUnwrap(paid.rows.firstIndex { $0.tile == .paidUse })
+        let last = paid.rows[index]
+        let barless = try editedTEWidget(paid) { rows in rows[index].removeValue(forKey: "bar") }.rows[index]
+        XCTAssertNotNil(last.bar); XCTAssertNil(barless.bar)
+        for (side, x, y) in [(48, 43, 5), (56, 50, 6), (64, 57, 7)] as [(CGFloat, CGFloat, CGFloat)] {
+            for chinese in [true, false] {
+                let first = try picture(face(surface, chinese: chinese), surface.rows[0], side: side, moment: .init(lamp: 1))
+                assertLaidOut(first, side, "twin", free: ["Max 20x"])
+                XCTAssertTrue(first.texts.contains("Max 20x"))
+                XCTAssertEqual(first.texts.contains(chinese ? "5时" : "5h"), side > 48, "\(side)")
+                XCTAssertGreaterThan(first.red(x, y), 200, "\(side): the running lamp")
+                let word = try XCTUnwrap(first.lines.first { $0.text == "Max 20x" })
+                // The upper of two words stops before the lamp; the only one of small has its full room and stands under it.
+                let lamp = TEWidgetTileLayout.of(side: side).lampRect
+                if side > 48 { XCTAssertLessThanOrEqual(word.frame.maxX, lamp.minX, "\(side)") }
+                else { XCTAssertGreaterThanOrEqual(word.frame.minY, lamp.maxY, "\(side)") }
+                let second = try picture(face(paid, chinese: chinese), last, side: side)
+                let bar = try XCTUnwrap(Self.bars.first { $0.side == side })
+                // `tile-overage`: the time until the quota is back, and a word in place of the bar (design ruling on #3331).
+                let place = "paid use \(side) zh \(chinese)"
+                let without = try picture(face(paid, chinese: chinese), barless, side: side)
+                XCTAssertFalse(TEWidgetTileLayout.parts(last, size: TEWidgetTileLayout.of(side: side).size, showsNumbers: true).contains(.bar), place)
+                XCTAssertEqual(second.texts, without.texts, place)
+                XCTAssertEqual(second.texts, chinese ? ["恢复", "5.9", "天", "超额"] : ["back", "5.9", "d", "Overage"], place)
+                for y in stride(from: 0, to: side, by: 0.5) {
+                    for x in stride(from: 0, to: side, by: 0.5) where second.red(x, y) != without.red(x, y) {
+                        return XCTFail("\(place): the bar changes the tile at \(x), \(y)")
+                    }
+                }
+                XCTAssertLessThan(second.red(bar.left + bar.width - 1, bar.middle), 20, "no bar in paid use")
+                XCTAssertLessThan(second.red(x, y), 20, "no lamp without activity")
+            }
+        }
+    }
+
+    /// The fill after a confirmed reset (#2392) replaces the lit segments while it runs.
+    func testABarFillsFromTheMomentItIsGiven() throws {
+        let (surface, _) = try Self.widget("normal")
+        for at in Self.bars {
+            let filling = try picture(face(surface), surface.rows[0], side: at.side,
+                                      moment: .init(fill: [1, 0.5] + [Double](repeating: 0, count: 10)))
+            func level(_ cell: CGFloat) -> Int { filling.red(at.left + cell * at.pitch + 1, at.middle) }
+            XCTAssertGreaterThan(level(0), 200, "\(at.side)")
+            XCTAssertGreaterThan(level(1), 100, "\(at.side)")
+            XCTAssertLessThan(level(1), 200, "\(at.side)")
+            XCTAssertLessThan(level(2), 90, "\(at.side)")
+        }
+    }
+
+    /// A fill ends on the cells the bar rests on: 62 % left are eight, for both.
+    func testARefillAndTheRestingBarCountTheSameCells() throws {
+        let (surface, _) = try Self.widget("normal")
+        let row = try XCTUnwrap(surface.rows.first { $0.value.en == "62" })
+        XCTAssertEqual(row.bar?.lit, 8)
+        XCTAssertEqual(face(surface).tiles.facts.first { $0.tile == .subscription(row.memberId) }?.cells, 8)
+    }
+
+    /// #2777: a reading that ended while the widget is held keeps its mark and loses everything else.
+    func testAnEndedReadingKeepsOnlyItsMark() throws {
+        let (surface, _) = try Self.widget("normal")
+        for side in Self.sides {
+            XCTAssertEqual(try picture(face(surface), surface.rows[0], side: side, moment: .init(ended: true)).texts, [], "\(side)")
+        }
+    }
+
+    // MARK: On the widget
+
+    private func apply(_ surface: WireSurface, to view: DockInstrumentView, now: Date, side: CGFloat = 56, chinese: Bool = false,
+                       dark: Bool = true, horizontal: Bool = false, deckOpen: Bool = false, unread: Bool = false,
+                       hovered: String? = nil, showsPercentages: Bool = true) throws {
+        try view.applyTEWidget(face(surface, chinese: chinese, showsPercentages: showsPercentages).tiles, rows: Self.readings(surface, now: now),
+                               layout: TEWidgetLayout(side: side, count: surface.rows.count, horizontal: horizontal), dark: dark,
+                               locale: chinese ? "zh-Hans" : "en", topMark: nil, now: now, deckOpen: deckOpen, unread: unread,
+                               showsPercentages: showsPercentages, hoveredID: hovered, font: StaticDockPreviewHost.teWidgetFont)
+    }
+
+    private func nodes(_ view: DockInstrumentView) -> [String: NSAccessibilityElement] {
+        let all = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+        return Dictionary(uniqueKeysWithValues: all.map { ($0.accessibilityIdentifier() ?? "", $0) })
+    }
+
+    private func rendered(_ view: DockInstrumentView) throws -> NSBitmapImageRep { try Self.rendered(view) }
+    private static func rendered(_ view: DockInstrumentView, scale: CGFloat = 1) throws -> NSBitmapImageRep {
+        let context = try XCTUnwrap(CGContext(data: nil, width: Int(view.bounds.width * scale), height: Int(view.bounds.height * scale),
+            bitsPerComponent: 8, bytesPerRow: 0, space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.translateBy(x: 0, y: view.bounds.height * scale)
+        context.scaleBy(x: scale, y: -scale)
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        view.draw(view.bounds)
+        return NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
+    }
+
+    /// New numbers, another language, the lamp and the hover reuse the shell; only its geometry or finish draws a new one.
+    func testTheShellIsDrawnAgainOnlyForAnotherGeometryOrFinish() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("No Metal device") }
+        let (normal, now) = try Self.widget("normal"), used = try Self.widget("old").0
+        let view = DockInstrumentView(frame: .zero)
+        defer { view.dispose() }
+        func shell() throws -> NSImage {
+            _ = try rendered(view)
+            return try XCTUnwrap(view.tePlateForChecks, "the shell is rendered")
+        }
+        try apply(normal, to: view, now: now)
+        let first = try shell()
+        let changed = try editedTEWidget(normal) { rows in rows[0]["value"] = ["en": "12", "zh": "12"] }
+        for chinese in [true, false] {
+            try apply(changed, to: view, now: now, chinese: chinese, deckOpen: chinese, unread: !chinese,
+                      hovered: normal.rows[0].memberId)
+            XCTAssertTrue(try shell() === first, "the screens and the lamp never draw the shell again")
+        }
+        try apply(normal, to: view, now: now, dark: false)
+        let silver = try shell()
+        XCTAssertFalse(silver === first, "another finish")
+        try apply(used, to: view, now: now, dark: false)
+        let shorter = try shell()
+        XCTAssertFalse(shorter === silver, "another number of tiles")
+        try apply(used, to: view, now: now, dark: false, horizontal: true)
+        XCTAssertFalse(try shell() === shorter, "another direction")
+    }
+
+    /// The one orange line and the lit cell of #2645 belong to the widget, whoever draws the tile.
+    func testTheOrangeLineAndTheLitCellStayWithTheWidget() throws {
+        let (surface, now) = try Self.widget("normal")
+        let view = DockInstrumentView(frame: .zero), id = surface.rows[1].memberId
+        defer { view.dispose() }
+        try apply(surface, to: view, now: now)
+        XCTAssertEqual(view.teTilesForChecks.count, surface.rows.count)
+        let tile = try XCTUnwrap(view.interactionAnchor(id))
+        func pixel(_ x: CGFloat, _ y: CGFloat) throws -> [Int] {
+            var samples = [Int](repeating: 0, count: 4)
+            try rendered(view).getPixel(&samples, atX: Int(tile.minX + x), y: Int(tile.minY + y))
+            return samples
+        }
+        let still = try pixel(4, 40)
+        XCTAssertLessThan(try pixel(1, 28)[0], 90)
+        view.setTEWidgetPointed(id)
+        XCTAssertGreaterThan(try pixel(4, 40)[0], still[0] + 10)
+        view.setTEWidgetPointed(nil)
+        view.setTEWidgetDeck(showing: true, subscriptionID: id)
+        let line = try pixel(1, 28)
+        XCTAssertGreaterThan(line[0], 200)
+        XCTAssertLessThan(line[2], 120)
+    }
+
+    /// Every slot does the same for the pointer and for VoiceOver, and VoiceOver reads the engine's sentence.
+    func testEverySlotAnswersThePointerAndVoiceOver() throws {
+        let (surface, now) = try Self.widget("nine")
+        for (side, chinese, shows) in [(48, true, true), (48, false, false), (56, true, true), (56, false, true), (64, true, false),
+                                       (64, false, true)] as [(CGFloat, Bool, Bool)] {
+            let view = DockInstrumentView(frame: .zero)
+            defer { view.dispose() }
+            var actions: [DockInstrumentAction] = [], deck: [CGRect] = []
+            view.onAction = { actions.append($0) }
+            view.teRestRequested = { deck.append($0); return true }
+            try apply(surface, to: view, now: now, side: side, chinese: chinese, showsPercentages: shows)
+            let tiles = TEWidgetLayout(side: side, count: 8).tiles, nodes = nodes(view)
+            XCTAssertEqual(tiles.count, surface.rows.count)
+            for (row, tile) in zip(surface.rows, tiles) {
+                let rest = row.kind == .rest, key = rest ? "dock.overflow" : "dock.subscription." + row.memberId
+                let node = try XCTUnwrap(nodes[key], key), said = shows ? row.spoken : row.spokenPlain ?? row.spoken
+                XCTAssertEqual(node.accessibilityLabel(), chinese ? said.zh : said.en)
+                XCTAssertNil(node.accessibilityValue(), "the sentence has the number")
+                XCTAssertEqual(node.accessibilityRole(), .button)
+                actions = []
+                deck = []
+                XCTAssertTrue(view.performPointerPress(atLocal: CGPoint(x: tile.midX, y: tile.midY)), key)
+                XCTAssertTrue(node.accessibilityPerformPress(), key)
+                XCTAssertEqual(actions, rest ? [] : [.subscription(row.memberId), .subscription(row.memberId)])
+                XCTAssertEqual(deck, rest ? [tile, tile] : [])
+            }
+        }
+    }
+
+    func testTheAddSlotAnswersThePointerAndVoiceOver() throws {
+        let (surface, now) = try Self.widget("empty")
+        let row = try XCTUnwrap(surface.rows.first)
+        for side in Self.sides {
+            for chinese in [true, false] {
+                let view = DockInstrumentView(frame: .zero)
+                defer { view.dispose() }
+                var added = 0
+                view.onEmptyAction = { added += 1; return true }
+                try apply(surface, to: view, now: now, side: side, chinese: chinese)
+                let node = try XCTUnwrap(nodes(view)["dock.empty"]), tile = try XCTUnwrap(TEWidgetLayout(side: side, count: 1).tiles.first)
+                XCTAssertEqual(node.accessibilityLabel(), chinese ? row.spoken.zh : row.spoken.en)
+                XCTAssertTrue(view.performPointerPress(atLocal: CGPoint(x: tile.midX, y: tile.midY)))
+                XCTAssertTrue(node.accessibilityPerformPress())
+                XCTAssertEqual(added, 2)
+            }
+        }
+    }
+
+    /// The tiles, their order and their words come from the engine alone: readings that say something else change nothing,
+    /// and a tile stands without a reading of its own.
+    func testTheReadingsNeverDecideATile() throws {
+        let (surface, now) = try Self.widget("nine")
+        for rows in [[], Array(try Self.readings(surface, now: now).reversed())] {
+            let view = DockInstrumentView(frame: .zero)
+            defer { view.dispose() }
+            let tiles = face(surface).tiles
+            try view.applyTEWidget(tiles, rows: rows, layout: TEWidgetLayout(side: 56, count: 8), dark: true, locale: "en", topMark: nil,
+                                   now: now, deckOpen: false, font: StaticDockPreviewHost.teWidgetFont)
+            XCTAssertEqual(view.teTilesForChecks, tiles.facts)
+            for (row, tile) in zip(surface.rows, TEWidgetLayout(side: 56, count: 8).tiles) where row.kind == .subscription {
+                XCTAssertEqual(view.interactionAnchor(row.memberId), tile, row.name.en)
+            }
+        }
+    }
+
+    // MARK: In the app
+
+    @MainActor private final class Desk {
+        var pointer = CGPoint(x: 700, y: 400)
+        func read() -> DockEdgeEnvironment {
+            var value = normalEntryTestEnvironment()
+            value.pointer = pointer
+            return value
+        }
+    }
+
+    private func nineAccounts() throws -> (WireRowsSnapshot, [String]) {
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<6 { root.deleteLastPathComponent() }
+        let data = try Data(contentsOf: root.appendingPathComponent("schema/app-cli/captures/WireRowsSnapshot.json"))
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        var projection = try XCTUnwrap(json["projection"] as? [String: Any])
+        var row = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
+        let account = try XCTUnwrap((row["accounts"] as? [[String: Any]])?.first)
+        let ids = (0..<9).map { String(format: "%016x", $0 + 1) }
+        row["surfaces"] = ["dock", "menu"]
+        row["expiresAt"] = "2099-01-01T00:00:00Z"
+        row["accounts"] = ids.map { id in account.merging(["subscriptionRef": id]) { _, new in new } }
+        projection["rows"] = [row]
+        json["projection"] = projection
+        return (try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: json)), ids)
+    }
+
+    /// "+N" opens the Deck with every subscription (#2624), pressed or with VoiceOver, through the real host with its card
+    /// controller. Without `teRestRequested` the press only opened the list of the hidden subscriptions.
+    func testTheRestTileOpensTheDeck() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("tile-face-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        _ = try await settings.update { $0.size = .medium; $0.showDock = true; $0.dockEdge = .right }
+        let (rows, ids) = try nineAccounts()
+        // `widget-overflow` of the state table: seven tiles and one "+N", as the engine sends them.
+        let scene = try Self.fixture().scenes
+        let nine = try XCTUnwrap(scene.first { $0.name == "nine" }).surfaces
+        let widget = try editedTEWidget(nine.widget) { rows in
+            let template = rows[0], rest = try XCTUnwrap(rows.last)
+            rows = ids.prefix(7).map { id in template.merging(["memberId": id]) { _, new in new } } + [rest]
+        }
+        let finished = try WireSurfaces(glance: nine.glance, widget: widget), desk = Desk()
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
+            applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true), settingsStore: settings,
+            createsNativePanels: false, dockEnvironment: { desk.read() },
+            makeClient: { _, store in WP15Engine(store: store, rows: rows, finished: finished) }, activateSettings: {})
+        addTeardownBlock { @MainActor in app.composition.dock.close(); await app.composition.stop() }
+        await app.prepare()
+        let dock = app.composition.dock, view = dock.dockView
+        dock.cockpitEntryEnabled = true
+        var requested: [String?] = []
+        dock.teWidgetEntryRequested = { id, _ in requested.append(id); return true }
+        app.allowDockPresentation()
+        await app.composition.start()
+        func until(_ message: String, _ condition: () -> Bool) async throws {
+            let end = ContinuousClock.now + .seconds(10)
+            while !condition(), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertTrue(condition(), message)
+        }
+        let spoken = widget.rows.map(\.spoken.en)
+        try await until("the engine's rows are on the widget") { view.teTilesForChecks.map(\.spoken) == spoken }
+        XCTAssertEqual(view.presentedReadingsForChecks.count, 7)
+
+        let tile = try XCTUnwrap(TEWidgetLayout(side: 56, count: 8).tiles.last)
+        let local = CGPoint(x: tile.midX, y: tile.midY)
+        let frame = try XCTUnwrap(dock.edgePresentation?.placement).frame
+        let global = CGPoint(x: frame.minX + local.x, y: frame.maxY - local.y)
+        desk.pointer = global
+        try await until("the widget takes a press") { view.permitsAction?(.overflow, .pointer) == true }
+        XCTAssertTrue(view.performPointerDown(atLocal: local, global: global))
+        view.performPointerUp(atLocal: local, global: global)
+        XCTAssertEqual(requested, [nil], "the pointer opens the Deck with every subscription")
+
+        let node = try XCTUnwrap(nodes(view)["dock.overflow"])
+        XCTAssertEqual(node.accessibilityLabel(), try XCTUnwrap(widget.rows.last).spoken.en)
+        XCTAssertTrue(node.accessibilityPerformPress())
+        XCTAssertEqual(requested, [nil, nil], "and so does VoiceOver")
+        XCTAssertTrue(dock.interactionControllerForChecks?.presentation?.overflowIDs.isEmpty ?? true, "no list opens beside it")
+
+        // With percentages hidden the same tiles stay, without their numbers.
+        _ = try await app.settingsHost.application.editor.commit(SettingsB20Edit.showPercentages(false))
+        try await until("the numbers leave") { view.teTilesForChecks.first?.spoken == widget.rows[0].spokenPlain?.en }
+        XCTAssertEqual(view.teTilesForChecks.count, widget.rows.count)
+        let words = try XCTUnwrap(view.teTileWordsForChecks(ids[0]))
+        XCTAssertFalse(words.contains { $0.contains("%") }, "\(words)")
+        XCTAssertTrue(words.contains(widget.rows[0].label.en), "\(words)")
+    }
+
+    /// The path through the app for the scene "unreadable": both rows are stale with a kept reading. Only the sign-in that
+    /// expired asks the user.
+    func testAKeptReadingReachesTheWidgetThroughTheApp() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent("tile-kept-" + UUID().uuidString)
+            addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+            let (app, view) = try await Self.launched("unreadable", root: root, size: .medium, appearance: .day, language: language)
+            var failure: Error?
+            let strings = view.teStringsPaintedForChecks { do { _ = try Self.rendered(view) } catch { failure = error } }
+            if let failure { throw failure }
+            for id in ["0000000000000002", "0000000000000001"] {
+                let left = try XCTUnwrap(view.presentedReadingsForChecks[id]?.remainingPercent, id)
+                XCTAssertTrue(strings.contains("\(Int(left.rounded()))%"), "\(id): \(strings)")
+            }
+            XCTAssertEqual(strings.filter { $0 == "?" }.count, 1, "\(strings)")
+            XCTAssertEqual(strings.filter { $0 == (language == .english ? "old" : "旧") }.count, 2, "\(strings)")
+            XCTAssertFalse(strings.contains(language == .english ? "No data" : "读不到"), "\(strings)")
+            // `strip-failed`: the collapsed strip marks the same one tile.
+            XCTAssertEqual(view.teStripMarks().map(\.kind), [.unreadable])
+            app.composition.dock.close()
+            await app.composition.stop()
+        }
+    }
+
+    // MARK: The pictures
+
+    /// Every state that an engine scene holds. `counted_used` has a running lamp, in `causes` a failed read left nothing
+    /// and the user must act, and `kept_used` holds kept readings that count what is used, one with "?". The names are the scenes' own (schema/app-cli/surfaces/scenes.json).
+    private static let captureScenes = ["normal", "used_up", "used_up_unknown", "paid_use", "unreadable", "old", "months", "twins",
+                                        "eight", "nine", "empty", "peak", "counted_used", "peak_third", "spent_today", "all_hidden",
+                                        "loading", "causes", "kept_used"]
+
+    /// The pictures of the design capture scenario `widget-medium-face` (desktop/native/tools/ci/design-capture-registry.json),
+    /// at the three sizes. The app gets one scene's readings and its finished rows through its normal entry.
+    static func drawCaptureScenes(into folder: URL) async throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for name in captureScenes {
+            for (sizeName, size) in [("small", SettingsSize.small), ("medium", .medium), ("large", .large)] {
+                for (finish, appearance) in [("silver", SettingsTheme.day), ("black", .night)] {
+                    for (locale, language) in [("en", SettingsLanguage.english), ("zh", .chinese)] {
+                        let bitmap = try await captured(name, size: size, appearance: appearance, language: language)
+                        let file = "widget-\(sizeName)-\(name.replacingOccurrences(of: "_", with: "-"))-\(finish)-\(locale).png"
+                        try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent(file))
+                    }
+                }
+            }
+        }
+    }
+
+    /// The app with one scene's readings and its finished rows, once the widget draws them.
+    private static func launched(_ name: String, root: URL, size: SettingsSize, appearance: SettingsTheme,
+                                 language: SettingsLanguage) async throws
+        -> (EngineDockMenuApplication, DockInstrumentView) {
+        let (rows, finished) = try live(name), shown = finished.widget.rows.filter { $0.kind == .subscription }.map(\.memberId)
+        let hidden = rows.projection.rows.flatMap(\.accounts).compactMap(\.subscriptionRef).filter { !shown.contains($0) }
+        let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        _ = try await settings.update { p in
+            p.showDock = true; p.dockEdge = .right; p.size = size; p.language = language
+            p.te.appearance = appearance; p.showPercentages = true
+            if ["counted_used", "kept_used"].contains(name) { p.percentageMode = .used }
+            // The engine's own order, so the tiles stand as in the scene and the same ones are behind "+N".
+            p.subscriptions = DockSubscriptionPreferences(order: shown + hidden)
+            for _ in 0..<16 { p.onboarding.next() }
+        }
+        let desk = Desk()
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
+            applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true), settingsStore: settings,
+            createsNativePanels: false, dockEnvironment: { desk.read() },
+            makeClient: { _, store in WP15Engine(store: store, rows: rows, finished: finished) }, activateSettings: {})
+        // The engine's own rows and nothing else, also where it states no subscription.
+        app.composition.dock.teStatedRowsForChecks = nil
+        await app.prepare()
+        app.allowDockPresentation()
+        await app.composition.start()
+        let view = app.composition.dock.dockView, end = ContinuousClock.now + .seconds(10)
+        let spoken = finished.widget.rows.map { language == .chinese ? $0.spoken.zh : $0.spoken.en }
+        func ready() -> Bool { view.teTilesForChecks.map(\.spoken) == spoken }
+        while !ready(), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(ready(), "\(name): the engine's rows never reached the widget")
+        return (app, view)
+    }
+
+    private static func captured(_ name: String, size: SettingsSize, appearance: SettingsTheme, language: SettingsLanguage) async throws -> NSBitmapImageRep {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("tile-capture-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (app, view) = try await launched(name, root: root, size: size, appearance: appearance, language: language)
+        let drawn = Result { try rendered(view, scale: 2) }
+        app.composition.dock.close()
+        await app.composition.stop()
+        return try drawn.get()
+    }
+
+    /// One scene's readings and finished rows, moved in time so that the scene's instant is now.
+    private static func live(_ name: String) throws -> (WireRowsSnapshot, WireSurfaces) {
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<6 { root.deleteLastPathComponent() }
+        func object(_ path: String) throws -> [String: Any] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent(path))) as? [String: Any])
+        }
+        let whole = ISO8601DateFormatter(), fraction = ISO8601DateFormatter()
+        fraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let all = try object("schema/app-cli/surfaces/scenes.json")
+        let then = try XCTUnwrap((all["now"] as? String).flatMap { whole.date(from: $0) })
+        let seconds = floor(Date().timeIntervalSince(then))
+        func moved(_ value: Any) -> Any {
+            if let list = value as? [Any] { return list.map(moved) }
+            if let object = value as? [String: Any] { return object.mapValues(moved) }
+            guard let text = value as? String else { return value }
+            for format in [whole, fraction] {
+                if let date = format.date(from: text) { return format.string(from: date.addingTimeInterval(seconds)) }
+            }
+            return value
+        }
+        let scenes = try XCTUnwrap(all["scenes"] as? [[String: Any]])
+        let scene = try XCTUnwrap(moved(try XCTUnwrap(scenes.first { $0["name"] as? String == name }, name)) as? [String: Any])
+        var snapshot = try object("schema/app-cli/captures/WireRowsSnapshot.json")
+        var projection = try XCTUnwrap(snapshot["projection"] as? [String: Any])
+        let read = try XCTUnwrap(scene["projection"] as? [String: Any])
+        for key in ["rows", "rowsSummary"] { projection[key] = read[key] }
+        for key in ["resetEvents", "forecasts"] { projection[key] = [Any]() }
+        snapshot["projection"] = projection
+        return (try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: snapshot)),
+                try WireDecoder.decode(WireSurfaces.self, from: JSONSerialization.data(withJSONObject: try XCTUnwrap(scene["surfaces"]))))
+    }
+}
+
+/// The capture harness on `main` still names this class as it was called with one size (#2971).
+typealias TEWidgetMediumFaceTests = TEWidgetTileFaceTests

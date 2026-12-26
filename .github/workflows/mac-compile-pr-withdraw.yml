@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: MIT
+# #3032 (comments of 2026-12-24 14:06 and 14:08 UTC): a pull request that is back in draft, or closed without merge, takes
+# its Mac runs that have not started out of the lanes. actions: write is approved for this one job; it runs no
+# repository code. Merge groups and runs on main are not runs of "mac pr" and stay untouched.
+name: mac pr withdraw
+on:
+  pull_request:
+    types: [converted_to_draft, closed]
+permissions: {}
+# A newer event reads the newer state, so it replaces the one before.
+concurrency:
+  group: mac-pr-withdraw-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  cancel:
+    if: ${{ github.repository == 'modelplan/modelplan' && github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.merged }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          AT: ${{ github.event.pull_request.updated_at }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          # The present state decides, read again directly before each cancel: only an open draft without the label
+          # "pictures", or a pull request closed and not merged. Ready again keeps its runs.
+          # A read that fails ends the step red: each answer is assigned first, so that set -e sees the failed read.
+          read_due() { gh api "$repo/pulls/$PR" --jq '(.state == "open" and .draft and ([.labels[].name] | index("pictures") | not)) or (.state == "closed" and (.merged | not))'; }
+          due=$(read_due)
+          [ "$due" = true ] || exit 0
+          # Only this pull request's runs of this head that are older than the event.
+          ids=$(gh api "$repo/actions/workflows/mac-compile-pr.yml/runs?head_sha=$SHA&per_page=100" --jq ".workflow_runs[]
+              | select(.status != \"completed\" and .created_at < \"$AT\" and (.display_title | startswith(\"mac pr #$PR @\"))) | .id")
+          for id in $ids; do
+            started=$(gh api "$repo/actions/runs/$id/jobs" --jq '[.jobs[] | select(.name == "mac / build" and (.status == "in_progress" or .status == "completed"))] | length')
+            [ "$started" = 0 ] || continue
+            due=$(read_due)
+            [ "$due" = true ] || exit 0
+            gh api -X POST "$repo/actions/runs/$id/cancel" >/dev/null || echo "::warning::run $id was not cancelled"
+          done

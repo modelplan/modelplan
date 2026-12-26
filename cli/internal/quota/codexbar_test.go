@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
 )
 
 var cbNow = time.Date(2026, 10, 16, 10, 0, 0, 0, time.UTC)
@@ -52,6 +54,7 @@ func cbPaths(t *testing.T, providers ...string) Paths {
 
 func TestCodexBarReadsEnabledProvidersWithoutIdentities(t *testing.T) {
 	isolateHome(t)
+	standaloneKiroCLI(t)
 	p := cbPaths(t, "zai", "cursor", "opencodego", "copilot", "kiro")
 	bin, log := fakeCodexBar(t)
 	if !CodexBarDue(p, cbNow) {
@@ -276,6 +279,7 @@ func TestLiveCodexBarContract(t *testing.T) {
 	// CodexBar resolves its config from the user database, not $HOME; keep it away from the real one.
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
+	standaloneKiroCLI(t)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(tmp, ".config"))
 	t.Setenv("CODEXBAR_CONFIG", filepath.Join(tmp, "codexbar.json"))
 	for _, prov := range knownProviders(keys(CodexBarProviders)) {
@@ -318,5 +322,32 @@ func TestPinnedCodexBarIsFetchedEvenWithAUserCopy(t *testing.T) {
 	t.Setenv("MODELPLAN_CODEXBAR", user)
 	if CodexBarFetchDue(cache, time.Now().Add(time.Hour)) {
 		t.Fatal("an explicit MODELPLAN_CODEXBAR is the user's choice: nothing to fetch")
+	}
+}
+
+func TestCodexBarConsentWithdrawnBeforeReply(t *testing.T) {
+	isolateHome(t)
+	if _, err := consent.EnsureStore(consent.Path()); err != nil {
+		t.Fatal(err)
+	}
+	p := cbPaths(t, "zai")
+	bin, _ := fakeCodexBar(t)
+	script, err := os.ReadFile(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Withdraw the isolated consent store after dispatch, before the helper returns its answer.
+	script = bytes.Replace(script, []byte(`cat "$f"`), []byte(`rm "`+consent.Path()+`" && cat "$f"`), 1)
+	if err := os.WriteFile(bin, script, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := RefreshCodexBar(context.Background(), p, bin, cbNow); err == nil {
+		t.Fatal("expected withdrawal to stop publication")
+	}
+	if _, err := os.Stat(consent.Path()); !os.IsNotExist(err) {
+		t.Fatal("helper did not withdraw consent")
+	}
+	if _, err := os.Stat(subscriptionsPath(p.Cache)); !os.IsNotExist(err) {
+		t.Fatal("withdrawn helper reply left a lasting reference")
 	}
 }

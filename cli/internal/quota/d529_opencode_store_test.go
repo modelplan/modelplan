@@ -432,7 +432,7 @@ func TestD529WithdrawalStopsTheKeyReadAndTheDispatch(t *testing.T) {
 		previous := readOpenCodeGoStoredKey
 		readOpenCodeGoStoredKey = func() string { read = true; return previous() }
 		t.Cleanup(func() { readOpenCodeGoStoredKey = previous })
-		e, key := fetchOpenCodeGoFromStore(context.Background(), nativeClient, admitted.Fence(), "global", time.Now())
+		e, key := fetchOpenCodeGoFromStore(context.Background(), nativeClient, admitted.Fence(), "global", time.Now(), nil)
 		if read || key != "" || e.ErrorCode != "consent_required" || len(ks.seen()) != 0 {
 			t.Fatalf("read=%v key set=%v code=%q requests=%d", read, key != "", e.ErrorCode, len(ks.seen()))
 		}
@@ -468,7 +468,7 @@ func TestD529WithdrawalStopsTheKeyReadAndTheDispatch(t *testing.T) {
 		admitted, _ := consent.Current()
 		// Both checks around the key read pass; the withdrawal lands just before the transport's own check.
 		ctx := readers.WithLiveAdmission(context.Background(), func() bool { d529Grant(t, false); return true })
-		e, _ := fetchOpenCodeGoFromStore(ctx, nativeClient, admitted.Fence(), "global", time.Now())
+		e, _ := fetchOpenCodeGoFromStore(ctx, nativeClient, admitted.Fence(), "global", time.Now(), nil)
 		if got := ks.seen(); len(got) != 0 || e.Status == "ok" {
 			t.Fatalf("dispatched after withdrawal: status=%q requests=%d", e.Status, len(got))
 		}

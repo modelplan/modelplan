@@ -23,26 +23,10 @@ func (b *builder) inRange(at *time.Time) bool {
 
 // lane is one subscription on the time strip. It reads the same run-out and return as the row and the sentence.
 func (b *builder) lane(m member) *wire.SurfaceLane {
-	if m.tool != toolNone {
+	if !m.hasQuota() {
 		return nil
 	}
-	out := &wire.SurfaceLane{Bands: []wire.SurfaceBand{}, Resets: []time.Time{}}
-	usable := true
-	for _, o := range b.outages(m) {
-		if o.from != nil {
-			if !b.inRange(o.from) {
-				break
-			}
-			out.Bands = append(out.Bands, wire.SurfaceBand{Usable: true, Until: o.from})
-		}
-		usable = false
-		if !b.inRange(o.until) {
-			break
-		}
-		out.Bands = append(out.Bands, wire.SurfaceBand{Usable: false, Until: o.until})
-		usable = true
-	}
-	out.Bands = append(out.Bands, wire.SurfaceBand{Usable: usable})
+	out := b.bands(m, b.outages(m))
 	for _, w := range m.account.Windows {
 		shown := slices.ContainsFunc(m.Windows, func(d rows.QuotaWindowDisplay) bool { return d.ID == w.ID })
 		long := w.DurationSeconds != nil && *w.DurationSeconds > 86_400
@@ -54,9 +38,209 @@ func (b *builder) lane(m member) *wire.SurfaceLane {
 	return out
 }
 
+// peaks are the hatched parts of a lane: the official peak hours cut to the time the subscription can be used. An old
+// reading does not say when that is and keeps them whole. On thirty days they are too narrow to read.
+func (b *builder) peaks(m member, bands []wire.SurfaceBand) []wire.SurfacePeak {
+	out := []wire.SurfacePeak{}
+	if b.monthly {
+		return nil
+	}
+	usable := []outage{}
+	if m.old() {
+		usable = append(usable, outage{})
+	}
+	var start *time.Time
+	for _, band := range bands {
+		if band.Usable && !m.old() {
+			usable = append(usable, outage{from: start, until: band.Until})
+		}
+		start = band.Until
+	}
+	for _, p := range b.peaksOf(m) {
+		for _, span := range usable {
+			from, until := p.StartsAt, p.EndsAt
+			if span.from != nil && span.from.After(from) {
+				from = *span.from
+			}
+			if span.until != nil && (until == nil || span.until.Before(*until)) {
+				until = span.until
+			}
+			if len(out) == 32 || until != nil && !until.After(from) {
+				continue
+			}
+			next := wire.SurfacePeak{From: from.UTC(), Tentative: p.Status != "confirmed"}
+			if until != nil {
+				at := until.UTC()
+				next.Until = &at
+			}
+			out = append(out, next)
+		}
+	}
+	return out
+}
+
+// peaksOf are the subscription's published peak windows that touch the range of the strip, in order.
+func (b *builder) peaksOf(m member) []wire.CockpitPeak {
+	out := []wire.CockpitPeak{}
+	for _, p := range b.in.Peaks {
+		if p.RowID != m.row.ID || p.EndsAt != nil && !p.EndsAt.After(b.in.Now) {
+			continue
+		}
+		if p.StartsAt.After(b.in.Now) && !b.inRange(&p.StartsAt) {
+			continue
+		}
+		out = append(out, p)
+	}
+	slices.SortStableFunc(out, func(x, y wire.CockpitPeak) int { return x.StartsAt.Compare(y.StartsAt) })
+	return out
+}
+
+// rulesMissing: the plan has published peak hours, and none could be read. As on the Deck.
+func (b *builder) rulesMissing(m member) bool {
+	return m.row.ID == "zai" && m.hasQuota() && !b.monthly && !slices.ContainsFunc(b.in.Peaks, func(p wire.CockpitPeak) bool { return p.RowID == m.row.ID })
+}
+
+var peakUnavailable = text("读不到高峰规则", "Peak rules unavailable")
+
+// peakLegend is the line under the lanes of the one subscription: when its peak hours are, or that they cannot be read.
+func (b *builder) peakLegend(m member, lanes []wire.SurfaceStripLane) *rows.Text {
+	if b.rulesMissing(m) {
+		return &peakUnavailable
+	}
+	if !slices.ContainsFunc(lanes, func(l wire.SurfaceStripLane) bool { return len(l.Lane.Peaks) > 0 }) {
+		return nil
+	}
+	peaks, hours, tentative := b.peaksOf(m), []rows.Text{}, 0
+	for _, p := range peaks {
+		if said := b.peakHours(p); !slices.Contains(hours, said) {
+			hours = append(hours, said)
+		}
+		if p.Status != "confirmed" {
+			tentative++
+		}
+	}
+	said := joinTexts(hours, "、", ", ")
+	if len(hours) > 2 {
+		said = text("各段时间不同", "hours differ")
+	} else if b.everyWeekday(m) {
+		said = plus(text("工作日 ", "weekdays "), said)
+	}
+	tail := rows.Text{}
+	switch tentative {
+	case 0:
+	case len(peaks):
+		tail = text("（暂定）", " (tentative)")
+	default:
+		tail = text("（部分暂定）", " (some tentative)")
+	}
+	line := plus(wordf("斜线 = 高峰 %s", "Hatching = peak, %s", said), tail)
+	return &line
+}
+
+// peakHours are the clock times of one peak: 10–18, or 10:30–18:00. One of a day or longer names its start.
+func (b *builder) peakHours(p wire.CockpitPeak) rows.Text {
+	if p.EndsAt == nil || p.EndsAt.Sub(p.StartsAt) >= 24*time.Hour {
+		return wordf("%s 起", "from %s", b.when(p.StartsAt, false))
+	}
+	from, until, layout := p.StartsAt.In(b.in.Zone), p.EndsAt.In(b.in.Zone), "15:04"
+	if from.Minute() == 0 && until.Minute() == 0 {
+		layout = "15"
+	}
+	return same(from.Format(layout) + "–" + until.Format(layout))
+}
+
+// everyWeekday: in the days ahead each Monday to Friday has the same peaks and the weekend has none. Today counts only
+// while a peak of it is known.
+func (b *builder) everyWeekday(m member) bool {
+	days := map[string]int{}
+	for _, p := range b.in.Peaks {
+		if local := p.StartsAt.In(b.in.Zone); p.RowID == m.row.ID {
+			if local.Weekday() == time.Saturday || local.Weekday() == time.Sunday {
+				return false
+			}
+			days[local.Format(time.DateOnly)]++
+		}
+	}
+	y, month, d := b.in.Now.In(b.in.Zone).Date()
+	count := 0
+	for i := 1; i < 7; i++ {
+		day := time.Date(y, month, d+i, 12, 0, 0, 0, b.in.Zone)
+		if day.Weekday() == time.Saturday || day.Weekday() == time.Sunday {
+			continue
+		}
+		n := days[day.Format(time.DateOnly)]
+		if n == 0 || count != 0 && n != count {
+			return false
+		}
+		count = n
+	}
+	return true
+}
+
+// hasQuota: a subscription with a quota window. A prepaid balance, ZCode's count of MCP calls alone and a tool that was
+// never read have none, and no lane.
+func (m member) hasQuota() bool {
+	return !m.reading && !m.api() && slices.ContainsFunc(m.account.Windows, func(w rows.Window) bool { return !mcpCount(w) })
+}
+
+// bands draws the outages from now to the end of the strip, with the announced resets of the subscription. A segment
+// says when it ends, and the last one when the quota is back past the strip; an old reading says no time.
+func (b *builder) bands(m member, outages []outage) *wire.SurfaceLane {
+	out := &wire.SurfaceLane{Bands: []wire.SurfaceBand{}, Resets: []time.Time{}}
+	timed := func(band wire.SurfaceBand, at time.Time, forecast bool) wire.SurfaceBand {
+		if !m.old() {
+			band.Time, band.TimeShort = b.laneTime(at, forecast)
+		}
+		return band
+	}
+	usable := true
+	var beyond *time.Time
+	for _, o := range outages {
+		if o.from != nil {
+			if !b.inRange(o.from) {
+				break
+			}
+			// A usable segment ends at a projected run-out.
+			out.Bands = append(out.Bands, timed(wire.SurfaceBand{Usable: true, Until: o.from}, *o.from, true))
+		}
+		usable = false
+		if !b.inRange(o.until) {
+			beyond = o.until
+			break
+		}
+		out.Bands = append(out.Bands, timed(wire.SurfaceBand{Usable: false, Until: o.until}, *o.until, false))
+		usable = true
+	}
+	last := wire.SurfaceBand{Usable: usable}
+	if beyond != nil && beyond.After(b.in.Now) {
+		last = timed(last, *beyond, false)
+	}
+	out.Bands = append(out.Bands, last)
+	for _, a := range b.announcements(m) {
+		out.Announced = append(out.Announced, a.at.UTC())
+	}
+	out.Peaks = b.peaks(m, out.Bands)
+	return out
+}
+
+// laneTime is the end of a segment: the time as the sentence writes it, and shorter the date alone where there is one. A
+// clock never stands without its weekday: on the strip it would read as today. A forecast is rounded down to the quarter
+// hour (D759).
+func (b *builder) laneTime(at time.Time, forecast bool) (full, short *rows.Text) {
+	if forecast {
+		at = at.Truncate(15 * time.Minute)
+	}
+	whole, local := b.when(at, false), at.In(b.in.Zone)
+	brief := whole
+	if days := -b.daysSince(at); days != 0 && (b.monthly || days > 6) {
+		brief = text(local.Format("1月2日"), local.Format("Jan 2"))
+	}
+	return &whole, &brief
+}
+
 // outages are the times in which the subscription cannot be used, in order and apart from each other: now until the
-// return of what is used up, then each projected run-out until that window's reset. What cannot be read, or waits for
-// consent, is not known to be usable at any time.
+// return of what is used up, then each projected run-out until that window's reset. What cannot be read
+// is not known to be usable at any time.
 func (b *builder) outages(m member) []outage {
 	if !m.ReadingUsable || !m.api() && m.left == nil || m.api() && !m.Available {
 		return []outage{{}}
@@ -101,9 +285,9 @@ func (b *builder) outages(m member) []outage {
 	return apart
 }
 
-// days label the strip: "Now" at its left edge, then each following day at its local noon. Thirty days name their Mondays.
+// days label the strip: "now" at its left edge, then each following day at its local noon. Thirty days name their Mondays.
 func (b *builder) days() []wire.SurfaceDay {
-	out := []wire.SurfaceDay{{Label: text("现在", "Now")}}
+	out := []wire.SurfaceDay{{Label: text("今", "now")}}
 	y, m, d := b.in.Now.In(b.in.Zone).Date()
 	b.wake(time.Date(y, m, d+1, 0, 0, 0, 0, b.in.Zone))
 	for i := 1; i <= int(b.reach()/(24*time.Hour)); i++ {
@@ -117,7 +301,7 @@ func (b *builder) days() []wire.SurfaceDay {
 				out = append(out, wire.SurfaceDay{At: &at, Label: text(noon.Format("1/2"), noon.Format("Jan 2"))})
 				continue
 			}
-			out = append(out, wire.SurfaceDay{At: &at, Label: text([]string{"日", "一", "二", "三", "四", "五", "六"}[name], name.String()[:3])})
+			out = append(out, wire.SurfaceDay{At: &at, Label: text(weekdaysZH[name], name.String()[:3])})
 		}
 	}
 	return out

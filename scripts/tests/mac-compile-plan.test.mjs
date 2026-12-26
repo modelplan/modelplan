@@ -8,6 +8,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { admission, busyReason, guardedBuild, lastSuccesses, manifestsChanged, renewalDue, SEED_SLOTS, SEED_STEP } from "../mac-compile/seed-renew.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
+import { buildPlan } from "../mac-compile/pr.mjs";
 import { HOSTED_NEVER_RUN, forHosted, SPI_FLAG, SPI_PACKAGES,withTestTargets, seedPlan, APP_INTEGRATION_MAX_CLASSES, FILTER_MAX, NEVER_RUN, ownerPackage, plan, testClasses, toTsv } from "../mac-compile/plan.mjs";
 
 const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
@@ -76,6 +77,55 @@ const aiFiles = {
   [`${AI}/Tests/BBBTests.swift`]: "final class BBBTests: XCTestCase {}",
 };
 const aiRead = (f) => aiFiles[f];
+
+function planSingleChange(name) {
+  const file = `${AI}/Tests/ModelPlanAppIntegrationTests/${name}.swift`;
+  const source = readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+  const inputs = { ...aiFiles, [file]: source };
+  const rows = plan([file], Object.keys(inputs), (f) => inputs[f]);
+  return [rows[0], forHosted(rows)[0]];
+}
+
+test("#3386: changing only SettingsWindowCaptureTests builds tests in both pools", () => {
+  for (const row of planSingleChange("SettingsWindowCaptureTests")) {
+    assert.deepEqual([row.mode, row.filter], ["build-tests", ""]);
+  }
+});
+
+test("#3386: G1SettingsJourneys keeps its ordinary tests after the nested Acknowledgments class", () => {
+  for (const row of planSingleChange("G1SettingsJourneys")) {
+    assert.deepEqual([row.mode, row.filter], ["filter", "G1SettingsJourneys"]);
+  }
+});
+
+test("#3386: ambiguous ownership keeps the class in the filter", () => {
+  const file = `${AI}/Tests/Capture.swift`;
+  const inputs = {
+    [`${AI}/Package.swift`]: "",
+    [file]: "final class Capture: XCTestCase { func testListed() {} }",
+    [`${AI}/Tests/More.swift`]: "extension Capture where Self: Protocol { func testOrdinary() {} }",
+  };
+  const [row] = plan([file], Object.keys(inputs), (f) => inputs[f], {}, undefined, { "Capture/testListed": "opt-in" });
+  assert.deepEqual([row.mode, row.filter], ["filter", "Capture"]);
+});
+
+test("#3386: only classes with at least one case and no ordinary cases leave the filter", () => {
+  const file = `${AI}/Tests/Capture.swift`;
+  const inputs = {
+    ...aiFiles,
+    [file]: [
+      "final class Capture: XCTestCase { func testOne() {} func testTwo() {} }",
+      "final class Mixed: XCTestCase { func testOne() {} }",
+      "final class Empty: XCTestCase {}",
+    ].join("\n"),
+    [`${AI}/Tests/More.swift`]: "extension Mixed { func testOrdinary() {} }",
+  };
+  const skips = { "Capture/testOne": "opt-in", "Capture/testTwo": "opt-in", "Mixed/testOne": "opt-in", "Empty/testOld": "opt-in" };
+  const [row] = plan([file], Object.keys(inputs), (f) => inputs[f], {}, undefined, skips);
+  assert.deepEqual([row.mode, row.filter], ["filter", "Empty|Mixed"]);
+  const [ordinary] = plan([file], Object.keys(inputs), (f) => inputs[f], {}, undefined, {});
+  assert.equal(ordinary.filter, "Capture|Empty|Mixed");
+});
 
 test("AppIntegration broad source change builds tests only", () => {
   const rows = plan([`${AI}/Sources/X/X.swift`], Object.keys(aiFiles), aiRead);
@@ -208,10 +258,10 @@ test("D480: the hosted pool never runs SettingsB5GridTests; the owner pool still
 
 test("D480: the workflow passes --hosted to the plan only when the pool is hosted", () => {
   const yml = readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
-  assert.match(yml, /POOL: \$\{\{ steps\.pick\.outputs\.pool \|\| steps\.pr\.outputs\.pool \}\}/);
-  assert.match(yml, /hosted=; \[ "\$POOL" != hosted \] \|\| hosted=--hosted/);
-  assert.equal((yml.match(/--hosted/g) ?? []).length, 1, "one place, behind the pool test");
-  assert.doesNotMatch(yml, /plan\.mjs --seed[^\n]*--hosted/);
+  assert.doesNotMatch(yml, /--hosted/, "mac-compile.yml compiles on the compile Macs only");
+  const rows = buildPlan({ changed: [`${N}/ModelPlanSettings/Sources/A.swift`], files: gAll, read: gRead, rocket: {} }).split("\n").map((row) => row.split("\t"));
+  assert.ok(rows.length > 2);
+  assert.ok(rows.every((row) => row[4].split("|").includes("SettingsB5GridTests")), "every row of the pull request job leaves the class out");
 });
 
 // D709 / R11 CI-1: the PR head never decides which of its own tests the required Mac leg omits.
@@ -220,7 +270,8 @@ const planScript = resolve(dirname(fileURLToPath(import.meta.url)), "../mac-comp
 const frozenPath = "desktop/tests/cockpit/rocket-frozen.json";
 const TRUSTED_AI = "desktop/native/ModelPlanAppIntegration";
 
-function planFromRepo(baseFrozen, headFrozen, extraClass) {
+function planFromRepo(baseFrozen, headFrozen, extraClass, baseSkips, headSkips) {
+  const leftOut = "desktop/native/tools/ci/gui-left-out.json";
   const dir = mkdtempSync(join(tmpdir(), "plan-trusted-"));
   try {
     const git = (...a) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" });
@@ -231,18 +282,25 @@ function planFromRepo(baseFrozen, headFrozen, extraClass) {
     put(`${TRUSTED_AI}/Tests/T/SkinNeutralTests.swift`, "final class SkinNeutralTests: XCTestCase {}");
     put(`${TRUSTED_AI}/Tests/T/RocketOnlyTests.swift`, "final class RocketOnlyTests: XCTestCase {}");
     if (extraClass) put(`${TRUSTED_AI}/Tests/T/${extraClass}.swift`, `final class ${extraClass}: XCTestCase {}`);
+    if (baseSkips) put(leftOut, JSON.stringify({ skips: baseSkips }));
     put(frozenPath, JSON.stringify(baseFrozen));
     git("add", "-A"); git("commit", "-qm", "base");
     const base = git("rev-parse", "HEAD").trim();
     put(`${TRUSTED_AI}/Tests/T/SkinNeutralTests.swift`, "final class SkinNeutralTests: XCTestCase { func testX() {} }");
     put(`${TRUSTED_AI}/Tests/T/RocketOnlyTests.swift`, "final class RocketOnlyTests: XCTestCase { func testY() {} }");
     if (extraClass) put(`${TRUSTED_AI}/Tests/T/${extraClass}.swift`, `final class ${extraClass}: XCTestCase { func testZ() {} }`);
+    if (headSkips) put(leftOut, JSON.stringify({ skips: headSkips }));
     put(frozenPath, JSON.stringify(headFrozen));
     git("add", "-A"); git("commit", "-qm", "head");
     const out = execFileSync("node", [planScript, base, git("rev-parse", "HEAD").trim()], { cwd: dir, encoding: "utf8" });
     return out.split("\n").map((l) => l.split("\t")).find((c) => c[0] === TRUSTED_AI);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
+
+test("#3386: the CLI takes opt-in cases from the base even when the head changes the list", () => {
+  const row = planFromRepo({}, {}, undefined, { "RocketOnlyTests/testY": "opt-in" }, { "SkinNeutralTests/testX": "opt-in" });
+  assert.deepEqual(row.slice(2, 4), ["filter", "SkinNeutralTests"]);
+});
 
 test("D709: a class listed only in the PR head's rocket-frozen.json still runs in the required leg", () => {
   const row = planFromRepo({}, { nativeGuiClasses: ["app-integration:SkinNeutralTests"] });
@@ -474,7 +532,7 @@ test("slot renewals keep the priority of PR compiles and the main train; a dispa
 
 test("the workflow's seed matrix, step name and per-slot concurrency match the planner", () => {
   const yml = readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
-  const job = yml.slice(yml.indexOf("\n  seed:\n"), yml.indexOf("\n  compile-hosted:\n"));
+  const job = yml.slice(yml.indexOf("\n  seed:\n"), yml.indexOf("\n  report:\n"));
   assert.ok(job.includes(`slot: [${SEED_SLOTS.join(", ")}]`));
   assert.ok(job.includes(`- name: ${SEED_STEP}\n`));
   assert.ok(job.includes("group: mac-compile-seed-${{ matrix.slot }}"));
@@ -506,7 +564,7 @@ test("#2259: the nightly planner reads who holds each slot, only while per-slot 
   assert.equal(reads("schedule", "on"), true);
   assert.equal(reads("schedule", ""), false);
   assert.equal(reads("workflow_dispatch", "on", true), false, "a dispatched seed renews every slot");
-  assert.equal(reads("workflow_dispatch", "on"), true);
+  assert.equal(reads("workflow_dispatch", "on"), false, "#3032: a hand-started compile names the compile Macs; no pool is picked");
 });
 
 test("a running seed stops for new priority work and keeps its API token out of the build", { timeout: 10_000 }, async (t) => {

@@ -38,7 +38,8 @@ struct CredentialHandover {
 
 extension ProcessEngineClient {
     /// P2-54: the pasted keys ModelPlan keeps in its own Keychain items, one fixed scope each.
-    static let ownKeyScopes = ["zai": "zai.account_usage.api_key", "opencodego": "opencodego.account_usage.api_key"]
+    static let ownKeyScopes = ["zai": "zai.account_usage.api_key", "opencodego": "opencodego.account_usage.api_key",
+                               "deepseek": "deepseek.account_usage.api_key"]
     /// Whether the request names one of those keys under its own scope. The app's vault asks the same question.
     public static func isOwnKey(_ request: WireCredentialRequest) -> Bool { ownKeyScopes[request.provider] == request.scope }
 
@@ -90,7 +91,9 @@ extension ProcessEngineClient {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         let payload = try? encoder.encode(grant)
         for (scope, var intent) in intents where intent.grant.requestId == receipt.data.requestId {
+            // A tool that a partial grant refused was not saved: its Keychain item is not read.
             guard receipt.data.committed, !historical,
+                  !(receipt.data.refused ?? []).contains(where: { scope.hasPrefix($0.tool + ".") }),
                   receipt.data.committedGeneration == receipt.consentGeneration,
                   intent.session == sessionID, intent.payload == payload,
                   intent.grant.expectStoreEpoch == receipt.storeEpoch,

@@ -3,7 +3,7 @@ import AppKit
 
 /// D87 slice 6/7 and D371 (B5): the Subscriptions rows. Every row sits on one column grid (`SettingsGrid`): mark, name and
 /// status line, alias field, display switch, grip, up, down. The status line carries the fix action as a blue word
-/// (D202). Then "Detected, not added yet" with an Add button on the right, then a collapsed "Supported, not installed".
+/// (D202). Then "Detected, not added yet" with an Add button on the right, then a collapsed "Supported, not set up".
 /// It draws a `SubscriptionRowModel` and reports presses to the host; it never grants, revokes or saves anything itself.
 @MainActor final class SubscriptionRowsView: NSStackView {
     struct Handlers {
@@ -16,6 +16,8 @@ import AppKit
         /// b8-owner-38: the row's second choice, the manual key entry (D90), when its fix offers one.
         var addKey: (SubscriptionRow) -> Void = { _ in }
         var add: (String) -> Void = { _ in }
+        /// #3001: stop reading this tool (the host asks first, then refuses its reading permissions).
+        var stopReading: (String) -> Void = { _ in }
         var toggleNotInstalled: () -> Void = {}
         /// b8-owner-56: open or close one row's reading details.
         var toggleDetails: (String) -> Void = { _ in }
@@ -46,6 +48,13 @@ import AppKit
         var keyEntry: (SubscriptionRow) -> NSView? = { _ in nil }
         /// D371: the editable alias field of a verified subscription (the host owns it, so a draft survives a redraw).
         var aliasField: (SubscriptionRow) -> NSView? = { _ in nil }
+        /// The new Settings window's look (#3151). With it each row is two lines in the window's column, and the alias
+        /// is edited in place of the name.
+        var look: (any SettingsHostedLook)? = nil
+        /// A name opened or closed its alias field, so the keyboard order changed.
+        var keyViewsChanged: () -> Void = {}
+        /// #3001: the tool has a reading permission that switching it off would refuse.
+        var mayRead: (String) -> Bool = { _ in false }
     }
     /// macrev2-804-4: the added rows that can be reordered, in display order. The host commits a move against the
     /// order of verified subscriptions only, so up, down and drop distances are counted in this same list.
@@ -70,10 +79,10 @@ import AppKit
                            "键盘：选中一行，⌥↑ / ⌥↓ 移动；也可用 ↑ ↓ 按钮。", language)
     }
 
-    private(set) var buttons: [ConnectionButton] = []
-    private(set) var wrappingLabels: [NSTextField] = []
-    private let configuration: Configuration
-    private var rowViews: [String: NSView] = [:]
+    var buttons: [ConnectionButton] = []
+    var wrappingLabels: [NSTextField] = []
+    let configuration: Configuration
+    var rowViews: [String: NSView] = [:]
 
     init(_ configuration: Configuration) {
         self.configuration = configuration
@@ -110,36 +119,41 @@ import AppKit
         }
     }
 
-    private var language: SettingsLanguage { configuration.language }
-    private func text(_ value: SettingsText) -> String { value.value(language) }
+    var language: SettingsLanguage { configuration.language }
+    func text(_ value: SettingsText) -> String { value.value(language) }
 
-    private func fullWidth(_ view: NSView) { addArrangedSubview(view); view.widthAnchor.constraint(equalTo: widthAnchor).isActive = true }
+    func fullWidth(_ view: NSView) { addArrangedSubview(view); view.widthAnchor.constraint(equalTo: widthAnchor).isActive = true }
     private func heading(_ value: SettingsText, id: String) {
         let field = NSTextField(wrappingLabelWithString: text(value))
         field.font = .systemFont(ofSize: 13, weight: .semibold); field.setAccessibilityIdentifier(id)
-        fullWidth(field); wrappingLabels.append(field)
+        if let look = configuration.look { look.addHeading(field, to: self) } else { fullWidth(field) }
+        wrappingLabels.append(field)
     }
     private func note(_ value: SettingsText, id: String) { noteString(text(value), id: id) }
     private func noteString(_ value: String, id: String) {
-        let field = NSTextField(wrappingLabelWithString: value)
+        let field = SettingsHostedLabel(wrappingLabelWithString: value)
         field.font = .systemFont(ofSize: 12); field.textColor = .secondaryLabelColor; field.setAccessibilityIdentifier(id)
+        configuration.look?.dress(field, .note)
         fullWidth(field); wrappingLabels.append(field)
     }
-    private func button(_ title: SettingsText, id: String, enabled: Bool, help: SettingsText? = nil,
+    func button(_ title: SettingsText, id: String, enabled: Bool, help: SettingsText? = nil,
                         action: @escaping () -> Void) -> ConnectionButton {
         let value = ConnectionButton(title: text(title), identifier: id, invoke: action)
         value.isEnabled = enabled; buttons.append(value)
+        if let look = configuration.look { value.dress = .init(look: look, face: .key) }
         if let help, !enabled { value.toolTip = text(help); value.setAccessibilityHelp(text(help)) }
         return value
     }
-    private func divider() { fullWidth(SettingsGrid.divider()) }
+    /// The window's groups have no lines between their rows.
+    private func divider() { if configuration.look == nil { fullWidth(SettingsGrid.divider()) } }
 
     private func build() {
         let model = configuration.model
-        heading(.init("My subscriptions", "我的订阅"), id: "subscriptions.added.heading")
+        // In the new window "My subscriptions" is the page group's own title.
+        if configuration.look == nil { heading(.init("My subscriptions", "我的订阅"), id: "subscriptions.added.heading") }
         note(.init("The order sets the Quota Bar rings and the Deck columns. An alias changes only the displayed name.",
                    "顺序同时决定额度条的圈和完整面板的列。别名只改显示名。"), id: "subscriptions.added.note")
-        if model.added.contains(where: { $0.capability != nil }) { fullWidth(capabilityHeader()) }
+        if configuration.look == nil, model.added.contains(where: { $0.capability != nil }) { fullWidth(capabilityHeader()) }
         if model.added.isEmpty {
             note(.init("Nothing is being read yet. Add a detected tool below.", "目前没有在读取的订阅，可以从下面添加已检测到的工具。"), id: "subscriptions.added.empty")
         }
@@ -167,8 +181,8 @@ import AppKit
         if !model.notInstalled.isEmpty {
             if let last = arrangedSubviews.last { setCustomSpacing(16, after: last) }
             let title: SettingsText = configuration.notInstalledExpanded
-                ? .init("Hide supported tools that are not installed", "收起未安装的受支持工具")
-                : .init("Supported, not installed (\(model.notInstalled.count))", "受支持，未安装（\(model.notInstalled.count)）")
+                ? .init("Hide supported tools that are not set up", "收起尚未设置的受支持工具")
+                : .init("Supported, not set up (\(model.notInstalled.count))", "受支持，尚未设置（\(model.notInstalled.count)）")
             let toggle = button(title, id: "subscriptions.notInstalled.toggle", enabled: true) { [handlers = configuration.handlers] in handlers.toggleNotInstalled() }
             addArrangedSubview(toggle)
             if configuration.notInstalledExpanded {
@@ -211,8 +225,17 @@ import AppKit
             status.font = .systemFont(ofSize: SettingsGrid.statusFont); status.textColor = row.needsAttention ? UIToken.warn : (capability?.hasProblem == true ? .labelColor : .secondaryLabelColor)
             status.setAccessibilityIdentifier(prefix + "status." + row.id)
             var links: [NSButton] = []
+            // #3001: the paused cause's own button comes first, then "Try again" and "Switch off".
+            if row.isNeverRead, let caused = row.withCauseFix, let own = fixButton(caused, prefix: prefix, id: "causeFix.") {
+                SettingsGrid.styleAsLink(own); links.append(own)
+            }
             if let fix { SettingsGrid.styleAsLink(fix); links.append(fix) }
-            if fix != nil, row.fix?.alternateKey == true {
+            if row.isNeverRead {
+                let off = button(.init("Switch off", "关掉"), id: prefix + "switchOff." + row.id,
+                                 enabled: configuration.canMutate && configuration.mayRead(row.tool)) { [handlers = configuration.handlers] in handlers.stopReading(row.tool) }
+                SettingsGrid.styleAsLink(off); links.append(off)
+            }
+            if fix != nil, row.fix?.alternateKey == true || row.causeFix?.alternateKey == true {
                 // b8-owner-38: the row's own action comes first (ZCode's sign-in permission); the key entry stays a second choice.
                 let key = button(RowFixEntry.alternateKeyAction, id: prefix + "fix.key." + row.id, enabled: configuration.canMutate) { [handlers = configuration.handlers] in handlers.addKey(row) }
                 SettingsGrid.styleAsLink(key); links.append(key)
@@ -312,23 +335,26 @@ import AppKit
             stack.widthAnchor.constraint(equalToConstant: SettingsGrid.capability).isActive = true
             stack.setAccessibilityIdentifier("subscriptions.cap." + cell.capability.rawValue + "." + row.id)
             stack.setAccessibilityLabel(text(cell.capability.title) + ": " + text(cell.word))
-            stack.toolTip = text(cell.word)   // the column is narrow; a long word is truncated in the cell but whole here
+            stack.toolTip = text(cell.detail ?? cell.word)   // the column is narrow; a long word is truncated in the cell but whole here
+            if let detail = cell.detail { stack.setAccessibilityHelp(text(detail)) }
             return stack
         }
     }
 
     /// Expanded details: each part with its state, the diagnosis code, Copy diagnostics and Report issue (D533).
-    private func detailsBlock(_ row: SubscriptionRow, capability: CapabilityStatus, prefix: String) -> NSView {
+    func detailsBlock(_ row: SubscriptionRow, capability: CapabilityStatus, prefix: String) -> NSView {
         let block = NSStackView(); block.orientation = .vertical; block.alignment = .leading; block.spacing = 2
         block.setAccessibilityIdentifier(prefix + "detailsBlock." + row.id)
         for cell in capability.cells {
-            let line = NSTextField(labelWithString: text(cell.capability.title) + " · " + text(cell.word))
+            let line = SettingsHostedLabel(labelWithString: text(cell.capability.title) + " · " + text(cell.word))
             line.font = .systemFont(ofSize: 11); line.textColor = .secondaryLabelColor; block.addArrangedSubview(line)
+            configuration.look?.dress(line, .note)
         }
         if let diagnosis = capability.diagnosis {
-            let code = NSTextField(labelWithString: SettingsWords.text("Diagnosis: ", "诊断代码：", language) + diagnosis)
+            let code = SettingsHostedLabel(labelWithString: SettingsWords.text("Diagnosis: ", "诊断代码：", language) + diagnosis)
             code.font = .monospacedSystemFont(ofSize: 11, weight: .regular); code.textColor = .secondaryLabelColor
             code.isSelectable = true; code.setAccessibilityIdentifier(prefix + "diagnosis." + row.id); block.addArrangedSubview(code)
+            if let look = configuration.look { code.textColor = look.color(.note); code.printsLikeWindow = true }
         }
         let diagnostics = SubscriptionCapabilities.diagnosticsText(tool: row.tool, status: capability)
         let copy = button(.init("Copy diagnostics", "复制诊断信息"), id: prefix + "copyDiagnostics." + row.id, enabled: true) {
@@ -337,19 +363,19 @@ import AppKit
         let report = button(.init("Report issue ↗", "报告问题 ↗"), id: prefix + "reportIssue." + row.id, enabled: true) { [handlers = configuration.handlers, tool = row.tool] in
             handlers.reportIssue(tool)
         }
-        SettingsGrid.styleAsLink(copy); SettingsGrid.styleAsLink(report)
+        styleAsLink(copy); styleAsLink(report)
         let actions = NSStackView(views: [copy, report]); actions.orientation = .horizontal; actions.spacing = 12
         block.addArrangedSubview(actions)
         return block
     }
 
-    private func fixButton(_ row: SubscriptionRow, prefix: String) -> ConnectionButton? {
+    func fixButton(_ row: SubscriptionRow, prefix: String, id: String = "fix.") -> ConnectionButton? {
         guard let fix = row.withCapabilityFix.fix, !fix.isInformational else { return nil }
         let available = configuration.fixAvailable(row)
         // An action the app cannot perform is not offered (no dead buttons); the status line still says what to do.
         // Keychain and key entry stay visible while they wait for a moment when the engine can take the change.
         if !available, fix.target != .allowKeychain, fix.target != .addKey { return nil }
-        return button(fix.action, id: prefix + "fix." + row.id, enabled: available,
+        return button(fix.action, id: prefix + id + row.id, enabled: available,
                       help: .init("Not available in this version yet.", "此版本暂不可用。")) { [handlers = configuration.handlers] in handlers.fix(row) }
     }
 
@@ -369,21 +395,31 @@ import AppKit
     }
 
     private func addedRow(_ row: SubscriptionRow) {
-        // Reading by default, no engine row yet (Cursor, Grok Build): the same columns, switched off until the account
-        // exists, because there is no subscription to show, hide or order yet. D322: a failed reader with no account yet
-        // also offers its one next step in the status line.
+        if let look = configuration.look { return hostedAddedRow(row, look: look) }
+        // Reading by default, no engine row yet (Cursor, Grok Build): the same columns, because there is no subscription to
+        // show, hide or order yet. D322: a failed reader with no account yet also offers its one next step in the status line.
         let pending = row.isPending
         let locked = configuration.lockedReason(row.id)
         let editable = !pending && configuration.canSave && locked == nil
         let alias = aliasCell(row, locked: pending || locked != nil)
+        // #3001: with no verified account there is nothing to show or hide, so the switch is the tool's reading: on while it
+        // may be read, and off refuses its reading permissions (after the same confirmation as anywhere else).
+        let readingSwitch = pending || locked != nil
+        let reads = readingSwitch && configuration.mayRead(row.tool)
         let visibility = ConnectionSwitchButton(title: "", identifier: "subscriptions.visible." + row.id) { [handlers = configuration.handlers] in
-            handlers.setVisible(row.id, !row.visible)
+            if readingSwitch { handlers.stopReading(row.tool) } else { handlers.setVisible(row.id, !row.visible) }
         }
         visibility.becomeSwitch(); buttons.append(visibility)
-        visibility.isEnabled = editable; visibility.state = row.visible ? .on : .off
+        visibility.isEnabled = readingSwitch ? reads && configuration.canMutate : editable
+        visibility.state = (readingSwitch ? reads : row.visible) ? .on : .off
         if !editable, let locked { visibility.toolTip = text(locked); visibility.setAccessibilityHelp(text(locked)) }
         visibility.setAccessibilityLabel(language == .english ? "Show \(row.name.english) in the Quota Bar and Deck" : "在额度条和完整面板显示 \(row.name.chinese)")
         if editable { visibility.toolTip = language == .english ? "Show in the Quota Bar and Deck (display only)" : "在额度条和完整面板显示（仅影响显示）" }
+        if reads {
+            visibility.setAccessibilityLabel(language == .english ? "Read \(row.name.english)" : "读取 \(row.name.chinese)")
+            visibility.toolTip = language == .english ? "Switch off to stop reading this tool" : "关掉后不再读取这个工具"
+            visibility.setAccessibilityHelp(visibility.toolTip)
+        }
         let movable = Self.movableOrder(configuration.model) { configuration.lockedReason($0) != nil }
         let index = movable.firstIndex(of: row.id)
         let up = button(.init("↑", "↑"), id: "subscriptions.up." + row.id, enabled: editable && (index.map { $0 > 0 } ?? false)) { [handlers = configuration.handlers] in handlers.move(row.id, -1) }
@@ -420,6 +456,7 @@ import AppKit
     }
 
     private func detectedRow(_ row: SubscriptionRow) {
+        if let look = configuration.look { return hostedDetectedRow(row, look: look) }
         let add = button(.init("Add", "添加"), id: "subscriptions.add." + row.id, enabled: configuration.canMutate && row.canAdd,
                          help: .init("Fix the problem shown first, then add it.", "请先解决上面提到的问题，再添加。")) { [handlers = configuration.handlers] in handlers.add(row.tool) }
         add.setAccessibilityLabel(language == .english ? "Add \(row.name.english)" : "添加 \(row.name.chinese)")
@@ -427,7 +464,8 @@ import AppKit
     }
 
     private func notInstalledRow(_ row: SubscriptionRow) {
-        _ = rowShell(row, prefix: "subscriptions.", fix: nil, cells: [])
+        if let look = configuration.look { return hostedNotInstalledRow(row, look: look) }
+        _ = rowShell(row, prefix: "subscriptions.", fix: fixButton(row, prefix: "subscriptions."), cells: [])
     }
 }
 

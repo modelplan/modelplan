@@ -58,13 +58,44 @@ public struct DockSliverResolvedColorSegment: Equatable {
     public var onReveal:(()->Void)?{didSet{setAccessibilityEnabled(!failed && onReveal != nil)}}
     public var onNeedsFreshPresentation:(()->Void)?
     public var noticeMarks: [DockSliverNoticeMark] = [] { didSet { if oldValue != noticeMarks { clearPulses(); needsDisplay = true } } }
+    /// The TE widget's strip. Set: it is the whole picture, in place of the artwork, the quota glow and the notice dots.
+    public var teStrip: DockTEStrip? { didSet { if oldValue != teStrip { needsDisplay = true } } }
     private var noticePulseLayers = [CALayer]()
     @_spi(DockResourceChecks) public var noticePulseCountForChecks: Int { noticePulseLayers.count }
     private func clearPulses() { noticePulseLayers.forEach { $0.removeAllAnimations(); $0.removeFromSuperlayer() }; noticePulseLayers = [] }
     public private(set) var retainedBytes=0
     private var image:CGImage?,alpha=[UInt8](),scale=1,failed=true
     public override var isFlipped:Bool{true}
-    public override var acceptsFirstResponder:Bool{false}
+    /// The strip keyboard rule (`DockWidgetStripKeyboard`), asked live by the host. Unset: the strip is no Tab stop.
+    public var isTabStop:(()->Bool)?
+    /// Enter or Space on the focused strip; false leaves the key to AppKit.
+    public var onKey:((DockWidgetStripKeyboard.Key)->Bool)?
+    /// An assistive client (Full Keyboard Access, VoiceOver) moved keyboard focus onto the strip.
+    public var onFocusRequest:(()->Void)?
+    public override var acceptsFirstResponder:Bool{!failed && isTabStop?() == true}
+    public override var canBecomeKeyView:Bool{acceptsFirstResponder && !isHiddenOrHasHiddenAncestor}
+    /// A click also makes a view first responder; only a key window means the keyboard is on the strip.
+    public var hasKeyboardFocus:Bool{window?.isKeyWindow == true && window?.firstResponder === self}
+    public override func becomeFirstResponder()->Bool{
+        guard super.becomeFirstResponder() else{return false}
+        needsDisplay=true;return true
+    }
+    public override func resignFirstResponder()->Bool{
+        guard super.resignFirstResponder() else{return false}
+        needsDisplay=true;return true
+    }
+    public override func setAccessibilityFocused(_ focused:Bool){
+        super.setAccessibilityFocused(focused)
+        if focused, acceptsFirstResponder{onFocusRequest?()}
+    }
+    public static func key(for event:NSEvent)->DockWidgetStripKeyboard.Key{
+        guard event.modifierFlags.intersection([.option,.control,.command,.shift]).isEmpty else{return .other}
+        switch event.keyCode{case 36,76:return .enter;case 49:return .space;default:return .other}
+    }
+    public override func keyDown(with event:NSEvent){
+        if !failed, !event.isARepeat, onKey?(Self.key(for:event)) == true{return}
+        super.keyDown(with:event)
+    }
     public override init(frame:NSRect){super.init(frame:frame);wantsLayer=true;layer?.masksToBounds=true;setAccessibilityElement(false);setAccessibilityRole(.button);setAccessibilityEnabled(false)}
     required init?(coder:NSCoder){fatalError("init(coder:) is unsupported")}
     public func apply(image:CGImage?,logicalSize:CGSize,scale:Int,accessibilityLabel:String,quotaReadings:[DockSliverQuotaInput]=[])throws{
@@ -139,6 +170,7 @@ public struct DockSliverResolvedColorSegment: Equatable {
         guard let graphics=NSGraphicsContext.current else{return}
         graphics.imageInterpolation = .high
         graphics.cgContext.setShouldAntialias(true)
+        if let teStrip{teStrip.draw(in:bounds,focused:hasKeyboardFocus,context:graphics.cgContext);return}
         if let image{NSImage(cgImage:image,size:bounds.size).draw(in:bounds,from:.zero,operation:.copy,fraction:1,respectFlipped:true,hints:nil)}
         else{drawNeutralMetal(in:graphics.cgContext)}
         // The body stays neutral. Alert paint is a static glow limited to the registered pitch.
@@ -185,6 +217,11 @@ public struct DockSliverResolvedColorSegment: Equatable {
                 c.strokeEllipse(in: rect.insetBy(dx: width/2, dy: width/2))
             } else { c.setFillColor(color); c.fillEllipse(in: rect) }
             c.restoreGState()
+        }
+        // The strip fills its window, so AppKit's outer focus ring would be clipped away: outline it inside.
+        if hasKeyboardFocus{
+            c.saveGState();c.setStrokeColor(NSColor.keyboardFocusIndicatorColor.cgColor);c.setLineWidth(1)
+            c.stroke(bounds.insetBy(dx:0.5,dy:0.5));c.restoreGState()
         }
     }
     /// D516: a notice dot takes its blue, amber and green from the generated UIToken table (the widget is always dark), never
@@ -283,7 +320,11 @@ public struct DockSliverResolvedColorSegment: Equatable {
             c.move(to:CGPoint(x:b.minX,y:y));c.addLine(to:CGPoint(x:b.maxX,y:y));c.strokePath()
         }
     }
-    public override func accessibilityPerformPress()->Bool{guard !failed,!isHiddenOrHasHiddenAncestor,let onReveal else{return false};onReveal();return true}
+    public override func accessibilityPerformPress()->Bool{guard !failed,!isHiddenOrHasHiddenAncestor,let onReveal else{return false}
+        // A press from the focused strip is its Space key; an unfocused press reveals as before.
+        if hasKeyboardFocus, onKey?(.space) == true{return true}
+        onReveal();return true
+    }
     public override func acceptsFirstMouse(for event:NSEvent?)->Bool{true}
     public override func mouseDown(with event:NSEvent) {
         guard !failed, !isHiddenOrHasHiddenAncestor else { return }
@@ -294,7 +335,7 @@ public struct DockSliverResolvedColorSegment: Equatable {
         onReveal?()
     }
     public func dispose(){
-        failed=true;quotaDrawing=[];noticeMarks=[];onNeedsFreshPresentation=nil;onReveal=nil;image=nil;alpha=[];retainedBytes=0
+        failed=true;quotaDrawing=[];noticeMarks=[];teStrip=nil;onNeedsFreshPresentation=nil;onReveal=nil;isTabStop=nil;onKey=nil;onFocusRequest=nil;image=nil;alpha=[];retainedBytes=0
         setAccessibilityElement(false);setAccessibilityEnabled(false);setAccessibilityLabel(nil);needsDisplay=true
     }
 }

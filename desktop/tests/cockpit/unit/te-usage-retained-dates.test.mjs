@@ -52,7 +52,7 @@ for (const [locale, word] of Object.entries(words)) {
       assert.match(all.top, reading(range, 0));
       assert.ok(!all.top.includes(word.noRecord), all.top);
       for (const view of [all, render(input, { range, locale, selected: row })]) {
-        assert.match(view.lower, /<h2>[^<]*<small>0 tokens?/);
+        assert.match(view.lower, /<h2>[^<]* 0 tokens? <small>/);
         assert.ok(view.lower.includes('te-usage-bars'), view.lower);
         assert.ok(!view.lower.includes(word.noTime) && !view.lower.includes(word.noAccount), view.lower);
         // No hour or day that has passed says "no record" under a measured zero.
@@ -67,11 +67,11 @@ for (const [locale, word] of Object.entries(words)) {
       models: [{ model: 'model-a', source: 'codex', pricedTokens: 3_000_000, unpricedTokens: 0, estimatedUsd: 1.5 }] });
     const all = render(input, { locale });
     assert.match(all.top, reading('30d', 5_000_000));
-    assert.match(all.lower, /<small>5M tokens? · ≈\$2/);
+    assert.match(all.lower, /<h2>[^<]* 5M tokens? <small>≈\$2/);
     assert.ok(all.lower.includes(word.noTime), all.lower);
     const one = render(input, { locale, selected: row });
     assert.match(one.top, /model-a/);
-    assert.match(one.lower, /<small>5M tokens?/);
+    assert.match(one.lower, /<h2>[^<]* 5M tokens? <small>/);
     assert.ok(one.lower.includes(word.noTime), one.lower);
     assert.ok(!one.lower.includes('te-usage-bars'), 'an all-empty chart would read as no use');
     // Buckets that hold only part of the range do not replace the measured total, and are not drawn as if they were it.
@@ -87,7 +87,7 @@ for (const [locale, word] of Object.entries(words)) {
         assert.match(view.top, reading(range, 5_000_000));
         assert.ok(!view.top.includes('te-usage-trend'), 'the row draws no chart of 1M beside its 5M: ' + range);
       }
-      assert.match(view.lower, /<small>5M tokens?/);
+      assert.match(view.lower, /<h2>[^<]* 5M tokens? <small>/);
       assert.ok(!view.lower.includes('te-usage-bar'), view.lower);
       assert.doesNotMatch(view.lower, / 0 tokens?"/);
       assert.ok(view.lower.includes(`<p class="te-muted">${word.noTime}</p>`), view.lower);
@@ -131,7 +131,7 @@ for (const [locale, word] of Object.entries(words)) {
   });
 }
 
-for (const [locale, asOf] of [['en', 'As of Dec 16, 2026'], ['zh-CN', '截至 2026年12月16日']]) {
+for (const [locale, asOf, full] of [['en', 'As of Dec 16', 'As of Dec 16, 2026'], ['zh-CN', '截至 12月16日', '截至 2026年12月16日']]) {
   test('CKP-07: retained 7- and 30-day totals that are all unassigned keep their date: ' + locale, () => {
     const unassigned = { source: 'zcode', subscriptionRef: null, state: 'unbound', reason: 'imported', sessions: 1,
       tokens: { total: 8000, output: 1000, complete: true }, costUsd: null, pricedTokens: 0 };
@@ -139,7 +139,7 @@ for (const [locale, asOf] of [['en', 'As of Dec 16, 2026'], ['zh-CN', '截至 20
     for (const range of ['7d', '30d']) {
       const view = render(input, { range, locale, delivered: yesterday });
       assert.match(view.top, new RegExp(`data-reading="usage:${range}:unbound:zcode"`));
-      assert.ok(view.lower.includes(`<span data-role="te-usage-retained">${asOf}</span>`), view.lower);
+      assert.ok(view.lower.includes(`<span data-role="te-usage-retained" title="${full}">${asOf}</span>`), view.lower);
       assert.ok(!render(input, { range, locale }).lower.includes('te-usage-retained'), 'today’s delivery needs no date');
     }
   });
@@ -148,7 +148,7 @@ for (const [locale, asOf] of [['en', 'As of Dec 16, 2026'], ['zh-CN', '截至 20
     const input = data({ models: [{ model: 'model-a', source: 'codex', pricedTokens: 3000, unpricedTokens: 0, estimatedUsd: 1 }] });
     const view = render(input, { range: '7d', locale, delivered: yesterday, selected: row });
     assert.match(view.top, /model-a/);
-    assert.ok(view.lower.includes(`<span data-role="te-usage-retained">${asOf}</span>`), view.lower);
+    assert.ok(view.lower.includes(`<span data-role="te-usage-retained" title="${full}">${asOf}</span>`), view.lower);
   });
 }
 
@@ -160,8 +160,8 @@ const days = [[new Date(2026, 11, 17, 9), 'today'], [new Date(2026, 11, 16, 9), 
 
 test('CKP-08: only a narrow row shortens a failed reading, whatever its age', () => {
   for (const [locale, narrow, wide] of [
-    ['en', ['failed 09:00', 'failed yday', 'failed 12/14'], ["Can't read · 09:00", "Can't read · yesterday", "Can't read · 12/14"]],
-    ['zh-CN', ['读不到 · 09:00', '读不到 · 昨天', '读不到 · 12/14'], ['读不到 · 09:00', '读不到 · 昨天', '读不到 · 12/14']],
+    ['en', ["Can't read · 09:00", "Can't read · yday", "Can't read · 12/14"], ["Can't read · last read 09:00", "Can't read · last read yesterday", "Can't read · last read 12/14"]],
+    ['zh-CN', ['读不到 · 09:00', '读不到 · 昨天', '读不到 · 12/14'], ['读不到 · 上次成功 09:00', '读不到 · 上次成功 昨天', '读不到 · 上次成功 12/14']],
   ]) for (const [index, [at]] of days.entries()) {
     const failed = { observed: at.getTime(), stale: true, failed: true };
     assert.equal(observe(context(locale), failed, now, true), narrow[index], locale);
@@ -169,9 +169,9 @@ test('CKP-08: only a narrow row shortens a failed reading, whatever its age', ()
   }
 });
 
-for (const [locale, stale, success, labels] of [
-  ['en', 'Last ', 'Last successful read ', { today: '09:00', yesterday: 'yesterday', earlier: '12/14' }],
-  ['zh-CN', '上次 ', '上次成功 ', { today: '09:00', yesterday: '昨天', earlier: '12/14' }],
+for (const [locale, stale, success, last, labels] of [
+  ['en', 'Last ', 'Last successful read ', 'last ok ', { today: '09:00', yesterday: 'yesterday', earlier: '12/14' }],
+  ['zh-CN', '上次 ', '上次成功 ', '上次成功 ', { today: '09:00', yesterday: '昨天', earlier: '12/14' }],
 ]) {
   test('CKP-08: a retained reading says its calendar day: ' + locale, () => {
     for (const [at, day] of days) {
@@ -183,8 +183,8 @@ for (const [locale, stale, success, labels] of [
   test('CKP-08: a failed read dates its last successful reading: ' + locale, () => {
     for (const [at, day] of days) {
       const observed = at.getTime();
-      const selected = { observed, account: { lastFailure: { code: 'network' } }, row: { reason: {} } };
-      assert.ok(unread(context(locale), selected, now).includes(`<small>${success}${labels[day]}</small>`), day);
+      const selected = { observed, failed: true, stale: true, windows: [], account: { lastFailure: { code: 'network' } }, row: { reason: {} } };
+      assert.ok(unread(context(locale), selected, now).includes(`<small>${last}${labels[day]}</small>`), day);
       const item = { level: 'grey', kind: 'read', text: { en: 'Codex', zh: 'Codex' },
         readFailure: { cause: 'causeNetwork', lastSuccessfulAt: observed } };
       const list = remindersHTML(context(locale), { reminders: [item], unreadCount: 0, unreadLabel: '' }, now, []);

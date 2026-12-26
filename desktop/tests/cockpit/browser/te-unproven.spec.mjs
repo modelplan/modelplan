@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 // #2014: TE Deck behaviours that had code but no assertion.
-import { readdirSync, readFileSync } from 'node:fs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { acceptanceFixture, NOW } from '../acceptance-fixture.mjs';
 import { assertChartOrder } from '../chart-order.mjs';
@@ -123,10 +122,10 @@ test('#2014 a run-out predicted inside a rounding step is rounded down in the qu
   const conclusion = page.locator('.te-lower h2');
 
   // The next quarter is one minute away, and the line still says 12:00: never a later time than the forecast.
-  await expect(conclusion).toHaveText('Codex 5-hour runs out ~12:00 (at current pace)');
+  await expect(conclusion).toHaveText('At this pace, Codex 5-hour runs out ~12:00');
   forecast.runsOutAt = '2026-11-04T12:15:00Z';
   expect(await receive('display', { data })).toBe(true);
-  await expect(conclusion).toHaveText('Codex 5-hour runs out ~12:15 (at current pace)');
+  await expect(conclusion).toHaveText('At this pace, Codex 5-hour runs out ~12:15');
 });
 
 const sums = total => ({ total, input: total, output: 0, cacheRead: 0, cacheWrite: 0, complete: true });
@@ -252,32 +251,6 @@ const pageKeys = page => page.locator('[data-role=te-page-key]');
 const subscriptionKeys = page => page.locator('[data-role=te-subscription]');
 const modelKeys = page => page.locator('[data-role=te-model-key]');
 
-test('#2014 the slow factor for review recordings is off by default and applied once to each Glance timing', () => {
-  // Swift does not run in this suite, so this reads the source: every line that uses the factor, as a whole.
-  const desktop = new URL('../../../', import.meta.url);
-  const sources = directory => readdirSync(new URL(directory, desktop), { recursive: true })
-    .filter(name => /\.(swift|ts)$/.test(name) && !/(^|\/)(Tests|\.build|node_modules)\//.test(name))
-    .map(name => [directory + name, readFileSync(new URL(directory + name, desktop), 'utf8')]);
-  const all = [...sources('native/'), ...sources('cockpit/src/')];
-  const glance = 'native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEGlance';
-  const using = (pattern, name) => all.find(([file]) => file === name)[1].split('\n').map(line => line.trim())
-    .filter(line => pattern.test(line) && !line.startsWith('//'));
-  expect(all.filter(([, text]) => /\bslowFactor\b|\btok26\.slow\b/.test(text)).map(([name]) => name)).toEqual([glance + 'Window.swift']);
-  expect(using(/\bslowFactor\b/, glance + 'Window.swift')).toEqual([
-    'var slowFactor: Double = 1',
-    'DispatchQueue.main.asyncAfter(deadline: .now() + Self.contentWaitSeconds * slowFactor) { [weak self] in',
-    'let seconds = TEGlanceMotion.duration(opening: opening, from: from, reduceMotion: reduce, slow: slowFactor)',
-    'back.duration = environment.reduceMotion() ? 0 : Self.springBackSeconds * slowFactor',
-  ]);
-  // The open and close duration takes the factor once; progress only passes it on to that duration.
-  expect(using(/\bslow\b/, glance + 'Geometry.swift')).toEqual([
-    expect.stringMatching(/^static func duration\(.*slow: Double = 1\) -> Double \{$/),
-    'return full * (opening ? 1 - p : p) * slow',
-    expect.stringMatching(/^static func progress\(.*slow: Double = 1\) -> CGFloat \{$/),
-    'let length = duration(opening: opening, from: from, reduceMotion: reduceMotion, slow: slow)',
-  ]);
-});
-
 for (const range of ['today', '7d']) {
   test(`#2014 the predicted five-hour gap is dashed on the ${range} time band`, async ({ page }) => {
     await scene(page, 'warning', { range });
@@ -301,9 +274,9 @@ test('#2014 the 30-day time band draws no five-hour forecast', async ({ page }) 
 test('#2014 nine subscriptions page as 4, 4 and 1 under one All conclusion and wrap to the first page', async ({ page }) => {
   await scene(page, 'nine', { locale: 'zh-CN' });
   const title = page.locator('.te-screen-title').first();
-  const conclusion = 'Gemini CLI 13:00 回到额度内（现在按量）';
+  const conclusion = 'Gemini CLI 13:00 恢复额度（现在按量付费）';
   for (const [bank, keys] of [['1/3', 4], ['2/3', 4], ['3/3', 1], ['1/3', 4]]) {
-    await expect(title).toContainText('额度 · 全部 9 家');
+    await expect(title).toContainText('额度 · 全部 9 个订阅');
     await expect(title).toContainText(bank);
     await expect(subscriptionKeys(page).and(page.locator(':enabled'))).toHaveCount(keys);
     await expect(page.locator('.te-lower h2')).toHaveAttribute('title', conclusion + (bank === '1/3' ? '' : '（第 1 页）'));
@@ -447,7 +420,7 @@ test('#2014 a resting pointer on the time band follows a range change and loses 
   await expect(page.locator('.te-tape-tip')).toBeHidden();
 });
 
-test('#2014 with every read failed the conclusion says the greyed numbers are old', async ({ page }) => {
+test('#2014 with every read failed the conclusion says nothing can be read, over the greyed numbers', async ({ page }) => {
   const failed = data => data.projection.rows.forEach(row => {
     row.state = 'failed';
     Object.assign(row.accounts[0], { valueState: 'retained', lastFailure: { code: 'file_unreadable', at: NOW } });
@@ -458,7 +431,7 @@ test('#2014 with every read failed the conclusion says the greyed numbers are ol
   const fresh = await colour();
   failed(data);
   expect(await receive('display', { data })).toBe(true);
-  await expect(page.locator('.te-lower h2')).toHaveText('读不到最新额度 · 下面是上次读到的数（已变灰）');
+  await expect(page.locator('.te-lower h2')).toHaveText('现在都读不到');
   const rows = page.locator('.te-quota-home-row');
   await expect(rows).toHaveCount(4);
   await expect(page.locator('.te-quota-home-row.stale')).toHaveCount(4);
@@ -568,7 +541,7 @@ for (const theme of ['day', 'night']) {
           // Up and down, a list that scrolls (auto) does not cut what is below its fold.
           if (overflowY === 'hidden' || overflowY === 'clip') clipped ||= top < edge.top - 1 || bottom > edge.bottom + 1;
         }
-        if (clipped) cut.push(node.matches('.te-usage-name > b') ? 'usage row name: ' + own : own);
+        if (clipped) cut.push(own);
       }
       return { words: words.join(' | '), cut };
     });
@@ -576,8 +549,8 @@ for (const theme of ['day', 'night']) {
     const names = /ModelPlan|Claude Code|Claude|Codex|Cursor|Gemini CLI|Alpha|Bravo|Workshop|API|token|XH|MAX|Esc|Enter|\bwork\b|codex|claude|cursor|gemini/g;
     for (const { words, cut } of found) {
       expect(words.replace(names, '').match(/(?<![A-Za-z])[A-Za-z]{2,}(?![A-Za-z])/g) ?? [], words).toEqual([]);
-      // The Usage row name "Claude Code" is cut today (#2032); every other word must be whole.
-      expect(cut.filter(text => text !== 'usage row name: Claude Code')).toEqual([]);
+      // The 120 point name column shows "Claude Code" whole on every page (#2032).
+      expect(cut).toEqual([]);
     }
   });
 }

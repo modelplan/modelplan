@@ -1,0 +1,352 @@
+// SPDX-License-Identifier: MIT
+package surfaces
+
+import (
+	"encoding/json"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/rows"
+)
+
+// #3050: the engine's words and row data for the Glance, held to desktop/tests/shared/states/glance.json. Every expected
+// word is read from the table. The scenes' clock is Tuesday 10:30 in Shanghai.
+
+var (
+	friday1530   = 3*day + 5*hour                  // 五 15:30
+	thursday1242 = 2*day + 2*hour + 12*time.Minute // 四 12:42
+	read0920     = 70 * time.Minute                // 09:20 today
+)
+
+// tableFacts are one cell of one row of the table, as the table separates its facts, with its placeholders filled.
+func tableFacts(t *testing.T, id, field string, values ...string) []rows.Text {
+	t.Helper()
+	raw, err := os.ReadFile("../../../desktop/tests/shared/states/glance.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var table []map[string]any
+	if err := json.Unmarshal(raw, &table); err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(table, func(row map[string]any) bool { return row["id"] == id })
+	if i < 0 {
+		t.Fatalf("the table has no row %q", id)
+	}
+	cell := func(lang string) []string {
+		key := lang
+		if field != "" {
+			key = field + "_" + lang
+		}
+		said, ok := table[i][key].(string)
+		if !ok {
+			t.Fatalf("%s has no %s", id, key)
+		}
+		return regexp.MustCompile(`\s*[;；]\s*`).Split(strings.NewReplacer(values...).Replace(said), -1)
+	}
+	zh, en := cell("zh"), cell("en")
+	if len(zh) != len(en) {
+		t.Fatalf("%s: %d facts in Chinese, %d in English", id, len(zh), len(en))
+	}
+	out := []rows.Text{}
+	for n := range zh {
+		out = append(out, text(zh[n], en[n]))
+	}
+	return out
+}
+
+// choice is one side of a fact that the table writes as "a / b".
+func choice(fact rows.Text, n int) rows.Text {
+	return text(strings.Split(fact.ZH, " / ")[n], strings.Split(fact.EN, " / ")[n])
+}
+
+// drawnRow is the Glance row of one tool: the engine orders rows by tool, not as a test lists them.
+func drawnRow(t *testing.T, s wire.Surface, tool string) wire.SurfaceRow {
+	t.Helper()
+	i := slices.IndexFunc(s.Rows, func(row wire.SurfaceRow) bool { return row.RowID == tool })
+	if i < 0 {
+		t.Fatalf("no row of %s in %+v", tool, s.Rows)
+	}
+	return s.Rows[i]
+}
+
+// line is the conclusion as one reads it: the sentence, then the basis that gives way first.
+func line(s wire.Surface) rows.Text {
+	return text(s.Sentence.ZH+s.Note.ZH, strings.TrimSpace(s.Sentence.EN+" "+s.Note.EN))
+}
+
+func judged(w rows.WindowInput) rows.WindowInput {
+	w.Forecast = &rows.WindowForecast{Pace: "on_track", Basis: "cycle-average"}
+	return w
+}
+
+// lasting is a subscription whose every quota the engine judged to last to its reset.
+func lasting(tool string) sub {
+	return sub{tool: tool, windows: []rows.WindowInput{judged(five(62, 3*hour)), judged(week(71, 4*day))}}
+}
+
+var sixTools = []string{"codex", "claude", "gemini", "kimi", "antigravity", "zai"}
+
+// sixWith is six lasting subscriptions, so the rows are dense, with the first one replaced.
+func sixWith(first sub) []sub {
+	out := []sub{first}
+	for _, tool := range sixTools[1:] {
+		out = append(out, lasting(tool))
+	}
+	return out
+}
+
+func TestGlanceTableReading(t *testing.T) {
+	want := tableFacts(t, "reading", "")
+	row := glanceRow(t, "reading")
+	p := project(sub{tool: "codex", unread: true}, sub{tool: "claude", unread: true})
+	for name, got := range map[string]wire.Surface{"no rows yet": at(p, now).Glance, "no engine yet": Offline(wire.SurfaceLoading).Glance} {
+		row.holds(got.Sentence == want[0] && got.Note == want[1], "%s: %+v / %+v, want %+v", name, got.Sentence, got.Note, want)
+		if len(got.Rows) != 0 || len(got.Days) != 0 {
+			t.Errorf("%s: the table hides the rows and the strip: %d rows, %d days", name, len(got.Rows), len(got.Days))
+		}
+	}
+	// The widget has one waiting tile, however many tools are being read (widget table, "widget-reading").
+	if tiles := at(p, now).Widget.Rows; len(tiles) != 1 || tiles[0].Tile != wire.SurfaceTileReading {
+		t.Errorf("widget tiles = %+v", tiles)
+	}
+}
+
+func TestGlanceTableRunOut(t *testing.T) {
+	want := tableFacts(t, "conclusion-run-out", "", "{名称}", "Codex", "{name}", "Codex")[0]
+	got := at(project(sub{tool: "codex", windows: []rows.WindowInput{runsOut(week(20, 4*day), friday1530+7*time.Minute)}}), now).Glance
+	glanceRow(t, "conclusion-run-out").holds(line(got) == want, "run-out: %+v, want %+v", line(got), want)
+}
+
+func TestGlanceTableUsedUp(t *testing.T) {
+	spent := sub{tool: "codex", windows: []rows.WindowInput{five(0, thursday1242), week(40, 4*day)}}
+	want := tableFacts(t, "used-up", "", "{t}后恢复", "2天2时后恢复", "back in {t}", "back in 2d 2h", "{名称}", "Codex", "{name}", "Codex")
+	glance := at(project(spent, lasting("claude")), now).Glance
+	cell := drawnRow(t, glance, "codex").Short
+	row := glanceRow(t, "used-up")
+	row.holds(cell.Value == want[0] && cell.Detail == want[1] && glance.Sentence == want[2],
+		"used up: %+v, %+v, %+v; want %+v", cell.Value, cell.Detail, glance.Sentence, want)
+	// A dense row has one rounded-up unit and the same words.
+	dense := drawnRow(t, at(project(sixWith(spent)...), now).Glance, "codex").Short
+	back := tableFacts(t, "used-up", "", "{t}", "3天")[1]
+	back.EN = strings.Replace(back.EN, "3天", "3d", 1)
+	row.holds(dense.Value == want[0] && dense.Detail == back, "dense used up: %+v, %+v; want %+v", dense.Value, dense.Detail, back)
+}
+
+func TestGlanceTableUsedUpUnknownReturn(t *testing.T) {
+	five := five(0, hour)
+	five.ResetsAt = nil
+	spent := sub{tool: "codex", windows: []rows.WindowInput{five, week(40, 4*day)}}
+	want := tableFacts(t, "used-up-unknown-return", "")
+	row := glanceRow(t, "used-up-unknown-return")
+	for name, subs := range map[string][]sub{"two rows": {spent, lasting("claude")}, "six rows": sixWith(spent)} {
+		cell := drawnRow(t, at(project(subs...), now).Glance, "codex").Short
+		row.holds(cell.Value == want[0] && cell.Detail == want[1], "%s: %+v, %+v; want %+v", name, cell.Value, cell.Detail, want)
+	}
+}
+
+func TestGlanceTableEverythingUsedUp(t *testing.T) {
+	spent := func(tool string, reset time.Duration) sub {
+		return sub{tool: tool, windows: []rows.WindowInput{five(0, reset), week(40, 6*day)}}
+	}
+	want := tableFacts(t, "everything-used-up", "", "{名称}", "Codex", "{name}", "Codex")[0]
+	got := at(project(spent("codex", thursday1242), spent("claude", 3*day)), now).Glance
+	glanceRow(t, "everything-used-up").holds(got.Sentence == want, "everything used up: %+v, want %+v", got.Sentence, want)
+	// A return past the strip's range is still the line's fact.
+	far := at(project(sub{tool: "cursor", windows: []rows.WindowInput{month(0, 12*day)}}, sub{tool: "codex", windows: []rows.WindowInput{week(0, 14*day)}}), now).Glance
+	if far.Sentence != text("Cursor 12月27日 10:30 恢复", "Cursor back Dec 27 10:30") {
+		t.Errorf("far return: %+v", far.Sentence)
+	}
+}
+
+func TestGlanceTableEverythingUsedUpUnknown(t *testing.T) {
+	spent := func(tool string) sub {
+		w := week(0, hour)
+		w.ResetsAt = nil
+		return sub{tool: tool, windows: []rows.WindowInput{w}}
+	}
+	want := tableFacts(t, "everything-used-up-unknown", "")[0]
+	got := at(project(spent("codex"), spent("claude")), now).Glance
+	glanceRow(t, "everything-used-up-unknown").holds(got.Sentence == want && got.Note == (rows.Text{}),
+		"unknown return: %+v / %+v, want %+v", got.Sentence, got.Note, want)
+}
+
+func TestGlanceTableCalm(t *testing.T) {
+	want := tableFacts(t, "conclusion-calm", "")[0]
+	alone, all := choice(want, 0), choice(want, 1)
+	// "The pace in brackets belongs to both sentences."
+	alone = text(alone.ZH+"（按当前速度）", alone.EN+" (at current pace)")
+	row := glanceRow(t, "conclusion-calm")
+	for name, c := range map[string]struct {
+		want rows.Text
+		subs []sub
+	}{"one": {alone, []sub{lasting("codex")}}, "several": {all, []sub{lasting("codex"), lasting("claude")}}} {
+		got := line(at(project(c.subs...), now).Glance)
+		row.holds(got == c.want, "%s: %+v, want %+v", name, got, c.want)
+	}
+}
+
+func TestGlanceTableSomeUnreadable(t *testing.T) {
+	old := func(tool string) sub { s := lasting(tool); s.age = 45 * time.Minute; return s }
+	unjudged := sub{tool: "claude", windows: []rows.WindowInput{five(62, 3*hour), week(71, 4*day)}}
+	const id = "some-unreadable-rest-last"
+	row := glanceRow(t, id)
+	for name, c := range map[string]struct {
+		want rows.Text
+		subs []sub
+	}{
+		"the rest last":   {tableFacts(t, id, "", "{n}", "2")[0], []sub{lasting("codex"), lasting("claude"), old("gemini")}},
+		"no judgement":    {tableFacts(t, id, "no_judgement")[0], []sub{lasting("codex"), unjudged, old("gemini")}},
+		"nothing current": {tableFacts(t, id, "nothing_current")[0], []sub{old("codex"), old("claude")}},
+	} {
+		got := line(at(project(c.subs...), now).Glance)
+		row.holds(got == c.want, "%s: %+v, want %+v", name, got, c.want)
+	}
+}
+
+// A run-out past the strip's range, and a quota used up beyond it, are no "all last": the engine claims only that
+// nothing changes within the range.
+func TestGlanceNeverSaysAllLastOverAKnownLimit(t *testing.T) {
+	quiet := text("7天内没有已知变化", "No known changes in the next 7 days")
+	for name, s := range map[string]sub{
+		"run-out after the range": {tool: "cursor", windows: []rows.WindowInput{runsOut(month(40, 20*day), 8*day)}},
+		"used up past the range":  {tool: "cursor", windows: []rows.WindowInput{month(0, 12*day)}},
+	} {
+		if got := at(project(s, lasting("codex")), now).Glance.Sentence; got != quiet {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}
+
+func TestGlanceTableKeptDenseOld(t *testing.T) {
+	want := tableFacts(t, "kept-dense-old", "")[0]
+	old := lasting("codex")
+	old.age = read0920
+	failed := old
+	failed.failed = string(rows.CodeNetwork)
+	// The week alone is kept from 09:20; the five hours are current.
+	keptWeek := lasting("codex")
+	keptWeek.windows[1].ObservedAt = in(-read0920)
+	table := glanceRow(t, "kept-dense-old")
+	for name, first := range map[string]sub{"old": old, "failed": failed, "kept window": keptWeek} {
+		row := drawnRow(t, at(project(sixWith(first)...), now).Glance, "codex")
+		table.holds(row.Plan == want, "%s: plan %+v, want %+v", name, row.Plan, want)
+		if row.Long == nil || row.Long.Detail != (rows.Text{}) || row.Long.DetailShort != (rows.Text{}) {
+			t.Errorf("%s: a kept window carries a time: %+v", name, row.Long)
+		}
+	}
+}
+
+func TestGlanceTableFailedReading(t *testing.T) {
+	want := tableFacts(t, "failed-reading-no-action", "")[0]
+	row := glanceRow(t, "failed-reading-no-action")
+	for name, age := range map[string]time.Duration{"within the hour": read0920, "a kept timeout": 11 * time.Minute} {
+		s := lasting("codex")
+		s.failed, s.age = string(rows.CodeTimeout), age
+		said := want
+		if age != read0920 {
+			said = text(strings.Replace(want.ZH, "09:20", "10:19", 1), strings.Replace(want.EN, "09:20", "10:19", 1))
+		}
+		got := drawnRow(t, at(project(s, lasting("claude")), now).Glance, "codex").Plan
+		row.holds(got == said, "%s: %+v, want %+v", name, got, said)
+	}
+}
+
+// failed-cause-texts: each "?" row names its cause in the table's short words, never in the engine's sentence, and the day
+// its own account was last read stands under it. Without a recorded time there is no second line.
+func TestGlanceTableCauses(t *testing.T) {
+	s := sceneNamed(t, "causes")
+	for tool, want := range map[string][2]rows.Text{
+		"codex":  {text("登录过期", "Sign-in expired"), text("上次成功 12/12", "last ok 12/12")},
+		"claude": {text("没有读取权限", "No permission to read"), text("上次成功 12/11", "last ok 12/11")},
+		"cursor": {text("需要钥匙串访问权限", "Keychain access needed"), text("上次成功 12/10", "last ok 12/10")},
+	} {
+		row := drawnRow(t, s.Surfaces.Glance, tool)
+		if row.Mark != wire.SurfaceMarkQuestion || row.Value != want[0] || row.Detail != want[1] {
+			t.Errorf("%s: %s %+v / %+v, want %+v", tool, row.Mark, row.Value, row.Detail, want)
+		}
+	}
+	signIn, permission := text("登录过期", "Sign-in expired"), text("没有读取权限", "No permission to read")
+	keychain := text("需要钥匙串访问权限", "Keychain access needed")
+	// Every code the user must act on: none reaches the cell as the engine's sentence.
+	for code, want := range map[rows.Code]rows.Text{
+		rows.CodeLoginExpired: signIn, rows.CodeHTTP401: signIn,
+		rows.CodeHTTP403: permission, rows.CodeFileUnreadable: permission, rows.CodeFileLinked: permission,
+		rows.CodeKeychainUnset: keychain, rows.CodeKeychainDenied: keychain, rows.CodeKeychainCanceled: keychain,
+		rows.CodeKeychainNotFound: keychain, rows.CodeKeychainUnavailable: keychain, rows.CodeKeychainConfirmationNeeded: keychain,
+		rows.CodeSavedKeyRefused: text("密钥已失效", "Key no longer works"),
+	} {
+		m := member{account: rows.Account{LastFailure: &rows.Failure{Code: code, At: now}}}
+		if got := cause(m); got != want || rows.Describe(code).Class != rows.ClassUserMustAct {
+			t.Errorf("%s: %+v, want %+v", code, got, want)
+		}
+	}
+	// Without a time, or with one that is still ahead, the row has no second line.
+	for name, read := range map[string]*time.Time{"no read time": nil, "a time ahead": in(48 * time.Hour)} {
+		for i := range s.Projection.Rows {
+			for j := range s.Projection.Rows[i].Accounts {
+				s.Projection.Rows[i].Accounts[j].ObservedAt = read
+			}
+		}
+		if row := drawnRow(t, at(s.Projection, now).Glance, "codex"); row.Mark != wire.SurfaceMarkQuestion || row.Detail != (rows.Text{}) {
+			t.Errorf("%s: %s / %+v", name, row.Mark, row.Detail)
+		}
+	}
+}
+
+func TestGlanceTablePaidUse(t *testing.T) {
+	paid := func(reset time.Duration) rows.WindowInput {
+		w := five(0, reset)
+		w.Forecast = &rows.WindowForecast{Pace: "full", Basis: "recent-rate"}
+		return w
+	}
+	want := tableFacts(t, "paid-use-overage", "")[0]
+	row := at(project(sub{tool: "cursor", windows: []rows.WindowInput{paid(2 * hour)}}), now).Glance.Rows[0]
+	table := glanceRow(t, "paid-use-overage")
+	table.holds(row.Short.Detail == want, "cell: %+v, want %+v", row.Short.Detail, want)
+	tip := tableFacts(t, "paid-use-overage", "tooltip")[0]
+	table.holds(row.Detail == tip, "full sentence: %+v, want %+v", row.Detail, tip)
+	dense := drawnRow(t, at(project(sixWith(sub{tool: "codex", windows: []rows.WindowInput{paid(2 * hour)}})...), now).Glance, "codex")
+	table.holds(dense.Short.Detail == want, "dense cell: %+v, want %+v", dense.Short.Detail, want)
+}
+
+func TestGlanceTablePrepaidBalance(t *testing.T) {
+	want := tableFacts(t, "prepaid-balance", "")[0]
+	row := at(project(wallet), now).Glance.Rows[0]
+	got := text(strings.Fields(want.ZH)[1], strings.Fields(want.EN)[1])
+	glanceRow(t, "prepaid-balance").holds(row.Detail == got, "label: %+v, want %+v", row.Detail, got)
+}
+
+func TestGlanceTableNothingConnected(t *testing.T) {
+	for id, p := range map[string]rows.Projection{
+		"no-tool":     project(),
+		"readers-off": rows.Build(rows.Input{Now: now, ReadersOff: true}),
+	} {
+		want := tableFacts(t, id, "")
+		row := glanceRow(t, id)
+		glance := at(p, now).Glance
+		if len(glance.Rows) != 1 || glance.Rows[0].Kind != wire.SurfaceRowAdd {
+			t.Fatalf("%s: rows %+v", id, glance.Rows)
+		}
+		said := []rows.Text{glance.Rows[0].Name, glance.Rows[0].Plan}
+		if len(want) > 2 {
+			said = append(said, glance.Sentence)
+		} else {
+			row.holds(glance.Sentence == (rows.Text{}), "%s: a second sentence %+v", id, glance.Sentence)
+		}
+		row.holds(slices.Equal(said, want) && glance.Note == (rows.Text{}), "%s: %+v, want %+v", id, said, want)
+		if len(glance.Days) != 0 {
+			t.Errorf("%s: the table hides the strip", id)
+		}
+	}
+	// A tool that was found but is not shown is no "nothing was found".
+	refused := at(project(sub{tool: "codex", consent: rows.ConsentDenied}), now).Glance
+	if refused.Rows[0].Name != text("接入订阅", "Add a subscription") {
+		t.Errorf("refused tool: %+v", refused.Rows[0])
+	}
+}

@@ -265,8 +265,60 @@ func TestD702V1RuntimeDeadlineRetainsUpstreamHold(t *testing.T) {
 	if err := finishReaderAttempt(ctx, p.Cache, "kiro", "network", at.Add(nativeRetryAfter)); err != nil {
 		t.Fatal(err)
 	}
-	auto, manual, err := runtimeRefreshDeadlines(p, "kiro", codexbarEntry{})
+	due, err := legacyRefreshDeadlines(p, "kiro", codexbarEntry{}, at)
+	auto, manual := due.auto, due.manual
 	if err != nil || !auto.Equal(hold) || !manual.Equal(hold) {
 		t.Fatalf("upstream hold %v projected as automatic %v, manual %v (%v)", hold, auto, manual, err)
+	}
+}
+
+// #3345: a successful reservation from the fixed cadence can be replanned.
+// A longer hold, a failed attempt and a reading without an attempt time keep their gates.
+func TestIssue3345RuntimeDeadlines(t *testing.T) {
+	for _, provider := range []string{"antigravity", "kiro"} {
+		t.Run(provider, func(t *testing.T) {
+			p := Paths{Cache: t.TempDir()}
+			at := now
+			read := codexbarEntry{Provider: provider, Status: "ok", ObservedAt: at}
+			budget := readerAttempt{SchemaVersion: 1, AttemptAt: &at, NextAttemptAt: at.Add(NativeEvery)}
+			check := func(step string, want time.Duration) {
+				t.Helper()
+				if provider == "antigravity" {
+					if !saveAntigravityState(p.Cache, antigravityState{SchemaVersion: 1, Availability: "ok", Good: &read,
+						AttemptAt: at, NextAt: at.Add(NativeEvery)}) {
+						t.Fatal("could not seed the typed state")
+					}
+				}
+				if err := writeReaderAttempt(p.Cache, provider, budget); err != nil {
+					t.Fatal(err)
+				}
+				d, err := legacyRefreshDeadlines(p, provider, read, at.Add(time.Minute))
+				if err != nil || !d.auto.Equal(at.Add(want)) {
+					t.Fatalf("%s: automatic wait %v, want %v (%v)", step, d.auto.Sub(at), want, err)
+				}
+			}
+			check("quiet", 30*time.Minute)
+			p.LookedAt = at.Add(time.Second)
+			check("look", readerFloor)
+			p.LookedAt = time.Time{}
+			reset := at.Add(time.Minute)
+			read.Windows = []Window{{ResetsAt: &reset}}
+			check("passed reset", readerFloor)
+			p.WokeAt = at.Add(time.Second)
+			hold := at.Add(time.Hour)
+			budget.ServerUntil = &hold
+			check("server hold", time.Hour)
+			budget.ServerUntil = nil
+			budget.AttemptAt = nil
+			check("unknown attempt", NativeEvery)
+			budget.AttemptAt = &at
+			read.Status = "error"
+			wait := nativeRetryAfter
+			if provider == "antigravity" {
+				wait = NativeEvery
+			}
+			budget.NextAttemptAt = at.Add(wait)
+			check("failed read", wait)
+		})
 	}
 }

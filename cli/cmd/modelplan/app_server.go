@@ -118,6 +118,7 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 	broker := &appserver.CredentialBroker{PathsFor: rawPaths, Offline: options.Offline, ReadOnly: options.ReadOnly}
 	paths := broker.Paths
 	var importer *appserver.ImportController
+	var scheduler *appserver.RefreshScheduler
 	// D559: while the publication is stale or its last sync failed, reset events reported by the
 	// AIhot API are added (anonymous GET, at most every 15 minutes, never offline or read-only).
 	aihot := aihotfallback.New("modelplan-cli/" + version)
@@ -127,6 +128,9 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 	}
 	shared, err := appserver.NewSharedBackend(appserver.SharedConfig{
 		Granted: func() {
+			if scheduler != nil {
+				scheduler.ReadGrantedHistory()
+			}
 			if importer != nil {
 				importer.StartOwedAfter(owedGrantDelay, speed.ImportDefaultDays)
 			}
@@ -180,7 +184,6 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 		importer.StartOwedAfter(owedLaunchDelay, speed.ImportDefaultDays)
 	}
 	closeBackend := func() {}
-	var scheduler *appserver.RefreshScheduler
 	var server *appserver.Server
 	if shared != nil {
 		var source queries.HistorySource = sharedHistory{backend: shared, cache: st.Dir}
@@ -192,13 +195,14 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 			return nil, func() {}, err
 		}
 		handlers["history/query"] = history
-		var cockpitSource queries.CockpitSource = sharedCockpit{backend: shared, cache: st.Dir}
+		local := sharedCockpit{backend: shared, cache: st.Dir}
+		var cockpitSource queries.CockpitSource = local
 		cockpit, err := queries.CockpitHandler(queries.CockpitConfig{State: shared, Source: cockpitSource})
 		if err != nil {
 			return nil, func() {}, err
 		}
 		handlers["cockpit/query"] = cockpit
-		nativeForms, err := queries.SurfacesHandler(queries.SurfacesConfig{State: shared, Peaks: surfacePeaks(st)})
+		nativeForms, err := queries.SurfacesHandler(queries.SurfacesConfig{State: shared, Peaks: surfacePeaks(st), Spent: local.spentToday})
 		if err != nil {
 			return nil, func() {}, err
 		}
@@ -210,6 +214,7 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 			return server.CredentialHold(provider)
 		}})
 		handlers["refresh/request"] = scheduler.Handler()
+		handlers["cockpit/query"] = scheduler.Looks(cockpit)
 		handlers["system/signal"] = scheduler.SignalHandler()
 		handlers["reads/exclude"] = scheduler.ExclusionsHandler()
 		shared.RefreshDeadline = scheduler.PendingDeadline
@@ -263,7 +268,7 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 			fetcher.Start()
 		}
 	}
-	serverConfig := appserver.Config{Version: version, Backend: backend, Handlers: handlers, SessionStarted: sessionStarted, RefreshDecisions: decisions, LastErrorClass: func() string {
+	serverConfig := appserver.Config{Version: version, Backend: backend, Handlers: handlers, SessionStarted: sessionStarted, RefreshDecisions: decisions, Now: clock, LastErrorClass: func() string {
 		state, err := st.State()
 		if err != nil {
 			return ""
@@ -273,6 +278,10 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 	if scheduler != nil {
 		serverConfig.SystemSignal, serverConfig.HoldUpdates = scheduler.Signal, scheduler.HoldUpdates
 		serverConfig.Exclude = scheduler.Exclude
+	}
+	if !options.ReadOnly {
+		serverConfig.DesktopPaceRule = appserver.DesktopQuotaPace
+		serverConfig.DesktopNoticeMarksPath = filepath.Join(st.Dir, "desktop-notice-marks.json")
 	}
 	server = appserver.New(serverConfig)
 	broker.Request = server.ReadCredential

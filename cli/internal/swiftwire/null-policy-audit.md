@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Optional wire null audit
 
-This inventory covers the 90 optional/nullable fields reachable from the production
+This inventory covers the 96 optional/nullable fields reachable from the production
 wire roots, including shared rows. It audits the consumer, not just Go's pointer
 representation. `null` tags describe the field's state model; required-key and
 outcome/authorization constraints apply separately. In particular, a required
@@ -30,6 +30,7 @@ key or authorization rejection.
 | Request.Params | distinct | [frame.go:98](../appserver/frame.go#L98) preserves raw absence/null. [frame.go:133](../appserver/frame.go#L133), `params[T]`, treats absent as `{}` but rejects null; a raw value must survive until method validation. | Same Go test dispatches both forms to `diagnostics/get`; `testOptionalRawRequestParamsRetainExplicitNull`. |
 | ConsentGrantParams.Forget | coalesced | [server.go:395](../appserver/server.go#L395), `validGrant`, and [shared_backend.go:248](../appserver/shared_backend.go#L248), `Grant`, receive the same empty list for absence/null; neither inspects raw presence. | `TestConsentOptionalNullsThroughGrantHandler`; compiled catalog. |
 | ConsentGrantParams.Keychain | coalesced | Same grant path receives the same nil map for absence/null. Entries, when present, must be allow/deny; map absence/null authorizes no Keychain action. | Same Go test; compiled catalog and credential presence tests. |
+| ConsentGrantParams.Partial | coalesced | Same grant path: absence, null and false all mean the grant is saved whole or not at all. | `TestPartialGrantReadsNothingForTheRefusedTool`, `TestOnlyAToolRefusalIsPartial`. |
 | CredentialResult.AccessToken | forbidden | [credentials.go:27](../appserver/credentials.go#L27), `validCredential`, requires a nonempty token for `ok`. `credentialParams` rejects token-key presence for other outcomes, including null. Omission is legal only for non-success. | `TestCredentialSuccessOptionalNullsThroughHandler`, `TestCredentialNonSuccessNullPresenceMatchesSwiftAndSchema`; `testCredentialOptionalNullsRespectOutcomePresence`. |
 | CredentialResult.ExpiresAt | coalesced | `credentialParams`/`validCredential`: for `ok`, absent/null both mean no expiry; a supplied expiry must be future. For non-success, any expiry-key presence is forbidden by the independent outcome rule. | Same paired Go/Swift outcome tests cover all six non-success outcomes, both keys, and success omission/null controls. |
 | RefreshRequestParams.Scopes | coalesced | [refresh.go:92](../appserver/refresh.go#L92), `Request`, defaults a zero-length list to admitted view scopes. Absent/null both take that path. | `TestRefreshOptionalNullThroughHandler` exercises `Handler().Handle`, admitted defaults and offline deferral; compiled catalog. |
@@ -45,7 +46,7 @@ schema/Swift rule before the operation can be consumed; rejected input leaves th
 operation available for a valid result. AccessToken is therefore forbidden-null.
 No credential content is logged or included in assertion messages.
 
-## Outputs (72 fields)
+## Outputs (78 fields)
 
 Evidence references name the producer and the production decoder consuming each
 field. `coalesced` means no third state is exposed: absence/null both produce the
@@ -73,6 +74,12 @@ containers and failure ID retain their required-key checks.
 | RowsProjection.Forecasts | forbidden | Omission means not negotiated; explicit null is rejected. |
 | RowsProjection.PublicationState | forbidden | The rows producer supplies the same negotiated cache status as cockpit details. Omission means the status is unavailable or was not negotiated. The generated rows decoder rejects explicit null, preserves future strings as `.unknown`, and drops a malformed non-string value so valid rows survive. A missing or unknown status supplies no evidence that the cache is current. |
 | RowsProjection.Unread | forbidden | Omission means not negotiated. A negotiated empty set contains `records: []`. |
+| RowsProjection.DesktopNotices | forbidden | Omission means the client did not negotiate `desktopNoticesV1` or has not sent `desktopNotices/configure`. A configured empty set (`[]`) cancels every earlier notice; explicit null is rejected. |
+| DesktopNotice.WindowID | forbidden | `desktopNoticeCandidates`: the extra-reset card ID or the quota window ID; omitted for a stale-data notice, which concerns the whole subscription. |
+| DesktopNotice.ExpiresAt | forbidden | `desktopNoticeCandidates`, `add`: the end of the notice's eligibility; omitted when the notice has no end. |
+| DesktopNotice.UsedPercent | forbidden | `desktopNoticeCandidates`: present only for forecast notices, from the shared pace rule. |
+| DesktopNotice.DaysBegun | forbidden | `desktopNoticeCandidates`: present only for weekly forecast notices. |
+| DesktopNotice.RunsOutAt | forbidden | `desktopNoticeCandidates`: present only for forecast notices with a trusted run-out time. |
 | CockpitCycleShare.Model | coalesced | Null means no verified publication ID; the local string never crosses. |
 | CockpitCycleShare.Effort | coalesced | Null means an unknown or default effort. |
 | CockpitForecast.RunsOutAt | coalesced | Null means no run-out before the reset is forecast; it is never a past or invented moment. |
@@ -92,6 +99,7 @@ containers and failure ID retain their required-key checks.
 | FirstRunUsage.AfterDone | coalesced | [first_run_usage.go](../appserver/first_run_usage.go) includes the background-import paragraph only when at least one offered scope can import history. The first-run view renders its ordinary small print for omission or null. |
 | ConsentReceipt.CommittedGeneration | coalesced | [shared_backend.go:248](../appserver/shared_backend.go#L248), `Grant`, emits the committed generation or null. `WireConsentReceipt`/Delivery require a generation for committed receipts; absent/null both fail that contextual check, and neither creates a fabricated generation. |
 | ConsentReceipt.CleanupPending | coalesced | Same grant producer; `WireConsentReceipt` returns nil for absent/null, with no pending cleanup entries. |
+| ConsentReceipt.Refused | coalesced | Same grant producer, for a partial grant only; `WireConsentReceipt` returns nil for absent/null, with no refused tool named. |
 | Diagnostics.RefreshDecisions | forbidden | Omission means capability not negotiated; null or malformed data is rejected. |
 | Diagnostics.LastErrorClass | coalesced | [server.go:382](../appserver/server.go#L382), diagnostics reply; `WireDiagnostics` absent/null both mean no last-error class. |
 | ScopeDiag.LastRead | coalesced | [shared_backend.go:191](../appserver/shared_backend.go#L191), diagnostics projection; `WireScopeDiag` absent/null both yield no timestamp. |
@@ -124,6 +132,8 @@ containers and failure ID retain their required-key checks.
 | rows.Row.ExpiresAt | coalesced | Same projection/decoder: absent/null both have no expiry. |
 | rows.Row.StateAfterExpiry | coalesced | Same projection/decoder: absent/null both have no expiry-state override. |
 | rows.ExpiryState.NextStep | coalesced | [build.go:304](../rows/build.go#L304), expiry-latch projection; `RowsExpiryState` absent/null both have no post-expiry action. |
+| rows.ResetArrival.ArrivedAt | forbidden | Only an arrived reading carries a time. |
+| rows.ResetEvent.Arrivals | forbidden | Omission means local arrival is unknown or unavailable to this client. |
 | rows.ResetEvent.Kind | coalesced | Absent/null both mean an older producer; the App reads it as a direct reset. |
 | rows.ResetEvent.ConfirmedAt | coalesced | Absent/null both mean no confirmation time; the App falls back to the event's publishedAt. |
 | rows.ResetEvent.ConfirmedAtBasis | coalesced | Absent/null both mean the basis is unstated; the App shows the time without a qualifier only for published or observed. |
@@ -164,6 +174,8 @@ containers and failure ID retain their required-key checks.
 | rows.Credits.DisplayUntil | forbidden | Same projection (Q1), `creditsDisplayUntil`: the balance's own retention ceiling, independent of every window; absent when unknown. |
 | rows.Account.NextChangeAt | forbidden | Same projection (Q1), `accountNextChange`: the earliest clock-only change of anything the account shows; the client asks for a new snapshot then. Absent when none is scheduled. |
 | rows.Row.QuotaDisplay | forbidden | [quota_display.go](../rows/quota_display.go), `attachQuotaDisplays` (Q2): the verdict of a row with no account; absent when the row has accounts, and without `quotaDisplayV1`. |
+| rows.Row.LocalUsage | forbidden | [history_state.go](../localusage/history_state.go), `UsageState` (#2991): absent for a tool whose figures come from the history ledgers, and without `localUsageV1`. Null is refused. |
+| rows.Reason.LastCause | forbidden | [build.go](../rows/build.go), `neverReadReason` (#3001): the last cause of a paused `never_read` row; absent on every other row and without `lastCauseV1`. Null is refused. |
 | rows.Account.QuotaDisplay | forbidden | Same projection (Q2): the account's verdict timeline, never empty; absent only without `quotaDisplayV1`. Null is refused. |
 | rows.Account.WidgetRefill | forbidden | [widget_refill.go](../appserver/widget_refill.go), `widgetRefills.apply` (P2-48): one confirmed refill of the shown window, a one-shot cue keyed by its observation time; absent without `widgetRefillV1` and whenever nothing was confirmed. Null is refused; a malformed cue is dropped and the bar is updated directly. |
 | rows.WidgetRefill.FromEmpty | forbidden | [widget_refill.go](../appserver/widget_refill.go): present only when the shown window reset and the display moved to another window. Omission means the fill starts from the bar as drawn; null is refused; a malformed value reads as absent. |
@@ -171,6 +183,7 @@ containers and failure ID retain their required-key checks.
 | rows.QuotaDisplay.AvailabilityNotice | forbidden | `quotaAvailabilityNotice`: absent when the account is usable or awaiting consent. |
 | rows.QuotaAvailabilityNotice.ShowWithAvailable | forbidden | `quotaAvailabilityNotice`: omission keeps the available list ahead of the notice. |
 | rows.QuotaAvailabilityNotice.Detail | forbidden | `quotaAvailabilityNotice`: present for expired readings and describes the next successful read. |
+| rows.QuotaDisplay.Headline | forbidden | `quotaHeadline` (#3206): absent when the card shows a plan window, or has no value to show. |
 | rows.QuotaDisplay.LimitingWindowID | forbidden | Same projection (Q2), `decideQuota`: absent when no plan-wide window limits the user. |
 | rows.QuotaDisplay.TightestWindowID | forbidden | Same projection (Q2), `fillQuotaCells`: absent when neither cell holds a usable window. |
 | rows.QuotaCell.WindowID | forbidden | Same projection (D794): absent when the group has no plan-wide window. |
@@ -184,7 +197,10 @@ containers and failure ID retain their required-key checks.
 | SurfaceRow.Short | forbidden | Same producer, `cell` (#2967): absent when the subscription has no quota of a day or less, when the row shows no quota, and on the widget. |
 | SurfaceRow.Long | forbidden | Same producer, `cell` (#2967): absent when the subscription has no weekly, monthly or other longer quota, when the row shows no quota, and on the widget. |
 | SurfaceCell.Bar | forbidden | Same producer, `cell` (#2967): always sent with a quota; the client accepts its absence. |
-| SurfaceRow.SecondBar | forbidden | Same producer, `widgetRow`: absent on the Glance and when the plan has one window. |
+| SurfaceRow.Tile | forbidden | [widget.go](../surfaces/widget.go), `tile` (#3272): present on every widget row; absent on the Glance and from an engine before it. |
+| SurfaceRow.Reset | forbidden | Same producer, `widgetRow`: absent on the Glance, without a known reset and on tiles that name no reset. |
+| SurfaceRow.NeedsUser | forbidden | Same producer, `mustAct`: omission means the user has nothing to do. |
+| SurfaceRow.SpokenPlain | forbidden | Same producer, `widgetRow`: absent on the Glance and on a tile without a number. |
 | SurfaceRow.RunningUntil | forbidden | Same producer, `running`: present only for verified activity of a fresh account. |
 | SurfaceRow.Lane | forbidden | [strip.go](../surfaces/strip.go), `lane`: present on every Glance row with a member; absent on the widget, "+N", "add" and a tool without a member. |
 | SurfaceBand.Until | forbidden | Same producer: absent on the last band, which runs to the right edge. |

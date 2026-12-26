@@ -3,8 +3,8 @@
 // Plan for the Mac compile check (mac-compile.yml): which Swift packages a PR touches and which XCTest classes
 // to run in each. Ported from the coordinator's compile-first.sh, which used to brief a Mac agent with the same
 // selection:
-// - a touched file is a .swift file (Package.swift included) under desktop/native that the PR adds, changes,
-//   renames or deletes;
+// - a touched file is a file under desktop/native that the PR adds, changes, renames or deletes and that can change a
+//   build or a test (#3032: resources and fixtures too, not only sources; documents never);
 // - its package is the nearest ancestor directory with a Package.swift;
 // - the classes are every `class X: ... XCTestCase` declared in that package (not in a sub-package), attributes
 //   such as @MainActor allowed, minus NEVER_RUN;
@@ -19,17 +19,21 @@
 // that has both commits. Prints one TSV row per package:
 // dir, scratch name, mode (filter | skip | build-tests), filter pattern, skip pattern, extra swiftc flags (- for none).
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const ROOT = "desktop/native";
+// A changed file that can change a build or a test. The pull request job passes the stricter macAffected (rules.mjs).
+export const isInput = (file) => !file.endsWith(".md");
 // DockBehaviourTests, DockClickFocusTests and CockpitContextMenuAndReloadTests need the real window server or event
 // queue (a shared compile Mac delivers other events first; GUI CI runs them). GeneratedDecoderTests and
 // GeneratedConsentPortTests are frozen (#315); hosted CI skips them too.
 export const NEVER_RUN = Object.freeze(["DockBehaviourTests", "DockClickFocusTests", "CockpitContextMenuAndReloadTests", "GeneratedDecoderTests", "GeneratedConsentPortTests"]);
 // D480 (11-27): hosted macos-15 measures SettingsB5GridTests a consistent +7 px off (it passes on the owner's GUI runner), so the
-// hosted pool (compile-hosted, D486) never runs these classes; the owner pool and the GUI legs still do.
+// hosted pull request job (mac-compile-pr.yml, D486) never runs these classes; the owner pool and the GUI legs still do.
 export const HOSTED_NEVER_RUN = Object.freeze(["SettingsB5GridTests"]);
+const LEFT_OUT = "desktop/native/tools/ci/gui-left-out.json";
 const MODULE = "ModelPlanAppIntegrationTests"; // swift test ids read <module>.<class>/<test>
 export const FILTER_MAX = 700;
 export const LIMITED_PACKAGE = "ModelPlanAppIntegration";
@@ -51,13 +55,66 @@ export function testClasses(source) {
   return [...source.matchAll(CLASS_RE)].map((m) => m[1]);
 }
 
+// Track the owner at each opening brace. A nested type or method body ends at its own
+// closing brace, so the next method belongs to the enclosing class again.
+function testCases(source) {
+  // Ignore braces in comments and strings. Leave unsupported syntax in the filter
+  // when it could change which declarations the scanner sees.
+  if (source.includes('"""') || source.includes('#"')) return null;
+  const code = source.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\n])*"/g, (text) => {
+    if (text.startsWith("/*") && text.includes("/*", 2)) return text;
+    return " ";
+  });
+  if (/["\x60]|\/\*|\*\/|#(?:if|else|elseif|endif)\b/.test(code)) return null;
+  const scopes = [];
+  const cases = [];
+  const tokens = /\b(?:class|extension)\s+(\w+)\s*(?::[\w., \t]+)?\{|\bfunc\s+(test\w*)|[{}]/g;
+  for (const [token, owner, method] of code.matchAll(tokens)) {
+    if (owner || token === "{") scopes.push(owner);
+    else if (token === "}") {
+      if (!scopes.length) return null;
+      scopes.pop();
+    } else if (method) {
+      // Only a direct member of a known class or extension proves a case can be left out.
+      if (scopes.length !== 1 || !scopes[0]) return null;
+      cases.push([scopes[0], method]);
+    }
+  }
+  return scopes.length ? null : cases;
+}
+
+// Check the whole package, including extensions in untouched files. Keep a class unless
+// we find at least one case and all are listed.
+function optInClasses(classes, sources, skips) {
+  const candidates = new Set(Object.keys(skips).map((id) => id.split("/")[0]).filter((c) => classes.has(c)));
+  if (!candidates.size) return [];
+  const seen = new Set();
+  for (const source of sources) {
+    const mentioned = [...candidates].filter((c) => source.includes(c));
+    if (!mentioned.length) continue;
+    const cases = testCases(source);
+    if (!cases) {
+      for (const c of mentioned) candidates.delete(c);
+      continue;
+    }
+    for (const [name, method] of cases) {
+      if (!candidates.has(name)) continue;
+      seen.add(name);
+      if (!Object.hasOwn(skips, name + "/" + method)) candidates.delete(name);
+    }
+  }
+  return [...candidates].filter((c) => seen.has(c));
+}
+
 // changed: repo-relative paths the PR touches; files: every tracked path at the head; read(path) -> file text.
-export function plan(changed, files, read, rocket = {}) {
+export function plan(changed, files, read, rocket = {}, affected = isInput,
+  // The hosted job runs this planner from its trusted main checkout. The CLI supplies its own base below.
+  skips = JSON.parse(readFileSync(new URL(`../../${LEFT_OUT}`, import.meta.url), "utf8")).skips) {
   const packages = new Set(files.filter((f) => f.startsWith(ROOT + "/") && /(^|\/)Package\.swift$/.test(f)).map((f) => path.posix.dirname(f)));
   const touched = new Set();
   const touchedFiles = new Map();
   for (const f of changed) {
-    if (!f.startsWith(ROOT + "/") || !f.endsWith(".swift")) continue;
+    if (!f.startsWith(ROOT + "/") || !affected(f)) continue;
     const pkg = ownerPackage(f, packages);
     if (!pkg) continue;
     touched.add(pkg);
@@ -73,25 +130,30 @@ export function plan(changed, files, read, rocket = {}) {
   // Every selector is anchored to the test module and the class (and case), so "G3CardMarkAndGapTests" cannot also skip "TEG3CardMarkAndGapTests".
   const anchored = [...frozenClasses.map((c) => `^${MODULE}\\.${c}/`), ...frozenCases.map((c) => `^${MODULE}\\.${c}$`)];
   return [...touched].sort().map((dir) => {
-    if (path.posix.basename(dir) === LIMITED_PACKAGE) {
-      const own = new Set();
-      for (const f of touchedFiles.get(dir)) {
-        if (!files.includes(f)) continue; // deleted at the head
-        for (const c of testClasses(read(f))) if (!NEVER_RUN.includes(c) && !frozenClasses.includes(c)) own.add(c);
-      }
-      const names = [...own].sort();
-      const mode = names.length && names.length <= APP_INTEGRATION_MAX_CLASSES ? "filter" : "build-tests";
-      return { dir, scratch: dir.replaceAll("/", "_"), mode, filter: mode === "filter" ? names.join("|") : "",
-        skip: [skip, ...anchored].join("|") };
-    }
+    const limited = path.posix.basename(dir) === LIMITED_PACKAGE;
     const classes = new Set();
-    for (const f of files) {
-      if (!f.endsWith(".swift") || ownerPackage(f, packages) !== dir) continue;
-      for (const c of testClasses(read(f))) if (!NEVER_RUN.includes(c)) classes.add(c);
+    const sources = new Map();
+    const swift = files.filter((f) => f.endsWith(".swift") && ownerPackage(f, packages) === dir);
+    const selected = limited ? swift.filter((f) => touchedFiles.get(dir).includes(f)) : swift;
+    for (const f of selected) {
+      sources.set(f, read(f));
+      for (const c of testClasses(sources.get(f))) {
+        if (!NEVER_RUN.includes(c) && !(limited && frozenClasses.includes(c))) classes.add(c);
+      }
     }
+    function* packageSources() {
+      for (const f of swift) yield sources.get(f) ?? read(f);
+    }
+    const excluded = optInClasses(classes, packageSources(), skips);
+    for (const c of excluded) classes.delete(c);
     const filter = [...classes].sort().join("|");
-    const mode = !filter ? "build-tests" : filter.length > FILTER_MAX ? "skip" : "filter";
-    return { dir, scratch: dir.replaceAll("/", "_"), mode, filter: mode === "filter" ? filter : "", skip };
+    let mode = "filter";
+    if (!filter || (limited && classes.size > APP_INTEGRATION_MAX_CLASSES)) mode = "build-tests";
+    else if (!limited && filter.length > FILTER_MAX) mode = "skip";
+    const extraSkips = limited ? anchored : [];
+    if (mode === "skip") extraSkips.push(...excluded);
+    return { dir, scratch: dir.replaceAll("/", "_"), mode, filter: mode === "filter" ? filter : "",
+      skip: [skip, ...extraSkips].join("|") };
   });
 }
 
@@ -154,11 +216,11 @@ export function dependencyGraph(files, read) {
   return { packages, dependents };
 }
 
-// Packages that depend, directly or not, on any package owning a changed Swift file (the touched ones included).
-export function dependentClosure(changed, files, read) {
+// Packages that depend, directly or not, on any package owning a changed input (the touched ones included).
+export function dependentClosure(changed, files, read, affected = isInput) {
   const { packages, dependents } = dependencyGraph(files, read);
   const seen = new Set();
-  const queue = changed.filter((f) => f.endsWith(".swift")).map((f) => ownerPackage(f, packages)).filter(Boolean);
+  const queue = changed.filter(affected).map((f) => ownerPackage(f, packages)).filter(Boolean);
   while (queue.length) {
     const d = queue.pop();
     if (seen.has(d)) continue;
@@ -168,7 +230,7 @@ export function dependentClosure(changed, files, read) {
   return seen;
 }
 
-export function withTestTargets(rows, files, changed, read, { seed = false } = {}) {
+export function withTestTargets(rows, files, changed, read, { seed = false, affected = isInput } = {}) {
   const { dependents } = dependencyGraph(files, read);
   const embedded = (dir) => {
     if (dir === ROOT || !dir.startsWith(ROOT + "/")) return false;
@@ -181,7 +243,7 @@ export function withTestTargets(rows, files, changed, read, { seed = false } = {
     const scratch = dir.replaceAll("/", "_") + (flags ? "_spi" : "");
     if (!out.some((r) => r.dir === dir && (r.flags || "") === (flags || ""))) out.push({ dir, scratch, mode: "build-tests", filter: "", skip, ...(flags ? { flags } : {}) });
   };
-  const closure = seed ? new Set(files.filter((f) => /(^|\/)Package\.swift$/.test(f)).map((f) => path.posix.dirname(f))) : dependentClosure(changed, files, read);
+  const closure = seed ? new Set(files.filter((f) => /(^|\/)Package\.swift$/.test(f)).map((f) => path.posix.dirname(f))) : dependentClosure(changed, files, read, affected);
   for (const dir of [...closure].sort()) {
     if (!dir.startsWith(ROOT + "/") && dir !== ROOT) continue; // other trees (clients/swift...) have their own CI; here only their dependents matter
     if (embedded(dir)) continue;
@@ -230,7 +292,9 @@ function main(argv) {
   const rocketPath = "desktop/tests/cockpit/rocket-frozen.json";
   const rocket = list("ls-tree", "-z", "--name-only", base, "--", rocketPath).includes(rocketPath)
     ? JSON.parse(git("show", `${base}:${rocketPath}`)) : {};
-  const owner = withTestTargets(plan(changed, files, read, rocket), files, changed, read);
+  const skips = list("ls-tree", "-z", "--name-only", base, "--", LEFT_OUT).includes(LEFT_OUT)
+    ? JSON.parse(git("show", `${base}:${LEFT_OUT}`)).skips : {};
+  const owner = withTestTargets(plan(changed, files, read, rocket, isInput, skips), files, changed, read);
   const rows = hosted ? forHosted(owner) : owner;
   process.stdout.write(rows.length ? toTsv(rows) + "\n" : "");
 }

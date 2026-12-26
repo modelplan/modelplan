@@ -44,7 +44,7 @@ func TestAppServerObservesLiveSessionsItself(t *testing.T) {
 		t.Fatal(err)
 	}
 	binary := filepath.Join(t.TempDir(), "modelplan")
-	if raw, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+	if raw, err := exec.Command("go", "build", "-buildvcs=false", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v %s", err, raw)
 	}
 	c := startQueryBinaryCaps(t, binary, []string{"rows", "cockpit", "cockpitDetailsV1"})
@@ -89,11 +89,11 @@ func TestAppServerSessionActivityReachesTheAccountRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	binary := filepath.Join(t.TempDir(), "modelplan")
-	if raw, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+	if raw, err := exec.Command("go", "build", "-buildvcs=false", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v %s", err, raw)
 	}
 	status := exec.Command(binary, "statusline")
-	status.Stdin = strings.NewReader(fmt.Sprintf(`{"session_id":"s","model":{"id":"claude-opus-5-5"},"rate_limits":{"five_hour":{"used_percentage":30,"resets_at":%d}}}`, time.Now().Add(time.Hour).Unix()))
+	status.Stdin = strings.NewReader(fmt.Sprintf(`{"session_id":"session","model":{"id":"claude-opus-5-5"},"rate_limits":{"five_hour":{"used_percentage":30,"resets_at":%d}}}`, time.Now().Add(time.Hour).Unix()))
 	if raw, err := status.CombinedOutput(); err != nil {
 		t.Fatalf("statusline: %v %s", err, raw)
 	}
@@ -228,7 +228,7 @@ func TestAwaitReplyKeepsPollingPastAnErrorReply(t *testing.T) {
 func buildObserverBinary(t *testing.T) string {
 	t.Helper()
 	binary := filepath.Join(t.TempDir(), "modelplan")
-	if raw, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+	if raw, err := exec.Command("go", "build", "-buildvcs=false", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v %s", err, raw)
 	}
 	return binary

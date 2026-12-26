@@ -22,7 +22,11 @@ import (
 const someoneElse = "fedcba9876543210"
 
 func hiding(cache string, ids ...string) context.Context {
-	return WithHiddenAccounts(context.Background(), cache, func(id string) bool { return slices.Contains(ids, id) })
+	hidden := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		hidden[id] = true
+	}
+	return WithHiddenAccounts(context.Background(), cache, func() map[string]bool { return hidden })
 }
 
 // recordRequests notes the path of every request the readers send from now on. answer nil keeps the
@@ -272,6 +276,53 @@ func TestCodexSignInWithoutAnEmailIsNotReadWhileOneIsHidden(t *testing.T) {
 		if got := srv.count() > before; got != c.asked {
 			t.Fatalf("hidden %s: the usage endpoint asked %v", c.hidden, got)
 		}
+	}
+}
+
+func TestHiddenNativeIdentityOffSkipsKeyFile(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("MODELPLAN_IDENTITY", "off")
+	decideZaiKeyScope(t, true)
+	p := nativePaths(t)
+	// A read of this file fails closed. The fixed member id needs no key.
+	if err := os.MkdirAll(ManualKeyPath(p.Cache), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	x := Selection{Provider: "zai"}
+	ctx := hiding(p.Cache, x.Provider+"#"+string(rows.RouteAPIKeyAPI))
+	e, _, hidden, _ := hiddenNative(ctx, p, x, consent.Capture().Fence())
+	if !hidden || !e.Withheld || e.SubscriptionRef != "" {
+		t.Fatal("the hidden member id must suffice even when the key file is unreadable")
+	}
+}
+
+func TestHiddenNativeDeniedKeySkipsReferenceLookup(t *testing.T) {
+	for _, provider := range []string{"zai", "opencodego", "deepseek"} {
+		t.Run(provider, func(t *testing.T) {
+			isolateHome(t)
+			t.Setenv("MODELPLAN_IDENTITY", "on")
+			p := nativePaths(t)
+			x := Selection{Provider: provider}
+			if err := SetManualKey(p.Cache, provider, "synthetic-key", ""); err != nil {
+				t.Fatal(err)
+			}
+			ref := assignSubscription(p.Cache, nativeIdentityBasis(x), "synthetic-key", time.Now())
+			if ref == "" {
+				t.Fatal("missing fixture reference")
+			}
+			switch provider {
+			case "zai":
+				decideZaiKeyScope(t, false)
+			case "opencodego":
+				d529Set(t, []string{consent.ScopeOpenCodeGoAccountUsageOpenCodeStore}, []string{consent.ScopeOpenCodeGoAccountUsageAPIKey})
+			case "deepseek":
+				productionConsent(t, provider, false)
+			}
+			e, _, hidden, _ := hiddenNative(hiding(p.Cache, ref), p, x, consent.Capture().Fence())
+			if hidden || e.SubscriptionRef != "" {
+				t.Fatal("the denied file key was matched to its reference")
+			}
+		})
 	}
 }
 

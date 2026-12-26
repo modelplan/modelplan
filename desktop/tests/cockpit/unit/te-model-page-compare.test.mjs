@@ -14,10 +14,11 @@ function fixture(used, unused) {
   }));
 }
 
-test('nine used and six unused: eight used positions, no rings, nine in header', () => {
+test('nine used and six unused: nine used positions, no rings, nine in header', () => {
   const models = fixture(9, 6);
   const result = comparisonPoints(models, models[0]);
-  assert.equal(result.used.length, 8);
+  assert.equal(result.used.length, 9);
+  assert.equal(result.named.size, 8);
   assert.equal(result.rings.length, 0);
   assert.equal(result.count, 9);
 });
@@ -29,33 +30,46 @@ test('five used and six unused: five used and three rings', () => {
   assert.equal(result.rings.length, 3);
 });
 
-test('ninth selected: eight grey model positions, seven other names', () => {
+test('ninth selected: every used position stays, and the selected name is one of eight', () => {
   const models = fixture(9, 6);
   const result = comparisonPoints(models, models[8]);
-  assert.deepEqual(result.used.map(({ key }) => key), models.slice(0, 8));
-  assert.deepEqual([...result.named], models.slice(0, 7));
+  assert.deepEqual(result.used.map(({ key }) => key), models.slice(0, 9));
+  assert.equal(result.named.size, 8);
+  // The selected one, the models the answers name, then the most used.
+  const answered = result.used.filter(({ answer }) => answer).map(({ key }) => key);
+  assert.ok(answered.length > 0);
+  assert.ok([models[8], ...answered, ...models.slice(0, 8 - 1 - answered.length)].every(model => result.named.has(model)));
   assert.equal(result.count, 9);
 });
 
-test('unused selection preserves ring positions and the used count', () => {
+test('unused selection keeps the number of ring places and the used count', () => {
   const models = fixture(5, 6);
   const before = comparisonPoints(models, models[0]);
   const after = comparisonPoints(models, models[10]);
-  assert.deepEqual(after.rings, before.rings);
+  // The selection moves a ring only by what the answers about it name (#2855): those take the first places.
+  const answers = after.rings.filter(({ answer }) => answer).map(({ key }) => key);
+  assert.deepEqual(answers, [models[9]]);
+  const places = after.rings.map(({ key }) => key).filter(key => key !== models[10] && !answers.includes(key));
+  assert.ok(places.every(key => before.rings.some(ring => ring.key === key)));
+  // The selected unused model is drawn beside them as the lit point and takes none of their places.
+  assert.equal(after.rings.length, before.rings.length + 1);
+  assert.equal(after.rings.find(({ key }) => key === models[10]).lit, true);
   assert.equal(after.count, 5);
 });
 
-// The actual SVG seam keeps the capped grey positions and the selected white line.
-test('the ninth model selection renders eight grey points with one selected line', async () => {
+// The actual SVG seam keeps every used position, lights the selected one and draws no line.
+test('the ninth model selection renders nine points, the selected one lit under the cross', async () => {
   const { modelMap } = await import('../../../cockpit/.tmp/compiled/src/skins/te/models.js');
   globalThis.document = { createElement: () => ({ getContext: () => null }) };
   const models = fixture(9, 6);
   const rendered = modelMap(models, models[8], null, false, 'en').html;
   assert.equal((rendered.match(/class="used-model"/g) ?? []).length, 8);
-  assert.equal((rendered.match(/<g class="focus">/g) ?? []).length, 1);
-  assert.equal((rendered.match(/class="unused-model"/g) ?? []).length, 0);
+  assert.equal((rendered.match(/class="used-model lit-model"/g) ?? []).length, 1);
+  assert.equal((rendered.match(/<g class="focus">/g) ?? []).length, 0);
+  // The one ring is the cheapest stronger model, drawn although the used ones leave no place (#2855).
+  assert.equal((rendered.match(/class="unused-model"/g) ?? []).length, 1);
   assert.match(rendered, /data-role="te-selected-cross"/);
-  assert.match(rendered, /9 used · 0 unused shown/);
+  assert.match(rendered, /9 used · 1 unused shown/);
 });
 
 
@@ -81,7 +95,8 @@ test('the best-value boundary starts at the selected ladder’s cheaper tier and
   const { modelMap } = await import('../../../cockpit/.tmp/compiled/src/skins/te/models.js');
   const models = fixture(2, 1);
   models[0].model.efforts.push({ effort: 'low', label: 'Low', ability: 5, cost: 0.5, time: 30 });
-  const chart = modelMap(models, models[0], null, false, 'en').html;
+  // Previewing the cheaper tier keeps the ladder unfolded.
+  const chart = modelMap(models, models[0], 'low', false, 'en').html;
   const [, boundary] = chart.match(/data-role="te-frontier"><polyline points="([^"]+)"/);
   const [, selected] = chart.match(/<g class="focus"><polyline points="([^"]+)"/);
   const [, ringX, ringY] = chart.match(/class="unused-model" cx="([^"]+)" cy="([^"]+)"/);
@@ -94,11 +109,15 @@ const tentative = model => { model.model.efforts[0].provisional = true; return m
 const point = (model, ability, cost) => Object.assign(model.model.efforts[0], { ability, cost });
 
 test('a provisional used model does not dominate an unused model', () => {
-  const [used, unused] = fixture(1, 1);
-  point(used, 20, 1);
+  // Four used points, so a beaten model is not needed to fill the chart.
+  const models = fixture(4, 1);
+  const [used, , , , unused] = models;
+  // The other used ones answer the three rows, so the unused one is drawn only if nothing dominates it.
+  [[20, 1], [15, 50], [5, 1.5], [5, 52]].forEach(([ability, cost], i) => point(models[i], ability, cost));
   point(unused, 10, 2);
-  assert.equal(comparisonPoints([used, unused], used).rings.length, 0);
-  assert.deepEqual(comparisonPoints([tentative(used), unused], used).rings.map(({ key }) => key), [unused]);
+  assert.equal(comparisonPoints(models, used).rings.length, 0);
+  tentative(used);
+  assert.deepEqual(comparisonPoints(models, used).rings.map(({ key }) => key), [unused]);
 });
 
 test('a provisional unused model is not dominated and keeps the ordinary ring', async () => {
@@ -119,7 +138,15 @@ test('a provisional unused model neither skips another one nor leads the unused 
   point(first, 90, 1);
   point(second, 50, 2);
   tentative(first);
-  assert.deepEqual(comparisonPoints([used, first, second], used).rings.map(({ key }) => key), [second, first]);
+  assert.deepEqual(comparisonPoints([used, first, second], used).rings.map(({ key }) => key).sort((a, b) => a.model.id - b.model.id),
+    [first, second]);
+  // With room for one ring only, the firm one takes it: the provisional one leads nothing.
+  const capped = fixture(7, 2);
+  capped.slice(0, 7).forEach((model, i) => point(model, 10 + i, 100 - i));
+  point(capped[7], 90, 1);
+  point(capped[8], 50, 2);
+  tentative(capped[7]);
+  assert.deepEqual(comparisonPoints(capped, capped[0]).rings.map(({ key }) => key), [capped[8]]);
 });
 
 test('a provisional model does not count towards the two a best-value line needs', async () => {
@@ -127,9 +154,11 @@ test('a provisional model does not count towards the two a best-value line needs
   globalThis.document = { createElement: () => ({ getContext: () => null }) };
   const models = fixture(2, 0);
   models[0].model.efforts.push({ effort: 'low', label: 'Low', ability: 5, cost: 0.5, time: 30 });
-  assert.match(modelMap(models, models[0], null, false, 'en').html, /data-role="te-frontier"/);
+  // The entry view draws no best-value line at all; the unfolded levels do.
+  assert.doesNotMatch(modelMap(models, models[0], null, false, 'en').html, /te-frontier/);
+  assert.match(modelMap(models, models[0], 'low', false, 'en').html, /data-role="te-frontier"/);
   tentative(models[1]);
-  const chart = modelMap(models, models[0], null, false, 'en').html;
+  const chart = modelMap(models, models[0], 'low', false, 'en').html;
   assert.doesNotMatch(chart, /te-frontier/);
   assert.match(chart, /<circle class="used-model" cx="[^"]+" cy="[^"]+" r="2\.5"\/>/);
 });
@@ -140,7 +169,7 @@ test('a comparison with a provisional side never reads Close', async () => {
     const screen = { appearance: { locale }, text: key => key, chartModels: [selected, other] };
     return compareModels(screen, selected, other).match(/data-role="comparison-value">([^<]*)</)[1];
   };
-  for (const [locale, close] of [['en', 'Close'], ['zh-CN', '接近']]) {
+  for (const [locale, close] of [['en', 'Similar'], ['zh-CN', '接近']]) {
     const pair = () => { const models = fixture(2, 0); point(models[1], 10.5, 2); return models; };
     assert.equal(ability(...pair(), locale), close);
     const [selected, other] = pair();

@@ -34,7 +34,8 @@ const usageWord = locale => words('current-all', locale)[1].split(' / ')[2].spli
 
 /* ---------- what the page shows ---------- */
 
-const flat = text => text.replace(/\s+/g, ' ').replace(/ (?=[（；])/g, '').trim();
+// Two elements of one line are read apart; after a full-width comma the glass shows no space between them.
+const flat = text => text.replace(/\s+/g, ' ').replace(/ (?=[（；])/g, '').replace(/(?<=，) /g, '').trim();
 const escaped = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** A word of the table as the page may set it: any capitalisation, never as part of a longer English word or number. */
 const pattern = word => new RegExp((/^[a-z0-9]/i.test(word) ? '(?<![a-z0-9])' : '') + escaped(flat(word)) +
@@ -49,7 +50,8 @@ const CELLS = `${ROWS} [data-role=quota-value]`;
 const RESETS = `${CELLS} small`;
 const VALUES = `${CELLS} [data-role=reading-number]`;
 const LINE = '.te-lower h2';
-const BUTTONS = '.te-lower button[data-act]:not([data-act^=tape-])';
+// P2-44 draws the empty state, with its keys, in the upper glass.
+const BUTTONS = ':is(.te-lower, .te-empty-state) button[data-act]:not([data-act^=tape-])';
 const LANES = '[data-role=tape-lane]';
 const LEGEND = '[data-role=te-peak-note]';
 
@@ -78,7 +80,7 @@ function deck(page, locale) {
     sent: async () => (await page.evaluate(() => window.sent)).filter(message => message.action).map(message => message.action),
     labels: async () => (await d.texts(BUTTONS)).map(label => label.replace(' ⏎', '')),
     async press(act, action) {
-      await page.locator(`.te-lower button[data-act="${act}"]`).click();
+      await page.locator(`:is(.te-lower, .te-empty-state) button[data-act="${act}"]`).click();
       await expect.poll(d.sent).toContain(action);
     },
     /** A row of the list opens that subscription's page. */
@@ -126,8 +128,8 @@ const eventKeys = async d => {
 /* ---------- the states ---------- */
 
 const CHANGE = 'the change after #2501 (issue #3016)';
-const HIDDEN = '#2693';
-const UNREADABLE = '#3007';
+const HIDDEN = 'an open question on #3007: what the window hides is still read, so "reading paused" would be untrue';
+const UNREADABLE = 'nobody yet: since #3007 the engine sends no such place, and the page shows what it is sent';
 const both = pr => ({ en: pr, 'zh-CN': pr });
 const en = pr => ({ en: pr });
 const zh = pr => ({ 'zh-CN': pr });
@@ -147,7 +149,7 @@ const STATES = {
     check('the five-hour heading', async d => {
       await d.open(two());
       await d.reads(COLUMNS, words('current-all', d.locale)[1].split(' / ')[0]);
-    }, en(CHANGE)),
+    }),
     check('name, plan, both windows with bar and usage', async d => {
       await d.open(two());
       expect(await d.texts(NAMES)).toEqual(['Codex', 'Claude Code']);
@@ -179,7 +181,7 @@ const STATES = {
       await d.open(one());
       await d.count('.te-home-window-row.te-window-row', 2);
       expect(await d.texts('.te-window-row [data-role=reading-number]')).toEqual(['90%', '10%']);
-      await d.says({ en: 'Reserve 1', 'zh-CN': '储备 1 次' }[d.locale]);
+      await d.says({ en: 'Spare resets 1×', 'zh-CN': '可重置 1 次' }[d.locale]);
       await d.count(LANES, 2);
     }),
     check('other subscriptions are not shown', async d => { await d.open(one()); await d.never('Claude Code'); }),
@@ -189,9 +191,12 @@ const STATES = {
       await expect(d.page.locator('[data-role=te-quota-gap]')).toBeVisible();
     }),
     check('the usage row opens Usage', async d => {
-      await d.open(one());
-      await d.page.locator('[data-role=quota-home-single-usage] button').click();
-      await expect(d.page.locator(TITLE)).toContainText(usageWord(d.locale));
+      // #2501: the table's "today and 7-day usage" are two rows; each opens Usage.
+      for (const range of ['today', '7d']) {
+        await d.open(one());
+        await d.page.locator(`[data-role=quota-home-single-usage][data-range="${range}"] button`).click();
+        await expect(d.page.locator(TITLE)).toContainText(usageWord(d.locale));
+      }
     }),
   ],
   'conclusion-calm': [
@@ -211,7 +216,7 @@ const STATES = {
     check('window, estimated time and basis', async d => {
       await d.open(scene([runningOut(), sub('claude')], { forecasts: runOut }));
       await d.says(fill(words('conclusion-run-out', d.locale)[0], 'Codex'));
-    }, zh(CHANGE)),
+    }),
     check('"!" on the window, no calm sentence', async d => {
       await d.open(scene([runningOut(), sub('claude')], { forecasts: runOut }));
       await expect(d.page.locator('[data-reading$=":week"] .te-warning').first()).toHaveText('!');
@@ -247,23 +252,23 @@ const STATES = {
     check('the cause', async d => {
       await d.open(opened(failed('login_expired')));
       await d.says(words('failed-reading-user-must-act', d.locale)[0].slice(2).split(' · ')[0], LINE);
-    }, en(CHANGE)),
+    }),
     check('the last good read', async d => {
       await d.open(opened(failed('login_expired')));
       await d.says(words('failed-reading-user-must-act', d.locale)[0].split(' · ')[1], LINE);
-    }, en(CHANGE)),
+    }),
     check('what the greyed numbers are', async d => {
       await d.open(opened(failed('login_expired')));
       for (const sentence of words('failed-reading-user-must-act', d.locale).slice(1)) await d.says(sentence);
-    }, both(CHANGE)),
+    }),
     check('the grey numbers', async d => {
       await d.open(opened(failed('login_expired')));
       expect(await d.texts('.stale [data-role=reading-number]')).toEqual(['75%', '75%']);
-    }, both(CHANGE)),
+    }),
     check('the retry key label', async d => {
       await d.open(opened(failed('login_expired')));
       expect(await d.labels()).toContain(keys('failed-reading-user-must-act', d.locale)[0]);
-    }, both(CHANGE)),
+    }),
     check('retry and Subscriptions work', async d => {
       await d.open(opened(failed('login_expired')));
       expect(await d.labels()).toContain(keys('failed-reading-user-must-act', d.locale)[1]);
@@ -284,12 +289,12 @@ const STATES = {
     check('the last good read', async d => {
       await d.open(opened(failed('network')));
       await d.says(words('failed-reading-no-action', d.locale)[0].split(' · ')[1], LINE);
-    }, en(CHANGE)),
+    }),
     check('the grey numbers with the old mark', async d => {
       await d.open(opened(failed('network')));
       expect(await d.texts('.stale [data-role=reading-number]')).toEqual(['75%', '75%']);
-    }, both(CHANGE)),
-    check('no "?" mark', async d => { await d.open(opened(failed('network'))); await d.count('.te-badge', 0); }, both(CHANGE)),
+    }),
+    check('no "?" mark', async d => { await d.open(opened(failed('network'))); await d.count('.te-badge', 0); }),
     check('retry now', async d => {
       await d.open(opened(failed('network'), { forecasts: runOut }));
       expect(await d.labels()).toContain(keys('failed-reading-no-action', d.locale)[0]);
@@ -307,19 +312,19 @@ const STATES = {
     check('the cause', async d => {
       await d.open(opened(expired('login_expired')));
       await d.says(words('failed-no-valid-reading-must-act', d.locale)[0].split(' · ')[0], LINE);
-    }, en(CHANGE)),
+    }),
     check('the date of the last good read', async d => {
       await d.open(opened(expired('login_expired')));
       await d.says(words('failed-no-valid-reading-must-act', d.locale)[0].split(' · ')[1], LINE);
-    }, en(CHANGE)),
+    }),
     check('that the numbers have expired', async d => {
       await d.open(opened(expired('login_expired')));
       for (const sentence of words('failed-no-valid-reading-must-act', d.locale).slice(1)) await d.says(sentence);
-    }, both(CHANGE)),
+    }),
     check('the key label', async d => {
       await d.open(opened(expired('login_expired')));
       expect(await d.labels()).toContain(keys('failed-reading-user-must-act', d.locale)[0]);
-    }, both(CHANGE)),
+    }),
     check('one action: retry, or System Settings for a lost permission', async d => {
       await d.open(opened(expired('login_expired')));
       await d.count('.te-lower button[data-primary]', 1);
@@ -348,17 +353,17 @@ const STATES = {
     check('a subscription whose last reading expired is not shown', async d => {
       await d.open(scene([sub('claude'), expired('network')]));
       await d.absent('Codex');
-    }, both(UNREADABLE)),
+    }),
   ],
   'all-failed-kept': [
     check('nothing can be read, after network failures', async d => {
       await d.open(allFailed('network'));
       await d.says(words('all-failed-kept', d.locale)[0], LINE);
-    }, both(CHANGE)),
+    }),
     check('nothing can be read, after timeouts', async d => {
       await d.open(allFailed('timeout', 'stale'));
       await d.says(words('all-failed-kept', d.locale)[0], LINE);
-    }, en(CHANGE)),
+    }),
     check('grey rows, no run-out or reset conclusion', async d => {
       await d.open(allFailed('network'));
       await d.count(`${ROWS}.stale`, 2);
@@ -382,7 +387,7 @@ const STATES = {
     check('a tool can be opened for review', async d => {
       await d.open(firstRun());
       expect(await d.page.locator('[data-act^="consent-review:"]').count()).toBeGreaterThan(0);
-    }, both(CHANGE)),
+    }),
     check('no quota numbers', async d => {
       await d.open(firstRun());
       await d.count('[data-role=quota-value]', 0);
@@ -410,7 +415,7 @@ const STATES = {
     check('the grey numbers', async d => {
       await d.open(opened(failed('file_unreadable')));
       expect(await d.texts('.stale [data-role=reading-number]')).toEqual(['75%', '75%']);
-    }, both(CHANGE)),
+    }),
     check('Open System Settings, no run-out warning', async d => {
       await d.open(opened(failed('file_unreadable'), { forecasts: runOut }));
       expect(await d.labels()).toContain(keys('no-permission-system', d.locale)[0]);
@@ -440,10 +445,10 @@ const STATES = {
     check('the Subscriptions window says it is hidden', async d => {
       const row = await hiddenInWindow(d);
       expect(flat(await row.innerText())).toMatch(pattern(words('hidden-one', d.locale)[0]));
-    }, both(HIDDEN)),
+    }),
     check('it can be restored in the Subscriptions window', async d => {
       const row = await hiddenInWindow(d);
-      await row.getByRole('button').click();
+      await row.locator('.te-sub-row-action button').click();
       expect(await d.page.evaluate(() => window.sent)).toContainEqual({ action: 'manage', key: 'claude', value: 'restore' });
     }),
   ],
@@ -451,7 +456,7 @@ const STATES = {
     check('says all are hidden', async d => {
       await d.open(allHidden());
       for (const sentence of words('all-hidden', d.locale)) await d.says(sentence);
-    }, both(HIDDEN)),
+    }),
     check('Subscriptions, no rows, no strip', async d => {
       await d.open(allHidden());
       expect(await d.labels()).toEqual([keys('all-hidden', d.locale)[0]]);
@@ -463,7 +468,7 @@ const STATES = {
     check('says there is nothing to show', async d => {
       await d.open(someHidden());
       for (const sentence of words('some-hidden-rest-empty', d.locale)) await d.says(sentence);
-    }, both(HIDDEN)),
+    }),
     check('Subscriptions, no rows, no strip', async d => {
       await d.open(someHidden());
       expect(await d.labels()).toEqual([keys('some-hidden-rest-empty', d.locale)[0]]);
@@ -475,7 +480,7 @@ const STATES = {
     check('says there is nothing to show', async d => {
       await d.open(noneRead());
       await d.says(words('none-has-information', d.locale)[0]);
-    }, both(CHANGE)),
+    }),
     check('Subscriptions, no rows, no strip', async d => {
       await d.open(noneRead());
       expect(await d.labels()).toEqual([keys('none-has-information', d.locale)[0]]);
@@ -635,7 +640,7 @@ const STATES = {
     check('the line with the time', async d => {
       await d.open(nextReset('announced'));
       await d.says(words('announced-reset', d.locale)[0]);
-    }, zh(CHANGE)),
+    }),
     check('a mark on the lane, previous and next event', async d => {
       await d.open(nextReset('announced'));
       await d.count('.te-tape-announced', 1);
@@ -760,12 +765,11 @@ function someHidden() { return scene([sub('codex'), sub('claude', { never: true 
 function noneRead() { return scene([sub('codex', { never: true }), sub('claude', { never: true })]); }
 function unknownReturn() { return scene([sub('codex', { windows: [win('five', { left: 0, reset: null }), win('week')] })]); }
 function overage() { return sub('codex', { windows: [win('five', { left: 0, full: true }), win('week')] }); }
-/** The Subscriptions window with one hidden subscription, its list of hidden ones unfolded. */
+/** The Subscriptions window with one hidden subscription: #2413 keeps its row in the list, marked hidden. */
 async function hiddenInWindow(d) {
   await openSubscriptions(d.page, [panelTool('codex'), panelTool('claude', { dismissed: true, actions: ['restore'] })],
     d.locale, { expect });
-  await d.page.locator('details.te-sub-disclosure summary').first().click();
-  return d.page.locator('details.te-sub-disclosure .te-sub-manage-row').filter({ hasText: 'Claude Code' });
+  return d.page.locator('.te-sub-manage-row[data-hidden="true"]').filter({ hasText: 'Claude Code' });
 }
 
 /* ---------- the table's rows ---------- */
@@ -794,11 +798,11 @@ const EXAMPLES = [
   ['five hours 90% left, 45 minutes to go', 'en', () => scene([sub('codex', { windows: [win('five', { left: 90, reset: after(45) }), win('week')] })]),
     ['Codex', '90%', 'In 45m']],
   ['a week that resets in 3 days 5 hours', 'zh-CN', () => scene([sub('codex', { windows: [win('five'), win('week', { reset: after(3 * 1440 + 300) })] })]),
-    ['3天5时后']],
+    ['3 天 5 小时后']],
   ['a reading 12 minutes old', 'en', () => scene([sub('codex', { observed: after(-12) })]), ['12m ago']],
   ['the same reading in Chinese', 'zh-CN', () => scene([sub('codex', { observed: after(-12) })]), ['12 分钟前']],
   ['a read that failed at 08:05', 'en', () => scene([sub('codex', { observed: '2026-12-23T08:05:00Z', failure: 'network' })]),
-    ['failed 08:05', '75%']],
+    ["Can't read · 08:05", '75%']],
   ['a read that last worked yesterday', 'zh-CN', () => scene([sub('codex', { observed: '2026-12-22T23:10:00Z', failure: 'network' })]),
     ['读不到 · 昨天']],
   ['a wallet holding 8 yuan', 'zh-CN', () => scene([sub('gemini', { api: true, windows: [], credits: { balance: 8, currency: 'CNY' } })]),
@@ -815,7 +819,7 @@ const EXAMPLES = [
   ['one monthly window, 12 days to go', 'en', () => scene([sub('codex', { windows: [win('month')] })]), ['Month', 'In 12d']],
   ['a week forecast to run out on Thursday at 09:00', 'en',
     () => scene([runningOut()], { forecasts: { codex: { week: '2026-12-24T09:00:00Z' } } }), ['runs out ~Thu 09:00', '12%']],
-  ['two extra resets in reserve', 'zh-CN', () => opened(sub('codex'), { resetCards: { codex: 2 } }), ['储备 2 次']],
+  ['two extra resets in reserve', 'zh-CN', () => opened(sub('codex'), { resetCards: { codex: 2 } }), ['可重置 2 次']],
   ['an extra reset confirmed for Saturday 08:15', 'en',
     () => scene([sub('codex', { windows: [win('five'), win('week', { reset: after(6 * 1440) })] })],
       { resetEvents: [resetEvent('confirmed', '2026-12-26T08:15:00Z')] }), ['extra reset Sat 08:15 (confirmed)']],
@@ -932,8 +936,9 @@ test('rule: a total agrees with the parts under it, or says what is missing', as
   expect(tokens).toHaveLength(2);
   expect(usage[2]).toContain('No record');
   await d.openRow();
-  const [, share, of] = (await d.glass()).match(/(\d+)% of (\d+) subscriptions/);
-  expect(Number(of)).toBe(tokens.length);
+  // #2501: the page has a Today row and a 7 days row; the amounts compared above are the seven days'.
+  // #3192: the sentence names no count; the number is still the share of the two with a reading.
+  const [, share] = (await d.texts('[data-role=quota-home-single-usage][data-range="7d"]')).join(' ').match(/(\d+)% of all subscriptions/);
   expect(Math.abs(Number(share) - 100 * tokens[0] / (tokens[0] + tokens[1]))).toBeLessThanOrEqual(3);
 });
 
@@ -961,7 +966,6 @@ for (const locale of LOCALES) for (const [where, hide] of Object.entries(HIDING)
     await expect(page.locator('[data-role=te-screen]')).toContainText('75%');
   });
   test(`transition: hidden ${where}, the Deck says all are hidden (${locale})`, async ({ page }) => {
-    test.fail(true, `main differs from design v5; changed by ${HIDDEN}`);
     const d = deck(page, locale);
     await hide(d);
     for (const sentence of words('all-hidden', locale)) await d.says(sentence);
@@ -970,7 +974,7 @@ for (const locale of LOCALES) for (const [where, hide] of Object.entries(HIDING)
 
 for (const locale of LOCALES) test(`transition: the last visible subscription is hidden from the Subscriptions window (${locale})`, async ({ page }) => {
   await openSubscriptions(page, [panelTool('codex')], locale, { expect });
-  await page.locator('.te-sub-manage-row button').first().click();
+  await page.locator('.te-sub-manage-row .te-sub-summary').first().click();
   await page.getByRole('button', { name: { en: 'Hide', 'zh-CN': '隐藏' }[locale], exact: true }).click();
   expect(await page.evaluate(() => window.sent)).toContainEqual({ action: 'manage', key: 'codex', value: 'dismiss' });
 });

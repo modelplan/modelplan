@@ -13,6 +13,8 @@ import { parseWorkflowYaml } from "../workflow-policy.mjs";
 const A = "a".repeat(40), B = "b".repeat(40);
 const C = "c".repeat(40), D = "d".repeat(40), E = "e".repeat(40), F = "f".repeat(40);
 const dispatchOf = (sha) => ["/actions/workflows/train.yml/dispatches", { ref: "main", inputs: { expected_sha: sha } }];
+// #3250: a reservation's own train takes the owner GUI Mac; cadence never asks for it.
+const reservationOf = (sha) => ["/actions/workflows/train.yml/dispatches", { ref: "main", inputs: { expected_sha: sha, owner_gui: "true" } }];
 const now = Date.parse("2026-12-22T08:00:00Z");
 const run = (sha, status = "completed") => ({
   id: 1, head_sha: sha, path: ".github/workflows/train.yml", head_branch: "main",
@@ -64,7 +66,7 @@ test("changed main dispatches even while previous train is running", async () =>
 test("on-demand reservation dispatches current main while another train runs", async () => {
   const { gh, posts } = world({ runs: [run(A, "in_progress")] });
   assert.equal((await reserveCandidate({ gh, sha: B })).dispatch, true);
-  assert.deepEqual(posts, [["/actions/workflows/train.yml/dispatches", { ref: "main", inputs: { expected_sha: B } }]]);
+  assert.deepEqual(posts, [reservationOf(B)]);
   assert.equal((await reserveCandidate({ gh, sha: A })).run, null);
 });
 
@@ -104,28 +106,49 @@ test("reservation excludes mismatched expected SHA, including active raced runs"
     const wrong = { ...run(B, status), id: 2, display_title: "main train " + A, conclusion: status === "completed" ? "failure" : null };
     const { gh, posts } = world({ runs: [wrong] });
     assert.equal((await reserveCandidate({ gh, sha: B })).dispatch, true);
-    assert.deepEqual(posts, [["/actions/workflows/train.yml/dispatches", { ref: "main", inputs: { expected_sha: B } }]]);
+    assert.deepEqual(posts, [reservationOf(B)]);
   }
-  const valid = { ...run(B), id: 1, display_title: "main train " + B, conclusion: "failure" };
+  const valid = { ...run(A), id: 1, display_title: "main train " + A, conclusion: "failure" };
   const wrong = { ...valid, id: 2, display_title: "main train nonsense" };
   const { gh, posts } = world({ runs: [wrong, valid] });
-  assert.equal((await reserveCandidate({ gh, sha: B })).run, valid.id);
-  assert.deepEqual(posts, [["/actions/runs/1/rerun", {}]]);
+  assert.match((await reserveCandidate({ gh, sha: A })).why, /owner_gui=true/);
+  assert.deepEqual(posts, []);
 });
 
 
-test("reservation rechecks the requested SHA immediately before a rerun", async () => {
-  const valid = { ...run(B), id: 1, display_title: "main train " + B, conclusion: "failure" };
-  const { gh, posts } = world({ runs: [valid] });
+test("#3250: at main's head a reservation starts its own owner_gui train; an older candidate is refused", async () => {
+  // A rerun of the head's cadence train would keep its inputs and measure hosted again.
+  const cadenceTrain = { ...run(B), id: 1, display_title: "main train " + B };
+  const head = world({ runs: [cadenceTrain] });
+  assert.equal((await reserveCandidate({ gh: head.gh, sha: B })).dispatch, true);
+  assert.deepEqual(head.posts, [reservationOf(B)]);
+  for (const dryRun of [true, false]) {
+    const older = world({ head: C, runs: [cadenceTrain] });
+    const result = await reserveCandidate({ gh: older.gh, sha: B, dryRun });
+    assert.equal(result.run, null);
+    assert.equal(result.dispatch, undefined);
+    assert.ok(result.why.includes("gh workflow run train.yml --ref main -f owner_gui=true -f expected_sha=" + B));
+    assert.deepEqual(older.posts, []);
+  }
+  // Main moves before the dispatch: nothing starts.
+  const moved = world({ runs: [cadenceTrain] });
+  moving(moved.gh, [B, C]);
+  assert.match((await reserveCandidate({ gh: moved.gh, sha: B })).why, /current main/);
+  assert.deepEqual(moved.posts, []);
+});
+
+test("reservation rechecks the requested SHA immediately before dispatch", async () => {
+  const valid = { ...run(A), id: 1, display_title: "main train " + A, conclusion: "failure" };
+  const { gh, posts } = world({ head: A, runs: [valid] });
   const read = gh.pages;
   let reads = 0;
   gh.pages = async (path) => {
     if (path.includes("head_sha=") && ++reads === 2) {
-      return { complete: true, items: [{ ...valid, display_title: "main train " + A }] };
+      return { complete: true, items: [{ ...valid, run_attempt: 2 }] };
     }
     return read(path);
   };
-  const result = await reserveCandidate({ gh, sha: B });
+  const result = await reserveCandidate({ gh, sha: A });
   assert.equal(result.run, null);
   assert.match(result.why, /window changed/);
   assert.deepEqual(posts, []);
@@ -282,7 +305,7 @@ test("#2619: an unreadable older rerun keeps the finding and does not stop the d
 });
 
 test("#2619: a listed train rerun during the selection is not doubled", async () => {
-  // A candidate reservation reruns a train cancelled before any job: same run id, next attempt. A rerun that was
+  // A rerun of a train cancelled before any job keeps the run id and raises the attempt. A rerun that was
   // cancelled before any job again is still no request.
   const cancelled = { ...run(B), id: 2, conclusion: "cancelled" };
   for (const [rerun, dispatched] of [[run(B, "queued"), false], [cancelled, true]]) {
@@ -503,7 +526,7 @@ function starts({ event_name = "workflow_run", schedule, workflow_run = mergeEve
   return expression(workflow("train-cadence.yml").jobs.dispatch.if, { github, vars });
 }
 
-test("#2804: a successful ci run of a push to main, the three-hour schedule and a manual start run the one job", () => {
+test("#2804: a ci run of a push to main, the three-hour schedule and a manual start run the one job", () => {
   const { on, jobs, permissions, concurrency } = workflow("train-cadence.yml");
   assert.deepEqual(Object.keys(on), ["schedule", "workflow_run", "workflow_dispatch"]);
   assert.deepEqual(on.schedule, [{ cron: "17 */3 * * *" }]);
@@ -517,12 +540,15 @@ test("#2804: a successful ci run of a push to main, the three-hour schedule and 
   assert.deepEqual(jobs.dispatch.concurrency, { group: "train-cadence", "cancel-in-progress": false });
   assert.equal(jobs.dispatch.steps[0].with.ref, "${{ github.sha }}");
   assert.equal(starts(), true);
+  // #3336: the push run repeats no job of the merge group, so it ends as skipped.
+  assert.equal(starts({ workflow_run: mergeEvent({ conclusion: "skipped" }) }), true);
   assert.equal(starts({ event_name: "schedule", schedule: "17 */3 * * *" }), true);
   assert.equal(starts({ event_name: "workflow_dispatch" }), true);
 });
 
 test("#2804: another repository, branch or event is refused", () => {
   assert.equal(starts(), true, "control: this repository's green push run on main");
+  assert.equal(starts({ workflow_run: mergeEvent({ conclusion: "skipped", event: "pull_request" }) }), false);
   for (const workflow_run of [mergeEvent({ head_repository: { full_name: "fork/modelplan" } }), mergeEvent({ head_branch: "topic" }),
     mergeEvent({ event: "pull_request" }), mergeEvent({ event: "merge_group" }), mergeEvent({ event: "workflow_dispatch" }),
     mergeEvent({ conclusion: "failure" }), mergeEvent({ conclusion: "cancelled" })]) assert.equal(starts({ workflow_run }), false, JSON.stringify(workflow_run));
@@ -607,16 +633,16 @@ test("#2804: trains that cannot be read start none", async () => {
   assert.equal(posts.length, 1);
 });
 
-test("#2804: a candidate reservation uses the same rule, for a new train and for a rerun", async () => {
+test("#2804: a candidate reservation uses the same rule with or without a previous train", async () => {
   const candidate = request(now - 10 * HOUR, { id: 6, head_sha: C, conclusion: "failure" });
-  for (const [sha, post] of [[B, dispatchOf(B)[0]], [C, "/actions/runs/6/rerun"]]) {
+  for (const sha of [B, C]) {
     for (const [age, allowed] of [[WINDOW_MS - 1, false], [WINDOW_MS, true]]) {
-      const { gh, posts } = world({ runs: [request(now - age, { status: "in_progress", conclusion: null }), candidate] });
+      const { gh, posts } = world({ head: sha, runs: [request(now - age, { status: "in_progress", conclusion: null }), candidate] });
       const result = await reserveCandidate({ gh, sha, now });
-      assert.deepEqual(posts.map(([path]) => path), allowed ? [post] : [], sha + " " + age);
+      assert.deepEqual(posts, allowed ? [reservationOf(sha)] : [], sha + " " + age);
       if (!allowed) assert.match(result.why, /train 7 was requested within the last three hours/);
     }
-    const { gh, posts } = world({ runs: [candidate] });
+    const { gh, posts } = world({ head: sha, runs: [candidate] });
     const pages = gh.pages;
     gh.pages = async (path, ...rest) => { if (path.endsWith("?branch=main")) throw new Error("HTTP 502"); return pages(path, ...rest); };
     await assert.rejects(reserveCandidate({ gh, sha, now }), /HTTP 502/);

@@ -33,7 +33,10 @@ func calJSON(t *testing.T, v any) []byte {
 }
 func calHash(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
 
-func calendarServer(t *testing.T, mode string) (*httptest.Server, time.Time, string, *atomic.Int32) {
+// calendarTables replaces the two record tables of calendarServer.
+type calendarTables struct{ rules, calendar string }
+
+func calendarServer(t *testing.T, mode string, tables ...calendarTables) (*httptest.Server, time.Time, string, *atomic.Int32) {
 	t.Helper()
 	d, at := contracttest.WeekdayCalendar()
 	placeholder := strings.Repeat("a", 64)
@@ -47,10 +50,22 @@ func calendarServer(t *testing.T, mode string) (*httptest.Server, time.Time, str
 	}
 	version := 1
 	calendarData := contracttest.WeekdayIntervals
-	if mode == "compact" {
+	if mode == "compact" || mode == "columns" || mode == "unknown" {
 		version = 2
 		ruleData = `{"format":"record-table-v1","shapes":[["rules"],["id","provider","kind","models","clients","generations","planIds","region","timezone","priority"]],"texts":["weekday-peak","zai","Asia/Shanghai"],"records":[{"o":[1,{"s":0},{"s":1},"peak",["GLM-5.3"],[],[],["synthetic-pro"],"global",{"s":2},10]}],"data":{"o":[0,[{"r":0}]]}}`
 		calendarData = `{"format":"record-table-v1","shapes":[["from","to","providers"],["zai"],["en"],["provider","timezone","from","to","events"],["start","end","kind","multiplier","status","eligibility","ruleIds"]],"texts":["2026-10-31","2026-11-04","zai","UTC","weekday-peak"],"records":[{"o":[4,"2026-11-02T06:00:00Z","2026-11-02T10:00:00Z","peak",3,"CONFIRMED","eligible",[{"s":4}]]}],"data":{"o":[0,"2026-10-31T00:00:00Z","2026-11-04T00:00:00Z",{"o":[1,{"o":[2,{"o":[3,{"s":2},{"s":3},{"s":0},{"s":1},[{"r":0}]]}]}]}]}}`
+	}
+	if mode == "columns" {
+		ruleData = strings.Replace(ruleData, "record-table-v1", "record-table-v2", 1)
+		ruleData = strings.Replace(ruleData, `[{"r":0}]`, `{"t":[1,[1,null,{"k":{"s":0}},{"k":{"s":1}},["peak"],[["GLM-5.3"]],[[]],[[]],[["synthetic-pro"]],["global"],[{"s":2}],[10]]]}`, 1)
+		calendarData = strings.Replace(calendarData, "record-table-v1", "record-table-v2", 1)
+		calendarData = strings.Replace(calendarData, `[{"r":0}]`, `{"t":[1,[4,null,["2026-11-02T06:00:00Z"],["2026-11-02T10:00:00Z"],["peak"],[3],["CONFIRMED"],["eligible"],[[{"s":4}]]]]}`, 1)
+	}
+	if mode == "unknown" {
+		calendarData = strings.Replace(calendarData, "record-table-v1", "record-table-v3", 1)
+	}
+	for _, table := range tables {
+		version, ruleData, calendarData = 2, table.rules, table.calendar
 	}
 	rules := calJSON(t, map[string]any{"schemaVersion": version, "kind": "rules", "dependencies": map[string]string{"plans": placeholder}, "data": json.RawMessage(ruleData)})
 	ruleHash := calHash(rules)
@@ -119,7 +134,7 @@ func calendarServer(t *testing.T, mode string) (*httptest.Server, time.Time, str
 }
 
 func TestVerifiedCalendarSyncAndCacheOnlySaturday(t *testing.T) {
-	for _, mode := range []string{"direct", "aliases", "compact"} {
+	for _, mode := range []string{"direct", "aliases", "compact", "columns"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv("MODELPLAN_CACHE", t.TempDir())
 			st, err := store.Open()
@@ -181,7 +196,7 @@ func TestVerifiedCalendarSyncAndCacheOnlySaturday(t *testing.T) {
 }
 
 func TestCalendarSupplementFailureKeepsVerifiedClient(t *testing.T) {
-	for _, mode := range []string{"hash", "dependency", "budget", "unscoped"} {
+	for _, mode := range []string{"hash", "dependency", "budget", "unscoped", "unknown"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv("MODELPLAN_CACHE", t.TempDir())
 			st, err := store.Open()
@@ -200,6 +215,9 @@ func TestCalendarSupplementFailureKeepsVerifiedClient(t *testing.T) {
 			d, _, err := publication.LoadWindows(st)
 			if err != nil || len(d.CalendarIntervals) != 0 {
 				t.Fatal("invalid calendar trusted", err)
+			}
+			if mode == "unknown" && (d.CalendarRefusal != publication.CalendarUnreadable || publication.CalendarRefusalText(d.CalendarRefusal, "en") == "") {
+				t.Fatal("missing refusal for unknown format", d.CalendarRefusal)
 			}
 			groups := advise.Windows(d, advise.WindowFilter{Provider: "zai"}, at)
 			if len(groups) != 1 || groups[0].Series[0].Next != nil || *groups[0].Series[0].Now.Multiplier != 1 {

@@ -1,19 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
 
-/// Positions in the card's seven-day band. Beyond a known reset the current window makes no forecast.
-public struct DockCardAvailability: Equatable, Sendable {
-    /// `nil` when the current reading has no forecast for how long it will last.
-    public let usableThrough: Double?
-    public let restoresAt: Double?
-    public let peaks: [Range<Double>]
-    public init(usableThrough: Double?, restoresAt: Double?, peaks: [Range<Double>]) {
-        self.usableThrough = usableThrough
-        self.restoresAt = restoresAt
-        self.peaks = peaks
-    }
-}
-
 public struct DockCardRow:Equatable,Sendable {
     /// `event`: a plain sentence under the readout (prototype card.js .cd-events), such as D65's used-up line.
     /// `footnote`: D233 informational cause that needs no action; a small grey line at the bottom of the card.
@@ -40,7 +27,6 @@ public struct DockCardRow:Equatable,Sendable {
     public var showsNoticeInk = false
     /// A proven reset's position in the quota window, from now to one full cycle.
     public var timeLeftFraction: Double?
-    public var availability: DockCardAvailability?
     public init(id:String,kind:Kind,label:String,value:String,detail:String="",remainingFraction:Double?=nil,fillFraction:Double?? = nil,tone:DockQuotaStatus = .unknown,emphasised:Bool=false,pill:String="",hint:String=""){
         self.hint=hint;self.id=id;self.kind=kind;self.label=label;self.value=value;self.detail=detail;self.remainingFraction=remainingFraction;self.fillFraction=fillFraction ?? remainingFraction;self.tone=tone;self.emphasised=emphasised;self.pill=pill
     }
@@ -77,6 +63,8 @@ public struct DockCardContent:Equatable,Sendable {
     public let cockpitLabel:String,cockpitTarget:String
     /// Master spec header (D474): the age ("2 小时前更新") is ink-3 once the reading is over an hour old.
     public var sourceAndAgeDimmed=false
+    /// #2088: the plan text carries an old reading's age, so the name gives way to it, not the other way round.
+    public var planKeepsWidth=false
     public init(subscriptionID:String,revision:UInt64=0,name:String,plan:String="",sourceAndAge:String="",stateLabel:String="",rows:[DockCardRow],links:[DockCardLink]=[],enterLabel:String="Open",dismissLabel:String="✕",actionLabel:String="",cockpitLabel:String="",cockpitTarget:String=""){
         self.cockpitLabel=cockpitLabel;self.cockpitTarget=cockpitTarget
         self.subscriptionID=subscriptionID;self.revision=revision;self.name=name;self.plan=plan;self.sourceAndAge=sourceAndAge;self.stateLabel=stateLabel
@@ -87,20 +75,13 @@ public struct DockCardContent:Equatable,Sendable {
         guard !subscriptionID.isEmpty,rows.count<=64,links.count<=8,Set(rows.map(\.id)).count==rows.count,!rows.contains(where:{$0.id.isEmpty}),strings.allSatisfy({$0.utf8.count<=2048}),links.allSatisfy(\.allowed),rows.allSatisfy({r in (r.remainingFraction.map{$0.isFinite && (0...1).contains($0)} ?? true) && (r.fillFraction.map{$0.isFinite && (0...1).contains($0)} ?? true)}) else{throw DockLogicError.invalidCatalogue}
         for row in rows {
             if let time = row.timeLeftFraction, !(0...1).contains(time) { throw DockLogicError.invalidCatalogue }
-            if let band = row.availability {
-                let end = band.restoresAt ?? 1
-                guard (0...1).contains(end), band.usableThrough.map({ (0...end).contains($0) }) ?? true,
-                      band.peaks.allSatisfy({ $0.lowerBound >= 0 && $0.upperBound <= 1 }) else {
-                    throw DockLogicError.invalidCatalogue
-                }
-            }
         }
     }
 }
 
 public enum DockCardProjection {
     /// Reuse the canonical Dock quota truth/readout rules. Other facts/copy come from the validated owner.
-    public static func content(input:DockInstrumentInput,selectedWindowID:String?=nil,revision:UInt64=0,plan:String="",sourceAndAge:String="",stateLabel:String="",windowDetails:[String:String]=[:],windowSecondLines:[String:DockCardSecondLine]=[:],leadingRows:[DockCardRow]=[],additionalRows:[DockCardRow]=[],links:[DockCardLink]=[],enterLabel:String="Open",dismissLabel:String="✕",actionLabel:String="",cockpitLabel:String="",cockpitTarget:String="",redBelow:Double=Double(QuotaColour.defaultRed),yellowBelow:Double=Double(QuotaColour.defaultYellow),teOverageCopy:Bool=false,teTimeMarkers:Bool=false,at now:Date)throws->DockCardContent{
+    public static func content(input:DockInstrumentInput,selectedWindowID:String?=nil,revision:UInt64=0,plan:String="",sourceAndAge:String="",stateLabel:String="",windowDetails:[String:String]=[:],windowSecondLines:[String:DockCardSecondLine]=[:],leadingRows:[DockCardRow]=[],additionalRows:[DockCardRow]=[],links:[DockCardLink]=[],enterLabel:String="Open",dismissLabel:String="✕",actionLabel:String="",cockpitLabel:String="",cockpitTarget:String="",redBelow:Double=Double(QuotaColour.defaultRed),yellowBelow:Double=Double(QuotaColour.defaultYellow),teOverageCopy:Bool=false,teTimeMarkers:Bool=false,usedUpText:String?=nil,neverUsedUp:Set<String>=[],at now:Date)throws->DockCardContent{
         _=try DockInstrumentProjection.evaluate(input,now:now,redBelow:redBelow,yellowBelow:yellowBelow)
         if let ring=input.pluginRing{
             // A plugin card: its own rows, then its footer line; never quota windows.
@@ -117,8 +98,10 @@ public enum DockCardProjection {
             let overage = teOverageCopy && reading.atOverageLimit
             let detail = overage ? TEWidgetOverage.detail(until: reading.selectedResetAt, now: now, chinese: !input.englishLabels)
                 : windowDetails[window.id] ?? ""
+            // #2088: a window with nothing left says so in a word; one that may run over is full, not used up (D507).
+            let usedUp = reading.remainingPercent == 0 && !neverUsedUp.contains(window.id) ? usedUpText : nil
             var row=DockCardRow(id:"quota:"+window.id,kind:window.isGeneral && (window.period == .fiveHour || window.period == .week || window.period == .month) ? .quota:.extraQuota,
-                label:window.label,value:overage ? "0%" : reading.readout,detail:detail,
+                label:window.label,value:overage ? "0%" : usedUp ?? reading.readout,detail:detail,
                 remainingFraction:reading.remainingPercent.map{$0/100},fillFraction:.some(overage ? 0 : reading.outer?.fraction),
                 tone:reading.status,emphasised:window.id == selectedWindowID)
             if teTimeMarkers { row.timeLeftFraction = reading.timeLeftFraction }

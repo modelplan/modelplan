@@ -26,7 +26,7 @@ for item in captures:
     locale = "zh-CN" if name.endswith("zh-CN.png") else "en-US"
     if (item["headSHA"], item["runAttempt"], item["locale"], item["displayScale"]) != (head, attempt, locale, 1):
         raise SystemExit(f"{name}: capture metadata does not match the scenario")
-    if name.startswith(("where-", "usage-", "alerts-", "deck-")):
+    if name.startswith(("where-", "usage-", "alerts-", "deck-", "glance-")):
         finish = "black" if "-black-" in name else "silver"
         if item.get("teFinish") != finish:
             raise SystemExit(f"{name}: rendered TE finish does not match its scenario")
@@ -42,6 +42,12 @@ if output.name == "2487-te-alerts":
             after = output / f"menu-acknowledged-{finish}-{locale}.png"
             if before.read_bytes() == after.read_bytes():
                 raise SystemExit(f"{finish}-{locale}: the menu bar did not change after acknowledgement")
+
+if output.name == "2083-te-deck-light":
+    for finish in ("silver", "black"):
+        places = {(output / f"deck-light-{place}-{finish}-en-US.png").read_bytes() for place in ("far-left", "far-right", "low")}
+        if len(places) != 3:
+            raise SystemExit(f"{finish}: the light did not move with the Deck")
 
 tiles = "\n".join(f'<figure><a href="{name}"><img src="{name}" alt="{name}"></a><figcaption>{name}</figcaption></figure>'
                   for name in sorted(expected))

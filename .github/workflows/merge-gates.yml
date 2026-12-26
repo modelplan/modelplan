@@ -51,6 +51,7 @@ on:
       - U7 credential agent
       - U7 prebuilt universal helper
       - Verification pointer helper
+      - mac pr
       - mac-compile runner smoke
       - macOS updater compile
     # GUI starts are advisory; completion and reconciliation still read their latest attempt.
@@ -132,7 +133,6 @@ concurrency:
   cancel-in-progress: false
 permissions:
   contents: read
-  statuses: write
   pull-requests: write
   actions: read
   checks: read

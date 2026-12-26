@@ -658,23 +658,24 @@ import ModelPlanShell
         let shadow = try XCTUnwrap(dock.detachedShadow)
         XCTAssertTrue(shadow.ignoresMouseEvents, "nothing outside the body takes a click")
         XCTAssertTrue(shadow.isVisible)
+        XCTAssertNil(dock.dockView.teDockedEdge, "off every edge the body has its cut edge all round")
         let painted = try XCTUnwrap(dock.edgePresentation?.paintedFrame)
         XCTAssertEqual(panel.frame.width, painted.width, accuracy: 1, "the widget's own panel stays the body")
         XCTAssertEqual(panel.frame.height, painted.height, accuracy: 1)
         XCTAssertEqual(shadow.frame, panel.frame.insetBy(dx: -16, dy: -16))
-        let layer = try XCTUnwrap(shadow.contentView?.layer)
-        let casts = try XCTUnwrap(layer.sublayers)
-        XCTAssertEqual(casts.map(\.shadowOpacity), [0.14, 0.13])
-        XCTAssertEqual(casts.map(\.shadowRadius), [0.75, 4])
-        XCTAssertEqual(casts.map(\.shadowOffset), [CGSize(width: 0.5, height: -0.75), CGSize(width: 2, height: -3)])
+        let casts = shadow.casts
+        XCTAssertEqual(casts.map(\.shadowOpacity), [0.34, 0.22])
+        XCTAssertEqual(casts.map(\.shadowRadius), [0.8, 3.5])
+        XCTAssertEqual(casts.map(\.shadowOffset), [CGSize(width: 0.6, height: -0.8), CGSize(width: 2.4, height: -3.2)])
         let body = CGRect(x: 16, y: 16, width: panel.frame.width, height: panel.frame.height)
-        XCTAssertEqual(casts.last?.shadowPath?.boundingBoxOfPath, body.insetBy(dx: 2, dy: 2))
-        let outside = try XCTUnwrap((layer.mask as? CAShapeLayer)?.path)
+        XCTAssertEqual(casts.last?.shadowPath?.boundingBoxOfPath, body.insetBy(dx: 1.5, dy: 1.5))
+        let outside = try XCTUnwrap(shadow.outsideBody.path)
         XCTAssertFalse(outside.contains(CGPoint(x: body.midX, y: body.midY), using: .evenOdd), "nothing under the body")
         XCTAssertTrue(outside.contains(CGPoint(x: body.midX, y: body.minY - 4), using: .evenOdd))
 
         try await carry(to: CGPoint(x: 1399, y: 450), detached: false)
         XCTAssertFalse(shadow.isVisible, "docked again: no shadow")
+        XCTAssertEqual(dock.dockView.teDockedEdge, .right, "docked again: the body goes on past the screen edge")
     }
 
     func testD19NormalEntryMigratesLegacyFloatingWithoutCoordinates() async throws {

@@ -26,6 +26,8 @@ public struct CapabilityCell: Equatable, Sendable {
     public let word: SettingsText
     /// A cell that names a problem is drawn a little brighter (never red or amber in Settings, D516).
     public let isProblem: Bool
+    /// #2991: the whole sentence behind a short word, for the hover text and for VoiceOver.
+    public var detail: SettingsText? = nil
 }
 
 /// What a reader says about one capability when the host knows more than the tool-level row (all optional).
@@ -33,27 +35,32 @@ public struct CapabilityFacts: Equatable, Sendable {
     public let state: RowsState?
     public let code: String?
     public let ageSeconds: Int?
-    public init(state: RowsState? = nil, code: String? = nil, ageSeconds: Int? = nil) { self.state = state; self.code = code; self.ageSeconds = ageSeconds }
+    /// #2991: the engine's state of the tool's local usage records (rows `localUsage`), the same code the cockpit words.
+    public let localUsage: String?
+    public init(state: RowsState? = nil, code: String? = nil, ageSeconds: Int? = nil, localUsage: String? = nil) {
+        self.state = state; self.code = code; self.ageSeconds = ageSeconds; self.localUsage = localUsage
+    }
 }
 
 /// The three cells of one row, and for a tool with a problem the one second line, its one button and the diagnosis.
 public struct CapabilityStatus: Equatable, Sendable {
     public let cells: [CapabilityCell]
-    /// "额度暂时读不到 · 会自动重试"; nil when nothing is wrong (silence means fine, D522).
+    /// "额度暂时读不到 · 会自动重试"; nil when there is nothing to say (silence means fine, D522).
     public let line: SettingsText?
     /// The one button on the line, for the broken part only.
     public let fix: RowFixEntry?
     /// "kiro · schema_changed": shown in the expanded details and copied by "Copy diagnostics".
     public let diagnosis: String?
-    public var hasProblem: Bool { line != nil }
+    /// A tool that is not open has a line that says so, and no problem (D943).
+    public var hasProblem: Bool { line != nil && cells.contains(where: \.isProblem) }
 }
 
 public enum SubscriptionCapabilities {
-    public static let retryQuota = SettingsText("Retry quota", "重试额度")
+    public static let retryQuota = SettingsText("Retry quota", "重新读取额度")
     public static let allowReading = SettingsText("Allow reading", "允许读取")
     public static let allowKeychain = SettingsText("Allow Keychain reading", "允许读取钥匙串")
     public static let checkUpdate = SettingsText("Check for updates", "检查更新")
-    public static let unrecognised = SettingsText("Unrecognised response", "返回格式无法解析")
+    public static let unrecognised = SettingsText("Unrecognised response", "返回的数据看不懂")
     public static let opensAutomatically = SettingsText("It is read automatically once it is open", "打开后会自动读取")
     public static let notProvided = SettingsText("Not provided", "不提供")
 
@@ -64,13 +71,49 @@ public enum SubscriptionCapabilities {
     static let keychain: Set<String> = ["keychain_unset", "keychain_unavailable", "keychain_not_found"]
     static let unparsable: Set<String> = ["schema_changed", "unknown_store_format", "parse_error", "update_required"]
 
+    /// #3001: the button the paused cause had before the pause, to stand beside "Try again" and "Switch off": the capability
+    /// line's own step where it names one (allow reading, check for updates), else the table's row fix. Nil when that step
+    /// only reads again, which "Try again" already does.
+    static func causeButton(tool: String, toolName: SettingsText, lastCause: String?, keyEntryAvailable: Bool) -> RowFixEntry? {
+        guard let code = lastCause.map({ ReaderCauseTable.canonical($0) }), !code.isEmpty, code != "never_read" else { return nil }
+        let own = ReaderCauseTable.rowEntry(code: code, tool: tool, toolName: toolName.english, keyEntryAvailable: keyEntryAvailable)
+        let line = status(tool: tool, toolName: toolName, scopes: [], consent: nil, quotaCode: code, quotaStale: false,
+                          quotaWaiting: false, existingFix: own).fix
+        let button = line.flatMap { $0.target == .retry ? nil : $0 } ?? own
+        return button.flatMap { $0.isInformational || $0.target == .retry ? nil : $0 }
+    }
+
     /// A reading age as two or three characters: "3m ago", "2h ago", "1d ago".
     static func age(_ seconds: Int) -> SettingsText {
         let minutes = max(0, seconds) / 60
         if minutes < 1 { return .init("Just now", "刚刚") }
-        if minutes < 60 { return .init("\(minutes)m ago", "\(minutes)m 前") }
-        if minutes < 48 * 60 { return .init("\(minutes / 60)h ago", "\(minutes / 60)h 前") }
-        return .init("\(minutes / 1440)d ago", "\(minutes / 1440)d 前")
+        if minutes < 60 { return .init("\(minutes)m ago", "\(minutes) 分钟前") }
+        if minutes < 48 * 60 { return .init("\(minutes / 60)h ago", "\(minutes / 60) 小时前") }
+        return .init("\(minutes / 1440)d ago", "\(minutes / 1440) 天前")
+    }
+
+    /// #2991: words for a local usage state that is no problem to fix. They match the cockpit's Usage page (teUsageWords).
+    static let noRecords = SettingsText("No record", "没有记录")
+    /// The engine looks at the last 30 days only, so an older record can exist.
+    static let noRecentRecords = SettingsText("No local records in the last 30 days", "近 30 天本机没有记录")
+    static let notCounted = SettingsText("Not counted", "未计入")
+    static let incomplete = SettingsText("Incomplete", "不完整")
+
+    /// The cell of one engine local usage state, or nil for `consent_required` and unknown codes, which the reason code words.
+    private static func localUsageCell(_ state: String) -> CapabilityCell? {
+        switch state {
+        case "empty":
+            var read = cell(.history, .ok(noRecords))
+            read.detail = noRecentRecords
+            return read
+        case "not_detected": return cell(.history, .ok(noRecords))
+        case "not_counted": return cell(.history, .ok(notCounted))
+        case "partial": return .init(capability: .history, mark: .half, word: incomplete, isProblem: false)
+        case "stale": return cell(.history, .waiting)
+        case "off", "privacy_blocked": return cell(.history, .off)
+        case "denied", "not_supported_yet": return cell(.history, .cannotRead)
+        default: return nil
+        }
     }
 
     private enum Kind { case ok(SettingsText), off, waiting, transient, cannotRead, permission, stale, unprovided, unknown }
@@ -127,7 +170,8 @@ public enum SubscriptionCapabilities {
     /// - extra: facts for usage history or sessions when the host has them (a reader's own state and reading age).
     public static func status(tool: String, toolName: SettingsText, scopes: [String], consent: RowsConsent?,
                               quotaCode: String?, quotaStale: Bool, quotaWaiting: Bool, quotaAgeSeconds: Int? = nil,
-                              quotaOff: Bool = false, existingFix: RowFixEntry?, extra: [ReaderCapability: CapabilityFacts] = [:]) -> CapabilityStatus {
+                              quotaOff: Bool = false, existingFix: RowFixEntry?, extra: [ReaderCapability: CapabilityFacts] = [:],
+                              lastCause: String? = nil) -> CapabilityStatus {
         let id = tool.lowercased()
         var cells: [CapabilityCell] = []
         var line: SettingsText?, fix: RowFixEntry?, diagnosis: String?
@@ -146,11 +190,17 @@ public enum SubscriptionCapabilities {
         if off {
             note(.quota, state: .init("reading is off", "读取已关闭"), cause: nil, code: "reader_disabled", button: nil)
         }
-        let quotaKind: Kind = off ? .off : quotaCode == nil && !quotaStale
+        let notOpen = !quotaStale && AlertSentence.notOpen(canon, tool: id)
+        let quotaKind: Kind = off ? .off : notOpen ? .waiting : quotaCode == nil && !quotaStale
             ? (quotaWaiting ? .waiting : .ok(quotaAgeSeconds.map(age) ?? .init("Synced", "已同步")))
             : kind(code: quotaCode, stale: quotaStale)
         cells.append(cell(.quota, quotaKind))
-        if quotaCode != nil || quotaStale {
+        if canon == "never_read" {
+            // #3001: the whole sentence is the line; "Quota: can't read" in front of it would say less.
+            line = ReaderCauseTable.neverRead(lastCause: lastCause, tool: tool, toolName: toolName.english)
+            fix = existingFix
+            diagnosis = [id, canon, lastCause.map { ReaderCauseTable.canonical($0) }].compactMap { $0 }.joined(separator: " · ")
+        } else if quotaCode != nil || quotaStale {
             let cause = canon.flatMap { ReaderCauseTable.entry(code: $0, tool: tool, toolName: toolName.english)?.reason }
             switch quotaKind {
             case .transient:
@@ -169,15 +219,13 @@ public enum SubscriptionCapabilities {
                 let hint: SettingsText? = id == "antigravity" ? opensAutomatically : (cause ?? existingFix?.reason)
                 note(.quota, state: .init("reading is old", "读数过期"), cause: hint, code: canon,
                      button: id == "antigravity" ? nil : existingFix)
+            case .waiting where notOpen: line = cause
             case .ok, .off, .waiting, .unprovided, .unknown: break
             default:
                 if let canon, unparsable.contains(canon), !(id == "codex" && canon == "schema_changed"), !["zai", "zcode", "glm"].contains(id) {
                     // A retry cannot fix a changed format; the fix is a newer ModelPlan (D531).
                     note(.quota, state: .init("can't read", "读不到"), cause: unrecognised, code: canon,
                          button: .init(reason: unrecognised, action: checkUpdate, target: .checkUpdate))
-                } else if id == "antigravity", canon == "runtime_missing" {
-                    // Nothing to press: the reader works once the app is open.
-                    note(.quota, state: .init("can't read", "读不到"), cause: opensAutomatically, code: canon, button: nil)
                 } else {
                     note(.quota, state: .init("can't read", "读不到"), cause: cause ?? existingFix?.reason, code: canon, button: existingFix)
                 }
@@ -188,9 +236,14 @@ public enum SubscriptionCapabilities {
         for capability in [ReaderCapability.history, .session] {
             // macrevb-1568-2: an engine fact about this part (an explicit refusal, even while its cleanup is pending and the
             // scope has dropped out of the tool's scope list) names the part as supported and wins over the support guard.
+            // #2991: no reader exists for this part, so there is nothing to be off or allowed either.
+            if extra[capability]?.localUsage == "not_offered" { cells.append(cell(capability, .unprovided)); continue }
             guard provides(capability, scopes: scopes) || extra[capability] != nil else { cells.append(cell(capability, .unprovided)); continue }
             // A reader that is off reads nothing: no part may claim "Synced" (b8-owner-56 blocker 1).
             if off { cells.append(cell(capability, .off)); continue }
+            if capability == .history, let state = extra[capability]?.localUsage, let known = localUsageCell(state) {
+                cells.append(known); continue
+            }
             if let facts = extra[capability] {
                 let k = kind(code: facts.code, stale: facts.state == .stale)
                 if case .ok = k { cells.append(cell(capability, .ok(facts.ageSeconds.map(age) ?? .init("Synced", "已同步")))) }

@@ -9,9 +9,9 @@
 // once the ruleset asks for them). The queue then tests the combined commit; nothing here can make main red.
 //
 // Invariant: a PR is submitted only while its CURRENT head is approved and green, it is a trusted same-repository PR
-// into main (the merge_group actor becomes the submitting account, and trusted-mac.yml admits owner-Mac jobs for that
-// actor only), and it is not held. When the head moves (a push) or the PR is held, an earlier auto-merge request is
-// withdrawn.
+// into main (trustedPr: the author account's own, or a data mirror that the merge gate's data-sync admission holds for;
+// the merge_group actor becomes the submitting account, and trusted-mac.yml admits owner-Mac jobs for that actor only),
+// and it is not held. When the head moves (a push) or the PR is held, an earlier auto-merge request is withdrawn.
 import { TRUSTED } from "../merge-gates/rules.mjs";
 import resultNames from "../ci-ok/results.json" with { type: "json" };
 
@@ -22,7 +22,7 @@ export const SWITCH = "AUTO_MERGE_ON_APPROVAL";
 export const STACK_SWITCH = "AUTO_MERGE_STACKS";
 export const HOLD_LABEL = "hold";
 export const OVERLAP_LABEL = "overlap";
-// Every label whose presence alone keeps a PR from landing (hold here, overlap in shadow.mjs's admission). Removing one
+// Every label whose presence alone keeps a PR from landing (hold here, overlap in admission.mjs). Removing one
 // can clear the last blocker, so it wakes the lander; merge-gates-probe.yml's job condition names the same labels.
 export const LANDING_BLOCKERS = Object.freeze([HOLD_LABEL, OVERLAP_LABEL]);
 // Failed checks and manual removals hold a head until a new head or a dispatch with force. The one exception (#2724) is a
@@ -184,20 +184,23 @@ export function releaseFrozen(raw) {
   return !['', 'off', 'false'].includes(String(raw ?? ''));
 }
 
+// Whose PR may be submitted as the owner. mirrorHead (#3183, admission.mjs admittedMirrorHead): the exact head at which the merge
+// gate's own data-sync admission holds, read live; it says nothing about any other head.
+export const ownPr = (pr) => pr.author?.login === TRUSTED.login && Number(pr.author?.databaseId) === TRUSTED.id;
+export const trustedPr = (pr, { repo, mirrorHead }) => !pr.isCrossRepository && pr.headRepository?.nameWithOwner === repo
+  && (ownPr(pr) || (SHA.test(mirrorHead ?? "") && mirrorHead === pr.headRefOid));
+
 // pr: one GraphQL pullRequest node (see arm.mjs fields). Returns {action: "arm" | "disarm" | "none", why}.
-export function decide(pr, { sw, required, now = Date.now(), force = false, repo, releaseFreeze, higherWaiting }) {
+export function decide(pr, { sw, required, now = Date.now(), force = false, repo, releaseFreeze, higherWaiting, mirrorHead = null }) {
   const none = (why) => ({ action: "none", why });
   if (!inScope(sw, pr.number)) return none(`outside ${SWITCH}=${sw.mode}`);
   if (pr.state !== "OPEN") return none(`PR is ${String(pr.state).toLowerCase()}`);
   if (pr.isInMergeQueue) return none("in the merge queue");
   const armed = !!pr.autoMergeRequest;
   const head = String(pr.headRefOid ?? "");
-  const author = pr.author ?? {};
-  // Never arm a stranger's or a fork's PR as the owner: its merge_group would then pass the trusted-mac actor rule.
-  const trusted = author.login === TRUSTED.login && Number(author.databaseId) === TRUSTED.id
-    && !pr.isCrossRepository && pr.headRepository?.nameWithOwner === repo;
   if (pr.baseRefName !== "main") return none(`base is ${pr.baseRefName}`);
-  if (!trusted) return none("not a trusted same-repository PR");
+  // Never arm a stranger's or a fork's PR as the owner: its merge_group would then pass the trusted-mac actor rule.
+  if (!trustedPr(pr, { repo, mirrorHead })) return none("not a trusted same-repository PR");
   if (releaseFreeze !== false) return armed ? { action: "disarm", why: "armed but freeze" } : none("freeze");
   const labels = prLabels(pr);
   const commit = pr.commits?.nodes?.[0]?.commit;

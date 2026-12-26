@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import Metal
 import ModelPlanSettings
 import ModelPlanShellInterface
+import ModelPlanTEShell
 import XCTest
 @_spi(DockResourceChecks) import ModelPlanDock
 @testable import ModelPlanCockpitWeb
@@ -44,6 +46,46 @@ import XCTest
         XCTAssertTrue(owner.appearance.teSteadyLamp)
     }
 
+    /// Drawn off screen into a 2x context there is no window to read the scale from. The plate still has to be drawn at 2x:
+    /// a 1x plate stretched to twice its size shows the grain at twice the size and loses the one-pixel bright edge.
+    func testWidgetDrawnOffScreenAtTwoTimesTakesTheTwoTimesPlate() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("No Metal device") }
+        let view = DockInstrumentView(frame: .zero)
+        defer { view.dispose() }
+        let layout = TEWidgetLayout(side: 56, count: 1), body = layout.body
+        try view.applyTEReadings([try workingReading()], layout: layout, dark: false, now: base)
+        func twoTimes(_ draw: () -> Void) throws -> NSBitmapImageRep {
+            let height = Int(view.bounds.height) * 2
+            let context = try XCTUnwrap(CGContext(data: nil, width: Int(view.bounds.width) * 2, height: height,
+                bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.translateBy(x: 0, y: CGFloat(height))
+            context.scaleBy(x: 2, y: -2)
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+            draw()
+            return NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
+        }
+        let shown = try twoTimes { view.draw(view.bounds) }
+        let plate = try XCTUnwrap(TECompactPlate().image(.widget(dockedTo: nil), size: body.size, radius: 9, dark: false, scale: 2,
+            keys: [layout.topKey.offsetBy(dx: -body.minX, dy: -body.minY)],
+            cells: layout.tiles.map { $0.offsetBy(dx: -body.minX, dy: -body.minY) }))
+        let expected = try twoTimes {
+            plate.draw(in: body, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }
+        // The bare footer left of the grip, in device pixels.
+        var difference: CGFloat = 0, samples: CGFloat = 0
+        for y in Int(body.maxY - 6) * 2..<Int(body.maxY - 2) * 2 {
+            for x in Int(body.minX + 6) * 2..<Int(body.minX + 16) * 2 {
+                difference += abs(try XCTUnwrap(shown.colorAt(x: x, y: y)).redComponent
+                    - XCTUnwrap(expected.colorAt(x: x, y: y)).redComponent)
+                samples += 1
+            }
+        }
+        XCTAssertLessThan(difference / samples, 1.0 / 255)
+    }
+
     private func workingReading() throws -> DockInstrumentReading {
         let end = base.addingTimeInterval(7_200)
         var input = DockInstrumentInput(id: "codex", name: "Codex", windows: [
@@ -78,8 +120,7 @@ import XCTest
         let tile = try XCTUnwrap(layout.tiles.first)
         let lamp = CGPoint(x: tile.maxX - 6, y: tile.minY + 6)
         func brightness(steady: Bool, at time: TimeInterval) throws -> CGFloat {
-            try view.applyTEWidget([reading], layout: layout, dark: true, locale: "en", marks: [:], topMark: nil,
-                peakIDs: [], failedIDs: [], consentIDs: [], now: base, deckOpen: false, steadyLamp: steady)
+            try view.applyTEReadings([reading], layout: layout, dark: true, now: base, steadyLamp: steady)
             view.teActivityTimeForChecks = time
             return try pixel(view, lamp).redComponent
         }
@@ -87,7 +128,7 @@ import XCTest
         XCTAssertEqual(try brightness(steady: true, at: 0), try brightness(steady: true, at: 2.4), accuracy: 0.02)
     }
 
-    func testWidgetTopLampIsWhiteForUnreadAndDarkWhenOffOnBothBodies() throws {
+    func testWidgetTopLampIsWhiteForUnreadAndUnlitWhenOffOnBothBodies() throws {
         let reading = try workingReading()
         let view = DockInstrumentView(frame: .zero)
         defer { view.dispose() }
@@ -98,9 +139,8 @@ import XCTest
         let bloom = CGPoint(x: lamp.x - 2.5, y: lamp.y)
         let cap = CGPoint(x: key.minX + 8, y: lamp.y)
         for dark in [false, true] {
-            try view.applyTEWidget([reading], layout: layout, dark: dark, locale: "en", marks: [:], topMark: nil,
-                peakIDs: [], failedIDs: [], consentIDs: [], now: base, deckOpen: false)
-            XCTAssertLessThan(try pixel(view, lamp).redComponent, 0.28, "off is darker than the cap, dark=\(dark)")
+            try view.applyTEReadings([reading], layout: layout, dark: dark, now: base)
+            XCTAssertLessThan(try pixel(view, lamp).greenComponent, 0.75, "off is not lit, dark=\(dark)")
             XCTAssertEqual(try pixel(view, bloom).greenComponent, try pixel(view, cap).greenComponent,
                            accuracy: 0.005, "off has no glow, dark=\(dark)")
             view.setTEWidgetUnread(true)
@@ -109,6 +149,42 @@ import XCTest
                                  "unread glows on the cap, dark=\(dark)")
             view.setTEWidgetDeckOpen(true)
             XCTAssertLessThan(try pixel(view, lamp).greenComponent, 0.6, "the open Deck stays orange, dark=\(dark)")
+        }
+    }
+
+    /// Read at 2x, where the lens's rim, face and lip each have pixels of their own.
+    func testWidgetTopLampOffIsASmallLensOnBothBodies() throws {
+        let reading = try workingReading()
+        let view = DockInstrumentView(frame: .zero)
+        defer { view.dispose() }
+        let layout = TEWidgetLayout(side: 56, count: 1)
+        let key = layout.topKey
+        for dark in [false, true] {
+            try view.applyTEReadings([reading], layout: layout, dark: dark, now: base)
+            let context = try XCTUnwrap(CGContext(data: nil, width: Int(view.bounds.width) * 2,
+                height: Int(view.bounds.height) * 2, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.translateBy(x: 0, y: view.bounds.height * 2)
+            context.scaleBy(x: 2, y: -2)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+            view.draw(view.bounds)
+            NSGraphicsContext.restoreGraphicsState()
+            let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
+            // Points from the key's top right corner; the lamp is 3 pt wide from (maxX - 9, minY + 7.5).
+            func green(_ fromRight: CGFloat, _ fromTop: CGFloat) throws -> CGFloat {
+                try XCTUnwrap(bitmap.colorAt(x: Int((key.maxX - fromRight) * 2), y: Int((key.minY + fromTop) * 2))?
+                    .usingColorSpace(.sRGB)).greenComponent
+            }
+            let cap = try green(12, 9), rim = try green(7.25, 7.75), face = try green(7.25, dark ? 9.75 : 9.25)
+            let lip = try green(7.25, 10.75)
+            XCTAssertLessThan(rim, cap - 0.02, "a dark rim, dark=\(dark)")
+            XCTAssertGreaterThan(lip, cap + 0.06, "a lit lower lip, dark=\(dark)")
+            if dark {
+                XCTAssertLessThan(face, cap - 0.02, "the smoked face is darker than the cap")
+            } else {
+                XCTAssertGreaterThan(face, cap + 0.15, "the face is pale on silver")
+            }
         }
     }
 

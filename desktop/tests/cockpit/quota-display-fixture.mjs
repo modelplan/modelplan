@@ -6,22 +6,57 @@ const MINUTE=60_000,HOUR=60*MINUTE,STALE=10*MINUTE;
 const ms=value=>value?Date.parse(value):NaN;
 const before=(at,value)=>!(ms(value)<=at); // an absent clock never passes
 
+/** The codes Go gives the class user_must_act (cli/internal/rows/mapping.go); q2-quota-display.test.mjs compares them. */
+export const USER_MUST_ACT=new Set(['login_expired','http_401','saved_key_refused','http_403','file_unreadable','file_linked','keychain_unset','keychain_denied',
+ 'keychain_canceled','keychain_not_found','keychain_unavailable','keychain_confirmation_needed']);
+
+// The headline (quota_headline.go).
+const PLAN_KEYS={session:['main','five_hour'],weekly:['main','weekly'],monthly:['main','monthly']};
+function cutMiddle(name){
+ const runes=[...name];if(runes.length<=16)return name;
+ const space=name.lastIndexOf(' '),version=space>0?name.slice(space):'';
+ const tail=version&&[...version].length<=8&&/\p{Nd}/u.test(version)?version:runes.slice(-5).join('');
+ return runes.slice(0,15-[...tail].length).join('').replace(/ +$/,'')+'…'+tail;
+}
+function earlyGap(gap){
+ const minutes=Math.max(1,Math.round(gap/MINUTE)),hours=Math.round(gap/HOUR),days=Math.round(gap/(24*HOUR));
+ return minutes<60?{en:`${minutes} min`,zh:`${minutes} 分钟`}:hours<24?{en:`${hours} h`,zh:`${hours} 小时`}:{en:`${days} day${days===1?'':'s'}`,zh:`${days} 天`};
+}
+function headline(windows,current,at){
+ const shown=windows.filter(w=>w.shown);
+ if(!shown.length||shown.some(w=>w.plan&&PLAN_KEYS[w.wire.role]?.includes(w.wire.limitKey)))return;
+ const after=w=>Number(w.full||!!w.wire.oneTime||w.wire.role==='monthly'&&w.wire.limitKey==='mcp');
+ const w=[...shown].sort((a,b)=>after(a)-after(b)||a.left-b.left)[0]; // a stable sort: a tie keeps the rows' order
+ const en=cutMiddle(w.wire.label?.en??''),zh=cutMiddle(w.wire.label?.zh??''),left=Math.round(w.left),reset=ms(w.wire.resetsAt);
+ const safe=w.forecast&&!w.forecast.runsOutAt&&['on_track','surplus','full'].includes(w.forecast.pace)&&reset>at;
+ let text;
+ if(w.state==='stale'||w.state==='failed')text={en:`${en} was ${left}%`,zh:`${zh}上次剩 ${left}%`};
+ else if(w.state==='used_up'||w.full&&w.left<=0)text={en:`${en} used up`,zh:`${zh}已用完`};
+ else if(w.state==='runs_out'){const gap=earlyGap(reset-ms(w.forecast.runsOutAt));text={en:`! ${en} out ~${gap.en} early`,zh:`! ${zh}预计早用完约 ${gap.zh}`};}
+ else if(current&&safe)text={en:`${en} lasts to its reset`,zh:`${zh}够用到下次重置`};
+ else text={en:`${en} ${left}% left`,zh:`${zh}剩 ${left}%`};
+ return {windowId:w.wire.id,state:w.state,text};
+}
+
 function decide(row,account,forecasts,at){
  const consent=row.state==='needs_consent'||['denied','unset'].includes(row.consent)||row.reason?.code==='consent_changed';
  // A subscription's reading kept through a timeout is old, not failed, while the row is only stale.
  const timedOut=row.state==='stale'&&!!account.subscriptionRef&&account.valueState==='retained'&&account.lastFailure?.code==='timeout';
  const failed=!timedOut&&(['failed','needs_keychain','needs_action'].includes(row.state)||!!account.lastFailure&&account.lastFailure.code!=='ok');
+ // D943: with nothing for the user to do, a kept reading stays as an old one after any other failure too, but is not usable.
+ const cause=row.state!=='needs_keychain'&&account.lastFailure&&account.lastFailure.code!=='ok'?account.lastFailure.code:row.reason?.code;
+ const keptOld=failed&&!consent&&account.valueState==='retained'&&!USER_MUST_ACT.has(cause);
  const old=observed=>ms(observed)+STALE<=at,current=account.valueState==='current';
  const admitted=account.valueState==='retained'||!failed&&(row.state==='fresh'||row.state==='stale');
  const fresh=row.reason?.code!=='estimated'&&current&&before(at,account.freshUntil)&&!old(account.observedAt);
  const recentRetained=!timedOut&&row.reason?.code!=='estimated'&&account.valueState==='retained'&&ms(account.observedAt)<=at&&!old(account.observedAt);
  const windows=(account.windows??[]).map(wire=>{
   const left=wire.remainingPercent,forecast=forecasts.find(f=>f.windowId===wire.id),full=wire.full===true;
-  const w={wire,left,full,plan:!(wire.modelScope?.models?.length>0)&&wire.poolKey==='main',horizon:left===0?0:Infinity,
+  const w={wire,forecast,left,full,plan:!(wire.modelScope?.models?.length>0)&&wire.poolKey==='main',horizon:left===0?0:Infinity,
    shown:!consent&&admitted&&left!==null&&left!==undefined&&before(at,wire.displayUntil)};
   if(!w.shown)return {...w,left:Infinity,horizon:Infinity};
   const out=ms(forecast?.runsOutAt),reset=ms(wire.resetsAt);
-  w.state=failed?'failed':recentRetained&&!old(wire.observedAt)?'normal':
+  w.state=keptOld?'stale':failed?'failed':recentRetained&&!old(wire.observedAt)?'normal':
    !fresh||!wire.current||!(ms(wire.validUntil)>at)||old(wire.observedAt)?'stale':left<=0&&!full?'used_up':
    !full&&forecast?.basis!=='none'&&reset>at&&out>at&&out<reset?'runs_out':'normal';
   if(w.state==='runs_out')w.horizon=out;
@@ -37,10 +72,11 @@ function decide(row,account,forecasts,at){
  const balance=!consent&&before(at,account.credits?.displayUntil)?account.credits?.balance??null:null;
  const room=api?balance>0:plan.length>0&&hard.every(w=>w.left>0),payAsYouGo=api?room:plan.some(w=>w.full&&w.left<=0);
  const shown=windows.filter(w=>w.shown);
- const state=consent?'consent':failed?'failed':account.valueState==='none'||!shown.length&&balance===null?'none':!fresh&&!recentRetained?'stale':
+ const placeholder=account.route==='unknown'&&!!account.lastFailure;
+ const state=consent?'consent':keptOld&&(shown.length||balance!==null)?'stale':failed&&!keptOld&&(account.valueState!=='none'||placeholder)?'failed':account.valueState==='none'||!shown.length&&balance===null?'none':!fresh&&!recentRetained?'stale':
   api&&balance!==null&&!room?'used_up':limiting?.state??'normal';
  const age=at-ms(account.observedAt);
- const readingUsable=!['consent','failed','none'].includes(state)&&(fresh||age>=0&&age<=HOUR);
+ const readingUsable=!failed&&!['consent','none'].includes(state)&&(fresh||age>=0&&age<=HOUR);
  const short=w=>['session','daily'].includes(w.wire.role)||w.wire.role==='other'&&w.wire.durationSeconds!=null&&w.wire.durationSeconds<=86_400;
  const chosen=[true,false].map(group=>{
   const options=windows.filter(w=>short(w)===group),primary=options.filter(w=>w.plan).sort(rank)[0];
@@ -48,8 +84,8 @@ function decide(row,account,forecasts,at){
  });
  const tightest=chosen.filter(w=>w&&usable(w)).sort(tighter)[0];
  const horizon=Math.min(Infinity,...hard.filter(w=>w.state==='runs_out').map(w=>w.horizon)),strength=Math.min(100,...hard.map(w=>w.left));
- const late=horizon===Infinity?0:Math.max(0,9_999_999_999_999-horizon);
- return {state,available:readingUsable&&room,payAsYouGo,readingUsable,
+ const late=horizon===Infinity?0:Math.max(0,9_999_999_999_999-horizon),said=headline(windows,current,at);
+ return {...(said?{headline:said}:{}),state,available:readingUsable&&room,payAsYouGo,readingUsable,
   order:`${Number(payAsYouGo)}${Number(api)}${String(late).padStart(13,'0')}${(100-strength).toFixed(2).padStart(6,'0')}`,
   ...(limiting?{limitingWindowId:limiting.wire.id}:{}),...(tightest?{tightestWindowId:tightest.wire.id}:{}),
   cells:chosen.map(w=>w&&state!=='none'?{windowId:w.wire.id,...(w.plan?{}:{scoped:true})}:{}),

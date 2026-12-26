@@ -151,7 +151,7 @@ actor S4RowsClient: EngineClient {
         defer { entry.composition.dock.close() }
         let editor=entry.settingsHost.application.editor, members=editor.context.subscriptions
         try require(members.count == 2 && members.allSatisfy(\.isUnstable),"normal Settings must flag both order-derived members")
-        try require(members.allSatisfy { $0.persistenceDisabledReason?.english == "Unverified account — changes can't be saved yet" && $0.persistenceDisabledReason?.chinese == "未验证账号，暂不能保存设置" },"Settings must expose the localized reason")
+        try require(members.allSatisfy { $0.persistenceDisabledReason?.english == "Unverified account — changes can't be saved yet" && $0.persistenceDisabledReason?.chinese == "账号还没验证，设置暂时保存不了" },"Settings must expose the localized reason")
         let ids=members.map(\.id), before=await store.snapshot()
         var draft=AliasDraft(subscriptionID:ids[0],committed:"");draft.input("wrong account",composing:false)
         for edit in [SettingsB21Edit.visible(ids[0],false),.alias(draft),.moveSubscription(ids[0],to:1,expectedOrder:ids)] {
@@ -631,6 +631,9 @@ actor S4RowsClient: EngineClient {
         var window=(first["windows"] as! [[String:Any]])[0]
         window.removeValue(forKey:"modelScope");window["limitKey"]="five_hour";window["poolKey"]="main"
         window["current"]=true;window["resetsAt"]="2099-01-01T00:00:00Z";window["validUntil"]="2099-01-01T00:00:00Z"
+        // A recent reading: an old one puts its age where the card header names the plan (issue #2088).
+        let read=ISO8601DateFormatter().string(from:Date())
+        window["observedAt"]=read;first["observedAt"]=read
         first["windows"]=[window]
         var second=first
         first["subscriptionRef"]="0123456789abcdef";second["subscriptionRef"]="fedcba9876543210"
@@ -753,7 +756,7 @@ actor S4RowsClient: EngineClient {
         try require(catalogue.unstableKeys == temporary && catalogue.members.map(\.isStable) == [true,false,false,true],"only the colliding unbound keys are unstable")
         try require(entry.composition.memberInstability == ["0123456789abcdef":false,"codex#saved_login_api#1":true,"codex#saved_login_api#2":true,"codex#runtime_rpc":false],"the normal provider must expose per-member instability to placement and scope consumers")
         try require(catalogue.members.filter{!$0.isStable}.allSatisfy {
-            $0.persistenceDisabledReason?.english == "Unverified account — changes can't be saved yet" && $0.persistenceDisabledReason?.chinese == "未验证账号，暂不能保存设置"
+            $0.persistenceDisabledReason?.english == "Unverified account — changes can't be saved yet" && $0.persistenceDisabledReason?.chinese == "账号还没验证，设置暂时保存不了"
         },"Settings must receive the exact localized persistence-disabled reason")
         var candidate=SettingsPreferences()
         candidate.subscriptionSettings["0123456789abcdef"] = .init(alias:"Stable")

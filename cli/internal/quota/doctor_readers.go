@@ -17,6 +17,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 )
 
@@ -43,6 +44,8 @@ type ReaderDiagnostic struct {
 	Windows  int    `json:"windows"`
 	Last     string `json:"last"`
 	Beta     bool   `json:"beta"`
+	// KiroExit is present only for a normal exit before an ACP reply.
+	KiroExit *rows.KiroExit `json:"kiroExit,omitempty"`
 	// NextRetry (b15-owner-1): seconds until the next automatic read of a reader that is waiting out a
 	// failure backoff, "<n>s"; absent otherwise.
 	NextRetry string `json:"nextRetry,omitempty"`
@@ -310,7 +313,9 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 		cat = detect.Fallback()
 	}
 	presence := map[string]bool{}
-	for _, tool := range detect.Run(cat, detect.Local(), p.CLIVersion, "").Tools {
+	env := detect.Local()
+	env.DeepSeekKeySet = env.DeepSeekKeySet || ManualKeyPresent(p.Cache, deepseekVendor)
+	for _, tool := range detect.Run(cat, env, p.CLIVersion, "").Tools {
 		presence[tool.ProviderID] = tool.Detected
 	}
 	selected := map[string]Selection{}
@@ -429,6 +434,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 			row.State = "unavailable:not_read"
 			if exists {
 				row.State = nativeDiagnosticState(e.Status, e.ErrorCode)
+				row.KiroExit = e.kiroExit(id)
 				row.Last = diagnosticAge(e.ObservedAt, now)
 				row.Windows = diagnosticWindows(e.Windows, e.ObservedAt, now)
 				if row.State == "ok" && (e.ObservedAt.IsZero() || !now.Before(e.ObservedAt.Add(nativeKeep)) || e.ObservedAt.After(now)) {

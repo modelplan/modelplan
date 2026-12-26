@@ -2,10 +2,13 @@
 package appserver
 
 import (
+	"os"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/localusage"
+	"github.com/modelplan/modelplan/cli/internal/logindex"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 )
 
@@ -75,6 +78,7 @@ func (s *RefreshScheduler) automaticPass(first bool, previous *Stamp) time.Time 
 		(!runtimeGranted || !quota.CodexRuntimeAvailable(s.paths(admission, ticket).Cache, admission, now)) {
 		scopes = append(scopes, consent.ScopeCodexLocalHistory)
 	}
+	scopes = append(scopes, historyRefreshScopes(admission)...)
 	if s.config.Offline || s.config.ReadOnly || s.config.Run == nil {
 		if first {
 			reason := refreshReadOnly
@@ -99,7 +103,7 @@ func (s *RefreshScheduler) automaticPass(first bool, previous *Stamp) time.Time 
 			s.replanQueued(admission, ticket, scope, key, now)
 			continue
 		}
-		if until.After(now) {
+		if until.After(now) && !s.waitEnded(admission, ticket, scope, key, now) {
 			if until.Before(next) {
 				next = until
 			}
@@ -135,7 +139,7 @@ func (s *RefreshScheduler) automaticPass(first bool, previous *Stamp) time.Time 
 				if woke {
 					reason = refreshWake
 				}
-			} else if *results[i].DisabledReason == wire.RefreshCooldown {
+			} else if *results[i].DisabledReason == wire.RefreshCooldown || *results[i].DisabledReason == wire.RefreshBudgetUnknown {
 				outcome, reason = refreshDeferred, refreshBudget
 			} else if *results[i].DisabledReason == wire.RefreshWithheld {
 				reason = refreshWithheld
@@ -146,12 +150,60 @@ func (s *RefreshScheduler) automaticPass(first bool, previous *Stamp) time.Time 
 	return next
 }
 
+// historyPass schedules the allowed history reads alone (ReadGrantedHistory).
+func (s *RefreshScheduler) historyPass() {
+	if s.config.Offline || s.config.ReadOnly || s.config.Run == nil {
+		return
+	}
+	admission, _ := s.capture()
+	if scopes := historyRefreshScopes(admission); len(scopes) > 0 {
+		// A request that fails is made again by the next automatic pass.
+		_, _, _ = s.request(s.ctx, wire.RefreshRequestParams{Scopes: scopes}, true)
+	}
+}
+
+// historyRefreshScopes lists the allowed local-history scopes that have a usage reader and a store on
+// this Mac. Each is planned like any other source; without them a granted history waited for a read
+// that nothing in the engine started (#3191). The store check reads file metadata only, and only for
+// an allowed scope.
+func historyRefreshScopes(admission consent.Admission) []string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	state, mode := admission.State(), admission.Mode()
+	var scopes []string
+	for _, tool := range localusage.HistoryProviders() {
+		scope := state.ScopeFor(tool, consent.Local)
+		if scope == "" || !state.AllowsScope(scope, mode) {
+			continue
+		}
+		if root, _ := localusage.ProductionHistoryAccessWithAdmission(home, tool, false, admission); localusage.HistoryToolRootLive(tool, root) {
+			scopes = append(scopes, scope)
+		}
+	}
+	return scopes
+}
+
 func refreshSource(scope string) string {
 	definition, _ := consent.Definition(scope)
 	if definition.Class == consent.Local {
 		return scope
 	}
 	return definition.Tool
+}
+
+// waitEnded: the reader's state says that a signal ended the failure this source is paced for
+// (#3219: a returned network, a new sign-in or key), so the pass asks for the read again.
+func (s *RefreshScheduler) waitEnded(admission consent.Admission, ticket logindex.Ticket, scope, key string, now time.Time) bool {
+	s.mu.Lock()
+	backoff := s.autoReason[key] == wire.MemberRefreshBackoff
+	s.mu.Unlock()
+	if definition, _ := consent.Definition(scope); !backoff || definition.Class == consent.Local {
+		return false
+	}
+	plan, err := s.plan(s.paths(admission, ticket), scope, now)
+	return err == nil && plan.Early
 }
 
 func unifiedReader(source string) bool {

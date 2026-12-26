@@ -82,6 +82,7 @@ type RefreshScheduler struct {
 	pending        map[string]time.Time
 	observeDone    chan struct{}
 	autoWake       chan struct{}
+	historyWake    chan struct{}
 	autoNext       map[string]time.Time
 	autoReason     map[string]wire.MemberRefreshReason
 	autoLast       map[string]time.Time
@@ -105,6 +106,12 @@ type RefreshScheduler struct {
 	// unlockEnds: sources whose pace came from a temporary Keychain failure, so an unlock ends it.
 	unlockEnds map[string]bool
 	unlockedAt atomic.Pointer[time.Time] // the latest reported unlock; read without mu
+	// lookedAt and wokeAt: the latest view or request of the user's and the latest reported wake,
+	// two signals of the read rhythm (#3166, read_rhythm.go); read without mu.
+	lookedAt, wokeAt atomic.Pointer[time.Time]
+	// networkReturnedAt: the latest reported return of the network (#3219); read without mu.
+	networkReturnedAt atomic.Pointer[time.Time]
+	replanAsked       atomic.Bool // a view looked: the worker replans the queued reads
 }
 
 func (s *RefreshScheduler) now() time.Time {
@@ -138,7 +145,7 @@ const observeEvery = 30 * time.Second
 
 func NewRefreshScheduler(ctx context.Context, config RefreshConfig) *RefreshScheduler {
 	ctx, cancel := context.WithCancel(ctx)
-	s := &RefreshScheduler{config: config, ctx: ctx, cancel: cancel, done: make(chan struct{}), scheduled: map[string]refreshJob{}, wake: make(chan struct{}, 1), pending: map[string]time.Time{}, credentialWait: map[string]bool{}, observeDone: make(chan struct{}), autoWake: make(chan struct{}, 1), observeWake: make(chan struct{}, 1), autoNext: map[string]time.Time{}, autoReason: map[string]wire.MemberRefreshReason{}, autoLast: map[string]time.Time{}, requested: map[string]bool{}, asked: map[string]Stamp{}, unlockEnds: map[string]bool{}, parked: config.parked}
+	s := &RefreshScheduler{config: config, ctx: ctx, cancel: cancel, done: make(chan struct{}), scheduled: map[string]refreshJob{}, wake: make(chan struct{}, 1), pending: map[string]time.Time{}, credentialWait: map[string]bool{}, observeDone: make(chan struct{}), autoWake: make(chan struct{}, 1), historyWake: make(chan struct{}, 1), observeWake: make(chan struct{}, 1), autoNext: map[string]time.Time{}, autoReason: map[string]wire.MemberRefreshReason{}, autoLast: map[string]time.Time{}, requested: map[string]bool{}, asked: map[string]Stamp{}, unlockEnds: map[string]bool{}, parked: config.parked}
 	go s.work()
 	return s
 }
@@ -250,6 +257,9 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 	if len(scopes) > wire.MaxRefreshScopes {
 		return nil, stamp, ProtocolError{wire.CodeInvalidParams}
 	}
+	if !automatic {
+		s.noteLook()
+	}
 	seen := map[string]bool{}
 	for _, scope := range scopes {
 		if !consent.ValidScope(scope) || seen[scope] {
@@ -265,7 +275,7 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 	excluded, _ := s.exclusions()
 	now := s.now()
 	result := []wire.RefreshScheduled{}
-	enqueued := false
+	changed := false
 	for _, scope := range scopes {
 		scheduled := wire.RefreshScheduled{Scope: scope, At: now.UTC()}
 		disable := func(reason wire.RefreshDisabledReason) { r := reason; scheduled.DisabledReason = &r }
@@ -280,10 +290,14 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 			plan, err := s.plan(paths, scope, now)
 			switch {
 			case err != nil || !plan.BudgetKnown:
-				scheduled.At = now.Add(5 * time.Minute).UTC()
-				disable(wire.RefreshCooldown)
+				// Nothing is queued, so the reply names no time and does not say that the read waits (#3344).
+				disable(wire.RefreshBudgetUnknown)
 			case plan.PolicyPending || !plan.Admitted || !allowed[scope]:
 				disable(wire.RefreshReadOnly)
+			case automatic && plan.Paused:
+				// Never read, five failures (#3001): only the user's own request starts it again.
+				scheduled.At = now.Add(quota.NativeEvery).UTC()
+				disable(wire.RefreshCooldown)
 			default:
 				key := refreshSource(scope)
 				s.mu.Lock()
@@ -293,6 +307,9 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 				}
 				if !automatic {
 					s.userActed(key, stamp)
+					if revealFailure(paths.Cache, key, stamp) {
+						changed = true
+					}
 				}
 				at := plan.Deadline(!automatic)
 				if unifiedReader(key) {
@@ -315,12 +332,31 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 					// Only the quiet time or a lost route kept this read back: the user's takes its place.
 					s.pending[key] = now.Add(5 * time.Minute)
 					s.scheduled[key] = refreshJob{scope: scope, key: key, stamp: stamp, at: now}
-					enqueued = true
+					changed = true
 					s.signal()
+				} else if job, queued := s.scheduled[key]; busy && !automatic && (!queued || job.dueFor(scope, stamp, at, now)) {
+					// A read of this tool is running, waits for the sign-in the app was asked for, or is due and
+					// waits only for the reads ahead of it (#3344): that is the read this press asks for. Neither
+					// the attempt it reserved nor the end of its slot is a time at which anything is read.
+					scheduled.At, scheduled.DisabledReason = now.UTC(), nil
+					// The job may be an automatic one that will be held. This request must not go with it.
+					if !queued {
+						s.requested[key] = true
+					} else {
+						if job.stamp != stamp {
+							// Consent changed since: that job would be dropped, not read.
+							job = refreshJob{scope: scope, key: key, stamp: stamp, at: now}
+						}
+						job.automatic = false
+						s.scheduled[key] = job
+						s.signal()
+					}
 				} else if busy {
 					// A queued job moves up when its plan is now earlier, as after a new sign-in
 					// or grant (G3-103); the reply then follows the plan, not the old slot.
-					if job, queued := s.scheduled[key]; !queued || job.scope != scope || job.stamp != stamp || !s.advanceQueued(key, job, at, now) {
+					if !automatic && queued && job.scope == scope && job.stamp == stamp && !job.at.After(now) {
+						// Due, but its plan moved to a later time: it is read then, which the reply already says.
+					} else if !queued || job.scope != scope || job.stamp != stamp || !s.advanceQueued(key, job, at, now) {
 						if !until.After(now) {
 							until = now.Add(5 * time.Minute)
 						}
@@ -332,8 +368,6 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 					if job, queued := s.scheduled[key]; !automatic && queued {
 						job.automatic = false
 						s.scheduled[key] = job
-					} else if !automatic {
-						s.requested[key] = true
 					}
 				} else if len(s.pending) >= len(consent.Definitions()) || len(s.scheduled) >= len(consent.Definitions()) {
 					scheduled.At = now.Add(5 * time.Minute).UTC()
@@ -344,7 +378,7 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 						s.pending[key] = now.Add(5 * time.Minute)
 					}
 					s.scheduled[key] = refreshJob{scope: scope, key: key, stamp: stamp, at: at, automatic: automatic}
-					enqueued = true
+					changed = true
 					s.signal()
 				}
 				s.mu.Unlock()
@@ -352,10 +386,17 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 		}
 		result = append(result, scheduled)
 	}
-	if enqueued && s.config.Changed != nil {
+	if changed && s.config.Changed != nil {
 		s.config.Changed()
 	}
 	return result, stamp, nil
+}
+
+// dueFor reports that a press on scope is answered by this queued job as soon as the reads ahead of it
+// have ended. at is the press's own planned time: a job of the same scope is planned again before it
+// reads, so a later plan holds it back; another scope of the tool has its own plan.
+func (j refreshJob) dueFor(scope string, stamp Stamp, at, now time.Time) bool {
+	return !j.at.After(now) && (!at.After(now) || j.scope != scope && j.stamp == stamp)
 }
 
 // advanceQueued moves a queued, not yet running job up to an earlier planned time (G3-103: a new
@@ -442,6 +483,7 @@ func (s *RefreshScheduler) safePaths(p quota.Paths) quota.Paths {
 	if at := s.unlockedAt.Load(); at != nil {
 		p.UnlockedAt = *at
 	}
+	s.rhythmPaths(&p)
 	return p
 }
 func (s *RefreshScheduler) signal() {
@@ -480,6 +522,9 @@ func (s *RefreshScheduler) work() {
 			autoAt = time.Time{}
 		default:
 		}
+		if s.replanAsked.Swap(false) {
+			s.replanLooked()
+		}
 		now := s.now()
 		s.mu.Lock()
 		var next refreshJob
@@ -510,6 +555,14 @@ func (s *RefreshScheduler) work() {
 		automatic := s.autoStarted
 		s.mu.Unlock()
 
+		select {
+		case <-s.historyWake:
+			if automatic {
+				s.historyPass()
+				continue
+			}
+		default:
+		}
 		if automatic && !autoAt.After(now) {
 			autoAt = s.automaticPass(first, &previous)
 			first = false
@@ -538,6 +591,9 @@ func (s *RefreshScheduler) work() {
 		case <-s.wake:
 		case <-s.autoWake:
 			autoAt = time.Time{}
+		case <-s.historyWake:
+			// Put back for the check above, which runs it.
+			s.ReadGrantedHistory()
 		case <-running:
 			running = nil
 		case <-elapsed:
@@ -550,7 +606,7 @@ func (s *RefreshScheduler) work() {
 
 // idle: nothing runs and no signal waits (tests).
 func (s *RefreshScheduler) idle(running <-chan struct{}) bool {
-	return running == nil && len(s.wake) == 0 && len(s.autoWake) == 0
+	return running == nil && len(s.wake) == 0 && len(s.autoWake) == 0 && len(s.historyWake) == 0
 }
 
 func earlierRefresh(a, b refreshJob, now time.Time) bool {
@@ -577,10 +633,19 @@ func (s *RefreshScheduler) resetPacing(stamp Stamp) bool {
 	return true
 }
 
+// keychainScope: the saved logins whose grant asks the app for a Keychain value (credential_broker.go).
+func keychainScope(scope string) bool {
+	return scope == consent.ScopeClaudeAccountUsageSavedLogin || scope == consent.ScopeZaiAccountUsageSavedLogin
+}
+
+func keychainSignIn(source string) bool {
+	return source == refreshSource(consent.ScopeClaudeAccountUsageSavedLogin) || source == refreshSource(consent.ScopeZaiAccountUsageSavedLogin)
+}
+
 func (s *RefreshScheduler) pacingDeadline(source string, manual bool) (time.Time, wire.MemberRefreshReason) {
 	at, reason := s.autoNext[source], s.autoReason[source]
 	if manual {
-		if source == "claude" && reason == "" {
+		if keychainSignIn(source) && reason == "" {
 			// A requested read honors the active credential operation, while
 			// its quiet period is for automatic reads only.
 			return time.Time{}, ""
@@ -736,8 +801,10 @@ func (s *RefreshScheduler) run(job refreshJob) {
 		return
 	}
 	s.mu.Unlock()
-	if job.scope == consent.ScopeClaudeAccountUsageSavedLogin && s.config.CredentialHold != nil {
-		active, until := s.config.CredentialHold("claude")
+	// A read that began while the grant's question is open would find the provider's one operation
+	// taken, fail, and count as the attempt that holds back the grant's own read (#3068).
+	if keychainScope(job.scope) && s.config.CredentialHold != nil {
+		active, until := s.config.CredentialHold(refreshSource(job.scope))
 		s.mu.Lock()
 		if s.requested[job.key] {
 			delete(s.requested, job.key)

@@ -99,10 +99,10 @@ import ModelPlanWire
         XCTAssertFalse(controller.selectedIDs.contains(ScopeConsentFixtures.cursor))
         XCTAssertFalse(controller.selectedIDs.contains(ScopeConsentFixtures.local), "Settings does not pre-select a default path (G3-67)")
         let view = SettingsScopeConsentView(controller: controller, language: .english,buildSigning:.unsigned)
-        XCTAssertTrue(viewTexts(view).contains { $0.localizedCaseInsensitiveContains("needs a signed build") })
+        XCTAssertTrue(viewTexts(view).contains { $0.localizedCaseInsensitiveContains("needs the signed app") })
         for signing in [ScopeConsentBuildSigning.signed,.unknown] {
             let signed=SettingsScopeConsentView(controller:controller,language:.english,buildSigning:signing)
-            XCTAssertFalse(viewTexts(signed).contains{$0.localizedCaseInsensitiveContains("needs a signed build")})
+            XCTAssertFalse(viewTexts(signed).contains{$0.localizedCaseInsensitiveContains("needs the signed app")})
         }
     }
     func testGrantFactoryReadsAcceptedFactsForIntent() throws {
@@ -129,6 +129,40 @@ import ModelPlanWire
         let denied = ScopeConsentEntry(client: ScopeConsentTestClient(), ready: { true }, language: .english)
         denied.acceptedFacts(try ScopeConsentFixtures.facts(deniedLocal: true))
         XCTAssertEqual(denied.controller.capabilityFacts["gemini"]?[.history]?.code, "consent_denied")
+    }
+    /// #2991: the accepted rows carry the engine's local usage state to Settings; a refusal of the scope still wins, and
+    /// clearing the private state forgets it.
+    func testRowsCarryTheLocalUsageStateToTheCapabilityFacts() throws {
+        func rows(_ states: [String: String]) throws -> WireRowsSnapshot {
+            var url = URL(fileURLWithPath: #filePath)
+            for _ in 0..<6 { url.deleteLastPathComponent() }
+            let file = url.appendingPathComponent("schema/app-cli/captures/WireRowsSnapshot.json")
+            var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+            var projection = try XCTUnwrap(json["projection"] as? [String: Any])
+            let base = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
+            projection["rows"] = states.sorted { $0.key < $1.key }.map { id, state -> [String: Any] in
+                var row = base
+                row["id"] = id; row["kind"] = "tool"; row["localUsage"] = state
+                return row
+            }
+            json["projection"] = projection
+            return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        let entry = ScopeConsentEntry(client: ScopeConsentTestClient(), ready: { true }, language: .english)
+        entry.acceptedFacts(try ScopeConsentFixtures.facts(deniedLocal: true))
+        entry.acceptedRows(try rows(["antigravity": "consent_required", "gemini": "empty", "grok": "not_counted"]))
+        let facts = entry.controller.capabilityFacts
+        XCTAssertEqual(facts["grok"]?[.history], CapabilityFacts(localUsage: "not_counted"))
+        XCTAssertEqual(facts["antigravity"]?[.history], CapabilityFacts(state: .needsConsent, code: "consent_required"))
+        XCTAssertEqual(facts["gemini"]?[.history]?.code, "consent_denied", "an explicit refusal keeps its own fact")
+        let sub = SettingsSubscription(id: "antigravity", name: .init("Antigravity", "Antigravity"), vendor: "antigravity", source: .fresh)
+        let tool = FirstRunTool(tool: "antigravity", scopes: ["antigravity.runtime_usage", "antigravity.local_history"], routes: [], block: nil, promptsKeychain: false)
+        let cells = SubscriptionRowModel.build(subscriptions: [sub], orderedIDs: ["antigravity"], hiddenIDs: [], tools: [tool],
+                                               facts: ["antigravity": ToolRowFacts(consent: .allowed, state: .fresh, code: nil)], isReading: { _ in true },
+                                               capabilityFacts: facts, name: { .init($0, $0) }).added[0].capability?.cells
+        XCTAssertEqual(cells?[1].word.chinese, "需要授权", "a quota permission is no usage permission")
+        entry.clearPrivateViews()
+        XCTAssertTrue(entry.controller.capabilityFacts.isEmpty)
     }
     /// macrevb-1568-2: the Settings entry hands settingsTools and capabilityFacts together to the row model. A refused
     /// codex.local_history with cleanup pending drops out of the tool's scopes but both supported cells keep the refusal,
@@ -336,6 +370,24 @@ import ModelPlanWire
         XCTAssertFalse(withCopy.canCopyDiagnostics)
         XCTAssertNil(optionalControl(copyView, "scope.copyDiagnostics"))
     }
+    func testD831RemovingOneToolSendsItsScopesInOneGrant() async throws {
+        let engine = ScopeConsentTestClient()
+        let commands = EngineClientScopeConsentCommands(client: engine, ready: { true }, makeGrant: { intent in
+            try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic-epoch", expectGeneration: 7,
+                consentTextVersion: 17, allow: intent.allowIDs, deny: intent.denyIDs, forget: intent.forgetIDs)
+        })
+        let controller = ScopeConsentController(commands: commands)
+        controller.receiveAcceptedFacts(try ScopeConsentFixtures.facts(grantedGemini: true))
+        XCTAssertNil(controller.requestForget(scopes: [ScopeConsentFixtures.gemini, ScopeConsentFixtures.cursor]))
+        let scopes = [ScopeConsentFixtures.gemini, ScopeConsentFixtures.local].sorted()
+        let removal = try XCTUnwrap(controller.requestForget(scopes: scopes))
+        await controller.confirm(removal.id)
+        let grants = await engine.recordedGrants()
+        XCTAssertEqual(grants.count, 1)
+        XCTAssertEqual(grants.first?.forget, scopes)
+        XCTAssertEqual(grants.first?.allow, [])
+    }
+
     func testAcceptedCleanupReceiptIsStatusOnlyAndHistoricalReceiptCannotRestoreIt() async throws {
         let engine = ScopeConsentTestClient()
         let commands = EngineClientScopeConsentCommands(client: engine, ready: { true }, makeGrant: { intent in
@@ -373,7 +425,7 @@ import ModelPlanWire
         try await activate(view, "scope.plugin.confirm")
         let sent = await engine.recordedPlugins()
         XCTAssertEqual(sent.count, 1); XCTAssertEqual(sent.first?.tool, .codex)
-        XCTAssertTrue(viewTexts(view).contains { $0.contains("installation could not be verified") })
+        XCTAssertTrue(viewTexts(view).contains { $0.contains("Could not confirm the plugin was installed") })
         XCTAssertFalse(viewTexts(view).contains { $0 == "Installed" })
         XCTAssertNil(controller.facts)
     }
@@ -515,9 +567,9 @@ import ModelPlanWire
         let result = try WirePluginInstallResult(schemaVersion: 1, tool: .codex, status: .planned,
             commands: [["codex", "one"], ["codex", "two"]], completed: 0, docs: "https://example.invalid")
         controller.receiveAcceptedPluginResult(requestID: .string("rpc-u8"), result: result)
-        XCTAssertFalse(viewTexts(view).contains { $0.contains("plan is ready") }, "The request ID is not correlated until completion")
+        XCTAssertFalse(viewTexts(view).contains { $0.contains("to finish installing") }, "The request ID is not correlated until completion")
         await engine.finishPlugin(); await task.value
-        XCTAssertTrue(viewTexts(view).contains { $0.contains("plan is ready") })
+        XCTAssertTrue(viewTexts(view).contains { $0.contains("to finish installing") })
         XCTAssertFalse(viewTexts(view).contains { $0 == "Installed" })
     }
     func testAcceptedPluginResultRejectsOtherRequestAndClearWithdrawsState() async throws {
@@ -532,14 +584,14 @@ import ModelPlanWire
             commands: [["codex", "one"], ["codex", "two"]], completed: 2, docs: "https://example.invalid")
         controller.receiveAcceptedPluginResult(requestID: .string("other-request"), result: result)
         await engine.finishPlugin(); await task.value
-        XCTAssertFalse(viewTexts(view).contains { $0.contains("reports the plugin installed") })
+        XCTAssertFalse(viewTexts(view).contains { $0.contains("The plugin is installed") })
         controller.receiveAcceptedPluginResult(requestID: .string("other-request"), result: result)
-        XCTAssertFalse(viewTexts(view).contains { $0.contains("reports the plugin installed") })
+        XCTAssertFalse(viewTexts(view).contains { $0.contains("The plugin is installed") })
         controller.receiveAcceptedPluginResult(requestID: .string("rpc-u8"), result: result)
-        XCTAssertTrue(viewTexts(view).contains { $0.contains("reports the plugin installed") })
+        XCTAssertTrue(viewTexts(view).contains { $0.contains("The plugin is installed") })
         controller.clearAcceptedPrivateState()
         controller.receiveAcceptedPluginResult(requestID: .string("rpc-u8"), result: result)
-        XCTAssertFalse(viewTexts(view).contains { $0.contains("reports the plugin installed") })
+        XCTAssertFalse(viewTexts(view).contains { $0.contains("The plugin is installed") })
     }
     func testOffscreenScopeControlRequiresConfirmationAndOnlyAcceptedFactsAuthorize() async throws {
         let engine = ScopeConsentTestClient()

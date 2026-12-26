@@ -19,6 +19,7 @@ type message struct {
 	private bool
 	after   func()
 	stale   func(error)
+	valid   func() bool
 	unread  *unreadFrame
 }
 
@@ -148,13 +149,16 @@ func (o *outbound) dataMessage(value any, stamp Stamp, private bool, stale func(
 	o.signal()
 	return true
 }
-func (o *outbound) rowsMessage(value any, stamp Stamp, stale func(error)) {
+func (o *outbound) rowsMessage(value any, stamp Stamp, stale func(error), valid ...func() bool) {
 	m, err := encode(value, stamp, true)
 	if err != nil {
 		o.stop()
 		return
 	}
 	m.stale = stale
+	if len(valid) != 0 {
+		m.valid = valid[0]
+	}
 	o.mu.Lock()
 	o.latest = &m
 	o.mu.Unlock()
@@ -231,6 +235,9 @@ func (o *outbound) writeFenced(m message) bool {
 	deadline := time.Now().Add(o.timeout)
 	started := false
 	err := o.commit(m.stamp, func() error {
+		if m.valid != nil && !m.valid() {
+			return errDesktopNoticeSuperseded
+		}
 		started = true
 		if err := m.dropExpiredUnread(time.Now()); err != nil {
 			return err
@@ -276,6 +283,9 @@ func (o *outbound) writeFenced(m message) bool {
 		return false
 	}
 	err = o.commit(m.stamp, func() error {
+		if m.valid != nil && !m.valid() {
+			return errDesktopNoticeSuperseded
+		}
 		o.chunks <- newline
 		if finished, ok := o.await(time.Now().Add(commitTimeout)); !finished || !ok {
 			o.cut()

@@ -92,6 +92,31 @@ func askCopilot(ctx context.Context, bin string) (json.RawMessage, error) {
 	return raw, err
 }
 
+// copilotSignIn is who auth.getStatus named during one read. It stays in memory: only its keyed hash is stored.
+type copilotSignIn struct {
+	answered bool   // the runtime said that somebody is signed in
+	account  string // host and login; "" when the answer names no login
+}
+
+type copilotSignInKey struct{}
+
+func trackCopilotSignIn(ctx context.Context) (context.Context, *copilotSignIn) {
+	who := &copilotSignIn{}
+	return context.WithValue(ctx, copilotSignInKey{}, who), who
+}
+
+// noteCopilotSignIn records the sign-in for the caller that asked. GitHub logins and hosts ignore letter case.
+func noteCopilotSignIn(ctx context.Context, host, login string) {
+	who, ok := ctx.Value(copilotSignInKey{}).(*copilotSignIn)
+	if !ok {
+		return
+	}
+	who.answered = true
+	if login = strings.ToLower(strings.TrimSpace(login)); login != "" {
+		who.account = strings.ToLower(strings.TrimRight(strings.TrimSpace(host), "/")) + "\n" + login
+	}
+}
+
 // askCopilotModels runs the quota read and, after it succeeds, the one extra D99 call (models.list) on the same
 // headless process.
 func askCopilotModels(ctx context.Context, bin string) (json.RawMessage, []string, error) {
@@ -112,11 +137,16 @@ func askCopilotModels(ctx context.Context, bin string) (json.RawMessage, []strin
 	if err != nil {
 		return nil, nil, errors.New("Copilot output unavailable")
 	}
-	if toolcli.Start(cmd) != nil {
+	stop, err := startRuntime(ctx, cmd, in, out)
+	if err != nil {
 		return nil, nil, codeError("runtime_missing", copilotNext("not_detected"))
 	}
-	markReadingDispatched(ctx)
-	defer func() { _ = in.Close(); _ = out.Close(); _ = toolcli.Finish(cmd) }()
+	defer func() {
+		stop()
+		_ = in.Close()
+		_ = out.Close()
+		_ = toolcli.Finish(cmd)
+	}()
 	raw, models, err := copilotRPC(ctx, out, in, true)
 	if err == nil && len(raw) > 0 {
 		// The quota answered: a deadline that expires during the optional models.list stage only costs the
@@ -143,7 +173,7 @@ func copilotRPC(ctx context.Context, out io.Reader, in io.Writer, withModels boo
 	r := bufio.NewReader(io.LimitReader(out, 4*nativeMaxBody))
 	call := func(id int, method string) (json.RawMessage, int, error) {
 		body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": map[string]any{}})
-		if _, err := fmt.Fprintf(in, "Content-Length: %d\r\n\r\n%s", len(body), body); err != nil {
+		if _, err := fmt.Fprintf(runtimeWriter{ctx, in}, "Content-Length: %d\r\n\r\n%s", len(body), body); err != nil {
 			return nil, 0, codeError("rpc_error", "Copilot request failed")
 		}
 		for n := 0; n < 32; n++ {
@@ -204,6 +234,8 @@ func copilotRPC(ctx context.Context, out io.Reader, in io.Writer, withModels boo
 	var status struct {
 		Authenticated *bool  `json:"isAuthenticated"`
 		Type          string `json:"authType"`
+		Host          string `json:"host"`
+		Login         string `json:"login"`
 	}
 	if json.Unmarshal(auth, &status) != nil || status.Authenticated == nil {
 		return nil, nil, codeError("parse_error", copilotNext("malformed_reply"))
@@ -211,6 +243,7 @@ func copilotRPC(ctx context.Context, out io.Reader, in io.Writer, withModels boo
 	if !*status.Authenticated {
 		return nil, nil, codeError("not_signed_in", copilotNext("not_signed_in"))
 	}
+	noteCopilotSignIn(ctx, status.Host, status.Login)
 	switch status.Type {
 	case "user":
 	case "env", "gh-cli", "hmac", "api-key", "token":

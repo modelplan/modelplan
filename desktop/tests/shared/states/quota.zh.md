@@ -5,47 +5,45 @@
 
 ## 1. current-all
 
-- 中文字样：额度 · 全部；5时 / 周 / 用量 · 7天；2时后
+- 中文字样：额度 · 全部；5时 / 周 / 用量 · 7天；2 小时后
 - 英文字样：Quota · All; 5h / Week / Usage · 7 days; in 2h
 - 情形：All view; fresh readings
-- 要看到：Name, plan; 5h and long-window remaining % with bar and time to reset; usage column
+- 要看到：Name, plan; 5h and long-window remaining % with bar and time to reset; usage column; the short grey dash under each provider mark identifies the numbered key for that row. It lights up when the pointer is over the row or its key, or when either has focus.
 - 操作：Row opens that subscription
 - 不能出现：none
 - 出处：design v5
-- 代码与设计不同处：Code on main differs: the English column is headed "5 hours", not "5h".
 
 ## 2. current-one
 
-- 中文字样：额度 · {名称}；每 5 小时 / 每 7 天；用得比时间慢 / 用得比时间快
+- 中文字样：额度 · {名称}；每 5 小时 / 每 7 天；比匀速用得慢 / 比匀速用得快
 - 英文字样：Quota · {name}; every 5h / every 7d; under pace / over pace
 - 情形：One subscription; fresh reading
 - 要看到：Name, plan; each window, remaining, reset, pace note; reserve; today and 7-day usage; time strip
 - 操作：Window row shows the gap; usage row opens Usage
 - 不能出现：other subscriptions
 - 出处：design v5
-- 代码与设计不同处：Code differs: it writes "Below/Above even pace" in English and writes nothing within 5 points of even pace.
+- 代码与设计不同处：Code differs: it writes "Below/Above even pace" in English and writes nothing within 5 points of even pace. Chinese writes "用得比时间慢" / "用得比时间快" for the two pace notes.
 
 ## 3. conclusion-calm
 
-- 中文字样：够用到恢复（一个）/ 都够用到恢复（多个）（按当前速度）
+- 中文字样：够用到下次重置（一个）/ 都够用到下次重置（多个）（按当前速度）
 - 英文字样：Lasts to the reset / All last to their reset (at current pace)
 - 情形：No run-out, used-up return or announcement ahead
 - 要看到：Bottom line states that readings last to the reset
 - 操作：Previous / next event keys
 - 不能出现：subscription name
 - 出处：design v5
-- 代码与设计不同处：Code differs: the Deck says "{range}内没有已知变化" / "No known changes in the next 7d". Prototype words stand until the owner says otherwise.
+- 代码与设计不同处：Code differs: the Deck says "{range}内没有已知变化" / "No known changes in the next 7d". Prototype words stand until the owner says otherwise. With a reset ahead the bottom line names that event instead ("Codex 周额 日 10:40 重置").
 
 ## 4. conclusion-run-out
 
-- 中文字样：{名称} 周额约 五 15:30 用完（按当前速度）
-- 英文字样：{name} weekly runs out ~Fri 15:30 (at current pace)
+- 中文字样：按当前速度，{名称} 每周额度约 周五 15:30 用完
+- 英文字样：At this pace, {name} weekly runs out ~Fri 15:30
 - 情形：A fresh window will run out before its reset
 - 要看到："!" on the window; line with window, estimated time, basis
 - 操作：Name opens that subscription
 - 不能出现：calm sentence
 - 出处：design v5
-- 代码与设计不同处：Code on main differs: Chinese writes the weekday as "周五".
 
 ## 5. old
 
@@ -59,14 +57,13 @@
 
 ## 6. failed-reading-user-must-act
 
-- 中文字样：? 登录过期 · 上次成功 09:20；上面是那时读到的数，已经变灰；读到新的会自动换掉
+- 中文字样：? 登录过期 · 上次成功 09:20；灰色数字是上次读到的，读到新数会自动更新
 - 英文字样：? Sign-in expired · last ok 09:20; Greyed numbers are from then; a new read replaces them
 - 情形：Read before; login expired or permission lost; last reading still valid
 - 要看到："?"; grey numbers; cause; time of last good read; one action
 - 操作：重试 ⏎ / Retry; 订阅管理 / Subscriptions
 - 不能出现：run-out warning, pace note
 - 出处：design v5; decision (D943)
-- 代码与设计不同处：Code on main differs: the selected page shows no grey numbers and no greyed-numbers sentence (open PR #2596 adds them for a kept timeout).
 
 ## 7. failed-reading-no-action
 
@@ -77,7 +74,6 @@
 - 操作：现在重试 / Retry now
 - 不能出现："?" mark, run-out warning
 - 出处：decision (D943); owner 2026-12-24
-- 代码与设计不同处：Code on main differs: the selected page draws the "?" badge and no grey numbers, and English writes "Last successful read".
 
 ## 8. failed-no-valid-reading-must-act
 
@@ -88,7 +84,6 @@
 - 操作：重试 ⏎ or 打开系统设置
 - 不能出现：numbers, bars, times
 - 出处：decision (D943); owner 2026-12-24
-- 代码与设计不同处：Code on main differs: no sentence about expired numbers; English writes "Signed out" and "Last successful read"; the button says "现在重试" / "Retry now", not "重试" / "Retry".
 
 ## 9. failed-without-last-reading
 
@@ -99,7 +94,6 @@
 - 操作：Handled in Subscriptions
 - 不能出现：whole row
 - 出处：decision (D943)
-- 代码与设计不同处：Code and prototype (lines 1558, 3709, 3734) still show "?" and a cause; D943 overrides them.
 
 ## 10. failed-no-information-no-action
 
@@ -121,7 +115,6 @@
 - 操作：Row opens that subscription
 - 不能出现：run-out and reset conclusions
 - 出处：design v5
-- 代码与设计不同处：Code differs: main prints "读不到最新额度 · 下面是上次读到的数（已变灰）"; open PR #2596 prints "Nothing can be read right now".
 
 ## 12. never-read
 
@@ -132,7 +125,6 @@
 - 操作：none
 - 不能出现：whole row, "?" mark
 - 出处：decision (D943)
-- 代码与设计不同处：Code (never-read "?" mark) differs from D943.
 
 ## 13. consent-first-run
 
@@ -154,7 +146,6 @@
 - 操作：Allow in Subscriptions
 - 不能出现：whole row
 - 出处：decision (D943)
-- 代码与设计不同处：Prototype shows a "等你同意" row (lines 3707-3708) and consent page (2961-2965); read here as overridden by D943. Code still shows it.
 
 ## 15. no-permission-system
 
@@ -179,14 +170,13 @@
 
 ## 17. hidden-one
 
-- 中文字样：隐藏 · 不读
+- 中文字样：已隐藏 · 已停止读取
 - 英文字样：Hidden · reading paused
 - 情形：One subscription hidden, others visible
 - 要看到：Hidden one absent; others unchanged. Subscriptions window says hidden
 - 操作：Restore in Subscriptions
 - 不能出现：its row, lane, conclusion
 - 出处：decision (D831); design v5
-- 代码与设计不同处：Code on main differs: the Subscriptions window shows the reader's status on a hidden row, not that it is hidden.
 
 ## 18. all-hidden
 
@@ -197,7 +187,6 @@
 - 操作：订阅管理 / Subscriptions
 - 不能出现：rows, strip
 - 出处：owner 2026-12-24
-- 代码与设计不同处：Code on main differs: it says "No subscriptions yet".
 
 ## 19. some-hidden-rest-empty
 
@@ -208,7 +197,6 @@
 - 操作：订阅管理 / Subscriptions
 - 不能出现：rows, strip
 - 出处：owner 2026-12-24
-- 代码与设计不同处：Code on main differs: it says "No subscriptions yet".
 
 ## 20. none-has-information
 
@@ -219,7 +207,6 @@
 - 操作：订阅管理 / Subscriptions
 - 不能出现：rows, strip
 - 出处：design v5; owner 2026-12-24
-- 代码与设计不同处：Code on main differs: it says "No subscriptions yet".
 
 ## 21. no-tool
 
@@ -234,8 +221,8 @@
 
 ## 22. reading
 
-- 中文字样：正在读取额度…；读取服务重启时会自动重试
-- 英文字样：Reading quotas…; Retries on its own if the reader restarts
+- 中文字样：正在读取额度…；ModelPlan 会自动重试
+- 英文字样：Reading quotas…; ModelPlan retries on its own
 - 情形：Engine busy, no rows yet
 - 要看到：Waiting line
 - 操作：none
@@ -244,25 +231,25 @@
 
 ## 23. used-up
 
-- 中文字样：用完；2时后恢复；等它恢复；{名称} 周额 四 12:42 恢复
+- 中文字样：用完；2 小时后恢复；等它恢复；{名称} 周额 周四 12:42 恢复
 - 英文字样：Used; back in 2h; wait for the reset; {name} weekly back Thu 12:42
 - 情形：A plan window has 0 left
 - 要看到："用完", empty bar, time until it returns; line gives the return time
 - 操作：Name in line opens it
 - 不能出现：percentage, run-out warning
 - 出处：design v5
-- 代码与设计不同处：Code on main differs: English writes "Resets in 2h" for "back in 2h"; the line reads "{name} back Thu 12:42" / "{名称} 周四 12:42 恢复" (no window name; Chinese weekday "周四").
+- 代码与设计不同处：Code on main differs: English writes "Resets in 2h" for "back in 2h"; Chinese writes "2时后恢复" for "2 小时后恢复"; the line reads "{name} back Thu 12:42" / "{名称} 四 12:42 恢复" (no window name, a one-character Chinese weekday).
 
 ## 24. used-up-unknown-return
 
-- 中文字样：用完；时间未知
+- 中文字样：用完；恢复时间未知
 - 英文字样：Used; unknown
 - 情形：Used up, return time unknown
 - 要看到："用完" and unknown time
 - 操作：none
 - 不能出现：countdown, time needle
 - 出处：design v5
-- 代码与设计不同处：Code writes "Time unknown" where the prototype writes "unknown".
+- 代码与设计不同处：Code writes "Time unknown" where the prototype writes "unknown". Chinese writes "时间未知" for "恢复时间未知".
 
 ## 25. paid-use-api
 
@@ -277,7 +264,7 @@
 
 ## 26. paid-use-overage
 
-- 中文字样：超额按量 · 2时后恢复
+- 中文字样：超额按量 · 2 小时后恢复
 - 英文字样：Overage · resets in 2h
 - 情形：Plan window exhausted but extra use is billed
 - 要看到：0% and paid-overage note with return time
@@ -287,14 +274,14 @@
 
 ## 27. prepaid-balance
 
-- 中文字样：¥12.50 钱包余额；按量付费；没有重置
-- 英文字样：¥12.50 Wallet balance; Pay as you go; No reset
+- 中文字样：¥12.50 钱包余额；按量付费；不设重置
+- 英文字样：¥12.50 Wallet balance; Pay as you go; No reset cycle
 - 情形：Account with a prepaid wallet balance
 - 要看到：Balance; pay as you go; no reset
 - 操作：Row opens it
 - 不能出现：bars, reset times, spend
 - 出处：owner 2026-12-24
-- 代码与设计不同处：Code on main differs: English writes the amount as "CN¥12.50"; the opened page shows local spend, or "No record", in place of the balance.
+- 代码与设计不同处：Code on main differs: English writes the amount as "CN¥12.50"; the opened page shows local spend, or "No record", in place of the balance. The last words are "No reset" / "没有重置" ("Pay as you go · No reset" / "按量付费 · 没有重置" on the opened page).
 
 ## 28. monthly-only
 
@@ -319,14 +306,13 @@
 
 ## 30. announced-reset
 
-- 中文字样：官宣 五 20:42 重置（待确认）
+- 中文字样：官方公告 周五 20:42 重置（待确认）
 - 英文字样：announced reset Fri 20:42 (unconfirmed)
 - 情形：Official reset announced, unconfirmed
 - 要看到：Diamond on the lane; line with time
 - 操作：Previous / next event
 - 不能出现：none
 - 出处：design v5
-- 代码与设计不同处：Code on main differs: Chinese writes the weekday as "周五".
 
 ## 31. confirmed-reset
 
@@ -371,18 +357,18 @@
 
 ## 35. rows-1
 
-- 中文字样：够用到恢复
+- 中文字样：够用到下次重置
 - 英文字样：Lasts to the reset
 - 情形：Exactly one subscription, All view on Deck
 - 要看到：All list with one row; single-subscription sentence
 - 操作：Row opens it
 - 不能出现：paging
 - 出处：design v5
-- 代码与设计不同处：Code titles a single-subscription list as "额度 · {name}" rather than "额度 · 全部".
+- 代码与设计不同处：Code titles a single-subscription list as "额度 · {name}" rather than "额度 · 全部". With a reset ahead the bottom line names it ("Codex 周额 日 10:40 重置"), not "够用到下次重置".
 
 ## 36. rows-2-4
 
-- 中文字样：额度 · 全部；都够用到恢复
+- 中文字样：额度 · 全部；都够用到下次重置
 - 英文字样：Quota · All; All last to their reset
 - 情形：Two to four subscriptions
 - 要看到：One row each; strip lanes
@@ -397,10 +383,10 @@
 - 英文字样：1–4 / 6; (page 2)
 - 情形：Five or more subscriptions
 - 要看到：Pages of four; range marker; event on another page says which
-- 操作：翻页 / Page key
+- 操作：翻页 / Next key
 - 不能出现：subscriptions outside the page
 - 出处：design v5
-- 代码与设计不同处：Code differs: marker is page count "1/2". (The dense eight-row list in the prototype is the Glance, not this page.)
+- 代码与设计不同处：Code differs: marker is page count "1/2". (The dense eight-row list in the prototype is the Glance, not this page.) The English page key reads "Page", not "Next".
 
 ## 38. long-name
 
@@ -411,4 +397,3 @@
 - 操作：Row opens it
 - 不能出现：end of name; secondary grey text when no room
 - 出处：design v5
-- 代码与设计不同处：Code uses its own label cutting (label.ts); not compared pixel by pixel.

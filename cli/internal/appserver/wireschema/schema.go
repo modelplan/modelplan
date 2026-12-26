@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/quota"
 )
 
 type object = map[string]any
@@ -67,6 +68,8 @@ func Generate(root string) ([]byte, error) {
 			}
 		}
 	}
+	// The providers that take a pasted key come from the provider descriptor, not from the constants alone.
+	b.enums["wire.ReaderKeyProvider"] = quota.ManualKeyProviders()
 	// Named schema roots keep generated consumers independent of reflection's
 	// spelling of generic instantiations.
 	roots := map[string]reflect.Type{
@@ -97,6 +100,7 @@ func Generate(root string) ([]byte, error) {
 		"RefreshRequestParams":     reflect.TypeFor[wire.RefreshRequestParams](),
 		"RefreshScheduled":         reflect.TypeFor[wire.RefreshScheduled](),
 		"CancelParams":             reflect.TypeFor[wire.CancelParams](),
+		"DesktopNoticeSettings":    reflect.TypeFor[wire.DesktopNoticeSettings](),
 		"UnreadAcknowledgeParams":  reflect.TypeFor[wire.UnreadAcknowledgeParams](),
 		"SurfacesQueryParams":      reflect.TypeFor[wire.SurfacesQueryParams](),
 		"Surfaces":                 reflect.TypeFor[wire.Surfaces](),
@@ -134,6 +138,11 @@ func Generate(root string) ([]byte, error) {
 	source := overlay.Defs["ProposedResetSource"].(map[string]any)
 	source["properties"].(map[string]any)["kind"] = object{"type": "string", "enum": []string{"publication", "aihot-fallback"}}
 	source["properties"].(map[string]any)["links"].(map[string]any)["description"] = "Present only when the client declares resetEventLinksV1; admitted links come from verified publication URL fields."
+	// The proposal predates the negotiated local evidence. Take its shape
+	// from the Go DTO alongside the public event overlay.
+	arrivals := b.defs["ResetEvent"].(object)["properties"].(object)["arrivals"]
+	proposed["properties"].(object)["arrivals"] = arrivals
+	b.defs["ResetArrival"].(object)["properties"].(object)["state"] = object{"type": "string", "enum": []string{"arrived", "not_arrived", "cannot_tell"}}
 	b.defs["ResetEvent"] = proposed
 	link := overlay.Defs["ProposedResetLink"].(map[string]any)
 	link["properties"].(map[string]any)["type"].(map[string]any)["type"] = "string"
@@ -174,12 +183,14 @@ func Generate(root string) ([]byte, error) {
 		b.defs[name].(object)["properties"].(object)["hiddenSubscriptions"].(object)["items"] = object{"type": "string", "pattern": "^[a-f0-9]{16}$", "maxLength": 16}
 	}
 	b.defs["UnreadAcknowledgeParams"].(object)["properties"].(object)["ids"].(object)["items"] = object{"type": "string", "pattern": "^[a-f0-9]{32}$", "maxLength": 32}
+	b.defs["DesktopNoticeSettings"].(object)["properties"].(object)["hiddenSubscriptions"].(object)["items"] = object{"type": "string", "pattern": "^[a-f0-9]{16}$", "maxLength": 16}
 	errorProps := b.defs["Error"].(object)["properties"].(object)
 	errorProps["jsonrpc"] = object{"const": wire.JSONRPC}
 	errorProps["id"] = object{"anyOf": []any{object{"$ref": "#/$defs/RequestID"}, object{"type": "null"}}}
 
 	incoming := []any{}
 	requestMethods := map[string]string{"initialize": "InitializeParams", "shutdown": "", "rows/subscribe": "", "consent/get": "", "consent/grant": "ConsentGrantParams", "credentials/result": "CredentialResult", "diagnostics/get": "", "$/cancel": "CancelParams", "history/query": "HistoryQueryParams", "cockpit/query": "CockpitQueryParams", "publication/get": "", "refresh/request": "RefreshRequestParams", "plugin/install": "PluginInstallParams", "readerkey/set": "ReaderKeyParams", "readerkey/test": "ReaderKeyParams", "readerkey/remove": "ReaderKeyParams", "readerkey/status": "ReaderKeyParams", "readerkey/handoff": "ReaderKeyParams", "readerkey/moved": "ReaderKeyParams", "readerkey/kept": "ReaderKeyParams", "history/import_start": "HistoryImportStartParams", "history/import_status": "", "history/import_cancel": "", "history/import_remove": ""}
+	requestMethods["desktopNotices/configure"] = "DesktopNoticeSettings"
 	requestMethods["unread/acknowledge"] = "UnreadAcknowledgeParams"
 	requestMethods["surfaces/query"] = "SurfacesQueryParams"
 	requestMethods["system/signal"] = "SystemSignal"

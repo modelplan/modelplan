@@ -143,13 +143,23 @@ contact that host. The existing display labels remain unchanged.
 
 ## Generate and verify
 
-From the repository root (Go 1.24 on PATH):
+A wire change has four generators. From the repository root (Go 1.24 and Node
+on PATH), run them in this order:
 
 ```sh
-make app-cli-fixtures
+(cd cli && go run ./internal/appserver/wire/cmd/schema)   # 1. app-server.json
+(cd cli && go run ./internal/swiftwire/cmd --write)       # 2. Swift DTOs, captures, catalogues
+node desktop/cockpit/generate-wire.mjs                    # 3. cockpit TypeScript
+make app-cli-fixtures                                     # 4. command fixtures
 make app-cli-contract-check
-cd cli && go vet ./... && go test ./...
+(cd cli && go vet ./... && go test ./...)
 ```
+
+`make app-cli-fixtures` runs generator 1 again before the fixtures, and
+`make app-cli-contract-check` fails on drift in `app-server.json` as well as in
+the fixtures. Generators 2 and 3 read that schema, so run it first. The
+[full regeneration procedure](../../clients/swift/ModelPlanWire/README.md#one-source-and-reproducible-generation)
+also covers the model-scope rows fixture and the Swift and cockpit drift checks.
 
 `cli/internal/appcontract` builds the actual CLI from this checkout and executes
 all inventory commands in separate synthetic homes. It validates raw stdout
@@ -285,6 +295,21 @@ while project labels are on, a subscription only under a verified binding, and `
 which is a last sighting, never an end time. There are no titles or token counts. Without the
 capability the field is omitted.
 
+The same capability adds `details.subscriptions[].mainModel` when an observed,
+published model has positive known tokens. The engine ranks every admitted
+recorded session last seen within the same seven-day window for each verified
+subscription. The basis is `total-tokens` (the whole recorded session's token
+total). Approximate/unlisted models and unknown totals are excluded from the
+ranking. `sessionCount` and `totalTokens` describe the winner;
+`windowSessionCount` and `tokenSessionCount` describe all bound sessions and
+the sessions eligible for ranking respectively. Coverage is `complete` when
+all recorded sessions in that window qualify, and `partial` otherwise.
+The result carries the winner's public name and newest recorded effort with
+its recommendation flag. The 200-row tape limit does not affect this result.
+`validUntil` is the last instant at which this winner still ranks first as
+recorded sessions age past seven days; a consumer holding an older reply stops
+showing the winner after it.
+
 A live session in `details.sessions` carries `fast: true` when the engine recorded its speed
 mode as the harness's Fast mode, so the comparison measures it as Fast. The field is absent
 otherwise: the ledger does not tell an unreported mode from the standard one.
@@ -384,6 +409,21 @@ is `other`, and `displayUntil` is never later, with `displayEnds: "retention"`.
 A client words it as an expiry and draws no reset. Without the capability the
 field is removed, and the window reads as one with no known reset.
 
+`localUsageV1` (#2991) adds optional `localUsage` on a tool row: what is known of
+the tool's local usage records. `not_offered` means no reader exists,
+`consent_required` that it is not allowed yet, `empty` that it ran and the last
+30 days hold nothing, and `not_counted` that records exist but the usage totals,
+which sum the history ledgers only, leave them out. Other values are the
+reader's own codes (`stale`, `partial`, `not_detected`, `not_supported_yet`,
+`denied`, `off`, `privacy_blocked`). The field is absent for a tool whose figures come
+from the ledgers. The cockpit's `history.providerHistory` carries the same code
+from the same function. Without the capability the field is removed.
+
+`lastCauseV1` (#3001) adds optional `lastCause` on the `reason` of a paused
+`never_read` row: the reason code of the last failed read. `reason.text` already
+names it in words; the code lets a client keep that cause's own button and
+diagnosis. Without the capability the field is removed.
+
 `surfaces/query` (P2-31, P2-34; capability `surfacesV1`) returns the finished
 content of the two native forms, the Glance and the widget: rows in the shared
 order, numbers, marks, the conclusion, what VoiceOver says, all in both
@@ -398,7 +438,57 @@ the width of the strip: 30 while every plan has monthly quotas only, else 7. Fro
 nine subscriptions on the last row, `rest`, names the others in `plan`;
 `restRows` is always empty. The new fields are optional, for an older engine.
 The time strip is in `days` and in each row's
-`lane`: instants, not positions, so the strip moves without a new query. While
+`lane`: instants, not positions, so the strip moves without a new query. A widget
+tile in paid use writes the included quota's return time, rounded up, as its
+number ("—" when unknown), and in `detail` the word under it, as a tile with an
+amount of money does. While the numbers count what is used, `counted` is the
+word under the window. With `at`, the instant the Deck's time strip previews,
+the widget's return times count from it (a limit the trusted forecast has run out
+by then is used up, a reset one is back) and the reply repeats `at`. While
 there is no engine to ask, the client draws `WireOfflineSurfaces`.
+A conclusion about one subscription carries it in `subject`: `sentence` ends with its
+`name` and `rest`, so the client may shorten the name and make it a control. Before
+them a run-out says what it assumes, which goes first when there is no room.
+`noteDrops` says that `note` is only the basis of a forecast and may go when there is no room;
+any other note is always written. `lanesRest` is there whenever a subscription has no
+lane; the number in it and the lanes add up to the title's. `peaks` of a lane are the
+official peak hours in the strip's range and `peakLegend` the line that names them for
+a single subscription. `tooltip` of a row or a window is the full sentence behind its
+short form, with the time of its last good read. A row without a `memberId` opens
+nothing. These fields are optional as well.
+The `label` of a widget tile is the decided word of
+`desktop/tests/shared/states/widget.json`.
 Scenes: `surfaces/scenes.json`, written by `go test ./internal/surfaces -args
--update-surfaces`.
+-update-surfaces`. Its `noticeScenes` are the states of the Settings
+notifications section: the macOS permission (`authorized`, `notDetermined`,
+`denied`), the user's switch, and the notice policy the app sends in that state.
+Which scene shows each row of the Glance state table, and what the
+engine still lacks there, is in `desktop/tests/shared/glance-scenes.json`;
+`go test ./internal/surfaces` holds the two together.
+
+Clients that also declare `cockpitLocalCountsV1` receive optional `history.localCounts` from existing admitted local count caches. Each entry has an exact source identity, reader availability and observed counts for today, seven and thirty local calendar days. Each range specifies its measure (`reader-total`, `input-output`, or `output`) and has nullable tokens. A range without usable observations is unknown. A current verified source-wide display binding may provide a subscription reference, but carries no historical session ownership. These observations do not establish complete range coverage, billed usage, cost, generation speed, or quota. Older clients continue to receive their existing history contract. Antigravity's UTC cache view remains available to existing readers; local-day rows are computed from the admitted deduplicated events during refresh.
+
+### Desktop notices (P2-41)
+
+Clients opt in with `desktopNoticesV1` and send the complete policy with
+`desktopNotices/configure`. Send the policy again after reconnecting and whenever
+notification preferences or hidden subscriptions change. Without a policy, the
+engine starts with all three delivery paths disabled. The app's defaults enable
+forecast and extra-reset expiry and leave stale-data delivery off.
+
+An extra-reset notice becomes eligible 24 hours before expiry and is sent once
+per extra reset (coordinator, CR-1886-lead).
+
+The consent-fenced `rows/changed` projection carries `desktopNotices` as the
+complete active set. Reconcile by ID, drop a notice at its `expiresAt`, and
+remove IDs absent from the set. Absent `desktopNotices` means the capability
+has no policy yet. Each notice has a subscription reference, a window or
+reset-card ID where relevant, a bilingual text template, and a target form.
+Format the accompanying numeric and timestamp values in the user's locale.
+
+The engine stores opaque episode marks before publishing notices. A new engine
+skips conditions already due at startup. Waking into a still-valid interval may
+deliver a notice once. Reaching the end of the interval cancels it. Forecast
+notices use the D889 quota rule on the admitted plan-wide window. The shared
+quota policy supplies the thresholds, and the rows display verdict supplies
+freshness. The five-hour case uses the reader's recent-rate deadline.

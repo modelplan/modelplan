@@ -2,7 +2,7 @@
 import { appendFileSync } from "node:fs";
 import { client } from "../merge-gates/github.mjs";
 import { COMPILE_CONTEXT } from "../merge-gates/rules.mjs";
-import { compileRunIdentityProblem, compileRunProblem, compileStatusRun } from "../pr-review/sol.mjs";
+import { compileRunIdentityProblem, compileRunProblem, compileStatusRun, isMacPrRun } from "../pr-review/sol.mjs";
 import { INFRA } from "../rerun-once.mjs";
 
 const missingRun = (error) => {
@@ -32,7 +32,8 @@ async function finishedFailure(gh, path, run, status) {
   }
   if (attempt?.status !== "completed" || !Number.isInteger(attempt.run_attempt)) return false;
   const jobs = await gh.all(`${path}/attempts/${attempt.run_attempt}/jobs`, "jobs").catch(missingRun) ?? [];
-  const compile = jobs.find((job) => ["compile", "compile-hosted"].includes(job.name) &&
+  // "mac / build" is the pull request job (mac-compile-pr.yml); "compile-hosted" wrote statuses before #3032.
+  const compile = jobs.find((job) => ["compile", "compile-hosted", "mac / build"].includes(job.name) &&
     job.status === "completed" && ["failure", "timed_out", "cancelled"].includes(job.conclusion));
   if (!compile || (!compile.runner_id && !compile.runner_name && !compile.steps?.length)) return false;
   const annotations = await gh.all(`/check-runs/${compile.id}/annotations`).catch(missingRun);
@@ -53,7 +54,8 @@ export async function compileResult(gh, repo, sha, pr, { retryFailure = false, i
     if (!runs.has(path)) runs.set(path, await gh.get(path).catch(missingRun));
     const run = runs.get(path);
     if (compileRunIdentityProblem(run, repo, sha, pr)) continue;
-    if (!ignoreActive && run.status !== "completed") return pending;
+    // #3032: the pull request job publishes a success right after its build step, while its tests still run.
+    if (!ignoreActive && run.status !== "completed" && !(status.state === "success" && isMacPrRun(run))) return pending;
     if (status.state === "success") {
       let proof = run;
       // A rerun retains its run ID. An older completed attempt can still back a success.
@@ -61,7 +63,8 @@ export async function compileResult(gh, repo, sha, pr, { retryFailure = false, i
         proof = await gh.get(`${path}/attempts/${attempt}`).catch(missingRun);
       }
       if (!compileRunProblem(proof, repo, sha, pr)) {
-        result = status;
+        // Keep the verified source even if the gate's head run list was cut short.
+        result = isMacPrRun(run) ? { ...status, macPr: true } : status;
         break;
       }
     }

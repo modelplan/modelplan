@@ -50,8 +50,16 @@ func connectCmd(cmd string, args []string, stdout, stderr io.Writer, st *store.S
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
+			if !scheduled {
+				ctx = quota.WithUserRefresh(ctx) // reads a never-read tool whose reading is paused
+			}
 			home, _ := os.UserHomeDir()
 			now := time.Now()
+			if !scheduled {
+				// #3166: the user's refresh waits only for each reader's floor; the pass below then
+				// finds them not due and reads the rest.
+				_ = quota.RefreshSavedLogins(ctx, p, now)
+			}
 			err := quota.RefreshNative(ctx, p, now)
 			// Codex/helper work can hold reader admission longer than the normal
 			// two-second wait. A scheduled worker retains its launch lock and

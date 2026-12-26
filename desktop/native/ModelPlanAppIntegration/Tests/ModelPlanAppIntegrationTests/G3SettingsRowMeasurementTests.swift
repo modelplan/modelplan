@@ -47,8 +47,13 @@ private actor G316Engine: EngineClient {
         }
         return found
     }
+    /// Auto Layout centres alignment rectangles, not frames, and a pop-up button's frame carries a shadow margin that is
+    /// uneven on macOS 15 and even on macOS 26 (#3053). Measure what the layout aligns.
     private func centreOffset(label: NSView, control: NSView, in parent: NSView) -> CGFloat {
-        control.convert(control.bounds, to: parent).midY - label.convert(label.bounds, to: parent).midY
+        func centre(_ view: NSView) -> CGFloat {
+            parent.convert(view.alignmentRect(forFrame: view.frame), from: view.superview).midY
+        }
+        return centre(control) - centre(label)
     }
 
     func testFrameOracleDetectsAChildMovedInsideAnUnchangedContainer() {
@@ -91,6 +96,7 @@ private actor G316Engine: EngineClient {
             defer { try? FileManager.default.removeItem(at: profile) }
             let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: [locale])
             let app = EngineRowsEntry.make(configuration: .init(executableURL: profile.appendingPathComponent("not-launched"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true), settingsStore: store, createsNativePanels: false, bundleURL: profile.appendingPathComponent("Synthetic.app"), makeClient: { _, _ in G316Engine() }, activateSettings: {})
+            app.settingsHost.opensNewWindow = false // #3151: this journey reads the former window
             await app.prepare()
             var context = app.settingsHost.application.editor.context
             context.subscriptions = [
@@ -193,7 +199,7 @@ private actor G316Engine: EngineClient {
                 allOffenders.append(contentsOf: offenders.map { locale + "." + $0.1 })
             }
             controller.selectPane("dock")
-            controller.searchField.stringValue = locale == "en" ? "critical threshold" : "变红阈值"
+            controller.searchField.stringValue = locale == "en" ? "critical threshold" : "变红的剩余量"
             controller.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: controller.searchField))
             let content = try XCTUnwrap(window.contentView)
             let filtered = descendants(content).compactMap { $0 as? SettingsNativeRow }.filter { !$0.isHiddenOrHasHiddenAncestor }

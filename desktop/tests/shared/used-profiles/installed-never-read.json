@@ -243,12 +243,6 @@
    "table": "glance:consent-later",
    "want": {
     "shown": "no"
-   },
-   "pending": {
-    "shown": {
-     "today": "yes",
-     "waitsFor": "#2990: D943 lists a tool without permission in Settings only"
-    }
    }
   },
   {
@@ -257,12 +251,6 @@
    "table": "widget:tile-no-consent",
    "want": {
     "shown": "no"
-   },
-   "pending": {
-    "shown": {
-     "today": "yes",
-     "waitsFor": "#2990: D943 lists a tool without permission in Settings only"
-    }
    }
   },
   {
@@ -271,12 +259,6 @@
    "table": "issue:#3001",
    "want": {
     "readsThatStartedIt": "5"
-   },
-   "pending": {
-    "readsThatStartedIt": {
-     "today": "8",
-     "waitsFor": "#3001: automatic reading of a tool never read pauses after five failed reads"
-    }
    }
   }
  ]

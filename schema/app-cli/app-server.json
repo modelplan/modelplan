@@ -1280,6 +1280,13 @@
           "maxItems": 2884,
           "type": "array"
         },
+        "localCounts": {
+          "items": {
+            "$ref": "#/$defs/CockpitLocalCountSource"
+          },
+          "maxItems": 16,
+          "type": "array"
+        },
         "models": {
           "$ref": "#/$defs/CockpitEntityRanking"
         },
@@ -1443,6 +1450,162 @@
       "required": [
         "effort",
         "basis"
+      ],
+      "type": "object"
+    },
+    "CockpitLocalCountModel": {
+      "additionalProperties": false,
+      "properties": {
+        "model": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "tokens": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "model",
+        "tokens"
+      ],
+      "type": "object"
+    },
+    "CockpitLocalCountSource": {
+      "additionalProperties": false,
+      "properties": {
+        "availability": {
+          "type": "string"
+        },
+        "recent30d": {
+          "$ref": "#/$defs/CockpitLocalCountWindow"
+        },
+        "recent7d": {
+          "$ref": "#/$defs/CockpitLocalCountWindow"
+        },
+        "source": {
+          "type": "string"
+        },
+        "subscriptionRef": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "maxLength": 16,
+          "pattern": "^[a-f0-9]{16}$"
+        },
+        "today": {
+          "$ref": "#/$defs/CockpitLocalCountWindow"
+        }
+      },
+      "required": [
+        "source",
+        "subscriptionRef",
+        "availability",
+        "today",
+        "recent7d",
+        "recent30d"
+      ],
+      "type": "object"
+    },
+    "CockpitLocalCountWindow": {
+      "additionalProperties": false,
+      "properties": {
+        "measure": {
+          "type": "string"
+        },
+        "models": {
+          "items": {
+            "$ref": "#/$defs/CockpitLocalCountModel"
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
+        "tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "minimum": 0
+        }
+      },
+      "required": [
+        "measure",
+        "tokens",
+        "models"
+      ],
+      "type": "object"
+    },
+    "CockpitMainModel": {
+      "additionalProperties": false,
+      "properties": {
+        "basis": {
+          "type": "string"
+        },
+        "coverage": {
+          "type": "string"
+        },
+        "effort": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "recommended": {
+          "type": "boolean"
+        },
+        "sessionCount": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "tokenSessionCount": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "totalTokens": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "validUntil": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "windowSessionCount": {
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "model",
+        "name",
+        "effort",
+        "recommended",
+        "sessionCount",
+        "totalTokens",
+        "windowSessionCount",
+        "tokenSessionCount",
+        "basis",
+        "coverage",
+        "validUntil"
       ],
       "type": "object"
     },
@@ -2393,6 +2556,9 @@
             }
           ]
         },
+        "mainModel": {
+          "$ref": "#/$defs/CockpitMainModel"
+        },
         "reportedModels": {
           "items": {
             "type": "string"
@@ -3296,6 +3462,9 @@
           },
           "type": "object"
         },
+        "partial": {
+          "type": "boolean"
+        },
         "requestId": {
           "type": "string"
         }
@@ -3343,6 +3512,12 @@
             }
           ]
         },
+        "refused": {
+          "items": {
+            "$ref": "#/$defs/ConsentRefusal"
+          },
+          "type": "array"
+        },
         "requestId": {
           "type": "string"
         }
@@ -3383,6 +3558,25 @@
         "storeEpoch",
         "consentGeneration",
         "data"
+      ],
+      "type": "object"
+    },
+    "ConsentRefusal": {
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "pattern": "^(unknown_tool|unknown_scope|reader_unavailable|policy_pending|keychain_not_supported)$",
+          "type": "string"
+        },
+        "tool": {
+          "maxLength": 64,
+          "pattern": "^[a-z0-9_-]+$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool",
+        "reason"
       ],
       "type": "object"
     },
@@ -3613,6 +3807,115 @@
       ],
       "type": "object"
     },
+    "DesktopNotice": {
+      "additionalProperties": false,
+      "properties": {
+        "daysBegun": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "expiresAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "form": {
+          "enum": [
+            "deck",
+            "glance",
+            "diagnostics"
+          ],
+          "type": "string"
+        },
+        "id": {
+          "maxLength": 32,
+          "pattern": "^[a-f0-9]{32}$",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "forecast",
+            "expiring",
+            "stale"
+          ],
+          "type": "string"
+        },
+        "runsOutAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "subscriptionRef": {
+          "maxLength": 16,
+          "pattern": "^[a-f0-9]{16}$",
+          "type": "string"
+        },
+        "text": {
+          "$ref": "#/$defs/Text"
+        },
+        "textKey": {
+          "enum": [
+            "quotaTooFast",
+            "quotaNearlyOut",
+            "quotaFiveHourRunOut",
+            "extraResetExpiring",
+            "dataStale"
+          ],
+          "type": "string"
+        },
+        "usedPercent": {
+          "maximum": 100,
+          "minimum": 0,
+          "type": "number"
+        },
+        "windowId": {
+          "maxLength": 128,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "subscriptionRef",
+        "textKey",
+        "text",
+        "form"
+      ],
+      "type": "object"
+    },
+    "DesktopNoticeSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "expiring": {
+          "type": "boolean"
+        },
+        "forecast": {
+          "type": "boolean"
+        },
+        "hiddenSubscriptions": {
+          "items": {
+            "maxLength": 16,
+            "pattern": "^[a-f0-9]{16}$",
+            "type": "string"
+          },
+          "maxItems": 256,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "stale": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled",
+        "forecast",
+        "expiring",
+        "stale",
+        "hiddenSubscriptions"
+      ],
+      "type": "object"
+    },
     "Diagnostics": {
       "additionalProperties": false,
       "properties": {
@@ -3805,6 +4108,7 @@
             "consent_changed",
             "no_manual_reading",
             "no_usage_windows",
+            "never_read",
             "consent_required",
             "consent_denied",
             "consent_outdated",
@@ -3837,6 +4141,7 @@
             "cleanup_pending",
             "file_missing",
             "file_unreadable",
+            "file_linked",
             "parse_error",
             "schema_changed",
             "http_403",
@@ -5223,6 +5528,9 @@
           "format": "date-time",
           "type": "string"
         },
+        "headline": {
+          "$ref": "#/$defs/QuotaHeadline"
+        },
         "limitingWindowId": {
           "type": "string"
         },
@@ -5266,6 +5574,35 @@
         "order",
         "cells",
         "windows"
+      ],
+      "type": "object"
+    },
+    "QuotaHeadline": {
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "enum": [
+            "consent",
+            "failed",
+            "stale",
+            "used_up",
+            "runs_out",
+            "normal",
+            "none"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "$ref": "#/$defs/Text"
+        },
+        "windowId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "windowId",
+        "state",
+        "text"
       ],
       "type": "object"
     },
@@ -5344,7 +5681,8 @@
         "provider": {
           "enum": [
             "zai",
-            "opencodego"
+            "opencodego",
+            "deepseek"
           ],
           "type": "string"
         },
@@ -5411,7 +5749,8 @@
         "provider": {
           "enum": [
             "zai",
-            "opencodego"
+            "opencodego",
+            "deepseek"
           ],
           "type": "string"
         },
@@ -5463,7 +5802,8 @@
         "provider": {
           "enum": [
             "zai",
-            "opencodego"
+            "opencodego",
+            "deepseek"
           ],
           "type": "string"
         },
@@ -5579,6 +5919,7 @@
             "consent_changed",
             "no_manual_reading",
             "no_usage_windows",
+            "never_read",
             "consent_required",
             "consent_denied",
             "consent_outdated",
@@ -5611,6 +5952,76 @@
             "cleanup_pending",
             "file_missing",
             "file_unreadable",
+            "file_linked",
+            "parse_error",
+            "schema_changed",
+            "http_403",
+            "http_429",
+            "http_5xx",
+            "network",
+            "timeout",
+            "not_found",
+            "rpc_error",
+            "closed",
+            "region_refused",
+            "codex_custom_provider",
+            "team_unsupported",
+            "no_plan",
+            "unsupported_client",
+            "option_rejected",
+            "other",
+            "readers_off",
+            "no_consent",
+            "no_dock_rows"
+          ],
+          "type": "string"
+        },
+        "lastCause": {
+          "enum": [
+            "ok",
+            "estimated",
+            "usage_not_reported",
+            "stale_reading",
+            "observation_time_unknown",
+            "not_read_yet",
+            "reader_busy",
+            "consent_changed",
+            "no_manual_reading",
+            "no_usage_windows",
+            "never_read",
+            "consent_required",
+            "consent_denied",
+            "consent_outdated",
+            "keychain_unset",
+            "keychain_denied",
+            "keychain_canceled",
+            "keychain_not_found",
+            "keychain_unavailable",
+            "keychain_temporarily_unavailable",
+            "keychain_confirmation_needed",
+            "login_expired",
+            "runtime_missing",
+            "update_required",
+            "key_missing",
+            "tool_not_found",
+            "catalogue_retired",
+            "http_401",
+            "saved_key_refused",
+            "unsupported_login",
+            "not_signed_in",
+            "privacy_blocked",
+            "catalogue_off",
+            "not_admitted",
+            "policy_pending",
+            "codexbar_not_audited",
+            "codexbar_not_read",
+            "codexbar_access_unknown",
+            "browser_session_consent_required",
+            "no_reader",
+            "cleanup_pending",
+            "file_missing",
+            "file_unreadable",
+            "file_linked",
             "parse_error",
             "schema_changed",
             "http_403",
@@ -5815,7 +6226,8 @@
                 "read_only",
                 "offline",
                 "policy_pending",
-                "withheld"
+                "withheld",
+                "budget_unknown"
               ],
               "type": "string"
             },
@@ -5944,6 +6356,30 @@
             },
             "params": {
               "$ref": "#/$defs/CredentialResult"
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "id",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/RequestID"
+            },
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "method": {
+              "const": "desktopNotices/configure"
+            },
+            "params": {
+              "$ref": "#/$defs/DesktopNoticeSettings"
             }
           },
           "required": [
@@ -6518,6 +6954,32 @@
         }
       ]
     },
+    "ResetArrival": {
+      "additionalProperties": false,
+      "properties": {
+        "arrivedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "arrived",
+            "not_arrived",
+            "cannot_tell"
+          ],
+          "type": "string"
+        },
+        "subscriptionRef": {
+          "maxLength": 160,
+          "type": "string"
+        }
+      },
+      "required": [
+        "subscriptionRef",
+        "state"
+      ],
+      "type": "object"
+    },
     "ResetCardItem": {
       "additionalProperties": false,
       "properties": {
@@ -6612,6 +7074,13 @@
     "ResetEvent": {
       "additionalProperties": false,
       "properties": {
+        "arrivals": {
+          "items": {
+            "$ref": "#/$defs/ResetArrival"
+          },
+          "maxItems": 128,
+          "type": "array"
+        },
         "confirmedAt": {
           "description": "Confirmed events only: the publication's confirmation time, or when the CLI first read the confirmation (see confirmedAtBasis).",
           "format": "date-time",
@@ -6910,6 +7379,10 @@
           ],
           "type": "string"
         },
+        "localUsage": {
+          "maxLength": 32,
+          "type": "string"
+        },
         "name": {
           "$ref": "#/$defs/Name"
         },
@@ -7021,6 +7494,13 @@
     "RowsProjection": {
       "additionalProperties": false,
       "properties": {
+        "desktopNotices": {
+          "items": {
+            "$ref": "#/$defs/DesktopNotice"
+          },
+          "maxItems": 128,
+          "type": "array"
+        },
         "forecasts": {
           "items": {
             "$ref": "#/$defs/CockpitForecast"
@@ -7169,6 +7649,7 @@
             "consent_changed",
             "no_manual_reading",
             "no_usage_windows",
+            "never_read",
             "consent_required",
             "consent_denied",
             "consent_outdated",
@@ -7201,6 +7682,7 @@
             "cleanup_pending",
             "file_missing",
             "file_unreadable",
+            "file_linked",
             "parse_error",
             "schema_changed",
             "http_403",
@@ -7287,7 +7769,23 @@
           "maxItems": 8,
           "type": "array"
         },
+        "lanes": {
+          "items": {
+            "$ref": "#/$defs/SurfaceStripLane"
+          },
+          "maxItems": 4,
+          "type": "array"
+        },
+        "lanesRest": {
+          "$ref": "#/$defs/Text"
+        },
         "note": {
+          "$ref": "#/$defs/Text"
+        },
+        "noteDrops": {
+          "type": "boolean"
+        },
+        "peakLegend": {
           "$ref": "#/$defs/Text"
         },
         "range": {
@@ -7315,6 +7813,9 @@
         "sentence": {
           "$ref": "#/$defs/Text"
         },
+        "single": {
+          "$ref": "#/$defs/SurfaceSingle"
+        },
         "state": {
           "enum": [
             "ready",
@@ -7324,6 +7825,9 @@
             "empty"
           ],
           "type": "string"
+        },
+        "subject": {
+          "$ref": "#/$defs/SurfaceSubject"
         },
         "title": {
           "$ref": "#/$defs/Text"
@@ -7364,6 +7868,12 @@
     "SurfaceBand": {
       "additionalProperties": false,
       "properties": {
+        "time": {
+          "$ref": "#/$defs/Text"
+        },
+        "timeShort": {
+          "$ref": "#/$defs/Text"
+        },
         "until": {
           "format": "date-time",
           "type": "string"
@@ -7478,10 +7988,25 @@
     "SurfaceLane": {
       "additionalProperties": false,
       "properties": {
+        "announced": {
+          "items": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
         "bands": {
           "items": {
             "$ref": "#/$defs/SurfaceBand"
           },
+          "type": "array"
+        },
+        "peaks": {
+          "items": {
+            "$ref": "#/$defs/SurfacePeak"
+          },
+          "maxItems": 32,
           "type": "array"
         },
         "resets": {
@@ -7498,11 +8023,55 @@
       ],
       "type": "object"
     },
+    "SurfacePeak": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "tentative": {
+          "type": "boolean"
+        },
+        "until": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "tentative"
+      ],
+      "type": "object"
+    },
+    "SurfaceReserve": {
+      "additionalProperties": false,
+      "properties": {
+        "expiry": {
+          "$ref": "#/$defs/Text"
+        },
+        "name": {
+          "$ref": "#/$defs/Text"
+        },
+        "value": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "required": [
+        "name",
+        "value",
+        "expiry"
+      ],
+      "type": "object"
+    },
     "SurfaceRow": {
       "additionalProperties": false,
       "properties": {
         "bar": {
           "$ref": "#/$defs/SurfaceBar"
+        },
+        "counted": {
+          "$ref": "#/$defs/Text"
         },
         "detail": {
           "$ref": "#/$defs/Text"
@@ -7556,10 +8125,16 @@
         "name": {
           "$ref": "#/$defs/Text"
         },
+        "needsUser": {
+          "type": "boolean"
+        },
         "peak": {
           "type": "boolean"
         },
         "plan": {
+          "$ref": "#/$defs/Text"
+        },
+        "reset": {
           "$ref": "#/$defs/Text"
         },
         "rowId": {
@@ -7569,15 +8144,31 @@
           "format": "date-time",
           "type": "string"
         },
-        "secondBar": {
-          "maximum": 12,
-          "minimum": 0,
-          "type": "integer"
-        },
         "short": {
           "$ref": "#/$defs/SurfaceCell"
         },
         "spoken": {
+          "$ref": "#/$defs/Text"
+        },
+        "spokenPlain": {
+          "$ref": "#/$defs/Text"
+        },
+        "tile": {
+          "enum": [
+            "reading",
+            "normal",
+            "used_up",
+            "paid_use",
+            "amount",
+            "kept",
+            "unreadable",
+            "nothing",
+            "rest",
+            "add"
+          ],
+          "type": "string"
+        },
+        "tooltip": {
           "$ref": "#/$defs/Text"
         },
         "unit": {
@@ -7609,9 +8200,164 @@
       ],
       "type": "object"
     },
+    "SurfaceSingle": {
+      "additionalProperties": false,
+      "properties": {
+        "memberId": {
+          "type": "string"
+        },
+        "plan": {
+          "$ref": "#/$defs/Text"
+        },
+        "reserve": {
+          "$ref": "#/$defs/SurfaceReserve"
+        },
+        "windows": {
+          "items": {
+            "$ref": "#/$defs/SurfaceWindow"
+          },
+          "maxItems": 3,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "memberId",
+        "plan",
+        "windows"
+      ],
+      "type": "object"
+    },
+    "SurfaceStripLane": {
+      "additionalProperties": false,
+      "properties": {
+        "lane": {
+          "$ref": "#/$defs/SurfaceLane"
+        },
+        "memberId": {
+          "type": "string"
+        },
+        "name": {
+          "$ref": "#/$defs/Text"
+        },
+        "rowId": {
+          "type": "string"
+        },
+        "vendorKey": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "memberId",
+        "rowId",
+        "name",
+        "lane"
+      ],
+      "type": "object"
+    },
+    "SurfaceSubject": {
+      "additionalProperties": false,
+      "properties": {
+        "mark": {
+          "enum": [
+            "none",
+            "question",
+            "warning",
+            "inverted"
+          ],
+          "type": "string"
+        },
+        "memberId": {
+          "type": "string"
+        },
+        "name": {
+          "$ref": "#/$defs/Text"
+        },
+        "rest": {
+          "$ref": "#/$defs/Text"
+        },
+        "spoken": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "required": [
+        "memberId",
+        "name",
+        "rest",
+        "mark",
+        "spoken"
+      ],
+      "type": "object"
+    },
+    "SurfaceWindow": {
+      "additionalProperties": false,
+      "properties": {
+        "bar": {
+          "$ref": "#/$defs/SurfaceBar"
+        },
+        "detail": {
+          "$ref": "#/$defs/Text"
+        },
+        "emphasis": {
+          "enum": [
+            "value",
+            "detail",
+            "plan",
+            "none"
+          ],
+          "type": "string"
+        },
+        "mark": {
+          "enum": [
+            "none",
+            "question",
+            "warning",
+            "inverted"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "$ref": "#/$defs/Text"
+        },
+        "pace": {
+          "$ref": "#/$defs/Text"
+        },
+        "paceBasis": {
+          "$ref": "#/$defs/Text"
+        },
+        "period": {
+          "$ref": "#/$defs/Text"
+        },
+        "tooltip": {
+          "$ref": "#/$defs/Text"
+        },
+        "unit": {
+          "$ref": "#/$defs/Text"
+        },
+        "value": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "required": [
+        "name",
+        "value",
+        "unit",
+        "detail",
+        "period",
+        "pace",
+        "paceBasis",
+        "mark",
+        "emphasis"
+      ],
+      "type": "object"
+    },
     "Surfaces": {
       "additionalProperties": false,
       "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
         "glance": {
           "$ref": "#/$defs/Surface"
         },
@@ -7669,6 +8415,10 @@
           },
           "maxItems": 256,
           "type": "array"
+        },
+        "at": {
+          "format": "date-time",
+          "type": "string"
         },
         "basis": {
           "enum": [

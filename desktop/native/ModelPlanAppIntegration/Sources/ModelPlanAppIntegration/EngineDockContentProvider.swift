@@ -334,6 +334,10 @@ public enum EngineDeadlineFacts {
                 for verdict in timeline {
                     if let from = EngineResetTimestampContract.date(verdict.from), from > context.now { break }
                     input.engineBindingWindowID = verdict.limitingWindowId
+                    input.headline = verdict.headline.map { said in
+                        DockHeadline(windowID: said.windowId, text: english ? said.text.en : said.text.zh,
+                                     kept: said.state == .stale || said.state == .failed, usedUp: said.state == .usedUp)
+                    }
                 }
             } else {
                 input.selectionMemory = windowMemories.memory(for: member.id)
@@ -344,9 +348,10 @@ public enum EngineDeadlineFacts {
             let hasReading = member.account.valueState == .current || member.account.valueState == .retained
             let goodNow = value.status == .ready && hasReading
             if goodNow { passSeen.append((member.id, member.isStable)) }
-            // b8-owner-61: the engine proves that this unavailable ZCode subscription was previously read on this Mac.
-            let establishedPlaceholder = member.rowID == "zai" && member.account.route.rawValue == "unknown" &&
-                member.account.valueState == .none
+            // D943: the engine's placeholder of a subscription that was read before on this Mac and needs the user now. The
+            // engine decides that by the cause, for every tool; it keeps its ring and shows "?".
+            let establishedPlaceholder = member.account.route.rawValue == "unknown" &&
+                member.account.valueState == .none && (member.account.quotaDisplay?.first.map { $0.state == .failed } ?? true)
             if teWidgetEnabled {
                 let needsConsent = row.consent == .denied || row.consent == .unset || row.state == .needsConsent ||
                     row.reason.code.rawValue == "consent_changed"
@@ -356,8 +361,8 @@ public enum EngineDeadlineFacts {
                 // Older snapshots can still mark an admitted reading "off" with a successful reason.
                 // The account keeps its slot; makeInput still checks whether its quota is current.
                 let inactive = row.state == .off && (row.reason.code.rawValue != "ok" || !hasReading)
-                if needsConsent || inactive || row.state == .unsupported ||
-                    (unreadable && !hasReading && !establishedPlaceholder) { continue }
+                if !establishedPlaceholder && (needsConsent || inactive || row.state == .unsupported ||
+                    (unreadable && !hasReading)) { continue }
             }
             if let seen = seenSubscriptions, value.status == .ready, !seen.shows(member.id, goodNow: goodNow || establishedPlaceholder) { continue }
             inputs.append(input)
@@ -455,7 +460,7 @@ public enum EngineDeadlineFacts {
                     }
                     if let number { reserve.append(.init(id:"credits",kind:.reserve,label:english ? "Reserve":"储备",value:number+(english ? " credits":" 点数"),detail:reserveDetail(),hint:"credits")) }
                 case "money" where account.kind == .api:
-                    // D544: the balance with the basis it is measured against ("观测基准 ¥60.00 · 剩余 60%"); the
+                    // D544: the balance with the basis it is measured against ("起始余额 ¥60.00 · 剩余 60%"); the
                     // ring shows the same fraction. Balance only, or no denominator yet: just the money.
                     let money = Self.apiMoneyText(credits, balance, english: english)
                     let choice = apiBalanceBasis(member.id)
@@ -471,7 +476,7 @@ public enum EngineDeadlineFacts {
                     if let code = credits.currency, let money = M5CreditsDisplayFormat.currencyText(balance, code: code, english: english) {
                         reserve.append(.init(id:"credits",kind:.reserve,label:english ? "Balance":"余额",value:money,detail:reserveDetail(),hint:"money"))
                     } else {
-                        reserve.append(.init(id:"credits",kind:.reserve,label:english ? "Balance":"余额",value:M5CreditsDisplayFormat.moneyText(balance,english:english),detail:reserveDetail(english ? "Currency not reported":"未报告币种"),hint:"money"))
+                        reserve.append(.init(id:"credits",kind:.reserve,label:english ? "Balance":"余额",value:M5CreditsDisplayFormat.moneyText(balance,english:english),detail:reserveDetail(english ? "Currency not reported":"未说明币种"),hint:"money"))
                     }
                 default:
                     let unit=M5CreditsDisplayFormat.Unit(identifier:credits.unit)
@@ -563,6 +568,16 @@ public enum EngineDeadlineFacts {
                 runOutTimes: runOutTimes(member, forecasts: value.forecasts, now: context.now),
                 fullWindowIDs: fullWindowIDs(member, forecasts: value.forecasts))
             presentation.expiryTimes=expiries
+            presentation.mayRunOverWindowIDs = Set(account.windows.filter { $0.full == true }.map(\.id))
+            presentation.lastingWindowIDs = lastingWindowIDs(member, forecasts: value.forecasts, now: context.now)
+            presentation.payAsYouGo = account.kind == .api
+            if account.kind == .api, member.isStable, let ref = member.subscriptionRef, member.id == ref,
+               let figures = todayFigures?(ref), figures.tokens > 0 {
+                presentation.paidToday = figures.cost
+            }
+            if account.valueState == .current, let refill = account.widgetRefill, let at = date(refill.at) {
+                presentation.widgetRefill = TEWidgetRefillFact(windowID: refill.windowId, at: at, fromEmpty: refill.fromEmpty ?? false)
+            }
             let memberPeaks=EngineDockPeaks.forMember(rowID:member.rowID,wire:wirePeaks)
             presentation.peaks=memberPeaks.windows
             // b8-owner-65: every announced official reset of this member with a scheduled time, news or not (one post can
@@ -609,6 +624,9 @@ public enum EngineDeadlineFacts {
                 causeCode = retainedFailure
             } else if failing {
                 causeCode = message(member.row, now: context.now).0.code.rawValue
+            } else if member.row.reason.code == .neverRead {
+                // #3001: a paused tool is no failure, but its Settings line says why and offers the two ways out.
+                causeCode = member.row.reason.code.rawValue
             } else if settingsOnlyIDs.contains(member.id), member.row.reason.code == .usageNotReported {
                 // The Settings line is the one place it is shown, so it says why (no usage percentage).
                 causeCode = member.row.reason.code.rawValue
@@ -627,16 +645,19 @@ public enum EngineDeadlineFacts {
                 plan: planName, vendor: member.row.vendorKey ?? "",
                 source: sourceState(member, now: context.now), isUnstable: !member.isStable,
                 causeCode: causeCode, tool: member.row.id, readRoute: member.account.route,
-                observedAt: date(member.account.observedAt), payAsYouGo: member.account.kind == .api)
+                observedAt: date(member.account.observedAt), payAsYouGo: member.account.kind == .api,
+                lastCauseCode: member.row.reason.lastCause?.rawValue)
         }
         // SET-9-42: a reader that failed before any account or reading exists has no Dock member, yet its tool
         // still owns a Settings row carrying the cause. Build those rows from the Settings surface, not the Dock.
         let accountless: [SettingsSubscription] = value.settingsRows.compactMap { row in
             guard row.accounts.isEmpty, !memberRows.contains(row.id),
-                  row.state == .failed || row.state == .needsAction || row.state == .needsKeychain || row.state == .unsupported else { return nil }
+                  row.state == .failed || row.state == .needsAction || row.state == .needsKeychain || row.state == .unsupported ||
+                    row.reason.code == .neverRead else { return nil }
             let authorized = row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired
             return SettingsSubscription(id: row.id, name: .init(row.name.en, row.name.zh), vendor: row.vendorKey ?? row.id,
-                source: authorized ? .unavailable : .denied, isUnstable: true, causeCode: message(row, now: context.now).0.code.rawValue)
+                source: authorized ? .unavailable : .denied, isUnstable: true, causeCode: message(row, now: context.now).0.code.rawValue,
+                lastCauseCode: message(row, now: context.now).0.lastCause?.rawValue)
         }
         if teWidgetEnabled {
             let readTimes = passWindows.compactMap { fact in
@@ -704,6 +725,20 @@ public enum EngineDeadlineFacts {
         }
         return result
     }
+    /// The producer's forecast for a current window that reaches its reset: a safe pace with no run-out moment. A window
+    /// the producer cannot judge has no forecast, so it is never in this set.
+    private func lastingWindowIDs(_ member: EngineAccountMember, forecasts: [WireCockpitForecast], now: Date) -> Set<String> {
+        guard let ref = member.subscriptionRef, member.isStable, member.id == ref, member.account.valueState == .current,
+              member.row.consent == .allowed || member.row.consent == .implicit || member.row.consent == .notRequired else { return [] }
+        var safe = Set<String>(), unsafe = Set<String>()
+        for forecast in forecasts where forecast.source == member.row.id && forecast.subscriptionRef == ref {
+            guard let window = member.account.windows.first(where: { $0.id == forecast.windowId && $0.current }),
+                  date(window.validUntil).map({ now < $0 }) ?? false else { continue }
+            let reaches = forecast.runsOutAt == nil && (forecast.pace == .onTrack || forecast.pace == .surplus || forecast.pace == .full)
+            if reaches { safe.insert(window.id) } else { unsafe.insert(window.id) }
+        }
+        return safe.subtracting(unsafe)
+    }
     /// DOCK-3.2-50 / DOCK-3.3-09 (amended): a stale member keeps the number it last read for a window until that window
     /// resets. Only a stable member that is its own subscription (or a single unbound account), with a known reading time
     /// and a producer-stated reset (never a guessed end). Never a current window, never a peer's value.
@@ -749,8 +784,8 @@ public enum EngineDeadlineFacts {
               facts.count != nil || facts.earliestExpiresAt != nil else { return nil }
         let title = facts.count.map { "↺\($0)" } ?? "↺"
         var details: [String] = []
-        if facts.state == .partial { details.append(english ? "Reported subset" : "已报告部分") }
-        if facts.truncated { details.append(english ? "Details truncated" : "明细已截断") }
+        if facts.state == .partial { details.append(english ? "Reported subset" : "只含已给出的部分") }
+        if facts.truncated { details.append(english ? "Details truncated" : "明细没有列全") }
         if account.valueState == .retained || row.state != .fresh ||
             (date(row.expiresAt).map { now >= $0 } ?? false) ||
             (date(account.freshUntil).map { now >= $0 } ?? false) {
@@ -778,7 +813,7 @@ public enum EngineDeadlineFacts {
     private func sourceState(_ member:EngineAccountMember,now:Date) -> SubscriptionSourceState {
         let row=member.row, account=member.account
         guard row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired else { return .denied }
-        if row.state == .off { return .readerDisabled }
+        if row.state == .off && row.reason.code != .neverRead { return .readerDisabled }
         if row.state == .stale || account.valueState == .retained { return .stale }
         if row.state == .fresh && account.valueState == .current {
             if (date(row.expiresAt).map { now >= $0 } ?? false) ||
@@ -845,8 +880,8 @@ public enum EngineDeadlineFacts {
     static func sourceName(_ route: RowsRoute, english: Bool) -> String {
         switch route {
         case .savedLoginApi:return english ? "Saved sign-in":"已有登录"
-        case .runtimeRpc:return english ? "Tool runtime":"工具运行时"
-        case .localLog,.localSqlite:return english ? "Local history":"本地历史"
+        case .runtimeRpc:return english ? "Tool runtime":"工具自带接口"
+        case .localLog,.localSqlite:return english ? "Local history":"本机历史"
         case .apiKeyApi:return english ? "Configured key":"已配置密钥"
         case .browserSession:return english ? "Browser session":"浏览器会话"
         case .statusLine:return english ? "Tool status line":"工具状态栏"
@@ -873,13 +908,13 @@ public enum EngineDeadlineFacts {
         let name = member.name(english: english)
         if row.state == .stale || account.valueState == .retained,
            let failure = account.lastFailure,
-           let entry = ReaderCauseTable.entry(code: failure.code.rawValue, tool: row.id, toolName: name),
+           let entry = ReaderCauseTable.entry(code: ReaderCauseTable.outsideSettings(failure.code.rawValue), tool: row.id, toolName: name),
            let observed = date(account.observedAt) {
             return (ReaderCauseTable.staleLine(entry: entry, ageSeconds: Int(max(0, now.timeIntervalSince(observed))), language: language),
                     entry.action.value(language))
         }
         guard row.state == .failed || row.state == .needsAction,
-              let entry = ReaderCauseTable.entry(code: message(row, now: now).0.code.rawValue, tool: row.id, toolName: name) else { return nil }
+              let entry = ReaderCauseTable.entry(code: ReaderCauseTable.outsideSettings(message(row, now: now).0.code.rawValue), tool: row.id, toolName: name) else { return nil }
         return (entry.reason.value(language), entry.action.value(language))
     }
     private func message(_ row: RowsRow, now: Date) -> (RowsReason, RowsNextStep?) {

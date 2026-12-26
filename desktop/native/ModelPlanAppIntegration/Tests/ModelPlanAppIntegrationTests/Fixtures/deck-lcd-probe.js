@@ -34,11 +34,12 @@
   const seen = new Map(), hidden = [];
   const targets = screens.flatMap(screen => [...screen.querySelectorAll('*')]).flatMap(element => {
     if (!clickable(element)) return [];
-    const at = point(element);
-    if (!at) { hidden.push(name(element)); return []; }
+    // Unreachable ones are numbered too, so `outOfView` can name one of two like-named elements.
     const base = name(element), count = (seen.get(base) ?? 0) + 1;
     seen.set(base, count);
-    return [{ element: count === 1 ? base : base + '#' + count, ...at }];
+    const numbered = count === 1 ? base : base + '#' + count, at = point(element);
+    if (!at) { hidden.push(numbered); return []; }
+    return [{ element: numbered, ...at }];
   });
   // What the glass shows, in the words of the list's `expect`.
   const [top, lower] = [root.querySelector('.te-top'), root.querySelector('.te-lower')];
@@ -52,7 +53,9 @@
     ['read-failure', '[data-act=retry]'], ['no-permission', '[data-act=permission]'], ['unknown-format', '[data-act=update]'],
     ['history-consent', '[data-act=history-consent]'],
     ['usage', '.te-usage-chart'], ['where', '.te-where-projects'], ['tape-preview', '.te-tape-preview'], ['tape', '[data-role=quota-tape]']];
-  const panel = panels.find(([, selector]) => lower.querySelector(selector))?.[0] ?? text(lower.querySelector('h2, p'));
+  // The quota page's empty block (P2-44) is drawn in the upper glass and leaves the lower one blank.
+  const panel = panels.find(([, selector]) => lower.querySelector(selector))?.[0] ??
+    text(lower.querySelector('h2, p') ?? top.querySelector('.te-empty-state h2'));
   const shown = { page, tool, view, panel, bank: text(top.querySelector('[data-role=page-index]')),
     subject: text(lower.querySelector('[data-role=consent-title], .te-compare-head')),
     plate: text(lower.querySelector('.te-tape-plate')), model: text(root.querySelector('[data-role=te-dot]')) };

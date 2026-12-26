@@ -211,7 +211,7 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 		}
 	}
 	// D90: a pasted key makes the provider a selection too. Consent still decides below whether it is read.
-	for _, provider := range []string{"zai", "opencodego"} {
+	for _, provider := range []string{"zai", "opencodego", deepseekVendor} {
 		if _, configured := by[provider]; !configured && ManualKeyPresent(p.Cache, provider) {
 			by[provider] = Selection{Provider: provider, Backend: BackendNative, Origin: "manual-key"}
 		}
@@ -267,6 +267,10 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 				x.EndpointNotice = DeepSeekEndpointNotice
 				x.Read = "env:" + x.KeyEnv
 				x.SecretPolicy = "Key is never printed, stored or copied; no credential files, browser sessions or other hosts. Only the sanitized balance (money, no key or account id) is cached."
+				if ManualKeyPresent(p.Cache, x.Provider) {
+					x.Read = "the API key entered in ModelPlan"
+					x.SecretPolicy = "The entered key is kept on this Mac and never printed, logged or copied into a cache; no credential files, browser sessions or other hosts. Only the sanitized balance (money, no key or account id) is cached."
+				}
 			}
 			if x.KeyEnv != "" {
 				// Only whether a source is there; the value stays where it is.
@@ -523,6 +527,11 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 		if err := eraseReadSchedule(p.Cache, tool); err != nil {
 			return err
 		}
+		if identity {
+			if err := resetFirstRead(p.Cache, tool, true); err != nil {
+				return err
+			}
+		}
 		if tool == "codex" {
 			forgetCodexRollouts()
 		}
@@ -585,6 +594,11 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 	}
 	if err := eraseReadSchedule(p.Cache, tool); err != nil {
 		return err
+	}
+	if identity {
+		if err := resetFirstRead(p.Cache, tool, true); err != nil {
+			return err
+		}
 	}
 	if tool == "codex" {
 		// Sampling 11-20 S1 follow-up: disconnecting Codex or erasing any of its scopes leaves
@@ -794,8 +808,8 @@ func filterCachedSourceWithWriter(path, name, tool string, history bool, legacy 
 		delete(doc, zaiMembershipKey)
 	}
 	if name == "native.json" {
-		// macrevb-1447-2: a prepaid balance and its since-top-up marks go with the provider's reading.
-		for _, key := range []string{"balances", "balanceMarks"} {
+		// macrevb-1447-2: balances and their since-top-up marks go with the reading, as does its change time.
+		for _, key := range []string{"balances", "balanceMarks", "rhythmChanges"} {
 			if len(doc[key]) == 0 || string(doc[key]) == "null" {
 				continue
 			}

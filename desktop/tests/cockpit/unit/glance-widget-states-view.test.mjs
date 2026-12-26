@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: MIT
+// #3020: the Chinese view of the Glance and widget states is generated from the tables and may not fall behind them.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { TABLES, readMovements, readTable, renderView } from '../../shared/states/glance-widget-view.mjs';
+
+for (const table of TABLES) {
+  const rows = () => readTable(table);
+  const view = () => readFileSync(table.viewURL, 'utf8');
+
+  test(`${table.name}: each state of the table has its own id`, () => {
+    assert.ok(rows().length > 0, `${table.name}.json holds no state`);
+    assert.equal(new Set(rows().map(row => row.id)).size, rows().length);
+  });
+
+  test(`${table.name}: the Chinese view is what the table generates`, () => {
+    assert.equal(view(), renderView(table, rows()),
+      `${table.name}.zh.md is stale: run node desktop/tests/shared/states/glance-widget-view.mjs`);
+  });
+
+  test(`${table.name}: a changed table makes the view stale`, () => {
+    const changed = rows();
+    changed[0] = { ...changed[0], zh: changed[0].zh + '；改过' };
+    assert.notEqual(view(), renderView(table, changed));
+  });
+
+  test(`${table.name}: a field the view would leave out is an error`, () => {
+    assert.throws(() => renderView(table, [{ ...rows()[0], added: 'x' }]), /added/);
+  });
+}
+
+// ---- movements ----
+const repository = new URL('../../../../', import.meta.url);
+const APPROVED = { 'glance-open': 200, 'glance-close': 140, 'card-open': 160, 'card-change-cell': 140, 'card-close': 110,
+  row: 160, expand: 240, shrink: 220 };
+
+test('movements: the approved values are in the table', () => {
+  const byId = new Map(readMovements().map(row => [row.id, row.ms]));
+  for (const [id, ms] of Object.entries(APPROVED)) assert.equal(byId.get(id), ms, id);
+  assert.equal(byId.size, readMovements().length, 'each movement has its own id');
+});
+
+test('movements: each row names a test that exists, or says why it cannot', () => {
+  for (const row of readMovements()) {
+    if (row.test === null) {
+      // Nothing to test or repair until a source says what moves.
+      assert.equal(row.from, null, `${row.id}: a movement that is described needs a test`);
+      assert.equal(row.repair, null, row.id);
+      assert.ok(row.open_question, `${row.id}: a row without a test needs its question`);
+      continue;
+    }
+    const [path, name] = row.test.split(' :: ');
+    const source = readFileSync(new URL(path, repository), 'utf8');
+    assert.ok(source.includes(`func ${name}(`), `${row.id}: ${row.test}`);
+    if (row.repair) assert.match(row.repair, /#\d+/, `${row.id}: an expected failure names an issue`);
+    if (row.repair) assert.ok(source.includes(`"${row.id}"`) && source.includes('XCTExpectFailure'),
+      `${row.id}: ${path} marks no expected failure for it`);
+  }
+});
+
+test('movements: a changed movement makes its view stale, and an unknown field is an error', () => {
+  for (const table of TABLES) {
+    const movements = readMovements().map(row => ({ ...row, ms: row.ms === null ? null : row.ms + 1 }));
+    assert.notEqual(readFileSync(table.viewURL, 'utf8'), renderView(table, readTable(table), movements));
+    assert.throws(() => renderView(table, readTable(table), [{ ...readMovements()[0], surface: table.surfaces[0], added: 'x' }]), /added/);
+  }
+});

@@ -1,3 +1,5 @@
+<!-- The issues this belongs to (each one checked): "Closes #<n>" when it finishes one, or "Part of #<n>, left: ..."; an issue it only mentions with "Refs #<n>" -->
+
 ## What and why
 
 <!-- What changes, and which decision it helps (model, effort, plan). -->

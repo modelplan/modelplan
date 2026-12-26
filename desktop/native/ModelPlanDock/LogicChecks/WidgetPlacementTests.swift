@@ -245,6 +245,8 @@ func runWidgetLogicChecks() throws {
         try expect(!DockWidgetStripKeyboard.isTabStop(surface: .expanded, place: left) && !DockWidgetStripKeyboard.isTabStop(surface: .suppressed(.fullscreen), place: left) && !DockWidgetStripKeyboard.isTabStop(surface: .sliver, place: fl), "not when shown, hidden or floating")
         try expect(DockWidgetStripKeyboard.activate(.enter, surface: .sliver, place: left) == DockWidgetStripKeyboard.Activation(intent: .reveal, focusTopKey: true), "Enter")
         try expect(DockWidgetStripKeyboard.activate(.space, surface: .sliver, place: left)?.focusTopKey == true && DockWidgetStripKeyboard.activate(.other, surface: .sliver, place: left) == nil, "Space, other keys nothing")
+        try expect(DockWidgetStripKeyboard.isTabStop(surface: .sliver, floating: false) && !DockWidgetStripKeyboard.isTabStop(surface: .sliver, floating: true), "the same rule without a saved place")
+        try expect(DockWidgetStripKeyboard.activate(.space, surface: .sliver, floating: false)?.focusTopKey == true && DockWidgetStripKeyboard.activate(.space, surface: .expanded, floating: false) == nil, "Space, only on the strip")
         var s = DockVisibilityState(policy: .widget), i = DockPresence(); i.pointer = .outside
         let c = try s.step(i, at: 0, intent: DockWidgetStripKeyboard.activate(.enter, surface: .sliver, place: left)!.intent)
         try expect(c.didReveal, "keyboard reveal needs no dwell")
@@ -263,6 +265,17 @@ func runWidgetLogicChecks() throws {
         i.pointer = .wake
         try expect(try late.step(i, at: 1.63).state == .sliver, "after 120 ms the 150 ms dwell applies again")
         try expect(try late.step(i, at: 1.79).state == .expanded, "dwell done")
+        var seen = DockVisibilityState(policy: .widget); i.pointer = .inside
+        _ = try seen.step(i, at: 0, intent: .reveal); i.pointer = .outside
+        _ = try seen.step(i, at: 1)
+        func close(_ value: TimeInterval?, _ want: TimeInterval) -> Bool { value.map { abs($0 - want) < 1e-9 } ?? false }
+        try expect(close(try seen.step(i, at: 1.5).nextDeadline, 1.53), "sampled every 30 ms while a return can reverse it")
+        try expect(close(try seen.step(i, at: 1.6).nextDeadline, 1.62), "the last sample is the end of the window")
+        try expect(try seen.step(i, at: 1.62).nextDeadline == nil, "then no deadline of its own")
+        var plain = DockVisibilityState(); i.pointer = .inside
+        _ = try plain.step(i, at: 0, intent: .reveal); i.pointer = .outside
+        _ = try plain.step(i, at: 1)
+        try expect(try plain.step(i, at: 1.5).nextDeadline == nil, "a policy without the window keeps its old deadlines")
         var m = DockWidgetStripMotion(shown: true)
         try m.setShown(false, at: 0)
         try m.setShown(true, at: 0.06)
@@ -338,6 +351,17 @@ private func testHover() throws {
         try expect(other.visibleCard == nil, "a second cell restarts the 300 ms")
         try at(&other, 1400, 570, 0.51)
         try expect(other.visibleCard == "c1", "c1 after its own 300 ms")
+    }
+    try test("#3048 the card's move to another cell: 140 ms, easing of opening, from the frame shown then") {
+        let from = CGRect(x: 100, y: 500, width: 240, height: 200), to = CGRect(x: 100, y: 440, width: 240, height: 180)
+        let move = DockWidgetCardMove(from: from, to: to, start: 0)
+        try expect(move.frame(at: 0) == from && !move.isDone(at: 0.139), "starts where the card is")
+        try expect(move.frame(at: 0.14) == to && move.isDone(at: 0.14), "there after 140 ms")
+        let early = move.frame(at: 0.028)
+        try expect(early.minY < 470 && early.minY > 440 && early.height < 190 && early.height > 180,
+                   "ease-out: over half of the way at a fifth of the time")
+        let again = DockWidgetCardMove(from: early, to: from, start: 0.028)
+        try expect(again.frame(at: 0.028) == early, "a second change goes on without a jump")
     }
     try test("D817 S14 hover card: switch cell after 120 ms, leave after 250 ms, 120 ms close fade, reversible") {
         var h = try opened()

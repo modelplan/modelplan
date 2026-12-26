@@ -39,14 +39,14 @@ func TestMonthlyOnlyIsAMonthOverThirtyDays(t *testing.T) {
 	if *glance.Columns != (wire.SurfaceColumns{Long: text("月", "Month")}) || glance.Range != text("30天", "30d") || *glance.RangeDays != 30 {
 		t.Errorf("columns %+v, range %+v / %d", *glance.Columns, glance.Range, *glance.RangeDays)
 	}
-	if want := text("Grok Build 月额 12天3时后恢复", "Grok Build monthly back in 12d 3h"); glance.Sentence != want {
+	if want := text("Grok Build 12月27日 13:30 恢复", "Grok Build back Dec 27 13:30"); glance.Sentence != want {
 		t.Errorf("sentence %+v", glance.Sentence)
 	}
 	days := [2][]string{}
 	for _, d := range glance.Days {
 		days[0], days[1] = append(days[0], d.Label.ZH), append(days[1], d.Label.EN)
 	}
-	if strings.Join(days[0], " ") != "现在 12/21 12/28 1/4 1/11" || strings.Join(days[1], " ") != "Now Dec 21 Dec 28 Jan 4 Jan 11" {
+	if strings.Join(days[0], " ") != "今 12/21 12/28 1/4 1/11" || strings.Join(days[1], " ") != "now Dec 21 Dec 28 Jan 4 Jan 11" {
 		t.Errorf("days %v", days)
 	}
 	cursor, grok := named(t, glance, "Cursor"), named(t, glance, "Grok Build")
@@ -60,7 +60,7 @@ func TestMonthlyOnlyIsAMonthOverThirtyDays(t *testing.T) {
 		t.Errorf("main number: %+v / %+v", cursor.Label, cursor.Spoken)
 	}
 	quiet := at(project(plan("cursor", month(40, 20*day))), now).Glance.Sentence
-	if quiet != text("30天内没有已知变化", "No known changes in the next 30 days") {
+	if quiet != text("现在还看不出会不会提前用完", "Too early to tell if it lasts") {
 		t.Errorf("quiet: %+v", quiet)
 	}
 	// One subscription with a week, or a wallet, brings the seven days back.
@@ -86,7 +86,7 @@ func TestWeekAndMonthShareTheSecondColumn(t *testing.T) {
 		{"the month runs out first", week(20, 3*day), runsOut(month(60, 9*day), day), "60% | 月 · 9天后 | 月 9天", "60% | mo · in 9d | mo 9d", true},
 		{"the week is used up", week(0, 3*day), month(5, 9*day), "用完 | 3天后恢复 | 3天", "Used | back in 3d | 3d", false},
 		{"both used up, the later return decides", week(0, 3*day), month(0, 9*day), "用完 | 月 · 9天后恢复 | 月 9天", "Used | mo · back in 9d | mo 9d", true},
-		{"an unknown return is the latest", week(0, 3*day), noReset, "用完 | 月 · 时间未知 | 月 ?", "Used | mo · time unknown | mo ?", true},
+		{"an unknown return is the latest", week(0, 3*day), noReset, "用完 | 月 · 时间未知 | 月 ?", "Used | mo · unknown | mo ?", true},
 	} {
 		glance := at(project(plan("kimi", five(90, 2*hour), c.week, c.month), gravity), now).Glance
 		row := named(t, glance, "Kimi Code")
@@ -150,17 +150,17 @@ func TestMCPCountBesideAWeekIsNeverTheMainNumber(t *testing.T) {
 			row.Long.Emphasis != wire.SurfaceEmphasisValue || row.Short.Value != same("80") || s.Glance.Columns.Long != text("周", "Week") {
 			t.Errorf("row %+v, long %+v, columns %+v", row, row.Long, *s.Glance.Columns)
 		}
-		if tile.Value != same("40") || tile.Label != text("周余", "wk") || tile.Mark != wire.SurfaceMarkNone || *tile.SecondBar != 10 {
-			t.Errorf("tile %+v, second %d", tile, *tile.SecondBar)
+		if tile.Value != same("40") || tile.Label != text("周", "wk") || tile.Mark != wire.SurfaceMarkNone {
+			t.Errorf("tile %+v", tile)
 		}
-		if drawn(row.Lane) != "+ | 72" || s.Glance.Sentence != text("7天内没有已知变化", "No known changes in the next 7 days") || s.Widget.Sentence != (rows.Text{}) {
+		if drawn(row.Lane) != "+ | 72" || s.Glance.Sentence != text("现在还看不出会不会提前用完", "Too early to tell if it lasts") || s.Widget.Sentence != (rows.Text{}) {
 			t.Errorf("lane %q, sentence %+v, strip %+v", drawn(row.Lane), s.Glance.Sentence, s.Widget.Sentence)
 		}
 	}
 	// A used-up week still stops it, whatever is left of the count.
 	for _, left := range []float64{40, 0} {
 		s := at(project(plan("zai", week(0, 3*day), mcp(left, 9*day))), now)
-		if s.Glance.Sentence != text("ZCode / GLM 周额 3天后恢复", "ZCode / GLM weekly back in 3d") || s.Glance.Rows[0].Value != text("用完", "Used") {
+		if s.Glance.Sentence != text("ZCode / GLM 五 10:30 恢复", "ZCode / GLM back Fri 10:30") || s.Glance.Rows[0].Value != text("用完", "Used") {
 			t.Errorf("count at %v%%: %+v", left, s.Glance.Sentence)
 		}
 	}
@@ -190,7 +190,7 @@ func TestFiveRowsSayWhenTheMainNumberIsBack(t *testing.T) {
 		{"Codex", [2]string{"82% |  | ", "82% |  | "}, [2]string{"64% | 5天后 | 5天", "64% | in 5d | 5d"}},
 		{"Claude Code", [2]string{"62% | 3时后 | 3时", "62% | in 3h | 3h"}, [2]string{"71% |  | ", "71% |  | "}},
 		{"Kimi Code", [2]string{"90% |  | ", "90% |  | "}, [2]string{"20% | 月 · 10天后 | 月 10天", "20% | mo · in 10d | mo 10d"}},
-		{"Grok Build", [2]string{"none", "none"}, [2]string{"用完 | 月 · 13天后 | 月 13天", "Used | mo · in 13d | mo 13d"}},
+		{"Grok Build", [2]string{"none", "none"}, [2]string{"用完 | 月 · 13天后恢复 | 月 13天", "Used | mo · back in 13d | mo 13d"}},
 	} {
 		row := named(t, glance, c.name)
 		if short, long := said(row.Short), said(row.Long); short != c.short || long != c.long {
@@ -206,7 +206,7 @@ func TestFiveRowsSayWhenTheMainNumberIsBack(t *testing.T) {
 	full.Forecast = &rows.WindowForecast{Pace: "full"}
 	daily := window("daily", day, 30, 5*hour)
 	glance = at(project(codexOK, claudeOK, gravity, plan("cursor", full), plan("gemini", daily)), now).Glance
-	if got := said(named(t, glance, "Cursor").Long); got != [2]string{"0% | 月 · 按量 · 9天后 | 月 按量 9天", "0% | mo · PAYG · in 9d | mo PAYG 9d"} {
+	if got := said(named(t, glance, "Cursor").Long); got != [2]string{"0% | 月 · 超额 · 9天后 | 月 超额 9天", "0% | mo · Overage · 9d | mo Overage 9d"} {
 		t.Errorf("overage: %q", got)
 	}
 	if got := said(named(t, glance, "Gemini CLI").Short); got != [2]string{"30% | 24时 · 5时后 | 24时 5时", "30% | 24h · in 5h | 24h 5h"} {
@@ -217,7 +217,7 @@ func TestFiveRowsSayWhenTheMainNumberIsBack(t *testing.T) {
 // #2967: from nine subscriptions the last row names the others, those used up first, then those that run out early.
 func TestNineSubscriptionsEndInARowOfNames(t *testing.T) {
 	failed := gemini
-	failed.failed = "network"
+	failed.failed = "login_expired" // the user must act: a read that fails by itself keeps its last reading (D943)
 	all := []sub{codexOK, zcodeRisk, gravity, claudeOK, wallet, minimax, kimi, failed, cursorLow, plan("grok", month(0, 12*day)), plan("kiro", month(70, 12*day))}
 	order := func(in *Input) {
 		for _, m := range (&builder{in: Input{Projection: in.Projection, Now: now, Zone: time.UTC}}).members() {
@@ -257,10 +257,10 @@ func TestAKeptMonthAfterATimeoutIsNotCalledCalm(t *testing.T) {
 	} {
 		s.failed, s.age = string(rows.CodeTimeout), 11*time.Minute
 		glance := at(project(s), now).Glance
-		if glance.Sentence != text("现在都读不到", "Nothing can be read right now") {
+		if glance.Sentence != text("现在都读不到", "Nothing can be read now") {
 			t.Errorf("%s: %+v", s.tool, glance.Sentence)
 		}
-		if long := glance.Rows[0].Long; long != nil && (long.Emphasis != wire.SurfaceEmphasisNone || glance.Rows[0].Plan.EN != "Can't read · 10:19") {
+		if long := glance.Rows[0].Long; long != nil && (long.Emphasis != wire.SurfaceEmphasisNone || glance.Rows[0].Plan.EN != "failed 10:19") {
 			t.Errorf("%s: a kept cell looks current: %+v, %+v", s.tool, long, glance.Rows[0].Plan)
 		}
 	}

@@ -135,8 +135,8 @@ register('host', {
   helpNote17: ['prose', '灯 = 有会话运行中', 'Lamp = a session is running'],
   tapeQuiet: ['line', '没有运行中的会话', 'No sessions running'], // D667: the strip's one line with nothing running (D516 glossary: 运行中, not 在跑)
   tapeRecent: ['line', '最近：', 'Last: '],
-  alStale: ['alert', '{s} · 读数过期', '{s} · Stale'],
-  alStaleAge: ['alert', '{s} · 读数过期 · {age} 前', '{s} · Stale · {age} ago'],
+  alStale: ['alert', '{s} · 读数过期', '{s} · Reading is old'],
+  alStaleAge: ['alert', '{s} · 读数过期 · 上次 {age} 前', '{s} · Reading is old · last {age} ago'],
   alCardsOne: ['alert', '{s} · 额外重置有 {n} 次将在 48 小时内到期', '{s} · {n} reset expires within 48 hours'],
   alCardsSome: ['alert', '{s} · 部分额外重置将在 48 小时内到期', '{s} · some resets expire within 48 hours'],
   alCardsMany: ['alert', '{s} · 额外重置有 {n} 次将在 48 小时内到期', '{s} · {n} resets expire within 48 hours'],

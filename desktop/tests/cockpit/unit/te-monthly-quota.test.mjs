@@ -55,8 +55,8 @@ test('the MCP count is never the main number or the second column, not even as t
     assert.equal(row.display.state, 'normal');
     assert.equal(row.windows.length, 3, 'the count stays in the list of its own page');
     assert.equal(quotaEvents(glance([row], 'en'), [row], now).allBlocked, false);
-    assert.equal(line([row], 'en'), 'No early run-out known');
-    assert.equal(line([row], 'zh-CN'), '没有已知的提前用完');
+    assert.equal(line([row], 'en'), 'Nothing looks set to run out early');
+    assert.equal(line([row], 'zh-CN'), '还看不出会提前用完');
   }
 });
 
@@ -119,8 +119,8 @@ test('Glance order: a run-out before its reset, then what comes back, then a pub
   const announced = { resetEvents: [{ id: 'r', rowId: 'claude', kind: 'direct_reset', status: 'announced', publishedAt: at(-HOUR), expiresAt: at(6 * DAY),
     schedule: { from: at(2 * HOUR), through: at(2 * HOUR), precision: 'deadline' }, source: { kind: 'publication' } }] };
   const expected = {
-    en: [/^codex weekly runs out ~.+\(at current pace\)$/, /^zai back /, /^claude announced reset .+\(unconfirmed\)$/, /^No early run-out known$/],
-    'zh-CN': [/^codex 周额约 .+ 用完 （按当前速度）$/, /^zai .+ 恢复$/, /^claude 官宣 .+ 重置（待确认）$/, /^没有已知的提前用完$/],
+    en: [/^At this pace, codex weekly runs out ~[^(]+$/, /^zai back /, /^claude announced reset .+\(unconfirmed\)$/, /^Nothing looks set to run out early$/],
+    'zh-CN': [/^按当前速度，codex 每周额度约 .+ 用完$/, /^zai .+ 恢复$/, /^claude 官方公告 .+ 重置（待确认）$/, /^还看不出会提前用完$/],
   };
   for (const [locale, [first, second, third, last]] of Object.entries(expected)) {
     // Each later one is nearer in time than the one before it, so only the order can put it behind.
@@ -139,14 +139,14 @@ test('with only monthly quotas the Glance looks 30 days ahead, otherwise seven',
   assert.match(line(only, 'en'), /^kimi back /);
   assert.match(line(only, 'zh-CN'), /^kimi .+ 恢复$/);
   // The month's reset is inside the 30 days: something is known to change, and no run-out before it.
-  assert.equal(line(rowsOf(open), 'en'), 'No early run-out known');
-  assert.equal(line(rowsOf(open), 'zh-CN'), '没有已知的提前用完');
+  assert.equal(line(rowsOf(open), 'en'), 'Nothing looks set to run out early');
+  assert.equal(line(rowsOf(open), 'zh-CN'), '还看不出会提前用完');
   // With no reset in the range the old words stay.
   const far = rowsOf(member('gemini', [win('monthly', 40, 40 * DAY)]));
   assert.equal(line(far, 'en'), 'No known changes in the next 30 days');
   assert.equal(line(far, 'zh-CN'), '30天内没有已知变化');
   assert.equal(range(mixed), '7d');
-  assert.equal(line(mixed, 'en'), 'No early run-out known');
+  assert.equal(line(mixed, 'en'), 'Nothing looks set to run out early');
 });
 
 // Review of #2733: the strip draws seven days, a monthly run-out is often further away than that.
@@ -156,7 +156,7 @@ const onPaceWeek = { forecasts: [{ source: 'codex', subscriptionRef: 'codex', wi
 const rest = html => html.match(/data-role="glance-lanes-rest">(.*?)<\/p>/s)?.[1];
 
 test('a monthly run-out beyond the strip’s seven days is the conclusion, not "no early run-out"', () => {
-  for (const [locale, sentence] of [['en', /^kimi monthly runs out ~.+\(at current pace\)$/], ['zh-CN', /^kimi 月额约 .+ 用完 （按当前速度）$/]]) {
+  for (const [locale, sentence] of [['en', /^At this pace, kimi monthly runs out ~[^(]+$/], ['zh-CN', /^按当前速度，kimi 月额度约 .+ 用完$/]]) {
     const rows = rowsOf(weekOnPace(), far());
     assert.match(line(rows, locale, onPaceWeek), sentence);
     // A run-out comes before what comes back, however much nearer that is.
@@ -166,7 +166,7 @@ test('a monthly run-out beyond the strip’s seven days is the conclusion, not "
 
 test('one subscription with a week and a month says when the month runs out', () => {
   const rows = rowsOf(member('kimi', [win('weekly', 60, 2 * DAY), win('monthly', 40, 20 * DAY)], { monthly: 10 * DAY }));
-  for (const [locale, sentence] of [['en', /^monthly runs out ~.+\(at current pace\)$/], ['zh-CN', /^月额约 .+ 用完 （按当前速度）$/]]) {
+  for (const [locale, sentence] of [['en', /^At this pace, monthly runs out ~[^(]+$/], ['zh-CN', /^按当前速度，月额度约 .+ 用完$/]]) {
     assert.match(line(rows, locale, {}, rows[0]), sentence);
   }
 });
@@ -177,8 +177,8 @@ test('from five rows, a run-out without a lane limits the line about the others 
   // A run-out inside the seven days has a lane, which shows it.
   const near = rowsOf(...others, member('kimi', [win('monthly', 40, 20 * DAY)], { monthly: 3 * DAY }));
   for (const [locale, name, limited, unlimited] of [
-    ['en', /^kimi monthly runs out /, 'No early run-out known in 7 days for the other 2', 'No early run-out known for the other 2'],
-    ['zh-CN', /^kimi 月额约 /, '其余 2 个 7 天内没有已知的提前用完', '其余 2 个没有已知的提前用完'],
+    ['en', /^At this pace, kimi monthly runs out /, 'No early run-out known in 7 days for the other 2', 'No early run-out known for the other 2'],
+    ['zh-CN', /^按当前速度，kimi 月额度约 /, '其余 2 个看不出 7 天内会提前用完', '其余 2 个看不出会提前用完'],
   ]) {
     const html = glanceConclusion(glance(rows, locale), undefined, rows, now);
     assert.match(line(rows, locale), name);

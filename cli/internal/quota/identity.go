@@ -105,6 +105,22 @@ func subscriptionsPath(cache string) string {
 	return filepath.Join(cache, "observed", "subscriptions.json")
 }
 
+// publishSubscription fences the durable identity write itself. A later check on
+// the reading cannot undo a reference already saved in subscriptions.json.
+func (g ReaderGrant) publishSubscription(cache, basis, identity string, now time.Time) string {
+	var ref string
+	if !publishReaderCache(g.Publish, func() bool {
+		if g.StillValid != nil && !g.StillValid() {
+			return false
+		}
+		ref = assignSubscription(cache, basis, identity, now)
+		return true
+	}) {
+		return ""
+	}
+	return ref
+}
+
 // assignSubscription: the reference for an identity seen by basis, made the first time. "" when
 // the identity is empty or the map cannot be read or written (it is then left as it is).
 func assignSubscription(cache, basis, identity string, now time.Time) string {
@@ -288,7 +304,8 @@ func claudeIdentity(cache string, prev *ccSnapshot, now time.Time) *ccIdentity {
 	if err != nil {
 		return nil
 	}
-	if prev != nil && prev.Identity != nil && prev.Identity.FileSize == fi.Size() && prev.Identity.FileTime.Equal(fi.ModTime().UTC()) {
+	// An identity saved before it carried the reader's keys is read again, once.
+	if prev != nil && prev.Identity != nil && prev.Identity.AccountKey != "" && prev.Identity.FileSize == fi.Size() && prev.Identity.FileTime.Equal(fi.ModTime().UTC()) {
 		return prev.Identity
 	}
 	id, err := claudeAccount(file)
@@ -299,18 +316,34 @@ func claudeIdentity(cache string, prev *ccSnapshot, now time.Time) *ccIdentity {
 	if ref == "" {
 		return nil
 	}
-	return &ccIdentity{Ref: ref, FileSize: fi.Size(), FileTime: fi.ModTime().UTC(), ObservedAt: now.UTC().Truncate(time.Second)}
+	account, org, _ := strings.Cut(id, "/")
+	return &ccIdentity{Ref: ref, AccountKey: readerHash(cache, "claude:account", account), OrganizationKey: readerHash(cache, "claude:organization", org),
+		FileSize: fi.Size(), FileTime: fi.ModTime().UTC(), ObservedAt: now.UTC().Truncate(time.Second)}
 }
 
 // CodexSubscription: the reference of the account in the recent Codex account reading, "" when
 // unknown. ClaudeSubscription: the one the status line recorded for Claude Code.
 // Both read their cache file only when its metadata moved (cache_memo.go).
 func CodexSubscription(cache string, now time.Time) string {
+	ref, _ := CodexSessionBinding(cache, now)
+	return ref
+}
+
+// CodexSessionBinding reads the reference and the earliest eligible turn from one snapshot.
+func CodexSessionBinding(cache string, now time.Time) (string, time.Time) {
 	s, ok := codexAccountBinding(cache)
 	if !ok || s.status != "ok" || now.Sub(s.observed) > accountKeep || IdentityOff() {
-		return ""
+		return "", time.Time{}
 	}
-	return s.ref
+	return s.ref, s.since
+}
+
+func (s *accountSnap) sessionBindingStart() time.Time {
+	if s.SessionBindingSince != nil {
+		return *s.SessionBindingSince
+	}
+	// Older snapshots may have changed subscriptions without a login file change.
+	return s.ObservedAt
 }
 
 // zcodeLoginBasis is the identity basis of ZCode's QR-code sign-in (D632).
@@ -339,8 +372,10 @@ func zcodeBinding(cache string, admission consent.Admission, now time.Time) zcod
 	state, mode := admission.State(), admission.Mode()
 	// ZC-2: the same configured-source veto production applies (applyZCodeLogin, defaultZCodeGrant):
 	// a GLM source chosen in ModelPlan's own connections file takes the route from ZCode.
-	configured := home == "" || glmSourceConfigured(Paths{ConnectionsFile: profile.ConfigFile(home, "connections.json"), CodexBarFile: profile.ConfigFile(home, "codexbar.json")})
-	if configured {
+	files := Paths{Cache: cache, ConnectionsFile: profile.ConfigFile(home, "connections.json"), CodexBarFile: profile.ConfigFile(home, "codexbar.json")}
+	configured := home == "" || glmSourceConfigured(files)
+	claudeGivesWay := zcodeLoginReady(home, state, mode) && zaiClaudeKeyGivesWay(files, state, loadZaiRefusedKeys(cache))
+	if configured && !claudeGivesWay {
 		return zcodeAccountBinding{}
 	}
 	g, ok := defaultZCodeGrantBeside(home, state, mode, configured, zaiRefusedPastedBesideDefault(Paths{Cache: cache}, state))
@@ -362,7 +397,7 @@ func zcodeBinding(cache string, admission consent.Admission, now time.Time) zcod
 			files: []string{ZCodeProviderConfig(home)},
 		}
 	}
-	return zcodeSignInBinding(cache, home, admission, now)
+	return zcodeSignInBinding(cache, home, admission, claudeGivesWay, now)
 }
 
 // zcodeReadingCurrent (ZC-4): a reading binds only while it still says something now: at least one
@@ -384,7 +419,7 @@ func zcodeReadingCurrent(e *codexbarEntry, now time.Time) bool {
 // would select the sign-in route (applyZCodeLogin), its scope and Keychain choice are allowed, the
 // sign-in files are present, and the account they name now (the projection's stamp for exactly the
 // current file metadata; nothing is opened here) is the account the good reading was filed under.
-func zcodeSignInBinding(cache, home string, admission consent.Admission, now time.Time) zcodeAccountBinding {
+func zcodeSignInBinding(cache, home string, admission consent.Admission, claudeGivesWay bool, now time.Time) zcodeAccountBinding {
 	scope := consent.ScopeZaiAccountUsageSavedLogin
 	state, mode := admission.State(), admission.Mode()
 	if mode != consent.Automatic || nativeOff() || !state.AllowsScope(scope, mode) || admission.CleanupPending(scope) ||
@@ -397,7 +432,7 @@ func zcodeSignInBinding(cache, home string, admission consent.Admission, now tim
 	if r, decided := state.Tools["zai"]; decided && (!r.Allowed || zaiRecordHoldsRoute(r, refused, pasted)) {
 		return zcodeAccountBinding{}
 	}
-	if env := os.Getenv(nativeReaders["zai"].KeyEnv); keyAllowed && (env != "" && !refused.environment(env) || pasted()) {
+	if env := os.Getenv(nativeReaders["zai"].KeyEnv); keyAllowed && (env != "" && !refused.environment(env) && !claudeGivesWay || pasted()) {
 		return zcodeAccountBinding{}
 	}
 	stamp := zcodeMemoStamp(cache, ZCodeLoginDir(home))

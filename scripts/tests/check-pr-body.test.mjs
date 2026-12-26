@@ -26,13 +26,13 @@ const addedTest = { filename: "scripts/tests/x.test.mjs", status: "modified", pa
 
 // The gate's verdict for a body, through the real evaluatePr; only a FAILURE is a body verdict here (nothing else fails with green CI).
 const OK = new Proxy({}, { get: () => "ok" });
-const gate = (body, files, labels = [], { portRefs = OK, decisionTests = true } = {}) => {
+const gate = (body, files, labels = [], { portRefs = OK } = {}) => {
   const pr = { number: 7, state: "open", draft: false, user: ME, body, labels,
     head: { sha: H, ref: "feature/x", repo: { full_name: "modelplan/modelplan" } }, base: { ref: "main", repo: { full_name: "modelplan/modelplan" } } };
   const runs = [{ id: 1, workflow_id: R.ANCHOR_WORKFLOW, path: R.ANCHOR_WORKFLOW, name: "ci.yml", status: "completed", conclusion: "success", head_sha: H,
     head_repository: { full_name: "modelplan/modelplan" }, head_branch: "feature/x", event: "pull_request", pull_requests: [{ number: 7 }] }];
   return R.evaluatePr({ pr, items: [], files, runs, statuses: [{ context: "mac-compile", state: "success" }], verifiedEdge: () => false, proveMainMerges: () => ({ ok: false }),
-    conf, decisionTests, portRefs });
+    conf, portRefs });
 };
 
 // [name, body, files, labels, whether the gate must fail it, text of the fix]
@@ -55,6 +55,9 @@ const TABLE = [
   ["D493 removed decision test, superseded", "Supersedes: D12 by D13", [removedTest], [], false],
   ["D493 claimed decision with a test", "Decisions: D12", [addedTest], [], false],
   ["D493 claimed decision without a test", "Decisions: D77", [addedTest], [], true, "(no-build)"],
+  ["#3355 removed decision test: the fix names the issue form", "Docs.", [removedTest], [], true, "Supersedes: D<n> by #<issue>"],
+  ["#3355 superseded by the issue the PR closes", "Closes #3355\nSupersedes: D12 by #3355", [removedTest], [], false],
+  ["#3355 superseded by another issue without its comment address", "Closes #1\nSupersedes: D12 by #3355", [removedTest], [], true, "address of the comment"],
 ];
 
 for (const [name, body, files, labels, fails, fix] of TABLE) {
@@ -138,15 +141,11 @@ test("citations: missing fails, unresolved is pending, resolved passes, in the g
   assert.equal(checkBody(GOOD, files).pending.length, 1, "no resolution at all is unverified, not ok");
 });
 
-// macrevb-1449-2: the same label and rollout context gives the same verdict.
-test("label and D493 rollout: the checker follows the gate's context", () => {
+// macrevb-1449-2: the same context gives the same verdict.
+test("#3389: D493 has no off switch in the gate or the checker; a label counts in both", () => {
   const files = [removedTest];
-  for (const decisionTests of [true, false]) {
-    const g = gate("Docs.", files, [], { decisionTests });
-    const c = checkBody("Docs.", files, { decisionTests });
-    assert.equal(g.state === R.FAILURE, decisionTests);
-    assert.equal(c.errors.length > 0, decisionTests);
-  }
+  assert.equal(gate("Docs.", files).state, R.FAILURE);
+  assert.match(checkBody("Docs.", files).errors[0]?.problem ?? "", /D493/);
   const none = "Reference: none (nothing covers this vendor, searched four apps)\nDeviations: none";
   for (const labels of [[], [{ name: "reference-none-ok" }]]) {
     assert.equal(gate(none, [{ filename: READER }], labels).state === R.FAILURE, labels.length === 0);
@@ -175,16 +174,14 @@ const run = (cwd, args, env) => new Promise((ok) => {
   c.stdout.on("data", (d) => { out += d; }); c.stderr.on("data", (d) => { err += d; });
   c.on("close", (status) => ok({ status, out, err }));
 });
-const repo = (withRollout) => {
+const repo = () => {
   const dir = mkdtempSync(join(tmpdir(), "prbody-"));
   const g = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, encoding: "utf8" });
   g("init", "-q", "-b", "main");
   mkdirSync(join(dir, "cli/internal/quota"), { recursive: true });
   mkdirSync(join(dir, "scripts/tests"), { recursive: true });
-  mkdirSync(join(dir, "scripts/merge-gates"), { recursive: true });
   writeFileSync(join(dir, "scripts/tests/x.test.mjs"), 'test("D12 keeps the thing", () => {});\n');
   writeFileSync(join(dir, READER), "package quota\n");
-  if (withRollout) writeFileSync(join(dir, "scripts/merge-gates/decision-tests.mjs"), "// rules\n");
   g("add", "."); g("commit", "-qm", "base");
   g("checkout", "-qb", "feature");
   writeFileSync(join(dir, READER), "package quota\n// change\n");
@@ -197,8 +194,8 @@ const serve = (status) => new Promise((ok) => {
   s.listen(0, "127.0.0.1", () => ok({ api: `http://127.0.0.1:${s.address().port}`, close: () => s.close() }));
 });
 
-test("CLI: exact fix for a bad body, exit 0 for a good one, verified citations, D493 only after its rollout", async () => {
-  const dir = repo(true);
+test("CLI: exact fix for a bad body, exit 0 for a good one, verified citations, D493 on any history", async () => {
+  const dir = repo();
   const api = await serve(200);
   try {
     const body = join(dir, "body.md");
@@ -215,7 +212,7 @@ test("CLI: exact fix for a bad body, exit 0 for a good one, verified citations, 
 });
 
 test("CLI: an absent citation fails, an unreachable or skipped verification is UNVERIFIED (exit 3), a label admits Reference: none", async () => {
-  const dir = repo(true);
+  const dir = repo();
   const body = join(dir, "body.md");
   const ok = `${GOOD}\nSupersedes: D12 by D13`;
   const go = (text, api, extra = [], env = {}) => { writeFileSync(body, text); return run(dir, ["--body-file", body, "--base", "main", ...extra], { MODELPLAN_CHECK_API: api, ...env }); };
@@ -237,7 +234,7 @@ test("CLI: an absent citation fails, an unreachable or skipped verification is U
 });
 
 test("CLI: the GitHub token is never sent to an alternate API origin (macrevb-1449-5)", async () => {
-  const dir = repo(true);
+  const dir = repo();
   const seen = [];
   const s = createServer((req, res) => { seen.push(req.headers.authorization ?? null); res.end(SOURCE_JSON); });
   await new Promise((ok) => s.listen(0, "127.0.0.1", ok));
@@ -248,14 +245,4 @@ test("CLI: the GitHub token is never sent to an alternate API origin (macrevb-14
     assert.ok(seen.length > 0);
     assert.deepEqual(seen.filter(Boolean), []);
   } finally { s.close(); rmSync(dir, { recursive: true, force: true }); }
-});
-
-test("CLI: before the D493 rollout commit is in HEAD the decision-test rules do not apply, as in the gate", async () => {
-  const dir = repo(false);
-  const found = await serve(200);
-  try {
-    writeFileSync(join(dir, "body.md"), GOOD);
-    const r = await run(dir, ["--body-file", join(dir, "body.md"), "--base", "main"], { MODELPLAN_CHECK_API: found.api });
-    assert.equal(r.status, 0, r.out + r.err);
-  } finally { found.close(); rmSync(dir, { recursive: true, force: true }); }
 });

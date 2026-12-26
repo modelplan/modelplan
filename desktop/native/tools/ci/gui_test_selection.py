@@ -23,12 +23,25 @@ The selection is conservative. Any path it cannot place is a reason to run the f
 
 Usage: gui_test_selection.py select --changed <file with one path per line, or NUL-separated with --nul> [--root <repo>]
 prints one line: "full", "none" or a comma-separated class list, and the reasons on stderr.
+
+  types --base <commit> --head <commit>   the pull request's own Mac job (#3053): the same one line, narrower. It picks the
+         GUI classes that name a type whose declaration the change touches, and the classes of a changed test file. A path
+         that declares no type (CI, resources, documents) picks nothing, except a state table: a changed row, or a changed
+         scene a row is shown by, picks the GUI classes that read the table, and those that name the row through a helper. "full" means that no selection could be made
+         (unreadable diff, no changed file, more than MAX_CHANGED Swift files); it never becomes "none"
+  batches --only <that line>              the classes to run, the closest first, a few per line, without the unstable ones
+  cut --only <batch> --log <log>          what a batch finished before the time cap stopped it
+  report --only <that line> --log <log> --late <file>   one line for the job: how many GUI classes ran, how many were left
+         out, and by name those that did not fit into the time cap and those excused as unstable (gui-unstable.json). A
+         class that the change names and that did not run for any other reason than one main states is refused: exit 3
 """
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -154,6 +167,7 @@ class Suite:
                 "names": names,
                 "words": set(re.findall(r"\b[A-Za-z_]\w*\b", partition.strip_comments(text))),
                 "literals": path_literals(text),
+                "strings": set(STRING_LITERAL.findall(text)),
             }
 
     def owners(self, rel: str) -> set[str]:
@@ -251,6 +265,304 @@ def render(mode: str, classes: list[str]) -> str:
     return ",".join(classes) if mode == "classes" else mode
 
 
+def git(root: Path, *args: str) -> str:
+    done = subprocess.run(["git", "-C", str(root), *args], capture_output=True)
+    if done.returncode:
+        raise partition.PartitionError(f"git {args[0]} failed: {done.stderr.decode(errors='replace').strip()[:200]}")
+    return done.stdout.decode("utf-8", "surrogateescape")
+
+
+HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.M)
+
+
+def touched_names(text: str, lines: set[int], repo_names: set[str]) -> set[str]:
+    """The visible top-level declarations of a file that hold one of the lines.
+
+    A test cannot name a private declaration, a member of a type from outside the repository, or a line that belongs to no
+    known declaration, so such a line stands for every visible declaration of its file.
+    """
+    code = partition._strip_code(text)
+    rows = code.split("\n")
+    found = list(TOP_LEVEL_DECL.finditer(code))
+    starts = []
+    for m in found:
+        # Attributes and blank (or comment) lines above a declaration belong to it.
+        start = code.count("\n", 0, m.start()) + 1
+        while start > 1 and re.fullmatch(r"\s*(@.*)?", rows[start - 2]):
+            start -= 1
+        starts.append(start)
+    names, whole = set(), False
+    visible = {m[3] for m in found if m[3] in repo_names and not re.search(r"\b(private|fileprivate)\b", m[1])}
+    for line in lines:
+        at = [i for i, start in enumerate(starts) if start <= line]
+        if at:
+            name = found[at[-1]][3]
+            whole |= name not in visible
+            names.add(name)
+        elif line <= len(rows) and not re.fullmatch(r"\s*((@\w+\s+)?import\b.*|#.*)?", rows[line - 1]):
+            whole = True
+    return visible if whole else names
+
+
+# The state tables (docs/design-reference.md), the scene that shows each row of the Glance, and the scenes themselves.
+STATE_TABLES = re.compile(r"^desktop/tests/shared/(states/[^/]+|glance-scenes)\.json$")
+SCENES = "schema/app-cli/surfaces/scenes.json"
+# Native tests name a Glance row through the list of its scenes, not through its table.
+NAMED_THROUGH = {"desktop/tests/shared/states/glance.json": "desktop/tests/shared/glance-scenes.json"}
+
+
+def changed_rows(old: str, new: str) -> set[str]:
+    """The rows of a state table, or the scenes of the scene file, that were added, removed or changed."""
+    def rows(text: str) -> dict[str, dict]:
+        data = json.loads(text) if text else []
+        listed = data if isinstance(data, list) else [s for group in data.values() if isinstance(group, list) for s in group]
+        return {row.get("id") or row["name"]: row for row in listed}
+    before, after = rows(old), rows(new)
+    return {name for name in before.keys() | after.keys() if before.get(name) != after.get(name)}
+
+
+def state_classes(suite: Suite, root: Path, tables: dict[str, tuple[str, str]]) -> dict[str, set[str]]:
+    """Per changed row: the test classes that read its table, and those that name the row through a helper that does."""
+    def readers(path: str) -> list[str]:
+        # By the end of its path, or by the bare file name that a test appends to a folder.
+        tail, name = "/".join(path.rsplit("/", 2)[-2:]), path.rsplit("/", 1)[-1]
+        return [rel for rel, info in suite.files.items() if any(l == name or literal_matches(tail, l) for l in info["literals"])]
+    found: dict[str, set[str]] = {}
+    tests = suite.every_class()
+    changes = [(path, changed_rows(old, new)) for path, (old, new) in tables.items()]
+    scenes = {scene for path, rows in changes if path == SCENES for scene in rows}
+    if scenes:  # a scene stands for the rows it shows, in each table that shows it
+        for table in sorted((root / "desktop/tests/shared").rglob("*.json")):
+            rel = str(table.relative_to(root))
+            if STATE_TABLES.match(rel):
+                shown = {r["id"] for r in json.loads(table.read_text())
+                         if scenes & set(r["scene"] if isinstance(r.get("scene"), list) else [r.get("scene")])}
+                changes += [(rel, shown), (SCENES, shown)]
+    for path, rows in changes:
+        files = readers(path)
+        direct = {c for rel in files for c in suite.owners(rel)}
+        helpers = {n for rel in files for n in suite.files[rel]["names"]} - tests
+        through = readers(NAMED_THROUGH[path]) if path in NAMED_THROUGH else []
+        for row in rows:
+            named = {c for rel, info in suite.files.items() if (info["words"] & helpers or rel in through) and row in info["strings"] for c in suite.owners(rel)}
+            found[row] = found.get(row, set()) | direct | named
+    return found
+
+
+def select_types(base: str, head: str, root: Path = ROOT, manifest: dict | None = None) -> tuple[str, list[str]]:
+    """The GUI classes that name a type changed between two commits; `root` is a checkout of `head`."""
+    def full(why: str) -> tuple[str, list[str]]:
+        print(f"gui-selection: no selection could be made, whole share: {why}", file=sys.stderr)
+        return "full", []
+
+    changed = [p for p in git(root, "diff", "--no-renames", "--name-only", "-z", base, head).split("\0") if p]
+    if not changed:
+        return full("the diff names no changed file")
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F or 0xD800 <= ord(ch) <= 0xDFFF for p in changed for ch in p):
+        return full("a changed path is not plain text")
+    graph = package_graph(root)
+    swift = [p for p in changed if p.endswith(".swift") and in_graph(p, graph)]
+    if len(swift) > MAX_CHANGED:
+        return full(f"{len(swift)} changed Swift files, more than {MAX_CHANGED}")
+    suite = Suite(root, manifest or partition.load_manifest())
+    tests = suite.every_class()
+    before = set(git(root, "ls-tree", "-r", "-z", "--name-only", base, "--", *graph).split("\0"))
+    texts: dict[str, tuple[str, str]] = {}
+    for path in swift:
+        new = (root / path).read_text() if (root / path).is_file() else ""
+        texts[path] = (git(root, "show", f"{base}:{path}") if path in before else "", new)
+    # Names declared here, the removed ones included; an extension of any other type is no type of the change.
+    repo_names = {n for texts_ in texts.values() for text in texts_ for n in declarations(text)[0]}
+    for directory in graph:
+        for file in (root / directory).rglob("*.swift"):
+            repo_names |= declarations(file.read_text())[0]
+    names: set[str] = set()
+    own: set[str] = set()
+    for path in swift:
+        own_target = path.startswith(suite.test_dir + "/")
+        if is_other_test_dir(path) and not own_target or path.endswith("/main.swift"):
+            continue  # no test of the app-integration target can name what these declare
+        old_lines, new_lines = set(), set()
+        diff = git(root, "diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--text", "-U0", base, head, "--", path)
+        for hunk in HUNK.finditer(diff):
+            a, an, b, bn = (int(x) if x else 1 for x in hunk.groups())
+            old_lines |= set(range(a, a + an))
+            new_lines |= set(range(b, b + bn))
+        old, new = texts[path]
+        if old != new and not old_lines | new_lines:
+            return full(f"the changed lines of {path} cannot be read")
+        touched = touched_names(old, old_lines, repo_names) | touched_names(new, new_lines, repo_names)
+        if own_target and new:
+            own |= suite.owners(path)
+        names |= touched - tests
+        own |= touched & tests
+        print(f"gui-selection: {path}: {', '.join(sorted(touched)) or 'no named type'}", file=sys.stderr)
+    # The closest first, because the step has a time cap: the changed test classes, then a class that names a type few others name.
+    gui = set(suite.gui)
+    rank = {name: 0 for name in own & gui}
+    groups = [suite.referencing({name}) & gui for name in names]
+    tables = {}
+    for path in changed:
+        if STATE_TABLES.match(path) or path == SCENES:
+            old = git(root, "show", f"{base}:{path}") if git(root, "ls-tree", "--name-only", base, "--", path) else ""
+            tables[path] = (old, (root / path).read_text() if (root / path).is_file() else "")
+    try:
+        rows = state_classes(suite, root, tables)
+    except (ValueError, KeyError, AttributeError, TypeError) as error:
+        return full(f"a state table cannot be read ({type(error).__name__})")
+    for row, users in sorted(rows.items()):
+        print(f"gui-selection: state row or scene {row}: {', '.join(sorted(users & gui)) or 'no GUI class'}", file=sys.stderr)
+    for users in groups + [users & gui for users in rows.values()]:
+        for name in users:
+            rank[name] = min(rank.get(name, len(users)), len(users))
+    print(f"gui-selection: {len(rank)} of {len(gui)} GUI classes name a changed type or state row", file=sys.stderr)
+    return ("classes", sorted(rank, key=lambda name: (rank[name], name))) if rank else ("none", [])
+
+
+def unstable_now(root: Path, ref: str, today: datetime.date) -> dict[str, dict]:
+    """The classes that do not block a pull request today. Read from the trusted ref, never from the checkout under test, so a
+    pull request cannot excuse its own failure. Without a readable, valid list no class is excused."""
+    try:
+        listed = partition.unstable_entries(json.loads(git(root, "show", f"{ref}:{partition.UNSTABLE_PATH}")))
+    except (partition.PartitionError, ValueError) as error:
+        print(f"gui-selection: no class is excused as unstable: {error}", file=sys.stderr)
+        return {}
+    return {name: rule for name, rule in listed.items() if today <= datetime.date.fromisoformat(rule["until"])}
+
+
+def batches(only: str, unstable: dict[str, dict], size: int, root: Path = ROOT, manifest: dict | None = None) -> list[str]:
+    """The classes to run, in the order of the selection, a few at a time: the time cap falls between or inside batches."""
+    manifest = manifest or partition.load_manifest()
+    pkg = partition.package(manifest, PACKAGE_KEY)
+    if partition.parse_only(only) is None:
+        order = sorted(name for name in partition.source_classes(root, pkg) if name not in pkg["headless"])
+    else:
+        order = [] if only == "none" else list(dict.fromkeys(only.split(",")))
+    order = [name for name in order if name not in unstable]
+    return [",".join(order[i:i + size]) for i in range(0, len(order), size)]
+
+
+SUITE_END = re.compile(r"Test Suite '(\w+)' (?:passed|failed) at ")
+
+
+def cut(only: str, log: str) -> tuple[list[str], str]:
+    """A batch the time cap stopped: the classes it finished, and its log without the passed cases of the unfinished ones.
+    A failed case stays in the log whatever its class, so the check of the finished classes is red for it."""
+    ended = set(SUITE_END.findall(log))
+    done = [name for name in only.split(",") if name in ended]
+    lines = []
+    for line in log.splitlines():
+        case = partition.CASE_RE.search(line)
+        if not case or case[2] in done or case[4] == "failed":
+            lines.append(line)
+    return done, "\n".join(lines) + "\n"
+
+
+def tests_with(codes: list[str], name: str, flags: set[str]) -> set[str]:
+    """The tests of the class, by name, when exactly these MODELPLAN_* build flags are set. codes: stripped sources."""
+    line = lambda m: re.sub(r"\bMODELPLAN_\w+", lambda f: "true" if f[0] in flags else "false", m[1])
+    found = set()
+    for code in codes:
+        code = partition._partition_code(re.sub(r"^([ \t]*#(?:if|elseif)\b.*)$", line, code, flags=re.M))
+        bodies = partition._bodies(code, re.compile(r"\b(?:class|extension)\s+" + name + r"\b[^{;]*\{"))
+        found |= {m[3] for body in bodies for m in partition.TEST_FUNC_RE.finditer(partition._top_level(body)) if partition._is_test(m)}
+    return found
+
+
+def class_codes(root: Path, pkg: dict, names: set[str]) -> dict[str, list[str]]:
+    """The stripped sources that declare or extend each class: XCTest finds the tests of an extension in another file too."""
+    found: dict[str, list[str]] = {name: [] for name in names}
+    for file in sorted((root / pkg["testSources"]).rglob("*.swift")):
+        text = file.read_text()
+        here = names & set(re.findall(r"\b(?:class|extension)\s+(\w+)", text))
+        if here:
+            code = partition._strip_code(text)
+            for name in here:
+                found[name].append(code)
+    return found
+
+
+class LeftOut:
+    """Why this job does not run a test, by the lists on the trusted ref and never by those of the checkout."""
+
+    def __init__(self, root: Path, ref: str):
+        self.pkg = partition.trusted_package(root, ref, PACKAGE_KEY)
+        self.frozen = partition.trusted_frozen(root, ref)
+        self.flags = partition.trusted_left_out(root, ref)["buildFlags"]
+
+    def reasons(self, name: str, codes: list[str]) -> dict[str, str | None]:
+        """Every test of the class with its reason; None: there is none, so the test has to run here."""
+        flags = {f for code in codes for line in re.findall(r"^[ \t]*#(?:if|elseif)\b.*$", code, flags=re.M) for f in re.findall(r"\bMODELPLAN_\w+", line)}
+        plain, with_all = tests_with(codes, name, set()), tests_with(codes, name, flags)
+        single = {f: tests_with(codes, name, {f}) for f in sorted(flags)}
+        found: dict[str, str | None] = {}
+        for test in sorted(plain.union(with_all, *single.values())):
+            if name in self.pkg.get("ownerGui", []):
+                found[test] = self.pkg.get("ownerGuiReasons", {}).get(name)
+            elif f"{PACKAGE_KEY}:{name}" in self.frozen.get("nativeGuiClasses", []) or f"{PACKAGE_KEY}:{name}/{test}" in self.frozen.get("nativeGuiCases", {}):
+                found[test] = "Rocket report"
+            elif any(re.search(p, f"{self.pkg.get('testModule')}.{name}/{test}") for p in self.pkg.get("preexistingSkip", [])):
+                found[test] = "preexistingSkip"
+            elif test in plain:
+                found[test] = None
+            else:
+                needed = [f for f, tests in single.items() if test in tests] or sorted(flags)
+                found[test] = "build flag " + ", ".join(needed) if all(f in self.flags for f in needed) else None
+        return found
+
+
+def report(only: str, log: str, root: Path = ROOT, manifest: dict | None = None, *, late: list[str] = (), unstable: dict | None = None,
+           ref: str = partition.DEFAULT_FROZEN_REF) -> tuple[str, list[str]]:
+    """The line, and the refused classes and tests. late: the classes the time cap left out; unstable: the excused classes of unstable_now."""
+    manifest = manifest or partition.load_manifest()
+    pkg = partition.package(manifest, PACKAGE_KEY)
+    files = partition.source_classes(root, pkg)
+    gui = {name for name in files if name not in pkg["headless"]}
+    chosen = partition.parse_only(only)
+    asked = gui if chosen is None else gui & set(chosen)
+    excused = {name: rule for name, rule in (unstable or {}).items() if name in asked}
+    late = [name for name in late if name in asked]
+    cases = partition.CASE_RE.findall(log)
+    ran = {name for module, name, _, status in cases if module == pkg["testModule"] and status != "skipped"} & gui - set(late)
+    line = f"GUI classes: {len(ran)} ran, {len(gui) - len(ran)} left out"
+    if chosen is None:
+        line += "; no selection could be made, so the whole hosted share was asked for"
+    elif not chosen:
+        line += "; none names a changed type or state row"
+    if late:
+        line += f"; {len(late)} did not fit into the time cap and stay in the train: {', '.join(late)}"
+    if excused:
+        line += "; unstable on hosted Macs, not run here: " + ", ".join(f"{n} (#{r['issue']}, until {r['until']})" for n, r in sorted(excused.items()))
+    # Test by test, because a class that ran can still lack one. A skipped test did run for this purpose: it is judged by the
+    # list of skips (native_test_partition.py verify).
+    executed = {}
+    for module, name, test, _ in cases:
+        if module == pkg["testModule"]:
+            executed.setdefault(name, set()).add(test)
+    judged = asked - set(late) - set(excused)
+    codes, lists = class_codes(root, pkg, judged), LeftOut(root, ref)
+    owed, refused = {}, []
+    for name in sorted(judged):
+        done = executed.get(name, set())
+        if done and name not in ran:
+            owed.setdefault("its tests skipped", []).append(name)
+        missing = {test: why for test, why in lists.reasons(name, codes[name]).items() if test not in done}
+        whole = not done and len(set(missing.values())) == 1
+        for test, why in missing.items():
+            entry = name if whole else f"{name}/{test}"
+            held = refused if why is None else owed.setdefault(why, [])
+            if entry not in held:
+                held.append(entry)
+    if owed:
+        line += f"; {sum(map(len, owed.values()))} asked for but not run here: " + "; ".join(
+            f"{', '.join(names[:5])}{f' and {len(names) - 5} more' if len(names) > 5 else ''} ({why})" for why, names in sorted(owed.items()))
+        for why, names in sorted(owed.items()):
+            print(f"gui-selection: not run here ({why}): {', '.join(names)}", file=sys.stderr)
+    if refused:
+        line += f"; REFUSED, left out although the change names their subject: {', '.join(refused)}"
+    return line, refused
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -258,7 +570,49 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--changed", required=True, type=Path, help="changed paths, NUL-separated with --nul, else one per line")
     s.add_argument("--nul", action="store_true", help="the --changed file is `git diff --name-only -z` output")
     s.add_argument("--root", type=Path, default=ROOT)
+    t = sub.add_parser("types")
+    t.add_argument("--base", required=True)
+    t.add_argument("--head", required=True)
+    r = sub.add_parser("report")
+    r.add_argument("--only", required=True)
+    r.add_argument("--log", required=True, type=Path)
+    r.add_argument("--late", type=Path, help="a file with the classes the time cap left out, one per line")
+    b = sub.add_parser("batches")
+    b.add_argument("--only", required=True)
+    b.add_argument("--size", type=int, default=20)
+    c = sub.add_parser("cut")
+    c.add_argument("--only", required=True)
+    c.add_argument("--log", required=True, type=Path, help="rewritten in place")
+    for p in (t, r, b, c):
+        p.add_argument("--root", type=Path, default=ROOT)
+        p.add_argument("--unstable-ref", default=partition.DEFAULT_FROZEN_REF, help="git ref to read gui-unstable.json, gui-left-out.json and the owner's list from, never the checkout")
     ns = parser.parse_args(argv)
+    if ns.command == "cut":
+        done, kept = cut(ns.only, ns.log.read_text(errors="replace"))
+        ns.log.write_text(kept)
+        print(",".join(done) or "none")
+        return 0
+    if ns.command in ("report", "batches"):
+        root = ns.root.resolve()
+        unstable = unstable_now(root, ns.unstable_ref, datetime.datetime.now(datetime.timezone.utc).date())
+        if ns.command == "batches":
+            print("\n".join(batches(ns.only, unstable, ns.size, root)))
+            return 0
+        text = ns.log.read_text(errors="replace") if ns.log.is_file() else ""
+        late = ns.late.read_text().split() if ns.late and ns.late.is_file() else []
+        line, refused = report(ns.only, text, root, late=late, unstable=unstable, ref=ns.unstable_ref)
+        print(line)
+        for name in refused:
+            print(f"gui-selection: {name} did not run and main gives no reason for it ({partition.LEFT_OUT_PATH}, ownerGuiReasons)", file=sys.stderr)
+        return 3 if refused else 0
+    if ns.command == "types":
+        try:
+            mode, classes = select_types(ns.base, ns.head, ns.root.resolve())
+        except (partition.PartitionError, OSError, UnicodeError) as error:
+            print(f"gui-selection: no selection could be made, whole share: {error}", file=sys.stderr)
+            mode, classes = "full", []
+        print(render(mode, classes))
+        return 0
     try:
         if ns.nul:
             raw = ns.changed.read_bytes().decode("utf-8", "surrogateescape")

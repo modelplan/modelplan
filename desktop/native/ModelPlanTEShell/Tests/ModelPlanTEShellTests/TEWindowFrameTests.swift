@@ -22,6 +22,82 @@ final class TEWindowFrameTests: XCTestCase {
     XCTAssertEqual(try face("⌃ ⌥ M", 2, 700), NSFont.systemFont(ofSize: 11, weight: .medium))
   }
 
+  /// #3274: without the reserved bundle the frame draws nothing of its own: no Metal device, plate or drawn control.
+  @MainActor
+  func testWithoutTheReservedBundleTheWindowAndItsControlsAreTheSystems() throws {
+    TEWindowLook.forced = false
+    defer { TEWindowLook.forced = nil }
+    let surface = try Self.surface("settings")
+    let titlebar = try XCTUnwrap(surface.parts.first { $0.id == "titlebar" }?.rect.h)
+    let frame = try TEWindowFrame(surface: surface, finish: .black, device: nil)
+    let window = frame.makeWindow(title: "Settings")
+    defer { window.close() }
+    XCTAssertFalse(window.styleMask.contains(.fullSizeContentView))
+    XCTAssertEqual(window.titleVisibility, .visible)
+    XCTAssertTrue(window.isOpaque)
+    XCTAssertEqual(window.appearance?.name, .darkAqua)
+    XCTAssertEqual(frame.headerHeight, 0)
+    XCTAssertEqual(frame.bounds.height, CGFloat(surface.height - titlebar))
+    XCTAssertEqual(frame.navigationKeys.count, 9)
+    XCTAssertTrue(frame.navigationKeys.allSatisfy { type(of: $0) == NSButton.self })
+    frame.layout()
+    XCTAssertEqual(frame.materialRenderCount, 0)
+    XCTAssertNil(frame.materialError)
+    XCTAssertTrue(type(of: TEWindowFrame.makeKey("Done", style: .primary, finish: .black)) == NSButton.self)
+    XCTAssertTrue(type(of: TEWindowFrame.makePopup(["A", "B"], selected: 1, finish: .black)) == NSPopUpButton.self)
+    let rocker = TEWindowRocker(labels: ["Off", "On"], selected: 1, finish: .black)
+    XCTAssertTrue(type(of: rocker.focusView) == NSSegmentedControl.self)
+    XCTAssertEqual(rocker.selectedSegment, 1)
+  }
+
+  /// #3274: the system look's value is exactly its place in the row, so its words sit level with the row's name. The
+  /// value starts empty and without a size, as the pages build it.
+  @MainActor
+  func testWithoutTheReservedBundleAValueSitsLevelWithItsRow() throws {
+    TEWindowLook.forced = false
+    defer { TEWindowLook.forced = nil }
+    let page = TESettingsPage(finish: .silver)
+    let value = TEWindowValueText("", finish: .silver)
+    page.setGroups([.init(id: "g", title: "G", rows: [.init(id: "r", title: "Architecture", controls: [value])])])
+    page.frame = NSRect(x: 0, y: 0, width: 464, height: 200)
+    for text in ["Apple silicon", "Sessions 35 days · Daily totals 371 days"] {
+      value.setText(text)
+      page.layoutSubtreeIfNeeded()
+      let field = try XCTUnwrap(value.subviews.first as? NSTextField)
+      XCTAssertEqual(field.frame, value.bounds, text)
+      XCTAssertLessThanOrEqual(try XCTUnwrap(field.cell).cellSize.width, field.frame.width + 0.5, text)
+      let name = try XCTUnwrap(page.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == "Architecture" })
+      XCTAssertEqual(value.frame.midY, name.frame.midY, accuracy: 1, text)
+    }
+  }
+
+  /// #3274: the system's font is wider than the drawn one; no column of either table cuts its words off.
+  @MainActor
+  func testWithoutTheReservedBundleNoTableColumnCutsItsWordsOff() throws {
+    TEWindowLook.forced = false
+    defer { TEWindowLook.forced = nil }
+    func labels(_ view: NSView) -> [NSTextField] {
+      view.subviews.flatMap { labels($0) } + [view as? NSTextField].compactMap { $0 }
+    }
+    for (method, state) in [("Local sign-in", "OK · pay as you go"), ("本机登录", "正常 · 按量付费")] {
+      let readers = TEWindowTable(heading: "4 subscriptions", rows: [
+        .init(name: "Claude Code", method: method, status: state, time: "12/15"),
+        .init(name: "Antigravity", method: "Status line", status: "Can't read", time: "23:59", failure: true),
+      ], history: false, finish: .silver)
+      let history = TEWindowTable(heading: "1 entry", rows: [.init(name: "All subscriptions", status: state, time: "23:59")],
+                                  history: true, finish: .silver)
+      for table in [readers, history] {
+        table.frame = NSRect(x: 0, y: 0, width: 432, height: table.intrinsicContentSize.height)
+        table.layoutSubtreeIfNeeded()
+        let found = labels(table)
+        XCTAssertGreaterThan(found.count, 3)
+        for label in found {
+          XCTAssertLessThanOrEqual(try XCTUnwrap(label.cell).cellSize.width, label.frame.width + 0.5, label.stringValue)
+        }
+      }
+    }
+  }
+
   @MainActor
   func testD831WindowRetainsSystemChromeAndOrdersItsNineNavigationKeys() throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Metal device required") }
@@ -60,6 +136,55 @@ final class TEWindowFrameTests: XCTestCase {
     let closed = expectation(forNotification: NSWindow.willCloseNotification, object: window)
     window.cancelOperation(nil)
     wait(for: [closed], timeout: 1)
+  }
+
+  /// #3151: the content left taller than its window (the title and the window buttons cut off at the top) is put right,
+  /// also when the content already has the height that is asked for.
+  @MainActor
+  func testAWindowLeftBehindItsContentIsFittedAgain() throws {
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Metal device required") }
+    let frame = try TEWindowFrame(surface: try Self.surface("settings"), finish: .silver, device: device)
+    let window = frame.makeWindow(title: "Settings")
+    defer { window.close() }
+    frame.maximumContentHeight = 900
+    frame.setBodyHeight(507, reduceMotion: true)
+    XCTAssertEqual(window.frame.height, 547, accuracy: 0.5)
+    frame.setFrameSize(NSSize(width: 640, height: 562))
+    frame.setBodyHeight(522, reduceMotion: true)
+    XCTAssertEqual(window.frame.height, 562, accuracy: 0.5)
+    XCTAssertEqual(frame.bounds.height, 562, accuracy: 0.5)
+  }
+
+  /// #3151: a page taller than the display keeps the window at the display's height; the right side scrolls as one, and a
+  /// control reached below the fold scrolls into view.
+  @MainActor
+  func testAPageTallerThanTheDisplayScrollsAsOne() throws {
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Metal device required") }
+    let frame = try TEWindowFrame(surface: try Self.surface("settings"), finish: .silver, device: device)
+    let window = frame.makeWindow(title: "Settings")
+    defer { window.close() }
+    frame.maximumContentHeight = 600
+    frame.layoutSubtreeIfNeeded()
+    let page = NSView()
+    page.frame = frame.bodyView.bounds
+    page.autoresizingMask = [.width, .height]
+    frame.bodyView.addSubview(page)
+    frame.setBodyHeight(1200, reduceMotion: true)
+    frame.layoutSubtreeIfNeeded()
+    XCTAssertEqual(window.frame.height, 600, accuracy: 0.5)
+    XCTAssertEqual(frame.bodyView.frame.height, 1200, accuracy: 0.5)
+    let clip = try XCTUnwrap(frame.bodyView.superview as? NSClipView)
+    XCTAssertEqual(clip.bounds.minY, 0, accuracy: 0.5, "a page starts at its top")
+    let low = TEWindowFrame.makeKey("Low", style: .grey, finish: .silver)
+    low.frame = NSRect(x: 8, y: 20, width: 80, height: 24)  // near the bottom: the document view is not flipped
+    page.addSubview(low)
+    // Not `visibleRect`: since macOS 14 it reaches past the bounds of a view that does not clip.
+    func inSight() -> Bool { clip.bounds.insetBy(dx: -1, dy: -1).contains(clip.convert(low.bounds, from: low)) }
+    XCTAssertFalse(inSight())
+    XCTAssertTrue(window.makeFirstResponder(low))
+    XCTAssertTrue(inSight(), "the key that took the focus is scrolled to")
+    frame.scrollBodyToTop()
+    XCTAssertEqual(clip.bounds.minY, 0, accuracy: 0.5)
   }
 
   @MainActor
@@ -219,4 +344,56 @@ extension TEWindowFrameTests {
     }
     return (popup, grey, primary)
   }
+
+  /// #3151: a key the page's owner disabled (nothing to remove yet) stays disabled when the page places its rows.
+  @MainActor
+  func testTheStatusLineTakesRoomUnderThePageOnlyWhileItSaysSomething() throws {
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Metal device required") }
+    let frame = try TEWindowFrame(surface: try Self.surface("settings"), finish: .silver, device: device)
+    let window = frame.makeWindow(title: "Settings")
+    defer { window.close() }
+    frame.maximumContentHeight = 900
+    frame.setBodyHeight(500, reduceMotion: true)
+    frame.layoutSubtreeIfNeeded()
+    let quiet = window.frame.height
+    let line = try XCTUnwrap(frame.subviews.first { $0.accessibilityIdentifier() == "settings.status" } as? NSTextField)
+    XCTAssertTrue(line.isHidden)
+
+    let sentence = "Could not save this change. The saved settings are retained."
+    frame.setStatus(sentence)
+    frame.layoutSubtreeIfNeeded()
+    XCTAssertEqual(frame.statusText, sentence)
+    XCTAssertEqual(line.stringValue, sentence)
+    XCTAssertFalse(line.isHidden)
+    XCTAssertGreaterThan(window.frame.height, quiet)
+    let scroll = try XCTUnwrap(frame.bodyView.enclosingScrollView)
+    XCTAssertEqual(scroll.frame.height, 500, accuracy: 0.5, "the page keeps its height")
+    XCTAssertGreaterThanOrEqual(line.frame.minY, scroll.frame.maxY - 0.5)
+    XCTAssertLessThanOrEqual(line.frame.maxY, frame.bounds.height)
+
+    frame.setStatus(nil)
+    frame.layoutSubtreeIfNeeded()
+    XCTAssertTrue(line.isHidden)
+    XCTAssertEqual(window.frame.height, quiet, accuracy: 0.5)
+  }
+
+  @MainActor
+  func testARowLeavesTheHostsOwnEnabledStateAlone() {
+    let page = TESettingsPage(finish: .silver)
+    let own = TEWindowFrame.makeKey("Remove", style: .grey, finish: .silver)
+    let plain = TEWindowFrame.makeKey("Open", style: .grey, finish: .silver)
+    own.isEnabled = false
+    plain.isEnabled = false
+    var row = TESettingsRow(id: "r", title: "Row", controls: [own, plain])
+    row.hostEnabled = [own]
+    page.setGroups([.init(id: "g", title: "G", rows: [row])])
+    page.frame = NSRect(x: 0, y: 0, width: 464, height: 200)
+    page.layoutSubtreeIfNeeded()
+    XCTAssertFalse(own.isEnabled)
+    XCTAssertTrue(plain.isEnabled)
+    page.update(row: "r", enabled: false)
+    page.layoutSubtreeIfNeeded()
+    XCTAssertFalse(plain.isEnabled)
+  }
 }
+

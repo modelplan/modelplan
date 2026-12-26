@@ -105,6 +105,7 @@ private struct G1WaitTimedOut: Error {}
         if let automaticUpdates { try await store.update { $0.automaticUpdates = automaticUpdates } }
         if let captureSkin { try await store.update { $0.skin = captureSkin; $0.theme = captureSkin == .teBlack ? .night : .day } }
         let app = EngineRowsEntry.make(configuration: .init(executableURL: profile.appendingPathComponent("not-launched"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true), settingsStore: store, createsNativePanels: false, bundleURL: profile.appendingPathComponent("Synthetic.app"), edition: captureSkin == nil ? .current : .official, makeClient: { _, target in G1SettingsEngine(store: target, rows: rows, facts: facts) }, activateSettings: {})
+        app.settingsHost.opensNewWindow = false // #3151: this journey reads the former window
         addTeardownBlock { @MainActor in await app.composition.stop() }
         app.updateService = updateService
         await app.prepare()
@@ -341,7 +342,7 @@ private struct G1WaitTimedOut: Error {}
                 if pane.id == "about" {
                     XCTAssertFalse(try XCTUnwrap(button).isEnabled)
                     let labels = views.compactMap { ($0 as? NSTextField)?.stringValue }
-                    XCTAssertTrue(labels.contains(locale == "zh-CN" ? "更新服务不可用" : "Update service unavailable"))
+                    XCTAssertTrue(labels.contains(locale == "zh-CN" ? "暂时无法检查更新" : "Cannot check for updates"))
                 } else {
                     XCTAssertNil(button)
                 }

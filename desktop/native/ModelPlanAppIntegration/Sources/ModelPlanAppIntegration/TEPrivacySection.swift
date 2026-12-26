@@ -5,8 +5,9 @@ import ModelPlanTEShell
 
 /// P2-40 Data and Privacy (settings table, "数据与隐私"): project names, the CLI-owned retention text, the app cache
 /// (size measured whenever the page is shown and after a clear; clearing asks first in the host) and the privacy statement.
-@MainActor final class TEPrivacySection: NSObject, TESettingsSection {
+@MainActor final class TEPrivacySection: NSObject, TESettingsSavingSection {
     let page: TESettingsPage
+    var status = TESettingsStatus()
     private let editor: SettingsEditor
     private let finish: TEWindowFrame.Finish
     private let measureCache: @Sendable () -> Int64?
@@ -17,17 +18,30 @@ import ModelPlanTEShell
     private var clearKey: NSButton?
     private var measurement = 0
     private var sheetObserver: NSObjectProtocol?
+    /// The local usage history import, the page's last group; absent where the app has none.
+    private var historyImport: TEHistoryImportGroup?
 
-    init(editor: SettingsEditor, finish: TEWindowFrame.Finish, measureCache: @escaping @Sendable () -> Int64? = { nil }) {
+    init(editor: SettingsEditor, finish: TEWindowFrame.Finish, measureCache: @escaping @Sendable () -> Int64? = { nil },
+         historyImport: HistoryImportModel? = nil) {
         self.editor = editor
         self.finish = finish
         self.measureCache = measureCache
         sizeText = TEWindowValueText("", finish: finish)
         page = TESettingsPage(finish: finish)
         super.init()
+        if let model = historyImport {
+            let group = TEHistoryImportGroup(model: model, finish: finish, page: page)
+            group.onStructureChange = { [weak self] in
+                self?.structure = ""
+                self?.refresh()
+            }
+            self.historyImport = group
+        }
         observer = editor.observeChanges { [weak self] in self?.refresh() }
         refresh()
         measure()
+        // The key in the navigation column builds the page without showing the window again.
+        self.historyImport?.shown()
     }
 
     deinit {
@@ -59,7 +73,10 @@ import ModelPlanTEShell
         return formatter.string(fromByteCount: bytes)
     }
 
-    func shown() { measure() }
+    func shown() {
+        measure()
+        historyImport?.shown()
+    }
 
     func refresh() {
         guard let p = editor.snapshot?.preferences else { return }
@@ -70,6 +87,7 @@ import ModelPlanTEShell
             build(p, clearAvailable: available)
         }
         names?.selectDetent(p.showProjectNames ? 1 : 0)
+        historyImport?.update()
     }
 
     private func build(_ p: SettingsPreferences, clearAvailable: Bool) {
@@ -79,7 +97,7 @@ import ModelPlanTEShell
         rocker.onSelection = { [weak self] index in
             guard let self else { return }
             Task { @MainActor in
-                _ = try? await self.editor.commit(SettingsB22Edit.projectNames(index == 1))
+                await self.status.save { _ = try await self.editor.commit(SettingsB22Edit.projectNames(index == 1)) }
                 self.refresh()
             }
         }
@@ -102,7 +120,7 @@ import ModelPlanTEShell
                       controls: [rocker]),
             ]),
             .init(id: "data", title: t("本机数据", "DATA ON THIS MAC"), rows: [
-                .init(id: "retention", title: t("保留多久", "Retention"), note: t("由 CLI 管理", "Managed by the CLI"), controls: [retention]),
+                .init(id: "retention", title: t("保留多久", "Retention"), note: t("由命令行工具管理", "Managed by the command-line tool"), controls: [retention]),
                 .init(id: "clearAppCache", title: t("应用缓存", "App cache"),
                       note: t("读数缓存和图标；清掉后下次读取时重建。不动订阅、同意、设置和 CLI 的数据",
                               "Reading cache and icons; rebuilt on the next read. Subscriptions, consent, settings and CLI data stay untouched"),
@@ -112,7 +130,7 @@ import ModelPlanTEShell
                 .init(id: "privacyStatement", title: t("隐私说明", "Privacy statement"),
                       note: t("读什么、存在哪、不做什么", "What is read, where it is kept, what is never done"), controls: [link]),
             ]),
-        ])
+        ] + (historyImport.map { [$0.group(language: p.language)] } ?? []))
     }
 
     /// The host asks for confirmation and clears on "Clear". Without a window the answer is in before the request returns;

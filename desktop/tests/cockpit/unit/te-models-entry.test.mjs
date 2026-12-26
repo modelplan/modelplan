@@ -1,0 +1,308 @@
+// SPDX-License-Identifier: MIT
+// #2098: what the entry view of the Models page reads, apart from its drawing (the browser cases read that).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { linkCompiledStudy } from '../compiled-study-link.mjs';
+
+linkCompiledStudy();
+const src = '../../../cockpit/.tmp/compiled/src/';
+const { modelUsage, comparisonOf, entryLower, historyRead, unreadUnknown, unscoredCount } = await import(src + 'skins/te/models-entry.js');
+const { modelKeys } = await import(src + 'skins/te/quota.js');
+const { createModelsPage } = await import(src + 'skins/te/pages/models.js');
+const { setHiddenMembers } = await import(src + 'members.js');
+const { allowsAction } = await import(src + 'skins/te/input.js');
+
+const now = Date.parse('2026-11-04T12:30:00Z');
+const [first, second] = ['00000000000000b0', '00000000000000b1'];
+const row = ref => ({ id: ref, account: { subscriptionRef: ref } });
+const session = (model, subscriptionRef, effort, lastObservedAt) => ({ model, subscriptionRef, effort, lastObservedAt });
+const data = sessions => ({
+  subscriptions: [{ subscriptionRef: first }, { subscriptionRef: second }],
+  projection: { rows: [first, second].map(ref => ({ id: 'codex', surfaces: ['dock'],
+    accounts: [{ subscriptionRef: ref, accountLocator: ref, route: 'unknown', valueState: 'current' }] })) },
+  details: { recentSessions: sessions },
+});
+const sessions = [
+  session('old', first, 'low', '2026-10-01T12:00:00Z'),
+  session('now', first, 'high', '2026-11-04T12:00:00Z'),
+  session('other', second, 'max', '2026-11-04T12:10:00Z'),
+  session('unbound', null, 'medium', '2026-11-04T12:20:00Z'),
+  session('future', first, 'medium', '2026-11-05T00:00:00Z'),
+];
+
+test('last use reaches before the range, the levels do not, and one subscription reads only its own', () => {
+  const all = modelUsage(data(sessions), [row(first), row(second)], false, 'today', now);
+  assert.deepEqual([...all.lastUsedAt.keys()].sort(), ['now', 'old', 'other', 'unbound']);
+  assert.deepEqual([...all.usedEfforts.keys()].sort(), ['now', 'other', 'unbound']);
+  const one = modelUsage(data(sessions), [row(first)], true, 'today', now);
+  assert.deepEqual([...one.lastUsedAt.keys()].sort(), ['now', 'old']);
+});
+
+test('a hidden subscription lends the All page no use and no level', () => {
+  setHiddenMembers([second]);
+  try {
+    const all = modelUsage(data(sessions), [row(first)], false, '30d', now);
+    // An unbound record may be the hidden subscription's, so it is left out as well.
+    assert.deepEqual([...all.lastUsedAt.keys()].sort(), ['now', 'old']);
+  } finally { setHiddenMembers([]); }
+});
+
+const level = (effort, ability, cost, more = {}) => ({ effort, label: effort, ability, cost, time: 30, star: effort === 'medium', ...more });
+const key = (id, efforts, more = {}) => ({ model: { id, name: id, recommended: 'medium', efforts }, current: null, unused: false, ...more });
+const keys = () => [key('Alpha', [level('medium', 20, 1)]), key('Beta', [level('medium', 30, 2)]),
+  key('Gamma', [level('medium', 10, 0.5)], { unused: true })];
+
+test('with nothing used the most recently used model is compared from, else the strongest', () => {
+  const unused = keys().map(entry => ({ ...entry, unused: true }));
+  assert.equal(comparisonOf(unused, undefined, false).base.modelId, 'Beta');
+  assert.equal(comparisonOf(unused, undefined, false, { lastUsedAt: new Map([['Gamma', now], ['Alpha', now - 1]]) }).base.modelId, 'Gamma');
+});
+
+test('a model its subscription no longer offers is neither drawn nor an answer', () => {
+  const [alpha, beta, gamma] = keys();
+  const comparison = comparisonOf([alpha, { ...beta, chartExcluded: true }, gamma], 'Alpha', false);
+  assert.deepEqual(comparison.points.map(point => point.modelId).sort(), ['Alpha', 'Gamma']);
+  assert.equal(comparison.answers.cheapestStronger, null);
+});
+
+test('the verdict, its base and the table read in both languages; a row with nobody to name takes the nearest', () => {
+  for (const [locale, verdict, plate, nearest] of [['en', 'Stronger ones all cost more', 'vs Alpha', 'nearest'], ['zh-CN', '更强的都更贵', '比 Alpha', '最接近']]) {
+    const models = keys();
+    const lower = entryLower(models, models[0], false, {}, locale);
+    assert.match(lower, new RegExp('data-verdict="stronger-cost-more">' + verdict));
+    assert.match(lower, new RegExp('data-role="te-base">' + plate));
+    assert.equal((lower.match(/data-role="te-answer"/g) ?? []).length, 3);
+    assert.match(lower, new RegExp('<em data-role="te-answer-why">' + nearest));
+    assert.doesNotMatch(lower, /价钱/);
+  }
+});
+
+test('a provisional ability gets no verdict about other models and no answer', () => {
+  for (const [locale, words] of [['en', 'Provisional ability · not compared'], ['zh-CN', '能力分暂定 · 不做比较']]) {
+    const models = keys();
+    models[0].model.efforts[0].provisional = true;
+    const lower = entryLower(models, models[0], false, {}, locale);
+    assert.ok(lower.includes(words));
+    assert.doesNotMatch(lower, /data-verdict|te-answer/);
+  }
+});
+
+test('an unused model is called unused only when history was read for the scope', () => {
+  for (const [locale, unused] of [['en', 'Unused'], ['zh-CN', '没用过']]) {
+    const models = keys();
+    assert.ok(entryLower(models, models[0], false, { read: true }, locale).includes(' · ' + unused));
+    assert.ok(!entryLower(models, models[0], false, { read: false }, locale).includes(unused));
+  }
+});
+
+test('local history counts as read only with a binding for a subscription in scope', () => {
+  const history = coverage => ({ history: { coverage, subscriptions: [{ subscriptionRef: first }] } });
+  assert.equal(historyRead(history('local-history'), [row(first)]), true);
+  assert.equal(historyRead(history('local-history'), [row(second)]), false);
+  assert.equal(historyRead(history('unavailable'), [row(first)]), false);
+  assert.equal(historyRead({}, [row(first)]), false);
+});
+
+test('a drawn extra model that would change the answer makes the verdict name the plans', () => {
+  for (const [locale, plain, scoped] of [['en', 'Stronger ones all cost more', 'In your plans: stronger ones all cost more'],
+    ['zh-CN', '更强的都更贵', '订阅内更强的都更贵']]) {
+    const models = keys();
+    const said = list => entryLower(list, list[0], true, {}, locale).match(/data-verdict="[^"]*">([^<]*)</)[1];
+    const extra = (ability, cost) => key('Delta', [level('medium', ability, cost)], { unused: true, extra: true });
+    assert.equal(said(models), plain);
+    assert.equal(said([...models, extra(40, 3)]), plain);
+    assert.equal(said([...models, extra(40, 1)]), scoped);
+  }
+  for (const [locale, scoped] of [['en', 'In your plans: nothing stronger'], ['zh-CN', '订阅内没有更强的']]) {
+    // One offered model and one extra: two points, yet no pair to draw, the extra is in no answer.
+    const models = [key('Alpha', [level('medium', 20, 1)]), key('Delta', [level('medium', 40, 3)], { unused: true, extra: true })];
+    const lower = entryLower(models, models[0], true, {}, locale);
+    assert.ok(lower.includes('>' + scoped + '<'), lower);
+    assert.doesNotMatch(lower, /te-answer/);
+  }
+});
+
+test('a stronger provisional model is said not to be compared', () => {
+  for (const [locale, words] of [['en', '(provisional not compared)'], ['zh-CN', '（暂定的未比较）']]) {
+    const models = keys();
+    const said = () => entryLower(models, models[0], false, {}, locale).includes(`<span data-role="te-verdict-note">${words}</span>`);
+    assert.equal(said(), false);
+    models[1].model.efforts[0].provisional = true;
+    assert.equal(said(), true);
+    models[1].model.efforts[0].ability = 15;
+    assert.equal(said(), false);
+  }
+});
+
+test('a used model with no score to place it by is counted apart', () => {
+  const unscored = key('Delta', []), noCost = key('Echo', [level('medium', 20, null)]);
+  assert.equal(unscoredCount([...keys(), unscored, noCost]), 2);
+  // An unused one is not counted at all, and neither is one its subscription no longer offers.
+  assert.equal(unscoredCount([...keys(), { ...unscored, unused: true }, { ...noCost, chartExcluded: true }]), 0);
+});
+
+test('without a published time there is no fastest column', () => {
+  const models = keys().map(entry => ({ ...entry, model: { ...entry.model, efforts: entry.model.efforts.map(e => ({ ...e, time: null })) } }));
+  const lower = entryLower(models, models[0], false, {}, 'en');
+  assert.match(lower, /data-columns="2"/);
+  assert.doesNotMatch(lower, /Fastest/);
+});
+
+test('a lit model with no published score leaves the lower area to the page', () => {
+  const models = keys();
+  models[0].model.efforts[0].ability = null;
+  assert.equal(entryLower(models, models[0], false, {}, 'en'), undefined);
+});
+
+test('#2887: a knob action asked without a pressed control means the button, not the level on the chart', () => {
+  globalThis.CSS ??= { escape: value => value };
+  const level = { name: 'the level on the chart' }, detent = { name: 'the detent key' };
+  // A tour lets the knob's keys through and nothing on the screen.
+  const during = querySelector => ({ active: true, alerts: false, glance: false, tour: { allows: target => target === detent },
+    root: { hasAttribute: name => name === 'data-tour-step', querySelector } });
+  const both = selector => selector.startsWith('button') ? detent : level;
+  assert.equal(allowsAction(during(both), 'effort:low'), true);
+  // What has no button, as a model's point, is still found.
+  const onlyMark = selector => selector.startsWith('button') ? null : detent;
+  assert.equal(allowsAction(during(onlyMark), 'chart-model:1'), true);
+});
+
+// The formal review of #2855: a capped ranking lists fewer models than the subscription offers.
+const offeredModel = (id, ability, cost) => ({ id, name: id, developerId: 'openai', recommended: 'medium',
+  efforts: [level('medium', ability, cost)] });
+const offered = [offeredModel('Used', 20, 2), offeredModel('Better', 40, 1), offeredModel('Cheaper', 10, 0.5)];
+const cappedFeed = ({ otherModels = 0, truncated = false, dropped = false }) => ({
+  subscriptions: [{ subscriptionRef: first }], projection: { rows: [] },
+  details: { publication: { publicationId: 'p', models: offered }, publishedModels: [],
+    subscriptions: [{ subscriptionRef: first, reportedModels: offered.map(model => model.id) }],
+    recentSessions: [{ ...session('Used', first, 'medium', '2026-11-04T12:00:00Z'), source: 'codex', sessionRef: 'a',
+      totalTokens: 10 }],
+    effortComparisons: { publicationId: 'p', ladders: [], fallbackLadders: [], truncated, today: [], recent7d: [],
+      recent30d: dropped ? [] : [{ scope: 'all', models: [{ model: 'Used', tokens: 10 }], otherModels }] } },
+});
+const cappedRows = [{ id: first, row: { id: 'codex' }, account: { subscriptionRef: first, plan: { id: 'plus' } } }];
+const compared = cap => {
+  const keys = modelKeys(cappedFeed(cap), cappedRows, '30d', now, true, true, true, false, true);
+  const comparison = comparisonOf(keys, 'Used', false);
+  return { listed: keys.filter(entry => !entry.unused).map(entry => entry.model.id), verdict: comparison.verdict,
+    stronger: comparison.answers.cheapestStronger?.point.modelId,
+    lower: entryLower(keys, keys.find(entry => entry.model.id === 'Used'), false, {}, 'en') };
+};
+// The ranking is capped, its scope is kept but another was dropped, or its own scope was dropped.
+for (const [input, cap] of [['otherModels', { otherModels: 1 }], ['truncated', { truncated: true }],
+  ['truncated with the scope dropped', { truncated: true, dropped: true }]]) {
+  test(`a ranking with ${input} compares every offered model, lists no more of them and calls none unused`, () => {
+    const complete = compared({});
+    assert.equal(complete.stronger, 'Better');
+    assert.match(complete.lower, /Unused/);
+    const capped = compared(cap);
+    // The roster nobody compares from ends with the ranking, as before.
+    assert.deepEqual(modelKeys(cappedFeed(cap), cappedRows, '30d', now, true, true, true).map(entry => entry.model.id), ['Used']);
+    assert.deepEqual([capped.listed, capped.verdict, capped.stronger], [['Used'], complete.verdict, 'Better']);
+    assert.match(capped.lower, /data-model-id="Better"/);
+    assert.doesNotMatch(capped.lower, /Unused/);
+  });
+}
+
+// #3217: All, with Codex history read and one Codex model used, and Claude Code waiting for permission.
+const mixed = () => {
+  const made = (id, developerId, ability, cost) => ({ ...offeredModel(id, ability, cost), developerId });
+  const published = [made('CodexUsed', 'openai', 20, 2), made('ClaudeBetter', 'anthropic', 40, 1),
+    made('ClaudeCheaper', 'anthropic', 10, 0.5)];
+  const refs = [['codex', first, ['CodexUsed']], ['claude-code', second, ['ClaudeBetter', 'ClaudeCheaper']]];
+  const data = {
+    subscriptions: refs.map(([, ref]) => ({ subscriptionRef: ref })), projection: { rows: [] },
+    history: { coverage: 'local-history', subscriptions: [{ subscriptionRef: first }],
+      providerHistory: [{ tool: 'claude-code', availability: 'consent_required' }] },
+    details: { publication: { publicationId: 'p', models: published }, publishedModels: [],
+      subscriptions: refs.map(([, ref, reportedModels]) => ({ subscriptionRef: ref, reportedModels })),
+      recentSessions: [{ ...session('CodexUsed', first, 'medium', '2026-11-04T12:00:00Z'), source: 'codex', sessionRef: 'a',
+        totalTokens: 10 }] },
+  };
+  const rows = refs.map(([id, ref]) => ({ id: ref, row: { id, name: { en: id, zh: id } },
+    account: { subscriptionRef: ref, plan: { id: 'plus' } } }));
+  return { data, rows };
+};
+const rendered = (comparing, { from = mixed(), locale = 'en', lit, showAll = false } = {}) => {
+  // Names are measured on a canvas; without one the chart estimates their width.
+  globalThis.document ??= { createElement: () => ({ getContext: () => null }) };
+  const { data, rows } = from;
+  const chartModels = modelKeys(data, rows, '30d', now, true, true, true, false, true);
+  const c = { preview: null, holdingDial: false, draggingDial: false, tapeHome: null, range: '30d', showAllModels: showAll,
+    detected: [], modelComparison: comparing, chartModels, models: chartModels.filter(entry => !entry.unused),
+    appearance: { locale }, text: id => id };
+  const page = createModelsPage().render(c, { model: { data }, rows, selected: undefined, models: c.models, chartModels,
+    modelKey: chartModels.find(entry => entry.model.id === lit) ?? c.models[0], preview: null, appearance: c.appearance, now, form: 'deck', range: '30d' });
+  return { ...page, header: page.header('') };
+};
+
+test('#3217: the header says nothing is unused when the only other models are of a tool whose history is not read', () => {
+  assert.doesNotMatch(rendered('').header, /not used/);
+});
+
+test('#3217: no point tooltip of a tool whose history is not read says Unused', () => {
+  const { top } = rendered('');
+  assert.match(top, /<title>ClaudeBetter /);
+  assert.doesNotMatch(top, /Unused/);
+});
+
+test('#3217: no row label of a tool whose history is not read says Unused', () => {
+  const { lower } = rendered('');
+  assert.match(lower, /data-model-id="ClaudeBetter"/);
+  assert.doesNotMatch(lower, /Unused/);
+});
+
+test('#3217: the hover comparison does not say a model of a tool whose history is not read was not used', () => {
+  const { lower } = rendered('ClaudeBetter');
+  assert.match(lower, /te-model-comparison/);
+  assert.doesNotMatch(lower, /not used/);
+});
+
+test('#3217: a read tool keeps its unused models, and one an unread tool offers too is unknown', () => {
+  const { data, rows } = mixed();
+  const [own, shared] = [offeredModel('CodexIdle', 30, 2), offeredModel('Shared', 35, 2)];
+  data.details.publication.models.push(own, shared);
+  data.details.subscriptions[0].reportedModels.push('CodexIdle', 'Shared');
+  data.details.subscriptions[1].reportedModels.push('Shared');
+  const marked = unreadUnknown(modelKeys(data, rows, '30d', now, true, true, true, false, true), data, rows, new Set());
+  const unknown = Object.fromEntries(marked.filter(entry => entry.unused).map(entry => [entry.model.id, !!entry.useUnknown]));
+  assert.deepEqual(unknown, { CodexIdle: false, Shared: true, ClaudeBetter: true, ClaudeCheaper: true });
+});
+
+/** The classes of each model's points on the chart, by model. */
+const marks = top => Object.fromEntries([...top.matchAll(/<title>([^<]*?) · [^<]*<\/title><circle class="([^"]*)"/g)]
+  .map(match => [match[1], match[2]]));
+const withIdle = () => {
+  const from = mixed();
+  from.data.details.publication.models.push(offeredModel('CodexIdle', 30, 1.5));
+  from.data.details.subscriptions[0].reportedModels.push('CodexIdle');
+  return from;
+};
+
+test('#3217: a point of unknown use has its own mark, lit or not, and only a model known unused has the ring', () => {
+  const resting = marks(rendered('', { from: withIdle(), showAll: true }).top);
+  assert.equal(resting.CodexIdle, 'unused-model');
+  assert.equal(resting.ClaudeBetter, 'unknown-model');
+  const { top, header } = rendered('', { from: withIdle(), lit: 'ClaudeBetter' });
+  assert.equal(marks(top).ClaudeBetter, 'unknown-model lit-model');
+  assert.match(header, /○ not used/);
+});
+
+test('#3217: the counter says "used" when a point of unknown use is drawn beside the used ones', () => {
+  const nine = () => {
+    const from = mixed();
+    const names = Array.from({ length: 9 }, (_, index) => 'Codex' + index);
+    from.data.details.publication.models = [...names.map((name, index) => offeredModel(name, 20 + index, 2 + index)),
+      ...from.data.details.publication.models.filter(model => model.id === 'ClaudeBetter')];
+    from.data.details.subscriptions[0].reportedModels = names;
+    from.data.details.subscriptions[1].reportedModels = ['ClaudeBetter'];
+    from.data.details.recentSessions = names.map((name, index) => ({
+      ...session(name, first, 'medium', '2026-11-04T12:00:00Z'), source: 'codex', sessionRef: 'a' + index, totalTokens: 10 }));
+    return from;
+  };
+  for (const [locale, words] of [['en', '9 used'], ['zh-CN', '用过 9 个']]) {
+    const { top, header } = rendered('', { from: nine(), locale });
+    assert.equal(marks(top).ClaudeBetter, 'unknown-model');
+    assert.match(header, new RegExp('data-role="te-model-count">' + words + '<'));
+  }
+});

@@ -5,8 +5,9 @@ import ModelPlanTEShell
 
 /// P2-40 General: start at login, language, the two shortcuts, updates and the one-time hints (settings table, "通用").
 /// Deleted by the table and no longer shown here: opening, countdown and menuDisplay (their keys leave the catalogue).
-@MainActor final class TEGeneralSection: NSObject, TESettingsSection {
+@MainActor final class TEGeneralSection: NSObject, TESettingsSavingSection {
     let page: TESettingsPage
+    var status = TESettingsStatus()
     private let editor: SettingsEditor
     private let finish: TEWindowFrame.Finish
     private let openSystemSettings: (SettingsSystemPane) -> Void
@@ -41,6 +42,11 @@ import ModelPlanTEShell
         }
     }
 
+    private var loginHowShown = false
+    private var firstRunAvailable: Bool { editor.context.capabilities.firstRunPreviewAvailable && editor.canPresentFirstRun }
+    /// G3-71: the "your menu bar icon may be hidden" notice, until it is dismissed.
+    private var statusNotice: SettingsText? { editor.statusItemNoticeDismissed ? nil : editor.context.statusItemNotice }
+
     private var preferences: SettingsPreferences { editor.snapshot?.preferences ?? SettingsPreferences() }
     private var text: TESettingsText { TESettingsText(english: preferences.language == .english) }
 
@@ -52,7 +58,8 @@ import ModelPlanTEShell
         let key = [p.language.rawValue, String(capabilities.login.rawValue), String(capabilities.loginNotInApplications),
                    String(capabilities.loginTranslocated), capabilities.loginFailureReason ?? "",
                    String(capabilities.updateServiceAvailable), String(p.openShortcut.isUnassigned), String(p.dockShortcut.isUnassigned),
-                   String(describing: policy.openRegistration), String(describing: policy.dockRegistration)].joined(separator: "|")
+                   String(describing: policy.openRegistration), String(describing: policy.dockRegistration),
+                   String(firstRunAvailable), statusNotice?.value(p.language) ?? "", String(loginHowShown)].joined(separator: "|")
         if key != structure {
             structure = key
             build(p, capabilities: capabilities, policy: policy)
@@ -79,7 +86,8 @@ import ModelPlanTEShell
         if let failure {
             loginNote = t("无法开启开机时启动：\(failure)", "Couldn't turn on Open at login: \(failure)")
         } else if outsideApplications {
-            loginNote = t("先把 ModelPlan 放进“应用程序”文件夹", "Move ModelPlan to the Applications folder first")
+            loginNote = loginHowShown ? SettingsLoginGuidance.howTo.value(p.language)
+                : t("先把 ModelPlan 放进“应用程序”文件夹", "Move ModelPlan to the Applications folder first")
         } else if needsSystemSettings {
             loginNote = t("需要在 系统设置 › 登录项 里允许", "Allow it in System Settings › Login Items")
         }
@@ -90,6 +98,15 @@ import ModelPlanTEShell
             open.setAccessibilityLabel(t("打开系统设置", "Open System Settings"))
             loginControls.insert(open, at: 0)
             loginKeys = [open]
+        }
+        if outsideApplications {
+            // G3-69: the former row's "Show how".
+            let how = TEWindowFrame.makeKey(t("显示操作步骤", "Show how"), style: .grey, finish: finish)
+            how.target = self
+            how.action = #selector(toggleLoginHow)
+            how.setAccessibilityLabel(t("显示操作步骤", "Show how"))
+            loginControls.insert(how, at: 0)
+            loginKeys = [how]
         }
 
         let popup = TEWindowFrame.makePopup([t("跟随系统", "Follow System"), "中文", "English"], selected: languageIndex(p), finish: finish)
@@ -112,9 +129,9 @@ import ModelPlanTEShell
         updates.onSelection = { [weak self] index in self?.commit(.automaticUpdates(index == 1)) }
         updates.focusView.setAccessibilityLabel(t("自动检查更新", "Check for updates automatically"))
         updatesRocker = updates
-        let channel = TEWindowRocker(labels: [t("正式", "Stable"), t("测试", "Beta")], selected: p.updateChannel == .beta ? 1 : 0, finish: finish)
+        let channel = TEWindowRocker(labels: [t("正式版", "Stable"), t("测试版", "Beta")], selected: p.updateChannel == .beta ? 1 : 0, finish: finish)
         channel.onSelection = { [weak self] index in self?.commit(.updateChannel(index == 1 ? .beta : .stable)) }
-        channel.focusView.setAccessibilityLabel(t("更新通道", "Update channel"))
+        channel.focusView.setAccessibilityLabel(t("更新渠道", "Update channel"))
         channelRocker = channel
 
         let hints = TEWindowFrame.makeKey(t("重新显示", "Show again"), style: .grey, finish: finish)
@@ -122,7 +139,31 @@ import ModelPlanTEShell
         hints.action = #selector(resetHints)
         hints.setAccessibilityLabel(t("重新显示一次性提示和导览", "Show the one-time hints and tour again"))
 
-        page.setGroups([
+        // The former window's sidebar button, and its notice above General.
+        // The row says "First run"; its key only says that it opens.
+        let firstRun = TEWindowFrame.makeKey(t("打开…", "Open…"), style: .grey, finish: finish)
+        firstRun.target = self
+        firstRun.action = #selector(previewFirstRun)
+        firstRun.setAccessibilityLabel(t("首次设置…", "First run…"))
+        var notices: [TESettingsGroup] = []
+        if let notice = statusNotice {
+            var keys: [NSView] = []
+            // Offered only where this build can record the shortcut.
+            if editor.context.unavailableControls[.openShortcut] == nil {
+                let set = TEWindowFrame.makeKey(t("设置快捷键…", "Set Shortcut…"), style: .grey, finish: finish)
+                set.target = self
+                set.action = #selector(recordOpen)
+                keys.append(set)
+            }
+            let dismiss = TEWindowFrame.makeKey("×", style: .grey, finish: finish)
+            dismiss.target = self
+            dismiss.action = #selector(dismissNotice)
+            dismiss.setAccessibilityLabel(t("关闭提示", "Dismiss"))
+            keys.append(dismiss)
+            notices = [.init(id: "notice", title: "", rows: [.init(id: "iconNotice", title: notice.value(p.language), controls: keys)])]
+        }
+
+        page.setGroups(notices + [
             .init(id: "startup", title: t("启动", "STARTUP"), rows: [
                 .init(id: "login", title: t("开机时启动", "Open at login"), note: loginNote, controls: loginControls, enabled: loginAvailable,
                       alwaysEnabled: loginKeys),
@@ -135,13 +176,14 @@ import ModelPlanTEShell
                 .init(id: "automaticUpdates", title: t("自动检查更新", "Check for updates automatically"),
                       note: t("找到新版本时，菜单栏标志旁多一个点", "A dot by the menu bar icon means a new version"),
                       controls: [updates], enabled: updatesAvailable),
-                .init(id: "updateChannel", title: t("更新通道", "Update channel"),
+                .init(id: "updateChannel", title: t("更新渠道", "Update channel"),
                       note: t("测试版更早拿到新功能，也可能更早遇到问题", "Beta gets features sooner but may have problems"),
                       controls: [channel], enabled: updatesAvailable),
             ]),
             .init(id: "hints", title: t("提示与导览", "HINTS AND TOUR"), rows: [
                 .init(id: "resetHints", title: t("一次性提示和导览", "One-time hints and tour"),
                       note: t("下次打开完整面板时再出现一次", "Appear once more the next time you open the Deck"), controls: [hints]),
+                .init(id: "firstRun", title: t("首次设置", "First run"), controls: [firstRun], enabled: firstRunAvailable),
             ]),
         ])
     }
@@ -195,7 +237,7 @@ import ModelPlanTEShell
     private func commit(_ edit: SettingsB21Edit) {
         Task { @MainActor [weak self] in
             guard let self else { return }
-            _ = try? await editor.commit(edit)
+            await status.save { _ = try await self.editor.commit(edit) }
             refresh()
         }
     }
@@ -209,7 +251,10 @@ import ModelPlanTEShell
     }
 
     @objc private func resetHints() { commit(.resetHints) }
+    @objc private func previewFirstRun() { try? editor.request(.previewFirstRun) }
+    @objc private func dismissNotice() { editor.dismissStatusItemNotice() }
     @objc private func openLoginItems() { openSystemSettings(.loginItems) }
+    @objc private func toggleLoginHow() { loginHowShown.toggle(); refresh() }
     @objc private func recordOpen() { beginRecording(.openCockpit) }
     @objc private func recordFind() { beginRecording(.toggleDock) }
 

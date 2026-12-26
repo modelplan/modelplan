@@ -41,6 +41,13 @@ import AppKit
     private var language: SettingsLanguage = .fallback
     var onFinish: ((SettingsAliasControl, AliasDraft) -> Void)?
     var onDraftCleared: ((SettingsAliasControl) -> Void)?
+    /// Set where the field is shown only while it is edited (#3151): editing ended, and whether a key asked for it
+    /// (Return or Escape), so the focus goes back to the name.
+    var onEditingEnded: ((SettingsAliasControl, _ byCommand: Bool) -> Void)?
+    private var endingByCommand = false
+    var committedAlias: String { committed }
+    /// The saved alias or the unsaved text changed; the row's name follows it.
+    var onStateChanged: (() -> Void)?
     init(subscriptionID: String) {
         self.subscriptionID = subscriptionID
         super.init(frame: .zero); delegate = self; isEditable = true; isSelectable = true
@@ -54,8 +61,9 @@ import AppKit
     private func refreshDraft() {
         if !editing { stringValue = unconfirmedText ?? committed }
         setAccessibilityHelp(unconfirmedText == nil ? nil : language == .english
-            ? "Not saved. Finish editing again to retry, or press Escape to cancel."
-            : "尚未保存。重新结束编辑以重试，或按 Escape 取消。")
+            ? "Not saved. Press Return to retry, or Escape to cancel."
+            : "还没保存。按回车重试，或按 Escape 取消。")
+        onStateChanged?()
     }
     func resolveSave(submittedText: String, saved: Bool) {
         guard !isRetired, unconfirmedText == submittedText else { return }
@@ -73,6 +81,7 @@ import AppKit
     }
     func controlTextDidBeginEditing(_ obj: Notification) { guard !isRetired else { return }; editing = true; cancelled = false }
     func controlTextDidEndEditing(_ obj: Notification) {
+        defer { if !editing { let byCommand = endingByCommand; endingByCommand = false; onEditingEnded?(self, byCommand) } }
         guard !isRetired, !cancelled, isEnabled else { editing = false; return }
         let value = draft
         guard !value.composing else { return }
@@ -88,14 +97,24 @@ import AppKit
         guard !textView.hasMarkedText() else { return false }
         if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
             cancelled = true; textView.string = committed; stringValue = committed; clearDraft()
-            window?.makeFirstResponder(nil); return true
+            endingByCommand = true
+            window?.makeFirstResponder(nil)
+            // Escape before anything was typed ends no editing, so no notification follows.
+            if endingByCommand { endingByCommand = false; editing = false; onEditingEnded?(self, true) }
+            return true
+        }
+        if commandSelector == #selector(NSResponder.insertNewline(_:)), onEditingEnded != nil {
+            endingByCommand = true
+            window?.makeFirstResponder(nil)
+            if endingByCommand { endingByCommand = false; editing = false; onEditingEnded?(self, true) }
+            return true
         }
         return false
     }
     override func becomeFirstResponder() -> Bool { !isRetired && super.becomeFirstResponder() }
     func retire() {
         isRetired = true; cancelled = true; unconfirmedText = nil; isEnabled = false; isEditable = false; isSelectable = false
-        onFinish = nil; onDraftCleared = nil; target = nil; action = nil; delegate = nil
+        onFinish = nil; onDraftCleared = nil; onEditingEnded = nil; onStateChanged = nil; target = nil; action = nil; delegate = nil
     }
 }
 

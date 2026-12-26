@@ -498,7 +498,7 @@ func TestReview1413SkippedSignInCauseWinsOverNoProviderFile(t *testing.T) {
 		if err := os.Symlink(real, dir); err != nil {
 			t.Fatal(err)
 		}
-		check(t, cache, "login_dir_not_local", "file_unreadable", t0.Add(2*time.Minute))
+		check(t, cache, "login_dir_not_local", "file_linked", t0.Add(2*time.Minute))
 	})
 	t.Run("stamp unkeyed", func(t *testing.T) {
 		t.Cleanup(lcRestart)

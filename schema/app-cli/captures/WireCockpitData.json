@@ -33,6 +33,19 @@
     ],
     "subscriptions": [
       {
+        "mainModel": {
+          "model": "synthetic",
+          "name": "synthetic",
+          "effort": "synthetic",
+          "recommended": false,
+          "sessionCount": 1,
+          "totalTokens": 1,
+          "windowSessionCount": 1,
+          "tokenSessionCount": 1,
+          "basis": "synthetic",
+          "coverage": "synthetic",
+          "validUntil": "2026-10-29T12:00:00.123456789Z"
+        },
         "resetCards": {
           "state": "complete",
           "count": 1,
@@ -1164,9 +1177,64 @@
         "tool": "codex",
         "availability": "synthetic"
       }
+    ],
+    "localCounts": [
+      {
+        "source": "synthetic",
+        "subscriptionRef": "0123456789abcdef",
+        "availability": "synthetic",
+        "today": {
+          "measure": "synthetic",
+          "tokens": 1,
+          "models": [
+            {
+              "model": "synthetic",
+              "tokens": 1
+            }
+          ]
+        },
+        "recent7d": {
+          "measure": "synthetic",
+          "tokens": 1,
+          "models": [
+            {
+              "model": "synthetic",
+              "tokens": 1
+            }
+          ]
+        },
+        "recent30d": {
+          "measure": "synthetic",
+          "tokens": 1,
+          "models": [
+            {
+              "model": "synthetic",
+              "tokens": 1
+            }
+          ]
+        }
+      }
     ]
   },
   "projection": {
+    "desktopNotices": [
+      {
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "kind": "forecast",
+        "subscriptionRef": "0123456789abcdef",
+        "windowId": "weekly",
+        "textKey": "quotaTooFast",
+        "text": {
+          "en": "Quota used: {usedPercent}%. Days begun: {daysBegun}. Expected run-out: {runsOutAt}.",
+          "zh": "已用额度 {usedPercent}%。已开始 {daysBegun} 天。预计用完时间：{runsOutAt}。"
+        },
+        "form": "deck",
+        "expiresAt": "2026-10-29T13:00:00Z",
+        "usedPercent": 70,
+        "daysBegun": 2,
+        "runsOutAt": "2026-10-29T13:00:00Z"
+      }
+    ],
     "publicationState": "absent",
     "resetEvents": [
       {
@@ -1276,7 +1344,8 @@
           "text": {
             "en": "synthetic",
             "zh": "synthetic"
-          }
+          },
+          "lastCause": "ok"
         },
         "nextStep": {
           "action": "open_settings_consent",
@@ -1415,7 +1484,15 @@
                     "state": "runs_out",
                     "runsOutAt": "2026-10-29T12:00:00Z"
                   }
-                ]
+                ],
+                "headline": {
+                  "windowId": "weekly",
+                  "state": "runs_out",
+                  "text": {
+                    "en": "! Opus out ~2 h early",
+                    "zh": "! Opus预计早用完约 2 小时"
+                  }
+                }
               }
             ],
             "widgetRefill": {
@@ -1433,7 +1510,8 @@
             "text": {
               "en": "synthetic",
               "zh": "synthetic"
-            }
+            },
+            "lastCause": "ok"
           },
           "nextStep": {
             "action": "open_settings_consent",
@@ -1477,9 +1555,18 @@
                 "state": "runs_out",
                 "runsOutAt": "2026-10-29T12:00:00Z"
               }
-            ]
+            ],
+            "headline": {
+              "windowId": "weekly",
+              "state": "runs_out",
+              "text": {
+                "en": "! Opus out ~2 h early",
+                "zh": "! Opus预计早用完约 2 小时"
+              }
+            }
           }
-        ]
+        ],
+        "localUsage": "synthetic"
       }
     ],
     "rowsSummary": {
@@ -1489,7 +1576,8 @@
         "text": {
           "en": "synthetic",
           "zh": "synthetic"
-        }
+        },
+        "lastCause": "ok"
       },
       "text": {
         "en": "synthetic",
@@ -1639,7 +1727,15 @@
                     "state": "runs_out",
                     "runsOutAt": "2026-10-29T12:00:00Z"
                   }
-                ]
+                ],
+                "headline": {
+                  "windowId": "weekly",
+                  "state": "runs_out",
+                  "text": {
+                    "en": "! Opus out ~2 h early",
+                    "zh": "! Opus预计早用完约 2 小时"
+                  }
+                }
               }
             ],
             "widgetRefill": {

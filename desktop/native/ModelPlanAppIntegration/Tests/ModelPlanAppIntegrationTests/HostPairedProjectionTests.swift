@@ -45,10 +45,24 @@ private actor PairedSyntheticClient: EngineClient {
 actor EntrySyntheticClient: EngineClient {
     let store: EngineStore, rows: WireRowsSnapshot
     let context = EngineDeliveryContext(sessionID: "synthetic", floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)
-    init(store: EngineStore, rows: WireRowsSnapshot) { self.store = store; self.rows = rows }
+    /// The `surfaces/query` reply; nil is an engine without the query.
+    let finished: WireSurfaces?
+    init(store: EngineStore, rows: WireRowsSnapshot, finished: WireSurfaces? = nil) {
+        self.store = store; self.rows = rows; self.finished = finished
+    }
     nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { true }
+    func surfaces(_ query: WireSurfacesQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion {
+        guard let finished else { throw EngineClientError.unsupportedCapability }
+        let id = WireRequestID.string("synthetic-surfaces")
+        let reply = try EngineReply(envelope: .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,
+            consentGeneration: 1, data: finished), delivery: context)
+        await store.consume(.response(requestID: id, .surfaces(reply)))
+        return .init(requestID: id)
+    }
     func start() async throws -> EngineDeliveryContext {
         await store.consume(.connection(.ready(context))); await store.consume(.context(context))
+        // The app asks for finished rows only under a consent of this delivery.
+        if finished != nil { try await publishLifecycleConsent(store, for: context) }
         let reply = try EngineReply(envelope: .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,
             consentGeneration: 1, data: rows), delivery: context)
         await store.consume(.rowsChanged(reply, invalidRowCount: rows.projection.invalidRowCount))
@@ -440,6 +454,154 @@ actor EntrySyntheticClient: EngineClient {
         await app.composition.stop()
     }
 
+    /// A cockpit reply with one published peak of the `codex` row, then `rows`, as the engine sends them.
+    private func deliverPeak(_ status: String, from: Date, to: Date, then rows: WireRowsSnapshot,
+                             to app: EngineDockMenuApplication) async throws {
+        let store = app.composition.store, stamp = ISO8601DateFormatter()
+        let delivery = try XCTUnwrap(store.snapshot.delivery)
+        let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireCockpitData.json").standardizedFileURL
+        var value = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
+        var details = try XCTUnwrap(value["details"] as? [String: Any])
+        details["peaks"] = [["rowId": "codex", "startsAt": stamp.string(from: from), "endsAt": stamp.string(from: to),
+                             "status": status]]
+        value["details"] = details
+        let cockpit = try WireDecoder.decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: value))
+        await store.consume(.response(requestID: .string("synthetic-peaks"), .cockpit(try EngineReply(
+            envelope: .init(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
+                consentGeneration: delivery.floor.generation, data: cockpit), delivery: delivery))))
+        await store.consume(.rowsChanged(try EngineReply(
+            envelope: .init(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
+                consentGeneration: delivery.floor.generation, data: rows), delivery: delivery),
+            invalidRowCount: rows.projection.invalidRowCount))
+    }
+
+    /// #3143: the peaks of a cockpit reply reach the hover card through the normal entry (store, provider, paired projection,
+    /// adapter, host). The rows after the reply are unchanged, so only the peak differs. The hatch of the tile comes with the
+    /// engine's own row (#3272).
+    func testNormalEntryKeepsPublishedPeaksOnTheWidgetAndItsCard() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("paired-peaks-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        let stamp = ISO8601DateFormatter()
+        let wall = try XCTUnwrap(stamp.date(from: "2026-12-02T00:00:00Z"))
+        let first = try Self.rows(weekly: 75)
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
+            applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
+            dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
+            makeClient: { _, store in EntrySyntheticClient(store: store, rows: first) }, activateSettings: {})
+        addTeardownBlock { @MainActor in await app.composition.stop() }
+        await app.prepare(); app.allowDockPresentation(); await app.composition.start()
+        let id = "aaaaaaaaaaaaaaaa"
+        let composition = app.composition, dock = composition.dock
+        func deliver(_ status: String, from: Date, to: Date, sequence: Int) async throws {
+            try await deliverPeak(status, from: from, to: to, then: Self.rows(weekly: 75, sequence: sequence), to: app)
+        }
+        func row() throws -> DockContentRow { try XCTUnwrap(composition.presentedContent.snapshot.presentationRows[id]) }
+        func peakLine() throws -> String? {
+            try XCTUnwrap(dock.cardContent(for: id, at: wall)).rows.first { $0.id == "te.peak" }?.value
+        }
+        XCTAssertFalse(try row().hasPeakRules, "no published peak, no rules")
+        XCTAssertNil(try peakLine())
+
+        let from = wall.addingTimeInterval(-3600), to = wall.addingTimeInterval(7200)
+        try await deliver("confirmed", from: from, to: to, sequence: 8)
+        XCTAssertEqual(try row().peaks, [DockPeakWindow(from: from, to: to)])
+        XCTAssertTrue(try row().hasPeakRules)
+        XCTAssertEqual(try peakLine(), TEWidgetCardWords.peakNow(until: to, chinese: false))
+
+        // An unconfirmed window keeps the plan's rules but is never drawn as a peak.
+        try await deliver("tentative", from: from, to: to, sequence: 9)
+        XCTAssertEqual(try row().peaks, [DockPeakWindow(from: from, to: to, tentative: true)])
+        XCTAssertTrue(try row().hasPeakRules)
+        XCTAssertNil(try peakLine())
+    }
+
+    /// `tile-peak` of the state table: a running peak at 33 % left (four lit cells) hatches the eight empty cells of the bar and nothing
+    /// else, through the normal entry at S, M and L in both finishes. The same tile before the peak is the comparison.
+    func testNormalEntryHatchesOnlyTheEmptyCellsDuringAPeak() async throws {
+        let wall = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z"))
+        func rows(_ sequence: Int) throws -> WireRowsSnapshot {
+            try Self.rows(weekly: 33, sequence: sequence, weeklyDeadline: "2026-12-06T00:00:00Z", includeSession: false,
+                          weeklyObservedAt: "2026-12-01T23:59:00Z")
+        }
+        let id = "aaaaaaaaaaaaaaaa", scale = 4
+        let sizes: [(SettingsSize, CGFloat)] = [(.small, 48), (.medium, 56), (.large, 64)]
+        for (size, side) in sizes {
+            for finish in [SettingsTheme.day, .night] {
+                let name = "\(size) \(finish)"
+                let root = FileManager.default.temporaryDirectory.appendingPathComponent("peak-hatch-" + UUID().uuidString)
+                addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+                let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+                _ = try await settings.update {
+                    $0.showDock = true; $0.dockEdge = .right; $0.size = size; $0.te.appearance = finish; $0.showPercentages = true
+                }
+                let first = try rows(7)
+                let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
+                    applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
+                    dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
+                    makeClient: { _, store in EntrySyntheticClient(store: store, rows: first) }, activateSettings: {})
+                addTeardownBlock { @MainActor in await app.composition.stop() }
+                await app.prepare(); app.allowDockPresentation(); await app.composition.start()
+                let view = app.composition.dock.dockView
+                XCTAssertEqual(view.presentedReadingsForChecks[id]?.remainingPercent, 33, name)
+                XCTAssertEqual(view.teTilesForChecks.first?.cells, 4, name)
+                let before = try Self.pixels(view, scale: scale)
+                // The same rows as the engine states them during the peak.
+                app.composition.dock.teStatedRowsForChecks = { surface, readings, model in
+                    TEWidgetRowsForChecks.standIn(surface, readings, model).flatMap { stated in
+                        try? editedTEWidget(stated) { rows in for index in rows.indices { rows[index]["peak"] = true } }
+                    }
+                }
+                try await deliverPeak("confirmed", from: wall.addingTimeInterval(-3600), to: wall.addingTimeInterval(7200),
+                                      then: rows(8), to: app)
+                let after = try Self.pixels(view, scale: scale)
+                XCTAssertEqual(before.width, after.width, name)
+                XCTAssertEqual(before.bytes.count, after.bytes.count, name)
+                guard before.bytes.count == after.bytes.count else { return }
+
+                let tile = try XCTUnwrap(TEWidgetLayout(side: side, count: 1).tiles.first)
+                let place = TEWidgetTileLayout.of(side: side), bar = place.bar.offsetBy(dx: tile.minX, dy: tile.minY)
+                let step = (bar.width + place.barGap) / 12
+                let cells = (0..<12).map { CGRect(x: bar.minX + step * CGFloat($0), y: bar.minY, width: step - place.barGap, height: bar.height) }
+                var hatched = Set<Int>(), stray = 0
+                for y in 0..<(before.bytes.count / 4 / before.width) {
+                    for x in 0..<before.width {
+                        let at = (y * before.width + x) * 4
+                        guard before.bytes[at..<(at + 4)] != after.bytes[at..<(at + 4)] else { continue }
+                        // A cell's edge may cut a pixel, so a cell reaches one pixel further; the gap beside it is four wide.
+                        let point = CGPoint(x: (CGFloat(x) + 0.5) / CGFloat(scale), y: (CGFloat(y) + 0.5) / CGFloat(scale))
+                        let reach = 1 / CGFloat(scale)
+                        if let cell = cells.firstIndex(where: { $0.insetBy(dx: -reach, dy: -reach).contains(point) }) {
+                            hatched.insert(cell)
+                        } else { stray += 1 }
+                    }
+                }
+                XCTAssertEqual(hatched.sorted(), Array(4..<12), "\(name): four lit cells stay solid, eight empty ones are hatched")
+                XCTAssertEqual(stray, 0, "\(name): the peak changes nothing between the cells or beside the bar")
+                app.composition.dock.close()
+            }
+        }
+    }
+
+    /// The view's pixels, four bytes each, from the top row down.
+    private static func pixels(_ view: DockInstrumentView, scale: Int) throws -> (bytes: [UInt8], width: Int) {
+        let width = Int(view.bounds.width) * scale, height = Int(view.bounds.height) * scale
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        try bytes.withUnsafeMutableBytes { buffer in
+            let context = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.translateBy(x: 0, y: CGFloat(height))
+            context.scaleBy(x: CGFloat(scale), y: -CGFloat(scale))
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+            view.draw(view.bounds)
+        }
+        return (bytes, width)
+    }
+
     func testNormalEntryPreservesTwoStableAccountsAndClearsBothOnRevocation() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("paired-multi-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -539,18 +701,20 @@ actor EntrySyntheticClient: EngineClient {
             if let field = root as? NSTextField, field.accessibilityIdentifier() == "dock.card.text." + name { return field.stringValue }
             return root.subviews.lazy.compactMap { text($0, named: name) }.first
         }
-        XCTAssertEqual(text(dock.card, named: "source"), "Updated 37 min ago")
+        // Issue #2088: an old reading says its age once, in the header's plan slot, after the plan name.
+        XCTAssertTrue(text(dock.card, named: "plan")?.hasSuffix("read 37 min ago") == true)
+        XCTAssertNil(text(dock.card, named: "source"))
         // The header names the selected window's source and age; only a row that differs repeats it.
         // WP-15 (DOCK-3.8-50, V1-FINAL §2): the header carries only the age; no row repeats a source or age.
         XCTAssertFalse(text(dock.card, named: "row.quota:session:18000:main:main.detail")?.contains("Local history") == true)
         XCTAssertFalse(text(dock.card, named: "row.quota:weekly:604800:main:main.detail")?.contains("Tool runtime · 11m ago") == true)
         XCTAssertFalse(text(dock.card, named: "row.quota:missing-provenance.detail")?.contains("Unknown source · Reading time unknown") == true)
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.chinese))
-        XCTAssertEqual(text(dock.card, named: "source"), "37 分钟前更新")
-        XCTAssertFalse(text(dock.card, named: "row.quota:weekly:604800:main:main.detail")?.contains("工具运行时 · 11分钟前") == true)
+        XCTAssertTrue(text(dock.card, named: "plan")?.hasSuffix("37 分钟前读到") == true)
+        XCTAssertFalse(text(dock.card, named: "row.quota:weekly:604800:main:main.detail")?.contains("工具自带接口 · 11分钟前") == true)
         XCTAssertFalse(text(dock.card, named: "row.quota:missing-provenance.detail")?.contains("未知来源 · 读数时间未知") == true)
         _ = try await app.settingsHost.application.editor.commit(SettingsB20Edit.percentagePin(id, .week))
-        XCTAssertEqual(text(dock.card, named: "source"), "11 分钟前更新")
+        XCTAssertTrue(text(dock.card, named: "plan")?.hasSuffix("11 分钟前读到") == true)
     }
 
     func testNormalCardRetainsAccountProvenanceForRestrictedAndSourceLessMembers() async throws {
@@ -590,24 +754,25 @@ actor EntrySyntheticClient: EngineClient {
         let restricted = "aaaaaaaaaaaaaaaa"
         XCTAssertNil(try XCTUnwrap(view.presentedReadingsForChecks[restricted]).outer)
         try open(restricted)
-        XCTAssertEqual(text("source", in: dock.card), "Updated 24 h ago")
+        XCTAssertTrue(text("plan", in: dock.card)?.contains("last ") == true)
+        XCTAssertNil(text("source", in: dock.card))
         XCTAssertEqual(text("row.quota:restricted-runtime.value", in: dock.card), "38%")
         XCTAssertFalse(text("row.quota:restricted-runtime.detail", in: dock.card)?.contains("Local history · 37m ago") == true)
         let editor = app.settingsHost.application.editor
         _ = try await editor.commit(SettingsB21Edit.language(.chinese))
-        XCTAssertEqual(text("source", in: dock.card), "24 小时前更新")
+        XCTAssertTrue(text("plan", in: dock.card)?.contains("上次 ") == true)
         XCTAssertEqual(text("row.quota:restricted-runtime.value", in: dock.card), "38%")
-        XCTAssertFalse(text("row.quota:restricted-runtime.detail", in: dock.card)?.contains("本地历史 · 37分钟前") == true)
+        XCTAssertFalse(text("row.quota:restricted-runtime.detail", in: dock.card)?.contains("本机历史 · 37分钟前") == true)
         XCTAssertNil(try XCTUnwrap(view.presentedReadingsForChecks[restricted]).outer)
         _ = try await editor.commit(SettingsB21Edit.language(.english))
 
         dock.interactionControllerForChecks?.dismissCard()
         events.hoverNozzle(nil)
         try open("bbbbbbbbbbbbbbbb")
-        XCTAssertEqual(text("source", in: dock.card), "Updated 23 min ago")
+        XCTAssertTrue(text("plan", in: dock.card)?.hasSuffix("read 23 min ago") == true)
         XCTAssertNil(text("row.source.label", in: dock.card), "The header names the source")
         _ = try await editor.commit(SettingsB21Edit.language(.chinese))
-        XCTAssertEqual(text("source", in: dock.card), "23 分钟前更新")
+        XCTAssertTrue(text("plan", in: dock.card)?.hasSuffix("23 分钟前读到") == true)
         _ = try await editor.commit(SettingsB21Edit.language(.english))
 
         dock.interactionControllerForChecks?.dismissCard()
@@ -619,10 +784,10 @@ actor EntrySyntheticClient: EngineClient {
             consentGeneration: delivery.floor.generation, data: legacy), delivery: delivery)
         await app.composition.store.consume(.rowsChanged(reply, invalidRowCount: legacy.projection.invalidRowCount))
         try open(restricted)
-        XCTAssertEqual(text("source", in: dock.card), "Updated 24 h ago")
+        XCTAssertTrue(text("plan", in: dock.card)?.contains("last ") == true)
         XCTAssertNil(text("row.source.value", in: dock.card), "provenance lives in the header (card.js cd-h), not a second row")
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.chinese))
-        XCTAssertEqual(text("source", in: dock.card), "24 小时前更新")
+        XCTAssertTrue(text("plan", in: dock.card)?.contains("上次 ") == true)
     }
 
     /// DOCK-3.8-07 / D40: the card's reset time uses the prototype's compact form in both languages.
@@ -868,7 +1033,7 @@ actor EntrySyntheticClient: EngineClient {
     func testNormalOpenCardUpdatesReportedResetExpiryWithoutNewRows() async throws {
         let captureDirectory = ProcessInfo.processInfo.environment["MODELPLAN_546_CARD_CAPTURE_DIR"].map { URL(fileURLWithPath: $0) }
         for (language, labels) in [
-            ("en", ["exp in 12m", "exp in 9m", "expired"]),
+            ("en", ["expires in 12m", "expires in 9m", "expired"]),
             ("zh", ["12 分钟后到期", "9 分钟后到期", "已到期"]),
         ] {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("reset-expiry-" + UUID().uuidString)
@@ -974,8 +1139,11 @@ actor EntrySyntheticClient: EngineClient {
         }
         XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("By ") && $0.hasSuffix("17:00") }, "b8-owner-73: \"By Tomorrow 17:00\", the day in words")
         // card.js:79-81: the count leads the one reserve line, its earliest expiry on the right.
-        XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("Banked resets 2") })
-        XCTAssertTrue(text(dock.card).contains("exp in 30h"))
+        func reserve() throws -> DockCardRow {
+            try XCTUnwrap(try XCTUnwrap(dock.cardContent(for: id, at: wall)).rows.first { $0.id == "reserve" })
+        }
+        XCTAssertEqual(try reserve().label, "Reserve"); XCTAssertEqual(try reserve().value, "2")
+        XCTAssertTrue(text(dock.card).contains("expires in 1d 6h"))
         // The verified title and state are readable in the TE card's neutral palette.
         func fields(_ root: NSView) -> [NSTextField] { ((root as? NSTextField).map { [$0] } ?? []) + root.subviews.flatMap(fields) }
         let noticeFields = fields(dock.card).filter { $0.accessibilityIdentifier().hasPrefix("dock.card.text.row.reset-event:") }
@@ -1010,7 +1178,7 @@ actor EntrySyntheticClient: EngineClient {
         XCTAssertEqual(opened.count, 1)
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.chinese))
         XCTAssertTrue(text(dock.card).contains { $0.hasSuffix("17:00 前") }, "b8-owner-73: \"明天 17:00 前\", the day in words")
-        XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("额外重置 2") })
+        XCTAssertEqual(try reserve().label, "储备"); XCTAssertEqual(try reserve().value, "2 次")
         XCTAssertTrue(text(dock.card).contains("1天6时后到期"))
         let chinese = try XCTUnwrap(dock.cardContent(for: id, at: wall))
         XCTAssertEqual(chinese.links.map(\.url.absoluteString), [aihotURL, officialURL, originalURL, publicationURL])
@@ -1034,14 +1202,14 @@ actor EntrySyntheticClient: EngineClient {
         try await render(Self.rows(weekly: 75, sequence: 8, resetCardClock: wall, resetConfirmed: true))
         // D166: a confirmation shows its time; the balance stays the local reading.
         XCTAssertTrue(text(dock.card).contains { $0.hasSuffix(" 收到确认") })
-        XCTAssertTrue(text(dock.card).contains("本机每周额度尚未见重置"), "b8-owner-73: say what this Mac shows, not only that the balance is the local reading")
+        XCTAssertTrue(text(dock.card).contains("本机读到的每周额度还没重置"), "b8-owner-73: say what this Mac shows, not only that the balance is the local reading")
         XCTAssertTrue(text(dock.card).contains("官方额度重置"))
         XCTAssertFalse(text(dock.card).contains { $0.hasSuffix("17:00 前") })
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.english))
         try await render(Self.rows(weekly: 75, sequence: 9, resetCardClock: wall, resetConfirmed: true,
             resetFacts: .init(count: 1, expiresIn: 12 * 60, retainedPartial: true)))
-        XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("Banked resets 1") })
-        XCTAssertTrue(text(dock.card).contains("exp in 12m · Reported subset · Details truncated · Last known reading"))
+        XCTAssertEqual(try reserve().value, "1")
+        XCTAssertTrue(text(dock.card).contains("expires in 12m · Reported subset · Details truncated · Last known reading"))
         try await render(Self.rows(weekly: 75, sequence: 10, resetCardClock: wall, resetConfirmed: true,
             resetFacts: .init(count: 1, expiresIn: -60, restarted: true)))
         // DOCK-3.7-03 / C19 (D474, macrev2-1289-4) replaced D166's "a restarted local reading is shown as an
@@ -1050,7 +1218,7 @@ actor EntrySyntheticClient: EngineClient {
         XCTAssertFalse(text(dock.card).contains { $0.hasPrefix("Confirmation received ") }, "a restarted reading retires the confirmed direct reset")
         XCTAssertFalse(text(dock.card).contains("Local reading rose · your balance is the local reading"))
         XCTAssertNil(app.composition.resetSignals.first { $0.id == id }?.reset, "no dot either")
-        XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("Banked resets 1") })
+        XCTAssertEqual(try reserve().value, "1")
         XCTAssertTrue(text(dock.card).contains("expired"))
         let confirmedAction = try XCTUnwrap(dock.card.onOpenURL)
         await store.consume(.clearPrivateViews(.init(revision: 2, reason: .generationAdvanced, previous: delivery, nextFloor: nil)))
@@ -1235,7 +1403,7 @@ actor EntrySyntheticClient: EngineClient {
             try XCTUnwrap(app.liveStatusMenu).items.filter { !$0.isSeparatorItem && $0.accessibilityIdentifier() != "status.rangeTotal" }
         }
         let english = ["Time range", "Open Deck", "Bring Deck Back", "Center", "Show Quota Bar", "Find Quota Bar", "Reset Position", "Settings…", "Help…", "Send Feedback…", "Quit ModelPlan"]
-        let chinese = ["时间段", "打开完整面板", "找回完整面板", "居中", "显示额度条", "找到额度条", "重置位置", "设置…", "说明…", "发送反馈…", "退出 ModelPlan"]
+        let chinese = ["时间段", "打开完整面板", "找回完整面板", "居中", "显示额度条", "找到额度条", "重置位置", "设置…", "帮助…", "发送反馈…", "退出 ModelPlan"]
         XCTAssertEqual(try items().map(\.title), english)
         _ = try await editor.commit(SettingsB21Edit.language(.chinese))
         XCTAssertEqual(try items().map(\.title), chinese)
@@ -1365,7 +1533,8 @@ actor EntrySyntheticClient: EngineClient {
         XCTAssertEqual(try app.composition.dock.cardContent(for: id, at: wall)?.name, "Synthetic account")
         // WP-15 (DOCK-3.8-50): no stale badge; the header carries the reading's age.
         XCTAssertEqual(try app.composition.dock.cardContent(for: id, at: wall)?.stateLabel, "")
-        XCTAssertEqual(try app.composition.dock.cardContent(for: id, at: wall)?.sourceAndAge, "Updated over 30 days ago")
+        XCTAssertTrue(try app.composition.dock.cardContent(for: id, at: wall)?.plan.contains("last ") == true)
+        XCTAssertEqual(try app.composition.dock.cardContent(for: id, at: wall)?.sourceAndAge, "")
         let dockView = app.composition.dock.dockView
         let placement = try XCTUnwrap(app.composition.dock.edgePresentation?.placement)
         let anchor = try XCTUnwrap(dockView.interactionAnchor(id))
@@ -1380,7 +1549,8 @@ actor EntrySyntheticClient: EngineClient {
         XCTAssertFalse(app.composition.dock.card.isHidden, "A same-delivery language change preserves the hovered card")
         let card = try XCTUnwrap(app.composition.dock.cardContent(for: id, at: wall))
         XCTAssertEqual(card.name, "合成账户")
-        XCTAssertEqual(card.sourceAndAge, "超过 30 天前更新", "The header keeps the original observation age in Chinese")
+        XCTAssertTrue(card.plan.contains("上次 "), "The header keeps the original observation age in Chinese: \(card.plan)")
+        XCTAssertEqual(card.sourceAndAge, "")
         XCTAssertTrue(app.composition.menuPresentation.detail.contains("合成账户"))
         let context = EngineDeliveryContext(sessionID: "synthetic", floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)
         await store.consume(.clearPrivateViews(.init(revision: 2, reason: .generationAdvanced, previous: context, nextFloor: nil)))

@@ -9,6 +9,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/blackbox"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/readers"
+	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
@@ -81,6 +82,8 @@ const (
 var firstReadRetries = []time.Duration{20 * time.Second, time.Minute, 5 * time.Minute}
 
 type accountSnap struct {
+	// Only from consecutive reads under this snapshot's own account and grant.
+	ResetReadings []ResetReading        `json:"resetReadings,omitempty"`
 	loginCurrent  func() bool           // In-memory publication fence for a saved sign-in.
 	Admission     *consent.CaptureStamp `json:"admission,omitempty"`
 	SchemaVersion int                   `json:"schemaVersion"`
@@ -109,6 +112,8 @@ type accountSnap struct {
 	UsageAdmission       *consent.CaptureStamp `json:"usageAdmission,omitempty"`
 	// SubscriptionRef: the account's reference (identity.go); the identity itself is not kept.
 	SubscriptionRef string `json:"subscriptionRef,omitempty"`
+	// SessionBindingSince is the first observation of this uninterrupted subscription.
+	SessionBindingSince *time.Time `json:"sessionBindingSince,omitempty"`
 	// ReportedModels (D98): the model ids Codex itself lists for the signed-in account (app-server
 	// model/list), ids only, read with the same refresh and never more often. Empty when Codex did not
 	// answer or is too old to list models; then the published plan list and the developer match decide.
@@ -341,6 +346,16 @@ func CodexLoginGeneration(home string) string {
 	return readerGenerationID(path + ":" + fileStamp(path))
 }
 
+// codexSignedInAgain: Codex's sign-in file is there and changed since the newest recorded read.
+func codexSignedInAgain(cache, home string) bool {
+	s := loadAccount(cache)
+	if s == nil || s.LoginGeneration == "" {
+		return false
+	}
+	generation := CodexLoginGeneration(home)
+	return generation != codexLoginAbsent && generation != s.LoginGeneration
+}
+
 func (s *accountSnap) loginChanged(generation string) bool {
 	if s == nil {
 		return false
@@ -361,7 +376,7 @@ func reconcileCodexWindows(previous, attempt *accountSnap, now time.Time, oldAll
 	good := codexGood(previous)
 	prior := displayReading{}
 	if good != nil {
-		prior = displayReading{windows: good.Windows, lastGoodAt: good.ObservedAt}
+		prior = displayReading{plan: good.Plan, windows: good.Windows, lastGoodAt: good.ObservedAt}
 	}
 	switched := previous.loginChanged(attempt.LoginGeneration)
 	if previous != nil {
@@ -389,8 +404,11 @@ func reconcileCodexWindows(previous, attempt *accountSnap, now time.Time, oldAll
 	scopeChanged := good != nil && codexSavedLoginSnap(good) != codexSavedLoginSnap(attempt)
 	attempt.ScopedWindows = true
 	reading := decideDisplay(prior, displayAttempt{
-		ok: attempt.Status == "ok", code: attempt.ErrorCode, observedAt: attempt.ObservedAt, windows: attempt.Windows,
-	}, now, displayBoundary{accountChanged: switched || scopeChanged || !oldAllowed})
+		plan: attempt.Plan, ok: attempt.Status == "ok", code: attempt.ErrorCode, observedAt: attempt.ObservedAt, windows: attempt.Windows,
+	}, now, displayBoundary{
+		accountChanged: switched || scopeChanged || !oldAllowed,
+		signedOut:      attempt.ErrorCode == "not_signed_in",
+	})
 	if attempt.Status == "ok" && len(attempt.Windows) > 0 {
 		if len(reading.windows) == 0 {
 			// A shaped answer can describe cycles that have already ended.
@@ -399,6 +417,9 @@ func reconcileCodexWindows(previous, attempt *accountSnap, now time.Time, oldAll
 		}
 		if reading.lastGoodAt.Equal(attempt.ObservedAt) {
 			attempt.Windows = reading.windows
+			if !switched && !scopeChanged && oldAllowed {
+				attempt.ResetReadings = resetReadings(good, attempt)
+			}
 			return
 		}
 	}
@@ -501,26 +522,27 @@ func IsManualRefresh(ctx context.Context) bool {
 	return v
 }
 
-// codexRefreshNextFor applies the shared spacing and upstream hold to Codex.
-func codexRefreshNextFor(cache string, manual bool) (time.Time, error) {
-	next, err := codexRefreshNext(cache)
+// codexRefreshDeadlines applies the shared rule and the upstream hold to Codex.
+func codexRefreshDeadlines(p Paths) (readDeadlines, error) {
+	next, err := codexRefreshNext(p.Cache)
 	if err != nil {
-		return next, err
+		return readDeadlines{}, err
 	}
-	budget, err := readReaderAttempt(cache, "codex")
+	budget, err := readReaderAttempt(p.Cache, "codex")
 	if err != nil {
-		return time.Time{}, err
+		return readDeadlines{}, err
 	}
 	var last time.Time
 	var code string
 	state, _ := consent.Current()
-	if snapshot := loadCurrentAccount(cache, state); snapshot != nil {
+	snapshot := loadCurrentAccount(p.Cache, state)
+	if snapshot != nil {
 		last = snapshot.ObservedAt
 		if snapshot.Status != "ok" {
 			code = snapshot.failureCode()
 		}
 	}
-	return budget.deadline(next, last, code, manual), nil
+	return p.explicitReadAgain(next, last, code, snapshot.loginChanged(CodexLoginGeneration(CodexHome())), budget), nil
 }
 
 // codexRPCErrorCode names the class of a JSON-RPC error from Codex's app-server with a fixed
@@ -687,8 +709,8 @@ func AccountDue(cache string, now time.Time) bool {
 	if off() || cache == "" {
 		return false
 	}
-	next, err := codexRefreshNextFor(cache, false)
-	return err == nil && !now.Before(next)
+	d, err := codexRefreshDeadlines(Paths{Cache: cache})
+	return err == nil && !now.Before(d.auto)
 }
 
 // CodexAccountOff: MODELPLAN_CODEX_ACCOUNT=off keeps the CLI to the session logs.
@@ -751,9 +773,9 @@ func refreshAccountNow(ctx context.Context, cache string, resolve func(context.C
 		return ""
 	}
 	ctx = WithManualRefresh(ctx)
-	if next, err := codexRefreshNextFor(cache, true); err == nil && now.Before(next) {
+	if d, err := codexRefreshDeadlines(Paths{Cache: cache}); err == nil && now.Before(d.manual) {
 		blackboxSkip(ctx, cache, "codex", "none", "too_soon")
-		at := next.UTC()
+		at := d.manual.UTC()
 		r.Status, r.NextAt, r.Reason = "too_soon", &at, failure()
 		return r
 	}
@@ -776,6 +798,81 @@ func RefreshCodexAccount(ctx context.Context, cache, codex string, now time.Time
 	return refreshCodexAccount(ctx, ProductionWatchPaths(cache), func(context.Context) string { return codex }, now)
 }
 
+// The two Codex account routes (D825): one vendor, one row, one read budget. Ids are those of
+// routes.registry.json and the order is its selection order. The session logs are local history the
+// host owns, so they are no route of this adapter.
+const (
+	routeCodexOAuth     = "codex.oauth"
+	routeCodexAppServer = "codex.app_server"
+)
+
+type codexAdapter struct{}
+
+func init() { registerReaderAdapter(codexAdapter{}) }
+
+func (codexAdapter) Vendor() string { return toolid.Codex }
+
+func (codexAdapter) Routes() []contract.Route {
+	route := func(priority int, id string, extra ...string) contract.Route {
+		return contract.Route{Owner: toolid.Codex, ID: id, Permission: consent.ScopeCodexRuntimeUsage, AdditionalPermissions: extra,
+			Priority: priority, BudgetGroup: "codex.account", FallbackOn: []string{"missing_credential", "needs_refresh", "unauthorized", "forbidden"}}
+	}
+	return []contract.Route{
+		route(1, routeCodexOAuth, consent.ScopeCodexAccountUsageSavedLogin),
+		route(2, routeCodexAppServer),
+	}
+}
+
+// Detect finds nothing by itself: the sign-in is opened and the CLI looked for only at read time, once
+// the read is admitted and due.
+func (codexAdapter) Detect(context.Context) adapterTarget { return adapterTarget{} }
+func (codexAdapter) DiagnosticRoute() string              { return "app-server" }
+
+// Read is nil: Codex keeps its own snapshot, lock and budget (CollectAccount), not the native cache.
+func (codexAdapter) Read() *nativeReader { return nil }
+
+func (codexAdapter) CollectAccount(ctx context.Context, p Paths, now time.Time) error {
+	home, _ := os.UserHomeDir()
+	return refreshCodexAccount(ctx, p, codexDiscover(p.Cache, home), now)
+}
+
+// SelectedRoute names the route a read opens first under the caller's consent. Nothing is opened.
+func (codexAdapter) SelectedRoute(p Paths) string {
+	admission := admissionFor(p)
+	return codexFirstRoute(admission.State(), admission.Mode())
+}
+
+// codexFirstRoute is the first declared route whose own grants all stand, "" when none does.
+func codexFirstRoute(state consent.State, mode string) string {
+	for _, route := range providers.Routes(toolid.Codex) {
+		if routePermitted(route.ID, state, mode) {
+			return route.ID
+		}
+	}
+	return ""
+}
+
+// ParseWindows reads the answer of either route, the app-server's account/rateLimits/read result or the
+// wham/usage body, with the parsers of the live read. Every pool, the balance and the reset cards stay.
+func (codexAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+	failed := codexbarEntry{Provider: toolid.Codex, Status: "error", ErrorCode: "schema_changed", Error: "schema_changed", ObservedAt: now.UTC()}
+	var r rlResponse
+	if json.Unmarshal(raw, &r) != nil {
+		return failed
+	}
+	if r.RateLimits == nil && len(r.RateLimitsByLimitID) == 0 {
+		if r.RateLimitsByLimitID = codexUsageLimits(raw, now); r.RateLimitsByLimitID == nil {
+			return failed
+		}
+	}
+	s := snapFrom(&r, now)
+	e := codexbarEntry{Provider: toolid.Codex, Status: s.Status, Plan: s.Plan, Windows: s.Windows, Balance: s.Usage, ObservedAt: s.ObservedAt}
+	if s.Credits != nil && s.Credits.Count > 0 {
+		e.Cards = creditCards(s.Credits.Count, s.Credits.Expiries)
+	}
+	return e
+}
+
 // refreshCodexAccount resolves the Codex CLI (resolve) only after the off switch, the consent
 // admission, the lock, the budget and the fence have all let the read go ahead.
 func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.Context) string, now time.Time) error {
@@ -793,7 +890,8 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	}
 	defer admission()
 	state, mode := consent.Current()
-	if !state.Allows("codex", consent.Runtime, mode) {
+	first := codexFirstRoute(state, mode)
+	if first == "" {
 		blackboxSkip(ctx, cache, "codex", "none", "consent")
 		return errors.New("Codex reader not permitted")
 	}
@@ -816,6 +914,13 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	commit := func(s *accountSnap) error {
 		s.CLI = codexCLIInfo(ctx, cache, codex)
 		s.LoginGeneration = loginGeneration
+		if s.Status == "ok" && s.SubscriptionRef != "" {
+			since := s.ObservedAt
+			if previous != nil && previous.Status == "ok" && previous.SubscriptionRef == s.SubscriptionRef && !previous.loginChanged(loginGeneration) {
+				since = previous.sessionBindingStart()
+			}
+			s.SessionBindingSince = &since
+		}
 		// macrev2-1493-6: a saved-sign-in reading belongs to its own scope, so revoking or
 		// forgetting that scope withdraws it; a runtime reading keeps the runtime scope.
 		scope := consent.ScopeCodexRuntimeUsage
@@ -848,6 +953,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 					return err
 				}
 				published = true
+				noteFirstRead(cache, toolid.Codex, firstReadCode(s.Status, s.ErrorCode)) // #3001: under the fence
 				return nil
 			})
 		}
@@ -902,12 +1008,6 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 			}
 		}
 		reconcileCodexWindows(previous, s, now, old == nil || codexCaptureAllowed(consent.Capture(), old))
-		if signedOut && s.Good != nil && (s.Good.UsageRead || s.Good.Usage != nil) {
-			kept := *s.Good
-			kept.Usage, kept.UsageRead = nil, false
-			kept.UsageRoute, kept.UsageLoginGeneration, kept.UsageSubscriptionRef, kept.UsageAdmission = "", "", "", nil
-			s.Good = &kept
-		}
 		s.Failures = nextFailures(previous, s, now)
 		wait := AccountEvery
 		if s.Status != "ok" {
@@ -947,6 +1047,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 				return err
 			}
 			published = true
+			noteFirstRead(cache, toolid.Codex, firstReadCode(s.Status, s.ErrorCode)) // #3001: under the fence
 			if bb != nil {
 				if s.Route != "" {
 					bb.Route(s.Route)
@@ -980,11 +1081,16 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 		return fmt.Errorf("another refresh is running: %w", consent.ErrReaderBusy)
 	}
 	defer unlock()
-	next, err := codexRefreshNextFor(cache, IsManualRefresh(ctx))
+	deadlines, err := codexRefreshDeadlines(paths)
 	if err != nil {
 		return err
 	}
-	if now.Before(next) {
+	if now.Before(deadlines.next(IsManualRefresh(ctx))) {
+		bb.Skip("not_due")
+		return nil
+	}
+	keepPastReading(cache, toolid.Codex)
+	if !askedByUser(ctx) && firstReadPaused(cache, toolid.Codex) && !codexSignedInAgain(cache, loginHome) {
 		bb.Skip("not_due")
 		return nil
 	}
@@ -1001,10 +1107,14 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	}
 	lease.hold()
 	ctx, sent := trackReadingDispatch(ctx)
+	// Every exit below settles the reservation here, under the account lock; readingEnd.keeps decides.
+	var end readingEnd
 	defer func() {
-		if !sent.Load() && !published && !consent.CurrentFence(state.Fence()) {
-			lease.settle(readingEnd{unsent: true})
-		}
+		end.published = published
+		end.consentChanged = !consent.CurrentFence(state.Fence())
+		end.unsent = end.consentChanged && !published && !sent.Load()
+		end.serverWait = end.serverWait || currentReaderAttempt(ctx).serverUntil.After(now)
+		lease.settle(end)
 	}()
 	if !consent.CurrentFence(state.Fence()) {
 		return errCodexLaunchRevoked
@@ -1013,7 +1123,8 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	// Review macrevb-1316-3: discovery, the app-server and a fallback each start a program, and
 	// the consent writer does not wait for the reader lock. Every start re-checks the admission
 	// (the consent store's fence) first, so nothing starts after a revocation is saved.
-	ctx = withCodexLaunchGate(ctx, func() bool { return consent.CurrentFence(state.Fence()) })
+	live := func() bool { return consent.CurrentFence(state.Fence()) }
+	ctx = withCodexLaunchGate(readers.WithLiveAdmission(ctx, live), live)
 	// b9-owner-105 (owner 2026-12-04, revising D35): Codex's saved ChatGPT sign-in is read first,
 	// as CodexBar's resolveStrategies orders it ([PAT,] OAuth, CLI); the app-server below is the
 	// fallback for a sign-in it cannot use as it is (codex_oauth.go).
@@ -1023,7 +1134,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	// macrev2-1493-1: only its own grant (codex.account_usage.saved_login, an extension of the
 	// runtime scope, never inherited from an older runtime-only allow) opens this route; the passive
 	// mode never allows a credential scope.
-	if routePermitted("codex.oauth", state, mode) {
+	if first == routeCodexOAuth {
 		octx, ocancel := context.WithTimeout(readers.WithLiveAdmission(ctx, func() bool {
 			if !consent.CurrentFence(state.Fence()) {
 				return false
@@ -1047,6 +1158,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 			if handOff.reason == "unauthorized" || handOff.reason == "expired" {
 				code, reason = "login_expired", "login_expired"
 			}
+			end.failed = true
 			return commit(&accountSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Status: "error", Error: reason, ErrorCode: code})
 		}
 		actx, cancel := context.WithTimeout(ctx, timeout)
@@ -1060,7 +1172,15 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 		}
 	}
 	bb.Route(route)
+	// What the read got, before a consent change replaces it below. A stop by that change, a cancelled
+	// read and a changed sign-in are no failure of the provider.
+	end.serverWait = err != nil && errorCode(err) == "http_429"
+	end.failed = err != nil && !errors.Is(err, errCodexLaunchRevoked) && !errors.Is(err, errCodexAccountChanged) &&
+		!errors.Is(ctx.Err(), context.Canceled)
 	if errors.Is(err, errCodexLaunchRevoked) || err != nil && codexLaunchRefused(ctx) != nil {
+		if route == "app-server" {
+			end.failed = false
+		}
 		bb.Discard("consent")
 		return errCodexLaunchRevoked
 	}
@@ -1183,6 +1303,9 @@ type rlSnapshot struct {
 	Secondary *rlWindow  `json:"secondary"`
 	PlanType  *string    `json:"planType"`
 	Credits   *rlCredits `json:"credits"`
+	// The provider's spent markers (markFullestSpent), raw: a value this reader does not know changes nothing.
+	SpendControlReached  json.RawMessage `json:"spendControlReached"`
+	RateLimitReachedType json.RawMessage `json:"rateLimitReachedType"`
 }
 
 // rlCredits is a snapshot's usage-credit wallet; the flag is camelCase on the app-server and snake_case on wham/usage.
@@ -1201,6 +1324,7 @@ type rlResponse struct {
 	withheld             bool                   // the account is hidden: no usage was asked for
 	models               []string               // model/list: model ids only; empty when unanswered
 	RateLimitResetCredit *rlResetCredits        `json:"rateLimitResetCredits"`
+	OrdinaryUsageAllowed json.RawMessage        `json:"ordinaryUsageAllowed"`
 }
 
 type rlResetCredits struct {
@@ -1265,27 +1389,24 @@ func askCodexOnce(ctx context.Context, codex string, modelsOnly bool, failedStar
 	if err != nil {
 		return nil, err
 	}
-	if err := toolcli.Start(cmd); err != nil {
+	stop, err := startRuntime(ctx, cmd, in, out)
+	if err != nil {
 		return nil, err
 	}
-	markReadingDispatched(ctx)
 	answered := false // initialize got its answer, a result or an error
-	// A descendant that inherited stdout can keep the pipe open after the launcher dies: on the
-	// deadline, stop the whole group and close the read end so the scan below returns.
-	fired := make(chan struct{})
-	stop := context.AfterFunc(ctx, func() { defer close(fired); toolcli.KillGroup(cmd); _ = out.Close() })
 	defer func() {
-		// The deadline kill finishes before Wait reaps the launcher, so it never signals a
-		// recycled process group.
-		if !stop() {
-			<-fired
-		}
+		stop()
 		_ = in.Close()
 		_ = toolcli.Finish(cmd)
 		// A process stopped by a signal, ours included, has no exit code (-1).
 		*failedStart = !answered && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() > 0
 	}()
-	send := func(v any) error { b, _ := json.Marshal(v); _, err := in.Write(append(b, '\n')); return err }
+	writer := runtimeWriter{ctx, in}
+	send := func(v any) error {
+		b, _ := json.Marshal(v)
+		_, err := writer.Write(append(b, '\n'))
+		return err
+	}
 	sc := bufio.NewScanner(out)
 	sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
 	// rpcMessage: the text of the last JSON-RPC error, held in memory only to recover a rate-limit
@@ -1342,22 +1463,26 @@ func askCodexOnce(ctx context.Context, codex string, modelsOnly bool, failedStar
 		return &rlResponse{models: askCodexModels(send, wait)}, nil
 	}
 	hidden := hiddenAccountsOf(ctx)
+	hasExclusions := hidden != nil && len(hidden.hidden()) > 0
 	identity := ""
-	if hidden != nil {
-		// With hidden accounts the account is asked for first, and a hidden one ends the read here.
+	// Establish the identity before the limits request. Hidden accounts must
+	// still be screened before any usage is requested.
+	if hasExclusions || !IdentityOff() {
 		raw, err := codexAccountRead(send, wait)
 		if err == nil {
 			identity = codexIdentity(raw)
 		}
-		// An error, or an answer that names no account: either may be the hidden one.
-		if identity == "" && hidden.knows("codex-account") {
-			if err == nil {
-				err = codeError("rpc_error", "rpc_error")
+		if hidden != nil {
+			// An error, or an answer that names no account: either may be the hidden one.
+			if identity == "" && hidden.knows("codex-account") {
+				if err == nil {
+					err = codeError("rpc_error", "rpc_error")
+				}
+				return nil, err
 			}
-			return nil, err
-		}
-		if hidden.codex(identity) {
-			return &rlResponse{identity: identity, withheld: true}, nil
+			if hidden.codex(identity) {
+				return &rlResponse{identity: identity, withheld: true}, nil
+			}
 		}
 	}
 	if err := send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read", "params": map[string]any{}}); err != nil {
@@ -1390,12 +1515,14 @@ func askCodexOnce(ctx context.Context, codex string, modelsOnly bool, failedStar
 	if IdentityOff() {
 		return &r, nil
 	}
-	// Which account the meters belong to: account/read, without refreshing the login. A failure
-	// leaves the reading without a subscription.
-	if hidden != nil {
-		r.identity = identity
-	} else if raw, err := codexAccountRead(send, wait); err == nil {
-		r.identity = codexIdentity(raw)
+	// Only bind limits to an account observed on both sides of the request.
+	if identity != "" {
+		if raw, err := codexAccountRead(send, wait); err == nil {
+			if codexIdentity(raw) != identity {
+				return nil, errCodexAccountChanged
+			}
+			r.identity = identity
+		}
 	}
 	r.models = askCodexModels(send, wait)
 	return &r, nil
@@ -1535,6 +1662,7 @@ func snapFrom(r *rlResponse, now time.Time) *accountSnap {
 		if c := x.Credits; c != nil && !s.UsageRead {
 			s.Usage, s.UsageRead = creditsFrom(c.HasCredits || c.HasSnake, c.Unlimited, c.Balance, now), true
 		}
+		first := len(s.Windows)
 		for _, w := range []*rlWindow{x.Primary, x.Secondary} {
 			if w == nil || w.UsedPercent == nil || w.WindowDurationMins == nil || *w.WindowDurationMins <= 0 {
 				continue
@@ -1545,6 +1673,10 @@ func snapFrom(r *rlResponse, now time.Time) *accountSnap {
 				win.ResetsAt = &t
 			}
 			s.Windows = append(s.Windows, win)
+		}
+		// The refusal of ordinary usage is the account's; the other two marks are the group's.
+		if markerIs(r.OrdinaryUsageAllowed, false) || markerIs(x.SpendControlReached, true) || codexReached(x.RateLimitReachedType) {
+			markFullestSpent(s.Windows[first:])
 		}
 	}
 	if c := r.RateLimitResetCredit; c != nil && c.AvailableCount != nil && *c.AvailableCount >= 0 && *c.AvailableCount < 10000 {
@@ -1569,6 +1701,50 @@ func snapFrom(r *rlResponse, now time.Time) *accountSnap {
 		}
 	}
 	return s
+}
+
+// The spent markers of Codex's two answers (#3180; claudeaccount.go has the rule they share).
+//
+// Matched (behaviour, no code): Pulse 8f56b6fc (Apache-2.0) Sources/Pulse/Providers/
+// CodexUsageService.swift parseUsageResponse, parseAppServerResponse and markingSpent. The
+// differences are recorded in routes.registry.json.
+
+// codexReached: rate_limit_reached_type names one of Codex's own RateLimitReachedType words (the
+// app-server's schema, codex-cli 0.180.0). The app-server sends the word, wham/usage may wrap it in
+// {"type": ...}.
+func codexReached(raw json.RawMessage) bool {
+	var wrapped struct {
+		Type json.RawMessage `json:"type"`
+	}
+	if json.Unmarshal(raw, &wrapped) == nil {
+		raw = wrapped.Type
+	}
+	switch markerWord(raw) {
+	case "rate_limit_reached", "workspace_owner_credits_depleted", "workspace_member_credits_depleted",
+		"workspace_owner_usage_limit_reached", "workspace_member_usage_limit_reached":
+		return true
+	}
+	return false
+}
+
+// markerIs: the marker is the boolean want; null and other shapes are neither.
+func markerIs(raw json.RawMessage, want bool) bool {
+	var b *bool
+	return json.Unmarshal(raw, &b) == nil && b != nil && *b == want
+}
+
+// markFullestSpent: Codex marks a whole group, which can hold a 5-hour and a weekly window of which
+// only one is the reason; the most used one, the first of equals, is shown as spent (Pulse).
+func markFullestSpent(ws []Window) {
+	var fullest *Window
+	for i := range ws {
+		if w := &ws[i]; w.UsedPercent != nil && (fullest == nil || *w.UsedPercent > *fullest.UsedPercent) {
+			fullest = w
+		}
+	}
+	if fullest != nil {
+		markSpent(fullest)
+	}
 }
 
 // maxCardUnix: the last second a snapshot timestamp can hold (9999-12-31T23:59:59Z).
@@ -1902,6 +2078,9 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 	if s.ObservedAt.After(a.ObservedAt) {
 		a.ObservedAt = s.ObservedAt
 	}
+	if !olderPlan && failed == nil {
+		a.ResetReadings = s.ResetReadings
+	}
 	a.Via = "codex-account"
 	a.expiredQuotaReading = a.expiredQuotaReading || (!olderPlan && expiredQuotaWindows(revisionWindows, s.ObservedAt, now, a.Pool, true))
 	a.ReportedModels = s.ReportedModels
@@ -2055,6 +2234,8 @@ func whamUsageSnapshot(body []byte, now time.Time, balanceOnly bool) *rlSnapshot
 			Unlimited  bool            `json:"unlimited"`
 			Balance    json.RawMessage `json:"balance"`
 		} `json:"credits"`
+		SpendControl json.RawMessage `json:"spend_control"`
+		ReachedType  json.RawMessage `json:"rate_limit_reached_type"`
 	}
 	if json.Unmarshal(body, &b) != nil {
 		return nil
@@ -2068,6 +2249,12 @@ func whamUsageSnapshot(body []byte, now time.Time, balanceOnly bool) *rlSnapshot
 		snap = &rlSnapshot{LimitID: &limit}
 	}
 	snap.PlanType = b.PlanType
+	// The account's spent markers sit beside rate_limit; they mark its group.
+	var spend struct {
+		Reached json.RawMessage `json:"reached"`
+	}
+	_ = json.Unmarshal(b.SpendControl, &spend) // another shape marks nothing
+	snap.SpendControlReached, snap.RateLimitReachedType = spend.Reached, b.ReachedType
 	if c := b.Credits; c != nil {
 		snap.Credits = &rlCredits{HasCredits: c.HasCredits, Unlimited: c.Unlimited, Balance: c.Balance}
 	}

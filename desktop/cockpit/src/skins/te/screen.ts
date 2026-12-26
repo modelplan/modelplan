@@ -1,17 +1,23 @@
 // SPDX-License-Identifier: MIT
 import { keepWhereScroll, updateWhereIndicator } from './where.js';
 import { teParams } from '../../../generated/te-params.js';
+import { hasConnected, hiddenState } from '../../members.js';
 import { nameHTML } from './label.js';
+import { teConsentWords } from '../../strings/te/consent.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
 import { teGlanceWords, tePayAsYouGo } from '../../strings/te/quota.js';
 import { teTourWords } from '../../strings/te/tour.js';
 import { paintDial, paintDot, paintFinish, paintKeys, paintNav, synchronizeActivityLamps } from './controls.js';
 import { fitGlance, glanceSingle, glanceVisible, paintExpand } from './glance.js';
+import { emptyState } from './overlays/empty.js';
+import { readersOffMessage } from './pages/quota.js';
+import { fitEntry } from './models-entry.js';
+import { comparisonOf, historyRead, modelUsage } from './models-entry.js';
 import { moreModelsHTML } from './overlays/comparison.js';
-import { firstRunHTML, focusedConsentHTML, historyConsentOffer, pendingTools } from './overlays/consent.js';
+import { firstRunHTML, focusedConsentHTML, historyConsentOffer, laterConsent, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
 import type { PageContext } from './page.js';
-import { PAGE_SIZE, modelKeys, quotaRows } from './quota.js';
+import { PAGE_SIZE, modelKeys, quotaRows, selectedModelID } from './quota.js';
 import { after } from './state.js';
 import type { TE } from './state.js';
 import { fitHistoryNotices } from './usage-data.js';
@@ -28,14 +34,19 @@ export function refresh(c: TE, deliveredAt: number) {
   c.tapeNow = now;
   c.rows = c.model ? quotaRows(c.model.data, now, c.managedSubscriptions) : [];
   const selected = c.rows.find(row => row.id === c.scope);
-  if (c.managedSubscriptions && c.model && !selected) {
+  const later = laterConsent(c);
+  const pending = later ? [] : pendingTools(c);
+  const focusedTool = pending.find(tool => c.scope === 'consent:' + tool.id);
+  if (c.managedSubscriptions && c.model && !selected && !focusedTool) {
     // Only a real scope change ends a held knob gesture; All staying All is not one.
     if (c.scope !== 'all') c.endKnobDrag?.();
     c.scope = 'all'; c.gap = null;
   }
   followMonth(c);
-  const pending = c.managedSubscriptions ? [] : pendingTools(c);
-  const detectionList = !c.managedSubscriptions && pending.length > 0 && c.rows.every(row => row.consent);
+  const managedWaiting = !c.engineBusy && !c.readersOffText && c.model?.data.projection.rowsSummary?.state !== 'readers_off';
+  // Hidden subscriptions are connected, so a page they leave without a column is not a first run.
+  const detectionList = (!c.managedSubscriptions || managedWaiting) && pending.length > 0 && c.rows.every(row => row.consent) &&
+    !(!c.rows.length && c.model && hiddenState(c.model.data, c.detected));
   const glanceList = c.glance && !detectionList, single = glanceList ? glanceSingle(c.rows) : undefined;
   const allQuotaTitle = single ? c.text('quotaPrefix') + c.local(single.row.name) : glanceList && c.rows.length > PAGE_SIZE ?
     teGlanceWords[c.appearance.locale].all(c.rows.length) : !c.rows.length ? tePageNames[c.appearance.locale][0] : !detectionList && c.rows.length > PAGE_SIZE ?
@@ -49,10 +60,35 @@ export function refresh(c: TE, deliveredAt: number) {
   const scopedRows = all ? c.rows : selected ? [selected] : [];
   const currentDay = sameLocalDay(new Date(now), new Date(deliveredAt));
   const previousKey = c.models.find(entry => entry.model.id === c.modelID);
-  const includeUnused = c.screenPage === 3 || previousKey?.unused === true;
-  c.chartModels = c.model ? modelKeys(c.model.data, scopedRows, c.tapeHome ?? c.range, now, all, currentDay, includeUnused, c.showAllModels) : [];
-  c.models = c.chartModels.filter(entry => !entry.unused || entry.model.id === c.modelID);
-  if (!c.models.some(entry => entry.model.id === c.modelID)) { c.modelID = c.models[0]?.model.id ?? ''; c.preview = null; }
+  const includeUnused = c.screenPage === 3 || previousKey?.unused === true || !!c.pickedModelID;
+  c.chartModels = c.model ? modelKeys(c.model.data, scopedRows, c.tapeHome ?? c.range, now, all, currentDay, includeUnused, c.showAllModels, true) : [];
+  c.models = c.chartModels.filter(entry => !entry.unused || entry.model.id === (c.pickedModelID || c.modelID));
+  // A pressed model is given up only when readings for this scope no longer list it.
+  if (c.pickedModelID && c.model && scopedRows.length && !c.models.some(entry => entry.model.id === c.pickedModelID)) c.pickedModelID = '';
+  // With nothing used in the range, the entry view lights the most recently used model, else the strongest. It fills
+  // only an unlit view, or follows the readings of a just opened Deck: a lit model stays lit across a range change, also
+  // into a range that did not use it (#2119). "Nothing used" is a reading: with no local history bound to the scope
+  // (quota only), no key lights and the chart alone marks the strongest.
+  const lit = c.modelID;
+  const entering = !c.tapeOffset && performance.now() < c.entryUntil;
+  if (c.screenPage === 3 && !c.pickedModelID) {
+    const nothingUsed = !c.chartModels.some(entry => !entry.unused && !entry.chartExcluded);
+    if (nothingUsed && (entering || !c.chartModels.some(entry => entry.model.id === c.modelID))) {
+      const usage = modelUsage(c.model?.data, scopedRows, !all, c.tapeHome ?? c.range, now);
+      const read = historyRead(c.model?.data, scopedRows);
+      const base = comparisonOf(c.chartModels, undefined, c.showAllModels, usage).base?.modelId;
+      // A capped ranking's left-out models are not put on the keys unasked.
+      const listed = c.chartModels.some(entry => entry.model.id === base && !entry.useUnknown);
+      c.modelID = base && listed && (read || usage.lastUsedAt.has(base)) ? base : '';
+      c.models = c.chartModels.filter(entry => !entry.unused || entry.model.id === c.modelID);
+    }
+  }
+  const wanted = c.pickedModelID || (entering ? '' : c.modelID);
+  if (wanted !== c.modelID || !c.models.some(entry => entry.model.id === c.modelID)) {
+    const chosen = c.model ? selectedModelID(wanted, c.models, c.model.data, scopedRows, all, now) : '';
+    if (chosen !== c.modelID) { c.modelID = chosen; c.preview = null; }
+  }
+  if (c.modelID !== lit) c.preview = null;
   const key = c.models.find(entry => entry.model.id === c.modelID);
   if (c.holdingDial && previousKey?.current !== key?.current) c.preview = null;
   if (c.preview && (c.preview === key?.base || !key?.ladder?.efforts.includes(c.preview))) c.preview = null;
@@ -63,7 +99,6 @@ export function refresh(c: TE, deliveredAt: number) {
   if (c.glance) paintExpand(c);
   paintKeys(c, selected, detectionList, visible, visiblePending);
   const showingPreview = paintDot(c, key, displayedEffort);
-  const focusedTool = pending.find(tool => c.scope === 'consent:' + tool.id);
   const firstRun = c.scope === 'all' && detectionList;
   const pageContext: PageContext = {
     model: c.model, now, appearance: c.appearance, form: c.form, range: c.range, rows: c.rows, visible, selected, models: c.models, chartModels: c.chartModels,
@@ -71,23 +106,32 @@ export function refresh(c: TE, deliveredAt: number) {
   };
   const open = !firstRun && !focusedTool;
   const openPage = c.pages.list[c.screenPage];
-  const pageView = c.screenPage !== 0 && open ? openPage.render(c, pageContext) : undefined;
+  // P2-44: without subscriptions Usage and Where have no columns to name, so they draw the Quota page's empty state.
+  const bare = !c.rows.length && (openPage.id === 'usage' || openPage.id === 'where');
+  const pageView = c.screenPage !== 0 && open && !bare ? openPage.render(c, pageContext) : undefined;
   const pageId = pageView ? openPage.id : undefined;
   const quotaView = c.pages.list[0].render(c, pageContext)!;
-  const heading = firstRun && c.appearance.teTour ? teTourWords[c.appearance.locale].firstRun : pageView ? pageView.heading! :
-    focusedTool ? tePageNames[c.appearance.locale][c.screenPage] + ' · ' + focusedTool.name :
-    selected ? c.text('quotaPrefix') + c.local(selected.row.name) : allQuotaTitle;
+  // Hidden and connected subscriptions have their own lines below ("all hidden", "no quota to show"), not this state (ADR 0002).
+  const ownLine = !!c.model && (!!hiddenState(c.model.data, c.detected) || hasConnected(c.model.data) || later);
+  const emptyQuota = !c.rows.length && !ownLine && !readersOffMessage(c) && !c.engineBusy && !c.alerts && !pageView && !firstRun && !focusedTool && !c.scope.startsWith('consent:');
+  const pageName = tePageNames[c.appearance.locale][c.screenPage];
+  const waitingHeading = c.screenPage !== 0 && (firstRun || focusedTool) ?
+    pageName + ' · ' + (focusedTool ? teConsentWords[c.appearance.locale].waitingTitle(focusedTool.name) : c.text('all')) : '';
+  // Usage and Where keep their own title over an alert, a busy reader or readers off, as over the empty state.
+  const heading = emptyQuota || bare && open ? pageName : waitingHeading || (firstRun && c.appearance.teTour ? teTourWords[c.appearance.locale].firstRun :
+    pageView ? pageView.heading! : focusedTool ? pageName + ' · ' + focusedTool.name :
+    selected ? c.text('quotaPrefix') + c.local(selected.row.name) : allQuotaTitle);
   const rowsHTML = focusedTool ? focusedConsentHTML(c) : pageView?.top ?? quotaView.top;
   const detectedHTML = firstRunHTML(c, firstRun, visiblePending);
   const showingEffortPreview = c.preview && key && !c.holdingDial;
-  let lowerHTML = c.alerts ? remindersHTML(c, reminderView, now, pending) :
+  let lowerHTML = c.alerts ? remindersHTML(c, reminderView, now, c.managedSubscriptions ? [] : pending) :
     c.more ? moreModelsHTML(c) :
     pageView && (pageView.showsFailed || !selected?.failed) && (!showingEffortPreview || pageView.overridesEffortPreview) ? pageView.lower : quotaView.lower;
   if (c.lockHint) {
     const hint = `class="te-lock-hint" role="status">${html(teHardwareWords[c.appearance.locale][c.lockHint])}`;
     const heading = /<h2\b[^>]*>[\s\S]*?<\/h2>/;
     if (lowerHTML.startsWith('<h2 class="te-compare-head">')) {
-      lowerHTML = lowerHTML.replace(heading, title => title.replace(/(?:<small>[^<]*<\/small>)?<\/h2>$/, () => `<small ${hint}</small></h2>`));
+      lowerHTML = lowerHTML.replace(heading, title => title.replace(/(?:<small[^>]*>[^<]*<\/small>)?<\/h2>$/, () => `<small ${hint}</small></h2>`));
     } else {
       const line = `<h2 ${hint}</h2>`;
       lowerHTML = heading.test(lowerHTML) ? lowerHTML.replace(heading, () => line) : line + lowerHTML;
@@ -102,14 +146,14 @@ export function refresh(c: TE, deliveredAt: number) {
   const bank = maxPage && !selected ? `${c.page + 1}/${maxPage + 1}` : '';
   const locale = c.appearance.locale;
   // Only the list of tools waiting for consent still turns pages in the Glance.
-  const pageMarker = c.glance && bank ?
+  const pageMarker = emptyQuota ? '' : c.glance && bank ?
     `<button type="button" data-role="page-index" data-act="next" aria-label="${html(c.text('next'))} · ${bank}">${bank} <span aria-hidden="true">›</span></button>` :
     bank ? `<small data-role="page-index">${bank}</small>` : '';
   // A page that offers history permission leaves its upper half empty: the quota may well have been read.
   const offersHistory = !!pageView && !!historyConsentOffer(c, selected?.row.id);
   const topHTML = `<header class="te-screen-title">${nameHTML(heading, 'b')}${(pageView ? pageView.header : quotaView.header)?.(pageMarker) ?? pageMarker}</header>
       ${pageView?.labels ?? quotaView.labels}
-      ${detectedHTML || rowsHTML || (c.rows.length && !offersHistory ? `<p>${c.text('noReadings')}</p>` : '')}`;
+      ${emptyQuota ? emptyState(c) : detectedHTML || rowsHTML || (c.rows.length && !offersHistory && !focusedTool ? `<p>${c.text('noReadings')}</p>` : '')}`;
   // Which button of the screen holds the focus: what it does and for what, and its place among any that do the same.
   const buttonKey = ({ dataset }: HTMLButtonElement) =>
     JSON.stringify([dataset.role, dataset.act, dataset.member, dataset.window, dataset.gapRow, dataset.gapWindow]);
@@ -168,7 +212,7 @@ export function refresh(c: TE, deliveredAt: number) {
     }
     for (const mark of c.lower.querySelectorAll<HTMLElement>('[data-now-left]')) mark.style.setProperty('--te-baseline-position', mark.dataset.nowLeft + 'px');
     for (const column of c.lower.querySelectorAll<HTMLElement>('[data-role=te-usage-bar]')) {
-      column.style.setProperty('--te-bar-height', column.dataset.height! + 'px');
+      column.parentElement!.style.setProperty('--te-bar-height', column.dataset.height! + 'px');
     }
     c.lower.dataset.html = shownLower;
     fitQuotaConclusion(c);
@@ -196,6 +240,7 @@ export function refresh(c: TE, deliveredAt: number) {
 
 export function fitQuotaConclusion(c: TE) {
   if (c.glance) { fitGlance(c); return; }
+  if (c.screenPage === 3) fitEntry(c.lower);
   const heading = c.lower.querySelector<HTMLElement>('.te-quota-conclusion');
   if (!heading) return;
   const navigation = c.lower.querySelector<HTMLElement>('.te-tape-event-controls');
@@ -210,11 +255,16 @@ export function fitQuotaConclusion(c: TE) {
   if (more) more.style.display = 'none';
   const previewWord = heading.querySelector<HTMLElement>('[data-role=tape-preview-word]');
   if (previewWord) previewWord.hidden = false;
+  // #3192: what a forecast assumes opens its line and goes with the window name when the line overflows.
+  const pace = heading.querySelector<HTMLElement>('[data-role=pace-lead]');
+  if (pace) pace.hidden = false;
   if (detail) {
     const cut = () => heading.scrollWidth > heading.clientWidth || !!name && name.scrollWidth > name.clientWidth;
     detail.textContent = detail.title;
     if (cut()) {
+      if (pace) pace.hidden = true;
       detail.textContent = detail.dataset.compact!;
+      if (detail.dataset.tight && cut()) detail.textContent = detail.dataset.tight;
       // #2919: beside the plate and the arrows the subscription's name keeps its room: "(page 2)" goes first, then "reset".
       // The plate and "Back to now" already say this is a preview, so the word "Preview" goes last.
       if (previewWord && detail.hasAttribute('data-announced')) {
@@ -228,7 +278,11 @@ export function fitQuotaConclusion(c: TE) {
   if (name && excess > 0) name.style.maxWidth = `${Math.max(0, name.offsetWidth - excess - 1)}px`;
   if (!more) return;
   more.style.display = '';
-  if (!more.querySelector('.te-tape-note')) return;
+  if (!more.querySelector('.te-tape-note')) {
+    // Design review #2785: a notice's detail is drawn whole or left out with its " · "; the hover title keeps it.
+    if (more.scrollWidth > more.clientWidth) more.style.display = 'none';
+    return;
+  }
   // A block line is cut at its end: without room left after the whole fact, that cut would reach the verb or the time.
   const fact = document.createRange();
   fact.setStart(heading, 0);

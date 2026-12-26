@@ -31,13 +31,15 @@ async function open(page, scenario, theme, locale, edit, form = 'deck') {
 
 test.use({ timezoneId: 'UTC' });
 
-test('Q-10 selected failure hides retained quota while All keeps it', async ({ page }) => {
+test('Q-10, #2990: a selected failure keeps the last valid numbers in grey, as All does', async ({ page }) => {
   await open(page, 'read-failed', 'day', 'zh-CN');
   const claude = page.locator('.te-quota-home-row').filter({ hasText: 'Claude Code' });
   await expect(claude.locator(role('reading-number'))).toHaveCount(2);
   await page.keyboard.press('2');
   await expect(page.locator('.te-lower')).toContainText('没有读取权限');
-  await expect(page.locator('.te-top').locator(role('reading-number'))).toHaveCount(0);
+  await expect(page.locator('.te-lower')).toContainText('灰色数字是上次读到的');
+  await expect(page.locator('.te-top .te-home-single.stale').locator(role('reading-number'))).toHaveCount(2);
+  await expect(page.locator('.te-top [data-reading-value]')).toHaveCount(0);
 });
 
 test('Q-16 Enter opens the detected subscription disclosure', async ({ page }) => {
@@ -46,12 +48,16 @@ test('Q-16 Enter opens the detected subscription disclosure', async ({ page }) =
     id, name, detected: true, quotaSources: ['runtime'], quotaLocations: ['saved-login'],
   })) });
   await page.keyboard.press('Enter');
+  await expect(page.locator('[data-role=consent-title]')).toContainText('Codex');
   const actions = await page.evaluate(() => window.sent.filter(item => item.action).map(item => [item.action, item.key]));
-  expect(actions).toContainEqual(['openSettingsRow', 'codex']);
-  expect(actions.map(([action]) => action)).not.toContain('deckConsent');
+  expect(actions).toEqual([]);
+  await page.keyboard.press('Escape');
   await receive('seen', { ids: [] });
   await page.evaluate(() => { window.sent = []; });
   await page.keyboard.press('Enter');
+  await expect(page.locator('[data-role=consent-title]')).toContainText('Codex');
+  expect(await page.evaluate(() => window.sent.filter(item => item.action))).toEqual([]);
+  await page.getByRole('button', { name: '去设置里允许', exact: true }).click();
   expect(await page.evaluate(() => window.sent.filter(item => item.action).map(item => [item.action, item.key])))
     .toEqual([['openSettingsRow', 'codex']]);
 });
@@ -92,7 +98,7 @@ for (const [from, to] of [['en', 'zh-CN'], ['zh-CN', 'en']]) {
 
   test(`CKP-10 a reset mark note follows the language from ${from} to ${to}`, async ({ page }) => {
     // The sentence is the lane label, the word for a reset and the word for where it came from.
-    const words = { en: 'Codex · Reset · publication', 'zh-CN': 'Codex · 重置 · 公告汇编' };
+    const words = { en: 'Codex · Reset · publication', 'zh-CN': 'Codex · 重置 · 公告汇总' };
     const at = new Date(now + 3_600_000).toISOString();
     const { receive, settings } = await open(page, 'normal', 'day', from, data => ({ ...data, details: { ...data.details,
       resetEvents: [{ version: 1, id: 'note-language', rowId: 'codex', provider: 'openai', status: 'announced', kind: 'direct_reset',
@@ -146,12 +152,14 @@ test('S-08 failed subscriptions can be hidden and restored', async ({ page }) =>
   const show = tool => page.evaluate(snapshot => window.modelPlanTEPanel.receive(snapshot),
     { ...settings, subscriptionTools: [tool] });
   expect(await show(cursor)).toBe(true);
-  await page.locator('.te-sub-manage-row button').first().click();
+  const row = page.locator('[data-sub-row="cursor"]');
+  await row.locator('.te-sub-summary').click();
   await page.getByRole('button', { name: '隐藏', exact: true }).click();
   expect(await page.evaluate(() => window.sent)).toContainEqual({ action: 'manage', key: 'cursor', value: 'dismiss' });
   expect(await show({ ...cursor, dismissed: true, actions: ['restore'] })).toBe(true);
-  await page.getByText('已隐藏的订阅').click();
-  await page.getByRole('button', { name: '恢复', exact: true }).click();
+  await expect(row).toHaveAttribute('data-hidden', 'true');
+  await expect(row).toContainText('已隐藏 · 已停止读取');
+  await row.getByRole('button', { name: '显示 Cursor' }).click();
   expect(await page.evaluate(() => window.sent)).toContainEqual({ action: 'manage', key: 'cursor', value: 'restore' });
 });
 
@@ -165,12 +173,39 @@ test('Q-01 Q-04 Q-05 plan quota stays visible beside an exhausted specialty', as
     await expect(five.locator('.te-warning')).toHaveCount(scenario === 'warning' ? 1 : 0);
     if (scenario === 'unknown-reset') {
       await expect(five).toContainText('时间未知');
-      await expect(five).not.toContainText('恢复');
+      await expect(five).not.toContainText(/恢复(?!时间)/);
       await expect(five.locator('.needle')).toHaveCount(0);
     }
   }
   await page.keyboard.press('1');
   await expect(page.locator(role('quota-home-window-scroll'))).toContainText('专项型号');
+});
+
+// #3113: the picture of the plan's daily window kept in its column, with the model's daily window under Usage.
+test('#3113 Quota All keeps the daily plan window beside the model window under Usage', async ({ page }, testInfo) => {
+  await open(page, 'normal', 'day', 'en', data => {
+    const account = data.projection.rows[0].accounts[0];
+    const [five, week, extra] = account.windows;
+    const daily = { role: 'daily', durationSeconds: 86_400, resetsAt: new Date(now + 9 * 3_600_000).toISOString() };
+    account.windows = [{ ...five, ...daily, id: 'daily', label: { en: 'Daily', zh: '每日' }, remainingPercent: 80 }, week,
+      { ...extra, ...daily, id: 'model-daily', label: { en: 'Pro daily', zh: 'Pro 每日' }, remainingPercent: 10 }];
+    return data;
+  });
+  await expect(page.locator('.te-quota-home-labels small')).toHaveText(['5h', 'Week', 'Usage · Today']);
+  const row = page.locator('.te-quota-home-row').filter({ hasText: 'Codex' });
+  for (const [cell, id, number, title] of [
+    [row.locator('.te-home-quota-cell').nth(0), 'daily', '80%', 'Daily'],
+    [row.locator('.te-home-quota-cell').nth(1), 'week', '79%', ''],
+    [row.locator('.te-home-usage-value'), 'model-daily', '10%', 'Pro daily'],
+  ]) {
+    await expect(cell.locator('[data-reading$=":' + id + '"]')).toBeVisible();
+    await expect(cell.locator(role('reading-number'))).toHaveText(number);
+    await expect(cell.locator('small')).toContainText(title);
+    // The title is whole, not cut with an ellipsis.
+    expect(await cell.locator('small, small *').evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth))).toBe(true);
+  }
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({ path: testInfo.outputPath('te-quota-all-daily-slot.png') });
 });
 
 test('Q-25 retained numbers acquire the stale hint at ten minutes', async ({ page }) => {

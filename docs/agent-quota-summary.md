@@ -1,6 +1,6 @@
 # Agent-facing quota summaries
 
-`modelplan agent-quota --json` prints the app engine's quota rows for a coding agent. **The summary is shared with the coding agent that runs the command.** The Codex plugin and the Skill read it. The shipped CLI pin requires a subsequent release containing `agent-quota` before published plugin installations can use this command.
+`modelplan agent-quota --json` prints the app engine's quota rows for a coding agent. **The summary is shared with the coding agent that runs the command.** The Codex plugin and the Skill read it. The CLI pinned by both plugins and the Skill includes this command. Both readers prefer the pinned executable when available.
 
 ## How the plugin and Skill read quota before this
 

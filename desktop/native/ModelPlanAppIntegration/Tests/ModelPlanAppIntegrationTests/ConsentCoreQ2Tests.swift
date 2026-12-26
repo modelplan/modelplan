@@ -147,7 +147,7 @@ import ModelPlanCore
         var chinese = SettingsPreferences(); chinese.language = .chinese // the oracle below is Chinese; the default is English
         let rows = try SettingsCatalogue.rows(preferences: chinese, context: context, paneID: "about")
         let status = try XCTUnwrap(rows.first { $0.key == .cliStatus })
-        if case .text(let copy) = status.value { XCTAssertTrue(copy.contains("核验")); XCTAssertNotEqual(copy, "unavailable") }
+        if case .text(let copy) = status.value { XCTAssertEqual(copy, "没找到可用的命令行工具"); XCTAssertNotEqual(copy, "unavailable") }
         else { XCTFail("Expected human status") }
         let diagnostics = try SettingsCatalogue.rows(preferences: chinese, context: context, paneID: "diagnostics")
         let help = try XCTUnwrap(diagnostics.first { $0.key == .consentHelp })

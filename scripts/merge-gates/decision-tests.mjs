@@ -13,14 +13,21 @@
 // Pair equal titles one copy at a time, first within each file, then across files. Ignore declarations in line comments and
 //   added ones in block comments.
 // Rule 1: each unpaired removal (including in a deleted file) fails, unless the
-//   body says `Supersedes: D<n> by D<m>` for that D<n>. Rule 2: `Decisions: D<n>[, D<n> ...]` needs, for each D<n> not marked
-//   `(no-build)`, an unpaired added title naming it in some test file; `Decisions: none` or no line = nothing claimed.
+//   body says `Supersedes: D<n> by D<m>` or `Supersedes: D<n> by #<issue>` for that D<n>. Rule 2: `Decisions: D<n>[, D<n> ...]`
+//   needs, for each D<n> not marked `(no-build)`, an unpaired added title naming it in some test file; `Decisions: none` or no line = nothing claimed.
+// #3355: a decision recorded in an issue has no number; `Supersedes:` names it `#<issue>`. That issue must be one the PR
+//   closes or is part of (any of them when it names several), or one whose comment address
+//   (https://github.com/<repo>/issues/<issue>#issuecomment-<id>) is in the body.
 // NOT detected: changed assertions or bodies under an unchanged title; a test file with no patch (binary, too large, or
 //   renamed without edits); a title that builds the ID at run time; tests in files this module does not treat as test files;
 //   a test whose title was split over several lines. Rule 2 with no patch cannot be proven and fails closed.
 // A decision number is matched whole: D49 never matches D493.
+// In modelplan-gates "too large" does not hide a test: evaluate.mjs reads a patch that GitHub left out from the commits (#3389).
+
+import { ownIssues, visible } from "../approved-target.mjs";
 
 export const DECISION_TESTS_RULE = "D493";
+const REPO = "modelplan/modelplan";
 
 const TEST_FILE = /(^|\/)(Tests?|tests?)\/|_test\.go$|\.(test|spec)\.[cm]?[jt]sx?$|Tests?\.swift$/;
 const JS_TEST = /\b(?:test|it|describe)(?:\.(?:skip|only|todo|concurrent|serial|fixme))?\s*\(\s*(["'`])((?:(?!\1)[^\\]|\\.)*)\1/;
@@ -110,14 +117,20 @@ export function testLineChanges(files) {
   return { removed: unpaired(removed, added), added: unpaired(added, removed) };
 }
 
-const SUPERSEDES = /^\s*\**Supersedes:?\**:?\s*(D\d+)\s+by\s+(D\d+)\s*$/i;
-export function parseSupersedes(body) {
-  const out = new Set();
-  for (const l of String(body ?? "").split("\n")) {
-    const m = SUPERSEDES.exec(l.replace(/\r$/, ""));
-    if (m && m[1].toUpperCase() !== m[2].toUpperCase()) out.add(m[1].toUpperCase());
-  }
-  return out;
+// (n) => may the body name issue n as the holder of a decision: an issue the PR closes or is part of, or one with the address
+// of a comment on it in the text GitHub shows.
+export function decisionIssue(body, repo = REPO) {
+  const own = new Set(ownIssues(body, repo)), shown = visible(body);
+  const at = repo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return (n) => own.has(n) || new RegExp(`https://github\\.com/${at}/issues/${n}#issuecomment-\\d+`).test(shown);
+}
+
+const SUPERSEDES = /^\s*\**Supersedes:?\**:?\s*(D\d+)\s+by\s+(D\d+|#\d+)\s*$/i;
+const supersedesLines = (body) => String(body ?? "").split("\n").map((l) => SUPERSEDES.exec(l.replace(/\r$/, ""))).filter(Boolean)
+  .map((m) => ({ old: m[1].toUpperCase(), by: m[2].toUpperCase() }));
+export function parseSupersedes(body, repo = REPO) {
+  const holds = decisionIssue(body, repo);
+  return new Set(supersedesLines(body).filter(({ old, by }) => (by[0] === "#" ? holds(Number(by.slice(1))) : old !== by)).map(({ old }) => old));
 }
 
 const DECISIONS_LINE = /^\s*\**Decisions(?::\**|\**:)\s*(.*)$/i;
@@ -132,16 +145,21 @@ export function parseDecisions(body) {
   return { claimed: [...claimed], noBuild: [...noBuild] };
 }
 
-const short = (s) => (s.length > 48 ? s.slice(0, 47) + "…" : s);
+const short = (s, max) => (s.length > max ? s.slice(0, max - 1) + "…" : s);
 
 // null, or why the PR falls short (offending test and decision first, so the 140-character description keeps them).
 export function decisionTestProblem(pr, files) {
   const { removed, added } = testLineChanges(files);
-  const superseded = parseSupersedes(pr.body);
+  const superseded = parseSupersedes(pr.body, pr.base?.repo?.full_name ?? REPO);
   const gone = removed.filter((r) => !superseded.has(r.id));
   if (gone.length) {
     const r = gone[0];
-    return `${DECISION_TESTS_RULE}: ${r.id} test removed/retitled: ${short(r.line)} in ${r.path.split("/").pop()}${gone.length > 1 ? ` +${gone.length - 1}` : ""}; add Supersedes: ${r.id} by D<m>`;
+    const unbacked = supersedesLines(pr.body).find((l) => l.old === r.id && l.by[0] === "#");
+    const hint = unbacked ? `${unbacked.by} needs Closes/Part of or comment address` : `add Supersedes: ${r.id} by D<m>|#<issue>`;
+    const head = `${DECISION_TESTS_RULE}: ${r.id} test removed/retitled: `;
+    const tail = ` in ${r.path.split("/").pop()}${gone.length > 1 ? ` +${gone.length - 1}` : ""}; ${hint}`;
+    // A status is cut at 140 characters (139 and an ellipsis): the test's words give way, so that the hint stays whole.
+    return head + short(r.line, Math.max(16, Math.min(48, 139 - head.length - tail.length))) + tail;
   }
   const { claimed } = parseDecisions(pr.body);
   const have = new Set(added.map((a) => a.id));

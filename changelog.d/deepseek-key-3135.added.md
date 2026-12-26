@@ -1,0 +1,1 @@
+You can now paste a DeepSeek API key in Settings, the same way as the GLM key, so the DeepSeek balance also shows in an app opened from the Finder; a saved key is used before `DEEPSEEK_API_KEY`, and Forget removes the balance it read.

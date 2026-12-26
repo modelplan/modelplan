@@ -17,7 +17,7 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
 
     func testAllPartsFineSaysNothingExtra() {
         let s = status("codex", scopes: ["codex.runtime_usage", "codex.local_history", "codex.sessions"], age: 180, extra: [.session: .init(state: .fresh)])
-        XCTAssertEqual(words(s), ["3m 前", "已同步", "已同步"])
+        XCTAssertEqual(words(s), ["3 分钟前", "已同步", "已同步"])
         XCTAssertEqual(s.cells.map(\.mark), [.filled, .filled, .filled])
         XCTAssertNil(s.line, "silence means fine (D522)")
         XCTAssertNil(s.fix)
@@ -63,7 +63,7 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
         let s = status("kiro", scopes: ["kiro.runtime_usage"], code: "schema_changed")
         XCTAssertEqual(words(s), ["读不到", "不提供", "不提供"])
         XCTAssertEqual(s.cells.map(\.mark), [.hollow, .none, .none])
-        XCTAssertEqual(s.line?.chinese, "额度读不到 · 返回格式无法解析")
+        XCTAssertEqual(s.line?.chinese, "额度读不到 · 返回的数据看不懂")
         XCTAssertEqual(s.fix?.action, SubscriptionCapabilities.checkUpdate)
         XCTAssertEqual(s.fix?.target, .checkUpdate, "a retry cannot fix a changed format")
         XCTAssertEqual(s.diagnosis, "kiro · schema_changed")
@@ -79,9 +79,12 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
         XCTAssertEqual(s.cells[0].word.chinese, "读数过期")
         XCTAssertNil(s.fix, "nothing to press: it reads once the app is open")
         XCTAssertEqual(s.line?.chinese.hasSuffix("打开后会自动读取"), true)
-        let running = status("antigravity", scopes: [], code: "runtime_missing")
-        XCTAssertNil(running.fix)
-        XCTAssertEqual(running.line?.chinese, "额度读不到 · 打开后会自动读取")
+        let closed = status("antigravity", scopes: [], code: "runtime_missing")
+        XCTAssertNil(closed.fix)
+        XCTAssertEqual(closed.line, SettingsText("Open Antigravity to read the quota", "打开 Antigravity 后读取额度"))
+        XCTAssertFalse(closed.hasProblem, "D943: a tool that is not open is no error")
+        XCTAssertFalse(closed.cells.contains(where: \.isProblem))
+        XCTAssertTrue(status("codex", scopes: [], code: "runtime_missing").hasProblem)
     }
 
     func testReaderFactsForHistoryAndSessionsOverrideTheToolLevelState() {
@@ -177,7 +180,7 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
         let row = model.added[0]
         XCTAssertEqual(row.capability?.cells.count, 3)
         XCTAssertEqual(row.withCapabilityFix.fix?.target, .retry)
-        XCTAssertEqual(row.withCapabilityFix.fix?.action.chinese, "重试额度")
+        XCTAssertEqual(row.withCapabilityFix.fix?.action.chinese, "重新读取额度")
     }
 
     /// Main train red after #1462: an old reading whose cause only the row table knows (http_401) kept no cause in its line.
@@ -189,6 +192,30 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
         let line = model.added[0].capability?.line?.english ?? ""
         XCTAssertTrue(line.hasPrefix("Quota: reading is old"), line)
         XCTAssertTrue(line.contains("The sign-in was rejected"), line)
+    }
+
+    /// #2991: with the permission granted, only the engine's state says what the reader found; "Synced" needs a counted source.
+    func testLocalUsageStateNamesReadEmptyUncountedAndNotOffered() {
+        let expected: [(String, String, String, CapabilityMark)] = [
+            ("empty", "No record", "没有记录", .filled), ("not_detected", "No record", "没有记录", .filled),
+            ("not_counted", "Not counted", "未计入", .filled), ("not_offered", "Not provided", "不提供", .none),
+            ("partial", "Incomplete", "不完整", .half), ("stale", "Waiting", "等待读取", .hollow),
+            ("off", "Off", "已关闭", .hollow), ("privacy_blocked", "Off", "已关闭", .hollow), ("denied", "Can't read", "读不到", .hollow), ("not_supported_yet", "Can't read", "读不到", .hollow),
+        ]
+        for (state, english, chinese, mark) in expected {
+            let s = status("grok", scopes: ["grok.account_usage.saved_login", "grok.local_history"], extra: [.history: .init(localUsage: state)])
+            XCTAssertEqual(s.cells[1].word, SettingsText(english, chinese), state)
+            XCTAssertEqual(s.cells[1].mark, mark, state)
+            XCTAssertEqual(s.cells[0].word.chinese, "已同步", "quota is its own part")
+            XCTAssertNil(s.line, state)
+            XCTAssertEqual(s.cells[1].detail, state == "empty" ? SettingsText("No local records in the last 30 days", "近 30 天本机没有记录") : nil, state)
+        }
+        // The engine sends no state for a tool of the history ledgers: its cell still follows the permission alone.
+        XCTAssertEqual(status("codex", scopes: ["codex.local_history"]).cells[1].word, SettingsText("Synced", "已同步"))
+        let off = SubscriptionCapabilities.status(tool: "kiro", toolName: toolLabel, scopes: ["kiro.runtime_usage"], consent: .allowed,
+                                                  quotaCode: nil, quotaStale: false, quotaWaiting: false, quotaOff: true, existingFix: nil,
+                                                  extra: [.history: .init(localUsage: "not_offered")])
+        XCTAssertEqual(off.cells[1].word.chinese, "不提供", "a part without a reader is not off")
     }
 
     func testCalmRowKeepsItsOwnFixAndNoSecondLine() {

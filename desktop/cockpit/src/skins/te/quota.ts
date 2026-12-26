@@ -3,13 +3,14 @@ import { displayEffort, observedModelName } from '../../../shared/runtime/model-
 import type { WireAccount, WireCockpitData, WireCockpitEffortLadder, WireCockpitPublicationModel, WireCockpitUsageScopedModel,
   WireQuotaDisplay, WireRow, WireWindow } from '../../../generated/wire.js';
 import { teMonth } from '../../strings/te/quota.js';
-import { cockpitMembers, hidesExactly, memberOrder, unavailableZCodeMember } from '../../members.js';
+import { cockpitMembers, hidesExactly, isHiddenTool, memberOrder, unavailableMember } from '../../members.js';
+import { historyRunningUntil } from '../../session-activity.js';
 import { beforeDisplayDeadline, forecastPace, runOutMinutes, scopedWindow, withoutExpiredCredits } from '../../prototype-data-adapter.js';
 import { memberModelList } from '../../plan-models.js';
 import { providerCatalogue } from '../../../generated/providers.js';
 import type { CockpitRange } from '../../range.js';
 import { accountWorkingUntil } from '../../session-activity.js';
-import { subscriptionUsageModelRows, usageSourceBindings } from './usage-data.js';
+import { localCountWindows, subscriptionUsageModelRows, usageSourceBindings } from './usage-data.js';
 
 export const PAGE_SIZE = 4;
 /** How long an activity record counts as running. The age of a quota reading is Go's (quotaDisplay), never compared here. */
@@ -78,7 +79,7 @@ export function quotaDisplay(row: WireRow, account: WireAccount | undefined, now
   };
 }
 
-const isShort = ({ role, durationSeconds }: WireWindow) => role === 'session' || role === 'daily' ||
+export const isShort = ({ role, durationSeconds }: WireWindow) => role === 'session' || role === 'daily' ||
   (role === 'other' && typeof durationSeconds === 'number' && durationSeconds <= 86_400);
 
 /** Go's order of windows (quota_display.go): a limit before an overage, then the one that stops the user first, then the
@@ -114,7 +115,8 @@ function planDisplay(display: WireQuotaDisplay, windows: readonly QuotaWindow[])
   if (!count.length) return cells === display.cells ? display : { ...display, cells, tightestWindowId };
   // A count alone says nothing about the plan: neither available nor used up.
   if (!plan.length) return { ...display, cells, tightestWindowId, limitingWindowId: undefined, available: false, readingUsable: false,
-    state: ['used_up', 'runs_out'].includes(display.state) ? 'normal' : display.state, availabilityNotice: undefined };
+    state: ['used_up', 'runs_out'].includes(display.state) ? 'normal' : display.state, availabilityNotice: undefined,
+    headline: isCount(display.headline?.windowId) ? undefined : display.headline };
   const limit = plan.find(window => !window.full);
   const limitingWindowId = isCount(display.limitingWindowId) ? limit?.wire.id : display.limitingWindowId;
   const available = display.available || display.readingUsable && plan.every(window => window.full || window.remaining! > 0);
@@ -124,16 +126,23 @@ function planDisplay(display: WireQuotaDisplay, windows: readonly QuotaWindow[])
     availabilityNotice: available && !display.available ? undefined : display.availabilityNotice };
 }
 
+/** The account's last read failed. The wire also carries the code "ok" for a read that did not. */
+export const lastReadFailed = (account: WireAccount | undefined): boolean => (account?.lastFailure?.code ?? 'ok') !== 'ok';
+
 export function quotaRows(data: WireCockpitData, now: number, managedSubscriptions = false): QuotaRow[] {
-  const rows = cockpitMembers(data).map(({ key, row, account }) => quotaRow(data, key, row, account, now));
+  // D943: once a kept reading runs out after a failed read there is no number to show, so the place goes with it.
+  const rows = cockpitMembers(data).map(({ key, row, account }) => quotaRow(data, key, row, account, now))
+    .filter(({ row, account, display }) => !(display.state === 'none' && account?.quotaDisplay?.length &&
+      (lastReadFailed(account) || ['failed', 'needs_action', 'needs_keychain'].includes(row.state))));
   // The host's widget catalogue is the membership boundary. Pending tools belong in Subscriptions.
   if (managedSubscriptions) return rows.filter(({ row, account, consent, failed }) => {
+    if (account !== undefined && unavailableMember(account)) return true;
     if (consent || row.state === 'unsupported') return false;
     const hasReading = account?.valueState === 'current' || account?.valueState === 'retained';
     if (row.state === 'off') return row.reason.code === 'ok' && hasReading;
-    return !failed || hasReading || (account !== undefined && unavailableZCodeMember(row, account));
+    return !failed || hasReading;
   });
-  const consentRows = data.projection.rows.filter(row => quotaDisplay(row, undefined, now).state === 'consent' && !rows.some(member => member.row === row));
+  const consentRows = data.projection.rows.filter(row => !isHiddenTool(row.id) && quotaDisplay(row, undefined, now).state === 'consent' && !rows.some(member => member.row === row));
   const order = memberOrder();
   const positions = new Map(data.projection.rows.map((row, index) => [row.id, index]));
   const rank = (row: QuotaRow) => {
@@ -184,6 +193,9 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
 export const lapsesAt = (window: QuotaWindow): number =>
   window.wire.role === 'other' && window.wire.expiresAt && !window.wire.resetsAt ? time(window.wire.expiresAt) : Infinity;
 
+/** #3206: the engine's headline when one subscription is in view and it has no plan window to speak of. Go picks the
+ *  quota and writes the words. */
+export const headlineOf = (scope: readonly QuotaRow[]) => scope.length === 1 ? scope[0]!.display.headline : undefined;
 /** A quota of the whole plan: not one of a model or a pool, and not ZCode's MCP call count. */
 export const planWide = (window: QuotaWindow): boolean => !scopedWindow(window.wire) && !mcpCount(window.wire);
 
@@ -226,11 +238,6 @@ export const quotaCells = (row: QuotaRow) => ({
 export const columnRead = (rows: readonly QuotaRow[], index: number, cells = displayCells) => rows.some(row =>
   !row.consent && row.account?.kind !== 'api' && (cells(row)[index]?.remaining ?? null) !== null);
 
-/** An all-failed conclusion can refer to grey readings only if one is still displayed. */
-export function hasRetainedQuota(rows: readonly QuotaRow[]): boolean {
-  return rows.some(row => row.account?.valueState === 'retained' && row.windows.some(window => window.remaining !== null));
-}
-
 /** A reading that still carries conclusions: not waiting, failed or old, and not a kept one. */
 export const readingCurrent = (row: QuotaRow): boolean =>
   !row.consent && !row.failed && !row.stale && row.account?.valueState === 'current';
@@ -252,7 +259,56 @@ export interface ModelKey {
   ladder?: WireCockpitEffortLadder;
   unused?: boolean;
   chartExcluded?: boolean;
+  /** No subscription in scope offers it: listed only because "show all models" is on. */
+  extra?: boolean;
+  /** Left out by a capped ranking, so it may have been used: compared as `unused`, but never said to be. */
+  useUnknown?: boolean;
   unlisted?: boolean;
+}
+
+/** Keep the current selection while it is listed; otherwise prefer live activity, then the most recent use. */
+export function selectedModelID(previous: string, keys: readonly ModelKey[], data: WireCockpitData,
+  rows: readonly QuotaRow[], all: boolean, now: number): string {
+  if (keys.some(key => key.model.id === previous)) return previous;
+  const listed = new Set(keys.map(key => key.model.id));
+  const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
+  const refs = new Set(rows.filter(row => !row.consent && row.account?.subscriptionRef === row.id && verified.has(row.id)).map(row => row.id));
+  const belongs = (ref: string | null) => ref === null ? all : refs.has(ref);
+  let latest = '', latestAt = -Infinity, running = '', runningAt = -Infinity;
+  const observe = (model: string | null, display: string | undefined, timestamp: string, live = false) => {
+    const name = observedModelName(null, display);
+    const id = model === 'unknown' || !model ? name.kind === 'unlisted' ? 'unlisted:' + name.name : '' : model;
+    const at = Date.parse(timestamp);
+    if (!listed.has(id) || !Number.isFinite(at) || at > now) return;
+    if (at > latestAt) { latest = id; latestAt = at; }
+    if (live && at > runningAt) { running = id; runningAt = at; }
+  };
+  for (const session of data.details?.sessions ?? []) {
+    if (belongs(session.subscriptionRef)) observe(session.model, session.modelDisplay, session.lastObservedAt, session.state === 'running');
+  }
+  for (const session of data.details?.recentSessions ?? []) {
+    if (belongs(session.subscriptionRef) && !session.modelApprox) observe(session.model, session.modelDisplay, session.lastObservedAt);
+  }
+  const usage = data.history?.coverage === 'local-history' && data.history.usage?.measure === 'total-tokens' ? data.history.usage : undefined;
+  const history = usage?.recent30d;
+  // As on Where (#2977): a detail row for this session and subscription decides; without one the history flag runs.
+  const detailed = new Map((data.details?.sessions ?? []).map(session => [session.sessionRef, session.subscriptionRef]));
+  for (const session of [usage?.today, usage?.recent7d, history].flatMap(window => window?.sessions ?? [])) {
+    if (belongs(session.subscriptionRef) && !session.modelApprox) observe(session.model, session.modelDisplay, session.lastObservedAt,
+      detailed.get(session.sessionRef) !== session.subscriptionRef && historyRunningUntil(session, now) !== null);
+  }
+  for (const scope of history?.subscriptionProjects ?? []) {
+    if (refs.has(scope.subscriptionRef)) for (const model of scope.models ?? []) observe(model.model, model.modelDisplay, model.lastObservedAt);
+  }
+  if (all) for (const model of history?.unboundModels ?? []) observe(model.model, model.modelDisplay, model.lastObservedAt);
+  // As in modelKeys, Go's "all" scope counts only when it left out exactly the subscriptions hidden here.
+  const scope = all && hidesExactly(data, data.details?.effortComparisons?.hiddenSubscriptions ?? []) ? 'all' :
+    !all && refs.size === 1 ? rows[0]?.id : undefined;
+  const ranked = data.details?.effortComparisons?.recent30d.find(entry => entry.scope === scope);
+  for (const model of [...ranked?.models ?? [], ...ranked?.liveModels ?? []]) {
+    if (model.current) observe(model.model, model.modelDisplay, model.current.observedAt);
+  }
+  return running || latest || keys[0]?.model.id || '';
 }
 
 /** A fallback is a comparison reference, never an observed or recommended tier. */
@@ -267,7 +323,7 @@ export function publishedModelLookup(details: WireCockpitData['details']) {
   return new Map(publication.map(model => [model.id, model.efforts == null ? { ...model, efforts: [] } : model]));
 }
 
-export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number, all: boolean, currentDay = true, includeUnused = false, showAllModels = false): ModelKey[] {
+export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number, all: boolean, currentDay = true, includeUnused = false, showAllModels = false, compareAll = false): ModelKey[] {
   const byID = publishedModelLookup(data.details);
   const comparisons = data.details?.effortComparisons;
   const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
@@ -296,14 +352,19 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     }] : []);
     const carriesModel = (carrier: typeof carriers[number], model: WireCockpitPublicationModel) =>
       carrier.models ? carrier.models.has(model.id) : (carrier.makerIDs as readonly string[]).includes(model.developerId);
-    const offered = (model: WireCockpitPublicationModel) => carriers.length > 0 &&
-      (showAllModels || carriers.some(carrier => carriesModel(carrier, model)));
+    const carried = (model: WireCockpitPublicationModel) => carriers.some(carrier => carriesModel(carrier, model));
+    const offered = (model: WireCockpitPublicationModel) => carriers.length > 0 && (showAllModels || carried(model));
     // A legacy feed with no explicit roster cannot establish that a recorded model has been retired.
     const rosterKnown = carriers.length > 0 && carriers.every(carrier => carrier.models !== null);
-    const listed = used.map(key => rosterKnown && byID.has(key.model.id) && !offered(byID.get(key.model.id)!) ?
-      { ...key, chartExcluded: true } : key);
-    // An omitted catalogue model may have used or live evidence that did not fit on the wire.
-    if (!usageComplete) return listed;
+    const listed = used.map(key => !rosterKnown || !byID.has(key.model.id) || carried(byID.get(key.model.id)!) ? key :
+      offered(byID.get(key.model.id)!) ? { ...key, extra: true } : { ...key, chartExcluded: true });
+    // An omitted catalogue model may have used or live evidence that did not fit on the wire, so the roster ends here.
+    // A comparison still weighs every offered model: it asks for the rest, which come marked as of unknown use.
+    // A local count lists at most 64 models (the wire bound), so a full list may have left out one that was used.
+    const localCut = currentDay && (all || !!rows[0]) &&
+      localCountWindows(data, rows, all ? undefined : rows[0], range).some(({ window }) => window.models.length >= 64);
+    const complete = usageComplete && !localCut;
+    if (!complete && !compareAll) return listed;
     const usedIDs = new Set(used.map(key => key.model.id));
     const ability = (model: ModelKey['model']) => displayEffort(model.efforts, model.recommended).effort?.ability ?? -Infinity;
     const ordered = [...byID.values()].filter(offered).sort((a, b) => ability(b) - ability(a));
@@ -313,7 +374,8 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     }));
     const unused = ordered.filter(model => !usedIDs.has(model.id))
       .sort((a, b) => Number(strongest.has(b.id)) - Number(strongest.has(a.id)))
-      .map(model => ({ ...fallbackKey(model), unused: true }));
+      .map(model => ({ ...fallbackKey(model), unused: true, ...(complete ? {} : { useUnknown: true }),
+        ...(carried(model) ? {} : { extra: true }) }));
     return [...listed, ...unused];
   };
   const unlistedModel = (display?: string) => {
@@ -333,6 +395,20 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     const rankedKeys = [...totals].filter(([, tokens]) => tokens > 0).sort((a, b) => b[1] - a[1])
       .map(([id]) => liveByID.get(id) ?? fallbackKey(byID.get(id) ?? { id, name: id, efforts: [], recommended: '' }, true));
     return [...rankedKeys, ...liveKeys.filter(key => (totals.get(key.model.id) ?? 0) <= 0)];
+  };
+  // Count-only observations have their own measures and no effort evidence.
+  // Keep the performance ranking order, and include any additional published
+  // models without combining unlike token measures into the ranking.
+  const withLocalKeys = (keys: ModelKey[]) => {
+    if (!currentDay || (!all && !rows[0])) return keys;
+    const ids = new Set(keys.map(key => key.model.id));
+    for (const {window} of localCountWindows(data, rows, all ? undefined : rows[0], range)) {
+      for (const observation of window.models) {
+        const model = byID.get(observation.model);
+        if (model && !ids.has(model.id)) { keys.push(fallbackKey(model)); ids.add(model.id); }
+      }
+    }
+    return keys;
   };
   // Each subscription's place on screen, for the tie order on both paths below: most used first; on equal use the key
   // showing ★ (current effort is the recommended one) first, then subscription order.
@@ -373,7 +449,7 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
       // liveModels have no measured usage yet. They follow the ranking, so the knob has them from the first minute.
       const rankedKeys = [...ordered(ranked.models, measuredPlaces), ...ordered(ranked.liveModels ?? [], livePlaces)];
       const usageComplete = !ranked.otherModels && !comparisons.truncated;
-      return withCatalogueModels(ranked.models.length ? rankedKeys : withUsageModels(rankedKeys), usageComplete);
+      return withCatalogueModels(withLocalKeys(ranked.models.length ? rankedKeys : withUsageModels(rankedKeys)), usageComplete);
     }
   }
 
@@ -455,6 +531,6 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   for (const session of sessions.values()) addUsage(session.model, session.tokens, session.position);
   const rankedKeys = [...usages].map(([id, use]) => ({ ...fallbackKey(catalog.get(id)!), unlisted: !byID.has(id), ...use })).sort((a, b) =>
     b.tokens - a.tokens || a.position - b.position);
-  return withCatalogueModels(rankedKeys.some(key => key.tokens > 0) ? rankedKeys : withUsageModels(rankedKeys),
+  return withCatalogueModels(withLocalKeys(rankedKeys.some(key => key.tokens > 0) ? rankedKeys : withUsageModels(rankedKeys)),
     !currentDay || !comparisons?.truncated);
 }

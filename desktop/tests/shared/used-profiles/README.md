@@ -37,3 +37,25 @@ did over several reads). `table` names the row the values come from: `quota:<id>
 `want` is what the table says. `pending` marks a wanted value the product does not show yet, with today's value and what
 it waits for. The test then requires exactly today's value. A change that brings the wanted value fails the test until
 the mark is removed, so a repair takes its marks with it. Do not change `want` to match the output.
+
+## Update test
+
+`cli/cmd/modelplan/update_release_binary_test.go` installs the last published release over each profile and lets it
+save choices and records of its own, replaces the program with the current build, and requires that every saved choice,
+quota reading and record is still reported as before. CI (job `cli`) takes the version before from the release list.
+To run it on Linux, unpack the program of a published release and name it:
+
+```sh
+(cd cli && MODELPLAN_PREVIOUS_BINARY=/path/to/modelplan go test -count=1 ./cmd/modelplan -run '^TestUpdate')
+```
+
+## Hosted walkthrough
+
+The three profiles in `walkthrough/` use only `home/` files. The walkthrough checks their surfaces through
+`desktop/native/verification/walkthrough/steps.json`, so these profiles have empty `expect` lists and sit
+outside the engine, cockpit and update test inventory. The `walkthrough` object supplies the step subset,
+translations, extra grants, session recipes and reset news for the runner.
+
+The runner calls `cli/internal/usedprofile/cmd/walkthrough` for each empty home, including the synthetic
+fresh-profile probe. It binds the Codex reading to the bundled CLI's live consent grant, generates dated
+rollouts and adds reset news after sync. The separate acceptance scenarios still use `seed-acceptance.json`.

@@ -7,7 +7,8 @@ import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { FIXTURES } from '../fidelity/fixtures.mjs';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
 import { withEffortComparisons, withFiveEffortSessions, withoutCurrentEfforts } from '../te-comparison-fixture.mjs';
-import { teEdgeFixture } from '../te-edge-fixture.mjs';
+import { edgeCountsShown, edgePageLamps } from '../native-values.mjs';
+import { countTools, teEdgeFixture } from '../te-edge-fixture.mjs';
 
 const NOW = new Date('2026-11-04T12:00:00Z');
 test.use({ timezoneId: 'UTC' });
@@ -627,6 +628,152 @@ test('a model key without a model, and More without further models, is blank: di
   }
 });
 
+// #2495: a model that has only just started running has no measured use yet, so it ranks after the used ones and can be
+// the one the Deck opens with. Past the third key, More is the only lamp of the model row that can say which is chosen.
+test('a selected model past the third key lights More on every page, on the web body and the native shell', async ({ page }) => {
+  const four = withModelCount(structuredClone(fixture('normal').data), 4);
+  // The three ranges share their scope objects here, so each is split once.
+  const { today, recent7d, recent30d } = four.details.effortComparisons;
+  for (const scope of new Set([...today, ...recent7d, ...recent30d])) scope.liveModels = scope.models.splice(3);
+  four.details.sessions = [{ sessionRef: '00000000000000d4', source: 'codex', model: 'test-model-4', effort: null, state: 'running',
+    subscriptionRef: null, projectLabel: null, rate: null, lastObservedAt: new Date(NOW.getTime() - 60_000).toISOString() }];
+  for (const native of [false, true]) {
+    const side = await open(page, { native, data: structuredClone(four) });
+    const row = async () => {
+      const { lit } = await trace(page);
+      return ['key-model-1', 'key-model-2', 'key-model-3', 'key-model-more'].map(id => lit[id]);
+    };
+    const press = async id => { await side.do.press(id); await side.do.release(); };
+    const where = native ? 'native ' : 'web ';
+    expect(await row(), where + 'as opened').toEqual(['off', 'off', 'off', 'orange']);
+    for (const id of ['key-page-usage', 'key-page-where', 'key-page-models', 'key-page-quota']) {
+      await press(id);
+      expect(await row(), where + id).toEqual(['off', 'off', 'off', 'orange']);
+    }
+    await press('key-model-1');
+    expect(await row(), where + 'after key 1').toEqual(['orange', 'off', 'off', 'off']);
+  }
+});
+
+// #2119: the running model, else the last used one, is chosen when the Deck or the Models page is opened. A model the
+// user pressed stays while it is listed, and nothing moves the choice while the view stays open.
+test('the Deck and Models choose the running model again when opened, and keep a pressed one', async ({ page }) => {
+  // The page's monotonic clock, moved on by hand past the few seconds in which an open still takes new readings.
+  await page.addInitScript(() => {
+    const real = performance.now.bind(performance);
+    window.later = 0;
+    performance.now = () => real() + window.later;
+  });
+  const three = withModelCount(structuredClone(fixture('normal').data), 3);
+  const running = model => {
+    const data = structuredClone(three);
+    data.details.sessions = [{ sessionRef: '00000000000000e1', source: 'codex', model: 'test-model-' + model, effort: null,
+      state: 'running', subscriptionRef: null, projectLabel: null, rate: null,
+      lastObservedAt: new Date(NOW.getTime() - 60_000).toISOString() }];
+    return data;
+  };
+  const side = await open(page, { native: false, data: running(1) });
+  let revision = 3, generation = 41;
+  const send = async (type, payload) => expect(await side.receive(type,
+    { ...payload, viewRevision: String(revision), generation: String(generation) })).toBe(true);
+  const show = visible => send('visibility', { visible, occluded: !visible, key: visible });
+  const deliver = model => send('display', { data: running(model) });
+  const settle = () => page.evaluate(() => { window.later += 60_000; });
+  const press = async id => { await side.do.press(id); await side.do.release(); };
+  const selected = async (model, when) => {
+    for (const index of [1, 2, 3]) {
+      await expect(page.locator('[data-role=te-model-key]').nth(index - 1), when + ', key ' + index)
+        .toHaveAttribute('aria-pressed', String(index === model));
+    }
+  };
+  await selected(1, 'as opened');
+  await settle();
+  await deliver(2);
+  await selected(1, 'another model starts while the view stays open');
+  await show(false);
+  await show(true);
+  await selected(2, 'the Deck is opened again');
+  await settle();
+  await deliver(3);
+  await selected(2, 'another model starts in the reopened view');
+  await press('key-page-models');
+  await selected(3, 'Models is opened');
+  await deliver(1);
+  await selected(3, 'Models stays open');
+  await press('key-page-quota');
+  await selected(3, 'back to Quota');
+
+  // A covered or unfocused window was never closed.
+  await send('visibility', { visible: true, occluded: true, key: false });
+  await show(true);
+  await selected(3, 'uncovered');
+
+  // The macOS host: a close clears the page, and the open draws the reply it kept before it reads afresh.
+  const close = async () => { await show(false); revision++; await send('clear', {}); };
+  await close();
+  await show(true);
+  await deliver(3);
+  await selected(3, 'the kept reply');
+  await deliver(2);
+  await selected(2, 'the fresh reading of the open');
+  // The host can drop the hidden state on its way to the page: the clear alone then opens the view anew.
+  await settle();
+  revision++;
+  await send('clear', {});
+  await deliver(1);
+  await selected(1, 'the kept reply after an unheard close');
+  await deliver(2);
+  await selected(2, 'the fresh reading after it');
+
+  await press('key-model-1');
+  for (const id of ['key-page-usage', 'key-page-models', 'key-range-7d', 'key-all']) {
+    await press(id);
+    await selected(1, 'pressed, then ' + id);
+  }
+  await press('key-page-quota');
+  await show(false);
+  await deliver(3);
+  await show(true);
+  await selected(1, 'pressed, then opened again');
+  await close();
+  await show(true);
+  await deliver(3);
+  await selected(1, 'pressed, then closed by the macOS host');
+  await press('key-page-models');
+  await selected(1, 'pressed, then Models is opened');
+
+  // A consent or store barrier forgets the press with everything else read before it.
+  await show(false); revision++; generation++;
+  await send('clear', {});
+  await show(true);
+  await deliver(3);
+  await selected(3, 'after a barrier');
+});
+
+// #2495: beside "Try" the small display names the current tier. An unfamiliar one is up to four letters and is squeezed
+// like MAX, or the two captions print over each other.
+for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+  for (const [locale, words] of [['en', ['Try', 'now EXTR']], ['zh-CN', ['预演', '当前 EXTR']]]) {
+    test(`comparing from an unfamiliar tier keeps the small display's captions apart: ${finish} ${locale}`, async ({ page }) => {
+      const { data } = fixture('normal');
+      for (const model of data.details.publication.models) {
+        model.efforts.push({ effort: 'extreme', label: 'Extreme', star: false, ability: 55, cost: 4, time: 15 });
+      }
+      for (const session of data.details.recentSessions) session.effort = 'extreme';
+      const side = await open(page, { native: false, data: withEffortComparisons(data), load: { appearance: { ...appearance, theme, locale } } });
+      await expect(page.locator('[data-role=te-deck]')).toHaveAttribute('data-finish', finish);
+      await side.do.tier(TIERS.indexOf('H'));
+      const [left, right, ...more] = await page.locator('[data-role=te-dot] text[y="13"]').evaluateAll(texts => texts.map(text => {
+        const { x, width } = text.getBBox();
+        return { words: text.textContent, start: x, end: x + width };
+      }));
+      expect([left.words, right.words, more.length]).toEqual([...words, 0]);
+      // In the display's own points; rounded, because the Chinese pair stands at exactly 2.
+      expect(Math.round((right.start - left.end) * 10) / 10).toBeGreaterThanOrEqual(2);
+    });
+  }
+}
+
 test('a subscription key without a subscription has no lamp', async ({ page }) => {
   await open(page, { native: true, data: scenes.empty().data });
   const frame = await lastFrame(page);
@@ -650,6 +797,11 @@ test('the keyboard help opens from a native key and Escape closes it and does no
   expect(await helpIsOpen()).toBe(true);
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('button')).toBeFocused();
+  const top = await page.locator('.te-top').boundingBox();
+  const lower = await page.locator('.te-lower').boundingBox();
+  const help = await dialog.boundingBox();
+  expect(help.y - top.y).toBeGreaterThanOrEqual(8);
+  expect(lower.y + lower.height - help.y - help.height).toBeGreaterThanOrEqual(8);
   const before = await page.evaluate(() => window.sent.length);
   const shown = await lastFrame(page);
   await input({ kind: 'commit', partId: 'key-page-usage', pointerGen: 1 });
@@ -1214,13 +1366,11 @@ test('retrying a dropped page turn returns LCD focus to the page key', async ({ 
 });
 
 test('the design captures read the same lamps from the page as the native frame carries (#2487)', async ({ page }) => {
-  const harness = readFileSync(new URL('../../../native/tools/ci/design-capture-pilot/DesignCapture2487.swift', import.meta.url), 'utf8');
-  const script = harness.match(/edgePageLamps = """\n([\s\S]*?)\n"""/)[1];
   const { receive, input, nextGen } = await open(page, { native: true, data: teEdgeFixture('alerts-unread') });
   const settled = async expected => {
     const lamps = Object.fromEntries((await lastFrame(page)).lamps.map(lamp => [lamp.partId, lamp.state]));
     expect(lamps).toMatchObject(expected);
-    expect(await page.evaluate(source => new Function(source)(), script)).toEqual(lamps);
+    expect(await page.evaluate(source => new Function(source)(), edgePageLamps)).toEqual(lamps);
   };
   const press = partId => input({ kind: 'commit', partId, pointerGen: nextGen() });
   await settled({ 'key-alert-lamp': 'white', 'key-page-quota-lamp': 'orange' });
@@ -1233,4 +1383,77 @@ test('the design captures read the same lamps from the page as the native frame 
   await press('key-sub-1');
   await press('key-page-usage');
   await settled({ 'key-all-lamp': 'off', 'key-sub-1-lamp': 'orange', 'key-page-usage-lamp': 'orange' });
+});
+
+test('the count-only design captures wait for each page to show its local counts, and for the quota on Glance (#2400)', async ({ page }) => {
+  const script = edgeCountsShown;
+  const states = ['glance', 'quota-all', 'quota-single', 'usage', 'where', 'models'];
+  // Exactly the state on screen is shown, so a capture cannot be taken one page too early.
+  const shown = expected => expect.poll(() => page.evaluate(([source, states, names]) =>
+    states.filter(state => new Function('state', 'names', source)(state, names)), [script, states, countTools])).toEqual(expected);
+  const data = teEdgeFixture('local-counts');
+  const { receive, input, nextGen } = await open(page, { native: true, data });
+  const press = partId => input({ kind: 'commit', partId, pointerGen: nextGen() });
+  await shown(['quota-all']);
+  const uncounted = structuredClone(data);
+  uncounted.history.localCounts = [];
+  expect(await receive('display', { data: uncounted })).toBe(true);
+  await shown([]);
+  expect(await receive('display', { data })).toBe(true);
+  await press('key-sub-1');
+  await shown(['quota-single']);
+  await press('key-all');
+  await press('key-page-usage');
+  await shown(['usage']);
+  await press('key-sub-3');
+  await press('key-page-where');
+  await shown(['where']);
+  await press('key-all');
+  await press('key-page-models');
+  await shown([]);
+  expect(await receive('display', { data: teEdgeFixture('local-counts-unsubscribed') })).toBe(true);
+  await shown(['models']);
+
+  // Glance draws the quota of the same data on its own page, and no usage (#2607).
+  await page.setViewportSize({ width: 368, height: 424 });
+  await page.addInitScript(() => { window.webkit = { messageHandlers: { cockpit: { postMessage() {} } } }; });
+  await page.goto('/?skin=te&form=glance&pageId=' + pageId);
+  const send = commands();
+  const glance = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  expect(await glance('load', { appearance: { ...appearance, theme: 'day' }, shell })).toBe(true);
+  expect(await glance('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  await shown([]);
+  expect(await glance('display', { data })).toBe(true);
+  await shown(['glance']);
+  await expect(page.locator('[data-role=te-deck]')).toHaveAttribute('data-finish', 'silver');
+});
+
+test('local counts keep their captions in their own rows, stay out of the total aloud, and keep the Where note whole', async ({ page }) => {
+  const data = teEdgeFixture('local-counts-mixed');
+  const { receive, input, nextGen } = await open(page, { native: true, data });
+  const press = partId => input({ kind: 'commit', partId, pointerGen: nextGen() });
+  await press('key-page-usage');
+  await expect(page.locator('[data-role=te-usage-local-excluded]')).toHaveText('Local counts not included');
+  await expect(page.locator('.te-usage-chart h2')).not.toContainText('All 5');
+  const rows = await page.evaluate(() => [...document.querySelectorAll('[data-role=te-usage-rows] .te-usage-row')].flatMap(row => {
+    const caption = row.querySelector('.te-usage-caption'), figure = row.querySelector('[data-role=reading-number]');
+    if (!caption || !figure) return [];
+    const [outer, under, over] = [row, caption, figure].map(node => node.getBoundingClientRect());
+    return [{ text: caption.textContent, inRow: under.top >= outer.top - 1 && under.bottom <= outer.bottom + 1,
+      clear: under.top >= over.bottom - 2, cut: caption.scrollWidth > caption.clientWidth + 1 }];
+  }));
+  expect(rows.filter(row => / · /.test(row.text)).length).toBe(3);
+  expect(rows.filter(row => !row.inRow || !row.clear || row.cut)).toEqual([]);
+  // Every listed subscription keeps its mark and plan, in the order of the keys, and no share is drawn beside local counts.
+  const heads = await page.evaluate(() => [...document.querySelectorAll('[data-role=te-usage-rows] .te-usage-row')].map(row => ({
+    name: row.querySelector('.te-usage-name b')?.textContent, mark: !!row.querySelector('.te-usage-name img, .te-usage-name svg'),
+    plan: !!row.querySelector('.te-usage-name small')?.textContent })));
+  expect(heads.map(head => head.name)).toEqual(['Kimi Code', 'Codex', 'Cursor', 'Gemini CLI']);
+  expect(heads.filter(head => !head.mark || !head.plan)).toEqual([]);
+  await expect(page.locator('[data-role=te-usage-rows]')).not.toContainText('Share');
+  await press('key-page-where');
+  const note = page.locator('[data-role=te-where-local]');
+  await expect(note).toHaveText('Local counts cannot be linked to an account’s sessions (unattributed).');
+  expect(await note.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  await expect(page.locator('[data-role=te-where-more]')).toHaveCount(0);
 });

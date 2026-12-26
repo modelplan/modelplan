@@ -26,7 +26,11 @@ import (
 // cache and settings, and the local endpoint evidence described below.
 var observerQuotaCalls = map[string]bool{
 	"Background": true, "ClaudeSubscription": true, "CodexHome": true, "CodexSubscription": true,
+	// The same memoized Codex snapshot, including the start of its subscription.
+	"CodexSessionBinding": true,
 	"RecentRollouts": true, "RecentRolloutsIn": true, "ThreadOrigin": true, "ZCodeSubscription": true,
+	// The status-line snapshot ClaudeSubscription reads: the endpoint it saw a session on.
+	"ClaudeSessionEndpoint": true,
 	// Cached ZCode account and route evidence plus the consented CLI main-model endpoint.
 	"ZCodeActivityAttribution": true,
 	// Metadata only: the confinement check right before a rollout is read (D397).

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Realistic seed parts for the dogfood walk (seed-dogfood.json, WALKTHROUGH.md "Dogfood seed").
+"""Realistic seed parts for the dogfood walk (walkthrough/dogfood.json, WALKTHROUGH.md "Dogfood seed").
 
 Pure builders (tested in tests/test_walkthrough.py) plus the file writes walkthrough.py calls. Everything here is
 invented data written through the files the bundled CLI already reads; nothing reaches a provider.

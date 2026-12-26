@@ -61,6 +61,10 @@ type Config struct {
 	// wait ends, and the subscriber then gets one update. Nil never holds.
 	HoldUpdates    func() bool
 	LastErrorClass func() string // a fixed class from store, for diagnostics/get
+	// DesktopNoticeMarksPath enables desktop notices for a writable app engine.
+	DesktopNoticeMarksPath string
+	DesktopPaceRule        DesktopPaceRule
+	Now                    func() time.Time // desktop notice clock
 	// Shorter durations are for synthetic transport tests; zero uses wire limits.
 	WriteTimeout   time.Duration
 	RequestTimeout time.Duration
@@ -88,7 +92,11 @@ type Server struct {
 	unreadTimer                                     *time.Timer
 	unreadAcknowledged                              bool  // the user's own change: sent even while updates are held
 	viewBeforeQuery                                 *View // last refreshed view, for control notifications and quiet time
+	replied                                         Stamp // newest consent state a reply announced; no older view is adopted after it
 	viewToken                                       any   // what view was built from, for a ViewReuse backend (WP-17)
+	noticeSettings                                  *wire.DesktopNoticeSettings
+	notices                                         noticeState
+	noticeTimer                                     *time.Timer
 	sequence                                        uint64
 	active                                          map[string]activeRequest
 	normal, queries, controls                       int
@@ -151,6 +159,9 @@ func (s *Server) Serve(ctx context.Context, in io.ReadCloser, out io.WriteCloser
 		defer s.mu.Unlock()
 		if s.unreadTimer != nil {
 			s.unreadTimer.Stop()
+		}
+		if s.noticeTimer != nil {
+			s.noticeTimer.Stop()
 		}
 	}()
 	s.out = newOutbound(s.ctx, s.stop, out, s.config.WriteTimeout, s.mayEmit)
@@ -326,6 +337,21 @@ func (s *Server) errorMessage(id wire.ID, code int) wire.Failure {
 	}
 	return wire.Failure{JSONRPC: wire.JSONRPC, ID: id, Error: wire.RPCError{Code: code, Message: wire.ErrorName(code), Data: info}}
 }
+
+// olderThan compares generations of one store. Epochs have no order.
+func (a Stamp) olderThan(b Stamp) bool { return a.Epoch == b.Epoch && a.Generation < b.Generation }
+
+// reply queues a control reply. A grant's reply can announce a generation the view has not reached;
+// recording it in the same step keeps an older view, still being read, from being announced after it.
+func (s *Server) reply(value any, stamp Stamp) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// A replayed receipt can carry an earlier generation or store: it never lowers the mark.
+	if stamp.Epoch == s.view.Stamp.Epoch && (s.replied.Epoch != stamp.Epoch || s.replied.olderThan(stamp)) {
+		s.replied = stamp
+	}
+	s.out.controlMessage(value)
+}
 func (s *Server) sendError(id wire.ID, code int) { s.out.controlMessage(s.errorMessage(id, code)) }
 func envelope[T any](session string, stamp Stamp, scopes []string, data T) wire.Envelope[T] {
 	return wire.Envelope[T]{SessionID: session, StoreEpoch: stamp.Epoch, ConsentGeneration: stamp.Generation, Scopes: scopes, Data: data}
@@ -432,6 +458,9 @@ func (s *Server) dispatch(r wire.Request) {
 		return
 	}
 	switch r.Method {
+	case "desktopNotices/configure":
+		s.dispatchDesktopNoticeSettings(r)
+		return
 	case "unread/acknowledge":
 		s.dispatchUnreadAcknowledgement(r)
 		return
@@ -569,6 +598,7 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 	base = context.WithValue(base, memberRefreshContextKey{}, s.clientCapabilities[CapabilityMemberRefresh])
 	base = context.WithValue(base, windowSourcesContextKey{}, s.clientCapabilities[CapabilityWindowSources])
 	base = context.WithValue(base, resetEventsContextKey{}, s.clientCapabilities[CapabilityResetEvents])
+	base = context.WithValue(base, resetArrivalsContextKey{}, s.clientCapabilities[CapabilityResetArrivalsV1])
 	base = context.WithValue(base, resetEventLinksContextKey{}, s.clientCapabilities[CapabilityResetEventLinksV1])
 	base = context.WithValue(base, cockpitDetailsContextKey{}, s.clientCapabilities[CapabilityCockpitDetailsV1])
 	base = context.WithValue(base, cockpitForecastContextKey{}, s.clientCapabilities[CapabilityCockpitForecastV1])
@@ -579,11 +609,14 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 	base = context.WithValue(base, cockpitPublicationStateContextKey{}, s.clientCapabilities[CapabilityCockpitPublicationStateV1])
 	base = context.WithValue(base, cockpitVisibleScopeContextKey{}, s.clientCapabilities[CapabilityCockpitVisibleScopeV1])
 	base = context.WithValue(base, cockpitHistoryContextKey{}, s.clientCapabilities[CapabilityCockpitHistoryV1])
+	base = context.WithValue(base, cockpitLocalCountsContextKey{}, s.clientCapabilities[CapabilityCockpitLocalCountsV1])
 	base = context.WithValue(base, accountTodayContextKey{}, s.clientCapabilities[CapabilityAccountTodayV1])
 	base = context.WithValue(base, apiAccountsContextKey{}, s.clientCapabilities[CapabilityAPIAccountsV1])
 	base = context.WithValue(base, windowDeadlinesContextKey{}, s.clientCapabilities[CapabilityWindowDeadlinesV1])
 	base = context.WithValue(base, quotaDisplayContextKey{}, s.clientCapabilities[CapabilityQuotaDisplayV1])
 	base = context.WithValue(base, windowExpiryContextKey{}, s.clientCapabilities[CapabilityWindowExpiryV1])
+	base = context.WithValue(base, localUsageContextKey{}, s.clientCapabilities[CapabilityLocalUsageV1])
+	base = context.WithValue(base, lastCauseContextKey{}, s.clientCapabilities[CapabilityLastCauseV1])
 	ctx, cancel := context.WithTimeout(base, timeout)
 	s.active[key] = activeRequest{cancel: cancel}
 	if control {
@@ -664,7 +697,7 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 					message.Error.Data.ConsentGeneration = &authoritative.stamp.Generation
 				}
 			}
-			s.out.controlMessage(message)
+			s.reply(message, authoritative.stamp)
 			return
 		}
 
@@ -682,10 +715,13 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 				var unread *wire.UnreadState
 				if reply.subscribe {
 					s.subscribed = true
+					if s.notices.at.IsZero() {
+						s.updateDesktopNoticesLocked(s.view)
+					}
 					s.armAccountTodayDeadline(s.view)
 					s.armUnreadDeadlineLocked(time.Now())
 					reply.Scopes = s.view.Scopes
-					projection := wire.ProjectWithEvents(s.view.Projection, s.view.ResetEvents, s.clientCapabilities[CapabilityResetEvents], s.clientCapabilities[CapabilityWindowSources], s.clientCapabilities[CapabilityMemberRefresh], s.clientCapabilities[CapabilityResetEventLinksV1], s.clientCapabilities[CapabilityAccountTodayV1], s.clientCapabilities[CapabilityCockpitForecastV1], s.clientCapabilities[CapabilityResetEventFallbackV1], s.clientCapabilities[CapabilityAPIAccountsV1], s.clientCapabilities[CapabilityWindowDeadlinesV1], s.clientCapabilities[CapabilityQuotaDisplayV1], s.clientCapabilities[CapabilityWidgetRefillV1], s.clientCapabilities[CapabilityWindowExpiryV1])
+					projection := wire.ProjectWithEvents(s.view.Projection, s.view.ResetEvents, s.clientCapabilities[CapabilityResetEvents], s.clientCapabilities[CapabilityWindowSources], s.clientCapabilities[CapabilityMemberRefresh], s.clientCapabilities[CapabilityResetEventLinksV1], s.clientCapabilities[CapabilityAccountTodayV1], s.clientCapabilities[CapabilityCockpitForecastV1], s.clientCapabilities[CapabilityResetEventFallbackV1], s.clientCapabilities[CapabilityAPIAccountsV1], s.clientCapabilities[CapabilityWindowDeadlinesV1], s.clientCapabilities[CapabilityQuotaDisplayV1], s.clientCapabilities[CapabilityWidgetRefillV1], s.clientCapabilities[CapabilityWindowExpiryV1], s.clientCapabilities[CapabilityLocalUsageV1], s.clientCapabilities[CapabilityLastCauseV1], s.clientCapabilities[CapabilityResetArrivalsV1])
 					unread = s.unreadSnapshotLocked(time.Now())
 					projection.Unread = unread
 					if s.clientCapabilities[CapabilityCockpitPublicationStateV1] {
@@ -707,7 +743,7 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 				s.sendError(r.ID, errorCode(err))
 			}
 		} else {
-			s.out.controlMessage(success(session, r.ID, reply.Stamp, reply.Scopes, reply.Data))
+			s.reply(success(session, r.ID, reply.Stamp, reply.Scopes, reply.Data), reply.Stamp)
 		}
 
 	}()
@@ -782,8 +818,12 @@ func (s *Server) initialize(r wire.Request) {
 			s.config.Exclude(*p.DoNotRead)
 		}
 		caps := s.capabilities()
+		// A refresh may have announced a newer view since the read above.
+		s.mu.Lock()
+		v = s.view
 		s.out.controlMessage(success(p.SessionID, r.ID, v.Stamp, nil, wire.InitializeResult{ProtocolVersion: wire.ProtocolVersion, ServerVersion: s.config.Version, Capabilities: caps}))
 		s.out.controlMessage(notification(p.SessionID, "engine/health", v.Stamp, nil, v.Health))
+		s.mu.Unlock()
 		if s.config.SessionStarted != nil {
 			s.config.SessionStarted()
 		}
@@ -808,6 +848,9 @@ func (s *Server) capabilities() []string {
 	supported := []string{"rows", "consent", "credentials", "diagnostics"}
 	if c, ok := s.backend.(Capabilities); ok {
 		supported = c.Capabilities()
+	}
+	if s.clientCapabilities[CapabilityDesktopNoticesV1] && s.config.DesktopNoticeMarksPath != "" {
+		supported = append(supported, CapabilityDesktopNoticesV1)
 	}
 	if s.clientCapabilities[CapabilityUnreadRecordsV1] {
 		supported = append(supported, CapabilityUnreadRecordsV1)
@@ -966,7 +1009,7 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 		return nil
 	}
 	current := s.view
-	if v.Stamp.Epoch == current.Stamp.Epoch && v.Stamp.Generation < current.Stamp.Generation {
+	if v.Stamp.olderThan(current.Stamp) || v.Stamp.olderThan(s.replied) {
 		s.mu.Unlock()
 		return ProtocolError{wire.CodeConsentChanged}
 	}
@@ -985,7 +1028,8 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 	held = held && !s.unreadAcknowledged
 	now := time.Now()
 	unreadChanged := s.updateUnreadLocked(v, now)
-	changed := unreadChanged || !reflect.DeepEqual(current, v)
+	noticesChanged := s.updateDesktopNoticesLocked(v)
+	changed := unreadChanged || noticesChanged || !reflect.DeepEqual(current, v)
 	if !changed && !s.rowsPending && !consentChanged && !healthChanged {
 		s.view.accountTodayDeadline = v.accountTodayDeadline
 		if s.subscribed {
@@ -1013,6 +1057,8 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 	displayEnabled := s.clientCapabilities[CapabilityQuotaDisplayV1]
 	refillEnabled := s.clientCapabilities[CapabilityWidgetRefillV1]
 	expiryEnabled := s.clientCapabilities[CapabilityWindowExpiryV1]
+	localUsageEnabled := s.clientCapabilities[CapabilityLocalUsageV1]
+	lastCauseEnabled := s.clientCapabilities[CapabilityLastCauseV1]
 	publicationStateEnabled := s.clientCapabilities[CapabilityCockpitPublicationStateV1]
 	for key, op := range s.credentials {
 		if op.stamp != v.Stamp {
@@ -1021,13 +1067,16 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 			delete(s.credentials, key)
 		}
 	}
-	s.mu.Unlock()
+	// Queued before mu is released, so no reply with a newer generation gets between.
 	if consentChanged {
 		s.out.controlMessage(notification(session, "consent/changed", v.Stamp, nil, v.Consent))
-		s.resumeDeferredCredentials()
 	}
 	if healthChanged {
 		s.out.controlMessage(notification(session, "engine/health", v.Stamp, nil, v.Health))
+	}
+	s.mu.Unlock()
+	if consentChanged {
+		s.resumeDeferredCredentials()
 	}
 	if held && !showAtOnce(old, v) {
 		return nil // rowsPending sends it when the wait ends
@@ -1043,15 +1092,17 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 			// same sequence at publication time and use that clock for the next wake.
 			publishAt := time.Now()
 			unread := s.unreadSnapshotLocked(publishAt)
+			notices := s.desktopNoticesLocked()
 			s.rowsPending, s.unreadAcknowledged = false, false
 			s.armAccountTodayDeadline(v)
 			s.armUnreadDeadlineLocked(publishAt)
 			s.mu.Unlock()
-			projection := wire.ProjectWithEvents(v.Projection, v.ResetEvents, eventsEnabled, sourcesEnabled, membersEnabled, linksEnabled, todayEnabled, forecastEnabled, fallbackEnabled, apiEnabled, deadlinesEnabled, displayEnabled, refillEnabled, expiryEnabled)
+			projection := wire.ProjectWithEvents(v.Projection, v.ResetEvents, eventsEnabled, sourcesEnabled, membersEnabled, linksEnabled, todayEnabled, forecastEnabled, fallbackEnabled, apiEnabled, deadlinesEnabled, displayEnabled, refillEnabled, expiryEnabled, localUsageEnabled, lastCauseEnabled, s.clientCapabilities[CapabilityResetArrivalsV1])
 			projection.Unread = unread
 			if publicationStateEnabled {
 				projection.PublicationState = v.PublicationState
 			}
+			projection.DesktopNotices = notices
 			s.out.rowsMessage(unreadFrame{notification(session, "rows/changed", v.Stamp, v.Scopes, wire.RowsSnapshot{Sequence: seq, Projection: projection}), unread}, v.Stamp, func(error) {
 				s.mu.Lock()
 				if s.sequence == seq {
@@ -1059,7 +1110,7 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 				}
 				s.mu.Unlock()
 				s.scheduleRefresh()
-			})
+			}, s.desktopNoticeFrameCheck(seq, notices))
 			return nil
 		}); err != nil {
 			s.retryRefresh()

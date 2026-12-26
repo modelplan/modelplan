@@ -36,18 +36,20 @@ function render(data, { locale = 'en', range = 'today', now = sameDay, selected 
 
 const words = {
   en: { offer: 'History not allowed yet', allow: 'Allow history…', nothing: /No sessions recorded|No projects recorded|Nothing recorded today/,
-    today: 'Today', asOf: 'As of Nov 4, 2026', count: /\d sessions?/,
-    heading: '7 days · 1 session · From the listed sessions', dated: '7 days · 1 session listed', listed: 'From the listed sessions',
+    today: 'Today', asOf: 'As of Nov 4', asOfFull: 'As of Nov 4, 2026', count: /\d sessions?/,
+    heading: '7 days · 1 session · 1 project All idle · From the listed sessions',
+    dated: ['7 days · 1 session listed · 1 project', 'All idle'], listed: 'From the listed sessions',
     notices: { consent_required: 'Allow local history in Settings', not_detected: 'Local history not found',
       not_supported_yet: 'Local history format is not supported', off: 'Local history is unavailable',
       denied: 'Local history is unavailable', privacy_blocked: 'Local history is unavailable',
       stale: 'Waiting for local history', partial: 'Local history is incomplete' } },
   'zh-CN': { offer: '尚未授权读取历史', allow: '允许读取历史…', nothing: /没有会话记录|没有项目记录|还没有今天的记录/,
-    today: '今天', asOf: '截至 2026年11月4日', count: /\d 个会话/,
-    heading: '7天 1 个会话 按列表中的会话统计', dated: '7天 已列出 1 个会话', listed: '按列表中的会话统计',
-    notices: { consent_required: '请在设置中允许读取本地历史', not_detected: '没有找到本地历史',
-      not_supported_yet: '暂不支持本地历史格式', off: '本地历史不可用', denied: '本地历史不可用', privacy_blocked: '本地历史不可用',
-      stale: '正在等待本地历史', partial: '本地历史不完整' } },
+    today: '今天', asOf: '截至 11月4日', asOfFull: '截至 2026年11月4日', count: /\d 个会话/,
+    heading: '7天 1 个会话 · 1 个项目 都空闲 · 按列表中的会话统计',
+    dated: ['7天 已列出 1 个会话 · 1 个项目', '都空闲'], listed: '按列表中的会话统计',
+    notices: { consent_required: '请在设置中允许读取本地历史', not_detected: '没有找到本机历史',
+      not_supported_yet: '本机历史的格式还读不了', off: '读不到本机历史', denied: '读不到本机历史', privacy_blocked: '读不到本机历史',
+      stale: '正在读取本机历史', partial: '本机历史不完整' } },
 };
 const times = (text, part) => text.split(part).length - 1;
 
@@ -70,7 +72,7 @@ for (const [locale, expected] of Object.entries(words)) {
       assert.equal(times(view.lower, `>${notice}<`), 1, `${availability}: projects`);
       assert.doesNotMatch(view.top + view.lower, expected.nothing, availability);
       assert.doesNotMatch(view.lower, expected.count, availability);
-      assert.match(view.lower, new RegExp(`<small>${expected.today}</small>`), availability);
+      assert.match(view.lower, new RegExp(`<h2>${expected.today} <small></small></h2>`), availability);
     }
   });
 
@@ -81,7 +83,7 @@ for (const [locale, expected] of Object.entries(words)) {
       data.history.providerHistory = [{ tool: 'antigravity', availability }];
       const view = render(data, { locale });
       assert.equal(times(view.top, `>${notice}<`), 1, availability);
-      assert.match(view.lower, new RegExp(`<small>${expected.today}</small></h2>`), availability);
+      assert.match(view.lower, new RegExp(`<h2>${expected.today} <small></small></h2>`), availability);
     }
   });
 
@@ -103,7 +105,7 @@ for (const [locale, expected] of Object.entries(words)) {
       const kept = render(records(), { locale, range, now: nextDay });
       assert.match(kept.top, /Kept work/);
       assert.match(kept.lower, /Shared workshop/);
-      assert.match(kept.lower, new RegExp(`<span data-role="te-where-retained">${expected.asOf}</span></small></h2>`), range);
+      assert.match(kept.lower, new RegExp(`<span data-role="te-where-retained" title="${expected.asOfFull}">${expected.asOf}</span> · [^<]*</small></h2>`), range);
       assert.doesNotMatch(kept.top, /data-reading-value/, 'a retained number is not a new reading');
     }
   });
@@ -111,10 +113,12 @@ for (const [locale, expected] of Object.entries(words)) {
   test(`CKP-03 ${locale}: the dated subtotal counts the listed sessions in fewer words`, () => {
     const data = records();
     delete data.history.usage.recent7d.subscriptionProjects;
-    const heading = view => view.lower.match(/<h2[^>]*>.*?<small>(.*?)<\/h2>/s)[1].replace(/<[^>]+>/g, '');
+    // The conclusion, then the grey qualifiers at its right edge.
+    const heading = view => view.lower.match(/<h2[^>]*>(.*?)<\/h2>/s)[1].replace(/<[^>]+>/g, '');
     assert.equal(heading(render(data, { locale, range: '7d' })), expected.heading);
     const kept = render(data, { locale, range: '7d', now: nextDay });
-    assert.equal(heading(kept), `${expected.dated} · ${expected.asOf}`);
+    // The date leads the grey part, so a long line cuts the activity and not the day.
+    assert.equal(heading(kept), `${expected.dated[0]} ${expected.asOf} · ${expected.dated[1]}`);
     assert.match(kept.lower, new RegExp(`<h2 aria-description="${expected.listed}"`), 'the basis is still read out');
   });
 

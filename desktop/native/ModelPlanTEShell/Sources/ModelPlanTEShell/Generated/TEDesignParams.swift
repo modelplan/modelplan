@@ -466,6 +466,51 @@ public enum TEDesignParams {
       public static let linkUnderlineWidth: Double = 1
       public static let controlGap: Double = 8
     }
+    public enum Details {
+      public static let mark: Double = 32
+      public static let productSize: Double = 15
+      public static let productLine: Double = 20
+      public static let fineLine: Double = 14
+      public static let linkRow: Double = 24
+      public static let glassGap: Double = 4
+      public static let glassPad: Double = 4
+      public static let rimRadius: Double = 7
+      public static let screenRadius: Double = 3
+      public static let rim: [Double] = [6, 6, 7]
+      public static let nightGlass: [Double] = [9, 10, 11]
+      public static let glow: Double = 0.035
+      public static let fade: Double = 0.28
+      public static let seamOpacity: Double = 0.5
+      public static let headerHeight: Double = 28
+      public static let headerPad: Double = 14
+      public static let headerDetailOffsetY: Double = 1
+      public static let headerSize: Double = 14
+      public static let headerRule: [Double] = [34, 34, 33]
+      public static let readerHeight: Double = 28
+      public static let historyHeight: Double = 24
+      public static let rowPad: Double = 12
+      public static let rowRule: [Double] = [26, 26, 27]
+      public static let brandSize: Double = 16
+      public static let nameWidth: Double = 84
+      public static let routeWidth: Double = 68
+      public static let timeWidth: Double = 36
+      public static let historyTimeWidth: Double = 40
+      public static let badgeWidth: Double = 12
+      public static let badgeHeight: Double = 13
+      public static let badgeGap: Double = 5
+      public enum BrandInk {
+        public static let openai: Double = 12
+        public static let claude: Double = 13
+        public static let zai: Double = 11
+        public static let antigravity: Double = 10.5
+        public static let deepseek: Double = 12
+        public static let kimi: Double = 13
+      }
+      public static let stepSize: Double = 4
+      public static let stepGap: Double = 2
+      public static let stepPadding: Double = 6
+      public static let stepOff: [Double] = [60, 60, 58]
+    }
   }
   public enum DeckPrint {
     public static let orange: [Double] = [223, 96, 76]
@@ -478,7 +523,7 @@ public enum TEDesignParams {
     public static let tierDY: [Double] = [0.1, 0.1, -10, 0.1, 0.1]
     public static let exhaustedBrandOpacity: Double = 0.52
     public static let emptyNumberOpacity: Double = 0.35
-    public static let note: String = "D26 frozen prototype, P2-23 review 1, items 1-9. Icon paths from the prototype (PI21 and close/next/alert), transcribed as absolute coordinates per section A.2. Top-left origin, point units. Model SVG text inherits 0.22 pt letter spacing from .k7 in WebKit, with no additional tracking. The star path uses the reviewed radius and a quarter-point rounded edge to match the antialiased tips at 2x. Ink on the hull (silver range and tier; black brand, tier and current) follows the approved aluminium hull, read from its computed styles in WebKit."
+    public static let note: String = "D26 frozen prototype, P2-23 review 1, items 1-9. Icon paths from the prototype (PI21 and close/next/alert), transcribed as absolute coordinates per section A.2. Top-left origin, point units. Model SVG text inherits 0.22 pt letter spacing from .k7 in WebKit, with no additional tracking. The star path uses the reviewed radius and a quarter-point rounded edge to match the antialiased tips at 2x. Ink on the hull (silver range and tier; black brand, tier and current) follows the approved metal: the silver range and tier names are dark enough for the lower right of the plate, where the light is weakest."
     public static let brandBaseline: Double = 43.24
     public static let brandTracking: Double = 0.065
     public static let medium: Double = 500
@@ -522,12 +567,12 @@ public enum TEDesignParams {
     public static let tierStarRadius: Double = 5.26
     public enum Silver {
       public static let brand: [Double] = [65, 66, 68]
-      public static let range: [Double] = [74, 75, 77]
+      public static let range: [Double] = [54, 55, 58]
       public static let grey: [Double] = [244, 244, 240]
       public static let nextDisabled: [Double] = [140, 141, 143]
       public static let page: [Double] = [26, 26, 26]
       public static let number: [Double] = [236, 236, 232]
-      public static let tier: [Double] = [74, 75, 77]
+      public static let tier: [Double] = [54, 55, 58]
       public static let current: [Double] = [43, 44, 45]
     }
     public enum Black {

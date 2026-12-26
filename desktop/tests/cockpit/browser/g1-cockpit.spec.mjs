@@ -260,7 +260,7 @@ test('CKP-STRIP-05 / D667 alert lamp selects the clear and amber art through bri
  for(const [value,kind] of [[25,'amber'],[26,'amber'],[51,null],[0,'amber']]){data.projection.rows[0].accounts[0].windows[0].remainingPercent=value;expect(await receive(send('display',{data}))).toBe(true);if(kind)await expect(lamp).toHaveClass(new RegExp('\\b'+kind+'\\b'));else await expect(lamp).not.toHaveClass(/\blit\b/);}
  // A stale (retained) reading never lights the lamp; it is listed as a blue line.
  data.projection.rows[0].accounts[0].valueState='retained';data.projection.rows[0].accounts[0].observedAt='2026-11-04T10:00:00Z';expect(await receive(send('display',{data}))).toBe(true);await expect(lamp).not.toHaveClass(/\blit\b/);
- await expect(page.locator('.pg-overview .mfd-alerts li.al-grey')).toContainText('Stale · 2h00 ago');await expect(page.locator('.pg-overview .mfd-alerts li.al-red')).toHaveCount(0);
+ await expect(page.locator('.pg-overview .mfd-alerts li.al-grey')).toContainText('Reading is old · last 2h00 ago');await expect(page.locator('.pg-overview .mfd-alerts li.al-red')).toHaveCount(0);
 });
 
 test('CKP-ENG-11 / D667 an alert washes no column, draws no warning marks, and missing cells stay blank',async({page})=>{

@@ -17,20 +17,40 @@ import ModelPlanTEWindowLayout
     private let surface: TELayout.Surface
     private let editor: SettingsEditor
     private let titleHeight: CGFloat
-    private let openPane: ((String) -> Void)?
+    private let consentEntry: ScopeConsentEntry?
+    /// macOS changed its appearance or accessibility display options: the host reads the environment again, so a
+    /// window that follows the system changes finish while it is open.
+    var onSystemChange: (() -> Void)?
+    private var appearanceObservation: NSKeyValueObservation?
+    private var displayObserver: NSObjectProtocol?
+    /// Kept for the window's life: the consent view's rows hold this pane's alias fields.
+    private var subscriptionsPane: SettingsSubscriptionsPane?
+    private var cockpitPlugins: CockpitPluginSettingsModel?
+    /// The hosted views' faces, one per finish.
+    private var hostedLook: TEHostedLook?
+    /// A "plugins" link is waiting for its rows to be where the user sees them; the page's height can still change.
+    private var revealsPlugins = false
+    private var scrollObserver: NSObjectProtocol?
     private(set) var section: TESettingsSection?
     private let measureCache: @Sendable () -> Int64?
     private var restoreObserver: NSObjectProtocol?
     private var closeObserver: NSObjectProtocol?
     private var editorObserver: UUID?
+    /// Why the last change was not saved; it outlives the page and the chassis it happened on.
+    private let status = TESettingsStatus()
     private var english: Bool
-    private var selectedSection = "section-general"
     /// Opens subscription management; wired by the host (the Quota Bar order row leaves ordering there).
-    var onManageSubscriptions: (() -> Void)?
+    var onManageSubscriptions: ((String?) -> Void)?
 
     private static let sections = ["section-general": "general", "section-appearance": "appearance", "section-widget": "dock",
                                    "section-notify": "notifications", "section-subs": "subscriptions", "section-models": "models",
                                    "section-privacy": "privacy", "section-diag": "diagnostics", "section-about": "about"]
+
+    /// The section a pane link lands on. Plugins had a pane of its own in the former window; its rows are on
+    /// Subscriptions here.
+    static func section(for paneID: String) -> String? {
+        paneID == "plugins" ? "section-subs" : sections.first(where: { $0.value == paneID })?.key
+    }
 
     /// The silver or black finish follows the saved appearance, and the system appearance when that is "follow system".
     private static func finish(_ editor: SettingsEditor) -> TEWindowFrame.Finish {
@@ -63,8 +83,9 @@ import ModelPlanTEWindowLayout
     /// Where the window is now; a rebuilt preview takes over this place.
     var windowFrame: CGRect { window.frame }
 
-    init(editor: SettingsEditor, presence: PulseDockPresence, replacing previousFrame: CGRect? = nil,
-         openPane: ((String) -> Void)? = nil,
+    init(editor: SettingsEditor, presence: PulseDockPresence, consentEntry: ScopeConsentEntry? = nil,
+         cockpitPlugins: CockpitPluginSettingsModel? = nil,
+         replacing previousFrame: CGRect? = nil,
          measureCache: @escaping @Sendable () -> Int64? = { EngineAppCache.currentAppSize() }) throws {
         guard let url = TEWindowLayoutResource.url,
               let surface = try TELayout.decode(Data(contentsOf: url)).surfaces.first(where: { $0.id == "settings" }) else {
@@ -80,9 +101,11 @@ import ModelPlanTEWindowLayout
         self.editor = editor
         self.english = english
         self.presence = presence
-        self.openPane = openPane
+        self.consentEntry = consentEntry
+        self.cockpitPlugins = cockpitPlugins
         self.measureCache = measureCache
-        frame.onSelectSection = { [weak self] id in self?.handleSectionSelection(id) }
+        frame.onSelectSection = { [weak self] id in self?.select(id) }
+        status.onChange = { [weak self] in self?.showStatus() }
         select("section-general")
         window.center()
         // Restore the previous place only when its title bar can still be reached.
@@ -93,9 +116,25 @@ import ModelPlanTEWindowLayout
         }
         restoreObserver = NotificationCenter.default.addObserver(forName: NSWindow.didDeminiaturizeNotification,
                                                                  object: window, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.section?.shown() }
+            // A change made while the window was in the Dock was not applied then.
+            MainActor.assumeIsolated { self?.reskinIfNeeded(); self?.section?.shown() }
         }
-        editorObserver = editor.observeChanges { [weak self] in self?.reskinIfNeeded() }
+        editorObserver = editor.observeChanges { [weak self] in
+            self?.reskinIfNeeded()
+            self?.showStatus()
+        }
+        appearanceObservation = NSApplication.shared.observe(\.effectiveAppearance) { [weak self] _, _ in
+            Task { @MainActor in self?.onSystemChange?() }
+        }
+        displayObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.onSystemChange?() }
+        }
+        scrollObserver = NotificationCenter.default.addObserver(forName: NSScrollView.willStartLiveScrollNotification,
+                                                                object: nil, queue: .main) { [weak self] _ in
+            // The user scrolled: the page stays where they put it.
+            MainActor.assumeIsolated { self?.revealsPlugins = false }
+        }
         closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
                                                                object: window, queue: .main) { [weak self, weak window] _ in
             MainActor.assumeIsolated { self?.presence.apply(closing: window) }
@@ -108,32 +147,26 @@ import ModelPlanTEWindowLayout
         let nowEnglish = (editor.snapshot?.preferences ?? SettingsPreferences()).language == .english
         guard window.isVisible, finish != frame.finish || nowEnglish != english,
               let next = try? TEWindowFrame(surface: surface, finish: finish, navigationTitles: Self.names(english: nowEnglish)) else { return }
-        let bodyHeight = frame.bounds.height - titleHeight
+        let selected = frame.selectedSection ?? "section-general"
+        let bodyHeight = frame.bounds.height - frame.headerHeight
         english = nowEnglish
         frame = next
         next.install(in: window, title: nowEnglish ? "Settings" : "设置")
-        next.onSelectSection = { [weak self] id in self?.handleSectionSelection(id) }
-        next.selectSection(selectedSection)
+        next.onSelectSection = { [weak self] id in self?.select(id) }
+        next.selectSection(selected)
         next.setBodyHeight(bodyHeight, reduceMotion: true)
-        select(selectedSection)
-    }
-
-    private func handleSectionSelection(_ id: String) {
-        if let pane = Self.sections[id], pane == "about" || pane == "diagnostics", let openPane {
-            frame.selectSection(selectedSection)
-            openPane(pane)
-            return
-        }
-        select(id)
+        select(selected)
     }
 
     /// P2-40 builds the pages one by one; a section without a page yet stays empty.
     func select(_ id: String) {
-        selectedSection = id
         frame.setLegend(Self.names(english: english)[id] ?? window.title)
         frame.layoutSubtreeIfNeeded()
         section = nil
+        revealsPlugins = false
         for view in frame.bodyView.subviews { view.removeFromSuperview() }
+        frame.scrollBodyToTop()
+        showStatus()
         let page: TESettingsSection
         switch id {
         case "section-general":
@@ -142,14 +175,27 @@ import ModelPlanTEWindowLayout
         case "section-appearance":
             page = TEAppearanceSection(editor: editor, finish: frame.finish)
         case "section-widget":
-            page = TEQuotaBarSection(editor: editor, finish: frame.finish, manageSubscriptions: { [weak self] in self?.onManageSubscriptions?() })
+            page = TEQuotaBarSection(editor: editor, finish: frame.finish, manageSubscriptions: { [weak self] in self?.onManageSubscriptions?(nil) })
+        case "section-notify":
+            page = TENotificationsSection(editor: editor, finish: frame.finish,
+                                          openSystemSettings: { [weak self] pane in try? self?.editor.request(.openSystemSettings(pane)) })
+        case "section-subs":
+            page = TESubscriptionsSection(editor: editor, finish: frame.finish, consent: consentEntry?.controller,
+                                          content: subscriptionsContent(),
+                                          manage: { [weak self] focus in self?.onManageSubscriptions?(focus) })
         case "section-models":
             page = TEModelsSection(editor: editor, finish: frame.finish)
+        case "section-diag":
+            page = TEDiagnosticsSection(editor: editor, finish: frame.finish)
+        case "section-about":
+            page = TEAboutSection(editor: editor, finish: frame.finish)
         case "section-privacy":
-            page = TEPrivacySection(editor: editor, finish: frame.finish, measureCache: measureCache)
+            page = TEPrivacySection(editor: editor, finish: frame.finish, measureCache: measureCache,
+                                    historyImport: consentEntry?.historyImport)
         default:
             return
         }
+        (page as? TESettingsSavingSection)?.status = status
         let view = page.page
         view.frame = frame.bodyView.bounds
         view.autoresizingMask = [.width, .height]
@@ -157,26 +203,86 @@ import ModelPlanTEWindowLayout
         view.onContentHeightChange = { [weak self] height in
             guard let self else { return }
             self.frame.setBodyHeight(height, reduceMotion: Self.reducesMotion(self.editor))
+            self.showPluginRows()
         }
         view.linkKeyViews(after: frame.navigationKeys.last, before: frame.navigationKeys.first)
         section = page
         view.layoutSubtreeIfNeeded()
     }
 
+    private func showStatus() { frame.setStatus(status.text(for: editor)) }
+
+    /// The pane takes the finish's light or dark system look and the window's faces, like the chassis around it.
+    private func dressed(_ pane: SettingsSubscriptionsPane) -> SettingsSubscriptionsPane {
+        pane.appearance = NSAppearance(named: frame.finish == .black ? .darkAqua : .aqua)
+        pane.onKeyViewsChanged = { [weak self] in self?.section?.page.relinkKeyViews() }
+        pane.onStatus = { [weak self] message in self?.status.report(message) }
+        if hostedLook?.finish != frame.finish { hostedLook = TEHostedLook(finish: frame.finish) }
+        pane.look = hostedLook
+        return pane
+    }
+
+    private func subscriptionsContent() -> SettingsHostedPane? {
+        guard let consentEntry else { return nil }
+        let pane = subscriptionsPane ?? SettingsSubscriptionsPane(editor: editor, entry: consentEntry)
+        subscriptionsPane = pane
+        _ = dressed(pane)
+        if let cockpitPlugins { pane.attachCockpitPlugins(cockpitPlugins) }
+        pane.refresh()
+        return pane
+    }
+
+    /// The "Plugins" heading and its first row are on screen, without scrolling by hand.
+    private func showPluginRows() {
+        guard revealsPlugins else { return }
+        frame.layoutSubtreeIfNeeded()
+        guard let plugins = subscriptionsPane?.plugins, plugins.window === window, plugins.bounds.height > 0 else { return }
+        let rows = min(plugins.bounds.height, Self.pluginsHead)
+        let top = plugins.isFlipped ? plugins.bounds.minY : plugins.bounds.maxY - rows
+        plugins.scrollToVisible(NSRect(x: 0, y: top, width: plugins.bounds.width, height: rows))
+    }
+
+    /// The group line, the heading, its note and the first plugin row.
+    static let pluginsHead: CGFloat = 150
+
+    /// A link to one tool or list on the Subscriptions page.
+    func reveal(_ key: String) {
+        frame.layoutSubtreeIfNeeded()
+        subscriptionsPane?.reveal(key)
+    }
+
+    /// The plugin choices changed, or the app attached its plugin store after the window was built.
+    func refreshPlugins(_ model: CockpitPluginSettingsModel?) {
+        cockpitPlugins = model
+        guard let pane = subscriptionsPane else { return }
+        if let model { pane.attachCockpitPlugins(model) }
+        pane.refreshPlugins()
+    }
+
     deinit {
         MainActor.assumeIsolated {
+            if let displayObserver { NSWorkspace.shared.notificationCenter.removeObserver(displayObserver) }
             if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+            if let scrollObserver { NotificationCenter.default.removeObserver(scrollObserver) }
             if let restoreObserver { NotificationCenter.default.removeObserver(restoreObserver) }
             if let editorObserver { editor.removeChangeObserver(editorObserver) }
         }
     }
 
-    func show() {
+    func show(paneID: String? = nil) {
+        if let paneID, let key = Self.section(for: paneID) {
+            frame.selectSection(key)
+            select(key)
+            revealsPlugins = paneID == "plugins"
+        }
         window.orderFront(nil)
         presence.track(window)
         presence.apply()
         window.makeKeyAndOrderFront(nil)
         section?.shown()
+        showPluginRows()
+        // The hosted rows settle their heights after this turn.
+        DispatchQueue.main.async { [weak self] in self?.showPluginRows() }
     }
 
     func hide() {

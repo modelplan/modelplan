@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {assertChartOrder} from '../chart-order.mjs';
-import {quotaTimeline,withQuotaDisplay} from '../quota-display-fixture.mjs';
+import {USER_MUST_ACT,quotaTimeline,withQuotaDisplay} from '../quota-display-fixture.mjs';
 
 linkCompiledStudy();
 const {conforms}=await import('../../../cockpit/.tmp/compiled/src/schema.js');
@@ -27,13 +27,24 @@ test('Q2: the test helper gives every reading of the Go table the object Go gave
 // One subscription per case, drawn from Go's own object.
 const rowOf=(c,at=now)=>{
  const data={projection:{rows:[{...c.row,name:{en:c.name,zh:c.name},surfaces:['dock'],accounts:[{...c.account,quotaDisplay:c.display}]}]},subscriptions:[]};
- const row=quotaRows(data,at)[0];assert.ok(row,c.name);return row;
+ return quotaRows(data,at)[0];
 };
+
+test('D943: the helper knows which codes need the user, as Go does',()=>{
+ const text=path=>readFileSync(new URL('../../../../cli/internal/rows/'+path,import.meta.url),'utf8');
+ const values=new Map([...text('enums.go').matchAll(/^\t(Code\w+)\s+Code = "(\w+)"/gm)].map(([,name,value])=>[name,value]));
+ const mustAct=[...text('mapping.go').matchAll(/^\t(Code\w+):\s+\{State: \w+, Class: ClassUserMustAct,/gm)].map(([,name])=>values.get(name));
+ assert.ok(mustAct.length>5);
+ assert.deepEqual([...USER_MUST_ACT].sort(),mustAct.sort());
+});
 
 test('Q2: the page draws the verdict of the moment and nothing else',()=>{
  for(const c of table.cases){
   for(const [index,entry] of c.display.entries()){
    const row=rowOf(c,index?Date.parse(entry.from):now);
+   // D943: a kept reading that runs out after a failed read leaves with its place.
+   if(entry.state==='none'&&c.account.lastFailure){assert.equal(row,undefined,c.name);continue;}
+   assert.ok(row,c.name);
    assert.equal(row.consent,entry.state==='consent',c.name);
    assert.equal(row.failed,entry.state==='failed',c.name);
    assert.equal(row.stale,['failed','stale'].includes(entry.state),c.name);
