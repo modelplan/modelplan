@@ -2086,6 +2086,57 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       const first = deck.locator('[data-role=te-subscription]').first();
       await expect(screen.locator('[data-role=quota-value]').first()).toBeVisible();
       await capture('deck-quota-overview');
+
+      const twins = teEdgeFixture('deck');
+      const [row] = twins.projection.rows;
+      const plans = [{ en: 'Pro', zh: '专业' }, { en: 'Max', zh: '旗舰' }];
+      row.accounts = plans.map((name, index) => ({
+        ...structuredClone(row.accounts[0]), subscriptionRef: 'c' + String(index).padStart(15, '0'),
+        accountLocator: null, plan: { id: name.en.toLowerCase(), name },
+      }));
+      twins.projection.rows = [row];
+      twins.subscriptions = row.accounts.map(account => ({ subscriptionRef: account.subscriptionRef,
+        accounts: [{ tool: row.id, account }] }));
+      expect(await receive('display', { data: twins })).toBe(true);
+      const labels = screen.locator('[data-role=tape-lane] > span');
+      const key = locale === 'en' ? 'en' : 'zh';
+      await expect(labels).toHaveText(plans.map(plan => row.name[key] + ' ' + plan[key]));
+      await capture('deck-quota-twins');
+      for (const [provider, prefix, tags, picture] of [
+        ['ZCode', 'GLM Coding', ['Pro', 'Max'], 'glm'],
+        ['Antigravity', 'Google AI', ['Pro', 'Ultra'], 'google'],
+        [key === 'en' ? 'Example Long Provider Name' : '示例长名称使用服务', 'Example', ['Pro', 'Max']],
+        ['Example Long Provider Name', 'Example', ['Professional', 'Enterprise']],
+      ]) {
+        row.name = { en: provider, zh: provider };
+        for (const [index, account] of row.accounts.entries()) {
+          const name = prefix + ' ' + tags[index];
+          account.plan.name = { en: name, zh: name };
+          twins.subscriptions[index].accounts[0].account = account;
+        }
+        expect(await receive('display', { data: twins })).toBe(true);
+        await expect(labels).toHaveText(tags.map(tag => provider + ' ' + tag));
+        if (picture) await capture('deck-quota-twins-' + picture);
+        for (const label of await labels.all()) {
+          const bounds = await label.evaluate(node => {
+            const [name, tag] = node.children;
+            return {
+              providerWidth: name.clientWidth,
+              providerClipped: name.scrollWidth > name.clientWidth,
+              tagInside: tag.getBoundingClientRect().right <= node.getBoundingClientRect().right,
+              tagClipped: tag.scrollWidth > tag.clientWidth,
+              overflow: getComputedStyle(tag).textOverflow,
+            };
+          });
+          expect(bounds.providerWidth).toBeGreaterThan(0);
+          if (provider !== 'ZCode') expect(bounds.providerClipped).toBe(true);
+          expect(bounds.tagInside).toBe(true);
+          expect(bounds.tagClipped).toBe(tags[0] === 'Professional');
+          expect(bounds.overflow).toBe('ellipsis');
+        }
+      }
+      expect(await receive('display', { data: teEdgeFixture('deck') })).toBe(true);
+
       await deck.locator('[data-role=te-subscription]').nth(1).click();
       await expect(screen.locator('.te-screen-title')).toContainText(deckTools.second);
       await capture('deck-quota-single');

@@ -206,6 +206,15 @@ export function refresh(c: TE, deliveredAt: number) {
     c.lower.innerHTML = shownLower;
     const tape = c.lower.querySelector<HTMLElement>('[data-role=quota-tape]');
     if (tape) tape.style.setProperty('--te-tape-lanes', tape.dataset.lanes!);
+    // Reserve a wide first character and an ellipsis before clipping the plan tag.
+    for (const label of c.lower.querySelectorAll<HTMLElement>('[data-tape-plan]')) {
+      label.style.display = 'flex';
+      const [provider, plan] = label.children as HTMLCollectionOf<HTMLElement>;
+      provider.style.minWidth = '2em';
+      plan.style.maxWidth = 'calc(100% - 2em)';
+      plan.style.flexShrink = '0';
+      plan.style.whiteSpace = 'pre';
+    }
     for (const marker of c.lower.querySelectorAll<HTMLElement>('[data-tape-left]')) {
       marker.style.left = marker.dataset.tapeLeft!;
       if (marker.dataset.tapeRight) marker.style.right = marker.dataset.tapeRight;

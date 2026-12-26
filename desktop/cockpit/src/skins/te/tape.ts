@@ -151,6 +151,19 @@ function monthTrack(windows: QuotaWindow[], markerWindow: QuotaWindow | undefine
   return `<svg class="te-month-track" viewBox="0 0 ${length} 7" preserveAspectRatio="none" aria-hidden="true">${bits}</svg>`;
 }
 
+// Drop only whole leading words shared by every plan, leaving a name on each lane.
+function planTag(plan: string, peers: string[], locale: string) {
+  const words = new Intl.Segmenter(locale, { granularity: 'word' });
+  let tag = plan;
+  for (const word of words.segment(plan)) {
+    if (!word.isWordLike || !word.index) continue;
+    const prefix = plan.slice(0, word.index);
+    if (!peers.every(peer => peer.startsWith(prefix) && peer.length > prefix.length)) break;
+    tag = plan.slice(word.index);
+  }
+  return tag;
+}
+
 export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: QuotaRow | undefined, now: number,
     range: CockpitRange, locale: 'en' | 'zh-CN', local: (name: WireText) => string,
     gap?: { row: QuotaRow; window: QuotaWindow }, compactName?: (row: QuotaRow, window?: QuotaWindow) => string, view: TapeView = { span: tapeSpan(range) }) {
@@ -227,7 +240,12 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
   const html = lanes.map(({ row, name, short, windows: laneWindows }, index) => {
     // #2988: one pool's two periods share its name in the rows; their strips say the period too.
     const plain = laneNames[index]!, seconds = selected && selectedWindows ? laneWindows[0]?.wire.durationSeconds : null;
-    const label = seconds && laneNames.filter(other => other === plain).length > 1 ? plain + ' ' + teShortWindow(locale, seconds) : plain;
+    const peers = !selected && !compactName && row.account?.plan.name
+      ? rows.filter(other => other !== row && other.row.id === row.row.id && other.account)
+        .map(other => other.account?.plan.name ? local(other.account.plan.name) : '')
+      : [];
+    const plan = peers.length && row.account?.plan.name ? local(row.account.plan.name) : '';
+    const label = plan ? plain + ' ' + plan : seconds && laneNames.filter(other => other === plain).length > 1 ? plain + ' ' + teShortWindow(locale, seconds) : plain;
     const windows = laneWindows.filter(window => !window.stale);
     const usable = !row.failed && !row.consent && windows.some(window => window.remaining !== null);
     const rules = (data.details?.peaks ?? []).filter(peak => peak.rowId === row.row.id);
@@ -335,7 +353,10 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     const track = unread ? `<span class="te-tape-unread" data-tip="${escapeHTML(label + ' · ')}${cannotRead}${escapeHTML(unknown)}">${cannotRead}</span>` :
       retained ? item('retained', label + ' · ' + review('tapeNoReading') + unknown, now, end) + peaks + retainedResets + (compactName || failedRead ? marks : '') :
       monthBands + bands + peaks + gapBand + resets + marks + backText;
-    return `<div class="te-tape-lane" data-role="tape-lane" role="group" aria-label="${spoken}"${missingRules ? ` title="${spoken}" data-tip="${spoken}"` : ''}>${nameHTML(label)}
+    const laneName = plan
+      ? `<span class="te-name" data-tape-plan title="${escapeHTML(label)}"><span class="te-name">${escapeHTML(plain)}</span><span class="te-name"> ${escapeHTML(planTag(plan, peers, locale))}</span></span>`
+      : nameHTML(label);
+    return `<div class="te-tape-lane" data-role="tape-lane" role="group" aria-label="${spoken}"${missingRules ? ` title="${spoken}" data-tip="${spoken}"` : ''}>${laneName}
       <div class="te-tape-track">${track}</div></div>`;
   }).join('');
   if (!html) return '';
