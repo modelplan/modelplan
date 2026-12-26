@@ -76,7 +76,9 @@ test('#2095 Destination explains imported and unbound ZCode history without list
   assert.match(where(data, null).top, /1 session without an account/);
   assert.doesNotMatch(where(data).top, /role="row"/);
   usage.otherSessions.count = 1;
-  assert.match(where(data).top, /At least 1 sessions without an account/);
+  assert.match(where(data).top, /At least 1 session without an account/);
+  usage.sessions.push({ source: 'zcode', subscriptionRef: null, tokens: { total: 8 } });
+  assert.match(where(data).top, /At least 2 sessions without an account/);
   usage.subscriptionProjects.push({ subscriptionRef: row.id, sessionCount: 1 });
   assert.doesNotMatch(where(data).top, /ZCode history/, 'a known bound session may have been capped');
   usage.subscriptionProjects.pop();

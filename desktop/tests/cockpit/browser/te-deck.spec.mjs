@@ -776,6 +776,30 @@ for (const [locale, words] of Object.entries({
   });
 }
 
+for (const count of [1, 2]) {
+  const spare = count === 1 ? '1 spare reset' : '2 spare resets';
+  test(`#3543 Deck Quota All keeps ${spare} visible with Pro 200`, async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, locale: 'en', reduceMotion: true } });
+    const data = quotaHomeDesignFixture();
+    const account = data.projection.rows[0].accounts[0];
+    account.plan.name = { en: 'Pro 200', zh: 'Pro 200' };
+    data.details.subscriptions.push({ subscriptionRef: account.subscriptionRef, credits: null, resetCounts: [], today: [],
+      resetCards: { state: 'complete', count, truncated: false, sources: [],
+        items: Array.from({ length: count }, (_, i) => ({ id: String(i + 1).padStart(64, '0'), expiresAt: '2026-11-04T15:00:00Z' })) } });
+    expect(await receive('display', { data })).toBe(true);
+    const line = page.locator('.te-quota-home-row').first().locator('strong small');
+    await expect(line).toHaveAttribute('title', 'Pro 200 · ' + spare);
+    await page.evaluate(() => document.fonts.ready);
+    const { scrollWidth, clientWidth } = await line.evaluate(node => ({ scrollWidth: node.scrollWidth, clientWidth: node.clientWidth }));
+    expect(clientWidth).toBeGreaterThan(0);
+    expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+    await expect(line).toHaveText(spare);
+    account.plan.name.en = 'Pro';
+    expect(await receive('display', { data })).toBe(true);
+    await expect(line).toHaveText('Pro · ' + spare);
+  });
+}
+
 test('Deck Quota bounds a name and plan even when the 5-hour cell is empty', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', reduceMotion: true } });
   const data = quotaHomeDesignFixture();
@@ -2199,10 +2223,10 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
       extra.resetsAt = extra.validUntil = new Date(now.valueOf() + ms).toISOString();
       expect(await receive('display', { data })).toBe(true);
       const line = page.locator('.te-top [data-lcd-key="0"] [data-reading$=":extra"] .te-label-reset');
-      const time = locale === 'en' ? en : zh;
+      const time = locale === 'en' ? en : zh.replaceAll(' ', '').replace('小时', '时');
       await expect(line.locator('.te-label-time')).toHaveText(locale === 'en' ? `· In ${time}` : `· ${time}后`);
       const label = locale === 'en' ? extra.label.en : extra.label.zh;
-      await expect(line).toHaveAttribute('title', locale === 'en' ? `${label} · In ${time}` : `${label} · ${time}后`);
+      await expect(line).toHaveAttribute('title', locale === 'en' ? `${label} · In ${time}` : `${label} · ${zh}后`);
       const box = await line.evaluate(node => {
         const time = node.querySelector('.te-label-time');
         const label = node.querySelector('.te-label-name');
@@ -2857,7 +2881,13 @@ test.describe('#2086 Deck Quota layout', () => {
     await expect(fourth('ZCode').locator('[data-role=reading-number]')).toHaveText('用完');
     await expect(fourth('ZCode').locator('.te-bar i')).toHaveCount(12);
     await expect(fourth('ZCode').locator('.te-bar i.lit')).toHaveCount(0);
-    await expect(fourth('ZCode')).toContainText('MCP · 3 天 20 小时后');
+    const mcp = fourth('ZCode').locator('.te-label-name');
+    await expect(mcp).toHaveText('MCP');
+    await page.evaluate(() => document.fonts.ready);
+    const { scrollWidth, clientWidth } = await mcp.evaluate(node => ({ scrollWidth: node.scrollWidth, clientWidth: node.clientWidth }));
+    expect(clientWidth).toBeGreaterThan(0);
+    expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+    await expect(fourth('ZCode')).toContainText('MCP · 3天20时后');
     await expect(fourth('Codex')).toHaveAttribute('data-role', 'quota-home-usage');
     const extra = zcode.accounts[0].windows[2];
     extra.remainingPercent = main.remainingPercent;
