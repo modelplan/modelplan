@@ -160,6 +160,11 @@ func (b *builder) windowRow(m member, w *rows.Window) wire.SurfaceWindow {
 	out := wire.SurfaceWindow{Name: m.windowName(*w), Period: period(*w), Mark: wire.SurfaceMarkNone, Emphasis: wire.SurfaceEmphasisNone, Bar: b.bar(w)}
 	out.Value, out.Unit, out.Detail = b.reading(w)
 	out.Pace, out.PaceBasis = b.pace(m, w)
+	// When the header still shows the plan, put the kept window's age in its idle pace field.
+	if !m.old() && m.display(w).State == rows.QuotaStateStale {
+		m.window, m.windowState = w, rows.QuotaStateStale
+		out.Pace, _ = b.readAt(m)
+	}
 	if _, read := b.lastOK(m); read != (rows.Text{}) {
 		out.Tooltip = &read
 	}
@@ -191,7 +196,7 @@ func (b *builder) windowLane(m member, w *rows.Window) *wire.SurfaceLane {
 	outages := []outage{}
 	ahead := w.ResetsAt != nil && w.ResetsAt.After(b.in.Now)
 	switch shown := m.display(w); {
-	case !m.ReadingUsable:
+	case !m.ReadingUsable || shown.State == rows.QuotaStateStale:
 		outages = append(outages, outage{})
 	case *w.RemainingPercent <= 0 && !w.Full:
 		back := outage{}

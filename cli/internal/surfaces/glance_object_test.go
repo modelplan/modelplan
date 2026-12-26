@@ -124,6 +124,30 @@ func TestGlanceTableOneSubscription(t *testing.T) {
 	}
 }
 
+func TestGlanceSingleKeepsOldWeekApartFromFreshFiveHours(t *testing.T) {
+	s := lasting("codex")
+	s.windows[0] = judged(five(40, 3*hour))
+	s.windows[1].ObservedAt = in(-10 * time.Minute)
+	glance := at(project(s), now).Glance
+	if glance.Single == nil || len(glance.Single.Windows) != 2 || glance.Lanes == nil || len(*glance.Lanes) != 2 {
+		t.Fatalf("expected both windows and lanes: %+v", glance)
+	}
+	weekly, short := glance.Single.Windows[0], glance.Single.Windows[1]
+	if weekly.Name.EN != "Week" || weekly.Value != same("71") || weekly.Pace != text("10 分钟前", "10m ago") {
+		t.Errorf("old week: %+v", weekly)
+	}
+	if short.Name.EN != "5h" || short.Pace != text("用得比时间快", "over pace") {
+		t.Errorf("fresh five hours: %+v", short)
+	}
+	lanes := *glance.Lanes
+	if got := drawn(&lanes[0].Lane); got != "- | 96" {
+		t.Errorf("old week lane: %q", got)
+	}
+	if got := drawn(&lanes[1].Lane); got != "+ | 3" {
+		t.Errorf("fresh five-hour lane: %q", got)
+	}
+}
+
 // The one subscription view is for a value that can be listed by window, and the reading of an old one stays grey.
 func TestTheSingleViewNeedsAReadableValue(t *testing.T) {
 	failed := codexOK
