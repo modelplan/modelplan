@@ -51,9 +51,9 @@ function surfaces(seen,locale){
  };
 }
 
-// The All rows are narrow and take the short words (#2512); the header keeps the long ones. Chinese is one wording.
+// The All rows are narrow and take the short words (#2512); the header keeps the long ones.
 test('#2592 after a timeout the digits turn old and the quota status says it cannot be read, in Deck All and the header',()=>{
- for(const [locale,long,short] of [['en',"Can't read · ",'failed '],['zh-CN','读不到 · ','读不到 · ']]){
+ for(const [locale,long,short] of [['en',"Can't read · last read ","Can't read · "],['zh-CN','读不到 · 上次成功 ','读不到 · ']]){
   const seen=scene(),drawn=surfaces(seen,locale);
   for(const [surface,html] of Object.entries(drawn)){
    const status=(surface==='single'?long:short)+clock(seen.observed);
@@ -76,7 +76,7 @@ test('#2592 an old reading with no failed read still says how old it is',()=>{
 
 const said={
  en:{reason:"Can't reach the service",lastOk:'last ok ',greyed:'Greyed numbers are from then',retry:'Retry now',unread:'Nothing can be read now',calm:'No known changes'},
- 'zh-CN':{reason:'连不上服务',lastOk:'上次成功 ',greyed:'上面是那时读到的数',retry:'现在重试',unread:'现在都读不到',calm:'没有已知变化'},
+ 'zh-CN':{reason:'连不上服务',lastOk:'上次成功 ',greyed:'灰色数字是上次读到的',retry:'现在重试',unread:'现在都读不到',calm:'没有已知变化'},
 };
 
 // The lower half of the Quota page: of one subscription when one is selected, else of All.

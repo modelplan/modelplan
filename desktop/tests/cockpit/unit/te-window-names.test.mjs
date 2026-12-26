@@ -40,7 +40,7 @@ test('no Chinese sentence doubles 额, whether or not the name already ends in i
   }
  }
  assert.equal(zh.reset('其他额度','周日 08:00'),'其他额度 周日 08:00 重置');
- assert.equal(zh.reset('周','周日 08:00'),'周额 周日 08:00 重置');
+ assert.equal(zh.reset('周','周日 08:00'),'周额度 周日 08:00 重置');
  assert.equal(words.teQuotaNoun('en','Other limit'),'Other limit');
 });
 

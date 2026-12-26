@@ -35,6 +35,8 @@ type Profile struct {
 	// Env adds variables to the ones every profile gets.
 	Env    map[string]string `json:"env,omitempty"`
 	Expect []Expectation     `json:"expect"`
+	// Walkthrough holds the hosted runner's step selection and run-time inputs.
+	Walkthrough json.RawMessage `json:"walkthrough,omitempty"`
 }
 
 // Expectation is one subscription (or tool) on one surface.
@@ -105,6 +107,29 @@ func (p *Profile) Write(root string, now time.Time) (map[string]string, error) {
 			return nil, err
 		}
 	}
+	return p.write(root, home, bases, now)
+}
+
+// WriteHome writes a home-only profile into an existing empty home, using the
+// same file and token rules as Write. The walkthrough supplies its own environment.
+func (p *Profile) WriteHome(home string, now time.Time) error {
+	home, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(home)
+	if err != nil {
+		return err
+	}
+	if len(entries) != 0 {
+		return errors.New("walkthrough home must be empty")
+	}
+	_, err = p.write(filepath.Dir(home), home, map[string]string{"home": home}, now)
+	return err
+}
+
+func (p *Profile) write(root, home string, bases map[string]string, now time.Time) (map[string]string, error) {
+	data := filepath.Join(root, "profile")
 	x := expander{root: root, home: home, now: now.UTC().Truncate(time.Second)}
 	// The installation key of the keyed hashes is the profile's own, so it is read first.
 	if raw, ok := p.Files["cache/observed/subscriptions.json"]; ok {
@@ -127,7 +152,8 @@ func (p *Profile) Write(root string, now time.Time) (map[string]string, error) {
 		if err := d.Decode(&value); err != nil {
 			return nil, err
 		}
-		if value, err = x.expand(value); err != nil {
+		value, err := x.expand(value)
+		if err != nil {
 			return nil, fmt.Errorf("%s: %s: %w", p.Name, name, err)
 		}
 		content, text := value.(string)

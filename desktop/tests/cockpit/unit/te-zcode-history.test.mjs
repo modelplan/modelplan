@@ -73,10 +73,10 @@ test('#2095 Destination explains imported and unbound ZCode history without list
   assert.doesNotMatch(where(data).top, /No sessions recorded/);
   usage.sessions.push({ source: 'zcode', subscriptionRef: null, tokens: { total: 8 } });
   usage.sessions.push({ source: 'codex', subscriptionRef: null, tokens: { total: 8 } });
-  assert.match(where(data, null).top, /1 unassigned session/);
+  assert.match(where(data, null).top, /1 session without an account/);
   assert.doesNotMatch(where(data).top, /role="row"/);
   usage.otherSessions.count = 1;
-  assert.match(where(data).top, /At least 1 unassigned session/);
+  assert.match(where(data).top, /At least 1 sessions without an account/);
   usage.subscriptionProjects.push({ subscriptionRef: row.id, sessionCount: 1 });
   assert.doesNotMatch(where(data).top, /ZCode history/, 'a known bound session may have been capped');
   usage.subscriptionProjects.pop();
@@ -100,12 +100,12 @@ test('#2095 Destination does not count zero unassigned sessions for imported his
   for (const selected of [row, null]) {
     const { top } = where(data, selected);
     assert.match(top, /ZCode history can’t be linked to an account · Imported without session identity/);
-    assert.doesNotMatch(top, /unassigned session/);
+    assert.doesNotMatch(top, /without an account/);
   }
   data.history.usage.recent30d.bindings.push(binding('signed_out_at_read', 1));
-  assert.match(where(data).top, /account · 1 unassigned session · Imported/);
+  assert.match(where(data).top, /account · 1 session without an account · Imported/);
   data.history.usage.recent30d.bindings.push(binding('before_cutoff', 1));
-  assert.match(where(data).top, /account · 2 unassigned sessions · Imported/);
+  assert.match(where(data).top, /account · 2 sessions without an account · Imported/);
 });
 
 const unboundEntry = (source, over = {}) => ({ source, subscriptionRef: null, state: 'unbound', reason: 'before_cutoff',
@@ -120,7 +120,7 @@ test('#2609 Quota never calls a subscription unused while its tool has unassigne
   data.history.usage.recent7d = { bindings: [] };
   for (const [locale, none, noneTitle, label, title] of [
     ['en', 'None on this Mac', 'No use on this Mac in this range', 'Unassigned history', /History can’t be linked to an account/],
-    ['zh-CN', '本机未用', '本机在此范围内未用', '历史未归属', /历史无法归到账号/],
+    ['zh-CN', '本机未用', '本机在此范围内未用', '记录未归到账号', /分不清历史属于哪个账号/],
   ]) {
     const readings = () => {
       const home = renderHomeUsage({ appearance: { locale }, range: '30d', model: { data }, rows: [row], models: [] }, true, now, now);
@@ -156,8 +156,8 @@ test('#2610 Destination counts only the selected account’s unassigned history,
   data.subscriptions.push({ subscriptionRef: claude.id });
   const page = (selected, locale) => whereHTML(data, rows, rows, selected, '30d', { locale }, now, now, () => '').top;
   for (const [locale, zcode, plain, one, two, reason] of [
-    ['en', /ZCode history can’t be linked to an account/, /History can’t be linked to an account/, /1 unassigned session/, /3 unassigned sessions/, /Used under two accounts/],
-    ['zh-CN', /ZCode 历史无法归到账号/, /(?<!ZCode )历史无法归到账号/, /1 个会话未归属/, /3 个会话未归属/, /使用过两个账号/],
+    ['en', /ZCode history can’t be linked to an account/, /History can’t be linked to an account/, /1 session without an account/, /3 sessions without an account/, /Used under two accounts/],
+    ['zh-CN', /分不清 ZCode 历史属于哪个账号/, /分不清历史属于哪个账号/, /1 个会话没对上账号/, /3 个会话没对上账号/, /使用过两个账号/],
   ]) {
     usage.bindings = [unboundEntry('zcode', { sessions: 2, reason: 'two_accounts' })];
     assert.doesNotMatch(page(claude, locale), zcode, 'ZCode history is not a Claude account’s');
@@ -301,6 +301,39 @@ test('#2590 Usage All totals readings that have no time buckets', () => {
   }
 });
 
+test('D36 a zero hidden while waiting for history permission leaves Today incomplete', () => {
+  const data = allData([reading(0), reading(500)]);
+  data.history.providerHistory = [{ tool: allRows[0].row.id, availability: 'consent_required' }];
+  for (const [locale, expected] of [['en', 'Today 500 tokens · Incomplete'], ['zh-CN', '今天 500 token · 不完整']]) {
+    const view = allUsage(data, 'today', locale);
+    assert.match(view.top, /Waiting for consent|等你同意/);
+    assert.equal(heading(view), expected);
+    assert.doesNotMatch(view.top, /Share |占 /);
+  }
+});
+
+test('D36 unattributed use completes Today without giving either account a share', () => {
+  const data = allData([reading(0), reading(0)], [binding(null, 9000, 'source-0')]);
+  const [first, second] = data.history.subscriptions;
+  second.sources = first.sources;
+  const twins = [allRows[0], { ...allRows[1], row: allRows[0].row }];
+  const render = locale => usageHTML(data, twins, twins, undefined, [], now, now, 'today', locale, () => '', () => '', () => '');
+  for (const [locale, expected] of [['en', 'Today 9K tokens'], ['zh-CN', '今天 9K token']]) {
+    const view = render(locale);
+    assert.equal(rowSum(view), 9000);
+    assert.equal(heading(view), expected);
+    assert.doesNotMatch(view.top, /Share |占 /);
+    assert.match(view.top, /te-usage-unbound/);
+  }
+  first.usage.today = reading(0, 'not-reported');
+  data.history.usage.today.bindings.push(binding(first.subscriptionRef, 500, 'source-0'));
+  for (const [locale, expected] of [['en', 'Today 9K tokens · Incomplete'], ['zh-CN', '今天 9K token · 不完整']]) {
+    const view = render(locale);
+    assert.equal(heading(view), expected);
+    assert.doesNotMatch(view.top, /Share |占 /);
+  }
+});
+
 test('#2590 Usage All shows a total of zero when every reading is a measured zero', () => {
   for (const unit of ['total', 'output']) {
     const data = allData([reading(0, 'measured', unit), reading(0, 'measured', unit)]);
@@ -325,7 +358,8 @@ test('#2590 Usage All leaves a missing row with bound observations out of its to
     const view = allUsage(data, range);
     assert.match(view.top, /No record/);
     assert.equal(rowSum(view), 9000);
-    assert.equal(heading(view), rangeName(range) + ' 9K tokens');
+    assert.equal(heading(view), rangeName(range) + ' 9K tokens' + (range === 'today' ? ' · Incomplete' : ''));
+    if (range === 'today') assert.doesNotMatch(view.top, /Share /);
     assert.doesNotMatch(view.lower, noRecorded);
   }
   // With no reading at all, and nothing unbound, the page has no usage to total.

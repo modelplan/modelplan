@@ -154,3 +154,21 @@ func TestPaceSamePlanTwoAccounts(t *testing.T) {
 		t.Errorf("groups = %+v", h.Groups)
 	}
 }
+
+func TestPaceSeparatesAccountsAtNearlyEqualResets(t *testing.T) {
+	cache := t.TempDir()
+	reset := now.Add(time.Hour)
+	for i, ref := range []string{"account-a", "account-b"} {
+		at := now.Add(time.Duration(i) * time.Minute)
+		report := fiveHour("codex", "high", float64(10+80*i), at, reset.Add(time.Duration(i)*time.Second))
+		report.Accounts[0].Subscription = &quota.Binding{Ref: ref, Status: "verified"}
+		Observe(cache, report, at)
+	}
+	ledger := mustPace(t, cache)
+	if len(ledger.Cycles) != 2 || ledger.Cycles[0].Points != 0 || ledger.Cycles[1].Points != 0 {
+		t.Fatalf("mixed account cycles: %+v", ledger.Cycles)
+	}
+	if groups := paceOf(t, cache, reset.Add(time.Minute)).Groups; len(groups) != 2 {
+		t.Fatalf("mixed account groups: %+v", groups)
+	}
+}

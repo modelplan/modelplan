@@ -550,7 +550,7 @@ test('macrevb-1775-1: Go-shaped history with a covered, unused, uniquely bound r
 
 for (const [locale, label, title] of [
   ['en', 'Unassigned history', 'History can’t be linked to an account'],
-  ['zh-CN', '历史未归属', '历史无法归到账号'],
+  ['zh-CN', '记录未归到账号', '分不清历史属于哪个账号'],
 ]) {
   test(`#2609: unassigned history is not called unused on this Mac (${locale})`, async ({ page }) => {
     const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale, reduceMotion: true } });
@@ -674,7 +674,7 @@ const monthOf = (window, remainingPercent, resetsAt) => ({ ...window, id: 'month
 
 for (const [locale, words] of Object.entries({
   en: { both: 'Week / Month', month: 'Month', week: 'Week', short: '5h', small: 'mo · in 11d 20h', alone: 'In 11d 20h', unknown: 'mo · unknown' },
-  'zh-CN': { both: '周 / 月', month: '月', week: '周', short: '5时', small: '月 · 11天20时后', alone: '11天20时后', unknown: '月 · 时间未知' },
+  'zh-CN': { both: '周 / 月', month: '月', week: '周', short: '5时', small: '月 · 11天20时后', alone: '11 天 20 小时后', unknown: '月 · 时间未知' },
 })) {
   test(`#2644: a monthly quota shares the second Deck column with the week (${locale})`, async ({ page }, testInfo) => {
     const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale, reduceMotion: true } });
@@ -808,7 +808,7 @@ test('Signed Deck redesign: the Chinese page-two title leaves 8 pt before the fi
   expect(await receive('display', { data })).toBe(true);
   await page.locator('[data-role=te-next]').click();
   const title = page.locator('.te-screen > .te-top > .te-screen-title b');
-  await expect(title).toContainText('全部 6 家');
+  await expect(title).toContainText('全部 6 个订阅');
   const [titleBox, headerBox] = await Promise.all([
     title.evaluate(node => { const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect().right; }),
     page.locator('.te-quota-home-labels small').first().boundingBox(),
@@ -966,7 +966,7 @@ test('D772: the 30-day strip ports D24 weekly fills and recovery markers', async
   await expect(codexLane.locator('.te-tape-announced path')).toHaveCount(1);
   await expect(codexLane.locator('.te-tape-available')).toHaveAttribute('x', '11.3');
   await expect(codexLane.locator('.te-tape-reset')).toHaveCount(3);
-  await expect(codexLane.locator('.te-tape-reset').first()).toHaveAttribute('data-tip', /Projected cycle reset/);
+  await expect(codexLane.locator('.te-tape-reset').first()).toHaveAttribute('data-tip', /Reset \(projected\)/);
   await page.getByRole('button', { name: /1 · Codex/ }).press('Enter');
   await expect(tape.locator('[data-role=tape-lane]')).toHaveText(['Week']);
 });
@@ -1020,7 +1020,7 @@ test('D712/F05: a PAYG DeepSeek row shows its verified wallet, not an unattribut
   await expect(deepseek).toContainText('钱包余额');
   await expect(deepseek).not.toContainText('今天');
   await expect(deepseek).not.toContainText('7天');
-  await expect(deepseek).toContainText('没有重置');
+  await expect(deepseek).toContainText('不设重置');
 });
 
 test('an unavailable model key or More key is blank: no print, no window, no lamp', async ({ page }) => {
@@ -1180,7 +1180,7 @@ test('D712: quota shows the complete overage reset beneath 0% on one line when t
   }
   await expectCompleteLine('Overage · resets in 1h');
   expect(await receive('appearance', { ...appearance, theme: 'night', locale: 'zh-CN', reduceMotion: true })).toBe(true);
-  await expectCompleteLine('超额按量 · 1时后恢复');
+  await expectCompleteLine('超额按量 · 1 小时后恢复');
 });
 
 test('D712: shared keys show dim unlit lamps and the inverted-square reminders mark', async ({ page }) => {
@@ -1419,10 +1419,10 @@ test('TE Quota names the full six subscriptions while its rows and tape are page
   await page.locator('[data-role=te-all]').press('Enter');
 
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN', theme: 'day', reduceMotion: true })).toBe(true);
-  await expect(heading).toHaveText('额度 · 全部 6 家');
+  await expect(heading).toHaveText('额度 · 全部 6 个订阅');
   await expect(pageIndex).toHaveText('2/2');
   await page.locator('[data-role=te-next]').press('Enter');
-  await expect(heading).toHaveText('额度 · 全部 6 家');
+  await expect(heading).toHaveText('额度 · 全部 6 个订阅');
   await expect(pageIndex).toHaveText('1/2');
 
   expect(await receive('display', { data: readings() })).toBe(true);
@@ -1492,10 +1492,10 @@ test('D703: the quota tape uses vendor lanes, follows paging and can be scrubbed
   expect(await receive('visibility', { visible: true, occluded: false, key: false })).toBe(true);
   await expect.poll(widgetTimes).toEqual([preview, 'now', preview, 'now', preview, 'now']);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
-  await page.getByRole('button', { name: 'Page' }).press('Enter');
+  await page.getByRole('button', { name: 'Next', exact: true }).press('Enter');
   await expect(page.locator('[data-role=tape-lane]')).toHaveText('Pending Test');
   await expect(page.locator('[data-role=page-index]')).toHaveText('2/2');
-  await page.getByRole('button', { name: 'Page' }).press('Enter');
+  await page.getByRole('button', { name: 'Next', exact: true }).press('Enter');
   await page.getByRole('button', { name: /^1 · Codex/ }).press('Enter');
   await expect(page.locator('[data-role=tape-lane]')).toHaveCount(3);
 });
@@ -2186,7 +2186,7 @@ test('D771 b14-owner-39: the Deck shows the widget’s seen subscriptions and le
 for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
   test(`#1849 (${theme}, ${locale}): a labelled window writes its reset time whole and only the label gives way`, async ({ page }) => {
     const { receive } = await open(page, theme, { appearance: { ...appearance, theme, locale, reduceMotion: true } });
-    for (const [ms, en, zh] of [[(4 * 60 + 59) * 60_000, '4h 59m', '4时59分'], [(6 * 24 + 23) * 3_600_000, '6d 23h', '6天23时']]) {
+    for (const [ms, en, zh] of [[(4 * 60 + 59) * 60_000, '4h 59m', '4 小时 59 分'], [(6 * 24 + 23) * 3_600_000, '6d 23h', '6 天 23 小时']]) {
       const data = quotaHomeDesignFixture();
       const account = data.projection.rows[0].accounts[0];
       const extra = account.windows.find(window => window.id === 'extra');
@@ -2455,7 +2455,7 @@ test.describe('P2-58 Deck forecasts', () => {
     }
   }
 
-  for (const [locale, badge, runsOut, left] of [['en', 'Preview', 'runs out', 'Resets in 2h 22m'], ['zh-CN', '预演', '用完', '2时22分后恢复']]) {
+  for (const [locale, badge, runsOut, left] of [['en', 'Preview', 'runs out', 'Resets in 2h 22m'], ['zh-CN', '预演', '用完', '2 小时 22 分后恢复']]) {
   test(`D759 #2629: a preview on a forecast reads it down to the quarter hour; an exact reset keeps its minutes (${locale})`, async ({ page }) => {
     const data = runOutReadings();
     data.details.forecasts[0].runsOutAt = '2026-11-04T14:52:00Z';
@@ -2471,7 +2471,7 @@ test.describe('P2-58 Deck forecasts', () => {
     const addsUpToReset = async () => {
       await expect.soft(codex).toContainText(left);
       const [, hour, minute] = (await plate.textContent()).match(/^(\d\d):(\d\d)$/);
-      const [, hours, minutes] = (await codex.textContent()).match(/(\d+)(?:h |时)(\d+)(?:m|分后恢复)/);
+      const [, hours, minutes] = (await codex.textContent()).match(/(\d+)(?:h | 小时 )(\d+)(?:m| 分后恢复)/);
       expect.soft((+hour + +hours) * 60 + +minute + +minutes).toBe(17 * 60 + 7);
     };
     for (let count = 0; count < 8 && !(await conclusion.textContent()).includes(badge); count++) await step('next');
@@ -2503,7 +2503,7 @@ test.describe('P2-58 Deck forecasts', () => {
   });
   }
 
-  for (const [locale, badge, left] of [['en', 'Preview', 'Resets in 3h 8m'], ['zh-CN', '预演', '3时8分后恢复']]) {
+  for (const [locale, badge, left] of [['en', 'Preview', 'Resets in 3h 8m'], ['zh-CN', '预演', '3 小时 8 分后恢复']]) {
     test(`D759 #2629: a forecast less than a quarter hour ahead keeps its own minute in the preview (${locale})`, async ({ page }) => {
       // The fixture's readings, moved so that they are still current at 14:50.
       const data = JSON.parse(JSON.stringify(runOutReadings())
@@ -2610,12 +2610,12 @@ test.describe('P2-58 Deck forecasts', () => {
     if (captureDir) await captureDeck(page, `${captureDir}/q05-silver-en@2x.png`);
 
     expect(await receive('appearance', { ...shown, locale: 'zh-CN' })).toBe(true);
-    await expect(value.getByText('时间未知', { exact: true })).toBeVisible();
+    await expect(value.getByText('恢复时间未知', { exact: true })).toBeVisible();
     if (captureDir) await captureDeck(page, `${captureDir}/q05-silver-zh@2x.png`);
     await page.getByRole('button', { name: '1 · Codex', exact: true }).click();
     const single = page.getByRole('row').filter({ hasText: '5 小时' }).first();
-    await expect(single.getByText('时间未知', { exact: true })).toBeVisible();
-    await expect(single).not.toContainText(/0分后|恢复|用完/);
+    await expect(single.getByText('恢复时间未知', { exact: true })).toBeVisible();
+    await expect(single).not.toContainText(/0分后|恢复(?!时间)|用完/);
   });
 });
 
@@ -2699,7 +2699,7 @@ for (const finish of ['silver', 'black']) for (const locale of ['en', 'zh-CN']) 
     await expect(hint).toHaveCount(0, { timeout: 250 });
     await expect(conclusion).toHaveText(original);
     await dial.hover();
-    await expect(hint).toContainText(english ? 'Turn the edge' : '沿边转');
+    await expect(hint).toContainText(english ? 'Turn the edge' : '沿旋钮边缘转');
     await page.mouse.down();
     await expect(hint).toHaveCount(0, { timeout: 250 });
     await expect(conclusion).toHaveText(original);
@@ -2808,7 +2808,7 @@ test.describe('#2086 Deck Quota layout', () => {
       runsOutAt: '2026-11-06T08:00:00Z', pace: 'tight', basis: 'recent-rate', observedAt: account.observedAt }];
     expect(await receive('display', { data })).toBe(true);
     const conclusion = glass.locator('.te-quota-conclusion');
-    await expect(conclusion).toHaveText('按当前速度，每周额度约 五 08:00 用完');
+    await expect(conclusion).toHaveText('按当前速度，每周额度约 周五 08:00 用完');
     const marker = conclusion.locator('.te-tape-event-mark');
     const copy = conclusion.locator('[data-role=deck-run-out]');
     expect((await marker.boundingBox()).x - origin.x).toBe(30);
@@ -2832,7 +2832,7 @@ test.describe('#2086 Deck Quota layout', () => {
       resetCards: { state: 'complete', count: 1, truncated: false, sources: [],
         items: [{ id: '1'.padStart(64, '0'), expiresAt: '2026-11-04T15:00:00Z' }] } });
     expect(await receive('display', { data })).toBe(true);
-    await expect(rows.getByRole('rowheader').locator('b')).toHaveText(['周', '储备', '今天', '7天']);
+    await expect(rows.getByRole('rowheader').locator('b')).toHaveText(['周', '可重置', '今天', '7天']);
     await expect(rows.nth(1).getByRole('cell').first()).toHaveText('1 次');
   });
 
@@ -2858,7 +2858,7 @@ test.describe('#2086 Deck Quota layout', () => {
     await expect(fourth('ZCode').locator('[data-role=reading-number]')).toHaveText('用完');
     await expect(fourth('ZCode').locator('.te-bar i')).toHaveCount(12);
     await expect(fourth('ZCode').locator('.te-bar i.lit')).toHaveCount(0);
-    await expect(fourth('ZCode')).toContainText('MCP · 3天20时后');
+    await expect(fourth('ZCode')).toContainText('MCP · 3 天 20 小时后');
     await expect(fourth('Codex')).toHaveAttribute('data-role', 'quota-home-usage');
     const extra = zcode.accounts[0].windows[2];
     extra.remainingPercent = main.remainingPercent;
@@ -3058,7 +3058,7 @@ test.describe('#2087 Deck page details', () => {
     await expect(page.locator('[data-role=te-usage-chart] h2')).toHaveText('7天 10M token ≈$10 估算');
     await page.locator('[data-role=te-page-key][data-act=page2]').press('Enter');
     const projects = page.locator('[data-role=te-where-projects]');
-    await expect(projects.locator('h2')).toHaveText('7天 6 个会话 · 6 个项目 运行中 1 个在前');
+    await expect(projects.locator('h2')).toHaveText('7天 6 个会话 · 6 个项目 运行中的 1 个排在前面');
     await expect(projects.locator('li')).toHaveCount(5);
     await expect(projects.locator('li').last()).toHaveText(/^其余 2 个项目2 个会话\s+4K$/);
     // The engine's own count of projects it left out is added; their unread sessions and tokens are not guessed.

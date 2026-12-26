@@ -132,12 +132,12 @@ test('PA-10 keeps the last successful reading dated and never forecasts a failed
 // #2512 CKP-08: the All rows are narrow. The time or day of a failed reading must not be cut off there; the account header and
 // the detail keep the long words.
 const failedDays = [
-  { name: 'earlier today', observedAt: '2026-11-04T09:00:00Z', en: ['failed 09:00', "Can't read · 09:00", '09:00'],
-    'zh-CN': ['读不到 · 09:00', '读不到 · 09:00', '09:00'] },
-  { name: 'yesterday', observedAt: '2026-11-03T09:00:00Z', en: ["failed yday", "Can't read · yesterday", 'yesterday'],
-    'zh-CN': ['读不到 · 昨天', '读不到 · 昨天', '昨天'] },
-  { name: '10/29', observedAt: '2026-10-29T09:00:00Z', en: ['failed 10/29', "Can't read · 10/29", '10/29'],
-    'zh-CN': ['读不到 · 10/29', '读不到 · 10/29', '10/29'] },
+  { name: 'earlier today', observedAt: '2026-11-04T09:00:00Z', en: ["Can't read · 09:00", "Can't read · last read 09:00", '09:00'],
+    'zh-CN': ['读不到 · 09:00', '读不到 · 上次成功 09:00', '09:00'] },
+  { name: 'yesterday', observedAt: '2026-11-03T09:00:00Z', en: ["Can't read · yday", "Can't read · last read yesterday", 'yesterday'],
+    'zh-CN': ['读不到 · 昨天', '读不到 · 上次成功 昨天', '昨天'] },
+  { name: '10/29', observedAt: '2026-10-29T09:00:00Z', en: ["Can't read · 10/29", "Can't read · last read 10/29", '10/29'],
+    'zh-CN': ['读不到 · 10/29', '读不到 · 上次成功 10/29', '10/29'] },
 ];
 
 for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) for (const day of failedDays) {

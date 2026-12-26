@@ -4,8 +4,8 @@ export const teCopy = {
   "en": {
     cannotRead: "Can't read",
     yesterday: "yesterday",
-    failed: "Can't read · ",
-    failedShort: "failed ",
+    failed: "Can't read · last read ",
+    failedShort: "Can't read · ",
     yesterdayShort: "yday",
     last: "Last ",
     ago: " ago",
@@ -54,13 +54,13 @@ export const teCopy = {
     today: "today",
     sevenDays: "7d",
     payAsYouGo: "Pay as you go",
-    noReset: "No reset",
+    noReset: "No reset cycle",
     walletBalance: "Wallet balance",
   },
   "zh-CN": {
     cannotRead: "读不到",
     yesterday: "昨天",
-    failed: "读不到 · ",
+    failed: "读不到 · 上次成功 ",
     failedShort: "读不到 · ",
     yesterdayShort: "昨天",
     last: "上次 ",
@@ -68,7 +68,7 @@ export const teCopy = {
     full: "满",
     used: "用完",
     reset: "恢复 ",
-    availability: "可用带 · 橙线 = 现在",
+    availability: "可用时间 · 橙线 = 现在",
     ability: "能力",
     cost: "成本",
     speed: "速度",
@@ -98,7 +98,7 @@ export const teCopy = {
     moreModels: "更多型号",
     quotaPrefix: "额度 · ",
     quotaAll: "额度 · 全部",
-    quotaAllCount: "额度 · 全部 {n} 家",
+    quotaAllCount: "额度 · 全部 {n} 个订阅",
     consentHint: "等你同意 · 按编号看要读什么",
     signedIn: "找到登录 · 等你同意",
     waiting: "等你同意",
@@ -110,7 +110,7 @@ export const teCopy = {
     today: "今天",
     sevenDays: "7天",
     payAsYouGo: "按量付费",
-    noReset: "没有重置",
+    noReset: "不设重置",
     walletBalance: "钱包余额",
   },
 } as const;
@@ -121,7 +121,7 @@ export const tePageNames = {
 } as const;
 /** The prototype's words for two keys, printed by the native shell and the web body. */
 export const teShellKeyWords = {
-  en: { next: 'Page', where: 'Where' },
+  en: { next: 'Next', where: 'Where' },
   'zh-CN': { next: '翻页', where: '去向' },
 } as const;
 

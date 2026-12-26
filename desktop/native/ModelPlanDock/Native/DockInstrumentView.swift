@@ -846,8 +846,12 @@ enum DockGripInk {
     /// #2777: a reading whose number ended is replaced even during a readout hold or refresh sweep, which would keep or
     /// paint the old number. A face that cannot take it in place is retired.
     public func replaceExpiredReading(_ reading: DockInstrumentReading) {
-        guard !failed, readings[reading.subscriptionID] != nil else { return }
+        let id = reading.subscriptionID
+        guard !failed, let shown = readings[id] else { return }
         readoutHolds = [:]; refreshSweepRing = nil; cancelRefreshSweep()
+        // A TE tile says the engine's words, which cannot move to another window here: once the window it read has ended,
+        // the tile keeps only its mark, also where another window still has a number (#3483).
+        if shown.selectedWindowID != reading.selectedWindowID { teFace?.endedIDs.insert(id) }
         if (try? replaceReading(reading)) != true { retireOfficialPresentation() }
     }
     @_spi(DockResourceChecks) public func readoutForChecks(_ id: String) -> String? { readings[id]?.readout }
@@ -1293,8 +1297,8 @@ enum DockGripInk {
         if let rect = emptyStationRect {
             let key = "empty", node = nodes[key] ?? DockInstrumentAXNode(), zh = locale.hasPrefix("zh")
             node.setAccessibilityRole(.button); node.setAccessibilityParent(self); node.setAccessibilityEnabled(onEmptyAction != nil)
-            node.setAccessibilityIdentifier("dock.empty"); node.setAccessibilityLabel(teFace?.tiles.facts.first { $0.tile == .empty }?.spoken ?? (zh ? "未检测到订阅" : "No subscriptions found"))
-            node.setAccessibilityHelp(zh ? "打开设置以连接订阅" : "Open Settings to connect a subscription")
+            node.setAccessibilityIdentifier("dock.empty"); node.setAccessibilityLabel(teFace?.tiles.facts.first { $0.tile == .empty }?.spoken ?? (zh ? "还没有订阅" : "No subscriptions found"))
+            node.setAccessibilityHelp(zh ? "打开设置添加订阅" : "Open Settings to connect a subscription")
             node.setAccessibilityFrameInParentSpace(accessibilityParentRect(rect))
             node.press = { [weak self, weak node] in
                 guard let self, let node, self.nodes[key] === node, self.emptyStationRect != nil,

@@ -563,7 +563,7 @@ import ModelPlanWire
             switch member {
             case .tight:
                 XCTAssertTrue(texts.contains("! 5时额预计早用完约 1 小时"))
-                XCTAssertTrue(texts.contains("5时额剩 9%，时间还剩 40%"))
+                XCTAssertTrue(texts.contains("5时额剩 9%，本周期时间还剩 40%"))
                 XCTAssertTrue(texts.contains("2时后"))
             case .keptOld:
                 XCTAssertTrue(texts.contains { $0.contains("上次 ") }); XCTAssertTrue(texts.contains("63%"))
