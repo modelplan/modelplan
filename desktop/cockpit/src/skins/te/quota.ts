@@ -375,10 +375,18 @@ export function publishedModelLookup(details: WireCockpitData['details']) {
 }
 
 export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number, all: boolean, currentDay = true, includeUnused = false, showAllModels = false, compareAll = false): ModelKey[] {
-  // A history-only reader can have counts without ever having a subscription (#1863).
-  const countOnly = all && !data.subscriptions.length && data.projection?.rows.every(row => !row.accounts.length);
-  if (!countOnly && !rows.some(row => !row.consent && row.account)) return [];
+  const hasSubscription = rows.some(row => !row.consent && row.account);
   const { session: admitted, aggregate, byID, carriers, carriesModel, carried, completeDock, thread } = modelAdmission(data, rows, all);
+  // A reader without a quota route can report counts alongside another tool's subscription (#1863).
+  const localCounts = currentDay && (all || rows[0]) ?
+    localCountWindows(data, rows, all ? undefined : rows[0], range).filter(({ source }) => {
+      if (admitted(source)) return true;
+      if (!all || source.subscriptionRef !== null) return false;
+      const provider = providerCatalogue.providers.find(p => (p.countSources as readonly string[]).includes(source.source));
+      return provider && !provider.routeIds.length && !isHiddenTool(provider.id) &&
+        !data.projection.rows.some(row => row.id === provider.id && row.accounts.length);
+    }) : [];
+  if (!hasSubscription && !localCounts.length) return [];
   const comparisons = data.details?.effortComparisons;
   const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
   const publicationMatches = comparisons?.publicationId === data.details?.publication?.publicationId;
@@ -408,8 +416,7 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     // An omitted catalogue model may have used or live evidence that did not fit on the wire, so the roster ends here.
     // A comparison still weighs every offered model: it asks for the rest, which come marked as of unknown use.
     // A local count lists at most 64 models (the wire bound), so a full list may have left out one that was used.
-    const localCut = currentDay && (all || !!rows[0]) &&
-      localCountWindows(data, rows, all ? undefined : rows[0], range).some(({ window }) => window.models.length >= 64);
+    const localCut = localCounts.some(({ window }) => window.models.length >= 64);
     const complete = usageComplete && !localCut;
     if (!complete && !compareAll) return listed;
     const usedIDs = new Set(used.map(key => key.model.id));
@@ -447,10 +454,8 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   // Keep the performance ranking order, and include any additional published
   // models without combining unlike token measures into the ranking.
   const withLocalKeys = (keys: ModelKey[]) => {
-    if (!currentDay || (!all && !rows[0])) return keys;
     const ids = new Set(keys.map(key => key.model.id));
-    for (const { source, window } of localCountWindows(data, rows, all ? undefined : rows[0], range)) {
-      if (!admitted(source) && !(countOnly && !isHiddenTool(source.source))) continue;
+    for (const { window } of localCounts) {
       for (const observation of window.models) {
         const model = byID.get(observation.model);
         if (model && !ids.has(model.id)) { keys.push(fallbackKey(model)); ids.add(model.id); }
@@ -462,7 +467,7 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   // showing ★ (current effort is the recommended one) first, then subscription order.
   const positions = new Map(rows.flatMap((row, index) =>
     row.account?.subscriptionRef && row.account.subscriptionRef === row.id && verified.has(row.id) ? [[row.id, index] as const] : []));
-  if (comparisons && currentDay && !visibleAll && !countOnly) {
+  if (comparisons && currentDay && !visibleAll && hasSubscription) {
     const subscription = rows[0]?.account?.subscriptionRef;
     const scope = all ? 'all' : subscription && subscription === rows[0]?.id && verified.has(subscription) ? subscription : undefined;
     const scopes = comparisons[range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d'];
