@@ -59,9 +59,9 @@ func Assess(records []json.RawMessage, account *quota.Account, now time.Time) ma
 	return answers
 }
 
-// The backend supplies publication records first, followed by fallback reports.
-// Resolve identity before ordering by post time so a second copy cannot claim
-// another restart or overwrite the publication's answer.
+// MergeFallback has already chosen between publication and fallback. A source that
+// repeats one identity still gets one announcement: a second record must not claim
+// another restart or overwrite the first answer.
 func announcements(records []json.RawMessage, plan string, now time.Time) []announcement {
 	var events []announcement
 	seen := map[string]bool{}

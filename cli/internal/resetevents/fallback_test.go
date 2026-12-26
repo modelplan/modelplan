@@ -18,11 +18,11 @@ func TestMergeFallbackNeverOverridesPublication(t *testing.T) {
 		{ID: "old", PublishedAt: pubAt.Add(-time.Minute), Source: Source{Kind: SourceKindFallback}},                 // older than the publication
 		{ID: "new", PublishedAt: pubAt.Add(time.Minute), Source: Source{Kind: SourceKindFallback}},                  // newer: shown
 	}
-	got := MergeFallback(published, fallback, pubAt)
+	got := MergeFallback(Reports{Events: published}, Reports{Events: fallback}, pubAt).Events
 	if len(got) != 2 || got[0].ID != "a" || got[0].Status != "announced" || got[1].ID != "new" {
 		t.Fatalf("merged = %+v", got)
 	}
-	if got := MergeFallback(nil, fallback, time.Time{}); len(got) != 3 {
+	if got := MergeFallback(Reports{}, Reports{Events: fallback}, time.Time{}).Events; len(got) != 3 {
 		t.Fatalf("without a publication all fallback events show, got %d", len(got))
 	}
 }
@@ -32,9 +32,9 @@ func TestMergeFallbackNeverOverridesPublication(t *testing.T) {
 func TestMergeFallbackWithNothingLeftIsAnEmptyArray(t *testing.T) {
 	pubAt := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
 	for _, got := range [][]Event{
-		MergeFallback(nil, []Event{{ID: "old", PublishedAt: pubAt.Add(-time.Minute), Source: Source{Kind: SourceKindFallback}}}, pubAt),
-		MergeFallback(nil, nil, time.Time{}),
-		MergeFallback([]Event{}, []Event{}, pubAt),
+		MergeFallback(Reports{}, Reports{Events: []Event{{ID: "old", PublishedAt: pubAt.Add(-time.Minute), Source: Source{Kind: SourceKindFallback}}}}, pubAt).Events,
+		MergeFallback(Reports{}, Reports{}, time.Time{}).Events,
+		MergeFallback(Reports{Events: []Event{}}, Reports{Events: []Event{}}, pubAt).Events,
 	} {
 		if b, _ := json.Marshal(got); string(b) != "[]" {
 			t.Fatalf("merged = %s, want []", b)
@@ -63,7 +63,7 @@ func TestPublicationTakeoverKeepsTheAIhotIdentity(t *testing.T) {
 	if len(published) != 1 || published[0].ID != fallback[0].ID {
 		t.Fatalf("publication id %+v, fallback id %q: the notification identity changed on takeover", published, fallback[0].ID)
 	}
-	merged := MergeFallback(published, fallback, now.Add(-2*time.Hour)) // a publication older than the report: the id rule alone dedupes
+	merged := MergeFallback(Reports{Events: published}, Reports{Events: fallback}, now.Add(-2*time.Hour)).Events // a publication older than the report: the id rule alone dedupes
 	if len(merged) != 1 || merged[0].ID != fallback[0].ID || merged[0].Source.Kind != "publication" {
 		t.Fatalf("after takeover = %+v, want one publication event with id %q", merged, fallback[0].ID)
 	}

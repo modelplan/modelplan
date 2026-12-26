@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -470,13 +469,13 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 			}
 			return false
 		}); len(records) > 0 {
-			var published []rows.ResetEvent
+			own := resetevents.Reports{Records: resetRecords}
 			if resetEvents != nil {
-				published = *resetEvents
+				own.Events = *resetEvents
 			}
-			resetRecords = append(slices.Clone(resetRecords), records...)
-			merged := resetevents.MergeFallback(published, resetevents.ProjectFallback(records, projection, in.Now, b.fallbackMemo), publicationAt)
-			resetEvents = &merged
+			feed := resetevents.Reports{Events: resetevents.ProjectFallback(records, projection, in.Now, b.fallbackMemo), Records: records}
+			merged := resetevents.MergeFallback(own, feed, publicationAt)
+			resetEvents, resetRecords = &merged.Events, merged.Records
 		}
 	}
 	if resetEvents != nil {

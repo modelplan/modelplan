@@ -118,31 +118,51 @@ func TestAccountResetArrival(t *testing.T) {
 		})
 	}
 
-	// The fallback has a later post for the same identity. The publication
-	// must win even when the fallback also contains a second reset.
+	// The publication and the fallback feed are merged once: the events clients see and the
+	// arrival evidence follow one identity and one publication cutoff.
+	merge := func(published, fallback []json.RawMessage, publicationAt time.Time) ([]Event, []json.RawMessage) {
+		events, _ := Project(&digest.Digest{PublicationID: "0123456789abcdef01234567", Resets: published}, projection, now)
+		merged := MergeFallback(Reports{events, published}, Reports{ProjectFallback(fallback, projection, now, NewMemo()), fallback}, publicationAt)
+		return merged.Events, merged.Records
+	}
+	// The fallback copy has a later post for the same identity.
 	duplicate := ann("first", now.Add(-time.Hour))
-	published, _ := Project(&digest.Digest{PublicationID: "0123456789abcdef01234567", Resets: []json.RawMessage{a}}, projection, now)
 	for _, tc := range []struct {
-		name     string
-		fallback []json.RawMessage
-		readings []quota.ResetReading
-		want     []time.Time
+		name          string
+		published     []json.RawMessage
+		fallback      []json.RawMessage
+		publicationAt time.Time
+		readings      []quota.ResetReading
+		ids           []string
+		at            []time.Time
+		evidence      []json.RawMessage
 	}{
-		{"fallback repeats publication", []json.RawMessage{duplicate}, []quota.ResetReading{old, landed}, []time.Time{first}},
-		{"fallback repeats first of two", []json.RawMessage{duplicate, b}, []quota.ResetReading{old, middle, again}, []time.Time{first, second}},
+		{"fallback repeats publication", []json.RawMessage{a}, []json.RawMessage{duplicate}, time.Time{}, []quota.ResetReading{old, landed},
+			[]string{"first"}, []time.Time{first}, []json.RawMessage{a}},
+		{"fallback repeats first of two", []json.RawMessage{a}, []json.RawMessage{duplicate, b}, time.Time{}, []quota.ResetReading{old, middle, again},
+			[]string{"first", "second"}, []time.Time{first, second}, []json.RawMessage{a, b}},
+		{"stale publication and fallback carry one announcement", []json.RawMessage{a}, []json.RawMessage{a}, now.Add(-time.Hour), []quota.ResetReading{old, landed},
+			[]string{"first"}, []time.Time{first}, []json.RawMessage{a}},
+		{"publication omits an older fallback announcement", []json.RawMessage{b}, []json.RawMessage{a}, now.Add(-9 * time.Minute), []quota.ResetReading{old, again},
+			[]string{"second"}, []time.Time{second}, []json.RawMessage{b}},
+		{"an expired publication record still wins its identity", []json.RawMessage{ann("first", now.Add(-50*time.Hour))}, []json.RawMessage{duplicate}, time.Time{}, []quota.ResetReading{old, landed},
+			nil, nil, []json.RawMessage{ann("first", now.Add(-50*time.Hour))}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			account := accountFor(tc.readings)
-			events := MergeFallback(published, ProjectFallback(tc.fallback, projection, now, NewMemo()), time.Time{})
-			AttachArrivals(events, append([]json.RawMessage{a}, tc.fallback...), projection, quota.Report{Accounts: []quota.Account{account}}, now)
-			if len(events) != len(tc.want) {
+			events, evidence := merge(tc.published, tc.fallback, tc.publicationAt)
+			AttachArrivals(events, evidence, projection, quota.Report{Accounts: []quota.Account{account}}, now)
+			if len(events) != len(tc.ids) {
 				t.Fatalf("events: %+v", events)
 			}
-			for i, at := range tc.want {
+			for i, at := range tc.at {
 				answers := events[i].Arrivals
-				if len(answers) != 1 || answers[0].State != Arrived || answers[0].ArrivedAt == nil || !answers[0].ArrivedAt.Equal(at) {
+				if events[i].ID != tc.ids[i] || len(answers) != 1 || answers[0].State != Arrived || answers[0].ArrivedAt == nil || !answers[0].ArrivedAt.Equal(at) {
 					t.Fatalf("event %s: %+v", events[i].ID, answers)
 				}
+			}
+			if !slices.EqualFunc(evidence, tc.evidence, func(x, y json.RawMessage) bool { return string(x) == string(y) }) {
+				t.Errorf("evidence: %s", evidence)
 			}
 		})
 	}
