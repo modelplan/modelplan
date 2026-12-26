@@ -43,17 +43,17 @@ export function historyRead(data: WireCockpitData | undefined, rows: readonly Qu
 }
 
 /**
- * #3217: one read tool does not tell the use of another's models. While a tool of the scope has no history read (no binding,
- * or it waits for permission), a model not seen used counts as unused only where a read tool offers it and no unread one does.
+ * A model with no recorded use counts as unused only if every account offering it has a history binding
+ * and its tool is not waiting for permission.
  */
 export function unreadUnknown(keys: readonly ModelKey[], data: WireCockpitData | undefined, rows: readonly QuotaRow[],
   waiting: ReadonlySet<string>): readonly ModelKey[] {
   if (!data || !historyRead(data, rows)) return keys;
-  const tools = new Set(rows.filter(row => !waiting.has(row.row.id) && historyRead(data, [row])).map(row => row.row.id));
-  if (!waiting.size && rows.every(row => tools.has(row.row.id))) return keys;
+  const read = (row: QuotaRow) => !waiting.has(row.row.id) && historyRead(data, [row]);
+  if (!waiting.size && rows.every(read)) return keys;
   const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
   const carriers = rows.flatMap(row => row.account?.subscriptionRef === row.id && verified.has(row.id) ? [{
-    read: tools.has(row.row.id),
+    read: read(row),
     makerIDs: providerCatalogue.providers.find(provider => provider.id === row.row.id)?.defaultMakers ?? [],
     models: memberModelList(data, row.row.id, row.account.plan.id, row.account.subscriptionRef),
   }] : []);

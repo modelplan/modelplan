@@ -503,6 +503,22 @@ const withIdle = () => {
   return from;
 };
 
+test('#3665: All checks history separately for two accounts of one tool', () => {
+  const from = withIdle();
+  const { data, rows } = from;
+  rows[1].row = rows[0].row;
+  data.history.providerHistory = [];
+  data.details.publication.models = [offeredModel('CodexUsed', 20, 2), offeredModel('CodexIdle', 30, 1.5),
+    offeredModel('CodexOther', 40, 1)];
+  data.details.subscriptions[1].reportedModels = ['CodexOther'];
+
+  const { top } = rendered('', { from, showAll: true });
+  assert.equal(marks(top).CodexOther, 'unknown-model');
+  assert.doesNotMatch(top, /<title>CodexOther [^<]*Unused/);
+  assert.equal(marks(top).CodexIdle, 'unused-model');
+  assert.match(top, /<title>CodexIdle [^<]*Unused/);
+});
+
 test('#3217: a point of unknown use has its own mark, lit or not, and only a model known unused has the ring', () => {
   const resting = marks(rendered('', { from: withIdle(), showAll: true }).top);
   assert.equal(resting.CodexIdle, 'unused-model');
