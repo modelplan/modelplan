@@ -144,8 +144,8 @@ final class D166ResetCreditTests: XCTestCase {
         XCTAssertEqual(en.detail(direct, reading: .unreadable, now: now), "This Mac cannot read the account; the change is to be checked")
         let credit = try decoded(liveShapedRows(["status": "confirmed", "confirms": "banked-2120410480204525936-1-1", "schedule": NSNull(),
             "confirmedAt": "2026-11-12T10:20:00Z", "confirmedAtBasis": "observed", "expiresAt": "2026-11-13T10:20:00Z"]))
-        XCTAssertEqual(zh.detail(credit, reading: .notSeen, now: now), "官方已确认 · 本机尚未读到新增次数", "an unobserved banked reset never claims the +1")
-        XCTAssertEqual(en.detail(credit, reading: .notSeen, now: now), "Confirmed publicly · this Mac has not read the new count yet", "#1586's approved credit-pending wording")
+        XCTAssertEqual(zh.detail(credit, reading: .notSeen, now: now), "官方已确认", "an unobserved banked reset never claims the +1")
+        XCTAssertEqual(en.detail(credit, reading: .notSeen, now: now), "Confirmed publicly", "an unobserved banked reset never claims the +1")
         XCTAssertEqual(zh.detail(credit, reading: .observed, now: now), zh.bankedConfirmedDetail(credit, now: now))
         XCTAssertEqual(zh.detail(credit, reading: .unreadable, now: now), "本机读不到，账号变化待核对")
         let undated = try decoded(liveShapedRows(["schedule": NSNull()]))
@@ -315,7 +315,7 @@ final class D166ResetCreditTests: XCTestCase {
     @MainActor func testLateBankedConfirmationIsUnverifiedAndPendingCapNeverOutlivesExpiry() throws {
         let confirmed = at("2026-11-12T10:00:00Z")
         let wording = EngineResetEventWording(english: true)
-        XCTAssertEqual(wording.bankedUnverifiedDetail(), "Confirmed publicly · this Mac has not read the new count yet")
+        XCTAssertEqual(wording.bankedUnverifiedDetail(), "Confirmed publicly")
         let early = EngineResetEvent(id: "u", rowID: "codex", provider: "openai", status: "announced", publishedAt: confirmed,
             expiresAt: confirmed.addingTimeInterval(3600), planIDs: nil, confirms: nil)
         XCTAssertFalse(early.pendingRetired(at: confirmed.addingTimeInterval(47 * 3600)), "the cap is a bound, expiry is checked by the caller")
