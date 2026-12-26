@@ -375,13 +375,6 @@
           "ours": "cli/internal/quota/quota_native.go:1233"
         }
       ],
-      "openDeviations": [
-        {
-          "behaviour": "ZCODE_DATA_BASE_DIR not honoured (Token Monitor zcodeDiscovery.js:218-231 honours it)",
-          "where": "cli/internal/quota/zcode_login.go:52",
-          "decide": "#3346 (P3, beta.7)"
-        }
-      ],
       "replay": {
         "command": "cd cli && go test ./internal/quota -run 'TestD507RouteReplays/zcode.signin/' -count=1 && go test ./internal/quota -run 'TestB8Owner61EstablishedSubscriptionStaysVisible/1|TestReview1413KeychainFailureBeforeResolutionKeepsReading|TestReview1413GenerationRetryReachesTheExecutor/sign-in_reseal|TestReview1413SkippedSignInCauseWinsOverNoProviderFile|TestReview1413OldLoginReappearsAfterNewAccountReseal|TestReview1413ProjectionShowsOnlyItsOwnAccount' -count=1",
         "cases": [
