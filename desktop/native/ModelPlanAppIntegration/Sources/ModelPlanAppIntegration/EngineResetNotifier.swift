@@ -25,6 +25,8 @@ import ModelPlanWire
     var deliveryOverride:(@MainActor (String,String) async throws -> Void)?
     /// Test seam with the Settings kind; set by a non-windowed host. Either override suppresses the OS.
     var kindDeliveryOverride:(@MainActor (NotificationKind,String) async throws -> Void)?
+    /// Test seam with the words under a delivery's title, which neither override carries.
+    var bodyObserver:(@MainActor (String) -> Void)?
     /// Last read reset instant per member window. A later instant read after the earlier one
     /// passed is one "quota reset" episode; the first reading of a window never notifies.
     private var readResets:[String:Date]=[:]
@@ -130,8 +132,10 @@ import ModelPlanWire
         // An account told of the arrival hears nothing about the same reset again, also not its confirmation.
         if event.status == "confirmed", untold.count == audience.count,
            consumer.delivery(for: row, snapshot: snapshot, now: now) != nil {
+            // #3494: one banner for every account of the row, so "in effect" only when each of them has arrived.
+            let rose = !audience.isEmpty && audience.allSatisfy { event.arrivedAt(for: $0.account) != nil }
             let text = EngineResetEventWording(english: snapshot.preferences.language == .english)
-                .notification(event, rose: audience.contains { event.arrivedAt(for: $0.account) != nil })
+                .notification(event, rose: rose)
             await send(row, identifier: "reset-" + event.rowID + "-" + event.id, snapshot: snapshot, now: now,
                        title: text.title, body: text.body)
             return
@@ -236,6 +240,7 @@ import ModelPlanWire
     }
     /// One delivery and ledger path for every kind.
     private func send(_ notice:SettingsNotice,identifier:String,snapshot:SettingsSnapshot,now:Date,title:String,body:String) async {
+        bodyObserver?(body)
         do {
             if let kindDeliveryOverride { try await kindDeliveryOverride(notice.kind,notice.episodeID) }
             else if let deliveryOverride { try await deliveryOverride(notice.episodeID,title) }

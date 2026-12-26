@@ -8,42 +8,19 @@ import ModelPlanEngineClient
 import ModelPlanEngineStore
 @testable import ModelPlanAppIntegration
 
-/// #3494 (cases of #3395): the engine says per event and account whether an official reset has arrived; the card and the
-/// one notification per reset and account follow that answer. Real normal entry, synthetic engine.
-@MainActor final class D3494ResetArrivalTests: XCTestCase {
-    private let a = "0123456789abcdef", b = "fedcba9876543210"
-    private let first = "synthetic-reset-1", second = "synthetic-reset-2"
-    /// Noon today, so the card names a time ten minutes earlier with its clock alone.
-    private let now = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date())!
-    private var sent: [String] = []
-    private var directory: URL!
-    /// The settings of the app last launched.
-    private var settings: SettingsStore!
+/// The synthetic engine of #3494 around the instant `now`: two Codex accounts and the public events. The capture tests
+/// (D3515) draw the same data.
+@MainActor struct D3494Scene {
+    let now: Date
 
-    override func setUp() async throws {
-        try await super.setUp()
-        await MainActor.run {
-            sent = []
-            directory = FileManager.default.temporaryDirectory.appendingPathComponent("d3494-" + UUID().uuidString)
-        }
-    }
-    override func tearDown() async throws {
-        await MainActor.run { try? FileManager.default.removeItem(at: directory) }
-        try await super.tearDown()
-    }
-
-    private func iso(_ offset: TimeInterval) -> String { ISO8601DateFormatter().string(from: now.addingTimeInterval(offset)) }
-    private func clockText(_ offset: TimeInterval) -> String {
-        let c = Calendar.current.dateComponents([.hour, .minute], from: now.addingTimeInterval(offset))
-        return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
-    }
-    private func arrived(_ ref: String, at offset: TimeInterval) -> [String: Any] {
+    func iso(_ offset: TimeInterval) -> String { ISO8601DateFormatter().string(from: now.addingTimeInterval(offset)) }
+    func arrived(_ ref: String, at offset: TimeInterval) -> [String: Any] {
         ["subscriptionRef": ref, "state": "arrived", "arrivedAt": iso(offset)]
     }
-    private func answer(_ ref: String, _ state: String) -> [String: Any] { ["subscriptionRef": ref, "state": state] }
+    func answer(_ ref: String, _ state: String) -> [String: Any] { ["subscriptionRef": ref, "state": state] }
 
-    private func event(_ id: String, _ status: String, published: TimeInterval, through: TimeInterval? = nil,
-                       arrivals: [[String: Any]]? = nil) -> [String: Any] {
+    func event(_ id: String, _ status: String, published: TimeInterval, through: TimeInterval? = nil,
+               arrivals: [[String: Any]]? = nil) -> [String: Any] {
         var event: [String: Any] = ["version": 1, "id": id, "provider": "openai", "rowId": "codex", "planIds": ["pro"],
             "status": status, "publishedAt": iso(published), "expiresAt": iso(86_400),
             "source": ["kind": "publication", "publicationId": "0123456789abcdef01234567", "url": "https://example.test/reset"]]
@@ -53,10 +30,17 @@ import ModelPlanEngineStore
         return event
     }
 
+    func rows(_ events: [[String: Any]], week: (reset: TimeInterval, observed: TimeInterval) = (3 * 86_400, -60),
+              fiveHour: Bool = false, without forgotten: String? = nil, outOfDate: Bool = false) throws -> WireRowsSnapshot {
+        let data = try reply(events, week: week, fiveHour: fiveHour, without: forgotten, outOfDate: outOfDate)
+        return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: data))
+    }
+
     /// Two Codex accounts on the events' plan, both with a current reading. `week` is the weekly window's next reset and
-    /// when it was read; `fiveHour` adds a five-hour window whose period just began.
-    private func rows(_ events: [[String: Any]], week: (reset: TimeInterval, observed: TimeInterval) = (3 * 86_400, -60),
-                      fiveHour: Bool = false, without forgotten: String? = nil) throws -> WireRowsSnapshot {
+    /// when it was read; `fiveHour` adds a five-hour window whose period just began; `outOfDate` lets both readings,
+    /// taken two hours ago, run past their freshness.
+    func reply(_ events: [[String: Any]], week: (reset: TimeInterval, observed: TimeInterval) = (3 * 86_400, -60),
+               fiveHour: Bool = false, without forgotten: String? = nil, outOfDate: Bool = false) throws -> [String: Any] {
         let schema = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli").standardizedFileURL
         func object(_ path: String) throws -> [String: Any] {
@@ -88,10 +72,62 @@ import ModelPlanEngineStore
         }
         if let forgotten { accounts.removeAll { $0["subscriptionRef"] as? String == forgotten } }
         rows[0]["accounts"] = accounts; rows[0]["state"] = "fresh"; rows[0]["expiresAt"] = "2099-01-01T00:00:00Z"
+        if outOfDate {
+            for index in accounts.indices {
+                accounts[index]["observedAt"] = iso(-7_200); accounts[index]["freshUntil"] = iso(-3_600)
+                accounts[index]["windows"] = windows.map { window -> [String: Any] in
+                    var window = window
+                    window["current"] = false; window["observedAt"] = iso(-7_200); window["validUntil"] = iso(-3_600)
+                    return window
+                }
+            }
+            rows[0]["accounts"] = accounts; rows[0]["state"] = "stale"
+        }
         projection["rows"] = rows; projection["resetEvents"] = events
         S4QuotaJourney.restoreDockSurface(&projection)
         data["projection"] = projection
-        return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: data))
+        return data
+    }
+}
+
+/// #3494 (cases of #3395): the engine says per event and account whether an official reset has arrived; the card and the
+/// one notification per reset and account follow that answer. Real normal entry, synthetic engine.
+@MainActor final class D3494ResetArrivalTests: XCTestCase {
+    private let a = "0123456789abcdef", b = "fedcba9876543210"
+    private let first = "synthetic-reset-1", second = "synthetic-reset-2"
+    /// Noon today, so the card names a time ten minutes earlier with its clock alone.
+    private let now = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date())!
+    private var sent: [String] = []
+    private var directory: URL!
+    /// The settings of the app last launched.
+    private var settings: SettingsStore!
+
+    override func setUp() async throws {
+        try await super.setUp()
+        await MainActor.run {
+            sent = []
+            directory = FileManager.default.temporaryDirectory.appendingPathComponent("d3494-" + UUID().uuidString)
+        }
+    }
+    override func tearDown() async throws {
+        await MainActor.run { try? FileManager.default.removeItem(at: directory) }
+        try await super.tearDown()
+    }
+
+    private var scene: D3494Scene { .init(now: now) }
+    private func clockText(_ offset: TimeInterval) -> String {
+        let c = Calendar.current.dateComponents([.hour, .minute], from: now.addingTimeInterval(offset))
+        return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
+    }
+    private func arrived(_ ref: String, at offset: TimeInterval) -> [String: Any] { scene.arrived(ref, at: offset) }
+    private func answer(_ ref: String, _ state: String) -> [String: Any] { scene.answer(ref, state) }
+    private func event(_ id: String, _ status: String, published: TimeInterval, through: TimeInterval? = nil,
+                       arrivals: [[String: Any]]? = nil) -> [String: Any] {
+        scene.event(id, status, published: published, through: through, arrivals: arrivals)
+    }
+    private func rows(_ events: [[String: Any]], week: (reset: TimeInterval, observed: TimeInterval) = (3 * 86_400, -60),
+                      fiveHour: Bool = false, without forgotten: String? = nil) throws -> WireRowsSnapshot {
+        try scene.rows(events, week: week, fiveHour: fiveHour, without: forgotten)
     }
 
     /// One run of the app. A second call on the same test is a restart: the same settings and notification ledger.
@@ -191,6 +227,26 @@ import ModelPlanEngineStore
         XCTAssertEqual(mine.value, "Reset on this account since " + clockText(-600))
         XCTAssertEqual(mine.pill, "Confirmed")
         XCTAssertNil(dot(app, a))
+    }
+
+    /// The one banner of a confirmation speaks for both accounts, so "in effect" needs both to have arrived.
+    func testAConfirmationSaysInEffectOnlyWhenEveryAccountHasArrived() async throws {
+        let languages: [(SettingsLanguage, String, String)] = [
+            (.english, "Already in effect: your local reading rose.", "Your balance is the local reading."),
+            (.chinese, "已生效：本机读数已回升。", "余量以本机读数为准。")]
+        for (language, inEffect, localReading) in languages {
+            for (other, expected) in [(answer(b, "not_arrived"), localReading), (arrived(b, at: -120), inEffect)] {
+                sent = []
+                try? FileManager.default.removeItem(at: directory)
+                let app = try await launch(rows([]), language: language)
+                var bodies: [String] = []
+                app.composition.resetNotifier?.bodyObserver = { bodies.append($0) }
+                try await read(app, rows([event(first, "confirmed", published: -30, arrivals: [arrived(a, at: -600), other])]))
+                _ = try await notifications(1)
+                XCTAssertEqual(bodies, [expected])
+                await app.composition.stop()
+            }
+        }
     }
 
     /// A weekly period that began on schedule after the confirmation, and a five-hour one that just began: the engine says
