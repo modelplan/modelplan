@@ -69,10 +69,12 @@ const axis = (values: number[]) => {
 };
 
 function modelPoints(key: ModelKey): Point[] {
-  return key.model.efforts.filter(plottable).map(effort => {
+  // The comparison can start outside the knob scale. Keep that point after the printed tiers.
+  const order = (effort: string) => tiers.includes(effort) ? tiers.indexOf(effort) : tiers.length;
+  return key.model.efforts.filter(plottable(key.base)).map(effort => {
     const speed = effort.time !== null && effort.time > 0 ? 1 / effort.time : null;
     return { effort: effort.effort, label: effort.label, ability: effort.ability, cost: effort.cost, speed, provisional: effort.provisional };
-  }).sort((a, b) => tiers.indexOf(a.effort) - tiers.indexOf(b.effort));
+  }).sort((a, b) => order(a.effort) - order(b.effort));
 }
 
 /** The entry view's points (#2098): every used model, the rings and the eight names, from the slice 1 function. */

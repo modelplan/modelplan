@@ -1,0 +1,1 @@
+The TE knob preview keeps the full current-tier marker visible and plots the compared tier even when it falls outside the five knob marks. Model keys now announce the published tier name in that case.

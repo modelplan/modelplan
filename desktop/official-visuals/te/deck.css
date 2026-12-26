@@ -597,9 +597,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-comparison .te-bar { position:absolute; left:0; top:48px; display:grid; width:var(--te-comparison-width); height:5px; grid-template-columns:repeat(12,10px); gap:1px }
 /* The unlit cells and the white lit cells come from .te-bar (#1879 F); a rule here would beat .lit and leave the compare bars empty. */
 .te-deck .te-comparison .needle::after { left:-1.5px; top:-1.5px; width:13px; height:8px; background:none; outline:none; border:1.2px solid var(--te-accent); box-sizing:border-box }
-.te-deck .te-comparison em { position:absolute; top:57.01px; left:var(--te-baseline-position); transform:translateX(-50%); color:var(--te-accent); font:500 11px/12px var(--te-font); font-style:normal; white-space:nowrap }
-/* A long recommendation label stays in its column even when the reference cell is near either edge. */
-.te-deck .te-comparison em.te-recommended-basis {
+.te-deck .te-comparison em { position:absolute; top:57.01px; left:var(--te-baseline-position); color:var(--te-accent); font:500 11px/12px var(--te-font); font-style:normal; white-space:nowrap;
+  /* Centre the label under the reference cell as far as the column allows. */
   transform:translateX(clamp(calc(0px - var(--te-baseline-position)), -50%, calc(var(--te-comparison-width) - var(--te-baseline-position) - 100%)));
 }
 .te-deck .te-comparison em .star { color:var(--te-accent) }

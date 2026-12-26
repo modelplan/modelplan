@@ -757,11 +757,13 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
     test(`comparing from an unfamiliar tier keeps the small display's captions apart: ${finish} ${locale}`, async ({ page }) => {
       const { data } = fixture('normal');
       for (const model of data.details.publication.models) {
-        model.efforts.push({ effort: 'extreme', label: 'Extreme', star: false, ability: 55, cost: 4, time: 15 });
+        for (const level of model.efforts) level.time = 60;
+        model.efforts.push({ effort: 'extreme', label: 'Extreme', star: false, ability: 65, cost: 6, time: 15 });
       }
       for (const session of data.details.recentSessions) session.effort = 'extreme';
       const side = await open(page, { native: false, data: withEffortComparisons(data), load: { appearance: { ...appearance, theme, locale } } });
       await expect(page.locator('[data-role=te-deck]')).toHaveAttribute('data-finish', finish);
+      await page.locator('[data-act=page3]').click();
       await side.do.tier(TIERS.indexOf('H'));
       const [left, right, ...more] = await page.locator('[data-role=te-dot] text[y="13"]').evaluateAll(texts => texts.map(text => {
         const { x, width } = text.getBBox();
@@ -770,6 +772,27 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       expect([left.words, right.words, more.length]).toEqual([...words, 0]);
       // In the display's own points; rounded, because the Chinese pair stands at exactly 2.
       expect(Math.round((right.start - left.end) * 10) / 10).toBeGreaterThanOrEqual(2);
+
+      // #3581: the compared tier has the fastest time, so its marker sits at the last speed cell.
+      const speed = page.locator('[data-role=comparison-now]').last();
+      await expect(speed).toHaveText(locale === 'en' ? 'Now EXTR' : '当前 EXTR');
+      await expect(speed).toHaveAttribute('data-now-left', '126');
+      await expect(speed.locator('..').locator('small')).toContainText('EXTR');
+      await page.evaluate(() => document.fonts.ready);
+      const bounds = await speed.evaluate(node => {
+        const column = node.parentElement.getBoundingClientRect();
+        const text = document.createRange();
+        text.selectNodeContents(node);
+        const { left, right } = text.getBoundingClientRect();
+        return { left: left - column.left, right: column.right - right };
+      });
+      expect.soft(bounds.left).toBeGreaterThanOrEqual(-1);
+      expect.soft(bounds.right).toBeGreaterThanOrEqual(-1);
+      const chart = page.locator('[data-role=te-effort-map] g.focus');
+      await expect(chart.locator('circle.preview')).toBeVisible();
+      const current = chart.locator('circle.current');
+      await expect(current).toBeVisible();
+      await expect(current.locator('..').locator('title')).toContainText('Extreme');
     });
   }
 }

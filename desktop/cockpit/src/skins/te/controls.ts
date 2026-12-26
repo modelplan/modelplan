@@ -201,6 +201,7 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
   const inMore = c.models.findIndex(entry => entry.model.id === c.modelID) >= 3;
   c.modelButtons.forEach((button, index) => {
     const entry = c.models[index];
+    const effort = entry && index !== 3 ? keyEffort(entry.model, entry.current) : null;
     button.disabled = index === 3 ? c.models.length <= 3 : !entry;
     button.setAttribute('aria-pressed', String(index === 3 ? c.more || inMore : !!entry && entry.model.id === c.modelID));
     if (index === 3) {
@@ -212,7 +213,6 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
         writeKey(button, `<span class="te-model-window">${text} ${detail}</span>`);
       }
     } else if (entry) {
-      const effort = keyEffort(entry.model, entry.current);
       const short = entry.unlisted ? entry.model.name : shortModelName(entry.model.name, peers);
       if (measure) measure.font = '500 10px ' + getComputedStyle(button).getPropertyValue('--te-font');
       // A family and version share the first line when they fit the 50 px key window. Longer names use two lines.
@@ -245,11 +245,14 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     } else {
       if (index !== 3 && entry) {
         // The name replaces the printed content for a screen reader, so it also says the effort and the ★ the key prints.
-        const { detail, recommended } = c.legends.get(button)!;
+        const { recommended } = c.legends.get(button)!;
         const words = teModelWords[c.appearance.locale];
+        const detent = detents.findIndex(([, , tier]) => tier === effort);
+        const tierLabel = entry.unlisted ? undefined : words.knobHint.tiers[detent] ??
+          entry.model.efforts.find(level => level.effort === effort)?.label;
         button.setAttribute('aria-label', [
           entry.model.name + (entry.unlisted ? teWhereWords[c.appearance.locale].unlistedModel : ''),
-          words.knobHint.tiers[detents.findIndex(([mark]) => mark === detail)],
+          tierLabel,
           recommended ? words.recommendedDisplay : '',
         ].filter(Boolean).join(' · '));
       } else button.removeAttribute('aria-label');

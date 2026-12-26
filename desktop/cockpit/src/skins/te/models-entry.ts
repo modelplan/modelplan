@@ -117,12 +117,12 @@ export function modelUsage(data: WireCockpitData | undefined, rows: readonly Quo
 
 type Level = ModelKey['model']['efforts'][number];
 /** The one filter for what the chart can draw: its points and the reference tier its labels name. */
-export const plottable = (level: Level): level is Level & { ability: number; cost: number } =>
-  tiers.includes(level.effort) && level.ability !== null && level.cost !== null && level.cost > 0;
+export const plottable = (basis?: string | null) => (level: Level): level is Level & { ability: number; cost: number } =>
+  (tiers.includes(level.effort) || level.effort === basis) && level.ability !== null && level.cost !== null && level.cost > 0;
 
 /** The level a key's one point stands at; none when nothing published can place the model on the chart. */
 export const pointEffort = (key: ModelKey) =>
-  displayEffort(key.model.efforts.filter(plottable), key.model.recommended).effort?.effort;
+  displayEffort(key.model.efforts.filter(plottable()), key.model.recommended).effort?.effort;
 
 /** The used models the chart cannot draw: unlisted, or without a published score to place them by. */
 export const unscoredCount = (keys: readonly ModelKey[]) =>
@@ -132,7 +132,7 @@ export const unscoredCount = (keys: readonly ModelKey[]) =>
 export function comparisonOf(keys: readonly ModelKey[], selectedModelId: string | undefined, showAll: boolean,
   facts: ModelFacts = {}) {
   const models = keys.filter(key => !key.chartExcluded).flatMap(key => {
-    const efforts = key.model.efforts.filter(plottable);
+    const efforts = key.model.efforts.filter(plottable());
     const recommended = pointEffort(key);
     if (!recommended) return [];
     const usedEfforts = new Set(facts.usedEfforts?.get(key.model.id));
