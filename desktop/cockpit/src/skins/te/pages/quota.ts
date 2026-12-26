@@ -34,6 +34,8 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
   if (expiry <= 0) return '<span class="te-missing"></span>';
   const stale = row.stale || window.stale;
   const keptWindow = window.stale && !row.stale;
+  // #2914: the failed subscription's page keeps the reading and its bar. The cause below gives the only time, the last good read.
+  const failedDetail = !c.glance && c.scope === row.id && (row.failed || keptAfterFailure(row));
   const remaining = projectedRemaining(window, stale ? now : now + readingOffset(c, now), now)!;
   const amount = c.showUsed ? 100 - remaining : remaining;
   // Design review #1716 r2: the reading and its bar follow the actual remaining amount (100% lights all 12 cells). A
@@ -42,7 +44,7 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
   const until = window.reset - now - readingOffset(c, now);
   // A window that has reset by the preview's instant has no countdown, whatever time the plate shows.
   const left = window.reset - now - countdownOffset(c, now);
-  const reset = !keptWindow && until > 0 && left > 0 ? c.since(left / 60_000) : '';
+  const reset = !failedDetail && !keptWindow && until > 0 && left > 0 ? c.since(left / 60_000) : '';
   const seconds = window.wire.durationSeconds;
   const needle = reset && seconds ? Math.round(percent(until / (seconds * 10)) / 100 * 11) : undefined;
   // Design review #1716 r3 (AUD-07): at the limit but able to run over reads 0%, with "超额按量 · …后恢复" below.
@@ -82,7 +84,7 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
       <span class="te-reading-clip">${readingButton}${compactWindow ? `<small class="te-window-name" title="${html(compactWindow)}">${html(compactWindow)}</small>` : ''}
       ${window.runOut && !c.tapeOffset ? '<i class="te-badge te-warning">!</i>' : ''}</span>
       ${bar(amount, 12, needle)}
-      ${keptWindow ? `<small class="te-kept-line"${forms(keptLine, ...narrow ? [readWords()] : [])}>${html(keptLine)}</small>` :
+      ${failedDetail ? '' : keptWindow ? `<small class="te-kept-line"${forms(keptLine, ...narrow ? [readWords()] : [])}>${html(keptLine)}</small>` :
         expiry < Infinity ? `<small>${label ? html(label) + ' · ' : ''}<span>${html(teExpiryText(c.appearance.locale, c.since((lapsesAt(window) - now - countdownOffset(c, now)) / 60_000)))}</span></small>` :
         unknownReset ? (label && !c.glance ? `<small class="te-label-reset" title="${html(joined(label, unknownWords))}"><span class="te-label-name">${html(label)}</span><span class="te-label-time"> · <span>${unknownWords}</span></span></small>` :
           `<small${forms(joined(label, unknownWords), joined(label, words.unknownAfterLabel), words.unknownAfterLabel)}>${label ? html(label) + ' · ' : ''}<span>${unknownWords}</span></small>`) :

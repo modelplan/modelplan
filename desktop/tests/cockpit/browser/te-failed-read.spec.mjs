@@ -1,6 +1,42 @@
 // SPDX-License-Identifier: MIT
 import { expect, test } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
+import { openDeck, scene, SEEN_0920, sub, win } from '../quota-states-fixture.mjs';
+
+for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
+  test('#2914 failed-reading-user-must-act in Deck, ' + locale + ', ' + theme, async ({ page }, testInfo) => {
+    const failed = sub('codex', { failure: 'login_expired', observed: SEEN_0920,
+      windows: [win('five', { left: 67 }), win('week', { left: 42 })] });
+    const what = scene([failed, sub('claude')]);
+    what.theme = theme;
+    await page.setViewportSize({ width: 580, height: 528 });
+    await openDeck(page, what, locale, { expect });
+    const deck = page.locator('[data-role=te-deck]');
+    const finish = theme === 'day' ? 'silver' : 'black';
+    await expect(deck).toHaveAttribute('data-finish', finish);
+    const row = deck.locator('.te-quota-home-row').filter({ hasText: 'Codex' });
+    const numbers = '[data-role=reading-number]';
+    await expect(row.locator(numbers)).toHaveText(['67%', '42%']);
+    await row.click();
+    const top = deck.locator('.te-top[data-single=true]');
+    const cause = deck.locator('.te-lower h2');
+    await expect(cause).toContainText(locale === 'en' ? 'Sign-in expired' : '登录过期');
+    await expect(cause).toContainText(locale === 'en' ? 'last ok 09:20' : '上次成功 09:20');
+    const readings = top.locator(numbers);
+    await expect(readings).toHaveText(['67%', '42%']);
+    for (const reading of await readings.all()) {
+      await expect(reading).toBeInViewport();
+      expect(await reading.evaluate(node => {
+        const muted = node.closest('.te-top').querySelector('.te-home-window-label small');
+        return getComputedStyle(node).color === getComputedStyle(muted).color;
+      })).toBe(true);
+    }
+    await page.evaluate(() => document.fonts.ready);
+    await deck.screenshot({ path: testInfo.outputPath(`failed-${finish}-${locale}.png`) });
+    await expect(deck.locator('[data-role=quota-tape], .te-warning, .te-bar .needle')).toHaveCount(0);
+    await expect(top.locator('.te-home-window-row .te-value small')).toHaveCount(0);
+  });
+}
 
 const instant = '2026-11-04T12:30:00Z';
 
