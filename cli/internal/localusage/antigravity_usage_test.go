@@ -149,6 +149,23 @@ func agWriteDB(t *testing.T, path string, d agDB) {
 	}
 }
 
+func agTypeSteps(t *testing.T, path string, compactions ...int64) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("ALTER TABLE steps ADD COLUMN step_type INTEGER DEFAULT 15"); err != nil {
+		t.Fatal(err)
+	}
+	for _, idx := range compactions {
+		if _, err := db.Exec("UPDATE steps SET step_type = 23 WHERE idx = ?", idx); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func agAccess(t *testing.T) HistoryAccess {
 	a := historyTestAccess(t)
 	a.CaptureAllowed = func(*consent.CaptureStamp) bool { return true }
@@ -235,15 +252,20 @@ func TestAntigravityStepIndexDedupesUnkeyedMirrorUsage(t *testing.T) {
 		gens:  map[int64][]byte{1: agGenBlob("Gemini 3 Pro", &u, agBase(), nil, []uint64{7})},
 		steps: map[int64][]byte{7: agStepBlob("Gemini 3 Pro", &u, agBase())},
 	})
-	r := agRead(t, a, path)
-	if row := agFindRow(r, "gemini-3-pro"); row == nil || n64(row.Input) != 90 || n64(row.Output) != 10 {
-		t.Fatalf("mirror counted twice: %+v", r.Rows)
+	for _, typed := range []bool{false, true} {
+		if typed {
+			agTypeSteps(t, path)
+		}
+		r := agRead(t, a, path)
+		if row := agFindRow(r, "gemini-3-pro"); row == nil || n64(row.Input) != 90 || n64(row.Output) != 10 {
+			t.Fatalf("typed %t, mirror counted twice: %+v", typed, r.Rows)
+		}
 	}
 	// Unrelated generations without step indices are separate calls and both count.
 	agWriteDB(t, filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", "two.db"), agDB{
 		gens: map[int64][]byte{1: agGenBlob("Gemini 3 Pro", &u, agBase(), nil, nil), 2: agGenBlob("", &u, agBase()+1, nil, nil)},
 	})
-	r = agRead(t, a, filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", "two.db"))
+	r := agRead(t, a, filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", "two.db"))
 	if row := agFindRow(r, "gemini-3-pro"); row == nil || n64(row.Input) != 180 {
 		t.Fatalf("distinct calls merged: %+v", r.Rows)
 	}
@@ -258,6 +280,85 @@ func TestAntigravityRetryMirrorDroppedDistinctRetryKept(t *testing.T) {
 	r := agRead(t, a, path)
 	if row := agFindRow(r, "gemini-3-pro"); row == nil || n64(row.Input) != 160 || n64(row.Output) != 25 {
 		t.Fatalf("%+v", r.Rows)
+	}
+}
+
+func TestAntigravityMixedStepUsage(t *testing.T) {
+	a := agAccess(t)
+	path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", "mixed.db")
+	answer := agFix{input: 100, totalOut: 20}
+	retry := agFix{input: 3}
+	agWriteDB(t, path, agDB{
+		gens: map[int64][]byte{
+			1: agGenBlob("Gemini 3 Pro", &answer, agBase(), []agFix{retry}, []uint64{7}),
+			2: agGenBlob("", nil, agBase()+1, nil, []uint64{8}),
+		},
+		steps: map[int64][]byte{
+			7: agPutBytes(agStepBlob("", &answer, agBase()), 28, agRetry(retry)),
+			8: agStepBlob("", &agFix{input: 10}, agBase()+1),
+			9: agStepBlob("", &agFix{input: 5}, agBase()+2),
+		},
+	})
+	agTypeSteps(t, path)
+	r := agRead(t, a, path)
+	row := agFindRow(r, "gemini-3-pro")
+	if r.FilesRead != 1 || len(r.Rows) != 1 || row == nil || n64(row.Input) != 118 || n64(row.Output) != 20 {
+		if row == nil {
+			t.Fatalf("missing answer model: %+v", r.Rows)
+		}
+		t.Fatalf("want 118 input and 20 output, got %d input and %d output across %d rows", n64(row.Input), n64(row.Output), len(r.Rows))
+	}
+}
+
+func TestAntigravityUnlinkedStepMirrorCountsOnce(t *testing.T) {
+	a := agAccess(t)
+	path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", "unlinked.db")
+	answer := agFix{input: 10, message: "answer"}
+	step := agStepBlob("", &agFix{input: 10}, agBase())
+	agWriteDB(t, path, agDB{
+		gens: map[int64][]byte{1: agGenBlob("Gemini 3 Pro", &answer, agBase(), nil, nil)},
+		steps: map[int64][]byte{
+			1: agPutBytes(step, 28, agRetry(agFix{input: 3})),
+			2: step,
+		},
+	})
+	agTypeSteps(t, path)
+	r := agRead(t, a, path)
+	if row := agFindRow(r, "gemini-3-pro"); row == nil || n64(row.Input) != 23 {
+		t.Fatalf("want one answer, one independent step and one retry, got %+v", r.Rows)
+	}
+}
+
+func TestAntigravityCompactionModelID(t *testing.T) {
+	a := agAccess(t)
+	for _, tc := range []struct {
+		name  string
+		names []string
+		model string
+	}{
+		{"unnamed", []string{""}, "gemini-2.5-pro"},
+		{"conflicting", []string{"Gemini 2.5 Pro", "Gemini 3 Pro", ""}, agDefaultModel},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", tc.name+".db")
+			gens := map[int64][]byte{}
+			for i, name := range tc.names {
+				gens[int64(i)] = agGenBlob(name, &agFix{modelID: 246, input: 4}, agBase()+uint64(i), nil, nil)
+			}
+			agWriteDB(t, path, agDB{gens: gens, steps: map[int64][]byte{
+				7: agStepBlob("", &agFix{modelID: 246, input: 40}, agBase()+5),
+			}})
+			agTypeSteps(t, path, 7)
+			r := agRead(t, a, path)
+			row := agFindRow(r, tc.model)
+			want := int64(40)
+			if tc.model != agDefaultModel {
+				want += 4
+			}
+			if row == nil || n64(row.Input) != want || (tc.model == agDefaultModel && row.RecordedCostUSD != nil) {
+				t.Fatalf("want %d input for %s, got %+v", want, tc.model, r.Rows)
+			}
+		})
 	}
 }
 
@@ -281,18 +382,7 @@ func TestAntigravityCompactionUsageAcrossForks(t *testing.T) {
 			3: agStepBlob("", &unknown, agBase()+2),
 		},
 	})
-	db, err := sql.Open("sqlite", parent)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = db.Exec("ALTER TABLE steps ADD COLUMN step_type INTEGER DEFAULT 23")
-	if err == nil {
-		_, err = db.Exec("UPDATE steps SET step_type = 15 WHERE idx = 1")
-	}
-	db.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
+	agTypeSteps(t, parent, 2, 3)
 	data, err := os.ReadFile(parent)
 	if err != nil {
 		t.Fatal(err)
@@ -706,27 +796,37 @@ func TestAntigravitySameConversationInTwoRootsCountsOnce(t *testing.T) {
 		{"step retry without ids", agDB{gens: map[int64][]byte{}, steps: map[int64][]byte{1: agPutBytes(
 			agStepBlob("Gemini 3 Pro", &agFix{input: 10, message: "m"}, agBase()), 28, agRetry(agFix{input: 3}))}}, 13},
 	} {
-		t.Run(shape.name, func(t *testing.T) {
-			agAccess(t)
-			home := os.Getenv("HOME")
-			agGrant(t, true)
-			for _, root := range agRootFixtures {
-				agWriteDB(t, filepath.Join(home, filepath.FromSlash(root.dir), "conversation.db"), shape.db)
-			}
-			cache := t.TempDir()
-			r := ProductionHistory(home, cache, antigravityTool, false, testNow)
-			if r.Availability != "ok" || agInput(r) != shape.want {
-				t.Fatalf("availability %q input %d, want %d", r.Availability, agInput(r), shape.want)
-			}
-			_, a := ProductionHistoryAccess(home, antigravityTool, false)
-			cached := ReadAntigravityCache(cache, a, testNow)
-			if cached.FilesRead != len(agRootFixtures) {
-				t.Fatalf("read %d copies, want one from each of %d roots", cached.FilesRead, len(agRootFixtures))
-			}
-			if sessions := cached.Sessions; len(sessions) != 1 || n64(sessions[0].Input) != shape.want {
-				t.Fatalf("sessions: %+v", sessions)
-			}
-		})
+		schemas := []string{"legacy"}
+		if shape.db.steps != nil {
+			schemas = append(schemas, "typed")
+		}
+		for _, schema := range schemas {
+			t.Run(shape.name+"/"+schema, func(t *testing.T) {
+				agAccess(t)
+				home := os.Getenv("HOME")
+				agGrant(t, true)
+				for _, root := range agRootFixtures {
+					path := filepath.Join(home, filepath.FromSlash(root.dir), "conversation.db")
+					agWriteDB(t, path, shape.db)
+					if schema == "typed" {
+						agTypeSteps(t, path)
+					}
+				}
+				cache := t.TempDir()
+				r := ProductionHistory(home, cache, antigravityTool, false, testNow)
+				if r.Availability != "ok" || agInput(r) != shape.want {
+					t.Fatalf("availability %q input %d, want %d", r.Availability, agInput(r), shape.want)
+				}
+				_, a := ProductionHistoryAccess(home, antigravityTool, false)
+				cached := ReadAntigravityCache(cache, a, testNow)
+				if cached.FilesRead != len(agRootFixtures) {
+					t.Fatalf("read %d copies, want one from each of %d roots", cached.FilesRead, len(agRootFixtures))
+				}
+				if sessions := cached.Sessions; len(sessions) != 1 || n64(sessions[0].Input) != shape.want {
+					t.Fatalf("sessions: %+v", sessions)
+				}
+			})
+		}
 	}
 }
 

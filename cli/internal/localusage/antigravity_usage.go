@@ -299,6 +299,17 @@ type agUsage struct {
 	messageID, responseID, providerMessageID           string
 }
 
+type agTimedUsage struct {
+	ts    int64
+	usage agUsage
+}
+
+func (u agUsage) timedCounts(ts int64) agTimedUsage {
+	u.modelID = 0
+	u.messageID, u.responseID, u.providerMessageID = "", "", ""
+	return agTimedUsage{ts, u}
+}
+
 func (u agUsage) tokenBearing() bool {
 	return u.input > 0 || u.totalOut > 0 || u.cacheCreate > 0 || u.cacheRead > 0 || u.reasoning > 0 || u.visibleOut > 0
 }
@@ -320,6 +331,14 @@ func (u agUsage) identityKeys() []string {
 		out = append(out, "message:"+u.messageID)
 	}
 	return out
+}
+
+// A step may omit the model enum recorded on its generation.
+func (u agUsage) mirrorsGeneration(g agUsage) bool {
+	if u.modelID == 0 {
+		u.modelID = g.modelID
+	}
+	return u.isMirrorOf(g)
 }
 
 func (u agUsage) isMirrorOf(primary agUsage) bool {
@@ -904,6 +923,9 @@ func agAppend(events *[]agEvent, idTS map[string]agStamp, u agUsage, c agContext
 	case c.compactionModels != nil:
 		// Each attempt has its own enum. Never inherit the last answer's model.
 		model = c.compactionModels[u.modelID]
+		if model == "" && idModel != "" && agResolution(idModel) == 2 {
+			model = idModel
+		}
 		if model == "" {
 			model = agDefaultModel
 		}
@@ -1214,11 +1236,34 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 			seed(g.ts, agGenerationIdentities(session, genRows[i].idx, g.stepIdx), allUsages(g.usage, g.retries))
 		}
 	}
+	// Some typed answers omit step indices. Match those by timestamp and
+	// counters once each, so a second step with the same usage can still count.
+	linked := make(map[int64]*agGeneration)
+	unlinked := make(map[agTimedUsage][]*agGeneration)
+	if typed {
+		for i := range gens {
+			g := &gens[i]
+			for _, idx := range g.stepIdx {
+				linked[idx] = g
+			}
+			if len(g.stepIdx) == 0 && g.ts > 0 && g.usage != nil && g.usage.tokenBearing() {
+				key := g.usage.timedCounts(g.ts)
+				unlinked[key] = append(unlinked[key], g)
+			}
+		}
+	}
 	for i, s := range steps {
-		// Typed ordinary steps mirror generations. Their timestamps still
-		// seed the generation lookup above (Tokei c5ec554, usage.30s.py:7810).
+		idx := stepRows[i].idx
+		var mirror *agGeneration
 		if typed && !stepRows[i].compaction {
-			continue
+			mirror = linked[idx]
+			if mirror == nil && s.usage != nil && s.ts > 0 {
+				key := s.usage.timedCounts(s.ts)
+				if matches := unlinked[key]; len(matches) > 0 && s.usage.mirrorsGeneration(*matches[0].usage) {
+					mirror = matches[0]
+					unlinked[key] = matches[1:]
+				}
+			}
 		}
 		c := agContext{labels: labels, modelID: s.modelID, trajectoryTS: trajectoryTS, session: session}
 		if stepRows[i].compaction {
@@ -1232,14 +1277,17 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 		if s.ts > 0 {
 			c.ts, c.hasTS = agStamp{s.ts, 3}, true
 		}
-		if s.usage != nil {
-			c.fallback = []string{"step:" + session + ":" + strconv.FormatInt(stepRows[i].idx, 10)}
+		if s.usage != nil && (mirror == nil || mirror.usage == nil || !s.usage.mirrorsGeneration(*mirror.usage)) {
+			c.fallback = []string{"step:" + session + ":" + strconv.FormatInt(idx, 10)}
 			if agAppend(&events, idTS, *s.usage, c) {
 				dropped++
 			}
 		}
 		for n, r := range s.retries {
-			c.fallback = agRetryIdentity("step", session, stepRows[i].idx, n)
+			if mirror != nil && n < len(mirror.retries) && r.mirrorsGeneration(mirror.retries[n]) {
+				continue
+			}
+			c.fallback = agRetryIdentity("step", session, idx, n)
 			if agAppend(&events, idTS, r, c) {
 				dropped++
 			}
