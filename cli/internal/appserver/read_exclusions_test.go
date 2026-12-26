@@ -234,28 +234,27 @@ func TestTheListIsChecked(t *testing.T) {
 	}
 }
 
-// A credential the app hands over after the hide is not read with.
 func TestACredentialThatArrivesAfterAHideIsNotReadWith(t *testing.T) {
-	const scope = consent.ScopeClaudeAccountUsageSavedLogin
-	for _, member := range []bool{false, true} {
-		backend, paths, _ := claudeGrantFixture(t)
-		ref := hiddenRef
-		backend.view.Projection.Rows = []rows.Row{{ID: "claude", Accounts: []rows.Account{{Route: rows.RouteSavedLoginAPI, SubscriptionRef: &ref}}}}
-		reads := 0
-		s := NewRefreshScheduler(context.Background(), RefreshConfig{Backend: backend, Paths: paths,
-			Plan: func(_ quota.Paths, _ string, at time.Time) (quota.ScopeRefreshPlan, error) {
-				return quota.ScopeRefreshPlan{Admitted: true, BudgetKnown: true, At: at}, nil
-			},
-			Run:     func(context.Context, quota.Paths, string, time.Time) error { reads++; return nil },
-			Outcome: func(quota.Paths, string, time.Time) string { return "succeeded" }})
-		defer s.Close()
-		s.Exclude(excludeList(ref))
-		token := "synthetic-grant"
-		err := s.AcceptCredential(context.Background(), backend.view.Stamp, CredentialNeed{Provider: "claude", Scope: scope, manualRefresh: true, member: member},
-			wire.CredentialResult{OperationID: "op", Outcome: wire.OutcomeOK, AccessToken: &token})
-		if err != nil || (reads == 1) != member {
-			t.Fatalf("member=%v: %d reads, %v", member, reads, err)
-		}
+	backend, paths, _ := claudeGrantFixture(t)
+	s := NewRefreshScheduler(context.Background(), RefreshConfig{Backend: backend, Paths: paths})
+	defer s.Close()
+	checked := false
+	broker := &CredentialBroker{PathsFor: paths, UserRead: func(ctx context.Context, p quota.Paths, scope string, stamp Stamp, _ func(context.Context, time.Time) error) error {
+		return s.UserRead(ctx, p, scope, stamp, func(ctx context.Context, _ time.Time) error {
+			checked = true
+			if !quota.HiddenAccount(ctx, hiddenRef) {
+				t.Error("the reader did not receive the hide made while the credential was pending")
+			}
+			return nil
+		})
+	}}
+	need := CredentialNeed{Provider: "claude", Scope: consent.ScopeClaudeAccountUsageSavedLogin, Interactive: true}
+	s.Exclude(excludeList(hiddenRef))
+	token := "synthetic-grant"
+	err := broker.AcceptCredential(context.Background(), backend.view.Stamp, need,
+		wire.CredentialResult{OperationID: "op", Outcome: wire.OutcomeOK, AccessToken: &token})
+	if err != nil || !checked {
+		t.Fatalf("reader checked=%v: %v", checked, err)
 	}
 }
 
