@@ -46,6 +46,8 @@ SURFACE_TITLES = {
     "subscriptions-window": ("ModelPlan Subscriptions", "Subscriptions", "订阅"),
     "first-run-window": ("Set up ModelPlan", "开始使用 ModelPlan"),
 }
+# The plate between the first-run page's glass and its footer line: a click there presses nothing and allows nothing.
+FIRST_RUN_PLATE = [0.5, 0.902]
 MIN_COLOURS = 24  # Coarse 12-bit colours: a blank, black or single-tone render has far fewer.
 MAX_DOMINANT = 0.97
 # An empty state's own text, measured on its own area: its antialiased glyphs give far more tones than a blank screen
@@ -751,12 +753,21 @@ class Walkthrough:
     def op_key(self, action):
         self.host.helper("key", action["name"])
 
+    def op_focusWindow(self, action):
+        """Click a place of one of the app's windows that has no control, then wait until that window has the keyboard
+        focus. A window that opened by itself is in front but does not have it: a key typed then goes to another app."""
+        self.op_clickIn(action)
+        self.await_front(lambda facts: facts.get("frontmostPid") == self.pid
+                         and (facts.get("focused") or {}).get("title") in SURFACE_TITLES[action["target"]],
+                         "a click in %s did not give it the keyboard focus" % action["target"])
+
     def close_first_run(self, timeout):
         """Close the first-run page of a fresh profile. It allows nothing; the profile's own grants stand."""
         self.op_await({"target": "first-run-window", "timeout": timeout})
-        self.op_park({})
+        self.op_focusWindow({"target": "first-run-window", "at": FIRST_RUN_PLATE})
         self.op_key({"name": "cmd-w"})
         self.op_awaitAbsent({"target": "first-run-window", "timeout": 20})
+        self.op_park({})
 
     def op_pressSeededModel(self, action):
         """Press the key of the first seeded live model that the run's own publication lists with its observed effort.

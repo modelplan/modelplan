@@ -441,7 +441,7 @@ func collectGemini(ctx context.Context, c *http.Client, r readerContext) readerO
 	if subject != "" {
 		meta.AccountKey = readerHash(r.Paths.Cache, "gemini:account", subject)
 		if !IdentityOff() {
-			if ref := assignSubscription(r.Paths.Cache, "gemini-cli-account-project", identity, r.Now); ref != "" {
+			if ref := r.Grant.publishSubscription(r.Paths.Cache, "gemini-cli-account-project", identity, r.Now); ref != "" {
 				a.Subscription = &Binding{Ref: ref, Status: "verified", Basis: "gemini-cli-local-account-project", ObservedAt: r.Now.UTC()}
 			}
 		}

@@ -23,6 +23,8 @@ type Tool = {
   status: typeof states[number]; routes: Route[]; actions: Action[];
   activeRoute?: Route; reason?: string; reasonLabel?: string; notice?: string; age?: string; metered?: boolean;
   tool?: string; dismissed?: boolean; keyRefused?: boolean; detected?: boolean;
+  /** #2976, first-run page only: the last press on "Allow reading" for this tool was not saved. */
+  notSaved?: boolean;
   /** False on a dismissed row whose reading is not paused. */
   hidden?: boolean;
 };
@@ -47,6 +49,16 @@ function historyDetails(tool: string, details: string) {
   return path ? `${details} (${path})` : details;
 }
 
+/** Why a failed tool could not be read: the host's own sentence, else this page's words for a cause without one. */
+export function failureCause(locale: Locale, tool: Tool) {
+  return tool.reasonLabel || causeGroup(teSubscriptionWords[locale], tool);
+}
+function causeGroup(words: typeof teSubscriptionWords[Locale], tool: Tool) {
+  if (['network', 'rpc_error', 'http_5xx', 'timeout'].includes(tool.reason ?? '')) return words.network;
+  if (['schema_changed', 'parse_error', 'update_required'].includes(tool.reason ?? '')) return words.changed;
+  return '';
+}
+
 export function validSubscriptions(value: Record<string, unknown>) {
   const bounded = (value: unknown, size: number) => typeof value === 'string' && value.length <= size;
   const oneOf = (value: unknown, allowed: readonly string[]) => typeof value === 'string' && allowed.includes(value);
@@ -59,6 +71,7 @@ export function validSubscriptions(value: Record<string, unknown>) {
       (tool.hidden === undefined || typeof tool.hidden === 'boolean') &&
       (tool.keyRefused === undefined || typeof tool.keyRefused === 'boolean') &&
       (tool.detected === undefined || typeof tool.detected === 'boolean') &&
+      (tool.notSaved === undefined || typeof tool.notSaved === 'boolean') &&
       bounded(tool.last, 64) && bounded(tool.location, 512) && oneOf(tool.status, states) && typeof tool.attached === 'boolean' &&
       (tool.localLocation === undefined || bounded(tool.localLocation, 512)) &&
       (tool.routeFacts === undefined || Array.isArray(tool.routeFacts) && tool.routeFacts.length <= 4 && tool.routeFacts.every((fact: unknown) => bounded(fact, 256))) &&
@@ -114,9 +127,7 @@ export function subscriptionPanel(post: (message: string) => void) {
     const definition = (term: string, value: string) => `<div><dt>${term}</dt><dd>${html(value)}</dd></div>`;
     const failure = (tool: Tool) => {
       if (tool.reason === 'file_unreadable') return words.fileUnreadable;
-      if (['network', 'rpc_error', 'http_5xx', 'timeout'].includes(tool.reason ?? '')) return words.network;
-      if (['schema_changed', 'parse_error', 'update_required'].includes(tool.reason ?? '')) return words.changed;
-      return tool.reasonLabel || words.failed;
+      return causeGroup(words, tool) || tool.reasonLabel || words.failed;
     };
     // D943: "?" asks for something. After a failure the user can do nothing about, a subscription that was read before has none.
     const nothingToDo = (tool: Tool) => tool.status === 'failed' && !!tool.last && [words.network, words.changed].some(text => text === failure(tool));

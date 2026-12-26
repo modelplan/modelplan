@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 import ModelPlanShellInterface
+import ModelPlanTEShell
 import WebKit
 
 /// The window owns the web page and its delivery queue. Composition supplies the physical shell.
@@ -17,11 +18,14 @@ import WebKit
   func setInputSuspended(_ suspended: Bool)
   func pointerPressed()
   func clear()
+  /// #2083: the lamp over the metal goes with the window.
+  func moveLight(to lamp: TEDeckLight.Lamp, _ motion: TEDeckLight.Motion)
 }
 
 public extension CockpitDeckMount {
   var shadowHull: (frame: CGRect, radius: CGFloat)? { nil }
   var ownsDeckInput: Bool { false }
+  func moveLight(to lamp: TEDeckLight.Lamp, _ motion: TEDeckLight.Motion) {}
 }
 
 /// An AppKit sheet takes input before the page or the hull can handle it.

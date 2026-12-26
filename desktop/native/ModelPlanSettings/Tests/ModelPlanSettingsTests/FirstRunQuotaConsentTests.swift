@@ -44,7 +44,7 @@ import ModelPlanWire
         let (controller, engine) = make()
         controller.receiveAcceptedFacts(try facts(codex + claude))
         let sent = await controller.allowQuota(forTool: "codex")
-        XCTAssertTrue(sent)
+        XCTAssertEqual(sent, .sent)
         let grants = await engine.recordedGrants()
         XCTAssertEqual(grants.map(\.allow), [["codex.runtime_usage"]], "one grant, one tool, no history and no second sign-in")
         XCTAssertEqual(grants.first?.deny ?? [], []); XCTAssertEqual(grants.first?.forget ?? [], [])
@@ -56,7 +56,7 @@ import ModelPlanWire
             let (controller, engine) = make()
             controller.receiveAcceptedFacts(try facts(codex + claude, keychain: [login: choice]))
             let sent = await controller.allowQuota(forTool: "claude")
-            XCTAssertTrue(sent, choice)
+            XCTAssertEqual(sent, .sent, choice)
             let grants = await engine.recordedGrants()
             XCTAssertEqual(grants.map(\.allow), [[login]], choice)
             XCTAssertEqual(grants.first?.keychain?[login], sentKeychain ? .allow : nil, choice)
@@ -108,7 +108,7 @@ import ModelPlanWire
         XCTAssertTrue(controller.isQuotaReading("codex"))
         XCTAssertNil(controller.quotaConsentScope(forTool: "codex"))
         let sent = await controller.allowQuota(forTool: "codex")
-        XCTAssertFalse(sent)
+        XCTAssertEqual(sent, .notSent)
         let after = await engine.recordedGrants()
         XCTAssertTrue(after.isEmpty)
     }
@@ -149,7 +149,7 @@ import ModelPlanWire
     func testNothingIsSentWithoutAcceptedFactsOrWhileAnotherRequestRuns() async throws {
         let (controller, engine) = make()
         let early = await controller.allowQuota(forTool: "codex")
-        XCTAssertFalse(early)
+        XCTAssertEqual(early, .notSent)
         controller.receiveAcceptedFacts(try facts(codex + claude))
         await engine.holdGrant()
         let first = Task { await controller.allowQuota(forTool: "codex") }
@@ -158,10 +158,64 @@ import ModelPlanWire
             XCTAssertNotNil(controller.quotaConsentScope(forTool: tool), "\(tool) still waits while no second grant can be sent")
         }
         let second = await controller.allowQuota(forTool: "claude")
-        XCTAssertFalse(second, "a second press waits for the first answer; it is not added to it")
+        XCTAssertEqual(second, .notSent, "a second press waits for the first answer; it is not added to it")
         await engine.finishGrant()
         _ = await first.value
         let grants = await engine.recordedGrants()
         XCTAssertEqual(grants.map(\.allow), [["codex.runtime_usage"]])
+    }
+    /// A press that was refused or not sent is remembered for that tool only, until a later press is saved.
+    func testAPressThatWasNotSavedIsRememberedForItsToolUntilItIsAllowed() async throws {
+        for error in [EngineClientError.rpc(code: -32020, context: try WireErrorContext(sessionId: "synthetic")), .notReady] {
+            let (controller, engine) = make(), name = "\(error)"
+            controller.receiveAcceptedFacts(try facts(codex + claude))
+            XCTAssertFalse(controller.isQuotaNotSaved("claude"), name)
+            await engine.failGrant(error)
+            let refused = await controller.allowQuota(forTool: "claude")
+            XCTAssertEqual(refused, .rejected, name)
+            XCTAssertTrue(controller.isQuotaNotSaved("claude"), name)
+            XCTAssertFalse(controller.isQuotaNotSaved("codex"), name)
+            // The engine went away and came back: the press is still not saved.
+            controller.clearAcceptedPrivateState()
+            controller.receiveAcceptedFacts(try facts(codex + claude))
+            XCTAssertTrue(controller.isQuotaNotSaved("claude"), name)
+            await engine.failGrant(nil)
+            let sent = await controller.allowQuota(forTool: "claude")
+            XCTAssertEqual(sent, .sent, name)
+            XCTAssertFalse(controller.isQuotaNotSaved("claude"), name)
+        }
+    }
+    /// The second press finds another tool's grant on its way: it is not sent, and says so.
+    func testAPressThatCannotBeSentIsNotSilent() async throws {
+        let (controller, engine) = make()
+        controller.receiveAcceptedFacts(try facts(codex + claude))
+        await engine.holdGrant()
+        let first = Task { await controller.allowQuota(forTool: "codex") }
+        await engine.waitForGrantStart()
+        let second = await controller.allowQuota(forTool: "claude")
+        XCTAssertEqual(second, .notSent)
+        XCTAssertTrue(controller.isQuotaNotSaved("claude"))
+        await engine.finishGrant()
+        _ = await first.value
+        XCTAssertFalse(controller.isQuotaNotSaved("codex"))
+        // Allowed from another window: nothing is left to say, also when it is revoked later.
+        controller.receiveAcceptedFacts(try facts(codex + claude.map { ($0.scope, $0.route, "allowed", $0.detected, $0.defaultCheck) }))
+        controller.receiveAcceptedFacts(try facts(codex + claude))
+        XCTAssertFalse(controller.isQuotaNotSaved("claude"))
+    }
+    /// The engine's refusing receipt can come after the request was answered. It names its request, so its tool says it.
+    func testARefusalThatComesLateIsSaidOnItsTool() async throws {
+        let (controller, engine) = make()
+        controller.receiveAcceptedFacts(try facts(codex + claude))
+        let sent = await controller.allowQuota(forTool: "claude")
+        XCTAssertEqual(sent, .sent)
+        XCTAssertFalse(controller.isQuotaNotSaved("claude"))
+        let recorded = await engine.recordedGrants(), request = try XCTUnwrap(recorded.first).requestId
+        for (id, said) in [("another", false), (request, true)] {
+            controller.receiveAcceptedGrant(.init(receipt: try WireConsentReceipt(requestId: id, committed: false, code: .rejected), committedAt: nil,
+                delivery: .init(sessionID: "synthetic", floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1), supersededByLaterConsent: false))
+            XCTAssertEqual(controller.isQuotaNotSaved("claude"), said, id)
+        }
+        XCTAssertFalse(controller.isQuotaNotSaved("codex"))
     }
 }

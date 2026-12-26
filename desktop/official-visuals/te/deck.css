@@ -1298,10 +1298,12 @@ button.te-first-open { cursor:pointer }
 .te-first-name { display:grid; min-width:0 }
 .te-first-name b { font:700 11px/14px var(--te-font) }
 .te-first-name > * { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+/* The cause of a failed read is one to three short sentences; it wraps, because its end can name the next step. */
+.te-first-name > .te-first-cause { white-space:normal }
 .te-first-add { display:block; width:calc(100% - 28px); height:23px; margin:2px 14px; border:1px dashed var(--te-empty); background:none; color:var(--te-muted); font:700 11px var(--te-font); text-align:left; cursor:pointer }
 .te-first-foot { flex:none; padding:10px 14px 12px }
 .te-first-foot h2, .te-first-consent h2 { margin:0 0 6px; font:700 14px/18px var(--te-font) }
-.te-first-foot p { margin:0 0 12px; white-space:normal }
+.te-first-foot h2 { margin-bottom:12px }
 .te-first-consent { overflow:auto }
 .te-first-consent h2 { padding:16px 14px 0 }
 .te-first-detail { padding:4px 14px 10px; border-bottom:1px solid var(--te-empty) }

@@ -17,6 +17,8 @@ is its only data and command source, over the same controller as Settings.
    A store that already holds a decision is left as it is.
 2. A tool waits while `quotaConsentScope(forTool:)` names a path. That is the one path the page
    discloses, and `allowQuota(forTool:)` grants exactly it. There is no request for all tools.
+   A press that the engine refuses, or that is not sent, stays on that tool (`isQuotaNotSaved`)
+   and its row says so until the tool is allowed.
    It keeps waiting while another tool's grant is on its way. Only `isQuotaAllowed` is "allowed"; a
    path that is read by default (`quotaDefault`) still offers its consent and says that it is read.
    `firstRunEngine` tells a page without a list whether the engine looks, failed or stopped.

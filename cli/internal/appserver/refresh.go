@@ -275,7 +275,7 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 	excluded, _ := s.exclusions()
 	now := s.now()
 	result := []wire.RefreshScheduled{}
-	enqueued := false
+	changed := false
 	for _, scope := range scopes {
 		scheduled := wire.RefreshScheduled{Scope: scope, At: now.UTC()}
 		disable := func(reason wire.RefreshDisabledReason) { r := reason; scheduled.DisabledReason = &r }
@@ -307,6 +307,9 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 				}
 				if !automatic {
 					s.userActed(key, stamp)
+					if revealFailure(paths.Cache, key, stamp) {
+						changed = true
+					}
 				}
 				at := plan.Deadline(!automatic)
 				if unifiedReader(key) {
@@ -329,7 +332,7 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 					// Only the quiet time or a lost route kept this read back: the user's takes its place.
 					s.pending[key] = now.Add(5 * time.Minute)
 					s.scheduled[key] = refreshJob{scope: scope, key: key, stamp: stamp, at: now}
-					enqueued = true
+					changed = true
 					s.signal()
 				} else if job, queued := s.scheduled[key]; busy && !automatic && (!queued || job.dueFor(scope, stamp, at, now)) {
 					// A read of this tool is running, waits for the sign-in the app was asked for, or is due and
@@ -375,7 +378,7 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 						s.pending[key] = now.Add(5 * time.Minute)
 					}
 					s.scheduled[key] = refreshJob{scope: scope, key: key, stamp: stamp, at: at, automatic: automatic}
-					enqueued = true
+					changed = true
 					s.signal()
 				}
 				s.mu.Unlock()
@@ -383,7 +386,7 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 		}
 		result = append(result, scheduled)
 	}
-	if enqueued && s.config.Changed != nil {
+	if changed && s.config.Changed != nil {
 		s.config.Changed()
 	}
 	return result, stamp, nil

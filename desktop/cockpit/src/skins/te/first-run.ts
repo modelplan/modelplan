@@ -12,7 +12,7 @@ import { teSubscriptionWords } from '../../strings/te/subscriptions.js';
 import { brand } from './brand.js';
 import { savedLoginOf } from './overlays/consent.js';
 import { noToolHTML } from './overlays/empty.js';
-import type { TESubscriptionSnapshot } from './subscriptions.js';
+import { failureCause, type TESubscriptionSnapshot } from './subscriptions.js';
 import { escapeHTML as html } from './tape.js';
 
 /** Whether the provider's sign-in may sit in the Keychain, as its own read disclosure says. */
@@ -77,18 +77,20 @@ export function firstRunPanel(post: (message: string) => void) {
   };
 
   function state(words: Words, locale: Locale, tool: Tool) {
-    if (waiting(tool)) return tool.quotaConsent === 'default' ? words.readByDefault : teConsentWords[locale].signInFound;
+    if (waiting(tool)) return tool.notSaved ? words.notSaved : tool.quotaConsent === 'default' ? words.readByDefault : teConsentWords[locale].signInFound;
     if (tool.status === 'waiting') return words.noQuota;
-    if (tool.status === 'reading') return tool.plan ? fill(words.allowedPlan, { plan: tool.plan }) : tool.last ? words.allowed : words.readingNow;
+    // The host cannot say whether a read runs right now, so an allowed tool without a reading does not claim one. The name
+    // beside it has the plan, which only a reading brings.
+    if (tool.status === 'reading') return tool.plan || tool.last ? words.allowed : words.allowedUnread;
     if (tool.status === 'signed-out') return words.signedOut;
-    if (tool.status === 'failed') return tool.reason === 'file_unreadable' ? words.needsDisk : words.failed;
+    if (tool.status === 'failed') return tool.reason === 'file_unreadable' ? words.needsDisk : failureCause(locale, tool) || words.failed;
     return teSubscriptionWords[locale][tool.status];
   }
 
   function row(words: Words, locale: Locale, tool: Tool) {
     const name = html([tool.name, tool.plan].filter(Boolean).join(' · '));
     const inner = `<span class="te-sub-mark">${brand(tool.tool ?? tool.id, tool.name)}</span>
-      <span class="te-first-name"><b>${name}</b><small>${html(state(words, locale, tool))}</small><small>${html(source(words, locale, tool).text)}</small></span>`;
+      <span class="te-first-name"><b>${name}</b><small${tool.status === 'failed' ? ' class="te-first-cause"' : ''}>${html(state(words, locale, tool))}</small><small>${html(source(words, locale, tool).text)}</small></span>`;
     // A waiting row opens that tool's own consent; it grants nothing by itself.
     const open = waiting(tool) ? `<button type="button" class="te-first-open" data-first-action="ask" data-first-id="${html(tool.id)}"${askable(tool) ? '' : ' disabled'}>${inner}</button>` :
       `<div class="te-first-open">${inner}</div>`;
@@ -110,13 +112,14 @@ export function firstRunPanel(post: (message: string) => void) {
     const count = here.filter(counted).length;
     // A sign-in that is read, or may be read, without a decision: the heading must not promise to ask before reading.
     const read = here.some(tool => waiting(tool) && (tool.quotaConsent === 'default' || tool.quotaConsent === 'unsure'));
-    const heading = !count ? words.emptyUnread : count === 1 ? read ? words.foundOneReading : words.foundOne :
+    // Without a waiting sign-in no question comes any more.
+    const heading = !count ? words.emptyUnread : !first ? count === 1 ? words.allowedOne : fill(words.allowedTitle, { n: count }) : count === 1 ? read ? words.foundOneReading : words.foundOne :
       fill(read ? words.foundTitleReading : words.foundTitle, { n: count });
     return `<div class="te-first-list">${here.map(tool => row(words, locale, tool)).join('')}
       <button type="button" class="te-first-add" data-first-action="connect-key">${html(words.addSubscription)}</button></div>
       <div class="te-first-foot"><h2>${heading}</h2>
-      <p class="te-muted">${words.privacy}</p>
-      ${first ? link(fill(words.review, { name: first.name }), 'ask', first.id, true, undefined, askable(first)) : ''}</div>`;
+      ${first ? link(fill(words.review, { name: first.name }), 'ask', first.id, true, undefined, askable(first)) :
+        link(words.done, 'done', '', true, words.done.replace(' ⏎', ''))}</div>`;
   }
 
   function consent(words: Words, locale: Locale, tool: Tool) {
@@ -169,6 +172,7 @@ export function firstRunPanel(post: (message: string) => void) {
     activate(button: HTMLButtonElement) {
       const action = button.dataset.firstAction ?? '', id = button.dataset.firstId ?? '';
       if (action === 'connect-key') { post(JSON.stringify({ action: 'firstRunSubscriptions' })); return; }
+      if (action === 'done') { post(JSON.stringify({ action: 'close' })); return; }
       if (action === 'engine-retry') { post(JSON.stringify({ action: 'firstRunRetry' })); return; }
       if (action === 'ask') { if (listed.some(tool => tool.id === id && askable(tool))) asking = id; return; }
       if (action === 'back') { asking = ''; return; }

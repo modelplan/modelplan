@@ -317,16 +317,15 @@ class WidgetTargets(unittest.TestCase):
         self.assertIsNone(w.resolve({"windows": [settings]}, w.DECK_WINDOW))
         self.assertIs(w.resolve({"windows": [settings, deck]}, w.DECK_WINDOW), deck)
 
-    def test_settings_ready_target_accepts_native_controls_or_a_rendered_te_panel(self):
-        search = {"id": "settings.search", "role": "AXTextField", "frame": [10, 10, 80, 24]}
-        manage = {"title": "Manage…", "role": "AXButton", "frame": [10, 50, 70, 24]}
-        target = {"within": "settings-window", "match": ["ax:settings.search", "label:Manage…"]}
-        window = {"role": "AXWindow", "title": "Settings", "frame": [0, 0, 200, 240], "children": [search]}
-        self.assertIs(w.resolve({"windows": [window]}, target), search)
-        window.update(title="ModelPlan Settings", children=[manage])
-        self.assertIs(w.resolve({"windows": [window]}, target), manage)
-        window["children"] = []
-        self.assertIsNone(w.resolve({"windows": [window]}, target))
+    def test_settings_ready_target_requires_the_navigation_key_in_settings(self):
+        target = next(s for s in DogfoodSeed.STEPS if s["id"] == "settings-window")["actions"][3]["target"]
+        key = {"id": "section-subs", "role": "AXButton", "frame": [10, 10, 144, 28]}
+        window = {"role": "AXWindow", "title": "Settings", "frame": [0, 0, 200, 240], "children": []}
+        other = dict(window, title="ModelPlan", children=[key])
+        tree = {"windows": [other, window]}
+        self.assertIsNone(w.resolve(tree, target))
+        window.update(title="设置", children=[key])
+        self.assertIs(w.resolve(tree, target), key)
 
     def test_te_top_key_resolves_widget_window_and_tiles_in_order(self):
         tree = {"windows": [widget()]}
@@ -438,7 +437,9 @@ class DogfoodSeed(unittest.TestCase):
                          {"within": w.DECK_WINDOW, "match": ["ax:key-alert", "label:提醒", "label^:提醒 · "]})
         self.assertEqual(chosen["settings-window"]["checks"][0], {"opened": "settings-window"})
         self.assertEqual(chosen["settings-window"]["actions"][3]["target"],
-                         {"within": "settings-window", "match": ["ax:settings.search", "ax:settings.subscriptions.manage"]})
+                         {"within": "settings-window", "match": "ax:section-subs"})
+        self.assertEqual(chosen["subscriptions-window"]["actions"][2]["target"],
+                         {"within": "settings-window", "match": "label:订阅管理…"})
         self.assertEqual(chosen["deck-range-30d"]["checks"][0], {"anyOf": [
             {"valueIs": {"target": {"within": w.DECK_WINDOW, "match": "ax:range-lever"}, "value": "30天"}},
             {"on": {"within": w.DECK_WINDOW, "match": "label:30天"}},
@@ -813,6 +814,35 @@ class DogfoodSeed(unittest.TestCase):
 class Script(unittest.TestCase):
     STEPS = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
 
+    def test_settings_targets_follow_the_swift_window_and_its_navigation_layout(self):
+        native = ROOT.parents[1]
+        shell = native / "ModelPlanTEShell/Sources/ModelPlanTEShell"
+        integration = native / "ModelPlanAppIntegration/Sources/ModelPlanAppIntegration"
+        frame = (shell / "TEWindowFrame.swift").read_text()
+        preview = (integration / "SettingsFramePreview.swift").read_text()
+        section = (integration / "TESubscriptionsSection.swift").read_text()
+        layout = json.loads((native.parent / "shared/te/layout/windows.layout.json").read_text())
+        parts = next(surface["parts"] for surface in layout["surfaces"] if surface["id"] == "settings")
+        # TEWindowFrame assigns the layout part's id to each navigation button.
+        self.assertIn("button.setAccessibilityIdentifier(part.id)", frame)
+        keys = {part["id"] for part in parts if part["kind"] == "key" and part["section"] == "navigation"}
+        subscription_key = re.search(r'case "([^"]+)":\s*page = TESubscriptionsSection', preview).group(1)
+        self.assertIn(subscription_key, keys)
+        english, chinese = re.search(r'makeWindow\(title: english \? "([^"]+)" : "([^"]+)"', preview).groups()
+        self.assertIn(english, w.SURFACE_TITLES["settings-window"])
+        self.assertIn(chinese, w.SURFACE_TITLES["settings-window"])
+        zh, en = re.search(r'let manageKey = TEWindowFrame.makeKey\(t\("([^"]+)", "([^"]+)"', section).groups()
+        for language, title in (("en", en), ("zh-Hans", zh)):
+            steps = {s["id"]: s for s in d.select_steps(self.STEPS, DogfoodSeed.SEED, language)}
+            settings = steps["settings-window"]
+            subscriptions = steps["subscriptions-window"]
+            key = {"within": "settings-window", "match": "ax:" + subscription_key}
+            manage = {"within": "settings-window", "match": "label:" + title}
+            self.assertIn({"opened": key}, settings["checks"])
+            self.assertEqual(settings["actions"][3]["target"], key)
+            self.assertEqual([(a["op"], a["target"]) for a in subscriptions["actions"][:3]],
+                             [("click", key), ("await", manage), ("click", manage)])
+
     def test_every_step_has_what_the_manifest_needs_and_only_known_verbs(self):
         ids = [s["id"] for s in self.STEPS]
         self.assertEqual(len(ids), len(set(ids)))
@@ -837,10 +867,55 @@ class Script(unittest.TestCase):
         for step in ("first-run-window", "keychain-waits", "first-run-done"):  # the walk itself allows no tool
             self.assertFalse({a["op"] for a in steps[step]["actions"]} & {"press", "click", "clickIn", "clickFirst"}, step)
         step = steps["first-run-done"]
+        focus = {"op": "focusWindow", "target": "first-run-window", "at": w.FIRST_RUN_PLATE}
         done = {"op": "key", "name": "cmd-w"}
         wait = {"op": "awaitAbsent", "target": "first-run-window", "timeout": 20}
-        self.assertIn(done, step["actions"])
-        self.assertGreater(step["actions"].index(wait), step["actions"].index(done))
+        self.assertEqual(step["actions"][:3], [focus, done, wait])
+
+    def test_the_focus_click_lands_between_the_glass_and_the_footer_line(self):
+        """Every control of the page is on the glass and the footer line is text that a click could select, so the click
+        that gives the window its focus can press nothing. Both title bars: the drawn one and the system's."""
+        layout = json.loads((ROOT.parents[3] / "desktop/shared/te/layout/windows.layout.json").read_text(encoding="utf-8"))
+        surface = next(s for s in layout["surfaces"] if s["id"] == "subscriptions")
+        parts = {p["id"]: p["rect"] for p in surface["parts"]}
+        glass, bar = parts["lcd-main"], parts["titlebar"]["h"]
+        source = (ROOT.parents[2] / "native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/TEAuxiliaryPanel.swift").read_text(encoding="utf-8")
+        gap = int(re.search(r"footer\.frame = NSRect\(x: 20, y: glassRect\.maxY \+ (\d+)", source).group(1))
+        for own in (bar, 28, 32):
+            height, bottom = surface["height"] - bar + own, glass["y"] + glass["h"] - bar + own
+            self.assertGreater(w.FIRST_RUN_PLATE[1] * height, bottom + 2, own)
+            self.assertLess(w.FIRST_RUN_PLATE[1] * height, bottom + gap - 2, own)
+
+    def first_run_closed(self, focuses):
+        """Close the page on a host where another application is in front. Cmd-W reaches only the focused window."""
+        page = {"role": "AXWindow", "title": "开始使用 ModelPlan", "frame": [100, 50, 536, 448]}
+
+        class Host(FakeHost):
+            front = {"frontmostPid": 7, "focused": None}
+
+            def helper(self, *arguments):
+                if arguments[0] == "front":
+                    return self.front
+                if arguments[0] == "click" and focuses and w.inside([*arguments[1:], 0, 0], page["frame"]):
+                    self.front = {"frontmostPid": 42, "focused": {"title": page["title"]}}
+                if arguments == ("key", "cmd-w") and self.front["frontmostPid"] == 42:
+                    self.tree = {"windows": []}
+                return super().helper(*arguments)
+
+        host = Host(tree={"windows": [page]})
+        with tempfile.TemporaryDirectory() as out:
+            walk = walker(host, Path(out), [])
+            walk.close_first_run(5)
+        return host
+
+    def test_closing_the_first_run_page_gives_it_the_focus_first(self):
+        host = self.first_run_closed(focuses=True)
+        self.assertEqual(host.tree, {"windows": []})
+        self.assertEqual([c[0] for c in host.calls if c[0] in ("click", "key")], ["click", "key"])
+
+    def test_a_page_that_takes_no_focus_fails_before_the_key_is_typed(self):
+        with self.assertRaisesRegex(w.WalkthroughError, "did not give it the keyboard focus"):
+            self.first_run_closed(focuses=False)
 
     def test_every_dogfood_variant_has_the_packaged_d766_capture_states(self):
         seed = json.loads((ROOT / "seed-dogfood.json").read_text(encoding="utf-8"))
@@ -1296,8 +1371,8 @@ class Steps(unittest.TestCase):
 
     def test_press_passes_the_scope_to_the_helper(self):
         host = FakeHost()
-        walker(host, self.out, []).op_press({"by": "subrole", "value": "AXCloseButton", "within": "settings.sidebar"})
-        self.assertEqual(host.calls[-1], ("press", 42, "subrole", "AXCloseButton", "settings.sidebar"))
+        walker(host, self.out, []).op_press({"by": "subrole", "value": "AXCloseButton", "within": "section-subs"})
+        self.assertEqual(host.calls[-1], ("press", 42, "subrole", "AXCloseButton", "section-subs"))
 
     STEPS = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
 

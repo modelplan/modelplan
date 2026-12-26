@@ -242,7 +242,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
                 await controller.allowKeychain(tool: route.tool)
             } else if separateChoice {
                 let sent = await controller.allowQuota(forTool: route.tool)
-                XCTAssertTrue(sent, route.id + " allow on the first-run page")
+                XCTAssertEqual(sent, .sent, route.id + " allow on the first-run page")
             } else if let choice = controller.requestToolChoice(route.tool, on: true) {
                 let sent = await controller.confirm(choice.id)
                 XCTAssertEqual(sent, .sent, route.id + " tool switched on")

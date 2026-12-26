@@ -12,7 +12,7 @@ import ModelPlanWire
         let metered: Bool, quotaConsent: String?
         let attached: Bool, detected: Bool, dismissed: Bool, hidden: Bool, canChangeVisibility: Bool, isDeclared: Bool, keyRefused: Bool
         let routes: [String], actions: [String], routeFacts: [String]
-        let notice: String?
+        let notice: String?, notSaved: Bool
         var panelID: String {
             guard isDeclared else { return id }
             // A declared member can contain a percent-encoded user key. Only the
@@ -31,6 +31,7 @@ import ModelPlanWire
             if keyRefused { result["keyRefused"] = true }
             if let quotaConsent { result["quotaConsent"] = quotaConsent }
             if let notice { result["notice"] = notice }
+            if notSaved { result["notSaved"] = true }
             if detected && !attached { result["detected"] = true }
             // Only hiddenIDs stops reading. A connected row that is merely dismissed must not claim to be paused.
             if dismissed && attached && !hidden { result["hidden"] = false }
@@ -241,7 +242,7 @@ import ModelPlanWire
                            reason: cause.isEmpty && tool?.block == .notSignedIn ? "not_signed_in" : cause, reasonLabel: label, activeRoute: activeRoute, localLocation: localLocation, metered: found?.payAsYouGo == true, quotaConsent: quotaConsent,
                            attached: attached, detected: tool?.detected == true, dismissed: isDismissed, hidden: isHidden, canChangeVisibility: canChangeVisibility,
                            isDeclared: declared, keyRefused: keyRefused, routes: routes, actions: actions, routeFacts: (controller.facts?.readerRoutes ?? []).filter { $0.scope.hasPrefix(toolID + ".") }.map { SettingsScopeConsentView.routeDiagnosticLine($0).value(language) },
-                           notice: notice)
+                           notice: notice, notSaved: firstRun && status == "waiting" && controller.isQuotaNotSaved(toolID))
             }
         }.enumerated().sorted {
             let lhs = rank[$0.element.id, default: .max]
@@ -344,7 +345,8 @@ import ModelPlanWire
             }
             return
         }
-        guard row.actions.contains(action) else { return }
+        // A press that arrives when no grant can be sent any more still gets an answer on its row.
+        guard row.actions.contains(action) || firstRun && action == "allow" && row.status == "waiting" else { return }
         cancel()
         switch action {
         case "alias": editAlias(row, window: window)

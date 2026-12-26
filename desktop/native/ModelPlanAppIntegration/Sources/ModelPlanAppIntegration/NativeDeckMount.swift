@@ -247,6 +247,8 @@ import WebKit
         if let lastFrame { paint(lastFrame) }
     }
 
+    func moveLight(to lamp: TEDeckLight.Lamp, _ motion: TEDeckLight.Motion) { metal.moveLight(to: lamp, motion) }
+
     func clear() {
         input.clear()
         lastFrame = nil

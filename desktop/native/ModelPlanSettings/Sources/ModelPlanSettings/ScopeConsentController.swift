@@ -72,6 +72,10 @@ public struct FirstRunTool: Sendable, Equatable {
     private var visibleDraftBasisToken = UUID()
     /// The grant whose receipt says that nothing was saved.
     private var uncommittedRequestID: String?
+    /// #2976: the tools whose last press on "Allow reading" was refused or not sent, until that tool is allowed. Kept when
+    /// the engine goes away, because that is one of the reasons why a press was not saved.
+    private var unsavedQuotaTools: Set<String> = []
+    private var quotaRequest: (id: String, tool: String)?
     private var rowCodes: [String: RowsCode] = [:]
     private var rowStates: [String: RowsState] = [:]
     /// #3001: how the last read of a paused tool ended.
@@ -203,6 +207,7 @@ public struct FirstRunTool: Sendable, Equatable {
             }
             if case .confirmation = phase { phase = .idle }
         }
+        unsavedQuotaTools = unsavedQuotaTools.filter { !isQuotaAllowed($0) }
         if case .waitingForFacts = phase { phase = .idle }
         notice = value.scopes.contains(where: \.cleanupPending) ? .cleanupPending : .none
         changed()
@@ -222,7 +227,11 @@ public struct FirstRunTool: Sendable, Equatable {
     }
     /// Correlated feedback only. M0 already decided whether the receipt is historical.
     public func receiveAcceptedGrant(_ value: EngineGrantResult) {
-        if !value.receipt.committed { uncommittedRequestID = value.receipt.requestId }
+        if !value.receipt.committed {
+            uncommittedRequestID = value.receipt.requestId
+            // The receipt can also come after the request has been answered.
+            if let quotaRequest, quotaRequest.id == value.receipt.requestId { unsavedQuotaTools.insert(quotaRequest.tool); changed() }
+        }
         guard !value.supersededByLaterConsent, value.receipt.requestId == lastIntentRequestID else { return }
         switch value.receipt.code {
         case .cleanupPending: notice = .cleanupPending
@@ -467,14 +476,21 @@ public struct FirstRunTool: Sendable, Equatable {
     /// A quota path of the tool is read now: allowed, or by default and the engine says so.
     public func isQuotaReading(_ tool: String) -> Bool { isQuotaAllowed(tool) || quotaDefault(tool) == .reading }
     /// The user's press on "Allow reading" in that tool's own consent: one grant with that one path and, where the sign-in
-    /// is in the Keychain, its Keychain choice, which the page names. Returns false when nothing was sent.
-    @discardableResult public func allowQuota(forTool tool: String) async -> Bool {
-        guard canMutate, let scope = quotaConsentScope(forTool: tool) else { return false }
+    /// is in the Keychain, its Keychain choice, which the page names. Returns what became of the press.
+    @discardableResult public func allowQuota(forTool tool: String) async -> ScopeConsentAttempt {
+        guard let scope = quotaConsentScope(forTool: tool) else { return .notSent }
+        guard canMutate else { unsavedQuotaTools.insert(tool); changed(); return .notSent }
         let keychain = scope.keychain != nil && scope.keychain != .allow ? [scope.scope] : []
         let value = ScopeConsentConfirmation(id: UUID(), intent: .init(mutation: .allow(scopes: [scope.scope], keychain: keychain)))
+        quotaRequest = (value.intent.requestID, tool)
         phase = .confirmation(value); changed()
-        return await confirm(value.id) != .notSent
+        let attempt = await confirm(value.id)
+        if attempt == .sent, uncommittedRequestID != value.intent.requestID { unsavedQuotaTools.remove(tool) } else { unsavedQuotaTools.insert(tool) }
+        changed()
+        return attempt
     }
+    /// #2976: the user pressed "Allow reading" for this tool, and nothing was saved.
+    public func isQuotaNotSaved(_ tool: String) -> Bool { unsavedQuotaTools.contains(tool) }
 
     @discardableResult public func requestAllow() -> ScopeConsentConfirmation? {
         let eligible = selectedIDs.filter { canChoose($0) }.sorted()

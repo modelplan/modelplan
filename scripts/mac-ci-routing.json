@@ -49,7 +49,7 @@
       "job": "build",
       "route": "hosted",
       "via": "runs-on",
-      "reason": "one hosted Mac job per pull request head: build, tests and captures (#3032)"
+      "reason": "one hosted Mac job per pull request head and comparison base: build, tests and captures (#3032)"
     },
     {
       "workflow": "desktop.yml",

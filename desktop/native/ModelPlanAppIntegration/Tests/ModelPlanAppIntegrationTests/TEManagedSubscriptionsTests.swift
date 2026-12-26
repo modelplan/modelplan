@@ -60,6 +60,8 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { true }
         private(set) var grants: [WireConsentGrantParams] = []
         private var held = false, waiting: CheckedContinuation<Void, Never>?
+        private var failure: EngineClientError?
+        func failGrants(_ error: EngineClientError?) { failure = error }
         func holdGrants() { held = true }
         func answerGrant() { held = false; waiting?.resume(); waiting = nil }
         func start() async throws -> EngineDeliveryContext { throw EngineClientError.notReady }
@@ -70,6 +72,7 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         func grant(_ request: WireConsentGrantParams, userAction: EngineUserAction?, timeout: Duration?) async throws -> EngineRequestCompletion {
             grants.append(request)
             if held { await withCheckedContinuation { waiting = $0 } }
+            if let failure { throw failure }
             return .init(requestID: .string(request.requestId))
         }
         func refresh(_ request: WireRefreshRequestParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
@@ -154,6 +157,34 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         let codex = try row("codex", page), cursor = try row("cursor", page)
         XCTAssertEqual(codex.status, "reading"); XCTAssertEqual(codex.consent, "allowed")
         XCTAssertEqual(cursor.status, "waiting"); XCTAssertTrue(cursor.asks)
+    }
+
+    /// #2976: a press on "Allow reading" that the engine refuses is said on that tool's row, and only there, until a press
+    /// is saved.
+    @MainActor func testARefusedAllowIsSaidOnItsRowUntilOneIsSaved() async throws {
+        let client = PageClient(), (page, entry) = try await firstRunPage(client)
+        entry.controller.receiveAcceptedFacts(try Self.facts([("claude.account_usage.saved_login", "saved_login_api", "unset", false),
+                                                              ("codex.runtime_usage", "runtime_rpc", "unset", false)]))
+        func notSaved(_ id: String) throws -> Bool {
+            let tools = try XCTUnwrap(page.snapshot()["subscriptionTools"] as? [[String: Any]])
+            return try XCTUnwrap(tools.first { $0["id"] as? String == id }, id)["notSaved"] as? Bool ?? false
+        }
+        func press(_ count: Int) async throws {
+            page.perform(tool: "claude", action: "allow", window: NSWindow())
+            var sent = 0
+            for _ in 0..<300 where sent < count { try await Task.sleep(for: .milliseconds(10)); sent = await client.grants.count }
+            XCTAssertEqual(sent, count)
+        }
+        XCTAssertFalse(try notSaved("claude"))
+        await client.failGrants(.rpc(code: -32020, context: try WireErrorContext(sessionId: "synthetic")))
+        try await press(1)
+        for _ in 0..<300 where try !notSaved("claude") { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(try notSaved("claude")); XCTAssertFalse(try notSaved("codex"))
+        XCTAssertTrue(try row("claude", page).asks, "the user can try again")
+        await client.failGrants(nil)
+        try await press(2)
+        for _ in 0..<300 where try notSaved("claude") { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(try notSaved("claude"))
     }
 
     /// #2976: a path that is on by default without a decision is not an allowed one. It offers its consent, and is called

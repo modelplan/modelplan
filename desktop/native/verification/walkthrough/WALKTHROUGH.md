@@ -83,7 +83,7 @@ and the walk checks its localized Alerts label and that the window has the size 
 walkthrough's own checkout; the Swift tests of that file hold the approved numbers. The Widget top key opens
 the Deck for the guide, subscription selection, Today/7 days/30 days, Usage, Where, Models and Alerts. The walk drags the
 Deck away from the menu bar and back to its original frame and checks Command-A against both accessibility
-selection and the previous Deck crop. The dogfood profiles also scroll the effort knob to an actual preview. Command-comma opens Settings, and Manage opens Subscriptions for a separate window shot.
+selection and the previous Deck crop. The dogfood profiles also scroll the effort knob to an actual preview. Command-comma opens Settings. Select Subscriptions, then Manage Subscriptions for a separate window shot.
 
 The synthetic leg ends with `cockpit-widget-raise` (#2097). It drags the Deck off the menu bar, starts a second
 application (`walkthrough_input cover`) and clicks its window, which lies over part of the Deck. The step first requires that
