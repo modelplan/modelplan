@@ -14,6 +14,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/advise"
 	"github.com/modelplan/modelplan/cli/internal/connections"
 	"github.com/modelplan/modelplan/cli/internal/digest"
+	"github.com/modelplan/modelplan/cli/internal/history"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/speed"
@@ -368,5 +369,52 @@ func TestLocalUsageSnapshotRevision(t *testing.T) {
 	u.Rows = []localusage.Row{{Day: "2026-10-18", Model: "gemini-test", Messages: 2}}
 	if build(u, now).DataRevision == a.DataRevision {
 		t.Fatal("new Gemini usage did not change revision")
+	}
+}
+
+func TestSnapshotPaceTwoAccountsOnePlan(t *testing.T) {
+	pace := history.PaceView{OK: true, Recording: true, Now: now}
+	for i, ref := range []string{"account-a", "account-b"} {
+		pace.Ledger.Cycles = append(pace.Ledger.Cycles, history.PaceCycle{
+			Source: "codex", Plan: "pro", Limit: "primary", Kind: "five_hour", WindowMinutes: 300,
+			SubscriptionRef: ref, ResetsAt: now, FirstObservedAt: now.Add(-3 * time.Hour),
+			LastObservedAt: now.Add(-time.Duration(2-i) * time.Hour), Points: float64(10 + 50*i),
+		})
+	}
+	data, err := json.Marshal(Build(Input{Pace: &pace, Now: now, Recording: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range []string{"account-a", "account-b"} {
+		if strings.Contains(string(data), ref) {
+			t.Fatal("snapshot exposed an account reference")
+		}
+	}
+	var raw struct {
+		PaceHistory json.RawMessage `json:"paceHistory"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw.PaceHistory), "subscriptionRef") {
+		t.Fatal("pace history exposed a subscription field")
+	}
+	var historyJSON history.PaceHistory
+	if err := json.Unmarshal(raw.PaceHistory, &historyJSON); err != nil {
+		t.Fatal(err)
+	}
+	groups := historyJSON.Groups
+	if len(groups) != 1 {
+		t.Fatalf("want one group for the documented key, got %d", len(groups))
+	}
+	g := groups[0]
+	if g.Source != "codex" || g.Plan != "pro" || g.Limit != "primary" || g.Kind != "five_hour" || g.WindowMinutes != 300 || g.Attribution != "unattributed" {
+		t.Fatalf("group key or attribution: %+v", g)
+	}
+	if len(g.Cycles) != 2 || g.Cycles[0].Points != 10 || g.Cycles[1].Points != 60 || g.ClosedCycles != 2 || g.ValidCycles != 2 {
+		t.Fatalf("want both cycles at the same reset: %+v", g)
+	}
+	if g.Status != "ok" || g.ObservedIntervalRatePerHour == nil || *g.ObservedIntervalRatePerHour != 23.33 {
+		t.Fatalf("want 70 points over 3 hours: %+v", g)
 	}
 }
