@@ -8,7 +8,7 @@ import { delimiter, dirname, join } from "node:path";
 import { createServer, connect } from "node:net";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { ROUTE_CAP, localRouteContracts, GO_TEST_FLAGS, WEBKIT_CAP, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, teProtoDiffMode, withSnapshot, runBodyCheck } from "../preflight.mjs";
+import { readerResults, READER_TESTS, ROUTE_CAP, localRouteContracts, GO_TEST_FLAGS, WEBKIT_CAP, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, teProtoDiffMode, withSnapshot, runBodyCheck } from "../preflight.mjs";
 import { liveStateViolations } from "../test-live-state-lint.mjs";
 import { routeContracts } from "../merge-gates/route-contracts.mjs";
 
@@ -89,7 +89,7 @@ test("a deleted Go package is skipped; surviving importers of it are checked", (
   const goImporters = { "internal/user": ["internal/old"], "internal/dep": ["internal/old"], "internal/other": [] };
   const c = selectChecks({ changed, goAvailable: true, goExistingDirs, goImporters });
   assert.deepEqual(c.find((x) => x.name.startsWith("go vet")).args, ["vet", "./internal/dep", "./internal/other", "./internal/user"]);
-  assert.deepEqual(c.find((x) => x.name.startsWith("go test")).args.slice(4), ["./internal/other", "./internal/user"]);
+  assert.deepEqual(c.filter((x) => x.name.startsWith("go test")).map((x) => x.args.at(-1)), ["./internal/other", "./internal/user"]);
   const only = selectChecks({ changed: ["cli/internal/old/a.go"], goAvailable: true, goExistingDirs: new Set(), goImporters: {} });
   assert.equal(only.find((x) => x.name === "go").kind, "note");
 });
@@ -97,7 +97,7 @@ test("a deleted Go package is skipped; surviving importers of it are checked", (
 test("go test runs -short with a per-package timeout and a long step cap", () => {
   const c = selectChecks({ changed: ["cli/internal/quota/a.go"], goAvailable: true });
   const t = c.find((x) => x.name.startsWith("go test"));
-  assert.deepEqual(t.args, ["test", ...GO_TEST_FLAGS, "./internal/quota"]);
+  assert.deepEqual(t.args, ["test", ...GO_TEST_FLAGS, "-json", "./internal/quota"]);
   assert.ok(GO_TEST_FLAGS.includes("-short") && GO_TEST_FLAGS.includes("-timeout"));
   assert.ok(t.timeoutMs > 600000 && t.perPackage);
 });
@@ -549,7 +549,7 @@ if (a[0] === "test") console.log(JSON.stringify({ Action: "pass", Test: a[a.inde
   git("commit", "-qm", "base");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
   const preflight = () => spawnSync(process.execPath, ["scripts/preflight.mjs"], { cwd: dir, env, encoding: "utf8" });
-  return { dir, git, preflight };
+  return { dir, git, preflight, bin };
 }
 
 const replayFixture = (route) => route.inputs.find((path) => path.includes("/testdata/replay/"));
@@ -597,3 +597,59 @@ test("live-state lint rejects seeded network and remote-ref reads, accepts fixtu
   assert.ok(violations.every((message) => /^seed\.test\.mjs:\d+:/.test(message)));
   assert.deepEqual(liveStateViolations("seed.test.mjs", fixture("valid")), []);
 });
+
+test("a quota change selects the state table among changed specs and builds once", () => {
+  const state = `${B}quota-states.spec.mjs`;
+  const changed = ["desktop/cockpit/src/strings/te/quota.ts", ...Object.keys(specs)];
+  const c = selectChecks({ changed, browserSpecs: { ...specs, [state]: "renders the Deck" } });
+  assert.ok(webkitArgs(c).includes("browser/quota-states\\.spec\\.mjs$"));
+  assert.equal(webkitArgs(c).length, WEBKIT_CAP);
+  assert.equal(names(c).filter((n) => n === "cockpit official build").length, 1);
+  assert.ok(!names(c).includes("cockpit compile") && !names(c).includes("cockpit wire check"));
+  assert.ok(names(c).indexOf("cockpit official build") < names(c).indexOf("cockpit language audit"));
+});
+
+test("reader changes verify both files in one quota package run", () => {
+  for (const dir of ["quota", "readers"]) {
+    const checks = selectChecks({ changed: [`cli/internal/${dir}/reader.go`], goAvailable: true });
+    const runs = checks.filter((c) => c.args?.at(-1) === "./internal/quota" && c.args[0] === "test");
+    assert.equal(runs.length, 1);
+    assert.ok(runs[0].reader && runs[0].args.includes("-json"));
+  }
+  const sources = {
+    [READER_TESTS[0]]: "func TestTable(t *testing.T) {}",
+    [READER_TESTS[1]]: "func TestRule(t *testing.T) {}",
+  };
+  const event = (Test, Action = "pass") => JSON.stringify({ Test, Action });
+  const output = [event("TestTable"), event("TestRule", "skip")].join("\n");
+  assert.deepEqual(readerResults(output, sources).map((r) => r.passed), [true, false]);
+  assert.ok(readerResults(output + "\n" + event("TestRule"), sources).every((r) => r.passed));
+  assert.ok(!readerResults(output, {})[0].passed);
+});
+
+for (const mode of ["incomplete", "timeout", "missing tool"]) {
+  test(`a previously passing head loses its stamp on ${mode}`, (t) => {
+    const { dir, git, preflight, bin } = routeRepo(t);
+    const path = join(dir, "scripts/preflight.mjs");
+    // Shorten the existing per-process timeout only in the disposable checkout.
+    if (mode === "timeout") writeFileSync(path, readFileSync(path, "utf8").replace("cmd: \"go\", args: [\"vet\"", "cmd: \"go\", timeoutMs: 1000, args: [\"vet\""));
+    writeFileSync(join(dir, "cli", "probe.go"), "package probe\n");
+    git("add", "-A");
+    git("commit", "-qm", "probe");
+    const stamp = join(dir, ".git", "preflight", git("rev-parse", "HEAD").trim() + ".ok");
+    const first = preflight();
+    assert.equal(first.status, 0, first.stdout + first.stderr);
+    assert.ok(existsSync(stamp));
+    if (mode === "missing tool") {
+      writeFileSync(join(bin, "go"), "#!/usr/bin/env node\nprocess.exit(1);\n");
+    } else if (mode === "timeout") {
+      writeFileSync(join(bin, "go"), "#!/usr/bin/env node\nif (process.argv[2] === 'vet') setInterval(() => {}, 1000);\n");
+    } else {
+      writeFileSync(join(dir, "cli", "probe.go"), "uncommitted");
+    }
+    const result = preflight();
+    assert.notEqual(result.status, 0);
+    assert.match(result.stdout + result.stderr, /timed out|go is not on PATH|uncommitted changes/);
+    assert.ok(!existsSync(stamp));
+  });
+}
