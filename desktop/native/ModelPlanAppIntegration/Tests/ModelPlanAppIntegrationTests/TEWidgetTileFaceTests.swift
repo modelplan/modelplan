@@ -273,7 +273,8 @@ import XCTest
     func testAKeptReadingSaysThatItCountsWhatIsUsed() throws {
         let (scene, _) = try Self.widget("kept_used")
         XCTAssertEqual(scene.rows.map(\.tile), [.kept, .kept])
-        XCTAssertEqual(scene.rows.map(\.mark), [.question, .none])
+        // The engine's own order: Claude Code, only old, then Codex, whose sign-in the user must renew.
+        XCTAssertEqual(scene.rows.map(\.mark), [.none, .question])
         let twins = try editedTEWidget(scene) { rows in for index in rows.indices { rows[index]["plan"] = ["en": "Pro", "zh": "Pro"] } }
         for (surface, first) in [(scene, ["old", "旧"]), (twins, ["Pro", "Pro"])] {
             for side in Self.sides {
