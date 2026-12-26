@@ -19,11 +19,16 @@ then English, and format with Intl. Apple resources use a native plural
 substitution and positional string arguments in the same order as Go.
 The native caller supplies locale-formatted strings for non-plural values.
 
-The i18n test checks generated output and per-file literal counts.
-The inventory counts text-bearing strings conservatively, including
-technical strings that might reach a view. It scans rows and surfaces,
-native Swift product sources and the cockpit source and shared runtime
-outside the Rocket skin. When removing literals, lower the corresponding
-counts in `literals.json` and remove zero entries. A reduction cannot
-offset growth in another file. A count cannot detect a one-for-one
-replacement within a file.
+The i18n test checks generated output and compares visible literal counts
+in three areas. Go covers rows and surfaces. Swift covers native product
+sources. TE covers cockpit source and shared runtime outside the Rocket
+skin. The test compares each area with its Git base. Unchanged files cancel
+out, so only changed files need scanning. A move within an area or a
+reduction needs no bookkeeping. Growth in one area fails even when
+another shrinks.
+
+The scanner uses source context to distinguish display text from protocol
+values. For example, a comparison with a request step is ignored, while
+the same word in a label counts. This is a lexical check. It cannot trace
+every string through variables or detect one-for-one replacements within
+an area.
