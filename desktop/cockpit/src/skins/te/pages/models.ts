@@ -77,7 +77,9 @@ export function createModelsPage(): ModelsPage {
       const ringed = map.wireframe ? !!key?.unused : unfilled.length > 0;
       // A used model with no published score has no point, so the count says how many the chart cannot draw.
       const unplotted = unscoredCount(v.models);
-      const counted = unplotted ? words.usedCount(count - unplotted) + ' · ' + words.notScored(unplotted) :
+      // Beside the open-mark note there is room only for what the chart cannot draw, so the title stays whole (#3292).
+      const counted = unplotted ? map.speedless ? words.notScoredAlone(unplotted) :
+        words.usedCount(count - unplotted) + ' · ' + words.notScored(unplotted) :
         ringed ? words.usedCount(count) : words.modelCount(count);
       return {
         top: settingsOffer || map.html + beside, lower, labels: '', showsFailed: true,

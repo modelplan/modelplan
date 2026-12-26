@@ -3732,6 +3732,54 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
   }
 }
 
+// #3292: the note on open marks and a count of models without a score leave the 3D title whole.
+for (const [name, unscored] of [['one-unscored', 1], ['ten-unscored', 10]]) {
+  for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+    for (const locale of ['en', 'zh-CN']) {
+      test(`TE display visual evidence: Models 3D count ${name} ${finish} ${locale}`, async ({ page }) => {
+        const out = process.env.COCKPIT_TE_VISUAL_OUT;
+        // Eight used models are scored and one of their levels has no speed; the used models after them have no score.
+        const data = comparisonFixture(8 + unscored);
+        for (const model of data.details.publishedModels.slice(8, 8 + unscored)) Object.assign(model, { efforts: [], recommended: '' });
+        data.details.publishedModels[0].efforts[0].time = null;
+        data.details.recentSessions.forEach((session, index) => { session.sessionRef = index.toString(16).padStart(16, '0'); });
+        const receive = await openOwnerModels(page, data, theme);
+        expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
+        const key = page.locator('[data-act=page3]');
+        await key.press('Enter');
+        await key.press('Enter');
+        await expect(page.locator('[data-role=te-effort-map]')).toHaveAttribute('data-view', 'wireframe');
+        const header = page.locator('.te-screen > .te-top > .te-screen-title');
+        const parts = [header.locator('b'), header.locator('[data-role=te-entry-note]'),
+          header.locator('.te-map-header small').first(), header.locator('[data-role=te-model-count]')];
+        const texts = locale === 'en' ?
+          ['Models · 3D', '○ no speed', 'Floor: cost × speed · height: ability', `${unscored} not scored`] :
+          ['模型 · 立体', '○ 无速度', '成本 × 速度 = 地板 · 能力 = 高度', `${unscored} 个没评分`];
+        for (const [index, part] of parts.entries()) await expect(part).toHaveText(texts[index]);
+        await still(page);
+        // Each part is whole, and they stand one after another inside the row.
+        const boxes = [];
+        for (const part of parts) {
+          await expect(part).toBeVisible();
+          expect(await part.evaluate(node => node.scrollWidth - node.clientWidth), await part.textContent()).toBeLessThanOrEqual(0);
+          boxes.push(await part.boundingBox());
+        }
+        const row = await header.boundingBox();
+        for (const [index, box] of boxes.entries()) {
+          expect(box.x + box.width).toBeLessThanOrEqual(index + 1 < boxes.length ? boxes[index + 1].x : row.x + row.width);
+        }
+        if (out) {
+          await mkdir(out, { recursive: true });
+          await page.mouse.move(0, 0);
+          await page.evaluate(() => document.fonts.ready);
+          await page.locator('[data-role=te-deck]').screenshot({
+            path: join(out, `models-3d-count-${name}-${finish}-${locale}-1x.png`), scale: 'device', animations: 'disabled' });
+        }
+      });
+    }
+  }
+}
+
 // Pictures for the second design review: the states one action past rest, and those it had no picture of.
 for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
   for (const locale of ['en', 'zh-CN']) {
