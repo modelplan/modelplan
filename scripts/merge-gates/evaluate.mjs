@@ -777,20 +777,27 @@ async function refreshGroupAndLater(groupSha, { completion = false } = {}) {
   await evaluateStack([groupSha, ...later].filter((sha) => !refreshed.has(sha)));
 }
 
-// #2425: whether a workflow completion at this commit can be answered without an evaluation, because another required workflow
-// still runs whose completion wakes the gate again. That run is read by its id: a list can show a run as unfinished for a moment
-// after it ended, and its own wake may be the one served here. Only a commit without a success or a failure waits. Whatever
-// cannot be read is evaluated. A run that ended meanwhile is kept for the evaluation, whose own list may be as old, and the next
-// unfinished run is asked about: several can end at once, and the wake of each may be served here. The answer "waits" holds for the whole run: it was read after the wakes were listed.
+// #2425: only a commit without a success or failure can wait for another required workflow to finish.
+// #2925: a completion can wake the gate before the list shows it. Check that run first, even if
+// another required run is still open. Keep confirmed completions for the evaluation's own list.
 const waitingCommits = new Set();
+let completionRun;
 async function waitsForRequired(sha, scope) {
   if (waitingCommits.has(sha)) return true;
   try {
     // The same requests as headGroupWaits and the evaluation of a PR head make, so a repeated one is free (github.mjs etags).
     const { items, complete } = await gh.pages(`/actions/runs?head_sha=${sha}${scope === groupRuns ? "&event=merge_group" : ""}`, "workflow_runs", 500);
+    if (!complete) return false;
+    const applies = scope(repo, sha);
     let runs = items, open;
+    if (completionRun?.head_sha === sha) {
+      // Only reorder the latest runs. An older wake must not displace a newer run of the same workflow.
+      const latest = latestRuns(items, applies, { keepCancelled: true });
+      const index = latest.findIndex((run) => run.id === completionRun.id);
+      if (index > 0) runs = [latest[index], ...items.filter((run) => run.id !== completionRun.id)];
+    }
     for (;;) {
-      open = complete ? unfinishedRequired(runs, scope(repo, sha)) : null;
+      open = unfinishedRequired(runs, applies);
       if (!open) return false;
       const live = await gh.get(`/actions/runs/${open.id}`);
       if (live?.id !== open.id || live.head_sha !== sha || typeof live.status !== "string") return false;
@@ -1382,6 +1389,7 @@ async function fromEvent() {
     return;
   }
   const wr = name === "workflow_run" ? ev.workflow_run : null;
+  if (ev.action === "completed") completionRun = wr;
   const path = String(wr?.path ?? "").split("@")[0];
   const inQueue = wr?.event === "merge_group" && queueRunScope(repo)(wr);
   if (wr?.event === "merge_group" && !inQueue) log({ skipped: `queue branch ${wr.head_branch}` });
