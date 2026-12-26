@@ -380,14 +380,16 @@ import ModelPlanWire
         }
         // The name takes the arrow's room first; the whole row opens the Deck either way.
         if !row.memberId.isEmpty || row.kind == .add, end + 10 <= Self.left + room { ink.chevron(x: end + 4, baseline: base, lit: lit) }
-        // A long cause takes the short cell's reset line. Its number and bar stay above it. The wider of the two languages
-        // decides for both, with 12 pt left before the reset time.
-        let wideCause = !dense && asks
+        // A long cause leaves 12 pt before the short cell's column. The wider of the two languages decides for both.
+        let longCause = !dense && asks
             && max(ink.width(row.plan.en, size: 11), ink.width(row.plan.zh, size: 11)) > room - badge - 12
+        // It takes that cell's reset line where the line only counts down to the 5-hour reset; the number and bar stay above
+        // it. A return time, paid use and the name of another window stay, and the cause ends before them with an ellipsis.
+        let wideCause = longCause && Self.isBareCountdown(row.short)
         if !dense {
             // The wallet's label stands on this line in the second column; every other row without numbers leaves it free.
             let planWidth: CGFloat = hasNumbers(row) || !local(row.detail).isEmpty ? 118 : Self.right - Self.left
-            let width = wideCause ? Self.long - Self.left : planWidth
+            let width = wideCause ? Self.long - Self.left : longCause ? planWidth - 12 : planWidth
             if asks { ink.badge("?", x: Self.left, baseline: y + 42.25) }
             ink.text(plan, x: Self.left + badge, baseline: y + 42.25, width: width - badge, size: 11,
                      color: row.emphasis == .plan ? TEQuotaInk.light : TEQuotaInk.muted, cut: old && !asks ? .middle : .end)
@@ -401,6 +403,13 @@ import ModelPlanWire
     }
 
     private func hasNumbers(_ row: WireSurfaceRow) -> Bool { row.short != nil || row.long != nil || row.bar != nil }
+
+    /// No cell, no small text, or "in …" / "…后" alone. A window's own name before it, "back in", "Overage" and "expires
+    /// in" all say more. The engine's forms are pinned by TestOnlyABareCountdownReadsAsOne (cli/internal/surfaces).
+    private static func isBareCountdown(_ cell: WireSurfaceCell?) -> Bool {
+        guard let detail = cell?.detail else { return true }
+        return detail.en.isEmpty || detail.en.hasPrefix("in ") && detail.zh.hasSuffix("后")
+    }
 
     private func drawReading(_ row: WireSurfaceRow, at y: CGFloat, alone: Bool, hideShortTime: Bool, _ ink: TEQuotaInk) {
         let base = y + firstLine, value = local(row.value), detail = local(row.detail)

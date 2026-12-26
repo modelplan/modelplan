@@ -173,6 +173,33 @@ func TestAKeptRowCarriesTheKeychainCause(t *testing.T) {
 	}
 }
 
+// #3320: under a long cause the native face drops the text of a 5-hour cell only where it is a bare countdown, which it
+// knows by "in …" with "…后". What else the cell of a kept row can say there has another form.
+func TestOnlyABareCountdownReadsAsOne(t *testing.T) {
+	for name, want := range map[string]struct {
+		detail, brief rows.Text
+		bare          bool
+	}{
+		"kept_keychain":            {text("3时后", "in 3h"), text("3时", "3h"), true},
+		"kept_keychain_used_up":    {text("2时后恢复", "back in 2h"), text("2时", "2h"), false},
+		"kept_keychain_overage":    {text("超额 · 2时后", "Overage · 2h"), text("超额 2时", "Overage 2h"), false},
+		"kept_keychain_day_window": {text("24时 · 5时后", "24h · in 5h"), text("24时 5时", "24h 5h"), false},
+	} {
+		row := drawnRow(t, sceneNamed(t, name).Surfaces.Glance, "codex")
+		if row.Mark != wire.SurfaceMarkQuestion || row.Plan != text("需要钥匙串访问权限", "Keychain access needed") || row.Short == nil {
+			t.Errorf("%s: no kept row behind the Keychain cause: %+v", name, row)
+			continue
+		}
+		got := row.Short
+		if got.Detail != want.detail || got.DetailShort != want.brief {
+			t.Errorf("%s: the 5-hour cell says %+v / %+v, want %+v / %+v", name, got.Detail, got.DetailShort, want.detail, want.brief)
+		}
+		if bare := strings.HasPrefix(got.Detail.EN, "in ") && strings.HasSuffix(got.Detail.ZH, "后"); bare != want.bare {
+			t.Errorf("%s: %+v reads as a bare countdown: %t", name, got.Detail, bare)
+		}
+	}
+}
+
 // Any failure without words in the table is short in the row and whole in the tooltip; one it names says the same in both.
 func TestAFailureSaysTheWordsOfTheTable(t *testing.T) {
 	causes := tableFacts(t, "failed-cause-texts", "")[0]

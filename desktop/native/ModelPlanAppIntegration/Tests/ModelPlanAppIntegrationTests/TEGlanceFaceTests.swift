@@ -144,6 +144,10 @@ import XCTest
             ("dense-earlier-day", try glance("dense_earlier_day").0),
             // The longest cause on a kept row, from the engine's own rows.
             ("kept-keychain", try glance("kept_keychain").0),
+            // What the 5-hour cell keeps under that cause: a return time, paid use, a window of another length.
+            ("kept-keychain-used-up", try glance("kept_keychain_used_up").0),
+            ("kept-keychain-overage", try glance("kept_keychain_overage").0),
+            ("kept-keychain-day-window", try glance("kept_keychain_day_window").0),
             ("used-up", try shows("used-up").0),
             ("nine", try shows("rows-9-plus").0),
             ("dense-kept", try shows("kept-dense-old").0),
@@ -406,6 +410,35 @@ import XCTest
                         XCTAssertEqual(time != nil, cause.2, word)
                         if let time { XCTAssertGreaterThanOrEqual(time.frame.minX - line.frame.maxX, 12, word) }
                         XCTAssertTrue(own.contains { $0.text == (chinese ? long.detail.zh : long.detail.en) }, word)
+                    }
+                }
+            }
+        }
+        // Where the 5-hour cell says more than a countdown, both cells keep their small text and the cause ends before the
+        // 5-hour column with an ellipsis. The rows are the engine's own.
+        for name in ["kept_keychain_used_up", "kept_keychain_overage", "kept_keychain_day_window"] {
+            let (surface, now) = try Self.glance(name)
+            let index = try XCTUnwrap(surface.rows.firstIndex { $0.mark == .question }, name)
+            let row = surface.rows[index]
+            let short = try XCTUnwrap(row.short, name), long = try XCTUnwrap(row.long, name)
+            XCTAssertEqual(row.plan.en, "Keychain access needed", name)
+            for chinese in [true, false] {
+                let place = "\(name), \(chinese ? "zh" : "en")"
+                let drawn = try Self.picture(surface, now: now, chinese: chinese, file: name)
+                let baseline = 40 + CGFloat(index) * 48 + 42.25
+                let own = drawn.lines.filter { abs($0.frame.minY + 0.8 * $0.size - baseline) < 0.01 }
+                let cause = try XCTUnwrap(own.first { $0.text == (chinese ? row.plan.zh : row.plan.en) }, place)
+                XCTAssertTrue(cause.cut, place)
+                for (cell, x) in [(short, CGFloat(150)), (long, CGFloat(246))] {
+                    let words = chinese ? [cell.detail.zh, cell.detailShort.zh] : [cell.detail.en, cell.detailShort.en]
+                    let small = try XCTUnwrap(own.first { $0.frame.minX == x && words.contains($0.text) }, "\(place): \(words)")
+                    XCTAssertFalse(small.cut, place)
+                    XCTAssertGreaterThanOrEqual(small.frame.minX - cause.frame.maxX, 12, place)
+                }
+                let body = Array(drawn.lines.dropFirst(3))
+                for (first, line) in body.enumerated() {
+                    for other in body[(first + 1)...] {
+                        XCTAssertFalse(line.frame.insetBy(dx: 0.2, dy: 0.2).intersects(other.frame), "\(place): \(line.text) and \(other.text)")
                     }
                 }
             }
