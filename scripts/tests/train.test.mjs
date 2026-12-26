@@ -18,7 +18,8 @@ import { classifyOutcome, readOutcomes } from "../train/outcomes.mjs";
 import { evidence, RED_POLICY } from "../train/red.mjs";
 import { SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE, SHARED_MAC_LEGS, sharedMacMembers, stem } from "../train/shared-mac.mjs";
 import { reconcileTrain } from "../merge-gates/post-merge.mjs";
-import { checkCandidate, milestoneProblems, JOURNEY_ACTION, JOURNEY_LEG, REGISTRY } from "../train/candidate-routes.mjs";
+import { checkCandidate, milestoneProblems, JOURNEY_ACTION, JOURNEY_LEG, REGISTRY, checksSurfaces } from "../train/candidate-routes.mjs";
+import { optionalReason, provenLine, surfaceProof, SURFACES } from "../train/journey-surfaces.mjs";
 
 const sha = (c) => c.repeat(40).slice(0, 40);
 const A = sha("a"), B = sha("b"), C = sha("c"), D = sha("d"), G0 = sha("0");
@@ -1702,6 +1703,72 @@ test("#3147: the registry requires exactly the decided routes, and each has a jo
   assert.deepEqual(required.map((r) => r.id).sort(), ["antigravity.agy_cli", "antigravity.hub", "antigravity.language_server", "claude.saved_login",
     "codex.app_server", "codex.oauth", "codex.session_logs", "copilot.runtime", "kiro.runtime", "zcode.signin"]);
   assert.deepEqual(required.filter((r) => !r.journey.cases?.length).map((r) => r.id), []);
+});
+
+// --- #3422: every journey proves its figure on the Deck, the Glance and the widget --------------------------------------
+const SURFACE_LINE = ACTION.split("\n").find((line) => checksSurfaces(line));
+const allSurfaces = (id) => SURFACES.map((s) => `${LACKS}${id}: no proof on the ${s}`);
+
+test("#3422: a step that does not check its log for the surfaces proves none, by the names of the route and the surface", async () => {
+  const command = SURFACE_LINE.trim();
+  for (const line of ["", "# " + command, command + " || true", "echo " + command, command.replace("node ", "node ../"), command.replace("$log", "other")]) {
+    const action = ACTION.replace(command, () => line);
+    assert.notEqual(action, ACTION);
+    assert.deepEqual((await routesAt({ action })).problems, ["a.login", "b.key"].flatMap(allSurfaces), line);
+  }
+  // The same command by its other spelling.
+  assert.deepEqual((await routesAt({ action: ACTION.replace(command, () => command.replace("scripts/", "./scripts/")) })).problems, []);
+});
+
+test("#3422: the step held a route to every surface only when the candidate's own registry requires it", async () => {
+  const optional = route("b.key", { candidate: LEFT_OUT.candidate });
+  assert.deepEqual((await routesAt({ candidate: [route("a.login"), optional], main: [route("a.login"), route("b.key")] })).problems, allSurfaces("b.key"));
+  const { problems, unproven } = await routesAt({ candidate: [route("a.login"), optional] });
+  assert.deepEqual({ problems, unproven }, { problems: [], unproven: [] });
+  const unchecked = await routesAt({ candidate: [optional], main: [route("a.login"), optional], action: ACTION.replace(SURFACE_LINE, "") });
+  assert.deepEqual(unchecked.unproven, SURFACES.map((s) => "b.key: no proof on the " + s));
+});
+
+const linesOf = ({ fixture, steps = [] }, surfaces = SURFACES) => [0, ...steps.map((_, i) => i + 1)].flatMap((n) => surfaces.map((s) => provenLine(fixture, n, s)));
+const proofOf = (registry, lines) => surfaceProof(registry, lines.join("\n"));
+
+test("#3422: the coverage comes from the assertions that ran: a required route needs every surface after every answer", () => {
+  const own = JSON.parse(fs.readFileSync(new URL("../../" + REGISTRY, import.meta.url), "utf8"));
+  const more = route("d.optional", { candidate: LEFT_OUT.candidate, journey: { cases: [{ fixture: "d", surfaces: ["deck"], steps: [] }] } });
+  // An additional optional journey changes nothing.
+  for (const registry of [own, { ...own, routes: [...own.routes, more] }]) {
+    const required = [...registry.routes.filter((r) => !optionalReason(r.candidate)).flatMap((r) => r.journey.cases ?? []), ...registry.supplementaryJourneys];
+    assert.ok(required.length > registry.supplementaryJourneys.length && required.every((c) => !("surfaces" in c)), "no list beside the assertions");
+    const lines = registry.routes.flatMap((r) => r.journey.cases ?? []).concat(registry.supplementaryJourneys).flatMap((c) => linesOf(c));
+    assert.deepEqual(proofOf(registry, lines), { missing: [], unproven: [] });
+    const without = (...gone) => proofOf(registry, lines.filter((l) => !gone.includes(l)));
+    for (const surface of SURFACES) {
+      assert.deepEqual(without(provenLine("claude-keychain", 0, surface), provenLine("claude-keychain", 2, surface)),
+        { missing: [`claude.saved_login: the journey claude-keychain did not prove its figure on the ${surface} (first reading, recovered)`], unproven: [] });
+    }
+    assert.deepEqual(without(provenLine("claude-statusline", 0, "widget")).missing, ["supplementary: the journey claude-statusline did not prove its figure on the widget (first reading)"]);
+    assert.equal(proofOf(registry, []).missing.length, required.length * SURFACES.length);
+  }
+  assert.deepEqual(proofOf({ routes: [] }, []).missing, ["the registry has no journey"]);
+});
+
+test("#3422: an optional route needs only the surfaces it has, and these after every answer", () => {
+  const journey = { fixture: "b", steps: [{ answer: "closed" }] };
+  const at = (candidate, lines) => proofOf({ routes: [route("a.login"), route("b.key", { candidate, journey: { cases: [journey] } })] }, [...linesOf({ fixture: "a.login" }), ...lines]);
+  const says = (surface, answers) => `b.key: the journey b did not prove its figure on the ${surface} (${answers})`;
+  const two = linesOf(journey, ["deck", "glance"]), optional = { required: false, reason: "decided" };
+  assert.deepEqual(at(optional, two), { missing: [], unproven: [says("widget", "first reading, closed")] });
+  assert.deepEqual(at(optional, two.filter((l) => l !== provenLine("b", 1, "glance"))).missing, [says("glance", "closed")]);
+  for (const mark of [undefined, { required: true }, { required: false }, { required: false, reason: " " }])
+    assert.deepEqual(at(mark, two), { missing: [says("widget", "first reading, closed")], unproven: [] }, JSON.stringify(mark));
+});
+
+test("#3422: the journey writes the lines the step reads, and both steps that run the journeys read them", () => {
+  const swift = fs.readFileSync(new URL("../../desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/D726ReaderRouteJourneys.swift", import.meta.url), "utf8");
+  assert.ok(swift.includes(provenLine("\\(route.id)", "\\(answer)", "\\(surface.rawValue)")));
+  for (const path of ["../../" + JOURNEY_ACTION, "../../.github/workflows/desktop.yml"]) {
+    assert.ok(checksSurfaces(fs.readFileSync(new URL(path, import.meta.url), "utf8")), path);
+  }
 });
 
 test("#3057: an open issue in the version's milestone refuses a candidate until it is closed", async () => {

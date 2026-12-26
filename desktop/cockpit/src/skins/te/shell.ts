@@ -2,7 +2,7 @@
 import type { CockpitView, ShellState } from '../../bridge.js';
 import { deckModel, type CockpitActions, type DeckModel } from '../../deck-model.js';
 import { forgetSeenSubscriptions, setHiddenMembers, setMemberOrder, setSeenSubscriptions } from '../../members.js';
-import { drawnNews, newsClock } from '../../news-clock.js';
+import { drawnNews, newsClock, newsMark, renderedMarks } from '../../news-clock.js';
 import { INITIAL_RANGE } from '../../range.js';
 import { nextSessionActivityDeadline } from '../../session-activity.js';
 import { buildControls } from './controls.js';
@@ -36,7 +36,20 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     }
     c.hardware?.changed();
   };
-  c.act = (action, button) => act(c, action, button);
+  // D466: the Deck counts presence for eligible news, but only the open Alerts list draws its lines.
+  let visible = false;
+  function lookAtAlerts() {
+    if (c.glance || !visible || !c.model || !c.alerts) return false;
+    const marks = renderedMarks(c.lower);
+    const now = Math.max(c.model.now, Date.now());
+    const events = drawnNews(c.model.data, now).filter(event => marks.has(newsMark(event)));
+    return newsClock.look(events, now);
+  }
+  c.act = (action, button) => {
+    const before = lookAtAlerts();
+    act(c, action, button);
+    if (lookAtAlerts() || before) c.root.dispatchEvent(new Event('cockpit-deadline'));
+  };
   buildControls(c);
   c.screen = c.get('te-screen');
   c.screen.innerHTML = '<div class="te-top" role="table"></div><div class="te-lower"></div><output class="te-tape-legend" data-role="te-tape-legend" hidden></output>';
@@ -96,6 +109,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
 
   const replaceModel = (value: DeckModel) => {
     c.model = value;
+    if (!c.glance) newsClock.observe(drawnNews(value.data, value.now), value.now, visible, false);
   };
   let readDelay: number | undefined;
   let readTimer: Animation | undefined;
@@ -178,6 +192,19 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
         c.formMotion?.cancel(); c.screenMotion?.cancel(); c.lockHintTimer?.cancel(); c.lockHint = '';
         c.clearModelComparison?.();
         resetHeldInput(); c.refresh();
+      }
+    },
+    visible(value) {
+      if (c.glance || value === visible) return;
+      visible = value;
+      const now = Math.max(c.model?.now ?? 0, Date.now());
+      newsClock.present(value, now);
+      if (value && c.model) {
+        replaceModel(deckModel(c.model.received, now));
+        c.refresh();
+        lookAtAlerts();
+        // The host's previous deadline included the time the Deck was covered.
+        c.root.dispatchEvent(new Event('cockpit-deadline'));
       }
     },
     nextDeadline() {

@@ -171,7 +171,10 @@ export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goA
     { name: "changelog fragments", kind: "run", cmd: "node", args: ["scripts/changelog.mjs", "--check"] },
   ];
   const changedSet = new Set(changed);
-  const nodeTest = (name, files) => files.length && checks.push({ name, kind: "run", cmd: "node", args: ["--test", ...files] });
+  // Match the hosted clock for time-of-day assertions. Individual tests can set their own zone.
+  const nodeTest = (name, files) => files.length && checks.push({
+    name, kind: "run", cmd: "node", args: ["--test", ...files], env: { TZ: "UTC" },
+  });
 
   if (changed.some((f) => COCKPIT_SUITE_INPUTS.test(f))) {
     // Unit tests import the compiled output; rebuild it from this commit's TypeScript (what `npm test` does) so a missing

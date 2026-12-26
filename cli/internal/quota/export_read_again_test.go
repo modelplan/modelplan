@@ -2,6 +2,7 @@
 package quota
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -45,6 +46,29 @@ type ReadAgainTool struct {
 
 func (f ReadAgainTool) Paths(a consent.Admission) Paths {
 	return ProductionPathsWithAdmission(f.Cache, "1.0.0", a)
+}
+
+// CodexTimeoutTool uses the saved sign-in so a transport timeout takes no wall-clock time.
+func CodexTimeoutTool(t *testing.T, _ func() time.Time) ReadAgainTool {
+	home, srv, _, _ := codexOAuthFixtureWithout(t, true)
+	codexGrant(t, consent.ScopeCodexAccountUsageSavedLogin)
+	writeCodexAuth(t, home, codexSignedIn(t, acctNow.Add(240*time.Hour)))
+	online := nativeClient
+	var timeouts atomic.Int32
+	return ReadAgainTool{
+		Scope: consent.ScopeCodexRuntimeUsage, Start: acctNow, Cache: t.TempDir(),
+		Calls: func() int { return int(timeouts.Load()) + len(srv.usage()) },
+		Answer: func(answer string) {
+			if answer == "" {
+				nativeClient = online
+				return
+			}
+			nativeClient = &http.Client{Transport: readerFixtureRoundTripper(func(*http.Request) (*http.Response, error) {
+				timeouts.Add(1)
+				return nil, context.DeadlineExceeded
+			})}
+		},
+	}
 }
 
 // ReadAgainTools builds each one on an isolated home. now is the scheduler's clock.

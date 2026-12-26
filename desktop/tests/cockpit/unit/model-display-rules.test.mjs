@@ -95,7 +95,7 @@ test('provider fixtures respect explicit unbound history and retain the legacy U
     const keys = modelKeys(data, rows, '30d', now, false);
     assert.equal(keys[0]?.model.id, spec.provider.model);
     const where = whereHTML(data, rows, rows, selected, '30d', { locale: 'en' }, now, now, blank);
-    assert.match(where.top, id === 'provider-zcode-unbound' ? /Sessions without an account/ : /No session details recorded/);
+    assert.match(where.top, id === 'provider-zcode-unbound' ? /1 session without an account/ : /No session details recorded/);
     assert.doesNotMatch(where.top, /data-reading-owner=/);
 
     data.history.cost.models.recent30d.push({

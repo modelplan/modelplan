@@ -39,6 +39,61 @@ func TestImportReadsCodexArchivedSessions(t *testing.T) {
 	}
 }
 
+func TestImportKeepsCodexDayWhenSessionDisappearsBeforeSave(t *testing.T) {
+	for _, folder := range []string{"sessions", "archived_sessions"} {
+		t.Run(folder, func(t *testing.T) {
+			f := newFixture(t)
+			active := f.codexLog("rollout-cleanup.jsonl", -1)
+			archived := filepath.Join(f.home, "archived_sessions", filepath.Base(active))
+			if err := os.MkdirAll(filepath.Dir(archived), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if folder == "archived_sessions" {
+				if err := os.Rename(active, archived); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			// The guard runs after the importer reads the turn and before it writes the ledger.
+			removed := false
+			_, err := Import(context.Background(), f.cache, ImportOptions{
+				Days: 30, Now: f.now, Admission: both(), Codex: &ImportRoot{Dir: f.home},
+				Guard: func(_ string, write func() error) error {
+					if folder == "sessions" {
+						if err := os.Rename(active, archived); err != nil {
+							return err
+						}
+					}
+					if err := os.Remove(archived); err != nil {
+						return err
+					}
+					removed = true
+					return write()
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !removed {
+				t.Fatal("session cleanup did not run before the save")
+			}
+
+			wantDay := day(t0.AddDate(0, 0, -1))
+			checkDay := func() {
+				t.Helper()
+				ledger, ok := LoadImported(f.cache)
+				if !ok || len(ledger.Rows) != 1 || ledger.Rows[0].Day != wantDay ||
+					ledger.Rows[0].ObservedRequests != 1 || ledger.Rows[0].ObservedOutputTokens != 300 {
+					t.Fatalf("want one saved turn with 300 output tokens on %s, got %+v", wantDay, ledger.Rows)
+				}
+			}
+			checkDay()
+			f.run(31, both()) // Extend coverage with both session folders empty.
+			checkDay()
+		})
+	}
+}
+
 // glm-967-2: coverage written before archived threads were read does not hide them. An older
 // codex span (no archived mark) is imported again from both folders, each turn exactly once.
 func TestImportReReadsArchivedThreadsUnderOlderCoverage(t *testing.T) {

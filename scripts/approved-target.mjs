@@ -45,6 +45,9 @@ export const isTarget = (path) => TARGET_FILES.some((pattern) => pattern.test(pa
 export const isProduct = (path) => PRODUCT.test(path) && !isTarget(path) && !NOT_SHIPPED.some((pattern) => pattern.test(path))
   && !(DESCRIPTION.test(path) && !PACKED.test(path));
 
+// The name of an engine scene, or a list of them; no words.
+const isScene = (value) => [value].flat().length > 0 && [value].flat().every((name) => typeof name === "string" && /^[a-z0-9_]+$/.test(name));
+
 // Whether `now` is the note `was` with names taken out of its closing [differs: ...] tag, the tag of
 // cli/internal/surfaces/table_marks_test.go. The text before the tag stays; the last name takes the tag and its space.
 function fewerNames(was, now) {
@@ -59,16 +62,23 @@ function fewerNames(was, now) {
   return kept.length < names.length && kept.every((name) => (from = names.indexOf(name, from) + 1) > 0);
 }
 
-// The one change to a target that may travel with product code: rows of a state table lose their `code_differs` mark, or
-// only names of its closing tag, and nothing else changes. No row is added, removed, moved or reworded, and at least one
-// mark or name goes.
+// The changes to a target that may travel with product code: rows of a state table lose their `code_differs` mark, or only
+// names of its closing tag, or name another engine scene in `scene` (#3141: the scene is where the engine's test finds the
+// row; it says nothing about what the row demands, and it exists only with the code that makes it). Nothing else changes: no
+// row is added, removed, moved or reworded, no row loses its scene, and at least one mark, name or scene changes.
 export function onlyMarksRemoved(before, after) {
   let was, now;
   try { [was, now] = [JSON.parse(before), JSON.parse(after)]; } catch { return false; }
   if (!Array.isArray(was) || !Array.isArray(now) || was.length !== now.length) return false;
   let removed = 0;
-  const allowed = was.every((row, i) => {
+  const allowed = was.every((old, i) => {
+    let row = old;
     if (isDeepStrictEqual(row, now[i])) return true;
+    if (row && typeof row === "object" && isScene(now[i]?.scene) && !isDeepStrictEqual(now[i].scene, row.scene)) {
+      row = { ...row, scene: now[i].scene };
+      removed += 1;
+      if (isDeepStrictEqual(row, now[i])) return true;
+    }
     if (!row || typeof row !== "object" || !Object.hasOwn(row, "code_differs")) return false;
     const { code_differs: mark, ...rest } = row, note = now[i]?.code_differs;
     removed += 1;

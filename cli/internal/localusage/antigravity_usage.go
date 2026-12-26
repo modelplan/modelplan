@@ -25,6 +25,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -486,7 +487,7 @@ func agParseGeneration(blob []byte) (agGeneration, error) {
 	return g, nil
 }
 
-func agParseStep(blob []byte) (agStep, error) {
+func agParseStep(blob []byte, compaction bool) (agStep, error) {
 	var s agStep
 	fs, err := agDecode(blob)
 	if err != nil {
@@ -502,6 +503,21 @@ func agParseStep(blob []byte) (agStep, error) {
 	if s.retries, err = agRetries(fs, 28, s.usage); err != nil {
 		return s, err
 	}
+	if compaction {
+		// A repeated retry needs its own identity to establish another call.
+		// A retry-only step can still supply the first attempt.
+		primary := s.usage
+		s.retries = slices.DeleteFunc(s.retries, func(retry agUsage) bool {
+			if !retry.tokenBearing() {
+				return true
+			}
+			if primary == nil || !primary.tokenBearing() {
+				primary = &retry
+				return false
+			}
+			return len(retry.identityKeys()) == 0 || (len(primary.identityKeys()) == 0 && retry.sameCounts(*primary))
+		})
+	}
 	if b, ok := agFirstBytes(fs, 24); ok {
 		info, err := agDecode(b)
 		if err != nil {
@@ -512,13 +528,17 @@ func agParseStep(blob []byte) (agStep, error) {
 		}
 		s.modelID = agLastVarint(info, 1)
 	}
-	tb, ok := agFirstBytes(fs, 8)
-	if !ok {
-		tb, ok = agFirstBytes(fs, 1)
+	// Compactions use creation time for history, falling back to completion.
+	fields := []uint32{8, 1}
+	if compaction {
+		fields = []uint32{1, 8}
 	}
-	if ok {
-		if s.ts, err = agTimestamp(tb); err != nil {
-			return s, err
+	for _, field := range fields {
+		if tb, ok := agFirstBytes(fs, field); ok {
+			s.ts, err = agTimestamp(tb)
+			if err != nil || s.ts != 0 {
+				return s, err
+			}
 		}
 	}
 	return s, nil
@@ -815,14 +835,15 @@ type agStamp struct {
 }
 
 type agContext struct {
-	labels       map[string]string
-	model        string
-	modelID      uint64
-	ts           agStamp
-	hasTS        bool
-	trajectoryTS int64
-	session      string
-	fallback     []string
+	compactionModels map[uint64]string
+	labels           map[string]string
+	model            string
+	modelID          uint64
+	ts               agStamp
+	hasTS            bool
+	trajectoryTS     int64
+	session          string
+	fallback         []string
 }
 
 func agSat(a, b uint64) uint64 {
@@ -880,6 +901,12 @@ func agAppend(events *[]agEvent, idTS map[string]agStamp, u agUsage, c agContext
 	sameID := c.modelID == u.modelID
 	var model string
 	switch {
+	case c.compactionModels != nil:
+		// Each attempt has its own enum. Never inherit the last answer's model.
+		model = c.compactionModels[u.modelID]
+		if model == "" {
+			model = agDefaultModel
+		}
 	case idModel != "" && agResolution(idModel) == 2:
 		model = idModel
 	case sameID && rowModel != "" && agResolution(rowModel) == 2:
@@ -1006,8 +1033,9 @@ func agRetryIdentity(table, session string, idx int64, n int) []string {
 // ---- one database ----
 
 type agRow struct {
-	idx  int64
-	blob []byte
+	idx        int64
+	blob       []byte
+	compaction bool
 }
 
 func agTableExists(ctx context.Context, tx *sql.Tx, name string) (bool, error) {
@@ -1026,7 +1054,7 @@ func agReadRows(ctx context.Context, tx *sql.Tx, query string) ([]agRow, error) 
 	var out []agRow
 	for rows.Next() {
 		var r agRow
-		if rows.Scan(&r.idx, &r.blob) != nil || len(r.blob) > agMaxBlob {
+		if rows.Scan(&r.idx, &r.blob, &r.compaction) != nil || len(r.blob) > agMaxBlob {
 			return nil, errAgProto
 		}
 		if len(out) == agMaxRows {
@@ -1104,19 +1132,28 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 		}
 		rows.Close()
 	}
-	genRows, err := agReadRows(ctx, tx, "SELECT idx, data FROM gen_metadata ORDER BY idx ASC LIMIT ?")
+	genRows, err := agReadRows(ctx, tx, "SELECT idx, data, 0 FROM gen_metadata ORDER BY idx ASC LIMIT ?")
 	if err != nil {
 		return nil, 0, err
 	}
 	var stepRows []agRow
+	var typed bool
 	if hasSteps {
-		if stepRows, err = agReadRows(ctx, tx, "SELECT idx, metadata FROM steps WHERE metadata IS NOT NULL ORDER BY idx ASC LIMIT ?"); err != nil {
+		// Older databases omit step_type. Keep their step-index matching.
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_table_info('steps') WHERE name='step_type')").Scan(&typed); err != nil {
+			return nil, 0, errors.New("schema_changed")
+		}
+		query := "SELECT idx, metadata, 0 FROM steps WHERE metadata IS NOT NULL ORDER BY idx ASC LIMIT ?"
+		if typed {
+			query = "SELECT idx, metadata, COALESCE(step_type = 23, 0) FROM steps WHERE metadata IS NOT NULL ORDER BY idx ASC LIMIT ?"
+		}
+		if stepRows, err = agReadRows(ctx, tx, query); err != nil {
 			return nil, 0, err
 		}
 	}
 	steps := make([]agStep, len(stepRows))
 	for i, r := range stepRows {
-		if steps[i], err = agParseStep(r.blob); err != nil {
+		if steps[i], err = agParseStep(r.blob, r.compaction); err != nil {
 			return nil, 0, errAgProto
 		}
 	}
@@ -1125,6 +1162,23 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 		if gens[i], err = agParseGeneration(r.blob); err != nil {
 			return nil, 0, errAgProto
 		}
+	}
+	// Tokei c5ec554, usage.30s.py:7889-7905. A conflicting enum cannot
+	// identify a billable model. Keep the mapping local to this database.
+	compactionModels := make(map[uint64]string)
+	for _, g := range gens {
+		id := g.modelID
+		if id == 0 && g.usage != nil {
+			id = g.usage.modelID
+		}
+		model := agNormalizePublishedModel(g.model, labels)
+		if id == 0 || model == "" {
+			continue
+		}
+		if previous, ok := compactionModels[id]; ok && previous != model {
+			model = agDefaultModel
+		}
+		compactionModels[id] = model
 	}
 	var generationModel string
 	for i := len(gens) - 1; i >= 0; i-- {
@@ -1161,11 +1215,20 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 		}
 	}
 	for i, s := range steps {
-		model := agRowModel(s.model, s.modelID, labels)
-		if model == "" {
-			model = generationModel
+		// Typed ordinary steps mirror generations. Their timestamps still
+		// seed the generation lookup above (Tokei c5ec554, usage.30s.py:7810).
+		if typed && !stepRows[i].compaction {
+			continue
 		}
-		c := agContext{labels: labels, model: model, modelID: s.modelID, trajectoryTS: trajectoryTS, session: session}
+		c := agContext{labels: labels, modelID: s.modelID, trajectoryTS: trajectoryTS, session: session}
+		if stepRows[i].compaction {
+			c.compactionModels = compactionModels
+		} else {
+			c.model = agRowModel(s.model, s.modelID, labels)
+			if c.model == "" {
+				c.model = generationModel
+			}
+		}
 		if s.ts > 0 {
 			c.ts, c.hasTS = agStamp{s.ts, 3}, true
 		}

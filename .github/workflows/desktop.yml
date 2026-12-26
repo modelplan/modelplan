@@ -475,6 +475,8 @@ jobs:
             || { echo "::error::NativeDeckMountTests/testBrandEdgesHavePartialCoverageAtBothBackingScales did not run and pass"; exit 1; }
           grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.D726ReaderRouteJourneys testD726_ConsentToRealReaderCardByRoute]' passed" "$log" \
             || { echo "::error::D726ReaderRouteJourneys did not run and pass"; exit 1; }
+          # Which surfaces each journey proved its figure on; the candidate check requires this command.
+          node scripts/train/journey-surfaces.mjs "$log"
 
   app-smoke:
     permissions:

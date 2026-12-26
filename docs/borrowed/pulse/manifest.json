@@ -115,7 +115,7 @@
     },
     {
       "path": "desktop/native/Sources/ModelPlanShell/Pulse/PulseLoginItem.swift",
-      "sha256": "fbd7704e306da35df3961acff6e7533b73a33b36e5993bef236fb682d67fabf8",
+      "sha256": "20da511ce325e0d8b0ea72f4d8dd95823c2e823a37d601f4e2638d566c792f29",
       "upstreamCommit": "7668384cbcf357bba7dee4af85b4052a59c6e35d",
       "upstreamPath": "Sources/Pulse/App/LoginItem.swift",
       "upstreamBlob": "80e291a5adfb554ac0d379b327f8935481ce82e9",
@@ -125,7 +125,10 @@
         "modern SMAppService app-bundle route only; no LaunchAgent fallback/adoption/path repair",
         "remove UserDefaults first-run auto-registration; retain ModelPlan saved default-on preference separately",
         "inject service and explicit request origin; report approval, unsupported and failure as observed",
-        "expose an observed not-found status (G3-69) so the app can explain a login item the system cannot find"
+        "expose an observed not-found status (G3-69) so the app can explain a login item the system cannot find",
+        "classify bundle location independently of service status, resolving symlinks through the deepest existing ancestor and normalizing the Data volume prefix",
+        "distinguish App Translocation in the per-user temporary area and block registration outside Applications while allowing removal",
+        "treat notFound in system or user Applications as unregistered, report thrown errors or unsuccessful status readback, and expose the Login Items settings action"
       ]
     },
     {
