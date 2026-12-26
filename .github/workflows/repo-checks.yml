@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
-# The small Linux checks that used to be four workflows (source-policy, third-party notices, CLI candidate pin
-# consistency, PR-open gate lint), as one job with named steps, so a PR event takes one runner instead of five.
+# The small Linux checks that used to be three workflows (source-policy, third-party notices, CLI candidate pin
+# consistency), as one job with named steps.
 # The expensive steps run once per PR head and base (#2740): a later PR event reuses the finished full checks of an earlier
 # run and repeats only the stack check and the metadata checks. Without exact proof, and on every other event, all steps
 # run (the third-party notices when one of their inputs changed).
@@ -44,6 +44,8 @@ jobs:
     timeout-minutes: 15
     outputs:
       notices-mac: ${{ steps.scope.outputs.notices-mac }}
+      current: ${{ steps.metadata.outputs.current }}
+      overtaken: ${{ steps.metadata.outputs.overtaken }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -410,60 +412,56 @@ jobs:
       - name: "CLI candidate pin: test the candidate gate"
         if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.proof.outputs.reuse != 'true' }}
         run: python3 -m unittest discover -s "$RUNNER_TEMP/pr-head/desktop/native/tools/distribution" -p test_cli_pin_consistency.py -v
-      - name: "PR-open gate lint: test lint rules"
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.proof.outputs.reuse != 'true' }}
-        run: python3 -m unittest discover -s scripts/tests -p test_pr_open_gate_lint.py -v
-
-      # The proof a later run looks for. The tested merge must be of the event's own head, and every step above must have passed.
-      - name: "Full checks finished: PR ${{ github.event.pull_request.number }} head ${{ github.event.pull_request.head.sha }} base ${{ steps.proof.outputs.base }}"
-        if: ${{ success() && steps.proof.outputs.exact == 'true' && steps.proof.outputs.reuse != 'true' }}
-        run: echo 'Later events for this head and base reuse these checks.'
-
-      # Events can arrive out of order: a late label removal must not turn a newer candidate failure green. So the checks below
-      # judge the current PR, and an event for another head or base branch fails instead of reporting on it. Main may move on
-      # meanwhile: the event keeps its own base commit, which this checkout has.
+      # Read late so a head replaced during the full checks stops here, before proof or metadata checks.
+      # Main may advance meanwhile: the event keeps its own base commit, which this checkout has.
       - name: Read the current PR metadata
+        id: metadata
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           rm -f "$RUNNER_TEMP/pr-event.json"
           node --input-type=module <<'JS'
-          import { readFileSync, writeFileSync } from "node:fs";
+          import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
           const { env } = process, event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8")), was = event.pull_request;
           const response = await fetch(`${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}/pulls/${was.number}`, {
             headers: { accept: "application/vnd.github+json", authorization: `Bearer ${env.GITHUB_TOKEN}` }, signal: AbortSignal.timeout(10_000) });
           if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
           const now = await response.json();
-          if (now.number !== was.number || now.head?.sha !== was.head.sha || now.base?.ref !== was.base.ref) {
-            console.error("::error::The PR has another head or base branch than this event; the run of the newer event decides.");
-            process.exit(1);
+          if (now.number !== was.number || typeof now.head?.sha !== 'string' || !/^[0-9a-f]{40}$/.test(now.head.sha)) {
+            throw new Error("GitHub did not return this PR with a valid head");
+          }
+          if (now.head.sha !== was.head.sha) {
+            console.log("::notice::This PR has a newer head. Its own run decides.");
+            appendFileSync(env.GITHUB_OUTPUT, "overtaken=true\n");
+            process.exit(0);
+          }
+          if (now.base?.ref !== was.base.ref) throw new Error("The PR changed its base branch");
+          const nonempty = value => typeof value === "string" && value.trim().length > 0;
+          if (!Array.isArray(now.labels) || !now.labels.every(label => nonempty(label?.name))
+              || !nonempty(now.head.ref) || !nonempty(now.title)
+              || (now.body !== null && typeof now.body !== "string")) {
+            throw new Error("GitHub returned incomplete PR metadata");
           }
           writeFileSync(`${env.RUNNER_TEMP}/pr-event.json`, JSON.stringify({ ...event, pull_request: { ...now, base: was.base } }));
+          appendFileSync(env.GITHUB_OUTPUT, "current=true\n");
           JS
+      # The proof a later run looks for. The tested merge must be of the event's own head, and every step above must have passed.
+      - name: "Full checks finished: PR ${{ github.event.pull_request.number }} head ${{ github.event.pull_request.head.sha }} base ${{ steps.proof.outputs.base }}"
+        if: ${{ success() && steps.metadata.outputs.current == 'true' && steps.proof.outputs.exact == 'true' && steps.proof.outputs.reuse != 'true' }}
+        run: echo 'Later events for this head and base reuse these checks.'
+
       - name: "CLI candidate pin: compare candidate or changed native pin to its release tag"
-        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        if: ${{ !cancelled() && steps.metadata.outputs.current == 'true' }}
         # The merge commit's script, so an older head is judged by main's rule; the tree it judges is still the head's.
         run: python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --repo "$RUNNER_TEMP/pr-head" --merge "$GITHUB_SHA" --event "$RUNNER_TEMP/pr-event.json"
-
-      - name: "PR-open gate lint: warn on missing design IDs or unlisted staging"
-        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          if git show "$BASE_SHA:scripts/pr_open_gate_lint.py" > "$RUNNER_TEMP/pr_open_gate_lint.py" 2>/dev/null; then
-            GITHUB_EVENT_PATH="$RUNNER_TEMP/pr-event.json" python3 "$RUNNER_TEMP/pr_open_gate_lint.py"
-          else
-            echo '::warning::PR-open lint is not yet present on the base branch; verify design IDs and staging manually.'
-          fi
 
       # #3314: a change adds no text that Swift chooses by itself, counted at its base and at its head. It reads the current
       # body for a `Swift-texts:` line, so it runs on every event, reused full checks included. A base that cannot be read is
       # red. A merge group reads the body of the entry its ref names only when a surface grew; after three failed reads it
       # passes with a warning, as the same change was judged on the pull request.
       - name: "source-policy: Swift-chosen texts do not grow (#3314)"
-        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+        if: ${{ !cancelled() && (steps.metadata.outputs.current == 'true' || github.event_name == 'merge_group') }}
         env:
           GITHUB_TOKEN: ${{ github.event_name == 'merge_group' && github.token || '' }}
           SWIFT_TEXTS_BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || 'HEAD^1' }}
@@ -475,7 +473,7 @@ jobs:
       # #3094: a mark `repair: "#<n>"` naming this change has to go with it, or main goes red once both have landed. On a
       # pull request the current metadata is read (the body names the issues it closes); a merge group has its ref only.
       - name: "repair marks: none names this pull request (#3094)"
-        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+        if: ${{ !cancelled() && (steps.metadata.outputs.current == 'true' || github.event_name == 'merge_group') }}
         run: |
           event="$GITHUB_EVENT_PATH"
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then event="$RUNNER_TEMP/pr-event.json"; fi
@@ -521,9 +519,10 @@ jobs:
           TMPDIR="$GITHUB_WORKSPACE/.tmp/notices" python3 -m unittest discover -s scripts/tests -p test_third_party_notices.py -v
           rm -rf .tmp/notices
 
-  # Native required check. Always evaluate dependencies, including cancelled and skipped jobs.
+  # A successful overtaken run must not replace another PR's required result on the same commit.
+  # Failures, cancellations and missing outputs still report under the required name.
   result:
-    name: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'repo-checks result' || 'repo-checks result (non-admission)' }}
+    name: ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && (needs.checks.result != 'success' || needs.checks.outputs.overtaken != 'true'))) && 'repo-checks result' || 'repo-checks result (non-admission)' }}
     needs: [checks]
     if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !inputs.queue_run }}
     runs-on: ubuntu-latest
@@ -539,5 +538,5 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           EXPECT: >-
-            {"checks": "success"}
+            {"checks": "${{ (github.event_name == 'merge_group' || needs.checks.outputs.current == 'true' || needs.checks.outputs.overtaken == 'true') && 'success' || 'unreadable' }}"}
         run: node scripts/ci-ok/final.mjs

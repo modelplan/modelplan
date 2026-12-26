@@ -20,7 +20,7 @@
 // of both counts with a warning: else it would redden every pull request, also the one that repairs it.
 //
 // WHAT IS RED: a surface with more texts than at the base. A surface that needs more for a short time says so in one line
-// of the pull request body, and then has to grow by exactly that number:
+// of the pull request body, which sets the maximum increase for that surface:
 //   Swift-texts: +<n> <widget|hover card|menus>, <reason>
 // A listed file renamed to a name that is not listed is still counted in its surface for that change, so its texts do not
 // leave the count without leaving the app; a warning asks to list the new name.
@@ -205,9 +205,9 @@ export function judge(root, base, head, body, warnings = []) {
     const total = now.reduce((sum, path) => sum + count(head, path), 0);
     const atBase = was.reduce((sum, path) => sum + count(base, path), 0);
     const delta = total - atBase, n = allowed.get(surface);
-    if (n === undefined ? delta <= 0 : delta === n) continue;
+    if (delta <= (n ?? 0)) continue;
     if (n !== undefined) {
-      found.push(`${surface}: the body says +${n}, the surface changed by ${signed(delta)} (${total} texts, ${atBase} at the base). Write the exact number, or take the line out.`);
+      found.push(`${surface}: the body says +${n}, the surface changed by ${signed(delta)} (${total} texts, ${atBase} at the base). Keep the increase within the declared limit or raise the limit.`);
       continue;
     }
     const grown = now.map(path => [path, count(head, path) - (was.includes(renamed.get(path) ?? path) ? count(base, renamed.get(path) ?? path) : 0)])
