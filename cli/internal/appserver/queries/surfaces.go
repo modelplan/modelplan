@@ -21,8 +21,8 @@ type SurfacesConfig struct {
 	State appserver.Backend
 	// Peaks reads the published peak windows from the verified local cache; nil means none are known.
 	Peaks func(context.Context, appserver.View, time.Time) ([]wire.CockpitPeak, error)
-	// Spent reads today's estimated spend by subscription from the admitted local usage records; nil means none is known.
-	Spent func(context.Context, appserver.View, time.Time) (map[string]float64, error)
+	// Spent reads today's and seven days' estimated spend by subscription from the admitted local usage records; nil means none is known.
+	Spent func(context.Context, appserver.View, time.Time) (map[string]float64, map[string]float64, error)
 	Now   func() time.Time
 }
 
@@ -61,7 +61,7 @@ func SurfacesHandler(config SurfacesConfig) (appserver.Handler, error) {
 			}
 		}
 		if config.Spent != nil {
-			if in.SpentToday, err = config.Spent(ctx, view, in.Now); err != nil {
+			if in.SpentToday, in.SpentSevenDays, err = config.Spent(ctx, view, in.Now); err != nil {
 				return appserver.Reply{}, err
 			}
 		}

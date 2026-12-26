@@ -133,6 +133,7 @@ type historyState struct {
 	KimiDecoder          int      `json:"kimiDecoder,omitempty"`
 	KimiImportedProfiles []string `json:"kimiImportedProfiles,omitempty"`
 	CopilotReceipts      bool     `json:"copilotReceipts,omitempty"`
+	CopilotStartTimes    bool     `json:"copilotStartTimes,omitempty"`
 }
 
 // Version 3 retains legacy recorded totals, including across migrated copies.
@@ -354,6 +355,16 @@ func readHistoryCacheInLocation(cache, tool string, a HistoryAccess, now time.Ti
 			day = entry.At.In(loc).Format("2006-01-02")
 			if entry.At.After(r.ObservedAt) {
 				r.ObservedAt = entry.At
+			}
+		}
+		// A shutdown total belongs to a day only if the entire session fits
+		// that day in the calendar used by this reader.
+		if c := entry.Copilot; c != nil && c.Kind == "model" &&
+			(c.StartAt == nil || c.StartAt.IsZero() || c.StartAt.In(loc).Format("2006-01-02") != day) {
+			day = ""
+			entry.Reason = "session_spans_unknown_or_multiple_days"
+			if r.Availability == "ok" {
+				r.Availability = "partial"
 			}
 		}
 		key := day + "\x00" + entry.Model + "\x00" + entry.Reason
@@ -857,11 +868,12 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 	if tool == "kimi" {
 		upgradeKimiHistoryDecoder(&s)
 	}
-	if tool == "copilot" && !s.CopilotReceipts {
-		// Revisit unchanged files once to replace legacy cumulative snapshots
-		// with the now-understood per-call evidence. Keep unavailable files' rows.
+	if tool == "copilot" && (!s.CopilotReceipts || !s.CopilotStartTimes) {
+		// Revisit unchanged files once to recover receipts and full session
+		// start times. Keep unavailable files' rows.
 		clear(s.Files)
 		s.CopilotReceipts = true
+		s.CopilotStartTimes = true
 	}
 	if tool == "grok" && s.GrokDecoder < grokDecoderVersion {
 		// Unchanged files would otherwise keep rows decoded by the older rules. Re-reading a
