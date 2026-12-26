@@ -1274,9 +1274,26 @@ func visibleReaderEntries(p Paths, provider string, entries []readerEntry) []rea
 			if g.StillValid != nil && !g.StillValid() {
 				return nil
 			}
+			if p.ProjectionHidden != nil {
+				id := existingReaderSubscription(p.Cache, provider, e.Account.Subscription)
+				if id == "" {
+					id = provider + "#" + string(rows.RouteSavedLoginAPI)
+				}
+				if p.ProjectionHidden(id) {
+					visible = append(visible, e)
+					continue
+				}
+			}
 			current := loginStamp(provider, profile)
+			// Claude's config can change independently of the Keychain login.
+			// Compare the file component alone for a Keychain-backed reading.
+			previous := e.LoginStamp
+			if e.Metadata.FromKeychain && profile.AccountFile != "" {
+				_, previous, _ = strings.Cut(previous, ";")
+				_, current, _ = strings.Cut(current, ";")
+			}
 			// A size:mtime pair means at least one of the profile's files exists.
-			if current != e.LoginStamp && strings.Contains(current, ":") &&
+			if current != previous && strings.Contains(current, ":") &&
 				!sameSavedLogin(p.Cache, provider, profile, g, e) {
 				e = readerEntry{ProfileKey: e.ProfileKey, LoginChanged: true, Status: "unavailable", Notice: "Sign-in changed; refresh required"}
 			}

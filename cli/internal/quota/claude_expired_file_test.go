@@ -14,6 +14,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/keychain"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
 const (
@@ -505,6 +506,48 @@ func TestClaudeFileIsNotReopenedAfterWithdrawalDuringTheRequests(t *testing.T) {
 			out := collectClaudeAccount(context.Background(), nativeClient, readerContext{Paths: f.paths, Grant: g, Profile: g.Profiles[0], Now: claudeTestNow})
 			if out.Entry.Account != nil || !out.Invalidate || out.Entry.Notice != "Claude Code access changed during the read" {
 				t.Fatalf("the file was opened again after the withdrawal: %+v", out.Entry)
+			}
+		})
+	}
+}
+
+func TestClaudeKeychainReadingSurvivesConfigRewrite(t *testing.T) {
+	for _, mode := range []string{"missing", "expired"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newExpiredFileFixture(t, claudeTestNow.Add(-time.Minute))
+			if mode == "missing" {
+				if err := os.Remove(filepath.Join(f.root, ".credentials.json")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			config := filepath.Join(filepath.Dir(f.root), ".claude.json")
+			f.grant(func(g *ReaderGrant) { g.Profiles[0].AccountFile = config })
+			writeConfig := func(value string) {
+				t.Helper()
+				if err := os.WriteFile(config, []byte(value), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeConfig(`{"oauthAccount":{"accountUuid":"account-` + keychainFileToken + `"}}`)
+			first := f.refresh(t, claudeTestNow)
+			if !first.Metadata.FromKeychain || first.Account == nil || first.Account.Subscription == nil {
+				t.Fatal("missing Keychain reading")
+			}
+			writeConfig(`{"oauthAccount":{"accountUuid":"account-` + keychainFileToken + `"},"numStartups":2}`)
+			in := rows.Input{Now: claudeTestNow.Add(time.Minute)}
+			AppendManagedRows(&in, f.paths)
+			var report Report
+			applyManaged(&report, f.paths, "claude", in.Now)
+			if len(in.Accounts) != 1 || in.Accounts[0].SubscriptionRef == nil ||
+				*in.Accounts[0].SubscriptionRef != first.Account.Subscription.Ref || len(in.Accounts[0].Windows) != 1 {
+				t.Error("config rewrite lost the Keychain account in rows")
+			}
+			if len(report.Accounts) != 1 || len(report.Accounts[0].Windows) != 1 ||
+				*report.Accounts[0].Windows[0].UsedPercent != 70 {
+				t.Error("config rewrite lost the Keychain quota in the report")
+			}
+			if f.reads != 1 || len(f.sent) != 2 {
+				t.Fatal("projection repeated the Keychain or provider read")
 			}
 		})
 	}
