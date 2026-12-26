@@ -284,6 +284,25 @@ test("#1952: shared Mac checks preserve the original workloads, evidence and exp
         .split("${{ github.run_attempt != 1")[0],
     },
   }));
+  // #3541: an owner test run builds its engine from the checkout. The shared action never serves an owner run, so these
+  // two commands are checked here by their exact text and condition; every other command is compared.
+  const cli = "python3 desktop/native/tools/distribution/";
+  const ownerOnly = new Map([
+    ["Build owner CLI archives from this commit",
+      cli + 'source_cli.py --subject . --sha "$GITHUB_SHA" --out "$RUNNER_TEMP/smoke-cli-archives"'],
+    ["Verify the owner helper against this commit",
+      cli + 'check_cli_pin_consistency.py --app "$RUNNER_TEMP/smoke-neutral-build/ModelPlan.app" --source-sha "$GITHUB_SHA"'],
+  ]);
+  const smoke = yaml(".github/workflows/desktop.yml").jobs["app-smoke"].steps;
+  assert.deepEqual(smoke.filter((s) => s.run && s.if?.includes("owner_test")).map((s) => [s.name, s.if]), [
+    ["Require full train proof for an owner test build", "${{ inputs.owner_test }}"],
+    ["Build owner CLI archives from this commit", "${{ inputs.owner_test }}"],
+    ["Fetch the current plugin CLI pin for the unverified smoke build", "${{ !inputs.owner_test }}"],
+    ["Verify the owner helper against this commit", "${{ inputs.owner_test }}"],
+    ["Require the bundled helper to be the plugin pin it was packaged from", "${{ !inputs.owner_test }}"],
+    ["Zip the packaged native app for on-device checks", "${{ always() && !inputs.owner_test }}"],
+  ]);
+  for (const [name, run] of ownerOnly) assert.equal(smoke.find((s) => s.name === name).run, run, name);
   for (const [key, { job, step }] of Object.entries(SHARED_MAC_LEGS)) {
     const [workflow, id] = key.includes(":") ? key.split(":") : ["trusted-mac", key];
     const original = yaml(".github/workflows/" + workflow + ".yml").jobs[id];
@@ -291,7 +310,8 @@ test("#1952: shared Mac checks preserve the original workloads, evidence and exp
     const action = yaml(stepConfig.uses.slice(2) + "/action.yml").runs.steps;
     assert.equal(action[0].uses, "./.github/actions/train-mac/reset-checkout", key);
     assert.equal(stepConfig["timeout-minutes"], original["timeout-minutes"] ?? 15, key);
-    assert.deepEqual(scripts(withoutReporting(action, step), true), scripts(original.steps.filter((s) => s.name !== "Require full train proof for an owner test build")), key);
+    assert.deepEqual(scripts(withoutReporting(action, step), true), scripts(original.steps.filter((s) => s.name !== "Require full train proof for an owner test build"
+      && !(key === "desktop:app-smoke" && ownerOnly.has(s.name)))), key);
     assert.deepEqual(artifacts(action), artifacts(original.steps), key);
   }
 });

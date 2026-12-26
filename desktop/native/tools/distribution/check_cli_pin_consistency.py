@@ -12,7 +12,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-PIN = 'desktop/native/consent-cli-pin.json'
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from source_cli import PIN, owner_version
 MINIMUM = 'desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineRowsEntry.swift'
 EXCEPTION = 'release/engine-pin-exceptions.json'
 PATH_LIMIT = 20
@@ -158,8 +159,8 @@ def run_helper_version(helper):
     return result.stdout.decode('utf-8', 'replace')
 
 
-def assert_helper_matches(app, pin_path, *, require_release_identity=False, version_of=run_helper_version):
-    """Refuse an App whose Contents/Helpers/modelplan is not the declared pinned release."""
+def assert_helper_matches(app, pin_path, *, require_release_identity=False, source_sha=None, version_of=run_helper_version):
+    """Refuse an App whose Contents/Helpers/modelplan differs from the pinned release or expected source build."""
     pin = load_pin(pin_path)
     version = pin['version']
     app = Path(app)
@@ -181,6 +182,15 @@ def assert_helper_matches(app, pin_path, *, require_release_identity=False, vers
         raise ValueError('bundled helper does not match the App metadata hash')
     declared = info.get('ModelPlanHelperVersion')
     sources = info.get('ModelPlanSourceHelperSHA256ByArchitecture')
+    if source_sha is not None:
+        if require_release_identity:
+            raise ValueError('source builds cannot require release identity')
+        version = owner_version(version, source_sha)
+        if info.get('ModelPlanPublicSource') != source_sha:
+            raise ValueError('App source differs from expected source SHA')
+        if any(key in info for key in ('ModelPlanHelperVersion', 'ModelPlanSourceHelperSHA256',
+                                       'ModelPlanSourceHelperSHA256ByArchitecture')):
+            raise ValueError('source build carries a release helper identity')
     if require_release_identity and (declared is None or sources is None):
         raise ValueError('candidate App lacks a release helper identity')
     if declared is not None and declared != version:
@@ -194,6 +204,19 @@ def assert_helper_matches(app, pin_path, *, require_release_identity=False, vers
     return version
 
 
+def cli_provenance(info, source_commit, version):
+    """Describe the checked helper without granting a source build release identity."""
+    if not re.fullmatch(r'[0-9a-f]{40}', source_commit or '') or info.get('ModelPlanPublicSource') != source_commit:
+        raise ValueError('App source differs from expected source SHA')
+    if 'ModelPlanHelperVersion' in info:
+        if info['ModelPlanHelperVersion'] != version or not re.fullmatch(VERSION, version):
+            raise ValueError('App release version differs from the helper')
+        return {'cliOrigin': 'release', 'cliVersion': version, 'cliReleaseTag': 'v' + version}
+    if not re.fullmatch(VERSION + r'\+owner\.' + source_commit[:12], version):
+        raise ValueError('App source version differs from the helper')
+    return {'cliOrigin': 'source', 'cliVersion': version, 'cliSourceCommit': source_commit}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--repo', type=Path, default=Path(__file__).resolve().parents[4])
@@ -204,15 +227,19 @@ def main():
                         help='enforce the source tree gate for an official release candidate')
     parser.add_argument('--app', type=Path, help='packaged App whose Contents/Helpers/modelplan must be the pin')
     parser.add_argument('--pin', type=Path, help='helper pin for --app (default: the native consent pin)')
+    parser.add_argument('--source-sha', help='with --app: require an owner helper built from this full commit')
     parser.add_argument('--require-release-identity', action='store_true',
                         help='with --app: require the release helper version/source records in Info.plist')
     args = parser.parse_args()
     enforce = args.force or args.release_candidate
     try:
+        if args.source_sha is not None and (args.app is None or enforce or args.event or args.pin):
+            raise ValueError('--source-sha requires --app and the native pin, without a release gate')
         if args.app is not None:
             version = assert_helper_matches(args.app, args.pin or args.repo / PIN,
-                                            require_release_identity=args.require_release_identity)
-            print(f'bundled helper is the pinned modelplan {version}')
+                                            require_release_identity=args.require_release_identity,
+                                            source_sha=args.source_sha)
+            print(f'bundled helper is modelplan {version}')
             if not enforce:
                 return 0
         elif args.require_release_identity:

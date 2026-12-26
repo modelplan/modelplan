@@ -358,7 +358,7 @@ jobs:
       - run: python3 desktop/native/tools/ci/native_test_partition.py check
 
       # WP-17 and Stability step S2 use this existing Linux job on the desktop nightly.
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         if: github.event_name == 'schedule'
         with:
           go-version-file: cli/go.mod
@@ -446,7 +446,7 @@ jobs:
           npm run build --prefix desktop/cockpit
           npm run build:official --prefix desktop/cockpit
           python3 desktop/native/ModelPlanCockpitWeb/check-bundle-pins.py
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: cli/go.mod
           cache-dependency-path: cli/go.sum
@@ -547,7 +547,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           MODELPLAN_FETCH_CACHE: ${{ runner.temp }}/modelplan-fetch-cache
         run: python3 desktop/native/tools/distribution/fetch_credential_artifact.py --output "$RUNNER_TEMP/credential-agent-input" --github-env "$GITHUB_ENV"
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        if: ${{ inputs.owner_test }}
+        with:
+          go-version-file: cli/go.mod
+          cache: false
+      - name: Build owner CLI archives from this commit
+        if: ${{ inputs.owner_test }}
+        run: python3 desktop/native/tools/distribution/source_cli.py --subject . --sha "$GITHUB_SHA" --out "$RUNNER_TEMP/smoke-cli-archives"
       - name: Fetch the current plugin CLI pin for the unverified smoke build
+        if: ${{ !inputs.owner_test }}
         run: python3 desktop/native/tools/distribution/release.py fetch-cli --pin codex/cli-pin.json --output "$RUNNER_TEMP/smoke-cli-archives"
       - name: Package the actual Apple silicon app with unverified consent identity
         env:
@@ -555,14 +564,18 @@ jobs:
           # D57/D321: the project's own test builds carry the official visuals; a build from source is neutral.
           MODELPLAN_EDITION: official
         run: bash desktop/native/tools/package-neutral.sh "$RUNNER_TEMP/smoke-cli-archives" "$RUNNER_TEMP/smoke-neutral-build" "$PACKAGE_MODE"
+      - name: Verify the owner helper against this commit
+        if: ${{ inputs.owner_test }}
+        run: python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/smoke-neutral-build/ModelPlan.app" --source-sha "$GITHUB_SHA"
       - name: Require the bundled helper to be the plugin pin it was packaged from
+        if: ${{ !inputs.owner_test }}
         run: python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/smoke-neutral-build/ModelPlan.app" --pin codex/cli-pin.json
       - name: Assert packaged production wiring (known baseline failures remain red)
         run: python3 desktop/native/tools/app-smoke/check-app-smoke.py "$RUNNER_TEMP/smoke-neutral-build/ModelPlan.app" "$RUNNER_TEMP/app-smoke-report" --expect-unverified
       # Interim until the v1 candidate workflow lands: the on-device lanes need the native app this job
       # packages. Unverified consent identity, cockpit off, ad-hoc signed.
       - name: Zip the packaged native app for on-device checks
-        if: always()
+        if: ${{ always() && !inputs.owner_test }}
         env:
           # The PR head, not the synthetic merge commit a pull_request run checks out.
           SOURCE_SHA: ${{ inputs.pr && needs.pr-ref.outputs.sha || github.event.pull_request.head.sha || github.sha }}
@@ -974,7 +987,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: cli/go.mod
           cache: false

@@ -2010,8 +2010,8 @@ test("test-build-walkthrough: the workflow token never reaches a step that runs 
   const parse = (t) => { const p = parseWorkflowYaml(t); assert.ok(p.doc, p.error ?? "no parsed document"); return p.doc; };
   const ok = walkthroughTokenProblems(parse(text));
   assert.deepEqual(ok.problems, []);
-  assert.deepEqual(ok.carriers.sort(), ["resolve/Find the subject commit and its packaged test app", "walkthrough/Fetch the artifact"]);
-  assert.equal((text.match(/\$\{\{ github\.token \}\}/g) ?? []).length, 2, "the token is named only by those two steps");
+  assert.deepEqual(ok.carriers.sort(), ["resolve/Find the subject commit"]);
+  assert.equal((text.match(/\$\{\{ github\.token \}\}/g) ?? []).length, 1, "only the resolve step names the token");
   for (const [why, bad] of [
     ["a job env token in the geometry job", text.replace("    needs: resolve\n    runs-on: macos-15\n    timeout-minutes: 30\n", "    needs: resolve\n    runs-on: macos-15\n    timeout-minutes: 30\n    env:\n      GH_TOKEN: ${{ github.token }}\n")],
     ["a job env token in the walk job", text.replace("    timeout-minutes: 45\n", "    timeout-minutes: 45\n    env:\n      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n")],
@@ -2019,7 +2019,7 @@ test("test-build-walkthrough: the workflow token never reaches a step that runs 
     ["the token on the swift test step", text.replace("          DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer\n        run: |\n          swift test", "          DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          swift test")],
     ["the token on the walk", text.replace("          LANGUAGE: ${{ matrix.language }}\n", "          LANGUAGE: ${{ matrix.language }}\n          GH_TOKEN: ${{ github.token }}\n")],
     ["the token on the packager", text.replace("          MODELPLAN_EDITION: official\n", "          MODELPLAN_EDITION: official\n          GH_TOKEN: ${{ github.token }}\n")],
-    ["a gh step that also unpacks", text.replace('-D "$RUNNER_TEMP/artifact"', '-D "$RUNNER_TEMP/artifact" && ditto -x -k a.zip b')],
+    ["a gh step that also runs code", text.replace('echo "sha=$sha"', 'python3 check.py && echo "sha=$sha"')],
     ["persisted checkout credentials", text.replace("          ref: ${{ needs.resolve.outputs.sha }}\n          persist-credentials: false", "          ref: ${{ needs.resolve.outputs.sha }}\n          persist-credentials: true")],
   ]) {
     assert.notEqual(bad, text, `mutation applies: ${why}`);
@@ -2036,6 +2036,96 @@ test("test-build-walkthrough resolves its subject once to a full sha before any 
   assert.equal((text.match(/gh api "repos\/\$GITHUB_REPOSITORY\/commits\//g) ?? []).length, 1, "resolved once");
   for (const job of ["walkthrough", "notch-geometry"]) assert.match(text.split(`\n  ${job}:\n`)[1], /^(?:    #.*\n)*(?:    name: .*\n)?    needs: resolve\n/, job);
   assert.doesNotMatch(text.split("\n  walkthrough:\n")[1], /steps\.find\.outputs/, "the jobs read the resolved outputs, not their own");
+});
+
+test("owner builds and walkthroughs verify the engine built from the selected commit (#3541)", { skip: !HAVE_YAML && "PyYAML unavailable" }, () => {
+  const pin = "actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff";
+  const read = name => {
+    const text = fs.readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), "utf8");
+    const steps = Object.values(parseWorkflowYaml(text).doc.jobs).flatMap(job => job.steps ?? []);
+    for (const step of steps.filter(s => s.uses?.startsWith("actions/setup-go@"))) assert.equal(step.uses, pin);
+    return steps;
+  };
+  for (const name of ["macos-release", "desktop"]) {
+    const steps = read(name);
+    const source = steps.find(step => step.run?.includes("source_cli.py"));
+    const release = steps.find(step => step.run?.includes("release.py fetch-cli"));
+    assert.equal(source.if, "${{ inputs.owner_test }}");
+    assert.equal(release.if, "${{ !inputs.owner_test }}");
+    const pack = steps.find(step => step.run?.includes("package-neutral.sh"));
+    const check = steps.find(step => step.run?.includes("check_cli_pin_consistency.py --app") && step.run.includes("--source-sha"));
+    assert.ok(steps.indexOf(source) < steps.indexOf(pack) && steps.indexOf(pack) < steps.indexOf(check));
+    assert.equal(check["continue-on-error"], undefined);
+    if (name === "macos-release") {
+      assert.equal(source.env.SOURCE_COMMIT, "${{ needs.candidate.outputs.sha }}");
+      assert.equal(check.env.SOURCE_COMMIT, source.env.SOURCE_COMMIT);
+      assert.match(check.run, /--source-sha "\$SOURCE_COMMIT"[\s\S]*--require-release-identity/);
+    } else {
+      assert.equal(check.if, source.if);
+      assert.match(check.run, /--source-sha "\$GITHUB_SHA"/);
+      assert.equal(steps.find(s => s.run?.includes("--pin codex/cli-pin.json") && s.run.includes("--app")).if, release.if);
+    }
+  }
+  const steps = read("test-build-walkthrough");
+  assert.ok(!steps.some(step => step.run?.includes("gh run download") || step.run?.includes("native-app-test-")));
+  const pack = steps.find(step => step.run?.includes("source_cli.py"));
+  assert.equal(pack.env.SHA, "${{ needs.resolve.outputs.sha }}");
+  assert.equal(pack["working-directory"], "subject");
+  assert.equal(pack.if, undefined);
+  assert.match(pack.run, /source_cli.py"[\s\S]*--sha "\$SHA"[\s\S]*--owner-test[\s\S]*--source-sha "\$SHA"/);
+  assert.ok(steps.findIndex(s => s.uses === pin) < steps.indexOf(pack));
+});
+
+// #3541: the release workflow comes from main and its tools from the accepted commit, which may be older. Run the
+// workflow's own scripts in both kinds of checkout; the stand-in python3 refuses a script or flag the checkout lacks.
+test("macos-release packages a commit from before the source CLI build and one with it (#3541)", { skip: !HAVE_YAML && "PyYAML unavailable" }, () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/macos-release.yml", import.meta.url), "utf8");
+  const steps = parseWorkflowYaml(text).doc.jobs.build.steps;
+  const at = name => steps.findIndex(step => step.name === name);
+  const fetch = at("Fetch CLI archives from the reviewed native consent pin");
+  const source = at("Build owner CLI archives from the accepted commit");
+  const pack = at("Build the Apple silicon release app (ad-hoc, signed later)");
+  const verify = at("Verify the bundled helper against the accepted source or release pin");
+  assert.ok(fetch >= 0 && source >= 0 && fetch < pack && source < pack && pack < verify);
+  assert.equal(steps[fetch].if, "${{ !inputs.owner_test }}");
+  assert.equal(steps[source].if, "${{ inputs.owner_test }}");
+  assert.deepEqual(steps[source].env, { SOURCE_COMMIT: "${{ needs.candidate.outputs.sha }}" });
+  assert.deepEqual(steps[verify].env, { SOURCE_COMMIT: "${{ needs.candidate.outputs.sha }}", OWNER_TEST: "${{ inputs.owner_test }}" });
+  for (const step of [steps[fetch], steps[source], steps[verify]]) assert.equal(step["continue-on-error"], undefined);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "release-cli-"));
+  const bin = path.join(root, "bin"), log = path.join(root, "calls"), sha = "a".repeat(40);
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, "python3"), '#!/bin/sh\n[ -f "$1" ] || { echo "no such script: $1" >&2; exit 2; }\n'
+    + 'for flag in "$@"; do case "$flag" in --*) grep -qF -- "$flag" "$1" || { echo "unknown $flag" >&2; exit 2; } ;; esac; done\n'
+    + 'echo "$*" >> "$CALLS"\n', { mode: 0o755 });
+  const tools = "desktop/native/tools/distribution/";
+  const checkout = (name, source) => {
+    const dir = path.join(root, name);
+    fs.mkdirSync(path.join(dir, tools), { recursive: true });
+    fs.writeFileSync(path.join(dir, tools, "release.py"), "fetch-cli --pin --output\n");
+    fs.writeFileSync(path.join(dir, tools, "check_cli_pin_consistency.py"),
+      "--app --pin --release-candidate --require-release-identity" + (source ? " --source-sha" : "") + "\n");
+    if (source) fs.writeFileSync(path.join(dir, tools, "source_cli.py"), "--subject --sha --out\n");
+    return dir;
+  };
+  const before = checkout("before", false), after = checkout("after", true);
+  const built = `${tools}source_cli.py --subject . --sha ${sha} --out /tmp/r/cli-archives`;
+  const fetched = `${tools}release.py fetch-cli --pin desktop/native/consent-cli-pin.json --output /tmp/r/cli-archives`;
+  const app = `${tools}check_cli_pin_consistency.py --app /tmp/r/release-build/ModelPlan.app `;
+  const pinned = app + "--pin desktop/native/consent-cli-pin.json";
+  for (const [cwd, owner, expected] of [
+    [before, "true", [fetched, pinned]], [before, "false", [fetched, pinned + " --require-release-identity"]],
+    [after, "true", [built, app + "--source-sha " + sha]], [after, "false", [fetched, pinned + " --require-release-identity"]],
+  ]) {
+    fs.writeFileSync(log, "");
+    for (const step of [steps[owner === "true" ? source : fetch], steps[verify]]) {
+      const run = spawnSync("bash", ["-e", "-c", step.run], { cwd, encoding: "utf8",
+        env: { PATH: bin + ":" + process.env.PATH, CALLS: log, RUNNER_TEMP: "/tmp/r", OWNER_TEST: owner, SOURCE_COMMIT: sha } });
+      assert.equal(run.status, 0, `${cwd} owner=${owner}: ${run.stderr}`);
+    }
+    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"), expected, `${cwd} owner=${owner}`);
+  }
+  fs.rmSync(root, { recursive: true, force: true });
 });
 
 // #3091: the daily run walks one leg at a time, so it holds two hosted Macs at most (geometry runs beside it). A
