@@ -21,14 +21,24 @@ public enum DockHoverTriangle {
         return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0))
     }
 
+    private static func distance(_ q: CGPoint, to card: CGRect) -> CGFloat {
+        let dx = max(card.minX - q.x, 0, q.x - card.maxX), dy = max(card.minY - q.y, 0, q.y - card.maxY)
+        return (dx * dx + dy * dy).squareRoot()
+    }
+
     /// Did the pointer move towards the card between `apex` and `p`? A stationary pointer (the apex is the sample
     /// itself) or one moving along or away from the card is not heading for it and gets no triangle protection.
     public static func approaches(from apex: CGPoint, to p: CGPoint, card: CGRect, minimum: CGFloat = 0.5) -> Bool {
-        func distance(_ q: CGPoint) -> CGFloat {
-            let dx = max(card.minX - q.x, 0, q.x - card.maxX), dy = max(card.minY - q.y, 0, q.y - card.maxY)
-            return (dx * dx + dy * dy).squareRoot()
-        }
-        return distance(apex) - distance(p) > minimum
+        return distance(apex, to: card) - distance(p, to: card) > minimum
+    }
+
+    fileprivate static func protects(trail: [CGPoint], card: CGRect) -> Bool {
+        guard trail.count >= 2, let apex = trail.first, let pointer = trail.last,
+              approaches(from: apex, to: pointer, card: card) else { return false }
+        // The last step can turn away even while the pointer is still closer than the apex.
+        let previous = trail[trail.count - 2]
+        guard distance(pointer, to: card) <= distance(previous, to: card) else { return false }
+        return contains(pointer, apex: apex, card: card, tolerance: DockWidgetSpec.triangleTolerancePt)
     }
 }
 
@@ -46,9 +56,7 @@ public struct DockHoverSafeArea: Sendable {
     }
     /// The pointer is heading for the card and is still inside the triangle towards it.
     public func protects(card: CGRect) -> Bool {
-        guard trail.count >= 2, let apex = trail.first, let pointer = trail.last,
-              DockHoverTriangle.approaches(from: apex, to: pointer, card: card) else { return false }
-        return DockHoverTriangle.contains(pointer, apex: apex, card: card, tolerance: DockWidgetSpec.triangleTolerancePt)
+        DockHoverTriangle.protects(trail: trail, card: card)
     }
 }
 
@@ -173,11 +181,7 @@ public struct DockWidgetHover: Sendable {
             else if let c = over {
                 leaveSince = nil
                 if c != candidate { candidate = c; candidateSince = now; generation &+= 1 }
-                var inside = false
-                if let p, let cf = cardFrame, trail.count >= 2, let apex = trail.first,
-                   DockHoverTriangle.approaches(from: apex, to: p, card: cf) {
-                    inside = DockHoverTriangle.contains(p, apex: apex, card: cf, tolerance: DockWidgetSpec.triangleTolerancePt)
-                }
+                let inside = cardFrame.map { DockHoverTriangle.protects(trail: trail, card: $0) } ?? false
                 let wait = inside ? DockWidgetSpec.triangleMax : DockWidgetSpec.hoverSwitch
                 let due = (candidateSince ?? now) + wait
                 if now >= due {
