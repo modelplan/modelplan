@@ -80,9 +80,28 @@ async function recordHeading(page, dailyFrom, { recordingSince = null, imported 
   return { heading: page.locator('.te-screen > .te-lower [data-role=te-usage-chart] h2'), receive };
 }
 
-test('D63 a record shorter than 30 days labels the 30-day total with its start', async ({ page }) => {
-  const { heading } = await recordHeading(page, '2026-10-26');
-  await expect(heading).toContainText('Since 10-26 12M tokens');
+async function captureRecordStart(page, testInfo, { heading, receive }, name, labels) {
+  const deck = page.locator('[data-role=te-deck]');
+  for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+    for (const locale of ['en', 'zh-CN']) {
+      expect(await receive('appearance', { ...appearance, theme, locale, reduceMotion: true })).toBe(true);
+      await expect(deck).toHaveAttribute('data-finish', finish);
+      // The live heading can be ready while the outgoing chart still covers it.
+      await expect(deck.locator('.te-ghost')).toHaveCount(0);
+      await expect(heading).toContainText(labels[locale]);
+      await page.evaluate(() => document.fonts.ready);
+      await deck.evaluate(root => Promise.all(root.getAnimations({ subtree: true })
+        .filter(animation => Number.isFinite(animation.effect.getComputedTiming().endTime))
+        .map(animation => animation.finished)));
+      await page.screenshot({ path: testInfo.outputPath(`${name}-${finish}-${locale}.png`), scale: 'css' });
+    }
+  }
+}
+
+test('D63 a record shorter than 30 days labels the 30-day total with its start', async ({ page }, testInfo) => {
+  const state = await recordHeading(page, '2026-10-26');
+  await expect(state.heading).toContainText('Since 10-26 12M tokens');
+  await captureRecordStart(page, testInfo, state, 'short-30d', { en: 'Since 10-26', 'zh-CN': '自 10-26 起' });
 });
 
 test('D63 imported history that starts earlier moves the start to the earliest day of either source', async ({ page }) => {
@@ -101,9 +120,10 @@ for (const back of [29, 40]) test(`D63 a record of ${back+1} days keeps the plai
   await expect(heading).toHaveText('30 days 16M tokens ≈$16 est.');
 });
 
-test('D63 the Subscription usage block names a record shorter than its window', async ({ page }) => {
-  const { heading } = await recordHeading(page, '2026-11-02', { subscription: true });
-  await expect(heading).toContainText('Recorded since Nov 2');
+test('D63 the Subscription usage block names a record shorter than its window', async ({ page }, testInfo) => {
+  const state = await recordHeading(page, '2026-11-02', { subscription: true });
+  await expect(state.heading).toContainText('Recorded since Nov 2');
+  await captureRecordStart(page, testInfo, state, 'recorded-since', { en: 'Recorded since Nov 2', 'zh-CN': '自 11月2日 起记录' });
 });
 
 test('D63 a full week of record keeps the plain 7-day heading', async ({ page }) => {
