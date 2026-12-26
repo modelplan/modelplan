@@ -40,15 +40,9 @@ struct StatusNoticePresentation {
     private var statusPressPending = false
     private lazy var teStatusImage = CommunityMenuBarResources.teTemplateImage(
         in: appBundleURL.appendingPathComponent("Contents/Resources/TE", isDirectory: true))
+    /// The package selects the Deck and its menu together. A saved finish only controls appearance.
     var usesPackagedTEDeck = false
-    private var usesTEMenuBar: Bool {
-        guard edition == .official else { return false }
-        if usesPackagedTEDeck { return true }
-        switch composition.latestSettings?.effective.skin.rawValue {
-        case "teSystem", "teSilver", "teBlack": return true
-        default: return false
-        }
-    }
+    private var usesTEMenuBar: Bool { edition == .official && usesPackagedTEDeck }
     /// D695: the one TE entry state machine. The mark's click and menu, the widget's tiles and top key and the Deck and
     /// Glance keys all go through it, so a press made while a surface still animates sees where it is going.
     private(set) lazy var teEntry: TEEntryCoordinator = makeTEEntry()
@@ -467,7 +461,8 @@ struct StatusNoticePresentation {
         self.appBundleURL = bundleURL
         self.installedVersion = configuration.applicationVersion
         self.edition = edition
-        self.cockpitEntryEnabled = cockpitEntryEnabled ?? (Bundle(url: bundleURL)?.object(forInfoDictionaryKey: "ModelPlanCockpitEntryEnabled") as? Bool ?? false)
+        let requested = cockpitEntryEnabled ?? (Bundle(url: bundleURL)?.object(forInfoDictionaryKey: "ModelPlanCockpitEntryEnabled") as? Bool ?? false)
+        self.cockpitEntryEnabled = requested && edition == .official && CockpitConsoleOwner.supportsDeck(in: bundleURL)
         self.makeSettingsSurface = makeSettingsSurface; self.makeConsole = makeConsole; self.activateSettings = activateSettings
         let contextSource = EngineSettingsContext(bundle: bundleURL, executable: configuration.executableURL)
         self.contextSource = contextSource
@@ -1160,10 +1155,10 @@ struct StatusNoticePresentation {
         if context.capabilities.login != .unavailable { context.unavailableControls.removeValue(forKey: .login) }
         else if context.capabilities.loginTranslocated { context.unavailableControls[.login] = .init("macOS is running ModelPlan from a temporary copy. Move it to Applications, then reopen it from there.", "macOS 正从临时副本运行 ModelPlan。请把它移到“应用程序”文件夹，再从那里重新打开。") }
         else if context.capabilities.loginNotInApplications { context.unavailableControls[.login] = .init("ModelPlan isn't in the Applications folder (for example opened from Downloads), so it can't be a login item.", "ModelPlan 不在“应用程序”文件夹里（例如从“下载”直接打开），所以不能设为登录项。") }
-        else { context.unavailableControls[.login] = .init("Unavailable for this copy of the app. Use Login Items in System Settings.", "这个副本里改不了，请到系统设置的“登录项”里设置。") }
+        else { context.unavailableControls[.login] = .init("Not available in this copy. Use Login Items in System Settings", "此副本不支持，请用系统设置里的登录项") }
         if notificationAuthorizationService != nil && observedAuthorization != .unavailable {
             context.unavailableControls.removeValue(forKey: .notificationConsent)
-        } else { context.unavailableControls[.notificationConsent] = .init("Unavailable for this copy of the app. Use Notifications in System Settings.", "这个副本里改不了，请到系统设置的“通知”里设置。") }
+        } else { context.unavailableControls[.notificationConsent] = .init("Not available in this copy. Use Notifications in System Settings", "此副本不支持，请用系统设置里的通知") }
         for key in [SettingKey.websiteLink, .methodologyLink, .privacyLink, .repositoryLink, .feedback] {
             context.unavailableControls.removeValue(forKey: key)
         }
@@ -1923,7 +1918,7 @@ struct StatusNoticePresentation {
     }
     /// Test seam for the display a status menu was used on (production: the status item copy's).
     var teStatusDisplayOverride: CGRect?
-    /// The TE skin has a Glance; any other skin has none (and an open one goes away at once).
+    /// Glance follows the packaged TE Deck and closes when that entry is unavailable.
     private func syncTEGlance() {
         let wanted = usesTEMenuBar && !terminating
         // A settings change reaches here through `menuDidChange`: an open Glance takes the new finish at once.

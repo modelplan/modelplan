@@ -3,7 +3,7 @@
 // (proto-audit-1215/findings.md): render every state, assert rules instead of looking. snapshot() is the only code that runs in the page; judge() is
 // pure, so the rules are unit-tested without a browser.
 
-/** Runs in the page. Returns plain facts about the rendered deck or Glance. */
+/** Runs in the page. Returns plain facts about the rendered deck. */
 export function snapshot() {
   const root = document.querySelector('[data-role=te-deck]');
   const screen = root.querySelector('[data-role=te-screen]');
@@ -97,11 +97,6 @@ export function snapshot() {
     keys: shown('[data-role=te-model-key]:enabled').filter(el => el.innerText.trim()).map(el => el.title),
     // The figures as painted: a percentage, or a pay-as-you-go balance.
     figures: shown('[data-role=quota-value] [data-role=reading-number], .te-payg-value b', screen).map(el => el.textContent.trim()),
-    cards: shown('[data-role=glance-row-open]', screen).map(el => ({
-      member: el.dataset.member,
-      figures: shown('[data-role=quota-value] [data-role=reading-number], .te-glance-wallet b', el).map(b => b.textContent.trim()),
-      quota: readings('[data-role=quota-value]', el).length,
-    })),
   };
   out.providerNames = [
     ...shown('[data-role=te-usage-rows] .te-usage-name b[title]', screen)
@@ -145,10 +140,10 @@ export const INVARIANTS = [
 ].map(([id, rule]) => ({ id, rule }));
 
 const USABLE = ['te-tape-available', 'te-tape-metered', 'te-tape-forecast'];
-const RECOVERY = ['te-tape-reset', 'te-tape-retained-reset', 'te-tape-gap', 'te-tape-peak', 'te-tape-announced', 'te-tape-glance-announced', 'te-tape-glance-confirmed', ...USABLE];
+const RECOVERY = ['te-tape-reset', 'te-tape-retained-reset', 'te-tape-gap', 'te-tape-peak', 'te-tape-announced', ...USABLE];
 // #2837: what a failed lane may keep beside the grey band of its last value. Without that band these are violations too.
 // #2926: published peak hours do not come from the failed read, so their hatching stays on that band.
-const RETAINED_MARKS = ['te-tape-retained-reset', 'te-tape-peak', 'te-tape-announced', 'te-tape-glance-announced', 'te-tape-glance-confirmed'];
+const RETAINED_MARKS = ['te-tape-retained-reset', 'te-tape-peak', 'te-tape-announced'];
 const has = (classes, wanted) => classes.filter(c => wanted.includes(c));
 
 /**
@@ -215,7 +210,7 @@ export function judge(s, ctx) {
   if (s.legend.length && !s.points) add('legend-drawn', 'legend "' + s.legend[0] + '" with nothing drawn');
   for (const c of s.clipped) add('no-clipped-text', c);
   for (const img of s.images) if (!/^\/assets\/brands\/[a-z0-9-]+\.(svg|png)$/.test(img.path) || !ctx.brandFiles.has(img.path.split('/').pop()) || !img.loaded) add('logos-library-only', img.path + (img.loaded ? '' : ' did not load'));
-  // The ringed mark of the Deck and Glance headers is a library file drawn as a CSS background (D878).
+  // The ringed mark of the Deck header is a library file drawn as a CSS background (D878).
   for (const url of s.backgrounds) if (!/\/assets\/te\/logo\/ring-(silver|black)-ink-(24|32)\.svg$/.test(url)) add('logos-library-only', 'background image ' + url);
   for (const e of ctx.errors) add('no-console-errors', e);
   const bad = s.text.match(/\b(NaN|undefined|Infinity|null)\b/);
@@ -272,17 +267,11 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
   const { ref, quota, usage, bound, unbound, measuredZero, explicitBinding, wallet, scopedOnly } = withData;
   const missing = surface => add('provider-data-visible', surface + ': ' + provider.name + ' has no matching rendered data');
   if (variant === 'local-counts') {
-    const { kind, page, range, scope } = view;
+    const { page, range, scope } = view;
     const historyOnly = provider.id === 'qwen';
     const regression = detail => add('provider-field-regression', detail);
     if (historyOnly && ref) missing('Quota (unexpected history-only account)');
     if (!historyOnly && !ref) missing('Wire quota');
-    if (kind === 'glance') {
-      if (historyOnly) return;
-      const card = facts.cards.find(card => card.member === ref);
-      if (!card || (!scopedOnly && !card.quota)) missing('Widget card');
-      return;
-    }
     if (page === 0 && !historyOnly && (!scopedOnly || scope !== 'all') && !facts.quota.some(key => key.startsWith(ref + ':'))) missing('Quota');
     if (page === 1 && !facts.usage.some(([id, tokens]) => tokens === 9300 && (historyOnly || id === 'usage:' + range + ':' + ref + (scope === 'all' ? '' : ':' + provider.model)))) regression('Local-count Usage model and tokens');
     if (page === 2 && !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|分不清[^·]*属于哪个账号|无法归到账号/i.test(text))) regression('Local-count Destination attribution notice');
@@ -297,16 +286,14 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
   }
   if (!ref || (!quota && !wallet)) return missing('Wire quota');
   if (variant === 'comparison' || variant === 'retained') {
-    if (view.kind === 'glance' && !facts.cards.some(card => card.member === ref)) missing('Widget card');
     if (variant === 'comparison' && view.kind === 'deck' && view.page === 0 && !facts.quota.some(key => key.startsWith(ref + ':'))) missing('Quota');
     return;
   }
   const historic = variant === 'imported' || variant === 'older-session';
   if (historic) {
-    const { kind, page, range, scope } = view;
-    if (kind === 'glance' || page === 0) {
-      if (kind === 'glance' && !facts.cards.some(card => card.member === ref && card.quota)) missing('Widget card');
-      if (kind === 'deck' && !facts.quota.some(key => key.startsWith(ref + ':'))) missing('Quota');
+    const { page, range, scope } = view;
+    if (page === 0) {
+      if (!facts.quota.some(key => key.startsWith(ref + ':'))) missing('Quota');
       return;
     }
     if (range !== '30d') {
@@ -366,13 +353,8 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
 
   if ((variant === 'bound' || variant === 'mixed') && !bound) return missing('Wire session');
   if (variant !== 'bound' && variant !== 'mixed' && bound) return missing('Wire privacy (unexpected account attribution)');
-  const { kind, page, range, scope } = view;
+  const { page, range, scope } = view;
   if (variant === 'mixed' && (usage !== 9300 || unbound !== 9300)) missing('Mixed bound and unbound usage');
-  if (kind === 'glance') {
-    const card = facts.cards.find(card => card.member === ref);
-    if (!card || (!wallet && !scopedOnly && !card.quota)) missing('Widget card');
-    return;
-  }
   if (page === 0 && (wallet ? scope === 'all' && !facts.wallet.some(text => text.includes(String(wallet))) : (!scopedOnly || scope !== 'all') && !facts.quota.some(key => key.startsWith(ref + ':')))) missing('Quota');
   if (variant === 'quota-only') {
     if (page === 1 && facts.usage.length) missing('Usage (unexpected usage on quota-only input)');
@@ -425,13 +407,12 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
 }
 
 /** #3239: the figure the production quota payloads hold, written here and not read back from the payload under check. */
-function checkFigure(facts, { scenario, view, who: { withData } }, add) {
+function checkFigure(facts, { scenario, view }, add) {
   if (!scenario.endsWith('-production-quota-only') || view.page !== 0) return;
-  const balance = scenario === 'provider-deepseek-production-quota-only', glance = view.kind === 'glance';
+  const balance = scenario === 'provider-deepseek-production-quota-only';
   // A pay-as-you-go balance is drawn on Quota's All page; its selected page draws none.
-  if (balance && !glance && view.scope !== 'all') return;
-  const drawn = glance ? facts.cards.filter(card => card.member === withData.ref).flatMap(card => card.figures) : facts.figures;
-  if (!drawn.some(text => balance ? text.endsWith('$60.00') : text === '60%')) add('provider-field-regression', (glance ? 'Glance card' : 'Quota') + ' figure');
+  if (balance && view.scope !== 'all') return;
+  if (!facts.figures.some(text => balance ? text.endsWith('$60.00') : text === '60%')) add('provider-field-regression', 'Quota figure');
 }
 
 export function providerNameViolations(names, { modelName, shortModelName }) {
