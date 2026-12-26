@@ -99,6 +99,8 @@ public struct FirstRunReading: Sendable, Equatable {
     /// Every tool a first-run Done could not save. Such a tool is shown unticked until the user ticks it again; nothing
     /// is sent for it before that. A privacy clear keeps it: it comes with every committed grant.
     private var firstRunRefusedTools = Set<String>()
+    /// Refused rows reopened by their separate box until the user touches the row or Done saves it.
+    private var firstRunToolsReopenedByOptIn = Set<String>()
     /// The answers that the first-run Done in flight took: the ticks on the page and what each tool was sent as.
     private struct FirstRunDraft { var tools: [String: Bool], optIns: [String: Bool], keychainLater: Bool, sent: [String: Bool], onByDefault: Set<String> }
     private var firstRunSentDraft: FirstRunDraft?
@@ -145,7 +147,10 @@ public struct FirstRunReading: Sendable, Equatable {
         firstRunExplicitSelection=true;selectedIDs=[];firstRunToolChoices=[:];firstRunOptInChoices=[:];firstRunRefusals=[];firstRunRefusedTools=[];forgetFirstRunSave();firstRunDraftStartedAt = clock();changed();return true
     }
     public func endFirstRunDraft() { firstRunExplicitSelection=false; forgetFirstRunSave() }
-    private func forgetFirstRunSave() { firstRunSentDraft = nil; firstRunAnsweredWithRefusal = false; firstRunSavedChoices = [:] }
+    private func forgetFirstRunSave() {
+        firstRunSentDraft = nil; firstRunAnsweredWithRefusal = false; firstRunSavedChoices = [:]
+        firstRunToolsReopenedByOptIn.removeAll()
+    }
     public var canRequestPlugin: Bool { commands.isReady && pluginToken == nil }
     public func requestPluginInstall(_ tool: WirePluginTool) {
         guard canRequestPlugin, tool.isKnown else { return }
@@ -296,10 +301,12 @@ public struct FirstRunReading: Sendable, Equatable {
         let onByDefault = firstRunSentDraft?.onByDefault ?? []
         firstRunRefusals = (receipt.refused ?? []).map { FirstRunRefusal(tool: $0.tool, reason: $0.reason, onByDefault: onByDefault.contains($0.tool)) }
         firstRunSavedOthers = receipt.committed
+        if receipt.committed { firstRunToolsReopenedByOptIn.removeAll() }
         guard !firstRunRefusals.isEmpty else { return }
         firstRunRefusedTools.formUnion(firstRunRefusals.map(\.tool))
         keepFirstRunAnswers(saved: receipt.committed)
         for refusal in firstRunRefusals {
+            firstRunToolsReopenedByOptIn.remove(refusal.tool)
             firstRunToolChoices[refusal.tool] = nil
             firstRunOptInChoices = firstRunOptInChoices.filter { !$0.key.hasPrefix(refusal.tool + ".") }
             logSaveRefusal(DiagnosticsLog.safeID(refusal.reason) + " tool=" + DiagnosticsLog.safeID(refusal.tool))
@@ -785,6 +792,7 @@ public struct FirstRunReading: Sendable, Equatable {
     }
     public func chooseFirstRunTool(_ tool: String, chosen: Bool) {
         guard canMutate, firstRunTools.contains(where: { $0.tool == tool && $0.canRead }) else { return }
+        firstRunToolsReopenedByOptIn.remove(tool)
         firstRunRefusedTools.remove(tool); firstRunSavedChoices[tool] = nil
         firstRunToolChoices[tool] = chosen; changed()
     }
@@ -831,10 +839,16 @@ public struct FirstRunReading: Sendable, Equatable {
     }
     public func chooseFirstRunOptIn(_ scope: String, chosen: Bool) {
         guard canMutate, let entry = facts?.scopes.first(where: { $0.scope == scope }), firstRunOptIn(forTool: entry.tool) != nil else { return }
+        firstRunOptInChoices[scope] = chosen
         if chosen && firstRunRefusedTools.remove(entry.tool) != nil {
+            firstRunToolsReopenedByOptIn.insert(entry.tool)
             firstRunToolChoices[entry.tool] = true
+        } else if !chosen && firstRunToolsReopenedByOptIn.remove(entry.tool) != nil {
+            firstRunRefusedTools.insert(entry.tool)
+            firstRunToolChoices[entry.tool] = nil
+            firstRunOptInChoices[scope] = nil
         }
-        firstRunOptInChoices[scope] = chosen; changed()
+        changed()
     }
     /// D529: an OpenCode Go row that reads nothing for want of a key, while OpenCode's own store has one and that path was
     /// never decided, offers to read it. A refusal is remembered (never offered again); Settings › Data & Privacy withdraws.

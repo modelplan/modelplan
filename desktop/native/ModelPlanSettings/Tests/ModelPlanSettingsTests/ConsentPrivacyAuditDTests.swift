@@ -226,6 +226,42 @@ import ModelPlanWire
         XCTAssertEqual(retry.sent.deny, [])
     }
 
+    private func refusedZCode() async throws -> ScopeConsentController {
+        let engine = ScopeConsentTestClient(), controller = controller(engine)
+        let zai = "zai.account_usage.api_key", login = "zai.account_usage.saved_login", gemini = ScopeConsentFixtures.gemini
+        controller.receiveAcceptedFacts(try facts([(zai, "zai", .unset), (login, "zai", .unset), (gemini, "gemini", .unset)]))
+        let first = try await partlySavedDone(controller, engine, refused: ["zai"],
+            then: try facts([(zai, "zai", .unset), (login, "zai", .unset), (gemini, "gemini", .allowed)]))
+        XCTAssertFalse(first.finished)
+        XCTAssertTrue(controller.isFirstRunRefused("zai"))
+        return controller
+    }
+
+    func testUntickingOnlyZCodeSignInRestoresTheRefusedRow() async throws {
+        let controller = try await refusedZCode()
+        let login = "zai.account_usage.saved_login"
+        controller.chooseFirstRunOptIn(login, chosen: true)
+        XCTAssertTrue(controller.isFirstRunToolChosen("zai"))
+        XCTAssertFalse(controller.isFirstRunRefused("zai"))
+        controller.chooseFirstRunOptIn(login, chosen: false)
+        XCTAssertFalse(controller.isFirstRunOptInChosen(login))
+        XCTAssertTrue(controller.isFirstRunRefused("zai"))
+        XCTAssertFalse(controller.isFirstRunToolChosen("zai"))
+        XCTAssertEqual(controller.firstRunToolStatus("zai"), .notSaved)
+        XCTAssertNil(controller.firstRunChoiceIntent())
+    }
+
+    func testTickingZCodeItselfKeepsTheRowChosenWhenSignInIsUnticked() async throws {
+        let controller = try await refusedZCode()
+        let login = "zai.account_usage.saved_login"
+        controller.chooseFirstRunOptIn(login, chosen: true)
+        controller.chooseFirstRunTool("zai", chosen: true)
+        controller.chooseFirstRunOptIn(login, chosen: false)
+        XCTAssertFalse(controller.isFirstRunRefused("zai"))
+        XCTAssertTrue(controller.isFirstRunToolChosen("zai"))
+        XCTAssertEqual(controller.firstRunChoiceIntent()?.allowIDs, ["zai.account_usage.api_key"])
+    }
+
     /// Issue #2984: ZCode's sign-in was saved with the tool, and the page stays open for Cursor. Unticking ZCode withdraws
     /// the sign-in too, and only ZCode: the row says "Not read", so nothing of it may stay allowed.
     func testUntickingAJustSavedToolWithdrawsItsSavedLogin() async throws {
