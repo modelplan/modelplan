@@ -238,9 +238,14 @@ def names_tile(name, label):
 
 
 def tile_reading(node):
-    """The number a tile reports. A tile that says a whole sentence has no value of its own (#3138); its help keeps the
-    window, the percentage and the state ("5h · 0% · Used up · back in 23m"). An unreadable tile has it in neither."""
-    return str(node.get("value") or node.get("help") or "")
+    """The number a tile reports: its value, or the sentence that it says instead (#3138): "Codex, weekly quota 41% left,
+    resets in 2d 18h". An unreadable tile has the number in neither."""
+    return str(node.get("value") or node.get("label") or "")
+
+
+def reading_percents(reading):
+    """The percentages of a tile_reading. The English sentence of an empty window has none and says "used up"."""
+    return re.findall(r"\d+%", reading) or (["0%"] if "used up" in reading else [])
 
 
 # What the Deck prints on its model keys and beside the knob (effortMark in the cockpit's dot.ts).
@@ -1421,7 +1426,7 @@ def readable_tiles(host, walkthrough, seconds=45):
     deadline = host.now() + seconds
     while True:
         readings = sorted(tile_reading(n) for n in resolve_all(walkthrough.tree(), "ax^:dock.subscription."))
-        shown = [percent for reading in readings for percent in re.findall(r"\d+%", reading)]
+        shown = [percent for reading in readings for percent in reading_percents(reading)]
         missing = []
         for percent in expected:
             if percent in shown:
