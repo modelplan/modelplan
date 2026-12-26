@@ -17,6 +17,7 @@ import { compileRunProblem, GATES_APP_BOT } from "../pr-review/sol.mjs";
 import { spawnSync } from "node:child_process";
 import { FALLBACK_LEGS } from "../train/fallback.mjs";
 import { SHARED_MAC_LEGS } from "../train/shared-mac.mjs";
+import { PUSH_SKIP } from "../merge-gates/hosted.mjs";
 import { WEBKIT_SHARDS } from "../merge-gates/queue-mac.mjs";
 
 // #3368: a test that reads product files. These run also when a pull request leaves the rest of this file out.
@@ -1415,7 +1416,7 @@ test("2422: PR-triggered workflows can cancel superseded work, except queued rep
       // #2740: the evidence lookup is read-only and answers pull_request alone; without its answer every step runs.
       assert.deepEqual(doc.permissions, { contents: "read", "pull-requests": "read", issues: "read", actions: "read" });
       const { checks } = doc.jobs, proof = checks.steps.filter((step) => step.id === "proof");
-      assert.deepEqual([checks.permissions, checks.if, proof.length], [undefined, undefined, 1]);
+      assert.deepEqual([checks.permissions, checks.if, proof.length], [undefined, "${{ " + PUSH_SKIP + " }}", 1]);
       assert.equal(proof[0].if, "${{ github.event_name == 'pull_request' }}");
       assert.deepEqual(proof[0].env, { GITHUB_TOKEN: "${{ github.token }}" });
       assert.equal(checks.steps[1], proof[0], "it runs before repository code");
