@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
 import * as Q from "../merge-gates/queue-mac.mjs";
+import { PUSH_SKIP } from "../merge-gates/hosted.mjs";
 import { workflowProblems } from "../workflow-policy.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
@@ -371,7 +372,11 @@ test("TRAIN_REQUIRED covers every required merge-group job with its scope gate",
       if (wf === Q.TRAIN_REQUIRED[0].workflow && R.QUEUE_WORKFLOWS.includes(`.github/workflows/${key}.yml`)) continue;
       if (key === "queue-reuse") { assert.ok(!ifOf(lines).includes("merge_group"), "the draft proof never starts in a group"); continue; }
       if (key === Q.SHARED_SCOPE_JOB) { assert.equal(ifOf(lines), "    if: ${{ github.event_name == 'merge_group' }}"); continue; }
-      const cond = ifOf(lines);
+      // The exact push guard is true on every merge group, regardless of the train switch or caller.
+      const guard = ifOf(lines);
+      const repoPushGuard = wf === REPO_CHECKS && key === "checks" &&
+        guard === "    if: ${{ " + PUSH_SKIP + " }}" && PUSH_SKIP.startsWith("(github.event_name != 'push' || ");
+      const cond = repoPushGuard ? "" : guard;
       // WP3.1: a job gated only by its scope output runs on every event, so a merge group starts it too.
       const inGroup = !cond || cond === "    if: ${{ !inputs.queue_run }}" || groupOnly.test(cond) || /needs\.[a-z-]+\.outputs\.[a-z_]+ == 'true'/.test(cond) && !/github\.event_name == '(workflow_dispatch|pull_request|schedule)'/.test(cond) || /github\.event_name != 'pull_request'/.test(cond) && !/github\.event_name == '(workflow_dispatch|pull_request|schedule)'/.test(cond);
       if (train.has(key) || !inGroup) { assert.ok(!required.has(key), `${wf} ${key}: listed but not a required group job`); continue; }
