@@ -393,24 +393,25 @@ func keepPlaces(in Input, before Established, row Row) (out []Account, kept bool
 	unnamed := len(absent) == 0 // the reading before proved no account
 	refused := []Account{}      // failed reads that name no account and need the user
 	if len(row.Accounts) == 0 && needsUser(row.Reason.Code) {
-		refused = append(refused, placeholder(in, row.ID, nil, row.Reason.Code, before.ReadAt[""], nil))
+		refused = append(refused, placeholder(in, row.ID, nil, Failure{Code: row.Reason.Code, At: in.Now}, before.ReadAt[""], nil))
 	}
 	for _, a := range row.Accounts {
 		known := a.SubscriptionRef != nil && slices.Contains(absent, *a.SubscriptionRef)
 		if known {
 			absent = slices.DeleteFunc(absent, func(ref string) bool { return ref == *a.SubscriptionRef })
 		}
-		code := row.Reason.Code
+		// A failed read keeps its own time: a new one here would tell the app that another read was tried.
+		failed := Failure{Code: row.Reason.Code, At: in.Now}
 		if a.LastFailure != nil {
-			code = a.LastFailure.Code
+			failed = *a.LastFailure
 		}
 		switch {
-		case a.ValueState != ValueStateNone || !needsUser(code) || a.SubscriptionRef != nil && !known:
+		case a.ValueState != ValueStateNone || !needsUser(failed.Code) || a.SubscriptionRef != nil && !known:
 			out = append(out, a)
 		case known:
-			out, kept = append(out, placeholder(in, row.ID, a.SubscriptionRef, code, before.ReadAt[*a.SubscriptionRef], a.ObservedAt)), true
+			out, kept = append(out, placeholder(in, row.ID, a.SubscriptionRef, failed, before.ReadAt[*a.SubscriptionRef], a.ObservedAt)), true
 		default:
-			a.LastFailure = &Failure{Code: code, At: in.Now}
+			a.LastFailure = &failed
 			refused = append(refused, a)
 		}
 	}
@@ -418,12 +419,12 @@ func keepPlaces(in Input, before Established, row Row) (out []Account, kept bool
 	case len(refused) == 0:
 		return out, kept
 	case unnamed:
-		return append(out, placeholder(in, row.ID, nil, refused[0].LastFailure.Code, before.ReadAt[""], refused[0].ObservedAt)), true
+		return append(out, placeholder(in, row.ID, nil, *refused[0].LastFailure, before.ReadAt[""], refused[0].ObservedAt)), true
 	case len(absent) == 0: // every subscription that was read before is here, so these were never read
 		return append(out, refused...), kept
 	}
 	for i := range absent {
-		out = append(out, placeholder(in, row.ID, &absent[i], refused[0].LastFailure.Code, before.ReadAt[absent[i]], nil))
+		out = append(out, placeholder(in, row.ID, &absent[i], *refused[0].LastFailure, before.ReadAt[absent[i]], nil))
 	}
 	return out, true
 }
@@ -436,13 +437,13 @@ func needsUser(code Code) bool { return Describe(code).Class == ClassUserMustAct
 // carries the cause. Clients know it by its unknown route without a value and the failed verdict, which no other account
 // without a value has.
 // readAt and seen are the recorded and the reader's own time of the last good reading; the later one says how old it is.
-func placeholder(in Input, tool string, ref *string, code Code, readAt time.Time, seen *time.Time) Account {
+func placeholder(in Input, tool string, ref *string, failed Failure, readAt time.Time, seen *time.Time) Account {
 	last := observed(seen, in.Now)
 	if at := observed(knownTime(&readAt), in.Now); at != nil && !readAt.IsZero() && (last == nil || at.After(*last)) {
 		last = at
 	}
 	return Account{ObservedAt: last, Route: RouteUnknown, Plan: planValue(tool, "", ""), ValueState: ValueStateNone, Windows: []Window{}, SubscriptionRef: ref,
-		LastFailure: &Failure{Code: code, At: in.Now}, keepsPlace: true}
+		LastFailure: &failed, keepsPlace: true}
 }
 
 // unreadable: the row holds no value. G3-38 (D76): a subscription with no reading has no ring from

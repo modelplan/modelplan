@@ -178,18 +178,6 @@ import XCTest
     /// #3496: the menu's answer to Refresh ends with the next reading, also when a sign-in or a permission brings that
     /// reading before the time it named. The answer of one tool waits for a reading of that tool.
     func testANewerReadingTakesTheMenusAnswerAwayBeforeItsTime() throws {
-        func rows(_ observedAt: String) throws -> WireRowsSnapshot {
-            var url = URL(fileURLWithPath: #filePath)
-            for _ in 0..<6 { url.deleteLastPathComponent() }
-            let file = url.appendingPathComponent("schema/app-cli/captures/WireRowsSnapshot.json")
-            var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-            var projection = try XCTUnwrap(json["projection"] as? [String: Any])
-            var row = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
-            var account = try XCTUnwrap((row["accounts"] as? [[String: Any]])?.first)
-            account["observedAt"] = observedAt
-            row["accounts"] = [account]; projection["rows"] = [row]; json["projection"] = projection
-            return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: json))
-        }
         let controller = makeController()
         let now = Date(timeIntervalSince1970: 1_000)
         controller.clock = { now }
@@ -201,5 +189,44 @@ import XCTest
         controller.receiveAcceptedRows(try rows("2026-10-29T12:01:00Z"))
         XCTAssertNil(controller.retryNotice(tool: ScopeConsentController.everyTool), "a read has started since")
         XCTAssertEqual(controller.retryNotice(tool: "kiro"), waiting, "Kiro was not read")
+    }
+
+    /// So does the promised read when a sign-in or a permission brings it forward and it fails: the last reading keeps its
+    /// time and only the failure is new. A failure from before the answer, or of a tool it says nothing about, is no such read.
+    func testAFailedReadTakesTheAnswerThatPromisedItAwayBeforeItsTime() throws {
+        let utc = try XCTUnwrap(TimeZone(identifier: "UTC")), every = ScopeConsentController.everyTool
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-25T14:01:00Z"))
+        for (waiting, failedAt, ends) in [("codex", "2026-12-25T14:00:59Z", false), ("codex", "2026-12-25T14:02:00.5Z", true),
+                                          ("kiro", "2026-12-25T14:02:00.5Z", false)] {
+            let controller = makeController()
+            controller.clock = { now }
+            controller.receiveAcceptedRows(try rows("2026-12-25T13:00:00Z", failedAt: "2026-12-25T14:00:07Z"))
+            let scheduled = [try entry(waiting + ".runtime_usage", .cooldown)]
+            controller.setRetryNotice(RetryNotice.reply(scheduled, tool: nil, timeZone: utc), tool: every)
+            controller.setRetryNotice(RetryNotice.reply(scheduled, tool: waiting, timeZone: utc), tool: waiting)
+            controller.setRetryNotice(RetryNotice.unanswered, tool: "cursor")
+            for tool in [every, waiting] { XCTAssertNotNil(controller.retryNotice(tool: tool), "\(waiting) \(failedAt)") }
+            controller.receiveAcceptedRows(try rows("2026-12-25T13:00:00Z", failedAt: failedAt))
+            for tool in [every, waiting] { XCTAssertEqual(controller.retryNotice(tool: tool) == nil, ends, "\(tool): \(waiting) \(failedAt)") }
+            XCTAssertEqual(controller.retryNotice(tool: "cursor"), RetryNotice.unanswered)
+        }
+    }
+
+    private func rows(_ observedAt: String, failedAt: String? = nil) throws -> WireRowsSnapshot {
+        var url = URL(fileURLWithPath: #filePath)
+        for _ in 0..<6 { url.deleteLastPathComponent() }
+        let file = url.appendingPathComponent("schema/app-cli/captures/WireRowsSnapshot.json")
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        var projection = try XCTUnwrap(json["projection"] as? [String: Any])
+        var row = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
+        var account = try XCTUnwrap((row["accounts"] as? [[String: Any]])?.first)
+        account["observedAt"] = observedAt
+        if let failedAt {
+            var failure = try XCTUnwrap(account["lastFailure"] as? [String: Any])
+            failure["code"] = "timeout"; failure["at"] = failedAt
+            account["lastFailure"] = failure
+        }
+        row["accounts"] = [account]; projection["rows"] = [row]; json["projection"] = projection
+        return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: json))
     }
 }

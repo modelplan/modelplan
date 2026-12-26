@@ -127,6 +127,8 @@ public struct FirstRunReading: Sendable, Equatable {
     private var retryNotices: [String: RetryNotice] = [:] {
         didSet { if retryNotices != oldValue { onRetryNoticesChanged?() } }
     }
+    /// When each answer was given.
+    private var retryNoticesGiven: [String: Date] = [:]
     /// #3313: the widget card and the menu show the same answers; the app redraws them when one comes or goes.
     public var onRetryNoticesChanged: (@MainActor () -> Void)?
     private var observers: [UUID: @MainActor () -> Void] = [:]
@@ -384,14 +386,24 @@ public struct FirstRunReading: Sendable, Equatable {
         let newest = value.projection.rows.flatMap(\.accounts).compactMap { $0.observedAt?.rawValue }.max() ?? ""
         let readSince = newest > newestReading
         newestReading = newest
-        retryNotices = retryNotices.filter { key, _ in
-            key == Self.everyTool ? !readSince : rowStates[key] != .fresh
+        // So does a read that was tried after the answer was given and failed: the promised one has been.
+        var failures: [(tool: String, at: Date)] = []
+        for row in value.projection.rows {
+            for account in row.accounts {
+                if let failure = account.lastFailure, let at = RetryNotice.date(failure.at) { failures.append((tool: row.id, at: at)) }
+            }
+        }
+        retryNotices = retryNotices.filter { key, notice in
+            guard key == Self.everyTool ? !readSince : rowStates[key] != .fresh else { return false }
+            guard notice.promisesRead, let given = retryNoticesGiven[key] else { return true }
+            return !failures.contains { $0.at > given && (key == Self.everyTool ? notice.promises($0.tool) : $0.tool == key) }
         }
         changed()
     }
     /// #3344: the answer to a press of "Retry" for this tool; nil takes the last one away.
     public func setRetryNotice(_ notice: RetryNotice?, tool: String) {
         guard retryNotices[tool] != notice else { return }
+        retryNoticesGiven[tool] = clock()
         retryNotices[tool] = notice; changed()
         guard let notice, let until = notice.until else { return }
         let wait = max(0, until.timeIntervalSince(clock()))

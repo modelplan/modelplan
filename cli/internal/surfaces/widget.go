@@ -349,9 +349,6 @@ func (b *builder) card(m member) *wire.SurfaceCard {
 			c.NextStep = wordf("重新登录 %s 后再读", "Sign in to %s again", text(strings.TrimSuffix(m.row.Name.ZH, " CLI"), strings.TrimSuffix(m.row.Name.EN, " CLI")))
 		case code == rows.CodeFileUnreadable:
 			c.NextStep = text("系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan", "System Settings › Privacy & Security › Full Disk Access › ModelPlan")
-		case code == rows.CodeFileLinked:
-			// A link is refused whatever access the app has, so the card says that and asks for no permission.
-			c.NextStep = rows.Describe(code).Text
 		case rows.Describe(code).State == rows.StateNeedsKeychain:
 			c.NextStep = text("在订阅管理中查看该工具的钥匙串访问权限", "Review this tool’s Keychain access in Subscriptions.")
 		case last.Class == rows.ClassUserMustAct && last.NextStep != nil:

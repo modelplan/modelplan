@@ -17,6 +17,8 @@ public struct RetryNotice: Equatable, Sendable {
         self.text = text; self.short = short; self.until = until; self.promisesRead = promisesRead; self.waits = waits
     }
 
+    /// The answer promised a next read of this tool.
+    func promises(_ tool: String) -> Bool { waits[tool] != nil }
     /// In the answer for every tool: the next read of this one.
     public func next(of tool: String, timeZone: TimeZone = .current) -> SettingsText? {
         waits[tool].map { Self.waiting(until: $0, timeZone: timeZone).short }
@@ -77,7 +79,7 @@ public struct RetryNotice: Equatable, Sendable {
         clock.locale = Locale(identifier: "en_US_POSIX"); clock.timeZone = timeZone; clock.dateFormat = "HH:mm"
         return clock.string(from: Date(timeIntervalSince1970: (date.timeIntervalSince1970 / 60).rounded(.up) * 60))
     }
-    private static func date(_ stamp: WireTimestamp) -> Date? {
+    static func date(_ stamp: WireTimestamp) -> Date? {
         let fractional = ISO8601DateFormatter(); fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return fractional.date(from: stamp.rawValue) ?? ISO8601DateFormatter().date(from: stamp.rawValue)
     }
