@@ -65,9 +65,21 @@ transcript without that line, the environment of the status line or hook that re
 app the verdict the status line recorded for the session from that same environment (a recorded sighting
 without a verdict proves nothing). A recorded verdict elsewhere stands for all of them, also after the
 session was resumed on Claude's own endpoint. When none of them says, the session stays
-unassigned: a model's name is no evidence. A session filed by an earlier version is
-corrected when its transcript is next read, if that transcript names the endpoint; the others stay as they
-were filed.
+unassigned: a model's name is no evidence.
+
+The status-line snapshot keeps the eight most recently seen sessions from the last 24 hours.
+With more than eight open sessions, the oldest verdicts can drop out before the app reads the
+transcripts. If the app then reads a turn without any endpoint evidence, the session stays
+unassigned even if the status line later records a verdict for it again.
+
+For a session filed by an earlier version, the first reread checks up to 8 MiB of transcript
+before the saved cursor. It removes the account assignment only if a turn there names another
+endpoint. A status-line verdict alone cannot correct those earlier turns. Without a recorded
+route, the old assignment can still include custom-endpoint usage.
+
+When a turn today runs elsewhere or its endpoint is unknown, the account's Today figure counts
+only sessions filed under that account. This also applies when the session was already
+unassigned because it spanned two accounts.
 
 A Claude Code fork (`--resume --fork-session`) copies the responses of the session it continues, with
 their times. When accounting read the fork and never the older log, the older session's timing usage

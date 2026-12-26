@@ -355,12 +355,13 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 		}
 		var r struct {
 			Turns []struct {
-				Number  int              `json:"turnNumber"`
-				At      string           `json:"endedAt"`
-				Total   *int64           `json:"totalTokens"`
-				Ticks   grokTicks        `json:"costUsdTicks"`
-				Primary string           `json:"primaryModelId"`
-				Models  map[string]usage `json:"modelUsage"`
+				Number     int              `json:"turnNumber"`
+				At         string           `json:"endedAt"`
+				Total      *int64           `json:"totalTokens"`
+				Ticks      grokTicks        `json:"costUsdTicks"`
+				Primary    string           `json:"primaryModelId"`
+				Incomplete bool             `json:"usageIsIncomplete"`
+				Models     map[string]usage `json:"modelUsage"`
 			} `json:"turns"`
 		}
 		if json.Unmarshal(b, &r) != nil || len(r.Turns) > 20000 {
@@ -390,7 +391,7 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 				sum += *u.Total
 			}
 			if turn.Total != nil && (!matched || sum != *turn.Total) {
-				model, incomplete := turn.Primary, false
+				model, incomplete := turn.Primary, turn.Incomplete
 				var only *usage
 				for id, u := range turn.Models {
 					if len(turn.Models) == 1 {
@@ -435,17 +436,21 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 				// (no model-level cost) and the turn cost is recorded once on a row with no tokens.
 				for id, u := range turn.Models {
 					m := historyDatum{ID: key + "/" + id, Model: historyGrokModel(id), At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Reasoning: u.Reasoning, Total: u.Total}}
-					if u.Incomplete {
+					if turn.Incomplete || u.Incomplete {
 						m.Unallocated = "provider_reports_incomplete_usage"
 					}
 					out = append(out, m)
 				}
-				out = append(out, historyDatum{ID: key + "/unknown", Model: historyGrokModel("unknown"), At: at, CostUSD: grokTicksUSD(turnTicks)})
+				cost := historyDatum{ID: key + "/unknown", Model: historyGrokModel("unknown"), At: at, CostUSD: grokTicksUSD(turnTicks)}
+				if turn.Incomplete {
+					cost.Unallocated = "provider_reports_incomplete_usage"
+				}
+				out = append(out, cost)
 				continue
 			}
 			for id, u := range turn.Models {
 				d := historyDatum{ID: key + "/" + id, Model: historyGrokModel(id), At: at, CostUSD: grokTicksUSD(ticks[id]), Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Reasoning: u.Reasoning, Total: u.Total}}
-				if u.Incomplete {
+				if turn.Incomplete || u.Incomplete {
 					d.Unallocated = "provider_reports_incomplete_usage"
 				}
 				out = append(out, d)

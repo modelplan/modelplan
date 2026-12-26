@@ -19,6 +19,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/publication"
+	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/store"
 	"github.com/modelplan/modelplan/cli/internal/testenv"
@@ -275,13 +276,59 @@ func readerJourneyCases(t *testing.T) []journeyCase {
 	return cases
 }
 
+func (tc journeyCase) firstReading(account rows.Account) bool {
+	// A view can pick up a successful read newer than its clock. Wait for the time
+	// that the next step must preserve if its refresh fails.
+	if account.ValueState != rows.ValueStateCurrent || account.ObservedAt == nil {
+		return false
+	}
+	// Only a window with its reset counts.
+	account.Windows = slices.DeleteFunc(slices.Clone(account.Windows), func(w rows.Window) bool { return w.ResetsAt == nil })
+	return tc.shownBy(account)
+}
+
+func TestD726_FirstReadingWaitsForObservation(t *testing.T) {
+	// A view starts before the refresh but reads the cache after the successful write.
+	// The next view reads the same quota with a clock that has caught up.
+	observed := time.Date(2026, 12, 26, 3, 9, 0, 0, time.UTC)
+	reset := observed.Add(6 * time.Hour)
+	remaining := 65.0
+	tc := journeyCase{Reader: "antigravity", journeyQuota: journeyQuota{RemainingPercent: &remaining}}
+	report := quota.Report{Accounts: []quota.Account{{
+		Source: "native:" + tc.Reader, Via: "native", ObservedAt: observed,
+		Windows: []quota.Window{{Kind: "weekly", RemainingPercent: &remaining, ResetsAt: &reset, ObservedAt: observed}},
+	}}}
+	project := func(now time.Time) rows.Account {
+		in := rows.Input{Now: now,
+			Catalogue: []rows.CatalogueEntry{{ToolID: tc.Reader, Detected: true, ReaderExists: true}},
+			Consents:  []rows.ConsentRecord{{ToolID: tc.Reader, State: rows.ConsentAllowed}},
+		}
+		quota.AppendReportRows(&in, report, false)
+		account := journeyReading(t, rows.Build(in).Rows, tc.Reader)
+		if account == nil || !tc.shownBy(*account) || account.Windows[0].ResetsAt == nil {
+			t.Fatalf("expected the quota and reset in both views: %+v", account)
+		}
+		return *account
+	}
+	early := project(observed.Add(-time.Millisecond))
+	if early.ValueState != rows.ValueStateRetained || early.ObservedAt != nil || early.LastFailure != nil {
+		t.Fatalf("expected a retained reading without a time or failure: %+v", early)
+	}
+	if tc.firstReading(early) {
+		t.Fatal("accepted the retained quota as the first reading before its observation time")
+	}
+	if current := project(observed); !tc.firstReading(current) {
+		t.Fatalf("rejected the current reading: %+v", current)
+	}
+}
+
 func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 	journeyCases := readerJourneyCases(t)
 	if testing.Short() {
 		t.Skip("requires building the fixture-enabled app server")
 	}
 	binary := filepath.Join(t.TempDir(), "modelplan")
-	if output, err := exec.Command("go", "build", "-tags", "modelplan_reader_journey", "-o", binary, ".").CombinedOutput(); err != nil {
+	if output, err := exec.Command("go", "build", "-buildvcs=false", "-tags", "modelplan_reader_journey", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build journey app server: %v\n%s", err, output)
 	}
 	for _, tc := range journeyCases {
@@ -391,9 +438,7 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 						continue
 					}
 					for _, account := range row.Accounts {
-						// Only a window with its reset counts.
-						account.Windows = slices.DeleteFunc(slices.Clone(account.Windows), func(w rows.Window) bool { return w.ResetsAt == nil })
-						if tc.shownBy(account) {
+						if tc.firstReading(account) {
 							found = true
 						}
 					}
@@ -403,7 +448,7 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 				}
 			}
 			if !found {
-				t.Fatalf("%s: no published quota and reset. Request: %s. Rows: %+v", tc.Fixture, refresh, lastRows)
+				t.Fatalf("%s: no current reading with an observation time, quota and reset. Request: %s. Rows: %+v", tc.Fixture, refresh, lastRows)
 			}
 			// The native journey uses this same log to detect requests after revocation.
 			if !tc.Local {

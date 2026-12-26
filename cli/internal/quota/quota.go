@@ -376,6 +376,7 @@ func (a *Account) InPool(w *Window) bool {
 }
 
 type SourceStatus struct {
+	kiroExit  *rows.KiroExit
 	ErrorCode string `json:"errorCode,omitempty"`
 	Beta      bool   `json:"beta,omitempty"`
 	Source    string `json:"source"`

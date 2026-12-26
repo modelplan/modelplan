@@ -14,10 +14,10 @@ import (
 // Kiro journey: an invented `kiro-cli` program answers the ACP calls. The program and every answer are
 // invented. Consent, pacing, storage, parsing and projection are the production reader's.
 //
-// An answer names no account, so the journey has no second sign-in.
+// The usage reply names no account. The journey checks that credits return after signing in again.
 
 // kiroJourneyShares is the share of the plan's credits left in each answer that carries usage.
-var kiroJourneyShares = map[string]int{"": 70, "recovered": 55}
+var kiroJourneyShares = map[string]int{"": 70, "recovered": 55, "signed-in-again": 43}
 
 func init() {
 	if os.Getenv("MODELPLAN_TEST_READER_JOURNEY") != "kiro-acp" {

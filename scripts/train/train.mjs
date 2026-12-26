@@ -422,7 +422,7 @@ export const ownerGuiHint = (sha) => "Owner hardware evidence comes from a main 
   + " is the head of main, run: gh workflow run train.yml --ref main -f owner_gui=true -f expected_sha=" + sha;
 // What `verify` prints and adds to the job summary when owner evidence is owed.
 export function owedText({ ok, owed }, { allowOwed = false, sha }) {
-  const head = ok ? "Owner hardware evidence owed, not passed for this private owner build:" : allowOwed ? "Owner hardware evidence owed:" : "A public release needs this owner hardware evidence, which no owner run has passed:";
+  const head = ok ? "Owner hardware evidence owed, not passed for this private owner build or CLI release:" : allowOwed ? "Owner hardware evidence owed:" : "A public release needs this owner hardware evidence, which no owner run has passed:";
   return head + "\n" + owed.map((item) => "- " + (item.includes(OWNER_FAILED) ? "" : "NOT RUN ") + item).join("\n") + (allowOwed ? "" : "\n" + ownerGuiHint(sha));
 }
 // What the check run adds to the verdict: failed report measurements.
@@ -575,7 +575,7 @@ export function walkthroughProblems(walk, jobs) {
   });
 }
 
-// allowOwed (#3053): a private owner build may go out while owner evidence is owed, and names it. A public release never sets it.
+// allowOwed (#3053): a private owner build may go out while owner evidence is owed, and names it; so may a CLI release (#3440). A public app release never sets it.
 export async function verify({ gh, git, sha, allowOwed = false }) {
   if (!SHA_RE.test(sha ?? "")) throw new Error("--sha must be a full commit sha");
   const e = await evaluateSha({ gh, git, sha, run: latestPerSha(await runsAt(gh, sha)).get(sha) ?? null });
