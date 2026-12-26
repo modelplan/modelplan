@@ -3,8 +3,8 @@ import AppKit
 import ModelPlanTEShell
 
 /// #2083 (experimental, off by default): the lamp over the native Deck goes with its window. It has no observer and no
-/// timer of its own: it is asked by the window's own moves, the release watch of a system drag, a layout and a change of
-/// the settings. The mount draws nothing for a lamp that did not move (`TEDeckLightFollower`).
+/// timer of its own: it is asked by the window's own moves, the release watch of a system drag, the end of a window
+/// motion, a layout and a change of the settings. The mount draws nothing for a lamp that did not move (`TEDeckLightFollower`).
 @MainActor extension CockpitWindowController {
   func moveDeckLight(_ motion: TEDeckLight.Motion? = nil) {
     guard let deck, let window, closeTask == nil, !ending else { return }

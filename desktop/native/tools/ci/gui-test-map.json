@@ -490,6 +490,7 @@
           "CommunityCockpitEntryTests",
           "CommunityDockSnapshotTests",
           "CommunityPlacementSaveTests",
+          "DeckLightDragTests",
           "DockBehaviourTests",
           "DockContentProviderTests",
           "DockWidgetStripJourneyTests",

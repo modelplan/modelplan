@@ -184,7 +184,8 @@ public final class TEShellView: MTKView, MTKViewDelegate {
     RunLoop.main.add(timer, forMode: .common)
   }
 
-  private func tickLight() {
+  /// One tick of the timer; a test calls it without a run loop.
+  func tickLight() {
     if light.tick(at: ProcessInfo.processInfo.systemUptime) { requestLightDraw() }
     if !light.isSettling { lightTimer?.invalidate(); lightTimer = nil }
   }

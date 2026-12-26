@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanSettings
 import ModelPlanShellInterface
 import XCTest
 @testable import ModelPlanAppIntegration
@@ -150,6 +151,62 @@ import XCTest
         try deck.send(.leftMouseUp)
         XCTAssertEqual(deck.window.frame.origin, start)
         XCTAssertEqual(deck.metal.light.target, before)
+    }
+
+    /// The app moves the window itself (a flight, a landing). The last step can be shorter than the two units a draw needs,
+    /// and no move of the window follows it, so the end of the motion settles the lamp: one draw, at the exact place.
+    func testTheEndOfAWindowAnimationSettlesTheLampOnce() throws {
+        for cut in [false, true] {
+            let start = CGPoint(x: a.frame.minX + 300, y: 100), deck = try open(at: start)
+            let window = deck.window, last = CGPoint(x: start.x + 3, y: start.y)
+            let opened = deck.metal.lightDrawRequests
+            deck.page.runMotion(0.02, step: { if cut || $0 >= 1 { window.setFrameOrigin(last) } }, done: {})
+            if cut {
+                deck.page.finishEntrance()
+            } else {
+                Thread.sleep(forTimeInterval: 0.04)
+                deck.page.rackTick()
+            }
+            XCTAssertFalse(deck.page.animation.isMoving, "fixture: the motion is over")
+            let place = try lamp(window.frame, on: a)
+            XCTAssertEqual(window.frame.origin, last, "fixture")
+            XCTAssertNotEqual(deck.metal.light.drawn, place, "fixture: the last step was too short for a draw")
+            XCTAssertEqual(deck.metal.lightDrawRequests, opened, "fixture")
+            XCTAssertTrue(deck.metal.isLightTickingForTests, "the end of the motion settles the lamp")
+            Thread.sleep(forTimeInterval: 0.04)
+            deck.metal.tickLight()
+            XCTAssertEqual(deck.metal.light.drawn, place, "the exact place")
+            XCTAssertEqual(deck.metal.lightDrawRequests, opened + 1, "one draw")
+            deck.page.rackTick()
+            XCTAssertFalse(deck.metal.isLightTickingForTests, "and nothing after it")
+            XCTAssertEqual(deck.metal.lightDrawRequests, opened + 1)
+        }
+    }
+
+    /// The app's own "Reduce motion" choice, from the saved preference to the lamp: on rests it whatever macOS says, off
+    /// lets it follow whatever macOS says, and the system choice goes with macOS.
+    func testTheAppsOwnMotionChoiceReachesTheLamp() async throws {
+        let support = FileManager.default.temporaryDirectory.appendingPathComponent("deck-light-motion-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: support) }
+        let store = try SettingsStore(url: support.appendingPathComponent("preferences.json"))
+        let owner = CockpitConsoleOwner(bundle: support, settingsStore: store)
+        // The saved choices first: a wait turns the run loop, and an open synthetic page would be discarded.
+        var cases: [(name: String, reduced: Bool, rests: Bool)] = []
+        let choices: [(AccessibilityPreference, Bool, Bool)] = [(.on, false, true), (.off, true, false), (.system, true, true), (.system, false, false)]
+        for (choice, system, rests) in choices {
+            _ = try await store.update { $0.motion = choice }
+            var environment = SettingsEnvironment()
+            environment.reduceMotion = system
+            let settings = SettingsApplicationCoordinator(store: store, environment: environment) { _ in }
+            await settings.reload()
+            let applied = try XCTUnwrap(settings.latest)
+            cases.append(("\(choice), macOS \(system)", owner.cockpitAppearance(applied).reduceMotion, rests))
+        }
+        for (name, reduced, rests) in cases {
+            let deck = try open(at: CGPoint(x: a.frame.minX + 100, y: 100), reduceMotion: reduced)
+            XCTAssertEqual(deck.metal.light.target == .rest, rests, name)
+        }
     }
 
     /// The setting is asked at every change of the appearance, so its switch takes effect on an open Deck.
