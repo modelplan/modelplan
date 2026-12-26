@@ -131,6 +131,35 @@ class BundledHelperTests(unittest.TestCase):
     def check(self, **options):
         return module.assert_helper_matches(self.app, self.pin, **options)
 
+    def test_owner_helper_requires_full_source_exact_version_and_no_release_identity(self):
+        sha = 'c' * 40
+        version = '0.5.52+owner.' + sha[:12]
+        self.package('modelplan ' + version, release=False)
+        self.assertEqual(self.check(source_sha=sha), version)
+        for wrong in (sha[:12], sha[:12] + 'a' * 28, ''):
+            with self.assertRaisesRegex(ValueError, 'source SHA'):
+                self.check(source_sha=wrong)
+        with self.assertRaisesRegex(ValueError, 'release identity'):
+            self.check(source_sha=sha, require_release_identity=True)
+        for wrong in ('0.5.52', '0.5.52+perf.' + sha[:12], version + '0'):
+            self.package('modelplan ' + wrong, release=False)
+            with self.assertRaisesRegex(ValueError, 'bundled helper reports'):
+                self.check(source_sha=sha)
+        self.package('modelplan ' + version)
+        with self.assertRaisesRegex(ValueError, 'release helper identity'):
+            self.check(source_sha=sha)
+
+    def test_owner_helper_must_match_both_hashes(self):
+        sha = 'c' * 40
+        self.package('modelplan 0.5.52+owner.' + sha[:12], release=False)
+        self.helper.write_bytes(self.helper.read_bytes() + b'\n')
+        with self.assertRaisesRegex(ValueError, 'recorded hash'):
+            self.check(source_sha=sha)
+        digest = hashlib.sha256(self.helper.read_bytes()).hexdigest()
+        (self.app / 'Contents/Resources/modelplan.sha256').write_text(digest + '\n')
+        with self.assertRaisesRegex(ValueError, 'metadata hash'):
+            self.check(source_sha=sha)
+
     def test_pinned_release_helper_passes_through_its_own_version_report(self):
         self.package()
         self.assertEqual(self.check(require_release_identity=True), '0.5.52')
@@ -331,6 +360,7 @@ class StaleEventBaseTests(SyntheticRepo, unittest.TestCase):
         script = self.repo / PATH.relative_to(ROOT)
         script.parent.mkdir(parents=True, exist_ok=True)
         script.write_bytes(PATH.read_bytes())
+        script.with_name('source_cli.py').write_bytes(PATH.with_name('source_cli.py').read_bytes())
         self.commit()
         self.event_base = self.git('rev-parse', 'HEAD').strip()
         self.git('branch', '-M', 'main')

@@ -169,7 +169,7 @@ test('a comparison with a provisional side never reads Close', async () => {
     const screen = { appearance: { locale }, text: key => key, chartModels: [selected, other] };
     return compareModels(screen, selected, other).match(/data-role="comparison-value">([^<]*)</)[1];
   };
-  for (const [locale, close] of [['en', 'Close'], ['zh-CN', '接近']]) {
+  for (const [locale, close] of [['en', 'Similar'], ['zh-CN', '接近']]) {
     const pair = () => { const models = fixture(2, 0); point(models[1], 10.5, 2); return models; };
     assert.equal(ability(...pair(), locale), close);
     const [selected, other] = pair();

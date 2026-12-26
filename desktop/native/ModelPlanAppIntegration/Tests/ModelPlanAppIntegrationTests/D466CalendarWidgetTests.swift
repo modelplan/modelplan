@@ -272,8 +272,8 @@ final class D466CalendarWidgetTests: XCTestCase {
         let zh = EngineResetEventWording(english: false, calendar: utc), en = EngineResetEventWording(english: true, calendar: utc)
         XCTAssertEqual(zh.title(event, now: now), "00:29 收到确认", "an absolute time, never \"09:11 前\"")
         XCTAssertEqual(en.title(event, now: now), "Confirmation received 00:29")
-        XCTAssertEqual(zh.bankedConfirmedDetail(event, now: now), "今天 00:29 发放，你多了 1 次重置，已在储备里")
-        XCTAssertEqual(en.bankedConfirmedDetail(event, now: now), "Issued today 00:29: +1 reset, now in Reserve")
+        XCTAssertEqual(zh.bankedConfirmedDetail(event, now: now), "今天 00:29 发放，可用重置次数 +1")
+        XCTAssertEqual(en.bankedConfirmedDetail(event, now: now), "Issued today 00:29: +1 spare reset")
         XCTAssertFalse(event.restartedReading(in: try restartedAccount(after: event), at: now), "a banked reset is never a window reset")
     }
 

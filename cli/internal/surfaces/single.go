@@ -303,11 +303,11 @@ func (b *builder) threeLanes(list []member) ([]wire.SurfaceStripLane, *rows.Text
 	switch {
 	case more > 0:
 		n, days := same(strconv.Itoa(more)), same(strconv.Itoa(int(b.reach()/(24*time.Hour))))
-		line = wordf("还有 %s 个这 %s 天里有变化，看上面的行", "%s more change in these %s days, see the rows", n, days)
+		line = wordf("另有 %s 个在这 %s 天内有变化，见上方各行", "%s more change in these %s days, see the rows", n, days)
 	case good == len(rest):
-		line = wordf("其余 %s 个都够用到恢复", "The other %s last to their reset", all)
+		line = wordf("其余 %s 个都够用到下次重置", "The other %s last to their reset", all)
 	case good > 0:
-		line = wordf("其余 %s 个里，%s 个够用到恢复", "%[2]s of the other %[1]s last to their reset", all, some)
+		line = wordf("其余 %s 个里，%s 个够用到下次重置", "%[2]s of the other %[1]s last to their reset", all, some)
 	default:
 		line = wordf("其余 %s 个没有已知的提前用完", "No early run-out known for the other %s", all)
 	}

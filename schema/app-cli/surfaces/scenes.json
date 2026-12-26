@@ -5712,8 +5712,8 @@
             "zh": "正在读取额度…"
           },
           "note": {
-            "en": "Retries on its own if the reader restarts",
-            "zh": "读取服务重启时会自动重试"
+            "en": "ModelPlan retries on its own",
+            "zh": "ModelPlan 会自动重试"
           },
           "rows": [],
           "restRows": [],
@@ -13188,6 +13188,10 @@
               "mark": "inverted",
               "emphasis": "value",
               "tile": "rest",
+              "spokenPlain": {
+                "en": "2 more, some run out early, opens the Deck",
+                "zh": "其余 2 个，有的会提前用完，打开完整面板看它们"
+              },
               "peak": false,
               "spoken": {
                 "en": "2 more, Cursor has the least left: 18%, some run out early, opens the Deck",
@@ -22876,7 +22880,7 @@
           },
           "sentence": {
             "en": "All last to their reset",
-            "zh": "都够用到恢复"
+            "zh": "都够用到下次重置"
           },
           "note": {
             "en": "(at current pace)",
@@ -24972,7 +24976,7 @@
           },
           "sentence": {
             "en": "All last to their reset",
-            "zh": "都够用到恢复"
+            "zh": "都够用到下次重置"
           },
           "note": {
             "en": "(at current pace)",
@@ -25738,7 +25742,7 @@
           ],
           "lanesRest": {
             "en": "The other 3 last to their reset",
-            "zh": "其余 3 个都够用到恢复"
+            "zh": "其余 3 个都够用到下次重置"
           }
         },
         "widget": {
@@ -28405,7 +28409,7 @@
           ],
           "lanesRest": {
             "en": "2 of the other 3 last to their reset",
-            "zh": "其余 3 个里，2 个够用到恢复"
+            "zh": "其余 3 个里，2 个够用到下次重置"
           }
         },
         "widget": {
@@ -31104,7 +31108,7 @@
           ],
           "lanesRest": {
             "en": "2 of the other 3 last to their reset",
-            "zh": "其余 3 个里，2 个够用到恢复"
+            "zh": "其余 3 个里，2 个够用到下次重置"
           }
         },
         "widget": {
@@ -33687,7 +33691,7 @@
           },
           "sentence": {
             "en": "Lasts to the reset",
-            "zh": "够用到恢复"
+            "zh": "够用到下次重置"
           },
           "note": {
             "en": "(at current pace)",
@@ -35334,7 +35338,7 @@
           },
           "sentence": {
             "en": "Lasts to the reset",
-            "zh": "够用到恢复"
+            "zh": "够用到下次重置"
           },
           "note": {
             "en": "(at current pace)",
@@ -36105,7 +36109,7 @@
           },
           "sentence": {
             "en": "Lasts to the reset",
-            "zh": "够用到恢复"
+            "zh": "够用到下次重置"
           },
           "note": {
             "en": "(at current pace)",
@@ -37592,7 +37596,7 @@
           },
           "sentence": {
             "en": "The 2 that can be read last",
-            "zh": "读得到的 2 个都够用到恢复"
+            "zh": "读得到的 2 个都够用到下次重置"
           },
           "note": {
             "en": "(at current pace)",
@@ -44791,7 +44795,7 @@
           },
           "sentence": {
             "en": "All last to their reset",
-            "zh": "都够用到恢复"
+            "zh": "都够用到下次重置"
           },
           "note": {
             "en": "(at current pace)",
@@ -46052,7 +46056,7 @@
           },
           "sentence": {
             "en": "All last to their reset",
-            "zh": "都够用到恢复"
+            "zh": "都够用到下次重置"
           },
           "note": {
             "en": "(at current pace)",
@@ -47269,7 +47273,7 @@
           },
           "sentence": {
             "en": "Lasts to the reset",
-            "zh": "够用到恢复"
+            "zh": "够用到下次重置"
           },
           "note": {
             "en": "(at current pace)",
@@ -49495,7 +49499,7 @@
           },
           "sentence": {
             "en": "Lasts to the reset",
-            "zh": "够用到恢复"
+            "zh": "够用到下次重置"
           },
           "note": {
             "en": "(at current pace)",
@@ -50453,7 +50457,7 @@
           },
           "sentence": {
             "en": "All last to their reset",
-            "zh": "都够用到恢复"
+            "zh": "都够用到下次重置"
           },
           "note": {
             "en": "(at current pace)",
@@ -51233,7 +51237,7 @@
           },
           "sentence": {
             "en": "Lasts to the reset",
-            "zh": "够用到恢复"
+            "zh": "够用到下次重置"
           },
           "note": {
             "en": "(at current pace)",
@@ -52025,7 +52029,7 @@
           },
           "sentence": {
             "en": "Lasts to the reset",
-            "zh": "够用到恢复"
+            "zh": "够用到下次重置"
           },
           "note": {
             "en": "(at current pace)",
@@ -52817,7 +52821,7 @@
           },
           "sentence": {
             "en": "Lasts to the reset",
-            "zh": "够用到恢复"
+            "zh": "够用到下次重置"
           },
           "note": {
             "en": "(at current pace)",

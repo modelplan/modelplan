@@ -97,6 +97,14 @@ Which Codex reading is shown (G3-20 option B, G3-158): a live account reading (s
 
 The first terminal RPC/auth/protocol/transport failure stops the listed sequence. No request to renew a token, start inference or consume credits is allowed. Inner runtime retries, HTTP auth codes, redirect behavior and subsequent network calls remain outside this recorder’s proof.
 
+## Reference watch for #3120
+
+[CodexBar at 9ab19e72c](https://github.com/steipete/CodexBar/blob/9ab19e72c/docs/codex.md) documents the provisional changes to local history. The Pi cache revision and Claude transcript retries concern other readers.
+
+- [Root settings](https://github.com/steipete/CodexBar/commit/932a47eb7) already use structured TOML decoding in `cli/internal/quota/codex_oauth.go`. A profile cannot override the root provider or base URL. `TestD232CodexCustomProviderIsItsOwnCause` covers the profile-only case.
+- [Compressed sessions](https://github.com/steipete/CodexBar/commit/0c772bb6a) already enter the history importer in `cli/internal/speed/import.go`. `TestImportReadsCodexZstdRollouts` covers both session folders. `TestImportCountsPlainZstdAndArchivedCopiesOnce` checks duplicate copies.
+- [Linked sessions](https://github.com/steipete/CodexBar/commit/0dce186dd) can point outside the admitted history root. The importer skips links. [Issue #3554](https://github.com/modelplan/modelplan/issues/3554) tracks the separate consent decision.
+
 ## Tests
 
 Existing test references are pinned to the reviewed implementation, not new executions or live-account evidence from this docs task.

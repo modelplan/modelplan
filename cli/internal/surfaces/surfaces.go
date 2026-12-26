@@ -564,10 +564,8 @@ func (b *builder) glanceRest(list []member) wire.SurfaceRow {
 		Spoken: wordf("另外 %s 个：%s，按回车打开完整面板", "%s more: %s, Return opens the Deck", count, joinTexts(said, "、", ", "))}
 }
 
-func restSpoken(list []member) rows.Text {
-	lowest, risk := behind(list)
-	count := same(strconv.Itoa(len(list)))
-	out := wordf("其余 %s 个", "%s more", count)
+func restSpoken(count int, lowest *member, risk bool) rows.Text {
+	out := wordf("其余 %s 个", "%s more", same(strconv.Itoa(count)))
 	if lowest != nil {
 		value, unit := lowestText(lowest)
 		if lowest.displayUsedUp() {
@@ -779,7 +777,7 @@ var (
 	// paceLead opens a run-out sentence with what it assumes (#3192); a client drops it first too.
 	paceLead    = text("按当前速度，", "At this pace, ")
 	readingLine = text("正在读取额度…", "Reading quotas…")
-	readingNote = text("读取服务重启时会自动重试", "Retries on its own if the reader restarts")
+	readingNote = text("ModelPlan 会自动重试", "ModelPlan retries on its own")
 )
 
 // returns says when a used-up subscription is back.
@@ -839,11 +837,11 @@ func (b *builder) calm(list []member) (sentence, note rows.Text) {
 		return text("现在还看不出会不会提前用完", "Too early to tell if it lasts"), rows.Text{}
 	case len(current) < len(plans):
 		count := same(strconv.Itoa(len(current)))
-		return wordf("读得到的 %s 个都够用到恢复", "The %s that can be read last", count), paceBasis
+		return wordf("读得到的 %s 个都够用到下次重置", "The %s that can be read last", count), paceBasis
 	case len(plans) == 1:
-		return text("够用到恢复", "Lasts to the reset"), paceBasis
+		return text("够用到下次重置", "Lasts to the reset"), paceBasis
 	}
-	return text("都够用到恢复", "All last to their reset"), paceBasis
+	return text("都够用到下次重置", "All last to their reset"), paceBasis
 }
 
 // tucked is the strip the widget leaves at the edge, read as one line in the Glance's order: what its marks show (D26 14),

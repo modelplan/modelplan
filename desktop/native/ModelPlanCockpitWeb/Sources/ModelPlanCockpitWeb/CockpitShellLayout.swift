@@ -368,8 +368,8 @@ public struct CockpitShellLayout: Equatable, Sendable {
     /// P2-50: the display (its frame) the open being laid out was made on; the record of that display is read until the
     /// first layout of the open has been applied.
     public var openingDisplay: CGRect?
-    /// #2634: where the open TE Deck stands when something other than the user's drag put it there (Center, Move to
-    /// display, the detach key, a pull back into view). It lasts until the Deck closes, moves or is dragged; never a record.
+    /// #2634: where the open TE Deck stands: where a command put it (Center, Move to display, the detach key, a pull back
+    /// into view), else its record's place (#3156). It lasts until the Deck closes, moves or is dragged; never a record.
     /// Kept with its display and the frame that display had then, and translated as a record is.
     public var placed: Placed?
     public struct Placed: Equatable, Sendable {

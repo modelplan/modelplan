@@ -120,7 +120,7 @@ final class D166ResetCreditTests: XCTestCase {
         XCTAssertEqual(zh.detail(announced, rose: false, now: at("2026-11-13T08:00:00Z")), "今天 16:00 已到截止时间", "no countdown once the deadline has passed: the elapsed deadline instead (LIFECYCLE.md awaiting confirmation)")
         let confirmed = try decoded(liveShapedRows(["status": "confirmed", "kind": "direct_reset", "confirms": "banked-2120410480204525936-1-1", "schedule": NSNull(),
             "confirmedAt": "2026-11-12T10:20:00Z", "confirmedAtBasis": "observed", "expiresAt": "2026-11-13T10:20:00Z"]))
-        XCTAssertEqual(zh.detail(confirmed, rose: false, now: now), "本机每周额度尚未见重置")
+        XCTAssertEqual(zh.detail(confirmed, rose: false, now: now), "本机读到的每周额度还没重置")
         XCTAssertEqual(en.detail(confirmed, rose: false, now: now), "This Mac's weekly limit has not shown a reset yet")
         XCTAssertEqual(zh.detail(confirmed, rose: true, now: now), "本机已读到新的每周周期")
         let credit = try decoded(liveShapedRows(["status": "confirmed", "confirms": "banked-2120410480204525936-1-1", "schedule": NSNull(),
@@ -136,18 +136,18 @@ final class D166ResetCreditTests: XCTestCase {
         let now = at("2026-11-12T11:00:00Z")
         let direct = try decoded(liveShapedRows(["status": "confirmed", "kind": "direct_reset", "confirms": "banked-2120410480204525936-1-1", "schedule": NSNull(),
             "confirmedAt": "2026-11-12T10:20:00Z", "confirmedAtBasis": "observed", "expiresAt": "2026-11-13T10:20:00Z"]))
-        XCTAssertEqual(zh.detail(direct, reading: .notSeen, now: now), "本机每周额度尚未见重置")
+        XCTAssertEqual(zh.detail(direct, reading: .notSeen, now: now), "本机读到的每周额度还没重置")
         XCTAssertEqual(zh.detail(direct, reading: .observed, now: now), "本机已读到新的每周周期")
         XCTAssertEqual(zh.detail(direct, reading: .stale, now: now), "本机读数过期，变化待核对")
         XCTAssertEqual(en.detail(direct, reading: .stale, now: now), "This Mac's reading is out of date; the change is to be checked")
-        XCTAssertEqual(zh.detail(direct, reading: .unreadable, now: now), "本机读不到，账户变化待核对")
+        XCTAssertEqual(zh.detail(direct, reading: .unreadable, now: now), "本机读不到，账号变化待核对")
         XCTAssertEqual(en.detail(direct, reading: .unreadable, now: now), "This Mac cannot read the account; the change is to be checked")
         let credit = try decoded(liveShapedRows(["status": "confirmed", "confirms": "banked-2120410480204525936-1-1", "schedule": NSNull(),
             "confirmedAt": "2026-11-12T10:20:00Z", "confirmedAtBasis": "observed", "expiresAt": "2026-11-13T10:20:00Z"]))
         XCTAssertEqual(zh.detail(credit, reading: .notSeen, now: now), "官方已确认 · 本机尚未读到新增次数", "an unobserved banked reset never claims the +1")
         XCTAssertEqual(en.detail(credit, reading: .notSeen, now: now), "Confirmed publicly · this Mac has not read the new count yet", "#1586's approved credit-pending wording")
         XCTAssertEqual(zh.detail(credit, reading: .observed, now: now), zh.bankedConfirmedDetail(credit, now: now))
-        XCTAssertEqual(zh.detail(credit, reading: .unreadable, now: now), "本机读不到，账户变化待核对")
+        XCTAssertEqual(zh.detail(credit, reading: .unreadable, now: now), "本机读不到，账号变化待核对")
         let undated = try decoded(liveShapedRows(["schedule": NSNull()]))
         XCTAssertEqual(zh.title(undated, now: now), "时间待定")
         XCTAssertEqual(en.title(undated, now: now), "Time to be set")

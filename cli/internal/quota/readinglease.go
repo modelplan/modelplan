@@ -5,11 +5,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
+	"os/exec"
 	"reflect"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/readers"
+	"github.com/modelplan/modelplan/cli/internal/toolcli"
 )
 
 // readingLease is one read's claim on a provider's reader-attempt reservation. A read reserves the
@@ -195,4 +200,60 @@ func restoreUnsentCheckpoint(path string, limit int64, attempts *sync.Map, cache
 			attempts.CompareAndDelete(cache, at)
 		}
 	}
+}
+
+// A blocked runtime may never answer. Check the captured grant while it runs
+// so a withdrawal in another process also stops the group. Join the watcher
+// before reaping the launcher. Each dispatch checks again without waiting for
+// a tick, including a retry that would start a new process.
+func watchRuntime(ctx context.Context, stop func()) func() {
+	done, joined := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(joined)
+		ticker := time.NewTicker(100 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+				stop()
+				return
+			case <-ticker.C:
+				if readers.CheckLiveAdmission(ctx) != nil {
+					stop()
+					return
+				}
+			}
+		}
+	}()
+	return func() {
+		close(done)
+		<-joined
+	}
+}
+
+func startRuntime(ctx context.Context, cmd *exec.Cmd, in, out io.Closer) (func(), error) {
+	if err := toolcli.Start(cmd); err != nil {
+		_ = in.Close()
+		_ = out.Close()
+		return nil, err
+	}
+	markReadingDispatched(ctx)
+	return watchRuntime(ctx, func() {
+		toolcli.KillGroup(cmd)
+		_ = out.Close()
+	}), nil
+}
+
+type runtimeWriter struct {
+	ctx context.Context
+	in  io.Writer
+}
+
+func (w runtimeWriter) Write(p []byte) (int, error) {
+	if err := readers.CheckLiveAdmission(w.ctx); err != nil {
+		return 0, err
+	}
+	return w.in.Write(p)
 }
