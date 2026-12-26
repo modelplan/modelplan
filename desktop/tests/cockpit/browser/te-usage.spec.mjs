@@ -833,7 +833,7 @@ test('D36 one unknown Today among known ones is not undercounted', async ({ page
 });
 
 for (const [range, en, zh] of [['recent7d', '7 days', '7天'], ['recent30d', '30 days', '30天']]) {
-  test(`#3513 All Usage marks an unread subscription for ${en} and hides shares`, async ({ page }) => {
+  test(`#3513 All Usage marks an unread subscription for ${en} and hides shares`, async ({ page }, testInfo) => {
     const data = usageSample();
     data.projection.rows = data.projection.rows.slice(0, 2);
     const [first, second] = data.history.subscriptions;
@@ -846,15 +846,21 @@ for (const [range, en, zh] of [['recent7d', '7 days', '7天'], ['recent30d', '30
     await page.getByRole('button', { name: en, exact: true }).click();
     const rows = page.locator('[data-role=te-usage-rows]');
     const heading = page.locator('[data-role=te-usage-chart] h2');
-    for (const [locale, missing, expected] of [
-      ['en', 'No record', `${en} 500 tokens · Incomplete`],
-      ['zh-CN', '没有记录', `${zh} 500 token · 不完整`],
-    ]) {
-      expect(await receive('appearance', { ...appearance, locale })).toBe(true);
-      await expect(rows.getByRole('row').filter({ hasText: 'Codex' })).toContainText(missing);
-      await expect(heading).toHaveText(expected);
-      await expect(rows.locator('.te-bar')).toHaveCount(0);
-      await expect(rows.getByText(/Share |占 /)).toHaveCount(0);
+    const deck = page.locator('[data-role=te-deck]');
+    for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+      for (const [locale, missing, expected] of [
+        ['zh-CN', '没有记录', `${zh} 500 token · 不完整`],
+        ['en', 'No record', `${en} 500 tokens · Incomplete`],
+      ]) {
+        expect(await receive('appearance', { ...appearance, theme, locale })).toBe(true);
+        await expect(deck).toHaveAttribute('data-finish', finish);
+        await expect(rows.getByRole('row').filter({ hasText: 'Codex' })).toContainText(missing);
+        await expect(heading).toHaveText(expected);
+        await expect(rows.locator('.te-bar')).toHaveCount(0);
+        await expect(rows.getByText(/Share |占 /)).toHaveCount(0);
+        await page.evaluate(() => document.fonts.ready);
+        await deck.screenshot({ path: testInfo.outputPath(`range-${range}-${finish}-${locale}.png`), scale: 'css', animations: 'disabled' });
+      }
     }
   });
 }
