@@ -271,23 +271,35 @@ func TestAntigravityStepIndexDedupesUnkeyedMirrorUsage(t *testing.T) {
 	}
 }
 
-func TestAntigravityLinkedStepMergesDifferentCounts(t *testing.T) {
+func TestAntigravityLinkedStepsKeepTheirGenerationAcrossModels(t *testing.T) {
 	a := agAccess(t)
 	path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", "linked.db")
-	answer := agFix{input: 100, totalOut: 10, response: "answer"}
-	step := agFix{input: 90, totalOut: 20}
+	pro := agFix{input: 100, totalOut: 10, response: "pro"}
+	flash := agFix{input: 200, totalOut: 20, response: "flash"}
+	// The steps name no model. Their own counters and retry must not show.
 	agWriteDB(t, path, agDB{
-		gens:  map[int64][]byte{1: agGenBlob("Gemini 3 Pro", &answer, agBase(), nil, []uint64{7})},
-		steps: map[int64][]byte{7: agStepBlob("", &step, agBase())},
+		gens: map[int64][]byte{
+			1: agGenBlob("Gemini 2.5 Pro", &pro, agBase(), nil, []uint64{7}),
+			2: agGenBlob("Gemini 2.5 Flash", &flash, agBase()+1, nil, []uint64{8}),
+		},
+		steps: map[int64][]byte{
+			7: agPutBytes(agStepBlob("", &agFix{input: 90, totalOut: 30}, agBase()), 28, agRetry(agFix{input: 3})),
+			8: agStepBlob("", &agFix{input: 200, totalOut: 20}, agBase()+1),
+		},
 	})
 	agTypeSteps(t, path)
 	r := agRead(t, a, path)
-	row := agFindRow(r, "gemini-3-pro")
-	if row == nil {
-		t.Fatal("missing answer model")
+	if len(r.Rows) != 2 {
+		t.Fatalf("want one row per generation, got %+v", r.Rows)
 	}
-	if n64(row.Input) != 100 || n64(row.Output) != 20 || n64(row.Total) != 120 {
-		t.Fatalf("want 100 input and 20 output, got %d input and %d output", n64(row.Input), n64(row.Output))
+	for _, want := range []struct {
+		model         string
+		input, output int64
+	}{{"gemini-2.5-pro", 100, 10}, {"gemini-2.5-flash", 200, 20}} {
+		row := agFindRow(r, want.model)
+		if row == nil || n64(row.Input) != want.input || n64(row.Output) != want.output {
+			t.Fatalf("want %d input and %d output for %s, got %+v", want.input, want.output, want.model, r.Rows)
+		}
 	}
 }
 
@@ -321,12 +333,10 @@ func TestAntigravityMixedStepUsage(t *testing.T) {
 	})
 	agTypeSteps(t, path)
 	r := agRead(t, a, path)
-	row := agFindRow(r, "gemini-3-pro")
-	if r.FilesRead != 1 || len(r.Rows) != 1 || row == nil || n64(row.Input) != 118 || n64(row.Output) != 20 {
-		if row == nil {
-			t.Fatalf("missing answer model: %+v", r.Rows)
-		}
-		t.Fatalf("want 118 input and 20 output, got %d input and %d output across %d rows", n64(row.Input), n64(row.Output), len(r.Rows))
+	row, own := agFindRow(r, "gemini-3-pro"), agFindRow(r, agDefaultModel)
+	if r.FilesRead != 1 || len(r.Rows) != 2 || row == nil || n64(row.Input) != 103 || n64(row.Output) != 20 ||
+		own == nil || n64(own.Input) != 15 || own.RecordedCostUSD != nil {
+		t.Fatalf("want 103 input and 20 output for the answer and 15 unpriced input, got %+v", r.Rows)
 	}
 }
 
@@ -344,7 +354,8 @@ func TestAntigravityUnlinkedStepMirrorCountsOnce(t *testing.T) {
 	})
 	agTypeSteps(t, path)
 	r := agRead(t, a, path)
-	if row := agFindRow(r, "gemini-3-pro"); row == nil || n64(row.Input) != 23 {
+	row, own := agFindRow(r, "gemini-3-pro"), agFindRow(r, agDefaultModel)
+	if row == nil || n64(row.Input) != 10 || own == nil || n64(own.Input) != 13 {
 		t.Fatalf("want one answer, one independent step and one retry, got %+v", r.Rows)
 	}
 }

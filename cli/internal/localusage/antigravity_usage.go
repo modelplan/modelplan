@@ -376,6 +376,9 @@ type agGeneration struct {
 	stepIdx []int64
 }
 
+// A link from a generation without usage of its own covers nothing.
+func (g *agGeneration) hasUsage() bool { return g.usage != nil && g.usage.tokenBearing() }
+
 type agStep struct {
 	model   string
 	modelID uint64
@@ -863,7 +866,6 @@ type agContext struct {
 	trajectoryTS     int64
 	session          string
 	fallback         []string
-	linkedStep       bool
 }
 
 func agSat(a, b uint64) uint64 {
@@ -892,9 +894,7 @@ func agAppend(events *[]agEvent, idTS map[string]agStamp, u agUsage, c agContext
 		return false
 	}
 	ids := u.identityKeys()
-	// An explicit step link identifies the same answer even when only one
-	// record has a response ID or the two records report different counts.
-	if len(ids) == 0 || c.linkedStep {
+	if len(ids) == 0 {
 		ids = append(ids, c.fallback...)
 	}
 	var stamp agStamp
@@ -1239,17 +1239,20 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 			seed(g.ts, agGenerationIdentities(session, genRows[i].idx, g.stepIdx), allUsages(g.usage, g.retries))
 		}
 	}
-	// Some typed answers omit step indices. Match those by timestamp and
-	// counters once each, so a second step with the same usage can still count.
+	// A generation with usage covers the steps it links. Some typed answers omit
+	// step indices: match those by timestamp and counters once each, so a second
+	// step with the same usage can still count.
 	linked := make(map[int64]*agGeneration)
 	unlinked := make(map[agTimedUsage][]*agGeneration)
 	if typed {
 		for i := range gens {
 			g := &gens[i]
 			for _, idx := range g.stepIdx {
-				linked[idx] = g
+				if old := linked[idx]; old == nil || !old.hasUsage() {
+					linked[idx] = g
+				}
 			}
-			if len(g.stepIdx) == 0 && g.ts > 0 && g.usage != nil && g.usage.tokenBearing() {
+			if len(g.stepIdx) == 0 && g.ts > 0 && g.hasUsage() {
 				key := g.usage.timedCounts(g.ts)
 				unlinked[key] = append(unlinked[key], g)
 			}
@@ -1258,10 +1261,12 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 	for i, s := range steps {
 		idx := stepRows[i].idx
 		var mirror *agGeneration
-		explicitLink := false
 		if typed && !stepRows[i].compaction {
 			mirror = linked[idx]
-			explicitLink = mirror != nil
+			// A covered step stays out whole: no record, counters or model.
+			if mirror != nil && mirror.hasUsage() {
+				continue
+			}
 			if mirror == nil && s.usage != nil && s.ts > 0 {
 				key := s.usage.timedCounts(s.ts)
 				for j, candidate := range unlinked[key] {
@@ -1278,20 +1283,17 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 			c.compactionModels = compactionModels
 		} else {
 			c.model = agRowModel(s.model, s.modelID, labels)
-			if c.model == "" {
+			// A recovered typed step never takes another answer's model.
+			if c.model == "" && !typed {
 				c.model = generationModel
 			}
 		}
 		if s.ts > 0 {
 			c.ts, c.hasTS = agStamp{s.ts, 3}, true
 		}
-		// Unlinked mirrors already matched on counts. Explicitly linked
-		// answers must reach agMerge so each counter can take its maximum.
-		if s.usage != nil && (mirror == nil || explicitLink) {
-			primary := c
-			primary.linkedStep = explicitLink
-			primary.fallback = []string{"step:" + session + ":" + strconv.FormatInt(idx, 10)}
-			if agAppend(&events, idTS, *s.usage, primary) {
+		if s.usage != nil && (mirror == nil || !mirror.hasUsage()) {
+			c.fallback = []string{"step:" + session + ":" + strconv.FormatInt(idx, 10)}
+			if agAppend(&events, idTS, *s.usage, c) {
 				dropped++
 			}
 		}
@@ -1319,10 +1321,8 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 			c.ts, c.hasTS = agStamp{g.ts, 3}, true
 		}
 		if g.usage != nil {
-			primary := c
-			primary.linkedStep = typed && len(g.stepIdx) > 0
-			primary.fallback = agGenerationIdentities(session, genRows[i].idx, g.stepIdx)
-			if agAppend(&events, idTS, *g.usage, primary) {
+			c.fallback = agGenerationIdentities(session, genRows[i].idx, g.stepIdx)
+			if agAppend(&events, idTS, *g.usage, c) {
 				dropped++
 			}
 		}
