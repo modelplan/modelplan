@@ -21,7 +21,10 @@ const figures = [...deck.querySelectorAll('[data-role=quota-value]')].flatMap(va
   // `data-reading` is the subscription and the window; the engine's id of a window begins with its role.
   const role = value.dataset.reading.slice(value.dataset.readingOwner.length + 1).split(':')[0];
   const number = value.querySelector('[data-role=reading-number]');
-  return number && seen(value) && seen(number) && written(number) ? [{ role, text: number.textContent.trim() }] : [];
+  if (!number || !seen(value) || !seen(number) || !written(number)) return [];
+  // innerText leaves out what display or visibility hides, the sign too. A figure without its sign does not count.
+  const text = number.innerText.trim();
+  return text.endsWith('%') ? [{ role, text }] : [];
 });
 const lost = [...deck.querySelectorAll('[data-role=never-read]')].filter(seen).length;
 return JSON.stringify({ figures, lost });

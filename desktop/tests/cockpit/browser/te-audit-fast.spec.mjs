@@ -65,8 +65,9 @@ const deckJourneys = ({ routes, supplementaryJourneys }) => [
 const journeys = deckJourneys(registry);
 
 test('an optional reader journey is checked on the Deck only when it names the Deck', () => {
-  const optional = (fixture, surfaces) => ({ id: fixture, reader: 'codex', candidate: { required: false, reason: 'decided' }, journey: { cases: [{ fixture, surfaces, steps: [] }] } });
-  const added = [optional('on-the-deck', ['deck', 'glance']), optional('off-the-deck', ['glance', 'widget']), optional('names-none')];
+  // An entry in the registry's own format: d507_route_registry_test.go decodes the same file as it does the registry.
+  const added = JSON.parse(readFileSync(repo('cli/internal/quota/testdata/optional-journey.registry.json'), 'utf8')).routes;
+  expect(added.flatMap(route => route.journey.cases.map(entry => entry.surfaces))).toEqual([['deck', 'glance'], ['glance', 'widget'], undefined]);
   const fixtures = deckJourneys({ ...registry, routes: [...registry.routes, ...added] }).map(entry => entry.fixture);
   expect(fixtures.filter(fixture => !journeys.some(entry => entry.fixture === fixture))).toEqual(['on-the-deck']);
   // Every journey of a required route stays checked, whatever it names.
@@ -151,9 +152,9 @@ test.describe('reader journeys on the Deck', () => {
     expect(await page.locator(number).count()).toBe(1);
     for (const [target, css] of [['number', 'visibility: hidden'], ['number', 'display: none'], ['number', 'display: inline-block; width: 0; height: 0; overflow: hidden'],
       ['number', 'font-size: 0'], ['value', 'visibility: hidden'], ['value', 'display: none'], ['value', 'display: block; width: 0; height: 0; overflow: hidden'],
-      ['number', 'opacity: 0'], ['parent', 'opacity: 0']]) {
+      ['number', 'opacity: 0'], ['parent', 'opacity: 0'], ['sign', 'visibility: hidden'], ['sign', 'display: none']]) {
       const hide = style => page.locator(number).evaluate((node, [target, style]) => {
-        const box = { number: node, parent: node.parentElement, value: node.closest('[data-role=quota-value]') }[target];
+        const box = { number: node, parent: node.parentElement, value: node.closest('[data-role=quota-value]'), sign: node.querySelector('sup') }[target];
         if (style === null) box.style.cssText = box.dataset.styleBefore;
         else { box.dataset.styleBefore = box.getAttribute('style') ?? ''; box.style.cssText += ';' + style.replaceAll(';', ' !important;') + ' !important'; }
       }, [target, style]);
