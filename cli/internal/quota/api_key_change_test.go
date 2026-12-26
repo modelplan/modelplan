@@ -334,3 +334,60 @@ func Test3597OpenCodeUnverifiedReadingWithIdentityOff(t *testing.T) {
 		t.Fatal("showed an unverified reading")
 	}
 }
+
+func Test3597OpenCodeKeptReadingWithIdentityOff(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		selected   map[string]bool
+		diagnostic bool
+	}{
+		{name: "carried", selected: map[string]bool{"zai": true}},
+		{name: "not due"},
+		{name: "diagnostic busy", diagnostic: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, ks := openCodeChangeFixture(t, openCodeGoFromEnv)
+			t.Setenv("MODELPLAN_IDENTITY", "off")
+			ctx := context.Background()
+			now := time.Now()
+			if err := RefreshNative(ctx, p, now); err != nil {
+				t.Fatal(err)
+			}
+			if tc.selected != nil {
+				t.Setenv("Z_AI_API_KEY", "test-key")
+				_, done := zaiServer(t)
+				defer done()
+				if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "zai", Backend: BackendNative, Enabled: true}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			at := now.Add(time.Minute)
+			if tc.diagnostic {
+				// Let the dispatcher read the deadline but prevent the next reservation.
+				at = now.Add(NativeEvery)
+				dir := filepath.Dir(readerAttemptPath(p.Cache, "opencodego"))
+				if err := os.Chmod(dir, 0o500); err != nil {
+					t.Fatal(err)
+				}
+				defer os.Chmod(dir, 0o700)
+			}
+			err := refreshNativeSelected(ctx, p, at, tc.diagnostic, tc.selected)
+			if tc.diagnostic && err == nil {
+				t.Fatal("expected the reservation to fail")
+			}
+			if !tc.diagnostic && err != nil {
+				t.Fatal(err)
+			}
+			if len(ks.seen()) != 1 {
+				t.Fatal("expected only the initial request")
+			}
+			if !hasOpenCodeGoAccount(ReadPermitted(p, at)) {
+				t.Error("lost the reading for the same key")
+			}
+			t.Setenv("OPENCODE_API_KEY", fakeOtherKey)
+			if hasOpenCodeGoAccount(ReadPermitted(p, at)) {
+				t.Error("showed the kept reading for another key")
+			}
+		})
+	}
+}

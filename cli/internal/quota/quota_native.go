@@ -589,6 +589,12 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			s.BalanceMarks[provider] = m
 		}
 	}
+	keepReading := func(entry codexbarEntry) {
+		s.Providers = append(s.Providers, entry)
+		if entry.Provider == toolid.OpenCodeGo {
+			s.OpenCodeKeyCheck = old.OpenCodeKeyCheck
+		}
+	}
 	carried := []string{}
 	for provider := range previous {
 		// Not part of this refresh, or (P2-54) left to the app that holds its key.
@@ -598,10 +604,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 	}
 	sort.Strings(carried)
 	for _, provider := range carried {
-		s.Providers = append(s.Providers, previous[provider])
-		if provider == toolid.OpenCodeGo {
-			s.OpenCodeKeyCheck = old.OpenCodeKeyCheck
-		}
+		keepReading(previous[provider])
 	}
 	var zaiAttempt zaiKeyAttempt // the GLM key this round sends, and whether the provider answered for it
 	zaiAnswered, zaiAnswer := false, ""
@@ -660,7 +663,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 						return err
 					}
 				}
-				s.Providers = append(s.Providers, projectLegacyNativeCache(ctx, p, x.Provider, old, now))
+				keepReading(projectLegacyNativeCache(ctx, p, x.Provider, old, now))
 			}
 			noteZaiDispatchDeferred(ctx, p, x.Provider, now)
 			bb.Skip("not_due")
@@ -690,7 +693,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			}
 			refreshErr = reserveErr
 			if old, ok := previous[x.Provider]; ok {
-				s.Providers = append(s.Providers, old)
+				keepReading(old)
 			}
 			continue
 		}
