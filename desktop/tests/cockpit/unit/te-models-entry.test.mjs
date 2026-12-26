@@ -169,6 +169,43 @@ test('D391 a dropped visible scope leaves the history record of that subscriptio
   assert.ok(read().keys.includes('gpt-retired'));
 });
 
+test('D391 a model the ticked subscription only offers takes nothing from an All entry that includes the unticked one', async () => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const display = engineProviders()['codex-comparison'].display;
+  const id = display.details.effortComparisons.recent30d.find(scope => scope.scope !== 'all').models[0].model;
+  const { feed, comparisons, own, ref } = await besideUnticked({ model: id, tokens: 1e12 }, false);
+  for (const period of ['today', 'recent7d', 'recent30d'])
+    for (const scope of comparisons[period]) if (scope.scope === ref) scope.models = scope.models.filter(entry => entry.model !== id);
+  const instant = Date.parse('2026-11-04T12:00:00Z');
+  const rows = quotaRows(feed, instant);
+  const read = () => {
+    const keys = modelKeys(feed, rows, '30d', instant, true, true, true);
+    const usage = modelUsage(feed, rows, false, '30d', instant);
+    return { ids: keys.map(key => key.model.id), key: keys.find(key => key.model.id === id),
+      selected: selectedModelID('', keys, feed, rows, true, instant),
+      lastUsedAt: usage.lastUsedAt.get(id), levels: [...usage.usedEfforts.get(id) ?? []] };
+  };
+  const offered = read();
+  assert.equal(offered.key.unused, true);
+  assert.equal(offered.key.current, null);
+  assert.notEqual(offered.ids[0], id);
+  assert.notEqual(offered.selected, id);
+  assert.equal(offered.lastUsedAt, undefined);
+  assert.deepEqual(offered.levels, []);
+
+  const observedAt = '2026-11-04T11:00:00Z';
+  comparisons.ladders.push({ model: id, current: 'low', efforts: ['low'], targets: [] });
+  feed.details.publishedModels = feed.details.publishedModels.map(model => model.id !== id ? model :
+    { ...model, efforts: [level('low', 10, 1), ...model.efforts.filter(entry => entry.effort !== 'low')] });
+  own.models.push({ model: id, tokens: 1, current: { effort: 'low', observedAt } });
+  const used = read();
+  assert.ok(!used.key.unused);
+  assert.equal(used.key.current, 'low');
+  assert.equal(used.ids.indexOf(id), own.models.length - 1, 'its own token count orders it');
+  assert.equal(used.lastUsedAt, Date.parse(observedAt));
+  assert.deepEqual(used.levels, ['low']);
+});
+
 const level = (effort, ability, cost, more = {}) => ({ effort, label: effort, ability, cost, time: 30, star: effort === 'medium', ...more });
 const key = (id, efforts, more = {}) => ({ model: { id, name: id, recommended: 'medium', efforts }, current: null, unused: false, ...more });
 const keys = () => [key('Alpha', [level('medium', 20, 1)]), key('Beta', [level('medium', 30, 2)]),

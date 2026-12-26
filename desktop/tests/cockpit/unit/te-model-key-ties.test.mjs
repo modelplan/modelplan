@@ -132,3 +132,14 @@ test('D391 capped comparisons keep the visible subscription’s unlisted model a
   comparisons.truncated = true;
   assert.deepEqual(unlisted(), ['Codex history'], 'truncated comparisons');
 });
+
+test('D391 with a subscription off the Dock, All adds up the visible scopes and takes the later level', () => {
+  const value = compared([['A', 60, 'low', 'sub1'], ['B', 100, 'high', 'sub2']]);
+  value.projection.rows = [{ id: 'codex', surfaces: ['menu'], accounts: [{ subscriptionRef: 'unticked' }] }];
+  const scopes = value.details.effortComparisons.today;
+  scopes.find(entry => entry.scope === 'sub1').models[0].current.observedAt = '2026-12-13T09:00:00Z';
+  scopes.find(entry => entry.scope === 'sub2').models.push(
+    { model: 'A', tokens: 60, current: { effort: 'high', observedAt: at } });
+  value.details.effortComparisons.ladders.push({ model: 'A', current: 'high', efforts: ['low', 'high'], targets: [] });
+  assert.deepEqual(keys(value).map(key => [key.model.id, key.current]), [['A', 'high'], ['B', 'high']]);
+});

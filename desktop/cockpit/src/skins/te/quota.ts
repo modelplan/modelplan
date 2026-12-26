@@ -310,9 +310,8 @@ export function modelAdmission(data: WireCockpitData, rows: readonly QuotaRow[],
   // hidesExactly checks the Dock's hidden members. A subscription outside the Dock
   // has no such entry, so the engine's All ranking still needs the admission check.
   const completeDock = !all || !data.projection || data.projection.rows.every(row => !row.accounts.length || row.surfaces.includes('dock'));
-  /** Whether a model without a subscription of its own may be shown; `ranked` marks an entry of the engine's ranking. */
-  const shown = (entry: { model: string; modelDisplay?: string }, ranked = false) => {
-    if (ranked && completeDock) return true;
+  /** Whether a model without a subscription of its own may be shown. */
+  const shown = (entry: { model: string; modelDisplay?: string }) => {
     if (!all || !members.length) return false;
     const model = byID.get(entry.model);
     if (model && carried(model)) return true;
@@ -323,7 +322,30 @@ export function modelAdmission(data: WireCockpitData, rows: readonly QuotaRow[],
     // With every tool ticked, an unlisted or unscored name may survive only in the aggregate.
     return !model?.efforts.length && allTicked;
   };
-  return { refs, session, shown, byID, carriers, carriesModel, carried, thread };
+  // The engine's All entry adds up every subscription. While one is off the Dock, none of its tokens, levels or dates
+  // may be read: All is then what the visible subscriptions' own scopes list.
+  const ranking = (period: 'today' | 'recent7d' | 'recent30d', scope: string | undefined) => {
+    const scopes = comparisons?.[period] ?? [];
+    const engine = scopes.find(entry => entry.scope === scope);
+    if (!engine || scope !== 'all' || completeDock) return engine;
+    const own = scopes.filter(entry => refs.has(entry.scope));
+    type Entry = (typeof own)[number]['models'][number];
+    const later = (a: Entry['current'], b: Entry['current']) =>
+      !a || (b && Date.parse(b.observedAt) > Date.parse(a.observedAt)) ? b : a;
+    const merged = (entries: readonly Entry[]) => [...entries.reduce((found, entry) => {
+      const id = JSON.stringify([entry.model, entry.modelDisplay]);
+      const previous = found.get(id);
+      return found.set(id, previous ?
+        { ...previous, tokens: previous.tokens + entry.tokens, current: later(previous.current, entry.current) } : entry);
+    }, new Map<string, Entry>()).values()];
+    const models = merged(own.flatMap(entry => entry.models));
+    const measured = new Set(models.map(entry => JSON.stringify([entry.model, entry.modelDisplay])));
+    return { ...engine, models,
+      liveModels: merged(own.flatMap(entry => entry.liveModels ?? []))
+        .filter(entry => !measured.has(JSON.stringify([entry.model, entry.modelDisplay]))),
+      otherModels: own.reduce((sum, entry) => sum + (entry.otherModels ?? 0), 0) };
+  };
+  return { refs, session, shown, ranking, completeDock, byID, carriers, carriesModel, carried, thread };
 }
 
 /** Keep the current selection while it is listed; otherwise prefer live activity, then the most recent use. */
@@ -331,7 +353,7 @@ export function selectedModelID(previous: string, keys: readonly ModelKey[], dat
   rows: readonly QuotaRow[], all: boolean, now: number): string {
   if (keys.some(key => key.model.id === previous)) return previous;
   const listed = new Set(keys.map(key => key.model.id));
-  const { refs, session: admitted, shown } = modelAdmission(data, rows, all);
+  const { refs, session: admitted, shown, ranking } = modelAdmission(data, rows, all);
   let latest = '', latestAt = -Infinity, running = '', runningAt = -Infinity;
   const observe = (model: string | null, display: string | undefined, timestamp: string, live = false) => {
     const name = observedModelName(null, display);
@@ -364,9 +386,9 @@ export function selectedModelID(previous: string, keys: readonly ModelKey[], dat
   // As in modelKeys, Go's "all" scope counts only when it left out exactly the subscriptions hidden here.
   const scope = all && hidesExactly(data, data.details?.effortComparisons?.hiddenSubscriptions ?? []) ? 'all' :
     !all && refs.size === 1 ? rows[0]?.id : undefined;
-  const ranked = data.details?.effortComparisons?.recent30d.find(entry => entry.scope === scope);
+  const ranked = ranking('recent30d', scope);
   for (const model of [...ranked?.models ?? [], ...ranked?.liveModels ?? []]) {
-    if (model.current && shown(model, true)) observe(model.model, model.modelDisplay, model.current.observedAt);
+    if (model.current) observe(model.model, model.modelDisplay, model.current.observedAt);
   }
   return running || latest || keys[0]?.model.id || '';
 }
@@ -385,7 +407,7 @@ export function publishedModelLookup(details: WireCockpitData['details']) {
 
 export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number, all: boolean, currentDay = true, includeUnused = false, showAllModels = false, compareAll = false): ModelKey[] {
   const hasSubscription = rows.some(row => !row.consent && row.account);
-  const { session: admitted, shown, byID, carriers, carriesModel, carried, thread } = modelAdmission(data, rows, all);
+  const { session: admitted, shown, ranking, completeDock, byID, carriers, carriesModel, carried, thread } = modelAdmission(data, rows, all);
   // A reader without a quota route can report counts alongside another tool's subscription (#1863).
   const localCounts = currentDay && (all || rows[0]) ?
     localCountWindows(data, rows, all ? undefined : rows[0], range).filter(({ source }) => {
@@ -476,11 +498,92 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   // showing ★ (current effort is the recommended one) first, then subscription order.
   const positions = new Map(rows.flatMap((row, index) =>
     row.account?.subscriptionRef && row.account.subscriptionRef === row.id && verified.has(row.id) ? [[row.id, index] as const] : []));
+  // What admitted sessions and history show, most used first. It is the whole list without a Go scope, and under All
+  // with a subscription off the Dock it adds the models no visible subscription's scope lists.
+  const observedKeys = () => {
+    const catalog = new Map<string, ModelKey['model']>(byID);
+    const observedID = (id: string | null, display?: string) => {
+      if (id && catalog.has(id)) return id;
+      if (id && id !== 'unknown') return;
+      const unlisted = unlistedModel(display);
+      if (!unlisted) return;
+      catalog.set(unlisted.id, unlisted);
+      return unlisted.id;
+    };
+    const today = new Date(now);
+    const daysBack = range === 'today' ? 0 : range === '7d' ? 6 : 29;
+    const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - daysBack).getTime();
+    // The aggregates were counted on the engine's day; they rank the models only while that day is the one shown.
+    const usage = currentDay && data.history?.coverage === 'local-history' && data.history.usage?.measure === 'total-tokens' ?
+      data.history.usage[range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d'] : undefined;
+    const usages = new Map<string, { tokens: number; position: number }>();
+    const addUsage = (model: string, tokens: number, position: number) => {
+      const previous = usages.get(model);
+      usages.set(model, { tokens: tokens + (previous?.tokens ?? 0),
+        position: Math.min(previous?.position ?? Infinity, position) });
+    };
+    const scopedPositions = new Set<number>();
+    const addScope = (position: number, observations: readonly WireCockpitUsageScopedModel[]) => {
+      const ids = new Set<string>();
+      for (const observation of observations) {
+        const id = observedID(observation.model, observation.modelDisplay);
+        const at = Date.parse(observation.lastObservedAt);
+        if (!id || !(at >= since && at <= now) || ids.has(id)) continue;
+        addUsage(id, observation.tokens, position);
+        ids.add(id);
+      }
+      scopedPositions.add(position);
+    };
+    if (all && usage?.unboundModels) addScope(Infinity, usage.unboundModels.filter(model => shown(model)));
+    for (const scope of usage?.subscriptionProjects ?? []) {
+      const position = positions.get(scope.subscriptionRef);
+      if (position !== undefined && scope.models) addScope(position, scope.models);
+    }
+    const sessions = new Map<string, { model: string; at: number; tokens: number;
+      rangeTokens?: number; position: number }>();
+    const observations = [...usage?.sessions ?? [], ...data.details?.recentSessions ?? [], ...data.details?.sessions ?? []];
+    const boundThreads = new Set(observations.filter(session => session.subscriptionRef !== null).map(thread));
+    for (const session of observations) {
+      if (!admitted(session)) continue;
+      const position = session.subscriptionRef === null ? Infinity : positions.get(session.subscriptionRef);
+      // Scoped aggregates own the ranking even when the model list is capped.
+      if (position === undefined || ('modelApprox' in session && session.modelApprox)) continue;
+      // An unbound history total cannot cover a new live model from a ticked tool.
+      const liveOnly = position === Infinity && scopedPositions.has(position) && !('tokens' in session);
+      if (scopedPositions.has(position) && !liveOnly) continue;
+      const threadID = thread(session);
+      const duplicateBinding = position === Infinity && boundThreads.has(threadID);
+      const { lastObservedAt } = session;
+      const model = observedID(session.model, session.modelDisplay);
+      if (!model) continue;
+      const at = Date.parse(lastObservedAt);
+      if (!(at >= since && at <= now)) continue;
+      // Older deliveries can name a different model in Where and in live details for the same
+      // thread. Remember both published observations, while the session join below assigns tokens once.
+      addUsage(model, 0, position);
+      if (liveOnly) continue;
+      if (duplicateBinding) continue;
+      const tokens = 'observedTotalTokens' in session ? session.observedTotalTokens : 'totalTokens' in session ? session.totalTokens : undefined;
+      const id = position + ':' + threadID;
+      const previous = sessions.get(id);
+      if (!previous || previous.at <= at) {
+        const same = previous?.model === model ? previous : undefined;
+        // A history session carries range tokens. Prefer that count when the same session also has a live observation.
+        const rangeTokens = 'tokens' in session ? session.tokens.total : same?.rangeTokens;
+        sessions.set(id, { model, at, rangeTokens,
+          tokens: rangeTokens ?? tokens ?? same?.tokens ?? 0, position });
+      }
+    }
+    for (const session of sessions.values()) addUsage(session.model, session.tokens, session.position);
+    return [...usages].map(([id, use]) => ({ ...fallbackKey(catalog.get(id)!), unlisted: !byID.has(id), ...use })).sort((a, b) =>
+      b.tokens - a.tokens || a.position - b.position);
+  };
   if (comparisons && currentDay && !visibleAll && hasSubscription) {
     const subscription = rows[0]?.account?.subscriptionRef;
     const scope = all ? 'all' : subscription && subscription === rows[0]?.id && verified.has(subscription) ? subscription : undefined;
-    const scopes = comparisons[range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d'];
-    const ranked = scopes.find(entry => entry.scope === scope);
+    const period = range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d';
+    const scopes = comparisons[period];
+    const ranked = ranking(period, scope);
     if (ranked) {
       // The engine breaks ties by its default subscription order; the saved order is known only here. Each
       // subscription's own scope says which models it used. As in the engine, a live session without recorded usage
@@ -499,7 +602,6 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
       }
       const star = (key: ModelKey) => Number(key.current !== null && key.current === key.model.recommended);
       const ordered = (entries: typeof ranked.models, places: Map<string, number>) => entries.flatMap(entry => {
-        if (!shown(entry, true)) return [];
         const model = byID.get(entry.model) ?? (entry.model === 'unknown' ? unlistedModel(entry.modelDisplay) : undefined);
         if (!model) return [];
         const current = entry.current?.effort;
@@ -509,91 +611,22 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
         const key = ladder && current ? { model, current, base: current, ladder } : { ...fallbackKey(model), unlisted: !byID.has(model.id) };
         const position = complete ? places.get(named(entry)) ?? Infinity : Infinity;
         return [{ key, tokens: entry.tokens, position }];
-      }).sort((a, b) => b.tokens - a.tokens || star(b.key) - star(a.key) || a.position - b.position).map(entry => entry.key);
+      });
       // liveModels have no measured usage yet. They follow the ranking, so the knob has them from the first minute.
-      const rankedKeys = [...ordered(ranked.models, measuredPlaces), ...ordered(ranked.liveModels ?? [], livePlaces)];
+      const measured = ordered(ranked.models, measuredPlaces), live = ordered(ranked.liveModels ?? [], livePlaces);
+      if (all && !completeDock) {
+        const listed = new Set([...measured, ...live].map(entry => entry.key.model.id));
+        for (const key of observedKeys())
+          if (!listed.has(key.model.id)) (key.tokens > 0 ? measured : live).push({ key, tokens: key.tokens, position: key.position });
+      }
+      const rankedKeys = [measured, live].flatMap(entries => entries.sort((a, b) =>
+        b.tokens - a.tokens || star(b.key) - star(a.key) || a.position - b.position).map(entry => entry.key));
       const usageComplete = !ranked.otherModels && !comparisons.truncated;
       return withCatalogueModels(withLocalKeys(ranked.models.length ? rankedKeys : withUsageModels(rankedKeys)), usageComplete);
     }
   }
 
-  // Without a Go scope, the legacy feeds can still populate the model map and keys.
-  const catalog = new Map<string, ModelKey['model']>(byID);
-  const observedID = (id: string | null, display?: string) => {
-    if (id && catalog.has(id)) return id;
-    if (id && id !== 'unknown') return;
-    const unlisted = unlistedModel(display);
-    if (!unlisted) return;
-    catalog.set(unlisted.id, unlisted);
-    return unlisted.id;
-  };
-  const today = new Date(now);
-  const daysBack = range === 'today' ? 0 : range === '7d' ? 6 : 29;
-  const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - daysBack).getTime();
-  // The aggregates were counted on the engine's day; they rank the models only while that day is the one shown.
-  const usage = currentDay && data.history?.coverage === 'local-history' && data.history.usage?.measure === 'total-tokens' ?
-    data.history.usage[range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d'] : undefined;
-  const usages = new Map<string, { tokens: number; position: number }>();
-  const addUsage = (model: string, tokens: number, position: number) => {
-    const previous = usages.get(model);
-    usages.set(model, { tokens: tokens + (previous?.tokens ?? 0),
-      position: Math.min(previous?.position ?? Infinity, position) });
-  };
-  const scopedPositions = new Set<number>();
-  const addScope = (position: number, observations: readonly WireCockpitUsageScopedModel[]) => {
-    const ids = new Set<string>();
-    for (const observation of observations) {
-      const id = observedID(observation.model, observation.modelDisplay);
-      const at = Date.parse(observation.lastObservedAt);
-      if (!id || !(at >= since && at <= now) || ids.has(id)) continue;
-      addUsage(id, observation.tokens, position);
-      ids.add(id);
-    }
-    scopedPositions.add(position);
-  };
-  if (all && usage?.unboundModels) addScope(Infinity, usage.unboundModels.filter(model => shown(model)));
-  for (const scope of usage?.subscriptionProjects ?? []) {
-    const position = positions.get(scope.subscriptionRef);
-    if (position !== undefined && scope.models) addScope(position, scope.models);
-  }
-  const sessions = new Map<string, { model: string; at: number; tokens: number;
-    rangeTokens?: number; position: number }>();
-  const observations = [...usage?.sessions ?? [], ...data.details?.recentSessions ?? [], ...data.details?.sessions ?? []];
-  const boundThreads = new Set(observations.filter(session => session.subscriptionRef !== null).map(thread));
-  for (const session of observations) {
-    if (!admitted(session)) continue;
-    const position = session.subscriptionRef === null ? Infinity : positions.get(session.subscriptionRef);
-    // Scoped aggregates own the ranking even when the model list is capped.
-    if (position === undefined || ('modelApprox' in session && session.modelApprox)) continue;
-    // An unbound history total cannot cover a new live model from a ticked tool.
-    const liveOnly = position === Infinity && scopedPositions.has(position) && !('tokens' in session);
-    if (scopedPositions.has(position) && !liveOnly) continue;
-    const threadID = thread(session);
-    const duplicateBinding = position === Infinity && boundThreads.has(threadID);
-    const { lastObservedAt } = session;
-    const model = observedID(session.model, session.modelDisplay);
-    if (!model) continue;
-    const at = Date.parse(lastObservedAt);
-    if (!(at >= since && at <= now)) continue;
-    // Older deliveries can name a different model in Where and in live details for the same
-    // thread. Remember both published observations, while the session join below assigns tokens once.
-    addUsage(model, 0, position);
-    if (liveOnly) continue;
-    if (duplicateBinding) continue;
-    const tokens = 'observedTotalTokens' in session ? session.observedTotalTokens : 'totalTokens' in session ? session.totalTokens : undefined;
-    const id = position + ':' + threadID;
-    const previous = sessions.get(id);
-    if (!previous || previous.at <= at) {
-      const same = previous?.model === model ? previous : undefined;
-      // A history session carries range tokens. Prefer that count when the same session also has a live observation.
-      const rangeTokens = 'tokens' in session ? session.tokens.total : same?.rangeTokens;
-      sessions.set(id, { model, at, rangeTokens,
-        tokens: rangeTokens ?? tokens ?? same?.tokens ?? 0, position });
-    }
-  }
-  for (const session of sessions.values()) addUsage(session.model, session.tokens, session.position);
-  const rankedKeys = [...usages].map(([id, use]) => ({ ...fallbackKey(catalog.get(id)!), unlisted: !byID.has(id), ...use })).sort((a, b) =>
-    b.tokens - a.tokens || a.position - b.position);
+  const rankedKeys = observedKeys();
   return withCatalogueModels(withLocalKeys(rankedKeys.some(key => key.tokens > 0) ? rankedKeys : withUsageModels(rankedKeys)),
     !currentDay || !comparisons?.truncated);
 }
