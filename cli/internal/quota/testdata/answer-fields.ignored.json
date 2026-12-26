@@ -1,0 +1,68 @@
+{
+  "claude": {
+    "limits[].is_active": "Marks the currently active limit. Inactive weekly limits still constrain the account.",
+    "limits[].scope.surface": "The reader selects model scopes. The observed surface is null.",
+    "weekly_all_percent": "The weekly_all limit supplies the same percentage and carries the spent markers.",
+    "weekly_all_resets_at": "The weekly_all limit supplies the same reset.",
+    "seven_day_breakdown": "Product shares divide the usage already counted in the weekly total.",
+    "extra_usage.utilization": "The reader derives the spend fraction from used credits and the monthly cap."
+  },
+  "codex-http": {
+    "user_id": "The sign-in supplies identity. The quota response is not an identity source.",
+    "account_id": "The sign-in supplies the account binding.",
+    "email": "The usage reader does not collect contact details."
+  },
+  "codex-rpc": {
+    "accountId": "The separate account read supplies the identity binding.",
+    "rateLimitResetCredits.credits[].resetType": "The reset-credit endpoint already selects the Codex allowance.",
+    "rateLimitResetCredits.credits[].grantedAt": "Availability and expiry determine the reset cards.",
+    "rateLimitResetCredits.credits[].title": "The app supplies its own card text.",
+    "rateLimitResetCredits.credits[].description": "The app supplies its own card text.",
+    "rateLimits": "Null in this reply. The per-limit map takes precedence over the legacy single snapshot."
+  },
+  "codex-reset": {
+    "credits[].reset_type": "The reset-credit endpoint already selects the Codex allowance.",
+    "credits[].granted_at": "Availability and expiry determine the reset cards.",
+    "credits[].redeem_started_at": "The status reports whether a credit is available.",
+    "credits[].redeemed_at": "The status reports whether a credit is available.",
+    "credits[].title": "The app supplies its own card text.",
+    "credits[].description": "The app supplies its own card text."
+  },
+  "antigravity-summary": {
+    "description": "General explanation of the service's quota policy.",
+    "response.description": "General explanation of the service's quota policy."
+  },
+  "antigravity-cli": {
+    "response": "The text rendering repeats the structured command data.",
+    "duration_seconds": "Runtime duration is unrelated to the quota period.",
+    "usage": "Token accounting for the command invocation, separate from subscription quotas.",
+    "command.data.description": "General explanation of the service's quota policy.",
+    "command.data.groups[].buckets[].name": "Bucket ID and window identify the period independently of the display text."
+  },
+  "kiro": {
+    "data.isEnterprise": "The plan name and bounded pools supply the subscription reading.",
+    "data.overagesEnabled": "No overage cap or precise overage counter is supplied in this example.",
+    "data.overageCapable": "Eligibility alone gives no measured overage pool.",
+    "data.bonusCredits": "Empty in this example. The reader uses the bounded bonus pool in usageBreakdowns.",
+    "data.addOnCredits": "Empty in this example. The reader uses bounded pools in usageBreakdowns.",
+    "data.usageBreakdowns[].displayName": "The resource type identifies each pool across languages.",
+    "data.usageBreakdowns[].currentOverages": "The imprecise counter is zero here. The reader uses currentOveragesWithPrecision.",
+    "data.usageBreakdowns[].overageRate": "Unit price is outside the quota reading.",
+    "data.usageBreakdowns[].overageCharges": "Money charged is outside the quota reading.",
+    "data.usageBreakdowns[].currency": "Currency describes the monetary charge."
+  },
+  "antigravity-models": {
+    "userStatus.email": "Account contact details are outside the model quota reading."
+  },
+  "claude-statusline": {
+    "cwd": "Local path is outside quota and must not enter the reading.",
+    "cost": "Session cost does not establish a subscription allowance.",
+    "model.display_name": "The model ID identifies the session model across locales."
+  },
+  "zcode-reset": {
+    "msg": "The numeric status code establishes success.",
+    "data.latest_five_hour_reset_history": "Historical redemptions are separate from the available cards.",
+    "data.latest_week_reset_history": "Historical redemptions are separate from the available cards.",
+    "data.has_unread_history": "Read status does not change available resets."
+  }
+}
