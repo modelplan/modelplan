@@ -372,7 +372,7 @@ func reconcileCodexWindows(previous, attempt *accountSnap, now time.Time, oldAll
 	good := codexGood(previous)
 	prior := displayReading{}
 	if good != nil {
-		prior = displayReading{windows: good.Windows, lastGoodAt: good.ObservedAt}
+		prior = displayReading{plan: good.Plan, windows: good.Windows, lastGoodAt: good.ObservedAt}
 	}
 	switched := previous.loginChanged(attempt.LoginGeneration)
 	if previous != nil {
@@ -400,8 +400,11 @@ func reconcileCodexWindows(previous, attempt *accountSnap, now time.Time, oldAll
 	scopeChanged := good != nil && codexSavedLoginSnap(good) != codexSavedLoginSnap(attempt)
 	attempt.ScopedWindows = true
 	reading := decideDisplay(prior, displayAttempt{
-		ok: attempt.Status == "ok", code: attempt.ErrorCode, observedAt: attempt.ObservedAt, windows: attempt.Windows,
-	}, now, displayBoundary{accountChanged: switched || scopeChanged || !oldAllowed})
+		plan: attempt.Plan, ok: attempt.Status == "ok", code: attempt.ErrorCode, observedAt: attempt.ObservedAt, windows: attempt.Windows,
+	}, now, displayBoundary{
+		accountChanged: switched || scopeChanged || !oldAllowed,
+		signedOut:      attempt.ErrorCode == "not_signed_in",
+	})
 	if attempt.Status == "ok" && len(attempt.Windows) > 0 {
 		if len(reading.windows) == 0 {
 			// A shaped answer can describe cycles that have already ended.
@@ -991,12 +994,6 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 			}
 		}
 		reconcileCodexWindows(previous, s, now, old == nil || codexCaptureAllowed(consent.Capture(), old))
-		if signedOut && s.Good != nil && (s.Good.UsageRead || s.Good.Usage != nil) {
-			kept := *s.Good
-			kept.Usage, kept.UsageRead = nil, false
-			kept.UsageRoute, kept.UsageLoginGeneration, kept.UsageSubscriptionRef, kept.UsageAdmission = "", "", "", nil
-			s.Good = &kept
-		}
 		s.Failures = nextFailures(previous, s, now)
 		wait := AccountEvery
 		if s.Status != "ok" {
@@ -1452,21 +1449,24 @@ func askCodexOnce(ctx context.Context, codex string, modelsOnly bool, failedStar
 	}
 	hidden := hiddenAccountsOf(ctx)
 	identity := ""
-	if hidden != nil {
-		// With hidden accounts the account is asked for first, and a hidden one ends the read here.
+	// Establish the identity before the limits request. Hidden accounts must
+	// still be screened before any usage is requested.
+	if hidden != nil || !IdentityOff() {
 		raw, err := codexAccountRead(send, wait)
 		if err == nil {
 			identity = codexIdentity(raw)
 		}
-		// An error, or an answer that names no account: either may be the hidden one.
-		if identity == "" && hidden.knows("codex-account") {
-			if err == nil {
-				err = codeError("rpc_error", "rpc_error")
+		if hidden != nil {
+			// An error, or an answer that names no account: either may be the hidden one.
+			if identity == "" && hidden.knows("codex-account") {
+				if err == nil {
+					err = codeError("rpc_error", "rpc_error")
+				}
+				return nil, err
 			}
-			return nil, err
-		}
-		if hidden.codex(identity) {
-			return &rlResponse{identity: identity, withheld: true}, nil
+			if hidden.codex(identity) {
+				return &rlResponse{identity: identity, withheld: true}, nil
+			}
 		}
 	}
 	if err := send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read", "params": map[string]any{}}); err != nil {
@@ -1499,12 +1499,14 @@ func askCodexOnce(ctx context.Context, codex string, modelsOnly bool, failedStar
 	if IdentityOff() {
 		return &r, nil
 	}
-	// Which account the meters belong to: account/read, without refreshing the login. A failure
-	// leaves the reading without a subscription.
-	if hidden != nil {
-		r.identity = identity
-	} else if raw, err := codexAccountRead(send, wait); err == nil {
-		r.identity = codexIdentity(raw)
+	// Only bind limits to an account observed on both sides of the request.
+	if identity != "" {
+		if raw, err := codexAccountRead(send, wait); err == nil {
+			if codexIdentity(raw) != identity {
+				return nil, errCodexAccountChanged
+			}
+			r.identity = identity
+		}
 	}
 	r.models = askCodexModels(send, wait)
 	return &r, nil
