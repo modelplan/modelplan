@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/readers"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
 	"net/http"
@@ -130,6 +131,9 @@ func readCursorSessionAt(ctx context.Context, path string, now time.Time) (curso
 		query += "&immutable=1"
 	}
 	u := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: query}
+	if err := readers.CheckLiveAdmission(ctx); err != nil {
+		return session, codeError("consent_required", "Cursor saved-login consent required")
+	}
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
 		return fail()
@@ -532,6 +536,9 @@ func collectCursorAccount(ctx context.Context, c *http.Client, r readerContext) 
 	// changed or unreadable credential binding invalidates the reading; other writes keep it.
 	if stamp == "" || cursorStateAt(path) != stamp {
 		again, err := readCursorSessionAt(ctx, path, r.Now)
+		if err != nil && errorCode(err) == "consent_required" {
+			return readerOutcome{Entry: readerEntry{Status: "unavailable", ErrorCode: "consent_required"}}
+		}
 		if err != nil || readerHash(r.Paths.Cache, "cursor:credential", again.token) != credentialKey || readerHash(r.Paths.Cache, "cursor:account", again.user) != accountKey {
 			return readerOutcome{Entry: readerEntry{Status: "unavailable", Notice: "Cursor sign-in changed during the read; refresh required"}, Invalidate: true}
 		}

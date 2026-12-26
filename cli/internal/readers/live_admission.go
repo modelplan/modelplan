@@ -28,7 +28,8 @@ func WithLiveAdmission(ctx context.Context, stillValid func() bool) context.Cont
 	return context.WithValue(ctx, liveAdmissionKey{}, stillValid)
 }
 
-func checkLiveAdmission(ctx context.Context) error {
+// CheckLiveAdmission rechecks the captured grant before a protected operation.
+func CheckLiveAdmission(ctx context.Context) error {
 	if ctx == nil {
 		return nil
 	}
