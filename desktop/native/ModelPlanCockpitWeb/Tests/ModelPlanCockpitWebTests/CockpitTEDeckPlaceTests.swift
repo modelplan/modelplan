@@ -59,8 +59,8 @@ import XCTest
   /// The place of a Deck that was never dragged on `screen`.
   private func underMark(_ screen: CockpitScreen, connected: [CockpitScreen]? = nil) throws -> CGRect {
     let anchor = screen.frame.intersects(mark) ? mark : CockpitShellLayout.menuBarEdgeAnchor(screen: screen)
-    return try XCTUnwrap(CockpitShellLayout.fit(usable: screen.visibleFrame, anchor: anchor, shutterClosed: false,
-                                                basis: CockpitSizeBasis(screens: connected ?? [a, b]), usesTE: true)).frame
+    return try XCTUnwrap(CockpitShellLayout.fit(usable: screen.visibleFrame, anchor: anchor,
+                                                basis: CockpitSizeBasis(screens: connected ?? [a, b]))).frame
   }
   /// Drags the title strip until the Deck's top-left corner is at that of `frame`, and lets go.
   private func drag(_ page: CockpitWindowController, to frame: CGRect) throws {

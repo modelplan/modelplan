@@ -90,7 +90,7 @@ import ModelPlanWire
             makeConsole: { _ in console }, activateSettings: {})
         await app.prepare()
         defer { app.removeStatusItem(); app.composition.dock.close() }
-        XCTAssertEqual(app.composition.latestSettings?.effective.skin, .graphite, "the release does not write a TE skin preference")
+        XCTAssertEqual(app.composition.latestSettings?.effective.skin, .teSystem, "the release does not write a TE skin preference")
         app.installStatusItem(); app.renderMenu()
         app.teEntry.doubleClickMs = { 0 }    // every click below is a press of its own
         let glance = try XCTUnwrap(app.teGlance as? TEGlanceWindow, "the TE skin has a Glance")

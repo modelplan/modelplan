@@ -2,21 +2,8 @@
 import Foundation
 import QuartzCore
 
-/// W3: the frame-transition choice and the rack's single animation clock.
+/// A single clock for window moves, stopped as soon as the window settles.
 @MainActor final class CockpitWindowAnimation {
-  enum LayoutTransition: Equatable {
-    case shutter, deferredTopDrop, relayout, immediate
-
-    static func choose(current: CGRect, destination: CGRect, shutter: Bool, animated: Bool,
-                       reduceMotion: Bool, visible: @autoclosure () -> Bool, entering: Bool) -> Self {
-      let bottomMoves = abs(current.minY - destination.minY) >= 0.5 || abs(current.minX - destination.minX) >= 0.5
-      let canMoveShutter = shutter && !reduceMotion && visible() && !entering && current.width == destination.width
-      if canMoveShutter && bottomMoves { return .shutter }
-      if canMoveShutter && destination.height < current.height { return .deferredTopDrop }
-      return animated ? .relayout : .immediate
-    }
-  }
-
   private struct Motion {
     let start: TimeInterval
     let duration: TimeInterval
@@ -26,7 +13,6 @@ import QuartzCore
 
   private var motion: Motion?
   private var timer: Timer?
-  private var clock: TimeInterval = 0
   var isMoving: Bool { motion != nil }
 
   func beginMotion(at now: TimeInterval, duration: TimeInterval,
@@ -37,14 +23,8 @@ import QuartzCore
 
   func cancelMotion() { motion = nil }
 
-  func enterManualClock(at now: TimeInterval) {
-    stopTimer()
-    clock = now
-  }
-
-  func ensureTimer(manual: Bool, tick: @escaping @MainActor @Sendable () -> Void) {
-    guard timer == nil, !manual else { return }
-    clock = CACurrentMediaTime()
+  func ensureTimer(tick: @escaping @MainActor @Sendable () -> Void) {
+    guard timer == nil else { return }
     let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { _ in MainActor.assumeIsolated { tick() } }
     RunLoop.main.add(timer, forMode: .common)
     self.timer = timer
@@ -53,12 +33,6 @@ import QuartzCore
   func stopTimer() {
     timer?.invalidate()
     timer = nil
-  }
-
-  func elapsed(at now: TimeInterval) -> TimeInterval {
-    let dt = now - clock
-    clock = now
-    return dt
   }
 
   /// A step can synchronously change the current motion. Only its own completion can clear it.
@@ -71,5 +45,45 @@ import QuartzCore
       current.done()
     }
     return true
+  }
+}
+
+@MainActor extension CockpitWindowController {
+  func runMotion(_ duration: TimeInterval, step: @escaping @MainActor (CGFloat) -> Void, done: @escaping @MainActor () -> Void) {
+    animation.beginMotion(at: CACurrentMediaTime(), duration: duration, step: step, done: done)
+    animation.ensureTimer { [weak self] in self?.motionTick() }
+  }
+
+  func motionTick() {
+    guard animation.stepMotion(at: CACurrentMediaTime()), !animation.isMoving else { return }
+    animation.stopTimer()
+    moveDeckLight()
+  }
+
+  /// A drag or another command ends the previous move before starting its own.
+  func finishMotion() {
+    guard animation.isMoving else { return }
+    let wasReturningHome = returningHome
+    stopMotion()
+    if wasReturningHome { latch() }
+    moveDeckLight()
+  }
+
+  func stopMotion() {
+    animation.cancelMotion()
+    animation.stopTimer()
+    returningHome = false
+  }
+}
+
+/// D187: detach downwards, then towards the centre if the space below is too short.
+enum CockpitDetachLanding {
+  static func frame(home: CGRect, visible: CGRect) -> CGRect {
+    let direction: CGFloat = home.midX < visible.midX ? 1 : -1
+    let down = home.offsetBy(dx: 0, dy: -56)
+    if visible.contains(down) { return down }
+    let side = home.offsetBy(dx: direction * 56, dy: 0)
+    if visible.contains(side) { return side }
+    return CockpitScreenSelection.clamp(home.offsetBy(dx: direction * 41, dy: 0), into: visible)
   }
 }
