@@ -3826,6 +3826,37 @@ for (const [name, unscored] of [['one-unscored', 1], ['ten-unscored', 10]]) {
 // Pictures for the second design review: the states one action past rest, and those it had no picture of.
 for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
   for (const locale of ['en', 'zh-CN']) {
+    test(`TE display visual evidence: Models entry combined reasons #3529 ${finish} ${locale}`, async ({ page }) => {
+      const data = publishedFive(models => {
+        Object.assign(models[1].efforts[1], { ability: 20, cost: .5, time: 15 });
+      });
+      const receive = await openEntry(page, entryNamed('all-subscriptions'), locale, data);
+      expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
+      await still(page);
+      await page.evaluate(() => document.fonts.ready);
+      const row = page.locator('.te-entry-row');
+      await expect(row).toHaveCount(1);
+      await expect(row).toHaveAttribute('data-model-id', 'comparison-1');
+      const cells = row.locator('.te-entry-figure');
+      await expect(cells.locator('strong')).toHaveText(['+100%', '×0.5', '×2.0']);
+      const reasons = locale === 'en' ? ['cheapest', 'strongest', 'fastest'] : ['其中最省', '其中最强', '最快'];
+      await expect(row.locator('[data-role=te-answer-why]')).toHaveCount(reasons.length);
+      for (const [column, reason] of reasons.entries()) {
+        const cell = cells.nth(column);
+        const why = cell.locator('[data-role=te-answer-why]');
+        await expect(why).toHaveText(reason);
+        await expect(why).toBeVisible({ timeout: 1000 });
+        const box = await cell.boundingBox(), label = await why.boundingBox();
+        expect(label.x).toBeGreaterThanOrEqual(box.x);
+        expect(label.x + label.width).toBeLessThanOrEqual(box.x + box.width);
+        expect(label.y).toBeGreaterThanOrEqual(box.y);
+        expect(label.y + label.height).toBeLessThanOrEqual(box.y + box.height);
+      }
+      const out = process.env.COCKPIT_TE_VISUAL_OUT;
+      if (out) await page.locator('[data-role=te-deck]').screenshot({
+        path: join(out, `models-entry-combined-reasons-${finish}-${locale}-1x.png`), scale: 'device', animations: 'disabled' });
+    });
+
     test(`TE display visual evidence: Models entry further states ${finish} ${locale}`, async ({ page }) => {
       test.setTimeout(120000);
       const out = process.env.COCKPIT_TE_VISUAL_OUT;
