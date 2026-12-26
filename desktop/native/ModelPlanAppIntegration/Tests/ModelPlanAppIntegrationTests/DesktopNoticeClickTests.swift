@@ -60,6 +60,7 @@ private actor NoticeClickEngine: EngineClient {
     func close() {}
     func closeAtOnce() {}
     func handOffToDeck() {}
+    func surfaceFollows() {}
 }
 
 @MainActor private final class NoticeClickSettings: SettingsWindowSurface {

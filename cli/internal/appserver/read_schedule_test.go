@@ -20,6 +20,8 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/netproxy"
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/readers"
+	"github.com/modelplan/modelplan/cli/internal/readers/readertest"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
@@ -1027,6 +1029,38 @@ func TestATimestampWithoutValuesShowsTheFirstFailure(t *testing.T) {
 			t.Errorf("%s: failure withheld = %v, want %v", name, got, test.withheld)
 		}
 	}
+}
+
+func TestReaderAnswersCountOnlyAfterTheTransferCompletes(t *testing.T) {
+	r := newScheduleRig(t)
+	record := readertest.NewTransport(readertest.Response{StatusCode: http.StatusOK, Body: "{}"})
+	client := readers.NewReadClient(consent.ScopeMiniMaxAccountUsageAPIKey, &http.Client{Transport: record})
+	r.inspect = func(ctx context.Context) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.minimax.io/v1/token_plan/remains", nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer resp.Body.Close()
+		if r.s.networkReturnedAt.Load() != nil {
+			t.Error("headers alone counted as a completed transfer")
+		}
+		if _, err := io.ReadAll(resp.Body); err != nil {
+			t.Error(err)
+		}
+	}
+	r.engine()
+	var paths quota.Paths
+	r.s.rhythmPaths(&paths)
+	if !paths.NetworkReturnedAt.Equal(r.start) {
+		t.Fatalf("the reader answer reached the schedule at %v", paths.NetworkReturnedAt)
+	}
+	r.want(0)
 }
 
 func TestNetworkLossDelaysAutomaticReadsOnly(t *testing.T) {

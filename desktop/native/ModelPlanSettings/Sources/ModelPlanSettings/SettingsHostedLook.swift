@@ -100,7 +100,8 @@ final class SettingsHostedLabel: NSTextField {
                            enabled: button.isEnabled, focused: focused)
         case .link, .name:
             let isLink = if case .link = face { true } else { false }
-            words(button, linkRole, underline: isLink).draw(with: button.bounds.insetBy(dx: 1, dy: 1),
+            // #3404: a link's words start at the top of the button, as a label's do, so the two share a baseline.
+            words(button, linkRole, underline: isLink).draw(with: button.bounds.insetBy(dx: 1, dy: isLink ? 0 : 1),
                                                             options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
             if focused {
                 look.color(.name).setStroke()
@@ -167,6 +168,11 @@ final class SettingsHostedLabel: NSTextField {
     override var intrinsicContentSize: NSSize { dress?.size(of: self) ?? super.intrinsicContentSize }
     override var alignmentRectInsets: NSEdgeInsets {
         dress == nil ? super.alignmentRectInsets : NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
+    }
+    /// The baseline of a drawn link's words; AppKit's own answer describes a title this face does not draw.
+    override var firstBaselineOffsetFromTop: CGFloat {
+        guard let dress, case .link = dress.face else { return super.firstBaselineOffsetFromTop }
+        return NSLayoutManager().defaultBaselineOffset(for: dress.look.font(.note))
     }
     override var acceptsFirstResponder: Bool { dress == nil ? super.acceptsFirstResponder : isEnabled }
     override var canBecomeKeyView: Bool { dress == nil ? super.canBecomeKeyView : isEnabled && !isHiddenOrHasHiddenAncestor }

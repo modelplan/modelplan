@@ -869,7 +869,7 @@ extension NativeDeckMountTests {
                     .init(partId: "key-model-more", text: english ? "More" : "更多", detail: "+5")
                 ]
                 if english {
-                    XCTAssertEqual(actual.first { $0.partId == "key-next" }?.text, "Page")
+                    XCTAssertEqual(actual.first { $0.partId == "key-next" }?.text, "Next")
                     XCTAssertEqual(actual.first { $0.partId == "key-page-where" }?.text, "Where")
                 }
                 var printed = actual.filter { !$0.partId.hasPrefix("key-model-") } + legends

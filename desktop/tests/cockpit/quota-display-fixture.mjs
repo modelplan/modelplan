@@ -33,7 +33,7 @@ function headline(windows,current,at){
  if(w.state==='stale'||w.state==='failed')text={en:`${en} was ${left}%`,zh:`${zh}上次剩 ${left}%`};
  else if(w.state==='used_up'||w.full&&w.left<=0)text={en:`${en} used up`,zh:`${zh}已用完`};
  else if(w.state==='runs_out'){const gap=earlyGap(reset-ms(w.forecast.runsOutAt));text={en:`! ${en} out ~${gap.en} early`,zh:`! ${zh}预计早用完约 ${gap.zh}`};}
- else if(current&&safe)text={en:`${en} lasts to its reset`,zh:`${zh}够用到恢复`};
+ else if(current&&safe)text={en:`${en} lasts to its reset`,zh:`${zh}够用到下次重置`};
  else text={en:`${en} ${left}% left`,zh:`${zh}剩 ${left}%`};
  return {windowId:w.wire.id,state:w.state,text};
 }

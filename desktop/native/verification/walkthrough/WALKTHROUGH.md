@@ -11,13 +11,11 @@ acceptance: real readers, real tools and device checks stay with the booked runs
 A scheduled run (daily, main's head) needs nothing: it walks the commit it was triggered at. For any other commit, dispatch:
 
 ```sh
-gh workflow run test-build-walkthrough.yml -R modelplan/modelplan -f ref=<branch or commit> [-f run_id=<desktop run>]
+gh workflow run test-build-walkthrough.yml -R modelplan/modelplan -f ref=<branch or commit>
 ```
 
-The workflow looks for the artifact `native-app-test-<sha>` from a `desktop.yml` run with
-`owner_test=true`. It checks that the run is `desktop.yml` at that commit and checks the inner zip against
-`BUILD.txt`. With no live artifact it packages the ref with `--owner-test` itself; since #1594 / D665
-`desktop.yml` no longer uploads the owner test app, so new runs always package it here.
+Each leg packages the resolved commit with `--owner-test`, builds its CLI from that checkout and
+checks the bundled helper's version, source and hashes before launching the app.
 The synthetic artifact is `walkthrough-<sha>`. The four finish and language artifacts below are the
 packaged macOS capture input for batch D766 comparisons. Artifacts are kept seven days and upload even when
 an assertion fails. To test a change to the walkthrough itself, also specify `--ref <walkthrough-branch>`.
@@ -49,14 +47,14 @@ Do not click the wallpaper in a step: macOS then sweeps every window aside, the 
 
 ## Synthetic readers
 
-The packaged app has no scenario input, so the profile is seeded through the files the bundled CLI already
+The hosted legs load profiles from `desktop/tests/shared/used-profiles/walkthrough/`. The Go writer creates the files the bundled CLI already
 reads, in a fresh `HOME` (`CFFIXED_USER_HOME` too):
 
 - `.config/modelplan/local.json`: declared plans, as the Dock real-server journeys write it.
 - `Library/Caches/modelplan/observed/codex-account.json`: a Codex reading, bound to a real `consent grant`
   of `codex.runtime_usage` in that profile, as `DockQuotaWindowsRealServerTests` writes it.
 
-`seed.json` holds the invented values. No credential exists in the profile, so no reader can reach a provider,
+`synthetic.json` holds the invented values. No credential exists in the profile, so no reader can reach a provider,
 and the runner's Keychain is empty. Never put real readings here.
 
 Before the walk the tool runs `modelplan sync`, because the app's normal entry does not fetch public data by
@@ -67,14 +65,19 @@ itself (see `publication-fresh-profile` below). That is the only network use, an
 | File | Purpose |
 |---|---|
 | `steps.json` | The fixed script: per step the actions, what to expect, what to compare with, and scripted checks |
-| `seed.json` | Invented readings (synthetic leg) |
-| `seed-dogfood.json` | Realistic invented readings, the step subset and the zh-Hans target names (dogfood legs) |
-| `seed-keychain.json` | The synthetic readings beside one reader that needs Keychain access (keychain leg) |
-| `dogfood_seed.py` | Builds and writes the dogfood seed's files; tested in `tests/test_walkthrough.py` |
+| `synthetic.json` | Invented readings (synthetic leg) |
+| `dogfood.json` | Realistic invented readings, the step subset and the zh-Hans target names (dogfood legs) |
+| `keychain.json` | The synthetic readings beside one reader that needs Keychain access (keychain leg) |
+| `dogfood_seed.py` | Builds sessions and reset news; tested in `tests/test_walkthrough.py` |
 | `walkthrough.py` | Runner, checks, manifest. Pure parts are tested in `tests/test_walkthrough.py` |
 | `walkthrough_input.swift` | Reads windows and accessibility for one PID, posts mouse and keys, measures a picture |
 
 ## Feature journeys
+
+At `widget-rest` the walk checks the figure on each tile reporting a quota percentage.
+It crops the readout from the window PNG using the tile's accessibility frame and records
+the area of bright strokes above the plate in `measures.figureStrokeArea`.
+The warning badge's columns are left out, and the strokes left must reach further than the unit alone.
 
 The Widget walk checks hover cards against their tiles’ accessibility frames, carries and snaps the widget by its
 painted body, and measures S/M/L tiles at 48/56/64 points. It captures the collapsed edge sliver separately, then
@@ -94,7 +97,7 @@ window to be ahead of the other one, and the Deck to be the app's focused window
 
 ## Output
 
-`manifest.json` records `sourceSHA`, `artifact`, `finish`, `language`, and `host` (display, permissions and GPU).
+`manifest.json` records `sourceSHA`, `cliOrigin`, `cliVersion`, `cliSourceCommit` or `cliReleaseTag`, `finish`, `language`, and `host` (display, permissions and GPU).
 
 - `steps[]`: `step`, `title`, `expected`, `prototype`, `status` (`pass`, `fail`, `not-run`, `skipped`), `reason`,
   `seconds` (how long the step took), `measures` (numbers a step records, below), `file` (full screen), `crop`
@@ -152,11 +155,11 @@ with the approved designs. Each run packages and walks the following profiles in
 | `dogfood-en-black` | Black | en | `walkthrough-dogfood-en-black-<sha>` |
 | `keychain` | Default | en | `walkthrough-keychain-<sha>` |
 
-The synthetic leg uses `seed.json`. The four dogfood legs use the `walk.only` steps in `seed-dogfood.json` and save the
+The synthetic leg uses `synthetic.json`. The four dogfood legs use the `walk.only` steps in `dogfood.json` and save the
 finish and language through the packaged app's settings file. Their jobs retain `continue-on-error` so the coordinator
 can inspect each evidence gap. The `notch-geometry` job is described below.
 
-`seed-dogfood.json` holds, all invented and written through the files the bundled CLI reads:
+`dogfood.json` holds, all invented and written through the files the bundled CLI reads:
 
 - Codex Pro 100 (`plan: prolite`) with a five-hour window at 15 % (red), a weekly window at 59 % with fixed reset
   (amber run-out forecast), one banked reset expiring in 29 days (`credits`, identity observed) and 1,865 points
@@ -197,12 +200,12 @@ The synthetic leg also captures a third tile and the exhausted tile. The 13-inch
 
 ### Keychain leg (#2587)
 
-`seed-keychain.json` is `seed.json` plus a Claude Code settings file with no credential file, so on macOS Claude Code's
+`keychain.json` is `synthetic.json` plus a Claude Code settings file with no credential file, so on macOS Claude Code's
 sign-in can only be in the Keychain. On its first-run row the `keychain-later` step presses Later: the reader is allowed,
 stays without Keychain access, and nothing reads the Keychain. `walk.readable` lists the readings of the readable
 subscriptions. The `readable-tiles` check (after the walk) and `restart-readings` (after quit and relaunch) require a
-widget tile for each, so the unreadable reader may not hide them. A tile without a value reports its percentage in its
-help.
+widget tile for each, so the unreadable reader may not hide them. A tile without a value says its percentage in its
+label, and an empty window as "used up".
 
 Every leg decides the result of the run: one red leg makes it red, and the others still walk and report (`fail-fast:
 false`). Before #3362 only the synthetic leg decided, so an older run that reads `success` can hold red dogfood or

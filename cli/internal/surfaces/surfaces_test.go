@@ -213,8 +213,11 @@ type scene struct {
 	readersOff bool
 	peaks      []wire.CockpitPeak
 	// Basis is what the scene's percentages count, when not what is left.
-	Basis wire.SurfaceBasis `json:"basis,omitempty"`
-	spent map[string]float64
+	Basis     wire.SurfaceBasis `json:"basis,omitempty"`
+	spent     map[string]float64
+	weekSpent map[string]float64
+	unread    []wire.UnreadRecord
+	refill    bool
 }
 
 // scenes are the prototype's Glance and widget states (D26 7.6, 8, 14; D880).
@@ -246,7 +249,7 @@ func scenes() []scene {
 		scene{Name: "counted_used", Basis: wire.SurfaceBasisUsed, input: []sub{func() sub { s := claudeOK; s.running = true; return s }(), zcodeRisk, gravity, codexOut}},
 		// Kept readings count what is used too: one asks the user, the other is only old.
 		scene{Name: "kept_used", Basis: wire.SurfaceBasisUsed, input: []sub{failed(codexOK, "login_expired", 70*time.Minute), func() sub { s := claudeOK; s.age = 12 * time.Minute; return s }()}},
-		scene{Name: "spent_today", spent: map[string]float64{"0000000000000001": 3.4}, input: []sub{{tool: "deepseek", key: true}, wallet, claudeOK}},
+		scene{Name: "spent_today", weekSpent: map[string]float64{"0000000000000001": 21}, spent: map[string]float64{"0000000000000001": 3.4}, input: []sub{{tool: "deepseek", key: true}, wallet, claudeOK}},
 		// #3272: the lit cells under a peak stay solid, and a third is no whole number of them.
 		scene{Name: "peak_third", peaks: []wire.CockpitPeak{{RowID: "kimi", StartsAt: now.Add(-time.Hour), EndsAt: in(3 * hour), Status: "confirmed"}},
 			input: []sub{{tool: "kimi", plan: "kimi code", windows: []rows.WindowInput{week(33, 40*hour)}}, kimi}},
@@ -255,6 +258,10 @@ func scenes() []scene {
 	out = append(out, tableScenes()...)
 	for i := range out {
 		out[i].Projection = project(out[i].input...)
+		if out[i].refill {
+			a := &out[i].Projection.Rows[0].Accounts[0]
+			a.WidgetRefill = &rows.WidgetRefill{WindowID: a.Windows[0].ID, At: *a.ObservedAt, FromEmpty: true}
+		}
 		if out[i].readersOff {
 			out[i].Projection = rows.Build(rows.Input{Now: now, ReadersOff: true})
 		}
@@ -262,6 +269,7 @@ func scenes() []scene {
 			in.Params.Order = append([]string{}, out[i].Order...)
 			in.Params.Hidden = append([]string{}, out[i].Hidden...)
 			in.Params.Aliases = append([]wire.SurfaceAlias{}, out[i].Aliases...)
+			in.SpentSevenDays, in.Unread = out[i].weekSpent, out[i].unread
 			in.ResetEvents, in.Peaks, in.SpentToday = out[i].ResetEvents, out[i].peaks, out[i].spent
 			if out[i].Basis != "" {
 				in.Params.Basis = out[i].Basis
@@ -295,7 +303,7 @@ func TestAKeptReadingAfterATimeoutIsNotCalledCalm(t *testing.T) {
 			t.Fatalf("%s: a tool without permission is only in Settings (D943): %+v", c.name, got.Rows)
 		}
 		zcode := slices.IndexFunc(got.Rows, func(r wire.SurfaceRow) bool { return r.RowID == "zai" })
-		if zcode < 0 || got.Rows[zcode].Plan.EN != "failed 10:19" {
+		if zcode < 0 || got.Rows[zcode].Plan.EN != "Can't read · last 10:19" {
 			t.Fatalf("%s: the fixture is no kept reading: %+v", c.name, got.Rows)
 		}
 		if got.Sentence.EN != c.en || got.Note.EN != c.note {
@@ -400,18 +408,18 @@ func TestConclusionFollowsTheFrozenOrder(t *testing.T) {
 		name, zh, note string
 		subs           []sub
 	}{
-		{"a run-out comes before an earlier return", "按当前速度，ZCode / GLM 每周额度约 四 15:30 用完", "", []sub{codexOut, zcodeRisk}},
+		{"a run-out comes before an earlier return", "按当前速度，ZCode / GLM 每周额度约 周四 15:30 用完", "", []sub{codexOut, zcodeRisk}},
 		{"the earliest run-out", "按当前速度，Codex 5时额度约 11:30 用完", "", []sub{{tool: "codex", windows: []rows.WindowInput{runsOut(five(20, 3*hour), hour)}}, zcodeRisk}},
 		{"a run-out after the range is none", "7天内没有已知变化", "", []sub{{tool: "cursor", windows: []rows.WindowInput{runsOut(month(40, 20*day), 8*day)}}, gravity}},
 		{"with monthly quotas only the range is 30 days", "按当前速度，Cursor 月额度约 12月23日 10:30 用完", "", []sub{{tool: "cursor", windows: []rows.WindowInput{runsOut(month(40, 20*day), 8*day)}}}},
-		{"the earliest return", "Codex 三 12:30 恢复", "", []sub{codexOut, spent("antigravity", week(0, 140*hour)), claudeOK}},
-		{"the window that comes back last decides", "Claude Code 一 06:30 恢复", "", []sub{{tool: "claude", windows: []rows.WindowInput{five(0, hour), week(0, 140*hour)}}, gravity}},
+		{"the earliest return", "Codex 周三 12:30 恢复", "", []sub{codexOut, spent("antigravity", week(0, 140*hour)), claudeOK}},
+		{"the window that comes back last decides", "Claude Code 周一 06:30 恢复", "", []sub{{tool: "claude", windows: []rows.WindowInput{five(0, hour), week(0, 140*hour)}}, gravity}},
 		{"an unknown reset is no return", "7天内没有已知变化", "", []sub{{tool: "codex", windows: []rows.WindowInput{{Kind: "weekly", DurationSeconds: ptr(int64(604800)), Limit: "main", Pool: "main", RemainingPercent: ptr(0.0)}}}, gravity}},
 		{"nothing changes", "现在还看不出会不会提前用完", "", []sub{claudeOK, gravity}},
 		{"only a wallet is left", "额度都用完了 · 按量可用：DeepSeek API", "最早恢复的是 Cursor：12天22时后", []sub{spent("cursor", month(0, 310*hour)), wallet}},
 		{"nothing usable, back after the range", "Cursor 12月28日 08:30 恢复", "", []sub{spent("cursor", month(0, 310*hour)), spent("codex", week(0, 340*hour))}},
 		{"a first run, no permission given yet", "找到 1 个订阅的登录，读之前先逐个问你", "", []sub{{tool: "codex", consent: rows.ConsentUnset}}},
-		{"one granted, its first read running", "正在读取额度…", "读取服务重启时会自动重试", []sub{{tool: "codex", unread: true}, {tool: "zai", consent: rows.ConsentUnset}}},
+		{"one granted, its first read running", "正在读取额度…", "ModelPlan 会自动重试", []sub{{tool: "codex", unread: true}, {tool: "zai", consent: rows.ConsentUnset}}},
 	} {
 		got := at(project(c.subs...), now).Glance
 		if got.Sentence.ZH != c.zh || got.Note.ZH != c.note {
@@ -431,8 +439,8 @@ func TestHeldWindowDoesNotHidePlanOutage(t *testing.T) {
 		sentence string
 		lane     string
 	}{
-		{"only the weekly window is exhausted", five(60, hour), week(0, 26*hour), "Codex 三 12:30 恢复", "-26 + | 26"},
-		{"both windows are exhausted", five(0, hour), week(0, 26*hour), "Codex 三 12:30 恢复", "-26 + | 26"},
+		{"only the weekly window is exhausted", five(60, hour), week(0, 26*hour), "Codex 周三 12:30 恢复", "-26 + | 26"},
+		{"both windows are exhausted", five(0, hour), week(0, 26*hour), "Codex 周三 12:30 恢复", "-26 + | 26"},
 		{"one reset is unknown", five(0, hour), unknown, "现在都用不了 · 恢复时间未知", "-"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -513,6 +521,10 @@ func TestHeldWindowDoesNotHidePlanRunOut(t *testing.T) {
 			if got := surfaces.Glance.Sentence.ZH; got != "按当前速度，Codex 每周额度约 11:00 用完" {
 				t.Errorf("sentence = %q, want the weekly forecast", got)
 			}
+			said := surfaces.Widget.Rows[0].Speech
+			if said == nil || said.Window != text("5时", "5-hour") || said.Timing != text("周额度预计 28分后用完", "weekly quota runs out in 28m") {
+				t.Errorf("speech = %+v, want the weekly run-out under the held window", said)
+			}
 			if row.Mark != wire.SurfaceMarkWarning || surfaces.Widget.Rows[0].Mark != wire.SurfaceMarkInverted {
 				t.Errorf("warnings = %q and %q", row.Mark, surfaces.Widget.Rows[0].Mark)
 			}
@@ -552,6 +564,78 @@ func TestHeldWindowRetainsItsOwnFreshness(t *testing.T) {
 	}
 	if widget.Value.EN != "60" || widget.Label.EN != "old" || widget.Emphasis != wire.SurfaceEmphasisNone {
 		t.Errorf("widget must caption the held value as old: %+v", widget)
+	}
+}
+
+func TestTheCardDoesNotShowAKeptWindowAsCurrent(t *testing.T) {
+	build := func(weekly float64) rows.Projection {
+		return project(sub{tool: "codex", plan: "prolite", windows: []rows.WindowInput{five(60, hour), week(weekly, 26*hour)}})
+	}
+	var holds rows.QuotaWindowHolds
+	initial := build(80)
+	holds.Apply(&initial, "consent", 1, now)
+	heldID := initial.Rows[0].Accounts[0].QuotaDisplay[0].LimitingWindowID
+	refreshed := build(45)
+	for i := range refreshed.Rows[0].Accounts[0].Windows {
+		if w := &refreshed.Rows[0].Accounts[0].Windows[i]; w.ID != heldID {
+			w.ObservedAt = in(-11 * time.Minute)
+		}
+	}
+	holds.Apply(&refreshed, "consent", 1, now)
+	card := at(refreshed, now).Widget.Rows[0].Card
+	if card == nil || len(card.Windows) != 2 {
+		t.Fatalf("card = %+v", card)
+	}
+	for _, w := range card.Windows {
+		switch w.Name.EN {
+		case "5h":
+			if w.Detail == (rows.Text{}) || w.Pace == (rows.Text{}) || w.Bar.Needle == nil || w.Tooltip == nil {
+				t.Errorf("the current window lost its time: %+v", w)
+			}
+		case "Week":
+			if w.Detail != (rows.Text{}) || w.Pace != (rows.Text{}) || w.Bar.Needle != nil || w.Tooltip != nil || w.Emphasis != wire.SurfaceEmphasisNone {
+				t.Errorf("the kept window reads as current: %+v", w)
+			}
+		default:
+			t.Errorf("unexpected window: %+v", w)
+		}
+	}
+}
+
+func TestTheCardsKeptPaidWindowHasNoCountdown(t *testing.T) {
+	card := at(project(sub{tool: "codex", age: 20 * time.Minute, windows: []rows.WindowInput{full(five(0, 2*hour))}}), now).Widget.Rows[0].Card
+	if card == nil || len(card.Windows) != 1 {
+		t.Fatalf("card = %+v", card)
+	}
+	// Paid use writes its countdown into the tooltip; a kept window has its read time there instead.
+	if w := card.Windows[0]; w.Detail != (rows.Text{}) || w.Tooltip == nil || !strings.Contains(w.Tooltip.EN, "last ok") {
+		t.Errorf("window = %+v, tooltip = %+v", w, w.Tooltip)
+	}
+}
+
+func TestSpeechNamesTheUsedUpWindowItTimes(t *testing.T) {
+	build := func(left float64) rows.Projection {
+		return project(sub{tool: "codex", plan: "prolite", windows: []rows.WindowInput{five(left, hour), week(left*2, 26*hour)}})
+	}
+	var holds rows.QuotaWindowHolds
+	initial := build(30)
+	holds.Apply(&initial, "consent", 1, now)
+	spent := build(0)
+	holds.Apply(&spent, "consent", 1, now.Add(time.Minute))
+	row := at(spent, now.Add(time.Minute)).Widget.Rows[0]
+	said := row.Speech
+	// The five hours stay displayed, and the week is the one that comes back last.
+	if said == nil || said.Window != text("周", "weekly") || said.State != text("用完", "used up") || said.Timing != text("1天1时后恢复", "back in 1d 1h") {
+		t.Errorf("speech = %+v, row = %+v", said, row)
+	}
+}
+
+func TestTheCardAsksForNoPermissionForALinkedFile(t *testing.T) {
+	// Every window has reset since the last read; the engine's record keeps the place because the user must act.
+	linked := sub{tool: "codex", windows: []rows.WindowInput{week(71, -hour)}, failed: string(rows.CodeFileLinked), age: 3 * day, before: true}
+	card := at(project(linked), now).Widget.Rows[0].Card
+	if card == nil || card.NextStep != rows.Describe(rows.CodeFileLinked).Text || card.NextStep == (rows.Text{}) {
+		t.Errorf("card = %+v", card)
 	}
 }
 
@@ -660,7 +744,7 @@ func TestD791TheExpiryNoticeNamesTheOldReadingsBesideAUsableOne(t *testing.T) {
 func TestD791AReturnComesBeforeTheExpiryNotice(t *testing.T) {
 	expired := sub{tool: "claude", windows: []rows.WindowInput{five(42, -time.Minute)}}
 	got := at(project(codexOut, expired), now).Glance
-	if got.Sentence != text("Codex 三 12:30 恢复", "Codex back Wed 12:30") || got.Note != (rows.Text{}) {
+	if got.Sentence != text("Codex 周三 12:30 恢复", "Codex back Wed 12:30") || got.Note != (rows.Text{}) {
 		t.Errorf("sentence = %+v / %+v, want the return ahead of the expiry notice", got.Sentence, got.Note)
 	}
 }
@@ -669,7 +753,11 @@ func TestD791AReturnComesBeforeTheExpiryNotice(t *testing.T) {
 func TestAnUnknownResetIsNeverZero(t *testing.T) {
 	for _, left := range []float64{0, 40} {
 		s := at(project(sub{tool: "codex", windows: []rows.WindowInput{{Kind: "weekly", DurationSeconds: ptr(int64(604800)), Limit: "main", Pool: "main", RemainingPercent: &left}}}), now)
-		if row := s.Glance.Rows[0]; row.Detail.ZH != "时间未知" || row.Bar.Needle != nil {
+		want := unknownTime
+		if left == 0 {
+			want = unknownReturn
+		}
+		if row := s.Glance.Rows[0]; row.Detail != want || row.Bar.Needle != nil {
 			t.Errorf("%v%%: %+v", left, row)
 		}
 		if row := s.Widget.Rows[0]; left == 0 && (row.Value.ZH != "—" || row.Unit.ZH != "") {

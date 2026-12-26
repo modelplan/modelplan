@@ -22,7 +22,11 @@ import (
 const someoneElse = "fedcba9876543210"
 
 func hiding(cache string, ids ...string) context.Context {
-	return WithHiddenAccounts(context.Background(), cache, func(id string) bool { return slices.Contains(ids, id) })
+	hidden := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		hidden[id] = true
+	}
+	return WithHiddenAccounts(context.Background(), cache, func() map[string]bool { return hidden })
 }
 
 // recordRequests notes the path of every request the readers send from now on. answer nil keeps the

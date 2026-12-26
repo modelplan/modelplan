@@ -19,12 +19,12 @@ type hiddenAccountsKey struct{}
 
 type hiddenAccounts struct {
 	cache  string
-	hidden func(string) bool
+	hidden func() map[string]bool
 }
 
-// WithHiddenAccounts tells the readers which member ids are hidden. Without it, or for the user's own
+// WithHiddenAccounts supplies the current immutable list at each check. Without it, or for the user's own
 // refresh of one subscription, every account is read.
-func WithHiddenAccounts(ctx context.Context, cache string, hidden func(string) bool) context.Context {
+func WithHiddenAccounts(ctx context.Context, cache string, hidden func() map[string]bool) context.Context {
 	return context.WithValue(ctx, hiddenAccountsKey{}, &hiddenAccounts{cache: cache, hidden: hidden})
 }
 
@@ -47,7 +47,7 @@ func (h *hiddenAccounts) account(basis, identity string) (string, bool) {
 }
 
 func (h *hiddenAccounts) ref(ref string) bool {
-	return h != nil && ref != "" && h.hidden(ref)
+	return h != nil && ref != "" && h.hidden()[ref]
 }
 
 // unverified reports whether a tool's account without a reference is hidden. Its member id is the
@@ -58,7 +58,7 @@ func (h *hiddenAccounts) unverified(tool string) bool {
 	if tool == toolid.Codex {
 		route = "runtime_rpc"
 	}
-	return h != nil && h.hidden(tool+"#"+route)
+	return h != nil && h.hidden()[tool+"#"+route]
 }
 
 // codex is the check of both Codex routes, made before the usage request.
