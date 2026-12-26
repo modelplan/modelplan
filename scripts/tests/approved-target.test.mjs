@@ -224,6 +224,14 @@ test("#3406: a row may lose names of the closing tag of its note together with p
   ]) f.passes(label, { [TABLE]: after, ...code() });
 });
 
+test("#3583: the rejection explains which changes may travel with product code", (t) => {
+  const f = fixture(t);
+  const log = f.fails("changed words", { [TABLE]: table(edit(ROWS, "old", { en: "Old" })), ...code() });
+  assert.match(log, /remove its `code_differs` mark/);
+  assert.match(log, /remove names from the closing `\[differs: \.\.\.\]` tag/);
+  assert.match(log, /add or replace engine scene names in `scene`/);
+});
+
 test("#3141: a row may name another engine scene together with product code, and nothing else with it", (t) => {
   const f = fixture(t, { files: { [TABLE]: table(edit(ROWS, "used", { scene: "normal" })) } });
   const named = edit(edit(ROWS, "used", { scene: "used_up" }), "old", { scene: "old_week" });

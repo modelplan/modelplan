@@ -285,7 +285,7 @@ type PaceCycleView struct {
 	SpentBasis string `json:"spentBasis"`
 }
 
-// PaceGroup keeps a verified subscription separate from other accounts and unattributed cycles.
+// PaceGroup describes one window. Only the Deck projection separates subscriptions.
 type PaceGroup struct {
 	Source          string `json:"source"`
 	Plan            string `json:"plan,omitempty"`
@@ -326,8 +326,10 @@ type PaceHistory struct {
 	Groups          []PaceGroup    `json:"groups"`
 }
 
+// History pools cycles by the five fields visible in the snapshot before counting
+// cycles, calculating the rate and limiting the list.
 func (v PaceView) History() PaceHistory {
-	h := PaceHistory{Status: "ok", Groups: v.Groups(), GapLimitMinutes: map[string]int{}}
+	h := PaceHistory{Status: "ok", Groups: v.groupsShowing(paceShown, false), GapLimitMinutes: map[string]int{}}
 	for _, k := range []string{"five_hour", "weekly", "monthly"} {
 		h.GapLimitMinutes[k] = int(GapLimit(k).Minutes())
 	}
@@ -346,8 +348,13 @@ func (v PaceView) History() PaceHistory {
 
 func (v PaceView) Groups() []PaceGroup { return v.GroupsShowing(paceShown) }
 
-// GroupsShowing is Groups with its own limit on the cycles listed, newest first.
+// GroupsShowing keeps subscriptions separate for the Deck, with up to shown cycles
+// per group, newest first.
 func (v PaceView) GroupsShowing(shown int) []PaceGroup {
+	return v.groupsShowing(shown, true)
+}
+
+func (v PaceView) groupsShowing(shown int, bySubscription bool) []PaceGroup {
 	out := []PaceGroup{}
 	if !v.OK {
 		return out
@@ -359,7 +366,10 @@ func (v PaceView) GroupsShowing(shown int) []PaceGroup {
 	by := map[key][]PaceCycle{}
 	var keys []key
 	for _, c := range v.Ledger.Cycles {
-		k := key{c.Source, c.Plan, c.Limit, c.Kind, c.SubscriptionRef, c.WindowMinutes}
+		k := key{source: c.Source, plan: c.Plan, limit: c.Limit, kind: c.Kind, minutes: c.WindowMinutes}
+		if bySubscription {
+			k.ref = c.SubscriptionRef
+		}
 		if _, ok := by[k]; !ok {
 			keys = append(keys, k)
 		}

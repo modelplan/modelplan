@@ -27,6 +27,49 @@ function setupTests(mode, out) {
   return d;
 }
 
+test("mac-compile prints every executed test result beyond the log tail", () => {
+  const early = "Test Case '-[Pkg.SomeTests testEarly]' passed (0.1 seconds).";
+  const late = "Test Case '-[Pkg.SomeTests testLate]' passed (0.2 seconds).";
+  for (const mode of ["filter", "skip"]) {
+    const d = setupTests(mode, `if [ "$1" = test ]; then
+  echo "${early}"
+  for ((i=1; i<=61; i++)); do echo "diagnostic $i"; done
+  echo "${late}"
+fi`);
+    const r = run(d, { PHASE: "test" });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const lines = r.stdout.split("\n");
+    assert.deepEqual(lines.filter(line => line.startsWith("Test Case ")), [early, late]);
+    assert.ok(lines.includes("diagnostic 61"));
+    assert.ok(!lines.includes("diagnostic 1"));
+    assert.match(r.stdout, /pass 2 \/ fail 0/);
+  }
+});
+
+test("mac-compile distinguishes skipped tests from passes", () => {
+  const skipped = "Test Case '-[Pkg.SomeTests testSkipped]' skipped (0.1 seconds).";
+  const passed = "Test Case '-[Pkg.SomeTests testPassed]' passed (0.2 seconds).";
+  const failed = "Test Case '-[Pkg.SomeTests testFailed]' failed (0.3 seconds).";
+  for (const mode of ["filter", "skip"]) {
+    const d = setupTests(mode, `if [ "$1" = test ]; then
+  echo "${skipped}"
+  echo "${passed}"
+  echo "${failed}"
+  exit 1
+fi`);
+    const r = run(d);
+    assert.notEqual(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(r.stdout.split("\n").filter(line => line.startsWith("Test Case ")), [skipped, passed, failed]);
+    assert.match(r.stdout, /pass 1 \/ fail 1/);
+    assert.match(r.stdout, /Failing tests.*\n- `-\[Pkg.SomeTests testFailed\]`/);
+
+    const onlySkipped = run(setupTests(mode, `[ "$1" = test ] && echo "${skipped}"`));
+    assert.notEqual(onlySkipped.status, 0, onlySkipped.stdout + onlySkipped.stderr);
+    assert.ok(onlySkipped.stdout.split("\n").includes(skipped));
+    assert.match(onlySkipped.stdout, /pass 0 \/ fail 0 \(no tests ran\)/);
+  }
+});
+
 test("a filter or skip row that ran no test is COMPILE fail; one that ran a test passes", () => {
   for (const mode of ["filter", "skip"]) {
     let r = run(setupTests(mode, "true"));

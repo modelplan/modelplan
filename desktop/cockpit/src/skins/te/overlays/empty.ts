@@ -45,11 +45,11 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
 }
 
 /** #2030: the approved block for a Mac with no supported tool. The quota pages and the first-run page draw the same one. */
-export function noToolHTML(locale: keyof typeof teFirstRunWords, keyAttributes: string, glance = false) {
+export function noToolHTML(locale: keyof typeof teFirstRunWords, keyAttributes: string) {
   const words = teFirstRunWords[locale];
   return `<section class="te-empty-state" data-role="te-no-tool" aria-labelledby="te-empty-title">
     <div class="te-empty-intro"><h2 id="te-empty-title" data-role="te-empty">${words.addTool}</h2>
-      <p class="te-muted">${glance ? words.emptyNoneGlance : words.emptyNone}</p></div>
+      <p class="te-muted">${words.emptyNone}</p></div>
     <p><span class="te-muted">${words.emptyLocal}</span> ${html(localToolNames(locale).join(words.toolSeparator))}</p>
     <p><span class="te-muted">${words.emptyKey}</span> ${html(keyToolNames(locale).join(words.toolSeparator))}</p>
     <div class="te-empty-actions te-empty-start"><button type="button" data-primary ${keyAttributes}>${words.emptyStart} ⏎</button></div>
@@ -57,13 +57,13 @@ export function noToolHTML(locale: keyof typeof teFirstRunWords, keyAttributes: 
     <code>${DOCTOR_COMMAND}</code></section>`;
 }
 
-/** The shared quota empty state for Glance and the Deck. */
+/** The quota empty state the pages share. */
 export function emptyState(c: TE) {
   const locale = c.appearance.locale, words = teFirstRunWords[locale];
   const found = foundTools(c.detected ?? []);
   // #2030: "no supported tool" needs a finished detection that found nothing. The host leaves a tool that already reads out
   // of its list, so only an idle list proves there is none.
-  if (!found.length && c.detectedIdle && c.detected.length) return noToolHTML(locale, 'data-act="subscriptions"', c.glance);
+  if (!found.length && c.detectedIdle && c.detected.length) return noToolHTML(locale, 'data-act="subscriptions"');
   // A delivered list that is not idle: there are subscriptions, only their figures are not here. No list says neither.
   const reading = c.detectedReading;
   const intro = (lead: string) => `<div class="te-empty-intro"><h2 id="te-empty-title" data-role="te-empty">${

@@ -22,12 +22,10 @@ if(pageId&&origin&&root&&window.top===window&&url.searchParams.get('skin')==='te
   host?.messageHandlers?.tePanelReady?.postMessage(JSON.stringify({ action: 'ready' }));
 } else if(pageId&&origin&&root&&window.top===window) {
   let bridge:CockpitBridge;
-  // Spec 1.3 / D695: the native Glance window loads the TE page with form=glance (same renderer as the Deck).
   const isTE=url.searchParams.get('skin')==='te';
-  const form=url.searchParams.get('form')==='glance'?'glance':'deck';
   // P2-22: the native shell's page (te-hardware v1). No host asks for it yet; P2-23 does, behind its own switch.
-  const native=isTE&&form==='deck'&&url.searchParams.get('hardware')==='native';
-  const te=isTE?createTESkin(form,native?{frame:frame=>bridge.hardwareFrame(frame)}:undefined):undefined;
+  const native=isTE&&url.searchParams.get('hardware')==='native';
+  const te=isTE?createTESkin(native?{frame:frame=>bridge.hardwareFrame(frame)}:undefined):undefined;
   const skin=te??createRocketSkin();
   const mounted=skin.mount(root,{
     action:(action,tool,sources)=>bridge.action(action,tool,sources),
@@ -43,7 +41,7 @@ if(pageId&&origin&&root&&window.top===window&&url.searchParams.get('skin')==='te
   const source:BridgeSource=Object.freeze({origin,isMainFrame:true});
   const listeners=new AbortController();
   root.addEventListener('cockpit-deadline',()=>bridge.deadlineChanged(),{signal:listeners.signal});
-  if (isTE && url.searchParams.get('form') !== 'glance') bindTEKeyboardHelp(root, listeners.signal);
+  if (isTE) bindTEKeyboardHelp(root, listeners.signal);
   const dispose=()=>{listeners.abort();newsClock.onLook(null);mounted.dispose();bridge.unload();delete window.modelPlanCockpit;};
   window.modelPlanCockpit=Object.freeze({
     receive(raw:string){try{return bridge.receive(raw,source);}finally{if(bridge.disposed)dispose();}},
