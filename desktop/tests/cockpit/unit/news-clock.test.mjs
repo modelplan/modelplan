@@ -122,8 +122,8 @@ test('macrevb-1290-1 marks: observe reports a first look; renderedMarks reads on
 });
 
 // D474 §5.1: retirements beyond the clock. An undated announcement that is never confirmed retires 48 h after
-// publication; a confirmed direct reset clears once the reading shows its window restarted; a banked one never does.
-const {newsRetired,newsLive,NEWS_UNDATED_RETIRE_MS}=await import('../../../cockpit/.tmp/compiled/src/news-clock.js');
+// publication. Direct reset arrivals come from the engine.
+const {newsRetired,newsLive,newsMark,NEWS_UNDATED_RETIRE_MS}=await import('../../../cockpit/.tmp/compiled/src/news-clock.js');
 function withWeekly(cycleStart,kind){
  const data=capture(),row=data.projection.rows[0],a=row.accounts[0];
  a.valueState='current';
@@ -140,29 +140,44 @@ test('D474 an undated announcement that is never confirmed retires 48 h after pu
  assert.equal(newsRetired({...e,schedule:{from:iso(T0+72*H),through:iso(T0+73*H),precision:'minute'}},data,T0+60*H),false,'a dated one stays for its time');
  assert.equal(newsLive(e,data,T0+49*H),false);
 });
-test('D474 a confirmed direct reset clears when the window restarted; a banked reset does not',()=>{
- const restarted=withWeekly(T0+10*MIN,'direct_reset');
- assert.equal(newsRetired(restarted.e,restarted.data,T0+20*MIN),true,'the weekly cycle began after the confirmation');
- const before=withWeekly(T0-3*24*H,'direct_reset');
- assert.equal(newsRetired(before.e,before.data,T0+20*MIN),false,'not restarted yet');
- const banked=withWeekly(T0+10*MIN,'reset_credit');
- assert.equal(newsRetired(banked.e,banked.data,T0+20*MIN),false,'a banked reset never clears this way');
+test('an engine arrival retires direct news even before confirmation, without a matching weekly restart',()=>{
+ const {data,e}=withWeekly(T0-3*24*H,'direct_reset');
+ const subscriptionRef=data.subscriptions[0].subscriptionRef;
+ e.arrivals=[{subscriptionRef,state:'arrived',arrivedAt:iso(T0-H)}];
+ for(const status of ['confirmed','announced']){
+  assert.equal(newsRetired({...e,status},data,T0+20*MIN),true,status);
+ }
+ assert.equal(newsRetired({...e,kind:'reset_credit'},data,T0+20*MIN),false,'credit counts are separate');
 });
-// macrevb-1290-7: only a window whose current cycle began at or after the confirmation proves the direct reset happened;
-// the tolerance is clock skew only (NEWS_RESTART_SKEW_MS), so a cycle that began four minutes earlier keeps the news.
-const {NEWS_RESTART_SKEW_MS}=await import('../../../cockpit/.tmp/compiled/src/news-clock.js');
-test('macrevb-1290-7 a cycle that began before the confirmation is not the direct reset',()=>{
- assert.ok(NEWS_RESTART_SKEW_MS>0&&NEWS_RESTART_SKEW_MS<=60_000,'clock-skew tolerance only');
- for(const [start,retired] of [[T0-4*MIN,false],[T0-NEWS_RESTART_SKEW_MS-1000,false],[T0-NEWS_RESTART_SKEW_MS,true],[T0,true],[T0+MIN,true]]){
-  const x=withWeekly(start,'direct_reset');
-  assert.equal(newsRetired(x.e,x.data,T0+20*MIN),retired,`cycle start ${(start-T0)/1000}s from the confirmation`);
+test('a local restart cannot override a negative, unknown or missing arrival',()=>{
+ const {data,e}=withWeekly(T0+10*MIN,'direct_reset');
+ const subscriptionRef=data.subscriptions[0].subscriptionRef;
+ for(const state of ['not_arrived','cannot_tell','unknown',undefined]){
+  const arrivals=state?[{subscriptionRef,state}]:undefined;
+  assert.equal(newsRetired({...e,arrivals},data,T0+20*MIN),false,String(state));
  }
 });
-// macrev2-1289-4 (#1289 round 4) acceptance: the cockpit reads the same fixture as the widget
-// (D166ResetCreditTests.testSharedRestartFixtureGivesTheCockpitDecision), so the same readings give the same decision.
+test('an arrival on one subscription leaves the other subscription’s news live',()=>{
+ const {data,e}=withWeekly(T0+10*MIN,'direct_reset');
+ const row=data.projection.rows[0],second=structuredClone(row.accounts[0]);
+ second.subscriptionRef='00000000000000cc';
+ row.accounts.push(second);
+ data.subscriptions.push({subscriptionRef:second.subscriptionRef,accounts:[{tool:row.id,account:second}]});
+ e.arrivals=[{subscriptionRef:row.accounts[0].subscriptionRef,state:'arrived',arrivedAt:iso(T0)}];
+ data.details.resetEvents=[e];
+ const now=T0+20*MIN;
+ assert.equal(newsRetired(e,data,now),false,'missing second answer');
+ assert.equal(cautionItems(data,now,25).find(x=>x.news===newsMark(e)).member,second.subscriptionRef);
+ e.arrivals.push({subscriptionRef:second.subscriptionRef,state:'not_arrived'});
+ assert.equal(newsRetired(e,data,now),false);
+ e.arrivals[1].state='arrived';
+ assert.equal(newsRetired(e,data,now),true);
+ data.subscriptions.pop();
+ assert.equal(newsRetired(e,data,now),false,'an unverified account cannot borrow a subscription answer');
+});
 const {readFileSync}=await import('node:fs');
 const shared=JSON.parse(readFileSync(new URL('../../shared/direct-reset-restart.json',import.meta.url),'utf8'));
-test('macrev2-1289-4 the shared restart fixture: only a longer-than-5h window restarted within 60 s retires a direct reset',()=>{
+test('macrev2-1289-4 the shared restart fixture cannot establish arrival without an engine answer',()=>{
  const confirmed=Date.parse(shared.confirmedAt),now=Date.parse(shared.now);
  assert.ok(shared.cases.length>=8);
  for(const c of shared.cases){
@@ -172,7 +187,7 @@ test('macrev2-1289-4 the shared restart fixture: only a longer-than-5h window re
    current:true,remainingPercent:100,observedAt:iso(now),validUntil:iso(now+10*H),resetsAt:iso(confirmed+(w.cycleStartOffsetSeconds+w.durationSeconds)*1000)}));
   data.subscriptions=[{subscriptionRef:a.subscriptionRef,accounts:[{tool:row.id,account:structuredClone(a)}]}];
   const e={id:'shared',status:'confirmed',kind:c.kind,rowId:row.id,publishedAt:iso(confirmed-MIN),confirmedAt:iso(confirmed),expiresAt:iso(confirmed+24*H),provider:'x',source:'official',version:1};
-  assert.equal(newsRetired(e,data,now),c.retired,c.name);
+  assert.equal(newsRetired(e,data,now),false,c.name);
  }
 });
 

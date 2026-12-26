@@ -14,7 +14,7 @@ import type {WireCockpitData} from '../generated/wire.js';
 import {cockpitMembers,unseenMembers} from './members.js';
 import {reserveSoon} from './reserve-expiry.js';
 import {newsLive,newsMark} from './news-clock.js';
-import {withoutConfirmedAnnouncements} from './reset-events.js';
+import {appliesToMember,withoutConfirmedAnnouncements} from './reset-events.js';
 import {exactMoment} from './reset-lifecycle.js';
 import {dayOffset} from './calendar-time.js';
 import {currentWindow,runOutMinutes,windowIsFull} from './prototype-data-adapter.js';
@@ -183,7 +183,8 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
  // time range is placed at its window's middle, to the half hour; a date-only or missing schedule has no time to show. Never the user's own reset.
  for(const e of withoutConfirmedAnnouncements(data.details?.resetEvents??[])){
   // D466 / DOCK-3.7-05: an announcement is listed for its news clock only (30 min after a look, 3 present hours, 24 h).
-  if(!newsLive(e,data,now))continue;const m=members.find(m=>m.row.id===e.rowId&&(!e.planIds?.length||e.planIds.includes(m.account.plan.id)));if(!m)continue;// a plan-scoped announcement belongs to that plan's subscription only (CKP-MFD-56)
+  const m=members.find(m=>appliesToMember(e,m)&&newsLive(e,data,now,m));
+  if(!m)continue;
   const s=(lang:'en'|'zh-CN')=>lang==='en'?m.row.name.en:m.row.name.zh,id=JSON.stringify(['reset',e.id]),stable=id;
   // D166/D428: only reset_credit is a banked reset; a direct reset and a legacy event with no kind use the direct wording.
   const bank=e.kind==='reset_credit';

@@ -19,6 +19,7 @@
 // 24 h cap still bounds it.
 import type {WireCockpitData,WireResetEvent} from '../generated/wire.js';
 import {cockpitMembers} from './members.js';
+import {appliesToMember,memberArrival,type ResetMember} from './reset-events.js';
 import {pendingBound} from './reset-lifecycle.js';
 
 export const NEWS_LOOK_MS=30*60_000;
@@ -143,46 +144,29 @@ export const NEWS_UNDATED_RETIRE_MS=48*3_600_000;
 /** Reset lifecycle (design-audit-1202): a dated announcement whose window has ended is "awaiting confirmation"; that record
  *  stays this long past the window's end and then retires (the widget card uses the same bound). */
 export const NEWS_PENDING_RETIRE_MS=24*3_600_000;
-/** macrevb-1290-7: a direct reset counts as applied only when a window's current cycle began at or after its confirmation.
- *  The only tolerance is clock skew between the provider's reset stamp and the confirmation stamp: reset times arrive at
- *  whole-second or whole-minute precision, so 60 s covers rounding plus ordinary clock drift while a cycle that began
- *  minutes before the confirmation (the previous cycle) never counts. */
-export const NEWS_RESTART_SKEW_MS=60_000;
-/** D474 §5.1 retirements beyond the clock itself: (a) an undated, never-confirmed announcement 48 h after publication;
- *  (b) a confirmed direct reset once the reading shows its window restarted (DOCK-3.7-03: a longer-than-5h window of that
- *  subscription whose current cycle started at or after the confirmation, within NEWS_RESTART_SKEW_MS). A confirmed banked reset never clears this
- *  way: the credit stays in the reserve until it is used. */
 /** An announcement the record no longer keeps: undated, 48 h after publication; dated, 24 h after its window ended. The card and
  *  the calendar both stop here (the earlier of this and the event's own expiry). */
 export function pendingRetired(e:Pick<WireResetEvent,'status'|'publishedAt'|'schedule'>,now:number):boolean {
  return e.status==='announced'&&now>=pendingBound(e);
 }
+/** Shared news retires only when every shown target has an explicit arrival. */
 export function newsRetired(e:WireResetEvent,data:WireCockpitData,now:number):boolean {
- const published=ms(e.publishedAt);
  if(pendingRetired(e,now))return true;
- if(e.status!=='confirmed'||e.kind==='reset_credit')return false;
- const confirmed=ms(e.confirmedAt)??published;if(confirmed===null)return false;
- for(const m of cockpitMembers(data,true)){
-  if(m.row.id!==e.rowId||(e.planIds?.length&&!e.planIds.includes(m.account.plan.id))||m.account.valueState!=='current')continue;
-  for(const w of m.account.windows){
-   const reset=ms(w.resetsAt),span=w.durationSeconds;
-   if(!w.current||reset===null||span===null||span<=18000||reset<=now)continue;
-   // #1289 R11 round 5: a cycle cannot begin in the future; a computed start after now never counts.
-   const start=reset-span*1000;
-   if(start<=now&&start>=confirmed-NEWS_RESTART_SKEW_MS)return true;
-  }
- }
- return false;
+ if(e.kind==='reset_credit')return false;
+ const targets=cockpitMembers(data).filter(m=>appliesToMember(e,m));
+ return targets.length>0&&targets.every(m=>memberArrival(e,m)==='arrived');
 }
-/** Whether a reset event is news on the cockpit now: the shared clock, minus the retirements above. Every surface (key
- *  dot, reserve "+1", alert list, calendar news line) asks this. */
-export const newsLive=(e:WireResetEvent,data:WireCockpitData,now:number):boolean=>!newsRetired(e,data,now)&&newsClock.isNews(e,now);
+/** The news clock is shared, but a direct reset can reach each account separately. */
+export function newsLive(e:WireResetEvent,data:WireCockpitData,now:number,member?:ResetMember):boolean {
+ const retired=member?pendingRetired(e,now)||memberArrival(e,member)==='arrived':newsRetired(e,data,now);
+ return !retired&&newsClock.isNews(e,now);
+}
 /** D466 (macrevb-1290-1): the announcements the cockpit can draw: those of a shown subscription (its row, and its plan
  *  when the announcement names plans). One hidden in Settings, or of a tool the user does not have, is drawn nowhere, so
  *  the clock never records a look at it; its clock starts when the subscription is shown. */
 export function drawnNews(data:WireCockpitData,now?:number):WireResetEvent[] {
  const members=cockpitMembers(data);
- return (data.details?.resetEvents??[]).filter(e=>members.some(m=>m.row.id===e.rowId&&(!e.planIds?.length||e.planIds.includes(m.account.plan.id)))&&(now===undefined||!newsRetired(e,data,now)));
+ return (data.details?.resetEvents??[]).filter(e=>members.some(m=>appliesToMember(e,m))&&(now===undefined||!newsRetired(e,data,now)));
 }
 /** D466 (macrevb-1290-1 round 2): the mark a surface puts on what it draws for an announcement (`data-news`, space
  *  separated). The clock records a look only for marks rendered on screen in this paint. */

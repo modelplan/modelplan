@@ -447,17 +447,30 @@ const lifecycle=(mutate)=>{
  return data;
 };
 
-test('12-03 D466: a confirmed direct reset says this Mac has not seen it until the weekly period changes, then settles',async()=>{
+test('the calendar shows the engine answer for each subscription, independently of the public status',async()=>{
  const {calendarModel}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');
- const confirmed=({ev,iso})=>ev('c','confirmed',{confirmedAt:iso(NOW-3600e3),schedule:{from:iso(NOW-3600e3),through:iso(NOW-3600e3),precision:'exact'}});
- const before=lifecycle(c=>{c.data.details.resetEvents=[confirmed(c)];});
- const off=calendarModel(before,NOW).items.find(x=>x.kind==='official');
- assert.deepEqual([off.stage,off.note],['confirmed','weeklyNotSeen']);
- const after=lifecycle(c=>{c.data.details.resetEvents=[confirmed(c)];c.weekly.resetsAt=c.iso(NOW+7*86400e3-1800e3);});
- const done=calendarModel(after,NOW).items.find(x=>x.kind==='official');
- assert.deepEqual([done.stage,done.note],['observed','weeklyObserved']);
- const stale=lifecycle(c=>{c.data.details.resetEvents=[confirmed(c)];c.account.valueState='stale';});
- assert.equal(calendarModel(stale,NOW).items.find(x=>x.kind==='official').note,'readingStale');
+ const data=lifecycle(({data,account,weekly,ev,iso})=>{
+  weekly.resetsAt=iso(NOW+7*86400e3-1800e3);
+  const second={...structuredClone(account),subscriptionRef:'00000000000000cc'};
+  data.projection.rows[0].accounts.push(second);
+  data.subscriptions.push({subscriptionRef:second.subscriptionRef,accounts:[]});
+  data.details.resetEvents=[ev('c','confirmed',{confirmedAt:iso(NOW-3600e3),arrivals:[
+   {subscriptionRef:account.subscriptionRef,state:'arrived',arrivedAt:iso(NOW-2*3600e3)},
+   {subscriptionRef:second.subscriptionRef,state:'not_arrived'}
+  ]})];
+ });
+ const event=data.details.resetEvents[0];
+ const items=()=>calendarModel(data,NOW).items.filter(x=>x.kind==='official').map(x=>[x.stage,x.note,x.news]);
+ assert.deepEqual(items(),[['observed','weeklyObserved',false],['confirmed','weeklyNotSeen',true]]);
+ event.arrivals[1].state='cannot_tell';
+ assert.deepEqual(items()[1],['confirmed',null,true]);
+ event.arrivals.pop();
+ assert.deepEqual(items()[1],['confirmed',null,true]);
+ event.status='announced';
+ event.publishedAt=new Date(NOW-3*3600e3).toISOString();
+ assert.deepEqual(items()[0],['observed','weeklyObserved',false]);
+ delete event.arrivals;
+ assert.deepEqual(items()[0],['announced',null,true]);
 });
 
 test('12-03 D537: an announcement past its time awaits confirmation, and leaves the calendar 24 h after it',async()=>{
