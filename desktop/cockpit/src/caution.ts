@@ -4,9 +4,9 @@
 // - RED: a current window at or below the red line T (Settings threshold), which includes an exhausted window.
 //   "Credits being drawn" is red too, but no reader reports it yet, so it never appears here.
 // - AMBER (D539): at or below the warning threshold, or a run-out forecast before reset (or with no known reset).
-// - Public reset announcements/confirmations, lower-effort advice and banked resets expiring within 48 hours are
-//   list-only (blue); they never light the lamp. Credits being drawn and non-reset official notices have no producer
-//   field yet, so they are not listed.
+// - Public reset announcements/confirmations and lower-effort advice are list-only (blue); banked resets are list-only
+//   too, amber within 48 hours of expiry and grey before that (#2704). None of them lights the lamp. Credits being drawn
+//   and non-reset official notices have no producer field yet, so they are not listed.
 // - ALR-51 (WP-11, V1-FINAL §11, §12): a subscription that cannot be read, and a retained (stale) reading, are grey:
 //   list-only, never lit, never a column wash; a grey row opens Settings › Subscriptions.
 // Every red, amber and unreadable line is the one shared sentence (shared/runtime/alert-sentence.js, ALR-50).
@@ -69,7 +69,7 @@ export interface CautionItem {
  readonly readFailure?:{cause:ReturnType<typeof unreadableCauseKey>; lastSuccessfulAt:number};
  /** #2068: the failure behind a grey row, when the reader named one. A retained reading without one has no cause to show. */
  readonly failure?:{name:Both;code:string;tool:string;/** A kept reading's time: the row's own `at` is the failure's. */lastSuccessfulAt?:number};
- /** #2068: banked resets expiring soon, only when the producer listed every card; `expiresAt` is the soonest. */
+ /** #2068: the banked resets of this row, only when the producer listed every card; `expiresAt` is the soonest. */
  readonly reserve?:{name:Both;count:number;expiresAt:number};
  /** #2068: an announced reset with a published day or time. `relative` is set for a banked or by-deadline one, which keeps
   *  the shared "in …" sentence `key` with its rounded `middle`. */
@@ -83,6 +83,9 @@ export interface CautionItem {
  readonly quota?:{window:Both;remaining:number;resetMinutes:number|null;runOutMinutes:number|null};
  readonly peak?:{endsAt:number|null;tentative:boolean};
 }
+/** #2704: a banked reset that expires later than 48 hours. It belongs to the alert list alone: a place that shows only
+ *  what is about to expire (the Rocket overview's alert slot, D667) leaves it out. */
+export const longDated=(item:{readonly level:AlertLevel;readonly topic?:AlertTopic})=>item.topic==='reserve'&&item.level==='grey';
 /** A window with a real current reading, with what tells its cycles apart. */
 export interface ReadWindow {readonly resetAt:number|null;readonly span:number|null;/** The window's remaining percent; tells a refill (a new allowance) from a paused forecast when no reset time is known. */readonly remaining?:number|null}
 const span=(minutes:number)=>minutes<60?`${Math.max(0,Math.round(minutes))}m`:minutes<1440?`${Math.floor(minutes/60)}h${String(Math.round(minutes%60)).padStart(2,'0')}`:`${Math.floor(minutes/1440)}d${Math.floor(minutes%1440/60)}h`;
@@ -199,15 +202,22 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
  }
  // D474 §3.3 / §5.1 (C7, C41): banked resets that expire within 48 hours (the shared reserveSoon rule), one amber line
  // per subscription. Counted in the list, never lit: no lamp, wash, arrow or ring; no bullet (amber words say it).
+ // #2704 (supersedes D474's 48-hour limit for this list): those that expire later are a line of their own in the ordinary
+ // grey, not counted and not lit. A card with no expiry time, or one already expired, is listed by neither.
  // Personal facts are joined only through a verified reference, as the Subscription page joins them.
- const reserve:CautionItem[]=[];
+ const reserve:CautionItem[]=[],later:CautionItem[]=[];
  for(const m of members){
   if(m.unstable||!verified.has(m.key))continue;
   const f=cardFacts(m.key,false);if(!f)continue;
-  const soon=f.items.filter(c=>reserveSoon(c.expiresAt??null,now)),n=soon.length;
-  if(!n)continue;
-  const facts=f.partial?{}:{reserve:{name:subscription(m.row),count:n,expiresAt:Math.min(...soon.map(c=>Date.parse(c.expiresAt!)))}};
-  reserve.push({...facts,id:JSON.stringify(['cards',m.key,n]),stable:JSON.stringify(['cards',m.key]),level:'amber',topic:'reserve',member:m.key,text:both(f.partial?'host.alCardsSome':n===1?'host.alCardsOne':'host.alCardsMany',lang=>({s:nameOf(m.row,lang),n:String(n)}))});
+  const add=(rows:CautionItem[],cards:typeof f.items,kind:'cards'|'cardsLater',level:'amber'|'grey')=>{
+   const n=cards.length;if(!n)return;
+   const expiresAt=Math.min(...cards.map(c=>Date.parse(c.expiresAt!)));
+   const facts=f.partial?{}:{reserve:{name:subscription(m.row),count:n,expiresAt}};
+   const words=kind==='cards'?'host.alCards':'host.alCardsLater';
+   rows.push({...facts,id:JSON.stringify([kind,m.key,n]),stable:JSON.stringify([kind,m.key]),level,topic:'reserve',member:m.key,text:both(words+(f.partial?'Some':n===1?'One':'Many'),lang=>({s:nameOf(m.row,lang),n:String(n),time:dhm((expiresAt-now)/60000)}))});
+  };
+  add(reserve,f.items.filter(c=>reserveSoon(c.expiresAt??null,now)),'cards','amber');
+  add(later,f.items.filter(c=>Date.parse(c.expiresAt??'')>now&&!reserveSoon(c.expiresAt,now)),'cardsLater','grey');
  }
  // D63: a declared plan's published peak-rate window (cockpitPeaksV1), from the same time-of-day windows the CLI's
  // advice reads. Blue and list-only; a peak already over is not listed. Unlike the reset-card loop above, unstable members
@@ -246,7 +256,8 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
  }
  // D474 §3.3: the counted rows first (red, amber; the reserve after the quota amber), then 新消息, 时段, 读取 uncounted.
  const order={quota:0,reserve:1,news:2,peak:3,advice:4,read:5} as const;
- return [...lamp.map(x=>x.item),...reserve,...advice,...list,...grey].sort((a,b)=>rank[a.level]-rank[b.level]||order[a.topic]-order[b.topic]);
+ // #2704: the long-dated reserve lines ask for nothing yet, so they close the list, after the readings that failed.
+ return [...[...lamp.map(x=>x.item),...reserve,...advice,...list,...grey].sort((a,b)=>rank[a.level]-rank[b.level]||order[a.topic]-order[b.topic]),...later];
 }
 /** The lamp shows the most severe condition; list-only items never light it. */
 export function cautionLevel(items:readonly CautionItem[],member?:string):CautionLevel|null {
