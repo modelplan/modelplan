@@ -45,7 +45,7 @@ func credentialRequestsIn(p *queryBinary) []wire.CredentialRequest {
 func TestGrantCredentialReadIsNotOverlappedByBackgroundRead(t *testing.T) {
 	testenv.IsolateHome(t)
 	binary := filepath.Join(t.TempDir(), "modelplan")
-	if raw, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+	if raw, err := exec.Command("go", "build", "-buildvcs=false", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v %s", err, raw)
 	}
 	for round := range 8 {
@@ -117,7 +117,7 @@ func startGrantCredentialRead(t *testing.T, binary string) (*queryBinary, wire.C
 func TestRequestedRefreshAfterGrantReadStillReads(t *testing.T) {
 	testenv.IsolateHome(t)
 	binary := filepath.Join(t.TempDir(), "modelplan")
-	if raw, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+	if raw, err := exec.Command("go", "build", "-buildvcs=false", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v %s", err, raw)
 	}
 	p, first := startGrantCredentialRead(t, binary)

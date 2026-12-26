@@ -281,7 +281,7 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 		t.Skip("requires building the fixture-enabled app server")
 	}
 	binary := filepath.Join(t.TempDir(), "modelplan")
-	if output, err := exec.Command("go", "build", "-tags", "modelplan_reader_journey", "-o", binary, ".").CombinedOutput(); err != nil {
+	if output, err := exec.Command("go", "build", "-buildvcs=false", "-tags", "modelplan_reader_journey", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build journey app server: %v\n%s", err, output)
 	}
 	for _, tc := range journeyCases {

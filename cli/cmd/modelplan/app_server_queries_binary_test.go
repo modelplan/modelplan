@@ -147,7 +147,7 @@ func binaryQueryCode(t *testing.T, msg map[string]json.RawMessage) int {
 }
 func TestU3cHistorySelectorsRealBinary(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "modelplan")
-	if raw, err := exec.Command("go", "build", "-ldflags", "-X main.version=1.0.0", "-o", binary, ".").CombinedOutput(); err != nil {
+	if raw, err := exec.Command("go", "build", "-buildvcs=false", "-ldflags", "-X main.version=1.0.0", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v: %s", err, raw)
 	}
 	home := setupQueryHome(t)
@@ -389,7 +389,7 @@ func queryTestBarrier(ctx context.Context,kind string){
 		t.Fatal(err)
 	}
 	binary := filepath.Join(dir, "modelplan-delayed")
-	if raw, err := exec.Command("go", "build", "-overlay="+overlayPath, "-ldflags", "-X main.version=1.0.0", "-o", binary, ".").CombinedOutput(); err != nil {
+	if raw, err := exec.Command("go", "build", "-buildvcs=false", "-overlay="+overlayPath, "-ldflags", "-X main.version=1.0.0", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build delayed executable: %v: %s", err, raw)
 	}
 	return binary
