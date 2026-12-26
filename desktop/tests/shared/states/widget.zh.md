@@ -14,7 +14,6 @@
 - 放不下时：Number: S 40 / M 46 / L 52 pt, never cut. Word beside mark: S 24 / M 27 / L 31 pt. Two of one provider: the plan tag takes this place (shrinks to 8 pt, then loses its end); S drops the state word.
 - 出处：design v5
 - 引擎场景：normal
-- 代码与设计不同处：main writes "5时余 / 周余" and "5h left / Wk left".
 
 ## 2. tile-current-l
 
@@ -27,7 +26,6 @@
 - 放不下时：Number: S 40 / M 46 / L 52 pt, never cut. L 31 pt for each of the two words. With a twin tag the tag stands over the window word and only the reset gives way.
 - 出处：design v5; design ruling 2026-12-25 (#3331)
 - 引擎场景：normal
-- 代码与设计不同处：main adds a thin second bar for the other window.
 
 ## 3. tile-counted-used
 
@@ -40,7 +38,6 @@
 - 放不下时：Number: S 40 / M 46 / L 52 pt, never cut. S 23 / M 27 / L 31 pt for each of the two words. Two of one provider: the plan tag takes the place of the window word.
 - 出处：design ruling 2026-12-25 (#3331)
 - 引擎场景：counted_used
-- 代码与设计不同处：At S and L main has no word for the counting: the used number stands over the window word alone. At M the engine's one word "周已用 / wk used" stands beside the mark, not two lines. The native table test has no scene yet.
 
 ## 4. tile-run-out
 
@@ -53,7 +50,6 @@
 - 放不下时："!" badge 8 / 10 / 10 pt wide at the right of the number row. Number: S 40 / M 46 / L 52 pt, never cut.
 - 出处：design v5; design ruling 2026-12-25 (#3331)
 - 引擎场景：normal
-- 代码与设计不同处：Where main draws the tile itself (S, L, and M without the engine's rows) the "!" badge at M is 9 pt wide, not 10.
 
 ## 5. tile-used-up
 
@@ -66,7 +62,6 @@
 - 放不下时：Number: S 40 / M 46 / L 52 pt, never cut. Word beside mark: S 24 / M 27 / L 31 pt. Two of one provider: the plan tag takes this place (shrinks to 8 pt, then loses its end); S drops the state word.
 - 出处：design v5
 - 引擎场景：used_up
-- 代码与设计不同处：main writes "恢复 / Reset", dims the mark to 45 %, and L writes "周 恢复".
 
 ## 6. tile-used-up-unknown
 
@@ -91,7 +86,6 @@
 - 放不下时：Word beside mark: S 24 / M 27 / L 31 pt. Two of one provider: the plan tag takes this place (shrinks to 8 pt, then loses its end); S drops the state word. At S with a twin tag only grey tells it.
 - 出处：design v5; design ruling 2026-12-25 (#3331)
 - 引擎场景：old
-- 代码与设计不同处：After a failed read the L tile shows the read time instead of "旧 / old". While percentages count what is used no "used" stands under "old": the engine sends none on a kept row, an old reading replaces it with "old" and a failed read returns before it is set (cli/internal/surfaces/surfaces.go).
 
 ## 8. tile-failed-must-act-no-reading
 
@@ -103,7 +97,6 @@
 - 不能出现：Bar, percentage, times
 - 放不下时：Word left under the dash, 8 / 9 / 10 pt in 41 / 48 / 55.
 - 出处：decision (D942, D943); layout design v5; design ruling 2026-12-25 (#3331)
-- 代码与设计不同处：Where main draws this tile it centres "读不到 / No data" across the tile under the dash and the "?" badge (11 pt, smaller only to fit). [differs: native]
 
 ## 9. tile-failed-must-act-kept-reading
 
@@ -116,7 +109,6 @@
 - 放不下时：Recommended: grey number as tile-old with "?" in the badge place. Number: S 40 / M 46 / L 52 pt, never cut.
 - 出处：decision (D942, D943); coordinator 2026-12-24 (D946); design ruling 2026-12-25 (#3331)
 - 引擎场景：unreadable
-- 代码与设计不同处：main draws the grey number, the "?" badge and "旧 / old". While percentages count what is used no "used" stands under "old": the engine sends none on a kept row, an old reading replaces it with "old" and a failed read returns before it is set (cli/internal/surfaces/surfaces.go).
 
 ## 10. tile-failed-nothing-to-show
 
@@ -128,7 +120,6 @@
 - 不能出现：Whole cell
 - 放不下时：None.
 - 出处：decision (D942, D943)
-- 代码与设计不同处：v5 draws "— ? 读不到" for any error; main keeps a "?" tile.
 
 ## 11. tile-no-consent
 
@@ -141,7 +132,6 @@
 - 放不下时：None.
 - 出处：decision (D943)
 - 引擎场景：waiting
-- 代码与设计不同处：v5 shows "— 待同意 / Allow?"; main shows "待同意 / Consent".
 
 ## 12. tile-paid-api
 
@@ -153,7 +143,6 @@
 - 不能出现：Bar, percentage, reset
 - 放不下时：Amount: S 40 / M 46 / L 52 pt, never cut. Word under the amount, never dropped: S 41 / M 48 / L 55 pt.
 - 出处：design v5; design ruling 2026-12-25 (#3331)
-- 代码与设计不同处：main writes "≈$3.4" with "今天 / today" beside the mark, not under the amount; without use today it writes the wallet balance (see tile-prepaid).
 
 ## 13. tile-overage
 
@@ -166,7 +155,6 @@
 - 放不下时：Number: S 40 / M 46 / L 52 pt, never cut. Word beside mark: S 23 / M 27 / L 31 pt. Word under number: 8 / 9 / 10 pt high in S 41 / M 48 / L 55 pt, never below 8 pt.
 - 出处：coordinator 2026-12-24 (D946); design ruling 2026-12-25 (#3331)
 - 引擎场景：paid_use
-- 代码与设计不同处：main writes 0% and two caption lines in place of the bar ("超额 / Overage", then "5.9天后恢复 / in 5.9d"); no "恢复 / back" stands beside the mark. [differs: native]
 
 ## 14. tile-prepaid
 
@@ -179,7 +167,6 @@
 - 放不下时：Amount: S 40 / M 46 / L 52 pt, never cut. Word under the amount, never dropped: S 41 / M 48 / L 55 pt.
 - 出处：coordinator 2026-12-24 (D946); design ruling 2026-12-25 (#3331)
 - 引擎场景：eight
-- 代码与设计不同处：At S and L main writes the whole amount and no word; at M the engine's "余额 / Balance" stands beside the mark, not under the amount. [differs: native]
 
 ## 15. tile-monthly-only
 
@@ -192,7 +179,6 @@
 - 放不下时：Number: S 40 / M 46 / L 52 pt, never cut. Word beside mark: S 24 / M 27 / L 31 pt. Two of one provider: the plan tag takes this place (shrinks to 8 pt, then loses its end); S drops the state word.
 - 出处：design v5
 - 引擎场景：months
-- 代码与设计不同处：main writes "月余 / Mo left".
 
 ## 16. tile-peak
 
@@ -308,7 +294,6 @@
 - 放不下时：Word beside mark: S 24 / M 27 / L 31 pt. Two of one provider: the plan tag takes this place (shrinks to 8 pt, then loses its end); S drops the state word, L only the reset.
 - 出处：design v5; design ruling 2026-12-25 (#3331)
 - 引擎场景：twins
-- 代码与设计不同处：main writes the plan name alone as the tag: never the user's own name or the key number, and no tag where the plan has no name. At L the window word and the reset stand on one line under it.
 
 ## 26. widget-none
 
@@ -321,7 +306,6 @@
 - 放不下时：Number: S 40 / M 46 / L 52 pt, never cut. "接入 / Add" stays at S.
 - 出处：design v5; decision (D943)
 - 引擎场景：empty
-- 代码与设计不同处：At S main draws "+" over "接入 / Add" when the engine lists no row, and "—" with no word when it lists rows but no tile and is not still reading (no consent, unreadable, no good reading); a card gives the reason ("还没有订阅 / No subscriptions yet" and others).
 
 ## 27. widget-all-hidden
 
@@ -333,7 +317,6 @@
 - 不能出现：All cells
 - 放不下时：Foot word under number: S 40 / M 46 / L 52 pt. Full sentence "订阅已全部隐藏；在订阅管理里恢复显示 / All subscriptions are hidden; Restore one in Subscriptions" goes to the spoken label.
 - 出处：decision (Quota table, owner 2026-12-24) for the sentence only; coordinator 2026-12-24 (D946)
-- 代码与设计不同处：main shows the "+ 接入" cell.
 
 ## 28. widget-reading
 
@@ -346,7 +329,6 @@
 - 放不下时：Word left under the dots, 8 / 9 / 10 pt in 41 / 48 / 55. "读取中 / Reading" stays at S.
 - 出处：design v5; design ruling 2026-12-25 (#3331)
 - 引擎场景：loading
-- 代码与设计不同处：main draws three round dots with "读取中 / Reading" centred across the tile under them, with no mark.
 
 ## 29. card-current
 
@@ -754,7 +736,6 @@
 - 放不下时：Spoken only; no width limit.
 - 出处：design v5
 - 引擎场景：normal
-- 代码与设计不同处：main speaks a shorter readout; engine "，按回车打开完整面板并选中" is extra. [differs: native]
 
 ## 61. a11y-cell-states
 

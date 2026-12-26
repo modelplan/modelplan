@@ -324,7 +324,7 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 		s.Failures = 0
 		s.Availability = "ok"
 		s.ErrorCode = ""
-		s.NextAt = now.Add(10 * time.Minute).UTC()
+		s.NextAt = now.Add(readerFloor).UTC() // the dispatcher applies the shared rhythm
 	} else {
 		s.ErrorCode = ReaderErrorCode(e.ErrorCode)
 		if s.ErrorCode == "not_signed_in" {

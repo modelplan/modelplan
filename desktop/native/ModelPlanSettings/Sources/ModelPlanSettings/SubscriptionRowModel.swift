@@ -113,7 +113,7 @@ public struct SubscriptionRowModel: Equatable, Sendable {
         if let block = tool.block {
             switch block {
             case .notSignedIn:
-                return (SettingsText("Not signed in to \(name). Sign in first.", "尚未登录 \(name)，请先登录。"), true)
+                return (SettingsText("Not signed in to \(name). Sign in first.", "\(name) 还没登录，请先登录。"), true)
             case .unsupportedLogin:
                 // G3-155: ZCode's QR-code sign-in is readable behind its own opt-in (D369); "no readable sign-in", never "unsupported".
                 if tool.tool == "zai" {
@@ -236,6 +236,13 @@ public struct SubscriptionRowModel: Equatable, Sendable {
                                                 consent: toolFacts?.consent, state: toolFacts?.state, causeCode: nil, visible: true,
                                                 position: nil, addedCount: ordered.count, status: pre.text,
                                                 needsAttention: pre.needsAttention, fix: fix, canAdd: tool.canRead))
+            } else if keyEntryAvailable, ReaderKeyProvider(rawValue: tool.tool)?.isAPIAccount == true {
+                // #3135: an API account has nothing to install; the key is what finds it, so its row says that and takes one.
+                let unused = SettingsText("No API key in use", "尚未启用 API 密钥")
+                absent.append(SubscriptionRow(id: tool.tool, tool: tool.tool, name: displayName, plan: "", section: .notInstalled,
+                                              consent: toolFacts?.consent, state: toolFacts?.state, causeCode: nil, visible: true,
+                                              position: nil, addedCount: ordered.count, status: unused, needsAttention: false,
+                                              fix: RowFixEntry(reason: unused, action: .init("Add key", "添加密钥"), target: .addKey), canAdd: false))
             } else {
                 absent.append(SubscriptionRow(id: tool.tool, tool: tool.tool, name: displayName, plan: "", section: .notInstalled,
                                               consent: toolFacts?.consent, state: toolFacts?.state, causeCode: nil, visible: true,

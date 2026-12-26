@@ -232,7 +232,7 @@ import ModelPlanWire
                      "\(title.chinese) · \(presence.chinese) · \(grant.chinese) · \(admission.chinese) · \(reason.chinese)")
     }
     private func label(_ text: SettingsText, secondary: Bool = false, heading: Bool = false) {
-        let field = NSTextField(wrappingLabelWithString: text.value(language))
+        let field = SettingsHostedLabel(wrappingLabelWithString: text.value(language))
         field.font = heading ? .systemFont(ofSize: 13, weight: .semibold) : .systemFont(ofSize: secondary ? 12 : 13)
         if secondary { field.textColor = .secondaryLabelColor }
         field.lineBreakMode = .byWordWrapping; field.maximumNumberOfLines = 0
@@ -257,13 +257,13 @@ import ModelPlanWire
     private func gap() { if let last = arrangedSubviews.last { setCustomSpacing(16, after: last) } }
     /// D371 (opus-r7): a Settings row. Name and note on the left, the button(s) on the right, a thin line below.
     private func settingsRow(_ title: SettingsText, note: SettingsText?, buttons rowButtons: [NSView], id: String) {
-        let name = NSTextField(wrappingLabelWithString: title.value(language))
+        let name = SettingsHostedLabel(wrappingLabelWithString: title.value(language))
         name.font = .systemFont(ofSize: 13, weight: .semibold)
         wrappingLabels.append(name)
         var copyViews: [NSView] = [name]
         var notes: [NSTextField] = []
         if let note {
-            let field = NSTextField(wrappingLabelWithString: note.value(language))
+            let field = SettingsHostedLabel(wrappingLabelWithString: note.value(language))
             field.font = .systemFont(ofSize: 12); field.textColor = .secondaryLabelColor
             wrappingLabels.append(field); notes.append(field); copyViews.append(field)
         }
@@ -317,8 +317,10 @@ import ModelPlanWire
         value.isEnabled = enabled; buttons.append(value); return value
     }
     static func scopeTitleName(forTool tool: String) -> String? {
+        // The headings that are shorter than the row's name; every other tool is headed as its row is.
         ["gemini": "Gemini", "cursor": "Cursor", "codex": "Codex", "claude": "Claude Code",
          "zai": "ZCode", "opencode": "OpenCode", "minimax": "MiniMax", "kimi": "Kimi"][tool]
+            ?? GeneratedProviders.catalogue.providers.first { $0.id == tool }?.en
     }
     private func scopeTitle(_ scope: WireConsentScope) -> SettingsText {
         // b8-owner-30: the tool's own name, so ZCode's history path reads "ZCode · 本地历史", not "Z.ai" (owner 12-01: the history lives in ~/.zcode for both BigModel and Z.ai accounts).
@@ -613,13 +615,15 @@ import ModelPlanWire
         // An unsupported login is not read at all, so its row says only why (D52). A supported tool
         // that is merely signed out still says what will be read once the user signs in.
         if tool.detected, tool.block != .unsupportedLogin, !tool.scopes.isEmpty { line(Self.readLine(tool), id: prefix + "reads." + id) }
-        if !tool.detected {
+        // #3135: an API account has nothing to install, so it offers its key field also while nothing detects it.
+        let takesKeyHere = tool.detected || ReaderKeyProvider(rawValue: id)?.isAPIAccount == true
+        if !tool.detected, !(settings && takesKeyHere && readerKeys != nil) {
             line(SettingsText("Not installed. ModelPlan reads it once it is installed on this Mac and you turn it on here.",
                               "未安装。安装到这台 Mac 后，可在这里打开，ModelPlan 才会读取。"), id: prefix + "status." + id, color: UIToken.hintNormal)
         }
         // D90: in Settings a detected key-only tool carries the optional key entry on its own row.
         let keyEntry: ReaderKeyEntryView? = {
-            guard settings, tool.detected, let provider = ReaderKeyProvider(rawValue: id), let section = readerKeySection() else { return nil }
+            guard settings, takesKeyHere, let provider = ReaderKeyProvider(rawValue: id), let section = readerKeySection() else { return nil }
             return section.inlineEntry(for: provider)
         }()
         var keyMissingShown = false
@@ -631,7 +635,7 @@ import ModelPlanWire
             // Only browser-session or unrecognised paths: never describe a read that will not happen.
             line(Self.unreadableLine, id: prefix + "status." + id)
         }
-        if let provider = ReaderKeyProvider(rawValue: id), tool.detected {
+        if let provider = ReaderKeyProvider(rawValue: id), takesKeyHere {
             if let keyEntry {
                 // D90 / SET-9-41: a detected key-only tool that is not being read says why and offers the one
                 // optional key entry right here; an entered key wins over a detected one (owner 2026-11-14).
@@ -646,7 +650,7 @@ import ModelPlanWire
                     }
                 }
                 column.addArrangedSubview(keyEntry)
-            } else if !settings {
+            } else if !settings, tool.detected {
                 line(Self.firstRunKeyLine, id: prefix + "keylater." + id)
             }
         }
@@ -796,6 +800,8 @@ import ModelPlanWire
                                 "没有找到 GLM 密钥，所以暂未读取。请在 ZCode 里登录，或在下面添加密钥。")
         case .opencodego: return .init("No OpenCode Go key found, so it is not read yet. Set OPENCODE_API_KEY, or add a key below.",
                                        "没有找到 OpenCode Go 密钥，所以暂未读取。请设置 OPENCODE_API_KEY 环境变量，或在下面添加密钥。")
+        case .deepseek: return .init("No DeepSeek API key found, so it is not read yet. Add a key below, or set DEEPSEEK_API_KEY.",
+                                     "没有找到 DeepSeek API 密钥，所以暂未读取。请在下面添加密钥，或设置 DEEPSEEK_API_KEY 环境变量。")
         }
     }
     /// A key is saved but the tool's reading is off (switched off, or the grant after Save failed).
@@ -924,12 +930,12 @@ import ModelPlanWire
                 line([button(.init("Confirm plugin installation", "确认安装插件"), id: "scope.plugin.confirm") { [weak self] in await self?.controller.confirmPluginInstall(id) },
                       synchronousButton(.init("Cancel", "取消"), id: "scope.plugin.cancel") { [weak self] in self?.controller.cancelPluginConfirmation() }])
             case .sending: label(.init("Sending the plugin request…", "正在提交插件请求…"))
-            case .unverified: label(.init("Plugin installation could not be verified. Check the plugin in the target tool; no installation success is assumed.", "无法核验插件安装结果，请在目标工具中检查插件；尚未假定安装成功。"))
+            case .unverified: label(.init("Could not confirm the plugin was installed. Check in that tool.", "确认不了装没装上，请在那个工具里看一下。"))
             case .result(let status):
                 switch status {
-                case .installed: label(.init("The engine reports the plugin installed. Check it in the target tool.", "引擎报告插件已安装，请在目标工具中检查。"))
-                case .planned: label(.init("The plugin installation plan is ready. Follow the target tool's plugin setup instructions.", "插件安装计划已就绪，请按照目标工具的插件设置说明操作。"))
-                case .instructions: label(.init("The host tool needs manual plugin setup. Follow its plugin setup instructions.", "宿主工具需要手动设置插件，请按照其插件设置说明操作。"))
+                case .installed: label(.init("The plugin is installed. Check it in that tool.", "插件装好了，请在那个工具里看一下。"))
+                case .planned: label(.init("Follow that tool's instructions to finish installing.", "按那个工具的说明完成安装。"))
+                case .instructions: label(.init("Set up the plugin by hand in that tool.", "需要在那个工具里手动设置插件。"))
                 case .failed: label(.init("The plugin installation did not finish. Check the target tool and try again.", "插件安装未完成，请检查目标工具后重试。"))
                 case .unknown: label(.init("The plugin result is not recognized. Check the target tool.", "无法识别插件结果，请在目标工具中检查。"))
                 }
@@ -984,7 +990,7 @@ import ModelPlanWire
             if let last = arrangedSubviews.last { setCustomSpacing(14, after: last) }
             label(title, heading: true)
             if scope.route == .savedLoginApi && buildSigning == .unsigned {
-                label(.init("This reading path needs a signed build.", "此读取路径需要签名版本。"))
+                label(.init("This needs the signed app.", "这种读取方式需要正式签名的应用。"))
             }
             if !scope.route.isKnown || scope.route == .knownUnknown {
                 label(.init("This reading path is not recognized. Update the app or check the tool connection; Revoke and Forget remain available.", "尚不识别此读取路径。请更新应用或检查工具连接；仍可撤销或忘记已保存权限。"))
@@ -1024,7 +1030,7 @@ import ModelPlanWire
             else {
                 let saved = [synchronousButton(.init("Revoke this path…", "撤销此路径授权…"), id: "scope.revoke." + id, enabled: controller.canMutate) { [weak self] in self?.controller.requestRevoke(id) },
                              synchronousButton(.init("Forget saved permission…", "忘记已保存权限…"), id: "scope.forget." + id, enabled: controller.canMutate) { [weak self] in self?.controller.requestForget(id) }]
-                if let look {
+                if let look, !look.keepsSystemControls {
                     // The window's switch carries no title, so the choice is named beside it.
                     box.dress = .init(look: look, face: .toggle(language))
                     let name = NSTextField(labelWithString: box.title); look.dress(name, .name)
@@ -1075,7 +1081,7 @@ import ModelPlanWire
     /// D90 / SET-9-41 in the rows layout (macrev2-804-1): a key-only tool's row carries its key entry once
     /// "Add key" was pressed, or while a key is saved or was found in the Keychain (so its actions stay reachable). One row per provider.
     private func rowKeyEntry(_ row: SubscriptionRow) -> NSView? {
-        guard row.section != .notInstalled, let provider = ReaderKeyProvider(rawValue: row.tool), !mountedKeyEntries.contains(provider),
+        guard let provider = ReaderKeyProvider(rawValue: row.tool), row.section != .notInstalled || provider.isAPIAccount, !mountedKeyEntries.contains(provider),
               let section = readerKeySection() else { return nil }
         let entry = section.inlineEntry(for: provider)
         guard keyEntryOpen.contains(row.tool) || entry.entry.status.hasKey else { return nil }

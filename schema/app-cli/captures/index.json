@@ -3999,6 +3999,14 @@
           "nullPolicy": "forbidden"
         },
         {
+          "field": "counted",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "bar",
           "omission": true,
           "null": false,
@@ -4023,7 +4031,31 @@
           "nullPolicy": "forbidden"
         },
         {
-          "field": "secondBar",
+          "field": "tile",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "reset",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "needsUser",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "spokenPlain",
           "omission": true,
           "null": false,
           "wrongType": false,

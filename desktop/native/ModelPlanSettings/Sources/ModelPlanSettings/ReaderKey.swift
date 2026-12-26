@@ -6,15 +6,19 @@ import Foundation
 /// other build in the engine's 0600 file; the engine sends it only to the official host of the chosen region. The app holds the typed key only
 /// while the field is on screen and never keeps, logs or echoes it.
 public enum ReaderKeyProvider: String, CaseIterable, Sendable {
-    case zai, opencodego
+    case zai, opencodego, deepseek
 
     public var title: SettingsText {
         switch self {
         case .zai: return .init("GLM Coding Plan (z.ai)", "GLM 编程套餐（z.ai）")
         case .opencodego: return .init("OpenCode Go", "OpenCode Go")
+        case .deepseek: return .init("DeepSeek API", "DeepSeek API")
         }
     }
     public var hasRegion: Bool { self == .zai }
+    /// #3135: a prepaid API account. There is nothing to install and no plan, only a balance, so the key itself is what
+    /// finds it: its row takes the key also when nothing on this Mac detects it.
+    public var isAPIAccount: Bool { self == .deepseek }
     /// The one line of help under the field.
     public var help: SettingsText {
         switch self {
@@ -22,6 +26,8 @@ public enum ReaderKeyProvider: String, CaseIterable, Sendable {
                                 "保存在本机，只发送到智谱的官方站点用于读取套餐用量")
         case .opencodego: return .init("Stored on this Mac and sent only to opencode.ai to read plan usage",
                                        "保存在本机，只发送到 opencode.ai 用于读取套餐用量")
+        case .deepseek: return .init("Stored on this Mac and sent only to api.deepseek.com to read the account balance",
+                                     "保存在本机，只发送到 api.deepseek.com 用于读取账户余额")
         }
     }
 }
@@ -62,6 +68,18 @@ public enum ReaderKeyOutcome: Equatable, Sendable {
         default: self = .failed
         }
     }
+    /// What a passed test means for a prepaid account, which has a balance and no plan.
+    public static let balanceReadable = SettingsText("The key works. The balance can be read.", "密钥可用，可以读取余额。")
+    /// The sentence under one provider's field. Only a provider with a site picker can be told to check the chosen site;
+    /// the others are named as their row is.
+    @MainActor public func message(for provider: ReaderKeyProvider) -> SettingsText {
+        if self == .ok && provider.isAPIAccount { return Self.balanceReadable }
+        guard self == .keyRefused && !provider.hasRegion else { return message }
+        let name = SettingsScopeConsentView.toolName(provider.rawValue)
+        let article = name.english.first.map { "AEIOU".contains($0) } == true ? "an" : "a"
+        return .init("The provider did not accept this key. Check that it is \(article) \(name.english) key, not a relay or third-party key.",
+                     "服务商不接受这个密钥。请确认它是 \(name.chinese) 的密钥，而不是中转或第三方服务的密钥。")
+    }
     public var message: SettingsText {
         switch self {
         case .saved: return .init("Key saved on this Mac.", "密钥已保存在本机。")
@@ -72,7 +90,7 @@ public enum ReaderKeyOutcome: Equatable, Sendable {
         case .planLapsed: return .init("The key is valid, but this account has no active plan.", "密钥有效，但这个账号目前没有有效的套餐。")
         case .noKey: return .init("Enter a key first.", "请先输入密钥。")
         case .unreachable: return .init("Could not reach the provider. Check the network and try again.", "无法连接服务商，请检查网络后重试。")
-        case .notAccepted: return .init("This text cannot be a key.", "这段文字不可能是密钥。")
+        case .notAccepted: return .init("This does not look like a key.", "这看起来不是密钥。")
         case .fileUnsafe: return .init("The key file can't be read safely, so nothing was changed. Fix or remove reader-keys-v1.json in ModelPlan's support folder, then try again.",
                                        "无法安全读取密钥文件，所以没有做任何更改。请修复或删除 ModelPlan 支持文件夹里的密钥文件后重试。")
         case .notAllowed: return .init("Reading is off for this provider, so the saved key was not tested. Allow it under Permissions first.",
@@ -242,6 +260,8 @@ public extension ReaderKeyBackend {
 
     private func begin() { isBusy = true; message = nil; onChange?() }
     private func finish(_ reply: ReaderKeyReply) {
-        isBusy = false; status = reply.status; message = reply.outcome.message; onChange?()
+        isBusy = false; status = reply.status
+        message = reply.outcome.message(for: provider)
+        onChange?()
     }
 }

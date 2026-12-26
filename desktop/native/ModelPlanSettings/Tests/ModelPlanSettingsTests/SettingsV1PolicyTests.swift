@@ -77,11 +77,16 @@ final class SettingsV1PolicyTests: XCTestCase {
             .visible, .alias, .notificationConsent, .reset, .official,
             .projectNames, .fullscreen,
             .websiteLink, .methodologyLink, .privacyLink, .repositoryLink, .feedback, .clearAppCache]
+        let later = SettingsText("Not available yet.", "暂不可用。")
+        let bar = SettingsText("The Quota Bar does not support this yet.", "额度条暂时用不了这个设置。")
+        let shortcuts = SettingsText("Shortcuts are unavailable right now.", "快捷键暂时不可用。")
+        let reasons: [SettingKey: SettingsText] = [.magnification: bar, .sliverAlert: bar, .fullscreen: bar,
+                                                   .openShortcut: shortcuts, .dockShortcut: shortcuts]
         for key in keys {
             let row = try XCTUnwrap(rows.first { $0.key == key }, "Missing visible key: \(key)")
             XCTAssertEqual(row.availability, .serviceUnavailable, "A no-effect control must not remain enabled: \(key)")
-            XCTAssertTrue(row.subtitle.english.contains("Unavailable"), "Provide an English visible reason: \(key)")
-            XCTAssertTrue(row.subtitle.chinese.contains("不可用"), "Provide a Chinese visible reason: \(key)")
+            XCTAssertEqual(row.subtitle.english, (reasons[key] ?? later).english, "Provide an English visible reason: \(key)")
+            XCTAssertEqual(row.subtitle.chinese, (reasons[key] ?? later).chinese, "Provide a Chinese visible reason: \(key)")
         }
         for key in [SettingKey.size, .dockEdge, .dockDisplay, .dockPosition, .percentageMode, .showPercentages, .redBelow, .language, .showAllModels] {
             XCTAssertEqual(try XCTUnwrap(rows.first { $0.key == key }).availability, .available)
@@ -106,7 +111,7 @@ final class SettingsV1PolicyTests: XCTestCase {
         let reason = try XCTUnwrap(context.unavailableControls[.openShortcut]).value(.english)
         XCTAssertFalse(shortcut.subtitle.isHiddenOrHasHiddenAncestor, "The disabled reason must be visible")
         XCTAssertEqual(shortcut.subtitle.stringValue, reason)
-        XCTAssertTrue(reason.contains("Unavailable")); XCTAssertFalse(reason.contains("works in app"))
+        XCTAssertEqual(reason, "Shortcuts are unavailable right now."); XCTAssertFalse(reason.localizedCaseInsensitiveContains("works"))
         let rightSideText = shortcut.controls.arrangedSubviews.compactMap { $0 as? NSTextField }
             .filter { !$0.isHiddenOrHasHiddenAncestor }.map(\.stringValue)
         XCTAssertFalse(rightSideText.contains(reason), "The visible reason must not be duplicated below the control")
@@ -117,8 +122,8 @@ final class SettingsV1PolicyTests: XCTestCase {
     }
 
     func testUnavailableFirstRunPreviewHasVisibleReason() {
-        XCTAssertEqual(SettingsWords.firstRunPreviewTitle(language: .english, unavailable: true), "First run… (unavailable until setup is connected)")
-        XCTAssertEqual(SettingsWords.firstRunPreviewTitle(language: .chinese, unavailable: true), "首次运行…（设置接通前不可用）")
+        XCTAssertEqual(SettingsWords.firstRunPreviewTitle(language: .english, unavailable: true), "First run… (unavailable)")
+        XCTAssertEqual(SettingsWords.firstRunPreviewTitle(language: .chinese, unavailable: true), "首次设置…（暂不可用）")
         XCTAssertEqual(SettingsWords.firstRunPreviewTitle(language: .english, unavailable: false), "First run…")
     }
 

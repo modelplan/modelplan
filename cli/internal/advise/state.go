@@ -160,6 +160,14 @@ func (s *State) saveLocked(cache string, now time.Time) error {
 		if q.At.After(local.At) {
 			local.At = q.At
 		}
+		for reason, reset := range q.Surpluses {
+			if reset.After(local.Surpluses[reason]) {
+				if local.Surpluses == nil {
+					local.Surpluses = map[string]time.Time{}
+				}
+				local.Surpluses[reason] = reset
+			}
+		}
 		local.Spend = max(local.Spend, q.Spend)
 		s.Quotas[k] = local
 	}

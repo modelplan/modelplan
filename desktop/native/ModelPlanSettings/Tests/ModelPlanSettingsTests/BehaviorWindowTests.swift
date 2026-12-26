@@ -80,7 +80,7 @@ import XCTest
         try verify("Automatic checks off", enabled: true, picture: "about-automatic-checks-off")
         context.capabilities.updateServiceAvailable = false
         editor.update(context: context)
-        try verify("Update service unavailable", enabled: false, picture: "about-service-unavailable")
+        try verify("Cannot check for updates", enabled: false, picture: "about-service-unavailable")
         controller.selectPane("diagnostics")
         XCTAssertEqual(controller.selectedPaneID, "diagnostics")
         XCTAssertNil(controller.actionControl(key: .exportDiagnostics))
@@ -96,7 +96,7 @@ import XCTest
         XCTAssertEqual(controller.selectedPaneID, "general")
         try await choose("false", key: .login, controller: controller)
         XCTAssertFalse(editor.snapshot!.preferences.openAtLogin)
-        XCTAssertTrue(labels(controller.window!.contentView!).contains("System: approval required"))
+        XCTAssertTrue(labels(controller.window!.contentView!).contains("Approve in System Settings"))
         try await choose("twoWindows", key: .menuDisplay, controller: controller)
         try await choose("false", key: .automaticUpdates, controller: controller)
         XCTAssertFalse(editor.context.capabilities.updateServiceAvailable)
@@ -303,7 +303,7 @@ import XCTest
         XCTAssertTrue(recorder.performKeyEquivalent(with: event))
         await fulfillment(of: [committed], timeout: 3)
         XCTAssertEqual(editor.snapshot?.preferences.openShortcut, .init("K", modifiers: [.command,.shift]))
-        XCTAssertTrue(labels(controller.window!.contentView!).contains("Not registered; works in app"))
+        XCTAssertTrue(labels(controller.window!.contentView!).contains("Works inside ModelPlan only"))
         XCTAssertFalse(recorder.recording)
         controller.close()
     }

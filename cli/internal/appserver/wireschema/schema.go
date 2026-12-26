@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/quota"
 )
 
 type object = map[string]any
@@ -67,6 +68,8 @@ func Generate(root string) ([]byte, error) {
 			}
 		}
 	}
+	// The providers that take a pasted key come from the provider descriptor, not from the constants alone.
+	b.enums["wire.ReaderKeyProvider"] = quota.ManualKeyProviders()
 	// Named schema roots keep generated consumers independent of reflection's
 	// spelling of generic instantiations.
 	roots := map[string]reflect.Type{

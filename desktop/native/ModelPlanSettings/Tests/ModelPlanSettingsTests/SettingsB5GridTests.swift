@@ -204,7 +204,7 @@ import ModelPlanWire
         XCTAssertTrue(order.contains { $0 is NSBox }, "thin lines between the rows")
     }
 
-    /// Point 8: the "Supported, not installed (N)" disclosure sits under "Detected, not added yet".
+    /// Point 8: the "Supported, not set up (N)" disclosure sits under "Detected, not added yet".
     func testSupportedNotInstalledDisclosureFollowsDetected() throws {
         let model = SubscriptionRowModel.build(
             subscriptions: [], orderedIDs: [], hiddenIDs: [],
@@ -217,7 +217,7 @@ import ModelPlanWire
             notInstalledExpanded: false, notices: [:], handlers: .init(), highlightedID: nil))
         view.frame = NSRect(x: 0, y: 0, width: 760, height: 500); view.layoutSubtreeIfNeeded()
         let toggle = try XCTUnwrap(find(view, "subscriptions.notInstalled.toggle", NSButton.self))
-        XCTAssertEqual(toggle.title, "受支持，未安装（2）")
+        XCTAssertEqual(toggle.title, "受支持，尚未设置（2）")
         let add = try XCTUnwrap(find(view, "subscriptions.add.cursor", NSButton.self))
         // Point 7: Add is on the right edge, on the control column's right edge.
         XCTAssertEqual(aligned(add, in: view).maxX, view.bounds.maxX, accuracy: 2)

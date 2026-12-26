@@ -15,12 +15,14 @@
 // Rule 1: each unpaired removal (including in a deleted file) fails, unless the
 //   body says `Supersedes: D<n> by D<m>` or `Supersedes: D<n> by #<issue>` for that D<n>. Rule 2: `Decisions: D<n>[, D<n> ...]`
 //   needs, for each D<n> not marked `(no-build)`, an unpaired added title naming it in some test file; `Decisions: none` or no line = nothing claimed.
-// #3355: a decision recorded in an issue has no number; `Supersedes:` names it `#<issue>`. That issue must be the one the PR
-//   closes or is part of, or one whose comment address (https://github.com/<repo>/issues/<issue>#issuecomment-<id>) is in the body.
+// #3355: a decision recorded in an issue has no number; `Supersedes:` names it `#<issue>`. That issue must be one the PR
+//   closes or is part of (any of them when it names several), or one whose comment address
+//   (https://github.com/<repo>/issues/<issue>#issuecomment-<id>) is in the body.
 // NOT detected: changed assertions or bodies under an unchanged title; a test file with no patch (binary, too large, or
 //   renamed without edits); a title that builds the ID at run time; tests in files this module does not treat as test files;
 //   a test whose title was split over several lines. Rule 2 with no patch cannot be proven and fails closed.
 // A decision number is matched whole: D49 never matches D493.
+// In modelplan-gates "too large" does not hide a test: evaluate.mjs reads a patch that GitHub left out from the commits (#3389).
 
 import { ownIssues, visible } from "../approved-target.mjs";
 
@@ -115,7 +117,7 @@ export function testLineChanges(files) {
   return { removed: unpaired(removed, added), added: unpaired(added, removed) };
 }
 
-// (n) => may the body name issue n as the holder of a decision: the issue the PR closes or is part of, or one with the address
+// (n) => may the body name issue n as the holder of a decision: an issue the PR closes or is part of, or one with the address
 // of a comment on it in the text GitHub shows.
 export function decisionIssue(body, repo = REPO) {
   const own = new Set(ownIssues(body, repo)), shown = visible(body);

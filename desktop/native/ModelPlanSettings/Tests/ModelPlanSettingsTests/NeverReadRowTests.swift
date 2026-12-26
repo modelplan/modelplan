@@ -82,7 +82,7 @@ import XCTest
             ("network", .init("Never read successfully; automatic reading is paused. Last try: the reading could not reach the provider.",
                               "从未读取成功，已暂停自动读取。上次尝试：无法连接服务商。")),
             ("http_429", .init("Never read successfully; automatic reading is paused. Last try: the provider is receiving too many requests.",
-                               "从未读取成功，已暂停自动读取。上次尝试：服务商请求过于频繁。")),
+                               "从未读取成功，已暂停自动读取。上次尝试：请求太频繁。")),
         ]
         for item in cases {
             let built = model(paused(lastCause: item.cause))
@@ -176,6 +176,10 @@ import XCTest
         XCTAssertEqual(stopped, ["kiro", "kiro"])
         XCTAssertEqual(pressed, [.explain])
         XCTAssertEqual(shown, [], "there is no subscription to show or hide")
+        for id in ["subscriptions.added.note", "subscriptions.states.kiro", "subscriptions.status.kiro"] {
+            let line = try XCTUnwrap(find(view, id) as? SettingsHostedLabel, id)
+            XCTAssertTrue(line.printsLikeWindow, id + " is printed as the window prints its rows")
+        }
     }
 
     /// Switching it off asks first, then refuses the tool's reading permission; the engine starts nothing without it.

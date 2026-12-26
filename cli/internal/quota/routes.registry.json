@@ -652,7 +652,7 @@
           "The last reading stays while the app is closed, where Token Monitor shows none. Kept: closing a desktop app should not blank the row; the reset and 24 hours still end it (#3171 H6).",
           "A kept grouped reading is refreshed from a running Hub only. Kept: the row does not flip to the IDE's per-model figures (#3171 H7).",
           "An older Hub without a usable summary is read by GetUserStatus per model; Token Monitor has no such fallback for local servers at the pin. Kept: older Hub builds still show figures (#3171 H8).",
-          "A fixed 10 minutes between reads, where Token Monitor reads every 5. Kept for beta.6: a reading older than ten minutes already carries the old mark, so nothing false is shown, only older figures for up to ten minutes after sleep; the shared rhythm is #3345, beta.7 (#3171 H4)."
+          "The shared rhythm varies the interval from 5 to 30 minutes and reads after a wake, a look or a passed reset. Kept: recent activity calls for fresher figures and quiet periods need fewer local probes than the Token Monitor default of five minutes (#3166, #3345 H4)."
         ],
         "test": {
           "package": "./internal/quota",
@@ -717,7 +717,7 @@
           "A kept reading ends at its window's reset or after 24 hours; no age limit was found in Token Monitor. Kept: a passed or day-old window must not look current (#3171 G10).",
           "A report with only disabled buckets counts as a reading, rows without a figure; Token Monitor treats it as a failure. Kept: disabled is an observation (#3171 G12).",
           "No added Google accounts over OAuth, which Token Monitor offers on opt-in. Kept: a separate source that would need its own route and consent (D563, #3171 G13).",
-          "A fixed 10 minutes between reads, where Token Monitor reads every 5. Kept for beta.6: a reading older than ten minutes already carries the old mark, so nothing false is shown, only older figures for up to ten minutes after sleep; the shared rhythm is #3345, beta.7 (#3171 G7)."
+          "The shared rhythm varies the interval from 5 to 30 minutes and reads after a wake, a look or a passed reset. Kept: recent activity calls for fresher figures and quiet periods need fewer local probes than the Token Monitor default of five minutes (#3166, #3345 G7)."
         ],
         "test": {
           "package": "./internal/quota",
@@ -880,7 +880,7 @@
           "Language servers started by the agy CLI are not discovered. Kept: the agy_cli route covers that case by command (#3171 S3).",
           "--app_data_dir is required; Token Monitor also accepts an Antigravity path. Kept: stricter before a token is sent (#3171 S4).",
           "Per-model windows keep the raw model id as their limit where Token Monitor's collapsePools pools families; each row is labelled by its reviewed model slug. Kept: D99; the D99 review of the two rows labelled Other limit is still to do (#3171 S6).",
-          "A fixed 10 minutes between reads, where Token Monitor reads every 5. Kept for beta.6: a reading older than ten minutes already carries the old mark, so nothing false is shown, only older figures for up to ten minutes after sleep; the shared rhythm is #3345, beta.7 (#3171 H4)."
+          "The shared rhythm varies the interval from 5 to 30 minutes and reads after a wake, a look or a passed reset. Kept: recent activity calls for fresher figures and quiet periods need fewer local probes than the Token Monitor default of five minutes (#3166, #3345 H4)."
         ],
         "test": {
           "package": "./internal/quota",
@@ -1864,7 +1864,7 @@
           "A pool without a type reads as Usage, not as its display name as in Pulse. Kept: free vendor text is not an identity (#3171 K9).",
           "An expired subscription is named as such, where Pulse reports an unreadable reply. Kept: it tells the user what to act on (#3171 K10).",
           "The CLI is found on the process PATH, in the usual folders or by MODELPLAN_KIRO, not on the login shell's PATH as in CodexBar. Kept: the user's shell start files are not run (#3171 CodexBar C9).",
-          "A fixed 10 minutes between reads and no extra read after a wake, a network return or a look, where Pulse reads then. Kept for beta.6: a reading older than ten minutes already carries the old mark, so nothing false is shown, only older figures for up to ten minutes after sleep; the shared rhythm is #3345, beta.7 (#3171 K6)."
+          "The shared rhythm uses a five-minute floor and brings a read forward on network return only after a network failure or timeout. Kept: the floor limits CLI launches and a successful reading needs no recovery after a network interruption (#3166, #3219, #3345 K6)."
         ],
         "test": {
           "package": "./internal/quota",

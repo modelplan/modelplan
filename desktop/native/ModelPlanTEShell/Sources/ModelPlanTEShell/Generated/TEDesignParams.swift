@@ -499,7 +499,7 @@ public enum TEDesignParams {
       public static let badgeHeight: Double = 13
       public static let badgeGap: Double = 5
       public enum BrandInk {
-        public static let openai: Double = 7
+        public static let openai: Double = 12
         public static let claude: Double = 13
         public static let zai: Double = 11
         public static let antigravity: Double = 10.5

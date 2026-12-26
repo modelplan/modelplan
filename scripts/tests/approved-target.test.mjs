@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// #3052: a product pull request may not change the approved target, and every pull request belongs to one open issue in
-// an open milestone. These tests run the shipped step of repo-checks.yml on scratch merge commits and against a local GitHub, so the
+// #3052: a product pull request may not change the approved target, and each issue a pull request names is open, in an
+// open milestone. These tests run the shipped step of repo-checks.yml on scratch merge commits and against a local GitHub, so the
 // base branch's rule judges them as it does in CI.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
@@ -201,6 +201,54 @@ test("#3052: a mark removed together with any other change of the table fails", 
   ]) f.fails(why, { [TABLE]: table(rows), ...code() });
 });
 
+// #3406: the closing tag of a note says whose words still differ. One who meets the row takes its own name out.
+const TAGGED = [
+  { id: "calm", en: "Lasts to the reset", code_differs: "Code writes another sentence. [differs: engine, web, native]" },
+  { id: "used", en: "Used", code_differs: "[differs: engine, native]" },
+  { id: "old", en: "12m ago", code_differs: "No scene yet." },
+];
+const noted = (id, note) => table(edit(TAGGED, id, { code_differs: note }));
+
+test("#3406: a row may lose names of the closing tag of its note together with product code", (t) => {
+  const f = fixture(t, { files: { [TABLE]: table(TAGGED) } });
+  const text = "Code writes another sentence.";
+  for (const [label, after] of [
+    ["the first name", noted("calm", `${text} [differs: web, native]`)],
+    ["a middle name", noted("calm", `${text} [differs: engine, native]`)],
+    ["the last name in the list", noted("calm", `${text} [differs: engine, web]`)],
+    ["two names", noted("calm", `${text} [differs: web]`)],
+    ["every name, and the tag with its space", noted("calm", text)],
+    ["a name of a note that is only a tag", noted("used", "[differs: native]")],
+    ["the key of a tagged note", table(without(TAGGED, "calm"))],
+    ["a name in one row and the key of another", table(without(edit(TAGGED, "calm", { code_differs: `${text} [differs: web]` }), "used"))],
+  ]) f.passes(label, { [TABLE]: after, ...code() });
+});
+
+test("#3406: any other change of a tagged note fails", (t) => {
+  const f = fixture(t, { files: { [TABLE]: table(TAGGED) } });
+  const text = "Code writes another sentence.";
+  for (const [label, after] of [
+    ["a new name", noted("calm", `${text} [differs: engine, web, native, cli]`)],
+    ["a name replaced", noted("calm", `${text} [differs: engine, cli]`)],
+    ["names reordered", noted("calm", `${text} [differs: native, web, engine]`)],
+    ["fewer names, reordered", noted("calm", `${text} [differs: native, engine]`)],
+    ["a name twice", noted("calm", `${text} [differs: web, web]`)],
+    ["another text before fewer names", noted("calm", "Code writes another word. [differs: web]")],
+    ["another text without the tag", noted("calm", "Code writes another word.")],
+    ["a space left where the tag was", noted("calm", `${text} `)],
+    ["the tag no longer at the end", noted("calm", `${text} [differs: web] Soon.`)],
+    ["an empty tag", noted("calm", `${text} [differs: ]`)],
+    ["an empty note", noted("used", "")],
+    ["a tag added to a note without one", noted("old", "No scene yet. [differs: engine]")],
+    ["fewer names and another word of the row", table(edit(TAGGED, "calm", { code_differs: `${text} [differs: web]`, en: "Lasts" }))],
+    ["fewer names in one row and a new name in another", table(edit(edit(TAGGED, "calm", { code_differs: text }), "used", { code_differs: "[differs: engine, native, web]" }))],
+  ]) f.fails(label, { [TABLE]: after, ...code() });
+  // A tag in the middle of a note is text like any other.
+  const middle = edit(TAGGED, "calm", { code_differs: "Code [differs: engine, web] writes another sentence." });
+  const g = fixture(t, { files: { [TABLE]: table(middle) } });
+  g.fails("a name out of a tag in the middle of a note", { [TABLE]: table(edit(middle, "calm", { code_differs: "Code [differs: web] writes another sentence." })), ...code() });
+});
+
 test("#3052: without a removed mark a changed table counts, and so does a table that cannot be read", (t) => {
   const f = fixture(t);
   f.fails("only the layout changed", { [TABLE]: `${JSON.stringify(ROWS, null, 2)}\n`, ...code() });
@@ -313,7 +361,7 @@ test("#3052: the step runs on every pull request event and on a merge group, nev
   assert.match(blocks[0], /^ {10}ISSUE_CHECK: \$\{\{ vars\.ISSUE_CHECK \}\}$/m);
 });
 
-// ---- the issue a pull request belongs to ----
+// ---- the issues a pull request belongs to ----
 
 const ISSUE_ERROR = /::error title=issue of a pull request \(#3052\)::/;
 // One pull request event on an unchanged merge commit; only GitHub's state differs between the calls.
@@ -343,8 +391,48 @@ test("#3052: no issue is red, one named issue is green", (t) => {
   for (const body of ["", "Refs #5", "See #5", "<!-- Closes #5 -->", "`Closes #5`", "```\nCloses #5\n```", "Closes other/repo#5", "the first part of #5"]) {
     red(JSON.stringify(body), world({ pulls: [pull(7, body)] }), /names no issue.*Write "Closes #<n>"/);
   }
-  red("two issues", world({ issues: [issue(5), issue(6)], pulls: [pull(7, "Closes #5, closes #6")] }), /names 2 issues \(#5, #6\)\. Keep/);
   red("a pull request's number", world({ pulls: [pull(7, "Closes #99")] }), /#99 is not an issue of this repository/);
+});
+
+test("#3388: several named issues pass when each of them does", (t) => {
+  const { green, red } = onPull(t);
+  for (const body of ["Closes #5, closes #6", "Closes #5\nPart of #6, left: #8", "Part of #5, left: #8. Part of #6, left: #8"]) {
+    const log = green(body, world({ issues: [issue(5), issue(6)], pulls: [pull(7, body)] }), body);
+    assert.match(log, /Issue of #7: open, in an open milestone/);
+    assert.equal(requests().length, 1, `${body}: one batched read`);
+  }
+  const both = "Closes #5, closes #6";
+  const two = (five, six) => world({ issues: [issue(5, five), issue(6, six)], pulls: [pull(7, both)] });
+  for (const [why, over, message] of [
+    ["closed", { state: "CLOSED" }, /Issue #6 is closed/],
+    ["blocked", { blockers: [{ number: 9, state: "OPEN" }] }, /Issue #6 has an open blocker \(#9\)/],
+    ["no done-when", { body: "Text." }, /Issue #6 has no done-when/],
+    ["put off", { milestone: { title: "Later", state: "OPEN" } }, /Issue #6 sits in "Later"/],
+  ]) assert.doesNotMatch(red(why, two({}, over), message, both), /Issue #5 /, why);
+  const log = red("every bad one is named", two({ state: "CLOSED" }, { milestone: null }), /Issue #5 is closed/, both);
+  assert.match(log, /Issue #6 has no milestone/);
+  red("one of them is no issue", world({ pulls: [pull(7, "Closes #5, closes #99")] }), /#99 is not an issue of this repository/, "Closes #5, closes #99");
+  // A number GitHub cannot be asked for does not take the question from the other issue.
+  const huge = "Closes #5, closes #99999999999";
+  const asked = red("a number too large", world({ issues: [issue(5, { state: "CLOSED" })], pulls: [pull(7, huge)] }), /#99999999999 is not an issue/, "");
+  assert.match(asked, /Issue #5 is closed/);
+  assert.ok(requests().every(({ query }) => !query.includes("99999999999")), "it is never asked for");
+  // An issue that cannot be read is told, and hides nothing about the others.
+  const half = red("one unreadable", world({ issues: [issue(5, { state: "CLOSED" }), issue(6)], pulls: [pull(7, both)], errors: [refused(6)] }), /Issue #5 is closed/, both);
+  assert.match(half, /could not be read from GitHub \(GraphQL error FORBIDDEN\)/);
+  red("unreadable alone", world({ issues: [issue(5), issue(6)], pulls: [pull(7, both)], errors: [refused(6)] }), /could not be read from GitHub/, both);
+});
+
+test("#3388: a merge group checks every issue of every pull request", (t) => {
+  const { run } = queued(t);
+  const many = (seven = {}) => world({ issues: [issue(5), issue(6), issue(9, seven)], pulls: [pull(7, "Closes #5, closes #9"), pull(8, "Closes #6")] });
+  const green = run(many());
+  assert.equal(green.status, 0, green.log);
+  assert.match(green.log, /Issue of #7: open/);
+  const red = run(many({ state: "CLOSED" }));
+  assert.equal(red.status, 1, red.log);
+  assert.match(red.log, /::error [^\n]*Pull request #7: Issue #9 is closed/);
+  assert.match(red.log, /Issue of #8: open/);
 });
 
 test("#3052: a closed issue is red, reopened it is green", (t) => {

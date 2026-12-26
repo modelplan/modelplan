@@ -17,7 +17,7 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
 
     func testAllPartsFineSaysNothingExtra() {
         let s = status("codex", scopes: ["codex.runtime_usage", "codex.local_history", "codex.sessions"], age: 180, extra: [.session: .init(state: .fresh)])
-        XCTAssertEqual(words(s), ["3m 前", "已同步", "已同步"])
+        XCTAssertEqual(words(s), ["3 分钟前", "已同步", "已同步"])
         XCTAssertEqual(s.cells.map(\.mark), [.filled, .filled, .filled])
         XCTAssertNil(s.line, "silence means fine (D522)")
         XCTAssertNil(s.fix)
@@ -63,7 +63,7 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
         let s = status("kiro", scopes: ["kiro.runtime_usage"], code: "schema_changed")
         XCTAssertEqual(words(s), ["读不到", "不提供", "不提供"])
         XCTAssertEqual(s.cells.map(\.mark), [.hollow, .none, .none])
-        XCTAssertEqual(s.line?.chinese, "额度读不到 · 返回格式无法解析")
+        XCTAssertEqual(s.line?.chinese, "额度读不到 · 返回的数据看不懂")
         XCTAssertEqual(s.fix?.action, SubscriptionCapabilities.checkUpdate)
         XCTAssertEqual(s.fix?.target, .checkUpdate, "a retry cannot fix a changed format")
         XCTAssertEqual(s.diagnosis, "kiro · schema_changed")
@@ -180,7 +180,7 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
         let row = model.added[0]
         XCTAssertEqual(row.capability?.cells.count, 3)
         XCTAssertEqual(row.withCapabilityFix.fix?.target, .retry)
-        XCTAssertEqual(row.withCapabilityFix.fix?.action.chinese, "重试额度")
+        XCTAssertEqual(row.withCapabilityFix.fix?.action.chinese, "重新读取额度")
     }
 
     /// Main train red after #1462: an old reading whose cause only the row table knows (http_401) kept no cause in its line.

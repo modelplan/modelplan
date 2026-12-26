@@ -19,7 +19,7 @@ const credentialQuiet = 15 * time.Second
 // The scope table names the provider.
 var manualKeyScopes = func() map[string]string {
 	out := map[string]string{}
-	for _, id := range []string{consent.ScopeZaiAccountUsageAPIKey, consent.ScopeOpenCodeGoAccountUsageAPIKey} {
+	for _, id := range []string{consent.ScopeZaiAccountUsageAPIKey, consent.ScopeOpenCodeGoAccountUsageAPIKey, consent.ScopeDeepSeekAccountUsageAPIKey} {
 		if d, ok := consent.Definition(id); ok {
 			out[d.Tool] = id
 		}

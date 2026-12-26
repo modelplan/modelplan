@@ -30,7 +30,7 @@ import (
 // keeps in an environment variable, for the providers connections.json sets to native. The key is
 // read from the environment at the moment of the request, sent only to the vendor's fixed host and
 // never written, logged or cached. Hosts are compiled in; configuration picks a region, never a
-// URL. Like CodexBar's bridge, a refresh runs in the background at most every 10 minutes and the
+// URL. The default interval is 10 minutes. The runtime readers on the shared rhythm use #3166 and the
 // sanitised reading is cached in <cache>/observed/native.json. Ported from CodexBar's providers
 // (MIT, github.com/steipete/CodexBar); see each reader for the upstream revision.
 
@@ -168,6 +168,8 @@ func NativeReader(provider string) (regions []string, keyEnv string, ok bool) {
 const zaiMembershipKey = "zaiMembership"
 
 type nativeSnap struct {
+	// RhythmChanges records the last time each runtime's figures moved (#3345).
+	RhythmChanges map[string]time.Time             `json:"rhythmChanges,omitempty"`
 	SchemaVersion int                              `json:"schemaVersion"`
 	ObservedAt    time.Time                        `json:"observedAt"`
 	Providers     []codexbarEntry                  `json:"providers"`
@@ -333,7 +335,7 @@ func NativeDue(p Paths, now time.Time) bool {
 		}
 	}
 	for _, x := range on {
-		if d, err := legacyRefreshDeadlines(p, x.Provider, by[x.Provider]); err == nil && !now.Before(d.auto) {
+		if d, err := legacyRefreshDeadlines(p, x.Provider, by[x.Provider], now); err == nil && !now.Before(d.auto) {
 			return true
 		}
 	}
@@ -564,9 +566,15 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 	}
 	s := &nativeSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Providers: []codexbarEntry{},
+		RhythmChanges: map[string]time.Time{},
 		ZaiMembership: zaiMembership(p.Cache, old, state), Balances: map[string]*Credits{}, BalanceMarks: map[string]*balanceMarks{}}
 	if old != nil {
 		s.ZaiRefresh = old.ZaiRefresh
+		for provider, at := range old.RhythmChanges {
+			if _, ok := previous[provider]; ok {
+				s.RhythmChanges[provider] = at
+			}
+		}
 		for provider, c := range old.Balances {
 			s.Balances[provider] = c
 		}
@@ -611,6 +619,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			}
 			delete(s.Balances, x.Provider)
 			delete(s.BalanceMarks, x.Provider)
+			delete(s.RhythmChanges, x.Provider)
 			s.Providers = append(s.Providers, named)
 			continue
 		}
@@ -620,7 +629,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			bb.Route(route)
 		}
 		retry := antigravityRetryFor(p, x.Provider)
-		deadlines, err := legacyRefreshDeadlines(p, x.Provider, previous[x.Provider])
+		deadlines, err := legacyRefreshDeadlines(p, x.Provider, previous[x.Provider], now)
 		if err != nil && !diagnostic && (x.Provider == zaiVendor || IsManualRefresh(ctx)) {
 			return err
 		}
@@ -746,6 +755,9 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 					key, e = "", codexbarEntry{Status: "error", ErrorCode: code, ObservedAt: now.UTC()}
 				} else if named, hidden := hiddenManualKey(ctx, p, x, held, now); hidden {
 					e, key = named, held.Key
+				} else if n.Balance != nil {
+					e, bal = n.Balance(keyCtx, nativeClient, n.Regions[0], held.Key, now)
+					key = held.Key
 				} else {
 					e, key = fetchManualKey(keyCtx, nativeClient, x.Provider, held, now), held.Key
 				}
@@ -822,7 +834,9 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		// out, expired, consent, runtime missing, ...) clears it (Token Monitor 0afcf6fe: grouped refresh keeps
 		// the last valid reading and its timestamp). The sign-in, provider-file and pasted-key routes keep their
 		// own retained readings; a detected key keeps the reading only when it is still the same subscription.
-		if e.Status != "ok" && x.Provider != "zai" && !stabilityReader(x.Provider) && !hasManual && !legacyConfigRoute(p, x.Provider) {
+		// A pasted key's balance is kept the same way, only while it is the key saved now.
+		pastedBalance := hasManual && n.Balance != nil && pastedKeyReading(p.Cache, x.Provider, previous[x.Provider])
+		if e.Status != "ok" && x.Provider != "zai" && !stabilityReader(x.Provider) && (!hasManual || pastedBalance) && !legacyConfigRoute(p, x.Provider) {
 			if old, ok := previous[x.Provider]; ok && legacyReadingSurvives(p, x, old, e.ErrorCode, key, stampScope, n.Balance != nil && s.Balances[x.Provider] != nil) {
 				retainedBalance = true
 				e.ObservedAt, e.Windows, e.Plan, e.ReportedModels = old.ObservedAt, old.Windows, old.Plan, old.ReportedModels
@@ -913,7 +927,16 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			e.Error = clean(e.Error, home)
 		}
 		next := now.Add(NativeEvery)
+		if runtimeRhythm(x.Provider) && e.Status == "ok" {
+			next = now.Add(readerFloor)
+			old := previous[x.Provider]
+			if old.Status != "ok" || old.ReadingGeneration != e.ReadingGeneration ||
+				!sameReaderValues(&Account{Windows: old.Windows}, &Account{Windows: e.Windows}) {
+				s.RhythmChanges[x.Provider] = now.UTC()
+			}
+		}
 		if e.Status != "ok" {
+			delete(s.RhythmChanges, x.Provider)
 			next = now.Add(nativeRetryAfter)
 			if emptyLimits {
 				next = now.Add(zaiEmptyRetry) // b10-owner-146
@@ -1264,7 +1287,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			st.Status, st.Reason = "missing", "the selected Kimi key or region changed; refresh required"
 		case x.Provider == "cursor" && ok && (e.CursorState == "" || e.CursorState != cursorState()):
 			st.Status, st.Reason = "missing", "Cursor sign-in state changed or is unavailable; refresh required"
-		case x.Provider == "deepseek" && ok && !deepseekCacheMatches(p.Cache, x, e):
+		case x.Provider == "deepseek" && ok && !deepseekCacheMatches(p, x, e):
 			st.Status, st.Reason = "missing", "the DeepSeek key changed; refresh required"
 		case x.Provider == "minimax" && ok && !minimaxCacheMatches(p.Cache, x, e):
 			st.Status, st.Reason = "missing", "MiniMax key, region or identity setting changed; refresh required"
@@ -1582,6 +1605,11 @@ func zaiConfiguredRetryAt(p Paths, provider string, pasted bool, code string, no
 	return s.NextAt, true
 }
 
+// pastedKeyReading: e was read with the pasted key that is saved for provider now.
+func pastedKeyReading(cache, provider string, e codexbarEntry) bool {
+	return e.ManualKeyGeneration != 0 && e.ManualKeyGeneration == manualKeyGenerations(cache)[provider]
+}
+
 // typedRetryAt is the failure wait the runtime reader's own state recorded for the read at now
 // (10, 20, 40, then 60 minutes); the shared reservation takes it instead of its fixed wait.
 func typedRetryAt(cache, provider string, now time.Time) (time.Time, bool) {
@@ -1602,7 +1630,7 @@ func glmEntryOfPastedKey(cache string, e codexbarEntry) bool {
 	if e.ObservedAt.IsZero() && e.Status == "" && len(e.Windows) == 0 {
 		return true
 	}
-	return e.ManualKeyGeneration != 0 && e.ManualKeyGeneration == manualKeyGenerations(cache)["zai"]
+	return pastedKeyReading(cache, "zai", e)
 }
 
 // A throttled sweep still applies current generation/admission to typed caches.

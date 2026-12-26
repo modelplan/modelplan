@@ -197,20 +197,20 @@ test("the strip and face scenarios name tests of their trusted harness, and ever
     ...of("widget-face", ["engine140h", "preview"], ["black"], ["small", "medium", "large"], ["en-US", "zh-CN"])]);
 });
 
-test("the medium widget scenario pictures the engine's own scenes in both finishes and languages", () => {
+test("the widget tile scenario pictures the engine's own scenes at three sizes, in both finishes and languages", () => {
   const p = plan("Design-captures: widget-medium-face", registry);
   assert.equal(p.error, undefined);
   assert.equal(p.npm, false);
   const [s] = p.scenarios, read = (file) => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
   const [type, method] = s.filter.split("/"), harness = read(s.harnessFiles[0]);
   assert.ok(harness.includes(`class ${type}:`) && harness.includes(`func ${method}()`), s.filter);
-  // The drawing test names the scenes; each is one the engine wrote, and each has its four pictures.
-  const drawing = read("desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/TEWidgetMediumFaceTests.swift");
+  // The drawing test names the scenes; each is one the engine wrote, and each has its four pictures at every size.
+  const drawing = read("desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/TEWidgetTileFaceTests.swift");
   const names = JSON.parse(`[${/captureScenes = \[([^\]]+)\]/.exec(drawing)[1]}]`);
   const engine = new Set(JSON.parse(read("schema/app-cli/surfaces/scenes.json")).scenes.map((scene) => scene.name));
   for (const name of names) assert.ok(engine.has(name), name);
-  assert.deepEqual(s.outputs, names.flatMap((name) => ["silver", "black"].flatMap((finish) =>
-    ["en", "zh"].map((locale) => `widget-medium-${name.replaceAll("_", "-")}-${finish}-${locale}.png`))));
+  assert.deepEqual(s.outputs, names.flatMap((name) => ["small", "medium", "large"].flatMap((size) => ["silver", "black"].flatMap((finish) =>
+    ["en", "zh"].map((locale) => `widget-${size}-${name.replaceAll("_", "-")}-${finish}-${locale}.png`)))));
 });
 
 test("the widget state scenario names a test of its trusted harness, and every picture that test writes", () => {

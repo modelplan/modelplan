@@ -265,16 +265,29 @@ func (t *calendarTable) write(value any) {
 	}
 }
 
-// expandCalendarTable expands only the verified publication's record-table-v1 representation.
+// The verified component's schema version is independent of its record table format.
 func expandCalendarTable(raw json.RawMessage) (json.RawMessage, error) {
+	if len(raw) > calendarTableBytes {
+		return nil, errCalendarExpanded
+	}
+	var header struct{ Format string }
+	if json.Unmarshal(raw, &header) != nil {
+		return nil, errCalendarTable
+	}
+	switch header.Format {
+	case "record-table-v2":
+		return expandCalendarColumns(raw)
+	case "record-table-v1":
+	default:
+		return nil, errCalendarTable
+	}
 	var table struct {
-		Format  string
 		Shapes  [][]string
 		Texts   []string
 		Records []any
 		Data    any
 	}
-	if json.Unmarshal(raw, &table) != nil || table.Format != "record-table-v1" {
+	if json.Unmarshal(raw, &table) != nil {
 		return nil, errCalendarTable
 	}
 	t := newCalendarTable(table.Shapes, table.Texts, table.Records)

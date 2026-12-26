@@ -37,7 +37,8 @@ public struct RowFixEntry: Equatable, Sendable {
 extension ReaderCauseTable {
     private static func rowIsGLM(_ tool: String?) -> Bool { ["zai", "zcode", "glm"].contains((tool ?? "").lowercased()) }
     private static func rowIsKiro(_ tool: String?) -> Bool { (tool ?? "").lowercased() == "kiro" }
-    static func rowIsKeyProvider(_ tool: String?) -> Bool { rowIsGLM(tool) || ["opencodego", "opencode"].contains((tool ?? "").lowercased()) }
+    private static func rowIsDeepSeek(_ tool: String?) -> Bool { ReaderKeyProvider(rawValue: (tool ?? "").lowercased()) == .deepseek }
+    static func rowIsKeyProvider(_ tool: String?) -> Bool { rowIsGLM(tool) || rowIsDeepSeek(tool) || ["opencodego", "opencode"].contains((tool ?? "").lowercased()) }
 
     /// `keyEntryAvailable`: the app can show the manual key entry (D90). A missing key then offers "Add key"
     /// for the key-based providers, after auto-detect found nothing.
@@ -66,28 +67,29 @@ extension ReaderCauseTable {
                 return .init(reason: .init("kiro-cli was not found or could not start", "没有找到 Kiro 命令行工具，或它无法启动"),
                              action: .init("Install kiro-cli, or check the kiro-cli path you configured", "安装 Kiro 命令行工具，或检查你配置的 Kiro 命令行工具路径"), target: .installTool)
             case "not_signed_in", "login_expired", "unsupported_login":
-                return .init(reason: .init("Not signed in to kiro-cli", "尚未登录 Kiro 命令行工具"),
+                return .init(reason: .init("Not signed in to kiro-cli", "Kiro 命令行工具还没登录"),
                              action: .init("Sign in to kiro-cli", "登录 Kiro 命令行工具"), target: .explain)
             case "option_rejected":
                 // A24: this kiro-cli rejected an option the reader passes; the install page has the current kiro-cli.
-                return .init(reason: .init("This kiro-cli does not accept an option ModelPlan uses", "这个版本的 Kiro 命令行工具不接受 ModelPlan 使用的选项"),
+                return .init(reason: .init("This kiro-cli is too old", "Kiro 命令行工具版本太旧"),
                              action: .init("Update kiro-cli", "更新 Kiro 命令行工具"), target: .installTool)
             default: break
             }
         }
         if canon == "key_missing", keyEntryAvailable, rowIsKeyProvider(tool) {
             return .init(reason: rowIsGLM(tool) ? .init("No GLM Coding Plan sign-in found in ZCode", "ZCode 里没有找到 GLM 编程套餐的登录")
+                                              : rowIsDeepSeek(tool) ? .init("No DeepSeek API key found", "没有找到 DeepSeek API 密钥")
                                               : .init("No OpenCode Go key found", "没有找到 OpenCode Go 的密钥"),
                          action: .init("Add key", "添加密钥"), target: .addKey)
         }
         if rowIsGLM(tool), canon == "unsupported_login" || canon == "unknown_store_format" {
             // Owner 11-22: the action opens the D90 key field on this row directly; without key entry it opens Settings.
-            return .init(reason: zcodeUnreadable.reason, action: .init("Paste key…", "粘贴 key…"), target: keyEntryAvailable ? .addKey : .openSettings)
+            return .init(reason: zcodeUnreadable.reason, action: .init("Paste key…", "粘贴密钥…"), target: keyEntryAvailable ? .addKey : .openSettings)
         }
         if canon == "keychain_not_found", rowIsKeyProvider(tool) {
             // P2-54: the pasted key's own item. Only a new paste helps; there is no macOS question to allow.
             return .init(reason: .init("Keychain access needed", "需要允许读取钥匙串"),
-                         action: .init("Paste key…", "粘贴 key…"), target: keyEntryAvailable ? .addKey : .openSettings)
+                         action: .init("Paste key…", "粘贴密钥…"), target: keyEntryAvailable ? .addKey : .openSettings)
         }
         if rowIsGLM(tool), ["keychain_unset", "keychain_unavailable", "keychain_denied"].contains(canon) {
             // D380: one button, the same Keychain consent as Claude Code's; macOS then asks (Always Allow).
@@ -123,13 +125,13 @@ extension ReaderCauseTable {
             return .init(reason: .init("Open Antigravity to read the quota", "打开 Antigravity 后读取额度"),
                          action: .init("Open Antigravity", "打开 Antigravity"), target: .openTool, isInformational: true)
         case "runtime_missing":
-            return .init(reason: .init("Node.js is required", "需要运行环境"),
-                         action: .init("Install Node.js", "安装运行环境"), target: .installNode)
+            return .init(reason: .init("Node.js is required", "需要 Node.js"),
+                         action: .init("Install Node.js", "安装 Node.js"), target: .installNode)
         case "schema_changed" where (tool ?? "").lowercased() == "codex":
             // Owner bad case 2026-11-28: the row's button opens the install page to update the Codex CLI.
             return .init(reason: codexOutdated.reason, action: codexOutdated.action, target: .installTool)
         case "parse_error", "schema_changed":
-            return .init(reason: .init("The saved reading could not be parsed", "无法解析保存的读数"),
+            return .init(reason: .init("The saved reading could not be parsed", "保存的读数读不出来"),
                          action: .init("Open Settings", "打开设置"), target: .openSettings)
         case "saved_key_refused":
             // #2986: the button opens this row's key field, which replaces or removes the saved key.
@@ -139,9 +141,9 @@ extension ReaderCauseTable {
                          action: .init("Check the sign-in", "检查登录状态"), target: .openTool)
         case "http_403":
             return .init(reason: .init("The provider refused access", "服务商拒绝了访问"),
-                         action: .init("Review access with the provider", "向服务商检查访问权限"), target: .explain)
+                         action: .init("Review access with the provider", "问一下服务商这个账号的访问权限"), target: .explain)
         case "http_429":
-            return .init(reason: .init("The provider is receiving too many requests", "服务商请求过于频繁"),
+            return .init(reason: .init("The provider is receiving too many requests", "请求太频繁"),
                          action: .init("Wait a moment, then retry", "稍后再试"), target: .retry)
         case "http_5xx":
             return .init(reason: .init("The provider service is unavailable", "服务商暂时不可用"),
@@ -150,7 +152,7 @@ extension ReaderCauseTable {
             return .init(reason: .init("The reading could not reach the provider", "无法连接服务商"),
                          action: .init("Check the connection, then retry", "检查连接后重试"), target: .retry)
         case "file_missing", "file_unreadable":
-            return .init(reason: .init("The local sign-in data could not be read", "无法读取本地登录数据"),
+            return .init(reason: .init("The local sign-in data could not be read", "读不到本机的登录信息"),
                          action: .init("Open the tool and check its sign-in", "打开工具并检查登录状态"), target: .openTool)
         case "unsupported_login" where (tool ?? "").lowercased() == "copilot":
             // G8: Copilot reports a signed-out tool as unsupported_login. It has no app of its own to open
@@ -168,14 +170,14 @@ extension ReaderCauseTable {
             // G8 (owner 50): signing in again cannot help; the button opens Antigravity, which is read on its own row.
             return .init(reason: geminiRetired, action: .init("Open Antigravity", "打开 Antigravity"), target: .openTool, appTool: "antigravity")
         case "unsupported_client":
-            return .init(reason: .init("The provider no longer serves this tool for this account", "服务商已停止为此账户提供这个工具"),
+            return .init(reason: .init("The provider no longer serves this tool for this account", "服务商不再给这个账号提供这个工具"),
                          action: .init("Use the replacement tool", "改用替代工具"), target: .explain)
         case "option_rejected":
-            return .init(reason: .init("The installed tool does not accept an option ModelPlan uses", "已安装的工具不接受 ModelPlan 使用的选项"),
-                         action: .init("Update the tool", "更新该工具"), target: .explain)
+            return .init(reason: .init("This tool is too old", "这个工具版本太旧"),
+                         action: .init("Update the tool", "更新这个工具"), target: .explain)
         case "unsupported_login", "team_unsupported", "codex_custom_provider":
-            return .init(reason: .init("This sign-in type is not supported for reading", "暂不支持读取此登录类型"),
-                         action: .init("Use a supported sign-in", "改用受支持的登录方式"), target: .explain)
+            return .init(reason: .init("This sign-in type is not supported for reading", "还读不了这种登录方式"),
+                         action: .init("Use a supported sign-in", "换一种支持的登录方式"), target: .explain)
         case "other":
             return .init(reason: .init("The reading failed", "读取失败"),
                          action: .init("Retry the reading", "重试读取"), target: .retry)
@@ -223,7 +225,7 @@ extension ReaderCauseTable {
                 return .init(reason: .init("This key has no GLM Coding Plan", "这个密钥没有开通 GLM 编程套餐"),
                              action: .init("Use a key with a GLM Coding Plan", "换用已开通 GLM 编程套餐的密钥"), target: .explain)
             }
-            return .init(reason: .init("This account has no plan to read", "这个账户没有可读取的套餐"),
+            return .init(reason: .init("This account has no plan to read", "这个账号没有可读取的套餐"),
                          action: .init("Check the plan with the provider", "向服务商确认套餐"), target: .explain)
         case "region_refused":
             return .init(reason: .init("This address is a third-party relay, so its quota can't be read", "这个地址是第三方转发服务，查不到额度"),

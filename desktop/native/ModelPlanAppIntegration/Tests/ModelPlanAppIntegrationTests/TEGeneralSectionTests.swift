@@ -523,11 +523,29 @@ import ModelPlanWire
         let design = TEDesignParams.WindowFrame.Details.self
         let font = TEWindowFrame.latinFont(TEDesignParams.WindowFrame.Page.lcdSize, .medium)
         XCTAssertLessThanOrEqual(("Antigravity" as NSString).size(withAttributes: [.font: font]).width, design.nameWidth)
+        // Design look of #3157: the Codex mark reads at the size of the others, not at half of it.
+        let ink = TEDesignParams.WindowFrame.Details.BrandInk.self
+        XCTAssertGreaterThanOrEqual(ink.openai, min(ink.claude, ink.zai, ink.antigravity, ink.deepseek, ink.kimi))
         for tool in ["ZCode", "Antigravity"] {
             let reader = SettingsSubscription(id: tool, name: .init(tool, tool), vendor: tool == "ZCode" ? "glm" : "antigravity",
                                               source: .unavailable, causeCode: "login_expired")
             XCTAssertEqual(TEDiagnosticsSection.state(reader, hidden: false, language: .chinese), "读不到 · 登录过期")
             XCTAssertEqual(TEDiagnosticsSection.state(reader, hidden: false, language: .english), "Can't read · Login expired")
+        }
+    }
+
+    /// The subscription's row explains this cause as the provider no longer serving the tool, so Diagnostics says the
+    /// same and blames no version.
+    func testDiagnosticsUnsupportedClientNamesTheProviderAndNoVersion() {
+        for tool in ["gemini", "codex"] {
+            let reader = SettingsSubscription(id: tool, name: .init(tool, tool), source: .unavailable,
+                                              causeCode: "unsupported_client", tool: tool)
+            let words = TEDiagnosticsSection.state(reader, hidden: false, language: .chinese)
+            XCTAssertEqual(words, "读不到 · 服务商不再支持", tool)
+            XCTAssertFalse(words.contains("版本"), tool)
+            let english = TEDiagnosticsSection.state(reader, hidden: false, language: .english)
+            XCTAssertEqual(english, "Can't read · Unsupported", tool)
+            XCTAssertFalse(english.localizedCaseInsensitiveContains("version"), tool)
         }
     }
 
@@ -591,7 +609,7 @@ import ModelPlanWire
     func testDiagnosticsHelpNamesWhereRetryIsAndWhichAppNeedsTheDiskAccess() async throws {
         let editor = try await editor()
         for (language, disk, signin) in [
-            (SettingsLanguage.chinese, "ModelPlan 要它才能读 Antigravity 的本机记录", "在那个工具里重新登录，再到订阅管理里按“重试”"),
+            (SettingsLanguage.chinese, "ModelPlan 要它才能读 Antigravity 的本机记录", "在那个工具里重新登录，再到订阅管理里点“重试”"),
             (.english, "ModelPlan needs it to read Antigravity's local records",
              "Sign in again in that tool, then press Retry in Subscriptions")] {
             try await speak(editor, language)
@@ -769,7 +787,7 @@ import ModelPlanWire
         func summary() -> String? {
             page.layoutSubtreeIfNeeded()
             return page.subviews.flatMap { $0.subviews }.compactMap { $0.accessibilityLabel() }
-                .first { $0.contains("上次全部读完") }
+                .first { $0.contains("上次全部读取完成") }
         }
         XCTAssertNil(summary(), "a failed reader did not read")
         context.subscriptions = complete + [row("old", .stale, 1)]
@@ -785,7 +803,7 @@ import ModelPlanWire
         let day = DateFormatter()
         day.locale = Locale(identifier: "en_US_POSIX")
         day.dateFormat = "M/d"
-        XCTAssertTrue(summary()?.contains("上次全部读完 " + day.string(from: yesterday)) == true, summary() ?? "")
+        XCTAssertTrue(summary()?.contains("上次全部读取完成：" + day.string(from: yesterday)) == true, summary() ?? "")
         context.subscriptions = complete
         context.subscriptions.append(row("never", .fresh, nil))
         context.refreshHistory = []
