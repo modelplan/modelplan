@@ -78,6 +78,34 @@ const aiFiles = {
 };
 const aiRead = (f) => aiFiles[f];
 
+test("#3386: changing only SettingsWindowCaptureTests builds tests in both pools", () => {
+  const file = `${AI}/Tests/ModelPlanAppIntegrationTests/SettingsWindowCaptureTests.swift`;
+  const source = readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+  const inputs = { ...aiFiles, [file]: source };
+  const rows = plan([file], Object.keys(inputs), (f) => inputs[f]);
+  for (const [row] of [rows, forHosted(rows)]) {
+    assert.deepEqual([row.mode, row.filter], ["build-tests", ""]);
+  }
+});
+
+test("#3386: only classes with at least one case and no ordinary cases leave the filter", () => {
+  const file = `${AI}/Tests/Capture.swift`;
+  const inputs = {
+    ...aiFiles,
+    [file]: [
+      "final class Capture: XCTestCase { func testOne() {} func testTwo() {} }",
+      "final class Mixed: XCTestCase { func testOne() {} }",
+      "final class Empty: XCTestCase {}",
+    ].join("\n"),
+    [`${AI}/Tests/More.swift`]: "extension Mixed { func testOrdinary() {} }",
+  };
+  const skips = { "Capture/testOne": "opt-in", "Capture/testTwo": "opt-in", "Mixed/testOne": "opt-in", "Empty/testOld": "opt-in" };
+  const [row] = plan([file], Object.keys(inputs), (f) => inputs[f], {}, undefined, skips);
+  assert.deepEqual([row.mode, row.filter], ["filter", "Empty|Mixed"]);
+  const [ordinary] = plan([file], Object.keys(inputs), (f) => inputs[f], {}, undefined, {});
+  assert.equal(ordinary.filter, "Capture|Empty|Mixed");
+});
+
 test("AppIntegration broad source change builds tests only", () => {
   const rows = plan([`${AI}/Sources/X/X.swift`], Object.keys(aiFiles), aiRead);
   assert.deepEqual(rows.map((r) => [r.mode, r.filter]), [["build-tests", ""]]);
@@ -221,7 +249,8 @@ const planScript = resolve(dirname(fileURLToPath(import.meta.url)), "../mac-comp
 const frozenPath = "desktop/tests/cockpit/rocket-frozen.json";
 const TRUSTED_AI = "desktop/native/ModelPlanAppIntegration";
 
-function planFromRepo(baseFrozen, headFrozen, extraClass) {
+function planFromRepo(baseFrozen, headFrozen, extraClass, baseSkips, headSkips) {
+  const leftOut = "desktop/native/tools/ci/gui-left-out.json";
   const dir = mkdtempSync(join(tmpdir(), "plan-trusted-"));
   try {
     const git = (...a) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" });
@@ -232,18 +261,25 @@ function planFromRepo(baseFrozen, headFrozen, extraClass) {
     put(`${TRUSTED_AI}/Tests/T/SkinNeutralTests.swift`, "final class SkinNeutralTests: XCTestCase {}");
     put(`${TRUSTED_AI}/Tests/T/RocketOnlyTests.swift`, "final class RocketOnlyTests: XCTestCase {}");
     if (extraClass) put(`${TRUSTED_AI}/Tests/T/${extraClass}.swift`, `final class ${extraClass}: XCTestCase {}`);
+    if (baseSkips) put(leftOut, JSON.stringify({ skips: baseSkips }));
     put(frozenPath, JSON.stringify(baseFrozen));
     git("add", "-A"); git("commit", "-qm", "base");
     const base = git("rev-parse", "HEAD").trim();
     put(`${TRUSTED_AI}/Tests/T/SkinNeutralTests.swift`, "final class SkinNeutralTests: XCTestCase { func testX() {} }");
     put(`${TRUSTED_AI}/Tests/T/RocketOnlyTests.swift`, "final class RocketOnlyTests: XCTestCase { func testY() {} }");
     if (extraClass) put(`${TRUSTED_AI}/Tests/T/${extraClass}.swift`, `final class ${extraClass}: XCTestCase { func testZ() {} }`);
+    if (headSkips) put(leftOut, JSON.stringify({ skips: headSkips }));
     put(frozenPath, JSON.stringify(headFrozen));
     git("add", "-A"); git("commit", "-qm", "head");
     const out = execFileSync("node", [planScript, base, git("rev-parse", "HEAD").trim()], { cwd: dir, encoding: "utf8" });
     return out.split("\n").map((l) => l.split("\t")).find((c) => c[0] === TRUSTED_AI);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
+
+test("#3386: the CLI takes opt-in cases from the base even when the head changes the list", () => {
+  const row = planFromRepo({}, {}, undefined, { "RocketOnlyTests/testY": "opt-in" }, { "SkinNeutralTests/testX": "opt-in" });
+  assert.deepEqual(row.slice(2, 4), ["filter", "SkinNeutralTests"]);
+});
 
 test("D709: a class listed only in the PR head's rocket-frozen.json still runs in the required leg", () => {
   const row = planFromRepo({}, { nativeGuiClasses: ["app-integration:SkinNeutralTests"] });
