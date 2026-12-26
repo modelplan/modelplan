@@ -15,6 +15,7 @@ package netproxy
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -27,6 +28,43 @@ import (
 	"time"
 	"unicode"
 )
+
+type answerObserverKey struct{}
+
+// WithAnswerObserver lets this engine observe completed requests without sharing
+// a clock or a callback with other engines in the same process.
+func WithAnswerObserver(ctx context.Context, answered func()) context.Context {
+	return context.WithValue(ctx, answerObserverKey{}, answered)
+}
+
+// ObserveResponse reports a successful HTTP answer once. A header followed by
+// a timed-out transfer is still a failure. A 304 has no body to wait for.
+func ObserveResponse(ctx context.Context, resp *http.Response) {
+	answered, _ := ctx.Value(answerObserverKey{}).(func())
+	if answered == nil {
+		return
+	}
+	switch {
+	case resp.StatusCode == http.StatusNotModified:
+		answered()
+	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+		resp.Body = &observedBody{ReadCloser: resp.Body, answered: answered}
+	}
+}
+
+type observedBody struct {
+	io.ReadCloser
+	answered func()
+}
+
+func (b *observedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err == io.EOF && b.answered != nil {
+		b.answered()
+		b.answered = nil
+	}
+	return n, err
+}
 
 // Status sources. They are the only proxy facts reported anywhere.
 const (

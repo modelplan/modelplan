@@ -109,7 +109,7 @@ type RefreshScheduler struct {
 	// lookedAt and wokeAt: the latest view or request of the user's and the latest reported wake,
 	// two signals of the read rhythm (#3166, read_rhythm.go); read without mu.
 	lookedAt, wokeAt atomic.Pointer[time.Time]
-	// networkReturnedAt: the latest reported return of the network (#3219); read without mu.
+	// networkReturnedAt: the latest system return or network answer, read without mu.
 	networkReturnedAt atomic.Pointer[time.Time]
 	replanAsked       atomic.Bool // a view looked: the worker replans the queued reads
 }
@@ -726,10 +726,7 @@ func (s *RefreshScheduler) run(job refreshJob) {
 		if s.ctx.Err() == nil && s.config.Changed != nil {
 			s.config.Changed()
 		}
-		select {
-		case s.autoWake <- struct{}{}:
-		default:
-		}
+		s.wakeAutomatic()
 		// An observation that found the reader lock taken tries again once this read lets it go.
 		select {
 		case s.observeWake <- struct{}{}:
@@ -885,7 +882,7 @@ func (s *RefreshScheduler) run(job refreshJob) {
 	if job.member == nil {
 		ctx = s.withHiddenAccounts(ctx, paths)
 	}
-	err = s.config.Run(ctx, paths, job.scope, started)
+	err = s.config.Run(s.ObserveNetwork(ctx), paths, job.scope, started)
 	outcome, reason := refreshNotAttempted, refreshUnavailable
 	// Lost to another reader before reading anything: nothing failed, so try again soon.
 	busy := errors.Is(err, consent.ErrReaderBusy) || errors.Is(err, consent.ErrBusy)

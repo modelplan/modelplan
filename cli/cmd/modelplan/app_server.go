@@ -213,6 +213,8 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 			}
 			return server.CredentialHold(provider)
 		}})
+		ctx = scheduler.ObserveNetwork(ctx)
+		aihot.ObserveNetwork = scheduler.ObserveNetwork
 		handlers["refresh/request"] = scheduler.Handler()
 		handlers["cockpit/query"] = scheduler.Looks(cockpit)
 		handlers["system/signal"] = scheduler.SignalHandler()
