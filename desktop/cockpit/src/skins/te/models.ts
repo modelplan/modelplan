@@ -68,13 +68,18 @@ const axis = (values: number[]) => {
   return (value: number) => min === max ? 0.5 : (value - min) / (max - min);
 };
 
+// The compared tier can extend the line at either end of the knob scale.
+const chartTiers = ['none', 'minimal', 'non-reasoning', ...tiers];
+function tierOrder(effort: string) {
+  const index = chartTiers.indexOf(effort);
+  return index < 0 ? chartTiers.length : index;
+}
+
 function modelPoints(key: ModelKey): Point[] {
-  // The comparison can start outside the knob scale. Keep that point after the printed tiers.
-  const order = (effort: string) => tiers.includes(effort) ? tiers.indexOf(effort) : tiers.length;
   return key.model.efforts.filter(plottable(key.base)).map(effort => {
     const speed = effort.time !== null && effort.time > 0 ? 1 / effort.time : null;
     return { effort: effort.effort, label: effort.label, ability: effort.ability, cost: effort.cost, speed, provisional: effort.provisional };
-  }).sort((a, b) => order(a.effort) - order(b.effort));
+  }).sort((a, b) => tierOrder(a.effort) - tierOrder(b.effort));
 }
 
 /** The entry view's points (#2098): every used model, the rings and the eight names, from the slice 1 function. */

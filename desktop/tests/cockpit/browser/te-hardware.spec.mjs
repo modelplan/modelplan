@@ -750,21 +750,39 @@ test('the Deck and Models choose the running model again when opened, and keep a
   await selected(3, 'after a barrier');
 });
 
+async function previewHigh(page, basis, load) {
+  const { data } = fixture('normal');
+  for (const model of data.details.publication.models) {
+    for (const level of model.efforts) level.time = 60;
+    model.efforts.push({ ...basis, star: false });
+  }
+  for (const session of data.details.recentSessions) session.effort = basis.effort;
+  const side = await open(page, { native: false, data: withEffortComparisons(data), load });
+  await page.locator('[data-act=page3]').click();
+  await side.do.tier(TIERS.indexOf('H'));
+}
+
+test('#3581 the focused line starts at None before Low in the H preview', async ({ page }) => {
+  await previewHigh(page, { effort: 'none', label: 'None', ability: 20, cost: 0.5, time: 15 });
+  const chart = page.locator('[data-role=te-effort-map] g.focus');
+  const current = chart.locator('circle.current');
+  await expect(current.locator('..').locator('title')).toContainText('None');
+  const start = await chart.locator(':scope > polyline').evaluate(line => {
+    const point = line.points.getItem(0);
+    return [point.x, point.y];
+  });
+  const centre = await current.evaluate(point => [point.cx.baseVal.value, point.cy.baseVal.value]);
+  expect(start).toEqual(centre);
+});
+
 // #2495: beside "Try" the small display names the current tier. An unfamiliar one is up to four letters and is squeezed
 // like MAX, or the two captions print over each other.
 for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
   for (const [locale, words] of [['en', ['Try', 'now EXTR']], ['zh-CN', ['预演', '当前 EXTR']]]) {
     test(`comparing from an unfamiliar tier keeps the small display's captions apart: ${finish} ${locale}`, async ({ page }) => {
-      const { data } = fixture('normal');
-      for (const model of data.details.publication.models) {
-        for (const level of model.efforts) level.time = 60;
-        model.efforts.push({ effort: 'extreme', label: 'Extreme', star: false, ability: 65, cost: 6, time: 15 });
-      }
-      for (const session of data.details.recentSessions) session.effort = 'extreme';
-      const side = await open(page, { native: false, data: withEffortComparisons(data), load: { appearance: { ...appearance, theme, locale } } });
+      await previewHigh(page, { effort: 'extreme', label: 'Extreme', ability: 65, cost: 6, time: 15 },
+        { appearance: { ...appearance, theme, locale } });
       await expect(page.locator('[data-role=te-deck]')).toHaveAttribute('data-finish', finish);
-      await page.locator('[data-act=page3]').click();
-      await side.do.tier(TIERS.indexOf('H'));
       const [left, right, ...more] = await page.locator('[data-role=te-dot] text[y="13"]').evaluateAll(texts => texts.map(text => {
         const { x, width } = text.getBBox();
         return { words: text.textContent, start: x, end: x + width };
