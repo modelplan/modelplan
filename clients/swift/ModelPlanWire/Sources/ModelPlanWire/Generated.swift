@@ -1408,6 +1408,66 @@ public struct RowsReason: Codable, Sendable {
     }
 }
 
+public struct RowsResetArrival: Codable, Sendable {
+    public let `subscriptionRef`: String
+    public let `state`: RowsResetArrivalState
+    public let `arrivedAt`: WireTimestamp?
+    private enum CodingKeys: String, CodingKey {
+        case `subscriptionRef`
+        case `state`
+        case `arrivedAt`
+    }
+    public init(`subscriptionRef`: String, `state`: RowsResetArrivalState, `arrivedAt`: WireTimestamp? = nil) throws {
+        self.`subscriptionRef` = `subscriptionRef`
+        self.`state` = `state`
+        self.`arrivedAt` = `arrivedAt`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`subscriptionRef` = try c.decode(String.self, forKey: .`subscriptionRef`)
+        self.`state` = try c.decode(RowsResetArrivalState.self, forKey: .`state`)
+        if c.contains(.`arrivedAt`), try c.decodeNil(forKey: .`arrivedAt`) { throw WireDecodeError.invalidIdentity }
+        self.`arrivedAt` = try? c.decodeIfPresent(WireTimestamp.self, forKey: .`arrivedAt`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`subscriptionRef`, forKey: .`subscriptionRef`)
+        try c.encode(`state`, forKey: .`state`)
+        try c.encodeIfPresent(`arrivedAt`, forKey: .`arrivedAt`)
+    }
+    private func validate() throws {
+        try WireValidation.reference(`subscriptionRef`)
+    }
+}
+
+public enum RowsResetArrivalState: Codable, Sendable, Equatable {
+    case `arrived`
+    case `notArrived`
+    case `cannotTell`
+    case unknown(String)
+    public init(rawValue: String) {
+        switch rawValue {
+        case "arrived": self = .`arrived`
+        case "not_arrived": self = .`notArrived`
+        case "cannot_tell": self = .`cannotTell`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`arrived`: return "arrived"
+        case .`notArrived`: return "not_arrived"
+        case .`cannotTell`: return "cannot_tell"
+        case .unknown(let value): return value
+        }
+    }
+    public var isKnown: Bool { if case .unknown = self { return false }; return true }
+    public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
+    public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
+}
 public struct RowsResetCardItem: Codable, Sendable {
     public let `id`: String
     public let `expiresAt`: WireTimestamp?
@@ -1573,6 +1633,7 @@ public struct RowsResetCards: Codable, Sendable {
 }
 
 public struct RowsResetEvent: Codable, Sendable {
+    public let `arrivals`: [RowsResetArrival]?
     public let `version`: Int
     public let `id`: String
     public let `provider`: String
@@ -1588,6 +1649,7 @@ public struct RowsResetEvent: Codable, Sendable {
     public let `expiresAt`: WireTimestamp
     public let `source`: RowsResetSource
     private enum CodingKeys: String, CodingKey {
+        case `arrivals`
         case `version`
         case `id`
         case `provider`
@@ -1603,7 +1665,8 @@ public struct RowsResetEvent: Codable, Sendable {
         case `expiresAt`
         case `source`
     }
-    public init(`version`: Int, `id`: String, `provider`: String, `rowId`: String, `status`: RowsResetEventStatus, `kind`: RowsResetEventKind? = nil, `confirmedAt`: WireTimestamp? = nil, `confirmedAtBasis`: RowsResetEventConfirmedAtBasis? = nil, `confirms`: String? = nil, `planIds`: [String]? = nil, `publishedAt`: WireTimestamp, `schedule`: RowsResetSchedule? = nil, `expiresAt`: WireTimestamp, `source`: RowsResetSource) throws {
+    public init(`arrivals`: [RowsResetArrival]? = nil, `version`: Int, `id`: String, `provider`: String, `rowId`: String, `status`: RowsResetEventStatus, `kind`: RowsResetEventKind? = nil, `confirmedAt`: WireTimestamp? = nil, `confirmedAtBasis`: RowsResetEventConfirmedAtBasis? = nil, `confirms`: String? = nil, `planIds`: [String]? = nil, `publishedAt`: WireTimestamp, `schedule`: RowsResetSchedule? = nil, `expiresAt`: WireTimestamp, `source`: RowsResetSource) throws {
+        self.`arrivals` = `arrivals`
         self.`version` = `version`
         self.`id` = `id`
         self.`provider` = `provider`
@@ -1622,6 +1685,8 @@ public struct RowsResetEvent: Codable, Sendable {
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        if c.contains(.`arrivals`), try c.decodeNil(forKey: .`arrivals`) { throw WireDecodeError.invalidIdentity }
+        self.`arrivals` = try? c.decodeIfPresent([RowsResetArrival].self, forKey: .`arrivals`)
         self.`version` = try c.decode(Int.self, forKey: .`version`)
         self.`id` = try c.decode(String.self, forKey: .`id`)
         self.`provider` = try c.decode(String.self, forKey: .`provider`)
@@ -1641,6 +1706,7 @@ public struct RowsResetEvent: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         try validate()
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(`arrivals`, forKey: .`arrivals`)
         try c.encode(`version`, forKey: .`version`)
         try c.encode(`id`, forKey: .`id`)
         try c.encode(`provider`, forKey: .`provider`)

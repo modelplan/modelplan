@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -707,7 +708,7 @@ func TestPublicMutationResultSurvivesConsentChange(t *testing.T) {
 type resetCapabilityBackend struct{ *memoryBackend }
 
 func (b resetCapabilityBackend) Capabilities() []string {
-	return []string{"rows", CapabilityResetEvents, CapabilityResetEventLinksV1}
+	return []string{"rows", CapabilityResetEvents, CapabilityResetEventLinksV1, CapabilityResetArrivalsV1}
 }
 
 func TestResetEventsCapabilityControlsSnapshotsAndChanges(t *testing.T) {
@@ -718,6 +719,7 @@ func TestResetEventsCapabilityControlsSnapshotsAndChanges(t *testing.T) {
 		links   bool
 	}{
 		{"negotiated", []string{"rows", "resetEvents", "resetEventLinksV1"}, true, true},
+		{"local evidence", []string{"rows", "resetEvents", "resetArrivalsV1"}, true, false},
 		{"old events", []string{"rows", "resetEvents"}, true, false},
 		{"links alone", []string{"rows", "resetEventLinksV1"}, false, false},
 		{"legacy", []string{"rows"}, false, false},
@@ -725,7 +727,7 @@ func TestResetEventsCapabilityControlsSnapshotsAndChanges(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := newMemoryBackend()
-			events := []rows.ResetEvent{{ID: "first", RowID: "claude", Source: rows.ResetSource{Links: []rows.ResetLink{{Type: "aihot", URL: "https://aihot.news/reset"}}}}}
+			events := []rows.ResetEvent{{ID: "first", RowID: "claude", Arrivals: []rows.ResetArrival{{SubscriptionRef: "0123456789abcdef", State: "cannot_tell"}}, Source: rows.ResetSource{Links: []rows.ResetLink{{Type: "aihot", URL: "https://aihot.news/reset"}}}}}
 			b.view.ResetEvents = &events
 			c := startClient(t, Config{Backend: resetCapabilityBackend{b}})
 			c.readMessages()
@@ -754,11 +756,14 @@ func TestResetEventsCapabilityControlsSnapshotsAndChanges(t *testing.T) {
 			if (first.Data.Projection.ResetEvents != nil) != tc.enabled {
 				t.Fatalf("subscription capability mismatch: %+v", first.Data.Projection.ResetEvents)
 			}
+			if tc.enabled && (len((*first.Data.Projection.ResetEvents)[0].Arrivals) > 0) != slices.Contains(tc.caps, CapabilityResetArrivalsV1) {
+				t.Fatal("arrival capability mismatch")
+			}
 			if tc.enabled && (len((*first.Data.Projection.ResetEvents)[0].Source.Links) > 0) != tc.links {
 				t.Fatal("snapshot links capability mismatch")
 			}
 			b.mu.Lock()
-			changed := []rows.ResetEvent{{ID: "second", RowID: "claude", Source: rows.ResetSource{Links: []rows.ResetLink{{Type: "aihot", URL: "https://aihot.news/reset"}}}}}
+			changed := []rows.ResetEvent{{ID: "second", RowID: "claude", Arrivals: []rows.ResetArrival{{SubscriptionRef: "0123456789abcdef", State: "cannot_tell"}}, Source: rows.ResetSource{Links: []rows.ResetLink{{Type: "aihot", URL: "https://aihot.news/reset"}}}}}
 			b.view.ResetEvents = &changed
 			b.mu.Unlock()
 			b.changed <- struct{}{}
@@ -769,6 +774,9 @@ func TestResetEventsCapabilityControlsSnapshotsAndChanges(t *testing.T) {
 			}
 			if (next.Data.Projection.ResetEvents != nil) != tc.enabled {
 				t.Fatalf("notification capability mismatch: %+v", next.Data.Projection.ResetEvents)
+			}
+			if tc.enabled && (len((*next.Data.Projection.ResetEvents)[0].Arrivals) > 0) != slices.Contains(tc.caps, CapabilityResetArrivalsV1) {
+				t.Fatal("arrival capability mismatch")
 			}
 			if tc.enabled && (len((*next.Data.Projection.ResetEvents)[0].Source.Links) > 0) != tc.links {
 				t.Fatal("notification links capability mismatch")
