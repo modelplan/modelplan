@@ -66,7 +66,7 @@ function publish(open) {
   "pr create") touch created; echo ${NEW} ;;
 esac`);
     execFileSync("bash", ["-c", step], { cwd: dir, stdio: "pipe", env: { ...process.env, PATH: `${at("bin")}${path.delimiter}${process.env.PATH}`,
-      GITHUB_REPOSITORY: REPO, GITHUB_RUN_ID: "900", GITHUB_STEP_SUMMARY: at("summary"), RUNNER_TEMP: dir } });
+      GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: REPO, GITHUB_RUN_ID: "900", GITHUB_STEP_SUMMARY: at("summary"), RUNNER_TEMP: dir } });
     const calls = existsSync(at("calls")) ? readFileSync(at("calls"), "utf8").split("\n") : [];
     return {
       opened: calls.some(c => c.startsWith("gh pr create ")),
@@ -83,11 +83,19 @@ test("#3322: a newer release closes the open mirror of an older one, with the re
   const { opened, closed } = publish([mirror(1, "0.27.24")]);
   assert.ok(opened);
   assert.deepEqual(numbers(closed), [1]);
-  assert.ok(closed[0].includes("now holds 0.27.26") && closed[0].includes(`${NEW} replaces it`), closed[0]);
+  assert.equal(closed[0], `gh pr close 1 --comment Closed by data-sync: A newer release, ModelPlan 0.27.26, replaces this mirror. See ${NEW}.`);
 });
 
 test("#3322: an open mirror of the published release is left alone and no second one is opened", () => {
   assert.deepEqual(publish([mirror(1, "0.27.26")]), { opened: false, pushed: false, closed: [] });
+});
+
+test("#3338: a held release still closes the older mirror without opening a second one", () => {
+  const { opened, pushed, closed } = publish([mirror(1, "0.27.24"), mirror(9, "0.27.26")]);
+  assert.equal(opened, false);
+  assert.equal(pushed, false);
+  assert.deepEqual(numbers(closed), [1]);
+  assert.ok(closed[0].endsWith(`See ${NEW}.`), closed[0]);
 });
 
 test("#3322: only the workflow bot's mirrors of this repository count", () => {

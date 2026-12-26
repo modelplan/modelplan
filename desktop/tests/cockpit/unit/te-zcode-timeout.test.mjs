@@ -6,6 +6,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {linkCompiledStudy} from '../compiled-study-link.mjs';
 
+// The fixture's last read and timeout fall on the same UTC day.
+process.env.TZ='UTC';
 linkCompiledStudy();
 const {quotaTimeline}=await import('../quota-display-fixture.mjs');
 const compiled='../../../cockpit/.tmp/compiled/src/';
