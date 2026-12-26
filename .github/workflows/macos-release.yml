@@ -266,18 +266,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 desktop/native/tools/distribution/fetch_credential_artifact.py --output "$RUNNER_TEMP/credential-agent-input" --github-env "$GITHUB_ENV"
+      - name: Fetch CLI archives from the reviewed native consent pin
+        if: ${{ !inputs.owner_test }}
+        run: python3 desktop/native/tools/distribution/release.py fetch-cli --pin desktop/native/consent-cli-pin.json --output "$RUNNER_TEMP/cli-archives"
       # The tools here are the accepted commit's own, and it may predate the owner source build (#3541): such a commit
       # has no source_cli.py and is packaged with the reviewed consent pin release, as before.
-      - name: Provide the CLI archives for the accepted commit
+      - name: Build owner CLI archives from the accepted commit
+        if: ${{ inputs.owner_test }}
         env:
           SOURCE_COMMIT: ${{ needs.candidate.outputs.sha }}
-          OWNER_TEST: ${{ inputs.owner_test }}
         run: |
           set -euo pipefail
-          if [ "$OWNER_TEST" = true ] && [ -f desktop/native/tools/distribution/source_cli.py ]; then
+          if [ -f desktop/native/tools/distribution/source_cli.py ]; then
             python3 desktop/native/tools/distribution/source_cli.py --subject . --sha "$SOURCE_COMMIT" --out "$RUNNER_TEMP/cli-archives"
           else
-            [ "$OWNER_TEST" != true ] || echo "::warning::$SOURCE_COMMIT predates the source CLI build: packaging the consent pin release"
+            echo "::warning::$SOURCE_COMMIT predates the source CLI build: packaging the consent pin release"
             python3 desktop/native/tools/distribution/release.py fetch-cli --pin desktop/native/consent-cli-pin.json --output "$RUNNER_TEMP/cli-archives"
           fi
       - name: Build the Apple silicon release app (ad-hoc, signed later)
