@@ -721,6 +721,7 @@ func (c *Client) getLimit(ctx context.Context, path, etag string, budget int64) 
 		}
 		return nil, "", 0, classifyRequest(err)
 	}
+	netproxy.ObserveResponse(ctx, resp)
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotModified {
 		return nil, etag, resp.StatusCode, nil
