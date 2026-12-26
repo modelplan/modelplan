@@ -205,10 +205,11 @@ def widget(x=0.0, y=100.0, side=56.0):
     }
 
 
-def widget_png(drawn, side=56, scale=1, badge=False, unit=False):
+def widget_png(drawn, side=56, scale=1, badge=False, unit=False, erased=False):
     """Invent two quota tiles with a bright mark, lamp and bar even when the figures are blank.
 
     A badge stands where TEQuotaInk.badge puts it: after the figure and its unit, or at the figure's place without them.
+    `erased` removes only the digits of the drawn tiles: their unit and badge stay in place.
     """
     # The number's left edge and baseline, then the badge's width and height, of TEWidgetTileLayout.
     left, baseline, plate_width, plate_height = {48: (5, 35, 8, 10), 56: (6, 41, 10, 12), 64: (7, 47, 10, 14)}[side]
@@ -224,7 +225,7 @@ def widget_png(drawn, side=56, scale=1, badge=False, unit=False):
                       or 6 <= px < side - 6 and baseline + 4 <= py < baseline + 7)
             # Two digits, then a unit of two dots and a slash.
             fx, fy = px - left, py - baseline
-            digits = tile in drawn and -11 <= fy < -1 and (fx in (3, 4, 9, 10) or 7 <= fx < 17 and fy == -7)
+            digits = tile in drawn and not erased and -11 <= fy < -1 and (fx in (3, 4, 9, 10) or 7 <= fx < 17 and fy == -7)
             unit_at = 18 if tile in drawn else 1
             percent = unit and 0 <= fx - unit_at < 8 and -8 <= fy < 0 and (
                 abs(fx - unit_at + fy + 8) <= 1 or (fx - unit_at < 3 and fy < -5) or (fx - unit_at >= 5 and fy >= -3))
@@ -715,6 +716,22 @@ class DogfoodSeed(unittest.TestCase):
                                 widget_png(drawn, side, scale, badge=True, unit=unit))
                             record = walker(host, Path(out), [rest]).walk_steps()[0]
                             self.assertEqual(record["status"], status, (side, scale, unit, record))
+                            if status == "fail":
+                                self.assertIn("no visible figure on", record["reason"])
+
+    def test_widget_rest_does_not_take_a_unit_left_in_its_place_for_a_figure(self):
+        rest = next(s for s in self.STEPS if s["id"] == "widget-rest")
+        with tempfile.TemporaryDirectory() as out:
+            for side in (48, 56, 64):
+                window = widget(side=float(side))
+                host = FakeHost({"windows": [window]}, windows=[{"id": 7, "onScreen": True, "bounds": window["frame"]}])
+                for scale in (1, 2):
+                    for badge in (False, True):
+                        for erased, status in ((True, "fail"), (False, "pass")):
+                            host.capture_window = lambda path, _: path.write_bytes(
+                                widget_png({0, 1}, side, scale, badge=badge, unit=True, erased=erased))
+                            record = walker(host, Path(out), [rest]).walk_steps()[0]
+                            self.assertEqual(record["status"], status, (side, scale, badge, record))
                             if status == "fail":
                                 self.assertIn("no visible figure on", record["reason"])
 

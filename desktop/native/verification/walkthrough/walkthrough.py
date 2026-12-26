@@ -219,10 +219,12 @@ def check_tile_figures(tree, path, bounds, measures):
         columns = [[i for i, level in enumerate(line) if bright(level) and i not in plated] for line in pixels]
         area = sum(map(len, columns)) / (sx * sy)
         span = sum(bool(line) for line in columns) / sy
-        # A figure starts at the left edge of the readout. Its ink reaches further than the unit alone would.
+        # A figure starts at the left edge of the readout, where a unit that stayed in its place does not.
+        # Its ink also reaches further than a unit that moved left would.
+        start = min((line[0] for line in columns if line), default=right - left) / sx
         reach = max((line[-1] + 1 for line in columns if line), default=0) / sx
         measures[tile["id"]] = round(area, 1)
-        if area < 12 or span < 5 or reach <= unit + 4:
+        if area < 12 or span < 5 or start > 4 or reach <= unit + 4:
             missing.append(tile["id"])
     if missing:
         raise WalkthroughError("no visible figure on " + ", ".join(missing))
