@@ -66,6 +66,64 @@ async function openUsage(page, data, instant = now) {
 
 test.use({ timezoneId: 'UTC' });
 
+async function recordHeading(page, dailyFrom, { recordingSince = null, imported = false, subscription = false } = {}) {
+  const data = usageSample();
+  const history = data.history;
+  history.dailyFrom = dailyFrom;
+  history.recordingSince = recordingSince;
+  history.cost.daily = history.cost.daily.filter(entry => entry.at >= dailyFrom);
+  if (imported) history.daily.push({ at: dailyFrom, source: 'codex', origin: 'import', observedOutputTokens: 500 });
+  const receive = await openUsage(page, data);
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  if (subscription) await page.getByRole('button', { name: '1 · Codex' }).click();
+  await page.getByRole('button', { name: subscription ? '7 days' : '30 days', exact: true }).click();
+  return { heading: page.locator('.te-screen > .te-lower [data-role=te-usage-chart] h2'), receive };
+}
+
+test('D63 a record shorter than 30 days labels the 30-day total with its start', async ({ page }) => {
+  const { heading } = await recordHeading(page, '2026-10-26');
+  await expect(heading).toContainText('Since 10-26 12M tokens');
+});
+
+test('D63 imported history that starts earlier moves the start to the earliest day of either source', async ({ page }) => {
+  const { heading } = await recordHeading(page, '2026-10-21', { imported: true, recordingSince: '2026-10-26T12:00:00Z' });
+  await expect(heading).toContainText('Since 10-21');
+});
+
+test('D63 the Chinese label says where the record starts', async ({ page }) => {
+  const { heading, receive } = await recordHeading(page, '2026-10-26');
+  expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
+  await expect(heading).toContainText('自 10-26 起');
+});
+
+for (const back of [29, 40]) test(`D63 a record of ${back+1} days keeps the plain 30-day label`, async ({ page }) => {
+  const { heading } = await recordHeading(page, back === 29 ? '2026-10-06' : '2026-09-25');
+  await expect(heading).toHaveText('30 days 16M tokens ≈$16 est.');
+});
+
+test('D63 the Subscription usage block names a record shorter than its window', async ({ page }) => {
+  const { heading } = await recordHeading(page, '2026-11-02', { subscription: true });
+  await expect(heading).toContainText('Recorded since Nov 2');
+});
+
+test('D63 a full week of record keeps the plain 7-day heading', async ({ page }) => {
+  const { heading } = await recordHeading(page, '2026-10-29', { subscription: true });
+  await expect(heading).toHaveText('7 days 3M tokens ≈$2.6 est.');
+});
+
+test('D63 a calendar-invalid first day is not shown as a shifted date', async ({ page }) => {
+  const { heading } = await recordHeading(page, '2026-10-32');
+  await expect(heading).toHaveText('30 days 12M tokens ≈$12 est.');
+});
+
+test('D63 the ledger start covers days before the first observation and follows the retained range', async ({ page }) => {
+  const { heading, receive } = await recordHeading(page, '2026-11-03', { recordingSince: '2026-10-07T00:00:00Z' });
+  await expect(heading).toContainText('Since 10-07');
+  expect(await receive('tick', { nowUnixMs: String(Date.parse('2026-11-05T12:30:00Z')), reason: 'deadline' })).toBe(true);
+  await expect(heading).toContainText('Since 10-07');
+  await expect(heading).toContainText('As of Nov 4');
+});
+
 test('D712 macrevd-1896-1: the outgoing Usage page is inert and has no live heading or row selectors', async ({ page }) => {
   await openUsage(page, usageSample());
   await page.evaluate(() => {

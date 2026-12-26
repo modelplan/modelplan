@@ -48,6 +48,17 @@ function dayKey(day: Date) {
   return [day.getFullYear(), String(day.getMonth() + 1).padStart(2, '0'), String(day.getDate()).padStart(2, '0')].join('-');
 }
 
+// The ledger can start before the first observation. Imported days can predate the ledger.
+function shortRecordStart(history: WireCockpitData['history'], range: CockpitRange, end: Date) {
+  if (!history || range === 'today') return null;
+  const daily = new Date(countedDay(history.dailyFrom));
+  const recorded = localDay(new Date(history.recordingSince ?? ''), 0);
+  const validDaily = dayKey(daily) === history.dailyFrom;
+  const start = validDaily && (!Number.isFinite(recorded.getTime()) || daily < recorded) ? daily : recorded;
+  const boundary = localDay(end, range === '7d' ? -6 : -29);
+  return start > boundary && start <= localDay(end, 0) ? start : null;
+}
+
 export function usageSlots(now: Date, range: CockpitRange, locale: Locale, retained: boolean) {
   const words = teUsageWords[locale], hour = now.getHours();
   if (range === 'today') {
@@ -296,7 +307,6 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const modelNames = [...models.keys()].flatMap(id => names.get(id)?.name ?? []);
   const efforts = new Map(keys.map(key => [key.model.id, key]));
   const amount = (value: UsageCount) => usageNumber(value.tokens).join('');
-  const rangeLabel = teRangeNames[locale][range];
   const current = range === 'today' ? now.getHours() : trendSize - 1;
   const trendHTML = (key: string, of?: number) => {
     const trend = trends.get(key);
@@ -441,6 +451,8 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const allTotal = pagedAll ? words.allTotal.replace('{count}', String(rows.length)) : '';
   // The first line of the lower area states the page's answer; what qualifies it stands grey at the right edge.
   const own = selected && !hasTotals && localEntries.length === 1 ? localEntries[0]!.window : undefined;
+  const start = hasTotals || localEntries.length ? shortRecordStart(bindings.history, range, rangeDay) : null;
+  const rangeLabel = start && !selected ? words.since.replace('{date}', dayKey(start).slice(5)) : teRangeNames[locale][range];
   const conclusion = rangeLabel + (hasTotals ? ' ' + amount(total) + ' ' + unit : own ?
     ' ' + usageNumber(own.tokens ?? 0).join('') + ' ' + (own.measure === 'output' ? words.output : words.tokens) : '');
   // Unreadable names and models past the wire's bound have no row.
@@ -457,7 +469,10 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const peakLabel = hasPeak && hasTotals && chartScoped ? `<span class="te-usage-peak">${words.peak}</span>` : '';
   // Local counts are in no total: the line says so, and then claims no "All {n}".
   const uncountedLocal = hasTotals && localEntries.length ? `<span data-role="te-usage-local-excluded">${html(words.localExcluded)}</span>` : '';
-  const qualifiers = [retainedLabel, uncountedLocal, uncountedLocal ? '' : allTotal, estimate, staleLabel, peakLabel];
+  const recordedSince = start && selected ? words.recordedSince.replace('{date}', start.toLocaleDateString(locale, {
+    month: 'short', day: 'numeric',
+  })) : '';
+  const qualifiers = [retainedLabel, recordedSince, uncountedLocal, uncountedLocal ? '' : allTotal, estimate, staleLabel, peakLabel];
   const notice = providerHistoryNotice(data, selected, locale);
   return {
     scopeLabel,
