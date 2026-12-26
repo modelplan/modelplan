@@ -36,33 +36,26 @@ const gate = (body, files, labels = [], { portRefs = OK, decisionEvidence } = {}
     conf, portRefs, decisionEvidence });
 };
 
-test("#3355 both partial forms require evidence and the same authority as a full supersession", () => {
-  const path = "scripts/tests/kept.test.mjs";
+test("#3355 a partial supersession needs an open left: issue and the same authority as a full one", () => {
   const issue = { number: 71, state: "open", milestone: { number: 4 } };
-  const check = (body, text, left = issue) => {
-    const decisionEvidence = { tests: new Map([[path, text]]), issues: new Map([[71, left]]) };
+  const check = (body, left = issue) => {
+    const decisionEvidence = { issues: new Map([[71, left]]) };
     const local = checkBody(body, [removedTest], { decisionEvidence });
     assert.equal(gate(body, [removedTest], [], { decisionEvidence }).state === R.FAILURE, !!local.errors.length, body);
     return local.errors.length;
   };
   const part = "Supersedes: D12 by D13 (part: old page)";
-  const tests = `${part}, tests: ${path}`;
-  const title = 'test("D12 keeps the list", () => {});';
-  assert.equal(check(tests, title), 0);
-  for (const text of ["", title.replace("D12", "D123"), "// " + title, "/*\n" + title + "\n*/", 'test("list", () => D12);'])
-    assert.equal(check(tests, text), 1);
   const left = "Supersedes: D12 by #42 (part: old page), left: #71";
   assert.equal(check("Part of #42\n" + left), 0);
-  assert.equal(check("Closes #42\n" + tests.replace("D13", "#42"), title), 0);
   assert.equal(check(part + ", left: #71"), 0);
   assert.equal(check("https://github.com/modelplan/modelplan/issues/42#issuecomment-8\n" + left), 0);
   for (const body of ["Closes #43", "Refs #42", "https://github.com/modelplan/modelplan/issues/42"])
     assert.equal(check(body + "\n" + left), 1);
   for (const bad of [{ ...issue, state: "closed" }, { ...issue, milestone: null }, { ...issue, pull_request: {} }, { ...issue, number: 72 }, null])
-    assert.equal(check("Closes #42\n" + left, "", bad), 1);
-  assert.equal(check(tests.replace(path, "scripts/kept.mjs"), title), 1);
-  for (const line of [tests.replace("old page", " "), tests.replace("D13", "D12"), part, tests + ", left: #71", "~~~\n" + tests + "\n~~~"])
-    assert.equal(check(line, title), 1);
+    assert.equal(check("Closes #42\n" + left, bad), 1);
+  const line = part + ", left: #71";
+  for (const bad of [line.replace("old page", " "), line.replace("D13", "D12"), part, "~~~\n" + line + "\n~~~"])
+    assert.equal(check(bad), 1);
 });
 
 test("#3355 unreadable issue evidence is pending until the next read succeeds", async () => {
@@ -94,37 +87,6 @@ test("#3355 unreadable issue evidence is pending until the next read succeeds", 
   assert.equal(gate(invalid, files, [], { decisionEvidence }).state, R.FAILURE);
   const other = { ...removedTest, patch: removedTest.patch.replace("D12", "D14") };
   assert.equal(gate(body, [removedTest, other], [], { decisionEvidence }).state, R.FAILURE);
-});
-
-test("#3355 quoted examples in a test file cannot prove a surviving title", async () => {
-  const path = "scripts/tests/check-pr-body.test.mjs";
-  const body = "Supersedes: D12 by D13 (part: old page), tests: " + path;
-  const files = [removedTest];
-  const decisionEvidence = await readDecisionEvidence(body, files, { cwd: root, head: "HEAD" });
-  assert.ok(decisionEvidence.tests.get(path));
-  assert.equal(gate(body, files, [], { decisionEvidence }).state, R.FAILURE);
-  const title = 'test("D12 list", () => {});';
-  for (const example of ["const sample = '" + title + "';", "const sample = `\n" + title + "\n`;", "const sample = \"it('D12 list', fn)\";"]) {
-    decisionEvidence.tests.set(path, example);
-    assert.equal(checkBody(body, files, { decisionEvidence }).errors.length, 1, example);
-    decisionEvidence.tests.set(path, example + " " + title);
-    assert.equal(checkBody(body, files, { decisionEvidence }).errors.length, 0, example);
-  }
-  const go = "list_test.go";
-  decisionEvidence.tests.set(go, "// D12 list\nfunc helper() {}");
-  assert.equal(checkBody(body.replace(path, go), files, { decisionEvidence }).errors.length, 1);
-  for (const [file, text] of [
-    ["tests/list.spec.ts", 'test.skip(`D12 list`, fn);'],
-    ["list_test.go", 'func TestD12List(t *testing.T) {}'],
-    ["list_test.go", 't.Run("D12 list", fn)'],
-    ["list_test.go", '// D12 list\nfunc TestList(t *testing.T) {}'],
-    ["ListTests.swift", 'func testD12List() {}'],
-  ]) {
-    decisionEvidence.tests.set(file, text);
-    assert.equal(checkBody(body.replace(path, file), files, { decisionEvidence }).errors.length, 0, file);
-    decisionEvidence.tests.set(file, 'const sample = `\n' + text + '\n`;');
-    assert.equal(checkBody(body.replace(path, file), files, { decisionEvidence }).errors.length, 1, file);
-  }
 });
 
 // [name, body, files, labels, whether the gate must fail it, text of the fix]
@@ -302,17 +264,18 @@ test("CLI: exact fix for a bad body, exit 0 for a good one, verified citations, 
     assert.equal(bad.status, 1, bad.out + bad.err);
     assert.match(bad.err, /D493: D12 test removed/);
     assert.match(bad.err, /Fix: Add 'Supersedes: D<n> by D<m>'/);
-    assert.match(bad.err, /\(part: .*tests: .*left: /);
+    assert.match(bad.err, /\(part: .*left: /);
+    assert.doesNotMatch(bad.err, /tests: </);
+    // The form that named a test file is gone: a committed title for D12 is no evidence.
     const path = "scripts/tests/kept.test.mjs";
-    const partial = `${GOOD}\nSupersedes: D12 by D13 (part: old page), tests: ${path}`;
     writeFileSync(join(dir, path), 'test("D12 list", () => {});');
-    assert.equal((await go(partial)).status, 1, "untracked file");
     execFileSync("git", ["add", path], { cwd: dir });
     execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "keep"], { cwd: dir });
-    writeFileSync(join(dir, path), "// working tree only");
-    const kept = await go(partial);
-    assert.equal(kept.status, 0, kept.err);
-    const left = partial.replace("tests: " + path, "left: #71");
+    const partial = `${GOOD}\nSupersedes: D12 by D13 (part: old page), `;
+    const byPath = await go(partial + "tests: " + path);
+    assert.equal(byPath.status, 1, byPath.out + byPath.err);
+    assert.match(byPath.err, /D493: D12 test removed/);
+    const left = partial + "left: #71";
     assert.equal((await go(left)).status, 0);
     for (const number of [72, 73]) {
       const unreadable = await go(left.replace("#71", "#" + number));

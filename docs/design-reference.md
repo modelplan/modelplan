@@ -87,8 +87,8 @@ One place per fact (#3052), each public standard once. The gate says what holds 
   job, capture or design round, and no `Decisions:` or `Supersedes:` line for what a table records.
   If it removes or retitles a decision test, use `Supersedes: D<n> by D<m>` or `Supersedes: D<n> by #<issue>`.
   The issue must be one the pull request closes or is part of, or the body must give the address of its deciding comment.
-  If only part ends, append ` (part: <what ends>), tests: <path>` or ` (part: <what ends>), left: #<issue>` to either form.
-  The path must point to a test at the pull request head whose title names `D<n>`. The issue after `left:` must be open and in a milestone.
+  If only part ends, append ` (part: <what ends>), left: #<issue>` to either form. The issue after `left:` must be open and in a milestone.
+  A decision whose test already exists elsewhere names that issue or pull request in the free text.
 - The void list above goes when its last reader is gone.
 
 ## What the cockpit pictures prove

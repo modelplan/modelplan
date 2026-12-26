@@ -18,14 +18,13 @@
 // #3355: a decision recorded in an issue has no number; `Supersedes:` names it `#<issue>`. That issue must be one the PR
 //   closes or is part of (any of them when it names several), or one whose comment address
 //   (https://github.com/<repo>/issues/<issue>#issuecomment-<id>) is in the body.
-// Partial supersession also names what ends and proves the rest with a test at the head or an open issue in a milestone.
+// Partial supersession also names what ends and, after `left:`, the open issue in a milestone that brings the rest.
 // NOT detected: changed assertions or bodies under an unchanged title; a test file with no patch (binary, too large, or
 //   renamed without edits); a title that builds the ID at run time; tests in files this module does not treat as test files;
 //   a test whose title was split over several lines. Rule 2 with no patch cannot be proven and fails closed.
 // A decision number is matched whole: D49 never matches D493.
 // In modelplan-gates "too large" does not hide a test: evaluate.mjs reads a patch that GitHub left out from the commits (#3389).
 
-import { git } from "./git.mjs";
 import { RateLimitError } from "./budget.mjs";
 import { ownIssues, visible } from "../approved-target.mjs";
 
@@ -128,27 +127,22 @@ export function decisionIssue(body, repo = REPO) {
   return (n) => own.has(n) || new RegExp(`https://github\\.com/${at}/issues/${n}#issuecomment-\\d+`).test(shown);
 }
 
-const SUPERSEDES = /^\s*\**Supersedes:?\**:?\s*(D\d+)\s+by\s+(D\d+|#\d+)(?:\s+\(part:\s*([^)]+)\),\s*(?:tests:\s*(\S+)|left:\s*#([1-9]\d*)))?\s*$/i;
+const SUPERSEDES = /^\s*\**Supersedes:?\**:?\s*(D\d+)\s+by\s+(D\d+|#\d+)(?:\s+\(part:\s*([^)]+)\),\s*left:\s*#([1-9]\d*))?\s*$/i;
 const supersedesLines = (body) => String(body ?? "").split("\n").map((l) => SUPERSEDES.exec(l.replace(/\r$/, ""))).filter(Boolean)
-  .map((m) => ({ old: m[1].toUpperCase(), by: m[2].toUpperCase(), part: m[3], path: m[4], left: m[5] }));
+  .map((m) => ({ old: m[1].toUpperCase(), by: m[2].toUpperCase(), part: m[3], left: m[4] }));
 
 const partialLines = (body) => supersedesLines(visible(body)).filter((line) => line.part?.trim());
 
-// A surviving test can be outside the diff. Read only regular files from the exact head tree.
-export async function readDecisionEvidence(body, files, { cwd, head, get }) {
-  const tests = new Map(), issues = new Map(), unreadable = new Set();
+// The merge group does not read a `left:` issue again (admitted): the pull request was admitted with it (#3355).
+export async function readDecisionEvidence(body, files, { get, admitted = false }) {
+  const issues = new Map(), unreadable = new Set();
   const partial = partialLines(body);
-  if (!partial.length) return { tests, issues, unreadable };
+  if (admitted || !partial.length) return { issues, unreadable, admitted };
   const removed = new Set(testLineChanges(files).removed.map(({ id }) => id));
-  for (const { old, path, left } of partial) {
+  for (const { old, left } of partial) {
     if (!removed.has(old)) continue;
-    if (path && isTestFile(path) && !tests.has(path)) {
-      const entry = git(cwd, ["--literal-pathspecs", "ls-tree", "-z", head, "--", path], { allowFail: true });
-      const blob = /^100(?:644|755) blob ([0-9a-f]{40})\t/.exec(entry);
-      if (blob && entry === blob[0] + path + "\0") tests.set(path, git(cwd, ["cat-file", "blob", blob[1]], { allowFail: true }));
-    }
     const number = Number(left);
-    if (left && !issues.has(number) && !unreadable.has(number) && Number.isSafeInteger(number)) {
+    if (!issues.has(number) && !unreadable.has(number) && Number.isSafeInteger(number)) {
       // A confirmed closed issue or missing milestone is a failure. An unreadable response needs a fresh read.
       let issue;
       try { issue = await get?.("/issues/" + left); }
@@ -159,32 +153,13 @@ export async function readDecisionEvidence(body, files, { cwd, head, get }) {
       else unreadable.add(number);
     }
   }
-  return { tests, issues, unreadable };
+  return { issues, unreadable, admitted };
 }
 
-// Scan the whole blob so a quoted example can span lines. At a call, consume its title
-// before the string token. Elsewhere consume strings and comments as a unit.
-const SKIP_TEXT = /\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|(?![\s\S]))|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`/;
-function survivingTitle(path, text, id) {
-  const go = path.endsWith(".go"), swift = path.endsWith(".swift");
-  // A Go title comment belongs to the test immediately below it.
-  const declarations = go ? [GO_RUN, GO_FUNC, /^\s*\/\/\s*D\d+\b[^\n]*\n[ \t]*func\s+Test\w*/] : swift ? [SWIFT_FUNC] : [JS_TEST];
-  const tokens = new RegExp(declarations.map((re) => re.source).join("|") + "|(?<skip>" + SKIP_TEXT.source + ")", "gm");
-  for (const match of text.matchAll(tokens)) {
-    if (match.groups.skip) continue;
-    if (match[0].split("\n").some((line) => testTitle(path, line)?.ids.includes(id))) return true;
-  }
-  return false;
-}
-
-function provesPart({ old, path, left }, evidence) {
-  if (left) {
-    const issue = evidence?.issues.get(Number(left));
-    return issue?.number === Number(left) && !issue.pull_request && issue.state === "open" && !!issue.milestone?.number;
-  }
-  const text = evidence?.tests.get(path);
-  if (!isTestFile(path) || !text || text.includes("\0")) return false;
-  return survivingTitle(path, text, old);
+function provesPart({ left }, evidence) {
+  if (evidence?.admitted) return true;
+  const issue = evidence?.issues.get(Number(left));
+  return issue?.number === Number(left) && !issue.pull_request && issue.state === "open" && !!issue.milestone?.number;
 }
 
 export function parseSupersedes(body, repo = REPO, evidence, pending = new Map()) {
@@ -224,7 +199,7 @@ export function decisionTestProblem(pr, files, evidence) {
     const r = gone[0];
     const holds = decisionIssue(pr.body, pr.base?.repo?.full_name ?? REPO);
     const unbacked = supersedesLines(pr.body).find((l) => l.old === r.id && l.by[0] === "#" && !holds(Number(l.by.slice(1))));
-    const hint = unbacked ? `${unbacked.by} needs Closes/Part of or comment address` : `add Supersedes: ${r.id} by D<m>|#<issue> [part: tests|left]`;
+    const hint = unbacked ? `${unbacked.by} needs Closes/Part of or comment address` : `add Supersedes: ${r.id} by D<m>|#<issue> [part: left]`;
     const head = `${DECISION_TESTS_RULE}: ${r.id} test removed/retitled: `;
     const count = gone.length > 1 ? ` +${gone.length - 1}` : "";
     const room = 139 - head.length - " in ; ".length - count.length - hint.length;
