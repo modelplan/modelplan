@@ -615,3 +615,20 @@ test("the three later scenarios are offered for the registered directories they 
   assert.deepEqual(offered("3515-te-reset-arrival-card"), ["ModelPlanTEShell"]);
   assert.deepEqual(offered("3515-te-reset-arrival-deck"), ["ModelPlanTEShell", "ModelPlanCockpitShell", "ModelPlanCockpitWeb"]);
 });
+
+test("#3720 captures Usage All without a total in three ranges, both finishes and both languages", () => {
+  const id = "3720-usage-all-no-total";
+  const p = plan("Design-captures: " + id, registry);
+  assert.equal(p.error, undefined);
+  assert.equal(p.npm, true);
+  const [scenario] = p.scenarios;
+  const harness = scenario.harnessFiles.map(file => fs.readFileSync(new URL("../../" + file, import.meta.url), "utf8")).join("\n");
+  assert.ok(harness.includes(`func ${scenario.filter.split("/")[1]}()`));
+  const states = ["usage-all-today", "usage-all-7d-record-inside-range", "usage-all-30d-record-before-range"];
+  for (const state of states) assert.ok(harness.includes(`"${state}"`));
+  const pictures = states.flatMap(state => ["silver", "black"].flatMap(finish =>
+    ["en-US", "zh-CN"].map(locale => `deck-${state}-${finish}-${locale}.png`)));
+  assert.deepEqual(scenario.outputs, ["manifest.json", ...pictures]);
+  assert.deepEqual(registry.surfaces.filter(s => s.scenarios.includes(id)).map(s => s.path.split("/")[2]),
+    ["ModelPlanTEShell", "ModelPlanCockpitShell", "ModelPlanCockpitWeb"]);
+});

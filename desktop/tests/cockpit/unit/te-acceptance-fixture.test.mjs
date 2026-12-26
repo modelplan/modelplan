@@ -5,7 +5,7 @@ import test from 'node:test';
 import { acceptanceFixture, NOW } from '../acceptance-fixture.mjs';
 import { assertChartOrder } from '../chart-order.mjs';
 import { SCENARIOS } from '../fidelity/scenarios.mjs';
-import { teEdgeFixture } from '../te-edge-fixture.mjs';
+import { edgeClock, teEdgeFixture } from '../te-edge-fixture.mjs';
 import { mutators, scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 
 const account = (fixture, index = 0) => acceptanceFixture(fixture).data.projection.rows[index].accounts[0];
@@ -134,5 +134,27 @@ test('the #2487 edge scenarios keep their own readings beside the shared scenari
   for (const scenario of ['where-eight', 'where-notices', 'where-other-sessions', 'usage-unpublished', 'alerts-unread',
     'alerts-acknowledged', 'deck', 'deck-waiting', 'models-nine', 'models-unlisted']) {
     assert.ok(teEdgeFixture(scenario).history.usage.today, scenario);
+  }
+});
+
+test('#3720 Usage All has two subscriptions without totals and sessions for only one', () => {
+  for (const [scenario, range, hoursBack] of [
+    ['usage-all-today', 'today', 1],
+    ['usage-all-7d-record-inside-range', 'recent7d', 3 * 24],
+    ['usage-all-30d-record-before-range', 'recent30d', 90 * 24],
+  ]) {
+    const { projection, subscriptions, history } = teEdgeFixture(scenario);
+    assert.equal(projection.rows.length, 2);
+    assert.equal(subscriptions.length, 2);
+    assert.equal(history.subscriptions.length, 2);
+    assert.equal(Date.parse(edgeClock) - Date.parse(history.recordingSince), hoursBack * 3600000);
+    assert.equal(history.dailyFrom, history.recordingSince.slice(0, 10));
+    for (const sub of history.subscriptions) assert.equal(sub.usage[range].state, 'not-reported');
+    const { bindings, sessions } = history.usage[range];
+    assert.equal(bindings.length, 1);
+    assert.equal(bindings[0].subscriptionRef, subscriptions[0].subscriptionRef);
+    assert.ok(bindings[0].tokens.total > 0);
+    assert.ok(sessions.length > 0);
+    assert.ok(sessions.every(session => session.subscriptionRef === bindings[0].subscriptionRef));
   }
 });

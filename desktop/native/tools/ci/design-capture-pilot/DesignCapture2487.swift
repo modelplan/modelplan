@@ -66,6 +66,7 @@ switch (state) {
 extension G1SettingsJourneys {
     func testHostedDesignCapture2487Where() async throws { try await edgeCaptures("where") }
     func testHostedDesignCapture2487Usage() async throws { try await edgeCaptures("usage") }
+    func testHostedDesignCapture3720UsageAll() async throws { try await edgeCaptures("usage-all-no-total") }
     func testHostedDesignCapture2487Settings() async throws { try await edgeCaptures("settings") }
     func testHostedDesignCapture2487Alerts() async throws { try await edgeCaptures("alerts") }
     func testHostedDesignCapture2487Deck() async throws { try await edgeCaptures("deck") }
@@ -98,7 +99,11 @@ extension G1SettingsJourneys {
             app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             for locale in area == "deck-light" ? ["en-US"] : ["en-US", "zh-CN"] {
                 let suffix = "\(finish)-\(locale)"
-                if area == "quota-status" {
+                if area == "usage-all-no-total" {
+                    for variant in ["usage-all-today", "usage-all-7d-record-inside-range", "usage-all-30d-record-before-range"] {
+                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
+                    }
+                } else if area == "quota-status" {
                     for variant in ["quota-all-named-countdown", "quota-all-failed", "quota-all-spare-resets"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
@@ -590,11 +595,11 @@ extension G1SettingsJourneys {
                 (try? await web.callAsyncJavaScript("return " + expression, arguments: [:], in: nil, contentWorld: .page)) as? Bool == true
             }
         }
-        func image(_ name: String, hullCovered: Bool = false) async throws -> [String: Any] {
+        func image(_ name: String, hullCovered: Bool = false, scale: CGFloat = 1) async throws -> [String: Any] {
             try await waitDOM("document.querySelector('[data-role=te-deck]')?.dataset.finish === '\(dark ? "black" : "silver")'")
             _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
             try await edgeLampsSettled(window, mount, web, scenario: "\(name)-\(suffix)", hullCovered: hullCovered)
-            var result = try await capture.capture(window, scenario: "\(name)-\(suffix)", locale: locale, scale: 1)
+            var result = try await capture.capture(window, scenario: "\(name)-\(suffix)", locale: locale, scale: scale)
             let renderedFinish = try await web.evaluateJavaScript("document.querySelector('[data-role=te-deck]').dataset.finish") as? String
             result["teFinish"] = try XCTUnwrap(renderedFinish)
             return result
@@ -694,6 +699,12 @@ extension G1SettingsJourneys {
             let omittedNotice = locale == "en-US" ? "More not listed" : "还有会话未列出"
             try await waitDOM("document.querySelector('[data-role=te-where-sessions] .te-muted')?.textContent.includes('\(omittedNotice)')")
             images.append(try await image("where-other-sessions"))
+        case "usage-all-today", "usage-all-7d-record-inside-range", "usage-all-30d-record-before-range":
+            let range = area == "usage-all-today" ? "today" : area == "usage-all-7d-record-inside-range" ? "7d" : "30d"
+            try await press("key-page-usage")
+            try await press("key-range-\(range)")
+            try await waitDOM("document.querySelector('[data-role=te-usage-chart]')?.dataset.range === '\(range)' && document.querySelectorAll('[data-role=te-usage-rows] [role=row]').length === 2")
+            images.append(try await image("deck-" + area, scale: 2))
         case "usage":
             try await press("key-sub-1")
             try await press("key-page-usage")
