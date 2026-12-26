@@ -35,9 +35,9 @@ public enum DockHoverTriangle {
     fileprivate static func protects(trail: [CGPoint], card: CGRect) -> Bool {
         guard trail.count >= 2, let apex = trail.first, let pointer = trail.last,
               approaches(from: apex, to: pointer, card: card) else { return false }
-        // The last step can turn away even while the pointer is still closer than the apex.
+        // Allow a 1 pt wobble during the approach, but release protection on a larger turn away.
         let previous = trail[trail.count - 2]
-        guard distance(pointer, to: card) <= distance(previous, to: card) else { return false }
+        guard distance(pointer, to: card) - distance(previous, to: card) <= 1 else { return false }
         return contains(pointer, apex: apex, card: card, tolerance: DockWidgetSpec.triangleTolerancePt)
     }
 }
