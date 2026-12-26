@@ -23,7 +23,7 @@ func TestRealBinaryProtocolLifecycle(t *testing.T) {
 	_, file, _, _ := runtime.Caller(0)
 	cliRoot := filepath.Clean(filepath.Join(filepath.Dir(file), "../.."))
 	bin := filepath.Join(t.TempDir(), "modelplan")
-	build := exec.Command("go", "build", "-trimpath", "-o", bin, "./cmd/modelplan")
+	build := exec.Command("go", "build", "-buildvcs=false", "-trimpath", "-o", bin, "./cmd/modelplan")
 	build.Dir = cliRoot
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build real CLI: %v\n%s", err, output)

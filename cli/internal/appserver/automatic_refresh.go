@@ -139,7 +139,7 @@ func (s *RefreshScheduler) automaticPass(first bool, previous *Stamp) time.Time 
 				if woke {
 					reason = refreshWake
 				}
-			} else if *results[i].DisabledReason == wire.RefreshCooldown {
+			} else if *results[i].DisabledReason == wire.RefreshCooldown || *results[i].DisabledReason == wire.RefreshBudgetUnknown {
 				outcome, reason = refreshDeferred, refreshBudget
 			} else if *results[i].DisabledReason == wire.RefreshWithheld {
 				reason = refreshWithheld

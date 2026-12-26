@@ -21,12 +21,21 @@ type ResetSchedule struct {
 	From      time.Time `json:"from"`
 	Through   time.Time `json:"through"`
 }
+
+// ResetArrival is local to one verified subscription. Omission means unknown.
+type ResetArrival struct {
+	SubscriptionRef string     `json:"subscriptionRef" schema:"maxLength=160"`
+	State           string     `json:"state"`
+	ArrivedAt       *time.Time `json:"arrivedAt,omitempty" null:"forbidden"`
+}
+
 type ResetEvent struct {
-	Version  int    `json:"version"`
-	ID       string `json:"id"`
-	Provider string `json:"provider"`
-	RowID    string `json:"rowId"`
-	Status   string `json:"status"`
+	Arrivals []ResetArrival `json:"arrivals,omitempty" null:"forbidden" schema:"maxItems=128"`
+	Version  int            `json:"version"`
+	ID       string         `json:"id"`
+	Provider string         `json:"provider"`
+	RowID    string         `json:"rowId"`
+	Status   string         `json:"status"`
 	// Kind is "reset_credit" (banked resets issued) or "direct_reset" (usage
 	// limits reset). Absent from older producers; clients treat it as direct_reset.
 	Kind string `json:"kind,omitempty" null:"coalesced"`

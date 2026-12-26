@@ -1129,12 +1129,20 @@ import ModelPlanWire
         handlers.toggleNotInstalled = { [weak self] in
             guard let self else { return }; self.notInstalledExpanded.toggle(); self.render()
         }
+        var notices = fixNotices
+        // The tools that are found but not added offer the same press.
+        for row in model.added + model.detected where notices[row.id] == nil && row.offersRetry {
+            guard let notice = controller.retryNotice(tool: row.tool) else { continue }
+            // The engine does not read a hidden subscription, so its row never says that a read follows.
+            if notice.promisesRead && context.hiddenIDs.contains(row.id) { continue }
+            notices[row.id] = notice.text
+        }
         let view = SubscriptionRowsView(.init(
             model: model, language: language, mark: { [weak self] in self?.markView($0) ?? NSView() }, toolName: { Self.toolName($0) },
             lockedReason: { id in context.subscriptions.first { $0.id == id }?.persistenceDisabledReason },
             canMutate: controller.canMutate, canSave: context.canSave, canResetOrder: context.canResetOrder && rowActions.resetOrder != nil,
             fixAvailable: { [weak self] row in self?.canPerformFix(row.withCapabilityFix) ?? false },
-            notInstalledExpanded: notInstalledExpanded, notices: fixNotices, handlers: handlers, highlightedID: highlightedRowID,
+            notInstalledExpanded: notInstalledExpanded, notices: notices, handlers: handlers, highlightedID: highlightedRowID,
             expandedDetails: expandedDetails,
             keyEntry: { [weak self] row in self?.rowKeyEntry(row) },
             aliasField: { [weak self] row in self?.rowActions.aliasField?(row.id) },

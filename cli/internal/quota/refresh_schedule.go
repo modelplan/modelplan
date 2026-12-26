@@ -52,8 +52,12 @@ func PlanScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 	return plan, err
 }
 
-// signedInAgain: Codex, or a managed reader, saw a new sign-in or grant since its last failure.
+// signedInAgain reports a new sign-in or grant since the last failure.
 func signedInAgain(p Paths, tool string) bool {
+	if tool == zaiVendor {
+		_, moved := zcodeGenerationRetryAt(p)
+		return moved || zcodeRepeatedSignIn(p)
+	}
 	if tool == toolid.Codex {
 		return codexSignedInAgain(p.Cache, CodexHome())
 	}

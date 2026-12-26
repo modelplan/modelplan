@@ -107,7 +107,7 @@ func seedAppCodexReading(t *testing.T, home string) {
 func buildAppBinary(t *testing.T) string {
 	t.Helper()
 	binary := filepath.Join(t.TempDir(), "modelplan")
-	if raw, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+	if raw, err := exec.Command("go", "build", "-buildvcs=false", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v %s", err, raw)
 	}
 	return binary
@@ -319,7 +319,7 @@ func TestAppServerRechecksPublicationPointerOnlyWithASubscription(t *testing.T) 
 			t.Setenv("MODELPLAN_BASE", srv.URL)
 			t.Setenv("MODELPLAN_TEST_PUBLICATION_RECHECK_SECONDS", "2")
 			binary := filepath.Join(t.TempDir(), "modelplan")
-			if raw, err := exec.Command("go", "build", "-tags", "modelplan_test_cadence", "-o", binary, ".").CombinedOutput(); err != nil {
+			if raw, err := exec.Command("go", "build", "-buildvcs=false", "-tags", "modelplan_test_cadence", "-o", binary, ".").CombinedOutput(); err != nil {
 				t.Fatalf("build: %v %s", err, raw)
 			}
 			p := startQueryBinaryCaps(t, binary, []string{"rows", "consent", "publication"})

@@ -82,6 +82,8 @@ const (
 var firstReadRetries = []time.Duration{20 * time.Second, time.Minute, 5 * time.Minute}
 
 type accountSnap struct {
+	// Only from consecutive reads under this snapshot's own account and grant.
+	ResetReadings []ResetReading        `json:"resetReadings,omitempty"`
 	loginCurrent  func() bool           // In-memory publication fence for a saved sign-in.
 	Admission     *consent.CaptureStamp `json:"admission,omitempty"`
 	SchemaVersion int                   `json:"schemaVersion"`
@@ -410,6 +412,9 @@ func reconcileCodexWindows(previous, attempt *accountSnap, now time.Time, oldAll
 		}
 		if reading.lastGoodAt.Equal(attempt.ObservedAt) {
 			attempt.Windows = reading.windows
+			if !switched && !scopeChanged && oldAllowed {
+				attempt.ResetReadings = resetReadings(good, attempt)
+			}
 			return
 		}
 	}
@@ -2059,6 +2064,9 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 	}
 	if s.ObservedAt.After(a.ObservedAt) {
 		a.ObservedAt = s.ObservedAt
+	}
+	if !olderPlan && failed == nil {
+		a.ResetReadings = s.ResetReadings
 	}
 	a.Via = "codex-account"
 	a.expiredQuotaReading = a.expiredQuotaReading || (!olderPlan && expiredQuotaWindows(revisionWindows, s.ObservedAt, now, a.Pool, true))

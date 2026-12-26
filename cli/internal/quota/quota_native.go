@@ -281,9 +281,14 @@ func antigravityRetryFor(p Paths, provider string) bool {
 	return provider == "antigravity" && antigravityRetryDue(p)
 }
 
-// newZCodeRoute: a moved ZCode route generation is a new sign-in.
+// A repeated sign-in ends the pause but keeps the ordinary reader floor and any
+// server hold. Both callers still check the deadlines from zaiRefreshDeadlines.
 func newZCodeRoute(p Paths, provider string, now time.Time) bool {
-	return provider == "zai" && zcodeGenerationRetryDue(p, now)
+	return provider == "zai" && (zcodeGenerationRetryDue(p, now) || zcodeRepeatedSignIn(p))
+}
+
+func zcodeRepeatedSignIn(p Paths) bool {
+	return zcodeLoginRoute(p, zaiVendor) && FirstReadPaused(p, zaiVendor) && zcodeSignedInAgain(p, loadZaiConfigState(p.Cache))
 }
 
 // zaiTakeoverDue: the source that takes over from a refused GLM key was not read yet (#2986). It is another
@@ -316,7 +321,7 @@ func NativeDue(p Paths, now time.Time) bool {
 	on := active(p, BackendNative)
 	legacy := on[:0]
 	for _, x := range on {
-		// A moved ZCode route generation is due at once, as the dispatcher admits it (macrevb-1413-1).
+		// Use the same ZCode retry rule as the dispatcher (macrevb-1413-1).
 		if !legacyNativeReader(p, x.Provider) {
 			continue
 		}
@@ -636,7 +641,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			return err
 		}
 		due := err == nil && !now.Before(deadlines.next(IsManualRefresh(ctx))) && (retry || n.budgetDue(p.Cache, now))
-		// #3001: a tool never read pauses after five failed reads; a moved ZCode route is a new sign-in.
+		// #3001: a tool never read pauses after five failed reads until a new sign-in or a user request.
 		keepPastReading(p.Cache, x.Provider)
 		if !retry && !diagnostic && !askedByUser(ctx) && !newZCodeRoute(p, x.Provider, now) && !zaiTakeoverDue(p, x.Provider) && FirstReadPaused(p, x.Provider) {
 			due = false
@@ -830,7 +835,9 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			e.ErrorCode = ""
 		} else {
 			e.ErrorCode = ReaderErrorCode(e.ErrorCode)
-			e.Error = e.ErrorCode
+			if e.kiroExit(x.Provider) == nil {
+				e.Error = e.ErrorCode
+			}
 		}
 		// D506: a transient failure keeps the last good reading and its time; only a definite state (signed
 		// out, expired, consent, runtime missing, ...) clears it (Token Monitor 0afcf6fe: grouped refresh keeps
@@ -1325,6 +1332,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 		case e.Status != "ok":
 			st.ErrorCode = ReaderErrorCode(e.ErrorCode)
 			st.Status, st.Reason = "unavailable", st.ErrorCode
+			st.kiroExit = e.kiroExit(x.Provider)
 			if (x.Provider == "zai" || readingSurvivesFailure(e.ErrorCode) || e.ErrorCode == "runtime_missing" && stabilityReader(x.Provider)) &&
 				(len(e.Windows) > 0 || bal != nil) && retainedReadingShown(p, x, e) {
 				// D506: the last good reading stays, marked retained (stale), until a read succeeds or a definite state clears it.
@@ -2000,7 +2008,12 @@ func zcodeGenerationRetryAt(p Paths) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	s := loadZaiConfigState(p.Cache)
-	if s.Good == nil || !zcodeGenerationMoved(p, s) {
+	if !zcodeGenerationMoved(p, s) {
+		return time.Time{}, false
+	}
+	// A paused first read has only the attempted generation. Keep ordinary failure spacing
+	// before the pause and leave a pasted key beside the file on its own schedule.
+	if s.Good == nil && (!FirstReadPaused(p, zaiVendor) || pastedGLMKeyRoute(p)) {
 		return time.Time{}, false
 	}
 	return s.lastAttempt(p.Cache).Add(zcodeGenerationRetryFloor).UTC(), true
