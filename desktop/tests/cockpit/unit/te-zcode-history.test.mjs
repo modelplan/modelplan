@@ -306,6 +306,39 @@ test('#2590 Usage All totals readings that have no time buckets', () => {
   }
 });
 
+test('D36 a zero hidden while waiting for history permission leaves Today incomplete', () => {
+  const data = allData([reading(0), reading(500)]);
+  data.history.providerHistory = [{ tool: allRows[0].row.id, availability: 'consent_required' }];
+  for (const [locale, expected] of [['en', 'Today 500 tokens · Incomplete'], ['zh-CN', '今天 500 token · 不完整']]) {
+    const view = allUsage(data, 'today', locale);
+    assert.match(view.top, /Waiting for consent|等你同意/);
+    assert.equal(heading(view), expected);
+    assert.doesNotMatch(view.top, /Share |占 /);
+  }
+});
+
+test('D36 unattributed use completes Today without giving either account a share', () => {
+  const data = allData([reading(0), reading(0)], [binding(null, 9000, 'source-0')]);
+  const [first, second] = data.history.subscriptions;
+  second.sources = first.sources;
+  const twins = [allRows[0], { ...allRows[1], row: allRows[0].row }];
+  const render = locale => usageHTML(data, twins, twins, undefined, [], now, now, 'today', locale, () => '', () => '', () => '');
+  for (const [locale, expected] of [['en', 'Today 9K tokens'], ['zh-CN', '今天 9K token']]) {
+    const view = render(locale);
+    assert.equal(rowSum(view), 9000);
+    assert.equal(heading(view), expected);
+    assert.doesNotMatch(view.top, /Share |占 /);
+    assert.match(view.top, /te-usage-unbound/);
+  }
+  first.usage.today = reading(0, 'not-reported');
+  data.history.usage.today.bindings.push(binding(first.subscriptionRef, 500, 'source-0'));
+  for (const [locale, expected] of [['en', 'Today 9K tokens · Incomplete'], ['zh-CN', '今天 9K token · 不完整']]) {
+    const view = render(locale);
+    assert.equal(heading(view), expected);
+    assert.doesNotMatch(view.top, /Share |占 /);
+  }
+});
+
 test('#2590 Usage All shows a total of zero when every reading is a measured zero', () => {
   for (const unit of ['total', 'output']) {
     const data = allData([reading(0, 'measured', unit), reading(0, 'measured', unit)]);
