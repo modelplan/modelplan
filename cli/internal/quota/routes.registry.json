@@ -1635,6 +1635,7 @@
       "journey": {
         "reason": "Needs a native key grant and a synthetic response that proves the selected region and account."
       },
+      "adapter": "minimax",
       "reader": "minimax",
       "scope": "minimax.account_usage.api_key",
       "status": "unmigrated",

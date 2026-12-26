@@ -11,12 +11,41 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 )
 
 // Original implementation; schema evidence from CodexBar ee890b5 and Token
 // Monitor e1c393c (MIT), Tokscale 669fdae (MIT). See docs/minimax-quota.md.
+const miniMaxName = "MiniMax"
+
 var minimaxHosts = map[string]string{"international": "https://api.minimax.io", "china": "https://api.minimaxi.com"}
-var minimaxReader = &nativeReader{Name: "MiniMax", Regions: []string{"international", "china"}, KeyEnv: "MINIMAX_CODING_API_KEY", Fetch: fetchMiniMax}
+var minimaxReader = &nativeReader{Name: miniMaxName, Regions: []string{"international", "china"}, KeyEnv: "MINIMAX_CODING_API_KEY", Fetch: fetchMiniMax}
+
+type miniMaxAdapter struct{}
+
+func init() { registerReaderAdapter(miniMaxAdapter{}) }
+
+func (miniMaxAdapter) Vendor() string { return "minimax" }
+
+func (a miniMaxAdapter) Routes() []contract.Route {
+	return []contract.Route{{
+		Owner:       a.Vendor(),
+		ID:          "minimax.api_key",
+		Permission:  consent.ScopeMiniMaxAccountUsageAPIKey,
+		Priority:    1,
+		BudgetGroup: "minimax.account_usage",
+	}}
+}
+
+// The host reads the selected environment variable only after admission.
+func (miniMaxAdapter) Detect(context.Context) adapterTarget { return adapterTarget{} }
+func (miniMaxAdapter) DiagnosticRoute() string              { return "detected-key" }
+func (miniMaxAdapter) Read() *nativeReader                  { return minimaxReader }
+
+func (miniMaxAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+	entry, _ := parseMiniMax(raw, now)
+	return entry
+}
 
 const miniMaxCurrentPath = "/v1/token_plan/remains"
 const miniMaxLegacyPath = "/v1/api/openplatform/coding_plan/remains"
@@ -30,7 +59,7 @@ func MiniMaxHost(region string) string {
 }
 
 func fetchMiniMax(ctx context.Context, c *http.Client, region, key string, now time.Time) codexbarEntry {
-	e := codexbarEntry{Status: "error", Plan: "MiniMax", ObservedAt: now.UTC()}
+	e := codexbarEntry{Status: "error", Plan: miniMaxName, ObservedAt: now.UTC()}
 	host := minimaxHosts[region]
 	if host == "" {
 		e.Error = "unknown MiniMax region"
@@ -96,7 +125,7 @@ func miniMaxJSON(ctx context.Context, c *http.Client, endpoint, key string) ([]b
 // The second result allows only a recognized auth rejection to try legacy.
 // No arbitrary server strings, identity fields or raw labels reach the cache.
 func parseMiniMax(b []byte, now time.Time) (codexbarEntry, bool) {
-	e := codexbarEntry{ErrorCode: "schema_changed", Status: "error", Error: "unsupported MiniMax quota format", Plan: "MiniMax", ObservedAt: now.UTC()}
+	e := codexbarEntry{ErrorCode: "schema_changed", Status: "error", Error: "unsupported MiniMax quota format", Plan: miniMaxName, ObservedAt: now.UTC()}
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(b, &top); err != nil {
 		e.ErrorCode = jsonErrorCode(err)
