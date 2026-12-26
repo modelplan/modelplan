@@ -38,7 +38,8 @@ extension SubscriptionRowsView {
             }
             line.append(NSAttributedString(string: part.words, attributes: plain))
         }
-        let field = NSTextField(wrappingLabelWithString: "")
+        let field = SettingsHostedLabel(wrappingLabelWithString: "")
+        field.printsLikeWindow = true
         field.attributedStringValue = line
         field.setAccessibilityIdentifier("subscriptions.states." + row.id)
         field.setAccessibilityLabel(parts.map(\.words).joined(separator: ", "))
@@ -62,7 +63,7 @@ extension SubscriptionRowsView {
         var views: [NSView] = first.map { [$0] } ?? []
         let capability = row.position == nil ? nil : row.capability
         if let lineText = capability != nil ? capability?.line : row.status {
-            let status = NSTextField(wrappingLabelWithString: text(lineText))
+            let status = SettingsHostedLabel(wrappingLabelWithString: text(lineText))
             look.dress(status, capability?.hasProblem == true ? .name : .note)
             status.font = look.font(.note)
             if row.needsAttention { status.textColor = UIToken.warn }
@@ -101,7 +102,7 @@ extension SubscriptionRowsView {
         }
         if let entry = configuration.keyEntry(row) { views.append(entry) }
         if let notice = configuration.notices[row.id] {
-            let field = NSTextField(wrappingLabelWithString: text(notice))
+            let field = SettingsHostedLabel(wrappingLabelWithString: text(notice))
             look.dress(field, .note); field.textColor = UIToken.warn
             field.setAccessibilityIdentifier("subscriptions.notice." + row.id)
             wrappingLabels.append(field)
@@ -115,7 +116,7 @@ extension SubscriptionRowsView {
         let mark = SettingsGrid.cell(configuration.mark(row.tool), width: Self.hostedMark)
         var titles: [NSView] = [name]
         if !row.plan.isEmpty {
-            let plan = NSTextField(labelWithString: row.plan)
+            let plan = SettingsHostedLabel(labelWithString: row.plan)
             look.dress(plan, .note)
             plan.lineBreakMode = .byTruncatingTail
             plan.setContentCompressionResistancePriority(.init(200), for: .horizontal)
@@ -137,7 +138,10 @@ extension SubscriptionRowsView {
         line.orientation = .vertical; line.alignment = .leading; line.spacing = 2
         line.edgeInsets = .init(top: 4, left: 0, bottom: 4, right: 0)
         line.addArrangedSubview(top)
-        top.widthAnchor.constraint(equalTo: line.widthAnchor).isActive = true
+        // #3274: Auto Layout places a button's alignment rect; a system button's frame reaches past it, so the last one
+        // would stick out of the row. The drawn keys have no such margin.
+        let overhang = look.keepsSystemControls ? controls.last?.alignmentRectInsets.right ?? 0 : 0
+        top.widthAnchor.constraint(equalTo: line.widthAnchor, constant: -overhang).isActive = true
         if !below.isEmpty {
             let column = NSStackView(views: below); column.orientation = .vertical; column.alignment = .leading; column.spacing = 2
             column.translatesAutoresizingMaskIntoConstraints = false

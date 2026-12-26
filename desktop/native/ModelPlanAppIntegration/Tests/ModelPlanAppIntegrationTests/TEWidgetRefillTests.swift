@@ -30,9 +30,8 @@ import ModelPlanWire
 
     private func apply(_ view: DockInstrumentView, _ rows: [DockInstrumentReading], _ facts: [String: TEWidgetRefillFact] = [:],
                        plays: Bool = true, reduceMotion: Bool = false, hovered: String? = nil, dark: Bool = true) throws {
-        try view.applyTEWidget(rows, layout: TEWidgetLayout(side: 56, count: rows.count), dark: dark, locale: "en", marks: [:],
-            topMark: nil, peakIDs: [], failedIDs: [], consentIDs: [], now: base, deckOpen: false, reduceMotion: reduceMotion,
-            hoveredID: hovered, refills: facts, playsRefills: plays)
+        try view.applyTEReadings(rows, layout: TEWidgetLayout(side: 56, count: rows.count), dark: dark, now: base,
+            reduceMotion: reduceMotion, hoveredID: hovered, refills: facts, playsRefills: plays)
     }
 
     private func makeView() -> DockInstrumentView {
@@ -55,10 +54,12 @@ import ModelPlanWire
         let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
         let tile = TEWidgetLayout(side: 56, count: index + 1).tiles[index]
         let raw = try (0..<12).map { cell -> Double in
-            let x = Int(tile.minX) + 4 + cell * 4 + 1, y = Int(tile.maxY) - 6
+            // The cells of the 56-point tile: 6 points in, 3.75 apart and 2.75 wide.
+            let left: CGFloat = 7 + 3.75 * CGFloat(cell)
+            let x = Int(tile.minX + left), y = Int(tile.minY) + 46
             return Double(try XCTUnwrap(bitmap.colorAt(x: x, y: y)).redComponent)
         }
-        let track = 0.16, ink = 240.0 / 255
+        let track = 60.0 / 255, ink = 240.0 / 255
         return raw.map { ($0 - track) / (ink - track) }
     }
 

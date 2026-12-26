@@ -584,6 +584,8 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         verifiedBundle=verified
         return makePage(context:context,verified:verified)
     }
+    /// #2083 (experimental): the light on the Deck follows its window. Absent means off.
+    nonisolated static let deckLightFollowsKey = "experimentalDeckLightFollows"
     /// The shell of a TE page (P2-26): no preference or launch argument chooses it. Where the deck cannot be drawn the
     /// window keeps the web shell, and the log says why, once per reason.
     private func nativeDeck(_ appearance: CockpitAppearance, bundle: VerifiedCockpitBundle) -> NativeDeckMount? {
@@ -614,6 +616,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         page.bridge.teUpdateAlert = teUpdateAlert?()
         page.hasSubscriptions = hasSubscriptions
         page.makeNativeDeck = { [weak self] in self?.nativeDeck($0, bundle: verified) }
+        page.deckLightFollows = { UserDefaults.standard.bool(forKey: Self.deckLightFollowsKey) }
         page.keepClearedPageAfterClose = coordinator?.prewarmEnabled == true
         page.ignitionFrame = { [weak self] in self?.ignitionFrame?() }
         page.widgetFrame = { [weak self] in self?.widgetFrame?() }
@@ -1012,7 +1015,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             alert.messageText = english ? "History unavailable" : "历史暂不可用"
             alert.informativeText = english
                 ? "History is unavailable in this candidate. Open Settings to check connected tools."
-                : "当前候选版尚无历史窗口，请打开设置查看已连接工具。"
+                : "这个版本还没有历史窗口，请打开设置查看已连接的工具。"
             for action in notice.actions {
                 switch action {
                 case .settings:alert.addButton(withTitle:english ? "Open Settings" : "打开设置")

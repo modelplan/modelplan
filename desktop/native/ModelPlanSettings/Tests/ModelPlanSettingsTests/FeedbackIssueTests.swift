@@ -27,7 +27,7 @@ final class FeedbackIssueTests: XCTestCase {
         XCTAssertTrue(draft.shownText.contains("app: 1.2.3")); XCTAssertTrue(draft.shownText.contains("diagnostics: app=1.2.3"))
         let quit = SettingsFeedbackIssue.draft(about: about(), language: .chinese, afterUnexpectedQuit: true)
         XCTAssertEqual(query(quit.url)["title"], "意外退出")
-        XCTAssertTrue(query(quit.url)["what-happened"]?.hasPrefix("上次 ModelPlan 意外退出。") == true)
+        XCTAssertTrue(query(quit.url)["what-happened"]?.hasPrefix("ModelPlan 上次意外退出。") == true)
     }
     func testOversizedLinkDropsFieldsFromBothTheLinkAndTheShownText() {
         let draft = SettingsFeedbackIssue.draft(about: about(), language: .english, maxBytes: 200)

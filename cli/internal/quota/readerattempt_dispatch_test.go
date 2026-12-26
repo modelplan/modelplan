@@ -49,9 +49,13 @@ func TestDoctorReadersLegacyBudgetSharedWithSessionSweeps(t *testing.T) {
 				if called == 0 {
 					t.Fatal("fixture did not perform the initial legacy read")
 				}
+				interval := NativeEvery
+				if id == "kiro" {
+					interval = readerFloor // the shared rhythm is calculated from the reading
+				}
 				next, err := loadReaderAttempt(cache, id)
-				if err != nil || !next.Equal(at.Add(NativeEvery)) {
-					t.Fatal("legacy interval was not persisted", next, err)
+				if err != nil || !next.Equal(at.Add(interval)) {
+					t.Fatal("provider reservation was not persisted", next, err)
 				}
 				later := at.Add(time.Minute)
 				p := paths() // Reconstruct admission and reload persisted budgets as a new caller.
@@ -88,13 +92,13 @@ func TestDoctorReadersLegacyBudgetSharedWithSessionSweeps(t *testing.T) {
 				if NativeDue(p, later) {
 					t.Fatal("missing aggregate bypassed persisted floor")
 				}
-				if err := RefreshNative(context.Background(), paths(), at.Add(9*time.Minute)); err != nil {
+				if err := RefreshNative(context.Background(), paths(), at.Add(interval-time.Second)); err != nil {
 					t.Fatal(err)
 				}
 				if hits() != called {
 					t.Fatal("restart/cache loss bypassed the existing interval")
 				}
-				if err := RefreshReaderDiagnostics(context.Background(), paths(), at.Add(NativeEvery)); err != nil {
+				if err := RefreshReaderDiagnostics(context.Background(), paths(), at.Add(interval)); err != nil {
 					t.Fatal(err)
 				}
 				if hits() != 2*called {
@@ -148,8 +152,14 @@ func TestDoctorReadersLegacyCachedIntervalAndBackoff(t *testing.T) {
 				if fail {
 					interval = nativeRetryAfter
 				}
+				reservation := interval
+				if id == "kiro" && !fail {
+					// A current success stores the floor. Without the attempt record, an
+					// older capture still uses the full legacy interval below.
+					reservation = readerFloor
+				}
 				next, err := loadReaderAttempt(cache, id)
-				if err != nil || !next.Equal(at.Add(interval)) {
+				if err != nil || !next.Equal(at.Add(reservation)) {
 					t.Fatal("interval/backoff reservation missing", next, err)
 				}
 				// Simulate a capture from before reservations were introduced. Both paths

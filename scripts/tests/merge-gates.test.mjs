@@ -49,9 +49,9 @@ const compileOk = { context: "mac-compile", state: "success" };
 const PORTED_BODY = "Reference: CodexBar@0827f30 Sources/a.swift\nPorted from:\n- CodexBar@0827f30 Sources/a.swift:f -> cli/internal/quota/kimi.go:g\nDeviations: none";
 const PORTED_REFS = { "CodexBar@0827f30 Sources/a.swift": "ok" };
 const evalPr = ({ comments = [], reviews = [], files = [file("scripts/tool.mjs")], p = pr(),
-  runs = greenCi.map((r) => ({ ...r, head_sha: p.head.sha })), statuses = [compileOk], verified = () => false, prove, decisionTests = false, portRefs = null, rawPort = false, designMode = "shadow", filesComplete = true } = {}) => {
+  runs = greenCi.map((r) => ({ ...r, head_sha: p.head.sha })), statuses = [compileOk], verified = () => false, prove, portRefs = null, rawPort = false, designMode = "shadow", filesComplete = true } = {}) => {
   if (!rawPort && R.portTouch(R.prPaths(files)) && !R.parseReference(p.body).declared) { p = { ...p, body: `${p.body ?? ""}\n${PORTED_BODY}` }; portRefs ??= PORTED_REFS; }
-  return R.evaluatePr({ pr: p, items: R.feed(comments, reviews), files, runs, statuses, verifiedEdge: verified, proveMainMerges: prove, conf, decisionTests, portRefs, designMode, filesComplete });
+  return R.evaluatePr({ pr: p, items: R.feed(comments, reviews), files, runs, statuses, verifiedEdge: verified, proveMainMerges: prove, conf, portRefs, designMode, filesComplete });
 };
 const evalPrBase = (o) => evalPr(o);
 // D243 (owner 2026-11-13): scenario evidence, Scenarios lines, trains, GLMREV and non-GPT verdict blocks are
@@ -641,7 +641,7 @@ test("#2541: a lander run is never gate evidence; any other workflow's startup f
   assert.equal(R.ciState([...greenCi, lander]).state, R.SUCCESS);
   assert.equal(evaluated([...greenCi, lander]), R.SUCCESS);
   assert.equal(R.ciState([lander]).state, R.PENDING, "nor does it stand in for ci");
-  for (const f of ["desktop.yml", "lander-shadow.yml", "repo-checks.yml"]) {
+  for (const f of ["desktop.yml", "repo-checks.yml"]) {
     const other = run(`.github/workflows/${f}`, "startup_failure", 9);
     assert.equal(R.ciState([...greenCi, lander, other]).state, R.FAILURE, f);
     // A PR's repo-checks run is judged by its native required result instead (prPolicyRuns).
@@ -1087,7 +1087,7 @@ function replayQueueJobs(path, extraSteps = []) {
     steps: e.key === "queue-scope" || e.key === "queue-reuse" ? [...outputs.map((out) => ({ name: SCOPE_DECISION(out, true), conclusion: "success" })), ...extraSteps] : [] }));
 }
 
-async function gateReplay(check, { decisionTestRollout = false, extraGroup = false, firstPaths = [], secondPaths = [] } = {}) {
+async function gateReplay(check, { extraGroup = false, firstPaths = [], secondPaths = [] } = {}) {
   const { spawn } = await import("node:child_process");
   const { createServer } = await import("node:http");
   const dir = mkdtempSync(join(tmpdir(), "gate-pr-completion-"));
@@ -1171,12 +1171,6 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
     git("config", "user.email", "test@example.test");
     git("config", "user.name", "Gate test");
     git("remote", "add", "origin", ".");
-    if (decisionTestRollout) {
-      const path = "scripts/merge-gates/decision-tests.mjs";
-      mkdirSync(join(dir, dirname(path)), { recursive: true });
-      writeFileSync(join(dir, path), "// Decision-test rollout fixture\n");
-      git("add", path);
-    }
     const tree = git("write-tree");
     const commit = (name, ...parents) => git("commit-tree", tree, "-m", name, ...parents.flatMap((p) => ["-p", p]));
     const base = commit("main");
@@ -1222,11 +1216,21 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
       if (path === "/actions/runs") {
         const sha = query.get("head_sha");
         const pull = pulls.find((p) => p.head.sha === sha);
+        const mac = compiled.has(sha) && run(R.MAC_PR_WORKFLOW, "success", compiled.get(sha), "completed", {
+          head_sha: sha, run_attempt: 1, display_title: `mac pr #${pull?.number} @ ${sha}`,
+        });
         return { workflow_runs: queueRuns.get(sha) ?? (!pull ? [] : [
           run(R.ANCHOR_WORKFLOW, "success", pull.number, "completed", { head_sha: sha, pull_requests: [{ number: pull.number }] }),
           ...(sha === first && eventRun.event !== "merge_group" ? [eventRun] : []),
+          ...(mac ? [mac] : []),
         ]) };
       }
+      const compiledHead = proofRun(Number(/^\/actions\/runs\/(\d+)\/attempts\/1\/jobs$/.exec(path)?.[1]));
+      if (compiledHead) return { total_count: 1, jobs: [{
+        id: 1, run_id: compiled.get(compiledHead), head_sha: compiledHead, name: "mac / build",
+        status: "completed", conclusion: "success", run_attempt: 1,
+        steps: [{ name: `Mac comparison base main:${base}`, conclusion: "success" }],
+      }] };
       if (/^\/actions\/runs\/\d+\/jobs$/.test(path)) {
         const id = Number(path.split("/")[3]);
         const queueRun = [...queueRuns.values()].flat().find((r) => r.id === id);
@@ -2285,8 +2289,103 @@ test("2311: an unreadable PR head cannot cache a green result that bypasses D493
     assert.equal(recovered.code, 0, recovered.out);
     assert.equal(posts.get(first), R.FAILURE, recovered.out);
     assert.match(statuses.get(first).description, /D493.*D337/);
-  }, { decisionTestRollout: true });
+  });
 });
+
+// The replay repository's history never added decision-tests.mjs, so nothing in it can date the rule.
+test("#3389: D337 stays protected when GitHub leaves out a test file's patch, whatever main's history holds", async () => {
+  const filename = "scripts/tests/protected.test.mjs";
+  await gateReplay(async ({ replay, dir, base, git, pulls, setRefs, intercept, statuses }) => {
+    setRefs([]);
+    pulls.splice(1);
+    const commit = (text, parent) => {
+      git("read-tree", parent);
+      mkdirSync(join(dir, dirname(filename)), { recursive: true });
+      writeFileSync(join(dir, filename), text);
+      git("add", filename);
+      return git("commit-tree", git("write-tree"), "-m", "Change the test file", "-p", parent);
+    };
+    const decided = 'test("D337 approved decision", () => {});\n';
+    const parent = commit(decided, base);
+    git("update-ref", "refs/heads/main", parent);
+    const removal = '@@ -1 +1 @@\n-test("D337 approved decision", () => {});\n+// gone';
+    for (const [name, text, patch, state] of [
+      ["removed, patch left out", "// gone\n", undefined, R.FAILURE],
+      ["removed, patch given", "// gone too\n", removal, R.FAILURE],
+      ["title kept, patch left out", `${decided}// more\n`, undefined, R.SUCCESS],
+    ]) {
+      const head = commit(text, parent);
+      Object.assign(pulls[0], { changed_files: 1, head: { ...pulls[0].head, sha: head }, base: { ...pulls[0].base, sha: parent } });
+      intercept((path) => {
+        if (path === `/compare/${parent}...${head}`) return { files: [{ filename, status: "modified", ...(patch && { patch }) }] };
+      });
+      const r = await replay(undefined, "workflow_dispatch", { pr: "7" });
+      assert.equal(r.code, 0, r.out);
+      assert.equal(statuses.get(head)?.state, state, `${name}: ${r.out}`);
+      if (state === R.FAILURE) assert.match(statuses.get(head).description, /D493.*D337/, name);
+    }
+  });
+});
+
+// The same head and group go green, then lose both the declaration that allowed it and the means to read one patch.
+// 300 listed files: GitHub's list is capped, so the evaluator takes the list and every patch from the commits.
+for (const [title, padding] of [["GitHub's file list", 0], ["a capped file list", 298]]) {
+  test(`#3389: a patch that cannot be read withdraws both approvals as pending and names the file (${title})`, async () => {
+    const decidedFile = "scripts/tests/protected.test.mjs", largeFile = "scripts/tests/large.test.mjs";
+    await gateReplay(async ({ replay, headRun, dir, base, git, pulls, refs, setRefs, intercept, statuses }) => {
+      pulls.splice(1);
+      const commit = (files, parent) => {
+        git("read-tree", parent);
+        for (const [path, text] of Object.entries(files)) {
+          mkdirSync(join(dir, dirname(path)), { recursive: true });
+          writeFileSync(join(dir, path), text);
+          git("add", path);
+        }
+        return git("commit-tree", git("write-tree"), "-m", "Change the test files", "-p", parent);
+      };
+      const parent = commit({ [decidedFile]: 'test("D337 approved decision", () => {});\n', [largeFile]: "// before\n" }, base);
+      git("update-ref", "refs/heads/main", parent);
+      const head = commit({ [decidedFile]: "// gone\n", [largeFile]: "// after\n" }, parent);
+      const group = git("commit-tree", git("rev-parse", `${head}^{tree}`), "-m", "group 7", "-p", parent, "-p", head);
+      const branch = refs[0].ref.slice("refs/heads/".length);
+      setRefs([{ ref: refs[0].ref, object: { sha: group } }]);
+      Object.assign(pulls[0], { changed_files: 2, body: "Scenarios: none\nSupersedes: D337 by D444",
+        head: { ...pulls[0].head, sha: head }, base: { ...pulls[0].base, sha: parent } });
+      intercept((path, query) => {
+        if (path === `/compare/${parent}...${head}`) return { files: [
+          { filename: decidedFile, status: "modified", patch: '@@ -1 +1 @@\n-test("D337 approved decision", () => {});\n+// gone' },
+          { filename: largeFile, status: "modified" },
+          ...Array.from({ length: padding }, (_, i) => file(`docs/${i}.md`)),
+        ] };
+        if (path === "/actions/runs" && query.get("head_sha") === group) return { workflow_runs:
+          R.QUEUE_WORKFLOWS.map((workflow, i) => qrun(workflow, "success", 100 + i, "completed", { head_sha: group, head_branch: branch })) };
+        const sha = /^\/commits\/([0-9a-f]{40})\/status$/.exec(path)?.[1];
+        if (sha) return { statuses: statuses.has(sha) ? [statuses.get(sha)] : [] };
+      });
+      const state = () => [statuses.get(head)?.state, statuses.get(group)?.state];
+      const edited = () => replay({ ...headRun, path: ".github/workflows/merge-gates-probe.yml", head_sha: head });
+      const approved = await edited();
+      assert.equal(approved.code, 0, approved.out);
+      assert.deepEqual(state(), [R.SUCCESS, R.SUCCESS], approved.out);
+
+      pulls[0].body = "Scenarios: none";
+      const blob = git("rev-parse", `${head}:${largeFile}`);
+      const object = join(dir, ".git", "objects", blob.slice(0, 2), blob.slice(2)), offline = join(dir, "offline-blob");
+      renameSync(object, offline);
+      const unread = await edited();
+      assert.equal(unread.code, 0, unread.out);
+      assert.deepEqual(state(), [R.PENDING, R.PENDING], unread.out);
+      for (const sha of [head, group]) assert.ok(statuses.get(sha).description.includes(largeFile), statuses.get(sha).description);
+
+      // No further event: the scheduled run reads again and judges.
+      renameSync(offline, object);
+      const recovered = await replay(undefined, "schedule");
+      assert.equal(recovered.code, 0, recovered.out);
+      assert.deepEqual(state(), [R.FAILURE, R.FAILURE], recovered.out);
+      for (const sha of [head, group]) assert.match(statuses.get(sha).description, /D493.*D337/);
+    });
+  });
+}
 
 test("2323: an unreadable carry proof withdraws green and recovery counts the carried block", async () => {
   for (const explicit of [true, false]) {
@@ -4882,7 +4981,7 @@ test("D488 rollout: no deferral until main's evaluator carries the cover marker"
 // ---- D493: approved decisions are protected by tests ----
 const patchFile = (filename, patch, extra = {}) => file(filename, { status: "modified", patch, ...extra });
 const withBody = (body) => pr({ body });
-const dt = (files, body = "Scenarios: none") => evalPr({ files, p: withBody(body), decisionTests: true });
+const dt = (files, body = "Scenarios: none") => evalPr({ files, p: withBody(body) });
 
 test("D493 rule 1: removing or retitling a test that names a decision fails unless Supersedes names it", () => {
   const removed = patchFile("scripts/tests/a.test.mjs", `@@ -1,3 +1,2 @@\n ctx\n-test("D337 small card shows the readout", () => {\n+test("other", () => {`);
@@ -4900,8 +4999,8 @@ test("D493 rule 1: removing or retitling a test that names a decision fails unle
   // exception
   assert.notEqual(dt([removed], "Supersedes: D337 by D444").state, R.FAILURE);
   assert.equal(dt([removed], "Supersedes: D12 by D444").state, R.FAILURE, "must name the same decision");
-  // not applied before the rollout point
-  assert.notEqual(evalPr({ files: [removed], p: withBody("x") }).state, R.FAILURE);
+  // #3389: no caller has to switch the rule on
+  assert.equal(evalPr({ files: [removed], p: withBody("x") }).state, R.FAILURE);
 });
 
 test("D493 rule 1: a title moved unchanged to another test file is not removed, and not new", () => {
@@ -8574,16 +8673,72 @@ test("#2791: the trusted account's change request, approval and dismissal start 
   assert.equal(probeIf(ev("submitted", "commented", R.TRUSTED.login, "OWNER")), false, "a comment changes nothing");
 });
 
+for (const change of ["retarget", "rewind"]) {
+  test(`#3393: the gate requires a new build after a ${change} at the same head`, async () => {
+    await gateReplay(async ({ replay, posts, statuses, intercept, setCompiled, first, base, pulls, git, commit }) => {
+      const [upper, parent] = pulls;
+      const earlier = commit("earlier parent", base);
+      const current = commit("parent", earlier);
+      // Preserve the PR number and head while changing only the live comparison.
+      upper.head.sha = git("commit-tree", `${first}^{tree}`, "-m", "upper", "-p", current);
+      const head = upper.head.sha;
+      parent.head.sha = current;
+      upper.base = { ...parent.head };
+      upper.stack = parent.stack = { number: 1 };
+      upper.merged_at = parent.merged_at = null;
+      setCompiled(head);
+      let builtAgainst = `parent:${current}`;
+      const mac = run(R.MAC_PR_WORKFLOW, "success", 9000, "completed", {
+        head_sha: head, run_attempt: 1, display_title: `mac pr #7 @ ${head}`,
+      });
+      intercept((path, query) => {
+        if (path === "/stacks" && upper.stack) return [{
+          id: 1, number: 1, open: true, base: parent.base, pull_requests: [parent, upper],
+        }];
+        if (path === "/actions/runs" && query.get("head_sha") === head)
+          return { workflow_runs: [run(R.ANCHOR_WORKFLOW, "success", 20, "completed", { head_sha: head }), mac] };
+        if (path === "/actions/runs/9000/attempts/1/jobs") return { total_count: 1, jobs: [{
+          id: 1, run_id: 9000, head_sha: head, name: "mac / build", status: "completed", conclusion: "success", run_attempt: 1,
+          steps: [{ name: `Mac comparison base ${builtAgainst}`, conclusion: "success" }],
+        }] };
+        if (path === "/issues/7/comments") return [{ ...comment(v("merge", head, "macrev2")), created_at: "2026-11-04T00:00:00Z" }];
+        if (path === `/compare/${upper.base.sha}...${head}`) return { files: [
+          file("desktop/native/Package.swift"), ...(upper.base.sha !== current ? [file("desktop/native/ModelPlanSettings/Package.swift")] : []),
+        ] };
+      });
+      const judged = async () => {
+        const result = await replay(mac);
+        assert.equal(result.code, 0, result.out);
+        return `${posts.get(head)} ${statuses.get(head)?.description}`;
+      };
+      assert.match(await judged(), /^success /);
+      if (change === "retarget") {
+        parent.state = "closed";
+        delete upper.stack;
+        upper.base = parent.base;
+      } else {
+        parent.head.sha = earlier;
+        upper.base = { ...parent.head };
+      }
+      assert.match(await judged(), /^pending .*current comparison base/);
+      builtAgainst = `${change === "retarget" ? "main" : "parent"}:${upper.base.sha}`;
+      assert.match(await judged(), /^success /);
+    });
+  });
+}
+
 test("#3032: the gate script reads the mac pr build-and-test job and the reviewer App's approval of a changed proof file", async () => {
   const APP = { login: R.REVIEWER_APP.login, id: R.REVIEWER_APP.id, type: "Bot" };
   for (const proof of [false, true]) {
-    await gateReplay(async ({ replay, posts, statuses, intercept, setCompiled, first }) => {
+    await gateReplay(async ({ replay, posts, statuses, intercept, setCompiled, first, base }) => {
       setCompiled(first);
-      let conclusion = "failure", reviews = [];
+      let conclusion = "failure", reviews = [], builtAgainst = `main:${base}`;
       const mac = run(R.MAC_PR_WORKFLOW, "success", 9000, "completed", { head_sha: first, run_attempt: 1, display_title: `mac pr #7 @ ${first}` });
       intercept((path, query) => {
         if (path === "/actions/runs" && query.get("head_sha") === first) return { workflow_runs: [run(R.ANCHOR_WORKFLOW, "success", 20, "completed", { head_sha: first }), mac] };
-        if (path === "/actions/runs/9000/attempts/1/jobs") return { total_count: 1, jobs: [{ id: 1, run_id: 9000, head_sha: first, name: "mac / build", status: "completed", conclusion, run_attempt: 1, steps: [{ name: "Build", conclusion: "success" }] }] };
+        if (path === "/actions/runs/9000/attempts/1/jobs") return { total_count: 1, jobs: [{ id: 1, run_id: 9000, head_sha: first, name: "mac / build", status: "completed", conclusion, run_attempt: 1, steps: [
+          { name: `Mac comparison base ${builtAgainst}`, conclusion: "success" }, { name: "Build", conclusion: "success" },
+        ] }] };
         if (path === "/issues/7/comments") return [{ ...comment(v("merge", first, "macrev2")), created_at: "2026-11-04T00:00:00Z" }];
         if (path === "/pulls/7/reviews") return reviews;
         if (path.startsWith("/compare/") && path.endsWith(`...${first}`)) return { files: [file(proof ? "scripts/mac-compile/run.sh" : "desktop/native/Package.swift", { patch: "@@ -1 +1 @@\n-a\n+b" })] };
@@ -8595,6 +8750,9 @@ test("#3032: the gate script reads the mac pr build-and-test job and the reviewe
       };
       assert.match(await judged(), /^failure .*mac build and tests failure at this head/);
       conclusion = "success";
+      builtAgainst = `main:${"b".repeat(40)}`;
+      assert.match(await judged(), /^pending .*current comparison base/);
+      builtAgainst = `main:${base}`;
       if (!proof) return assert.match(await judged(), /^success /);
       assert.match(await judged(), /^pending .*needs the reviewer App's approval of this head/);
       reviews = [{ id: 1, user: APP, state: "APPROVED", commit_id: first, submitted_at: "2026-11-04T01:00:00Z", body: `CODEX-TRANSLATOR: ${"f".repeat(64)}` }];

@@ -191,7 +191,7 @@ import ModelPlanWire
         XCTAssertEqual(visible.first { $0.key == .motion }?.availability, .available)
         XCTAssertEqual(visible.first { $0.key == .transparency }?.availability, .available)
         XCTAssertEqual(visible.first { $0.key == .openShortcut }?.availability, .serviceUnavailable)
-        XCTAssertTrue(visible.first { $0.key == .openShortcut }?.subtitle.english.contains("Unavailable") == true)
+        XCTAssertEqual(visible.first { $0.key == .openShortcut }?.subtitle.english, "Shortcuts are unavailable right now.")
         for key in [SettingKey.login, .notificationConsent, .feedback, .websiteLink, .methodologyLink, .privacyLink, .repositoryLink] {
             XCTAssertEqual(visible.first { $0.key == key }?.availability, .available, "Connected S3 services must enable their controls: \(key)")
         }

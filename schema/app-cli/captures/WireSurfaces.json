@@ -134,7 +134,16 @@
             "needle": 0.5
           }
         },
-        "secondBar": 7,
+        "tile": "normal",
+        "reset": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "needsUser": true,
+        "spokenPlain": {
+          "en": "Weekly",
+          "zh": "周"
+        },
         "runningUntil": "2026-10-29T12:00:00Z",
         "peak": false,
         "spoken": {
@@ -439,7 +448,16 @@
             "needle": 0.5
           }
         },
-        "secondBar": 7,
+        "tile": "normal",
+        "reset": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "needsUser": true,
+        "spokenPlain": {
+          "en": "Weekly",
+          "zh": "周"
+        },
         "runningUntil": "2026-10-29T12:00:00Z",
         "peak": false,
         "spoken": {

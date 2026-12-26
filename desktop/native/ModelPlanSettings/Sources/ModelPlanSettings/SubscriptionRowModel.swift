@@ -57,6 +57,9 @@ public struct SubscriptionRow: Equatable, Sendable, Identifiable {
         guard let capability, capability.hasProblem else { return self }
         var copy = self; copy.fix = capability.fix; return copy
     }
+    /// #3344: the row has a button that asks the reader for this tool: its own step, or "Try again" of a paused tool,
+    /// which stands beside the cause's step.
+    var offersRetry: Bool { isNeverRead || withCapabilityFix.fix?.target == .retry }
     /// A row for a tool that is reading but has no subscription yet: no visibility switch or order controls.
     public var isPending: Bool { section == .added && position == nil }
     /// #3001: never read once, and automatic reading is paused until the user asks again.
@@ -113,7 +116,7 @@ public struct SubscriptionRowModel: Equatable, Sendable {
         if let block = tool.block {
             switch block {
             case .notSignedIn:
-                return (SettingsText("Not signed in to \(name). Sign in first.", "尚未登录 \(name)，请先登录。"), true)
+                return (SettingsText("Not signed in to \(name). Sign in first.", "\(name) 还没登录，请先登录。"), true)
             case .unsupportedLogin:
                 // G3-155: ZCode's QR-code sign-in is readable behind its own opt-in (D369); "no readable sign-in", never "unsupported".
                 if tool.tool == "zai" {

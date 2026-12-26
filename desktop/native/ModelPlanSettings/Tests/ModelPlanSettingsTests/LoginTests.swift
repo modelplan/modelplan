@@ -119,8 +119,8 @@ final class LoginTests: XCTestCase {
                        "ModelPlan 不在“应用程序”文件夹里（例如从“下载”直接打开），所以不能设为登录项。")
         XCTAssertEqual(SettingsNativeRow.loginStatus(.unavailable, notInApplications: true, language: .english),
                        "ModelPlan isn't in the Applications folder (for example opened from Downloads), so it can't be a login item.")
-        XCTAssertEqual(SettingsNativeRow.loginStatus(.unavailable, language: .chinese), "系统服务不可用")
-        XCTAssertEqual(SettingsNativeRow.loginStatus(.enabled, notInApplications: true, language: .english), "System: enabled")
+        XCTAssertEqual(SettingsNativeRow.loginStatus(.unavailable, language: .chinese), "现在设不了开机启动")
+        XCTAssertEqual(SettingsNativeRow.loginStatus(.enabled, notInApplications: true, language: .english), "On")
         XCTAssertEqual(SettingsNativeRow.loginHowTo(language: .chinese), "把 ModelPlan 拖到“应用程序”文件夹，然后从那里重新打开。")
         XCTAssertEqual(SettingsNativeRow.loginHowTo(language: .english), "Drag ModelPlan into the Applications folder, then reopen it from there.")
     }
@@ -128,7 +128,7 @@ final class LoginTests: XCTestCase {
         let english = SettingsNativeRow.loginStatus(.notRegistered, failureReason: "Operation not permitted", language: .english)
         XCTAssertTrue(english.contains("Operation not permitted") && english.contains("Login Items"), english)
         XCTAssertTrue(SettingsNativeRow.loginStatus(.notRegistered, failureReason: "拒绝", language: .chinese).contains("登录项设置"))
-        XCTAssertEqual(SettingsNativeRow.loginStatus(.enabled, failureReason: "stale", language: .english), "System: enabled")
+        XCTAssertEqual(SettingsNativeRow.loginStatus(.enabled, failureReason: "stale", language: .english), "On")
         var context = SettingsPageContext(); context.loginServiceObserved = true
         XCTAssertFalse(context.systemSettingsFallbacks.contains(.loginItems))
         context.capabilities.loginFailureReason = "Operation not permitted"

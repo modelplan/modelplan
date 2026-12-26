@@ -492,6 +492,35 @@ func planLine(p *advise.Plan, rates []advise.PlanRate) string {
 	return line + "."
 }
 
+// AgentSurplus uses the reset instant, never a balance or a countdown.
+func (s Style) AgentSurplus(n advise.AgentSurplus) string {
+	at := n.At.Local().Format("2006-01-02 15:04 MST")
+	kind := s.qt().Kinds[n.Window]
+	if s.T == EN {
+		if n.Window == "five_hour" {
+			kind = "5-hour"
+		} else if n.Window == "weekly" {
+			kind = "Weekly"
+		}
+		head := kind + " quota has room to spare and resets at " + at + "."
+		switch {
+		case n.Announced:
+			head = kind + " quota has room to spare. A public announcement says it will reset by " + at + " if this account is covered. Only this account’s own reading can confirm the reset."
+		case n.Fresh:
+			head = kind + " quota reset at " + at + " and has room to spare."
+		}
+		return head + " You may suggest a stronger model or higher effort (the user switches) and send independent work to more subagents."
+	}
+	head := kind + "额度有余量，将于 " + at + " 重置。"
+	switch {
+	case n.Announced:
+		head = kind + "额度有余量。公开公告称，若本账号在适用范围内，额度将在 " + at + " 前重置。只有本账号的读数才能确认重置。"
+	case n.Fresh:
+		head = kind + "额度已于 " + at + " 重置，目前有余量。"
+	}
+	return head + "可以建议使用更强的模型或更高的档位（由用户切换），也可以把独立任务分给更多子代理。"
+}
+
 // TaskBrief is the start-of-task context a hook hands to the model, once per thread: the closed
 // set of published options and their arithmetic, plus when (not) to speak. English, for the
 // model; it answers in the user's language. Kept short: it rides on every thread's first prompt.
@@ -568,7 +597,7 @@ func TaskBrief(b *advise.Brief) string {
 		up = "High or XHigh of the default for a complex, cross-module task, back to the default after"
 	case "spend":
 		below = ""
-		up = "High or XHigh of the default, or the stronger model, for real work"
+		up = "High or XHigh of the default, or the stronger model, for real work, and more subagents for independent parts"
 	}
 	lines = append(lines, "Say nothing about models or efforts unless the setting clearly does not fit this task; then suggest one configuration from these lines in one sentence with its multiplier and carry on ("+below+up+"). If the user asks about quota or a ModelPlan hint, run `modelplan quota` or `modelplan advise` for current figures.")
 	return strings.Join(lines, "\n")

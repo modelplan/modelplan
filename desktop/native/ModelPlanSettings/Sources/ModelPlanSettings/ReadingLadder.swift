@@ -44,7 +44,7 @@ public enum ReadingLadder {
         case "no_usage_windows":
             // Build 6 said "未读取 / 未报告用量窗口 / 等待下一次可用读数" (master spec §3.4).
             return .init(kind: .notReported, title: noReading,
-                         detail: .init("\(name) reported no quota this time", "\(name) 这次没有报告额度"), action: .init("Read again", "重新读取"))
+                         detail: .init("No quota from \(name) this time", "这次没读到 \(name) 的额度"), action: .init("Read again", "重新读取"))
         default:
             return nil
         }

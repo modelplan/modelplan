@@ -199,7 +199,7 @@ func TestTaskBriefCarriesNoQuota(t *testing.T) {
 		}
 		step := "High or XHigh of the default for a complex, cross-module task, back to the default after"
 		if h == "spend" {
-			step = "High or XHigh of the default, or the stronger model, for real work)"
+			step = "High or XHigh of the default, or the stronger model, for real work, and more subagents for independent parts)"
 		}
 		if !strings.Contains(got, step) {
 			t.Errorf("%s: missing %q:\n%s", h, step, got)

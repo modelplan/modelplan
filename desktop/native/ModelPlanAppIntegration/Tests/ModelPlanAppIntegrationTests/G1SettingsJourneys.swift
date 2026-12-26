@@ -342,7 +342,7 @@ private struct G1WaitTimedOut: Error {}
                 if pane.id == "about" {
                     XCTAssertFalse(try XCTUnwrap(button).isEnabled)
                     let labels = views.compactMap { ($0 as? NSTextField)?.stringValue }
-                    XCTAssertTrue(labels.contains(locale == "zh-CN" ? "更新服务不可用" : "Update service unavailable"))
+                    XCTAssertTrue(labels.contains(locale == "zh-CN" ? "暂时无法检查更新" : "Cannot check for updates"))
                 } else {
                     XCTAssertNil(button)
                 }

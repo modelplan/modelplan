@@ -843,14 +843,15 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-effort-map .te-pole { stroke-width:1 }
 .te-deck .te-effort-map .secondary .te-pole { stroke-dasharray:2 3 }
 .te-deck .te-effort-map[data-view=wireframe] .secondary > polyline:not(.te-pole) { stroke-dasharray:1.5 3 }
-.te-deck .te-effort-map .focus { color:var(--te-ink) }
+.te-deck .te-effort-map :is(.focus, .of-focus) { color:var(--te-ink) }
 .te-deck .te-effort-map .focus > polyline { stroke-width:1.6 }
-.te-deck .te-effort-map .secondary { color:var(--te-muted); opacity:.75 }
+.te-deck .te-effort-map :is(.secondary, .of-secondary) { color:var(--te-muted); opacity:.75 }
 .te-deck .te-effort-map circle { fill:var(--te-glass); stroke:currentColor; stroke-width:1.1 }
 .te-deck .te-effort-map .te-rocket { fill:var(--te-glass); stroke:currentColor; stroke-width:1.1; stroke-linejoin:round }
 .te-deck .te-effort-map .te-rocket path { fill:inherit; stroke:inherit }
 .te-deck .te-effort-map circle.current { stroke:var(--te-accent); stroke-width:1.6 }
 .te-deck .te-effort-map circle.preview { stroke:var(--te-ink); stroke-width:2 }
+.te-deck .te-effort-map circle.solid { fill:currentColor }
 .te-deck .te-effort-map text { fill:var(--te-muted); font:500 11px var(--te-font) }
 .te-deck .te-effort-map text.model-name { fill:var(--te-ink); font-weight:700 }
 .te-deck .te-effort-map .focus text.model-name { fill:#f0f0ec }

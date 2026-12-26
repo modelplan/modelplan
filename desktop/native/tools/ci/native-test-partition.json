@@ -409,7 +409,7 @@
           "leg": "gui",
           "reason": "requires a Metal device to compare the rendered Glance hull and key shadows; skips only when no device is available"
         },
-        "TEWidgetMediumFaceTests/testTheShellIsDrawnAgainOnlyForAnotherGeometryOrFinish": {
+        "TEWidgetTileFaceTests/testTheShellIsDrawnAgainOnlyForAnotherGeometryOrFinish": {
           "leg": "gui",
           "reason": "requires a Metal device to render the widget shell whose cache it checks; skips only when no device is available"
         },

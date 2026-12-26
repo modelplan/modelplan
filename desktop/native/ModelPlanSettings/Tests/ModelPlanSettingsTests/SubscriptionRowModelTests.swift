@@ -293,8 +293,9 @@ final class RowFixTableTests: XCTestCase {
             XCTAssertFalse(fix.action.chinese.isEmpty, code)
         }
         let runtime = try XCTUnwrap(ReaderCauseTable.rowEntry(code: "runtime_missing", tool: "codex"))
-        // WP-16: the reason is the card's sentence ("需要 Node.js"); the row's own action keeps the plain wording.
+        // WP-16: the reason is the card's sentence ("需要 Node.js"); the row's own action stays the short button.
         XCTAssertEqual(runtime.reason, ReaderCauseTable.entry(code: "runtime_missing")?.reason)
-        XCTAssertFalse(runtime.action.chinese.contains("Node.js"))
+        XCTAssertEqual(runtime.action.chinese, "安装 Node.js")
+        XCTAssertNotEqual(runtime.action, ReaderCauseTable.entry(code: "runtime_missing")?.action)
     }
 }

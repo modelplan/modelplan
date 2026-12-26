@@ -523,11 +523,29 @@ import ModelPlanWire
         let design = TEDesignParams.WindowFrame.Details.self
         let font = TEWindowFrame.latinFont(TEDesignParams.WindowFrame.Page.lcdSize, .medium)
         XCTAssertLessThanOrEqual(("Antigravity" as NSString).size(withAttributes: [.font: font]).width, design.nameWidth)
+        // Design look of #3157: the Codex mark reads at the size of the others, not at half of it.
+        let ink = TEDesignParams.WindowFrame.Details.BrandInk.self
+        XCTAssertGreaterThanOrEqual(ink.openai, min(ink.claude, ink.zai, ink.antigravity, ink.deepseek, ink.kimi))
         for tool in ["ZCode", "Antigravity"] {
             let reader = SettingsSubscription(id: tool, name: .init(tool, tool), vendor: tool == "ZCode" ? "glm" : "antigravity",
                                               source: .unavailable, causeCode: "login_expired")
             XCTAssertEqual(TEDiagnosticsSection.state(reader, hidden: false, language: .chinese), "读不到 · 登录过期")
             XCTAssertEqual(TEDiagnosticsSection.state(reader, hidden: false, language: .english), "Can't read · Login expired")
+        }
+    }
+
+    /// The subscription's row explains this cause as the provider no longer serving the tool, so Diagnostics says the
+    /// same and blames no version.
+    func testDiagnosticsUnsupportedClientNamesTheProviderAndNoVersion() {
+        for tool in ["gemini", "codex"] {
+            let reader = SettingsSubscription(id: tool, name: .init(tool, tool), source: .unavailable,
+                                              causeCode: "unsupported_client", tool: tool)
+            let words = TEDiagnosticsSection.state(reader, hidden: false, language: .chinese)
+            XCTAssertEqual(words, "读不到 · 服务商不再支持", tool)
+            XCTAssertFalse(words.contains("版本"), tool)
+            let english = TEDiagnosticsSection.state(reader, hidden: false, language: .english)
+            XCTAssertEqual(english, "Can't read · Unsupported", tool)
+            XCTAssertFalse(english.localizedCaseInsensitiveContains("version"), tool)
         }
     }
 
@@ -591,7 +609,7 @@ import ModelPlanWire
     func testDiagnosticsHelpNamesWhereRetryIsAndWhichAppNeedsTheDiskAccess() async throws {
         let editor = try await editor()
         for (language, disk, signin) in [
-            (SettingsLanguage.chinese, "ModelPlan 要它才能读 Antigravity 的本机记录", "在那个工具里重新登录，再到订阅管理里按“重试”"),
+            (SettingsLanguage.chinese, "ModelPlan 要它才能读 Antigravity 的本机记录", "在那个工具里重新登录，再到订阅管理里点“重试”"),
             (.english, "ModelPlan needs it to read Antigravity's local records",
              "Sign in again in that tool, then press Retry in Subscriptions")] {
             try await speak(editor, language)
@@ -769,7 +787,7 @@ import ModelPlanWire
         func summary() -> String? {
             page.layoutSubtreeIfNeeded()
             return page.subviews.flatMap { $0.subviews }.compactMap { $0.accessibilityLabel() }
-                .first { $0.contains("上次全部读完") }
+                .first { $0.contains("上次全部读取完成") }
         }
         XCTAssertNil(summary(), "a failed reader did not read")
         context.subscriptions = complete + [row("old", .stale, 1)]
@@ -785,7 +803,7 @@ import ModelPlanWire
         let day = DateFormatter()
         day.locale = Locale(identifier: "en_US_POSIX")
         day.dateFormat = "M/d"
-        XCTAssertTrue(summary()?.contains("上次全部读完 " + day.string(from: yesterday)) == true, summary() ?? "")
+        XCTAssertTrue(summary()?.contains("上次全部读取完成：" + day.string(from: yesterday)) == true, summary() ?? "")
         context.subscriptions = complete
         context.subscriptions.append(row("never", .fresh, nil))
         context.refreshHistory = []
@@ -903,7 +921,7 @@ import ModelPlanWire
                 let chrome = try XCTUnwrap(window.contentView?.superview)
                 var bounds: NSRect { chrome.bounds }
                 if name == "general" {
-                    XCTAssertEqual(bounds.height, 475, accuracy: 0.5)
+                    XCTAssertEqual(bounds.height, 507, accuracy: 0.5)
                 }
                 func capture(_ stem: String) throws {
                     let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width * 2),
@@ -930,7 +948,7 @@ import ModelPlanWire
                         frame.layoutSubtreeIfNeeded()
                         let button = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSButton }.first)
                         XCTAssertEqual(button.isEnabled, label != "checking" && label != "unavailable", label)
-                        if !english { XCTAssertEqual(bounds.height, 634, accuracy: 0.5) }
+                        if !english { XCTAssertEqual(bounds.height, 666, accuracy: 0.5) }
                         try capture("about-" + label)
                     }
                     continue
@@ -1003,22 +1021,39 @@ import ModelPlanWire
             }
         }
         try capturePausedRows(to: out)
+        try captureRetryAnswers(to: out)
         // #3291: the Deck, Glance and floating widget with their shadow panels, which no other hosted picture holds.
         try await TEBodyShadowPictures.write(to: out)
+        try await TERetryAnswerPictures.write(to: out)
     }
 
     /// #3001: the Subscriptions rows of paused tools at the smallest window's pane width, in both languages, light and
     /// dark, with the app's maker marks and the reason an unverified row is locked. This test is the one opt-in capture a pull request runs from its own head (design-captures id 2404-te-settings-pages).
     private func capturePausedRows(to out: URL) throws {
-        let width = SettingsWindowController.minimumPaneWidth - NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
         let paused = [("kiro", "Kiro", "not_signed_in"), ("cursor", "Cursor", "network"), ("copilot", "GitHub Copilot", "closed")]
         let subscriptions = paused.map { item in
             SettingsSubscription(id: item.0, name: .init(item.1, item.1), vendor: item.0, source: .unavailable, isUnstable: true,
                                  causeCode: "never_read", tool: item.0, lastCauseCode: item.2)
         }
-        let model = SubscriptionRowModel.build(subscriptions: subscriptions, orderedIDs: paused.map { $0.0 }, hiddenIDs: [], tools: [],
+        try captureRows(subscriptions, notices: [:], name: "subscriptions-paused", to: out)
+    }
+
+    /// #3344: the same rows after a press of Retry that started no read: one names the full minute of the next read (its
+    /// time has seconds), one says that the reader did not answer.
+    private func captureRetryAnswers(to out: URL) throws {
+        let subscriptions = [("kiro", "Kiro"), ("cursor", "Cursor")].map { item in
+            SettingsSubscription(id: item.0, name: .init(item.1, item.1), vendor: item.0, source: .unavailable, causeCode: "rpc_error", tool: item.0)
+        }
+        let waiting = try WireRefreshScheduled(scope: "kiro.runtime_usage", at: .init("2026-12-25T14:05:07Z"), disabledReason: .cooldown)
+        let answer = try XCTUnwrap(RetryNotice.reply([waiting], tool: "kiro", timeZone: try XCTUnwrap(TimeZone(identifier: "UTC"))))
+        try captureRows(subscriptions, notices: ["kiro": answer.text, "cursor": RetryNotice.unanswered.text], name: "subscriptions-retry", to: out)
+    }
+
+    private func captureRows(_ subscriptions: [SettingsSubscription], notices: [String: SettingsText], name: String, to out: URL) throws {
+        let width = SettingsWindowController.minimumPaneWidth - NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
+        let model = SubscriptionRowModel.build(subscriptions: subscriptions, orderedIDs: subscriptions.map(\.id), hiddenIDs: [], tools: [],
                                                facts: [:], isReading: { _ in true }, name: { .init($0, $0) })
-        for item in paused { XCTAssertNotNil(ScopeConsentMarks.image(for: item.0), "the picture shows the maker mark of \(item.0)") }
+        for item in subscriptions { XCTAssertNotNil(ScopeConsentMarks.image(for: item.id), "the picture shows the maker mark of \(item.id)") }
         let looks: [(language: SettingsLanguage, appearance: NSAppearance.Name, suffix: String)] = [
             (.english, .aqua, "en-light"), (.english, .darkAqua, "en-dark"),
             (.chinese, .aqua, "zh-light"), (.chinese, .darkAqua, "zh-dark"),
@@ -1027,7 +1062,7 @@ import ModelPlanWire
             let view = SubscriptionRowsView(.init(model: model, language: language,
                 mark: { SettingsScopeConsentView.markView($0, image: ScopeConsentMarks.image(for: $0)) }, toolName: { _ in .init("", "") },
                 lockedReason: { id in subscriptions.first { $0.id == id }?.persistenceDisabledReason }, canMutate: true, canSave: true,
-                canResetOrder: false, fixAvailable: { _ in true }, notInstalledExpanded: false, notices: [:], handlers: .init(),
+                canResetOrder: false, fixAvailable: { _ in true }, notInstalledExpanded: false, notices: notices, handlers: .init(),
                 highlightedID: nil, mayRead: { _ in true }))
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 420), styleMask: [.titled], backing: .buffered,
                                   defer: false)
@@ -1049,7 +1084,7 @@ import ModelPlanWire
             let bitmap = try XCTUnwrap(chrome.bitmapImageRepForCachingDisplay(in: chrome.bounds))
             chrome.cacheDisplay(in: chrome.bounds, to: bitmap)
             try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-                .write(to: out.appendingPathComponent("subscriptions-paused-\(suffix).png"))
+                .write(to: out.appendingPathComponent("\(name)-\(suffix).png"))
         }
     }
 }

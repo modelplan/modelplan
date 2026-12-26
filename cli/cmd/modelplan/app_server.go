@@ -195,13 +195,14 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 			return nil, func() {}, err
 		}
 		handlers["history/query"] = history
-		var cockpitSource queries.CockpitSource = sharedCockpit{backend: shared, cache: st.Dir}
+		local := sharedCockpit{backend: shared, cache: st.Dir}
+		var cockpitSource queries.CockpitSource = local
 		cockpit, err := queries.CockpitHandler(queries.CockpitConfig{State: shared, Source: cockpitSource})
 		if err != nil {
 			return nil, func() {}, err
 		}
 		handlers["cockpit/query"] = cockpit
-		nativeForms, err := queries.SurfacesHandler(queries.SurfacesConfig{State: shared, Peaks: surfacePeaks(st)})
+		nativeForms, err := queries.SurfacesHandler(queries.SurfacesConfig{State: shared, Peaks: surfacePeaks(st), Spent: local.spentToday})
 		if err != nil {
 			return nil, func() {}, err
 		}

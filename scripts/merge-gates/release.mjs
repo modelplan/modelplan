@@ -2,7 +2,7 @@
 // #2545/#2564: a modelplan-gates verdict from before a PR was released from a hold, overlap, draft or closed state
 // says nothing about what changed meanwhile (a waiver label removed while held). evaluate.mjs
 // reads the last release before it reads the PR and names that release in the status it publishes; the lander
-// (auto-merge/shadow.mjs) lands and presses only on a status that names the PR's current last release. The time of a
+// (auto-merge/admission.mjs) lands and presses only on a status that names the PR's current last release. The time of a
 // status proves nothing: a slow evaluation or a retried write can publish an older verdict after the release.
 export const RELEASE_FIELDS = `releases: timelineItems(last: 100, itemTypes: [UNLABELED_EVENT, READY_FOR_REVIEW_EVENT, REOPENED_EVENT]) {
     nodes { __typename ... on UnlabeledEvent { id label { name } } ... on ReadyForReviewEvent { id } ... on ReopenedEvent { id } }

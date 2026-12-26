@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
 const kiroUsage = `{"success":true,"data":{"planName":"KIRO PRO","billingCycleReset":"2026-11-01","usageBreakdowns":[
@@ -207,8 +209,72 @@ func TestKiroClosedAfterInitialize(t *testing.T) {
 	}
 	t.Setenv("MODELPLAN_KIRO", bin)
 	e := fetchKiro(context.Background(), nil, "local", "", time.Now())
-	if e.Status != "error" || e.ErrorCode != "closed" {
+	if e.Status != "error" || e.ErrorCode != "closed" || e.kiroExit("kiro") != nil {
 		t.Fatalf("%+v", e)
+	}
+}
+
+func TestKiroExitDiagnosticsAndRow(t *testing.T) {
+	for _, tc := range []struct {
+		step, script, reason, next string
+		code                       uint8
+	}{
+		{"initialize", `case "$*" in *agent-engine*) exit 2;; esac
+exit 17`, "Kiro CLI exited during startup (exit code 17)", "Update Kiro CLI, then refresh", 17},
+		{"getUsage", `IFS= read -r line
+echo '{"id":1,"result":{}}'
+IFS= read -r line
+echo '{"id":9,"message":"synthetic-private-output"}'
+exit 0`, "Kiro CLI exited before replying to the usage request (exit code 0)", "Check your Kiro CLI sign-in, then refresh", 0},
+	} {
+		t.Run(tc.step, func(t *testing.T) {
+			isolateHome(t)
+			bin := filepath.Join(t.TempDir(), "kiro-cli")
+			writeProgram(t, bin, "#!/bin/sh\necho synthetic-private-output >&2\n"+tc.script+"\n")
+			t.Setenv("MODELPLAN_KIRO", bin)
+			p := nativePaths(t)
+			if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "kiro", Backend: BackendNative, Enabled: true}); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now()
+			if err := RefreshNative(context.Background(), p, now); err != nil {
+				t.Fatal(err)
+			}
+			diag := diagnosticRow(t, ReaderDiagnostics(p, now), "kiro")
+			want := rows.KiroExit{Step: tc.step, ExitCode: tc.code}
+			if diag.Cause != "closed" || diag.KiroExit == nil || *diag.KiroExit != want {
+				t.Fatalf("diagnostic = %+v", diag)
+			}
+			in := rows.Input{Now: now, Catalogue: []rows.CatalogueEntry{{ToolID: "kiro", Detected: true, ReaderExists: true}},
+				Consents: []rows.ConsentRecord{{ToolID: "kiro", State: rows.ConsentAllowed}}}
+			AppendReportRows(&in, Read(p, now), false)
+			out := rows.Build(in)
+			if err := rows.Validate(in, out); err != nil {
+				t.Fatal(err)
+			}
+			if len(out.Rows) != 1 {
+				t.Fatalf("got %d rows", len(out.Rows))
+			}
+			row := out.Rows[0]
+			if row.Reason.Code != rows.CodeClosed || row.Reason.Text.EN != tc.reason || row.NextStep.Text.EN != tc.next {
+				t.Fatalf("reason = %+v, next step = %+v", row.Reason, row.NextStep)
+			}
+			for _, v := range []any{loadNative(p.Cache), diag, row} {
+				data, err := json.Marshal(v)
+				if err != nil || strings.Contains(string(data), "synthetic-private-output") || strings.Contains(string(data), bin) {
+					t.Fatal("unsafe exit diagnostic")
+				}
+			}
+		})
+	}
+}
+
+func TestKiroExitRejectsUntrustedCacheDetails(t *testing.T) {
+	for _, detail := range []string{"closed", "closed:unknown:2", "closed:initialize:256", "closed:getUsage:-1", "closed:getUsage:2:extra"} {
+		e := codexbarEntry{Status: "error", ErrorCode: "closed", Error: detail}
+		if e.kiroExit("kiro") != nil {
+			t.Fatalf("accepted %q", detail)
+		}
 	}
 }
 

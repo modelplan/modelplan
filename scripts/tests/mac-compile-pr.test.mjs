@@ -160,10 +160,14 @@ test("#3032: a fixture or manifest change compiles the package that holds it", (
 test("#3032: an earlier run at the same head counts only when its build, and the captures it owes, passed", async () => {
   const sha = "a".repeat(40), repo = "modelplan/modelplan";
   const run = (over = {}) => ({ id: 5, path: ".github/workflows/mac-compile-pr.yml", head_sha: sha, head_repository: { full_name: repo }, display_title: `mac pr #7 @ ${sha}`, ...over });
-  const build = (over = {}) => ({ name: "mac / build", conclusion: "success", steps: [], ...over });
+  const base = `main:${"b".repeat(40)}`;
+  const build = ({ steps = [], ...over } = {}) => ({ name: "mac / build", conclusion: "success",
+    steps: [{ name: `Mac comparison base ${base}`, conclusion: "success" }, ...steps], ...over });
   const gh = (runs, jobs) => ({ get: async () => ({ workflow_runs: runs }), all: async () => jobs });
-  const done = (runs, jobs, captures = false) => doneBy(gh(runs, jobs), repo, 7, sha, "9", captures);
+  const done = (runs, jobs, captures = false) => doneBy(gh(runs, jobs), repo, 7, sha, "9", captures, base);
   assert.equal(await done([run()], [build()]), 5);
+  assert.equal(await done([run()], [{ ...build(), steps: [] }]), null, "an unbound build");
+  assert.equal(await done([run()], [build({ steps: [{ name: `Mac comparison base main:${sha}`, conclusion: "success" }] })]), null, "ambiguous base");
   assert.equal(await done([run({ id: 9 })], [build()]), null, "not itself");
   assert.equal(await done([run({ head_repository: { full_name: "fork/x" } })], [build()]), null);
   await assert.rejects(done([run()], [build({ conclusion: "failure" })]), /nothing is built again/);
@@ -172,6 +176,20 @@ test("#3032: an earlier run at the same head counts only when its build, and the
   assert.equal(await done([run()], [build({ steps: [{ name: CAPTURE_STEP, conclusion: "success" }] })], true), null, "a capture step is green even when it failed");
   assert.equal(await done([run()], [build({ steps: [{ name: CAPTURES_DONE_STEP, conclusion: "success" }] })], true), 5);
   assert.ok(MAC_BUILD_JOB.test("mac / build") && !MAC_BUILD_JOB.test("mac / verdict"));
+});
+
+test("#3393: the caller carries the planner's base to the build attempt's successful step", { skip: !HAVE_YAML }, () => {
+  const caller = parseWorkflowYaml(read(".github/workflows/mac-compile-pr.yml")).doc.jobs;
+  const job = parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc;
+  assert.equal(caller.plan.outputs.base, "${{ steps.plan.outputs.base }}");
+  assert.equal(caller.mac.with.base, "${{ needs.plan.outputs.base }}");
+  assert.equal(job.on.workflow_call.inputs.base.required, true);
+  const step = job.jobs.build.steps.find((s) => s.name === "Mac comparison base ${{ inputs.base }}");
+  assert.equal(step.env.BASE, "${{ inputs.base }}");
+  const validate = (BASE) => spawnSync("bash", ["-c", step.run], { env: { BASE } }).status;
+  assert.equal(validate(`main:${"a".repeat(40)}`), 0);
+  assert.equal(validate(`parent:${"a".repeat(40)}`), 0);
+  assert.equal(validate(`parent:${"a".repeat(8)}`), 1);
 });
 
 test("#3032 review 3: captures are a report with their own result and time; compile and tests keep their 90 minutes", { skip: !HAVE_YAML }, () => {
@@ -250,6 +268,10 @@ test("#3032: back in draft or closed cancels only this pull request's older runs
   writeFileSync(path.join(dir, "gh"), `#!/bin/bash
 if [ "$2" = -X ]; then echo "$4" >> "${dir}/posts"; exit 0; fi
 case $2 in */pulls/*) f=pull;; */workflows/*) f=runs;; */jobs) f=jobs-$(basename "$(dirname "$2")");; esac
+# FAIL_READ fails one read; "recheck" fails the second read of the pull request.
+if [ "$f" = pull ] && [ -f "${dir}/seen" ] && [ "$FAIL_READ" = recheck ]; then exit 1; fi
+if [ "$f" = pull ]; then touch "${dir}/seen"; fi
+if [ "$f" = "$FAIL_READ" ]; then exit 1; fi
 jq -r "$4" "${dir}/$f.json"
 # What the pull request is after this read.
 if [ "$f" = pull ] && [ -f "${dir}/then.json" ]; then mv "${dir}/then.json" "${dir}/pull.json"; fi
@@ -262,11 +284,13 @@ if [ "$f" = pull ] && [ -f "${dir}/then.json" ]; then mv "${dir}/then.json" "${d
   put("jobs-1", { jobs: [{ name: "plan", status: "completed" }] });
   put("jobs-2", { jobs: [{ name: "plan", status: "completed" }, { name: "mac / build", status: "queued" }, { name: "mac / verdict", status: "in_progress" }] });
   put("jobs-3", { jobs: [{ name: "mac / build", status: "in_progress" }] });
-  const cancelled = (pull) => {
+  const cancelled = (pull, failRead = "") => {
     put("pull", pull);
     rmSync(path.join(dir, "posts"), { force: true });
-    const r = spawnSync("bash", ["-c", doc.jobs.cancel.steps[0].run], { encoding: "utf8", env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: "o/r", PR: "7", SHA: "a".repeat(40), AT: at } });
-    assert.equal(r.status, 0, r.stdout + r.stderr);
+    rmSync(path.join(dir, "seen"), { force: true });
+    const r = spawnSync("bash", ["-c", doc.jobs.cancel.steps[0].run], { encoding: "utf8", env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: "o/r", PR: "7", SHA: "a".repeat(40), AT: at, FAIL_READ: failRead } });
+    if (failRead) assert.notEqual(r.status, 0, `a failed ${failRead} read ends the step red`);
+    else assert.equal(r.status, 0, r.stdout + r.stderr);
     return existsSync(path.join(dir, "posts")) ? readFileSync(path.join(dir, "posts"), "utf8").trim().split("\n").map((p) => Number(p.split("/").at(-2))) : [];
   };
   assert.deepEqual(cancelled({ state: "open", draft: true, labels: [] }), [1, 2], "not started: in the lane, or waiting for a runner");
@@ -277,6 +301,10 @@ if [ "$f" = pull ] && [ -f "${dir}/then.json" ]; then mv "${dir}/then.json" "${d
   assert.deepEqual(cancelled({ state: "closed", merged: true, draft: false, labels: [] }), []);
   put("then", { state: "open", draft: false, labels: [] });
   assert.deepEqual(cancelled({ state: "open", draft: true, labels: [] }), [], "ready again between the first read and the cancel");
+  // #3389: what cannot be read is not "not due".
+  for (const read of ["pull", "runs", "jobs-1", "recheck"]) {
+    assert.deepEqual(cancelled({ state: "open", draft: true, labels: [] }, read), [], `nothing is cancelled after a failed ${read} read`);
+  }
   rmSync(dir, { recursive: true, force: true });
 });
 

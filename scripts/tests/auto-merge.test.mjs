@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { decide, GATE_APP, LANDING_BLOCKERS, parseSwitch, queueHold, requiredChecks, requiredContexts, requiredNotGreen, RETRY_AFTER_MS, unfinishedRun } from "../auto-merge/decide.mjs";
-import { GATE_CREATOR } from "../auto-merge/shadow.mjs";
+import { GATE_CREATOR } from "../auto-merge/admission.mjs";
 import { errorCode, FREEZE_WAIT_MS, HEAD_ROLLUP, run } from "../auto-merge/arm.mjs";
 import { EVIDENCE_TTL, evidenceFile, formatEvidence, parseEvidence, readinessMark, requiredEvidence } from "../auto-merge/evidence.mjs";
 import { REMOVAL_FIELDS } from "../auto-merge/queue-removals.mjs";
@@ -1990,17 +1990,12 @@ test("#2471 each run logs its REST and GraphQL request counts", async () => {
 });
 
 test("the live workflow requires the pinned YAML parser before the token-bearing step", () => {
-  const readWorkflow = name => parseWorkflowYaml(fs.readFileSync(
-    new URL(`../../.github/workflows/${name}.yml`, import.meta.url), "utf8",
-  )).doc;
-  const live = readWorkflow("auto-merge-on-approval").jobs.arm;
-  const shadow = readWorkflow("lander-shadow").jobs.shadow.steps;
-  const python = shadow.findIndex(step => step.uses?.startsWith("actions/setup-python@"));
+  const live = parseWorkflowYaml(fs.readFileSync(new URL(`../../${AUTO_MERGE_PATH}`, import.meta.url), "utf8")).doc.jobs.arm;
   const arm = live.steps.findIndex(step => step.run === "node scripts/auto-merge/arm.mjs");
-  assert.ok(python >= 0 && arm >= 3);
+  assert.ok(arm >= 3);
   assert.deepEqual(live.steps.slice(arm - 3, arm), [
-    shadow[python],
-    shadow[python + 1],
+    { uses: "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065", with: { "python-version": "3.12" } },
+    { run: "python3 -m pip install --disable-pip-version-check pyyaml==6.0.2" },
     { name: "Verify the YAML parser", run: "python3 -I -c 'import yaml'" },
   ]);
   assert.equal(live.steps[arm].if, undefined);

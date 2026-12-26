@@ -79,7 +79,7 @@ func AppendReportRows(in *rows.Input, report Report, declaredOnly bool) {
 			tool = "codex"
 		}
 		if !declaredOnly && !managed[tool] {
-			in.Sources = append(in.Sources, rows.SourceState{ToolID: tool, Source: source.Source, Status: source.Status, ErrorCode: source.ErrorCode})
+			in.Sources = append(in.Sources, rows.SourceState{ToolID: tool, Source: source.Source, Status: source.Status, ErrorCode: source.ErrorCode, KiroExit: source.kiroExit})
 		}
 	}
 	accounts := report.Accounts

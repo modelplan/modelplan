@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
-// Local push preflight (D481): runs only the cheap checks that matter for the diff against origin/main, one at a time,
-// and on success writes <git-common-dir>/preflight/<HEAD sha>.ok for the push guard.
+// Local push preflight (D481): the quick look before a push. It runs only the cheap checks that matter for the diff against
+// origin/main, one at a time, and exits 0 when they passed.
 //   node scripts/preflight.mjs [--strict] [--all-webkit] [--pr-body <file>] [--te-proto-diff[=strict]]
 // Also the pr-format step (D664): the PR-body checks (check-pr-body rules, the Visual-change line) on a draft body when one exists, and
 // third-party notices (python3 scripts/third-party-notices.py) whenever its inputs change. The notices step runs with GOPROXY=off so it
 // never downloads modules; if go cannot resolve them from the local cache the step is a recorded SKIP (CI runs it), not a failure.
+// A selected script test that the repo-checks `checks` job runs in full for the change is left to that job (#3450).
 // Selected by the diff alone: skill copies, GUI-map script tests, and up to 3 WebKit specs that changed or import a changed
 // module (one file at a time; "CI will run" names the other related specs; --all-webkit runs every spec). Missing WebKit skips selected specs;
-// --strict refuses the stamp. A change under desktop/, schema/ or testdata/ runs the whole cockpit unit suite. The PR-body check runs main's gate code and tables.
+// --strict makes that a failure. A change under desktop/, schema/ or testdata/ runs the whole cockpit unit suite. The PR-body check runs main's gate code and tables.
 // Every affected reader route has its registered inputs checked. Reader route contracts run locally only for routes whose own files changed (reader, fixtures, own test), up to 3; contracts
 // affected through shared files, and routes past the cap, are counted in a "CI will run" note (ci.yml runs every affected one).
 // Go runs -short tests for changed packages and vets those packages plus importers (all packages for a module change).
@@ -15,7 +16,7 @@
 // partition check (python3), the workflow policy tests (PyYAML) and the label rules. A missing tool is a recorded SKIP.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { basename, dirname, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findRouteContracts, replayPassed, routeContracts } from "./merge-gates/route-contracts.mjs";
@@ -23,7 +24,6 @@ import { portTouch, referenceGroups } from "./merge-gates/rules.mjs";
 import { parseVisualChange, visualPathsChanged } from "./merge-gates/visual.mjs";
 import { missingDeclaration } from "./design-captures-plan.mjs";
 
-export const STAMP_HEADER = "preflight v1";
 const COCKPIT_UNIT = "desktop/tests/cockpit/unit/";
 const LANGUAGE_AUDIT = `${COCKPIT_UNIT}host-strings.test.mjs`;
 const BROWSER = "desktop/tests/cockpit/browser/";
@@ -138,9 +138,34 @@ function routeContractChecks({ id, test }) {
   });
 }
 
+// The script tests the `checks` job of repo-checks.yml runs in full for this change, read from that job's commands (#3450). A
+// step is certain only without a condition or with these: not cancelled; no reuse (reuse needs a passed full run of the same
+// head and base); process-tests, when a changed file matches the job's own scope pattern. Anything else, a command with other
+// arguments, a nested line or continue-on-error leaves the test to preflight.
+export function checksCovered(workflow, changed) {
+  const job = workflow.split(/^  checks:\n/m)[1]?.split(/^  [\w-]+:\n/m)[0] ?? "";
+  const scope = /grep -qzE '([^']+)' "\$changed"/.exec(job)?.[1];
+  const holds = ["!cancelled()", "steps.proof.outputs.reuse != 'true'"];
+  if (scope && changed.some((f) => new RegExp(scope).test(f))) holds.push("steps.scope.outputs.process-tests != 'false'");
+  const covered = new Set();
+  for (const step of job.split(/^ {6}- /m).slice(1)) {
+    const condition = /^(?: {8})?if: (.*)$/m.exec(step)?.[1].replace(/^\$\{\{ (.*) \}\}$/, "$1");
+    if (condition && !condition.split(" && ").every((part) => holds.includes(part))) continue;
+    if (/^(?: {8})?continue-on-error:/m.test(step)) continue;
+    // A one-line run, or the outermost lines of a run block; && chains fail the job like separate lines do.
+    for (const [, line] of step.matchAll(/^(?: {8}run: | {10}(?! ))(.+)$/gm)) {
+      for (const command of line.split(" && ")) {
+        const files = /^node --test((?: scripts\/[\w./-]+\.test\.mjs)+)$/.exec(command)?.[1];
+        for (const file of files?.trim().split(" ") ?? []) covered.add(file);
+      }
+    }
+  }
+  return covered;
+}
+
 // Pure selection. input: changed (repo-relative paths), cockpitTests [unit test paths],
 // scriptTests {path: file text}, goAvailable. Returns [{name, kind: "run"|"note", cmd?, args?, cwd?, note?}].
-export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goAvailable = false, pythonAvailable = true, yamlAvailable = true, cockpitDepsInstalled = true, goExistingDirs = null, goImporters = {}, browserSpecs = {}, rocketSpecs = [], webkitAvailable = true, allWebkit = false, teProtoDiff = false, teProtoDiffOut = null, base = null, bodyFile = null }) {
+export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goAvailable = false, pythonAvailable = true, yamlAvailable = true, cockpitDepsInstalled = true, goExistingDirs = null, goImporters = {}, browserSpecs = {}, rocketSpecs = [], webkitAvailable = true, allWebkit = false, teProtoDiff = false, teProtoDiffOut = null, base = null, bodyFile = null, repoChecks = "" }) {
   const checks = [
     { name: "source policy", kind: "run", cmd: "node", args: ["scripts/check-source-policy.mjs"] },
     { name: "changelog fragments", kind: "run", cmd: "node", args: ["scripts/changelog.mjs", "--check"] },
@@ -170,13 +195,15 @@ export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goA
   if (changed.some((f) => SKILL_PATHS.some((p) => f.startsWith(p)))) {
     checks.push({ name: "skill copies", kind: "run", cmd: "node", args: ["scripts/package-skill.mjs", "--check"] });
   }
+  const covered = checksCovered(repoChecks, changed);
+  const runsHere = (t) => !OWN_STEP_TESTS.includes(t) && !covered.has(t);
   let scriptRelated = [];
   if (changed.some((f) => f.startsWith("scripts/") || f.startsWith(".github/"))) {
     const names = changed.filter((f) => f.startsWith("scripts/") || f.startsWith(".github/")).map((f) => basename(f));
     scriptRelated = Object.keys(scriptTests)
       .filter((t) => changedSet.has(t) || names.some((n) => n !== basename(t) && scriptTests[t].includes(n)))
       .sort();
-    nodeTest("script tests for changed files", scriptRelated.filter((t) => !OWN_STEP_TESTS.includes(t)));
+    nodeTest("script tests for changed files", scriptRelated.filter(runsHere));
   }
   let guiTests = [];
   if (changed.some((f) => GUI_MAP_PATHS.some((re) => re.test(f)))) {
@@ -185,7 +212,7 @@ export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goA
       .filter((t) => t === "scripts/tests/gui-test-map.test.mjs" || scriptTests[t].includes("gui-test-map"))
       .filter((t) => !scriptRelated.includes(t))
       .sort();
-    nodeTest("GUI map tests", guiTests.filter((t) => !OWN_STEP_TESTS.includes(t)));
+    nodeTest("GUI map tests", guiTests.filter(runsHere));
   }
   const touches = (inputs) => changed.some((f) => inputs.test(f));
   // Also run when the name or GUI-map selection above picked the test.
@@ -410,7 +437,7 @@ async function main() {
   const strict = process.argv.includes("--strict");
   const root = git(["rev-parse", "--show-toplevel"], process.cwd());
   if (git(["status", "--porcelain"], root)) {
-    console.error("preflight: refusing to run with uncommitted changes. Commit (or move them out) first; the stamp must describe a commit.");
+    console.error("preflight: refusing to run with uncommitted changes. Commit (or move them out) first; the checks read a commit.");
     return 2;
   }
   const head = git(["rev-parse", "HEAD"], root);
@@ -460,8 +487,10 @@ async function main() {
     const frozen = resolve(snap, "desktop/tests/cockpit/rocket-frozen.json");
     const rocketSpecs = existsSync(frozen) ? JSON.parse(readFileSync(frozen, "utf8")).browserSpecs : [];
     const cockpitDepsInstalled = existsSync(resolve(snapModules, "typescript"));
+    const workflow = resolve(snap, ".github/workflows/repo-checks.yml");
+    const repoChecks = existsSync(workflow) ? readFileSync(workflow, "utf8") : "";
     const { goExistingDirs, goImporters } = goInfo(snap);
-    const checks = selectChecks({ changed, base, bodyFile, cockpitTests, scriptTests, goAvailable, pythonAvailable: spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0, yamlAvailable: spawnSync("python3", ["-I", "-c", "import yaml"], { stdio: "ignore" }).status === 0, cockpitDepsInstalled, goExistingDirs, goImporters, browserSpecs, rocketSpecs, webkitAvailable: webkitInstalled(), allWebkit: process.argv.includes("--all-webkit"), teProtoDiff, teProtoDiffOut: teProtoDiff ? resolve(common, "preflight", "te-proto-diff") : null });
+    const checks = selectChecks({ changed, base, bodyFile, repoChecks, cockpitTests, scriptTests, goAvailable, pythonAvailable: spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0, yamlAvailable: spawnSync("python3", ["-I", "-c", "import yaml"], { stdio: "ignore" }).status === 0, cockpitDepsInstalled, goExistingDirs, goImporters, browserSpecs, rocketSpecs, webkitAvailable: webkitInstalled(), allWebkit: process.argv.includes("--all-webkit"), teProtoDiff, teProtoDiffOut: teProtoDiff ? resolve(common, "preflight", "te-proto-diff") : null });
     console.log(`preflight: ${changed.length} changed file(s) vs ${base.slice(0, 9)} (merge-base with origin/main), HEAD ${head.slice(0, 9)}, checked in a detached snapshot of that commit`);
     for (const c of checks) {
       if (c.kind === "note") {
@@ -497,16 +526,9 @@ async function main() {
       }
     }
   });
-  if (failed) {
-    rmSync(resolve(common, "preflight", `${head}.ok`), { force: true });   // an earlier passing stamp for this head no longer attests
-    console.error(`preflight: ${failed} check(s) failed; no stamp written`);
-    return 1;
-  }
-  if (strict && skipped.length) { console.error(`preflight: --strict and ${skipped.length} check(s) skipped; no stamp written`); return 1; }
-  const dir = resolve(common, "preflight");
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(resolve(dir, `${head}.ok`), `${STAMP_HEADER}\n${ran.join("\n")}\n${skipped.map((n) => `skipped: ${n}`).join("\n")}${skipped.length ? "\n" : ""}`);
-  console.log(`preflight: all ${ran.length} check(s) passed; stamp ${resolve(dir, `${head}.ok`)}`);
+  if (failed) { console.error(`preflight: ${failed} check(s) failed`); return 1; }
+  if (strict && skipped.length) { console.error(`preflight: --strict and ${skipped.length} check(s) skipped`); return 1; }
+  console.log(`preflight: all ${ran.length} check(s) passed`);
   return 0;
 }
 

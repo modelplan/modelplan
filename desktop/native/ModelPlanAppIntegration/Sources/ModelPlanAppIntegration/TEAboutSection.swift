@@ -179,7 +179,7 @@ import ModelPlanTEShell
                 .init(id: "update", title: t("更新", "Updates"), note: updateNote, controls: updateKeys,
                       enabled: update != .checking && update != .unavailable,
                       noteStyle: update == .checking ? .checking : .regular),
-                .init(id: "channel", title: t("通道", "Channel"), note: t("在 通用 › 更新通道 里改", "Change it in General › Update channel"), controls: [channel]),
+                .init(id: "channel", title: t("渠道", "Channel"), note: t("在 通用 › 更新渠道 里改", "Change it in General › Update channel"), controls: [channel]),
             ]),
             .init(id: "cli", title: t("命令行", "COMMAND LINE"), rows: [.init(id: "cli", title: "modelplan CLI", note: cliPath, controls: [cli], noteStyle: .path)]),
             .init(id: "links", title: t("链接", "LINKS"), rows: rows, compact: true),

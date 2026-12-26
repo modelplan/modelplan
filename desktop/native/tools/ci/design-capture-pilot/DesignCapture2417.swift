@@ -99,7 +99,7 @@ extension G1SettingsJourneys {
             ("available", .available, true, variant.words("Available: 9.8.7", "可用版本：9.8.7"),
              variant.words("Install update", "安装更新"), true),
             ("automatic-off", .notChecked, false, variant.words("Automatic checks off", "自动检查已关闭"), check, true),
-            ("updater-unavailable", .unavailable, false, variant.words("Update service unavailable", "更新服务不可用"), check, false)
+            ("updater-unavailable", .unavailable, false, variant.words("Cannot check for updates", "暂时无法检查更新"), check, false)
         ]
         var images: [[String: Any]] = []
         for item in about {
