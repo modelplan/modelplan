@@ -326,7 +326,7 @@ test("scope steps: watched and producer policy diffs run, unwatched diffs skip, 
     assert.doesNotMatch(bad.out, /=false/, `${f}: an unreadable base never reports false`);
     if (scopedProducers.delete(`.github/workflows/${f}`)) {
       sh(repo, "git", "reset", "--hard", base);
-      commit("scripts/merge-gates/rules.mjs");
+      commit("scripts/ci-ok/final.mjs");
       const policy = sh(repo, "git", "rev-parse", "HEAD").stdout.trim();
       const onlyPolicy = run(base);
       commit("docs/unwatched-tail.txt");
