@@ -161,6 +161,12 @@ private actor IdleEngineClient: EngineClient {
         defer { window.close() }
         window.selectPane("about")
         let section = TEAboutSection(editor: editor, finish: .silver)
+        // The standalone page has no host to size it. Its layout creates the note labels after each rebuild.
+        section.page.frame = NSRect(x: 0, y: 0, width: 456, height: 400)
+        func aboutNotes() -> [String] {
+            section.page.layoutSubtreeIfNeeded()
+            return section.page.subviews.compactMap { ($0 as? NSTextField)?.stringValue }
+        }
         func labels(_ view: NSView) -> [String] {
             ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap(labels)
         }
@@ -173,17 +179,18 @@ private actor IdleEngineClient: EngineClient {
             updater.onStateChange?(.current, nil)
             let current = language == .english ? "Up to date" : "已是最新"
             XCTAssertTrue(labels(content).contains { $0.hasPrefix(current) })
-            XCTAssertTrue(labels(section.page).contains { $0.hasPrefix(current) })
+            XCTAssertTrue(aboutNotes().contains { $0.hasPrefix(current) })
 
             try await editor.commit(SettingsB21Edit.updateChannel(.beta))
             XCTAssertEqual(updater.applies.last?.1, .beta)
             XCTAssertEqual(editor.context.updateState, .notChecked)
             XCTAssertNil(editor.context.availableUpdateVersion)
             XCTAssertFalse(labels(content).contains { $0.hasPrefix(current) })
-            XCTAssertFalse(labels(section.page).contains { $0.hasPrefix(current) })
+            let notes = aboutNotes()
+            XCTAssertFalse(notes.contains { $0.hasPrefix(current) })
             XCTAssertTrue(labels(content).contains(language == .english ? "Automatic checks off" : "自动检查已关闭"))
             let off = language == .english ? "Automatic checks are off" : "自动检查已关"
-            XCTAssertTrue(labels(section.page).contains { $0.hasPrefix(off) })
+            XCTAssertTrue(notes.contains { $0.hasPrefix(off) })
         }
     }
 

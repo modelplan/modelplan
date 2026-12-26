@@ -119,7 +119,9 @@ import ModelPlanTEShell
             updateNote = update == .latest ? t("已是最新", "Up to date") : checked.isEmpty ? t("尚未检查", "Not checked") : checked
             updateKeys = [key(t("检查更新", "Check for Updates"), label: t("检查更新", "Check for Updates"), action: #selector(checkForUpdates))]
         }
-        if !checked.isEmpty && (update == .latest || update == .off) { updateNote += " · " + checked }
+        if !checked.isEmpty && (update == .latest || update == .off || (update == .failed && !p.automaticUpdates)) {
+            updateNote += " · " + checked
+        }
         let channel = TEWindowValueText(p.updateChannel == .beta ? t("测试版", "Beta") : t("正式版", "Stable"), finish: finish)
         let ready = c.about.displayCLIVersion.map { $0 + t(" · 正常", " · OK") } ?? t("正常", "OK")
         let cliPath = c.about.cliExecutablePath.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? ""
