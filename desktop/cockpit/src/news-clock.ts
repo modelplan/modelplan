@@ -65,6 +65,8 @@ export interface NewsClock {
   *  `present`) says the user looked at the drawn items: in the cockpit an open page is a look; a surface that is shown
   *  without being looked at (the widget before a hover) passes false and is bounded by the present hours instead. */
  observe(events:readonly NewsEvent[],now:number,present:boolean,looked?:boolean):boolean;
+ /** A user input between refreshes looks at the marked events without adding present time. */
+ look(events:readonly NewsEvent[],now:number):boolean;
  /** The cockpit's visibility changed at `now`. */
  present(value:boolean,now:number):void;
  /** Whether the event is news at `now`. */
@@ -86,17 +88,29 @@ export function createNewsClock():NewsClock {
  const capped=(e:NewsEvent,now:number)=>{const start=newsStart(e,now),cap=newsCap(e,now);return start!==null&&cap!==null&&now<cap?cap:null;};
  const endOf=(x:Entry,cap:number,now:number,present:boolean)=>Math.min(cap,x.firstLooked===null?Infinity:x.firstLooked+NEWS_LOOK_MS,present?now+Math.max(0,NEWS_PRESENT_MS-x.present):Infinity);
  const clock:NewsClock={
+  look(events,now){
+   if(!shown||!Number.isFinite(now)||now<=0)return false;
+   const looks:{id:string;status:NewsEvent['status']}[]=[];
+   for(const e of events){
+    const x=entries.get(newsKey(e,now));
+    if(!x||x.firstLooked!==null||!clock.isNews(e,now))continue;
+    x.firstLooked=now;
+    x.end=Math.min(x.end,now+NEWS_LOOK_MS);
+    looks.push({id:newsIdentity(e,now).id,status:e.status});
+   }
+   if(looks.length&&reporter){try{reporter(looks,now);}catch{/* reporting never breaks a render */}}
+   return looks.length>0;
+  },
   observe(events,now,present,looked=present){
    if(!Number.isFinite(now)||now<=0)return false;
    shown=present;
-   const live=new Set<string>(),looks:{id:string;status:NewsEvent['status']}[]=[];
+   const live=new Set<string>();
    for(const e of events){
     const cap=capped(e,now),key=newsKey(e,now);if(cap===null)continue;live.add(key);
     let x=entries.get(key);
     // The clock starts when the item is first drawn while the user is present; until then only the 24 h cap applies.
     if(!x){if(!present)continue;x={firstLooked:null,present:0,last:null,end:cap};entries.set(key,x);}
     if(present){
-     if(looked&&x.firstLooked===null){x.firstLooked=now;looks.push({id:newsIdentity(e,now).id,status:e.status});}// the cockpit open with the item drawn is a look
      x.present+=presentGap(x.last,now);
      x.last=now;
     }else x.last=null;
@@ -105,8 +119,7 @@ export function createNewsClock():NewsClock {
    // Bounded memory: drop entries whose cap has passed; keep the rest even when an event is briefly missing from a reply.
    for(const [key,x] of entries)if(!live.has(key)&&x.end<=now)entries.delete(key);
    while(entries.size>MAX_ENTRIES){const first=entries.keys().next().value;if(first===undefined)break;entries.delete(first);}
-   if(looks.length&&reporter){try{reporter(looks,now);}catch{/* reporting never breaks a render */}}
-   return looks.length>0;
+   return looked&&clock.look(events,now);
   },
   present(value,now){
    for(const x of entries.values()){

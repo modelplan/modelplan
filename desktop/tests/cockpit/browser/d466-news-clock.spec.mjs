@@ -12,13 +12,13 @@ import {visualFixture} from '../visual-fixture.mjs';
 
 test.beforeEach(async({page})=>excludePortholeFlicker(page));
 const NOW=new Date(2026,10,27,9,24).getTime(),MIN=60_000,H=36e5,iso=t=>new Date(t).toISOString();
-async function open(page,data,locale='zh-CN',{hidden,plugins,news,prior}={}){
+async function open(page,data,locale='zh-CN',{hidden,plugins,news,prior,deck=false,visible=true}={}){
  await page.addInitScript(()=>{window.__posts=[];window.webkit={messageHandlers:{cockpit:{postMessage(raw){window.__posts.push(JSON.parse(raw));}}}};});
  await page.clock.setFixedTime(new Date(NOW));
- await page.goto('/?pageId='+pageId);await page.waitForFunction(()=>!!window.modelPlanCockpit);
+ await page.goto('/?pageId='+pageId+(deck?'&skin=te&form=deck':''));await page.waitForFunction(()=>!!window.modelPlanCockpit);
  const send=commands(),receive=raw=>page.evaluate(raw=>window.modelPlanCockpit.receive(raw),raw);
  expect(await receive(send('load',{appearance:{...appearance,locale},shell,redBelow:25,...(hidden?{hiddenMembers:hidden}:{})}))).toBe(true);
- expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
+ expect(await receive(send('visibility',{visible,occluded:false,key:visible}))).toBe(true);
  if(plugins)expect(await receive(send('plugins',{plugins}))).toBe(true);
  if(news)expect(await receive(send('news',{items:news}))).toBe(true);
  if(prior)expect(await receive(send('display',{data:prior}))).toBe(true);
@@ -192,4 +192,85 @@ test('D466 a refresh never looks: news delivered to an open cockpit waits for th
  expect(await looks()).toBe(0);
  await page.locator('[data-role=alert-control]').click();
  await expect.poll(looks).toBe(1);
+});
+
+test.describe('TE Deck',()=>{
+ const alert=page=>page.locator('[data-role=te-alert]');
+ const line=page=>page.locator('[data-role=te-reminder-list] li[data-level=blue]');
+ const announcement=()=>banked('announced','direct_reset');
+ const deadline=page=>page.evaluate(()=>window.__posts.filter(m=>m.type==='nextDeadline').at(-1)?.deadlineUnixMs);
+ const tick=async(page,bridge,at)=>{
+  await page.clock.setFixedTime(new Date(at));
+  expect(await bridge.receive(bridge.send('tick',{nowUnixMs:String(at),reason:'deadline'}))).toBe(true);
+ };
+
+ test('D466 the TE alert line goes 30 min after the look and the page asked for that tick',async({page})=>{
+  const bridge=await open(page,announcement(),'en',{deck:true});
+  const at=NOW+7*MIN;
+  await page.clock.setFixedTime(new Date(at));
+  await alert(page).click();
+  await expect(line(page)).toBeVisible();
+  expect(await deadline(page)).toBe(String(at+30*MIN));
+  await tick(page,bridge,at+30*MIN-1);
+  await expect(line(page)).toBeVisible();
+  await tick(page,bridge,at+30*MIN);
+  await expect(line(page)).toHaveCount(0);
+ });
+
+ test('D466 a refresh never looks: news delivered to an open cockpit waits for the user',async({page})=>{
+  const data=announcement(),plain=structuredClone(data);
+  plain.details.resetEvents=[];
+  const bridge=await open(page,plain,'en',{deck:true,news:[]});
+  expect(await bridge.receive(bridge.send('display',{data}))).toBe(true);
+  expect(await looks(page)).toEqual([]);
+  await alert(page).press('Enter');
+  await expect(line(page)).toBeVisible();
+  await tick(page,bridge,NOW+MIN);
+  expect(await looks(page)).toEqual([[{id:data.details.resetEvents[0].id,status:'announced'}]]);
+ });
+
+ test('D466 unseen news is capped at 24 h after its start even with the cockpit hidden',async({page})=>{
+  const data=announcement();
+  data.details.resetEvents[0].publishedAt=iso(NOW-24*H+MIN);
+  const {send,receive}=await open(page,data,'en',{deck:true,visible:false,news:[]});
+  await page.clock.setFixedTime(new Date(NOW+MIN));
+  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
+  await alert(page).click();
+  await expect(page.locator('[data-role=te-reminder-list]')).toBeVisible();
+  await expect(line(page)).toHaveCount(0);
+  expect(await looks(page)).toEqual([]);
+ });
+
+ test('D466 a hidden TE alert list reports its first look only on return',async({page})=>{
+  const data=announcement(),plain=structuredClone(data);
+  plain.details.resetEvents=[];
+  const {send,receive}=await open(page,plain,'en',{deck:true,news:[]});
+  await alert(page).click();
+  const visibility=occluded=>receive(send('visibility',{visible:true,occluded,key:!occluded}));
+  expect(await visibility(true)).toBe(true);
+  expect(await receive(send('display',{data}))).toBe(true);
+  expect(await looks(page)).toEqual([]);
+  const back=NOW+10*MIN;
+  await page.clock.setFixedTime(new Date(back));
+  expect(await visibility(false)).toBe(true);
+  await expect(line(page)).toBeVisible();
+  expect(await looks(page)).toEqual([[{id:data.details.resetEvents[0].id,status:'announced'}]]);
+  expect(await deadline(page)).toBe(String(back+30*MIN));
+ });
+
+ test('D466 three present hours end unseen TE news across an occlusion, even without key focus',async({page})=>{
+  const bridge=await open(page,announcement(),'en',{deck:true});
+  const visibility=async(occluded,key)=>expect(await bridge.receive(bridge.send('visibility',{visible:true,occluded,key}))).toBe(true);
+  for(let t=NOW+15*MIN;t<=NOW+2*H;t+=15*MIN)await tick(page,bridge,t);
+  await visibility(true,false);
+  const back=NOW+2*H+10*MIN;
+  await page.clock.setFixedTime(new Date(back));
+  await visibility(false,false);
+  expect(await deadline(page)).toBe(String(back+H));
+  for(let t=back+15*MIN;t<=back+H;t+=15*MIN)await tick(page,bridge,t);
+  await visibility(false,true);
+  await alert(page).click();
+  await expect(page.locator('[data-role=te-reminder-list]')).toBeVisible();
+  await expect(line(page)).toHaveCount(0);
+ });
 });
