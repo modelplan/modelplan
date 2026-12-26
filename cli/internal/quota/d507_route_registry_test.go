@@ -120,8 +120,6 @@ type registryJourneyCase struct {
 	NoAccount    bool
 	RefusedFirst bool
 	Omitted      map[string]string
-	// #3422: where the journey of an optional route is checked. A required one needs every surface and names none.
-	Surfaces []string
 }
 
 type registryRoute struct {
