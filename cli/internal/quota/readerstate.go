@@ -687,7 +687,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	s.PendingAttempts = append(s.PendingAttempts, readerProfileAttempt{ProfileKey: profileKey, At: now.UTC(), GenerationChanged: generationChanged})
 	if !IdentityOff() {
 		// Allocation belongs to an authorized collection, never a cache read.
-		assignSubscription(p.Cache, readerProfileBasis(provider), profileKey, now)
+		g.publishSubscription(p.Cache, readerProfileBasis(provider), profileKey, now)
 	}
 	if err := saveReaderState(p.Cache, s); err != nil {
 		return err
@@ -759,8 +759,8 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		e.Account.Subscription.Ref != "" && e.Account.Subscription.Ref == previous.Account.Subscription.Ref
 	if !out.Hidden && (sameClaudeSubscription || sameGrokSubscription) && e.Account != nil && previous.Account != nil && e.Status == "ok" && !out.Invalidate &&
 		!generationChanged && captureAllowed(p, provider, previous.Admission, false) {
-		old := displayReading{windows: previous.Account.Windows, lastGoodAt: previous.Account.ObservedAt}
-		attempt := displayAttempt{ok: true, windows: e.Account.Windows, observedAt: e.Account.ObservedAt}
+		old := displayReading{plan: previous.Metadata.Plan, windows: previous.Account.Windows, lastGoodAt: previous.Account.ObservedAt}
+		attempt := displayAttempt{plan: e.Metadata.Plan, ok: true, windows: e.Account.Windows, observedAt: e.Account.ObservedAt}
 		reading := decideDisplay(old, attempt, now, displayBoundary{})
 		e.Account.Windows = reading.windows
 		if !reading.lastGoodAt.IsZero() {
@@ -1012,7 +1012,7 @@ func AppendManagedRows(in *rows.Input, p Paths) {
 			in.Sources = append(in.Sources, rows.SourceState{ToolID: provider, Source: "native:" + provider, Status: "unavailable", ErrorCode: "other"})
 			s = &readerState{}
 		}
-		s.Entries = visibleReaderEntries(p, provider, s.Entries)
+		s.Entries = visibleReaderEntries(p, provider, s)
 		// The row's cooldown gates the refresh the user asks for, which the rhythm does not hold.
 		held, ok := s.manualRetryAt(p.Cache, provider)
 		if !ok {
@@ -1239,7 +1239,8 @@ func managedReadingRetained(e readerEntry) bool {
 // Match the current profiles before choosing the newest reading for a subscription.
 // Check a changed file under live consent. Cache-only callers have no profile
 // admission, and a missing store alone is not evidence of a replacement login.
-func visibleReaderEntries(p Paths, provider string, entries []readerEntry) []readerEntry {
+func visibleReaderEntries(p Paths, provider string, state *readerState) []readerEntry {
+	entries := state.Entries
 	if p.ReaderAccess == nil || len(entries) == 0 {
 		return entries
 	}
@@ -1264,6 +1265,12 @@ func visibleReaderEntries(p Paths, provider string, entries []readerEntry) []rea
 	for _, e := range entries {
 		profile, ok := active[e.ProfileKey]
 		if !ok {
+			// A legacy cache without a grant or profile binding can still report
+			// the provider's status, but cannot attribute its figures to a login.
+			if len(active) == 0 && state.GrantKey == "" && e.LoginStamp == "" && e.Metadata.CredentialKey == "" {
+				visible = append(visible, readerEntry{Status: e.Status, ErrorCode: e.ErrorCode})
+				continue
+			}
 			// A provider-level failure can predate profile selection.
 			if len(g.Profiles) == 0 && e.Account == nil {
 				visible = append(visible, e)
@@ -1319,8 +1326,15 @@ func sameSavedLogin(cache, provider string, profile ReaderProfile, grant ReaderG
 		b, status := readBounded(claudeLoginFiles(profile)[0], 64<<10)
 		defer clear(b)
 		var login claudeCredential
-		return status == "" && json.Unmarshal(b, &login) == nil && login.OAuth != nil &&
-			match("claude:credential", login.OAuth.AccessToken)
+		if status != "" || json.Unmarshal(b, &login) != nil || login.OAuth == nil {
+			return false
+		}
+		// The expired file that led to Keychain fallback never supplied the
+		// reading's token. A new usable login must still prove its binding.
+		if meta.FromKeychain && login.OAuth.wellFormed() && login.OAuth.ExpiresAt <= e.Account.ObservedAt.UnixMilli() {
+			return true
+		}
+		return match("claude:credential", login.OAuth.AccessToken)
 	case toolid.Cursor:
 		ctx := readers.WithLiveAdmission(context.Background(), grant.StillValid)
 		session, err := readCursorSessionAt(ctx, cursorLoginFiles(profile)[0], e.Account.ObservedAt)
@@ -1375,7 +1389,7 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 	if len(s.Entries) == 0 {
 		return
 	}
-	entries := visibleReaderEntries(p, provider, s.Entries)
+	entries := visibleReaderEntries(p, provider, s)
 	newest := map[string]time.Time{}
 	for _, e := range entries {
 		if e.Account == nil || !captureAllowed(p, provider, e.Admission, false) {

@@ -63,7 +63,8 @@ export async function compileResult(gh, repo, sha, pr, { retryFailure = false, i
         proof = await gh.get(`${path}/attempts/${attempt}`).catch(missingRun);
       }
       if (!compileRunProblem(proof, repo, sha, pr)) {
-        result = status;
+        // Keep the verified source even if the gate's head run list was cut short.
+        result = isMacPrRun(run) ? { ...status, macPr: true } : status;
         break;
       }
     }

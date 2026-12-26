@@ -544,7 +544,12 @@ func RefreshCodexBar(ctx context.Context, p Paths, bin string, now time.Time) er
 			}
 		}
 		if e.identity != "" && !IdentityOff() {
-			e.SubscriptionRef = assignSubscription(p.Cache, "codexbar:"+prov, e.identity, now)
+			if err := consent.Publish(state.Fence(), func() error {
+				e.SubscriptionRef = assignSubscription(p.Cache, "codexbar:"+prov, e.identity, now)
+				return nil
+			}); err != nil {
+				return err
+			}
 		}
 		if e.Status == "ok" && len(e.Windows) != 0 {
 			e.Admission = state.CaptureStamp(state.ScopeFor(prov, consent.Bridge))

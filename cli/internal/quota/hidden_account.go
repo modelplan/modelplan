@@ -123,15 +123,22 @@ func hiddenNative(ctx context.Context, p Paths, x Selection, fence consent.Fence
 		return e, "", false, nil
 	}
 	e = codexbarEntry{Status: "ok", Withheld: true}
+	if zcodeLoginRoute(p, x.Provider) {
+		return e, "", false, nil
+	}
+	if IdentityOff() {
+		return e, "", h.unverified(x.Provider), nil
+	}
 	key := ""
 	manual, pasted, err := p.pastedKey(x.Provider)
 	g, granted := p.ReaderAccessGrant(x.Provider)
 	switch {
 	case err != nil:
 		return e, "", false, nil // the read fails closed by itself
-	case zcodeLoginRoute(p, x.Provider):
-		return e, "", false, nil
 	case pasted:
+		if !nativePastedKeyAdmitted(p, x.Provider) {
+			return e, "", false, nil
+		}
 		key = manual.Key
 	case granted && g.ConfigSource != nil:
 		return e, "", false, nil
@@ -157,9 +164,6 @@ func hiddenNative(ctx context.Context, p Paths, x Selection, fence consent.Fence
 	}
 	if key == "" {
 		return e, "", false, storeKey // a key in the Keychain is checked once the app has handed it over (hiddenManualKey)
-	}
-	if IdentityOff() {
-		return e, scope, h.unverified(x.Provider), storeKey
 	}
 	e.SubscriptionRef, hidden = h.account(nativeKeyBasis(x, scope), key)
 	return e, scope, hidden, storeKey

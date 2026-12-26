@@ -552,3 +552,47 @@ func TestClaudeKeychainReadingSurvivesConfigRewrite(t *testing.T) {
 		})
 	}
 }
+
+func TestClaudeKeychainReadingSurvivesExpiredLoginRewrite(t *testing.T) {
+	expired := claudeTestNow.Add(-time.Minute)
+	f := newExpiredFileFixture(t, expired)
+	config := filepath.Join(filepath.Dir(f.root), ".claude.json")
+	f.grant(func(g *ReaderGrant) { g.Profiles[0].AccountFile = config })
+	writeConfig := func(value string) {
+		t.Helper()
+		if err := os.WriteFile(config, []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeConfig(`{"numStartups":1}`)
+	first := f.refresh(t, claudeTestNow)
+	if !first.Metadata.FromKeychain || usedPercent(first) != 70 {
+		t.Fatal("missing initial Keychain reading")
+	}
+	writeConfig(`{"numStartups":20}`)
+	writeClaudeCredential(t, f.root, expiredFileToken, expired)
+	file := filepath.Join(f.root, ".credentials.json")
+	later := claudeTestNow.Add(time.Minute)
+	if err := os.Chtimes(file, later, later); err != nil {
+		t.Fatal(err)
+	}
+	project := func() (rows.Input, Report) {
+		in := rows.Input{Now: later}
+		AppendManagedRows(&in, f.paths)
+		var report Report
+		applyManaged(&report, f.paths, "claude", later)
+		return in, report
+	}
+	in, report := project()
+	if len(in.Accounts) != 1 || len(report.Accounts) != 1 || !report.Accounts[0].ObservedAt.Equal(first.Account.ObservedAt) {
+		t.Error("rewriting the expired file discarded the Keychain reading")
+	}
+	writeClaudeCredential(t, f.root, "synthetic-replacement-login", later.Add(time.Hour))
+	in, report = project()
+	if len(in.Accounts) != 0 || len(report.Accounts) != 0 {
+		t.Error("a new usable file login kept the previous account")
+	}
+	if f.reads != 1 || len(f.sent) != 2 {
+		t.Fatal("projection repeated the Keychain or provider read")
+	}
+}
