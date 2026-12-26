@@ -42,7 +42,7 @@ final class DesignCapture3515: XCTestCase {
                                   value: "↺\(readings[1].count)")
         let window = DockQuotaWindowInput(id: "week", period: .week, label: "Week", remainingPercent: 34,
             resetsAt: now.addingTimeInterval(100 * 3600), durationSeconds: 604_800)
-        var input = DockInstrumentInput(id: event.rowID, name: "Codex", windows: [window])
+        var input = DockInstrumentInput(id: event.rowID, name: "Example", windows: [window])
         input.dataState = .fresh
         let row = DockContentRow(input: input, reason: "", nextStep: "", originalObservedAt: now,
                                  plan: "Pro", additionalRows: [notice, reserve])
