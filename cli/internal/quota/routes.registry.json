@@ -10,7 +10,15 @@
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
       },
       "journey": {
-        "reason": "Needs a synthetic selected provider_config.json and subscription response for the native first-run grant."
+        "cases": [
+          { "fixture": "zcode-provider-file-key", "remaining": { "session": 63, "weekly": 88 },
+            "omitted": { "keychain": "This route makes no Keychain request." },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remaining": { "session": 63, "weekly": 88 }, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remaining": { "session": 71, "weekly": 87 } },
+              { "answer": "other-sign-in", "state": "current-one", "remaining": { "session": 28, "weekly": 45 }, "newSignIn": true }
+            ] }
+        ]
       },
       "adapter": "zai",
       "reader": "zai",
@@ -1168,7 +1176,15 @@
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
       },
       "journey": {
-        "reason": "Needs an isolated environment key and a synthetic Z.ai response through the native key scope."
+        "cases": [
+          { "fixture": "zai-env-key", "remaining": { "session": 63, "weekly": 88 },
+            "omitted": { "keychain": "This route makes no Keychain request." },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remaining": { "session": 63, "weekly": 88 }, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remaining": { "session": 71, "weekly": 87 } },
+              { "answer": "other-sign-in", "state": "current-one", "remaining": { "session": 28, "weekly": 45 }, "newSignIn": true }
+            ] }
+        ]
       },
       "adapter": "zai",
       "reader": "zai",
@@ -1216,7 +1232,15 @@
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
       },
       "journey": {
-        "reason": "Needs a synthetic Claude settings key and a Z.ai response that proves attribution to the configured source."
+        "cases": [
+          { "fixture": "zai-claude-code-settings-key", "remaining": { "session": 63, "weekly": 88 },
+            "omitted": { "keychain": "This route makes no Keychain request." },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remaining": { "session": 63, "weekly": 88 }, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remaining": { "session": 71, "weekly": 87 } },
+              { "answer": "other-sign-in", "state": "current-one", "remaining": { "session": 28, "weekly": 45 }, "newSignIn": true }
+            ] }
+        ]
       },
       "adapter": "zai",
       "reader": "zai",
@@ -1260,7 +1284,15 @@
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
       },
       "journey": {
-        "reason": "Needs a native manual-key entry journey and a synthetic response from the selected region."
+        "cases": [
+          { "fixture": "zai-manual-key", "remaining": { "session": 63, "weekly": 88 },
+            "omitted": { "keychain": "This route makes no Keychain request." },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remaining": { "session": 63, "weekly": 88 }, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remaining": { "session": 71, "weekly": 87 } },
+              { "answer": "other-sign-in", "state": "current-one", "remaining": { "session": 28, "weekly": 45 }, "newSignIn": true }
+            ] }
+        ]
       },
       "adapter": "zai",
       "reader": "zai",
@@ -1410,7 +1442,15 @@
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
       },
       "journey": {
-        "reason": "Needs synthetic Google credentials and budget metadata through the separate native refresh opt-in."
+        "cases": [
+          { "fixture": "gemini-saved-login", "remainingPercent": 63,
+            "omitted": { "keychain": "This route makes no Keychain request." },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remainingPercent": 63, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 71 },
+              { "answer": "other-sign-in", "state": "current-one", "remainingPercent": 28, "newSignIn": true }
+            ] }
+        ]
       },
       "reader": "gemini",
       "scope": "gemini.account_usage.saved_login",
@@ -1455,7 +1495,15 @@
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
       },
       "journey": {
-        "reason": "Needs a synthetic saved session with included-wallet response through native consent."
+        "cases": [
+          { "fixture": "grok-saved-login", "remainingPercent": 63,
+            "omitted": { "keychain": "This route makes no Keychain request." },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remainingPercent": 63, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 71 },
+              { "answer": "other-sign-in", "state": "current-one", "remainingPercent": 28, "newSignIn": true }
+            ] }
+        ]
       },
       "reader": "grok",
       "scope": "grok.account_usage.saved_login",
@@ -1499,7 +1547,15 @@
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
       },
       "journey": {
-        "reason": "Needs a synthetic saved login and regional budget response through native consent."
+        "cases": [
+          { "fixture": "kimi-saved-login", "remainingPercent": 63,
+            "omitted": { "keychain": "This route makes no Keychain request." },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remainingPercent": 63, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 71 },
+              { "answer": "other-sign-in", "state": "current-one", "remainingPercent": 28, "newSignIn": true }
+            ] }
+        ]
       },
       "reader": "kimi",
       "scope": "kimi.account_usage.saved_login",
@@ -1544,7 +1600,15 @@
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
       },
       "journey": {
-        "reason": "Needs a native API-key opt-in and a synthetic regional quota response independent of the saved login."
+        "cases": [
+          { "fixture": "kimi-api-key", "remainingPercent": 63,
+            "omitted": { "keychain": "This route makes no Keychain request." },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remainingPercent": 63, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 71 },
+              { "answer": "other-sign-in", "state": "current-one", "remainingPercent": 28, "newSignIn": true }
+            ] }
+        ]
       },
       "reader": "kimi",
       "scope": "kimi.account_usage.api_key",
@@ -1588,7 +1652,15 @@
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
       },
       "journey": {
-        "reason": "Needs an isolated synthetic Cursor session and account usage response through native consent."
+        "cases": [
+          { "fixture": "cursor-saved-login", "remainingPercent": 63,
+            "omitted": { "keychain": "This route makes no Keychain request." },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remainingPercent": 63, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 71 },
+              { "answer": "other-sign-in", "state": "current-one", "remainingPercent": 28, "newSignIn": true }
+            ] }
+        ]
       },
       "reader": "cursor",
       "scope": "cursor.account_usage.saved_login",
@@ -1633,7 +1705,15 @@
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
       },
       "journey": {
-        "reason": "Needs a native key grant and a synthetic response that proves the selected region and account."
+        "cases": [
+          { "fixture": "minimax-api-key", "remainingPercent": 63,
+            "omitted": { "keychain": "This route makes no Keychain request." },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remainingPercent": 63, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 71 },
+              { "answer": "other-sign-in", "state": "current-one", "remainingPercent": 28, "newSignIn": true }
+            ] }
+        ]
       },
       "reader": "minimax",
       "scope": "minimax.account_usage.api_key",
@@ -1725,7 +1805,15 @@
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
       },
       "journey": {
-        "reason": "Needs a synthetic environment key and usage-limit response through the native API-key scope."
+        "cases": [
+          { "fixture": "opencodego-api-key", "remainingPercent": 63,
+            "omitted": { "keychain": "This route makes no Keychain request." },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remainingPercent": 63, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 71 },
+              { "answer": "other-sign-in", "state": "current-one", "remainingPercent": 28, "newSignIn": true }
+            ] }
+        ]
       },
       "reader": "opencodego",
       "scope": "opencodego.account_usage.api_key",
@@ -1770,7 +1858,15 @@
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
       },
       "journey": {
-        "reason": "Needs a synthetic OpenCode auth store and the separate native stored-key opt-in."
+        "cases": [
+          { "fixture": "opencodego-opencode-store", "remainingPercent": 63,
+            "omitted": { "keychain": "This route makes no Keychain request." },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remainingPercent": 63, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 71 },
+              { "answer": "other-sign-in", "state": "current-one", "remainingPercent": 28, "newSignIn": true }
+            ] }
+        ]
       },
       "reader": "opencodego",
       "scope": "opencodego.account_usage.opencode_store",
