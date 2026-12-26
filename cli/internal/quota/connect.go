@@ -772,6 +772,9 @@ func forgetScopedNative(cache, tool, scope string) error {
 	if len(kept) == len(entries) {
 		return nil
 	}
+	if tool == toolid.OpenCodeGo {
+		delete(doc, "openCodeKeyCheck")
+	}
 	doc["providers"], _ = json.Marshal(kept)
 	out, err := json.Marshal(doc)
 	if err != nil {
@@ -803,6 +806,9 @@ func filterCachedSourceWithWriter(path, name, tool string, history bool, legacy 
 	var doc map[string]json.RawMessage
 	if json.Unmarshal(b, &doc) != nil {
 		return errors.New("cached readings invalid")
+	}
+	if name == "native.json" && tool == toolid.OpenCodeGo {
+		delete(doc, "openCodeKeyCheck")
 	}
 	if name == "native.json" && tool == "zai" {
 		delete(doc, zaiMembershipKey)

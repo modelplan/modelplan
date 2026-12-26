@@ -4,12 +4,15 @@ package quota
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
 )
 
 func Test3427RemovedKeyBeforeDispatch(t *testing.T) {
@@ -170,18 +173,7 @@ func Test3427OpenCodePreviousKeyAfterRestart(t *testing.T) {
 	if !hasOpenCodeGoAccount(Read(p, now)) {
 		t.Fatal("initial account missing")
 	}
-	db, err := sql.Open("sqlite", filepath.Join(openCodeGoDataDir(), "opencode.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = db.Exec(`UPDATE credential SET value = ? WHERE integration_id = 'opencode-go'`, `{"type":"key","key":"`+fakeOtherKey+`"}`)
-	db.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if openCodeGoStoredKey() != fakeOtherKey {
-		t.Fatal("store did not switch accounts")
-	}
+	replaceOpenCodeStoreKey(t)
 	p = Paths{Cache: p.Cache, ConnectionsFile: p.ConnectionsFile, CLIVersion: p.CLIVersion}
 	if hasOpenCodeGoAccount(ReadPermitted(p, now.Add(time.Minute))) {
 		t.Fatal("showed the previous account after a store key change")
@@ -252,5 +244,93 @@ func Test3433OpenCodeShownWithIdentityOff(t *testing.T) {
 			}
 			t.Fatal("missing unreferenced reading")
 		})
+	}
+}
+
+func replaceOpenCodeStoreKey(t *testing.T) {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(openCodeGoDataDir(), "opencode.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`UPDATE credential SET value = ? WHERE integration_id = 'opencode-go'`, `{"type":"key","key":"`+fakeOtherKey+`"}`)
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if openCodeGoStoredKey() != fakeOtherKey {
+		t.Fatal("store did not switch accounts")
+	}
+}
+
+func Test3597OpenCodeKeyChangedWithIdentityOff(t *testing.T) {
+	for _, route := range []string{openCodeGoFromEnv, openCodeGoFromStore} {
+		t.Run(route, func(t *testing.T) {
+			p, ks := openCodeChangeFixture(t, route)
+			t.Setenv("MODELPLAN_IDENTITY", "off")
+			now := time.Now()
+			if err := RefreshNative(context.Background(), p, now); err != nil {
+				t.Fatal(err)
+			}
+			p = Paths{Cache: p.Cache, ConnectionsFile: p.ConnectionsFile, CLIVersion: p.CLIVersion}
+			if !hasOpenCodeGoAccount(ReadPermitted(p, now.Add(time.Minute))) {
+				t.Fatal("missing reading for the original key after restart")
+			}
+			if route == openCodeGoFromEnv {
+				t.Setenv("OPENCODE_API_KEY", fakeOtherKey)
+			} else {
+				replaceOpenCodeStoreKey(t)
+			}
+			report := ReadPermitted(p, now.Add(2*time.Minute))
+			if hasOpenCodeGoAccount(report) {
+				t.Error("showed the original key's reading after replacement")
+			}
+			for _, source := range report.Sources {
+				if source.Source == "native:opencodego" && source.Status == "ok" {
+					t.Error("reported the previous reading as current")
+				}
+			}
+			if err := RefreshNative(context.Background(), p, now.Add(time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			if got := ks.seen(); len(got) != 2 || got[1] != "Bearer "+fakeOtherKey {
+				t.Fatal("refresh did not use the replacement key")
+			}
+			if !hasOpenCodeGoAccount(ReadPermitted(p, now.Add(time.Hour))) {
+				t.Fatal("missing reading for the replacement key")
+			}
+			if route == openCodeGoFromStore {
+				if err := EraseScope(p, consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, true); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := ForgetTool(p, "opencodego"); err != nil {
+				t.Fatal(err)
+			}
+			if snapshot := loadNative(p.Cache); snapshot != nil && snapshot.OpenCodeKeyCheck != nil {
+				t.Fatal("key check survived erasure of the reading")
+			}
+		})
+	}
+}
+
+func Test3597OpenCodeUnverifiedReadingWithIdentityOff(t *testing.T) {
+	p, _ := openCodeChangeFixture(t, openCodeGoFromEnv)
+	t.Setenv("MODELPLAN_IDENTITY", "off")
+	now := time.Now()
+	if err := RefreshNative(context.Background(), p, now); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a cache written before identity-off readings carried a key check.
+	snapshot := loadNative(p.Cache)
+	snapshot.OpenCodeKeyCheck = nil
+	data, err := json.Marshal(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(nativePath(p.Cache), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if hasOpenCodeGoAccount(ReadPermitted(p, now.Add(time.Minute))) {
+		t.Fatal("showed an unverified reading")
 	}
 }

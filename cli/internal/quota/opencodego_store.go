@@ -279,9 +279,29 @@ func fetchOpenCodeGoFromStore(ctx context.Context, c *http.Client, fence consent
 	return e, key
 }
 
+// A fresh salt per reading lets us verify the request key after restart
+// without creating a subscription or a stable identifier across readings.
+type openCodeGoKeyCheck struct {
+	Salt   []byte `json:"salt"`
+	Digest string `json:"digest"`
+}
+
+func newOpenCodeGoKeyCheck(basis, key string) *openCodeGoKeyCheck {
+	salt := randomBytes(32)
+	if salt == nil {
+		return nil
+	}
+	return &openCodeGoKeyCheck{Salt: salt, Digest: keyedReaderHash(salt, basis, strings.TrimSpace(key))}
+}
+
+func (check *openCodeGoKeyCheck) matches(basis, key string) bool {
+	return check != nil && len(check.Salt) == 32 &&
+		check.Digest == keyedReaderHash(check.Salt, basis, strings.TrimSpace(key))
+}
+
 // Only the store route may open the store. Compare existing references without
 // allocating one, including when a reading survives a restart.
-func openCodeGoCacheMatches(p Paths, x Selection, e codexbarEntry) bool {
+func openCodeGoCacheMatches(p Paths, x Selection, e codexbarEntry, check *openCodeGoKeyCheck) bool {
 	var key, basis string
 	switch openCodeGoSource(p, x.KeyEnv) {
 	case openCodeGoFromManual:
@@ -304,7 +324,7 @@ func openCodeGoCacheMatches(p Paths, x Selection, e codexbarEntry) bool {
 		return false
 	}
 	if IdentityOff() {
-		return e.Status == "ok" && e.SubscriptionRef == "" && e.ManualKeyGeneration == 0
+		return e.Status == "ok" && e.SubscriptionRef == "" && e.ManualKeyGeneration == 0 && check.matches(basis, key)
 	}
 	return e.SubscriptionRef != "" && lookupSubscription(p.Cache, basis, key) == e.SubscriptionRef
 }
