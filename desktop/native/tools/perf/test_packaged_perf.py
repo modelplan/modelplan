@@ -57,6 +57,11 @@ class LogTests(unittest.TestCase):
         self.assertIsNone(perf.fresh_at(self.LINES[:2]))
         self.assertAlmostEqual(perf.fresh_at(self.LINES) % 60, 1.25, places=3)
 
+    def test_a_press_without_a_reading_says_what_followed(self):
+        self.assertEqual(perf.after_press(0, []), "0 readings asked after the press, row then: unchanged")
+        self.assertEqual(perf.after_press(1, self.LINES[:2]),
+                         "1 readings asked after the press, row then: state=failed cause=rpc_error")
+
     def test_log_reads_only_complete_new_lines(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)

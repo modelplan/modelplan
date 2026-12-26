@@ -8357,6 +8357,7 @@ public enum WireRefreshDisabledReason: Codable, Sendable, Equatable {
     case `offline`
     case `policyPending`
     case `withheld`
+    case `budgetUnknown`
     case unknown(String)
     public init(rawValue: String) {
         switch rawValue {
@@ -8365,6 +8366,7 @@ public enum WireRefreshDisabledReason: Codable, Sendable, Equatable {
         case "offline": self = .`offline`
         case "policy_pending": self = .`policyPending`
         case "withheld": self = .`withheld`
+        case "budget_unknown": self = .`budgetUnknown`
         default: self = .unknown(rawValue)
         }
     }
@@ -8375,6 +8377,7 @@ public enum WireRefreshDisabledReason: Codable, Sendable, Equatable {
         case .`offline`: return "offline"
         case .`policyPending`: return "policy_pending"
         case .`withheld`: return "withheld"
+        case .`budgetUnknown`: return "budget_unknown"
         case .unknown(let value): return value
         }
     }
