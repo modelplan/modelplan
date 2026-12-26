@@ -93,6 +93,9 @@ test("(a) wiring: only a scheduled run waits; a failed check runs the job; a rel
   assert.deepEqual(perf["train-idle"].permissions, { contents: "read", actions: "read" });
   assert.equal(perf["reader-perf-macos"].if, "${{ !cancelled() && (github.event_name != 'schedule' || needs.train-idle.outputs.busy != 'true') }}");
   assert.equal(perf["packaged-app"].if, perf["reader-perf-macos"].if, "the packaged job yields the hosted Macs too");
+  // #3163: one hosted Mac at a time, so a dispatch cannot take three of the five from the merge queue
+  assert.deepEqual([perf["packaged-app"].needs].flat(), ["train-idle", "reader-perf-macos"]);
+  assert.equal(perf["packaged-app"].strategy["max-parallel"], 1);
   const walk = doc("test-build-walkthrough.yml").jobs;
   for (const jobs of [perf, walk]) assert.deepEqual(silentlySkipped(jobs), []);
   assert.equal(walk.resolve.needs, undefined);

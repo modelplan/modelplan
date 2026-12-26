@@ -85,12 +85,15 @@ jobs:
   # enforced, until first numbers exist; the job fails when a value it should deliver could not be measured.
   packaged-app:
     name: packaged-app (${{ matrix.column }})
-    needs: train-idle
+    # One hosted Mac at a time for the whole measurement (#3163): on 2026-12-26 its three jobs held three of the five Macs
+    # for 40 minutes and the merge queue waited 36 minutes for one.
+    needs: [train-idle, reader-perf-macos]
     if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.train-idle.outputs.busy != 'true') }}
     runs-on: macos-15
     timeout-minutes: 170
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         column: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.before_sha != '' && '["after","before"]' || '["after"]') }}
     env:
