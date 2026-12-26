@@ -22,10 +22,10 @@ function win(kind, remainingPercent, reset, extra = {}) {
   return { id: kind, role, durationSeconds, limitKey, poolKey: 'main', label: { en, zh }, resetMode: 'fixed', remainingPercent,
     resetsAt: reset === null ? null : at(reset), current: true, observedAt: at(-60_000), validUntil: at(HOUR), ...extra };
 }
-function member(id, windows, runsOut = {}) {
+function member(id, windows, runsOut = {}, reading = {}) {
   const forecasts = Object.entries(runsOut).map(([windowId, ms]) => ({ windowId, basis: 'recent-rate', runsOutAt: at(ms) }));
   const account = { subscriptionRef: id, kind: 'subscription', valueState: 'current', observedAt: at(-60_000), freshUntil: at(HOUR),
-    plan: { id: 'pro', name: { en: 'Pro', zh: 'Pro' } }, windows };
+    plan: { id: 'pro', name: { en: 'Pro', zh: 'Pro' } }, windows, ...reading };
   const row = { id, state: 'fresh', consent: 'allowed', reason: { code: 'ok' }, name: { en: id, zh: id }, surfaces: ['dock'] };
   return { ...row, accounts: [{ ...account, quotaDisplay: quotaTimeline(row, account, forecasts, now) }] };
 }
@@ -227,5 +227,43 @@ test('the Deck shows the MCP calls left in both languages and keeps the percenta
     const old = render({});
     assert.match(old, /30<sup>%<\/sup>/);
     assert.doesNotMatch(old, /MCP:|MCP 剩/);
+  }
+});
+
+/** The Deck's window row of an MCP count with 30% and 3 calls left, as the page holds it. */
+function mcpRow(locale, { extra = {}, reading = {}, runsOut, ahead = 0 } = {}) {
+  // The five hours are tighter than the count, so an old count's window does not make the whole subscription old.
+  const windows = [win('session', 10, 3 * HOUR), win('mcp', 30, DAY, { mcpRemaining: 3, ...extra })];
+  const rows = rowsOf(member('zai', windows, runsOut, reading));
+  const c = { ...glance(rows, locale), glance: false, tapeOffset: ahead, tapeReadingAt: ahead ? now + ahead : null };
+  return windowRow(c, rows[0].windows[1], rows[0], now);
+}
+
+test('an old or kept MCP count is greyed like its percentage, a fresh one is not (#3028)', () => {
+  const earlier = at(-12 * 60_000);
+  for (const [locale, wording] of [['en', 'MCP: 3 left'], ['zh-CN', 'MCP 剩 3 次']]) {
+    assert.ok(mcpRow(locale).includes(`<b>${wording}</b>`), locale);
+    for (const [state, options] of Object.entries({
+      'only the MCP window is old': { extra: { observedAt: earlier, current: false } },
+      'the reading is old': { extra: { observedAt: earlier }, reading: { observedAt: earlier, freshUntil: at(-60_000) } },
+      'kept after a failed read': { reading: { valueState: 'retained', lastFailure: { code: 'network', at: at(-30_000) } } },
+    })) assert.ok(mcpRow(locale, options).includes(`<b><span class="te-muted">${wording}</span></b>`), `${locale}: ${state}`);
+    // The first case is the kept window beside fresh ones: it has the line that says nothing new was read.
+    assert.match(mcpRow(locale, { extra: { observedAt: earlier, current: false } }), /te-kept-line/);
+  }
+});
+
+test('a preview that projects another allowance leaves the MCP count out (#3028)', () => {
+  for (const [locale, wording] of [['en', 'MCP: 3 left'], ['zh-CN', 'MCP 剩 3 次']]) {
+    // Without a forecast the preview shows the observed 30%, so the count still belongs to it.
+    const same = mcpRow(locale, { ahead: 2 * HOUR });
+    assert.match(same, /30<sup>%<\/sup>/);
+    assert.ok(same.includes(wording), locale);
+    // Halfway to the run-out, at it and past it: 3 calls left would contradict each of these readings.
+    for (const ahead of [HOUR / 2, HOUR, 2 * HOUR]) {
+      const projected = mcpRow(locale, { runsOut: { mcp: HOUR }, ahead });
+      assert.doesNotMatch(projected, /30<sup>%<\/sup>/);
+      assert.ok(projected.includes('<b>MCP</b>'), `${locale} ${ahead}`);
+    }
   }
 });

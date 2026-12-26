@@ -27,13 +27,23 @@ function labelReset(c: TE, label: string, time: string, reset: string, depleted:
   return `<small class="te-label-reset" title="${html(full)}"><span class="te-label-name">${html(label)}</span><span class="te-label-time"> · ${html(time)}</span></small>`;
 }
 
-function windowLabel(c: TE, window: QuotaWindow, now: number): string {
+/** ZCode's MCP calls left (#3028), only while the reading beside them is the observed one: after the reset, or in a preview
+ *  that projects another allowance, the row keeps its plain name. */
+function callsLeft(c: TE, window: QuotaWindow, row: QuotaRow, now: number): string | undefined {
   const { limitKey, mcpRemaining } = window.wire;
-  if (limitKey === 'mcp' && mcpRemaining != null && window.remaining !== null &&
-      (!Number.isFinite(window.reset) || now + readingOffset(c, now) < window.reset)) {
-    return teMCPRemaining(c.appearance.locale, mcpRemaining);
-  }
-  return c.local(window.wire.label);
+  if (limitKey !== 'mcp' || mcpRemaining == null || window.remaining === null) return undefined;
+  const at = now + readingOffset(c, now);
+  if (window.reset <= at || projectedRemaining(window, row.stale || window.stale ? now : at, now) !== window.remaining) return undefined;
+  return teMCPRemaining(c.appearance.locale, mcpRemaining);
+}
+
+const windowLabel = (c: TE, window: QuotaWindow, row: QuotaRow, now: number): string =>
+  callsLeft(c, window, row, now) ?? c.local(window.wire.label);
+
+/** A row's name as HTML. The count is a number of the reading, so an old or kept one takes the percentage's grey. */
+function rowName(c: TE, window: QuotaWindow, row: QuotaRow, now: number): string {
+  const name = html(windowLabel(c, window, row, now));
+  return (row.stale || window.stale) && callsLeft(c, window, row, now) ? `<span class="te-muted">${name}</span>` : name;
 }
 
 export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now: number, showLabel: boolean | string, emphasized: boolean, compactWindow = '', narrow = false): string {
@@ -54,7 +64,7 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
   // A window that has reset by the preview's instant has no countdown, whatever time the plate shows.
   const left = window.reset - now - countdownOffset(c, now);
   const waiting = !failedDetail && !keptWindow && until > 0 && left > 0 ? c.since(left / 60_000) : '';
-  const label = typeof showLabel === 'string' ? showLabel : showLabel ? windowLabel(c, window, now) : '';
+  const label = typeof showLabel === 'string' ? showLabel : showLabel ? windowLabel(c, window, row, now) : '';
   // After the month's prefix the line runs on: no capital, and the short word for a time nobody knows.
   const monthPrefix = label === teLongColumn[c.appearance.locale].prefix;
   // The longer units do not fit after that prefix, nor in a billed line that shares its row with another reading.
@@ -138,7 +148,7 @@ export function windowRow(c: TE, window: QuotaWindow, row: QuotaRow, now: number
   const period = teWindowPeriod(c.appearance.locale, window.wire.durationSeconds, c.local(window.wire.label));
   const pace = windowNote(c, window, row, now);
   return `<div class="te-window-row" role="row"><span class="te-window-label" role="rowheader">
-      <b>${html(windowLabel(c, window, now))}</b>${period ? `<small>${html(period)}</small>` : ''}</span>
+      <b>${rowName(c, window, row, now)}</b>${period ? `<small>${html(period)}</small>` : ''}</span>
       <span role="cell">${value(c, window, row, now, false, true)}</span>
       <span class="te-muted" role="cell">${html(pace)}</span></div>`;
 }
@@ -367,11 +377,10 @@ function singleWindows(c: TE, row: QuotaRow, now: number, reserve: Reserve) {
     planWide(window) && window.wire.role === 'weekly' ? 1 : 2;
   const rows = [...row.windows].sort((a, b) => rank(a) - rank(b)).map(window => {
     const period = teWindowPeriod(c.appearance.locale, window.wire.durationSeconds, c.local(window.wire.label));
-    const label = windowLabel(c, window, now);
     // A run-out is a fact on the first line; what it assumes stands under it.
     const [note, basis = ''] = windowNote(c, window, row, now).split(/ ?[（(]/);
     return `<div class="te-home-window-row te-window-row" role="row"><span class="te-home-window-label" role="rowheader">
-      <b class="te-home-line-one">${html(label)}</b><small class="te-home-line-two" title="${html(period)}">${html(period)}</small>
+      <b class="te-home-line-one">${rowName(c, window, row, now)}</b><small class="te-home-line-two" title="${html(period)}">${html(period)}</small>
       </span><span role="cell">${value(c, window, row, now, false, window === tightest)}</span>
       <span class="te-home-window-note" role="cell"><small class="te-home-line-one${basis ? ' te-home-fact' : ''}">${html(note)}</small>${
         basis ? ` <small class="te-home-line-two">${html(basis.replace(/[）)]$/, ''))}</small>` : ''}</span></div>`;
