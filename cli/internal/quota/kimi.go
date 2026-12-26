@@ -253,9 +253,11 @@ func collectKimiLogin(ctx context.Context, c *http.Client, r readerContext) read
 	if credential.Access == "" || len(credential.Access) > 16<<10 || strings.ContainsAny(credential.Access, " \t\r\n") {
 		return fail("unavailable", "No supported Kimi Code saved login", "unsupported_login")
 	}
+	// CodexBar 0b23a3d6c KimiAPIError.isAuthenticationFailure: an expired
+	// credential needs a renewed sign-in, even when its format is supported.
 	expires := kimiNumber(credential.Expiry, false)
 	if expires == nil || *expires <= float64(r.Now.Add(time.Minute).Unix()) {
-		out := fail("expired", "Open Kimi Code to refresh")
+		out := fail("expired", "Open Kimi Code to refresh", "login_expired")
 		out.Entry.NextStep = out.Entry.Notice
 		return out
 	}
@@ -273,7 +275,7 @@ func collectKimiLogin(ctx context.Context, c *http.Client, r readerContext) read
 			return fail("unavailable", "Unsupported Kimi Code saved token", "unsupported_login")
 		}
 		if claims.Expiry > 0 && claims.Expiry <= r.Now.Add(time.Minute).Unix() {
-			return fail("expired", "Open Kimi Code to refresh")
+			return fail("expired", "Open Kimi Code to refresh", "login_expired")
 		}
 		if kimiLoginID.MatchString(claims.Subject) {
 			subject = claims.Subject
