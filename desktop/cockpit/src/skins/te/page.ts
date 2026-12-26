@@ -103,15 +103,22 @@ export const keptAfterFailure = (row: QuotaRow) => !row.failed && row.stale && l
 export const nothingReadable = (rows: readonly QuotaRow[]) =>
   rows.some(row => !row.consent) && rows.every(row => row.consent || row.failed || keptAfterFailure(row));
 
+/** Keep the time separate so the single Quota title can shorten only the words before it. */
+export function observation(c: TE, row: QuotaRow, now: number, narrow = false) {
+  if (!Number.isFinite(row.observed)) return { lead: row.failed ? c.text('cannotRead') : '', time: '' };
+  if (row.failed || keptAfterFailure(row)) {
+    if (!narrow) return { lead: c.text('failed'), time: readAt(c, row.observed, now) };
+    const lead = c.glance ? teGlanceWords[c.appearance.locale].failedRead : c.text('failedShort');
+    return { lead, time: daysBefore(row.observed, now) === 1 ? c.text('yesterdayShort') : readAt(c, row.observed, now) };
+  }
+  if (!row.stale) return { lead: '', time: '' };
+  const minutes = (now - row.observed) / 60_000;
+  return minutes < 60 ? { lead: '', time: c.since(minutes) + c.text('ago') } :
+    { lead: c.text('last'), time: readAt(c, row.observed, now) };
+}
+
 /** A row in an All list is narrow: a failed reading takes the short words there, so its time or day is not cut off. */
 export function observe(c: TE, row: QuotaRow, now: number, narrow = false): string {
-  if (!Number.isFinite(row.observed)) return row.failed ? c.text('cannotRead') : '';
-  if (row.failed || keptAfterFailure(row)) {
-    if (!narrow) return c.text('failed') + readAt(c, row.observed, now);
-    const lead = c.glance ? teGlanceWords[c.appearance.locale].failedRead : c.text('failedShort');
-    return lead + (daysBefore(row.observed, now) === 1 ? c.text('yesterdayShort') : readAt(c, row.observed, now));
-  }
-  if (!row.stale) return '';
-  const minutes = (now - row.observed) / 60_000;
-  return minutes < 60 ? c.since(minutes) + c.text('ago') : c.text('last') + readAt(c, row.observed, now);
+  const { lead, time } = observation(c, row, now, narrow);
+  return lead + time;
 }

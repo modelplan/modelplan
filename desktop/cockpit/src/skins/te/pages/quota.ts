@@ -10,7 +10,7 @@ import { compare } from '../overlays/comparison.js';
 import { consentLocationsHTML, consentPanel, laterConsent } from '../overlays/consent.js';
 import { hasConnected, hiddenState } from '../../../members.js';
 import { unread } from '../overlays/empty.js';
-import { bar, keptAfterFailure, nothingReadable, observe, percent, rowBrand } from '../page.js';
+import { bar, keptAfterFailure, nothingReadable, observation, observe, percent, rowBrand } from '../page.js';
 import type { TEPage } from '../page.js';
 import { columnRead, displayedWindow, isShort, lapsesAt, longColumn, monthlyQuota, headlineOf, PAGE_SIZE, planWide, quotaCells, stopsFirst } from '../quota.js';
 import { renderHomeUsage } from '../quota-home-usage.js';
@@ -469,22 +469,23 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
   return quotaRows(c, selected, visible, now, currentDay, countedAt).top;
 }
 
-function quotaPosition(c: TE, total: number, label: string, reading: boolean) {
+function quotaPosition(c: TE, total: number, lead: string, time: string, reading: boolean) {
+  const label = lead + time;
   const range = (first: number) => `${first}–${first + rowsInView - 1} / ${total}`;
   // Keep the plan and range together as one right-aligned title, outside the column headings.
-  const suffix = (first: number) => (label ? ' ' : '') + range(first);
+  const suffix = (first: number) => (label ? ' · ' : '') + range(first);
   // The screen restores scrollTop synchronously after replacing the title and list.
   queueMicrotask(() => {
     const list = c.top.querySelector<HTMLElement>('[data-role=quota-home-window-scroll]');
     const position = c.top.querySelector<HTMLElement>('[data-role=te-quota-position]');
     if (!list || !position || list.onscroll) return;
     const last = total - rowsInView + 1;
-    const widest = suffix(last);
-    const fitted = fitName(label, widest, text => {
+    const widest = (lead && time ? ' ' : '') + time + suffix(last);
+    const fitted = fitName(lead.trimEnd(), widest, text => {
       position.textContent = text;
       return position.scrollWidth <= position.clientWidth;
     });
-    const prefix = fitted.slice(0, -widest.length);
+    const prefix = fitted.slice(0, -suffix(last).length);
     const update = () => {
       const height = list.querySelector<HTMLElement>('[role=row]')?.offsetHeight;
       if (!height) return;
@@ -503,9 +504,12 @@ export function createQuotaPage(): TEPage {
     render(c, v) {
       const selected = !c.glance ? v.selected : undefined;
       const one = c.glance ? glanceSingle(v.rows) : selected;
-      const plan = one ? observe(c, one, v.now) || (one.account?.plan.name ? c.local(one.account.plan.name) : '') : '';
       const reading = !!(selected && c.readingIndicator);
-      const label = reading ? teEdgeWords[c.appearance.locale].busy : plan;
+      const status = one && !reading ? observation(c, one, v.now) : undefined;
+      const time = status?.time ?? '';
+      const lead = reading ? teEdgeWords[c.appearance.locale].busy :
+        status?.lead || (!time && one?.account?.plan.name ? c.local(one.account.plan.name) : '');
+      const label = lead + time;
       const counted = countedDay(v.model?.data.calculatedOn);
       const rows = () => quotaRows(c, v.selected, v.visible, v.now, sameLocalDay(new Date(v.now), new Date(counted)), counted);
       const detail = selected && c.screenPage === 0 ? rows() : undefined;
@@ -514,9 +518,9 @@ export function createQuotaPage(): TEPage {
         labels: c.glance ? v.rows.length > 0 && !one && !v.firstRun && !v.focusedTool ? glanceLabels(c, v.visible) : '' : v.rows.length > 0 && !v.selected && !v.firstRun && !v.focusedTool ?
           `<div class="te-column-labels te-quota-home-labels"><span></span><small>${columnRead(v.visible, 0, columnCells) ? c.text('fiveHours') : ''}</small><small>${teLongColumn[v.appearance.locale][longColumn(v.visible, columnCells)]}</small>
             <small data-role="quota-home-usage-header">${tePageNames[v.appearance.locale][1]} · ${teRangeNames[v.appearance.locale][c.tapeHome ?? v.range]}</small></div>` : '',
-        header: total > rowsInView ? () => quotaPosition(c, total, label, reading) :
+        header: total > rowsInView ? () => quotaPosition(c, total, lead, time, reading) :
           reading ? () => `<small class="te-home-plan" role="status">${html(label)}</small>` :
-          plan ? () => nameHTML(plan, 'small', 'te-home-plan') : undefined,
+          label ? () => nameHTML(label, 'small', 'te-home-plan') : undefined,
         get top() { return (detail ?? rows()).top; },
         get lower() { return conclusions(c, v.selected, [...v.visible], v.now, v.firstRun); },
       };

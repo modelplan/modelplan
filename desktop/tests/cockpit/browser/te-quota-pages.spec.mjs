@@ -197,7 +197,7 @@ test('#2712 single Quota shows the visible rows only when the list scrolls', asy
   account.plan.name.en = 'Extended subscription plan for a very long account name';
   await receive('display', { data });
   await expect(list.locator('[role=row]')).toHaveCount(5);
-  await expect(position).toHaveText(/^Extended .*…\s1–4 \/ 5$/);
+  await expect(position).toHaveText(/^Extended .*… · 1–4 \/ 5$/);
   await expect(position).toBeVisible();
   expect(await position.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   const [header, range] = await Promise.all([title.boundingBox(), position.boundingBox()]);
@@ -209,15 +209,66 @@ test('#2712 single Quota shows the visible rows only when the list scrolls', asy
     node.dispatchEvent(new Event('scroll'));
     delete node.scrollTop;
   });
-  await expect(position).toHaveText(/^Extended .*…\s1–4 \/ 5$/);
+  await expect(position).toHaveText(/^Extended .*… · 1–4 \/ 5$/);
   await list.evaluate(node => { node.scrollTop = node.scrollHeight; });
-  await expect(position).toHaveText(/^Extended .*…\s2–5 \/ 5$/);
+  await expect(position).toHaveText(/^Extended .*… · 2–5 \/ 5$/);
   account.plan.name.en = 'Short plan';
   await receive('display', { data });
-  await expect(position).toHaveText('Short plan 2–5 / 5');
+  await expect(position).toHaveText('Short plan · 2–5 / 5');
   await list.evaluate(node => { node.scrollTop = 0; });
-  await expect(position).toHaveText('Short plan 1–4 / 5');
+  await expect(position).toHaveText('Short plan · 1–4 / 5');
 });
+
+for (const [observedAt, time] of [['2026-11-04T09:20:00Z', '09:20'], ['2026-11-03T09:20:00Z', 'yesterday']]) {
+  test('#2712 a narrow Quota title keeps ' + time + ' whole for old and failed readings', async ({ page }) => {
+    const { data, receive } = await open(page, 'normal', 'day', 'en', data => {
+      const account = data.projection.rows[0].accounts[0];
+      account.observedAt = observedAt;
+      account.valueState = 'retained';
+      for (const window of account.windows) window.observedAt = observedAt;
+    });
+    // Leave room for the time, range and ellipsis using the browser's own title font.
+    await page.evaluate(time => {
+      const probe = document.createElement('small');
+      probe.className = 'te-home-plan';
+      probe.textContent = '… ' + time + ' · 1–4 / 5';
+      document.querySelector('.te-screen-title').append(probe);
+      const width = Math.ceil(probe.getBoundingClientRect().width);
+      probe.remove();
+      const sheet = document.styleSheets[0];
+      sheet.insertRule(`.te-screen-title .te-home-plan { max-width: ${width}px !important }`, sheet.cssRules.length);
+    }, time);
+    await page.keyboard.press('1');
+    const position = page.locator(role('te-quota-position'));
+    await expect(position).toHaveAttribute('title', 'Last ' + time);
+    await expect(position).toHaveText('… ' + time + ' · 1–4 / 5');
+    const row = data.projection.rows[0];
+    row.state = 'failed';
+    row.accounts[0].lastFailure = { code: 'network', at: NOW };
+    await receive('display', { data });
+    await expect(position).toHaveAttribute('title', "Can't read · last read " + time);
+    await expect(position).toHaveText('… ' + time + ' · 1–4 / 5');
+    expect(await position.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  });
+}
+
+for (const [locale, busy] of [['en', 'Reading quotas…'], ['zh-CN', '正在读取额度…']]) {
+  test('#2712 Quota separates the label from the six-row range in ' + locale, async ({ page }) => {
+    const { receive, data } = await open(page, 'normal', 'day', locale, data => {
+      const account = data.projection.rows[0].accounts[0];
+      account.plan.name = { en: 'Pro 200', zh: 'Pro 200' };
+      data.details.subscriptions.push({ subscriptionRef: account.subscriptionRef, credits: null, resetCounts: [], today: [],
+        resetCards: { state: 'complete', count: 1, truncated: false, sources: [],
+          items: [{ id: '1'.padStart(64, '0'), expiresAt: '2026-11-04T15:00:00Z' }] } });
+    });
+    await page.keyboard.press('1');
+    const position = page.locator(role('te-quota-position'));
+    await expect(position).toHaveText('Pro 200 · 1–4 / 6');
+    const scope = data.projection.rows[0].accounts[0].subscriptionRef;
+    await receive('shell', { ...shell, scope, scopeRevision: 1, refreshing: true });
+    await expect(position).toHaveText(busy + ' · 1–4 / 6');
+  });
+}
 
 // #3113: the picture of the plan's daily window kept in its column, with the model's daily window under Usage.
 test('#3113 Quota All keeps the daily plan window beside the model window under Usage', async ({ page }, testInfo) => {
