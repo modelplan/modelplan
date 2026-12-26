@@ -52,7 +52,8 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
   const label = typeof showLabel === 'string' ? showLabel : showLabel ? c.local(window.wire.label) : '';
   // After the month's prefix the line runs on: no capital, and the short word for a time nobody knows.
   const monthPrefix = label === teLongColumn[c.appearance.locale].prefix;
-  const sentence = !reset ? '' : overage ? teOverageReset(c.appearance.locale, reset, narrow) :
+  const sentence = overage && (reset || failedDetail) ? teOverageReset(c.appearance.locale, reset, narrow) :
+    !reset ? '' :
     teResetText(c.appearance.locale, reset, remaining === 0 && !showLabel);
   const description = monthPrefix ? sentence.replace(/^In /, 'in ') : sentence;
   const words = teQuotaWords[c.appearance.locale];
@@ -84,7 +85,8 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
       <span class="te-reading-clip">${readingButton}${compactWindow ? `<small class="te-window-name" title="${html(compactWindow)}">${html(compactWindow)}</small>` : ''}
       ${window.runOut && !c.tapeOffset ? '<i class="te-badge te-warning">!</i>' : ''}</span>
       ${bar(amount, 12, needle)}
-      ${failedDetail ? '' : keptWindow ? `<small class="te-kept-line"${forms(keptLine, ...narrow ? [readWords()] : [])}>${html(keptLine)}</small>` :
+      ${failedDetail ? (overage ? `<small class="te-overage-reset">${html(description)}</small>` : '') :
+        keptWindow ? `<small class="te-kept-line"${forms(keptLine, ...narrow ? [readWords()] : [])}>${html(keptLine)}</small>` :
         expiry < Infinity ? `<small>${label ? html(label) + ' · ' : ''}<span>${html(teExpiryText(c.appearance.locale, c.since((lapsesAt(window) - now - countdownOffset(c, now)) / 60_000)))}</span></small>` :
         unknownReset ? (label && !c.glance ? `<small class="te-label-reset" title="${html(joined(label, unknownWords))}"><span class="te-label-name">${html(label)}</span><span class="te-label-time"> · <span>${unknownWords}</span></span></small>` :
           `<small${forms(joined(label, unknownWords), joined(label, words.unknownAfterLabel), words.unknownAfterLabel)}>${label ? html(label) + ' · ' : ''}<span>${unknownWords}</span></small>`) :

@@ -3,6 +3,16 @@ import { expect, test } from '../../../cockpit/node_modules/@playwright/test/ind
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 import { openDeck, scene, SEEN_0920, sub, win } from '../quota-states-fixture.mjs';
 
+async function expectGrey(readings) {
+  for (const reading of await readings.all()) {
+    await expect(reading).toBeInViewport();
+    expect(await reading.evaluate(node => {
+      const muted = node.closest('.te-top').querySelector('.te-home-window-label small');
+      return getComputedStyle(node).color === getComputedStyle(muted).color;
+    })).toBe(true);
+  }
+}
+
 for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
   test('#2914 failed-reading-user-must-act in Deck, ' + locale + ', ' + theme, async ({ page }, testInfo) => {
     const failed = sub('codex', { failure: 'login_expired', observed: SEEN_0920,
@@ -24,18 +34,32 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
     await expect(cause).toContainText(locale === 'en' ? 'last ok 09:20' : '上次成功 09:20');
     const readings = top.locator(numbers);
     await expect(readings).toHaveText(['67%', '42%']);
-    for (const reading of await readings.all()) {
-      await expect(reading).toBeInViewport();
-      expect(await reading.evaluate(node => {
-        const muted = node.closest('.te-top').querySelector('.te-home-window-label small');
-        return getComputedStyle(node).color === getComputedStyle(muted).color;
-      })).toBe(true);
-    }
+    await expectGrey(readings);
     await page.evaluate(() => document.fonts.ready);
     await deck.screenshot({ path: testInfo.outputPath(`failed-${finish}-${locale}.png`) });
     await expect(deck.locator('[data-role=quota-tape], .te-warning, .te-bar .needle')).toHaveCount(0);
     await expect(top.locator('.te-home-window-row .te-value small')).toHaveCount(0);
   });
+}
+
+for (const locale of ['en', 'zh-CN']) for (const showUsed of [false, true]) {
+  for (const failure of ['login_expired', 'network']) {
+    test(`#2914 failed overage, ${failure}, ${locale}, ${showUsed ? 'used' : 'remaining'}`, async ({ page }) => {
+      const failed = sub('codex', { failure, observed: SEEN_0920, windows: [win('five', { left: 0, full: true })] });
+      await openDeck(page, scene([failed], { scope: failed.id, showUsed }), locale, { expect });
+      const deck = page.locator('[data-role=te-deck]');
+      const value = deck.locator('.te-top[data-single=true] .te-home-window-row .te-value');
+      const number = value.locator('[data-role=reading-number]');
+      await expect(number).toHaveText(showUsed ? '100%' : '0%');
+      await expectGrey(number);
+      const note = value.locator('small');
+      await expect(note).toHaveText(locale === 'en' ? 'Overage' : '超额按量');
+      await expect(note).toBeInViewport();
+      await expect(deck.locator('[data-role=quota-tape], .te-warning, .te-bar .needle')).toHaveCount(0);
+      await expect(deck.locator('.te-lower h2')).toContainText(locale === 'en' ? 'last ok 09:20' : '上次成功 09:20');
+      await expect(deck.locator('.te-lower .te-badge')).toHaveCount(failure === 'login_expired' ? 1 : 0);
+    });
+  }
 }
 
 const instant = '2026-11-04T12:30:00Z';
