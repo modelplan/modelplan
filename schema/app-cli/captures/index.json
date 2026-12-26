@@ -4343,6 +4343,14 @@
           "nullPolicy": "forbidden"
         },
         {
+          "field": "glanceOpened",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "at",
           "omission": true,
           "null": false,

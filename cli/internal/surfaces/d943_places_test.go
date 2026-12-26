@@ -25,7 +25,7 @@ const (
 	placeNone     = "none"
 	placeNumber   = "number"        // the last valid reading with its "old" mark
 	placeQuestion = "question"      // "?"
-	placeAsking   = "number_asking" // that number, and the subscription's own page says "?" with the cause
+	placeAsking   = "number_asking" // that number with "?" and the cause
 	placeWaiting  = "waiting"       // the first run's sign-in that waits for permission, on the Glance alone
 )
 
@@ -101,7 +101,7 @@ func placeProjection(tool string, c placeInput) rows.Projection {
 	return rows.Build(input)
 }
 
-func placeOf(t *testing.T, where string, list []wire.SurfaceRow, tool string) string {
+func placeOf(t *testing.T, where, form string, list []wire.SurfaceRow, tool string, c placeInput) string {
 	t.Helper()
 	found := ""
 	for i, row := range list {
@@ -121,6 +121,9 @@ func placeOf(t *testing.T, where string, list []wire.SurfaceRow, tool string) st
 		switch {
 		case row.Mark == wire.SurfaceMarkQuestion && strings.HasSuffix(row.Value.EN, "40") && row.Emphasis == wire.SurfaceEmphasisNone:
 			found = placeAsking
+			if cause := askingCause(tool, rows.Code(c.code)); form == "Glance" && row.Plan != cause {
+				t.Errorf("%s: plan %+v, want the cause %+v", where, row.Plan, cause)
+			}
 		case row.Mark == wire.SurfaceMarkQuestion:
 			found = placeQuestion
 		case strings.HasSuffix(row.Value.EN, "40") && row.Emphasis == wire.SurfaceEmphasisNone, prepaid(tool) && strings.Contains(row.Value.EN, "40"):
@@ -130,6 +133,14 @@ func placeOf(t *testing.T, where string, list []wire.SurfaceRow, tool string) st
 		}
 	}
 	return cmp.Or(found, placeNone)
+}
+
+// askingCause is the cause that a kept reading behind "?" names: the engine's words for the tool (#3313).
+func askingCause(tool string, code rows.Code) rows.Text {
+	if tool == "zai" && code == rows.CodeHTTP401 {
+		return text("GLM 密钥被拒绝", "GLM key rejected")
+	}
+	return rows.Describe(code).Text
 }
 
 // D943 (#2990): every tool of the catalogue against every class of cause, on the Glance and the widget. The engine's rows of
@@ -162,7 +173,7 @@ func TestD943EveryToolFollowsTheClassOfItsCause(t *testing.T) {
 						want = placeWaiting
 					}
 					where := fmt.Sprintf("%s, %s, beside another %t, %s", tool, c.name, beside, form)
-					if got := placeOf(t, where, list, tool); got != want {
+					if got := placeOf(t, where, form, list, tool, c); got != want {
 						t.Errorf("%s: %s, want %s", where, got, want)
 					}
 				}

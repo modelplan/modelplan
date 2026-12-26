@@ -119,15 +119,84 @@ func TestEveryGlanceRowHasATooltip(t *testing.T) {
 	if got, want := failed(read0920), text("连不上服务 · 上次成功 09:20", "Can't reach the service · last ok 09:20"); got != want {
 		t.Errorf("today: %+v, want %+v", got, want)
 	}
-	// From five rows a row has no place for the cause beside its kept numbers, so the tooltip is where it is said.
+	// From five rows the mark and time sit beside the name, with the cause in the tooltip.
 	expired := lasting("codex")
 	expired.failed, expired.age = string(rows.CodeLoginExpired), read0920
 	row := drawnRow(t, at(project(sixWith(expired)...), now).Glance, "codex")
+	if row.Mark != wire.SurfaceMarkQuestion || row.Plan != tableFacts(t, "kept-dense-old", "")[0] {
+		t.Errorf("a dense row needs the question mark and read time: %s %+v", row.Mark, row.Plan)
+	}
 	if want := text("登录过期 · 上次成功 09:20", "Sign-in expired · last ok 09:20"); row.Short == nil || row.Tooltip == nil || *row.Tooltip != want {
 		t.Errorf("a dense row with its kept numbers: %+v, want the tooltip %+v", row, want)
 	}
 	if got, want := failed(11*hour), text("连不上服务 · 上次成功 12/14 23:30", "Can't reach the service · last ok 12/14 23:30"); got != want {
 		t.Errorf("another day: %+v, want %+v", got, want)
+	}
+}
+
+// #3320: behind a dense name there is no room for another day's clock time, so the tag says the date alone. The tooltip
+// keeps the full time.
+func TestADenseRowWritesAnEarlierDayAsItsDate(t *testing.T) {
+	s := sceneNamed(t, "dense_earlier_day")
+	if n := len(s.Surfaces.Glance.Rows); n != 7 {
+		t.Fatalf("%d rows, want 7", n)
+	}
+	for tool, want := range map[string][2]rows.Text{
+		"claude": {text("旧 12/14", "old 12/14"), text("登录过期 · 上次成功 12/14 23:30", "Sign-in expired · last ok 12/14 23:30")},
+		"cursor": {text("旧 12/5", "old 12/5"), text("登录过期 · 上次成功 12/5 10:30", "Sign-in expired · last ok 12/5 10:30")},
+	} {
+		row := drawnRow(t, s.Surfaces.Glance, tool)
+		if row.Mark != wire.SurfaceMarkQuestion || row.Short == nil && row.Long == nil {
+			t.Errorf("%s: no kept numbers behind a question mark: %+v", tool, row)
+		}
+		if row.Plan != want[0] || row.Tooltip == nil || *row.Tooltip != want[1] {
+			t.Errorf("%s: tag %+v, tooltip %+v, want %+v", tool, row.Plan, row.Tooltip, want)
+		}
+	}
+	// A reading that is only old, with nothing for the user to do, is written the same way.
+	old := lasting("codex")
+	old.age = 11 * hour
+	row := drawnRow(t, at(project(sixWith(old)...), now).Glance, "codex")
+	if row.Mark != wire.SurfaceMarkNone || row.Plan != text("旧 12/14", "old 12/14") {
+		t.Errorf("old, nothing to do: %s %+v", row.Mark, row.Plan)
+	}
+	if want := text("Codex · 上次成功 12/14 23:30", "Codex · last ok 12/14 23:30"); row.Tooltip == nil || *row.Tooltip != want {
+		t.Errorf("old, nothing to do: tooltip %+v, want %+v", row.Tooltip, want)
+	}
+}
+
+// #3320: the kept row of the longest cause, as the engine delivers it.
+func TestAKeptRowCarriesTheKeychainCause(t *testing.T) {
+	row := drawnRow(t, sceneNamed(t, "kept_keychain").Surfaces.Glance, "codex")
+	if row.Mark != wire.SurfaceMarkQuestion || row.Plan != text("需要钥匙串访问权限", "Keychain access needed") || row.Short == nil || row.Long == nil {
+		t.Errorf("kept numbers behind the Keychain cause: %+v", row)
+	}
+}
+
+// #3320: under a long cause the native face drops the text of a 5-hour cell only where it is a bare countdown, which it
+// knows by "in …" with "…后". What else the cell of a kept row can say there has another form.
+func TestOnlyABareCountdownReadsAsOne(t *testing.T) {
+	for name, want := range map[string]struct {
+		detail, brief rows.Text
+		bare          bool
+	}{
+		"kept_keychain":            {text("3时后", "in 3h"), text("3时", "3h"), true},
+		"kept_keychain_used_up":    {text("2时后恢复", "back in 2h"), text("2时", "2h"), false},
+		"kept_keychain_overage":    {text("超额 · 2时后", "Overage · 2h"), text("超额 2时", "Overage 2h"), false},
+		"kept_keychain_day_window": {text("24时 · 5时后", "24h · in 5h"), text("24时 5时", "24h 5h"), false},
+	} {
+		row := drawnRow(t, sceneNamed(t, name).Surfaces.Glance, "codex")
+		if row.Mark != wire.SurfaceMarkQuestion || row.Plan != text("需要钥匙串访问权限", "Keychain access needed") || row.Short == nil {
+			t.Errorf("%s: no kept row behind the Keychain cause: %+v", name, row)
+			continue
+		}
+		got := row.Short
+		if got.Detail != want.detail || got.DetailShort != want.brief {
+			t.Errorf("%s: the 5-hour cell says %+v / %+v, want %+v / %+v", name, got.Detail, got.DetailShort, want.detail, want.brief)
+		}
+		if bare := strings.HasPrefix(got.Detail.EN, "in ") && strings.HasSuffix(got.Detail.ZH, "后"); bare != want.bare {
+			t.Errorf("%s: %+v reads as a bare countdown: %t", name, got.Detail, bare)
+		}
 	}
 }
 

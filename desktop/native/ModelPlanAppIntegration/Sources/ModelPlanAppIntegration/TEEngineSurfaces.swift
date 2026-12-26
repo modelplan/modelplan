@@ -36,6 +36,8 @@ import ModelPlanWire
     private var preferences: SettingsPreferences?
     private var widgetWanted = false
     private var glanceWanted = false
+    /// Keep the opening through a superseded request until the current query answers or Glance closes.
+    private var glanceOpening = false
     private var slots = TEEngineSurfaces.minimumSlots
     private var suspended = false
     private var closed = false
@@ -117,6 +119,7 @@ import ModelPlanWire
     /// `visible` is the usable area of the display the Glance opens on; nil once it is closed.
     func setGlance(on visible: CGRect?) {
         demand {
+            if visible == nil || !glanceWanted { glanceOpening = visible != nil }
             glanceWanted = visible != nil
             if let visible { slots = Self.glanceSlots(usableHeight: visible.height) }
         }
@@ -134,9 +137,9 @@ import ModelPlanWire
     private var wanted: Bool { widgetWanted || glanceWanted }
 
     private func demand(_ change: () -> Void) {
-        let before = (wanted, slots)
+        let before = (wanted, slots, glanceOpening)
         change()
-        guard before != (wanted, slots) else { return }
+        guard before != (wanted, slots, glanceOpening) else { return }
         if !wanted { forget() }
         ask()
         if !wanted { onChange?() }
@@ -252,11 +255,12 @@ import ModelPlanWire
         // Consent can go between the decision to ask and this turn.
         guard token == generation, let delivery = liveDelivery, let preferences else { return }
         do {
-            let reply = try await send(try query(preferences))
+            let reply = try await send(try query(preferences, glanceOpened: glanceOpening ? true : nil))
             guard token == generation else { return }
             requestTask = nil
             // A clear is on its way; it asks again.
             guard reply.delivery == delivery, liveDelivery == delivery else { return }
+            glanceOpening = false
             let surfaces = reply.envelope.data
             accepted = Accepted(surfaces: surfaces, delivery: delivery, hidden: preferences.subscriptions.hiddenIDs)
             failed = false
@@ -317,14 +321,15 @@ import ModelPlanWire
         }
     }
 
-    private func query(_ preferences: SettingsPreferences, at: WireTimestamp? = nil) throws -> WireSurfacesQueryParams {
+    private func query(_ preferences: SettingsPreferences, glanceOpened: Bool? = nil,
+                       at: WireTimestamp? = nil) throws -> WireSurfacesQueryParams {
         let aliases = try preferences.subscriptionSettings.sorted { $0.key < $1.key }
             .filter { !$0.value.alias.isEmpty }
             .map { try WireSurfaceAlias(memberId: $0.key, alias: $0.value.alias) }
         return try WireSurfacesQueryParams(order: preferences.subscriptions.order,
             hidden: preferences.subscriptions.hiddenIDs.sorted(), seen: seen(), aliases: aliases,
             basis: WireSurfaceBasis(rawValue: preferences.percentageMode.rawValue),
-            timeZone: TimeZone.current.identifier, glanceSlots: slots, at: at)
+            timeZone: TimeZone.current.identifier, glanceSlots: slots, glanceOpened: glanceOpened, at: at)
     }
 
     /// Asks again at the first instant the rows read differently from the clock alone. At least a second apart, so an

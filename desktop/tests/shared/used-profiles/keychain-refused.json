@@ -110,6 +110,7 @@
    "want": {
     "shown": "yes",
     "mark": "question",
+    "plan": "Keychain access needed",
     "value": "60"
    }
   },
