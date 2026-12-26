@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/readers"
+	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
@@ -37,7 +38,44 @@ import (
 	"time"
 )
 
-var geminiReader = &nativeReader{Name: "Gemini CLI", Regions: []string{"oauth"}, Profiles: geminiProfiles, Managed: collectGemini, LoginFiles: geminiLoginFiles}
+type geminiAdapter struct{}
+
+func init() { registerReaderAdapter(geminiAdapter{}) }
+
+func (geminiAdapter) Vendor() string { return toolid.Gemini }
+
+func (geminiAdapter) Routes() []contract.Route {
+	return []contract.Route{{
+		Owner: toolid.Gemini, ID: "gemini.saved_login", Permission: consent.ScopeGeminiAccountUsageSavedLogin,
+		Priority: 1, BudgetGroup: "gemini.account_usage",
+	}}
+}
+
+func (geminiAdapter) Detect(context.Context) adapterTarget {
+	return adapterTarget{profiles: geminiProfiles()}
+}
+
+func (geminiAdapter) DiagnosticRoute() string { return "saved-login" }
+
+var geminiReader = &nativeReader{
+	Name: "Gemini CLI", Regions: []string{"oauth"},
+	Profiles: func() []ReaderProfile { return (geminiAdapter{}).Detect(context.Background()).profiles },
+	Managed:  collectGemini, LoginFiles: geminiLoginFiles,
+}
+
+func (geminiAdapter) Read() *nativeReader { return geminiReader }
+
+func (geminiAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+	var quota geminiQuota
+	if err := json.Unmarshal(raw, &quota); err != nil {
+		return codexbarEntry{Status: "error", ErrorCode: jsonErrorCode(err)}
+	}
+	windows, ok := parseGeminiQuota(quota, now)
+	if !ok {
+		return codexbarEntry{Status: "error", ErrorCode: "schema_changed"}
+	}
+	return codexbarEntry{Status: "ok", Windows: windows}
+}
 
 func geminiLoginFiles(profile ReaderProfile) []string {
 	return []string{filepath.Join(profile.Root, "oauth_creds.json")}

@@ -1833,7 +1833,7 @@ export const providerCatalogue = {
     {
       "id": "gemini.saved_login",
       "owner": "gemini",
-      "adapter": "",
+      "adapter": "gemini",
       "scope": "gemini.account_usage.saved_login",
       "configSource": ""
     },
