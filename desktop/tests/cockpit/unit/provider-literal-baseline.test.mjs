@@ -5,7 +5,8 @@ import {execFileSync} from 'node:child_process';
 import {mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
+import {git} from '../../../../scripts/merge-gates/git.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, '../../../..');
@@ -32,14 +33,13 @@ function scan(root, ids, revision) {
   const escaped = ids.map(id => id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
   const quoted = new RegExp(`["'](?:${escaped})["']`, 'gi');
   const goQuoted = new RegExp(`["'\`](?:${escaped})["'\`]`, 'gi');
-  const git = (...args) => execFileSync('git', args, {cwd: root, encoding: 'utf8', maxBuffer: 1 << 26});
   const list = revision ? ['ls-tree', '-r', '--name-only', revision] : ['ls-files'];
-  const paths = git(...list, '-z', '--', ...scopes.map(s => s.dir)).split('\0').filter(Boolean).sort();
+  const paths = git(root, [...list, '-z', '--', ...scopes.map(s => s.dir)]).split('\0').filter(Boolean).sort();
   const counts = {};
   for (const file of paths) {
     if (!scopes.some(s => file.startsWith(s.dir) && s.ext.test(file))) continue;
     if (excludedDir.test(file) || excludedFile.test(file)) continue;
-    const source = revision ? git('show', revision + ':' + file) : readFileSync(join(root, file), 'utf8');
+    const source = revision ? git(root, ['show', revision + ':' + file]) : readFileSync(join(root, file), 'utf8');
     if (file.endsWith('.go') && (/(^|\/)(testdata|readertest)\//.test(file) || /(_test|\.generated)\.go$/.test(file) || /^\/\/ Code generated .* DO NOT EDIT\.$/m.test(source))) continue;
     const count = (stripNonProviderKeys(source, file.endsWith('.go')).match(file.endsWith('.go') ? goQuoted : quoted) || []).length;
     if (count) counts[file] = count;
@@ -47,7 +47,13 @@ function scan(root, ids, revision) {
   return counts;
 }
 
-function check(root, ids, base) {
+function checkoutBase(root) {
+  // U11 checks out a single commit. Only the working tree can differ from HEAD there.
+  if (git(root, ['rev-parse', '--is-shallow-repository']).trim() === 'true') return 'HEAD';
+  return git(root, ['merge-base', 'origin/main', 'HEAD']).trim();
+}
+
+function check(root, ids, base = checkoutBase(root)) {
   const before = scan(root, ids, base);
   const after = scan(root, ids);
   const changes = new Map();
@@ -79,9 +85,7 @@ test('no new provider-id literals in cockpit, native and Go readers', () => {
   if (process.argv.includes('--check-inventory') || process.env.PROVIDER_LITERAL_CHECK_INVENTORY === '1') {
     assert.deepEqual(ids, JSON.parse(engineInventory()), 'Provider inventory is stale. Run this test with --generate-inventory.');
   }
-  // Preflight supplies the branch merge base. A PR merge checkout has that base as its first parent.
-  const base = process.env.PROVIDER_LITERAL_BASE || 'HEAD^1';
-  check(repo, ids, base);
+  check(repo, ids, process.env.PROVIDER_LITERAL_BASE || undefined);
 });
 
 function fixture(t) {
@@ -100,7 +104,7 @@ function fixture(t) {
     git('commit', '-q', '--allow-empty', '-m', 'fixture');
     return git('rev-parse', 'HEAD');
   };
-  return {write, commit, check: (base, ids = ['zai']) => check(root, ids, base), remove: file => git('rm', '-q', '--', file)};
+  return {root, git, write, commit, check: (base, ids = ['zai']) => check(root, ids, base), remove: file => git('rm', '-q', '--', file)};
 }
 
 for (const file of ['desktop/native/Sources/Example.swift', ...readerPackages.map(name => `cli/internal/${name}/example.go`)]) {
@@ -156,4 +160,30 @@ test('a deleted file offsets a new file only in the same folder', t => {
   const other = 'cli/internal/quota/sub/new.go';
   f.write(other, '"zai"');
   assert.throws(() => f.check(base), error => error.actual.includes(other + ': 0 -> 1 provider-id literal(s)'));
+});
+
+test('a depth-one checkout without a supplied base checks the working tree against HEAD', t => {
+  const f = fixture(t);
+  const file = 'desktop/cockpit/src/example.ts';
+  f.write(file, '"zai"');
+  const base = f.commit();
+  f.commit();
+  const shallow = join(f.root, 'shallow');
+  f.git('clone', '-q', '--depth=1', pathToFileURL(f.root).href, shallow);
+  check(shallow, ['zai']);
+  writeFileSync(join(shallow, file), '"zai" "zai"');
+  assert.throws(() => check(shallow, ['zai']), error => error.actual.includes(file + ': 1 -> 2 provider-id literal(s)'));
+  assert.throws(() => check(shallow, ['zai'], base), /git ls-tree/);
+});
+
+test('the standalone check reports growth from an earlier commit on the branch', t => {
+  const f = fixture(t);
+  const base = f.commit();
+  f.git('update-ref', 'refs/remotes/origin/main', base);
+  const file = 'desktop/cockpit/src/example.ts';
+  f.write(file, '"zai"');
+  f.commit();
+  f.write('unrelated.txt', 'unrelated');
+  f.commit();
+  assert.throws(() => f.check(), error => error.actual.includes(file + ': 0 -> 1 provider-id literal(s)'));
 });
