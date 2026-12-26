@@ -48,8 +48,8 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
   const label = typeof showLabel === 'string' ? showLabel : showLabel ? c.local(window.wire.label) : '';
   // After the month's prefix the line runs on: no capital, and the short word for a time nobody knows.
   const monthPrefix = label === teLongColumn[c.appearance.locale].prefix;
-  // The longer units do not fit after that prefix, nor in a billed line that shares its row with another reading.
-  const reset = c.glance || monthPrefix || narrow && window.full && remaining <= 0 ? waiting : teSpelledDuration(waiting);
+  // A window name shares the line with the countdown. Keep the short units there and in narrow billed lines.
+  const reset = c.glance || label || (narrow && window.full && remaining <= 0) ? waiting : teSpelledDuration(waiting);
   const seconds = window.wire.durationSeconds;
   const needle = reset && seconds ? Math.round(percent(until / (seconds * 10)) / 100 * 11) : undefined;
   // Design review #1716 r3 (AUD-07): at the limit but able to run over reads 0%, with "超额按量 · …后恢复" below.
@@ -97,7 +97,7 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
         // #2932: in the Glance the month's mark is never cut; a line without room for it drops "in" / "后".
         c.glance && monthPrefix && description && !overage ? `<small data-forms="${html(JSON.stringify([joined(label, description), joined(label, reset)]))}" title="${
           html(joined(label, teResetText(c.appearance.locale, reset, remaining === 0)))}">${html(joined(label, description))}</small>` :
-        label && description && !overage ? labelReset(c, label, description, reset, remaining === 0) :
+        label && description && !overage ? labelReset(c, label, description, monthPrefix ? reset : teSpelledDuration(reset), remaining === 0) :
         label || description ? `<small${overage ? ` class="te-overage-reset"${!narrow ? '' : ` data-forms="${html(JSON.stringify([joined(label, description), joined(label, payg), payg]))}" title="${html(teOverageReset(c.appearance.locale, reset))}"`}` : ''}>${html(joined(label, description))}</small>` : ''}</span>`;
 }
 
@@ -406,11 +406,18 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     const plan = row.account?.plan.name ? c.local(row.account.plan.name) : '';
     const reserve = c.model && row.account ? cardFacts(c.model.data, { key: row.id, row: row.row, account: row.account, unstable: false }, now) : null;
     const reserveText = c.glance ? teGlanceReserveText : teReserveText;
-    const status = !selected && expiredStatus(c, row, now) || observe(c, row, now, c.glance || !selected) || [plan, reserve?.count ? reserveText(c.appearance.locale, reserve.count) : ''].filter(Boolean).join(' · ');
+    const spare = reserve?.count ? reserveText(c.appearance.locale, reserve.count) : '';
+    const expired = !selected && expiredStatus(c, row, now);
+    const reading = expired || observe(c, row, now, c.glance);
+    const status = reading || [plan, spare].filter(Boolean).join(' · ');
     if (c.glance) return glanceRowHTML(c, row, status, now, cellLabel);
+    const failed = !expired && (row.failed || keptAfterFailure(row));
+    const compact = failed ? c.text('cannotRead') : !reading && plan && spare;
+    const statusHTML = !selected && compact ?
+      `<small class="te-name" title="${html(status)}" data-compact="${html(compact)}">${html(status)}</small>` : nameHTML(status, 'small');
     const summary = `<strong>${rowBrand(c, row)}<span>
         ${nameHTML(name, 'span', 'te-reading-name')}
-        ${nameHTML(status, 'small')}</span></strong>`;
+        ${statusHTML}</span></strong>`;
     const readingClass = 'te-reading' + (row.stale ? ' stale' : '');
     if (selected && lostReading(row)) return `<div class="te-reading" role="row">${summary}</div>`;
     if (selected && !row.consent) {

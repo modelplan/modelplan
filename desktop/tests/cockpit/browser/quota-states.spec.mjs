@@ -802,9 +802,9 @@ const EXAMPLES = [
   ['a reading 12 minutes old', 'en', () => scene([sub('codex', { observed: after(-12) })]), ['12m ago']],
   ['the same reading in Chinese', 'zh-CN', () => scene([sub('codex', { observed: after(-12) })]), ['12 分钟前']],
   ['a read that failed at 08:05', 'en', () => scene([sub('codex', { observed: '2026-12-23T08:05:00Z', failure: 'network' })]),
-    ["Can't read · 08:05", '75%']],
+    ["Can't read", '75%']],
   ['a read that last worked yesterday', 'zh-CN', () => scene([sub('codex', { observed: '2026-12-22T23:10:00Z', failure: 'network' })]),
-    ['读不到 · 昨天']],
+    ['读不到 · 上次成功 昨天']],
   ['a wallet holding 8 yuan', 'zh-CN', () => scene([sub('gemini', { api: true, windows: [], credits: { balance: 8, currency: 'CNY' } })]),
     ['¥8.00', '钱包余额', '按量付费']],
   ['an exhausted window that is billed, 30 minutes to go', 'zh-CN',
@@ -839,7 +839,11 @@ for (const locale of LOCALES) test(`rule: an old number has its date (${locale})
   const d = deck(page, locale);
   for (const [observed, date] of [[SEEN_0920, /09:20/], ['2026-12-22T23:10:00Z', /yesterday|yday|昨天/i], [SEEN_1218, /12\/18/]]) {
     await d.open(scene([sub('codex', { observed }), sub('claude', { observed, failure: 'network' })]));
-    for (const status of await d.texts(STATUS)) expect(status).toMatch(date);
+    for (const status of await page.locator(STATUS).all()) {
+      await expect(status).toHaveAttribute('title', date);
+      const text = await status.textContent();
+      if (text !== (locale === 'en' ? "Can't read" : '读不到')) expect(text).toMatch(date);
+    }
     await d.open(opened(sub('codex', { observed, failure: 'network' })));
     for (const line of await d.texts(`${LINE} small`)) expect(line).toMatch(date);
   }
@@ -985,8 +989,10 @@ for (const locale of LOCALES) test(`transition: a read fails and returns (${loca
     await d.open(make(sub('codex')));
     const before = await facts(page);
     await d.receive('display', { data: make(sub('codex', { failure: 'network' })).data });
-    await d.says('10:39');
+    const status = page.locator(`${STATUS}, .te-home-plan`);
+    await expect(status).toHaveAttribute('title', /10:39/);
     await d.receive('display', { data: make(sub('codex')).data });
+    await expect(status).not.toHaveAttribute('title', /10:39/);
     await expect.poll(() => facts(page)).toEqual(before);
     await d.count('.te-badge, .stale', 0);
   }
@@ -1017,10 +1023,11 @@ for (const locale of LOCALES) test(`transition: midnight (${locale})`, async ({ 
   const now = '2026-12-23T23:59:00Z', night = [win('five', { reset: '2026-12-24T01:00:00Z' }), win('week')];
   await d.open(scene([sub('codex', { observed: '2026-12-23T23:55:00Z', windows: night }),
     sub('claude', { observed: '2026-12-23T23:10:00Z', failure: 'network', windows: night })], { now }));
-  await d.says('23:10', STATUS);
+  const failed = page.locator(STATUS).last();
+  await expect(failed).toHaveAttribute('title', /23:10/);
   await moveTo(d, '2026-12-24T00:12:00Z');
   // The reading from before midnight is now yesterday's and says so.
-  await expect.poll(async () => (await d.texts(STATUS)).join(' ')).toMatch(/yesterday|yday|昨天/i);
+  await expect(failed).toHaveAttribute('title', /yesterday|昨天/i);
   expect((await d.texts(STATUS)).join(' ')).not.toContain('23:10');
   expect(await d.texts(VALUES)).toEqual(['75%', '75%', '75%', '75%']);
 });

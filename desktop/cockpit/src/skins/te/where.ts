@@ -224,7 +224,7 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
       .some(entry => entry.source === zcodeHistorySource && entry.pricedTokens + entry.unpricedTokens > 0)) {
       const unbound = usage?.sessions.filter(session =>
         session.source === zcodeHistorySource && session.subscriptionRef === null && session.tokens.total > 0).length ?? 0;
-      const countLabel = usage?.otherSessions.count ? words.unboundAtLeast :
+      const countLabel = usage?.otherSessions.count ? words.unboundAtLeast(unbound) :
         unbound === 1 ? words.unboundOne : words.unboundCount;
       sessionNotice = words.unboundZCode + (unbound ? ' · ' + countLabel.replace('{n}', String(unbound)) : '');
     } else if (!sessionNotice && usageModelRows(bindings, range).some(entry => {

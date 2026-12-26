@@ -193,6 +193,10 @@ export function refresh(c: TE, deliveredAt: number) {
     if (focusedTop) alike(focusedTop.key)[focusedTop.index]?.focus({ preventScroll: true });
   }
   if (repaintTop && c.glance) fitGlance(c);
+  if (repaintTop && !c.glance) {
+    fitQuotaStatus(c.top);
+    if (document.fonts.status === 'loading') void document.fonts.ready.then(() => fitQuotaStatus(c.top));
+  }
   if (!c.tapeOffset && (repaintTop || readingContextChanged)) animateReadings(c);
   const touringTape = c.root.dataset.tourStep === '4' && !c.glance ? c.model?.data : undefined;
   const shownLower = touringTape ? tapeHTML(touringTape, visible, selected, now, c.range, c.appearance.locale, c.local) : lowerHTML;
@@ -236,6 +240,14 @@ export function refresh(c: TE, deliveredAt: number) {
   c.tour.show(c.active && !!c.model && !c.alerts && !c.root.hasAttribute('data-keyboard-help-open'), c.appearance.teTour === true, c.appearance.locale);
   c.syncKnobHint?.();
   if (repaintTop) c.modelChartRepainted?.(focusedChartModel);
+}
+
+function fitQuotaStatus(top: HTMLElement) {
+  // Quota All keeps the spare count or the failure on the line and the full reading in its title.
+  for (const status of top.querySelectorAll<HTMLElement>('.te-reading strong small[data-compact]')) {
+    status.textContent = status.title;
+    if (status.scrollWidth > status.clientWidth) status.textContent = status.dataset.compact!;
+  }
 }
 
 export function fitQuotaConclusion(c: TE) {

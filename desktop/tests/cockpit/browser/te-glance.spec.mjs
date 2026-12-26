@@ -1243,9 +1243,9 @@ for (const locale of ['en', 'zh-CN']) {
       // The plan's own window takes the cell from a tighter daily one, which is named as left out (#2932).
       const pro = cell(page, /Pro(?! 200)/, 'short').and(page.locator('[data-reading$=":h"]'));
       await expect(pro).toContainText('90%');
-      await expect(pro).toHaveAttribute('title', zh ? '每日剩得更少，这里没显示' : 'Daily has less left, not shown here');
+      await expect(pro).toHaveAttribute('title', zh ? '每日会先到限，这里没显示' : 'Daily limits you first, not shown here');
       // The model's tighter week is left out, and the cell says so to the pointer and to a screen reader.
-      const week = cell(page, 'Max', 'long'), hidden = zh ? '专项型号剩得更少，这里没显示' : 'Extra model has less left, not shown here';
+      const week = cell(page, 'Max', 'long'), hidden = zh ? '专项型号会先到限，这里没显示' : 'Extra model limits you first, not shown here';
       await expect(week).toHaveAttribute('data-reading', /:w$/);
       await expect(week).toContainText('71%');
       await expect(week).toHaveAttribute('title', hidden);
@@ -1558,7 +1558,7 @@ for (const locale of ['en', 'zh-CN']) {
   test(`#2932: from five rows a tighter daily window that the 5-hour one stands before is named (${locale})`, async ({ page }) => {
     const { receive } = await open(page, 'day', locale);
     await page.evaluate(() => document.fonts.ready);
-    const left = window => zh ? `${window}剩得更少，这里没显示` : `${window} has less left, not shown here`;
+    const left = window => zh ? `${window}会先到限，这里没显示` : `${window} limits you first, not shown here`;
     const daily = left(zh ? '每日' : 'Daily'), model = left(zh ? '专项型号' : 'Extra model');
     const row = member => page.locator('[data-role=glance-row-open]').filter({ hasText: member });
     const short = member => row(member).locator('.te-glance-dense[data-column=short]');
