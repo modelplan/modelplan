@@ -292,6 +292,116 @@ func TestAPressDuringACredentialWaitNamesNoTime(t *testing.T) {
 	waits(2)
 }
 
+func TestAPressAfterAConsentChangeDuringACredentialWaitReads(t *testing.T) {
+	retry := retryAfterCredentialConsentChange(t, false)
+	if !retry.next.manualRefresh {
+		t.Fatal("Retry asked for an automatic read")
+	}
+	token := "synthetic-grant"
+	err := retry.scheduler.AcceptCredential(context.Background(), retry.current, retry.next, wire.CredentialResult{
+		OperationID: "new", Outcome: wire.OutcomeOK, AccessToken: &token,
+	})
+	if err != nil || retry.reads.Load() != 1 {
+		t.Fatalf("got %d reads under the new consent, want one: %v", retry.reads.Load(), err)
+	}
+}
+
+func TestALateAnswerOfAnOldCredentialRequestLeavesTheNewOne(t *testing.T) {
+	retry := retryAfterCredentialConsentChange(t, true)
+
+	token := "synthetic-grant"
+	err := retry.scheduler.AcceptCredential(context.Background(), retry.old, retry.first, wire.CredentialResult{
+		OperationID: "old", Outcome: wire.OutcomeOK, AccessToken: &token,
+	})
+	if err != (ProtocolError{wire.CodeCredentialRejected}) || retry.reads.Load() != 0 {
+		t.Fatalf("old answer: %v, %d reads", err, retry.reads.Load())
+	}
+	retry.scheduler.mu.Lock()
+	until, busy := retry.scheduler.pending[retry.next.Provider]
+	waiting := retry.scheduler.credentialWait[retry.next.Provider]
+	retry.scheduler.mu.Unlock()
+	if !busy || !waiting || !until.Equal(retry.clock.read().Add(wire.RequestTimeout)) {
+		t.Fatal("the old answer cleared the new credential wait")
+	}
+}
+
+type credentialRetry struct {
+	scheduler    *RefreshScheduler
+	clock        *syntheticRefreshClock
+	old, current Stamp
+	first, next  CredentialNeed
+	reads        atomic.Int32
+}
+
+func retryAfterCredentialConsentChange(t *testing.T, expire bool) *credentialRetry {
+	t.Helper()
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	backend, paths, _ := claudeGrantFixture(t)
+	clock := &syntheticRefreshClock{now: time.Now()}
+	requests := make(chan CredentialNeed, 2)
+	operations := []string{"old", "new"}
+	retry := &credentialRetry{clock: clock}
+	s := NewRefreshScheduler(context.Background(), RefreshConfig{
+		Backend: backend, Paths: paths, Now: clock.read,
+		Plan: func(_ quota.Paths, _ string, at time.Time) (quota.ScopeRefreshPlan, error) {
+			return quota.ScopeRefreshPlan{Admitted: true, BudgetKnown: true, At: at}, nil
+		},
+		CredentialRequest: func(need CredentialNeed) (string, error) {
+			id := operations[0]
+			operations = operations[1:]
+			requests <- need
+			return id, nil
+		},
+		Run: func(context.Context, quota.Paths, string, time.Time) error {
+			retry.reads.Add(1)
+			return nil
+		},
+	})
+	t.Cleanup(s.Close)
+	press := func() Stamp {
+		t.Helper()
+		got, stamp, err := s.Request(context.Background(), wire.RefreshRequestParams{Scopes: []string{consent.ScopeClaudeAccountUsageSavedLogin}})
+		if err != nil || len(got) != 1 || got[0].DisabledReason != nil || !got[0].At.Equal(clock.read()) {
+			t.Fatalf("Retry: %+v %v", got, err)
+		}
+		return stamp
+	}
+	old := press()
+	need := awaitCredentialRequest(t, requests)
+	if err := consent.Change(consent.Path(), func(state *consent.State) error {
+		return consent.Set(state, "kiro", true, "native:kiro", quota.BackendNative, time.Now())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	backend.mu.Lock()
+	backend.view.Stamp = stampOfFence(consent.Capture().Fence())
+	backend.view.Projection.ConsentGeneration = backend.view.Stamp.Generation
+	backend.mu.Unlock()
+	if expire {
+		clock.set(clock.read().Add(wire.RequestTimeout + time.Second))
+	}
+	current := press()
+	if current == old {
+		t.Fatal("consent did not change")
+	}
+	next := awaitCredentialRequest(t, requests)
+	retry.scheduler = s
+	retry.old, retry.current = old, current
+	retry.first, retry.next = need, next
+	return retry
+}
+
+func awaitCredentialRequest(t *testing.T, requests <-chan CredentialNeed) CredentialNeed {
+	t.Helper()
+	select {
+	case need := <-requests:
+		return need
+	case <-time.After(3 * time.Second):
+		t.Fatal("the app was not asked for the sign-in")
+		return CredentialNeed{}
+	}
+}
+
 // One press asks for every tool and the worker reads one at a time. A second press on a tool that still waits for the
 // reads ahead of it is answered with that read, not with the end of its slot five minutes away (#3344).
 func TestAPressOnAToolWaitingItsTurnIsAnsweredAsStarted(t *testing.T) {

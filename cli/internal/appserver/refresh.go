@@ -72,6 +72,7 @@ type RefreshScheduler struct {
 	// shown: per scope, the account just shown again that its next read takes (read_exclusions.go).
 	shown          map[string]shownAccount
 	credentialWait map[string]bool
+	waitStamp      Stamp // consent of the open Claude credential request
 	config         RefreshConfig
 	ctx            context.Context
 	cancel         context.CancelFunc
@@ -326,7 +327,8 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 					disable(wire.RefreshCooldown)
 				}
 				until, busy := s.pending[key]
-				if busy && s.credentialWait[key] && !until.After(now) {
+				// A manual retry cannot use a sign-in requested under earlier consent.
+				if busy && s.credentialWait[key] && (!until.After(now) || !automatic && s.waitStamp != stamp) {
 					delete(s.pending, key)
 					delete(s.credentialWait, key)
 					busy = false
@@ -846,6 +848,7 @@ func (s *RefreshScheduler) run(job refreshJob) {
 			}
 			manual = !job.automatic
 			s.credentialWait[job.key] = true
+			s.waitStamp = job.stamp
 			s.pending[job.key] = s.now().Add(wire.RequestTimeout)
 			s.mu.Unlock()
 			_, err := s.config.CredentialRequest(CredentialNeed{Provider: "claude", Scope: job.scope, manualRefresh: manual})
@@ -1004,7 +1007,7 @@ func (s *RefreshScheduler) needsCredential(paths quota.Paths, scope string) bool
 func (s *RefreshScheduler) AcceptCredential(ctx context.Context, stamp Stamp, need CredentialNeed, result wire.CredentialResult) error {
 	defer func() {
 		s.mu.Lock()
-		if s.credentialWait[need.Provider] {
+		if s.credentialWait[need.Provider] && s.waitStamp == stamp {
 			delete(s.pending, need.Provider)
 			delete(s.credentialWait, need.Provider)
 		}
