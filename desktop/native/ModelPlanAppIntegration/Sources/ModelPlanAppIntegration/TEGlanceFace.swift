@@ -343,14 +343,15 @@ import ModelPlanWire
         // From five rows there is no second line: the age of an old value, or the plan that tells twins apart, stands
         // behind the name. The name gives way first, and the time at the end of the age is never cut.
         let old = row.kind == .subscription && row.emphasis == .none
-        // The user must act, but the old numbers stay in the columns: "?" stands before the cause. From five rows "?" stands
-        // behind the whole name, and the cause is in the row's tooltip.
+        // With kept numbers, "?" precedes the cause on the second line. In dense rows it sits between the name
+        // and the read time, with the cause in the tooltip.
         let asks = row.mark == .question && hasNumbers(row)
         let badge: CGFloat = asks ? 15 : 0
-        let tag = dense && !asks && (old || isTwin(row)) ? plan : ""
-        let tagRoom = asks ? 10 : min(ink.width(tag, size: 11), 76)
-        let besideName = dense && asks || !tag.isEmpty
-        let nameRoom = besideName ? room - tagRoom - 5 : room
+        let tag = dense && (old || isTwin(row)) ? plan : ""
+        let tagRoom = min(ink.width(tag, size: 11), 76)
+        let markRoom = dense && asks ? (tag.isEmpty ? 10 : badge) : 0
+        let besideName = markRoom > 0 || !tag.isEmpty
+        let nameRoom = besideName ? room - markRoom - tagRoom - 5 : room
         // Old twins have no plan to tell them apart: the number the engine puts behind the second name stays whole, and
         // a name of the user's own keeps its end.
         let oldTwin = besideName && (old || asks) && isTwin(row)
@@ -370,8 +371,9 @@ import ModelPlanWire
             end += 5
             if asks {
                 ink.badge("?", x: end, baseline: base)
-                end += tagRoom
-            } else {
+                end += markRoom
+            }
+            if !tag.isEmpty {
                 end += ink.text(tag, x: end, baseline: base, width: tagRoom + 0.1, size: 11,
                                 color: old ? TEQuotaInk.muted : TEQuotaInk.light, cut: .middle)
             }
