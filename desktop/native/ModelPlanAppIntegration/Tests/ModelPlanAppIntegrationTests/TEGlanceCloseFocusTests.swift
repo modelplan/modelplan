@@ -57,11 +57,13 @@ private actor WakingEngine: EngineClient {
         private(set) var isShowing = false
         var onShowingChanged: (() -> Void)?
         var deckFrame: CGRect?
+        /// #3188: the window is up. The test says when, so that it is later than the Glance's close.
+        var onScreen = false
         func show() { shows += 1; isShowing = true }
         func goHome() { goesHome += 1 }
         func render() {}
-        func hide() { isShowing = false }
-        func requestClose() { isShowing = false }
+        func hide() { isShowing = false; onScreen = false }
+        func requestClose() { isShowing = false; onScreen = false }
     }
     private let workspace = NotificationCenter(), local = NotificationCenter(), lockEvents = NotificationCenter()
     private var decks: [Deck] = []
@@ -294,6 +296,89 @@ private actor WakingEngine: EngineClient {
         await settle(glance, .open)
         entry.handle(.glanceToDeck)
         XCTAssertEqual(glance.phase, .hidden)
+        XCTAssertEqual(activated, [])
+    }
+
+    // MARK: what follows the Glance (#3188)
+
+    /// Every way from the Glance to the Deck, by the app's own router: ModelPlan is in front and the Deck's window comes
+    /// 300 ms after the Glance is gone. Nothing is brought forward meanwhile, so the Deck has the keyboard when it appears.
+    func testADeckThatAppearsLateHasTheKeyboard() async throws {
+        let (app, glance) = try await runningApp()
+        let main = try XCTUnwrap(NSScreen.main).frame, point = CGPoint(x: main.midX, y: main.midY)
+        var activated: [String] = []
+        glance.environment.otherAppInFront = { { activated.append("editor") } }
+        glance.environment.holdsKeyboardIdle = { [unowned self] in self.decks.first?.onScreen != true }
+        let ways: [(String, @MainActor () -> Void)] = [
+            ("a widget tile", { app.teWidgetEntry(subscriptionID: "a", at: point) }),
+            ("the widget's top key", { app.teWidgetEntry(subscriptionID: nil, at: point) }),
+            ("a widget tile while the Glance closes", {
+                app.teEntry.handle(.markClick, display: main)
+                XCTAssertEqual(glance.phase, .closing)
+                app.teWidgetEntry(subscriptionID: "a", at: point)
+            }),
+            ("a row of the Glance", { glance.environment.route(.glanceOpenMember("a")) }),
+            ("the Glance's full panel key", { glance.environment.route(.glanceToDeck) }),
+        ]
+        for (name, press) in ways {
+            app.teEntry.handle(.markClick, display: main)
+            await settle(glance, .open)
+            press()
+            await settle(glance, .hidden)
+            try await Task.sleep(for: .milliseconds(300))
+            let deck = try XCTUnwrap(decks.first, name)
+            XCTAssertTrue(deck.isShowing, name)
+            deck.onScreen = true
+            XCTAssertEqual(activated, [], "\(name): no other app comes over the Deck")
+            deck.requestClose()
+        }
+        // Closed alone, the Glance gives the keyboard back as before: what followed an earlier one does not stick.
+        app.teEntry.handle(.markClick, display: main)
+        await settle(glance, .open)
+        app.teEntry.handle(.markClick, display: main)
+        await settle(glance, .hidden)
+        XCTAssertEqual(activated, ["editor"])
+    }
+
+    /// Deck to Glance: the Deck stands on another display and has the keyboard, the mark opens the Glance here. Closing it
+    /// brings no other app over the Deck.
+    func testAGlanceOpenedFromTheDeckBringsNoOtherAppForward() async throws {
+        let (app, glance) = try await runningApp()
+        let main = try XCTUnwrap(NSScreen.main).frame
+        let far = CGRect(x: (NSScreen.screens.map(\.frame.maxX).max() ?? 0) + 100, y: 0, width: 1920, height: 1080)
+        app.statusDisplays = { StatusItemAnchor.Display.system() + [StatusItemAnchor.Display(frame: far, visibleFrame: far)] }
+        var activated: [String] = [], inFront = true
+        glance.environment.otherAppInFront = { inFront ? { activated.append("editor") } : nil }
+        glance.environment.holdsKeyboardIdle = { true }
+        // An earlier Glance found another app in front; the Deck opened after it.
+        app.teEntry.handle(.markClick, display: main)
+        await settle(glance, .open)
+        glance.environment.route(.glanceToDeck)
+        let deck = try XCTUnwrap(decks.first)
+        deck.deckFrame = CGRect(x: far.minX + 100, y: 100, width: 580, height: 528)
+        inFront = false
+        app.teEntry.handle(.markClick, display: main)
+        await settle(glance, .open)
+        XCTAssertTrue(glance.offersDeck, "the Deck is open elsewhere")
+        app.teEntry.handle(.markClick, display: main)
+        await settle(glance, .hidden)
+        XCTAssertEqual(activated, [])
+        XCTAssertTrue(deck.isShowing)
+    }
+
+    /// Settings is a ModelPlan surface too: the Glance's "add a subscription" closes it first, and Settings comes later.
+    func testSettingsThatAppearsLateFromTheGlanceHasTheKeyboard() async throws {
+        let (app, glance) = try await runningApp()
+        var activated: [String] = [], asked = 0
+        app.mountNativeGlance(reviewConsent: { _ in }, addSubscription: { asked += 1 })
+        let content = try XCTUnwrap(app.teGlanceContent as? TEGlanceNativeContent)
+        glance.environment.otherAppInFront = { { activated.append("editor") } }
+        glance.environment.holdsKeyboardIdle = { true }    // the Settings window is not up yet
+        app.teEntry.handle(.markClick, display: try XCTUnwrap(NSScreen.main).frame)
+        await settle(glance, .open)
+        content.perform(.addSubscription)
+        await settle(glance, .hidden)
+        XCTAssertEqual(asked, 1)
         XCTAssertEqual(activated, [])
     }
 
