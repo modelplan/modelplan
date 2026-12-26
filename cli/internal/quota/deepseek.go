@@ -2,6 +2,7 @@ package quota
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"net/http"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 )
 
 // DeepSeek (D543): GET https://api.deepseek.com/user/balance with the key pasted in Settings (D90, #3135), else
@@ -33,6 +35,31 @@ var deepseekReader = &nativeReader{Name: "DeepSeek", Regions: []string{"global"}
 		e, _ := fetchDeepSeek(ctx, c, region, key, now)
 		return e
 	}}
+
+type deepseekAdapter struct{}
+
+func init() { registerReaderAdapter(deepseekAdapter{}) }
+
+func (deepseekAdapter) Vendor() string { return deepseekVendor }
+
+func (deepseekAdapter) Routes() []contract.Route {
+	return []contract.Route{{Owner: deepseekVendor, ID: "deepseek.api_key", Permission: consent.ScopeDeepSeekAccountUsageAPIKey, Priority: 1, BudgetGroup: "deepseek.api_key"}}
+}
+
+// The host selects the key at read time. DeepSeek has no diagnostic capture route.
+func (deepseekAdapter) Detect(context.Context) adapterTarget { return adapterTarget{} }
+func (deepseekAdapter) DiagnosticRoute() string              { return "" }
+func (deepseekAdapter) Read() *nativeReader                  { return deepseekReader }
+
+func (deepseekAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+	var reply deepseekReply
+	if json.Unmarshal(raw, &reply) != nil {
+		return codexbarEntry{Status: "error", ErrorCode: "schema_changed", Error: "schema_changed", ObservedAt: now.UTC()}
+	}
+	entry, balance := parseDeepSeek(reply, now)
+	entry.Balance = balance
+	return entry
+}
 
 const deepseekBalancePath = "/user/balance"
 

@@ -1875,7 +1875,7 @@ export const providerCatalogue = {
     {
       "id": "deepseek.api_key",
       "owner": "deepseek",
-      "adapter": "",
+      "adapter": "deepseek",
       "scope": "deepseek.account_usage.api_key",
       "configSource": ""
     },
