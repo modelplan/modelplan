@@ -127,18 +127,25 @@ import ModelPlanWire
         let untold = audience.filter { member in
             !consumer.policy.recorded(notice(.official, member.id)) && !consumer.policy.recorded(notice(.reset, member.id))
         }
-        let english = snapshot.preferences.language == .english
-        let wording = EngineResetEventWording(english: english)
         // An account told of the arrival hears nothing about the same reset again, also not its confirmation.
         if event.status == "confirmed", untold.count == audience.count,
            consumer.delivery(for: row, snapshot: snapshot, now: now) != nil {
-            let text = wording.notification(event, rose: audience.contains { event.arrivedAt(for: $0.account) != nil })
+            let text = EngineResetEventWording(english: snapshot.preferences.language == .english)
+                .notification(event, rose: audience.contains { event.arrivedAt(for: $0.account) != nil })
             await send(row, identifier: "reset-" + event.rowID + "-" + event.id, snapshot: snapshot, now: now,
                        title: text.title, body: text.body)
             return
         }
-        for member in untold {
-            guard attachment != nil, let since = event.arrivedAt(for: member.account) else { continue }
+        for candidate in untold {
+            // The delivery before this one was awaited: consent, the accounts, the engine's answer and the notification
+            // choices are read again, and nothing is awaited between these reads and the send.
+            let snapshot = await settings.snapshot()
+            guard attachment != nil, let event = currentEvent(matching: observed, in: composition),
+                  let member = Self.audience(of: event, in: composition).first(where: { $0.id == candidate.id }),
+                  let since = event.arrivedAt(for: member.account) else { continue }
+            let now = composition.currentDate()
+            guard event.publishedAt <= now, now < event.expiresAt else { continue }
+            let english = snapshot.preferences.language == .english
             // "Official reset" or "Quota reset": either choice asks to hear of this.
             guard let admitted = [notice(.official, member.id), notice(.reset, member.id)].first(where: {
                 consumer.delivery(for: $0, snapshot: snapshot, now: now) != nil

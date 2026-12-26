@@ -4,6 +4,8 @@ import XCTest
 import ModelPlanDock
 import ModelPlanWire
 import ModelPlanSettings
+import ModelPlanEngineClient
+import ModelPlanEngineStore
 @testable import ModelPlanAppIntegration
 
 /// #3494 (cases of #3395): the engine says per event and account whether an official reset has arrived; the card and the
@@ -15,6 +17,8 @@ import ModelPlanSettings
     private let now = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date())!
     private var sent: [String] = []
     private var directory: URL!
+    /// The settings of the app last launched.
+    private var settings: SettingsStore!
 
     override func setUp() async throws {
         try await super.setUp()
@@ -52,7 +56,7 @@ import ModelPlanSettings
     /// Two Codex accounts on the events' plan, both with a current reading. `week` is the weekly window's next reset and
     /// when it was read; `fiveHour` adds a five-hour window whose period just began.
     private func rows(_ events: [[String: Any]], week: (reset: TimeInterval, observed: TimeInterval) = (3 * 86_400, -60),
-                      fiveHour: Bool = false) throws -> WireRowsSnapshot {
+                      fiveHour: Bool = false, without forgotten: String? = nil) throws -> WireRowsSnapshot {
         let schema = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli").standardizedFileURL
         func object(_ path: String) throws -> [String: Any] {
@@ -82,6 +86,7 @@ import ModelPlanSettings
             accounts[index]["observedAt"] = iso(week.observed); accounts[index]["freshUntil"] = "2099-01-01T00:00:00Z"
             accounts[index]["windows"] = windows
         }
+        if let forgotten { accounts.removeAll { $0["subscriptionRef"] as? String == forgotten } }
         rows[0]["accounts"] = accounts; rows[0]["state"] = "fresh"; rows[0]["expiresAt"] = "2099-01-01T00:00:00Z"
         projection["rows"] = rows; projection["resetEvents"] = events
         S4QuotaJourney.restoreDockSurface(&projection)
@@ -94,6 +99,7 @@ import ModelPlanSettings
                         byKind: Bool = false, language: SettingsLanguage = .english) async throws -> EngineDockMenuApplication {
         let store = try SettingsStore(url: directory.appendingPathComponent("settings.json"))
         _ = try await store.update { $0.language = language; $0.notifications.optedIn = true; $0.notifications.kinds = kinds }
+        settings = store
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/never-launched"),
             applicationVersion: "d3494", allowedEnvironment: [:], offline: true, readOnly: true),
             settingsStore: store, createsNativePanels: false, cockpitEntryEnabled: true,
@@ -279,6 +285,48 @@ import ModelPlanSettings
         }
         let seen = try await notifications(1)
         XCTAssertEqual(seen, [first + "|Codex limit reset confirmed"])
+    }
+
+    /// Two accounts have arrived and the first delivery is awaited. What is withdrawn in the meantime holds for the second.
+    func testEachSendAfterAnAwaitedOneChecksTheAccountAgain() async throws {
+        let waiting = event(first, "announced", published: -3_600, through: 3_600,
+                            arrivals: [answer(a, "not_arrived"), answer(b, "not_arrived")])
+        let both = event(first, "announced", published: -3_600, through: 3_600,
+                         arrivals: [arrived(a, at: -600), arrived(b, at: -600)])
+        for (name, expected) in [("nothing changes", 2), ("consent is withdrawn", 1), ("the other account is forgotten", 1),
+                                 ("the answer is withdrawn", 1), ("notifications are turned off", 1)] {
+            sent = []
+            try? FileManager.default.removeItem(at: directory)
+            let app = try await launch(rows([waiting]))
+            let client = try XCTUnwrap(app.composition.client as? S4RowsClient)
+            let refs = app.composition.accountMembers.members.compactMap(\.account.subscriptionRef)
+            XCTAssertEqual(Set(refs), [a, b], name)
+            var changed = false
+            app.composition.setResetNotificationDelivery { [weak self] episode, _ in
+                guard let self else { return }
+                self.sent.append(episode)
+                guard self.sent.count == 1 else { return }
+                switch name {
+                case "consent is withdrawn":
+                    await app.composition.store.consume(.clearPrivateViews(.init(revision: 100, reason: .generationAdvanced,
+                        previous: app.composition.store.snapshot.delivery, nextFloor: nil)))
+                case "the other account is forgotten":
+                    // The members are told in this order, so the second one is the one still to be told.
+                    try await client.replaceRows(self.rows([both], without: refs[1]))
+                case "the answer is withdrawn":
+                    try await client.replaceRows(self.rows([waiting]))
+                case "notifications are turned off":
+                    _ = try await self.settings.update { $0.notifications.optedIn = false }
+                default: break
+                }
+                changed = true
+            }
+            try await client.replaceRows(rows([both]))
+            for _ in 0..<200 where !changed { try await Task.sleep(for: .milliseconds(10)) }
+            let seen = try await notifications(expected)
+            XCTAssertEqual(seen.count, expected, name)
+            await app.composition.stop()
+        }
     }
 
     func testTheQuotaResetChoiceAloneStillHearsOfAnEarlyReset() async throws {
