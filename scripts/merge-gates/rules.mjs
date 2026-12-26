@@ -14,7 +14,7 @@ import { isTarget } from "../approved-target.mjs";
 import { declares } from "../design-captures-plan.mjs";
 import { bindGroup, bindPr, VISUAL_WORKFLOW, parseVisualChange, pictureChanged, reportOnlyVisual, skinSplit, visualAccepted, visualState } from "./visual.mjs";
 import resultNames from "../ci-ok/results.json" with { type: "json" };
-import { HOSTED_RETRY_WORKFLOWS, HOSTED_WAIT, hostedRetryStop } from "./hosted-retry.mjs";
+import { HOSTED_RETRY_WORKFLOWS, HOSTED_WAIT, hostedRetryFailure } from "./hosted-retry.mjs";
 import referenceMap from "./reference-map.json" with { type: "json" };
 import reviewRouting from "./review-routing.json" with { type: "json" };
 import { PORT_CITATION_LIMIT, symbolsDeclared } from "./port-refs.mjs";
@@ -1344,7 +1344,7 @@ export function queueRunScope(repo) {
 export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], scope, hosted = false, train = false, sharedScope = null, now = Date.now() } = {}) {
   const latest = latestRuns(runs, scope);
   const failed = [], waiting = [], aside = [];
-  let hostedWait = false;
+  let hostedWait = false, confirmAttempts = false;
   for (const r of latest) {
     if (train && required.includes(r.path) && r.status === "completed" && ["skipped", "neutral"].includes(r.conclusion)) {
       failed.push(`${r.name} ${r.conclusion} (a required queue run that ran no job)`);
@@ -1356,9 +1356,11 @@ export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], sco
     }
     const v = train ? runWithoutTrainLegs(r, sharedScope) : hosted ? runWithoutHostedLegs(r) : null;
     if (r.hostedCapacityOnly && (!v || v.failed.length)) {
-      const stop = hostedRetryStop(r, now);
-      if (stop) failed.push(`hosted Mac infrastructure: ${r.name} had no runner (${stop})`);
-      else {
+      const stop = hostedRetryFailure(r, now);
+      if (stop) {
+        failed.push(`hosted Mac infrastructure: ${r.name} had no runner (${stop.why})`);
+        confirmAttempts ||= stop.confirmAttempts;
+      } else {
         hostedWait = true;
         waiting.push(r.name);
       }
@@ -1380,7 +1382,7 @@ export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], sco
     else if (s.state !== "success") failed.push(`${s.context} ${s.state}`);
   }
   const info = hostedInfo(aside);
-  if (failed.length) return { state: FAILURE, why: `failed: ${failed.join(", ")}`, info };
+  if (failed.length) return { state: FAILURE, why: `failed: ${failed.join(", ")}`, info, ...(confirmAttempts && { confirmAttempts }) };
   const missing = required.filter((p) => !latest.some((r) => r.path === p));
   if (missing.length) return { state: PENDING, why: `waiting for ${missing.join(", ")} to start`, info };
   if (hostedWait) return { state: PENDING, why: `${HOSTED_WAIT}: ${waiting.join(", ")}`, info, checksInProgress: true };
@@ -2182,7 +2184,8 @@ export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheck
     ...members.map((m, i) => ({ name: `group member #${m.pr}`, ...memberState(m, i) })),
   ];
   const ci = legs.find((l) => l.state === FAILURE) ?? legs.find((l) => l.state !== SUCCESS);
-  if (ci?.state === FAILURE) return { state: FAILURE, why: `${ci.name} ${ci.why}` };
+  if (ci?.state === FAILURE) return { state: FAILURE, why: `${ci.name} ${ci.why}`,
+    ...(ci.confirmAttempts && { confirmAttempts: true }) };
   if (ci) return pendingPr ?? { state: PENDING, why: `${ci.name} ${ci.why}` };
   // D489: the group commit's visual diff against the queue base may change only the areas its PRs declare (union), unless
   // one of them carries a trusted VISUAL-ACCEPT at its head.

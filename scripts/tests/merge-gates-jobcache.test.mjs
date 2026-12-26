@@ -12,7 +12,7 @@ const { passReads, prKey, queueKey, settleStack } = groupPass;
 // Astra 02:24Z: a green verdict is posted only after every run whose completed attempt supplied job evidence still names that
 // attempt (group-pass.mjs greenOnCurrentAttempts). Read leniently so the regression below fails on its assertions without it.
 const greenOnCurrentAttempts = groupPass.greenOnCurrentAttempts ?? (async (_confirm, evaluate) => evaluate(false));
-import { FAILURE, PENDING, SUCCESS } from "../merge-gates/rules.mjs";
+import { evaluateGroup, FAILURE, PENDING, SUCCESS } from "../merge-gates/rules.mjs";
 
 const API = "http://gh.test";
 const REPO = "o/r";
@@ -335,6 +335,50 @@ test("Astra 02:24Z: attempt 2 queued after attempt 1's list was kept: no green f
   assert.deepEqual(r.cached.writes, r.plain.writes, "cached: same verdicts, never the kept attempt-1 success");
   assert.ok(r.cached.confirmReads >= 1, "the runs were re-read before a green could be written");
   assert.ok(r.cached.f.count(/\/runs\/101\/jobs\?filter=latest/) >= 1, "then its new attempt was read fresh");
+});
+
+test("#2248: a retry started between the job read and the cutoff must never publish failure", async (t) => {
+  const f = fakeGitHub();
+  const attempts = [{ status: "completed", jobs: [{ name: "compile", conclusion: "failure" }] }];
+  f.addRun(7, "q", attempts);
+  const gh = client({ token: "t", repo: REPO, api: API, etags: new Map() });
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (!new URL(url).pathname.endsWith("/actions/runs")) return f.fetch(url);
+    if (options.headers["if-none-match"]) return new Response(null, { status: 304 });
+    const listing = await f.fetch(url);
+    listing.headers.set("etag", '"attempt-1"');
+    return listing;
+  });
+  // A conditional listing still returns attempt 1 even after the by-ID endpoint shows attempt 2.
+  await gh.all("/actions/runs?head_sha=q", "workflow_runs", 1000);
+  const start = Date.parse("2026-12-16T22:00:00Z");
+  let now = start + 145 * 60_000 - 2000;
+  const writes = [];
+  const evaluate = () => greenOnCurrentAttempts(gh.confirmJobAttempts, async () => {
+    const run = await gh.get("/actions/runs/7");
+    if (run.status === "completed") {
+      run.jobs = await gh.runJobs(run);
+      run.hostedCapacityOnly = true;
+    }
+    return evaluateGroup({
+      steps: [{ pr: 1, mergeProof: { ok: true }, prResult: { state: SUCCESS } }],
+      queueRuns: [{ ...run, name: "desktop", path: ".github/workflows/desktop.yml", event: "merge_group",
+        head_branch: "gh-readonly-queue/main/pr-1", head_repository: { full_name: REPO },
+        created_at: new Date(start).toISOString(), updated_at: new Date(start + 140 * 60_000).toISOString() }],
+      repo: REPO, now,
+    });
+  });
+  f.state.after = (path) => {
+    if (!path.startsWith("/actions/runs/7/attempts/1/jobs")) return;
+    now += 1000;
+    attempts.push({ status: "queued", jobs: [] });
+    now += 1000;
+  };
+  await settleStack(["q"], evaluate, (_, result) => writes.push(result.state));
+  assert.equal(attempts.length, 2);
+  assert.deepEqual(writes, [PENDING]);
+  assert.equal((await gh.get("/actions/runs/7")).run_attempt, 2);
+  assert.equal((await gh.all("/actions/runs?head_sha=q", "workflow_runs", 1000))[0].run_attempt, 1);
 });
 
 test("confirmJobAttempts: re-reads the runs served by attempt number (one listing per head commit, by id when unlisted), drops the kept list of a run that moved on", async (t) => {

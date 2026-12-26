@@ -207,12 +207,12 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
   // (GET /actions/runs?head_sha=, every run of that commit at once), and a GET by id for a run that listing lacks. Returns
   // the uses whose run no longer names that completed attempt, and drops their kept lists; the caller then evaluates again
   // on fresh reads (group-pass.mjs greenOnCurrentAttempts). A failed read throws and leaves every use to be confirmed again.
-  async function confirmJobAttempts() {
+  async function confirmJobAttempts({ byId = false } = {}) {
     const uses = [...jobUses.entries()];
     if (!uses.length) return [];
     const before = stats.requests;
     const now = new Map();
-    const shas = [...new Set(uses.map(([, u]) => u.sha).filter(Boolean))];
+    const shas = byId ? [] : [...new Set(uses.map(([, u]) => u.sha).filter(Boolean))];
     for (const list of await Promise.all(shas.map((sha) => all(`/actions/runs?head_sha=${sha}`, "workflow_runs", 1000)))) for (const r of list) now.set(r.id, r);
     const missing = [...new Set(uses.map(([, u]) => u.id).filter((id) => !now.has(id)))];
     for (const [id, r] of await Promise.all(missing.map(async (id) => [id, await get(`/actions/runs/${id}`)]))) now.set(id, r);

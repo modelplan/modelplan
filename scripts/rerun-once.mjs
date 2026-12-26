@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Retry confirmed hosted Mac acquisition misses. GitHub owns ordinary CI verdicts.
+import { RateLimitError, shouldWait } from "./merge-gates/budget.mjs";
 import { client } from "./merge-gates/github.mjs";
 import { selectRuns, RETRY_WORKFLOWS } from "./merge-gates/rules.mjs";
 import { canHaveCapacityMiss, classifyHostedCapacity, familyName, familyRetries, hostedRetryDelay, hostedRetryStop, hostedIncident, hostedIncidentTitle } from "./merge-gates/hosted-retry.mjs";
@@ -104,10 +105,16 @@ async function retryHostedMac(gh, run, io, rerun = `/actions/runs/${run.id}/reru
     if (!canHaveCapacityMiss(fresh) || fresh.run_attempt !== run.run_attempt) return;
     stop ??= hostedRetryStop(run, now());
     if (!stop) {
-      await gh.post(rerun, {});
+      // A delayed HTTP replay could start a merge-group retry after the acquisition cutoff.
+      await gh.post(rerun, {}, { retry: run.event !== "merge_group" });
       return;
     }
   } catch (error) {
+    // The incident uses the same token. Wait out a short throttle once, without replaying the rerun.
+    if (run.event === "merge_group" && error instanceof RateLimitError) {
+      const seconds = (Date.parse(error.resetAt) - Date.now()) / 1000;
+      if (seconds > 0 && shouldWait(seconds)) await (io.sleep ?? defaultSleep)((seconds + 1) * 1000);
+    }
     const status = /HTTP (\d{3})\b/.exec(error.message)?.[1];
     stop = `GitHub's retry request or safety checks failed${status ? ` (HTTP ${status})` : ""}`;
   }
