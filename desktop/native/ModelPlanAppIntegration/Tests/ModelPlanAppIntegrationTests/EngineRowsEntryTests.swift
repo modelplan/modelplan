@@ -559,7 +559,7 @@ private actor RowsEntryClient: EngineClient {
         let status = try XCTUnwrap(settingNode(view, id: "subscriptions.status.codex") as? NSTextField).stringValue
         let button = try XCTUnwrap(settingNode(view, id: "subscriptions.fix.codex") as? NSButton)
         XCTAssertEqual(button.title, "Retry")
-        XCTAssertTrue(button.accessibilityPerformPress())
+        button.performClick(nil)
         XCTAssertNotNil(settingNode(view, id: "subscriptions.notice.codex"))
         let before = await client.refreshes
         XCTAssertTrue(before.isEmpty)

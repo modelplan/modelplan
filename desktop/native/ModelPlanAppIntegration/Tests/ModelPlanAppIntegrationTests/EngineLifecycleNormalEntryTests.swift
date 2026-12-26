@@ -291,6 +291,35 @@ private actor LifecycleEngine: EngineClient {
         try await untilNoNote(app)
     }
 
+    func testAClosedGateDropsAPressThatWasNotSentYet() async throws {
+        let (app, engine) = try await retryApp(rows: true)
+        app.retryReading("codex")
+        // Closed and open again before the request leaves the app.
+        app.setActivityPaused(true); app.setActivityPaused(false)
+        await until({ self.isWaitingForRows(app, session: "synthetic-2") }, "the reader is back without readings")
+        try await engine.publishFresh()
+        await until({ !app.lifecyclePaused }, "the readings arrive")
+        let sent = try await refreshRequests(engine, reach: 1)
+        XCTAssertEqual(sent, 0)
+        XCTAssertNil(app.scopeConsentEntry.controller.retryNotice(tool: "codex"))
+    }
+
+    func testAClosedGateDropsAPressThatWasNotAnsweredYet() async throws {
+        let (app, engine) = try await retryApp(rows: true)
+        await engine.holdNextRefresh()
+        app.retryReading("codex")
+        let first = try await refreshRequests(engine, reach: 1)
+        XCTAssertEqual(first, 1)
+        app.setActivityPaused(true); app.setActivityPaused(false)
+        await until({ self.isWaitingForRows(app, session: "synthetic-2") }, "the reader is back without readings")
+        try await engine.publishFresh()
+        await until({ !app.lifecyclePaused }, "the readings arrive")
+        await engine.releaseRefresh()
+        let sent = try await refreshRequests(engine, reach: 2)
+        XCTAssertEqual(sent, 1, "the new reader is not asked for a press from before the closure")
+        XCTAssertNil(app.scopeConsentEntry.controller.retryNotice(tool: "codex"))
+    }
+
     func testAPressWithTheReaderDownSaysSoAndGoesOutWhenItIsBack() async throws {
         let (app, engine) = try await retryApp(rows: true)
         await app.composition.store.consume(.connection(.stopped(.crashLimit)))

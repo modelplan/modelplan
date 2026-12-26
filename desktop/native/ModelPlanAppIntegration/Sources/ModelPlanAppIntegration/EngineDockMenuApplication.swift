@@ -221,6 +221,8 @@ struct StatusNoticePresentation {
     private var lifecycleCoordinator: AppLifecycleCoordinator?
     // One foreground request covers all the rows pressed while this delivery is becoming ready.
     private var waitingRetries: Set<String> = []
+    /// Times the OS gate has closed: a press sent before one of them is dropped.
+    private var gateClosures = 0
     /// Recovery step 6: the engine stopped on its own and the supervisor has not brought it back yet.
     var lifecycleEngineStopped: Bool {
         guard case .stopped(let reason) = lifecycleState?.connection else { return false }
@@ -1331,6 +1333,7 @@ struct StatusNoticePresentation {
 
     private func applyLifecycle(previous: AppLifecycleState, current: AppLifecycleState) {
         guard !terminating else { return }
+        if previous.osGateOpen, !current.osGateOpen { gateClosures += 1 }
         if !waitingRetries.isEmpty {
             if current.presentation == .ready {
                 let tools = waitingRetries
@@ -2733,6 +2736,8 @@ struct StatusNoticePresentation {
     func retryReading(_ tool: String) {
         let reason = lifecycleState?.reason.rawValue ?? "unmanaged"
         DiagnosticsLog.shared.info("retry", "pressed reason=\(reason)")
+        // The last press's answer goes, so a press never shows as if nothing had happened.
+        scopeConsentEntry.controller.setRetryNotice(nil, tool: tool)
         sendOrHoldRetries([tool])
         // No reader, or nothing from it: start it again. The held press goes out when it is back.
         if let state = lifecycleState, state.osGateOpen, case .unavailable = state.presentation { lifecycleCoordinator?.retryPending() }
@@ -2764,14 +2769,17 @@ struct StatusNoticePresentation {
 
     private func refreshRetries(_ tools: Set<String>) {
         let controller = scopeConsentEntry.controller
-        let delivery = lifecycleState?.delivery
+        let delivery = lifecycleState?.delivery, closures = gateClosures
         Task { [weak self] in
-            guard let self, !self.terminating else { return }
+            // A gate that closed since then dropped the press, also when it is open again by now.
+            guard let self, !self.terminating, self.gateClosures == closures else { return }
             // The app moved on before the request: the press waits again, or goes to the reader that is there now.
             guard !self.lifecyclePaused, self.lifecycleState?.delivery == delivery else { return self.sendOrHoldRetries(tools) }
             DiagnosticsLog.shared.info("retry", "request")
+            // Sent now: nothing waits any more, and the reply brings its own words.
+            for tool in tools { controller.setRetryNotice(nil, tool: tool) }
             await self.composition.refresh(onResult: { result in
-                guard !self.terminating else { return }
+                guard !self.terminating, self.gateClosures == closures else { return }
                 // The reader was replaced while it had the request, so the one that is there now has not been asked.
                 guard self.lifecycleState?.delivery == delivery else { return self.sendOrHoldRetries(tools) }
                 switch result {
