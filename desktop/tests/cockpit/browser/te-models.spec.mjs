@@ -2102,17 +2102,38 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       const key = locale === 'en' ? 'en' : 'zh';
       await expect(labels).toHaveText(plans.map(plan => row.name[key] + ' ' + plan[key]));
       await capture('deck-quota-twins');
-      row.name = { en: 'Example Long Provider Name', zh: '示例长名称使用服务' };
-      expect(await receive('display', { data: twins })).toBe(true);
-      await expect(labels).toHaveText(plans.map(plan => row.name[key] + ' ' + plan[key]));
-      for (const label of await labels.all()) {
-        const [providerClipped, planFits] = await label.evaluate(node => {
-          const [provider, plan] = node.children;
-          return [provider.scrollWidth > provider.clientWidth,
-            plan.getBoundingClientRect().right <= node.getBoundingClientRect().right];
-        });
-        expect(providerClipped).toBe(true);
-        expect(planFits).toBe(true);
+      for (const [provider, prefix, tags, picture] of [
+        ['ZCode', 'GLM Coding', ['Pro', 'Max'], 'glm'],
+        ['Antigravity', 'Google AI', ['Pro', 'Ultra'], 'google'],
+        [key === 'en' ? 'Example Long Provider Name' : '示例长名称使用服务', 'Example', ['Pro', 'Max']],
+        ['Example Long Provider Name', 'Example', ['Professional', 'Enterprise']],
+      ]) {
+        row.name = { en: provider, zh: provider };
+        for (const [index, account] of row.accounts.entries()) {
+          const name = prefix + ' ' + tags[index];
+          account.plan.name = { en: name, zh: name };
+          twins.subscriptions[index].accounts[0].account = account;
+        }
+        expect(await receive('display', { data: twins })).toBe(true);
+        await expect(labels).toHaveText(tags.map(tag => provider + ' ' + tag));
+        if (picture) await capture('deck-quota-twins-' + picture);
+        for (const label of await labels.all()) {
+          const bounds = await label.evaluate(node => {
+            const [name, tag] = node.children;
+            return {
+              providerWidth: name.clientWidth,
+              providerClipped: name.scrollWidth > name.clientWidth,
+              tagInside: tag.getBoundingClientRect().right <= node.getBoundingClientRect().right,
+              tagClipped: tag.scrollWidth > tag.clientWidth,
+              overflow: getComputedStyle(tag).textOverflow,
+            };
+          });
+          expect(bounds.providerWidth).toBeGreaterThan(0);
+          if (provider !== 'ZCode') expect(bounds.providerClipped).toBe(true);
+          expect(bounds.tagInside).toBe(true);
+          expect(bounds.tagClipped).toBe(tags[0] === 'Professional');
+          expect(bounds.overflow).toBe('ellipsis');
+        }
       }
       expect(await receive('display', { data: teEdgeFixture('deck') })).toBe(true);
 

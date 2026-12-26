@@ -206,10 +206,12 @@ export function refresh(c: TE, deliveredAt: number) {
     c.lower.innerHTML = shownLower;
     const tape = c.lower.querySelector<HTMLElement>('[data-role=quota-tape]');
     if (tape) tape.style.setProperty('--te-tape-lanes', tape.dataset.lanes!);
-    // Only the provider may shrink and take the name's ellipsis.
+    // Reserve a wide first character and an ellipsis before clipping the plan tag.
     for (const label of c.lower.querySelectorAll<HTMLElement>('[data-tape-plan]')) {
       label.style.display = 'flex';
-      const plan = label.lastElementChild as HTMLElement;
+      const [provider, plan] = label.children as HTMLCollectionOf<HTMLElement>;
+      provider.style.minWidth = '2em';
+      plan.style.maxWidth = 'calc(100% - 2em)';
       plan.style.flexShrink = '0';
       plan.style.whiteSpace = 'pre';
     }
