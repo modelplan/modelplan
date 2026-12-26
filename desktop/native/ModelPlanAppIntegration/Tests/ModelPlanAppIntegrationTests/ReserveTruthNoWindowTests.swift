@@ -440,6 +440,15 @@ private actor ReserveJourneyClient: EngineClient {
         XCTAssertEqual(largeOther?.value, "1,000,000,000,000,001")
     }
 
+    func testFreshAndKeptUSDBalancesMatchTheWidgetInBothLanguages() async throws {
+        for english in [false, true] {
+            for state in [FixtureState.fresh, .retained] {
+                let row = try await projection(balance: 18.46, unit: "money", english: english, state: state, currency: "USD").1
+                XCTAssertEqual(row?.value, "$18.46")
+            }
+        }
+    }
+
     /// Owner build 14e (Grok card): "余额 0 · 未报告币种" although the Grok reader reports USD. A reported
     /// currency is shown; only a balance without one keeps the note.
     func testReportedCurrencyIsShownInsteadOfCurrencyNotReported() async throws {

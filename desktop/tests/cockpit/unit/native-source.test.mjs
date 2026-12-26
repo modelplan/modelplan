@@ -9,6 +9,13 @@ import { acceptanceSeedHash, baseReserve, bellRow, deckClickFixtureHashes, edgeC
 
 const native = path => readFileSync(new URL('../../../native/' + path, import.meta.url), 'utf8');
 
+test('the native USD balance uses the engine dollar sign in both languages (#3271)', () => {
+  const swift = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/M5CreditsDisplayFormat.swift');
+  const currency = swift.slice(swift.indexOf('static func currencyText('), swift.indexOf('static func moneyText('));
+  // The engine's fresh and kept wallet rows both carry $18.46. Foundation's zh_CN default adds US.
+  assert.match(currency, /formatter\.currencyCode = code\s+if code == "USD" \{ formatter\.currencySymbol = "\$" \}/);
+});
+
 test('the copied CockpitShellLayout numbers match the Swift source', () => {
   const swift = native('ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/CockpitShellLayout.swift');
   const table = /static let openHullEdge: \[CGPoint\] = \[([^\]]*)\]/.exec(swift)?.[1] ?? '';

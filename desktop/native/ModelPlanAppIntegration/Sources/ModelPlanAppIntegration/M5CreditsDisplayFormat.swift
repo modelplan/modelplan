@@ -53,13 +53,15 @@ enum M5CreditsDisplayFormat {
     /// A reported money balance without a currency is grouped with at most two decimals, so a
     /// raw floating-point value (14207.8550653333) never reaches the card while cents survive
     /// (12.5 stays 12.5; credits alone are rounded to integers, R-08).
-    /// A money balance in its reported ISO 4217 currency ("$12.34", "US$12.34"); nil for a code that is not three letters.
+    /// A money balance in its reported ISO 4217 currency ("$12.34" in both languages for USD); nil for a code that is not three letters.
     static func currencyText(_ value: Double, code: String, english: Bool = true) -> String? {
         guard value.isFinite, code.count == 3, code.allSatisfy({ $0.isASCII && $0.isUppercase }) else { return nil }
         let formatter = NumberFormatter()
         formatter.locale = Locale(identifier: english ? "en_US" : "zh_CN")
         formatter.numberStyle = .currency
+        // Match the engine's wallet symbol even when the locale would qualify the dollar sign.
         formatter.currencyCode = code
+        if code == "USD" { formatter.currencySymbol = "$" }
         formatter.minimumFractionDigits = 2
         formatter.maximumFractionDigits = 2
         formatter.roundingMode = .halfUp
