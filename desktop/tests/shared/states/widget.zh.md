@@ -512,6 +512,7 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：design v5
 - 引擎场景：spent_today
+- 代码与设计不同处：main has no spend card; it shows "还没有额度读数".
 
 ## 43. card-overage
 
