@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { linkCompiledStudy } from '../compiled-study-link.mjs';
+import { causeWords } from '../quota-display-fixture.mjs';
 
 linkCompiledStudy();
 globalThis.document ??= { createElement: () => ({ getContext: () => null }), documentElement: {} };
@@ -21,8 +22,8 @@ test('the shared fixture covers both refusals of a saved key', () => {
 
 for (const entry of cases) for (const [key, locale] of locales) {
   test(`${entry.provider.errorCode} on a saved key: quota block and list (${locale})`, () => {
-    const c = { appearance: { locale, teCanUpdate: false }, text: name => name };
-    const selected = { account: undefined, row: { reason: { code: entry.rowCode } }, windows: [], observed: NaN };
+    const c = { appearance: { locale, teCanUpdate: false }, text: name => name, local: text => text[key] };
+    const selected = { account: undefined, row: { reason: { code: entry.rowCode, ...causeWords('zai', entry.rowCode) } }, windows: [], observed: NaN };
     const block = unread(c, selected, 0);
     assert.ok(block.includes(entry.settings.reason[key]), block);
     assert.match(block, /data-primary data-act="subscriptions"/);

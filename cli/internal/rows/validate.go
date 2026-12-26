@@ -188,18 +188,9 @@ func validateOutcome(tool string, exit *KiroExit, name *Name, state State, reaso
 	if step.Action != stepAction(tool, expected) {
 		return fmt.Errorf("invalid rows field: action")
 	}
-	text := actionTexts[step.Action]
-	if reason.Code == CodeNoReader {
-		text = Text{EN: "ModelPlan cannot read this tool yet", ZH: "还读不了这个工具"}
-	}
-	if reason.Code == CodeNoManualReading {
-		text = Text{EN: "Add a manual reading in Settings", ZH: "在设置中填写手动读数"}
-	}
+	text := causeStep(tool, reason.Code)
 	if reason.Code == CodeNotSignedIn && name != nil {
 		text = NotSignedInText(name.EN, name.ZH)
-	}
-	if own, ok := toolStepText(tool, reason.Code); ok {
-		text = own
 	}
 	if exit != nil {
 		text = exit.nextStep()
@@ -317,6 +308,11 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 	if a.LastFailure != nil {
 		if _, ok := outcomes[a.LastFailure.Code]; !ok || !validTime(&a.LastFailure.At) || a.LastFailure.At.After(in.Now) {
 			return fail("failure code/time")
+		}
+		said := failureFor(tool, a.LastFailure.Code, kiroExitFor(tool, in.Sources, a.LastFailure.Code, ""))
+		said.At = a.LastFailure.At
+		if !reflect.DeepEqual(said, *a.LastFailure) {
+			return fail("failure words")
 		}
 	}
 	switch a.ValueState {

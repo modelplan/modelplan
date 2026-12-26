@@ -256,6 +256,17 @@ func LastCauseEnabled(ctx context.Context) bool {
 	return enabled
 }
 
+// CapabilityCauseFactsV1 opts in to the engine's facts of a cause (#3313): rows.Reason.Class, and Class, Text and NextStep
+// of rows.Failure.
+const CapabilityCauseFactsV1 = "causeFactsV1"
+
+type causeFactsContextKey struct{}
+
+func CauseFactsEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(causeFactsContextKey{}).(bool)
+	return enabled
+}
+
 type quotaDisplayContextKey struct{}
 
 func QuotaDisplayEnabled(ctx context.Context) bool {

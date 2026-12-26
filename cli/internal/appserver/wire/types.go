@@ -143,7 +143,8 @@ func ProjectWithEvents(value rows.Projection, events *[]rows.ResetEvent, enabled
 	expiry := len(sourceEnabled) > 10 && sourceEnabled[10]     // windowExpiryV1 follows widgetRefillV1
 	localUsage := len(sourceEnabled) > 11 && sourceEnabled[11] // localUsageV1 follows windowExpiryV1
 	lastCause := len(sourceEnabled) > 12 && sourceEnabled[12]  // lastCauseV1 follows localUsageV1
-	result := project(value, expose, members, today, api, deadlines, display, refill, expiry, localUsage, lastCause)
+	causes := len(sourceEnabled) > 14 && sourceEnabled[14]     // causeFactsV1 follows resetArrivalsV1
+	result := project(value, expose, members, today, api, deadlines, display, refill, expiry, localUsage, lastCause, causes)
 	if len(sourceEnabled) > 4 && sourceEnabled[4] {
 		forecasts := ProjectForecasts(value, func(string) bool { return true }, time.Now())
 		result.Forecasts = &forecasts
@@ -197,7 +198,7 @@ func ProjectResetEvents(events []rows.ResetEvent, links, arrivals bool) []rows.R
 }
 
 func Project(value rows.Projection) RowsProjection {
-	return project(value, false, false, false, false, false, false, false, false, false, false)
+	return project(value, false, false, false, false, false, false, false, false, false, false, false)
 }
 
 // project removes the additive fields a client did not negotiate. Without apiAccountsV1 (D544) an API
@@ -207,10 +208,11 @@ func Project(value rows.Projection) RowsProjection {
 // quotaDisplayV1 (Q2) the rows and accounts lose their display object. Without windowExpiryV1 a one-time grant
 // loses its expiry and reads as a window with no known reset, never as one that resets on that date.
 // Without localUsageV1 a row loses its local usage state. Without lastCauseV1 a paused row loses the
-// code of its last cause; its sentence still names it.
-func project(value rows.Projection, expose, members, today, api, deadlines, display, refill, expiry, localUsage, lastCause bool) RowsProjection {
+// code of its last cause; its sentence still names it. Without causeFactsV1 (#3313) a reason loses its class and a
+// failure keeps its code and time only.
+func project(value rows.Projection, expose, members, today, api, deadlines, display, refill, expiry, localUsage, lastCause, causes bool) RowsProjection {
 	result := RowsProjection{RowsVersion: value.RowsVersion, Rows: append([]rows.Row{}, value.Rows...), RowsSummary: value.RowsSummary}
-	if expose && members && today && api && deadlines && display && refill && expiry && localUsage && lastCause {
+	if expose && members && today && api && deadlines && display && refill && expiry && localUsage && lastCause && causes {
 		return result
 	}
 	for i := range result.Rows {
@@ -226,11 +228,22 @@ func project(value rows.Projection, expose, members, today, api, deadlines, disp
 		if !lastCause {
 			result.Rows[i].Reason.LastCause = ""
 		}
+		if !causes {
+			result.Rows[i].Reason.Class = ""
+			if after := result.Rows[i].StateAfterExpiry; after != nil {
+				state := *after
+				state.Reason.Class = ""
+				result.Rows[i].StateAfterExpiry = &state
+			}
+		}
 		result.Rows[i].Accounts = append([]rows.Account{}, result.Rows[i].Accounts...)
 		for j := range result.Rows[i].Accounts {
 			account := &result.Rows[i].Accounts[j]
 			if !today {
 				account.Today = nil
+			}
+			if last := account.LastFailure; !causes && last != nil {
+				account.LastFailure = &rows.Failure{Code: last.Code, At: last.At}
 			}
 			if !refill {
 				account.WidgetRefill = nil

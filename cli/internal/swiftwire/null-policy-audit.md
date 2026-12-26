@@ -176,6 +176,10 @@ containers and failure ID retain their required-key checks.
 | rows.Row.QuotaDisplay | forbidden | [quota_display.go](../rows/quota_display.go), `attachQuotaDisplays` (Q2): the verdict of a row with no account; absent when the row has accounts, and without `quotaDisplayV1`. |
 | rows.Row.LocalUsage | forbidden | [history_state.go](../localusage/history_state.go), `UsageState` (#2991): absent for a tool whose figures come from the history ledgers, and without `localUsageV1`. Null is refused. |
 | rows.Reason.LastCause | forbidden | [build.go](../rows/build.go), `neverReadReason` (#3001): the last cause of a paused `never_read` row; absent on every other row and without `lastCauseV1`. Null is refused. |
+| rows.Reason.Class | forbidden | [mapping.go](../rows/mapping.go), `outcomes` (#3313): what the cause asks of the user; absent without `causeFactsV1`. Null is refused. |
+| rows.Failure.Class | forbidden | [causes.go](../rows/causes.go), `explainFailures` (#3313): the class of the account's own cause; absent without `causeFactsV1`. Null is refused. |
+| rows.Failure.Text | forbidden | Same projection (#3313): the sentence of that cause for this tool; absent without `causeFactsV1`. Null is refused. |
+| rows.Failure.NextStep | forbidden | Same projection (#3313): the one thing to do about it; absent without `causeFactsV1`. Null is refused. |
 | rows.Account.QuotaDisplay | forbidden | Same projection (Q2): the account's verdict timeline, never empty; absent only without `quotaDisplayV1`. Null is refused. |
 | rows.Account.WidgetRefill | forbidden | [widget_refill.go](../appserver/widget_refill.go), `widgetRefills.apply` (P2-48): one confirmed refill of the shown window, a one-shot cue keyed by its observation time; absent without `widgetRefillV1` and whenever nothing was confirmed. Null is refused; a malformed cue is dropped and the bar is updated directly. |
 | rows.WidgetRefill.FromEmpty | forbidden | [widget_refill.go](../appserver/widget_refill.go): present only when the shown window reset and the display moved to another window. Omission means the fill starts from the bar as drawn; null is refused; a malformed value reads as absent. |

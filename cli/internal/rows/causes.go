@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: MIT
+package rows
+
+import "strings"
+
+// The words of a cause (#3313): one sentence and one next step per tool and code. The outcomes table holds the sentence of
+// a code for any tool; the tables here hold the steps and what one tool says instead. Every surface draws these; none has
+// words of its own.
+
+// causeWords is what one tool says instead: its sentence, its step, or both. The title of the tool names its table. {tool} is
+// that title.
+type causeWords map[Code]struct{ Text, Step Text }
+
+var codexCauses = causeWords{
+	// Codex could not decode the usage answer, so its CLI is older than the plan.
+	CodeSchemaChanged: {Text{EN: "The Codex CLI is too old; please update it", ZH: "Codex 命令行过旧，请更新"},
+		Text{EN: "Update the Codex CLI", ZH: "更新 Codex 命令行"}},
+}
+
+// Copilot and Cursor report a signed-out tool as unsupported_login (G8).
+var copilotCauses = causeWords{
+	CodeUnsupportedLogin: {Text{EN: "Not signed in", ZH: "未登录"},
+		Text{EN: "Sign in to {tool} in your editor or terminal", ZH: "在编辑器或终端中登录 {tool}"}},
+}
+
+var cursorCauses = causeWords{
+	CodeUnsupportedLogin: {Text{EN: "Not signed in", ZH: "未登录"}, Text{EN: "Open {tool} and sign in", ZH: "打开 {tool} 并登录"}},
+}
+
+var geminiCauses = causeWords{
+	CodeUnsupportedClient: {Text{EN: "Google ended Gemini CLI for personal, AI Pro and Ultra accounts", ZH: "谷歌已停止个人账号和个人付费订阅使用 Gemini CLI"},
+		Text{EN: "Use Antigravity instead; it is read on its own row", ZH: "请改用 Antigravity，它会在自己的一行里读取"}},
+}
+
+var grokCauses = causeWords{
+	CodeUsageNotReported: {Text: Text{EN: "The X Subscription reports no usage percentage; only the balance is shown", ZH: "X 订阅不提供用量百分比，只显示余额"}},
+}
+
+var antigravityCauses = causeWords{
+	CodeUnsupportedLogin: {Text{EN: "{tool}'s local service could not be verified", ZH: "无法确认 {tool} 的本地服务"},
+		Text{EN: "Quit and reopen Antigravity, then refresh", ZH: "退出并重新打开 Antigravity 后刷新"}},
+}
+
+var kiroCauses = causeWords{
+	CodeRuntimeMissing: {Text{EN: "kiro-cli was not found or could not start", ZH: "没有找到 Kiro 命令行工具，或它无法启动"},
+		Text{EN: "Install kiro-cli, or check the kiro-cli path you configured, then refresh", ZH: "安装 Kiro 命令行工具，或检查你配置的 Kiro 命令行工具路径，然后刷新"}},
+	CodeOptionRejected: {Text{EN: "This kiro-cli is too old", ZH: "Kiro 命令行工具版本太旧"},
+		Text{EN: "Update kiro-cli, then refresh", ZH: "更新 Kiro 命令行工具后刷新"}},
+}
+
+var openCodeGoCauses = causeWords{
+	CodeNoPlan: {Text: Text{EN: "This key has no OpenCode Go subscription", ZH: "这个密钥没有开通 OpenCode Go 套餐"}},
+}
+
+var glmCauses = causeWords{
+	CodeNoPlan: {Text{EN: "This key has no GLM Coding Plan", ZH: "这个密钥没有开通 GLM 编程套餐"},
+		Text{EN: "Use a key with a GLM Coding Plan, or subscribe to one", ZH: "换用已开通 GLM 编程套餐的密钥，或开通套餐"}},
+	CodeKeyMissing: {Text{EN: "No GLM key found on this Mac", ZH: "本机没有找到 GLM 密钥"},
+		Text{EN: "Sign in to ZCode, or add a key in Settings", ZH: "在 ZCode 里登录，或在设置里添加密钥"}},
+	// D369: ZCode's QR-code sign-in was found but its own consent is off, or the sign-in has ended (ModelPlan never renews it).
+	CodeConsentRequired: {Text{EN: "ZCode sign-in found; reading it needs your permission", ZH: "已找到 ZCode 登录，读取需要你的授权"},
+		Text{EN: "ZCode sign-in found. Allow reading it in Settings to show its quota.", ZH: "已找到 ZCode 登录。在设置中允许读取后显示额度。"}},
+	CodeConsentDenied: {Text: Text{EN: "ZCode sign-in found; reading it was not allowed", ZH: "已找到 ZCode 登录，但未允许读取"}},
+	CodeHTTP401:       {Step: Text{EN: "Check the GLM API key in Settings", ZH: "请在设置中检查 GLM API 密钥"}},
+	CodeLoginExpired:  {Step: Text{EN: "Sign in to ZCode again. ModelPlan reads it after you do.", ZH: "请重新登录 ZCode。登录后会自动读取。"}},
+	// D380: ZCode 3.19+ keeps its sign-in key in the macOS Keychain.
+	CodeKeychainUnset: {Step: ZCodeKeychainText}, CodeKeychainDenied: {Step: ZCodeKeychainText}, CodeKeychainCanceled: {Step: ZCodeKeychainText},
+	CodeKeychainConfirmationNeeded: {Step: ZCodeKeychainText}, CodeKeychainUnavailable: {Step: ZCodeKeychainText},
+	// Owner 11-22: a store ModelPlan cannot read automatically offers the pasted-key route.
+	CodeUnsupportedLogin: {Text{EN: "Can't read the ZCode sign-in automatically", ZH: "无法自动读取 ZCode 登录"}, ZCodeUnreadableText},
+}
+
+// causeSteps are the next steps that say more than the action of the outcomes table does.
+var causeSteps = map[Code]Text{
+	CodeLoginExpired:                   {EN: "Open {tool} and sign in again", ZH: "打开 {tool} 并重新登录"},
+	CodeHTTP401:                        {EN: "Open {tool} and sign in again", ZH: "打开 {tool} 并重新登录"},
+	CodeHTTP403:                        {EN: "The provider denied the request; check the account's access there", ZH: "服务商拒绝了请求，请到服务商处确认账号权限"},
+	CodeFileUnreadable:                 {EN: "Allow ModelPlan under System Settings › Privacy & Security › Full Disk Access", ZH: "在“系统设置 › 隐私与安全性 › 完全磁盘访问”中打开 ModelPlan"},
+	CodeFileLinked:                     {EN: "The sign-in file is behind a link; not read, for safety", ZH: "登录文件的位置是链接，出于安全没有读取"},
+	CodeSavedKeyRefused:                {EN: "Replace or remove the key in Settings", ZH: "在设置中更换或移除密钥"},
+	CodeKeychainUnset:                  {EN: "Allow Keychain reading in Settings", ZH: "在设置允许读取钥匙串"},
+	CodeKeychainUnavailable:            {EN: "Allow Keychain reading in Settings", ZH: "在设置允许读取钥匙串"},
+	CodeKeychainNotFound:               {EN: "Allow Keychain reading in Settings", ZH: "在设置允许读取钥匙串"},
+	CodeKeychainCanceled:               {EN: "Allow Keychain reading in Settings", ZH: "在设置允许读取钥匙串"},
+	CodeKeychainConfirmationNeeded:     {EN: "Allow Keychain reading in Settings", ZH: "在设置允许读取钥匙串"},
+	CodeKeychainDenied:                 {EN: "Allow it again in Settings", ZH: "在设置重新允许"},
+	CodeKeychainTemporarilyUnavailable: {EN: "No action needed; it retries on its own", ZH: "会自动重试，不用处理"},
+	CodeTimeout:                        {EN: "No action needed; it retries on its own", ZH: "会自动重试，不用处理"},
+	CodeNetwork:                        {EN: "Check the connection; it retries on its own", ZH: "请检查网络，会自动重试"},
+	CodeHTTP429:                        {EN: "No action needed; it retries on its own", ZH: "会自动重试，不用处理"},
+	CodeHTTP5xx:                        {EN: "No action needed; it retries on its own", ZH: "会自动重试，不用处理"},
+	CodeRPCError:                       {EN: "It retries on its own; reopen the tool if it keeps failing", ZH: "会自动重试；一直失败就重新打开这个工具"},
+	CodeClosed:                         {EN: "It retries on its own; reopen the tool if it keeps failing", ZH: "会自动重试；一直失败就重新打开这个工具"},
+	CodeNotFound:                       {EN: "Check connected tools in Settings", ZH: "到设置里检查已连接的工具"},
+	CodeRuntimeMissing:                 {EN: "Install Node.js, then refresh", ZH: "安装 Node.js 后刷新"},
+	CodeUnsupportedLogin:               {EN: "Use a supported sign-in, then refresh", ZH: "换一种支持的登录方式后刷新"},
+	CodeUnsupportedClient:              {EN: "Use the provider's replacement tool", ZH: "改用服务商的替代工具"},
+	CodeOptionRejected:                 {EN: "Update the tool, then refresh", ZH: "更新这个工具后刷新"},
+	CodeKeyMissing:                     {EN: "Add a key in Settings", ZH: "在设置中添加密钥"},
+	CodeRegionRefused:                  {EN: "Use the official address to read its quota", ZH: "改用官方地址才能读取额度"},
+	CodeNoPlan:                         {EN: "Check the plan with the provider", ZH: "到服务商处查看套餐"},
+	CodeNeverRead:                      {EN: "Try again, or switch it off", ZH: "再试一次，或关掉"},
+	CodeConsentRequired:                {EN: "Review permission in Settings", ZH: "在设置检查授权"},
+	CodeConsentDenied:                  {EN: "Allow it again in Settings", ZH: "在设置重新允许"},
+	CodeNoReader:                       {EN: "ModelPlan cannot read this tool yet", ZH: "还读不了这个工具"},
+	CodeNoManualReading:                {EN: "Add a manual reading in Settings", ZH: "在设置中填写手动读数"},
+}
+
+// causeText is why the tool has no new reading.
+func causeText(tool string, code Code) Text {
+	name, _, at := rowTitle(tool)
+	if notOpen(tool, code) {
+		return Text{EN: name.EN + " is not open", ZH: name.ZH + " 没有打开"}
+	}
+	if at < len(titles) && titles[at].Causes[code].Text != (Text{}) {
+		return naming(titles[at].Causes[code].Text, name)
+	}
+	return Describe(code).Text
+}
+
+// causeStep is the one thing to do about it.
+func causeStep(tool string, code Code) Text {
+	name, _, at := rowTitle(tool)
+	if at == len(titles) {
+		name = Name{EN: "the tool", ZH: "这个工具"}
+	}
+	if notOpen(tool, code) {
+		return Text{EN: "Open " + name.EN + " to read the quota", ZH: "打开 " + name.ZH + " 后读取额度"}
+	}
+	if at < len(titles) && titles[at].Causes[code].Step != (Text{}) {
+		return naming(titles[at].Causes[code].Step, name)
+	}
+	if code == CodeKeychainNotFound && takesPastedKey(tool) {
+		return Text{EN: "Paste the key again in Settings", ZH: "在设置中重新粘贴密钥"} // P2-54
+	}
+	if step, ok := causeSteps[code]; ok {
+		return naming(step, name)
+	}
+	return actionTexts[Describe(code).Action]
+}
+
+func naming(text Text, name Name) Text {
+	return Text{EN: strings.ReplaceAll(text.EN, "{tool}", name.EN), ZH: strings.ReplaceAll(text.ZH, "{tool}", name.ZH)}
+}
+
+// explainFailures puts the class, the sentence and the step of its cause on every failed account of a row, so that a
+// surface that draws one account needs no list of causes.
+func explainFailures(tool string, accounts []Account, sources []SourceState) {
+	for i := range accounts {
+		if last := accounts[i].LastFailure; last != nil {
+			said := failureFor(tool, last.Code, kiroExitFor(tool, sources, last.Code, ""))
+			said.At = last.At
+			accounts[i].LastFailure = &said
+		}
+	}
+}
+
+func failureFor(tool string, code Code, exit *KiroExit) Failure {
+	text, step := causeText(tool, code), causeStep(tool, code)
+	if exit != nil {
+		text, step = exit.reason(), exit.nextStep()
+	}
+	return Failure{Code: code, Class: Describe(code).Class, Text: &text, NextStep: &step}
+}

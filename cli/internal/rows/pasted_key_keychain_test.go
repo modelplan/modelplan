@@ -6,7 +6,7 @@ import "testing"
 // P2-54: when the Keychain does not give a pasted key, the row of a tool that takes one says so and asks to
 // paste the key again. Any other tool keeps the general wording of the same code.
 func TestPastedKeyKeychainRowTexts(t *testing.T) {
-	needed := Text{EN: "Keychain access needed", ZH: "需要允许读取钥匙串"}
+	needed := Text{EN: "Keychain access needed", ZH: "需要钥匙串访问权限"}
 	paste := Text{EN: "Paste the key again in Settings", ZH: "在设置中重新粘贴密钥"}
 	for _, c := range []struct {
 		tool         string
@@ -14,7 +14,7 @@ func TestPastedKeyKeychainRowTexts(t *testing.T) {
 	}{
 		{"zai", needed, paste},
 		{"opencodego", needed, paste},
-		{"minimax", Text{EN: "The Keychain item was not found", ZH: "钥匙串里没找到需要的项目"}, actionTexts[ActionOpenSettingsKeychain]},
+		{"minimax", needed, Text{EN: "Allow Keychain reading in Settings", ZH: "在设置允许读取钥匙串"}},
 	} {
 		t.Run(c.tool, func(t *testing.T) {
 			in := sampleInput()

@@ -183,7 +183,7 @@ for (const [locale, stale, success, last, labels] of [
   test('CKP-08: a failed read dates its last successful reading: ' + locale, () => {
     for (const [at, day] of days) {
       const observed = at.getTime();
-      const selected = { observed, failed: true, stale: true, windows: [], account: { lastFailure: { code: 'network' } }, row: { reason: {} } };
+      const selected = { observed, failed: true, stale: true, windows: [], account: { lastFailure: { code: 'network', text: { en: "Can't reach the service", zh: '连不上服务' } } }, row: { reason: {} } };
       assert.ok(unread(context(locale), selected, now).includes(`<small>${last}${labels[day]}</small>`), day);
       const item = { level: 'grey', kind: 'read', text: { en: 'Codex', zh: 'Codex' },
         readFailure: { cause: 'causeNetwork', lastSuccessfulAt: observed } };

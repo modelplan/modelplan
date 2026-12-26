@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT
+// #3313: the Deck's half of the test over all causes. The engine writes class, sentence and next step of every cause per tool
+// (tests/shared/cause-words.json, cli/internal/surfaces/cause_words_test.go, which holds the Glance and the widget to them;
+// CauseWordsTests.swift holds the hover card). The Deck says the same sentence and asks only for a class the user must act on.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {linkCompiledStudy} from '../compiled-study-link.mjs';
+import {USER_MUST_ACT} from '../quota-display-fixture.mjs';
+
+linkCompiledStudy();
+const {unread}=await import('../../../cockpit/.tmp/compiled/src/skins/te/overlays/empty.js');
+const {causes}=JSON.parse(readFileSync(new URL('../../shared/cause-words.json',import.meta.url),'utf8'));
+const plain=html=>html.replace(/<small>.*?<\/small>|<[^>]+>/g,'').replaceAll('&#39;',"'").replaceAll('&amp;','&').trim();
+
+test('every cause, every tool, both languages: the Deck says the sentence of the engine, and "?" only for the user to act on',()=>{
+ assert.ok(causes.length>40);
+ for(const locale of ['en','zh-CN'])for(const cause of causes)for(const tool of cause.tools){
+  const language=locale==='en'?'en':'zh',where=[tool,cause.code,locale].join(', '),must=cause.class==='user_must_act';
+  assert.equal(USER_MUST_ACT.has(cause.code),must,where);
+  const failure={code:cause.code,class:cause.class,text:cause.text,nextStep:cause.nextStep,at:'2026-12-15T02:30:00Z'};
+  const c={appearance:{locale},local:text=>text[language],text:key=>key,shortTime:()=>'09:20',since:()=>''};
+  const account={lastFailure:failure,valueState:must?'none':'retained'};
+  // The engine's verdict: failed when the user must act, else a kept reading that is only old.
+  const selected={row:{id:tool,reason:{code:'stale_reading',text:{en:'the row',zh:'这一行'}},accounts:[account]},account,
+   failed:must,stale:!must,observed:NaN,windows:[],display:{state:must?'failed':'stale'}};
+  const heading=unread(c,selected,Date.parse('2026-12-15T02:30:00Z')).match(/<h2>([\s\S]*?)<\/h2>/)[1];
+  const said=plain(heading.replace('<span class="te-badge">?</span>',''));
+  assert.equal(said,cause.text[language],where);
+  assert.equal(heading.includes('te-badge'),must,where);
+  // A row without an account of its own says its reason, which the engine words the same.
+  const bare={...selected,account:undefined,row:{...selected.row,reason:{code:cause.code,text:cause.text}}};
+  assert.ok(plain(unread(c,bare,0)).includes(cause.text[language]),where+', no account');
+ }
+});

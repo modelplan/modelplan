@@ -170,6 +170,11 @@ func TestD943EveryToolFollowsTheClassOfItsCause(t *testing.T) {
 			row := placeProjection(tool, c).Rows[0]
 			for i := range row.Accounts {
 				row.Accounts[i].Plan, row.Accounts[i].Kind = rows.Plan{ID: "unknown"}, ""
+				if last := row.Accounts[i].LastFailure; last != nil {
+					// What one tool says instead is checked over all causes in cause_words_test.go.
+					said := rows.Describe(last.Code).Text
+					last.Text, last.NextStep = &said, nil
+				}
 			}
 			accounts, err := json.Marshal(row.Accounts)
 			if err != nil {
