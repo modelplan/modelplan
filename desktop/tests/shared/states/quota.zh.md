@@ -8,7 +8,7 @@
 - 中文字样：额度 · 全部；5时 / 周 / 用量 · 7天；2 小时后
 - 英文字样：Quota · All; 5h / Week / Usage · 7 days; in 2h
 - 情形：All view; fresh readings
-- 要看到：Name, plan; 5h and long-window remaining % with bar and time to reset; usage column. The grey dash beside each keyed row marks its numbered key. Hover over the row or key, or focus the key, to light the dash.
+- 要看到：Name, plan; 5h and long-window remaining % with bar and time to reset; usage column
 - 操作：Row opens that subscription
 - 不能出现：none
 - 出处：design v5
