@@ -3,14 +3,17 @@ package quota
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/keychain"
 )
 
@@ -625,5 +628,93 @@ func TestClaudeProfileWithdrawnBeforeReply(t *testing.T) {
 	}
 	if ref := lookupSubscription(p.Cache, "claude-oauth", "synthetic-account-001\x00synthetic-org-001"); ref != "" {
 		t.Fatal("withdrawn profile left a lasting reference")
+	}
+}
+
+func TestClaudeHiddenDuringProfileWithBusyConsent(t *testing.T) {
+	p := claudeTestPaths(t)
+	productionConsent(t, "claude", true)
+	fence := consent.Capture().Fence()
+	grant := p.ReaderAccess.Grants["claude"]
+	grant.Publish = func(write func() error) error { return consent.Publish(fence, write) }
+	p.ReaderAccess.Grants["claude"] = grant
+	const identity = "synthetic-account-001\x00synthetic-org-001"
+	ref := assignSubscription(p.Cache, "claude-oauth", identity, claudeTestNow.Add(-2*time.Hour))
+	if ref == "" {
+		t.Fatal("missing prior reference")
+	}
+	status := 200
+	var paths []string
+	claudeTestServer(t, &status, &paths)
+	hidden := map[string]bool{}
+	ctx := WithHiddenAccounts(context.Background(), p.Cache, func() map[string]bool { return hidden })
+	transport := nativeClient.Transport
+	nativeClient.Transport = readerFixtureRoundTripper(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == "/api/oauth/profile" {
+			hidden[ref] = true
+			held, release := make(chan struct{}), make(chan struct{})
+			done := make(chan error, 1)
+			go func() {
+				done <- consent.Publish(fence, func() error {
+					close(held)
+					<-release
+					return nil
+				})
+			}()
+			select {
+			case <-held:
+				t.Cleanup(func() {
+					close(release)
+					if err := <-done; err != nil {
+						t.Error(err)
+					}
+				})
+			case err := <-done:
+				t.Errorf("could not hold consent lock: %v", err)
+				return nil, err
+			}
+		}
+		return transport.RoundTrip(req)
+	})
+	err := refreshManaged(ctx, p, "claude", claudeTestNow)
+	if !slices.Equal(paths, []string{"/api/oauth/profile"}) {
+		t.Fatalf("requests for hidden account: %v", paths)
+	}
+	// Keep the other publication open through the final cache write as well.
+	if !errors.Is(err, consent.ErrBusy) {
+		t.Fatalf("expected the final publication to find the lock held: %v", err)
+	}
+	s, err := loadReaderState(p.Cache, "claude")
+	if err != nil || len(s.Entries) != 0 {
+		t.Fatalf("saved a reading for the hidden account: %+v, %v", s, err)
+	}
+}
+
+func TestClaudeMissingReferenceStopsBeforeUsage(t *testing.T) {
+	p := claudeTestPaths(t)
+	status := 200
+	var paths []string
+	claudeTestServer(t, &status, &paths)
+	grant := p.ReaderAccess.Grants["claude"]
+	busy := true
+	grant.Publish = func(write func() error) error {
+		// A competing publication holds the lock when the profile returns.
+		if busy && slices.Equal(paths, []string{"/api/oauth/profile"}) {
+			busy = false
+			return consent.ErrBusy
+		}
+		return write()
+	}
+	p.ReaderAccess.Grants["claude"] = grant
+	if err := refreshManaged(context.Background(), p, "claude", claudeTestNow); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(paths, []string{"/api/oauth/profile"}) {
+		t.Fatalf("requests without a reference: %v", paths)
+	}
+	s, err := loadReaderState(p.Cache, "claude")
+	if err != nil || len(s.Entries) != 1 || s.Entries[0].Status != "unavailable" || s.Entries[0].Account != nil ||
+		s.Failures != 1 || !s.NextAttemptAt.Equal(claudeTestNow.Add(10*time.Minute)) {
+		t.Fatalf("expected only a failure and ordinary back-off: %+v, %v", s, err)
 	}
 }

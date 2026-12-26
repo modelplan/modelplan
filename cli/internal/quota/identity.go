@@ -108,6 +108,14 @@ func subscriptionsPath(cache string) string {
 // publishSubscription fences the durable identity write itself. A later check on
 // the reading cannot undo a reference already saved in subscriptions.json.
 func (g ReaderGrant) publishSubscription(cache, basis, identity string, now time.Time) string {
+	// An existing reference is enough to check the live hidden list, even when
+	// another publication holds the consent lock or LastAt is due for a refresh.
+	if ref := lookupSubscription(cache, basis, identity); ref != "" {
+		if g.StillValid != nil && !g.StillValid() {
+			return ""
+		}
+		return ref
+	}
 	var ref string
 	if !publishReaderCache(g.Publish, func() bool {
 		if g.StillValid != nil && !g.StillValid() {
@@ -536,18 +544,19 @@ func claudeAccount(file string) (string, error) {
 
 // lookupSubscription checks a cached binding without creating or updating it.
 func lookupSubscription(cache, basis, identity string) string {
-	b, status := readBounded(subscriptionsPath(cache), 256<<10)
-	var m subscriptionMap
-	if status != "" || json.Unmarshal(b, &m) != nil || m.SchemaVersion != 1 {
+	identity = strings.TrimSpace(identity)
+	if cache == "" || identity == "" {
 		return ""
 	}
-	key, err := hex.DecodeString(m.Key)
-	if err != nil || len(key) != 32 || strings.TrimSpace(identity) == "" {
+	m, ok := readSubscriptionMap(cache)
+	if !ok {
 		return ""
 	}
-	h := hmac.New(sha256.New, key)
-	h.Write([]byte(basis + "\x00" + strings.TrimSpace(identity)))
-	return m.Refs[hex.EncodeToString(h.Sum(nil))].Ref
+	key := m.installationKey()
+	if key == nil {
+		return ""
+	}
+	return m.Refs[subscriptionID(key, basis, identity)].Ref
 }
 
 // lookupReaderHash uses the existing installation key without creating a key,

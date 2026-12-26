@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
 )
 
 func TestClaudeCodeSubscription(t *testing.T) {
@@ -137,4 +139,29 @@ func TestNativeAndCodexBarSubscriptions(t *testing.T) {
 func testdataDir(t *testing.T) string {
 	wd, _ := os.Getwd()
 	return filepath.Join(wd, "testdata")
+}
+
+func TestPublishSubscriptionLocksOnlyForNewReferences(t *testing.T) {
+	cache := t.TempDir()
+	now := time.Now()
+	grant := ReaderGrant{Publish: func(func() error) error { return consent.ErrBusy }}
+	if got := grant.publishSubscription(cache, "basis", "account", now); got != "" || lookupSubscription(cache, "basis", "account") != "" {
+		t.Fatal("created a reference without publication")
+	}
+	grant.Publish = func(write func() error) error { return write() }
+	ref := grant.publishSubscription(cache, "basis", "account", now)
+	if ref == "" || lookupSubscription(cache, "basis", "account") != ref {
+		t.Fatal("failed to publish a new reference")
+	}
+	grant.Publish = func(func() error) error {
+		t.Fatal("known reference required publication")
+		return consent.ErrBusy
+	}
+	if got := grant.publishSubscription(cache, "basis", "account", now.Add(2*time.Hour)); got != ref {
+		t.Fatal("lost the known reference")
+	}
+	grant.StillValid = func() bool { return false }
+	if grant.publishSubscription(cache, "basis", "account", now) != "" {
+		t.Fatal("returned a reference after withdrawal")
+	}
 }
