@@ -11,7 +11,7 @@ import (
 )
 
 func TestKimiChangedInvalidBindingNeverInheritsQuota(t *testing.T) {
-	for _, mode := range []string{"expired-B", "jwt-expired-B", "jwt-malformed-B", "missing-device-B", "invalid-device-B", "unsupported-token-B", "malformed-B", "missing-B"} {
+	for _, mode := range []string{"expired-B", "near-expiry-B", "jwt-expired-B", "jwt-malformed-B", "missing-device-B", "invalid-device-B", "unsupported-token-B", "malformed-B", "missing-B"} {
 		t.Run(mode, func(t *testing.T) {
 			p, token := kimiLoginTestPaths(t)
 			serverMode := "ok"
@@ -27,6 +27,9 @@ func TestKimiChangedInvalidBindingNeverInheritsQuota(t *testing.T) {
 			switch mode {
 			case "expired-B":
 				expiry = 1
+			case "near-expiry-B":
+				// CodexBar KimiProviderTests.swift:194 uses 30 seconds inside the expiry margin.
+				expiry = kimiNow.Add(5*time.Minute + 30*time.Second).Unix()
 			case "jwt-expired-B":
 				claims, _ := json.Marshal(map[string]any{"sub": "synthetic-B-account", "exp": 1})
 				next = "e30." + base64.RawURLEncoding.EncodeToString(claims) + ".synthetic-signature"
@@ -74,6 +77,11 @@ func TestKimiChangedInvalidBindingNeverInheritsQuota(t *testing.T) {
 			applyManaged(&r, p, "kimi", kimiNow.Add(6*time.Minute))
 			if len(r.Accounts) != 0 {
 				t.Fatal("A numbers still projected")
+			}
+			if mode == "expired-B" || mode == "near-expiry-B" || mode == "jwt-expired-B" {
+				if len(r.Sources) != 1 || r.Sources[0].ErrorCode != "login_expired" {
+					t.Fatalf("expired sign-in should prompt renewal: %+v", r.Sources)
+				}
 			}
 			if mode == "missing-device-B" {
 				if _, err := os.Stat(filepath.Join(root, "device_id")); !os.IsNotExist(err) {

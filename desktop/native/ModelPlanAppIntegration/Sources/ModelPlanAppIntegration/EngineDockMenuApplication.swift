@@ -429,7 +429,7 @@ struct StatusNoticePresentation {
             case .cooldown: why = ("just refreshed", "刚刷新过")
             case .readOnly: why = ("read-only mode", "只读模式")
             case .offline: why = ("offline", "离线")
-            case .policyPending: why = ("waiting for update rules", "等待更新规则")
+            case .policyPending: why = ("waiting for update rules", "暂时还不能刷新")
             case .withheld: why = ("hidden", "已隐藏")
             case .budgetUnknown: why = ("read limits unavailable", "查不到读取限额")
             case .unknown: why = ("not available", "暂不可用")
@@ -644,7 +644,7 @@ struct StatusNoticePresentation {
             let name = SettingsText(member.name(english: true), member.name(english: false))
             if hidden.contains(member.id) {
                 return .init(name: name, source: nil, lastRead: nil, nextRefresh: nil,
-                             state: .init("Hidden · reading paused", "已隐藏"))
+                             state: .init("Hidden · reading paused", "已隐藏 · 不读取"))
             }
             guard let row = admitted[member.id] else { return nil }
             let state: SettingsText
@@ -661,7 +661,7 @@ struct StatusNoticePresentation {
         let presentIDs = Set(composition.accountMembers.members.map(\.id))
         let hiddenReaders: [SettingsReaderDiagnostic] = settings.editor.context.subscriptions
             .filter { hidden.contains($0.id) && !presentIDs.contains($0.id) }
-            .map { .init(name: $0.name, source: nil, lastRead: nil, nextRefresh: nil, state: .init("Hidden · reading paused", "已隐藏")) }
+            .map { .init(name: $0.name, source: nil, lastRead: nil, nextRefresh: nil, state: .init("Hidden · reading paused", "已隐藏 · 不读取")) }
         let allReaders = readers + hiddenReaders
         // G3-67: About's copied diagnostics come from the running engine: the server version of the accepted hello, the
         // tools whose consent is allowed, and the coarse classes of the accepted row reasons.
@@ -1177,7 +1177,7 @@ struct StatusNoticePresentation {
             context.unavailableControls.removeValue(forKey: .dockShortcut)
             // A build without the cockpit entry has nothing for this shortcut to open.
             if cockpitEntryEnabled { context.unavailableControls.removeValue(forKey: .openShortcut) }
-            else { context.unavailableControls[.openShortcut] = .init("Unavailable until this build can open the Deck.", "此版本可打开完整面板前不可用。") }
+            else { context.unavailableControls[.openShortcut] = .init("Unavailable until this build can open the Deck.", "这个版本还打不开完整面板。") }
         }
         // Project names reach the cockpit through `applySettings`, so the row is a real control.
         context.unavailableControls.removeValue(forKey: .projectNames)
@@ -2076,7 +2076,7 @@ struct StatusNoticePresentation {
             .init(title: nil),
             .init(title: label("Settings…", "设置…"), keyEquivalent: ",", action: settings),
             .init(title: label("About ModelPlan", "关于 ModelPlan"), action: about),
-            .init(title: label("Help…", "说明…"), accessibilityID: "status.help", action: help),
+            .init(title: label("Help…", "帮助…"), accessibilityID: "status.help", action: help),
             .init(title: label("Send Feedback…", "发送反馈…"), accessibilityID: "status.sendFeedback", action: feedback),
             .init(title: nil),
             .init(title: label("Quit ModelPlan", "退出 ModelPlan"), keyEquivalent: "q",
@@ -2128,7 +2128,7 @@ struct StatusNoticePresentation {
         MainThreadActivityBreadcrumb.push("renderMenu"); defer { MainThreadActivityBreadcrumb.pop() }
         let menu = component.menu
         let canRetry = lifecyclePaused && dockPresentationGateOpen
-        let helpError = helpMapUnavailable ? SettingsText("Help unavailable. Try again when the Quota Bar are visible.", "说明暂不可用，请在额度条可见时重试。").value(language) : nil
+        let helpError = helpMapUnavailable ? SettingsText("Help is unavailable. Try again when the Quota Bar is visible.", "帮助暂时打不开，请先显示额度条再试。").value(language) : nil
         let normalDetail = helpError ?? showFeedbackText(language) ?? (lifecyclePaused ? (canRetry ? EngineRowsText.waitingForFresh : EngineRowsText.paused).value(language) : composition.menuPresentation.detail)
         let detail = setupActive ? FirstRunCopy.menuTip.value(language) : normalDetail
         let cleared = composition.provider.dockContent.status == .cleared
@@ -2245,7 +2245,7 @@ struct StatusNoticePresentation {
                   action: available ? { [weak self] in self?.resetPositions() } : nil),
             .init(title: nil),
             .init(title: settingsTitle, keyEquivalent: settingsAvailable ? "," : "", action: settingsAvailable ? { [weak self] in self?.settingsHost.action() } : nil),
-            .init(title: label("Help…", "说明…"), accessibilityID: "status.help",
+            .init(title: label("Help…", "帮助…"), accessibilityID: "status.help",
                   action: available ? { [weak self] in self?.showHelp(fromStatusMenu: true) } : nil),
             .init(title: FeedbackCopy.menuItem.value(language), accessibilityID: "status.sendFeedback",
                   action: { [weak self] in self?.openFeedback() }),
