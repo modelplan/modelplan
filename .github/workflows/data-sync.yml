@@ -3,7 +3,7 @@ name: data-sync
 # Each change becomes a pull request listing what changed. The lander submits it after green checks
 # and the merge gate's own proof that data/ is byte for byte the published release the branch names (scripts/merge-gates/open-data.mjs);
 # it asks for no model review. It needs a priority label.
-# A newer release replaces the open pull request of an older one, which could no longer be proven (#3322).
+# A newer release replaces the open pull request of an older one (#3322).
 # GitHub holds the pull_request runs of these pull requests; the coordinator machine starts them after the origin check and raises an event if that fails (#3183)
 on:
   schedule:
@@ -38,17 +38,21 @@ jobs:
           if [ -z "$(git status --porcelain -- data)" ]; then echo "data/ is current"; exit 0; fi
           version=$(node -p 'require("./data/manifest.json").version')
           held=$(node scripts/data-sync.mjs --held "$version")
-          if [ -n "$held" ]; then echo "#$held already holds ModelPlan $version"; exit 0; fi
-          branch="data/sync-$version-$GITHUB_RUN_ID"
-          git config user.name "modelplan-data-sync"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -c "$branch"
-          git add -A data
-          git commit -q -m "Data: ModelPlan $version"
-          git push -q origin "$branch"
-          url=$(gh pr create --base main --head "$branch" --title "Data: ModelPlan $version" --body-file "$RUNNER_TEMP/body.md" --label data --label priority:P2)
-          gh workflow run ci.yml --ref "$branch"
-          gh workflow run repo-checks.yml --ref "$branch"
-          echo "opened $url" >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$held" ]; then
+            echo "#$held already holds ModelPlan $version"
+            url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$held"
+          else
+            branch="data/sync-$version-$GITHUB_RUN_ID"
+            git config user.name "modelplan-data-sync"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git switch -c "$branch"
+            git add -A data
+            git commit -q -m "Data: ModelPlan $version"
+            git push -q origin "$branch"
+            url=$(gh pr create --base main --head "$branch" --title "Data: ModelPlan $version" --body-file "$RUNNER_TEMP/body.md" --label data --label priority:P2)
+            gh workflow run ci.yml --ref "$branch"
+            gh workflow run repo-checks.yml --ref "$branch"
+            echo "opened $url" >> "$GITHUB_STEP_SUMMARY"
+          fi
           # Last, so a failed close leaves the new pull request with its checks started.
           node scripts/data-sync.mjs --close-overtaken "$version" "$url"
