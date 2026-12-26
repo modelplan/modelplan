@@ -380,8 +380,10 @@ import ModelPlanWire
         }
         // The name takes the arrow's room first; the whole row opens the Deck either way.
         if !row.memberId.isEmpty || row.kind == .add, end + 10 <= Self.left + room { ink.chevron(x: end + 4, baseline: base, lit: lit) }
-        // A long cause takes the short cell's reset line. Its number and bar stay above it.
-        let wideCause = !dense && asks && ink.width(plan, size: 11) > room - badge
+        // A long cause takes the short cell's reset line. Its number and bar stay above it. The wider of the two languages
+        // decides for both, with 12 pt left before the reset time.
+        let wideCause = !dense && asks
+            && max(ink.width(row.plan.en, size: 11), ink.width(row.plan.zh, size: 11)) > room - badge - 12
         if !dense {
             // The wallet's label stands on this line in the second column; every other row without numbers leaves it free.
             let planWidth: CGFloat = hasNumbers(row) || !local(row.detail).isEmpty ? 118 : Self.right - Self.left

@@ -140,6 +140,10 @@ import XCTest
             ("kept", try shows("failed-reading-user-must-act").0),
             // With five or more rows the mark and read time share the line with the name.
             ("dense-must-act", try denseMustAct(glance("eight").0, rows: 2)),
+            // Read on earlier days, from the engine's own rows.
+            ("dense-earlier-day", try glance("dense_earlier_day").0),
+            // The longest cause on a kept row, from the engine's own rows.
+            ("kept-keychain", try glance("kept_keychain").0),
             ("used-up", try shows("used-up").0),
             ("nine", try shows("rows-9-plus").0),
             ("dense-kept", try shows("kept-dense-old").0),
@@ -369,33 +373,66 @@ import XCTest
         }
     }
 
+    /// The wider of the two cause strings decides for both languages (#3320): the 5-hour reset time is drawn in both or in
+    /// neither, and a drawn one stands at least 12 pt right of the cause.
     func testKeptCausesFitWithoutOverlappingTheResetTimes() throws {
-        let causes = [("Keychain access needed", "需要钥匙串访问权限"), ("No permission to read", "没有读取权限")]
+        // Each pair stands on the first two rows. The last value: whether the reset time stays.
+        let pairs = [[("Keychain access needed", "需要钥匙串访问权限", false), ("No permission to read", "没有读取权限", false)],
+                     [("Key no longer works", "密钥已失效", false), ("Sign-in expired", "登录过期", true)]]
         for name in ["unreadable", "normal"] {
             let (scene, now) = try Self.glance(name)
-            let surface = try Self.edited(scene) { rows in
-                for (index, cause) in causes.enumerated() {
-                    rows[index]["mark"] = "question"
-                    Self.keep(&rows[index], plan: Self.text(cause.0, cause.1))
+            for causes in pairs {
+                let surface = try Self.edited(scene) { rows in
+                    for (index, cause) in causes.enumerated() {
+                        rows[index]["mark"] = "question"
+                        Self.keep(&rows[index], plan: Self.text(cause.0, cause.1))
+                    }
+                }
+                for chinese in [true, false] {
+                    let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "kept-causes-\(name)")
+                    for (index, cause) in causes.enumerated() {
+                        let word = chinese ? cause.1 : cause.0
+                        let own = drawn.lines.filter { $0.frame.midY > 40 + CGFloat(index) * 48 && $0.frame.midY < 88 + CGFloat(index) * 48 }
+                        let line = try XCTUnwrap(own.first { $0.text == word }, word)
+                        XCTAssertFalse(line.cut, word)
+                        XCTAssertLessThanOrEqual(line.frame.maxX, 246, word)
+                        for other in drawn.lines where other != line {
+                            XCTAssertFalse(line.frame.intersects(other.frame), "\(word) overlaps \(other.text)")
+                        }
+                        let row = surface.rows[index]
+                        let short = try XCTUnwrap(row.short)
+                        let long = try XCTUnwrap(row.long)
+                        let time = own.first { $0.text == (chinese ? short.detail.zh : short.detail.en) }
+                        XCTAssertEqual(time != nil, cause.2, word)
+                        if let time { XCTAssertGreaterThanOrEqual(time.frame.minX - line.frame.maxX, 12, word) }
+                        XCTAssertTrue(own.contains { $0.text == (chinese ? long.detail.zh : long.detail.en) }, word)
+                    }
                 }
             }
-            for chinese in [true, false] {
-                let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "kept-causes-\(name)")
-                for (index, cause) in causes.enumerated() {
-                    let word = chinese ? cause.1 : cause.0
-                    let line = try XCTUnwrap(drawn.lines.first { $0.text == word }, word)
-                    XCTAssertFalse(line.cut, word)
-                    XCTAssertLessThanOrEqual(line.frame.maxX, 246, word)
-                    for other in drawn.lines where other.text != word {
-                        XCTAssertFalse(line.frame.intersects(other.frame), "\(word) overlaps \(other.text)")
-                    }
-                    let row = surface.rows[index]
-                    let short = try XCTUnwrap(row.short)
-                    let long = try XCTUnwrap(row.long)
-                    let times = drawn.lines.filter { $0.frame.midY > 40 + CGFloat(index) * 48 && $0.frame.midY < 88 + CGFloat(index) * 48 }
-                    XCTAssertEqual(times.contains { $0.text == (chinese ? short.detail.zh : short.detail.en) }, chinese, word)
-                    XCTAssertTrue(times.contains { $0.text == (chinese ? long.detail.zh : long.detail.en) }, word)
-                }
+        }
+    }
+
+    /// Behind a dense name an earlier day is its date alone (#3320), so the tag is whole beside its "?" and the name keeps
+    /// at least four letters. The rows are the engine's own.
+    func testADenseRowReadOnAnEarlierDayKeepsItsDateAndFourLettersOfItsName() throws {
+        let (surface, now) = try Self.glance("dense_earlier_day")
+        let asking = surface.rows.enumerated().filter { $0.element.mark == .question }
+        XCTAssertEqual(asking.map { $0.element.plan.en }.sorted(), ["old 12/14", "old 12/5"])
+        for chinese in [true, false] {
+            let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "dense-earlier-day")
+            for (index, row) in asking {
+                let text = chinese ? row.name.zh : row.name.en, plan = chinese ? row.plan.zh : row.plan.en
+                let baseline = 52.5 + CGFloat(index) * 24
+                let own = drawn.lines.filter { abs($0.frame.minY + 0.8 * $0.size - baseline) < 0.01 }
+                let name = try XCTUnwrap(own.first { $0.text == text }, text)
+                let mark = try XCTUnwrap(own.first { $0.text == "?" }, text)
+                let tag = try XCTUnwrap(own.first { $0.text == plan }, plan)
+                XCTAssertFalse(tag.cut, plan)
+                let four = TEQuotaInk().width(String(text.prefix(4)) + "…", size: 14, bold: true)
+                XCTAssertTrue(!name.cut || name.frame.width >= four - 0.5, "\(text) is left \(name.frame.width) pt")
+                XCTAssertLessThan(name.frame.maxX, mark.frame.minX, text)
+                XCTAssertLessThan(mark.frame.maxX, tag.frame.minX, text)
+                XCTAssertLessThanOrEqual(tag.frame.maxX, 148.1, text)
             }
         }
     }

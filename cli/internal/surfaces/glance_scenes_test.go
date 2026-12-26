@@ -62,6 +62,13 @@ func tableScenes() []scene {
 		{Name: "some_judged_six", input: six(sub{tool: "zai", windows: []rows.WindowInput{week(71, 4*day)}})},
 		{Name: "dense_old", input: append([]sub{aged(lasting("codex"), read0920)}, six(lasting("zai"))[1:]...)},
 		{Name: "failed_kept", input: []sub{failed(lasting("codex"), rows.CodeTimeout, read0920), lasting("claude")}},
+		// Sign-ins that expired on earlier days, in seven rows: behind a dense name there is room for the date alone (#3320).
+		{Name: "dense_earlier_day", input: []sub{lasting("codex"),
+			failed(sub{tool: "claude", plan: "max", windows: []rows.WindowInput{week(71, 4*day)}}, rows.CodeLoginExpired, 11*hour),
+			lasting("gemini"), lasting("kimi"), lasting("antigravity"), lasting("zai"),
+			failed(sub{tool: "cursor", plan: "pro", windows: []rows.WindowInput{month(40, 12*day)}}, rows.CodeLoginExpired, 10*day)}},
+		// The longest cause of the table beside kept numbers, where the row has a second line.
+		{Name: "kept_keychain", input: []sub{failed(lasting("codex"), rows.CodeKeychainDenied, read0920), lasting("claude")}},
 		{Name: "all_kept", input: []sub{failed(lasting("codex"), rows.CodeNetwork, read0920), failed(lasting("claude"), rows.CodeNetwork, read0920)}},
 		{Name: "sign_in_lost", input: []sub{gone("codex", rows.CodeLoginExpired), lasting("claude")}},
 		// Each account was last read on its own day, which its "?" row names (#2990). The one the network fails has no row.

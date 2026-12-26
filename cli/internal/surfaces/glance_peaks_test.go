@@ -134,6 +134,45 @@ func TestEveryGlanceRowHasATooltip(t *testing.T) {
 	}
 }
 
+// #3320: behind a dense name there is no room for another day's clock time, so the tag says the date alone. The tooltip
+// keeps the full time.
+func TestADenseRowWritesAnEarlierDayAsItsDate(t *testing.T) {
+	s := sceneNamed(t, "dense_earlier_day")
+	if n := len(s.Surfaces.Glance.Rows); n != 7 {
+		t.Fatalf("%d rows, want 7", n)
+	}
+	for tool, want := range map[string][2]rows.Text{
+		"claude": {text("旧 12/14", "old 12/14"), text("登录过期 · 上次成功 12/14 23:30", "Sign-in expired · last ok 12/14 23:30")},
+		"cursor": {text("旧 12/5", "old 12/5"), text("登录过期 · 上次成功 12/5 10:30", "Sign-in expired · last ok 12/5 10:30")},
+	} {
+		row := drawnRow(t, s.Surfaces.Glance, tool)
+		if row.Mark != wire.SurfaceMarkQuestion || row.Short == nil && row.Long == nil {
+			t.Errorf("%s: no kept numbers behind a question mark: %+v", tool, row)
+		}
+		if row.Plan != want[0] || row.Tooltip == nil || *row.Tooltip != want[1] {
+			t.Errorf("%s: tag %+v, tooltip %+v, want %+v", tool, row.Plan, row.Tooltip, want)
+		}
+	}
+	// A reading that is only old, with nothing for the user to do, is written the same way.
+	old := lasting("codex")
+	old.age = 11 * hour
+	row := drawnRow(t, at(project(sixWith(old)...), now).Glance, "codex")
+	if row.Mark != wire.SurfaceMarkNone || row.Plan != text("旧 12/14", "old 12/14") {
+		t.Errorf("old, nothing to do: %s %+v", row.Mark, row.Plan)
+	}
+	if want := text("Codex · 上次成功 12/14 23:30", "Codex · last ok 12/14 23:30"); row.Tooltip == nil || *row.Tooltip != want {
+		t.Errorf("old, nothing to do: tooltip %+v, want %+v", row.Tooltip, want)
+	}
+}
+
+// #3320: the kept row of the longest cause, as the engine delivers it.
+func TestAKeptRowCarriesTheKeychainCause(t *testing.T) {
+	row := drawnRow(t, sceneNamed(t, "kept_keychain").Surfaces.Glance, "codex")
+	if row.Mark != wire.SurfaceMarkQuestion || row.Plan != text("需要钥匙串访问权限", "Keychain access needed") || row.Short == nil || row.Long == nil {
+		t.Errorf("kept numbers behind the Keychain cause: %+v", row)
+	}
+}
+
 // Any failure without words in the table is short in the row and whole in the tooltip; one it names says the same in both.
 func TestAFailureSaysTheWordsOfTheTable(t *testing.T) {
 	causes := tableFacts(t, "failed-cause-texts", "")[0]

@@ -366,10 +366,11 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 		row.Plan, _ = b.readAt(m)
 		row.Emphasis = wire.SurfaceEmphasisNone
 	}
-	// From five rows there is no plan line: a kept reading says "old" and when it was read, behind the name (D946).
+	// From five rows there is no plan line: a kept reading says "old" and when it was read, behind the name (D946). The
+	// name needs the room, so an earlier day is its date alone and the tooltip keeps its time (#3320).
 	if b.dense && row.Mark != wire.SurfaceMarkQuestion {
 		if at := b.keptAt(m); at != nil {
-			row.Plan = wordf("旧 %s", "old %s", b.clock(*at))
+			row.Plan = wordf("旧 %s", "old %s", b.timeOrDate(*at))
 		}
 	}
 	// D943: a failed subscription with a kept number needs the user. In dense rows the time sits behind the name.
@@ -423,11 +424,20 @@ func (b *builder) lastOK(m member) (short, long rows.Text) {
 		return rows.Text{}, rows.Text{}
 	}
 	local := at.In(b.in.Zone)
-	day, when := same(local.Format("15:04")), same(local.Format("15:04"))
+	when := same(local.Format("15:04"))
 	if b.daysSince(*at) > 0 {
-		day, when = same(local.Format("1/2")), same(local.Format("1/2 15:04"))
+		when = same(local.Format("1/2 15:04"))
 	}
-	return wordf("上次成功 %s", "last ok %s", day), wordf("上次成功 %s", "last ok %s", when)
+	return wordf("上次成功 %s", "last ok %s", b.timeOrDate(*at)), wordf("上次成功 %s", "last ok %s", when)
+}
+
+// timeOrDate is a past instant where there is room for one of the two: today its time, else its date.
+func (b *builder) timeOrDate(at time.Time) rows.Text {
+	layout := "15:04"
+	if b.daysSince(at) > 0 {
+		layout = "1/2"
+	}
+	return same(at.In(b.in.Zone).Format(layout))
 }
 
 // keptAfterFailure: the verdict keeps the reading as old although the last read failed (#2592).
