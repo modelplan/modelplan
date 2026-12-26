@@ -780,6 +780,99 @@ for (const peak of [false, true]) {
     }
   });
 }
+async function captureToday(page, testInfo, receive, state, en, zh, complete = false) {
+  const heading = page.locator('[data-role=te-usage-chart] h2');
+  const rows = page.locator('[data-role=te-usage-rows]');
+  const deck = page.locator('[data-role=te-deck]');
+  for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+    for (const [locale, expected] of [['zh-CN', zh], ['en', en]]) {
+      expect(await receive('appearance', { ...appearance, theme, locale })).toBe(true);
+      await expect(deck).toHaveAttribute('data-finish', finish);
+      await expect(heading).toHaveText(expected);
+      if (complete) await expect(rows.getByText(/Share 100%|占 100%/)).toHaveCount(1);
+      else await expect(rows.getByText(/Share |占 /)).toHaveCount(0);
+      await page.evaluate(() => document.fonts.ready);
+      await deck.screenshot({ path: testInfo.outputPath(`today-${state}-${finish}-${locale}.png`), scale: 'css', animations: 'disabled' });
+    }
+  }
+}
+
+test('D36 one unknown Today among known ones is not undercounted', async ({ page }, testInfo) => {
+  const data = usageSample();
+  const [first, second] = data.history.subscriptions;
+  const zero = { state: 'measured', tokens: 0, unit: 'total' };
+  first.usage = { today: { ...zero, state: 'not-reported' }, recent7d: zero, recent30d: zero };
+  second.usage = { today: { ...zero, tokens: 500 }, recent7d: zero, recent30d: zero };
+  Object.assign(data.history.cost, { daily: [], hourly: [], models: { today: [], recent7d: [], recent30d: [] } });
+  const receive = await openUsage(page, data);
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  const heading = page.locator('[data-role=te-usage-chart] h2');
+  const rows = page.locator('[data-role=te-usage-rows]');
+  const known = rows.getByRole('row').filter({ hasText: 'Claude Code' });
+  await expect(rows.getByRole('row').filter({ hasText: 'Codex' })).toContainText('No record');
+  await expect(known.locator('[data-role=reading-number]')).toHaveText('500');
+  await captureToday(page, testInfo, receive, 'incomplete', 'Today 500 tokens · Incomplete', '今天 500 token · 不完整');
+
+  first.usage.today = zero;
+  expect(await receive('display', { data })).toBe(true);
+  for (const name of ['Cursor', 'Gemini CLI'])
+    await expect(rows.getByRole('row').filter({ hasText: name })).toContainText('No record');
+  await captureToday(page, testInfo, receive, 'missing-rows', 'Today 500 tokens · Incomplete', '今天 500 token · 不完整');
+
+  for (const row of data.projection.rows.slice(2)) {
+    const subscriptionRef = row.id === 'cursor' ? '0000000000000030' : '0000000000000031';
+    row.accounts[0].subscriptionRef = subscriptionRef;
+    data.subscriptions.push({ subscriptionRef, accounts: [{ tool: row.id, account: row.accounts[0] }] });
+    data.history.subscriptions.push({ subscriptionRef, sources: [], usage: { today: zero, recent7d: zero, recent30d: zero } });
+  }
+  expect(await receive('display', { data })).toBe(true);
+  await captureToday(page, testInfo, receive, 'complete', 'Today 500 tokens', '今天 500 token', true);
+  await expect(heading).toContainText('Today 500 tokens');
+  await expect(heading).not.toContainText('Incomplete');
+  await expect(known).toContainText('Share 100%');
+});
+
+test('D36 Today with a waiting tool or unattributed use', async ({ page }, testInfo) => {
+  const data = usageSample();
+  const [codex, claude] = data.projection.rows;
+  data.projection.rows = [codex, claude];
+  const [first, second] = data.history.subscriptions;
+  const zero = { state: 'measured', tokens: 0, unit: 'total' };
+  first.usage = { today: zero, recent7d: zero, recent30d: zero };
+  second.usage = { ...first.usage, today: { ...zero, tokens: 500 } };
+  Object.assign(data.history.cost, { daily: [], hourly: [], models: { today: [], recent7d: [], recent30d: [] } });
+  data.history.providerHistory = [{ tool: codex.id, availability: 'consent_required' }];
+  const receive = await openUsage(page, data);
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  const rows = page.locator('[data-role=te-usage-rows]');
+  await expect(rows).toContainText('Waiting for consent');
+  await captureToday(page, testInfo, receive, 'waiting', 'Today 500 tokens · Incomplete', '今天 500 token · 不完整');
+
+  data.history.providerHistory = [];
+  data.projection.rows = [codex];
+  codex.accounts.push({ ...structuredClone(codex.accounts[0]), subscriptionRef: second.subscriptionRef });
+  data.subscriptions[1].accounts = [{ tool: codex.id, account: codex.accounts[1] }];
+  second.sources = first.sources;
+  second.usage.today = zero;
+  const tokens = { total: 9000, input: 7000, output: 2000, cacheRead: 0, cacheWrite: 0, complete: true };
+  const other = { count: 0, share: 0, costUsd: null, costState: 'unpriced', tokens: { ...tokens, total: 0, input: 0, output: 0 } };
+  const window = { bindings: [{ source: codex.id, subscriptionRef: null, state: 'unbound', reason: 'two_accounts', sessions: 1,
+    tokens, costUsd: null, pricedTokens: 0 }], tokens, costUsd: null, costState: 'unpriced', sessionCount: 1, projectCount: 0,
+    projects: [], sessions: [], otherProjects: other, otherSessions: other, backgroundReview: null };
+  data.history.usage = { measure: 'total-tokens', today: window, recent7d: window, recent30d: window };
+  expect(await receive('display', { data })).toBe(true);
+  await expect(rows.getByText('No record')).toHaveCount(2);
+  await captureToday(page, testInfo, receive, 'unattributed', 'Today 9K tokens', '今天 9K token');
+
+  first.usage.today = { ...zero, state: 'not-reported' };
+  window.bindings.push({ source: codex.id, subscriptionRef: first.subscriptionRef, state: 'bound', sessions: 1,
+    tokens: { ...tokens, total: 500, input: 300, output: 200 }, costUsd: null, pricedTokens: 0 });
+  window.tokens = { ...tokens, total: 9500, input: 7300, output: 2200 };
+  window.sessionCount = 2;
+  expect(await receive('display', { data })).toBe(true);
+  await captureToday(page, testInfo, receive, 'unreported', 'Today 9K tokens · Incomplete', '今天 9K token · 不完整');
+});
+
 test('CKP-04 / CKP-07: a measured zero is a reading, and retained unassigned totals say their day', async ({ page }) => {
   const data = usageSample();
   const zero = { state: 'measured', tokens: 0, unit: 'total' };
