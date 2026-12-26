@@ -13,9 +13,13 @@ is its only data and command source, over the same controller as Settings.
 
 1. On a clean profile `FirstRunConsentGate` gives the engine a permission store without a grant
    before the engine starts, so no default-on path is read. Without a confirmed store neither the
-   page nor the engine starts. A store that already holds a decision is left as it is.
+   page nor the engine starts, and the menu says that setup did not finish and offers "Try Again…".
+   A store that already holds a decision is left as it is.
 2. A tool waits while `quotaConsentScope(forTool:)` names a path. That is the one path the page
    discloses, and `allowQuota(forTool:)` grants exactly it. There is no request for all tools.
+   It keeps waiting while another tool's grant is on its way. Only `isQuotaAllowed` is "allowed"; a
+   path that is read by default (`quotaDefault`) still offers its consent and says that it is read.
+   `firstRunEngine` tells a page without a list whether the engine looks, failed or stopped.
 3. Showing the page grants nothing and is saved at once, so a second launch does not show it.
    Closing it retires only its view; accepted facts stay for Settings.
 

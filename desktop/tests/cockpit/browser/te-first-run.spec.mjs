@@ -334,6 +334,7 @@ for (const [locale, words] of Object.entries(states)) {
     for (const id of ['codex', 'claude']) {
       await expect(line(page, id)).toHaveText(words.waiting);
       await expect(page.locator(`[data-first-row=${id}] button`)).toBeDisabled();
+      await expect(page.locator(`[data-first-row=${id}] button`)).toHaveCSS('opacity', '1');
     }
     await expect(page.locator('.te-first')).not.toContainText(words.reading);
     // The key is disabled, not gone, and Enter does not press it.
@@ -406,8 +407,8 @@ for (const [locale, words] of Object.entries(states)) {
     await expect(page.locator('.te-first h2')).toHaveText(words.failed);
     await expect(page.locator('.te-first')).not.toContainText(words.nothing);
     expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value), state({ firstRunEngine: 'other' }))).toBe(false);
-    // The engine answered and found no tool: that is an answer, not a wait.
-    await push(page, state({ firstRunEngine: 'ready', subscriptionTools: [] }));
+    // The engine answered and found no tool: that is an answer, not a wait. The host names a tool only with its row.
+    await push(page, base(locale, 'night', { firstRunEngine: 'ready', subscriptionTools: [] }));
     await expect(page.locator('[data-role=te-no-tool]')).toBeVisible();
     await expect(page.locator('.te-first')).not.toContainText(words.looking);
     await push(page, state({ firstRunEngine: 'ready', subscriptionTools: two() }));
