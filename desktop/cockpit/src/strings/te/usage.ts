@@ -3,7 +3,7 @@ export const teUsageWords = {
   en: {
     now: "Today",
     allCount: "All {count}", allTotal: "All {count}",
-    asOf: "As of {date}",
+    asOf: "As of {date}", since: "Since {date}", recordedSince: "Recorded since {date}",
     share: "Share ", estimate: "est.",
     hourly: "Hourly", daily: "Daily", noRecord: "No record",
     historyConsent: "Allow local history in Settings", historyMissing: "Local history not found", historyFormat: "Local history format is not supported", historyUnavailable: "Local history is unavailable", historyPending: "Waiting for local history", historyPartial: "Local history is incomplete", historyEmpty: "No local records in the last 30 days", historyNotCounted: "Local history has records that these totals do not count yet", historyNotOffered: "ModelPlan cannot read local usage for this tool",
@@ -14,7 +14,7 @@ export const teUsageWords = {
   "zh-CN": {
     now: "今",
     allCount: "全部 {count} 个", allTotal: "{count} 个订阅合计",
-    asOf: "截至 {date}",
+    asOf: "截至 {date}", since: "自 {date} 起", recordedSince: "自 {date} 起记录",
     share: "占 ", estimate: "估算",
     hourly: "每小时", daily: "每天", noRecord: "没有记录",
     historyConsent: "请在设置中允许读取本地历史", historyMissing: "没有找到本机历史", historyFormat: "本机历史的格式还读不了", historyUnavailable: "读不到本机历史", historyPending: "正在读取本机历史", historyPartial: "本机历史不完整", historyEmpty: "近 30 天本机没有记录", historyNotCounted: "本机有记录，但还没算进这里的合计", historyNotOffered: "ModelPlan 无法读取这个工具的本机用量",

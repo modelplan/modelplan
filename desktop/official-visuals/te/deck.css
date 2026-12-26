@@ -403,6 +403,10 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 /* #2709: a waiting tool on another page has its own line under the conclusion; the columns are shorter to leave it room. */
 .te-deck .te-lower .te-usage-waiting { position:absolute; left:30px; top:22px; max-width:412px; margin:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font:500 11px/14px var(--te-font) }
 .te-deck :is(.te-usage-chart,.te-snapshot-usage-chart)[data-foot] :is(.te-usage-slot,.te-snapshot-usage-slot)[data-peak=true]::before { top:20px }
+.te-deck :is(.te-usage-chart,.te-snapshot-usage-chart)[data-foot="2"] :is(.te-usage-slot,.te-snapshot-usage-slot)[data-peak=true]::before { top:34px }
+/* Without a chart, the sentence that says why stands under those lines. */
+.te-deck :is(.te-usage-chart,.te-snapshot-usage-chart)[data-foot] > p:not(.te-usage-waiting) { margin-top:18px }
+.te-deck :is(.te-usage-chart,.te-snapshot-usage-chart)[data-foot="2"] > p:not(.te-usage-waiting) { margin-top:32px }
 .te-deck .te-usage-bars { --te-slot:10px; position:absolute; left:30px; width:412px; top:29px; height:87px; display:flex; justify-content:space-between; white-space:nowrap }
 .te-deck .te-usage-chart:not([data-range=today]) .te-usage-bars, .te-deck .te-snapshot-usage-chart:not([data-range=today]) .te-usage-bars { --te-slot:24px }
 .te-deck :is(.te-usage-slot,.te-snapshot-usage-slot) { position:relative; flex:none; width:var(--te-slot); height:87px; color:var(--te-muted); font:500 11px/14px var(--te-font) }

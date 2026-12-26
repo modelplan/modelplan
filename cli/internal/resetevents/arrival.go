@@ -20,8 +20,8 @@ const (
 )
 
 type announcement struct {
-	id, rawID   string
-	post, start time.Time
+	id, rawID            string
+	post, start, expires time.Time
 }
 
 // Assess assigns each observed restart once, even if its announcement has since
@@ -45,7 +45,7 @@ func Assess(records []json.RawMessage, account *quota.Account, now time.Time) ma
 				answer.State = NotArrived
 			}
 			for i, at := range restarts {
-				if at.Before(lower) {
+				if at.Before(lower) || !at.Before(event.expires) {
 					continue
 				}
 				answer.State, answer.ArrivedAt = Arrived, &at
@@ -84,7 +84,11 @@ func announcements(records []json.RawMessage, plan string, now time.Time) []anno
 		if r.Schedule != nil && !r.Schedule.From.IsZero() && r.Schedule.Precision != "deadline" {
 			start = r.Schedule.From
 		}
-		events = append(events, announcement{id, r.ID, r.PublishedAt, start})
+		expires := r.PublishedAt.Add(48 * time.Hour)
+		if r.Schedule != nil && !r.Schedule.Through.IsZero() {
+			expires = scheduleEnd(r.Schedule).Add(awaitingLifetime)
+		}
+		events = append(events, announcement{id, r.ID, r.PublishedAt, start, expires})
 	}
 	sort.Slice(events, func(i, j int) bool {
 		if events[i].post.Equal(events[j].post) {

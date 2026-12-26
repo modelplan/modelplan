@@ -72,6 +72,8 @@ type RefreshScheduler struct {
 	// shown: per scope, the account just shown again that its next read takes (read_exclusions.go).
 	shown          map[string]shownAccount
 	credentialWait map[string]bool
+	waitStamp      Stamp              // consent of the open Claude credential request
+	cancelWait     context.CancelFunc // the broker waits inside the running reader
 	config         RefreshConfig
 	ctx            context.Context
 	cancel         context.CancelFunc
@@ -326,13 +328,21 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 					disable(wire.RefreshCooldown)
 				}
 				until, busy := s.pending[key]
-				if busy && s.credentialWait[key] && !until.After(now) {
+				// The broker reserves the reader before asking the app. Replan after
+				// the old reader settles that reservation, as for a held automatic job.
+				staleWait := scope == consent.ScopeClaudeAccountUsageSavedLogin && s.cancelWait != nil && s.waitStamp != stamp
+				// A manual retry cannot use a sign-in requested under earlier consent.
+				if busy && s.credentialWait[key] && (!until.After(now) || !automatic && s.waitStamp != stamp) {
 					delete(s.pending, key)
 					delete(s.credentialWait, key)
 					busy = false
 				}
-				if busy && !automatic && !at.After(now) && s.heldAutomatic(scope, key, now) {
-					// Only the quiet time or a lost route kept this read back: the user's takes its place.
+				if busy && !automatic && (staleWait || !at.After(now) && s.heldAutomatic(scope, key, now)) {
+					if staleWait {
+						s.cancelWait()
+						s.cancelWait = nil
+						scheduled.At, scheduled.DisabledReason = now.UTC(), nil
+					}
 					s.pending[key] = now.Add(5 * time.Minute)
 					s.scheduled[key] = refreshJob{scope: scope, key: key, stamp: stamp, at: now}
 					changed = true
@@ -692,6 +702,7 @@ func (s *RefreshScheduler) run(job refreshJob) {
 			// One section owns the flag and the slot: between them a request would see the slot
 			// taken, leave its flag and be lost when the slot is released.
 			s.mu.Lock()
+			s.cancelWait = nil
 			if (held || hidden) && s.requested[job.key] {
 				// A request arrived while this job was being held, or the subscription was shown
 				// again while it was being dropped: it runs now instead.
@@ -704,7 +715,7 @@ func (s *RefreshScheduler) run(job refreshJob) {
 			}
 			delete(s.requested, job.key)
 			// The worker is serial: a queued job for this key is a newer
-			// replacement, admitted after a credential wait expired. Its
+			// replacement, admitted after a credential wait expired or was canceled. Its
 			// pending guard belongs to it, not to the completing job.
 			if _, replaced := s.scheduled[job.key]; !replaced {
 				if !attempted && !held && !hidden && currentFence && s.paceStamp == job.stamp {
@@ -846,6 +857,7 @@ func (s *RefreshScheduler) run(job refreshJob) {
 			}
 			manual = !job.automatic
 			s.credentialWait[job.key] = true
+			s.waitStamp = job.stamp
 			s.pending[job.key] = s.now().Add(wire.RequestTimeout)
 			s.mu.Unlock()
 			_, err := s.config.CredentialRequest(CredentialNeed{Provider: "claude", Scope: job.scope, manualRefresh: manual})
@@ -865,6 +877,9 @@ func (s *RefreshScheduler) run(job refreshJob) {
 	s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
 	defer cancel()
+	if credentialBound && job.scope == consent.ScopeClaudeAccountUsageSavedLogin {
+		s.trackCredentialWait(paths, job, cancel)
+	}
 	if manual {
 		ctx = quota.WithManualRefresh(ctx)
 	}
@@ -971,6 +986,35 @@ func (s *RefreshScheduler) readOutcome(paths quota.Paths, scope string, started 
 	}
 	return refreshNotAttempted
 }
+
+// The production broker asks the app from inside the reader, after it has taken
+// the provider lock. Only the sign-in wait can be superseded by a new consent.
+func (s *RefreshScheduler) trackCredentialWait(paths quota.Paths, job refreshJob, cancel context.CancelFunc) {
+	grant, ok := paths.ReaderAccessGrant(job.key)
+	if !ok || grant.Credential == nil {
+		return
+	}
+	credential := grant.Credential
+	grant.Credential = func(ctx context.Context) ([]byte, string) {
+		s.mu.Lock()
+		s.waitStamp, s.cancelWait = job.stamp, cancel
+		s.mu.Unlock()
+		value, status := credential(ctx)
+		// A consent notification can close the operation before Retry arrives.
+		// Keep the stale wait replaceable through cleanup and release the unsent
+		// reservation as a cancellation, not a provider failure.
+		if !consent.CurrentFence(fenceOf(job.stamp)) {
+			cancel()
+		} else {
+			s.mu.Lock()
+			s.cancelWait = nil
+			s.mu.Unlock()
+		}
+		return value, status
+	}
+	paths.ReaderAccess.Grants[job.key] = grant
+}
+
 func (s *RefreshScheduler) needsCredential(paths quota.Paths, scope string) bool {
 	if scope != consent.ScopeClaudeAccountUsageSavedLogin || os.Getenv("CLAUDE_CONFIG_DIR") != "" {
 		return false
@@ -1004,7 +1048,7 @@ func (s *RefreshScheduler) needsCredential(paths quota.Paths, scope string) bool
 func (s *RefreshScheduler) AcceptCredential(ctx context.Context, stamp Stamp, need CredentialNeed, result wire.CredentialResult) error {
 	defer func() {
 		s.mu.Lock()
-		if s.credentialWait[need.Provider] {
+		if s.credentialWait[need.Provider] && s.waitStamp == stamp {
 			delete(s.pending, need.Provider)
 			delete(s.credentialWait, need.Provider)
 		}
