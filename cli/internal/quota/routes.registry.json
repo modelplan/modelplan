@@ -1727,6 +1727,7 @@
       "journey": {
         "reason": "Needs a synthetic environment key and usage-limit response through the native API-key scope."
       },
+      "adapter": "opencodego",
       "reader": "opencodego",
       "scope": "opencodego.account_usage.api_key",
       "status": "unmigrated",
@@ -1772,6 +1773,7 @@
       "journey": {
         "reason": "Needs a synthetic OpenCode auth store and the separate native stored-key opt-in."
       },
+      "adapter": "opencodego",
       "reader": "opencodego",
       "scope": "opencodego.account_usage.opencode_store",
       "status": "unmigrated",

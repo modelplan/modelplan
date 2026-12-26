@@ -20,12 +20,10 @@ var routesWithoutAdapter = map[string]string{
 	"cursor.saved_login":        "not migrated",
 	"minimax.api_key":           "not migrated",
 	"deepseek.api_key":          "not migrated",
-	"opencodego.api_key":        "not migrated",
-	"opencodego.opencode_store": "not migrated",
 }
 
 // The length at this commit. Lower it with every migrated route; never raise it.
-const routesWithoutAdapterCount = 11
+const routesWithoutAdapterCount = 9
 
 func TestEveryRouteNamesItsAdapter(t *testing.T) {
 	if len(routesWithoutAdapter) != routesWithoutAdapterCount {

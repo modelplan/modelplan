@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/readers/contract"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"math"
 	"net/http"
 	"strconv"
@@ -20,6 +22,32 @@ import (
 var opencodegoHosts = map[string]string{"global": "https://opencode.ai"}
 
 var opencodegoReader = &nativeReader{Regions: []string{"global"}, KeyEnv: "OPENCODE_API_KEY", Fetch: fetchOpenCodeGo}
+
+type openCodeGoAdapter struct{}
+
+func init() { registerReaderAdapter(openCodeGoAdapter{}) }
+
+func (openCodeGoAdapter) Vendor() string { return toolid.OpenCodeGo }
+
+func (a openCodeGoAdapter) Routes() []contract.Route {
+	return []contract.Route{
+		{Owner: a.Vendor(), ID: "opencodego.api_key", Permission: consent.ScopeOpenCodeGoAccountUsageAPIKey, Priority: 1, BudgetGroup: "opencodego.account"},
+		{Owner: a.Vendor(), ID: "opencodego.opencode_store", Permission: consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, Priority: 2, BudgetGroup: "opencodego.account"},
+	}
+}
+
+// The native collector resolves credentials under the selected grant at read time.
+func (openCodeGoAdapter) Detect(context.Context) adapterTarget { return adapterTarget{} }
+func (openCodeGoAdapter) DiagnosticRoute() string              { return "" }
+func (openCodeGoAdapter) Read() *nativeReader                  { return opencodegoReader }
+
+func (openCodeGoAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+	var response map[string]any
+	if err := json.Unmarshal(raw, &response); err != nil {
+		return codexbarEntry{Status: "error", ErrorCode: "schema_changed", Error: err.Error(), ObservedAt: now.UTC()}
+	}
+	return parseOpenCodeGo(response, now)
+}
 
 func fetchOpenCodeGo(ctx context.Context, c *http.Client, region, key string, now time.Time) codexbarEntry {
 	return fetchOpenCodeGoScoped(ctx, consent.ScopeOpenCodeGoAccountUsageAPIKey, c, region, key, now)

@@ -153,7 +153,6 @@ var nativeReaders = map[string]*nativeReader{
 	"cursor":     cursorReader,
 	"minimax":    minimaxReader,
 	"deepseek":   deepseekReader,
-	"opencodego": opencodegoReader,
 	"kiro":       kiroReader,
 }
 
