@@ -103,8 +103,28 @@ func (s *State) Save(cache string, now time.Time) error {
 // A zero or negative wait still attempts the lock once without blocking. A state loaded before a
 // `modelplan reset` is dropped without an error: saving it would bring the erased marks back.
 func (s *State) SaveWithLockWait(cache string, now time.Time, wait time.Duration) error {
+	unlock, err := s.lockForSave(cache, wait)
+	if err != nil || unlock == nil {
+		return err
+	}
+	defer unlock()
+	return s.saveLocked(cache, now)
+}
+
+// WaitForSave waits for a pending save's lock without writing or holding it
+// across output. Save must still acquire the lock and check for resets again.
+func (s *State) WaitForSave(cache string) error {
+	unlock, err := s.lockForSave(cache, stateLockWait)
+	if unlock != nil {
+		unlock()
+	}
+	return err
+}
+
+// A nil unlock and nil error mean there is nothing to save.
+func (s *State) lockForSave(cache string, wait time.Duration) (func(), error) {
 	if !s.changed {
-		return nil
+		return nil, nil
 	}
 	if wait < 0 {
 		wait = 0
@@ -112,19 +132,16 @@ func (s *State) SaveWithLockWait(cache string, now time.Time, wait time.Duration
 		wait = stateLockWait
 	}
 	if err := os.MkdirAll(filepath.Dir(path(cache)), 0o700); err != nil {
-		return err
+		return nil, err
 	}
 	unlock, err := lockState(path(cache), wait)
-	if err == nil {
-		defer unlock()
-	}
 	if resetmark.Count(path(cache)+".lock") != s.resets {
-		return nil
+		if unlock != nil {
+			unlock()
+		}
+		return nil, nil
 	}
-	if err != nil {
-		return err
-	}
-	return s.saveLocked(cache, now)
+	return unlock, err
 }
 
 // saveLocked merges what is on disk and writes; the caller holds the state lock.

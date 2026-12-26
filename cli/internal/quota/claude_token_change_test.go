@@ -1,10 +1,13 @@
 package quota
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -133,6 +136,61 @@ func TestClaudeRenewedTokenOfTheProvenAccountKeepsItsReading(t *testing.T) {
 			}
 			requireClaudeCard(t, in, 35, at)
 			assertClaudeCachePrivate(t, f.paths.Cache)
+		})
+	}
+}
+
+func TestClaudeRenewedTokenKeepsWeeklyOnlyWithinTheSamePlan(t *testing.T) {
+	for _, plan := range []string{"Max", "Pro"} {
+		t.Run("Pro to "+plan, func(t *testing.T) {
+			f := newClaudeSwitch(t, claudeTestPaths(t))
+			root := f.paths.ReaderAccess.Grants["claude"].Profiles[0].Root
+			expiry := f.first.Add(48 * time.Hour)
+			writeLogin := func(token, plan string) {
+				t.Helper()
+				login := claudeCredentialJSON(t, token, expiry)
+				login = bytes.Replace(login, []byte(`"max"`), []byte(`"`+strings.ToLower(plan)+`"`), 1)
+				if err := os.WriteFile(filepath.Join(root, ".credentials.json"), login, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeLogin("synthetic-access-token", "Pro")
+			f.usage = `{"five_hour":{"utilization":20,"resets_at":"2026-10-27T16:00:00Z"},"seven_day":{"utilization":40,"resets_at":"2026-10-30T12:00:00Z"}}`
+			e, in := f.read(t, f.first)
+			if e.Account == nil || e.Account.Plan != "Pro" || len(in.Accounts) != 1 || len(in.Accounts[0].Windows) != 2 {
+				t.Fatalf("expected both Pro windows: %+v", in.Accounts)
+			}
+
+			writeLogin(claudeRenewedToken, plan)
+			f.profile = claudeProfileJSON("synthetic-account-001", "synthetic-org-001")
+			f.usageStatus, f.usage = http.StatusBadGateway, ""
+			e, _ = f.read(t, f.reread)
+			if e.LastFailure == nil || e.LoginChanged || e.Metadata.Plan != plan || e.Account == nil || e.Account.Plan != "Pro" || len(e.Account.Windows) != 2 {
+				t.Fatalf("expected the proven login to keep the Pro reading: %+v", e)
+			}
+
+			at := f.reread.Add(2 * time.Hour)
+			f.usageStatus = http.StatusOK
+			f.usage = `{"five_hour":{"utilization":35,"resets_at":"2026-10-27T16:00:00Z"}}`
+			e, in = f.read(t, at)
+			if e.Status != "ok" || e.Account == nil || e.Account.Plan != plan {
+				t.Fatalf("expected a fresh %s reading: %+v", plan, e)
+			}
+			if plan == "Max" {
+				if len(e.Account.Windows) != 1 {
+					t.Fatalf("the Max reading retained the Pro weekly window: %+v", e.Account.Windows)
+				}
+				requireClaudeCard(t, in, 35, at)
+				return
+			}
+			if len(in.Accounts) != 1 || len(in.Accounts[0].Windows) != 2 {
+				t.Fatalf("expected both windows after renewing Pro: %+v", in.Accounts)
+			}
+			weekly := in.Accounts[0].Windows[1]
+			if weekly.Kind != "weekly" || weekly.RemainingPercent == nil || *weekly.RemainingPercent != 60 ||
+				weekly.ResetsAt == nil || !weekly.ResetsAt.Equal(f.first.Add(72*time.Hour)) {
+				t.Fatalf("expected the original weekly percentage and reset: %+v", weekly)
+			}
 		})
 	}
 }
