@@ -47,8 +47,43 @@ const detents = [
   ['MAX', 120, 'max', 542, 501.1, 29.7, true],
 ] as const;
 
-export function dialAngle(effort: string | null | undefined) {
-  return detents.find(([, , id]) => id === effort)?.[1] ?? 0;
+const markAngle = (effort: string) => detents.find(([, , id]) => id === effort)?.[1];
+
+export function scaleAngle(angle: number) {
+  return Math.max(detents[0][1], Math.min(detents[detents.length - 1][1], angle));
+}
+
+// Keep the printed marks fixed. Divide the space between them in ladder order,
+// using the ends of the scale for unmarked tiers before or after the marks.
+export function ladderAngles(efforts: readonly string[]) {
+  const angles = efforts.map(effort => markAngle(effort) ?? NaN);
+  const first = angles.findIndex(Number.isFinite);
+  if (first < 0) return []; // With no marks the dial is disabled.
+
+  // Beyond an occupied end, keep distinct drag steps while the needle stays at the stop.
+  const last = angles.length - 1;
+  let lastMark = last;
+  while (!Number.isFinite(angles[lastMark])) lastMark--;
+  const { detentDeg } = teParams.knobAddendum.values;
+  if (first > 0) angles[0] = Math.min(detents[0][1], angles[first] - first * detentDeg);
+  if (lastMark < last) angles[last] = Math.max(detents[detents.length - 1][1], angles[lastMark] + (last - lastMark) * detentDeg);
+
+  let left = 0;
+  for (let right = 1; right <= last; right++) {
+    if (!Number.isFinite(angles[right])) continue;
+    const step = (angles[right] - angles[left]) / (right - left);
+    for (let i = left + 1; i < right; i++) angles[i] = angles[left] + step * (i - left);
+    left = right;
+  }
+  return angles;
+}
+
+export function dialAngle(effort: string | null | undefined, ladder?: ModelKey['ladder']) {
+  if (!effort) return 0;
+  const mark = markAngle(effort);
+  if (mark !== undefined) return mark;
+  const index = ladder?.efforts.indexOf(effort) ?? -1;
+  return ladder && index >= 0 ? scaleAngle(ladderAngles(ladder.efforts)[index] ?? 0) : 0;
 }
 
 export function buildControls(c: TE) {
@@ -95,7 +130,7 @@ export function paintDial(c: TE, key: ModelKey | undefined) {
   const displayedEffort = (!c.holdingDial ? c.preview : null) ?? key?.base ?? null;
   const detent = detents.findIndex(([, , tier]) => tier === displayedEffort);
   const face = c.root.querySelector<HTMLElement>('.te-dial-face')!;
-  face.style.setProperty('--te-detent', (dial.disabled ? 0 : detents[detent]?.[1] ?? 0) + 'deg');
+  face.style.setProperty('--te-detent', (dial.disabled ? 0 : dialAngle(displayedEffort, key?.ladder)) + 'deg');
   c.root.querySelectorAll<SVGTextElement>('[data-role=te-detent]').forEach((label, index) => {
     label.classList.toggle('current', index === detent);
     label.classList.toggle('observed', detents[index][2] === key?.current);
