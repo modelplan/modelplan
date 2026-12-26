@@ -431,7 +431,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 		default:
 			e, exists := old[id]
 			if exists && id == "zai" && (zaiSource == zaiPastedKey || zaiSource == zaiDetectedKey) {
-				e, exists = nativeJoin(p, x, e, exists, now)
+				e, exists = native.nativeJoin(p, x, e, exists, now)
 				if native != nil && exists && e.Status != "" {
 					row.Refresh = native.ZaiRefresh
 				}
@@ -544,7 +544,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 			if !chosen || !cached || x.Backend != BackendNative || !legacyNativeReader(p, x.Provider) {
 				continue
 			}
-			if _, joined := nativeJoin(p, x, e, true, now); !joined && readingLost(p, x.Provider, e) {
+			if _, joined := native.nativeJoin(p, x, e, true, now); !joined && readingLost(p, x.Provider, e) {
 				rows[i].State = readingLostState
 			}
 		}

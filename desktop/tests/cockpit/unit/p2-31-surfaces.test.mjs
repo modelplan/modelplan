@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// P2-31 / P2-34: the native Glance and widget get finished rows from Go (cli/internal/surfaces). Until P2-33 the web page
-// keeps its own Glance, so it is held to the same scenes: same subscription, same number, same window, same mark.
+// P2-31 / P2-34: the native Glance and widget get finished rows from Go (cli/internal/surfaces). The Deck's quota page
+// is held to the same scenes: same subscription, same number, same window, same mark.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -12,7 +12,7 @@ const {teLongColumn,teShortWindow}=await import('../../../cockpit/.tmp/compiled/
 const golden=JSON.parse(readFileSync(new URL('../../../../schema/app-cli/surfaces/scenes.json',import.meta.url),'utf8'));
 const now=Date.parse(golden.now);
 
-test('P2-31: the web Glance reads the same subscriptions, numbers and marks as the native forms',()=>{
+test('P2-31: the Deck quota page reads the same subscriptions, numbers and marks as the native forms',()=>{
  let compared=0;
  for(const scene of golden.scenes){
   // With a null reference a consent row has no subscription, and the page shows no such row either.
@@ -39,7 +39,7 @@ test('P2-31: the web Glance reads the same subscriptions, numbers and marks as t
  assert.ok(compared>=20,'compared '+compared);
 });
 
-test('#2967: the two quota columns of the native Glance hold the windows and titles of the web Glance',()=>{
+test('#2967: the two quota columns of the native Glance hold the windows and titles of the Deck quota page',()=>{
  let compared=0;
  for(const scene of golden.scenes){
   const {glance}=scene.surfaces,web=quotaRows({projection:scene.projection,subscriptions:[]},now);

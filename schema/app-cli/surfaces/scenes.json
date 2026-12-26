@@ -13188,6 +13188,10 @@
               "mark": "inverted",
               "emphasis": "value",
               "tile": "rest",
+              "spokenPlain": {
+                "en": "2 more, some run out early, opens the Deck",
+                "zh": "其余 2 个，有的会提前用完，打开完整面板看它们"
+              },
               "peak": false,
               "spoken": {
                 "en": "2 more, Cursor has the least left: 18%, some run out early, opens the Deck",

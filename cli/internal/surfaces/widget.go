@@ -205,7 +205,10 @@ func (b *builder) widgetRest(list []member) wire.SurfaceRow {
 	if risk {
 		row.Mark = wire.SurfaceMarkInverted
 	}
-	row.Spoken = plus(restSpoken(list), text("，打开完整面板看它们", ", opens the Deck"))
+	action := text("，打开完整面板看它们", ", opens the Deck")
+	row.Spoken = plus(restSpoken(len(list), lowest, risk), action)
+	plain := plus(restSpoken(len(list), nil, risk), action)
+	row.SpokenPlain = &plain
 	return row
 }
 

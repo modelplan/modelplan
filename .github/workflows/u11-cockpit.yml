@@ -155,6 +155,9 @@ jobs:
       ev_click_walk: ${{ steps.click_walk.outputs.verified }}
     strategy:
       fail-fast: false
+      # A pull request runs half of the shards at a time: ready ones held 34 of 58 Linux places on 2026-12-26, and gate jobs
+      # of seconds waited ten minutes behind them. The merge group (inputs.queue_run) runs all eight at once.
+      max-parallel: ${{ github.event_name == 'pull_request' && 4 || 8 }}
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:

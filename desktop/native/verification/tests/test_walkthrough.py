@@ -2083,13 +2083,12 @@ class KeychainLeg(unittest.TestCase):
 
         window = widget()  # its tiles read 50% and 20%
         tree = {"windows": [window], "extras": {"children": [{"role": "AXMenuBarItem", "frame": [700, 0, 60, 24]}]}}
-        spoken = json.loads(json.dumps(window))  # the medium widget: a sentence, no value, the reading in the help
-        for tile, label, tip in zip(spoken["children"][1:], ("A, 5-hour quota 50% left", "B, 5-hour quota used up, back in 23m"),
-                                    ("5h · 50%", "5h · 0% · Used up · back in 23m")):
+        spoken = json.loads(json.dumps(window))  # the medium widget: a sentence, neither value nor help
+        for tile, label in zip(spoken["children"][1:], ("A, 5-hour quota 50% left", "B, 5-hour quota used up, back in 23m")):
             del tile["value"]
-            tile.update(label=label, help=tip)
+            tile["label"] = label
         silent = json.loads(json.dumps(spoken))  # an unreadable tile names its window at most
-        silent["children"][2]["help"] = "Can't read"
+        silent["children"][2]["label"] = "B, can't read"
         for shown, expected, status, missing in (
                 (window, ["20%", "50%"], "pass", None), (window, ["50%", "20%", "41%"], "fail", ["41%"]),
                 (spoken, ["0%", "50%"], "pass", None), (silent, ["50%", "0%"], "fail", ["0%"])):

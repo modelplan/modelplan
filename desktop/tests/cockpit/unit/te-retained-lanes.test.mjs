@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// #2518: the Glance keeps the lane and the reset markers of a retained reading, marked as the Deck marks them.
-// #2837: so does a failed read that still shows a value, on the Glance and the Deck; with no value the lane says it cannot read.
+// #2518: the strip keeps the lane and the reset markers of a retained reading, marked as retained.
+// #2837: so does a failed read that still shows a value; with no value the lane says it cannot read.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {linkCompiledStudy} from '../compiled-study-link.mjs';
@@ -10,7 +10,7 @@ import {withQuotaDisplay} from '../quota-display-fixture.mjs';
 linkCompiledStudy();
 const {quotaCells,quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
 const {tapeHTML}=await import('../../../cockpit/.tmp/compiled/src/skins/te/tape.js');
-const {quotaEvents}=await import('../../../cockpit/.tmp/compiled/src/skins/te/glance.js');
+const {quotaEvents}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-events.js');
 
 const now=Date.parse('2026-11-04T12:00:00Z');
 const at=minutes=>new Date(now+minutes*60_000).toISOString();
@@ -35,50 +35,42 @@ function reading(observed,change=()=>{}){
 const announced=row=>({id:'announced',rowId:row.id,kind:'direct_reset',status:'announced',planIds:null,
  schedule:{precision:'deadline',from:at(24*60),through:at(24*60)},expiresAt:at(48*60),source:{links:[]}});
 
-// The strip as glanceConclusion draws it: the 7-day range with the compact lane mark. One entry per lane.
-function lanes(data,selected=false){
- const rows=quotaRows(withQuotaDisplay(data),now);
- const html=tapeHTML(data,rows,selected?rows[0]:undefined,now,'7d','en',name=>name.en,undefined,row=>row.row.id);
- return html.split('data-role="tape-lane"').slice(1).map(lane=>{
-  const marks=[...lane.matchAll(/class="te-tape-([a-z-]+)" data-tip="[^"]*" data-tape-left="([\d.]+)%"/g)];
-  return {kinds:marks.map(([,kind])=>kind),pins:marks.filter(([,kind])=>kind==='retained-reset').map(([,,left])=>+left)};
- });
-}
 const left=reset=>+((reset-now)/(7*86_400_000)*100).toFixed(3);
 
-test('TS-15 a stale reading keeps its Glance lane and reset markers, none of them current',()=>{
- const data=reading(-25);
- const [lane,...rest]=lanes(data);
- assert.equal(rest.length,0);
- assert.deepEqual(lane.kinds,['retained','retained-reset','retained-reset']);
- assert.deepEqual(lane.pins,[left(sessionReset),left(weeklyReset)]);
- // The same reading stays out of the Glance's event list.
- assert.deepEqual(quotaEvents({model:{data},glance:true},quotaRows(withQuotaDisplay(data),now),now).ordered,[]);
-});
+// The strip as the Deck draws it: the markup of each lane's track.
+function deck(data,range='7d',selected=false,locale='en'){
+ const rows=quotaRows(withQuotaDisplay(data),now);
+ return tapeHTML(data,rows,selected?rows[0]:undefined,now,range,locale,name=>name.en)
+  .split('class="te-tape-track">').slice(1).map(lane=>lane.split('</div>')[0]);
+}
+const classes=track=>[...track.matchAll(/class="te-tape-([a-z-]+)"/g)].map(([,kind])=>kind);
+const pins=track=>[...track.matchAll(/class="te-tape-retained-reset" data-tip="[^"]*" data-tape-left="([\d.]+)%"/g)].map(([,at])=>+at);
 
-test('All view: the lane of a stale reading keeps its announced reset',()=>{
- const data=reading(-25,(value,row)=>{value.details.resetEvents=[announced(row)];});
- const [lane,...rest]=lanes(data);
+test('TS-15 a stale reading keeps its lane and reset markers, none of them current',()=>{
+ const data=reading(-25);
+ const [track,...rest]=deck(data);
  assert.equal(rest.length,0);
- assert.deepEqual(lane.kinds,['retained','retained-reset','retained-reset','glance-announced']);
+ assert.deepEqual(classes(track),['retained','retained-reset','retained-reset']);
+ assert.deepEqual(pins(track),[left(sessionReset),left(weeklyReset)]);
+ // The same reading stays out of the event list.
+ assert.deepEqual(quotaEvents({model:{data}},quotaRows(withQuotaDisplay(data),now),now).ordered,[]);
 });
 
 test('each window lane of a selected stale subscription keeps its own reset marker',()=>{
- const drawn=lanes(reading(-25),true);
- assert.deepEqual(drawn.map(lane=>lane.kinds),[['retained','retained-reset'],['retained','retained-reset']]);
- assert.deepEqual(drawn.map(lane=>lane.pins),[[left(sessionReset)],[left(weeklyReset)]]);
+ const drawn=deck(reading(-25),'7d',true);
+ assert.deepEqual(drawn.map(classes),[['retained','retained-reset'],['retained','retained-reset']]);
+ assert.deepEqual(drawn.map(pins),[[left(sessionReset)],[left(weeklyReset)]]);
 });
 
-test('selected-subscription lanes: a kept window beside a current one is retained; the announced reset on its lane stays',()=>{
+test('selected-subscription lanes: a kept window beside a current one is retained',()=>{
  const data=reading(-1,(value,row,account)=>{
   account.windows[0].current=false;
   account.windows[0].remainingPercent=95;
-  value.details.resetEvents=[announced(row)];
  });
- const [kept,current]=lanes(data,true);
- assert.deepEqual(kept.kinds,['retained','retained-reset','glance-announced']);
- assert.ok(current.kinds.includes('available'),current.kinds.join());
- assert.ok(!current.kinds.some(kind=>kind.startsWith('retained')),current.kinds.join());
+ const [kept,current]=deck(data,'7d',true).map(classes);
+ assert.deepEqual(kept,['retained','retained-reset']);
+ assert.ok(current.includes('available'),current.join());
+ assert.ok(!current.some(kind=>kind.startsWith('retained')),current.join());
 });
 
 // A failed read after `observed`: the engine still shows the value read then.
@@ -87,24 +79,16 @@ const failedRead=(change=()=>{})=>reading(-25,(value,row,account)=>{
  change(value,row,account);
 });
 
-// The same strip on the Deck, which has no compact lane mark. The markup of each lane's track.
-function deck(data,range='7d',selected=false,locale='en'){
- const rows=quotaRows(withQuotaDisplay(data),now);
- return tapeHTML(data,rows,selected?rows[0]:undefined,now,range,locale,name=>name.en)
-  .split('class="te-tape-track">').slice(1).map(lane=>lane.split('</div>')[0]);
-}
-const classes=track=>[...track.matchAll(/class="te-tape-([a-z-]+)"/g)].map(([,kind])=>kind);
-
 // Until #2837 this case expected an empty lane. That was the defect: the same row still showed the value the lane dropped.
-test('a failed read with a last value keeps the retained Glance lane and its reset markers',()=>{
+test('a failed read with a last value keeps the retained lanes and their reset markers',()=>{
  const data=failedRead();
- const [lane,...rest]=lanes(data);
+ const [track,...rest]=deck(data);
  assert.equal(rest.length,0);
- assert.deepEqual(lane.kinds,['retained','retained-reset','retained-reset']);
- assert.deepEqual(lane.pins,[left(sessionReset),left(weeklyReset)]);
- assert.deepEqual(lanes(data,true).map(lane=>lane.kinds),[['retained','retained-reset'],['retained','retained-reset']]);
- // A failed read still forecasts nothing: the Glance's event list stays empty.
- assert.deepEqual(quotaEvents({model:{data},glance:true},quotaRows(withQuotaDisplay(data),now),now).ordered,[]);
+ assert.deepEqual(classes(track),['retained','retained-reset','retained-reset']);
+ assert.deepEqual(pins(track),[left(sessionReset),left(weeklyReset)]);
+ assert.deepEqual(deck(data,'7d',true).map(classes),[['retained','retained-reset'],['retained','retained-reset']]);
+ // A failed read still forecasts nothing: the event list stays empty.
+ assert.deepEqual(quotaEvents({model:{data}},quotaRows(withQuotaDisplay(data),now),now).ordered,[]);
 });
 
 test('a failed read with a last value keeps the retained Deck lane on every range',()=>{
@@ -116,9 +100,8 @@ test('a failed read with a last value keeps the retained Deck lane on every rang
  }
 });
 
-test('a failed lane keeps the announced reset, as the Glance did for a stale one and the Deck did before',()=>{
+test('a failed lane keeps the announced reset',()=>{
  const data=failedRead((value,row)=>{value.details.resetEvents=[announced(row)];});
- assert.deepEqual(lanes(data)[0].kinds,['retained','retained-reset','retained-reset','glance-announced']);
  assert.deepEqual(classes(deck(data)[0]),['retained','retained-reset','retained-reset','announced']);
 });
 
@@ -135,9 +118,6 @@ test('a key refused after an earlier reading, with no last value: the lane says 
    assert.ok(track.endsWith('>'+word+'</span>'),track);
   }
  }
- assert.deepEqual(lanes(data).map(lane=>lane.kinds),[[]]);
- const glance=tapeHTML(data,quotaRows(withQuotaDisplay(data),now),undefined,now,'7d','en',name=>name.en,undefined,row=>row.row.id);
- assert.deepEqual(classes(glance.split('class="te-tape-track">')[1].split('</div>')[0]),['unread']);
 });
 
 test('a kept value past its display deadline is no last value: that window lane says it cannot read',()=>{
@@ -182,9 +162,10 @@ test('D926: with several subscriptions a retained lane gains no 5-hour mark a cu
   other.accounts[0].subscriptionRef='other';
   value.projection.rows.push(other);
  });
- // Current lanes mark the weekly reset only; going stale must not add the ordinary 5-hour one.
- assert.deepEqual(lanes(two(-1)).map(lane=>lane.kinds.filter(kind=>kind.endsWith('reset'))),[['reset'],['reset']]);
- const kept=lanes(two(-25));
- assert.deepEqual(kept.map(lane=>lane.kinds),[['retained','retained-reset'],['retained','retained-reset']]);
- assert.deepEqual(kept.map(lane=>lane.pins),[[left(weeklyReset)],[left(weeklyReset)]]);
+ const resets=track=>classes(track).filter(kind=>kind.endsWith('reset'));
+ // Going stale turns each reset mark into a retained one and adds none.
+ const current=deck(two(-1)).map(resets),kept=deck(two(-25)).map(resets);
+ assert.equal(current.length,2);
+ assert.ok(current.every(marks=>marks.length&&marks.every(kind=>kind==='reset')),JSON.stringify(current));
+ assert.deepEqual(kept,current.map(marks=>marks.map(()=>'retained-reset')));
 });

@@ -564,10 +564,8 @@ func (b *builder) glanceRest(list []member) wire.SurfaceRow {
 		Spoken: wordf("另外 %s 个：%s，按回车打开完整面板", "%s more: %s, Return opens the Deck", count, joinTexts(said, "、", ", "))}
 }
 
-func restSpoken(list []member) rows.Text {
-	lowest, risk := behind(list)
-	count := same(strconv.Itoa(len(list)))
-	out := wordf("其余 %s 个", "%s more", count)
+func restSpoken(count int, lowest *member, risk bool) rows.Text {
+	out := wordf("其余 %s 个", "%s more", same(strconv.Itoa(count)))
 	if lowest != nil {
 		value, unit := lowestText(lowest)
 		if lowest.displayUsedUp() {

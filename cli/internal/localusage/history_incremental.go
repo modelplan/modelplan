@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -84,6 +85,7 @@ type historyStored struct {
 	CapturedScope string    `json:"capturedScope,omitempty"`
 	ScopeRef      string    `json:"scopeRef,omitempty"`
 	File          string    `json:"fileRef"`
+	QwenCopies    []string  `json:"qwenCopies,omitempty"`
 	CapturedAt    time.Time `json:"capturedAt"`
 	At            time.Time `json:"at"`
 	Model         string    `json:"model,omitempty"`
@@ -112,7 +114,7 @@ type historyCursor struct {
 }
 type historyState struct {
 	AmpDecoder              int                      `json:"ampDecoder,omitempty"`  // 0 before event-ledger and total support
-	QwenDecoder             int                      `json:"qwenDecoder,omitempty"` // 0 before usage without a uuid was read
+	QwenDecoder             int                      `json:"qwenDecoder,omitempty"` // 1 added unkeyed usage, 2 shares record IDs across files
 	Admission               *consent.CaptureStamp    `json:"admission,omitempty"`
 	ValidationBytes         int64                    `json:"validationBytes"`
 	SchemaVersion           int                      `json:"schemaVersion"`
@@ -880,13 +882,11 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 		}
 		s.AmpDecoder = 1
 	}
-	if tool == toolid.Qwen && s.QwenDecoder == 0 {
-		// Read reachable logs once more from the start for usage without a uuid.
-		// Entries are keyed, so what is already stored is replaced, not added.
-		for k := range s.Files {
-			s.Files[k] = historyCursor{}
-		}
-		s.QwenDecoder = 1
+	if tool == toolid.Qwen && s.QwenDecoder < 2 {
+		// The old hashes cannot yield the record ID. Replay reachable logs once
+		// to replace their file-scoped keys and pick up usage without a uuid.
+		clear(s.Files)
+		s.QwenDecoder = 2
 	}
 	// Migrate schema-1 readings while their original safe scope cursor still
 	// exists, before discovery may prune it. No new provenance is guessed.
@@ -1125,9 +1125,19 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			}
 			if !isJSONL {
 				for id, e := range s.Entries {
-					if e.File == fileKey {
-						delete(s.Entries, id)
+					if e.File != fileKey {
+						if i := slices.Index(e.QwenCopies, fileKey); i >= 0 {
+							e.QwenCopies = slices.Delete(e.QwenCopies, i, i+1)
+							s.Entries[id] = e
+						}
+						continue
 					}
+					if len(e.QwenCopies) == 0 {
+						delete(s.Entries, id)
+						continue
+					}
+					e.File, e.QwenCopies = e.QwenCopies[0], e.QwenCopies[1:]
+					s.Entries[id] = e
 				}
 			}
 			for _, row := range rows {
@@ -1170,7 +1180,16 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 					if len(row.ID) > 512 {
 						continue
 					}
-					id = historyHash(a.Key, "history/entry/"+a.ProfileRef+"/"+tool, historySession(tool, rel)+"\x00"+row.ID)
+					domain := "history/entry/" + a.ProfileRef + "/" + tool
+					sessionID := historySession(tool, rel) + "\x00" + row.ID
+					if tool == toolid.Qwen {
+						// A branch can copy a response into another log. Retire the
+						// matching legacy entry as each file reaches it, even on catch-up.
+						delete(destination, historyHash(a.Key, domain, sessionID))
+						id = historyHash(a.Key, domain+"/record", row.ID)
+					} else {
+						id = historyHash(a.Key, domain, sessionID)
+					}
 				}
 				if _, exists := destination[id]; !exists && len(destination) >= 20000 {
 					markFile("partial")
@@ -1210,7 +1229,19 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 				if session != "" {
 					session = historyHash(a.Key, "doctor/session/"+tool, session)
 				}
-				destination[id] = historyStored{diagnosticSession: session, Copilot: copilot, CapturedScope: capturedScope, ScopeRef: scopeRef, File: fileKey, CapturedAt: now.UTC(), At: row.At, Model: row.Model, Reason: row.Unallocated, KimiCode: row.KimiCode, CostUSD: row.CostUSD, HistoryCounts: c}
+				entry := historyStored{diagnosticSession: session, Copilot: copilot, CapturedScope: capturedScope, ScopeRef: scopeRef, File: fileKey, CapturedAt: now.UTC(), At: row.At, Model: row.Model, Reason: row.Unallocated, KimiCode: row.KimiCode, CostUSD: row.CostUSD, HistoryCounts: c}
+				if previous, ok := destination[id]; tool == toolid.Qwen && ok {
+					// A snapshot rewrite replaces only that file's copy.
+					entry.QwenCopies = previous.QwenCopies
+					if previous.File != fileKey {
+						if i := slices.Index(entry.QwenCopies, fileKey); i >= 0 {
+							entry.QwenCopies[i] = previous.File
+						} else {
+							entry.QwenCopies = append(entry.QwenCopies, previous.File)
+						}
+					}
+				}
+				destination[id] = entry
 			}
 			return true
 		}
