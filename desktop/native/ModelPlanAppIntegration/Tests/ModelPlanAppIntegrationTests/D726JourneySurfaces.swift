@@ -11,7 +11,7 @@ import WebKit
 
 /// #3422: where a reader journey proves its figure. The check of the journeys' log uses the same names
 /// (scripts/train/journey-surfaces.mjs).
-enum JourneySurface: String, CaseIterable, Sendable { case deck, glance, widget }
+enum JourneySurface: String, CaseIterable, Decodable, Sendable { case deck, glance, widget }
 
 /// What a surface shows of a subscription now.
 struct JourneyDrawing: Equatable {

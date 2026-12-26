@@ -286,9 +286,13 @@ import ModelPlanWire
         await unavailable.prepare()
         let unavailableEditor = unavailable.settingsHost.application.editor
         let unavailableRows = try SettingsCatalogue.rows(preferences: try XCTUnwrap(unavailableEditor.snapshot).preferences, context: unavailableEditor.context)
-        for key in [SettingKey.login, .notificationConsent] {
+        let unavailableWords: [SettingKey: String] = [
+            .login: "Not available in this copy. Use Login Items in System Settings",
+            .notificationConsent: "Not available in this copy. Use Notifications in System Settings",
+        ]
+        for (key, words) in unavailableWords {
             XCTAssertEqual(unavailableRows.first { $0.key == key }?.availability, .serviceUnavailable)
-            XCTAssertTrue(unavailableRows.first { $0.key == key }?.subtitle.english.contains("Unavailable") == true)
+            XCTAssertEqual(unavailableRows.first { $0.key == key }?.subtitle.english, words)
         }
         XCTAssertEqual(unavailableLogin.registrations, 0); XCTAssertEqual(unavailableNotifications.requests, 0)
         await unavailable.composition.stop()
