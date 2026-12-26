@@ -241,6 +241,31 @@ test.describe('TE Deck',()=>{
   expect(await looks(page)).toEqual([]);
  });
 
+ test('D466 closing TE Alerts looks at news delivered while the list was open',async({page})=>{
+  const data=announcement(),plain=structuredClone(data);
+  plain.details.resetEvents=[];
+  const bridge=await open(page,plain,'en',{deck:true,news:[]});
+  await alert(page).click();
+  await page.clock.setFixedTime(new Date(NOW+MIN));
+  expect(await bridge.receive(bridge.send('display',{data}))).toBe(true);
+  await expect(line(page)).toBeVisible();
+  expect(await looks(page)).toEqual([]);
+
+  const closed=NOW+2*MIN;
+  await page.clock.setFixedTime(new Date(closed));
+  await alert(page).click();
+  await expect(page.locator('[data-role=te-reminder-list]')).toHaveCount(0);
+  const posted=[[{id:data.details.resetEvents[0].id,status:'announced'}]];
+  expect(await looks(page)).toEqual(posted);
+  expect(await deadline(page)).toBe(String(closed+30*MIN));
+
+  await tick(page,bridge,closed+30*MIN);
+  await alert(page).click();
+  await expect(page.locator('[data-role=te-reminder-list]')).toBeVisible();
+  await expect(line(page)).toHaveCount(0);
+  expect(await looks(page)).toEqual(posted);
+ });
+
  test('D466 a hidden TE alert list reports its first look only on return',async({page})=>{
   const data=announcement(),plain=structuredClone(data);
   plain.details.resetEvents=[];

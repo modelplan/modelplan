@@ -46,8 +46,9 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     return newsClock.look(events, now);
   }
   c.act = (action, button) => {
+    const before = lookAtAlerts();
     act(c, action, button);
-    if (lookAtAlerts()) c.root.dispatchEvent(new Event('cockpit-deadline'));
+    if (lookAtAlerts() || before) c.root.dispatchEvent(new Event('cockpit-deadline'));
   };
   buildControls(c);
   c.screen = c.get('te-screen');
