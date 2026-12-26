@@ -1520,8 +1520,8 @@ func nativeJoin(p Paths, x Selection, e codexbarEntry, ok bool, now time.Time) (
 	}
 	if ok && (e.Status == "ok" || len(e.Windows) != 0 || e.Balance != nil || e.expiredQuotaReading) {
 		ok = captureAllowed(p, x.Provider, e.Admission, false)
-		if ok && x.Provider == toolid.OpenCodeGo && x.Blocked == "" {
-			ok = openCodeGoCacheMatches(p, x, e)
+		if ok && x.Provider == toolid.OpenCodeGo {
+			ok = x.Blocked == "" && openCodeGoCacheMatches(p, x, e)
 		}
 	}
 	return e, ok

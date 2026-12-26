@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -109,13 +110,20 @@ func Test3427RemovedDeepSeekBalanceDuringOtherRefresh(t *testing.T) {
 	}
 }
 
-func openCodeChangeFixture(t *testing.T) (Paths, *keyServer) {
+func openCodeChangeFixture(t *testing.T, route string) (Paths, *keyServer) {
 	t.Helper()
 	isolateHome(t)
 	t.Setenv("OPENCODE_API_KEY", "")
 	p := nativePaths(t)
-	d529Grant(t, true)
-	openCodeSavedLogin(t)
+	if route == openCodeGoFromEnv {
+		t.Setenv("OPENCODE_API_KEY", fakeGoKey)
+	} else {
+		d529Grant(t, true)
+		openCodeSavedLogin(t)
+		if err := os.Remove(filepath.Join(openCodeGoDataDir(), "auth.json")); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "opencodego", Backend: BackendNative, Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +135,7 @@ func openCodeChangeFixture(t *testing.T) (Paths, *keyServer) {
 }
 
 func Test3427OpenCodeHiddenKeyChangesBetweenReads(t *testing.T) {
-	p, ks := openCodeChangeFixture(t)
+	p, ks := openCodeChangeFixture(t, openCodeGoFromStore)
 	now := time.Now()
 	ref := assignSubscription(p.Cache, openCodeStoreIdentityBasis, fakeOtherKey, now)
 	key := fakeGoKey
@@ -154,7 +162,7 @@ func Test3427OpenCodeHiddenKeyChangesBetweenReads(t *testing.T) {
 }
 
 func Test3427OpenCodePreviousKeyAfterRestart(t *testing.T) {
-	p, _ := openCodeChangeFixture(t)
+	p, _ := openCodeChangeFixture(t, openCodeGoFromStore)
 	now := time.Now()
 	if err := RefreshNative(context.Background(), p, now); err != nil {
 		t.Fatal(err)
@@ -177,5 +185,72 @@ func Test3427OpenCodePreviousKeyAfterRestart(t *testing.T) {
 	p = Paths{Cache: p.Cache, ConnectionsFile: p.ConnectionsFile, CLIVersion: p.CLIVersion}
 	if hasOpenCodeGoAccount(ReadPermitted(p, now.Add(time.Minute))) {
 		t.Fatal("showed the previous account after a store key change")
+	}
+}
+
+func Test3433OpenCodeRemovedKey(t *testing.T) {
+	for _, route := range []string{openCodeGoFromEnv, openCodeGoFromStore} {
+		t.Run(route, func(t *testing.T) {
+			p, _ := openCodeChangeFixture(t, route)
+			now := time.Now()
+			if err := RefreshNative(context.Background(), p, now); err != nil {
+				t.Fatal(err)
+			}
+			if !hasOpenCodeGoAccount(Read(p, now)) {
+				t.Fatal("initial account missing")
+			}
+			if route == openCodeGoFromEnv {
+				if err := os.Unsetenv("OPENCODE_API_KEY"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				db, err := sql.Open("sqlite", filepath.Join(openCodeGoDataDir(), "opencode.db"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = db.Exec(`DELETE FROM credential WHERE integration_id = 'opencode-go'`)
+				db.Close()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			p = Paths{Cache: p.Cache, ConnectionsFile: p.ConnectionsFile, CLIVersion: p.CLIVersion}
+			r := ReadPermitted(p, now.Add(time.Minute))
+			if hasOpenCodeGoAccount(r) {
+				t.Error("showed the removed key's reading")
+			}
+			for _, source := range r.Sources {
+				if source.Source == "native:opencodego" && source.ErrorCode == "no_key" {
+					return
+				}
+			}
+			t.Fatal("expected no_key")
+		})
+	}
+}
+
+func Test3433OpenCodeShownWithIdentityOff(t *testing.T) {
+	for _, route := range []string{openCodeGoFromEnv, openCodeGoFromStore} {
+		t.Run(route, func(t *testing.T) {
+			p, _ := openCodeChangeFixture(t, route)
+			t.Setenv("MODELPLAN_IDENTITY", "off")
+			now := time.Now()
+			if err := RefreshNative(context.Background(), p, now); err != nil {
+				t.Fatal(err)
+			}
+			if entry := nativeEntry(t, p.Cache, "opencodego"); entry.Status != "ok" || entry.SubscriptionRef != "" {
+				t.Fatal("expected a successful reading without a subscription reference")
+			}
+			if _, err := os.Stat(subscriptionsPath(p.Cache)); !os.IsNotExist(err) {
+				t.Fatal("identity storage should be absent")
+			}
+			for _, account := range Read(p, now).Accounts {
+				if account.Source == "native:opencodego" && account.Subscription == nil &&
+					len(account.Windows) == 2 && *account.Windows[1].UsedPercent == 40 {
+					return
+				}
+			}
+			t.Fatal("missing unreferenced reading")
+		})
 	}
 }

@@ -279,28 +279,32 @@ func fetchOpenCodeGoFromStore(ctx context.Context, c *http.Client, fence consent
 	return e, key
 }
 
-// A stored answer can survive a restart, but its key can change outside
-// ModelPlan. Compare the existing reference under the selected scope without
-// allocating a new one. Only the store route may open the store.
+// Only the store route may open the store. Compare existing references without
+// allocating one, including when a reading survives a restart.
 func openCodeGoCacheMatches(p Paths, x Selection, e codexbarEntry) bool {
+	var key, basis string
 	switch openCodeGoSource(p, x.KeyEnv) {
 	case openCodeGoFromManual:
 		return pastedKeyReading(p.Cache, x.Provider, e)
 	case openCodeGoFromEnv:
-		if e.SubscriptionRef == "" || IdentityOff() {
-			return false
-		}
-		return lookupSubscription(p.Cache, nativeIdentityBasis(x), nativeDetectedKey(p, x)) == e.SubscriptionRef
+		key, basis = nativeDetectedKey(p, x), nativeIdentityBasis(x)
 	case openCodeGoFromStore:
-		if e.SubscriptionRef == "" || IdentityOff() {
-			return false
-		}
 		live := openCodeGoStoreLive(admissionFor(p).Fence())
 		if !live() {
 			return false
 		}
-		key := readOpenCodeGoStoredKey()
-		return live() && lookupSubscription(p.Cache, openCodeStoreIdentityBasis, key) == e.SubscriptionRef
+		key, basis = readOpenCodeGoStoredKey(), openCodeStoreIdentityBasis
+		if !live() {
+			return false
+		}
+	default:
+		return false
 	}
-	return false
+	if strings.TrimSpace(key) == "" {
+		return false
+	}
+	if IdentityOff() {
+		return e.Status == "ok" && e.SubscriptionRef == "" && e.ManualKeyGeneration == 0
+	}
+	return e.SubscriptionRef != "" && lookupSubscription(p.Cache, basis, key) == e.SubscriptionRef
 }
