@@ -44,6 +44,9 @@ import ModelPlanWire
     private let entry: ScopeConsentEntry
     private let editor: SettingsEditor
     private let focus: String?
+    /// The host makes one of these per request for the first-run page. This tells the page a new request for the same
+    /// tool from a repeated snapshot, and keeps the panel from dropping it as unchanged.
+    private let focusRequest = UUID().uuidString
     /// #2976: the first-run page discloses the one path a press on "Allow reading" grants, so no second question follows.
     private let firstRun: Bool
     private var pending: Pending?
@@ -312,7 +315,10 @@ import ModelPlanWire
     func snapshot() -> [String: Any] {
         let entries = rows()
         var result: [String: Any] = ["subscriptionTools": entries.map(\.wire)]
-        if let focus, let row = entries.first(where: { $0.id == focus || $0.tool == focus }) { result["subscriptionFocus"] = row.panelID }
+        if let focus, let row = entries.first(where: { $0.id == focus || $0.tool == focus }) {
+            result["subscriptionFocus"] = row.panelID
+            if firstRun { result["subscriptionFocusRequest"] = focusRequest }
+        }
         if let pending { result["subscriptionPending"] = ["id": pending.id, "action": pending.action] }
         return result
     }

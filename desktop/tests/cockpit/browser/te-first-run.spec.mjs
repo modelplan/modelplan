@@ -329,6 +329,19 @@ test('#2976 the page opens once on the tool an empty Deck, Glance or widget name
   await expect(page.locator('[data-first-consent]')).toHaveAttribute('data-first-consent', 'codex');
 });
 
+test('#2976 asking again for the same tool shows its consent again', async ({ page }) => {
+  const state = base('en', 'night', { subscriptionTools: two(), subscriptionFocus: 'claude', subscriptionFocusRequest: 'one' });
+  await open(page, state);
+  await page.getByRole('button', { name: 'Not now' }).click();
+  // A later snapshot of the same request leaves the list.
+  await push(page, { ...state, contrast: true });
+  await expect(page.locator('[data-first-consent]')).toHaveCount(0);
+  // The Deck asks for the same tool again while the window is open.
+  await push(page, { ...state, contrast: true, subscriptionFocusRequest: 'two' });
+  await expect(page.locator('[data-first-consent]')).toHaveAttribute('data-first-consent', 'claude');
+  expect(await sent(page)).toEqual([]);
+});
+
 test('#2976 a named tool that does not wait for consent opens no consent', async ({ page }) => {
   await open(page, base('en', 'night', { subscriptionTools: tools(), subscriptionFocus: 'codex' }));
   await expect(page.locator('[data-first-row=codex]')).toBeVisible();

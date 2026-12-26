@@ -37,7 +37,7 @@ const counted = (tool: Tool) => waiting(tool) || tool.quotaConsent === 'allowed'
 export function firstRunPanel(post: (message: string) => void) {
   /** The one tool whose consent is open; empty on the list. */
   let asking = '';
-  /** The tool the host last opened the page for. A later snapshot repeats it; it opens the consent once. */
+  /** The host's request that last opened a tool's consent. Later snapshots repeat it; it opens the consent once. */
   let taken = '';
   let listed: readonly Tool[] = [];
   const send = (key: string, value: string) => post(JSON.stringify({ action: 'manage', key, value }));
@@ -159,7 +159,10 @@ export function firstRunPanel(post: (message: string) => void) {
       const engine = state.firstRunEngine ?? (tools.length ? 'ready' : 'looking');
       // The tool the page was opened for is taken once the list is in, not before.
       if (engine !== 'ready') { asking = ''; listed = []; return screen(engineNote(words, engine)); }
-      if (state.subscriptionFocus && state.subscriptionFocus !== taken) asking = taken = state.subscriptionFocus;
+      // Asking again for the same tool is a new request, also after "Not now".
+      const focus = state.subscriptionFocus ?? '';
+      const request = (state.subscriptionFocusRequest ?? '') + ' ' + focus;
+      if (focus && request !== taken) { asking = focus; taken = request; }
       const tool = firstRunFound(tools).find(item => item.id === asking && waiting(item));
       // A consent the host no longer asks for is closed, so it cannot come back on a later snapshot.
       if (!tool) asking = '';

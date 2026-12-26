@@ -31,6 +31,8 @@ type Tool = {
 export type TESubscriptionSnapshot = {
   subscriptionTools?: Tool[];
   subscriptionFocus?: string;
+  /** Which of the host's requests named `subscriptionFocus`: a repeated snapshot keeps it, a new request has a new one. */
+  subscriptionFocusRequest?: string;
   /** #2976, first-run page only: why its list is not there. `ready`: it is, also when it is empty. `failed`: the
       engine did not start and nothing was read. `stopped`: it failed after it had started. */
   firstRunEngine?: typeof firstRunEngines[number];
@@ -93,6 +95,7 @@ export function validSubscriptions(value: Record<string, unknown>, open = false)
   }
   if (value.firstRunEngine !== undefined && !oneOf(value.firstRunEngine, firstRunEngines)) return false;
   if (value.subscriptionFocus !== undefined && !bounded(value.subscriptionFocus, 128)) return false;
+  if (value.subscriptionFocusRequest !== undefined && !bounded(value.subscriptionFocusRequest, 64)) return false;
   const pending = value.subscriptionPending;
   return pending === undefined || !!pending && typeof pending === 'object' &&
     'id' in pending && bounded(pending.id, 128) && 'action' in pending && oneOf(pending.action, Object.keys(confirmations));
