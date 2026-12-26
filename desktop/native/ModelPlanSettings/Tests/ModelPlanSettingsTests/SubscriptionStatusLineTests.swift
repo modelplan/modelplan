@@ -131,6 +131,40 @@ import XCTest
         }
     }
 
+    /// The lowest drawn row of the letters in `columns`, in pixels from the top. A link's underline spans the whole
+    /// word and is not a letter, so a row that is inked almost all the way across is skipped.
+    private func baseline(of bitmap: NSBitmapImageRep, columns: Range<Int>) throws -> Int {
+        let inked = (0..<bitmap.pixelsHigh).map { y in
+            columns.filter { x in (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.5 }
+        }
+        let left = try XCTUnwrap(inked.compactMap(\.first).min()), right = try XCTUnwrap(inked.compactMap(\.last).max())
+        return try XCTUnwrap(inked.lastIndex { !$0.isEmpty && Double($0.count) < 0.85 * Double(right - left + 1) })
+    }
+
+    /// #3404: in the new window a link's words and the sentence beside it stand on one baseline.
+    func testALinkSharesTheBaselineOfTheSentenceBesideIt() throws {
+        let look = PlainHostedLook()
+        // Flat-bottomed letters only, so the lowest inked row is the baseline.
+        let reason = NSTextField(wrappingLabelWithString: "HIHIHI")
+        look.dress(reason, .note)
+        let link = SettingsDressableButton(frame: .zero)
+        link.title = "HIHIHI"
+        link.dress = .init(look: look, face: .link)
+        let line = SubscriptionStatusLine(reason: reason, links: [link])
+        line.frame = NSRect(x: 0, y: 0, width: 360, height: 40)
+        line.layout()
+        XCTAssertGreaterThanOrEqual(link.frame.minX, reason.frame.maxX, "beside the sentence")
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 720, pixelsHigh: 80,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0))
+        bitmap.size = line.bounds.size
+        line.cacheDisplay(in: line.bounds, to: bitmap)
+        func columns(_ view: NSView) -> Range<Int> { max(0, Int(view.frame.minX * 2))..<Int(view.frame.maxX * 2) }
+        let sentence = try baseline(of: bitmap, columns: columns(reason))
+        let words = try baseline(of: bitmap, columns: columns(link))
+        XCTAssertLessThanOrEqual(abs(sentence - words), 1, "half a point at 2x: sentence \(sentence), link \(words)")
+    }
+
     func testTheLongestReasonBesideTheLongestLinkMovesTheLinksBelow() throws {
         let rows = tableRows()
         for language in [SettingsLanguage.chinese, .english] {

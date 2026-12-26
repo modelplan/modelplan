@@ -835,6 +835,24 @@ import ModelPlanWire
         }
     }
 
+    /// #3404: with no notices to show, the row greys its name; the link beside it must not look pressable.
+    func testTheLicencesLinkLooksAsUnavailableAsItsRow() async throws {
+        let editor = try await editor()
+        try await speak(editor, .english)
+        let section = TEAboutSection(editor: editor, finish: .silver)
+        for notices in [[], [SettingsLicenseNotice(component: "DM Sans", license: "OFL", text: "Synthetic notice")]] {
+            var context = editor.context
+            context.licenseNotices = notices
+            editor.update(context: context)
+            section.page.frame = NSRect(x: 0, y: 0, width: 464, height: 650)
+            section.page.layoutSubtreeIfNeeded()
+            let link = try XCTUnwrap(section.page.controls.compactMap { $0 as? TEWindowLink }
+                .first { $0.title.hasPrefix("Third-party notices") })
+            XCTAssertEqual(link.isEnabled, !notices.isEmpty)
+            XCTAssertEqual(link.alphaValue, notices.isEmpty ? CGFloat(TEDesignParams.WindowFrame.Page.disabledControlOpacity) : 1, accuracy: 0.001)
+        }
+    }
+
     func testCaptureGeneralWhenRequested() async throws {
         guard let destination = ProcessInfo.processInfo.environment["TEGENERAL_OUTPUT"] else {
             throw XCTSkip("Set TEGENERAL_OUTPUT to capture the General page")

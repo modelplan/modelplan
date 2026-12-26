@@ -66,6 +66,8 @@ import ModelPlanWire
     private var keyEntryOpen: Set<String> = []
     /// Providers whose entry is already on a row in the current render (one view can sit in one place).
     private var mountedKeyEntries: Set<ReaderKeyProvider> = []
+    /// Tools whose key was removed here and whose row has not yet moved into the collapsed list.
+    private var removedKeyTools: Set<String> = []
     /// What the app can do for a row: visibility, order and the two fixes that need the engine.
     public var rowActions = SubscriptionRowActions()
     /// G8: the seams of the Settings `.restartTool` fix (the installed app and the quit/open operations). Production keeps the
@@ -997,6 +999,9 @@ import ModelPlanWire
             } else if !scope.retired, !scope.detected, facts.scopes.contains(where: { $0.tool == scope.tool && $0.detected && !$0.retired }) {
                 // The tool is on this Mac but this path has nothing to read (for example no OpenCode Go subscription key).
                 label(.init("Nothing to read on this path: the tool is installed but no key for it was found. Saved permissions can still be revoked or forgotten.", "此读取路径还没有可读内容：已安装该工具，但没有找到对应的密钥；仍可撤销或忘记已保存权限。"))
+            } else if !scope.retired, !scope.detected, scope.state == .unset {
+                // #3404: no saved choice and nothing here: it was never said to have been here.
+                label(.init("Not detected on this Mac.", "本机未检测到。"))
             } else if scope.retired || !scope.detected {
                 label(.init("This tool is no longer detected. Saved permissions can still be revoked or forgotten.", "未检测到该工具；仍可撤销或忘记已保存权限。"))
             } else if scope.disabledReason != nil {
@@ -1075,6 +1080,10 @@ import ModelPlanWire
         let section = keySection ?? ReaderKeySection(backend: backend, language: language)
         section.look = look
         section.onPresenceChange = { [weak self] in self?.render() }
+        // #3404: the entry stays on the row after Remove, so that "Key removed." is read where it was pressed.
+        section.onKeyRemoved = { [weak self] provider in
+            self?.keyEntryOpen.insert(provider.rawValue); self?.removedKeyTools.insert(provider.rawValue)
+        }
         keySection = section
         return section
     }
@@ -1096,6 +1105,9 @@ import ModelPlanWire
             tools: controller.settingsTools, facts: controller.toolRowFacts, isReading: { [controller] in controller.isToolReading($0) },
             keyEntryAvailable: readerKeys != nil, capabilityFacts: controller.capabilityFacts, name: { Self.toolName($0) })
         mountedKeyEntries = []
+        // A row without its key can move into the collapsed list; that list opens once, so the row stays in view.
+        let moved = removedKeyTools.intersection(model.notInstalled.map(\.tool))
+        if !moved.isEmpty { notInstalledExpanded = true; removedKeyTools.subtract(moved) }
         var handlers = SubscriptionRowsView.Handlers()
         handlers.setVisible = { [weak self] id, visible in self?.rowActions.setVisible?(id, visible) }
         handlers.move = { [weak self] id, delta in self?.rowActions.move?(id, delta) }

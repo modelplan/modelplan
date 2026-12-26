@@ -23,6 +23,20 @@ import ModelPlanWire
         func leavesKeyToSignedApp(_ provider: ReaderKeyProvider) -> Bool { false }
         func allowReading(_ provider: ReaderKeyProvider) async -> Bool { false }
     }
+    /// A key saved in an earlier session that Remove takes away, as the engine's reader_key does.
+    @MainActor private final class RemovableKeyBackend: ReaderKeyBackend {
+        private var present: Bool
+        init(present: Bool) { self.present = present }
+        private var now: ReaderKeyStatus { .init(present: present, region: nil) }
+        func status(_ provider: ReaderKeyProvider) async -> ReaderKeyStatus { now }
+        func set(_ provider: ReaderKeyProvider, key: String, region: ReaderKeyRegion?) async -> ReaderKeyReply { .init(outcome: .failed, status: now) }
+        func test(_ provider: ReaderKeyProvider, key: String?, region: ReaderKeyRegion?) async -> ReaderKeyReply { .init(outcome: .failed, status: now) }
+        func remove(_ provider: ReaderKeyProvider) async -> ReaderKeyReply { present = false; return .init(outcome: .removed, status: now) }
+        func useFound(_ provider: ReaderKeyProvider, region: ReaderKeyRegion?) async -> ReaderKeyReply { .init(outcome: .failed, status: now) }
+        func offersFoundKey(_ provider: ReaderKeyProvider) -> Bool { false }
+        func leavesKeyToSignedApp(_ provider: ReaderKeyProvider) -> Bool { false }
+        func allowReading(_ provider: ReaderKeyProvider) async -> Bool { false }
+    }
     private func controller() -> ScopeConsentController {
         ScopeConsentController(commands: EngineClientScopeConsentCommands(client: ScopeConsentTestClient(), ready: { true }, makeGrant: { intent in
             try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic", expectGeneration: 1, consentTextVersion: 17,
@@ -141,5 +155,71 @@ import ModelPlanWire
         // Without the entry (no reader_key engine), #954's line is unchanged.
         let tool = try XCTUnwrap(controller.settingsTools.first { $0.tool == "opencodego" })
         XCTAssertFalse(try XCTUnwrap(SettingsScopeConsentView.keyMissingLine(tool)).english.contains("below"))
+    }
+
+    /// The Settings page with an undetected DeepSeek and no saved choice, its subscription rows pushed as the window does.
+    private func deepSeekPage(keySaved: Bool, subscriptions: [SettingsSubscription] = []) throws -> SettingsScopeConsentView {
+        let controller = controller()
+        controller.receiveAcceptedFacts(try facts([("deepseek.account_usage.api_key", "deepseek", "api_key_api", "unset", false, false)]))
+        let view = SettingsScopeConsentView(controller: controller, language: .english, compactTools: true)
+        view.readerKeys = RemovableKeyBackend(present: keySaved)
+        view.setSubscriptionRows(SubscriptionRowsContext(subscriptions: subscriptions, orderedIDs: subscriptions.map(\.id),
+                                                         hiddenIDs: [], canSave: true))
+        return view
+    }
+    private func element(_ root: NSView, _ id: String) -> NSView? { views(root).first { $0.accessibilityIdentifier() == id } }
+    /// The buttons ignore clicks without a visible window by design; this runs the button's own action.
+    private func press(_ root: NSView, _ id: String) throws {
+        try XCTUnwrap(XCTUnwrap(element(root, id) as? ConnectionButton, id).invoke, id)()
+    }
+
+    /// #3404: DeepSeek's open key field is its "Add key", and without a key it has no reading, so the key is not
+    /// "optional". The collapsed list names accounts beside tools.
+    func testAnOpenAPIAccountKeyFieldIsTheOnlyAddKey() async throws {
+        let view = try deepSeekPage(keySaved: false)
+        try press(view, "subscriptions.notInstalled.toggle")
+        XCTAssertEqual((element(view, "subscriptions.notInstalled.toggle") as? NSButton)?.title,
+                       "Hide supported tools and accounts that are not set up")
+        XCTAssertNil(element(view, "readerkey.deepseek.field"))
+        try press(view, "subscriptions.fix.deepseek")
+        let row = try XCTUnwrap(element(view, "subscriptions.row.deepseek"))
+        XCTAssertNotNil(element(row, "readerkey.deepseek.field"))
+        XCTAssertNil(element(row, "subscriptions.fix.deepseek"), "no link that repeats the open field")
+        let said = views(row).compactMap { ($0 as? NSTextField)?.stringValue }
+        XCTAssertTrue(said.contains("Add a key"), "\(said)")
+        XCTAssertFalse(said.contains("Add a key (optional)"), "\(said)")
+    }
+
+    /// #3404: after Remove the key area stays on the row, also when the row then moves into the collapsed list,
+    /// which opens for it once.
+    func testRemoveLeavesKeyRemovedWhereItCanBeRead() async throws {
+        let added = SettingsSubscription(id: "deepseek", name: .init("DeepSeek API", "DeepSeek API"), vendor: "deepseek",
+                                         source: .fresh, tool: "deepseek")
+        let view = try deepSeekPage(keySaved: true, subscriptions: [added])
+        for _ in 0..<200 where element(view, "readerkey.deepseek") == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let entry = try XCTUnwrap(element(view, "readerkey.deepseek") as? ReaderKeyEntryView)
+        await entry.entry.remove()
+        XCTAssertEqual(text(view, "readerkey.deepseek.result"), "Key removed.", "still on the row once no key is saved")
+        // The engine stops listing the account: the row moves to the list of what is not set up.
+        view.setSubscriptionRows(SubscriptionRowsContext(subscriptions: [], orderedIDs: [], hiddenIDs: [], canSave: true))
+        XCTAssertEqual(text(view, "readerkey.deepseek.result"), "Key removed.", "the list opened for this row")
+        // Opened once; the user's own collapse stays.
+        try press(view, "subscriptions.notInstalled.toggle")
+        view.apply(language: .chinese)
+        XCTAssertNil(element(view, "subscriptions.row.deepseek"))
+    }
+
+    /// #3404: "no longer detected" is said of a path with a saved choice; one nobody decided was never seen here.
+    func testAnUndetectedPathWithoutASavedChoiceIsNotSaidToBeGone() throws {
+        let gone = "This tool is no longer detected. Saved permissions can still be revoked or forgotten."
+        for (state, expected) in [("unset", "Not detected on this Mac."), ("denied", gone)] {
+            let controller = controller()
+            controller.receiveAcceptedFacts(try facts([("deepseek.account_usage.api_key", "deepseek", "api_key_api", state, false, false)]))
+            let view = SettingsScopeConsentView(controller: controller, language: .english, compactTools: true)
+            view.setPathDetailsExpanded(true)
+            let said = views(view).compactMap { ($0 as? NSTextField)?.stringValue }
+            XCTAssertTrue(said.contains(expected), "\(state): \(said)")
+            XCTAssertEqual(said.contains(gone), state == "denied", "\(state): \(said)")
+        }
     }
 }
