@@ -466,6 +466,7 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 			if after := publication(); !reflect.DeepEqual(before, after) {
 				t.Fatal("local refresh changed the published ability, recommendation, tiers, resets, peaks or price")
 			}
+			saveJourneyReply(t, p, tc, "", 0)
 			p.stop(t)
 			var others []string
 			for _, row := range lastRows {
@@ -477,12 +478,12 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 			if len(tc.Steps) > 0 && previous == nil {
 				t.Fatal("no first reading to continue from")
 			}
-			for _, step := range tc.Steps {
+			for i, step := range tc.Steps {
 				if step.Keychain != "" {
 					credential = step.Keychain
 				}
 				if !t.Run(step.Answer, func(t *testing.T) {
-					previous = replayJourneyStep(t, binary, home, tc, credential, step, *previous, others)
+					previous = replayJourneyStep(t, binary, home, tc, credential, step, *previous, others, i+1)
 				}) {
 					return // a later step builds on this one
 				}
@@ -623,7 +624,7 @@ func journeyReading(t *testing.T, all []rows.Row, reader string) *rows.Account {
 // replayJourneyStep opens the app server again after the reader's own waiting time, with the grant and
 // the readings of the step before, and waits for what the vendor's next answer must lead to.
 func replayJourneyStep(t *testing.T, binary, home string, tc journeyCase, credential string, step journeyStep, previous rows.Account,
-	others []string) *rows.Account {
+	others []string, number int) *rows.Account {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(home, "journey-next"), []byte(step.Answer), 0600); err != nil {
 		t.Fatal(err)
@@ -654,6 +655,7 @@ func replayJourneyStep(t *testing.T, binary, home string, tc journeyCase, creden
 			gone := slices.DeleteFunc(slices.Clone(others), func(id string) bool { return journeyRow(all, id) != nil })
 			if account == nil && row != nil && step.namedWithoutNumber(*row) && len(others) > 0 && len(gone) == 0 &&
 				requests() > before && (fallbacks() > fallbacksBefore) == step.Fallback {
+				saveJourneyReply(t, p, tc, step.Answer, number)
 				p.stop(t)
 				return &previous // the next step still continues from the last reading
 			}
@@ -695,12 +697,39 @@ func replayJourneyStep(t *testing.T, binary, home string, tc journeyCase, creden
 		case len(credentials.answered) == 0 && credentials.value != "":
 			problem = "no credential request"
 		default:
+			saveJourneyReply(t, p, tc, step.Answer, number)
 			p.stop(t)
 			return account
 		}
 	}
 	t.Fatalf("%s (%s): %s. Request: %s. Account: %+v", step.Answer, step.State, problem, refresh, previous)
 	return nil
+}
+
+// saveJourneyReply keeps what the Deck draws after this reading, for the browser check of the same journeys
+// (desktop/tests/cockpit/browser/te-audit-fast.spec.mjs, #3422). It names the reading by its place in the case; the
+// expected figures stay in the registry. Without the directory nothing is asked and nothing is written.
+func saveJourneyReply(t *testing.T, p *queryBinary, tc journeyCase, answer string, number int) {
+	t.Helper()
+	directory := os.Getenv("MODELPLAN_READER_JOURNEY_REPLIES")
+	if directory == "" {
+		return
+	}
+	var result struct{ Data json.RawMessage }
+	// A publication or a consent record saved meanwhile refuses the query; the app then asks again.
+	for deadline := time.Now().Add(8 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		reply := p.call("cockpit/query", map[string]any{})
+		if err := json.Unmarshal(reply["result"], &result); err == nil && len(result.Data) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no cockpit reply: %s", reply)
+		}
+	}
+	saved := publicationJSON(t, map[string]any{"fixture": tc.Fixture, "answer": answer, "data": result.Data})
+	if err := os.WriteFile(filepath.Join(directory, fmt.Sprintf("%s.%d.json", tc.Fixture, number)), saved, 0600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // Add publication-shape fixtures to the existing canonical test graph. The
