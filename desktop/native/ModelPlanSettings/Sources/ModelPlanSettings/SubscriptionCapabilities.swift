@@ -4,8 +4,8 @@ import ModelPlanWire
 
 /// b8-owner-56 / D549: a tool's reading is three separate things, so Settings says which part is fine and which is not.
 /// Quota comes from the engine's accepted row; usage history and sessions come from the tool's declared reading paths
-/// (the engine's scopes) and, when the host has them, their own reader facts. Reason codes are the same ones every other
-/// surface uses (ReaderCauseTable); nothing here reads anything or grants anything.
+/// (the engine's scopes) and, when the host has them, their own reader facts. The reason is the engine's sentence
+/// (ReaderCause); nothing here reads anything or grants anything.
 public enum ReaderCapability: String, CaseIterable, Sendable {
     case quota, history, session
     public var title: SettingsText {
@@ -60,7 +60,6 @@ public enum SubscriptionCapabilities {
     public static let allowReading = SettingsText("Allow reading", "允许读取")
     public static let allowKeychain = SettingsText("Allow Keychain reading", "允许读取钥匙串")
     public static let checkUpdate = SettingsText("Check for updates", "检查更新")
-    public static let unrecognised = SettingsText("Unrecognised response", "返回的数据看不懂")
     public static let opensAutomatically = SettingsText("It is read automatically once it is open", "打开后会自动读取")
     public static let notProvided = SettingsText("Not provided", "不提供")
 
@@ -72,11 +71,11 @@ public enum SubscriptionCapabilities {
     static let unparsable: Set<String> = ["schema_changed", "unknown_store_format", "parse_error", "update_required"]
 
     /// #3001: the button the paused cause had before the pause, to stand beside "Try again" and "Switch off": the capability
-    /// line's own step where it names one (allow reading, check for updates), else the table's row fix. Nil when that step
+    /// line's own step where it names one (allow reading, check for updates), else the row's button. Nil when that step
     /// only reads again, which "Try again" already does.
     static func causeButton(tool: String, toolName: SettingsText, lastCause: String?, keyEntryAvailable: Bool) -> RowFixEntry? {
-        guard let code = lastCause.map({ ReaderCauseTable.canonical($0) }), !code.isEmpty, code != "never_read" else { return nil }
-        let own = ReaderCauseTable.rowEntry(code: code, tool: tool, toolName: toolName.english, keyEntryAvailable: keyEntryAvailable)
+        guard let code = lastCause.map({ ReaderRowFix.canonical($0) }), !code.isEmpty, code != "never_read" else { return nil }
+        let own = ReaderRowFix.entry(code: code, tool: tool, toolName: toolName.english, keyEntryAvailable: keyEntryAvailable)
         let line = status(tool: tool, toolName: toolName, scopes: [], consent: nil, quotaCode: code, quotaStale: false,
                           quotaWaiting: false, existingFix: own).fix
         let button = line.flatMap { $0.target == .retry ? nil : $0 } ?? own
@@ -134,7 +133,7 @@ public enum SubscriptionCapabilities {
 
     /// Which part of a tool's reading a reason code belongs to, as a Kind.
     private static func kind(code rawCode: String?, stale: Bool) -> Kind {
-        let code = rawCode.map { ReaderCauseTable.canonical($0) }
+        let code = rawCode.map { ReaderRowFix.canonical($0) }
         if stale { return .stale }
         guard let code, !code.isEmpty, code != "ok", code != "estimated" else { return .ok(.init("Synced", "已同步")) }
         if transient.contains(code) { return .transient }
@@ -166,12 +165,13 @@ public enum SubscriptionCapabilities {
     /// The three cells and the problem line for one added row.
     /// - quotaOff: the user turned this subscription's reader off; every part says so instead of "Synced".
     /// - quotaCode / quotaStale: the subscription's own cause and its stale flag (the same ones the old status line used);
-    /// - existingFix: the shared table's row fix for that cause, kept when the spec does not name a better button;
+    /// - existingFix: the row's button for that cause, kept when the spec does not name a better one;
+    /// - cause: the engine's words for quotaCode;
     /// - extra: facts for usage history or sessions when the host has them (a reader's own state and reading age).
     public static func status(tool: String, toolName: SettingsText, scopes: [String], consent: RowsConsent?,
                               quotaCode: String?, quotaStale: Bool, quotaWaiting: Bool, quotaAgeSeconds: Int? = nil,
                               quotaOff: Bool = false, existingFix: RowFixEntry?, extra: [ReaderCapability: CapabilityFacts] = [:],
-                              lastCause: String? = nil) -> CapabilityStatus {
+                              cause: ReaderCause? = nil) -> CapabilityStatus {
         let id = tool.lowercased()
         var cells: [CapabilityCell] = []
         var line: SettingsText?, fix: RowFixEntry?, diagnosis: String?
@@ -185,49 +185,49 @@ public enum SubscriptionCapabilities {
         }
 
         // Quota
-        let canon = quotaCode.map { ReaderCauseTable.canonical($0) }
+        let canon = quotaCode.map { ReaderRowFix.canonical($0) }
         let off = quotaOff && quotaCode == nil && !quotaStale
         if off {
             note(.quota, state: .init("reading is off", "读取已关闭"), cause: nil, code: "reader_disabled", button: nil)
         }
-        let notOpen = !quotaStale && AlertSentence.notOpen(canon, tool: id)
+        let notOpen = !quotaStale && ReaderCause.notOpen(canon, tool: id)
         let quotaKind: Kind = off ? .off : notOpen ? .waiting : quotaCode == nil && !quotaStale
             ? (quotaWaiting ? .waiting : .ok(quotaAgeSeconds.map(age) ?? .init("Synced", "已同步")))
             : kind(code: quotaCode, stale: quotaStale)
         cells.append(cell(.quota, quotaKind))
         if canon == "never_read" {
             // #3001: the whole sentence is the line; "Quota: can't read" in front of it would say less.
-            line = ReaderCauseTable.neverRead(lastCause: lastCause, tool: tool, toolName: toolName.english)
+            line = cause?.reason
             fix = existingFix
-            diagnosis = [id, canon, lastCause.map { ReaderCauseTable.canonical($0) }].compactMap { $0 }.joined(separator: " · ")
+            diagnosis = [id, canon, cause?.lastCause.map { ReaderRowFix.canonical($0) }].compactMap { $0 }.joined(separator: " · ")
         } else if quotaCode != nil || quotaStale {
-            let cause = canon.flatMap { ReaderCauseTable.entry(code: $0, tool: tool, toolName: toolName.english)?.reason }
+            let words = cause?.settingsLine(tool: id)
             switch quotaKind {
             case .transient:
-                note(.quota, state: .init("temporarily unavailable", "暂时读不到"), cause: cause, code: canon,
-                     button: .init(reason: cause ?? .init("", ""), action: retryQuota, target: .retry))
+                note(.quota, state: .init("temporarily unavailable", "暂时读不到"), cause: words, code: canon,
+                     button: .init(action: retryQuota, target: .retry))
             case .permission:
                 let button: RowFixEntry?
-                if canon == "keychain_not_found", ReaderCauseTable.rowIsKeyProvider(tool) { button = existingFix } // P2-54: paste the key again
-                else if let canon, keychain.contains(canon) { button = .init(reason: cause ?? .init("", ""), action: allowKeychain, target: .allowKeychain) }
+                if canon == "keychain_not_found", ReaderRowFix.isKeyProvider(tool) { button = existingFix } // P2-54: paste the key again
+                else if let canon, keychain.contains(canon) { button = .init(action: allowKeychain, target: .allowKeychain) }
                 else if let existingFix, existingFix.target == .openSettings || existingFix.target == .allowKeychain {
-                    button = .init(reason: existingFix.reason, action: allowReading, target: existingFix.target)
-                } else { button = existingFix ?? .init(reason: cause ?? .init("", ""), action: allowReading, target: .openSettings) }
+                    button = .init(action: allowReading, target: existingFix.target)
+                } else { button = existingFix ?? .init(action: allowReading, target: .openSettings) }
                 note(.quota, state: .init("needs permission", "需要授权"), cause: nil, code: canon, button: button)
             case .stale:
                 // An old reading: the cause stays in the line; antigravity just needs the app open.
-                let hint: SettingsText? = id == "antigravity" ? opensAutomatically : (cause ?? existingFix?.reason)
+                let hint: SettingsText? = id == "antigravity" ? opensAutomatically : words
                 note(.quota, state: .init("reading is old", "读数过期"), cause: hint, code: canon,
                      button: id == "antigravity" ? nil : existingFix)
-            case .waiting where notOpen: line = cause
+            case .waiting where notOpen: line = words
             case .ok, .off, .waiting, .unprovided, .unknown: break
             default:
                 if let canon, unparsable.contains(canon), !(id == "codex" && canon == "schema_changed"), !["zai", "zcode", "glm"].contains(id) {
                     // A retry cannot fix a changed format; the fix is a newer ModelPlan (D531).
-                    note(.quota, state: .init("can't read", "读不到"), cause: unrecognised, code: canon,
-                         button: .init(reason: unrecognised, action: checkUpdate, target: .checkUpdate))
+                    note(.quota, state: .init("can't read", "读不到"), cause: words, code: canon,
+                         button: .init(action: checkUpdate, target: .checkUpdate))
                 } else {
-                    note(.quota, state: .init("can't read", "读不到"), cause: cause ?? existingFix?.reason, code: canon, button: existingFix)
+                    note(.quota, state: .init("can't read", "读不到"), cause: words, code: canon, button: existingFix)
                 }
             }
         }
@@ -249,15 +249,14 @@ public enum SubscriptionCapabilities {
                 if case .ok = k { cells.append(cell(capability, .ok(facts.ageSeconds.map(age) ?? .init("Synced", "已同步")))) }
                 else {
                     cells.append(cell(capability, k))
-                    let cause = facts.code.flatMap { ReaderCauseTable.entry(code: $0, tool: tool, toolName: toolName.english)?.reason }
                     switch k {
                     case .transient:
-                        note(capability, state: .init("temporarily unavailable", "暂时读不到"), cause: cause, code: facts.code, button: nil)
+                        note(capability, state: .init("temporarily unavailable", "暂时读不到"), cause: nil, code: facts.code, button: nil)
                     case .permission:
                         note(capability, state: .init("needs permission", "需要授权"), cause: nil, code: facts.code,
-                             button: .init(reason: cause ?? .init("", ""), action: allowReading, target: .openSettings))
-                    case .stale: note(capability, state: .init("reading is old", "读数过期"), cause: cause, code: facts.code, button: nil)
-                    default: note(capability, state: .init("can't read", "读不到"), cause: cause, code: facts.code, button: nil)
+                             button: .init(action: allowReading, target: .openSettings))
+                    case .stale: note(capability, state: .init("reading is old", "读数过期"), cause: nil, code: facts.code, button: nil)
+                    default: note(capability, state: .init("can't read", "读不到"), cause: nil, code: facts.code, button: nil)
                     }
                 }
                 continue
@@ -271,7 +270,7 @@ public enum SubscriptionCapabilities {
             case .denied?:
                 cells.append(cell(capability, .permission))
                 note(capability, state: .init("needs permission", "需要授权"), cause: nil, code: "consent_denied",
-                     button: .init(reason: .init("Reading was not allowed", "未允许读取"), action: allowReading, target: .openSettings))
+                     button: .init(action: allowReading, target: .openSettings))
             default: cells.append(cell(capability, .unknown))
             }
         }

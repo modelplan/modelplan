@@ -24,7 +24,7 @@ import XCTest
 
     func testAMissingRefusedOrUnreadableKeyOffersTheKeyField() {
         for code in ["key_missing", "saved_key_refused", "keychain_not_found"] {
-            XCTAssertEqual(ReaderCauseTable.rowEntry(code: code, tool: "deepseek", keyEntryAvailable: true)?.target, .addKey, code)
+            XCTAssertEqual(ReaderRowFix.entry(code: code, tool: "deepseek", keyEntryAvailable: true)?.target, .addKey, code)
         }
     }
 

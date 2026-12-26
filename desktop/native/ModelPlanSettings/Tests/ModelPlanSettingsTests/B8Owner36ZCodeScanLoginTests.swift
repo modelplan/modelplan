@@ -45,16 +45,16 @@ import ModelPlanWire
 
     func testTheZCodeRowActionIsTheSignInPermissionWithTheKeyAsSecondChoice() throws {
         for code in ["consent_required", "consent_denied", "keychain_unset", "keychain_denied"] {
-            let fix = try XCTUnwrap(ReaderCauseTable.rowEntry(code: code, tool: "zai", toolName: "ZCode / GLM", keyEntryAvailable: true), code)
+            let fix = try XCTUnwrap(ReaderRowFix.entry(code: code, tool: "zai", toolName: "ZCode / GLM", keyEntryAvailable: true), code)
             XCTAssertEqual(fix.target, .allowKeychain, "\(code): one click grants the sign-in and its Keychain read (allowKeychain(tool:))")
             XCTAssertEqual(fix.action.chinese, "允许读取", code)
             XCTAssertTrue(fix.alternateKey, "\(code): the key entry stays a second choice")
             XCTAssertFalse(fix.action.chinese.contains("设置"), "\(code): never a bare pointer to Settings")
-            let noKeyEntry = try XCTUnwrap(ReaderCauseTable.rowEntry(code: code, tool: "zai", toolName: "ZCode / GLM", keyEntryAvailable: false))
+            let noKeyEntry = try XCTUnwrap(ReaderRowFix.entry(code: code, tool: "zai", toolName: "ZCode / GLM", keyEntryAvailable: false))
             XCTAssertFalse(noKeyEntry.alternateKey)
         }
         // Other tools keep their own consent step.
-        XCTAssertEqual(ReaderCauseTable.rowEntry(code: "consent_required", tool: "kiro", toolName: "Kiro")?.target, .openSettings)
+        XCTAssertEqual(ReaderRowFix.entry(code: "consent_required", tool: "kiro", toolName: "Kiro")?.target, .openSettings)
     }
     func testTheSubscriptionsRowCarriesThePermissionButton() throws {
         let controller = controller()

@@ -10,7 +10,7 @@ import XCTest
     private let tools = [("codex", "Codex"), ("claude", "Claude Code"), ("cursor", "Cursor"), ("copilot", "GitHub Copilot"),
                          ("kiro", "Kiro"), ("zai", "ZCode / GLM"), ("opencodego", "OpenCode Go"), ("antigravity", "Antigravity"),
                          ("gemini", "Gemini CLI"), ("grok", "Grok Build")]
-    /// Every cause of the shared table (ReaderCauseTable and its row fixes).
+    /// Every cause that has a sentence or a button.
     private let codes = ["not_found", "runtime_missing", "timeout", "rpc_error", "schema_changed", "parse_error", "update_required",
                          "unknown_store_format", "http_401", "http_403", "http_429", "http_5xx", "network", "closed", "other",
                          "file_missing", "file_unreadable", "unsupported_login", "team_unsupported", "codex_custom_provider",
@@ -28,6 +28,14 @@ import XCTest
         root.convert(view.alignmentRect(forFrame: view.frame), from: view.superview)
     }
 
+    /// The engine's words; a code that it never sends for this tool stands in with another of its sentences.
+    private func words(_ code: String, tool: String, lastCause: String?) -> ReaderCause {
+        let known = CauseWords.of(tool)
+        if code == "never_read" { return .words(code, tool: tool, lastCause: lastCause.flatMap { last in known.contains { $0.code == last } ? last : nil }) }
+        guard !known.contains(where: { $0.code == code }), let other = known.first else { return .words(code, tool: tool) }
+        return .init(code: code, reason: other.text.text, nextStep: other.nextStep.text)
+    }
+
     /// One added row per distinct reason line and link the table can produce.
     private func tableRows() -> [SubscriptionRow] {
         var seen: Set<String> = [], rows: [SubscriptionRow] = []
@@ -39,8 +47,7 @@ import XCTest
                     for (keyEntry, lastCause) in [false, true].flatMap({ entry in lastCauses.map { (entry, $0) } }) {
                         let id = "r\(rows.count)"
                         let model = SubscriptionRowModel.build(
-                            subscriptions: [SettingsSubscription(id: id, name: .init(name, name), vendor: tool, source: source, causeCode: code,
-                                                                 lastCauseCode: lastCause)],
+                            subscriptions: [SettingsSubscription(id: id, name: .init(name, name), vendor: tool, source: source, cause: words(code, tool: tool, lastCause: lastCause))],
                             orderedIDs: [id], hiddenIDs: [], tools: [], facts: [:], isReading: { _ in false },
                             keyEntryAvailable: keyEntry, name: { .init($0, $0) })
                         guard let row = model.added.first, let line = row.capability?.line else { continue }
@@ -142,7 +149,7 @@ import XCTest
             var row = try XCTUnwrap(rows.first)
             let cells = try XCTUnwrap(row.capability).cells
             row.capability = CapabilityStatus(cells: cells, line: reason,
-                                              fix: RowFixEntry(reason: reason, action: action, target: .explain), diagnosis: "synthetic")
+                                              fix: RowFixEntry(action: action, target: .explain), diagnosis: "synthetic")
             let view = render([row], language: language)
             try check(row, in: view, language: language)
             let status = try XCTUnwrap(all(view).first { $0.accessibilityIdentifier() == "subscriptions.status." + row.id })

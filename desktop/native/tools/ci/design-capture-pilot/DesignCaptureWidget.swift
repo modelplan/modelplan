@@ -455,10 +455,10 @@ import ModelPlanWire
             case .reading:
                 row["state"] = "pending"; reason("not_read_yet", "Not read yet", "尚未读取")
             case .unreadable:
-                row["state"] = "failed"; reason("timeout", "Reading unavailable", "读数不可用")
+                row["state"] = "failed"; reason("timeout", "Can't reach the service", "连不上服务")
                 row.removeValue(forKey: "expiresAt"); row.removeValue(forKey: "stateAfterExpiry")
             case .signedOut:
-                row["state"] = "needs_action"; reason("login_expired", "The saved sign-in has expired", "已保存的登录已过期")
+                row["state"] = "needs_action"; reason("login_expired", "Sign-in expired", "登录过期")
                 row.removeValue(forKey: "expiresAt"); row.removeValue(forKey: "stateAfterExpiry")
             case .runsOut:
                 forecasts.append(["source": id, "subscriptionRef": ref, "windowId": "weekly:604800:main:main",

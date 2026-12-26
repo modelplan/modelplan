@@ -10,7 +10,7 @@ final class SubscriptionRowModelTests: XCTestCase {
         FirstRunTool(tool: id, scopes: detected && readable ? [id + ".local_history"] : [], routes: [], block: block, promptsKeychain: keychain, detected: detected)
     }
     private func sub(_ id: String, vendor: String, plan: String = "", source: SubscriptionSourceState = .fresh, cause: String? = nil) -> SettingsSubscription {
-        SettingsSubscription(id: id, name: .init(id.capitalized, id.capitalized), plan: plan, vendor: vendor, source: source, causeCode: cause)
+        SettingsSubscription(id: id, name: .init(id.capitalized, id.capitalized), plan: plan, vendor: vendor, source: source, cause: cause.map { .words($0, tool: vendor) })
     }
     private func build(_ subs: [SettingsSubscription], order: [String], hidden: Set<String> = [], tools: [FirstRunTool],
                        facts: [String: ToolRowFacts] = [:], reading: Set<String> = [], keys: Bool = false) -> SubscriptionRowModel {
@@ -41,7 +41,7 @@ final class SubscriptionRowModelTests: XCTestCase {
         let targets = model.added.map { $0.fix?.target }
         XCTAssertEqual(targets, [.allowKeychain, .installTool, .addKey, .installTool, .addKey])
         XCTAssertEqual(model.added[1].fix?.action.english, "Open install page", "a hint and the install page, not a path chooser")
-        XCTAssertEqual(model.added[1].status.chinese, "读不到 · 需要安装 Codex CLI", "master spec §3.4: the card's rung")
+        XCTAssertEqual(model.added[1].status.chinese, "没有找到工具命令", "the engine's sentence, as on the card")
         XCTAssertEqual(model.added[3].fix?.action.english, "Install kiro-cli")
         XCTAssertTrue(model.added.allSatisfy(\.needsAttention))
         // Without the key area the GLM row falls back to opening ZCode.
@@ -50,36 +50,43 @@ final class SubscriptionRowModelTests: XCTestCase {
     }
 
     /// WP-16 / SET-9-51: the Subscriptions page has the three sections (added, detected, supported-not-installed),
-    /// and an unreadable cause is the card's sentence from ReaderCauseTable (region_refused is worded identically in both tables).
+    /// and an unreadable cause is the engine's sentence, as on the card.
     func testWP16ThreeSectionsAndSharedCauseSentence() {
         let model = build([sub("claude", vendor: "claude", source: .unavailable, cause: "region_refused")],
                           order: ["claude"], tools: [tool("cursor"), tool("kiro", detected: false)])
         XCTAssertEqual(model.added.map(\.id), ["claude"])
         XCTAssertEqual(model.detected.map(\.id), ["cursor"])
         XCTAssertEqual(model.notInstalled.map(\.id), ["kiro"])
-        XCTAssertEqual(model.added[0].status, ReaderCauseTable.entry(code: "region_refused", tool: "claude")?.reason)
+        XCTAssertEqual(model.added[0].status, ReaderCause.words("region_refused", tool: "claude").reason)
     }
 
-    /// WP-16 / SET-9-51: for every cause the card knows, the Settings row text is the card's sentence (one table entry per cause).
-    func testWP16RowReasonEqualsCardReasonForEveryCause() throws {
-        let codes = ["not_found", "runtime_missing", "timeout", "rpc_error", "closed", "not_signed_in", "login_expired",
-                     "keychain_unset", "keychain_denied", "key_missing", "region_refused", "no_plan", "usage_not_reported", "consent_required"]
-        for tool in ["claude", "codex", "zai", "opencodego", "kiro", "antigravity"] {
-            for keys in [false, true] {
-                for code in codes {
-                    let card = try XCTUnwrap(ReaderCauseTable.entry(code: code, tool: tool, toolName: tool.capitalized), code)
-                    let row = try XCTUnwrap(ReaderCauseTable.rowEntry(code: code, tool: tool, toolName: tool.capitalized, keyEntryAvailable: keys), code)
-                    XCTAssertEqual(row.reason, card.reason, "\(tool) \(code) keys=\(keys)")
-                }
+    /// #3313: for every cause and tool, a row says what the engine says, added or not, and the page words no cause of its own.
+    func testEveryCauseIsTheEnginesSentenceOnEveryRow() throws {
+        // Permission and timing codes are answered elsewhere on the row (consent, "Waiting…"), not as a cause.
+        for entry in CauseWords.entries where SubscriptionRowModel.actionableCode(entry.code) != nil {
+            for id in entry.tools {
+                let line = entry.cause.settingsLine(tool: id)
+                XCTAssertTrue([entry.text.text, entry.nextStep.text].contains(line), "\(id) \(entry.code)")
+                XCTAssertTrue(line == entry.text.text || entry.code == "file_linked" || ReaderCause.notOpen(entry.code, tool: id) ||
+                              line.english.hasPrefix(entry.text.en + " · "), "\(id) \(entry.code): the step only where it is the message")
+                let added = build([sub(id, vendor: id, source: .unavailable, cause: entry.code)], order: [id], tools: [])
+                XCTAssertEqual(added.added[0].status, line, "\(id) \(entry.code)")
+                let stale = build([sub(id, vendor: id, source: .stale, cause: entry.code)], order: [id], tools: [])
+                XCTAssertEqual(stale.added[0].status, SettingsText("The last reading is old · cause: \(line.english)", "上次读数已过期 · 原因：\(line.chinese)"))
+                let pending = build([], order: [], tools: [tool(id)], facts: [id: ToolRowFacts(state: .failed, cause: entry.cause)], reading: [id])
+                XCTAssertEqual(pending.added.first?.status, line, "\(id) \(entry.code)")
             }
         }
     }
 
     /// WP-16: a cause the card words as "No action needed" stays a plain fact on the row: card sentence, no attention flag.
     func testWP16UsageNotReportedIsAPlainFact() {
-        let model = build([sub("grok", vendor: "grok", source: .fresh, cause: "usage_not_reported")], order: ["grok"], tools: [])
+        let said = SettingsText("The X Subscription reports no usage percentage; only the balance is shown", "X 订阅不提供用量百分比，只显示余额")
+        let grok = SettingsSubscription(id: "grok", name: .init("Grok", "Grok"), vendor: "grok", source: .fresh,
+                                        cause: .init(code: "usage_not_reported", kind: .reading, reason: said))
+        let model = build([grok], order: ["grok"], tools: [])
         XCTAssertFalse(model.added[0].needsAttention)
-        XCTAssertEqual(model.added[0].status, ReaderCauseTable.entry(code: "usage_not_reported", tool: "grok", toolName: "Grok")?.reason)
+        XCTAssertEqual(model.added[0].status, said)
     }
 
     /// WP-16 / SET-9-52, SET-9-53: size options in the owner's order, red line 25 by default, show-all-models off.
@@ -107,7 +114,7 @@ final class SubscriptionRowModelTests: XCTestCase {
     }
 
     func testEngineRowStateFillsInWhenTheSubscriptionHasNoCause() {
-        let facts = ["claude": ToolRowFacts(consent: .allowed, state: .needsKeychain, code: "ok")]
+        let facts = ["claude": ToolRowFacts(consent: .allowed, state: .needsKeychain, cause: .words("keychain_unset", tool: "claude"))]
         let model = build([sub("claude", vendor: "claude", source: .unavailable)], order: ["claude"], tools: [], facts: facts)
         XCTAssertEqual(model.added[0].fix?.target, .allowKeychain)
         XCTAssertEqual(model.added[0].consent, .allowed)
@@ -117,7 +124,7 @@ final class SubscriptionRowModelTests: XCTestCase {
     /// SET-9-34 (DESIGN 95a7e3b8): a stale subscription shows its stale status, not a tool-level cause or state of the tool.
     /// Fails on the previous model, which let the stale row inherit the tool's key_missing / needs-keychain facts.
     func testStaleSubscriptionKeepsItsStaleStatusInsteadOfAToolLevelCause() {
-        let facts = ["zai": ToolRowFacts(consent: .allowed, state: .needsKeychain, code: "key_missing")]
+        let facts = ["zai": ToolRowFacts(consent: .allowed, state: .needsKeychain, cause: .words("key_missing", tool: "zai"))]
         let model = build([sub("zai", vendor: "zai", source: .stale)], order: ["zai"], tools: [], facts: facts, keys: true)
         XCTAssertEqual(model.added[0].status, SettingsText("The last reading is old", "上次读数已过期"))
         XCTAssertNil(model.added[0].fix)
@@ -131,24 +138,24 @@ final class SubscriptionRowModelTests: XCTestCase {
     func testRelayCauseOffersAddKeyWhenTheKeyEntryExists() {
         let withKeys = build([sub("zai", vendor: "zai", source: .unavailable, cause: "region_refused")], order: ["zai"], tools: [], keys: true)
         XCTAssertEqual(withKeys.added[0].fix?.target, .addKey)
-        XCTAssertEqual(withKeys.added[0].status.english, "This address is a third-party relay, so its quota can't be read")
+        XCTAssertEqual(withKeys.added[0].status.english, "This address is a third-party relay; its quota cannot be read")
         let without = build([sub("zai", vendor: "zai", source: .unavailable, cause: "region_refused")], order: ["zai"], tools: [], keys: false)
         XCTAssertEqual(without.added[0].fix?.target, .explain, "no key area: the plain explanation stays")
     }
 
     /// D322 (reader-fail-no-account): a tool that reads by default whose reader fails before any account exists shows
-    /// the table's one cause plus one next step in its own row, not a bare "Reading...".
+    /// the engine's cause plus one next step in its own row, not a bare "Reading...".
     func testD322FailedReaderWithNoAccountShowsItsCauseInTheToolRow() throws {
-        let facts = ["codex": ToolRowFacts(state: .failed, code: "runtime_missing")]
+        let facts = ["codex": ToolRowFacts(state: .failed, cause: .words("runtime_missing"))]
         let model = build([], order: [], tools: [tool("codex")], facts: facts, reading: ["codex"])
         let row = try XCTUnwrap(model.added.first { $0.id == "codex" })
-        let entry = try XCTUnwrap(ReaderCauseTable.rowEntry(code: "runtime_missing", tool: "codex", toolName: "Codex"))
-        XCTAssertEqual(row.status, entry.reason)
+        let entry = try XCTUnwrap(ReaderRowFix.entry(code: "runtime_missing", tool: "codex", toolName: "Codex"))
+        XCTAssertEqual(row.status, ReaderCause.words("runtime_missing").reason)
         XCTAssertEqual(row.fix?.action, entry.action)
         XCTAssertTrue(row.needsAttention)
         XCTAssertEqual(row.causeCode, "runtime_missing")
         // A reader with no failure keeps the plain "Reading..." line.
-        let calm = build([], order: [], tools: [tool("codex")], facts: ["codex": ToolRowFacts(state: .fresh, code: "ok")], reading: ["codex"])
+        let calm = build([], order: [], tools: [tool("codex")], facts: ["codex": ToolRowFacts(state: .fresh, cause: .init(code: "ok", reason: .init("Reading available", "已读到用量")))], reading: ["codex"])
         XCTAssertEqual(calm.added[0].status, SettingsText("Reading…", "正在读取…"))
         XCTAssertNil(calm.added[0].fix)
     }
@@ -156,11 +163,10 @@ final class SubscriptionRowModelTests: XCTestCase {
     /// b7-owner-11g: ZCode's saved-login scope is off by default; the engine reports consent_required and has no row.
     /// The row says so and needs attention instead of "Reading..." forever.
     func testConsentRequiredWithNoEngineRowShowsThePermissionReason() throws {
-        let facts = ["zai": ToolRowFacts(state: .failed, code: "consent_required")]
+        let facts = ["zai": ToolRowFacts(state: .failed, cause: .words("consent_required", tool: "zai"))]
         let model = build([], order: [], tools: [tool("zai")], facts: facts, reading: ["zai"])
         let row = try XCTUnwrap(model.added.first { $0.id == "zai" })
-        let entry = try XCTUnwrap(ReaderCauseTable.rowEntry(code: "consent_required", tool: "zai", toolName: "Zai"))
-        XCTAssertEqual(row.status, entry.reason)
+        let entry = try XCTUnwrap(ReaderRowFix.entry(code: "consent_required", tool: "zai", toolName: "Zai"))
         XCTAssertEqual(row.status.english, "ZCode sign-in found; reading it needs your permission")
         XCTAssertEqual(row.fix?.action, entry.action)
         XCTAssertEqual(row.fix?.target, .allowKeychain, "b8-owner-36: the button grants the sign-in, it does not just open Settings")
@@ -168,7 +174,7 @@ final class SubscriptionRowModelTests: XCTestCase {
     }
 
     func testConsentDeniedWithNoEngineRowIsNotShownAsReading() throws {
-        let facts = ["zai": ToolRowFacts(state: .failed, code: "consent_denied")]
+        let facts = ["zai": ToolRowFacts(state: .failed, cause: .words("consent_denied", tool: "zai"))]
         let model = build([], order: [], tools: [tool("zai")], facts: facts, reading: ["zai"])
         let row = try XCTUnwrap(model.added.first { $0.id == "zai" })
         XCTAssertNotEqual(row.status, SettingsText("Reading…", "正在读取…"))
@@ -199,8 +205,8 @@ final class SubscriptionRowModelTests: XCTestCase {
         let producer = { (id: String, vendor: String, row: String) in
             SettingsSubscription(id: id, name: .init(id, id), vendor: vendor, source: .unavailable, tool: row)
         }
-        let facts = ["codex": ToolRowFacts(consent: .allowed, state: .needsAction, code: "not_found"),
-                     "zai": ToolRowFacts(consent: .allowed, state: .needsAction, code: "key_missing")]
+        let facts = ["codex": ToolRowFacts(consent: .allowed, state: .needsAction, cause: .words("not_found")),
+                     "zai": ToolRowFacts(consent: .allowed, state: .needsAction, cause: .words("key_missing", tool: "zai"))]
         let tools = [tool("codex"), tool("zai"), tool("opencodego")]
         for subs in [[producer("codex-1", "openai", "codex"), producer("zai-1", "glm", "zai"), producer("go-1", "opencode", "opencodego")],
                      // No row id given: the vendor key alone still resolves through the producer's fixed table.
@@ -209,7 +215,7 @@ final class SubscriptionRowModelTests: XCTestCase {
             XCTAssertEqual(model.added.map(\.id), ["codex-1", "zai-1", "go-1"], "no second pending row for an added tool")
             XCTAssertEqual(model.added.map(\.tool), ["codex", "zai", "opencodego"])
             XCTAssertTrue(model.detected.isEmpty)
-            XCTAssertEqual(model.added[0].fix?.target, ReaderCauseTable.rowEntry(code: "not_found", tool: "codex")?.target, "codex facts are found by tool id")
+            XCTAssertEqual(model.added[0].fix?.target, ReaderRowFix.entry(code: "not_found", tool: "codex")?.target, "codex facts are found by tool id")
             XCTAssertEqual(model.added[1].fix?.target, .addKey, "zai facts are found by tool id")
             XCTAssertEqual(model.row(forTool: "openai")?.id, "codex-1")
             XCTAssertEqual(model.row(forTool: "zai")?.id, "zai-1")
@@ -218,84 +224,73 @@ final class SubscriptionRowModelTests: XCTestCase {
 
     /// Found-by post-merge sampling 2026-11-19 S1: Kiro's runtime_missing is a missing kiro-cli, never Node.js (row and card).
     func testKiroRuntimeMissingNamesKiroCliNotNodeJS() {
-        let row = ReaderCauseTable.rowEntry(code: "runtime_missing", tool: "kiro", toolName: "Kiro")
-        XCTAssertEqual(row?.reason.english, "kiro-cli was not found or could not start")
-        let card = ReaderCauseTable.entry(code: "runtime_missing", tool: "kiro", toolName: "Kiro")
-        XCTAssertEqual(card?.reason.english, "kiro-cli was not found or could not start")
-        XCTAssertFalse(card?.action.english.contains("Node") ?? true)
+        let cause = ReaderCause.words("runtime_missing", tool: "kiro")
+        XCTAssertEqual(cause.reason.english, "kiro-cli was not found or could not start")
         // S10 (#1081): a missing command keeps install guidance; a configured override that cannot start (the same
         // runtime_missing cause) also points at the configured path.
-        for guidance in [row?.action.english, card?.action.english] {
+        for guidance in [ReaderRowFix.entry(code: "runtime_missing", tool: "kiro", toolName: "Kiro")?.action.english, cause.nextStep?.english] {
             XCTAssertTrue(guidance?.contains("Install kiro-cli") ?? false)
             XCTAssertTrue(guidance?.contains("path you configured") ?? false)
+            XCTAssertFalse(guidance?.contains("Node") ?? true)
         }
-        XCTAssertEqual(ReaderCauseTable.rowEntry(code: "not_found", tool: "kiro", toolName: "Kiro")?.action.english, "Install kiro-cli")
-        // Other tools keep the Node.js cause.
-        XCTAssertEqual(ReaderCauseTable.rowEntry(code: "runtime_missing", tool: "codex")?.reason.english, "Node.js is required")
+        XCTAssertEqual(ReaderRowFix.entry(code: "not_found", tool: "kiro", toolName: "Kiro")?.action.english, "Install kiro-cli")
+        // Other tools keep the Node.js step.
+        XCTAssertEqual(ReaderCause.words("runtime_missing").nextStep?.english, "Install Node.js, then refresh")
     }
 
     /// G3 owner report 2026-11-26: Antigravity reads the running app's language server, never Node.js, so its
     /// runtime_missing says to open the app (row and card).
     func testAntigravityRuntimeMissingSaysTheAppIsNotRunningNotNodeJS() {
-        let row = ReaderCauseTable.rowEntry(code: "runtime_missing", tool: "antigravity", toolName: "Antigravity")
-        let card = ReaderCauseTable.entry(code: "runtime_missing", tool: "antigravity", toolName: "Antigravity")
-        XCTAssertEqual(row?.reason, SettingsText("Open Antigravity to read the quota", "打开 Antigravity 后读取额度"))
-        XCTAssertEqual(card?.reason, row?.reason)
+        let row = ReaderRowFix.entry(code: "runtime_missing", tool: "antigravity", toolName: "Antigravity")
+        let cause = ReaderCause.words("runtime_missing", tool: "antigravity")
+        XCTAssertEqual(cause.settingsLine(tool: "antigravity"), SettingsText("Open Antigravity to read the quota", "打开 Antigravity 后读取额度"))
         XCTAssertEqual(row?.target, .openTool)
-        XCTAssertEqual(card?.action, SettingsText("Open Antigravity", "打开 Antigravity"))
+        XCTAssertEqual(row?.action, SettingsText("Open Antigravity", "打开 Antigravity"))
         XCTAssertEqual(row?.isInformational, true, "D943: a closed app is no error and needs no attention")
-        for text in [row?.reason, row?.action, card?.reason, card?.action].compactMap({ $0 }) {
+        for text in [row?.action, cause.reason, cause.nextStep].compactMap({ $0 }) {
             XCTAssertFalse(text.english.contains("Node") || text.chinese.contains("Node") || text.chinese.contains("运行环境"))
         }
-        XCTAssertEqual(ReaderCauseTable.rowEntry(code: "runtime_missing", tool: "codex")?.reason.english, "Node.js is required")
     }
 
-    func testFirstRunPrerequisiteLineUsesTheSameTable() {
+    func testFirstRunPrerequisiteLineUsesTheSameWords() {
         func line(_ t: FirstRunTool, _ facts: ToolRowFacts? = nil) -> (SettingsText, Bool) {
             let r = SubscriptionRowModel.prerequisite(tool: t, name: t.tool.capitalized, facts: facts); return (r.text, r.needsAttention)
         }
         XCTAssertEqual(line(tool("codex")).0.english, "Ready: nothing else is needed.")
         XCTAssertEqual(line(tool("claude", keychain: true)).0.english, "A Keychain prompt will appear once; choose Always Allow.")
         XCTAssertFalse(line(tool("claude", keychain: true)).1)
-        let missing = line(tool("kiro"), ToolRowFacts(consent: .unset, state: .needsAction, code: "tool_not_found"))
-        XCTAssertEqual(missing.0.english, "Can't find the Kiro command"); XCTAssertTrue(missing.1)
-        let codex = line(tool("codex"), ToolRowFacts(consent: .unset, state: .needsAction, code: "not_found"))
-        XCTAssertEqual(codex.0.english, "Can't find the Codex command")
+        let missing = line(tool("kiro"), ToolRowFacts(consent: .unset, state: .needsAction, cause: .words("not_found", tool: "kiro")))
+        XCTAssertEqual(missing.0.english, "The tool command was not found"); XCTAssertTrue(missing.1)
+        let codex = line(tool("codex"), ToolRowFacts(consent: .unset, state: .needsAction, cause: .words("not_found")))
+        XCTAssertEqual(codex.0.english, "The tool command was not found")
         // Consent and timing codes are first run's own question, not a prerequisite.
-        XCTAssertEqual(line(tool("codex"), ToolRowFacts(consent: .unset, state: .needsConsent, code: "consent_required")).0.english, "Ready: nothing else is needed.")
+        XCTAssertEqual(line(tool("codex"), ToolRowFacts(consent: .unset, state: .needsConsent, cause: .words("consent_required"))).0.english, "Ready: nothing else is needed.")
         XCTAssertEqual(line(tool("grok", block: .notSignedIn, readable: false)).0.english, "Not signed in to Grok. Sign in first.")
     }
 }
 
-/// The Settings rows keep their own fix table; the card table (`ReaderCauseTable.entry`) stays guidance-only.
+/// Which button a cause gets. It holds no sentence: the reason stands beside it in the engine's words.
 final class RowFixTableTests: XCTestCase {
-    func testRowsKeepWiredFixesWhileTheCardTableStaysGuidanceOnly() throws {
-        XCTAssertEqual(ReaderCauseTable.rowEntry(code: "runtime_missing")?.target, .installNode)
-        XCTAssertEqual(ReaderCauseTable.rowEntry(code: "timeout")?.target, .retry)
-        XCTAssertEqual(ReaderCauseTable.rowEntry(code: "keychain_unset")?.target, .allowKeychain)
-        XCTAssertEqual(ReaderCauseTable.rowEntry(code: "key_missing", tool: "zai", keyEntryAvailable: true)?.target, .addKey)
-        XCTAssertEqual(ReaderCauseTable.rowEntry(code: "key_missing", tool: "zai")?.target, .openTool)
-        XCTAssertNil(ReaderCauseTable.rowEntry(code: "surprise"))
-        XCTAssertEqual(try XCTUnwrap(ReaderCauseTable.entry(code: "runtime_missing")).target, .guidance)
+    func testRowsKeepTheirWiredButtons() {
+        XCTAssertEqual(ReaderRowFix.entry(code: "runtime_missing")?.target, .installNode)
+        XCTAssertEqual(ReaderRowFix.entry(code: "runtime_missing")?.action.chinese, "安装 Node.js")
+        XCTAssertEqual(ReaderRowFix.entry(code: "timeout")?.target, .retry)
+        XCTAssertEqual(ReaderRowFix.entry(code: "keychain_unset")?.target, .allowKeychain)
+        XCTAssertEqual(ReaderRowFix.entry(code: "keychain_needed"), ReaderRowFix.entry(code: "keychain_unset"), "ledger names are aliases")
+        XCTAssertEqual(ReaderRowFix.entry(code: "key_missing", tool: "zai", keyEntryAvailable: true)?.target, .addKey)
+        XCTAssertEqual(ReaderRowFix.entry(code: "key_missing", tool: "zai")?.target, .openTool)
+        XCTAssertNil(ReaderRowFix.entry(code: "surprise"))
     }
 
-    func testEveryFixedReaderFailureHasAReasonAndFix() throws {
+    func testEveryFixedReaderFailureHasAButton() throws {
         let codes = ["file_missing", "file_unreadable", "parse_error", "schema_changed", "http_401", "saved_key_refused", "http_403",
                      "http_429", "http_5xx", "network", "timeout", "runtime_missing", "unsupported_login",
                      "not_signed_in", "not_found", "rpc_error", "closed", "no_key", "region_refused",
                      "codex_custom_provider", "team_unsupported", "no_plan", "unsupported_client", "option_rejected", "keychain_temporarily_unavailable", "other"]
-
         for code in codes {
-            let fix = try XCTUnwrap(ReaderCauseTable.rowEntry(code: code, tool: "codex", toolName: "Codex"), code)
-            XCTAssertFalse(fix.reason.english.isEmpty, code)
-            XCTAssertFalse(fix.reason.chinese.isEmpty, code)
+            let fix = try XCTUnwrap(ReaderRowFix.entry(code: code, tool: "codex", toolName: "Codex"), code)
             XCTAssertFalse(fix.action.english.isEmpty, code)
             XCTAssertFalse(fix.action.chinese.isEmpty, code)
         }
-        let runtime = try XCTUnwrap(ReaderCauseTable.rowEntry(code: "runtime_missing", tool: "codex"))
-        // WP-16: the reason is the card's sentence ("需要 Node.js"); the row's own action stays the short button.
-        XCTAssertEqual(runtime.reason, ReaderCauseTable.entry(code: "runtime_missing")?.reason)
-        XCTAssertEqual(runtime.action.chinese, "安装 Node.js")
-        XCTAssertNotEqual(runtime.action, ReaderCauseTable.entry(code: "runtime_missing")?.action)
     }
 }

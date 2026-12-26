@@ -127,6 +127,8 @@ public struct ReaderKeyStatus: Equatable, Sendable {
                                                "钥匙串里有一个 ModelPlan 保存但未启用的密钥。可以使用它，也可以移除它。")
     public static let keptBySignedAppLine = SettingsText("The signed ModelPlan app keeps this key in the Keychain. This build does not read or remove it.",
                                                          "这个密钥由已签名的 ModelPlan 应用保管在钥匙串中，当前版本不会读取或移除它。")
+    /// #2986: what the key field says about the key itself, also while another allowed source supplies the reading.
+    public static let refusedLine = SettingsText("The saved key no longer works", "保存的密钥已失效")
     /// The standing line about where the key is, when the user has something to know or decide.
     public var keychainLine: SettingsText? { foundInKeychain ? Self.foundLine : keptBySignedApp ? Self.keptBySignedAppLine : nil }
     /// There is a key to test, remove or use, so the entry stays reachable.

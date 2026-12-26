@@ -152,7 +152,7 @@ import ModelPlanWire
                     tool?.routes.first(where: Self.localQuotaRoutes.contains)
                 if tool?.block == .notSignedIn || ["login_expired", "not_signed_in", "http_401"].contains(fixCause) { status = "signed-out" }
                 // A paused row keeps its "failed" state, and with it "Try again" (#3001), whatever its last try said.
-                else if AlertSentence.notOpen(cause, tool: toolID) { status = "not-open" }
+                else if ReaderCause.notOpen(cause, tool: toolID) { status = "not-open" }
                 else if tool?.block == .unsupportedLogin || found?.source == .unavailable || found?.source == .readerDisabled ||
                             (!cause.isEmpty && found?.source == .stale) { status = "failed" }
                 else if reading { status = "reading" }
@@ -196,8 +196,7 @@ import ModelPlanWire
                 // The engine cannot know why the app gave no key; a build without a signature says who keeps it.
                 let signedAppKey = cause == "keychain_not_found" && ReaderKeyProvider(rawValue: toolID).map { entry.readerKeys?.leavesKeyToSignedApp($0) == true } ?? false
                 let label: String = signedAppKey ? ReaderKeyStatus.keptBySignedAppLine.value(language)
-                    : cause == "never_read" ? ReaderCauseTable.neverRead(lastCause: found?.lastCauseCode, tool: toolID, toolName: toolTitle(toolID)).value(language)
-                    : ReaderCauseTable.entry(code: cause, tool: toolID)?.reason.value(language) ?? ""
+                    : found?.cause?.settingsLine(tool: toolID).value(language) ?? ""
                 let activeRoute = readRoute == .apiKeyApi ? "key" : source == nil ? nil : "local"
                 let alias = editor.snapshot?.preferences.subscriptionSettings[rowID]?.alias
                 let name = alias.flatMap { $0.isEmpty ? nil : $0 } ?? found?.name.value(language) ?? toolTitle(toolID)
@@ -488,7 +487,7 @@ import ModelPlanWire
     private func showKeyEntry(_ provider: ReaderKeyProvider, backend: any ReaderKeyBackend, refused: Bool, window: NSWindow) {
         let alert = NSAlert()
         alert.messageText = provider.title.value(language)
-        alert.informativeText = refused ? ReaderCauseTable.savedKeyRefused.value(language) : provider.help.value(language)
+        alert.informativeText = refused ? ReaderKeyStatus.refusedLine.value(language) : provider.help.value(language)
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.frame = NSRect(x: 0, y: 0, width: 280, height: provider.hasRegion ? 54 : 24)

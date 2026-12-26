@@ -27,7 +27,7 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         func paused(_ tool: String, _ name: String, lastCause: String) -> SettingsSubscription {
             SettingsSubscription(id: tool, name: .init(name, name), source: .unavailable, isUnstable: true,
-                                 causeCode: "never_read", tool: tool, lastCauseCode: lastCause)
+                                 cause: .words("never_read", tool: tool, lastCause: lastCause), tool: tool)
         }
         var context = SettingsPageContext()
         context.subscriptions = [paused("kiro", "Kiro", lastCause: "not_signed_in"), paused("cursor", "Cursor", lastCause: "network")]

@@ -27,6 +27,8 @@ type causeWord struct {
 	Class    rows.Class `json:"class"`
 	Text     rows.Text  `json:"text"`
 	NextStep rows.Text  `json:"nextStep"`
+	// The row of a tool that was never read and is paused after this cause (#3001).
+	Paused rows.Text `json:"paused"`
 }
 
 // #3313: every failure a reader reports, for every tool: one class and one sentence in both languages on the row, on its
@@ -51,9 +53,13 @@ func TestEveryCauseHasOneClassAndOneSentenceEverywhere(t *testing.T) {
 				t.Errorf("%s: a kept reading without the words of its failure: %+v", where, last)
 				continue
 			}
-			word := causeWord{Code: last.Code, Class: last.Class, Text: *last.Text, NextStep: *last.NextStep}
+			paused := placeProjection(tool, placeInput{code: failure, consent: rows.ConsentAllowed, paused: true}).Rows[0].Reason
+			if last.Code != rows.CodeSavedKeyRefused && (paused.Code != rows.CodeNeverRead || paused.LastCause != last.Code) {
+				t.Errorf("%s: the paused row says %+v", where, paused)
+			}
+			word := causeWord{Code: last.Code, Class: last.Class, Text: *last.Text, NextStep: *last.NextStep, Paused: paused.Text}
 			same := slices.IndexFunc(words, func(w causeWord) bool {
-				return w.Code == word.Code && w.Class == word.Class && w.Text == word.Text && w.NextStep == word.NextStep
+				return w.Code == word.Code && w.Class == word.Class && w.Text == word.Text && w.NextStep == word.NextStep && w.Paused == word.Paused
 			})
 			if same < 0 {
 				same, words = len(words), append(words, word)

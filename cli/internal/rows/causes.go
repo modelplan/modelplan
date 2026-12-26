@@ -133,6 +133,9 @@ func causeStep(tool string, code Code) Text {
 	if code == CodeKeychainNotFound && takesPastedKey(tool) {
 		return Text{EN: "Paste the key again in Settings", ZH: "在设置中重新粘贴密钥"} // P2-54
 	}
+	if code == CodeNotSignedIn {
+		return NotSignedInText(name.EN, name.ZH) // the row's own step (G3-38)
+	}
 	if step, ok := causeSteps[code]; ok {
 		return naming(step, name)
 	}

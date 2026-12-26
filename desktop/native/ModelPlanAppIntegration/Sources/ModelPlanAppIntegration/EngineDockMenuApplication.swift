@@ -2180,7 +2180,7 @@ struct StatusNoticePresentation {
         var diagnosticFacts = (content.menuRows + content.dockRows).compactMap { row -> ProviderDiagnosticFact? in
             // D636: never read on this Mac -> Settings only.
             guard row.state == .failed, row.accounts.isEmpty, providerReadHistory.hasRead(row.id),
-                  !AlertSentence.notOpen(row.reason.code.rawValue, tool: row.id) else { return nil }
+                  !ReaderCause.notOpen(row.reason.code.rawValue, tool: row.id) else { return nil }
             return .init(providerID: row.id, name: english ? row.name.en : row.name.zh, condition: .failed)
         }
         for member in composition.accountMembers.members {
@@ -2188,7 +2188,7 @@ struct StatusNoticePresentation {
             let condition: ProviderDiagnosticCondition
             switch row.cardReadingState {
             // D943: a tool that is only not open is no problem to report; its old reading says its age itself.
-            case .errorLastGood where AlertSentence.notOpen(member.account.lastFailure?.code.rawValue, tool: member.rowID): condition = .normal
+            case .errorLastGood where ReaderCause.notOpen(member.account.lastFailure?.code.rawValue, tool: member.rowID): condition = .normal
             case .ok: condition = unavailableMemberRefreshes.contains(member.id) ? .refreshUnavailable : .normal
             case .loading: condition = .loading
             case .stale: condition = .stale

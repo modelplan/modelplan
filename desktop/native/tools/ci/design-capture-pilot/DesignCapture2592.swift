@@ -116,7 +116,9 @@ import ModelPlanWire
         account["plan"] = ["id": "pro", "name": ["en": "Pro", "zh": "Pro"]]
         account["valueState"] = "retained"; account["observedAt"] = stamp(read)
         account["freshUntil"] = stamp(read.addingTimeInterval(600))
-        account["lastFailure"] = ["code": "timeout", "at": stamp(read.addingTimeInterval(600))]
+        account["lastFailure"] = ["code": "timeout", "at": stamp(read.addingTimeInterval(600)), "class": "nothing_to_do",
+                                  "text": ["en": "Can't reach the service", "zh": "连不上服务"],
+                                  "nextStep": ["en": "No action needed; it retries on its own", "zh": "会自动重试，不用处理"]]
         account["windows"] = [window("session:18000:main:main", role: "session", seconds: 18_000, en: "5 hours", zh: "5小时", remaining: 75),
                               window("weekly:604800:main:main", role: "weekly", seconds: 604_800, en: "Weekly", zh: "每周", remaining: 55)]
         row.removeValue(forKey: "quotaDisplay")

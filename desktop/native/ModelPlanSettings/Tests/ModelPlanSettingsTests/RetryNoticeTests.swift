@@ -61,7 +61,7 @@ import XCTest
         let answer = RetryNotice.unanswered
         view.rowActions.retry = { controller.setRetryNotice(answer, tool: $0) }
         let kiro = SettingsSubscription(id: "kiro#runtime_rpc", name: .init("Kiro", "Kiro"), vendor: "kiro", source: .unavailable,
-                                        causeCode: "rpc_error", tool: "kiro")
+                                        cause: .words("rpc_error", tool: "kiro"), tool: "kiro")
         view.setSubscriptionRows(SubscriptionRowsContext(subscriptions: [kiro], orderedIDs: [kiro.id], hiddenIDs: [], canSave: true))
         let fix = try XCTUnwrap(views(view).first { $0.accessibilityIdentifier() == "subscriptions.fix." + kiro.id } as? ConnectionButton)
         // The view is offscreen, where ConnectionButton.pressed ignores clicks by design; run its own action.
@@ -101,7 +101,7 @@ import XCTest
         let controller = makeController()
         controller.receiveAcceptedFacts(try ScopeConsentFixtures.facts())
         let kiro = SettingsSubscription(id: "kiro#runtime_rpc", name: .init("Kiro", "Kiro"), vendor: "kiro", source: .unavailable, isUnstable: true,
-                                        causeCode: "never_read", tool: "kiro", lastCauseCode: "not_signed_in")
+                                        cause: .words("never_read", tool: "kiro", lastCause: "not_signed_in"), tool: "kiro")
         let row = try XCTUnwrap(SubscriptionRowModel.build(subscriptions: [kiro], orderedIDs: [kiro.id], hiddenIDs: [], tools: [], facts: [:],
                                                            isReading: { _ in true }, name: { .init($0, $0) }).added.first)
         XCTAssertEqual(row.causeFix?.action.english, "Sign in to kiro-cli")
@@ -114,7 +114,7 @@ import XCTest
         let controller = makeController()
         controller.receiveAcceptedFacts(try ScopeConsentFixtures.facts())
         XCTAssertFalse(controller.isToolReading("cursor"), "it stands under \"Detected, not added yet\"")
-        controller.setRowForTesting("cursor", state: .failed, code: "never_read", lastCause: "not_signed_in")
+        controller.setRowForTesting("cursor", state: .failed, cause: .words("never_read", tool: "cursor", lastCause: "not_signed_in"))
         try press(controller, [], tool: "cursor", id: "cursor", reason: .readOnly,
                   expected: .init("Not read: reading is not allowed right now", "没有读取：现在不允许读取"))
     }
@@ -125,7 +125,7 @@ import XCTest
             let controller = makeController()
             controller.receiveAcceptedFacts(try ScopeConsentFixtures.facts(cursorDefault: reads))
             XCTAssertEqual(controller.isToolReading("cursor"), reads)
-            controller.setRowForTesting("cursor", state: .failed, code: "never_read", lastCause: "not_signed_in")
+            controller.setRowForTesting("cursor", state: .failed, cause: .words("never_read", tool: "cursor", lastCause: "not_signed_in"))
             try press(controller, [], tool: "cursor", id: "cursor", expected: expected)
         }
     }
@@ -135,7 +135,7 @@ import XCTest
         let controller = makeController()
         controller.receiveAcceptedFacts(try ScopeConsentFixtures.facts())
         let kiro = SettingsSubscription(id: "kiro#runtime_rpc", name: .init("Kiro", "Kiro"), vendor: "kiro", source: .unavailable,
-                                        causeCode: "never_read", tool: "kiro", lastCauseCode: "not_signed_in")
+                                        cause: .words("never_read", tool: "kiro", lastCause: "not_signed_in"), tool: "kiro")
         try press(controller, [kiro], tool: "kiro", id: kiro.id, expected: waits)
         try press(controller, [kiro], tool: "kiro", id: kiro.id, hidden: [kiro.id], expected: nil)
         try press(controller, [kiro], tool: "kiro", id: kiro.id, reason: .withheld, hidden: [kiro.id],

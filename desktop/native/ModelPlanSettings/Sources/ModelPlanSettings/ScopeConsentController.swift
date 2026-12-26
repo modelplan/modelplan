@@ -114,8 +114,8 @@ public struct FirstRunReading: Sendable, Equatable {
     private var uncommittedRequestID: String?
     private var rowCodes: [String: RowsCode] = [:]
     private var rowStates: [String: RowsState] = [:]
-    /// #3001: how the last read of a paused tool ended.
-    private var rowLastCauses: [String: RowsCode] = [:]
+    /// Why a tool has no new reading, in the engine's words.
+    private var rowCauses: [String: ReaderCause] = [:]
     private var rowReadings: [String: [FirstRunReading]] = [:]
     /// #2991: the engine's local usage state per tool; no entry for a tool whose figures come from the history ledgers.
     private var rowLocalUsage: [String: String] = [:]
@@ -350,7 +350,7 @@ public struct FirstRunReading: Sendable, Equatable {
         rowConsent = consents
         rowCodes = Dictionary(value.projection.rows.map { ($0.id, $0.reason.code) }, uniquingKeysWith: { first, _ in first })
         rowStates = Dictionary(value.projection.rows.map { ($0.id, $0.state) }, uniquingKeysWith: { first, _ in first })
-        rowLastCauses = Dictionary(value.projection.rows.compactMap { row in row.reason.lastCause.map { (row.id, $0) } }, uniquingKeysWith: { first, _ in first })
+        rowCauses = Dictionary(value.projection.rows.map { ($0.id, ReaderCause($0.reason, nextStep: $0.nextStep)) }, uniquingKeysWith: { first, _ in first })
         rowLocalUsage = Dictionary(value.projection.rows.compactMap { row in row.localUsage.map { (row.id.lowercased(), $0) } }, uniquingKeysWith: { first, _ in first })
         var readings: [String: [FirstRunReading]] = [:]
         for row in value.projection.rows where row.kind == .tool {
@@ -406,7 +406,7 @@ public struct FirstRunReading: Sendable, Equatable {
         if facts != nil { factsClearedSinceAccepted = true }
         facts = nil; rowsSummary = nil; claudeRowState = nil; rowConsent = nil; selectedIDs = []; phase = .idle
         if !firstRunAnsweredWithRefusal { firstRunToolChoices = [:]; firstRunOptInChoices = [:]; keychainLater = false }
-        rowCodes = [:]; rowStates = [:]; rowLastCauses = [:]; rowReadings = [:]; rowLocalUsage = [:]; retryNotices = [:]; changed()
+        rowCodes = [:]; rowStates = [:]; rowCauses = [:]; rowReadings = [:]; rowLocalUsage = [:]; retryNotices = [:]; changed()
     }
     /// D41: Claude Code's saved-login path, when it is here and usable.
     private var claudeSavedLogin: WireConsentScope? {
@@ -610,7 +610,7 @@ public struct FirstRunReading: Sendable, Equatable {
         var ids = Set(rowCodes.keys).union(rowStates.keys)
         if let rowConsent { ids.formUnion(rowConsent.keys) }
         var result: [String: ToolRowFacts] = [:]
-        for id in ids { result[id] = ToolRowFacts(consent: rowConsent?[id], state: rowStates[id], code: rowCodes[id]?.rawValue, lastCause: rowLastCauses[id]?.rawValue) }
+        for id in ids { result[id] = ToolRowFacts(consent: rowConsent?[id], state: rowStates[id], cause: rowCauses[id]) }
         return result
     }
     /// b8-owner-56: usage history and sessions answer to their own scope, not to the quota row's consent. A scope the user
@@ -1081,9 +1081,9 @@ extension ScopeConsentController {
         firstRunToolRetryAt[tool] = clock(); onRetryTool?(tool); changed()
     }
     /// Test seam: put an engine row's state and readings in place without building a wire snapshot.
-    func setRowForTesting(_ tool: String, state: RowsState, readings: [FirstRunReading] = [], code: String? = nil, lastCause: String? = nil) {
-        rowCodes[tool] = code.flatMap { RowsCode(rawValue: $0) }
-        rowLastCauses[tool] = lastCause.flatMap { RowsCode(rawValue: $0) }
+    func setRowForTesting(_ tool: String, state: RowsState, readings: [FirstRunReading] = [], code: String? = nil, cause: ReaderCause? = nil) {
+        rowCodes[tool] = (cause?.code ?? code).flatMap { RowsCode(rawValue: $0) }
+        rowCauses[tool] = cause ?? code.map { ReaderCause(code: $0, reason: .init("", "")) }
         rowStates[tool] = state; rowReadings[tool] = readings.isEmpty ? nil : readings; changed()
     }
 }

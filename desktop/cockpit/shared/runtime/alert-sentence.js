@@ -55,7 +55,7 @@ const TOOL_CAUSES = {
   copilot: {unsupported_login: 'causeSignIn'},
   cursor: {unsupported_login: 'causeSignIn'},
 };
-/** The reason key (`causeSignIn`, ...) a failure code shows; null when it has no short cause. Swift: AlertSentence.causeKey. */
+/** The reason key (`causeSignIn`, ...) a failure code shows; null when it has no short cause. */
 export function unreadableCauseKey(code, tool = null) {
   const id = typeof tool === 'string' ? tool.toLowerCase() : '';  // Swift lowercases the tool id the same way
   const own = id && Object.hasOwn(TOOL_CAUSES, id) && Object.hasOwn(TOOL_CAUSES[id], code) ? TOOL_CAUSES[id][code] : null;

@@ -72,14 +72,16 @@ private actor RowsEntryClient: EngineClient {
         rows[0]["surfaces"] = ["menu", "settings", "dock"]
         if let tool { rows[0]["id"] = tool; rows[0]["name"] = ["en": "Antigravity", "zh": "Antigravity"] }
         rows[0]["state"] = state
-        rows[0]["reason"] = ["code": code, "text": ["en": code, "zh": code]]
+        let said = ReaderCause.words(code, tool: tool ?? "codex")
+        let text = ["en": said.reason.english, "zh": said.reason.chinese]
+        rows[0]["reason"] = ["code": code, "text": text]
         rows[0].removeValue(forKey: "expiresAt"); rows[0].removeValue(forKey: "stateAfterExpiry")
         if accountless {
             rows[0]["accounts"] = [[String: Any]]()
         } else {
             var accounts = try XCTUnwrap(rows[0]["accounts"] as? [[String: Any]])
             accounts[0]["valueState"] = "retained"
-            accounts[0]["lastFailure"] = ["code": code, "at": "2026-11-16T00:00:00Z"]
+            accounts[0]["lastFailure"] = ["code": code, "at": "2026-11-16T00:00:00Z", "text": text]
             accounts[0]["observedAt"] = "2026-11-15T23:00:00Z"
             accounts[0]["freshUntil"] = "2026-11-15T23:30:00Z"
             rows[0]["state"] = "stale"
@@ -379,7 +381,7 @@ private actor RowsEntryClient: EngineClient {
         await app.settingsHost.present(paneID: "subscriptions")
         let view = app.scopeConsentEntry.view
         view.layoutSubtreeIfNeeded()
-        XCTAssertEqual((settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue, "Quota: can't read · Node.js is required")
+        XCTAssertEqual((settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue, "Quota: can't read · The tool runtime is missing")
         XCTAssertEqual((settingNode(view, id: "subscriptions.fix.codex") as? NSButton)?.title, "Install Node.js")
         await app.composition.stop()
     }
@@ -522,11 +524,11 @@ private actor RowsEntryClient: EngineClient {
                        "Quota: temporarily unavailable · The quota could not be read; the reason is unknown")
         let updated = try failedRows(state: "failed", code: "runtime_missing", accountless: true)
         try await client.publish(updated)
-        for _ in 0..<100 where (settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue != "Quota: can't read · Node.js is required" {
+        for _ in 0..<100 where (settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue != "Quota: can't read · The tool runtime is missing" {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertEqual((settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue,
-                       "Quota: can't read · Node.js is required")
+                       "Quota: can't read · The tool runtime is missing")
         XCTAssertEqual((settingNode(view, id: "subscriptions.fix.codex") as? NSButton)?.title, "Install Node.js")
         await app.composition.stop()
     }
