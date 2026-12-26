@@ -223,3 +223,42 @@ func TestAccountingForkPartialReimportKeepsCountedUsage(t *testing.T) {
 		t.Errorf("an import beside an old live scan left %d responses, want at least 2", got)
 	}
 }
+
+func TestAccountingReviewStoredDays(t *testing.T) {
+	utc(t)
+	grantLocalHistory(t)
+	cache, dir := t.TempDir(), t.TempDir()
+	seedPerf(t, cache, forkAt.Add(-time.Hour))
+	first, second := filepath.Join(dir, "rollout-first.jsonl"), filepath.Join(dir, "rollout-second.jsonl")
+	const next = 24 * time.Hour
+	writeLines(t, first, reviewRollout("first", 0,
+		forkRecord(time.Second, "r1", "first", 10), reviewCount(2*time.Second, 10))...)
+	writeLines(t, second, reviewRollout("second", next,
+		reviewCount(next+time.Second, 10), forkRecord(next+2*time.Second, "r2", "second", 10),
+		reviewCount(next+3*time.Second, 20))...)
+	now := forkAt.Add(next + time.Hour)
+	observeCx(t, cache, now, first, second)
+	editStoredLogs(t, cache, func(f map[string]any) {
+		delete(f, "reviewScanned")
+		for _, record := range f["records"].([]any) {
+			r := record.(map[string]any)
+			delete(r, "review")
+			delete(r, "reviewHead")
+		}
+	})
+	check := func(want int64) {
+		t.Helper()
+		rows, _ := accountingRows(cache)
+		totals := map[string]int64{}
+		for _, row := range rows {
+			totals[row.Day] += *row.TotalTokens
+		}
+		if totals[day(forkAt)] != 11 || totals[day(now)] != want {
+			t.Fatalf("daily tokens = %v, want 11 and %d", totals, want)
+		}
+	}
+	check(22)
+	observeCx(t, cache, now, second, first)
+	accountingMemo.forget()
+	check(11)
+}

@@ -29,6 +29,11 @@ func TestAccountingForkLiveAndImported(t *testing.T) {
 		since                      time.Time // live recording starts
 		day, parentUsed, childUsed [2]int64
 	}{
+		{"sibling review replay", reviewRollout("first", 0,
+			forkRecord(time.Second, "r1", "first", 10), reviewCount(2*time.Second, 10)),
+			reviewRollout("second", 3*time.Second, reviewCount(4*time.Second, 10),
+				forkRecord(5*time.Second, "r2", "second", 10), reviewCount(6*time.Second, 20)), both,
+			[2]int64{2, 22}, [2]int64{1, 11}, [2]int64{1, 11}},
 		{"full prefix", parent, []string{fork, forkCount(10*ms, 10), forkCount(20*ms, 20), own}, both,
 			[2]int64{3, 73}, [2]int64{2, 32}, [2]int64{1, 41}},
 		{"full prefix rewritten to one instant", parent, []string{fork, forkCount(0, 10), forkCount(0, 20), own}, both,

@@ -284,8 +284,35 @@ func TestAccountingReviewSiblingReplay(t *testing.T) {
 		reviewCount(4*time.Second, 10),
 		forkRecord(5*time.Second, "r2", "second", 10), reviewCount(6*time.Second, 20))
 	day, a, b := forkUsage(t, first, second)
-	// On main the repeated notification adds one request and 11 tokens.
-	if day != [2]int64{3, 33} || a != [2]int64{1, 11} || b != [2]int64{2, 22} {
+	if day != [2]int64{2, 22} || a != [2]int64{1, 11} || b != [2]int64{1, 11} {
 		t.Fatalf("requests and tokens for day, first review, second review = %v, %v, %v", day, a, b)
+	}
+}
+
+func TestAccountingReviewIndependentCounts(t *testing.T) {
+	const sec = time.Second
+	first := reviewRollout("first", 0, forkRecord(sec, "r1", "first", 10), reviewCount(2*sec, 20))
+	head := reviewCount(4*sec, 20)
+	for _, tc := range []struct {
+		name   string
+		second []string
+		want   int64
+	}{
+		{"inherited snapshot alone", reviewRollout("second", 3*sec, head), 0},
+		{"same time", reviewRollout("second", 0, reviewCount(2*sec, 20)), 1},
+		{"different cumulative counters", reviewRollout("second", 3*sec, reviewCount(4*sec, 30)), 1},
+		{"different parent", append([]string{forkMeta(3*sec, "second", "other")}, reviewRollout("second", 3*sec, head)[1:]...), 1},
+		{"same thread", reviewRollout("first", 3*sec, head), 1},
+		{"identified request", reviewRollout("second", 3*sec, forkRecord(3*sec, "r2", "second", 10), head), 1},
+		{"request boundary", reviewRollout("second", 3*sec, forkLine(3*sec, "event_msg", `{"type":"user_message"}`), head), 1},
+		{"next request starts a new total", reviewRollout("second", 3*sec, head, forkRecord(5*sec, "r2", "second", 10), reviewCount(6*sec, 10)), 2},
+		{"other model", []string{forkMeta(3*sec, "second", "parent"), forkLine(3*sec, "turn_context", `{"model":"gpt-5"}`), head}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, got := forkUsage(t, first, tc.second)
+			if got != [2]int64{tc.want, 11 * tc.want} {
+				t.Fatalf("second review requests and tokens = %v, want %d requests", got, tc.want)
+			}
+		})
 	}
 }
