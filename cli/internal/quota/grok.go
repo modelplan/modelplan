@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
 	"math"
@@ -23,7 +24,48 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
-var grokReader = &nativeReader{Name: "Grok Build", Regions: []string{"oauth"}, Profiles: grokProfiles, Managed: collectGrok}
+type grokAdapter struct{}
+
+func init() { registerReaderAdapter(grokAdapter{}) }
+
+func (grokAdapter) Vendor() string { return toolid.Grok }
+
+func (grokAdapter) Routes() []contract.Route {
+	return []contract.Route{{
+		Owner: toolid.Grok, ID: "grok.saved_login", Permission: consent.ScopeGrokAccountUsageSavedLogin,
+		Priority: 1, BudgetGroup: "x-subscription",
+	}}
+}
+
+func (grokAdapter) Detect(context.Context) adapterTarget {
+	return adapterTarget{profiles: grokProfiles()}
+}
+
+func (grokAdapter) DiagnosticRoute() string { return "saved-login" }
+
+var grokReader = &nativeReader{
+	Name: "Grok Build", Regions: []string{"oauth"},
+	Profiles: func() []ReaderProfile { return (grokAdapter{}).Detect(context.Background()).profiles },
+	Managed: collectGrok,
+}
+
+func (grokAdapter) Read() *nativeReader { return grokReader }
+
+func (grokAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+	var billing grokBilling
+	if err := json.Unmarshal(raw, &billing); err != nil {
+		return codexbarEntry{Status: "error", ErrorCode: jsonErrorCode(err)}
+	}
+	account, ok := parseGrokBilling(billing, now)
+	if !ok {
+		return codexbarEntry{Status: "error", ErrorCode: "schema_changed"}
+	}
+	return codexbarEntry{
+		Provider: toolid.Grok, Status: "ok", ObservedAt: account.ObservedAt,
+		Plan: account.Plan, Windows: account.Windows, Balance: account.Credits,
+	}
+}
+
 var grokHost = "https://cli-chat-proxy.grok.com"
 
 const grokDefaultClient = "b1a00492-073a-47ea-816f-4c329264a828"
