@@ -3186,7 +3186,12 @@ struct DockHelpInteraction: Equatable {
             }
         } else if let headline {
             let subject = shown.windows.first { $0.id == headline.windowID }
-            if !headline.usedUp {
+            if headline.usedUp, tape != nil, let subject,
+               DockInstrumentProjection.admittedRemaining(subject, in: shown, now: at) == 100 {
+                // The preview has restored this model's quota and cleared its reset date.
+                conclusion = english ? "\(subject.label) 100% left" : "\(subject.label)剩 100%"
+                reason = ""
+            } else if !headline.usedUp {
                 conclusion = headline.text
                 reason = subject.flatMap {
                     TEWidgetCardWords.quotaLeftAndTimeLeft(

@@ -71,11 +71,31 @@ func (b *builder) nextAnnouncement(list []member) (whose *member, next announcem
 // announcedTime is the time of an announcement; of a date only the day.
 func (b *builder) announcedTime(a announcement) rows.Text {
 	if !a.dateOnly {
-		return b.when(a.at, false)
+		return b.glanceTime(a.at, false)
 	}
 	local := a.at.In(b.in.Zone)
 	if days := -b.daysSince(a.at); days >= -6 && days <= 6 {
-		return text(weekdaysZH[local.Weekday()], local.Format("Mon"))
+		return text("周"+weekdaysZH[local.Weekday()], local.Format("Mon"))
 	}
 	return text(local.Format("1月2日"), local.Format("Jan 2"))
+}
+
+// confirmedReset selects the newest confirmed extra reset for a visible plan.
+func (b *builder) confirmedReset(list []member) rows.Text {
+	var latest time.Time
+	for _, e := range b.in.ResetEvents {
+		if e.Status != "confirmed" || e.Kind == "reset_credit" || e.ConfirmedAt == nil || e.ConfirmedAt.After(b.in.Now) || !e.ExpiresAt.After(b.in.Now) || !e.ConfirmedAt.After(latest) {
+			continue
+		}
+		if slices.ContainsFunc(list, func(m member) bool {
+			return m.hasQuota() && m.row.ID == e.RowID && (len(e.PlanIDs) == 0 || slices.Contains(e.PlanIDs, m.account.Plan.ID))
+		}) {
+			latest = *e.ConfirmedAt
+			b.wake(e.ExpiresAt)
+		}
+	}
+	if latest.IsZero() {
+		return rows.Text{}
+	}
+	return wordf("%s 额外重置（已确认）", "extra reset %s (confirmed)", b.glanceTime(latest, false))
 }

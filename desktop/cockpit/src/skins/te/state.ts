@@ -8,7 +8,6 @@ import type { CockpitRange } from '../../range.js';
 import { teCopy, teCountdown } from '../../strings/te/common.js';
 import type { RedBelow } from '../../threshold.js';
 import type { TEHardware, TELegend } from './hardware.js';
-import type { TEForm } from './index.js';
 import type { LockReason } from './input.js';
 import { createTEKeyClick } from './key-click.js';
 import type { TEPages } from './pages/registry.js';
@@ -21,8 +20,6 @@ import { mountTETour } from './tour.js';
 export interface TE extends TapeState {
   readonly root: HTMLElement;
   readonly actions: CockpitActions;
-  readonly form: TEForm;
-  readonly glance: boolean;
   readonly abort: AbortController;
   readonly keyClick: ReturnType<typeof createTEKeyClick>;
   /** IDs in the Alerts list on its opening paint. */
@@ -33,7 +30,6 @@ export interface TE extends TapeState {
   /** What controls.ts printed on each key; the native shell prints the same (te-hardware v1 `legends`). */
   readonly legends: Map<HTMLButtonElement, TELegend>;
   readonly keyPress: WeakMap<HTMLButtonElement, { start: number; timer?: Animation }>;
-  offersDeck: boolean;
   selfTestDone: boolean;
   appearance: Appearance;
   showUsed: boolean;
@@ -139,9 +135,9 @@ export interface TE extends TapeState {
   readonly buttons: (role: string) => HTMLButtonElement[];
 }
 
-export function createTE(root: HTMLElement, actions: CockpitActions, form: TEForm): TE {
+export function createTE(root: HTMLElement, actions: CockpitActions): TE {
   const c: TE = {
-    root, actions, form, glance: form === 'glance',
+    root, actions,
     abort: new AbortController(),
     keyClick: createTEKeyClick(),
     openedAlertIDs: null,
@@ -149,7 +145,7 @@ export function createTE(root: HTMLElement, actions: CockpitActions, form: TEFor
     numbers: new Map(),
     legends: new Map(),
     keyPress: new WeakMap(),
-    offersDeck: false, selfTestDone: false, appearance: undefined as unknown as Appearance, showUsed: false, showAllModels: false, redBelow: 15, yellowBelow: undefined,
+    selfTestDone: false, appearance: undefined as unknown as Appearance, showUsed: false, showAllModels: false, redBelow: 15, yellowBelow: undefined,
     range: INITIAL_RANGE, model: null, detected: [], detectedIdle: false, detectedReading: false, managedSubscriptions: false, formMotion: undefined, screenMotion: undefined, screenPage: 0,
     active: false, page: 0, scope: 'all', alerts: false, more: false, hostScope: 'all', hostScopeRevision: 0, engineBusy: false, gap: null,
     modelID: '', pickedModelID: '', entryUntil: 0, preview: null, holdingDial: false, draggingDial: false, tapeOffset: 0, tapeHome: null, tapeDrag: null, tapeHover: null, tapeTimer: undefined,

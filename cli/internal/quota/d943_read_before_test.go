@@ -4,6 +4,7 @@ package quota
 import (
 	"context"
 	"encoding/base64"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,6 +25,100 @@ func d943Projection(tool string, surfaces []rows.Surface, state rows.ValueState,
 }
 
 var d943Dock = []rows.Surface{rows.SurfaceDock, rows.SurfaceSettings}
+
+func TestD943AccountSwitchKeepsOtherProfilesPlace(t *testing.T) {
+	for _, format := range []string{"profile", "legacy"} {
+		t.Run(format, func(t *testing.T) {
+			d943AccountSwitch(t, format == "legacy")
+		})
+	}
+}
+
+func d943AccountSwitch(t *testing.T, legacy bool) {
+	p := claudeTestPaths(t)
+	g := p.ReaderAccess.Grants["claude"]
+	g.Profiles = append(g.Profiles, ReaderProfile{Root: t.TempDir()})
+	p.ReaderAccess.Grants["claude"] = g
+	old := claudeAccountReader.Managed
+	t.Cleanup(func() { claudeAccountReader.Managed = old })
+	var first, second string
+	claudeAccountReader.Managed = func(_ context.Context, _ *http.Client, r readerContext) readerOutcome {
+		account := "first"
+		if r.Profile.Root == g.Profiles[1].Root {
+			if second != "" {
+				return readerOutcome{Entry: readerEntry{Status: "unavailable", ErrorCode: "http_401"}}
+			}
+			account = "second"
+		} else if first != "" {
+			account = "replacement"
+		}
+		ref := assignSubscription(p.Cache, "claude-oauth", account, r.Now)
+		if account == "first" {
+			first = ref
+		} else if account == "second" {
+			second = ref
+		}
+		used, reset := 40.0, r.Now.Add(15*time.Minute)
+		return readerOutcome{Entry: readerEntry{Status: "ok", Metadata: readerMetadata{AccountKey: account},
+			Account: &Account{Source: "claude-code", ObservedAt: r.Now,
+				Subscription: &Binding{Ref: ref, Basis: "claude-oauth", Status: "verified"},
+				Windows:      []Window{{Kind: "weekly", ScopeKnown: true, UsedPercent: &used, ResetsAt: &reset, ObservedAt: r.Now}}}}}
+	}
+	refresh := func(step int) rows.Input {
+		t.Helper()
+		now := claudeTestNow.Add(time.Duration(step) * 10 * time.Minute)
+		if err := refreshManaged(context.Background(), p, "claude", now); err != nil {
+			t.Fatal(err)
+		}
+		in := rows.Input{Now: now, ConsentGeneration: 7,
+			Catalogue: []rows.CatalogueEntry{{ToolID: "claude", Detected: true, ReaderExists: true}},
+			Consents:  []rows.ConsentRecord{{ToolID: "claude", Generation: 7, State: rows.ConsentAllowed}}}
+		AppendManagedRows(&in, p)
+		AddReadBefore(&in, p.Cache)
+		return in
+	}
+	refresh(0)
+	before := refresh(1)
+	RememberReadBefore(p.Cache, rows.Build(before), consent.Capture().Fence())
+	last := before.Now
+	e, _ := loadReadBefore(p.Cache, "claude")
+	if len(e.SubscriptionRefs) != 2 || !e.ReadAt[second].Equal(last) {
+		t.Fatalf("before switch: %+v", e)
+	}
+	if legacy {
+		if err := writeReadBefore(readBeforePath(p.Cache, "claude"), readBefore{SubscriptionRefs: e.SubscriptionRefs, ReadAt: e.ReadAt}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A view can see a login change before the next reader publication.
+	before.Profiles[0].LoginChanged = true
+	before.Established = nil
+	AddReadBefore(&before, p.Cache)
+	refresh(2)       // A reads a different account.
+	in := refresh(3) // B needs sign-in.
+	if e := in.Established["claude"]; !slices.Equal(e.SubscriptionRefs, []string{second}) || len(e.ReadAt) != 1 || !e.ReadAt[second].Equal(last) {
+		t.Fatalf("after switch: %+v, want only %s at %v", e, second, last)
+	}
+	if got := before.Established["claude"]; !slices.Equal(got.SubscriptionRefs, []string{second}) || !got.ReadAt[second].Equal(last) {
+		t.Fatalf("view of changed login: %+v", got)
+	}
+	projection := rows.Build(in)
+	row := projection.Rows[0]
+	kept := slices.ContainsFunc(row.Accounts, func(a rows.Account) bool {
+		return a.SubscriptionRef != nil && *a.SubscriptionRef == second && a.ValueState == rows.ValueStateNone &&
+			a.LastFailure != nil && a.ObservedAt != nil && a.ObservedAt.Equal(last)
+	})
+	if !kept || !slices.Contains(row.Surfaces, rows.SurfaceDock) {
+		t.Fatalf("missing second profile's place: reason %v, surfaces %v, accounts %d", row.Reason.Code, row.Surfaces, len(row.Accounts))
+	}
+	RememberReadBefore(p.Cache, projection, consent.Capture().Fence())
+	g.Generation = "new-grant"
+	p.ReaderAccess.Grants["claude"] = g
+	refresh(4)
+	if e, _ := loadReadBefore(p.Cache, "claude"); len(e.SubscriptionRefs) != 0 || len(e.ReadAt) != 0 {
+		t.Fatalf("grant change kept readings: %+v", e)
+	}
+}
 
 // The same when the first read of the other account succeeds and no view draws it.
 func TestD943AnotherAccountsReadingErasesTheReferences(t *testing.T) {

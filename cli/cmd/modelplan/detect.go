@@ -18,8 +18,19 @@ func detection(st *store.Store) detect.Report {
 	env := detect.Local()
 	// DeepSeek is an API account with nothing to install: a key saved in ModelPlan is what detects it, as the
 	// variable does (#3135). Only whether one is saved; the key is not read here.
-	env.DeepSeekKeySet = env.DeepSeekKeySet || quota.ManualKeyPresent(st.Dir, "deepseek")
-	return detect.Run(cat, env, version, source)
+	key := quota.ManualKeyPresence(st.Dir, "deepseek")
+	pending := !env.DeepSeekKeySet && key == quota.ManualKeyMigrationNeeded
+	env.DeepSeekKeySet = env.DeepSeekKeySet || key != ""
+	report := detect.Run(cat, env, version, source)
+	if pending {
+		for i := range report.Tools {
+			tool := &report.Tools[i]
+			if tool.ProviderID == "deepseek" && tool.Detected {
+				tool.NextStep = "saved key migration needed"
+			}
+		}
+	}
+	return report
 }
 func detectCmd(args []string, stdout, stderr io.Writer, st *store.Store, c common) int {
 	if len(args) != 0 {

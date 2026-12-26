@@ -7,6 +7,7 @@ import (
 	"flag"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"unicode/utf8"
 
@@ -112,6 +113,13 @@ func TestARefusedGLMKeyIsNotCalledASignIn(t *testing.T) {
 		kept := placeProjection("zai", placeInput{code: code, consent: rows.ConsentAllowed, before: true, kept: hour}).Rows[0]
 		if last := kept.Accounts[0].LastFailure; last == nil || last.Text == nil || (*last.Text == want) != own {
 			t.Errorf("%s: a kept reading says %+v", code, last)
+		}
+		// The widget's card and its spoken words do not send a refused key to the sign-in either.
+		p := placeProjection("zai", placeInput{code: code, consent: rows.ConsentAllowed, before: true, kept: hour})
+		tile := at(p, now).Widget.Rows[0]
+		if step := tile.Card.NextStep; (tile.Card.Cause == want) != own || strings.HasPrefix(step.EN, "Sign in to") == own ||
+			own && step != *kept.Accounts[0].LastFailure.NextStep || tile.Speech.NextStep != step {
+			t.Errorf("%s: the card says %+v, %+v", code, tile.Card.Cause, step)
 		}
 		bare := placeProjection("zai", placeInput{code: code, consent: rows.ConsentAllowed, before: true})
 		if got := bare.Rows[0].Reason.Text; (got == want) != own {
