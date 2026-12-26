@@ -397,7 +397,7 @@ func (b *builder) leaveOutCount(m *member, plan []*rows.Window) {
 	}
 	if len(plan) == 0 {
 		// A count alone says nothing about the plan: neither available nor used up.
-		m.countOnly, m.LimitingWindowID, m.Available, m.ReadingUsable, m.AvailabilityNotice = true, "", false, false, nil
+		m.countOnly, m.LimitingWindowID, m.Available, m.ReadingUsable = true, "", false, false
 		if m.State == rows.QuotaStateUsedUp || m.State == rows.QuotaStateRunsOut {
 			m.State = rows.QuotaStateNormal
 		}
