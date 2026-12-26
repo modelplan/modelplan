@@ -65,7 +65,6 @@ extension G1SettingsJourneys {
         let owner = CockpitConsoleOwner(bundle: CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official"),
                                         settingsStore: app.settingsHost.application.editor.store)
         owner.verifiedBundle = bundle
-        owner.systemIsDark = { dark }
         owner.hasSubscriptions = { true }
         owner.appearance = .init(theme: dark ? .night : .day, locale: locale == "en-US" ? .en : .zhCN,
                                  profile: .full, reduceMotion: true, size: .percent100, skin: dark ? .teBlack : .teSilver)
