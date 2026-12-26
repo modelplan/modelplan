@@ -283,6 +283,14 @@ public enum TEShellVisuals {
     "pointer.r",
     "pointer.g",
     "pointer.b",
+    // The lamp away from its rest place: the share of its way that the fall of light goes along, and the tone that keeps
+    // the mean of the metal (per 100 units of the way: x, y, x squared, x times y, y squared).
+    "lampMove.share",
+    "lampMove.x",
+    "lampMove.y",
+    "lampMove.xx",
+    "lampMove.xy",
+    "lampMove.yy",
   ]
 
   /// Metal Shading Language source; compiled at run time with fast math off.
@@ -543,11 +551,17 @@ static float pocketShadow(thread Ctx& C, float2 q, float2 h, float corner, float
 // The lamp's light on the metal at p. x is an even slope across the surface; y falls away from the corner nearest the
 // lamp, measured in Deck points, so a small surface shows only the start of the fall. A part takes the product.
 constant float2 DECK = float2(580., 528.);
+// Where the lamp rests (uRecLamp.xy of the scenes). Only the Deck moves it.
+constant float2 LAMP_REST = float2(-167.8, -560.);
+// How far the fall has gone along with the lamp, in shares of the body: exactly 0 at rest, so every term below that
+// takes it leaves the value at rest as it is.
+static float2 lampFoot(thread Ctx& C) { return P[248] * (uRecLamp.xy - LAMP_REST) / uRecK / uDevice; }
 static float2 lampLight(thread Ctx& C, float2 p) {
-  float2 axis = sun89(C), q = max(p / DECK, 0.);
+  float2 axis = sun89(C), q = abs(max(p / DECK, 0.) - lampFoot(C)), go = (LAMP_REST - uRecLamp.xy) / 100.;
   float across = clamp(dot(p / uDevice - .5, axis) / (.5 * (abs(axis.x) + abs(axis.y))), -1., 1.);
   float away = length(q * float2(P[137] + (1. - P[137]) * q.x, P[138])) / P[136];
-  return float2(1. + P[133] * across, P[134] * (1. - P[135] * (1. - exp(-pow(away, P[139])))));
+  float tone = 1. + go.x * (P[249] + P[251] * go.x + P[252] * go.y) + go.y * (P[250] + P[253] * go.y);
+  return float2(1. + P[133] * across, P[134] * (1. - P[135] * (1. - exp(-pow(away, P[139])))) * tone);
 }
 // Integer hash: no direction and no pattern on any GPU, -.5 to .5.
 static float white23(int2 c) {
@@ -608,7 +622,7 @@ static float3 outerEdge(thread Ctx& C, float3 metal, float specks, float fall, f
   float near = P[161] + P[160] * pow(lampReach(C, world, h), P[159]);
   float crest = on * exp(-pow(in / P[163], P[164]));
   float up = on * near * (P[162] * crest + P[165] * exp(-in / P[166]));
-  up *= P[167] + P[168] * exp(-pow(length(p) / P[169], P[164]));
+  up *= P[167] + P[168] * exp(-pow(length(p - lampFoot(C) * uDevice) / P[169], P[164]));
   // The crest keeps the lamp's own strength where the face has fallen away from it.
   up = up / fall + (1. / fall - 1.) * on * crest;
   float down = off * (P[170] * exp(-in / P[171])

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 import ModelPlanEngineClient
+import ModelPlanTEShell
 import ModelPlanWire
 import WebKit
 import QuartzCore
@@ -123,6 +124,10 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   public let bridge: CockpitBridgeState
   public var makeNativeDeck: ((CockpitAppearance) -> (any CockpitDeckMount)?)?
   var deck: (any CockpitDeckMount)?
+  /// #2083 (experimental): the lamp over the Deck follows its window. Asked at every move, so a change needs no restart.
+  public var deckLightFollows: () -> Bool = { false }
+  /// The display a drag began on, for the drag that started at this frame.
+  var deckLightDrag: (start: CGRect, display: TEDeckLight.Display?)?
   public var hasSubscriptions: () -> Bool = { false }
   var web: WKWebView?
   /// G3-55: set by the first main-frame navigation of this web view; later ones (Reload) are cancelled.
