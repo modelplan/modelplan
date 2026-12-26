@@ -3,6 +3,7 @@ package resetevents
 
 import (
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/digest"
@@ -34,25 +35,55 @@ func ProjectFallback(records []json.RawMessage, projection rows.Projection, now 
 	return events
 }
 
-// MergeFallback adds fallback events to the publication's events. The publication always
-// wins: a fallback event is dropped when the publication carries the same id, or when it was
-// published no later than the publication itself (the publication has already seen that time
-// and chose not to carry the event).
-func MergeFallback(published, fallback []Event, publicationAt time.Time) []Event {
-	have := make(map[string]bool, len(published))
-	for _, e := range published {
+// Reports is what one source says about resets: the records it carries, which the arrival
+// assessment reads, and the events projected from them.
+type Reports struct {
+	Events  []Event
+	Records []json.RawMessage
+}
+
+// MergeFallback is the one merge of the publication and the fallback feed. The publication
+// always wins: a fallback event or record is dropped when the publication carries the same id,
+// or when it was published no later than the publication itself (the publication has already
+// seen that time and chose not to carry it). All of the publication's own items stay, also
+// the records it no longer shows as events.
+func MergeFallback(published, fallback Reports, publicationAt time.Time) Reports {
+	have := map[string]bool{}
+	for _, e := range published.Events {
 		have[e.ID] = true
 	}
-	// Never nil: a negotiated empty list is [] on the wire, not null (macrev2-1484-2).
-	out := append(make([]Event, 0, len(published)+len(fallback)), published...)
-	for _, e := range fallback {
-		if have[e.ID] || (!publicationAt.IsZero() && !e.PublishedAt.After(publicationAt)) {
-			continue
+	for _, raw := range published.Records {
+		if _, id, ok := identify(raw); ok {
+			have[id] = true
 		}
-		out = append(out, e)
 	}
-	if len(out) > 64 {
-		out = out[:64]
+	admits := func(id string, at time.Time) bool {
+		return !have[id] && (publicationAt.IsZero() || at.After(publicationAt))
 	}
-	return out
+	// Never nil: a negotiated empty list is [] on the wire, not null (macrev2-1484-2).
+	events := append(make([]Event, 0, len(published.Events)+len(fallback.Events)), published.Events...)
+	for _, e := range fallback.Events {
+		if admits(e.ID, e.PublishedAt) {
+			events = append(events, e)
+		}
+	}
+	if len(events) > 64 {
+		events = events[:64]
+	}
+	records := slices.Clone(published.Records)
+	for _, raw := range fallback.Records {
+		if r, id, ok := identify(raw); ok && admits(id, r.PublishedAt) {
+			records = append(records, raw)
+		}
+	}
+	return Reports{Events: events, Records: records}
+}
+
+func identify(raw json.RawMessage) (record, string, bool) {
+	var r record
+	if json.Unmarshal(raw, &r) != nil {
+		return r, "", false
+	}
+	id, ok := eventID(r)
+	return r, id, ok
 }

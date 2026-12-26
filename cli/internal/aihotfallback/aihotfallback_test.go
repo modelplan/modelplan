@@ -347,14 +347,14 @@ func TestD559_PublicationLaterConfirmsWithoutDuplicate(t *testing.T) {
 	proj := rowsFor("codex")
 	fallback := resetevents.ProjectFallback(recs, proj, now0, resetevents.NewMemo())
 	pubAt := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-	if merged := resetevents.MergeFallback(nil, fallback, pubAt); len(merged) != 2 {
+	if merged := resetevents.MergeFallback(resetevents.Reports{}, resetevents.Reports{Events: fallback}, pubAt).Events; len(merged) != 2 {
 		t.Fatalf("merged = %d, want 2", len(merged))
 	}
 	published := resetevents.ProjectFallback(recs, proj, now0, resetevents.NewMemo())
 	for i := range published {
 		published[i].Source.Kind = "publication"
 	}
-	merged := resetevents.MergeFallback(published, fallback, pubAt)
+	merged := resetevents.MergeFallback(resetevents.Reports{Events: published}, resetevents.Reports{Events: fallback}, pubAt).Events
 	seen := map[string]int{}
 	for _, e := range merged {
 		seen[e.ID]++
