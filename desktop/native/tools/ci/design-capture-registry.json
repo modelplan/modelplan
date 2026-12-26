@@ -25,7 +25,8 @@
         "3576-te-quota-status",
         "3582-te-quota-rows",
         "3515-te-reset-arrival-card",
-        "3515-te-reset-arrival-deck"
+        "3515-te-reset-arrival-deck",
+        "3635-te-unsubscribed-counts"
       ]
     },
     {
@@ -38,7 +39,8 @@
         "te-widget-held-preview",
         "3576-te-quota-status",
         "3582-te-quota-rows",
-        "3515-te-reset-arrival-deck"
+        "3515-te-reset-arrival-deck",
+        "3635-te-unsubscribed-counts"
       ]
     },
     {
@@ -55,7 +57,8 @@
         "te-widget-held-preview",
         "3576-te-quota-status",
         "3582-te-quota-rows",
-        "3515-te-reset-arrival-deck"
+        "3515-te-reset-arrival-deck",
+        "3635-te-unsubscribed-counts"
       ]
     }
   ],
@@ -1906,6 +1909,70 @@
         "quota-arrived-silver-zh-CN.png",
         "quota-arrived-black-en-US.png",
         "quota-arrived-black-zh-CN.png"
+      ],
+      "verifier": null
+    },
+    "3635-te-unsubscribed-counts": {
+      "filter": "G1SettingsJourneys/testHostedDesignCapture3635UnsubscribedCounts",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_TEST_ONLY_SPI"
+      ],
+      "npmBuild": true,
+      "outputs": [
+        "manifest.json",
+        "deck-unsubscribed-usage-today-silver-en-US.png",
+        "deck-unsubscribed-usage-today-silver-zh-CN.png",
+        "deck-unsubscribed-usage-today-black-en-US.png",
+        "deck-unsubscribed-usage-today-black-zh-CN.png",
+        "deck-unsubscribed-usage-stale-7d-silver-en-US.png",
+        "deck-unsubscribed-usage-stale-7d-silver-zh-CN.png",
+        "deck-unsubscribed-usage-stale-7d-black-en-US.png",
+        "deck-unsubscribed-usage-stale-7d-black-zh-CN.png",
+        "deck-unsubscribed-usage-stale-7d-alerts-silver-en-US.png",
+        "deck-unsubscribed-usage-stale-7d-alerts-silver-zh-CN.png",
+        "deck-unsubscribed-usage-stale-7d-alerts-black-en-US.png",
+        "deck-unsubscribed-usage-stale-7d-alerts-black-zh-CN.png",
+        "deck-unsubscribed-where-silver-en-US.png",
+        "deck-unsubscribed-where-silver-zh-CN.png",
+        "deck-unsubscribed-where-black-en-US.png",
+        "deck-unsubscribed-where-black-zh-CN.png",
+        "deck-all-hidden-counts-usage-silver-en-US.png",
+        "deck-all-hidden-counts-usage-silver-zh-CN.png",
+        "deck-all-hidden-counts-usage-black-en-US.png",
+        "deck-all-hidden-counts-usage-black-zh-CN.png",
+        "deck-all-hidden-counts-where-silver-en-US.png",
+        "deck-all-hidden-counts-where-silver-zh-CN.png",
+        "deck-all-hidden-counts-where-black-en-US.png",
+        "deck-all-hidden-counts-where-black-zh-CN.png",
+        "deck-readers-off-counts-usage-silver-en-US.png",
+        "deck-readers-off-counts-usage-silver-zh-CN.png",
+        "deck-readers-off-counts-usage-black-en-US.png",
+        "deck-readers-off-counts-usage-black-zh-CN.png",
+        "deck-readers-off-counts-where-silver-en-US.png",
+        "deck-readers-off-counts-where-silver-zh-CN.png",
+        "deck-readers-off-counts-where-black-en-US.png",
+        "deck-readers-off-counts-where-black-zh-CN.png",
+        "deck-unsubscribed-nothing-today-usage-silver-en-US.png",
+        "deck-unsubscribed-nothing-today-usage-silver-zh-CN.png",
+        "deck-unsubscribed-nothing-today-usage-black-en-US.png",
+        "deck-unsubscribed-nothing-today-usage-black-zh-CN.png",
+        "deck-unsubscribed-nothing-today-where-silver-en-US.png",
+        "deck-unsubscribed-nothing-today-where-silver-zh-CN.png",
+        "deck-unsubscribed-nothing-today-where-black-en-US.png",
+        "deck-unsubscribed-nothing-today-where-black-zh-CN.png",
+        "deck-unsubscribed-unattributed-only-usage-silver-en-US.png",
+        "deck-unsubscribed-unattributed-only-usage-silver-zh-CN.png",
+        "deck-unsubscribed-unattributed-only-usage-black-en-US.png",
+        "deck-unsubscribed-unattributed-only-usage-black-zh-CN.png",
+        "deck-unsubscribed-counts-only-where-silver-en-US.png",
+        "deck-unsubscribed-counts-only-where-silver-zh-CN.png",
+        "deck-unsubscribed-counts-only-where-black-en-US.png",
+        "deck-unsubscribed-counts-only-where-black-zh-CN.png"
       ],
       "verifier": null
     }

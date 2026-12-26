@@ -226,9 +226,7 @@ for (const [locale, hidden, connected, action, today, empty, unassigned] of [
   }
 
   test(`#3635 earlier counts give both pages a Today message (${locale})`, async ({ page }) => {
-    const data = teEdgeFixture('local-counts-unsubscribed');
-    const count = data.history.localCounts[0];
-    count.today = { measure: '', tokens: null, models: [] };
+    const data = teEdgeFixture('unsubscribed-nothing-today');
     const receive = await openDeck(page, data, locale, true, 'today');
     const checkToday = async () => {
       for (const key of ['Meta+2', 'Meta+3']) {
@@ -246,12 +244,7 @@ for (const [locale, hidden, connected, action, today, empty, unassigned] of [
   });
 
   test(`#3635 unassigned history without a count leaves no empty Usage columns (${locale})`, async ({ page }) => {
-    const data = teEdgeFixture('local-counts-unsubscribed');
-    const [source] = data.history.localCounts;
-    data.history.localCounts = [];
-    const window = data.history.usage.today;
-    window.bindings = [{ source: source.source, subscriptionRef: null, state: 'unbound', reason: 'signed_out_at_read',
-      sessions: 0, tokens: window.tokens, pricedTokens: 0, costUsd: null }];
+    const data = teEdgeFixture('unsubscribed-unattributed-only');
     await openDeck(page, data, locale);
     await page.keyboard.press('Meta+2');
     await expect(page.getByText(empty, { exact: true })).toBeVisible();

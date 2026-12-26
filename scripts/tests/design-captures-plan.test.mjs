@@ -114,6 +114,31 @@ test("the count-only scenarios cover TE Quota, Usage, Where and Models, in both 
   });
 });
 
+test("the unsubscribed counts scenario captures exactly the twelve Deck states at 2x", () => {
+  const id = "3635-te-unsubscribed-counts";
+  const p = plan("Design-captures: " + id, registry);
+  assert.equal(p.error, undefined);
+  assert.equal(p.npm, true);
+  const [scenario] = p.scenarios;
+  const harness = scenario.harnessFiles.map(file => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")).join("\n");
+  assert.match(harness, new RegExp(`func ${scenario.filter.split("/")[1]}\\(\\).*edgeCaptures\\("unsubscribed-counts"\\)`));
+  const body = harness.split('case "unsubscribed-counts":')[1].split("\n        default:")[0];
+  const names = [
+    "deck-unsubscribed-usage-today", "deck-unsubscribed-usage-stale-7d", "deck-unsubscribed-usage-stale-7d-alerts",
+    "deck-unsubscribed-where", "deck-all-hidden-counts-usage", "deck-all-hidden-counts-where",
+    "deck-readers-off-counts-usage", "deck-readers-off-counts-where",
+    "deck-unsubscribed-nothing-today-usage", "deck-unsubscribed-nothing-today-where",
+    "deck-unsubscribed-unattributed-only-usage", "deck-unsubscribed-counts-only-where",
+  ];
+  assert.deepEqual([...body.matchAll(/image\("([\w-]+)"\)/g)].map(m => m[1]), names);
+  assert.match(harness, /scale: area == "unsubscribed-counts" \? 2 : 1/);
+  assert.deepEqual(scenario.outputs, ["manifest.json", ...names.flatMap(name => ["silver", "black"].flatMap(finish =>
+    ["en-US", "zh-CN"].map(locale => `${name}-${finish}-${locale}.png`)))]);
+  for (const surface of registry.surfaces.filter(s => s.path.includes("Shell/") || s.path.includes("CockpitWeb/"))) {
+    assert.ok(surface.scenarios.includes(id), surface.path);
+  }
+});
+
 test("the mixed count scenario pictures Quota, Usage and Where from the mixed fixture, in both finishes and languages", () => {
   const p = plan("Design-captures: 2400-te-mixed-counts", registry);
   assert.equal(p.error, undefined);
