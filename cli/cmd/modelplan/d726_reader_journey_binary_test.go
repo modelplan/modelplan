@@ -670,10 +670,16 @@ func saveJourneyReply(t *testing.T, p *queryBinary, tc journeyCase, answer strin
 	if directory == "" {
 		return
 	}
-	reply := p.call("cockpit/query", map[string]any{})
 	var result struct{ Data json.RawMessage }
-	if err := json.Unmarshal(reply["result"], &result); err != nil || len(result.Data) == 0 {
-		t.Fatalf("no cockpit reply: %s", reply)
+	// A publication or a consent record saved meanwhile refuses the query; the app then asks again.
+	for deadline := time.Now().Add(8 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		reply := p.call("cockpit/query", map[string]any{})
+		if err := json.Unmarshal(reply["result"], &result); err == nil && len(result.Data) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no cockpit reply: %s", reply)
+		}
 	}
 	saved := publicationJSON(t, map[string]any{"fixture": tc.Fixture, "answer": answer, "data": result.Data})
 	if err := os.WriteFile(filepath.Join(directory, fmt.Sprintf("%s.%d.json", tc.Fixture, number)), saved, 0600); err != nil {
