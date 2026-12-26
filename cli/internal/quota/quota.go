@@ -570,6 +570,7 @@ func expiredQuotaWindows(windows []Window, observedAt, now time.Time, pool strin
 }
 
 type displayReading struct {
+	plan       string
 	windows    []Window
 	lastGoodAt time.Time
 	stale      bool
@@ -587,6 +588,7 @@ type displayReading struct {
 }
 
 type displayAttempt struct {
+	plan       string
 	ok         bool
 	code       string
 	windows    []Window // A balance-only answer supplies no windows.
@@ -636,6 +638,11 @@ func decideDisplay(previous displayReading, attempt displayAttempt, now time.Tim
 	}
 	if attempt.sessions != nil {
 		return decideSessionReport(previous, attempt, now)
+	}
+	// A partial answer can fill gaps only within the same known plan.
+	if attempt.ok && !attempt.observedAt.Before(previous.lastGoodAt) &&
+		previous.plan != "" && attempt.plan != "" && previous.plan != attempt.plan {
+		previous = displayReading{}
 	}
 	current := displayReading{lastGoodAt: previous.lastGoodAt, reason: attempt.code}
 	for _, window := range previous.windows {
