@@ -598,6 +598,15 @@ func TestTheCardDoesNotShowAKeptWindowAsCurrent(t *testing.T) {
 	}
 }
 
+func TestTheCardAsksForNoPermissionForALinkedFile(t *testing.T) {
+	linked := gone("codex", rows.CodeFileLinked)
+	linked.before = true
+	card := at(project(linked), now).Widget.Rows[0].Card
+	if card == nil || card.NextStep != rows.Describe(rows.CodeFileLinked).Text || card.NextStep == (rows.Text{}) {
+		t.Errorf("card = %+v", card)
+	}
+}
+
 func TestRetainedWindowAvailabilityFollowsEngine(t *testing.T) {
 	for _, tc := range []struct {
 		age       time.Duration
