@@ -415,6 +415,11 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const elsewhere = hasTotals && [...waiting.tools].some(tool => !visible.some(row => row.row.id === tool));
   // #2991: records that the total leaves out are named under it, and without a total they are no "No recorded usage".
   const uncounted = historyNotCounted(selected ? undefined : data, rows.filter(row => !totals.has(row.id)), locale);
+  // A history binding can explain attribution without supplying a figure for this page.
+  if (!rows.length && !entries.length) {
+    const message = range === 'today' ? words.noToday : words.noFigures;
+    return { scopeLabel, labels: '', top: `<p class="te-muted">${waiting.markup || html(message)}</p>`, lower: '' };
+  }
   // The record's start qualifies the ledger's totals only: a local count has its own reach, which may be longer.
   const start = hasTotals ? shortRecordStart(bindings.history, range, rangeDay) : null;
   const recordedSince = start && selected ? words.recordedSince.replace('{date}', start.toLocaleDateString(locale, {

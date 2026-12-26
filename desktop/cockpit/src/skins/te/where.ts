@@ -92,7 +92,8 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   // Q20: after local midnight today's lists are empty at once and say so, until a new delivery brings today's records.
   // Counts follow the same day rule as the records: none without a known day.
   const localCounts = dated && localCountWindows(data, rows, selected, range).length > 0;
-  const noRecords = historyNotice ?? (!currentDay ? words.noToday : localCounts ? words.localUnattributed : words.noSessions);
+  const emptyToday = range === 'today' && (!currentDay || !rows.length && !localCounts);
+  const noRecords = historyNotice ?? (emptyToday ? words.noToday : localCounts ? words.localUnattributed : words.noSessions);
   const usage = dated && history?.coverage === 'local-history' && history.usage?.measure === 'total-tokens' ?
     history.usage[windowKey[range]] : null;
   const admitted = new Set(data?.subscriptions.map(subscription => subscription.subscriptionRef));
@@ -275,7 +276,8 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   const summaryCount = otherSessions && !scopedRanking || showsDate && listedSubtotal ?
     words.listedSessionCount.replace('{count}', count(sessionCount)) : count(sessionCount);
   // A zero is a record too: none is claimed beside a history notice or a waiting tool, or when the day of the records is unknown.
-  const uncounted = !!historyNotice && !listedRows.length && !projectReadings.length || !usage && range !== 'today' && !counted ||
+  const noticeOnly = !rows.length && !listedRows.length;
+  const uncounted = noticeOnly || !!historyNotice && !listedRows.length && !projectReadings.length || !usage && range !== 'today' && !counted ||
     !!waiting && !sessionCount;
   // The first line of the lower area states the page's answer; activity and provenance stand grey at the right edge.
   const conclusion = teRangeNames[appearance.locale][range] + (uncounted ? '' : words.countSeparator + summaryCount +
@@ -316,6 +318,6 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
         `<p class="te-muted">${legacyCapped ? words.projectTotalsUnavailable : historyNotice ??
           (waiting ? waitingHTML : currentDay ? words.noProjects : words.noToday)}</p>`}
       ${notes ? `<div class="te-where-notes">${notes}</div>` : ''}</section>`,
-    labels: `<div class="te-where-labels" aria-hidden="true"><span></span><small>${words.status}</small><small>${words.model}</small>${lastColumnHTML(words.tokens, overflow ? undefined : selected, appearance.locale)}</div>`,
+    labels: noticeOnly ? '' : `<div class="te-where-labels" aria-hidden="true"><span></span><small>${words.status}</small><small>${words.model}</small>${lastColumnHTML(words.tokens, overflow ? undefined : selected, appearance.locale)}</div>`,
   };
 }

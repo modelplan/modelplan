@@ -2,6 +2,7 @@
 import { keepWhereScroll, updateWhereIndicator } from './where.js';
 import { teParams } from '../../../generated/te-params.js';
 import { hasConnected, hiddenState } from '../../members.js';
+import { COCKPIT_RANGES } from '../../range.js';
 import { nameHTML } from './label.js';
 import { teConsentWords } from '../../strings/te/consent.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
@@ -24,7 +25,7 @@ import { followMonth, paintTapeCursor, resetTape } from './tape-input.js';
 import { teHardwareWords } from '../../strings/te/hardware.js';
 import { follow } from './tape-push.js';
 import { escapeHTML as html, tapeHTML } from './tape.js';
-import { countedDay, sameLocalDay } from './usage.js';
+import { sameLocalDay } from './usage.js';
 
 export function refresh(c: TE, deliveredAt: number) {
   if (!c.appearance) return;
@@ -101,22 +102,24 @@ export function refresh(c: TE, deliveredAt: number) {
   };
   const open = !firstRun && !focusedTool;
   const openPage = c.pages.list[c.screenPage];
-  // P2-44: share Quota's empty state only when there is no history to show either.
+  // Hidden and connected subscriptions have their own lines below (ADR 0002).
+  const hidden = !!c.model && !!hiddenState(c.model.data, c.detected);
+  const ownLine = hidden || !!c.model && hasConnected(c.model.data);
+  const readersOff = readersOffMessage(c);
+  // P2-44: a history-only tool can have consent without a quota reader. Check all ranges
+  // before falling back to Quota. Each page decides what it can show for the selected day.
   let bare = !c.rows.length && (openPage.id === 'usage' || openPage.id === 'where');
-  if (bare && c.model?.data.history?.coverage === 'local-history') {
-    const data = c.model.data;
-    const day = countedDay(data.calculatedOn);
-    const dated = c.range === 'today' ? sameLocalDay(new Date(now), new Date(day)) : Number.isFinite(day);
-    const window = c.range === 'today' ? 'today' : c.range === '7d' ? 'recent7d' : 'recent30d';
-    const unassigned = c.model.data.history.usage?.[window].bindings?.some(binding => binding.subscriptionRef === null);
-    bare = !dated || (!unassigned && !localCountWindows(data, c.rows, undefined, c.range).length);
+  if (bare && !hidden && !readersOff && c.model?.data.history?.coverage === 'local-history' && !hasConnected(c.model.data, 'quota')) {
+    const { data } = c.model;
+    const usage = data.history?.usage;
+    const unassigned = [usage?.today, usage?.recent7d, usage?.recent30d]
+      .some(window => window?.bindings?.some(binding => binding.subscriptionRef === null));
+    bare = !unassigned && !COCKPIT_RANGES.some(range => localCountWindows(data, c.rows, undefined, range).length);
   }
   const pageView = c.screenPage !== 0 && open && !bare ? openPage.render(c, pageContext) : undefined;
   const pageId = pageView ? openPage.id : undefined;
   const quotaView = c.pages.list[0].render(c, pageContext)!;
-  // Hidden and connected subscriptions have their own lines below ("all hidden", "no quota to show"), not this state (ADR 0002).
-  const ownLine = !!c.model && (!!hiddenState(c.model.data, c.detected) || hasConnected(c.model.data));
-  const emptyQuota = !c.rows.length && !ownLine && !readersOffMessage(c) && !c.engineBusy && !c.alerts && !pageView && !firstRun && !focusedTool && !c.scope.startsWith('consent:');
+  const emptyQuota = !c.rows.length && !ownLine && !readersOff && !c.engineBusy && !c.alerts && !pageView && !firstRun && !focusedTool && !c.scope.startsWith('consent:');
   const pageName = tePageNames[c.appearance.locale][c.screenPage];
   const waitingHeading = c.screenPage !== 0 && (firstRun || focusedTool) ?
     pageName + ' · ' + (focusedTool ? teConsentWords[c.appearance.locale].waitingTitle(focusedTool.name) : c.text('all')) : '';

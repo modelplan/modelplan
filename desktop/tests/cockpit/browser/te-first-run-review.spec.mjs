@@ -190,6 +190,83 @@ test('Where explains why local counts are unassigned without a subscription', as
   await expect(page.getByText('Local counts cannot be linked to an account’s sessions (unattributed).')).toBeVisible();
 });
 
+const readersOffText = { en: 'Tool readers are disabled', zh: '工具读取器已停用' };
+for (const [locale, hidden, connected, action, today, empty, unassigned] of [
+  ['en', 'All subscriptions are hidden', 'No quota to show', 'Subscriptions',
+    'Nothing recorded today yet', 'No figures to total yet', 'Local counts cannot be linked to an account’s sessions (unattributed).'],
+  ['zh-CN', '订阅已全部隐藏', '没有额度可以显示', '订阅管理',
+    '还没有今天的记录', '还没有能加总的数据', '本地计数无法归到账号的会话。'],
+]) {
+  for (const [state, message] of [['hidden', hidden], ['readers off', readersOffText[locale === 'en' ? 'en' : 'zh']], ['connected', connected]]) {
+    test(`#3635 local counts preserve the ${state} message and action on both pages (${locale})`, async ({ page }) => {
+      const data = teEdgeFixture('local-counts-unsubscribed');
+      const [tool] = data.projection.rows;
+      const quotaData = sampleWithDetails();
+      const [connectedTool] = quotaData.projection.rows;
+      if (state === 'connected') {
+        data.projection.rows.push({ ...connectedTool, accounts: [] });
+      }
+      if (state === 'hidden') {
+        data.projection.rows.push(connectedTool);
+        data.subscriptions = quotaData.subscriptions;
+      }
+      const receive = await openDeck(page, data, locale);
+      if (state === 'hidden') {
+        const hiddenMembers = [tool.id, ...data.subscriptions.map(sub => sub.subscriptionRef)];
+        expect(await receive('appearance', { ...appearance, locale, hiddenMembers })).toBe(true);
+      }
+      if (state === 'readers off') expect(await receive('shell', { ...shell, readersOffText })).toBe(true);
+      const lower = page.locator('[data-role=te-screen] > .te-lower');
+      for (const key of ['Meta+2', 'Meta+3']) {
+        await page.keyboard.press(key);
+        await expect(lower.locator('h2')).toHaveText(message);
+        await expect(lower.getByRole('button', { name: action, exact: true })).toBeVisible();
+      }
+    });
+  }
+
+  test(`#3635 earlier counts give both pages a Today message (${locale})`, async ({ page }) => {
+    const data = teEdgeFixture('local-counts-unsubscribed');
+    const count = data.history.localCounts[0];
+    count.today = { measure: '', tokens: null, models: [] };
+    const receive = await openDeck(page, data, locale, true, 'today');
+    const checkToday = async () => {
+      for (const key of ['Meta+2', 'Meta+3']) {
+        await page.keyboard.press(key);
+        await expect(page.locator('.te-top').getByText(today, { exact: true })).toBeVisible();
+        await expect(page.locator('.te-empty-state, .te-usage-labels, .te-where-labels')).toHaveCount(0);
+      }
+    };
+    await checkToday();
+    expect(await receive('display', { data: teEdgeFixture('local-counts-unsubscribed', '2026-11-03T12:00:00Z') })).toBe(true);
+    await checkToday();
+    expect(await receive('shell', { ...shell, range: '7d' })).toBe(true);
+    await page.keyboard.press('Meta+2');
+    await expect(page.locator('.te-usage-row [data-role=reading-number]')).toHaveText('1.7M');
+  });
+
+  test(`#3635 unassigned history without a count leaves no empty Usage columns (${locale})`, async ({ page }) => {
+    const data = teEdgeFixture('local-counts-unsubscribed');
+    const [source] = data.history.localCounts;
+    data.history.localCounts = [];
+    const window = data.history.usage.today;
+    window.bindings = [{ source: source.source, subscriptionRef: null, state: 'unbound', reason: 'signed_out_at_read',
+      sessions: 0, tokens: window.tokens, pricedTokens: 0, costUsd: null }];
+    await openDeck(page, data, locale);
+    await page.keyboard.press('Meta+2');
+    await expect(page.getByText(empty, { exact: true })).toBeVisible();
+    await expect(page.locator('.te-usage-labels, .te-usage-row')).toHaveCount(0);
+  });
+
+  test(`#3635 counts alone show the Where notice without session columns (${locale})`, async ({ page }) => {
+    await openDeck(page, teEdgeFixture('local-counts-unsubscribed'), locale);
+    await page.keyboard.press('Meta+3');
+    await expect(page.getByText(unassigned, { exact: true })).toBeVisible();
+    await expect(page.locator('.te-where-labels, .te-where-session')).toHaveCount(0);
+    await expect(page.locator('.te-where-projects h2')).not.toContainText('0');
+  });
+}
+
 for (const [locale, pages] of [['zh-CN', ['用量', '去向']], ['en', ['Usage', 'Where']]]) {
   test(`P2-44 Usage and Where without subscriptions draw the Quota empty state and no column names (${locale})`, async ({ page }) => {
     for (const detected of ['history', false]) {
