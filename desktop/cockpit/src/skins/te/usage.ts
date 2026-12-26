@@ -407,7 +407,17 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const elsewhere = hasTotals && [...waiting.tools].some(tool => !visible.some(row => row.row.id === tool));
   // #2991: records that the total leaves out are named under it, and without a total they are no "No recorded usage".
   const uncounted = historyNotCounted(selected ? undefined : data, rows.filter(row => !totals.has(row.id)), locale);
-  const foot = hasTotals ? [elsewhere ? waiting.markup : '', uncounted.markup].filter(Boolean).join(' · ') : '';
+  const start = hasTotals || localEntries.length ? shortRecordStart(bindings.history, range, rangeDay) : null;
+  const recordedSince = start && selected ? words.recordedSince.replace('{date}', start.toLocaleDateString(locale, {
+    month: 'short', day: 'numeric',
+  })) : '';
+  const price = usagePrice(total);
+  // The engine decides whether the publication behind these prices is stale (cost.publicationStale).
+  const staleLabel = price && cost?.publicationStale ? `<span data-role="te-usage-price-stale">${html(words.priceStale)}</span>` : '';
+  // A retained All total with a short date leaves too little room for the price warning.
+  const staleBelow = start && !selected && retained;
+  const foot = hasTotals ? [recordedSince, staleBelow ? staleLabel : '', elsewhere ? waiting.markup : '',
+    uncounted.markup].filter(Boolean).join(' · ') : '';
   const nothing = !selected && historyUnread(data, rows) ? words.noFigures : undefined;
   // Time buckets describe whole sources. Require the chart to cover the displayed
   // bindings in the same unit, and require exclusive attribution for an account.
@@ -446,21 +456,17 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
         data-height="${height}" title="${html(slot.name + ' · ' + (bar.tokens || (measuredRange && !slot.future) ? amount(bar) + ' ' + (cost ? words.tokens : words.output) : waiting.notice || uncounted.notice || nothing || words.empty))}"></div>
       <span>${html(slot.label)}</span>${labelled && bar.tokens ? `<small class="te-usage-amount">${amount(bar)}</small>` : ''}</div>`;
   }).join('');
-  const price = usagePrice(total);
   const unit = usageUnit === 'total' ? words.tokens : words.output;
   const allTotal = pagedAll ? words.allTotal.replace('{count}', String(rows.length)) : '';
   // The first line of the lower area states the page's answer; what qualifies it stands grey at the right edge.
   const own = selected && !hasTotals && localEntries.length === 1 ? localEntries[0]!.window : undefined;
-  const start = hasTotals || localEntries.length ? shortRecordStart(bindings.history, range, rangeDay) : null;
-  const rangeLabel = start && !selected ? words.since.replace('{date}', dayKey(start).slice(5)) : teRangeNames[locale][range];
+  const rangeLabel = start && !selected && hasTotals ? words.since.replace('{date}', dayKey(start).slice(5)) : teRangeNames[locale][range];
   const conclusion = rangeLabel + (hasTotals ? ' ' + amount(total) + ' ' + unit : own ?
     ' ' + usageNumber(own.tokens ?? 0).join('') + ' ' + (own.measure === 'output' ? words.output : words.tokens) : '');
   // Unreadable names and models past the wire's bound have no row.
   const someModelsMissing = !!own && own.models.some(entry => entry.model !== 'unknown') &&
     own.models.reduce((sum, entry) => sum + (entry.model === 'unknown' ? 0 : entry.tokens), 0) < (own.tokens ?? 0);
   const estimate = price ? price + ' ' + words.estimate : '';
-  // The engine decides whether the publication behind these prices is stale (cost.publicationStale); this page only says so.
-  const staleLabel = price && cost?.publicationStale ? `<span data-role="te-usage-price-stale">${html(words.priceStale)}</span>` : '';
   // D895 B2, as on Quota: the date leaves out the year and the hover text keeps it. It leads the grey part, so a long
   // line loses the peak legend or the price note, never the day of the figures.
   const asOf = (options: Intl.DateTimeFormatOptions) => html(words.asOf.replace('{date}', delivery.toLocaleDateString(locale, options)));
@@ -469,10 +475,8 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const peakLabel = hasPeak && hasTotals && chartScoped ? `<span class="te-usage-peak">${words.peak}</span>` : '';
   // Local counts are in no total: the line says so, and then claims no "All {n}".
   const uncountedLocal = hasTotals && localEntries.length ? `<span data-role="te-usage-local-excluded">${html(words.localExcluded)}</span>` : '';
-  const recordedSince = start && selected ? words.recordedSince.replace('{date}', start.toLocaleDateString(locale, {
-    month: 'short', day: 'numeric',
-  })) : '';
-  const qualifiers = [retainedLabel, recordedSince, uncountedLocal, uncountedLocal ? '' : allTotal, estimate, staleLabel, peakLabel];
+  const qualifiers = [retainedLabel, hasTotals ? '' : recordedSince, uncountedLocal, uncountedLocal ? '' : allTotal,
+    estimate, staleBelow ? '' : staleLabel, peakLabel];
   const notice = providerHistoryNotice(data, selected, locale);
   return {
     scopeLabel,
