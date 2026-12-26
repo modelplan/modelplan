@@ -92,8 +92,7 @@ async function select({ gh, sha, now }) {
   return { changed, missed, listed: new Map(runs.map((run) => [run.id, run.run_attempt])) };
 }
 
-// A candidate reservation may request this head after the selection listed the runs: by a new run, or by a rerun
-// of a listed one, which keeps its id and raises its attempt.
+// A reservation can dispatch this head after selection. A rerun of a listed train keeps its id and raises its attempt.
 async function requestedSince(gh, sha, listed) {
   const runs = trainRuns(await gh.all(runsApi() + "&head_sha=" + sha, "workflow_runs", 100));
   for (const run of runs) {

@@ -23,7 +23,7 @@ import { appendFileSync } from "node:fs";
 import { onlyPublisherJobFailed, retryTrainAcquisition, withoutPublisherJob } from "../merge-gates/hosted-retry.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { recentTrain } from "./cadence.mjs";
-import { judgeTrain, POLICY, matchesRequestedSha } from "./train.mjs";
+import { judgeTrain, latestPerSha, ownerGuiHint, POLICY } from "./train.mjs";
 import { FALLBACK_LEGS, fallbackName, NOT_ACQUIRED, unstarted } from "./fallback.mjs";
 
 import { MAX_ATTEMPTS } from "./shared-mac.mjs";
@@ -58,21 +58,17 @@ export function requeuePlan({ runs, jobs, notes = new Map(), policy = POLICY }) 
   return { run: newest.id, attempt: newest.run_attempt, sha: newest.head_sha, jobs: bad.map((j) => j.name) };
 }
 
-// An explicitly reserved release candidate may be older than the newest train. The normal
-// automatic retry rules remain separate. Claim the next pending slot behind an active
-// train, but never replace an existing waiting run.
+// A rerun inherits its inputs. Only a new dispatch at main's head can guarantee owner_gui.
+const candidateRun = (runs, sha, policy) => latestPerSha(runs, policy).get(sha);
+const outsideMain = (sha) => ({ run: null, why: "A new owner train requires the current main head. " + ownerGuiHint(sha) });
+
 export function reservationPlan({ runs, sha, verdict, head, policy = POLICY }) {
-  const train = trainRuns(runs, policy);
   if (!/^[0-9a-f]{40}$/.test(sha ?? "")) return { run: null, why: "a full candidate SHA is required" };
-  const candidate = train.find((r) => matchesRequestedSha(r) && r.head_sha === sha);
-  if (!candidate) return { run: null, dispatch: true, sha };
-  if (candidate.status !== "completed") return { run: null, why: "candidate train is already active" };
-  // #3053: a release candidate owes the owner evidence that a hosted Mac cannot give, so a pass that owes any may run again.
+  const candidate = candidateRun(runs, sha, policy);
+  if (candidate && candidate.status !== "completed") return { run: null, why: "candidate train is already active" };
   if (verdict?.state === "pass" && !verdict.deferred?.length) return { run: null, why: "candidate already has full proof" };
-  // #3250: only a train with owner_gui brings that evidence, and a rerun keeps the inputs of its run. So main's head gets
-  // a train of its own; an older candidate can only be rerun.
-  if (sha === head) return { run: null, dispatch: true, sha };
-  return { run: candidate.id, attempt: candidate.run_attempt, sha };
+  if (sha !== head) return outsideMain(sha);
+  return { run: null, dispatch: true, sha };
 }
 
 export async function reserveCandidate({ gh, sha, dryRun = false, say = () => {}, now = Date.now() }) {
@@ -88,7 +84,7 @@ export async function reserveCandidate({ gh, sha, dryRun = false, say = () => {}
     return [...runs.values()];
   };
   const runs = await read();
-  const candidate = trainRuns(runs).find((r) => matchesRequestedSha(r) && r.head_sha === sha);
+  const candidate = candidateRun(runs, sha);
   let verdict;
   if (candidate?.status === "completed") {
     const page = await gh.pages("/actions/runs/" + candidate.id + "/jobs?filter=all", "jobs", 1000);
@@ -100,23 +96,16 @@ export async function reserveCandidate({ gh, sha, dryRun = false, say = () => {}
   const head = (await gh.get("/git/ref/heads/main"))?.object?.sha;
   const plan = reservationPlan({ runs, sha, verdict, head });
   say({ reservation: plan });
-  if (!plan.run && !plan.dispatch) return plan;
-  if (plan.dispatch && head !== sha) return { run: null, why: "candidate without an original train must be current main" };
-  if (dryRun) return plan;
-  const fresh = reservationPlan({ runs: await read(), sha, verdict, head });
-  if (fresh.run !== plan.run || fresh.attempt !== plan.attempt || fresh.dispatch !== plan.dispatch) return { run: null, why: "train window changed" };
+  if (!plan.dispatch || dryRun) return plan;
+  const fresh = candidateRun(await read(), sha);
+  if (fresh?.id !== candidate?.id || fresh?.run_attempt !== candidate?.run_attempt || (fresh && fresh.status !== "completed"))
+    return { run: null, why: "train window changed" };
   // #2804: a reservation asks for a full train, so cadence's admission rule holds it too.
   const last = await recentTrain(gh, now);
   if (last) return { run: null, why: "train " + last.id + " was requested within the last three hours" };
-  if (plan.dispatch) {
-    if ((await gh.get("/git/ref/heads/main"))?.object?.sha !== sha) return { run: null, why: "candidate without an original train must be current main" };
-    // The dispatch API takes input values as strings.
-    await gh.post(WORKFLOW_API + "/dispatches", { ref: "main", inputs: { expected_sha: sha, owner_gui: "true" } }, { retry: false });
-    return plan;
-  }
-  // Rerun all jobs from the original main event at its exact SHA. A fresh plan on
-  // a later attempt selects full coverage; rerunning only failed jobs can carry scope.
-  await gh.post("/actions/runs/" + plan.run + "/rerun", {});
+  if ((await gh.get("/git/ref/heads/main"))?.object?.sha !== sha) return outsideMain(sha);
+  // The dispatch API takes input values as strings.
+  await gh.post(WORKFLOW_API + "/dispatches", { ref: "main", inputs: { expected_sha: sha, owner_gui: "true" } }, { retry: false });
   return plan;
 }
 
@@ -151,7 +140,7 @@ export async function runTrainRequeue({ gh, env, dryRun = false, say = () => {} 
   if (env.TRAIN_CANDIDATE_SHA) {
     if (env.GITHUB_EVENT_NAME !== "workflow_dispatch" || env.GITHUB_REF !== "refs/heads/main" || env.GITHUB_ACTOR_ID !== "11829005" || env.GITHUB_ACTOR !== "guanbear" || env.GITHUB_TRIGGERING_ACTOR !== "guanbear") throw new Error("candidate reservation is owner-only on main");
     const result = await reserveCandidate({ gh, sha: env.TRAIN_CANDIDATE_SHA, dryRun, say });
-    if (!result.run && !result.dispatch && result.why !== "candidate train is already active" && result.why !== "candidate already has full proof") throw new Error(result.why);
+    if (!result.dispatch && result.why !== "candidate train is already active" && result.why !== "candidate already has full proof") throw new Error(result.why);
     return result;
   }
   if (!dryRun && (env.GITHUB_REPOSITORY !== "modelplan/modelplan" || env.GITHUB_REF !== "refs/heads/main"

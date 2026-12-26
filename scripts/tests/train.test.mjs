@@ -1333,11 +1333,11 @@ test("#2282: a successful run without train proof (MAIN_TRAIN off, every job ski
     const writes = [];
     const gh = {
       pages: async (path) => ({ complete: true, items: path.includes("/jobs?") ? evidence : path.includes("head_sha=") ? [candidate] : [] }),
-      get: async () => [],
-      post: async (path) => writes.push(path),
+      get: async () => ({ object: { sha: A } }),
+      post: async (path, body) => writes.push([path, body]),
     };
-    assert.equal((await reserveCandidate({ gh, sha: A })).run, reserved ? candidate.id : null);
-    assert.deepEqual(writes, reserved ? [`/actions/runs/${candidate.id}/rerun`] : []);
+    assert.equal(!!(await reserveCandidate({ gh, sha: A })).dispatch, reserved);
+    assert.deepEqual(writes, reserved ? [["/actions/workflows/train.yml/dispatches", { ref: "main", inputs: { expected_sha: A, owner_gui: "true" } }]] : []);
   }
 });
 
@@ -1373,15 +1373,17 @@ test("#2283: a missing pinned Xcode on app-smoke is not a product test failure; 
   }
 });
 
-test("issue 2207: candidate reservation selects exact older SHA in the next free pending train window", async () => {
+test("issue 2207: candidate reservation selects the exact head in the next free pending train window", async () => {
   const { reservationPlan } = await import("../train/requeue.mjs");
   const candidate = run(A, { conclusion: "cancelled" });
   const newer = run(B);
-  assert.equal(reservationPlan({ runs: [newer, candidate], sha: A }).run, candidate.id);
-  assert.equal(reservationPlan({ runs: [{ ...newer, status: "queued" }, candidate], sha: A }).run, candidate.id);
-  assert.equal(reservationPlan({ runs: [{ ...newer, status: "in_progress" }, candidate], sha: A }).run, candidate.id);
-  assert.equal(reservationPlan({ runs: [newer, candidate], sha: C }).run, null);
-  assert.equal(reservationPlan({ runs: [newer, candidate], sha: B, verdict: { state: "pass" } }).run, null);
+  for (const status of ["completed", "queued", "in_progress"]) {
+    const runs = [{ ...newer, status }, candidate];
+    assert.match(reservationPlan({ runs, sha: A, head: B }).why, /owner_gui=true/);
+    assert.equal(reservationPlan({ runs, sha: A, head: A }).dispatch, true);
+  }
+  assert.match(reservationPlan({ runs: [newer, candidate], sha: C, head: B }).why, /current main/);
+  assert.equal(reservationPlan({ runs: [newer, candidate], sha: B, head: B, verdict: { state: "pass" } }).why, "candidate already has full proof");
 });
 
 test("issue 2207: failed test output records only bounded test identifiers", async () => {
@@ -1413,7 +1415,7 @@ test("issue 2207: Node reporter failures produce bounded evidence through the an
   assert.deepEqual(testIds(annotations, "claude-code-macos"), [...ids].sort());
 });
 
-test("issue 2207: reservation rereads active trains immediately before rerunning the exact candidate", async () => {
+test("issue 2207: reservation rereads active trains immediately before dispatching the exact candidate", async () => {
   const { reserveCandidate } = await import("../train/requeue.mjs");
   const candidate = run(A, { conclusion: "cancelled" });
   for (const race of [false, true]) {
@@ -1424,16 +1426,17 @@ test("issue 2207: reservation rereads active trains immediately before rerunning
         if (path.includes("head_sha=")) { reads++; return { complete: true, items: [candidate] }; }
         return { complete: true, items: race && reads === 2 && path.endsWith("status=queued") ? [run(B, { status: "queued" })] : [] };
       },
-      get: async () => ({ object: { sha: B } }), // main moved on: an older candidate is rerun (#3250)
-      post: async (path) => writes.push(path),
+      get: async () => ({ object: { sha: A } }),
+      post: async (path, body) => writes.push([path, body]),
     };
     const plan = await reserveCandidate({ gh, sha: A });
-    assert.equal(plan.run, candidate.id);
-    assert.deepEqual(writes, [`/actions/runs/${candidate.id}/rerun`]);
+    assert.equal(reads, 2);
+    assert.equal(plan.dispatch, true);
+    assert.deepEqual(writes, [["/actions/workflows/train.yml/dispatches", { ref: "main", inputs: { expected_sha: A, owner_gui: "true" } }]]);
   }
 });
 
-test("candidate reservation reruns a verified scoped success for full proof at its exact SHA", async () => {
+test("candidate reservation replaces a verified scoped success for full proof at its exact SHA", async () => {
   const { reserveCandidate } = await import("../train/requeue.mjs");
   const candidate = run(A);
   const newer = run(B, { status: "in_progress" });
@@ -1455,12 +1458,12 @@ test("candidate reservation reruns a verified scoped success for full proof at i
         complete: true,
         items: path.includes("/jobs?") ? evidence : path.includes("head_sha=") ? [current] : [newer],
       }),
-      get: async () => ({ object: { sha: B } }),
-      post: async (path) => writes.push(path),
+      get: async () => ({ object: { sha: A } }),
+      post: async (path, body) => writes.push([path, body]),
     };
     const reservation = await reserveCandidate({ gh, sha: A });
-    assert.equal(reservation.run, reservable ? candidate.id : null);
-    assert.deepEqual(writes, reservable ? [`/actions/runs/${candidate.id}/rerun`] : []);
+    assert.equal(!!reservation.dispatch, reservable);
+    assert.deepEqual(writes, reservable ? [["/actions/workflows/train.yml/dispatches", { ref: "main", inputs: { expected_sha: A, owner_gui: "true" } }]] : []);
   }
   await assert.rejects(reserveCandidate({
     gh: { pages: async (path) => path.includes("/jobs?") ? { complete: false, items: scopedJobs } : { complete: true, items: [candidate] } },
