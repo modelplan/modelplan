@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { linkCompiledStudy } from '../compiled-study-link.mjs';
+import { teEdgeFixture } from '../te-edge-fixture.mjs';
 
 linkCompiledStudy();
 const { comparisonPoints } = await import('../../../cockpit/.tmp/compiled/src/skins/te/models.js');
@@ -13,6 +15,30 @@ function fixture(used, unused) {
     current: null, base: null, unused: i >= used,
   }));
 }
+
+test('#3581 the 2525 capture can identify the folded High point for both outside tiers', async () => {
+  const { modelMap } = await import('../../../cockpit/.tmp/compiled/src/skins/te/models.js');
+  const { entryLower } = await import('../../../cockpit/.tmp/compiled/src/skins/te/models-entry.js');
+  globalThis.document = { createElement: () => ({ getContext: () => null }) };
+  const harness = readFileSync(new URL('../../../native/tools/ci/design-capture-pilot/DesignCapture2487.swift', import.meta.url), 'utf8');
+  const script = harness.split('private static let reviewScenes = """')[1].split('"""')[0];
+  const reviewScene = Function(script + '\nreturn reviewScene')();
+  for (const tier of ['extreme', 'none']) {
+    const { details } = reviewScene(teEdgeFixture, tier, '2026-12-24T12:00:00Z', 'zai', { en: 'ZCode', zh: 'ZCode' });
+    const keys = details.publishedModels.map(model => {
+      const session = details.recentSessions.find(row => row.model === model.id);
+      const current = session?.effort ?? null;
+      return { model, current, base: current, unused: !session };
+    });
+    const selected = keys[0];
+    assert.equal(selected.current, tier);
+    const chart = modelMap(keys, selected, null, false, 'en').html;
+    const lower = entryLower(keys, selected, false, {}, 'en');
+    assert.match(lower, /data-role="te-base">vs Model 1 /);
+    assert.doesNotMatch(chart, /data-role="te-preview-point"/);
+    assert.match(chart, /data-role="te-lit-model" data-model-id="comparison-0" data-cost="3" role="img"/);
+  }
+});
 
 test('nine used and six unused: nine used positions, no rings, nine in header', () => {
   const models = fixture(9, 6);

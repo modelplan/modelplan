@@ -76,6 +76,8 @@ function tierOrder(effort: string) {
 }
 
 function modelPoints(key: ModelKey): Point[] {
+  // An outside tier can extend a charted ladder, but cannot supply its entry point.
+  if (!pointEffort(key)) return [];
   return key.model.efforts.filter(plottable(key.base)).map(effort => {
     const speed = effort.time !== null && effort.time > 0 ? 1 / effort.time : null;
     return { effort: effort.effort, label: effort.label, ability: effort.ability, cost: effort.cost, speed, provisional: effort.provisional };
@@ -556,8 +558,11 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     // Only another model's point can be chosen; the lit one and the levels of one model are read, not pressed.
     const role = (isLit || key === chosen && !levels) && !used ? 'te-selected-model-ring' : isLit ? 'te-lit-model' : 'te-level-point';
     const press = level ? levelPress(point.effort, detail) : '';
-    const interaction = press ? `data-role="${role}" ${press}` : keyed(key) || level ? `data-role="${role}" role="img" aria-label="${html(detail)}"` :
-      `data-role="te-model-point" data-model-id="${html(key.model.id)}" data-act="chart-model:${models.indexOf(key)}" data-cost="${point.cost}" tabindex="${marker === firstTarget ? 0 : -1}" role="button" aria-label="${html(detail)}"`;
+    // The lit point identifies the same model and cost as a selectable point, without an action.
+    const identity = `data-model-id="${html(key.model.id)}" data-cost="${point.cost}"`;
+    const interaction = press ? `data-role="${role}" ${press}` : keyed(key) || level ?
+      `data-role="${role}" ${isLit ? identity : ''} role="img" aria-label="${html(detail)}"` :
+      `data-role="te-model-point" ${identity} data-act="chart-model:${models.indexOf(key)}" tabindex="${marker === firstTarget ? 0 : -1}" role="button" aria-label="${html(detail)}"`;
     return `<g class="${isLit ? 'lit' : 'secondary'}${answered(marker) ? ' answer' : ''}" ${interaction}><g><title>${html(detail)}</title><circle class="${used ? 'used-model' : key.useUnknown ? 'unknown-model' : 'unused-model'}${isLit ? ' lit-model' : ''}" cx="${number(x)}" cy="${number(y)}" r="${isLit ? used ? '4.5' : '4.6' : '2.5'}"${isLit && used ? ' data-role="te-selected-used-point"' : ''}/></g>${name}</g>`;
   }).join('');
   const cross = crossPoint ? `<g data-role="te-selected-cross">${crossLines.map(line => path([...line], 'class="axis"')).join('')}</g>` : '';

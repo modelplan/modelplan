@@ -750,6 +750,74 @@ test('the Deck and Models choose the running model again when opened, and keep a
   await selected(3, 'after a barrier');
 });
 
+for (const [locale, message] of [['en', 'No chart data for these tiers'], ['zh-CN', '这些档位没有图表数据']]) {
+  test(`#3581 a model used only at None has no chart, legend, hint or 3D view (${locale})`, async ({ page }) => {
+    const { data } = fixture('normal');
+    const { publication, recentSessions } = data.details;
+    const model = publication.models[0];
+    model.recommended = '';
+    model.efforts = [{ effort: 'none', label: 'None', ability: 20, cost: 0.5, time: 15, star: false }];
+    publication.models = [model];
+    data.details.publishedModels = [model];
+    data.details.recentSessions = [{ ...recentSessions[0], model: model.id, effort: 'none' }];
+    await open(page, { native: false, data: withEffortComparisons(data), load: { appearance: { ...appearance, locale } } });
+    const models = page.locator('[data-act=page3]');
+    const chart = page.locator('[data-role=te-effort-map]');
+    await models.click();
+    await expect(chart).toHaveText(message);
+    await expect(page.locator('.te-map-header')).toBeEmpty();
+    await expect(page.locator('.te-compare-head small')).toHaveCount(0);
+    await models.click();
+    await expect(chart).toHaveText(message);
+    await expect(chart).toHaveAttribute('data-view', 'ladder');
+  });
+}
+
+for (const basis of [
+  { effort: 'extreme', label: 'Extreme', ability: 65, cost: 6, time: 15 },
+  { effort: 'none', label: 'None', ability: 20, cost: 0.5, time: 15 },
+]) {
+  const tier = basis.effort;
+  test(`#3581 the 2525 entry identifies the lit model and its High cost before previewing from ${tier}`, async ({ page }) => {
+    const data = teEdgeFixture('models-five');
+    const ladder = fixture('normal').data.details.publication.models[0];
+    for (const level of ladder.efforts) level.time = 60;
+    ladder.efforts.push({ ...basis, star: false });
+    const { publication, publishedModels, recentSessions } = data.details;
+    for (const model of [publication.models[0], publishedModels[0]]) {
+      model.recommended = ladder.recommended;
+      model.efforts = ladder.efforts;
+    }
+    recentSessions[0].effort = tier;
+    const { do: deck } = await open(page, { native: true, data: withEffortComparisons(data) });
+    await deck.press('key-page-models');
+    await deck.release();
+    await deck.press('key-model-1');
+    await deck.release();
+    await expect(page.locator('[data-role=te-base]')).toContainText('Model 1');
+    await expect(page.locator('[data-role=te-preview-point]')).toHaveCount(0);
+    const lit = page.locator('[data-model-id=comparison-0]').first();
+    await expect(lit).toHaveAttribute('data-cost', '3');
+    await expect(lit).toHaveAttribute('data-role', 'te-lit-model');
+    await expect(lit).not.toHaveAttribute('data-act');
+    await deck.tier(TIERS.indexOf('M'));
+    await deck.tier(TIERS.indexOf('H'));
+    const chart = page.locator('[data-role=te-effort-map]');
+    await expect(chart.locator('g.focus circle.preview')).toBeVisible();
+    const speed = page.locator('[data-role=comparison-now]').last();
+    await expect(speed).toHaveText(tier === 'extreme' ? 'Now EXTR' : 'Now NONE');
+    await expect(speed).toHaveAttribute('data-now-left', '126');
+    if (tier === 'extreme') {
+      await deck.press('key-page-models');
+      await deck.release();
+      await expect(chart).toHaveAttribute('data-view', 'wireframe');
+      await expect(chart.locator('g.focus .te-pole')).toHaveCount(1);
+      await expect(chart.locator('.te-rocket.of-focus')).toHaveCount(1);
+      await expect(chart.locator('g.focus .model-name')).toContainText('EXTR');
+    }
+  });
+}
+
 async function previewHigh(page, basis, load) {
   const { data } = fixture('normal');
   for (const model of data.details.publication.models) {
