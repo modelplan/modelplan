@@ -85,6 +85,12 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture2400LocalCounts() async throws { try await edgeCaptures("local-counts") }
     func testHostedDesignCapture2400MixedCounts() async throws { try await edgeCaptures("mixed-counts") }
 
+    #if MODELPLAN_HELD_PREVIEW
+    func testHostedDesignCaptureHeldPreview() async throws { try await edgeCaptures("held-preview") }
+    #endif
+    func testHostedDesignCapture3593() async throws { try await edgeCaptures("kiro-format") }
+    func testHostedDesignCapture3028() async throws { try await edgeCaptures("mcp") }
+    func testHostedDesignCapture3313() async throws { try await edgeCaptures("cause-words") }
     func testHostedDesignCaptureModels2525() async throws { try await edgeCaptures("models-nine") }
 
     private func edgeCaptures(_ area: String) async throws {
@@ -98,7 +104,22 @@ extension G1SettingsJourneys {
             app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             for locale in area == "deck-light" ? ["en-US"] : ["en-US", "zh-CN"] {
                 let suffix = "\(finish)-\(locale)"
-                if area == "settings" {
+                if area == "kiro-format" {
+                    try await SettingsWindowCaptureTests(selector: NSSelectorFromString("testCaptureSettingsWindowWhenRequested")).drawKiroSettings(into: capture.output, dark: dark, locale: locale)
+                    for variant in ["kiro-format-update", "kiro-format-no-updater"] {
+                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
+                    }
+                } else if area == "cause-words" {
+                    try await DesignCapture3051(selector: NSSelectorFromString("testHostedDesignCapture3051WidgetStates")).drawCauseCards(into: capture.output, dark: dark, locale: locale)
+                    for variant in ["unread-retired", "unread-retired-kept", "unread-keychain", "unread-network", "saved-key"] {
+                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
+                    }
+                } else if area == "mcp" {
+                    for variant in ["all-fresh-3", "all-fresh-1000", "all-kept-3", "all-kept-1000",
+                                    "single-3", "single-0", "single-1000", "single-percentage", "single-window-kept"] {
+                        images += try await edgeDeck(capture, area: "mcp-" + variant, suffix: suffix, locale: locale, dark: dark)
+                    }
+                } else if area == "settings" {
                     images += try await edgeSettings(capture, suffix: suffix, locale: locale, dark: dark)
                 } else {
                     images += try await edgeDeck(capture, area: area, suffix: suffix, locale: locale, dark: dark)
@@ -190,13 +211,204 @@ extension G1SettingsJourneys {
         return data
     }
 
+    /// Extend the compared ladder, retaining the five ordinary detents and the recommended Medium.
+    private func tierFixture(clock: String, below: Bool) throws -> WireCockpitData {
+        let bytes = try edgeOutput(["models-five", clock])
+        var data = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        var details = try XCTUnwrap(data["details"] as? [String: Any])
+        let tier = below ? "none" : "extreme"
+        let ability: Double = below ? 4 : 20
+        let cost: Double = below ? 0.4 : 3
+        let time: Double = below ? 18 : 75
+        func extend(_ models: inout [[String: Any]]) throws {
+            var levels = try XCTUnwrap(models[0]["efforts"] as? [[String: Any]])
+            levels.insert(["effort": tier, "label": tier.capitalized, "ability": ability, "cost": cost,
+                           "time": time, "star": false], at: below ? 0 : levels.count)
+            models[0]["efforts"] = levels
+        }
+        var models = try XCTUnwrap(details["publishedModels"] as? [[String: Any]])
+        try extend(&models)
+        details["publishedModels"] = models
+        var publication = try XCTUnwrap(details["publication"] as? [String: Any])
+        var published = try XCTUnwrap(publication["models"] as? [[String: Any]])
+        try extend(&published)
+        publication["models"] = published
+        details["publication"] = publication
+        var comparisons = try XCTUnwrap(details["effortComparisons"] as? [String: Any])
+        for range in ["today", "recent7d", "recent30d"] {
+            var scopes = try XCTUnwrap(comparisons[range] as? [[String: Any]])
+            for index in scopes.indices {
+                var entries = try XCTUnwrap(scopes[index]["models"] as? [[String: Any]])
+                for position in entries.indices where entries[position]["model"] as? String == "comparison-0" {
+                    var current = try XCTUnwrap(entries[position]["current"] as? [String: Any])
+                    current["effort"] = tier
+                    entries[position]["current"] = current
+                }
+                scopes[index]["models"] = entries
+            }
+            comparisons[range] = scopes
+        }
+        var ladders = try XCTUnwrap(comparisons["ladders"] as? [[String: Any]])
+        var ladder = ladders[0]
+        ladder["current"] = tier
+        var efforts = try XCTUnwrap(ladder["efforts"] as? [String])
+        efforts.insert(tier, at: below ? 0 : efforts.count)
+        ladder["efforts"] = efforts
+        var targets = try XCTUnwrap(ladder["targets"] as? [[String: Any]])
+        targets.insert(["effort": tier, "abilityTarget": ability, "costTarget": cost, "timeTarget": time],
+                       at: below ? 0 : targets.count)
+        for index in targets.indices {
+            let a = try XCTUnwrap(targets[index]["abilityTarget"] as? Double)
+            let c = try XCTUnwrap(targets[index]["costTarget"] as? Double)
+            let t = try XCTUnwrap(targets[index]["timeTarget"] as? Double)
+            targets[index]["abilityBaseline"] = ability
+            targets[index]["abilityDelta"] = a - ability
+            targets[index]["abilityRelative"] = (a - ability) / ability
+            targets[index]["abilityRatio"] = a / ability
+            targets[index]["abilityPercent"] = Int(((a - ability) / ability * 100).rounded())
+            targets[index]["costCurrent"] = cost
+            targets[index]["costRatio"] = c / cost
+            targets[index]["timeCurrent"] = time
+            targets[index]["speedRatio"] = time / t
+        }
+        ladder["targets"] = targets
+        ladders[0] = ladder
+        comparisons["ladders"] = ladders
+        details["effortComparisons"] = comparisons
+        var sessions = try XCTUnwrap(details["recentSessions"] as? [[String: Any]])
+        sessions[0]["effort"] = tier
+        details["recentSessions"] = sessions
+        data["details"] = details
+        return try WireDecoder.decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: data))
+    }
+
+    // Keep the wire fixture in the harness. Older decoders ignore the optional call count.
+    private func quotaFixture(_ area: String, clock: String) throws -> WireCockpitData {
+        let bytes = try edgeOutput(["deck", clock])
+        var data = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        var projection = try XCTUnwrap(data["projection"] as? [String: Any])
+        let codes = ["kiro-format-update": "schema_changed", "kiro-format-no-updater": "schema_changed",
+                     "unread-retired": "unsupported_client", "unread-retired-kept": "unsupported_client",
+                     "unread-keychain": "keychain_denied", "unread-network": "network", "saved-key": "saved_key_refused"]
+        var rows: [[String: Any]]
+        if let code = codes[area] {
+            let kept = code == "schema_changed" || area.hasSuffix("-kept") || code == "network"
+            let snapshot = try DesignCapture3051(selector: NSSelectorFromString("testHostedDesignCapture3051WidgetStates")).failureRows(code, kept: kept)
+            let encoded = try JSONEncoder().encode(snapshot.projection.rows)
+            rows = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [[String: Any]])
+            if !kept {
+                // A previously known subscription with no surviving reading still owns a key on the Deck.
+                let display: [String: Any] = ["state": "failed", "available": false, "payAsYouGo": false,
+                    "readingUsable": false, "order": "110000000000000000.00", "cells": [[String: String](), [:]], "windows": []]
+                let account: [String: Any] = [
+                    "kind": "subscription", "route": "unknown", "subscriptionRef": NSNull(), "accountLocator": NSNull(),
+                    "plan": ["id": "unknown"], "beta": false, "valueState": "none", "windows": [],
+                    "observedAt": NSNull(), "freshUntil": NSNull(), "credits": NSNull(),
+                    "lastFailure": ["code": code, "at": clock],
+                    "quotaDisplay": [display]
+                ]
+                rows[0]["accounts"] = [account]
+            }
+        } else {
+            let source = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
+            var row = source
+            let tool = ReaderKeyProvider.zai.rawValue
+            row["id"] = tool
+            row["vendorKey"] = tool
+            let title = SettingsScopeConsentView.toolName(tool)
+            row["name"] = ["en": title.english, "zh": title.chinese]
+            row["nextStep"] = NSNull()
+            row["stateAfterExpiry"] = NSNull()
+            row.removeValue(forKey: "refreshNotBefore")
+            let base = try XCTUnwrap((row["accounts"] as? [[String: Any]])?.first)
+            var account = base
+            for key in ["activity", "today", "credits", "widgetRefill", "resetCards", "quotaDisplay", "refreshNotBefore"] {
+                account.removeValue(forKey: key)
+            }
+            let formatter = ISO8601DateFormatter()
+            let now = try XCTUnwrap(formatter.date(from: clock))
+            func stamp(_ seconds: TimeInterval) -> String { formatter.string(from: now.addingTimeInterval(seconds)) }
+            let kept = area.contains("all-kept")
+            let oldWindow = area.hasSuffix("window-kept")
+            let count = oldWindow ? 3 : Int(area.components(separatedBy: "-").last ?? "")
+            let observed = stamp(kept ? -1200 : -60)
+            account["observedAt"] = observed
+            account["freshUntil"] = stamp(kept ? -10 : 1800)
+            account["valueState"] = kept ? "retained" : "current"
+            account.removeValue(forKey: "lastFailure")
+            if kept { account["lastFailure"] = ["code": "network", "at": stamp(-5)] }
+            if kept {
+                row["state"] = "failed"
+                row["reason"] = ["code": "network", "text": ["en": "Can't reach the service", "zh": "连不上服务"]]
+            }
+            var windows = Array(try XCTUnwrap(base["windows"] as? [[String: Any]]).prefix(2))
+            for index in windows.indices {
+                windows[index]["remainingPercent"] = oldWindow && index == 0 ? 20 : 75
+                windows[index]["current"] = !kept
+                windows[index]["observedAt"] = observed
+                windows[index]["validUntil"] = stamp(3600)
+                windows[index].removeValue(forKey: "expiresAt")
+            }
+            var mcp = windows[1]
+            mcp["id"] = "mcp-month"
+            mcp["role"] = "monthly"
+            mcp["limitKey"] = "mcp"
+            mcp["durationSeconds"] = 2_592_000
+            mcp["label"] = ["en": "MCP", "zh": "MCP"]
+            mcp["remainingPercent"] = count == 0 ? 0 : 30
+            mcp["resetsAt"] = stamp(12 * 86400)
+            mcp["current"] = !kept && !oldWindow
+            if oldWindow { mcp["observedAt"] = stamp(-720) }
+            if let count { mcp["mcpRemaining"] = count }
+            windows.append(mcp)
+            account["windows"] = windows
+            let windowStates = windows.map { window in
+                ["id": window["id"] as? String ?? "", "state": window["current"] as? Bool == true ? "normal" : "stale"]
+            }
+            let limiting = oldWindow ? "five" : "mcp-month"
+            let display: [String: Any] = ["state": kept ? "stale" : "normal", "available": true, "payAsYouGo": false,
+                "readingUsable": true, "order": "000000000000000030.00", "tightestWindowId": limiting,
+                "limitingWindowId": limiting, "cells": [["windowId": "five"], ["windowId": "week"]], "windows": windowStates]
+            account["quotaDisplay"] = [display]
+            row["accounts"] = [account]
+            rows = [row]
+        }
+        projection["rows"] = rows
+        projection["forecasts"] = []
+        projection["resetEvents"] = []
+        projection["unread"] = ["records": []]
+        data["projection"] = projection
+        data.removeValue(forKey: "details")
+        data.removeValue(forKey: "history")
+        var subscriptions: [[String: Any]] = []
+        for row in rows {
+            for account in try XCTUnwrap(row["accounts"] as? [[String: Any]]) {
+                if let ref = account["subscriptionRef"] as? String {
+                    let tool = try XCTUnwrap(row["id"] as? String)
+                    let member: [String: Any] = ["tool": tool, "account": account]
+                    subscriptions.append(["subscriptionRef": ref, "accounts": [member]])
+                }
+            }
+        }
+        data["subscriptions"] = subscriptions
+        let result = try WireDecoder.decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: data))
+        XCTAssertEqual(result.projection.invalidRowCount, 0)
+        XCTAssertEqual(result.projection.rows.count, 1)
+        if area.hasPrefix("mcp-") {
+            XCTAssertEqual(result.projection.rows.first?.accounts.first?.windows.count, 3)
+        }
+        return result
+    }
+
     private func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
         let clock = ISO8601DateFormatter().string(from: Date())
-        let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread",
+        let first = ["held-preview": "deck", "where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread",
                      "quota-glance": "local-counts", "mixed-counts": "local-counts-mixed", "glance-material": "deck", "deck-light": "deck"][area] ?? area
-        var fixture = try edgeData(first, clock: clock)
+        let quota = area.hasPrefix("kiro-") || area.hasPrefix("mcp-") || area.hasPrefix("unread-") || area == "saved-key"
+        var fixture = try (quota ? quotaFixture(area, clock: clock) : edgeData(first, clock: clock))
         let rows = try WireRowsSnapshot(sequence: 1, projection: fixture.projection)
-        let app = try await entry(locale: locale, captureSkin: dark ? .teBlack : .teSilver, captureRows: rows)
+        let updater = area == "kiro-format-update" ? EdgeCaptureUpdater() : nil
+        let app = try await entry(locale: locale, updateService: updater, captureSkin: dark ? .teBlack : .teSilver, captureRows: rows)
         let root = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
         let manifest = try Data(contentsOf: root.appendingPathComponent("bundle-manifest.json"))
         let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
@@ -204,7 +416,8 @@ extension G1SettingsJourneys {
         owner.verifiedBundle = bundle
         owner.systemIsDark = { dark }
         owner.appearance = .init(theme: dark ? .night : .day, locale: locale == "en-US" ? .en : .zhCN,
-                                 profile: .full, reduceMotion: true, size: .percent100, skin: dark ? .teBlack : .teSilver)
+                                 profile: .full, reduceMotion: true, size: .percent100, skin: dark ? .teBlack : .teSilver,
+                                 teCanUpdate: app.updateService != nil)
         owner.hasSubscriptions = { true }
         /// Where the menu-bar icon stands, and with it the opening place under it (`deck-light` alone).
         var icon: CGRect?
@@ -271,6 +484,51 @@ extension G1SettingsJourneys {
         func waitCounts(_ state: String) async throws { try await edgeWaitCounts(state, in: web) }
         var images: [[String: Any]] = []
         switch area {
+        #if MODELPLAN_HELD_PREVIEW
+        case "held-preview":
+            try await DesignCaptureWidget(selector: NSSelectorFromString("testHostedDesignCapture2088WidgetFace")).heldPreview(suffix: suffix, dark: dark, locale: locale, out: capture.output) { dock in
+                owner.deckTape = { date in dock.setTETapePreview(date) }
+                _ = try await web.evaluateJavaScript("document.querySelector('.te-tape-now')?.click()")
+                defer { owner.deckTape = nil }
+                let tape = "document.querySelector('[data-role=quota-tape]')"
+                try await waitDOM("!!\(tape)")
+                window.makeFirstResponder(web)
+                _ = try await web.evaluateJavaScript("\(tape).focus()")
+                for type in [NSEvent.EventType.keyDown, .keyUp] {
+                    let event = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: .shift,
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                        characters: "\u{f703}", charactersIgnoringModifiers: "\u{f703}", isARepeat: false, keyCode: 124))
+                    if type == .keyDown { web.keyDown(with: event) } else { web.keyUp(with: event) }
+                }
+                try await waitDOM("!document.querySelector('[data-role=tape-handle]').hidden")
+                try await g1Wait("the held time reaches the widget") { dock.dockView.teTapeTimeForChecks != nil }
+                return try await captureSingleWindow(window, scale: 2)
+            }
+        #endif
+        case "kiro-format-update", "kiro-format-no-updater", "unread-retired", "unread-retired-kept",
+             "unread-keychain", "unread-network":
+            try await press("key-sub-1")
+            try await waitDOM("!!document.querySelector('[data-role=te-screen] h2') && !!document.querySelector('[data-primary]')")
+            images.append(try await image("deck-" + area))
+            if area == "kiro-format-update" {
+                try await captureManager(app, bundle: bundle, capture: capture, suffix: suffix, locale: locale, dark: dark)
+            }
+        case "saved-key":
+            try await edgeWithGlance(owner: owner, coordinator: coordinator, dark: dark) { glance, panel, web in
+                try await g1Wait("Glance shows the refused key") {
+                    (try? await web.evaluateJavaScript("document.querySelector('[data-role=glance-row-open]')?.textContent.includes('?')")) as? Bool == true
+                }
+                try await edgeGlanceSettled(glance, web)
+                _ = try await capture.capture(panel, scenario: "glance-saved-key-" + suffix, locale: locale, scale: 1)
+            }
+        case let name where name.hasPrefix("mcp-"):
+            if name.hasPrefix("mcp-single") {
+                try await press("key-sub-1")
+                try await waitDOM("[...document.querySelectorAll('.te-window-label')].some(el => el.textContent.includes('MCP'))")
+            } else {
+                try await waitDOM("!!document.querySelector('[data-role=te-screen] [data-role=quota-value]')")
+            }
+            images.append(try await image("deck-" + name))
         case "where":
             try await press("key-page-where")
             try await waitDOM("document.querySelector('[data-role=te-where-sessions]')?.textContent.includes('Session 1')")
@@ -424,9 +682,11 @@ extension G1SettingsJourneys {
             fixture = try edgeData("models-close", clock: clock)
             coordinator.refresh()
             try await waitDOM("\(usedCount) === 5 && \(ringCount) === 3")
-            try await js("\(used).dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))")
+            let peer = "document.querySelector('[data-role=te-model-point][data-model-id=comparison-1]')"
+            try await waitDOM("!!\(peer) && !!\(chart)?.querySelector(\(entry) ? 'g.lit .model-name' : 'g.focus .model-name')")
+            try await js("\(peer).dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))")
             let close = locale == "en-US" ? "Close" : "接近"
-            try await waitDOM("document.querySelector('[data-role=comparison-value]')?.textContent === '\(close)'")
+            try await waitDOM("\(compare)?.textContent.includes('Model 2') && document.querySelector('[data-role=comparison-value]')?.textContent === '\(close)'")
             images.append(try await image("deck-models-compare-close"))
             fixture = try edgeData("models-unlisted", clock: clock)
             coordinator.refresh()
@@ -480,6 +740,28 @@ extension G1SettingsJourneys {
             let named = "[...\(chart)?.querySelectorAll('g.answer title') ?? []].some(title => title.textContent.includes('Model 5'))"
             try await waitDOM("!!document.querySelector('[data-role=te-map-waiting]') && !!document.querySelector('[data-role=te-answer][data-model-id=mixed-5]') && \(named)")
             images.append(try await image("deck-models-mixed-history"))
+            for below in [false, true] {
+                fixture = try tierFixture(clock: clock, below: below)
+                try await press("key-model-1")
+                coordinator.refresh()
+                let mark = below ? "NONE" : "EXTR"
+                try await waitDOM("document.querySelector('[data-role=te-base]')?.textContent.includes('Model 1') && !document.querySelector('[data-role=te-preview-point]')")
+                XCTAssertEqual(fixture.details?.effortComparisons?.ladders.first?.current, below ? "none" : "extreme")
+                if !below { images.append(try await image("deck-models-outside-tier-entry")) }
+                try await g1Wait("knob ready") { mount.input.canUse(knob) && !deck.engineBusy }
+                XCTAssertTrue(below ? knob.accessibilityPerformIncrement() : knob.accessibilityPerformDecrement())
+                try await waitDOM("!!\(chart)?.querySelector('circle.preview') && document.querySelector('[data-role=comparison-now]')?.textContent.includes('\(mark)')")
+                if !below {
+                    images.append(try await image("deck-models-outside-tier-preview"))
+                    try await press("key-page-models")
+                    try await waitDOM("\(chart)?.dataset.view === 'wireframe'")
+                    images.append(try await image("deck-models-outside-tier-3d"))
+                    try await press("key-page-models")
+                    try await waitDOM("\(chart)?.dataset.view !== 'wireframe'")
+                } else {
+                    images.append(try await image("deck-models-below-low-tier-preview"))
+                }
+            }
         case "deck-waiting":
             // The Deck of the app always manages its subscriptions. Its keys open a disclosure there only since #2416.
             let tools = try JSONDecoder().decode(EdgeDeckTools.self, from: edgeOutput(["deck-tools"]))
@@ -557,6 +839,34 @@ extension G1SettingsJourneys {
             images.append(try await edgeMenuBar(capture, app, scenario: "menu-acknowledged-\(suffix)", locale: locale, dark: dark))
         }
         return images
+    }
+
+    private func captureManager(_ app: EngineDockMenuApplication, bundle: VerifiedCockpitBundle,
+                                capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool) async throws {
+        let url = try XCTUnwrap(TEWindowLayoutResource.url)
+        let layout = try TELayout.decode(Data(contentsOf: url))
+        let surface = try XCTUnwrap(layout.surfaces.first { $0.id == "subscriptions" })
+        SettingsFramePreview.configureTypography()
+        let panel = try XCTUnwrap(TEAuxiliaryPanel(bundle: bundle, surface: surface))
+        defer { panel.close() }
+        let editor = app.settingsHost.application.editor
+        var context = editor.context
+        context.capabilities.updateServiceAvailable = true
+        editor.update(context: context)
+        await editor.reload()
+        let tool = try SettingsWindowCaptureTests.providerID(for: "schema_changed")
+        let manager = TEManagedSubscriptions(entry: app.scopeConsentEntry, editor: editor, focus: tool)
+        var state = manager.snapshot()
+        state.merge(["version": 1, "locale": locale, "theme": dark ? "night" : "day", "appearance": dark ? "night" : "day",
+                     "reduceMotion": true, "motion": "on", "contrast": false, "channel": "stable", "canUpdate": true,
+                     "keySounds": false, "haptics": false, "selfTest": false, "appVersion": "1.0.0"]) { _, new in new }
+        XCTAssertTrue(panel.show(state: state))
+        let window = try XCTUnwrap(panel.window)
+        let browser = try XCTUnwrap(flatten(try XCTUnwrap(window.contentView)).compactMap { $0 as? WKWebView }.first)
+        try await g1Wait("the subscription manager's failed reading") {
+            (try? await browser.evaluateJavaScript("!!document.querySelector('[data-role=te-sub-manager] [data-sub-action=update]')")) as? Bool == true
+        }
+        _ = try await capture.capture(window, scenario: "subscriptions-manager-kiro-format-" + suffix, locale: locale, scale: 1)
     }
 
     private func edgeWaitCounts(_ state: String, in web: WKWebView) async throws {

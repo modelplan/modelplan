@@ -222,6 +222,69 @@ import ModelPlanWire
         }
     }
 
+    /// Keep the real Deck strip at the same instant while the engine answers the widget's clock deadline.
+    func heldPreview(suffix: String, dark: Bool, locale: String, out: URL,
+                     hold: @MainActor (StaticDockPreviewHost) async throws -> CGImage) async throws {
+        let ref = String(format: "%016x", 1)
+        let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
+        for (sizeName, size) in Self.sizes {
+            for fail in [false, true] {
+                let wall = Date()
+                let rows = try syntheticRows([.normal], base: wall)
+                let deadline = wall.addingTimeInterval(4)
+                let stamp = try WireTimestamp(ISO8601DateFormatter().string(from: deadline))
+                let current = try finished([.normal], rows, back: "")
+                let fresh = try WireSurfaces(glance: current.glance, widget: current.widget, nextChangeAt: stamp)
+                let preview = try engineWidget([engineTile(ref, .normal, label: ("周", "wk"), value: ("42", "42"),
+                    unit: ("%", "%"), reset: ("4天后", "in 4d"), lit: 6, spoken: ("later", "later"))])
+                let old = try engineWidget([engineTile(ref, .kept, label: ("旧", "old"), value: ("58", "58"),
+                    unit: ("%", "%"), lit: 7, spoken: ("old", "old"))])
+                let answer: @Sendable (WireSurfacesQueryParams) throws -> WireSurfaces = { query in
+                    let expired = Date() >= deadline
+                    guard let at = query.at else { return expired ? old : fresh }
+                    if expired && fail { throw EngineClientError.notReady }
+                    let page = expired ? old : preview
+                    return try WireSurfaces(glance: page.glance, widget: page.widget, at: at)
+                }
+                try await withRows(rows, count: 1, wall: wall, appearance: dark ? .night : .day, size: size,
+                                   language: language, finished: { fresh }, desk: Desk(), answer: answer) { dock in
+                    let strip = try await hold(dock)
+                    let view = dock.dockView
+                    let instant = try XCTUnwrap(view.teTapeTimeForChecks)
+                    XCTAssertGreaterThan(instant, wall)
+                    func waitFor(_ spoken: String) async throws {
+                        try await g1Wait(spoken) { view.teTilesForChecks.first?.spoken == spoken }
+                    }
+                    func save(_ name: String, _ image: CGImage) throws {
+                        let file = "widget-held-preview-\(name)-\(suffix)-\(sizeName).png"
+                        try write(image, to: out.appendingPathComponent(file))
+                    }
+                    try await waitFor("later")
+                    if !fail { try save("before", draw(view, scale: 2)) }
+                    try await Task.sleep(for: .seconds(5))
+                    // Main needs a new widget request to replay the held instant. The strip stays in place.
+                    if view.teTilesForChecks.first?.spoken == "later" {
+                        dock.setTETapePreview(nil)
+                        dock.setTETapePreview(instant)
+                    }
+                    try await waitFor("old")
+                    XCTAssertEqual(view.teTapeTimeForChecks, instant)
+                    let image = try draw(view, scale: 2)
+                    try save(fail ? "dropped" : "refreshed", image)
+                    if fail {
+                        let height = max(image.height, strip.height)
+                        let display = try bitmap(CGSize(width: strip.width + image.width, height: height), scale: 1)
+                        display.setFillColor(CGColor(gray: 0.52, alpha: 1))
+                        display.fill(CGRect(x: 0, y: 0, width: strip.width + image.width, height: height))
+                        display.draw(strip, in: CGRect(x: 0, y: 0, width: strip.width, height: strip.height))
+                        display.draw(image, in: CGRect(x: strip.width, y: 0, width: image.width, height: image.height))
+                        try save("dropped-display", XCTUnwrap(display.makeImage()))
+                    }
+                }
+            }
+        }
+    }
+
     /// The words of one subscription's tile.
     private func words(_ id: String, _ dock: StaticDockPreviewHost) -> [String] { dock.dockView.teTileWordsForChecks(id) ?? [] }
 
@@ -308,6 +371,7 @@ import ModelPlanWire
                           size: SettingsSize = .medium, language: SettingsLanguage = .english, autoHide: Bool = false,
                           clock: StripClock? = nil, finished: (() throws -> WireSurfaces)? = nil,
                           previewed: (() throws -> WireSurfaces)? = nil, desk: Desk,
+                          answer: (@Sendable (WireSurfacesQueryParams) throws -> WireSurfaces)? = nil,
                           _ body: @MainActor (StaticDockPreviewHost) async throws -> Void) async throws {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("design-widget-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: profile) }
@@ -322,7 +386,7 @@ import ModelPlanWire
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
             dockEnvironment: { desk.environment }, deadlineNow: { wall },
             makeClient: { _, store in
-                WP15Engine(store: store, rows: rows, finished: tiles, previewed: later.map { later in { _ in later } })
+                WP15Engine(store: store, rows: rows, finished: tiles, previewed: later.map { later in { _ in later } }, answer: answer)
             }, activateSettings: {})
         #if DEBUG
         if let clock {
