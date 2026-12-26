@@ -31,6 +31,7 @@ type LedgerFeed struct {
 	WindowMinutes int       `json:"windowMinutes,omitempty"`
 	ResetsAt      time.Time `json:"resetsAt"`
 	Last          time.Time `json:"last"`
+	SubscriptionRef string `json:"subscriptionRef,omitempty"`
 	// Used and Readings: the row's meter at that reading (lastUsed; pace's readings count). An
 	// older build's advance always changes them, also when its second-truncated time equals Last
 	// (macrev2-1665-1: it compares the untruncated reading time).
@@ -74,7 +75,7 @@ func LoadLedgerFeeds(path string) ([]LedgerFeed, string) {
 // none is.
 func MatchLedgerFeed(entries []LedgerFeed, row LedgerFeed) []string {
 	for _, e := range entries {
-		if e.Source == row.Source && e.Plan == row.Plan && e.Limit == row.Limit && e.Kind == row.Kind &&
+		if e.SubscriptionRef == row.SubscriptionRef && e.Source == row.Source && e.Plan == row.Plan && e.Limit == row.Limit && e.Kind == row.Kind &&
 			e.WindowMinutes == row.WindowMinutes && e.ResetsAt.Equal(row.ResetsAt) && e.Last.Equal(row.Last) &&
 			e.Used == row.Used && e.Readings == row.Readings && len(e.Feeds) > 0 {
 			return append([]string(nil), e.Feeds...)
@@ -103,7 +104,7 @@ func ledgerRowFeed(row map[string]json.RawMessage, lastKey string) (LedgerFeed, 
 	var id LedgerFeed
 	ok := json.Unmarshal(row["source"], &id.Source) == nil && json.Unmarshal(row["kind"], &id.Kind) == nil &&
 		json.Unmarshal(row["resetsAt"], &id.ResetsAt) == nil && json.Unmarshal(row[lastKey], &id.Last) == nil
-	for key, dst := range map[string]any{"plan": &id.Plan, "limit": &id.Limit, "windowMinutes": &id.WindowMinutes, "lastUsed": &id.Used, "readings": &id.Readings} {
+	for key, dst := range map[string]any{"subscriptionRef": &id.SubscriptionRef, "plan": &id.Plan, "limit": &id.Limit, "windowMinutes": &id.WindowMinutes, "lastUsed": &id.Used, "readings": &id.Readings} {
 		if raw := row[key]; raw != nil && json.Unmarshal(raw, dst) != nil {
 			ok = false
 		}

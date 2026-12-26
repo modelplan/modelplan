@@ -48,6 +48,7 @@ type PaceCycle struct {
 	Points    float64 `json:"points"`
 	GapPoints float64 `json:"gapPoints"`
 	Spent     []Share `json:"spent,omitempty"`
+	SubscriptionRef string `json:"subscriptionRef,omitempty"`
 	// Feeds: as Cycle.Feeds.
 	Feeds []string `json:"feeds,omitempty"`
 }
@@ -89,10 +90,16 @@ func LoadPace(cache string) (PaceLedger, bool) {
 	if ok {
 		withdrawn := withdrawnHistory(PacePath(cache))
 		l.Cycles = slices.DeleteFunc(l.Cycles, func(c PaceCycle) bool {
-			return withdrawn(feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastObservedAt, c.LastUsed, c.Readings), c.Feeds)
+			return withdrawn(c.feedKey(), c.Feeds)
 		})
 	}
 	return l, ok
+}
+
+func (c PaceCycle) feedKey() quota.LedgerFeed {
+	key := feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastObservedAt, c.LastUsed, c.Readings)
+	key.SubscriptionRef = c.SubscriptionRef
+	return key
 }
 
 // loadPace includes withdrawn entries so a writer can preserve them for Forget.
@@ -128,7 +135,7 @@ func observePace(cache string, r quota.Report, now time.Time) error {
 	for i := range l.Cycles {
 		c := &l.Cycles[i]
 		if len(c.Feeds) == 0 { // as in observe (A01)
-			c.Feeds = quota.MatchLedgerFeed(side, feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastObservedAt, c.LastUsed, c.Readings))
+			c.Feeds = quota.MatchLedgerFeed(side, c.feedKey())
 		}
 	}
 	changed := false
@@ -147,7 +154,7 @@ func observePace(cache string, r quota.Report, now time.Time) error {
 	l.prune(now)
 	var feeds []quota.LedgerFeed
 	for _, c := range l.Cycles {
-		feeds = appendFeed(feeds, feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastObservedAt, c.LastUsed, c.Readings), c.Feeds)
+		feeds = appendFeed(feeds, c.feedKey(), c.Feeds)
 	}
 	b, _ := json.Marshal(l)
 	return errors.Join(writeFeeds(PacePath(cache), sideOK, feeds), write(PacePath(cache), append(b, '\n')))
@@ -169,9 +176,13 @@ func (l *PaceLedger) add(a *quota.Account, w quota.Window) bool {
 		return false
 	}
 	used, at := *w.UsedPercent, w.ObservedAt.UTC().Truncate(time.Second)
-	c := l.find(a, w)
+	ref := ""
+	if a.Subscription != nil && a.Subscription.Status == "verified" {
+		ref = a.Subscription.Ref
+	}
+	c := l.find(a, w, ref)
 	if c == nil {
-		l.Cycles = append(l.Cycles, PaceCycle{Source: a.Source, Plan: a.Plan, Limit: w.Limit, Kind: w.Kind, WindowMinutes: w.WindowMinutes,
+		l.Cycles = append(l.Cycles, PaceCycle{SubscriptionRef: ref, Source: a.Source, Plan: a.Plan, Limit: w.Limit, Kind: w.Kind, WindowMinutes: w.WindowMinutes,
 			LengthBasis: lengthBasis(a.Source, w.Kind), ResetsAt: w.ResetsAt.UTC(), FirstObservedAt: at, FirstUsed: used, LastObservedAt: at, LastUsed: used, Readings: 1,
 			Feeds: []string{w.Provenance()}})
 		return true
@@ -212,11 +223,11 @@ func (l *PaceLedger) add(a *quota.Account, w quota.Window) bool {
 	return true
 }
 
-func (l *PaceLedger) find(a *quota.Account, w quota.Window) *PaceCycle {
+func (l *PaceLedger) find(a *quota.Account, w quota.Window, ref string) *PaceCycle {
 	for i := range l.Cycles {
 		c := &l.Cycles[i]
 		d := c.ResetsAt.Sub(*w.ResetsAt)
-		if c.Source == a.Source && c.Plan == a.Plan && c.Limit == w.Limit && c.Kind == w.Kind && c.WindowMinutes == w.WindowMinutes && d < 2*time.Minute && d > -2*time.Minute {
+		if c.SubscriptionRef == ref && c.Source == a.Source && c.Plan == a.Plan && c.Limit == w.Limit && c.Kind == w.Kind && c.WindowMinutes == w.WindowMinutes && d < 2*time.Minute && d > -2*time.Minute {
 			return c
 		}
 	}
@@ -265,8 +276,7 @@ type PaceCycleView struct {
 	SpentBasis string `json:"spentBasis"`
 }
 
-// PaceGroup is one window of one account and plan. Two accounts on the same plan are not told
-// apart, so every group is unattributed and not for personal advice by account.
+// PaceGroup keeps a verified subscription separate from other accounts and unattributed cycles.
 type PaceGroup struct {
 	Source        string `json:"source"`
 	Plan          string `json:"plan,omitempty"`
@@ -274,6 +284,7 @@ type PaceGroup struct {
 	Kind          string `json:"kind"`
 	WindowMinutes int    `json:"windowMinutes,omitempty"`
 	Attribution   string `json:"attribution"`
+	SubscriptionRef string `json:"-"`
 	// ValidCycles: closed cycles without a drop and with a span, the basis of the rate.
 	ClosedCycles int `json:"closedCycles"`
 	ValidCycles  int `json:"validCycles"`
@@ -333,13 +344,13 @@ func (v PaceView) GroupsShowing(shown int) []PaceGroup {
 		return out
 	}
 	type key struct {
-		source, plan, limit, kind string
-		minutes                   int
+		source, plan, limit, kind, ref string
+		minutes                        int
 	}
 	by := map[key][]PaceCycle{}
 	var keys []key
 	for _, c := range v.Ledger.Cycles {
-		k := key{c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes}
+		k := key{c.Source, c.Plan, c.Limit, c.Kind, c.SubscriptionRef, c.WindowMinutes}
 		if _, ok := by[k]; !ok {
 			keys = append(keys, k)
 		}
@@ -356,10 +367,13 @@ func (v PaceView) GroupsShowing(shown int) []PaceGroup {
 		if a.limit != b.limit {
 			return a.limit < b.limit
 		}
-		return a.minutes < b.minutes
+		if a.minutes != b.minutes {
+			return a.minutes < b.minutes
+		}
+		return a.ref < b.ref
 	})
 	for _, k := range keys {
-		g := PaceGroup{Source: k.source, Plan: k.plan, Limit: k.limit, Kind: k.kind, WindowMinutes: k.minutes, Attribution: "unattributed", Min: PaceMinCycles, Cycles: []PaceCycleView{}}
+		g := PaceGroup{SubscriptionRef: k.ref, Source: k.source, Plan: k.plan, Limit: k.limit, Kind: k.kind, WindowMinutes: k.minutes, Attribution: "unattributed", Min: PaceMinCycles, Cycles: []PaceCycleView{}}
 		var points, hours float64
 		cs := by[k]
 		sort.SliceStable(cs, func(i, j int) bool { return cs[i].ResetsAt.After(cs[j].ResetsAt) })

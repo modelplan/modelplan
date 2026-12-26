@@ -78,6 +78,7 @@ type codexBinding struct {
 	status   string
 	observed time.Time
 	ref      string
+	since    time.Time
 }
 
 func codexAccountBinding(cache string) (codexBinding, bool) {
@@ -89,7 +90,7 @@ func codexAccountBinding(cache string) (codexBinding, bool) {
 		if json.Unmarshal(b, &s) != nil || s.SchemaVersion != 1 {
 			return nil, false
 		}
-		return codexBinding{status: s.Status, observed: s.ObservedAt, ref: s.SubscriptionRef}, true
+		return codexBinding{status: s.Status, observed: s.ObservedAt, ref: s.SubscriptionRef, since: s.sessionBindingStart()}, true
 	})
 	if !ok {
 		return codexBinding{}, false

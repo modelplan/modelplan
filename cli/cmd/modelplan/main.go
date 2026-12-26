@@ -1693,7 +1693,8 @@ func observeCodexHome(st *store.Store, home string, now time.Time, x observeInde
 				return errNoConfinedLogs
 			}
 			beforeObserveOpen("codex")
-			in := speed.Ingest{Labels: labels, Subscription: quota.CodexSubscription(st.Dir, now)}
+			ref, since := quota.CodexSessionBinding(st.Dir, now)
+			in := speed.Ingest{Labels: labels, Subscription: ref, SubscriptionSince: since}
 			return speed.ObserveCodex(st.Dir, confined, func(p string) bool { return quota.Background(quota.ThreadOrigin(p), "") }, in, now)
 		}))
 	})

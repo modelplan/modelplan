@@ -687,7 +687,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	s.PendingAttempts = append(s.PendingAttempts, readerProfileAttempt{ProfileKey: profileKey, At: now.UTC(), GenerationChanged: generationChanged})
 	if !IdentityOff() {
 		// Allocation belongs to an authorized collection, never a cache read.
-		assignSubscription(p.Cache, readerProfileBasis(provider), profileKey, now)
+		g.publishSubscription(p.Cache, readerProfileBasis(provider), profileKey, now)
 	}
 	if err := saveReaderState(p.Cache, s); err != nil {
 		return err
