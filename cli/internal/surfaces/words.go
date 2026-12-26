@@ -35,7 +35,7 @@ func plus(parts ...rows.Text) rows.Text {
 var unknownTime = text("时间未知", "time unknown")
 
 // unknownReturn stands under "used up", where the word "time" is already said by the column (#3050).
-var unknownReturn = text("时间未知", "unknown")
+var unknownReturn = text("恢复时间未知", "unknown")
 
 // usedBack is the small text of a used-up quota.
 func (b *builder) usedBack(to *time.Time) rows.Text {
@@ -78,6 +78,14 @@ func (b *builder) when(at time.Time, forecast bool) rows.Text {
 
 // minutesLeft is the whole minutes a countdown shows, rounded up. From a day on only the hour is shown, so the instant of
 // the next change is further away.
+func (b *builder) glanceTime(at time.Time, forecast bool) rows.Text {
+	when := b.when(at, forecast)
+	if days := -b.daysSince(at); days > 0 && days <= 6 {
+		when.ZH = "周" + when.ZH
+	}
+	return when
+}
+
 func (b *builder) minutesLeft(to time.Time) int {
 	minutes := int(math.Ceil(to.Sub(b.in.Now).Minutes()))
 	next := minutes - 1
@@ -318,13 +326,9 @@ func (b *builder) readAt(m member) (short, long rows.Text) {
 		}
 		return text("读取时间未知", "read time unknown"), text("读取时间未知", "read time unknown")
 	}
-	if m.State == rows.QuotaStateFailed {
+	if m.State == rows.QuotaStateFailed || unread {
 		when := b.clock(*at)
-		return wordf("读不到 · %s", "failed %s", when), wordf("读不到，上次成功 %s", "can't read, last read %s", when)
-	}
-	if unread {
-		when := b.clock(*at)
-		return wordf("读不到 · %s", "failed %s", when), wordf("读不到，上次成功 %s", "can't read, last read %s", when)
+		return wordf("读不到 · 上次 %s", "Can't read · last %s", when), wordf("读不到，上次成功 %s", "can't read, last read %s", when)
 	}
 	if age := b.in.Now.Sub(*at); age < time.Hour {
 		minutes := int(age / time.Minute)

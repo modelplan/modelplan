@@ -118,6 +118,8 @@ func placeOf(t *testing.T, where string, list []wire.SurfaceRow, tool string) st
 			t.Errorf("%s: not at its place in the saved order: %d %+v", where, i, row)
 		}
 		switch {
+		case row.Mark == wire.SurfaceMarkQuestion && strings.HasSuffix(row.Value.EN, "40") && row.Emphasis == wire.SurfaceEmphasisNone:
+			found = placeAsking
 		case row.Mark == wire.SurfaceMarkQuestion:
 			found = placeQuestion
 		case strings.HasSuffix(row.Value.EN, "40") && row.Emphasis == wire.SurfaceEmphasisNone, prepaid(tool) && strings.Contains(row.Value.EN, "40"):
@@ -151,11 +153,8 @@ func TestD943EveryToolFollowsTheClassOfItsCause(t *testing.T) {
 				s := at(p, now, func(in *Input) { in.Params.Seen, in.Params.Order = &[]string{}, []string{placeRef} })
 				for form, list := range map[string][]wire.SurfaceRow{"Glance": s.Glance.Rows, "widget": s.Widget.Rows} {
 					want := c.want
-					if want == placeAsking {
-						// The Glance has room for the grey number; the widget's tile and a refused balance say "?".
-						if want = placeQuestion; form == "Glance" && !prepaid(tool) {
-							want = placeNumber
-						}
+					if want == placeAsking && prepaid(tool) {
+						want = placeQuestion
 					}
 					// Nothing is allowed at all: a first run, whose Glance lists the sign-in as waiting (consent-first-run).
 					if c.consent == rows.ConsentUnset && !beside && form == "Glance" {
