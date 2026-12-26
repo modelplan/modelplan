@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -97,6 +98,9 @@ func normalizeManualKey(provider, key, region string) (ManualKey, bool) {
 	return ManualKey{Key: key, Region: region}, true
 }
 
+// Tests can observe every attempt to open the credential file, even when the OS denies it.
+var readManualKeyFile = readBounded
+
 // loadManualKeys reads the file. A missing file is no keys. A file that other users can read or
 // write, or one that is not a plain file, is refused (fail closed) and reported as unreadable.
 func loadManualKeys(dir string) (map[string]ManualKey, error) {
@@ -111,7 +115,7 @@ func loadManualKeys(dir string) (map[string]ManualKey, error) {
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
 		return nil, errors.New("manual key file unreadable")
 	}
-	b, status := readBounded(path, 64<<10)
+	b, status := readManualKeyFile(path, 64<<10)
 	if status != "" {
 		return nil, errors.New("manual key file unreadable")
 	}
@@ -157,10 +161,53 @@ func loadManualKeyChecked(dir, provider string) (ManualKey, bool, error) {
 	return k, ok, nil
 }
 
-// ManualKeyPresent: whether a key is stored for provider. It never returns the key.
+func manualKeyProvidersPath(dir string) string {
+	return filepath.Join(dir, "observed", "manual-key-providers.json")
+}
+
+// savedManualKeyProviders reads only provider names. A missing or unsafe key file
+// cannot supply a key. Checking its metadata also handles a reset or a loose mode.
+func savedManualKeyProviders(dir string) []string {
+	if dir == "" {
+		return nil
+	}
+	info, err := os.Lstat(ManualKeyPath(dir))
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+		return nil
+	}
+	path := manualKeyProvidersPath(dir)
+	record, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		// The old writer bumped a counter on save and removal. A first save
+		// is unambiguous, as is a single provider with a nonempty key file.
+		generations := manualKeyGenerations(dir)
+		var providers []string
+		for id, generation := range generations {
+			if ManualKeyProvider(id) && (generation == 1 || len(generations) == 1 && generation > 0) {
+				providers = append(providers, id)
+			}
+		}
+		return providers
+	}
+	if err != nil || !record.Mode().IsRegular() || record.Mode().Perm()&0o077 != 0 || os.SameFile(info, record) {
+		return nil
+	}
+	b, status := readBounded(path, 4<<10)
+	var providers []string
+	if status != "" || json.Unmarshal(b, &providers) != nil {
+		return nil
+	}
+	for _, id := range providers {
+		if !ManualKeyProvider(id) {
+			return nil
+		}
+	}
+	return providers
+}
+
+// ManualKeyPresent checks the provider record without opening the key file.
 func ManualKeyPresent(dir, provider string) bool {
-	_, ok := loadManualKey(dir, provider)
-	return ok
+	return ManualKeyProvider(provider) && slices.Contains(savedManualKeyProviders(dir), provider)
 }
 
 type zaiManualKeyVerdict struct {
@@ -175,7 +222,13 @@ var zaiManualKeyVerdicts sync.Map // cache directory -> zaiManualKeyVerdict
 func projectZaiManualKeyPresent(dir string) bool {
 	path := ManualKeyPath(dir)
 	revision := readerFileRevision(path)
-	_, present, err := loadManualKeyChecked(dir, "zai")
+	present := ManualKeyPresent(dir, zaiVendor)
+	// Older profiles without a record can still be classified by the quota
+	// reader when it inspects the old file.
+	var err error
+	if _, statErr := os.Lstat(manualKeyProvidersPath(dir)); errors.Is(statErr, os.ErrNotExist) {
+		_, present, err = loadManualKeyChecked(dir, "zai")
+	}
 	if err == nil && revision != "" && readerFileRevision(path) == revision {
 		zaiManualKeyVerdicts.Store(dir, zaiManualKeyVerdict{revision: revision, present: present})
 	}
@@ -211,10 +264,7 @@ func ManualKeyRegion(dir, provider string) string {
 // removes the file.
 func writeManualKeys(dir string, keys map[string]ManualKey) error {
 	if len(keys) == 0 {
-		if err := os.Remove(ManualKeyPath(dir)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return errors.New("manual key file not written")
-		}
-		return nil
+		return publishManualKeys(dir, "", keys)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return errors.New("manual key file not written")
@@ -246,11 +296,44 @@ func writeManualKeys(dir string, keys map[string]ManualKey) error {
 		os.Remove(tmp)
 		return errors.New("manual key file not written")
 	}
-	if err := os.Rename(tmp, ManualKeyPath(dir)); err != nil {
-		os.Remove(tmp)
-		return errors.New("manual key file not written")
+	defer os.Remove(tmp)
+	return publishManualKeys(dir, tmp, keys)
+}
+
+// The caller holds lockManualKeys. Publish the provider names first so a failure
+// to write the record leaves the credentials intact. Restore the previous record
+// if the final rename or removal fails.
+func publishManualKeys(dir, tmp string, keys map[string]ManualKey) error {
+	failure := errors.New("manual key file not written")
+	record := manualKeyProvidersPath(dir)
+	previous, status := readBounded(record, 4<<10)
+	if status != "" && status != "missing" {
+		return failure
 	}
-	return nil
+	ids := make([]string, 0, len(keys))
+	for id := range keys {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	names, _ := json.Marshal(ids)
+	if err := writeAtomic(record, append(names, '\n')); err != nil {
+		return failure
+	}
+	var err error
+	if tmp == "" {
+		err = os.Remove(ManualKeyPath(dir))
+	} else {
+		err = os.Rename(tmp, ManualKeyPath(dir))
+	}
+	if err == nil {
+		return nil
+	}
+	if status == "missing" {
+		os.Remove(record)
+	} else if writeAtomic(record, previous) != nil {
+		os.Remove(record)
+	}
+	return failure
 }
 
 // ErrManualKeyFileUnsafe: the key file exists but is unreadable or has loose permissions. A write

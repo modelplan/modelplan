@@ -189,9 +189,9 @@ func openCodeGoSource(p Paths, keyEnv string) string {
 	admission := admissionFor(p)
 	state, mode := admission.State(), admission.Mode()
 	keyAllowed := openCodeGoKeyScopeAllowed(state, mode)
-	if _, pasted, err := loadManualKeyChecked(p.Cache, "opencodego"); err != nil {
-		return ""
-	} else if pasted {
+	// Route diagnostics also call this before consent. The refresh checks the
+	// actual file for errors and loads the key at the credential stage.
+	if ManualKeyPresent(p.Cache, "opencodego") {
 		if keyAllowed {
 			return openCodeGoFromManual
 		}

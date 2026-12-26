@@ -2,6 +2,7 @@
 package main
 
 import (
+	"os"
 	"testing"
 
 	"github.com/modelplan/modelplan/cli/internal/quota"
@@ -30,8 +31,15 @@ func TestSavedDeepSeekKeyDetectsTheAccount(t *testing.T) {
 	if err := quota.SetManualKey(st.Dir, "deepseek", "sk-synthetic-detect-0001", ""); err != nil {
 		t.Fatal(err)
 	}
+	path := quota.ManualKeyPath(st.Dir)
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
 	if !detected() {
 		t.Fatal("a saved key does not detect the account")
+	}
+	if err := os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
 	}
 	if err := quota.RemoveManualKey(st.Dir, "deepseek"); err != nil {
 		t.Fatal(err)
