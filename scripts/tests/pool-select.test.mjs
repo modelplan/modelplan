@@ -476,7 +476,8 @@ globalThis.fetch = async (url, init) => {
   const [, base, head] = /\\/compare\\/(\\w+)\\.\\.\\.(\\w+)$/.exec(u.pathname) ?? [];
   if (base) return f.history.includes(base) ? ok({ status: f.history.indexOf(base) <= f.history.indexOf(head) ? "ahead" : "behind" }) : { ok: false, status: 404 };
   const size = Number(u.searchParams.get("per_page")), page = Number(u.searchParams.get("page") ?? 1);
-  const runs = u.searchParams.get("event") === "schedule" ? f.nightly : u.pathname.includes("/ci.yml/") ? f.shared ?? [] : f.queue;
+  const runs = u.pathname.includes("/train.yml/") ? f.trains ?? [] :
+    u.searchParams.get("event") === "schedule" ? f.nightly : u.pathname.includes("/ci.yml/") ? f.shared ?? [] : f.queue;
   return ok({ workflow_runs: runs.slice((page - 1) * size, page * size) });
 };`;
 function runAlert(t, fixture) {
@@ -494,6 +495,27 @@ const sha = (c) => c.repeat(40);
 const queued = (id, pr, head, created_at) => ({ id, event: "merge_group", head_branch: `gh-readonly-queue/main/pr-${pr}-abc`, head_sha: head, created_at });
 const nightlyRun = (id, conclusion, head, committed, created_at) => ({ id, event: "schedule", conclusion, head_sha: head, head_commit: { timestamp: committed }, created_at });
 const ownerJob = (conclusion) => [{ name: "native-owner-gui (macos-latest) / native-owner-gui (macos-latest)", labels: [L], conclusion }];
+
+test("#3382: a passing owner train clears only its own deferred commit before a hosted nightly fails", (t) => {
+  const train = (id, head_sha) => ({ id, head_sha, head_branch: "main", event: "workflow_dispatch",
+    status: "completed", conclusion: "success", run_attempt: 1, created_at: at("08:00:00") });
+  const owner = { name: "train-native / native (macos-latest)", labels: ["self-hosted", L],
+    runner_name: "owner", runner_group_name: "macs", status: "completed", conclusion: "success", run_attempt: 1 };
+  const { named, issue, out } = runAlert(t, {
+    history: [sha("d"), sha("e")],
+    queue: [queued(1, 11, sha("d"), at("07:00:00")), queued(2, 12, sha("e"), at("07:30:00"))],
+    trains: [train(701, sha("d")), train(702, sha("e")), train(703, sha("e"))],
+    jobs: {
+      701: [{ ...owner, head_sha: sha("d") }],
+      702: [{ ...owner, head_sha: sha("e"), name: "train-native / native-hosted-gui (macos-15)", labels: ["macos-15"] }],
+      703: [{ ...owner, head_sha: sha("d") }], // A job for the wrong SHA cannot clear the deferral.
+    },
+    nightly: [nightlyRun(900, "failure", sha("e"), at("07:30:00"), at("09:23:00"))],
+  });
+  assert.deepEqual(named, [12]);
+  assert.match(issue.title, /#12/);
+  assert.doesNotMatch(out, /#11\b/);
+});
 
 test("#2245: a nightly with a green owner GUI job verifies its commit even when the run is red", (t) => {
   const { named } = runAlert(t, {
