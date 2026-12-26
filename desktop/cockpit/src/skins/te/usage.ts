@@ -425,13 +425,6 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const staleLabel = price && cost?.publicationStale ? `<span data-role="te-usage-price-stale">${html(words.priceStale)}</span>` : '';
   // Local counts are in no total: the line says so, and then claims no "All {n}".
   const uncountedLocal = hasTotals && localEntries.length ? `<span data-role="te-usage-local-excluded">${html(words.localExcluded)}</span>` : '';
-  // A short All total's date leaves too little room in the heading for the local-count note and the price warning.
-  const notesBelow = start && !selected;
-  const notes = notesBelow ? [uncountedLocal, staleLabel].filter(Boolean) : [];
-  const absent = hasTotals ? [elsewhere ? waiting.markup : '', uncounted.markup].filter(Boolean) : [];
-  // One line cannot hold both: what the total is missing comes first, on a line of its own.
-  const footLines = notes.length && absent.length ? [absent, notes] : [[recordedSince, ...notes, ...absent].filter(Boolean)];
-  const foot = footLines.map(line => line.join(' · ')).filter(Boolean).join('<br>');
   const nothing = !selected && historyUnread(data, rows) ? words.noFigures : undefined;
   // Time buckets describe whole sources. Require the chart to cover the displayed
   // bindings in the same unit, and require exclusive attribution for an account.
@@ -456,6 +449,16 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     .filter(([from, to]) => from < to);
   const overlapsPeak = (slot: Slot) => peaks.some(([from, to]) => from < slot.endsAt && to > slot.startsAt);
   const hasPeak = slots.some(overlapsPeak);
+  const peakLabel = hasPeak && hasTotals && chartScoped ? `<span class="te-usage-peak">${words.peak}</span>` : '';
+  // A short record leaves too little room in the heading for the local-count note and the price warning, and on a
+  // kept All total for the peak legend too.
+  const notesBelow = !!start;
+  const peakBelow = notesBelow && !selected && retained;
+  const notes = notesBelow ? [uncountedLocal, staleLabel, peakBelow ? peakLabel : ''].filter(Boolean) : [];
+  const absent = hasTotals ? [elsewhere ? waiting.markup : '', uncounted.markup].filter(Boolean) : [];
+  // One line cannot hold both: what the total is missing comes first, on a line of its own.
+  const footLines = notes.length && absent.length ? [absent, notes] : [[recordedSince, ...notes, ...absent].filter(Boolean)];
+  const foot = footLines.map(line => line.join(' · ')).filter(Boolean).join('<br>');
   const shownRange = range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d';
   const reported = bindings.history?.subscriptions.filter(subscription => rows.some(row => row.id === subscription.subscriptionRef));
   const measuredRange = !waiting.notice && (range !== 'today' || !total.tokens) && !!reported?.length &&
@@ -487,9 +490,8 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const asOf = (options: Intl.DateTimeFormatOptions) => html(words.asOf.replace('{date}', delivery.toLocaleDateString(locale, options)));
   const retainedLabel = retained && (totals.size || hasTotals || single.length || localEntries.length) ? `<span data-role="te-usage-retained" title="${
     asOf({ year: 'numeric', month: 'short', day: 'numeric' })}">${asOf({ month: 'short', day: 'numeric' })}</span>` : '';
-  const peakLabel = hasPeak && hasTotals && chartScoped ? `<span class="te-usage-peak">${words.peak}</span>` : '';
   const qualifiers = [retainedLabel, notesBelow ? '' : uncountedLocal, uncountedLocal ? '' : allTotal,
-    estimate, notesBelow ? '' : staleLabel, peakLabel];
+    estimate, notesBelow ? '' : staleLabel, peakBelow ? '' : peakLabel];
   const notice = providerHistoryNotice(data, selected, locale);
   return {
     scopeLabel,

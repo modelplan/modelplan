@@ -148,6 +148,10 @@ for (const [name, options] of [
   ['all-today-local-peak', { local: true, peak: true }],
   ['all-today-stale-peak', { stale: true, peak: true }],
   ['all-kept-local-stale-missing', { local: true, retained: true, stale: true, missing: true }],
+  ['all-kept-local-stale-peak', { local: true, retained: true, stale: true, peak: true }],
+  ['all-kept-missing-peak', { retained: true, missing: true, peak: true }],
+  ['local-stale', { subscription: true, local: true, stale: true }],
+  ['kept-local-stale', { subscription: true, local: true, retained: true, stale: true }],
 ]) {
   test(`D63 short record keeps the notes visible with ${name}`, async ({ page }, testInfo) => {
     const state = await recordHeading(page, options.subscription ? '2026-11-02' : '2026-10-26', options);
@@ -167,15 +171,29 @@ for (const [name, options] of [
       const foot = chart.locator('[data-role=te-usage-waiting]');
       await expect(foot).toBeVisible();
       await fits(foot);
-      // The short All heading has no room for these notes beside the price; a subscription's short heading does.
-      if (options.local) await expect((options.subscription ? notes : foot).locator('[data-role=te-usage-local-excluded]')).toBeVisible();
+      // A wrapped heading does not overflow sideways: its text must be one line high, at most 18 pt.
+      const height = await heading.evaluate(node => {
+        const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT), boxes = [];
+        while (walker.nextNode()) {
+          const text = document.createRange();
+          text.selectNodeContents(walker.currentNode);
+          boxes.push(...text.getClientRects());
+        }
+        return Math.max(...boxes.map(box => box.bottom)) - Math.min(...boxes.map(box => box.top));
+      });
+      expect(height, `${name} ${locale} heading`).toBeLessThanOrEqual(18);
       if (!options.subscription) await expect(notes).toContainText(locale === 'en' ? '≈$12 est.' : '≈$12 估算');
-      if (options.peak) await expect(notes.locator('.te-usage-peak')).toBeVisible();
-      if (options.missing) {
-        const local = locale === 'en' ? 'Local counts not included · Prices may be out of date' : '不含本地计数 · 价格可能已过期';
-        const absent = locale === 'en' ? 'Allow history: antigravity · Not counted: Cursor' : '历史待授权：antigravity · 未计入：Cursor';
-        await expect.poll(() => foot.innerText()).toBe(absent + '\n' + local);
-      }
+      // A kept All total has no room for the peak legend beside its date.
+      const peakBelow = options.peak && options.retained && !options.subscription;
+      if (options.peak) await expect((peakBelow ? foot : notes).locator('.te-usage-peak')).toBeVisible();
+      // A short record leaves the heading no room for the local-count note and the price warning.
+      const [recorded, local, stale, peak, absent] = locale === 'en' ?
+        ['Recorded since Nov 2', 'Local counts not included', 'Prices may be out of date', 'Hatch = peak',
+          'Allow history: antigravity · Not counted: Cursor'] :
+        ['自 11月2日 起记录', '不含本地计数', '价格可能已过期', '斜线 = 高峰', '历史待授权：antigravity · 未计入：Cursor'];
+      const noteLine = [options.subscription && recorded, options.local && local, options.stale && stale, peakBelow && peak]
+        .filter(Boolean).join(' · ');
+      await expect.poll(() => foot.innerText()).toBe(options.missing ? absent + '\n' + noteLine : noteLine);
       // No line, and no hatch, reaches a column or the amount over it.
       await expect(chart.locator('.te-usage-amount').first()).toBeVisible();
       const clear = await chart.evaluate(node => {
@@ -187,7 +205,6 @@ for (const [name, options] of [
         return Math.min(...tops) - bottom;
       });
       expect(clear, `${name} ${locale}`).toBeGreaterThanOrEqual(0);
-      if (options.subscription) await expect(foot).toHaveText(locale === 'en' ? 'Recorded since Nov 2' : '自 11月2日 起记录');
     });
   });
 }
