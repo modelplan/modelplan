@@ -64,7 +64,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           DRAFT: ${{ github.event.pull_request.draft }}
           BASE: ${{ github.event.merge_group.base_sha }}
-          QUEUE_PATHS: ^(desktop/cockpit/|desktop/tests/cockpit/|desktop/tests/shared/states/|desktop/official-visuals/|desktop/shared/te/params/|desktop/third-party/fonts/|schema/app-cli/|source-policy\.json$|scripts/check-source-policy\.mjs$|scripts/check-visual-pack\.mjs$|scripts/workflow-policy\.mjs$|scripts/check-porthole-pack\.mjs$|scripts/check-font-pack\.mjs$|scripts/visual-pack-format\.mjs$|scripts/merge-gates/visual\.mjs$|\.github/workflows/u11-cockpit\.yml$)
+          QUEUE_PATHS: ^(desktop/cockpit/|desktop/tests/cockpit/|desktop/tests/shared/states/|desktop/tests/shared/deck-quota-figures\.js$|scripts/train/journey-surfaces\.mjs$|cli/internal/quota/routes\.registry\.json$|cli/internal/quota/testdata/optional-journey\.registry\.json$|desktop/official-visuals/|desktop/shared/te/params/|desktop/third-party/fonts/|schema/app-cli/|source-policy\.json$|scripts/check-source-policy\.mjs$|scripts/check-visual-pack\.mjs$|scripts/workflow-policy\.mjs$|scripts/check-porthole-pack\.mjs$|scripts/check-font-pack\.mjs$|scripts/visual-pack-format\.mjs$|scripts/merge-gates/visual\.mjs$|\.github/workflows/u11-cockpit\.yml$)
           # The visual job's own scope: exactly the gate's list (scripts/merge-gates/visual.mjs VISUAL_PATHS), which decides when a
           # group needs a visual report. QUEUE_PATHS above adds the shared scripts the checks import (WP3.1).
           VISUAL_PATHS: ^(desktop/cockpit/|desktop/tests/cockpit/|desktop/official-visuals/|desktop/third-party/fonts/|schema/app-cli/|source-policy\.json$|scripts/check-source-policy\.mjs$|scripts/check-visual-pack\.mjs$|\.github/workflows/u11-cockpit\.yml$)
@@ -168,6 +168,11 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: desktop/cockpit/package-lock.json
+      # te-audit-fast.spec.mjs draws the reader journeys that the Go test replays (#3422).
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cli/go.mod
+          cache-dependency-path: cli/go.sum
       - run: npm ci --prefix desktop/cockpit --ignore-scripts
         timeout-minutes: 5
       - if: ${{ matrix.shard == 1 }}

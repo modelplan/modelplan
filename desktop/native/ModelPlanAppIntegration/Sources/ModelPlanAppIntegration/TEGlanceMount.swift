@@ -21,7 +21,8 @@ extension EngineDockMenuApplication {
             },
             zaiMarkEnabled: Bundle.main.object(forInfoDictionaryKey: "zaiMarkEnabled") as? Bool ?? false,
             now: { [weak self] in self?.composition.currentDate() ?? Date() },
-            addSubscription: addSubscription,
+            // #3188: Settings follows the Glance this press closes.
+            addSubscription: { [weak self] in self?.teGlance?.surfaceFollows(); addSubscription() },
             reviewConsent: reviewConsent))
         // The medium widget listens to the same rows (#2971).
         let widget = surfaces.onChange

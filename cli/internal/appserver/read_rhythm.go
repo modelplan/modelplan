@@ -69,6 +69,7 @@ func (s *RefreshScheduler) rhythmPaths(p *quota.Paths) {
 	if at := s.wokeAt.Load(); at != nil {
 		p.WokeAt = *at
 	}
+	// Both a system return and a completed request reach the same failure rule.
 	if at := s.networkReturnedAt.Load(); at != nil {
 		p.NetworkReturnedAt = *at
 	}

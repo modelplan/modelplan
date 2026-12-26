@@ -341,10 +341,10 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   // While the page lists a local count, the shares have an incomplete base, so none is drawn.
   const listsLocal = localEntries.some(({ source }) => selected || !source.subscriptionRef || visible.some(row => row.id === source.subscriptionRef));
   // All spans every page. A local count takes the place of a missing row.
-  const missingToday = !selected && range === 'today' ? rows.filter(row =>
+  const missingReadings = !selected ? rows.filter(row =>
     !row.consent && !countRefs.has(row.id) && !displayedCount(row, totals.get(row.id))) : [];
   // Unattributed use is in the total, but the accounts' shares are unknown.
-  const incompleteToday = missingToday.some(row => waiting.tools.has(row.row.id) ||
+  const incompleteTotal = missingReadings.some(row => waiting.tools.has(row.row.id) ||
     readings.get(row.id)?.tokens !== 0 || !unknownShare(row.id));
   const rowName = (row: QuotaRow) => locale === 'en' ? row.row.name.en : row.row.name.zh;
   const planName = (row: QuotaRow) => observe(row) || (locale === 'en' ? row.account?.plan.name?.en : row.account?.plan.name?.zh) || '';
@@ -373,7 +373,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     // A subscription's local count stands in its own place, under the same name cell as any other subscription row.
     for (const row of visible) {
       if (totals.has(row.id) || !countRefs.has(row.id)) entries.push(line(row.id, rowName(row), row, totals.get(row.id),
-        !missingToday.length && !listsLocal && total.tokens > 0 && totals.has(row.id) ? 100 * totals.get(row.id)!.tokens / total.tokens : null));
+        !missingReadings.length && !listsLocal && total.tokens > 0 && totals.has(row.id) ? 100 * totals.get(row.id)!.tokens / total.tokens : null));
       for (const { source, window } of localEntries.filter(entry => entry.source.subscriptionRef === row.id))
         entries.push(localRow(row.id, `${brand(row)}${nameHTML(rowName(row), 'b')}${nameHTML(planName(row), 'small')}`,
           window, source.availability === 'partial', window.tokens ?? 0));
@@ -450,7 +450,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   // The first line of the lower area states the page's answer; what qualifies it stands grey at the right edge.
   const own = selected && !hasTotals && localEntries.length === 1 ? localEntries[0]!.window : undefined;
   const conclusion = rangeLabel + (hasTotals ? ' ' + amount(total) + ' ' + unit +
-    (incompleteToday ? ' · ' + words.incomplete : '') : own ?
+    (incompleteTotal ? ' · ' + words.incomplete : '') : own ?
     ' ' + usageNumber(own.tokens ?? 0).join('') + ' ' + (own.measure === 'output' ? words.output : words.tokens) : '');
   // Unreadable names and models past the wire's bound have no row.
   const someModelsMissing = !!own && own.models.some(entry => entry.model !== 'unknown') &&

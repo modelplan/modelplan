@@ -126,6 +126,9 @@
         "remove UserDefaults first-run auto-registration; retain ModelPlan saved default-on preference separately",
         "inject service and explicit request origin; report approval, unsupported and failure as observed",
         "expose an observed not-found status (G3-69) so the app can explain a login item the system cannot find",
+        "classify bundle location independently of service status, resolving symlinks through the deepest existing ancestor and normalizing the Data volume prefix",
+        "distinguish App Translocation in the per-user temporary area and block registration outside Applications while allowing removal",
+        "treat notFound in system or user Applications as unregistered, report thrown errors or unsuccessful status readback, and expose the Login Items settings action",
         "no first-run completion origin: only an explicit user choice changes the login item"
       ]
     },
