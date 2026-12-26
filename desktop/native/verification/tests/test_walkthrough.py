@@ -20,6 +20,12 @@ sys.path.insert(0, str(ROOT))
 import walkthrough as w  # noqa: E402
 import dogfood_seed as d  # noqa: E402
 
+# The train's admitted Mac runner has no Go: there the tests that need it are skipped. The Linux job of ci.yml installs
+# Go and is where they prove, so on Linux in GitHub Actions they run without it too, and fail (#3577).
+needs_go = unittest.skipUnless(
+    shutil.which("go") or (sys.platform == "linux" and os.environ.get("GITHUB_ACTIONS") == "true"),
+    "requires Go to build the walkthrough engine")
+
 
 class AcceptanceSeedTests(unittest.TestCase):
     @classmethod
@@ -122,7 +128,7 @@ class AcceptanceSeedTests(unittest.TestCase):
         self.assertEqual(hidden["files"][0]["json"]["settings"]["subscriptions"]["hiddenIDs"],
                          [hidden["codex"]["subscriptionRef"]])
 
-    @unittest.skipUnless(shutil.which("go"), "requires Go to build the walkthrough engine")
+    @needs_go
     def test_engine_members_follow_manifest_order(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -432,17 +438,20 @@ class Seed(unittest.TestCase):
     NOW = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
     SEED = profile("synthetic")
 
+    @needs_go
     def test_declared_shape(self):
         value = json.loads((written_home(self, self.SEED, self.NOW)[0] / QUOTA).read_text())
         self.assertEqual(len(value["plans"]), len(value["windows"]))
         self.assertTrue(all(p["planId"].startswith("synthetic-") for p in value["plans"]))
         self.assertEqual(value["windows"][0]["observedAt"], "2025-12-31T23:59:45Z")
 
+    @needs_go
     def test_codex_reading_binds_the_granted_consent(self):
         value = json.loads((written_home(self, self.SEED, self.NOW)[0] / ACCOUNT).read_text())
         self.assertEqual(value["admission"], {"storeEpoch": "e", "generation": 3, "scope": "codex.runtime_usage"})
         self.assertEqual(value["windows"][0]["usedPercent"], 37)
 
+    @needs_go
     def test_used_profiles_write_the_old_seed_homes(self):
         # Captured from seed_profile at 71ee8d488 with this clock and consent response.
         # Compare the entire tree, ignoring JSON serialization and the temporary HOME.
@@ -489,6 +498,7 @@ class DogfoodSeed(unittest.TestCase):
     STEPS = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
     STRINGS = ROOT.parents[2] / "cockpit/src/strings/te"
 
+    @needs_go
     def test_realistic_shape(self):
         home, _ = written_home(self, self.SEED, self.NOW)
         codex = json.loads((home / ACCOUNT).read_text())
@@ -504,6 +514,7 @@ class DogfoodSeed(unittest.TestCase):
         self.assertGreaterEqual(len(models - {"codex-auto-review"}), 4)
         self.assertIn("codex-auto-review", models)
 
+    @needs_go
     def test_seed_files_exist_before_the_consent_grant(self):
         """1298-1: the grant answers unknown_tool for a scope whose tool the detector cannot find yet."""
         home, host = written_home(self, self.SEED, self.NOW)
@@ -793,6 +804,7 @@ class DogfoodSeed(unittest.TestCase):
                 self.assertGreater(datetime.datetime.fromisoformat(started.replace("Z", "+00:00")), recording_started)
                 self.assertLessEqual(datetime.datetime.fromisoformat(lines[-1]["timestamp"].replace("Z", "+00:00")).timestamp(), host.clock)
 
+    @needs_go
     def test_times_and_sessions(self):
         self.assertEqual(d.resolve_times({"a": ["@now-2m", "@now+1d", "x"]}, self.NOW), {"a": ["2026-11-27T08:58:00Z", "2026-11-28T09:00:00Z", "x"]})
         with tempfile.TemporaryDirectory() as home:
