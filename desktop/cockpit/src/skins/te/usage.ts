@@ -425,9 +425,9 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const staleLabel = price && cost?.publicationStale ? `<span data-role="te-usage-price-stale">${html(words.priceStale)}</span>` : '';
   // Local counts are in no total: the line says so, and then claims no "All {n}".
   const uncountedLocal = hasTotals && localEntries.length ? `<span data-role="te-usage-local-excluded">${html(words.localExcluded)}</span>` : '';
-  const nothing = !selected && historyUnread(data, rows) ? words.noFigures : undefined;
-  const shortHistory = !selected && range !== 'today' && !hasTotals &&
-    [...bound.values()].some(count => count.tokens > 0);
+  const recorded = !selected && !hasTotals && bindingRows?.some(binding =>
+    binding.subscriptionRef && (binding.tokens.total || binding.tokens.output || binding.sessions));
+  const nothing = !selected && (recorded || historyUnread(data, rows)) ? words.noFigures : undefined;
   // Time buckets describe whole sources. Require the chart to cover the displayed
   // bindings in the same unit, and require exclusive attribution for an account.
   const chartBindings = usage?.bindings;
@@ -505,8 +505,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
       <h2>${conclusion} <small>${qualifiers.filter(Boolean).join(' · ')}</small></h2>
       ${hasTotals ? (chartScoped ? `<div class="te-usage-bars">${chart}</div>` : `<p class="te-muted">${selected && chartBindings ? words.noAccountBreakdown : words.noTimeBreakdown}</p>`) : historySettingsOffer(notice, locale) || `<p class="te-muted">${localEntries.length ? [waiting.markup, words.localObserved, someModelsMissing ? words.someModelsMissing : ''].filter(Boolean).join(' · ') : !notice && waiting.markup || html(notice ??
         // Models listed above are recorded use; only their time breakdown is missing.
-        (single.length ? words.noAccountBreakdown : uncounted.notice ? words.historyNotCounted : nothing ??
-          (shortHistory ? words.historyShort : range === 'today' && !currentDay ? words.noToday : words.empty)))}</p>`}
+        (single.length ? words.noAccountBreakdown : uncounted.notice ? words.historyNotCounted : nothing ?? (range === 'today' && !currentDay ? words.noToday : words.empty)))}</p>`}
       ${foot ? `<p class="te-muted te-usage-waiting" data-role="te-usage-waiting">${foot}</p>` : ''}</section>`,
   };
 }

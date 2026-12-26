@@ -1,1 +1,1 @@
-Usage All now explains when recorded sessions cover only part of the selected 7 or 30 days and a total is unavailable.
+When a subscription has recorded sessions but no total is available, Usage All now says there are no figures to total yet.

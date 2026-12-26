@@ -362,19 +362,28 @@ test('#2590 Usage All leaves a missing row with bound observations out of its to
     assert.doesNotMatch(view.top, /Share /);
     assert.doesNotMatch(view.lower, noRecorded);
   }
-  // #3642: a recorded session without a full-range reading cannot supply a total.
-  const partial = allData([reading(0, 'not-reported'), reading(0, 'not-reported')],
-    [binding('account-0', 5000, 'source-0')]);
-  for (const range of ['7d', '30d']) {
-    for (const [locale, message] of [['en', /History doesn’t yet cover this range/], ['zh-CN', /历史记录还未覆盖这段时间/]]) {
-      const view = allUsage(partial, range, locale);
-      assert.equal(heading(view), rangeName(range, locale));
-      assert.equal(rowSum(view), 0);
-      assert.doesNotMatch(view.top + view.lower, noRecorded);
-      assert.match(view.lower, message);
-    }
-  }
 });
+
+for (const [scenario, tokens, recordingSince] of [
+  ['no known start', 5000, undefined],
+  ['history starting 90 days earlier', 5000, new Date(2026, 11, 17 - 90, 12).toISOString()],
+  ['one session with zero tokens', 0, undefined],
+]) {
+  test(`#3642 Usage All with ${scenario} and no total reports missing figures`, () => {
+    const data = allData([reading(0, 'not-reported'), reading(0, 'not-reported')],
+      [binding('account-0', tokens, 'source-0')]);
+    data.history.recordingSince = recordingSince;
+    for (const range of ['today', '7d', '30d']) {
+      for (const [locale, message] of [['en', /No figures to total yet/], ['zh-CN', /还没有能加总的数据/]]) {
+        const view = allUsage(data, range, locale);
+        assert.equal(heading(view), rangeName(range, locale));
+        assert.equal(rowSum(view), 0);
+        assert.doesNotMatch(view.top + view.lower, noRecorded);
+        assert.match(view.lower, message);
+      }
+    }
+  });
+}
 
 test('#2590 retained Usage figures carry their delivery date', () => {
   const delivered = new Date(2026, 10, 4, 12).getTime(), nextDay = new Date(2026, 10, 5, 12).getTime();
