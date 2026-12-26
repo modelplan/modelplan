@@ -77,7 +77,7 @@ export function modelUsage(data: WireCockpitData | undefined, rows: readonly Quo
   const usedEfforts = new Map<string, Set<string>>();
   if (!data) return { lastUsedAt, usedEfforts };
   const hidden = !selected && hasHiddenMembers(data);
-  const { refs, session: admitted, shown, ranking } = modelAdmission(data, rows, !selected);
+  const { refs, session: admitted, unbound, ranking } = modelAdmission(data, rows, !selected);
   const today = new Date(now);
   const daysBack = range === 'today' ? 0 : range === '7d' ? 6 : 29;
   const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - daysBack).getTime();
@@ -99,9 +99,7 @@ export function modelUsage(data: WireCockpitData | undefined, rows: readonly Quo
     for (const scope of window?.subscriptionProjects ?? []) {
       if (refs.has(scope.subscriptionRef)) for (const model of scope.models ?? []) note(model.model, model.effort, model.lastObservedAt);
     }
-    if (!hidden) for (const model of window?.unboundModels ?? []) {
-      if (shown(model)) note(model.model, model.effort, model.lastObservedAt);
-    }
+    for (const model of unbound(window) ?? []) note(model.model, model.effort, model.lastObservedAt);
   }
   const comparisons = data.details?.effortComparisons;
   const scope = selected ? [...refs][0] : hidden ? undefined : 'all';

@@ -206,6 +206,61 @@ test('D391 a model the ticked subscription only offers takes nothing from an All
   assert.deepEqual(used.levels, ['low']);
 });
 
+// A ticked subscription that offers 'own' and never ran it, beside the unticked tool. 'other' is its own older use.
+function offeredFeed() {
+  const { feed, rows } = admissionFeed();
+  feed.details.publishedModels = ['own', 'other'].map(id => ({ id, name: id, developerId: 'openai', recommended: 'medium',
+    efforts: [level('low', 10, 1), level('medium', 20, 2), level('high', 30, 3)] }));
+  const window = { sessions: [], subscriptionProjects: [{ subscriptionRef: first, models: [
+    { model: 'other', tokens: 10, effort: 'medium', lastObservedAt: '2026-11-04T08:00:00Z' }] }] };
+  feed.history = { coverage: 'local-history', usage: { measure: 'total-tokens', recent30d: window } };
+  const read = () => {
+    const keys = modelKeys(feed, rows, '30d', now, true, true, true);
+    const usage = modelUsage(feed, rows, false, '30d', now);
+    return { key: keys.find(key => key.model.id === 'own'), selected: selectedModelID('', keys, feed, rows, true, now),
+      lastUsedAt: usage.lastUsedAt.get('own'), levels: [...usage.usedEfforts.get('own') ?? []] };
+  };
+  return { feed, rows, window, read };
+}
+
+test('D391 an unbound total counts only when every source without a subscription in it is admitted', () => {
+  const { window, read } = offeredFeed();
+  const lastObservedAt = '2026-11-04T12:20:00Z';
+  window.unboundModels = [{ model: 'own', tokens: 9000, effort: 'high', lastObservedAt }];
+  window.bindings = [{ source: 'codex', subscriptionRef: null }, { source: 'zcode', subscriptionRef: null }];
+  const closed = read();
+  assert.equal(closed.key.unused, true);
+  assert.equal(closed.key.current, null);
+  assert.equal(closed.selected, 'other');
+  assert.equal(closed.lastUsedAt, undefined);
+  assert.deepEqual(closed.levels, []);
+
+  window.bindings = [{ source: 'codex', subscriptionRef: null }];
+  const open = read();
+  assert.ok(!open.key.unused);
+  assert.equal(open.selected, 'own');
+  assert.equal(open.lastUsedAt, Date.parse(lastObservedAt));
+  assert.deepEqual(open.levels, ['high']);
+});
+
+test('D391 off the Dock a key marks the newest level among its own entry and admitted sessions', () => {
+  const { feed, read } = offeredFeed();
+  const entry = { model: 'own', tokens: 100, current: { effort: 'low', observedAt: '2026-11-04T09:00:00Z' } };
+  feed.details.publication = { publicationId: 'p', models: [] };
+  feed.details.effortComparisons = { publicationId: 'p', fallbackLadders: [],
+    ladders: [{ model: 'own', current: 'low', efforts: ['low'], targets: [] }],
+    recent30d: [{ scope: 'all', models: [entry] }, { scope: first, models: [entry] }] };
+  assert.equal(read().key.current, 'low');
+  const running = (source, effort, lastObservedAt) => ({ ...session('own', null, effort, lastObservedAt), source,
+    sessionRef: source, state: 'running' });
+  feed.details.sessions = [running('codex', 'high', '2026-11-04T11:00:00Z'), running('zcode', 'medium', '2026-11-04T12:00:00Z')];
+  assert.equal(read().key.current, 'high');
+  for (const scope of feed.details.effortComparisons.recent30d) scope.models = [];
+  assert.equal(read().key.current, 'high');
+  feed.details.sessions = [feed.details.sessions[1]];
+  assert.equal(read().key.current, null);
+});
+
 const level = (effort, ability, cost, more = {}) => ({ effort, label: effort, ability, cost, time: 30, star: effort === 'medium', ...more });
 const key = (id, efforts, more = {}) => ({ model: { id, name: id, recommended: 'medium', efforts }, current: null, unused: false, ...more });
 const keys = () => [key('Alpha', [level('medium', 20, 1)]), key('Beta', [level('medium', 30, 2)]),
