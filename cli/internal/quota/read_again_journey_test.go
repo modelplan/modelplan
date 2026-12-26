@@ -192,30 +192,46 @@ func TestReadAgainCodex(t *testing.T) {
 	})
 }
 
-// #3345: both signals move a queued automatic read up, subject to the reader floor.
+// #3345: the first reading counts as a change. An unchanged reading an hour later
+// leaves the last change old enough for a 15-minute interval.
 func TestIssue3345RuntimeRhythm(t *testing.T) {
 	for _, tool := range []string{"antigravity", "kiro"} {
-		t.Run(tool+"/wake", func(t *testing.T) {
-			r := newReadAgainRig(t, tool, "")
-			r.at(4)
-			r.signal(wire.SignalWake)
-			r.wantNone("wake inside the floor")
-			r.at(5)
-			r.wantRead("wake at the floor")
-		})
-		t.Run(tool+"/look", func(t *testing.T) {
-			r := newReadAgainRig(t, tool, "")
-			r.at(4)
-			view := r.s.Looks(appserver.Handler{Handle: func(context.Context, json.RawMessage, appserver.Stamp) (appserver.Reply, error) {
-				return appserver.Reply{}, nil
-			}})
-			if _, err := view.Handle(context.Background(), nil, appserver.Stamp{}); err != nil {
-				t.Fatal(err)
-			}
-			r.wantNone("look inside the floor")
-			r.at(5)
-			r.wantRead("look at the floor")
-		})
+		for _, signal := range []string{"no signal", "wake", "look"} {
+			t.Run(tool+"/"+signal, func(t *testing.T) {
+				r := newReadAgainRig(t, tool, "")
+				r.at(60)
+				r.wantRead("unchanged reading after an hour")
+				r.at(64)
+				r.wantNone("before the signal")
+
+				plan, err := quota.PlanScopeRefresh(r.tool.Paths(consent.Capture()), r.tool.Scope, r.clock())
+				quietDeadline := r.tool.Start.Add(75 * time.Minute)
+				if err != nil || !plan.Admitted || !plan.BudgetKnown || !plan.At.Equal(quietDeadline) {
+					t.Fatalf("quiet deadline %v, want %v (%v)", plan.At, quietDeadline, err)
+				}
+
+				switch signal {
+				case "wake":
+					r.signal(wire.SignalWake)
+				case "look":
+					view := r.s.Looks(appserver.Handler{Handle: func(context.Context, json.RawMessage, appserver.Stamp) (appserver.Reply, error) {
+						return appserver.Reply{}, nil
+					}})
+					if _, err := view.Handle(context.Background(), nil, appserver.Stamp{}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				r.wantNone("inside the floor")
+				r.at(65)
+				if signal == "no signal" {
+					r.wantNone("at the floor without a signal")
+					r.at(75)
+					r.wantRead("at the quiet deadline")
+				} else {
+					r.wantRead("at the floor after " + signal)
+				}
+			})
+		}
 	}
 }
 
