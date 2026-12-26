@@ -139,21 +139,12 @@ test('#2981: Glance, the edge widget and the Settings windows wear the metal of 
   }
 });
 
-test('#2981: Glance without the Deck material draws the two keys its page writes on, where the page puts them and in the approved colours', () => {
+test('#2981: Glance without the Deck material draws the two keys its face writes on, in the approved colours', () => {
   const native = name => readFileSync(resolve(here, '../../../native', name), 'utf8');
   const app = 'ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/';
   const window = native(app + 'TEGlanceWindow.swift'), plate = native(app + 'TEGlanceGeometry.swift');
   const css = readFileSync(resolve(here, '../../../official-visuals/te/deck.css'), 'utf8');
-  // The native page paints no face and no shadow on its keys: both are the plate's, with or without the material.
-  assert.match(native('ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/TEGlancePage.swift'), /\[data-form=glance\] > \.te-key \{ background:none; box-shadow:none \}/);
-  const [, width] = css.match(/^\.te-deck \.te-key \{[^}]*width:(\d+)px/m);
-  const placed = ['te-alert', 'te-expand'].map(role => {
-    const [, x, y, height] = css.match(new RegExp(`\\[data-form=glance\\] \\[data-role=${role}\\] \\{ left:(\\d+)px; top:(\\d+)px; height:(\\d+)px`));
-    return [x, y, width, height].map(Number);
-  });
-  const [, frames] = plate.match(/static let keys = \[(.*)\]$/m);
-  const drawn = [...frames.matchAll(/CGRect\(x: (\d+), y: (\d+), width: (\d+), height: (\d+)\)/g)].map(m => m.slice(1).map(Number));
-  assert.deepEqual(drawn, placed, 'the plate draws under the words');
+  assert.match(native(app + 'TEGlanceFace.swift'), /static let keys = TEGlanceGeometry\.keys$/m, 'the plate draws under the words');
   assert.match(window, /let keys = TEGlanceGeometry\.keys$/m);
   assert.match(window, /TEGlancePlate\.draw\(in: context, size: bounds\.size, finish: finish, keys: keys\)/, 'the key shadows');
   // The faces: black is written first, then silver. Both are the function key's colour (material 2) of the approved scene.
@@ -168,7 +159,7 @@ test('#2981: Glance without the Deck material draws the two keys its page writes
     assert.deepEqual(face, JSON.parse(out[theme + 'Scene']).uniforms.uCol.slice(6, 9).map(v => Math.round(v * 255)), theme);
     assert.ok((luminance(ink) + 0.05) / (luminance(face) + 0.05) >= 4.5, theme + ': the words on the face');
   }
-  // The shadow is the page's own: offset, blur and the contact colour of each finish.
+  // The shadow is the Deck's keys': offset, blur and the contact colour of each finish.
   assert.match(css, /--te-key-rest-shadow:0 1\.5px 2\.5px var\(--te-key-contact\)/);
   assert.match(plate, /setShadow\(offset: CGSize\(width: 0, height: -1\.5\), blur: 2\.5, color: contact\)/);
   const contacts = [...css.matchAll(/--te-key-contact:rgba\((\d+),(\d+),(\d+),([.\d]+)\)/g)].map(m => m.slice(1).map(Number));
