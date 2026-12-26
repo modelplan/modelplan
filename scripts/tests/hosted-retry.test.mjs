@@ -304,33 +304,41 @@ test("a newer desktop dispatch supersedes only the same branch dispatch scope", 
   assert.deepEqual(control.posts, [`/actions/runs/${run.id}/rerun-failed-jobs`]);
 });
 
-test("#2248: a throttled merge-group rerun records one incident without posting past the cutoff", async (t) => {
-  const start = Date.parse(desktopRun().created_at);
-  const run = desktopRun({ event: "merge_group", head_branch: "gh-readonly-queue/main/pr-12-fixture",
-    updated_at: new Date(start + 142.5 * 60_000).toISOString() });
-  const w = worker(run, { 1: [fixtures.desktop.job] });
-  const rerun = `/actions/runs/${run.id}/rerun-failed-jobs`;
-  const requests = [];
-  let elapsed = 0;
-  t.mock.method(globalThis, "setTimeout", (callback, ms) => {
-    elapsed += ms;
-    callback();
+for (const seconds of [30, 45]) {
+  test(`#2248: a ${seconds}s throttle on both endpoints leaves one rerun and one incident`, async (t) => {
+    const start = Date.parse(desktopRun().created_at);
+    const run = desktopRun({ event: "merge_group", head_branch: "gh-readonly-queue/main/pr-12-fixture",
+      updated_at: new Date(start + 142.5 * 60_000).toISOString() });
+    const w = worker(run, { 1: [fixtures.desktop.job] });
+    const rerun = `/actions/runs/${run.id}/rerun-failed-jobs`;
+    const requests = [];
+    const cutoff = start + 144.5 * 60_000;
+    const recovery = cutoff + seconds * 1000;
+    t.mock.method(Date, "now", w.io.now);
+    t.mock.method(globalThis, "fetch", async (url, options) => {
+      const path = new URL(url).pathname.slice(`/repos/${REPO}`.length);
+      assert.equal(options.method, "POST");
+      requests.push({ path, time: w.io.now() });
+      if (w.io.now() < recovery)
+        return new Response("throttled", { status: 429, headers: { "Retry-After": String(seconds) } });
+      assert.equal(path, "/issues");
+      w.issues.push({ ...JSON.parse(options.body), user: { id: 41898282 } });
+      return new Response("{}", { status: 201 });
+    });
+    w.gh.post = client({ repo: REPO }).post;
+    await main(env, w.io);
+    await main(env, w.io);
+    assert.deepEqual(requests.filter((r) => r.path === rerun), [{ path: rerun, time: cutoff }]);
+    assert.equal(w.issues.length, 1);
+    assert.ok(requests.at(-1).time >= recovery);
+    assert.match(w.issues[0].body, /HTTP 429/);
+    const evidence = { ...run, jobs: [fixtures.desktop.job] };
+    await readHostedRetry(w.gh, evidence, w.io.now());
+    const verdict = ciState([evidence], [], { required: [], now: w.io.now() });
+    assert.equal(verdict.state, "failure");
+    assert.match(verdict.why, /hosted Mac infrastructure/);
   });
-  t.mock.method(globalThis, "fetch", async (url, options) => {
-    assert.equal(new URL(url).pathname, `/repos/${REPO}${rerun}`);
-    assert.equal(options.method, "POST");
-    requests.push(w.io.now() + elapsed - start);
-    return new Response("throttled", { status: 429, headers: { "Retry-After": "45" } });
-  });
-  const api = client({ repo: REPO });
-  const post = w.gh.post;
-  w.gh.post = (path, body, options) => path === rerun ? api.post(path, body, options) : post(path, body);
-  await main(env, w.io);
-  await main(env, w.io);
-  assert.deepEqual(requests, [144.5 * 60_000]);
-  assert.deepEqual(w.posts, ["/issues"]);
-  assert.match(w.issues[0].body, /HTTP 429/);
-});
+}
 
 for (const code of [403, 502]) {
   test(`HTTP ${code} on a capacity rerun records one incident and ends the gate wait`, async (t) => {

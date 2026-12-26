@@ -341,7 +341,16 @@ test("#2248: a retry started between the job read and the cutoff must never publ
   const f = fakeGitHub();
   const attempts = [{ status: "completed", jobs: [{ name: "compile", conclusion: "failure" }] }];
   f.addRun(7, "q", attempts);
-  const gh = withFake(t, f);
+  const gh = client({ token: "t", repo: REPO, api: API, etags: new Map() });
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (!new URL(url).pathname.endsWith("/actions/runs")) return f.fetch(url);
+    if (options.headers["if-none-match"]) return new Response(null, { status: 304 });
+    const listing = await f.fetch(url);
+    listing.headers.set("etag", '"attempt-1"');
+    return listing;
+  });
+  // A conditional listing still returns attempt 1 even after the by-ID endpoint shows attempt 2.
+  await gh.all("/actions/runs?head_sha=q", "workflow_runs", 1000);
   const start = Date.parse("2026-12-16T22:00:00Z");
   let now = start + 145 * 60_000 - 2000;
   const writes = [];
@@ -368,6 +377,8 @@ test("#2248: a retry started between the job read and the cutoff must never publ
   await settleStack(["q"], evaluate, (_, result) => writes.push(result.state));
   assert.equal(attempts.length, 2);
   assert.deepEqual(writes, [PENDING]);
+  assert.equal((await gh.get("/actions/runs/7")).run_attempt, 2);
+  assert.equal((await gh.all("/actions/runs?head_sha=q", "workflow_runs", 1000))[0].run_attempt, 1);
 });
 
 test("confirmJobAttempts: re-reads the runs served by attempt number (one listing per head commit, by id when unlisted), drops the kept list of a run that moved on", async (t) => {

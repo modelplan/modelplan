@@ -48,7 +48,8 @@ export function passReads() {
 export async function greenOnCurrentAttempts(confirm, evaluate, onMoved = () => {}, tries = 2) {
   let r = await evaluate(false);
   for (let i = 0; r?.state === SUCCESS || (r?.state === FAILURE && r.confirmAttempts); i++) {
-    const moved = await confirm();
+    // A cached listing can still name the completed attempt after a retry has started.
+    const moved = await confirm({ byId: r.state === FAILURE });
     if (!moved.length) return r;
     onMoved(moved);
     if (i >= tries) return { ...r, state: PENDING, why: "job evidence moved to a newer run attempt during evaluation" };
