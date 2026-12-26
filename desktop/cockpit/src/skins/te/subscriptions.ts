@@ -59,7 +59,11 @@ function causeGroup(words: typeof teSubscriptionWords[Locale], tool: Tool) {
   return '';
 }
 
-export function validSubscriptions(value: Record<string, unknown>) {
+/** An action this page has a meaning for. */
+export const knownAction = (action: string) => (actions as readonly string[]).includes(action);
+
+/** `open` takes an action this page does not know, so its row can name it; without it such a snapshot is refused. */
+export function validSubscriptions(value: Record<string, unknown>, open = false) {
   const bounded = (value: unknown, size: number) => typeof value === 'string' && value.length <= size;
   const oneOf = (value: unknown, allowed: readonly string[]) => typeof value === 'string' && allowed.includes(value);
   const tools = value.subscriptionTools;
@@ -81,7 +85,8 @@ export function validSubscriptions(value: Record<string, unknown>) {
       (tool.notice === undefined || bounded(tool.notice, 180)) &&
       (tool.age === undefined || bounded(tool.age, 64)) && (tool.metered === undefined || typeof tool.metered === 'boolean') &&
       Array.isArray(tool.routes) && tool.routes.length <= routes.length && tool.routes.every((route: unknown) => oneOf(route, routes)) &&
-      Array.isArray(tool.actions) && tool.actions.length <= actions.length && tool.actions.every((action: unknown) => oneOf(action, actions)) &&
+      Array.isArray(tool.actions) && tool.actions.length <= actions.length && tool.actions.every((action: unknown) => oneOf(action, actions) ||
+        open && typeof action === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(action)) &&
       (!isDeclared(tool) || /^declared:[a-f0-9]{64}$/.test(tool.id) && tool.tool === undefined &&
         tool.attached && tool.routes.length === 0 && tool.actions.length === 0))) return false;
     if (new Set(tools.map(tool => tool.id)).size !== tools.length) return false;

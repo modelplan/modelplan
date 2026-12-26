@@ -1288,7 +1288,7 @@ details.te-sub-disclosure > summary { padding:0 14px; cursor:pointer }
 .te-panel[data-panel=first-run] .te-sub-manage-screen.te-first { display:flex; flex-direction:column; overflow:hidden }
 .te-first-list { flex:0 1 auto; min-height:48px; overflow:auto }
 .te-first-row-page { display:flex; align-items:center; border-bottom:1px solid #1a1a1b }
-.te-first-row-page > button[data-first-action=permissions], .te-first-row-page > button[data-first-action=retry] { flex:none; margin-inline-end:14px }
+.te-first-row-page > button[data-first-action=permissions], .te-first-row-page > button[data-first-action=retry], .te-first-row-page > button[data-first-action=update] { flex:none; margin-inline-end:14px }
 .te-first-open { flex:1; display:grid; grid-template-columns:16px minmax(0,1fr); column-gap:10px; align-items:center;
   min-width:0; padding:5px 14px; border:0; background:none; color:inherit; font:inherit; text-align:start }
 button.te-first-open { cursor:pointer }

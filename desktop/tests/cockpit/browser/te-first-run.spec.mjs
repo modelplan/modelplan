@@ -115,6 +115,25 @@ test('P2-44 a row that cannot be read keeps its own way to repair it', async ({ 
   expect(await sent(page)).toEqual([{ action: 'manage', key: 'antigravity', value: 'permissions' }]);
 });
 
+for (const [locale, key] of [['en', 'Update ModelPlan'], ['zh-CN', '更新 ModelPlan']]) {
+  test(`#2953 a row whose only action is update has a key that sends it (${locale})`, async ({ page }) => {
+    const failed = actions => [tool('kiro', 'Kiro', { attached: false, status: 'failed', reason: 'schema_changed',
+      reasonLabel: 'The interface changed', quotaConsent: 'allowed', actions })];
+    await open(page, base(locale, 'night', { subscriptionTools: failed(['update']) }));
+    const row = page.locator('[data-first-row=kiro]');
+    await expect(row.getByRole('button')).toHaveText([key]);
+    // The key stands beside the words, not over them.
+    const [words, button] = await Promise.all([row.locator('.te-first-cause').boundingBox(), row.getByRole('button').boundingBox()]);
+    expect(words.x + words.width).toBeLessThanOrEqual(button.x);
+    await row.getByRole('button').click();
+    expect(await sent(page)).toEqual([{ action: 'manage', key: 'kiro', value: 'update' }]);
+    // An action the page does not know draws no key, and the row's words name it.
+    await push(page, base(locale, 'night', { subscriptionTools: failed(['reinstall']) }));
+    await expect(row.getByRole('button')).toHaveCount(0);
+    await expect(row.locator('.te-first-cause')).toHaveText('The interface changed · reinstall');
+  });
+}
+
 test('P2-44 with no tool found the page shows the approved block, and claims nothing before the list is in', async ({ page }) => {
   const none = [['codex', 'Codex'], ['kimi', 'Kimi']].map(([id, name]) => tool(id, name, { attached: false, status: 'not-found' }));
   await open(page, base('en', 'night'));

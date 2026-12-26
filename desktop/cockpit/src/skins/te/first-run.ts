@@ -12,7 +12,7 @@ import { teSubscriptionWords } from '../../strings/te/subscriptions.js';
 import { brand } from './brand.js';
 import { savedLoginOf } from './overlays/consent.js';
 import { noToolHTML } from './overlays/empty.js';
-import { failureCause, type TESubscriptionSnapshot } from './subscriptions.js';
+import { failureCause, knownAction, type TESubscriptionSnapshot } from './subscriptions.js';
 import { escapeHTML as html } from './tape.js';
 
 /** Whether the provider's sign-in may sit in the Keychain, as its own read disclosure says. */
@@ -89,13 +89,16 @@ export function firstRunPanel(post: (message: string) => void) {
 
   function row(words: Words, locale: Locale, tool: Tool) {
     const name = html([tool.name, tool.plan].filter(Boolean).join(' · '));
+    // An action of a newer host draws no key; the row names it, so it does not just look as if nothing can be done.
+    const text = [state(words, locale, tool), ...tool.actions.filter(action => !knownAction(action))].join(' · ');
     const inner = `<span class="te-sub-mark">${brand(tool.tool ?? tool.id, tool.name)}</span>
-      <span class="te-first-name"><b>${name}</b><small${tool.status === 'failed' ? ' class="te-first-cause"' : ''}>${html(state(words, locale, tool))}</small><small>${html(source(words, locale, tool).text)}</small></span>`;
+      <span class="te-first-name"><b>${name}</b><small${tool.status === 'failed' ? ' class="te-first-cause"' : ''}>${html(text)}</small><small>${html(source(words, locale, tool).text)}</small></span>`;
     // A waiting row opens that tool's own consent; it grants nothing by itself.
     const open = waiting(tool) ? `<button type="button" class="te-first-open" data-first-action="ask" data-first-id="${html(tool.id)}"${askable(tool) ? '' : ' disabled'}>${inner}</button>` :
       `<div class="te-first-open">${inner}</div>`;
     const repair = waiting(tool) ? '' : tool.actions.includes('permissions') ? link(words.openSettings, 'permissions', tool.id) :
-      tool.actions.includes('retry') ? link(words.retry, 'retry', tool.id) : '';
+      tool.actions.includes('retry') ? link(words.retry, 'retry', tool.id) :
+      tool.actions.includes('update') ? link(words.update, 'update', tool.id) : '';
     return `<div class="te-first-row-page" data-first-row="${html(tool.id)}">${open}${repair}</div>`;
   }
 
@@ -178,7 +181,7 @@ export function firstRunPanel(post: (message: string) => void) {
       if (action === 'back') { asking = ''; return; }
       // Allow is only ever sent from the tool's own open consent, and names that one tool.
       if (action === 'allow') { if (id !== asking) return; asking = ''; send(id, action); return; }
-      if (action === 'permissions' || action === 'retry') send(id, action);
+      if (action === 'permissions' || action === 'retry' || action === 'update') send(id, action);
     },
   };
 }
