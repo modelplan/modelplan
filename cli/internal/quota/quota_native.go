@@ -30,7 +30,7 @@ import (
 // keeps in an environment variable, for the providers connections.json sets to native. The key is
 // read from the environment at the moment of the request, sent only to the vendor's fixed host and
 // never written, logged or cached. Hosts are compiled in; configuration picks a region, never a
-// URL. Like CodexBar's bridge, a refresh runs in the background at most every 10 minutes and the
+// URL. The default interval is 10 minutes. The runtime readers on the shared rhythm use #3166 and the
 // sanitised reading is cached in <cache>/observed/native.json. Ported from CodexBar's providers
 // (MIT, github.com/steipete/CodexBar); see each reader for the upstream revision.
 
@@ -168,6 +168,8 @@ func NativeReader(provider string) (regions []string, keyEnv string, ok bool) {
 const zaiMembershipKey = "zaiMembership"
 
 type nativeSnap struct {
+	// RhythmChanges records the last time each runtime's figures moved (#3345).
+	RhythmChanges map[string]time.Time             `json:"rhythmChanges,omitempty"`
 	SchemaVersion int                              `json:"schemaVersion"`
 	ObservedAt    time.Time                        `json:"observedAt"`
 	Providers     []codexbarEntry                  `json:"providers"`
@@ -333,7 +335,7 @@ func NativeDue(p Paths, now time.Time) bool {
 		}
 	}
 	for _, x := range on {
-		if d, err := legacyRefreshDeadlines(p, x.Provider, by[x.Provider]); err == nil && !now.Before(d.auto) {
+		if d, err := legacyRefreshDeadlines(p, x.Provider, by[x.Provider], now); err == nil && !now.Before(d.auto) {
 			return true
 		}
 	}
@@ -564,9 +566,15 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 	}
 	s := &nativeSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Providers: []codexbarEntry{},
+		RhythmChanges: map[string]time.Time{},
 		ZaiMembership: zaiMembership(p.Cache, old, state), Balances: map[string]*Credits{}, BalanceMarks: map[string]*balanceMarks{}}
 	if old != nil {
 		s.ZaiRefresh = old.ZaiRefresh
+		for provider, at := range old.RhythmChanges {
+			if _, ok := previous[provider]; ok {
+				s.RhythmChanges[provider] = at
+			}
+		}
 		for provider, c := range old.Balances {
 			s.Balances[provider] = c
 		}
@@ -611,6 +619,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			}
 			delete(s.Balances, x.Provider)
 			delete(s.BalanceMarks, x.Provider)
+			delete(s.RhythmChanges, x.Provider)
 			s.Providers = append(s.Providers, named)
 			continue
 		}
@@ -620,7 +629,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			bb.Route(route)
 		}
 		retry := antigravityRetryFor(p, x.Provider)
-		deadlines, err := legacyRefreshDeadlines(p, x.Provider, previous[x.Provider])
+		deadlines, err := legacyRefreshDeadlines(p, x.Provider, previous[x.Provider], now)
 		if err != nil && !diagnostic && (x.Provider == zaiVendor || IsManualRefresh(ctx)) {
 			return err
 		}
@@ -913,7 +922,16 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			e.Error = clean(e.Error, home)
 		}
 		next := now.Add(NativeEvery)
+		if runtimeRhythm(x.Provider) && e.Status == "ok" {
+			next = now.Add(readerFloor)
+			old := previous[x.Provider]
+			if old.Status != "ok" || old.ReadingGeneration != e.ReadingGeneration ||
+				!sameReaderValues(&Account{Windows: old.Windows}, &Account{Windows: e.Windows}) {
+				s.RhythmChanges[x.Provider] = now.UTC()
+			}
+		}
 		if e.Status != "ok" {
+			delete(s.RhythmChanges, x.Provider)
 			next = now.Add(nativeRetryAfter)
 			if emptyLimits {
 				next = now.Add(zaiEmptyRetry) // b10-owner-146

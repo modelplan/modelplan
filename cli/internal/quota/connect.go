@@ -804,8 +804,8 @@ func filterCachedSourceWithWriter(path, name, tool string, history bool, legacy 
 		delete(doc, zaiMembershipKey)
 	}
 	if name == "native.json" {
-		// macrevb-1447-2: a prepaid balance and its since-top-up marks go with the provider's reading.
-		for _, key := range []string{"balances", "balanceMarks"} {
+		// macrevb-1447-2: balances and their since-top-up marks go with the reading, as does its change time.
+		for _, key := range []string{"balances", "balanceMarks", "rhythmChanges"} {
 			if len(doc[key]) == 0 || string(doc[key]) == "null" {
 				continue
 			}

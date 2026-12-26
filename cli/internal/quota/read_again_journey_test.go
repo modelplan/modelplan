@@ -3,6 +3,7 @@ package quota_test
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 	"testing"
 	"time"
@@ -189,6 +190,33 @@ func TestReadAgainCodex(t *testing.T) {
 		r.at(36)
 		r.wantRead("after the back-off")
 	})
+}
+
+// #3345: both signals move a queued automatic read up, subject to the reader floor.
+func TestIssue3345RuntimeRhythm(t *testing.T) {
+	for _, tool := range []string{"antigravity", "kiro"} {
+		t.Run(tool+"/wake", func(t *testing.T) {
+			r := newReadAgainRig(t, tool, "")
+			r.at(4)
+			r.signal(wire.SignalWake)
+			r.wantNone("wake inside the floor")
+			r.at(5)
+			r.wantRead("wake at the floor")
+		})
+		t.Run(tool+"/look", func(t *testing.T) {
+			r := newReadAgainRig(t, tool, "")
+			r.at(4)
+			view := r.s.Looks(appserver.Handler{Handle: func(context.Context, json.RawMessage, appserver.Stamp) (appserver.Reply, error) {
+				return appserver.Reply{}, nil
+			}})
+			if _, err := view.Handle(context.Background(), nil, appserver.Stamp{}); err != nil {
+				t.Fatal(err)
+			}
+			r.wantNone("look inside the floor")
+			r.at(5)
+			r.wantRead("look at the floor")
+		})
+	}
 }
 
 func TestReadAgainAntigravity(t *testing.T) {
