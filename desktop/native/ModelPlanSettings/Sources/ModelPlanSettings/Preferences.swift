@@ -7,9 +7,22 @@ public enum SettingsError: Error, Equatable {
     case unsupportedSchema, invalidPreference, tooLarge, invalidCatalogue, staleRevision, invalidTime
 }
 public enum SettingsTheme: String, Codable, CaseIterable, Sendable { case system, day, night }
-/// D604 (owner 2026-12-07): the night cockpit's colourway. Deep graphite is the default; grey is the original side-frame grey.
-/// Settings > Appearance; the quota widget is unchanged by it.
-public enum SettingsSkin: String, Codable, CaseIterable, Sendable { case graphite, grey, teSystem, teSilver, teBlack }
+public enum SettingsSkin: String, Codable, CaseIterable, Sendable {
+    case teSystem, teSilver, teBlack
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        switch raw {
+        case "graphite", "grey": self = .teSystem
+        default:
+            guard let skin = Self(rawValue: raw) else {
+                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown Deck skin")
+            }
+            self = skin
+        }
+    }
+}
 public enum SettingsSize: String, Codable, CaseIterable, Sendable {
     case small = "S", medium = "M", large = "L"
     public var nozzleDiameter: CGFloat {
@@ -134,8 +147,7 @@ public struct SettingsPreferences: Codable, Sendable {
     public var sliverAlert = true
     /// D135: the cockpit deck lifts the own-plans filter and the 12-fader cap. Off by default.
     public var showAllModels = false
-    /// D604: the cockpit colourway; a missing key in a saved file means graphite.
-    public var skin: SettingsSkin = .graphite
+    public var skin: SettingsSkin = .teSystem
     public var te = TESurfacePreferences()
     public var showDock = true
     /// D114 (owner 2026-11-10, supersedes D56): auto-collapse is off by default. A fresh install, or a saved

@@ -22,10 +22,8 @@ import ModelPlanShellInterface
   let statusScreen: () -> CGRect?
   let openPoint: () -> CGPoint?
   let size: () -> CockpitSize
-  let usesTE: () -> Bool
   let currentLayout: () -> CockpitShellLayout?
   let windowFrame: () -> CGRect?
-  let shutterScale: () -> CGFloat?
   let placementOverride: () -> (usable: CGRect, anchor: CGRect)?
 
   /// P2-50: the display an entry was made on (D627): the app's target, else the display of the click point, else the
@@ -59,7 +57,7 @@ import ModelPlanShellInterface
     return frame.origin
   }
   /// The usable frame and icon rect the layout is fitted to. D627 (owner 12-08, supersedes G3-128): attached (an open,
-  /// the rack, the catch zone and a put back) it is the app's target display (`statusScreen`: the clicked icon's
+  /// the catch zone and a put back) it is the app's target display (`statusScreen`: the clicked icon's
   /// display, else the widget's), under the icon there, else from that menu bar's right edge (D378). Build 14c (G3-79): a
   /// detached cockpit stays on the display its remembered origin is on while that is still a display; otherwise a
   /// detached open goes to the display the user clicked on (the widget's), and only without a click to the icon's
@@ -74,7 +72,7 @@ import ModelPlanShellInterface
       // here, so before the first layout (a detached reopen with a remembered origin) that pair recursed until
       // the stack overflowed and the test process died with signal 11.
       if let layout = currentLayout() {
-        remembered = CockpitScreenSelection.replayFrame(origin: origin, size: layout.frame.size, screens: displays, bottomOverhang: layout.hullBottomInset, handle: layout.scaledTitleDragFrame)
+        remembered = CockpitScreenSelection.replayFrame(origin: origin, size: layout.frame.size, screens: displays, handle: layout.scaledTitleDragFrame)
           .flatMap { CockpitScreenSelection.overlapping($0, in: displays) }
       } else {
         remembered = coldReplayScreen(origin: origin, displays: displays, requested: requested)
@@ -87,7 +85,7 @@ import ModelPlanShellInterface
     guard let screen = remembered ?? asked else { return nil }
     // D378: no visible status item (the app's anchor is nil when it is hidden, not visible, occluded or off every
     // screen): the menu bar's edge right of the notch. An icon on another display: attached (D627), that display's
-    // menu bar edge with the launch tower; detached, its top right (G3-46).
+    // menu bar edge; detached, its top right (G3-46).
     guard let requested else { return (screen.visibleFrame, CockpitShellLayout.menuBarEdgeAnchor(screen: screen)) }
     let elsewhere = shellSession.detached
       ? CockpitShellLayout.hiddenIconAnchor(usable: screen.visibleFrame) : CockpitShellLayout.menuBarEdgeAnchor(screen: screen)
@@ -102,43 +100,33 @@ import ModelPlanShellInterface
     for display in displays {
       let icon = requested.map { display.frame.intersects($0) ? $0 : CockpitShellLayout.hiddenIconAnchor(usable: display.visibleFrame) }
         ?? CockpitShellLayout.menuBarEdgeAnchor(screen: display)
-      guard let fit = CockpitShellLayout.fit(usable: display.visibleFrame, anchor: icon, shutterClosed: shellSession.shutterClosed, size: size(),
-                                             screenWidth: display.frame.width, basis: sizeBasis(), usesTE: usesTE()),
-            let replayed = CockpitScreenSelection.replayFrame(origin: origin, size: fit.frame.size, screens: displays, bottomOverhang: fit.hullBottomInset, handle: fit.scaledTitleDragFrame),
+      guard let fit = CockpitShellLayout.fit(usable: display.visibleFrame, anchor: icon, size: size(),
+                                             screenWidth: display.frame.width, basis: sizeBasis()),
+            let replayed = CockpitScreenSelection.replayFrame(origin: origin, size: fit.frame.size, screens: displays, handle: fit.scaledTitleDragFrame),
             let landed = CockpitScreenSelection.overlapping(replayed, in: displays), landed.frame == display.frame else { continue }
       return display
     }
     return nil
   }
   /// Where Put back takes the cockpit: the attached fit on the display an attached open uses. The catch zone, the
-  /// rack and the put back all use this one frame; a detached layout's own frame can be another display's
+  /// put back all use this one frame; a detached layout's own frame can be another display's
   /// (post-merge sample 11-11: after a drop on another display the put back must still go home).
   func attachedHome() -> CGRect? { attachedFit()?.fit.frame }
   /// The attached place on one display, whichever display the app aims at.
   func attachedHome(on screen: CockpitScreen) -> CGRect? {
     if placementOverride() != nil { return attachedHome() }
     let icon = anchor().flatMap { screen.frame.intersects($0) ? $0 : nil } ?? CockpitShellLayout.menuBarEdgeAnchor(screen: screen)
-    return CockpitShellLayout.fit(usable: screen.visibleFrame, anchor: icon, shutterClosed: shellSession.shutterClosed, size: size(),
-                                  screenWidth: screen.frame.width, basis: sizeBasis(), keepingScale: shutterScale(), usesTE: usesTE())?.frame
+    return CockpitShellLayout.fit(usable: screen.visibleFrame, anchor: icon, size: size(),
+                                  screenWidth: screen.frame.width, basis: sizeBasis())?.frame
   }
   /// The attached fit, the usable frame and the icon rect it was fitted to.
   func attachedFit() -> (fit: CockpitShellLayout, usable: CGRect, icon: CGRect)? {
     let detached = shellSession.detached
     shellSession.detached = false; defer { shellSession.detached = detached }
     guard let (usable, icon) = environment(),
-          let fit = CockpitShellLayout.fit(usable: usable, anchor: icon, shutterClosed: shellSession.shutterClosed, size: size(),
-                                           screenWidth: screenWidth(usable), basis: sizeBasis(), keepingScale: shutterScale(), usesTE: usesTE()) else { return nil }
+          let fit = CockpitShellLayout.fit(usable: usable, anchor: icon, size: size(),
+                                           screenWidth: screenWidth(usable), basis: sizeBasis()) else { return nil }
     return (fit, usable, icon)
-  }
-  /// CKP-SHELL-33: the menu bar icon the rack hangs from, only while it is a real icon on the attached cockpit's display.
-  /// D378: with no visible icon, the menu bar's edge right of the notch the attached cockpit anchors to.
-  func rackIcon() -> CGRect? {
-    guard !usesTE(), let (_, usable, icon) = attachedFit(), icon.width > 0, icon.height > 0,
-          [icon.minX, icon.minY, icon.width, icon.height].allSatisfy(\.isFinite) else { return nil }
-    if let requested = anchor(), icon == requested { return icon }
-    guard let screen = screens().first(where: { $0.visibleFrame == usable }),
-          icon == CockpitShellLayout.menuBarEdgeAnchor(screen: screen) else { return nil }
-    return icon
   }
   /// G3-132 (owner, 11-18): one cockpit size on every display, from the smallest connected display. It depends only on
   /// the displays, so a drag between them never resizes the cockpit; a configuration change relayouts (the
@@ -154,13 +142,13 @@ import ModelPlanShellInterface
   /// The fit and the window frame an open or a relayout uses. Build 14c (G3-79): a detached cockpit's remembered
   /// origin is replayed only while it is still on some display; otherwise the cockpit takes its attached place on
   /// the display `environment()` chose (attached: the app's target, D627; detached: the click's).
-  func placement(keepingScale: CGFloat? = nil) -> (fit: CockpitShellLayout, frame: CGRect)? {
+  func placement() -> (fit: CockpitShellLayout, frame: CGRect)? {
     guard let (usable, icon) = environment(),
-          let fit = CockpitShellLayout.fit(usable: usable, anchor: icon, shutterClosed: shellSession.shutterClosed, size: size(), screenWidth: screenWidth(usable),
-                                           basis: sizeBasis(), keepingScale: keepingScale, usesTE: usesTE()) else { return nil }
+          let fit = CockpitShellLayout.fit(usable: usable, anchor: icon, size: size(), screenWidth: screenWidth(usable),
+                                           basis: sizeBasis()) else { return nil }
     guard shellSession.detached else { return (fit, grownFrame(for: fit) ?? fit.frame) }
     if placementOverride() != nil { return (fit, fit.clamping(origin: detachedOrigin ?? fit.frame.origin, usable: usable)) }
-    let replayed = detachedOrigin.flatMap { CockpitScreenSelection.replayFrame(origin: $0, size: fit.frame.size, screens: screens(), bottomOverhang: fit.hullBottomInset, handle: fit.scaledTitleDragFrame) }
+    let replayed = detachedOrigin.flatMap { CockpitScreenSelection.replayFrame(origin: $0, size: fit.frame.size, screens: screens(), handle: fit.scaledTitleDragFrame) }
     return (fit, replayed ?? fit.frame)
   }
 

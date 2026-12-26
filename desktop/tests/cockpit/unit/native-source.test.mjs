@@ -5,18 +5,9 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
-import { acceptanceSeedHash, baseReserve, bellRow, deckClickFixtureHashes, edgeCountsShown, edgePageLamps, openHullEdge, retryAnswers } from '../native-values.mjs';
+import { acceptanceSeedHash, deckClickFixtureHashes, edgeCountsShown, edgePageLamps, retryAnswers } from '../native-values.mjs';
 
 const native = path => readFileSync(new URL('../../../native/' + path, import.meta.url), 'utf8');
-
-test('the copied CockpitShellLayout numbers match the Swift source', () => {
-  const swift = native('ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/CockpitShellLayout.swift');
-  const table = /static let openHullEdge: \[CGPoint\] = \[([^\]]*)\]/.exec(swift)?.[1] ?? '';
-  assert.deepEqual([...table.matchAll(/CGPoint\(x: (\d+(?:\.\d+)?), y: (\d+(?:\.\d+)?)\)/g)].map(m => [Number(m[1]), Number(m[2])]), openHullEdge);
-  const number = name => Number(new RegExp(`static let ${name}: CGFloat = (\\d+(?:\\.\\d+)?)`).exec(swift)?.[1]);
-  assert.equal(number('baseReserve'), baseReserve);
-  assert.equal(number('bellRow'), bellRow);
-});
 
 test('the copied design-capture lamp script matches the Swift source (#2487)', () => {
   const harness = native('tools/ci/design-capture-pilot/DesignCapture2487.swift');

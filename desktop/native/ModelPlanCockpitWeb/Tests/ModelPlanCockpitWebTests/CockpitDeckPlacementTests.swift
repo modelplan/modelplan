@@ -178,7 +178,7 @@ final class CockpitDeckPlacementTests: XCTestCase {
   func testTheTEPlaceUnderTheMarkIsWhereGlanceGrows() throws {
     for midX: CGFloat in [30, 700, 1114, 1330, 1490] {
       let mark = CGRect(x: midX - 14, y: 949, width: 28, height: 24)
-      let home = try XCTUnwrap(CockpitShellLayout.fit(usable: a.visibleFrame, anchor: mark, shutterClosed: false, usesTE: true)).frame
+      let home = try XCTUnwrap(CockpitShellLayout.fit(usable: a.visibleFrame, anchor: mark)).frame
       // Glance: centred under the mark, 6 below the menu bar, kept 8 from the display's sides (TEGlanceGeometry.place).
       let x = min(max((mark.midX - 184).rounded(), 8), a.visibleFrame.maxX - 8 - 368)
       let glance = CGRect(x: x, y: a.visibleFrame.maxY - 6 - 424, width: 368, height: 424)

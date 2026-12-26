@@ -36,7 +36,7 @@ extension CockpitWindowController {
   @discardableResult func leaveRemovedDisplay() -> Bool {
     guard usesTE, shown, !ending, closeTask == nil, let lost = standsOn?.identity,
           !screens().contains(where: { $0.identity == lost }) else { return false }
-    cancelDrag(); finishEntrance()
+    cancelDrag(); finishMotion()
     takePlace(userInitiated: false)
     return true
   }
@@ -48,7 +48,6 @@ extension CockpitWindowController {
     applyLayout()
     shellSession.openingDisplay = nil
     updateAppearance(appearance)
-    syncPassThrough()
     onShellChanged?()
     onPresenceChanged?(userInitiated)
   }
@@ -97,10 +96,9 @@ extension CockpitWindowController {
   func environment() -> (CGRect, CGRect)? { windowLayout.environment() }
   func attachedHome() -> CGRect? { windowLayout.attachedHome() }
   func attachedFit() -> (fit: CockpitShellLayout, usable: CGRect, icon: CGRect)? { windowLayout.attachedFit() }
-  func rackIcon() -> CGRect? { windowLayout.rackIcon() }
   func sizeBasis() -> CockpitSizeBasis? { windowLayout.sizeBasis() }
-  func placement(keepingScale: CGFloat? = nil) -> (fit: CockpitShellLayout, frame: CGRect)? {
-    windowLayout.placement(keepingScale: keepingScale)
+  func placement() -> (fit: CockpitShellLayout, frame: CGRect)? {
+    windowLayout.placement()
   }
 
   func updateDeckShadow() {
@@ -108,61 +106,14 @@ extension CockpitWindowController {
     panel.updateDeckShadow(hull: hull.frame, radius: hull.radius, dark: appearance.theme == .night)
   }
 
-  func applyLayout(animated: Bool = false, shutter: Bool = false) {
-    // D88: a closing cockpit keeps its close animation. A relayout then (a screen-parameter change, a resize from
-    // Settings) set the frame back to the layout frame and cut the shrink into the icon; a re-open cancels the close
-    // first and lays out again.
-    // b7-owner-11h: a shutter toggle keeps the scale the page is drawn at; the room under a visible Dock can have
-    // moved since the open, and a refit here redrew the deck 0.6 % off while the shutter closed. Every other relayout
-    // fits afresh.
-    guard closeTask == nil, let window, let (fit, frame) = placement(keepingScale: shutter ? layout?.scale : nil) else { return }
-    shutterTask?.cancel(); shutterTask = nil
+  func applyLayout(animated: Bool = false) {
+    guard closeTask == nil, let window, let (fit, frame) = placement() else { return }
     layout = fit
     standsOn = windowLayout.display(holding: frame)
-    shutterScale = shutter ? fit.scale : nil
-    (window as? CockpitPanel)?.bottomOverhang = fit.hullBottomInset
     (window as? CockpitPanel)?.reachHandle = fit.scaledTitleDragFrame
-    appearance = .init(theme: displayTheme(appearance), locale: appearance.locale, profile: fit.profile,
-      reduceMotion: appearance.reduceMotion, reduceTransparency: appearance.reduceTransparency, shutterClosed: fit.shutterClosed, detached: shellSession.detached, redBelow: appearance.redBelow, yellowBelow: appearance.yellowBelow, showProjectNames: appearance.showProjectNames, showUsedPercent: appearance.showUsedPercent, showAllModels: appearance.showAllModels, size: appearance.size, memberOrder: appearance.memberOrder, hiddenMembers: appearance.hiddenMembers, skin: appearance.skin, teContrast: appearance.teContrast, teKeySounds: appearance.teKeySounds, teSelfTest: appearance.teSelfTest, teMotionOff: appearance.teMotionOff, teTour: appearance.teTour, teCanUpdate: appearance.teCanUpdate, teSteadyLamp: appearance.teSteadyLamp)
-    // G3-108: the web view keeps the open canvas on the window's bottom edge and the page keeps the body at one place on
-    // it, open or closed. So the page's own relayout, whenever its message lands, never moves the body; only the window
-    // frame does, and only where the owner wants it to (attached: the bottom edge, top pinned under the icon;
-    // detached: the top edge, the body stays; with too little room above an open, the body comes down by the shortfall).
-    let current = window.frame
-    let transition = CockpitWindowAnimation.LayoutTransition.choose(
-      current: current, destination: frame, shutter: shutter, animated: animated,
-      reduceMotion: appearance.reduceMotion, visible: window.isVisible,
-      entering: entering)
-    switch transition {
-    case .shutter:
-      shutterMoving = true; shutterGeneration += 1
-      let generation = shutterGeneration
-      NSAnimationContext.runAnimationGroup({ context in
-        context.duration = Self.shutterDuration; context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        window.animator().setFrame(frame, display: true)
-      }, completionHandler: { [weak self] in
-        Task { @MainActor in
-          guard let self, self.shutterMoving, self.shutterGeneration == generation else { return }
-          self.shutterMoving = false
-          if let size = self.layout?.frame.size { self.window?.contentView?.setBoundsSize(size) }
-          if !self.animation.isMoving { self.refreshRack() }
-        }
-      })
-    case .deferredTopDrop:
-      // Detached close: the page closes its porthole first (same duration), then the top edge comes down over the band
-      // that is empty by then. Nothing below the band moves.
-      shutterTask = Task { @MainActor [weak self] in
-        do { try await Task.sleep(for: .milliseconds(Int(Self.shutterDuration * 1_000))) } catch { return }
-        guard let self, self.closeTask == nil, !self.ending, let window = self.window else { return }
-        self.shutterTask = nil
-        // The bottom edge where it is now (a drag in the meantime keeps its place); only the top edge comes down.
-        let settled = CGRect(origin: window.frame.origin, size: frame.size)
-        window.setFrame(settled, display: true)
-        window.contentView?.setBoundsSize(settled.size)
-      }
-      (window as? CockpitPanel)?.pendingTopDrop = current.height - frame.height
-    case .relayout:
-      shutterMoving = false
+    appearance = .init(theme: displayTheme(appearance), locale: appearance.locale, profile: .full,
+      reduceMotion: appearance.reduceMotion, reduceTransparency: appearance.reduceTransparency, detached: shellSession.detached, redBelow: appearance.redBelow, yellowBelow: appearance.yellowBelow, showProjectNames: appearance.showProjectNames, showUsedPercent: appearance.showUsedPercent, showAllModels: appearance.showAllModels, size: appearance.size, memberOrder: appearance.memberOrder, hiddenMembers: appearance.hiddenMembers, skin: appearance.skin, teContrast: appearance.teContrast, teKeySounds: appearance.teKeySounds, teSelfTest: appearance.teSelfTest, teMotionOff: appearance.teMotionOff, teTour: appearance.teTour, teCanUpdate: appearance.teCanUpdate, teSteadyLamp: appearance.teSteadyLamp)
+    if animated {
       NSAnimationContext.runAnimationGroup({ context in
         context.duration = 0.25; context.timingFunction = CAMediaTimingFunction(name: .easeOut)
         window.animator().setFrame(frame, display: true)
@@ -171,13 +122,13 @@ extension CockpitWindowController {
         Task { @MainActor [weak self] in self?.verificationLayoutAnimationCompleted?() }
         #endif
       })
-    case .immediate:
-      shutterMoving = false; window.setFrame(frame, display: true)
+    } else {
+      window.setFrame(frame, display: true)
     }
     // CKP-SHELL-07 (owner D51): a scaled cockpit is the same page at a uniform WebKit page zoom, not a
     // scaled bitmap, so text is drawn at its final size and the page hit-tests its own controls.
     CockpitWindowLayout.applyLayout(
-      fit, to: window, contentSize: shutterMoving || transition == .deferredTopDrop ? window.frame.size : frame.size,
+      fit, to: window, contentSize: frame.size,
       mount: deck.map { deck in
         .shell(deck) { fit, _ in deck.place(in: fit.webFrame, scale: fit.scale) }
       } ?? .web { [self] frame, scale in
@@ -190,8 +141,6 @@ extension CockpitWindowController {
     updateDeckShadow()
     moveDeckLight()
     publishAppearance()
-    if !self.animation.isMoving { refreshRack() }
-    syncPassThrough()
   }
   /// Context menu "Reset position": a dragged-out cockpit goes back under the menu bar icon.
   public func resetPosition() {
@@ -210,7 +159,7 @@ extension CockpitWindowController {
   /// moves in place; attached it is detached to that spot. The frame never changes size and keeps its strip reachable.
   public func centerCockpit(onDisplay displayFrame: CGRect? = nil) {
     guard !deckInputOwned, let window, shown || shellSession.detached, closeTask == nil else { return }
-    finishEntrance()
+    finishMotion()
     let displays = screens()
     guard let display = displayFrame.flatMap({ frame in displays.first { $0.frame == frame } })
             ?? CockpitScreenSelection.overlapping(window.frame, in: displays) ?? displays.first,
@@ -220,7 +169,7 @@ extension CockpitWindowController {
       window.setFrame(frame, display: true)
       stand(at: frame)
       standsOn = display
-      syncPassThrough(); onShellChanged?()
+      onShellChanged?()
     } else {
       keyDetach(window, to: frame)
     }
@@ -257,37 +206,14 @@ extension CockpitWindowController {
     guard !ending, !deckInputOwned, bridge.ready, let web else { return }
     web.callAsyncJavaScript("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Alt'}))", arguments: [:], in: nil, in: .page, completionHandler: nil)
   }
-  /// G3-108: a close or discard while a detached close still waits for the page's porthole finishes it at once: the
-  /// top edge comes down, the body stays. Cancelling it left an open-sized window at the body's place, so the remembered
-  /// origin described a window that did not fit there and the reopen was clamped down by the porthole band.
-  func settlePendingShutter() {
-    guard let task = shutterTask else { return }
-    task.cancel(); shutterTask = nil
-    guard let window, let size = layout?.frame.size, window.frame.size != size else { return }
-    window.setFrame(CGRect(origin: window.frame.origin, size: size), display: true)
-    window.contentView?.setBoundsSize(size)
-  }
-  func toggleShutter() {
-    guard layout?.forcedClosed != true else { return }
-    // CKP-SHELL-33: a key detach's landing or a put back's flight ends first, in its final state (as another key press
-    // ends it), so its 60 Hz driver never moves the window under the shutter's own motion.
-    if !entering { finishEntrance() }
-    // G3-108: detached, the body stays where it is now (a close after an open that had to come down keeps that place).
-    if shellSession.detached, let window, !entering, dragStart == nil { stand(at: window.frame) }
-    shellSession.shutterClosed.toggle(); applyLayout(shutter: true)
-  }
   public var isAttached: Bool { !shellSession.detached }
   /// P2-50 rule 7: the panel is not under the mark (dragged out, or grown from Glance), so Put back applies to it.
   public var isAwayFromMark: Bool { shellSession.detached || shellSession.glanceGrown != nil }
   /// The detach key (attached) or the put-back key (detached) in the same strip slot, and the right-click item.
-  /// CKP-SHELL-33 (D181/D187): a detach burns the nozzles briefly and moves the cockpit out of the catch zone to the
-  /// first spot fully on screen while the rack retracts into the icon; a put back lights the nozzles at the press, the
-  /// rack extends from the press while the cockpit flies home (G3-130), catches it, and the nozzles go out once it is
-  /// latched.
   public func setAttached(_ attached: Bool) {
     guard !deckInputOwned else { return }
     guard let window, shellSession.detached == attached || (attached && shellSession.glanceGrown != nil) else { return }
-    finishEntrance()
+    finishMotion()
     if !attached { keyDetach(window) } else { takeDisplay(of: window.frame); keyPutBack(window) }
   }
   /// D635: `target` (Center, Move to display from the attached cockpit) detaches straight to that frame, without the flight.
@@ -295,15 +221,8 @@ extension CockpitWindowController {
     let home = window.frame
     let visible = attachedFit()?.usable ?? window.screen?.visibleFrame ?? home
     // D444: the detached cockpit keeps the attached layout; only its place changes.
-    let plan = CockpitDetachLanding.plan(home: home, visible: visible, bottomOverhang: layout?.flameOnlyInset ?? 0)
-    let landing = target ?? plan.frame
-    #if MODELPLAN_TEST_ONLY_SPI
-    verificationLanding?(plan)
-    #endif
+    let landing = target ?? CockpitDetachLanding.frame(home: home, visible: visible)
     putBackActivation.beginPutBack() // G3-129: switch intent from before this detach does not count
-    // D439 (macrev2-1207-1): the release starts at the press, before the session says detached, so no redraw in between
-    // (the appearance and presence updates below) sees a closed clamp on a cockpit that is no longer home.
-    if clampClosure > 0, !appearance.reduceMotion { clampReleasing = true }
     let wasActive = applicationIsActive, wasRegular = applicationIsRegular
     shellSession.detached = true
     onPresenceChanged?(true)
@@ -312,41 +231,18 @@ extension CockpitWindowController {
     standsOn = windowLayout.display(holding: landing)
     updateAppearance(appearance)
     presentDetached(wasActive: wasActive, wasRegular: wasRegular)
-    guard !appearance.reduceMotion || target != nil else {
-      releaseClampNow()
+    if appearance.reduceMotion && target == nil {
       window.setFrame(landing, display: true)
-      rackExtension = 0; rackTarget = 0; refreshRack()
-      syncPassThrough()
-      onShellChanged?(); return
+      onShellChanged?()
+      return
     }
-    ignite(true)
-    // D439 (macrev2-1207-1): the clamp opens first; only then do the boom and the cockpit leave.
-    releaseClamp { [weak self] in
-      guard let self, let window = self.window else { return }
-      let start = window.frame
-      self.startLaunchBurn() // D459: the cockpit leaves the boom
-      self.retractRack()
-      self.runMotion(CockpitLaunchRackTiming.keyDetachBurn, step: { [weak self] t in
-        let e = CockpitDockingBoom.easeInOut(t)
-        self?.window?.setFrame(Self.lerp(start, landing, e), display: true)
-      }, done: { [weak self] in
-        guard let self else { return }
-        self.window?.setFrame(landing, display: true)
-        self.ignite(false)
-        self.onShellChanged?()
-      })
-    }
-  }
-  /// D439 (macrev2-1207-1): holds the cockpit and the boom still (a motion that moves nothing) while the clamp opens,
-  /// then runs `departure`. With the clamp already open, or under Reduce Motion, `departure` runs at once.
-  func releaseClamp(_ departure: @escaping @MainActor () -> Void) {
-    let hold = CockpitDockingBoom.releaseHold(closure: clampClosure, reduceMotion: appearance.reduceMotion)
-    guard hold > 0 else { releaseClampNow(); refreshRack(); departure(); return }
-    clampReleasing = true
-    runMotion(hold, step: { _ in }, done: { [weak self] in
-      guard let self else { return }
-      self.releaseClampNow()
-      departure()
+    runMotion(0.6, step: { [weak self] t in
+      let progress = t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2
+      self?.window?.setFrame(home.offsetBy(dx: (landing.minX - home.minX) * progress,
+                                          dy: (landing.minY - home.minY) * progress), display: true)
+    }, done: { [weak self] in
+      self?.window?.setFrame(landing, display: true)
+      self?.onShellChanged?()
     })
   }
   private func keyPutBack(_ window: NSWindow) {
@@ -365,53 +261,36 @@ extension CockpitWindowController {
       updateAppearance(appearance)
     }
     guard !appearance.reduceMotion else { latch(); return }
-    ignite(true); flying = true
-    // G3-130 (owner, 11-18): the rack starts unfolding at the press, together with the flight, both at their normal
-    // speeds. A long flight lands on a full rack; a short move lands while it is still coming down, and the rack carries
-    // on from there to its attached end state (`whenRackSettled`, as the open does).
-    let p0 = window.frame.origin, d = home.origin, zone = CockpitLaunchRackTiming.catchZone
-    let distance = hypot(p0.x - d.x, p0.y - d.y)
-    if distance < zone {
-      let duration = max(0.01, 0.36 * Double(distance / zone))
-      extendRack()
-      runMotion(duration, step: { [weak self] t in
-        self?.window?.setFrameOrigin(CockpitPutBackPath.straight(from: p0, to: d, at: t))
-      }, done: { [weak self] in self?.window?.setFrame(home, display: true); self?.reportLanded(); self?.whenRackSettled { self?.latch() } })
-      return
-    }
-    // One continuous flight whose last part runs straight up the rack: the control point sits under home. The rack
-    // unfolds alongside it.
-    let c = CockpitPutBackPath.control(from: p0, to: d, zone: zone)
-    let length = hypot(c.x - p0.x, c.y - p0.y) + hypot(d.x - c.x, d.y - c.y)
-    let duration = CockpitLaunchRackTiming.flight(length: length)
-    extendRack()
-    // macrev2-1038-1: no clamp to home's height; from below the curve never rises above home, and from above (a display
-    // stacked above) it comes down past the control point and up the rack, starting exactly where the cockpit is.
+    let distance = hypot(window.frame.minX - home.minX, window.frame.minY - home.minY)
+    let duration = distance < 40 ? max(0.01, 0.36 * Double(distance / 40))
+                                 : min(1.3, max(0.82, 0.52 + Double(distance) * 0.0009))
+    returnHome(from: window.frame, to: home, duration: duration)
+  }
+
+  func returnHome(from start: CGRect, to home: CGRect, duration: TimeInterval) {
+    returningHome = true
     runMotion(duration, step: { [weak self] t in
-      self?.window?.setFrameOrigin(CockpitPutBackPath.flight(from: p0, to: d, zone: zone, at: t))
+      let progress = 1 - pow(1 - t, 3)
+      self?.window?.setFrameOrigin(CGPoint(x: start.minX + (home.minX - start.minX) * progress,
+                                           y: start.minY + (home.minY - start.minY) * progress))
     }, done: { [weak self] in
-      guard let self else { return }
-      self.window?.setFrame(home, display: true)
-      self.reportLanded()
-      self.whenRackSettled { [weak self] in self?.latch() }
+      self?.window?.setFrame(home, display: true)
+      self?.latch()
     })
   }
   /// #2624: the open Deck, pressed for on another display, stands at its place there at once: the record of the app's
   /// target display (or where Glance was let go), else under the mark. No flight crosses the displays.
   public func goHome() {
     guard shown, !ending, closeTask == nil, !deckInputOwned else { return }
-    cancelDrag(); finishEntrance()
+    cancelDrag(); finishMotion()
     takePlace(userInitiated: true)
   }
-  /// The cockpit is caught: attached again under the icon, nozzles out.
+  /// Attached again under the icon.
   func latch() {
-    flying = false
+    returningHome = false
     shellSession.detached = false; shellSession.glanceGrown = nil
-    rackExtension = rackIcon() != nil ? 1 : 0; rackTarget = rackExtension
-    endLaunchBurn(); ignite(false)
     if placement() != nil { applyLayout() }
     updateAppearance(appearance)
-    syncPassThrough()
     onShellChanged?()
     // Spec item 4: the Dock icon follows the detached window; a put back can drop the app to accessory, which can
     // take key from the cockpit, so it is made key again (the funnel's policy hold keeps it from closing).
@@ -449,9 +328,7 @@ extension CockpitWindowController {
       }
       var frames: [String: CGRect] = [:]
       for (key, a) in raw where a.count == 4 && a.allSatisfy(\.isFinite) && a[2] > 0 && a[3] > 0 {
-        // Page units, bottom-origin; the web view stands on the window's bottom edge, so windowRect is already the window's
-        // local rect. The detach key's lift by the cropped porthole band keeps that one key at the top edge; applying it to
-        // a measured element put every ring that band too low (b11-owner-1).
+        // Convert the bottom-origin page rect to the window’s local coordinates.
         let page = CGRect(x: a[0], y: layout.pageSize.height - a[1] - a[3], width: a[2], height: a[3])
         let local = layout.windowRect(page: page)
         let frame = window.convertToScreen(content.convert(local, to: nil))
@@ -463,13 +340,11 @@ extension CockpitWindowController {
   }
   /// D88: the detach / put-back key on screen, once the open has settled and no drag is moving the window.
   public var attachmentHintAnchor: CockpitAttachmentHintAnchor? {
-    guard let window, shown, !ending, !entering, !animation.isMoving, closeTask == nil, dragStart == nil, window.isVisible,
+    guard let window, shown, !ending, !animation.isMoving, closeTask == nil, dragStart == nil, window.isVisible,
           window.alphaValue > 0, let layout, let content = window.contentView else { return nil }
     let height = layout.pageSize.height, size = Self.attachmentKeySize
     // The page lays out in CSS px and renders at `layout.scale`, top-anchored in the whole-point window.
-    // G3-108: closed, the window leaves out the porthole band of the canvas; the anchor keeps to the window's top edge.
     let local = layout.windowRect(page: CGRect(x: Self.attachmentKeyX, y: height - size - 2, width: size, height: size))
-      .offsetBy(dx: 0, dy: -layout.portholeHeight)
     let frame = window.convertToScreen(content.convert(local, to: nil))
     guard !frame.isNull, !frame.isInfinite, frame.width > 0, frame.height > 0,
           [frame.minX, frame.minY, frame.width, frame.height].allSatisfy(\.isFinite) else { return nil }

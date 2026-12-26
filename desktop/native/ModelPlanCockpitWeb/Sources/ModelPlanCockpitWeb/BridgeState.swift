@@ -176,7 +176,7 @@ public struct TEUpdateAlert: Equatable, Sendable {
 public enum CockpitIntent: Equatable, Sendable {
   case historyConsent(String)
   case deckConsent(tool: String, sources: Set<String>), deckDetent, deckTape(Date?), teTourDone, teCheckUpdates, openReaderPermissions
-  case chooseSetup, openSettings, openSettingsSubscriptions, openSettingsUpdate, close, detach, putBack, shutterToggle, openField
+  case chooseSetup, openSettings, openSettingsSubscriptions, openSettingsUpdate, close, detach, putBack, openField
   case openHistory(String)
   /// D695 / spec 1.3 (TE Glance form only): the page's 展开 / 到完整面板 key and ⌘↩, its last Esc (after its own layers),
   /// and ⌘W. The host routes them to the entry state machine; a Deck page never sends them (`admitsGlanceActions`).
@@ -590,12 +590,6 @@ public final class CockpitBridgeState {
     guard ready, !blocked || clearedAwaitingFloor, !disposed, supportsAppearance else { throw CockpitBridgeError.unavailable }
     guard CockpitMemberScopes.isValidKey(shell.scope), scopeMembers.isEmpty || scopeMembers.contains(shell.scope) else { throw CockpitBridgeError.invalidMessage }
     return try envelope("shell", extra: shell.fields)
-  }
-  /// CKP-SHELL-33 (D178/D186/D188): lights (or puts out) every base bell with the amber nozzle glow during a rack
-  /// put-back or a key detach. No receipt: the page only paints it.
-  public func setIgnition(_ on: Bool) throws -> String {
-    guard ready, !blocked, supportsAppearance else { throw CockpitBridgeError.unavailable }
-    return try envelope("ignition", extra: ["on": on])
   }
   /// WP-22 (macrevb-1062-3): the enlarged field's selection, a public model id (the page's identity bound: 1-128
   /// characters, no control characters) or nil when it was cleared there. No receipt: the page only shows it.
@@ -1136,7 +1130,6 @@ public final class CockpitBridgeState {
       case "close": intent = .close
       case "detach": intent = .detach
       case "putBack": intent = .putBack
-      case "shutterToggle": intent = .shutterToggle
       case "openField":
         if focusedField {
           guard let key = m["key"] as? String, (1...64).contains(key.count),

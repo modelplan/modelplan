@@ -7,7 +7,7 @@ import XCTest
 
 /// Build 14c, G3-79: with two displays a detached open goes to the display the user clicked (the widget's ignition);
 /// a drag takes it to any display; a remembered detached origin is replayed only while it is still on a display.
-/// D627 (owner 12-08, supersedes build 15's G3-128): attached (open, rack, catch zone, put back) it goes to the app's
+/// D627 (owner 12-08, supersedes build 15's G3-128): attached (open, catch zone, put back) it goes to the app's
 /// target display (`statusScreen`: the clicked icon's, else the widget's); without a target, the icon's display.
 /// Uses a fixed two-display arrangement through the controller's `screens` seam.
 @MainActor final class CockpitScreenSelectionTests: XCTestCase {
@@ -40,20 +40,12 @@ import XCTest
     return page
   }
   private func assertInside(_ frame: CGRect, _ usable: CGRect, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
-    // b8-owner-44 (G3-159, D204, D500): a dragged or replayed cockpit may hang the whole reserve under the hull (bell row and
-    // flame) below the visible frame, so the hull reaches the bottom edge; everything else stays inside it.
-    let allowed = CGRect(x: usable.minX, y: usable.minY - CockpitShellLayout.baseReserve, width: usable.width, height: usable.height + CockpitShellLayout.baseReserve)
-    XCTAssertTrue(allowed.contains(frame), "\(message): \(NSStringFromRect(frame)) is not inside \(NSStringFromRect(usable))", file: file, line: line)
+    XCTAssertTrue(usable.contains(frame), "\(message): \(NSStringFromRect(frame)) is outside \(NSStringFromRect(usable))", file: file, line: line)
   }
 
   /// D635: a dragged or replayed window only has to keep its title strip reachable on the display.
   private func assertReachable(_ frame: CGRect, handle: CGRect, on usable: CGRect, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
     XCTAssertTrue(CockpitScreenSelection.reachable(frame, handle: handle, in: [usable]), "\(message): the strip of \(NSStringFromRect(frame)) is not reachable on \(NSStringFromRect(usable))", file: file, line: line)
-  }
-
-  private func hull(_ windowFrame: CGRect, reserve: CGFloat) -> CGRect {
-    let (_, hull) = windowFrame.divided(atDistance: reserve, from: .minYEdge)
-    return hull
   }
 
   func testTheClickScreenWinsOverTheIconScreen() {
@@ -74,11 +66,10 @@ import XCTest
     XCTAssertEqual(anchor, icon, "under the status item itself")
     let placed = try XCTUnwrap(page.placement())
     assertInside(placed.frame, a.visibleFrame, "attached open from B")
-    XCTAssertEqual(page.rackIcon(), icon, "the rack hangs from the status item")
     XCTAssertEqual(page.attachedHome(), placed.frame, "home is that same place")
   }
 
-  func testSqueezedStatusItemKeepsTheCockpitAndRackOnItsDisplay() throws {
+  func testSqueezedStatusItemKeepsTheCockpitOnItsDisplay() throws {
     let context = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "synthetic", generation: 1)
     let barDisplay = b
     let page = CockpitWindowController(bundle: try bundle(), context: context,
@@ -88,8 +79,7 @@ import XCTest
     page.screens = { displays }
     let placement = try XCTUnwrap(page.placement())
     assertInside(placement.frame, barDisplay.visibleFrame, "a hidden icon still owns its cockpit display")
-    XCTAssertEqual(page.rackIcon(), CockpitShellLayout.menuBarEdgeAnchor(screen: barDisplay))
-    XCTAssertTrue(CockpitWindowController.opensRackFirst(.fromIcon, reduceMotion: false, detached: false, icon: page.rackIcon()))
+    XCTAssertEqual(try XCTUnwrap(page.environment()).1, CockpitShellLayout.menuBarEdgeAnchor(screen: barDisplay))
   }
 
   /// A cockpit opened from B, detached and left on B: without a target its home is the icon's display, never the open's
@@ -102,12 +92,10 @@ import XCTest
     let (usable, _) = try XCTUnwrap(page.environment())
     XCTAssertEqual(usable, b.visibleFrame, "detached it stays where it was left, on B")
     let home = try XCTUnwrap(page.attachedHome())
-    let attached = try XCTUnwrap(CockpitShellLayout.fit(usable: a.visibleFrame, anchor: icon, shutterClosed: false, screenWidth: a.frame.width))
+    let attached = try XCTUnwrap(CockpitShellLayout.fit(usable: a.visibleFrame, anchor: icon, screenWidth: a.frame.width))
     XCTAssertEqual(home, attached.frame, "home is under the status item on A")
-    XCTAssertEqual(page.rackIcon(), icon, "and the rack that catches it hangs from the status item")
     XCTAssertTrue(page.inCatchZone(home), "the catch zone is around that home")
-    let bHome = try XCTUnwrap(CockpitShellLayout.fit(usable: b.visibleFrame, anchor: CockpitShellLayout.hiddenIconAnchor(usable: b.visibleFrame),
-                                                     shutterClosed: false, screenWidth: b.frame.width))
+    let bHome = try XCTUnwrap(CockpitShellLayout.fit(usable: b.visibleFrame, anchor: CockpitShellLayout.hiddenIconAnchor(usable: b.visibleFrame), screenWidth: b.frame.width))
     XCTAssertFalse(page.inCatchZone(bHome.frame), "B's top-right is not home")
     XCTAssertTrue(session.detached, "asking for home does not change the session")
   }
@@ -122,7 +110,7 @@ import XCTest
     page.verificationWebView?.navigationDelegate = nil // the headless synthetic load must not discard the window
     defer { page.discard() }
     let window = try XCTUnwrap(page.window)
-    let home = try XCTUnwrap(CockpitShellLayout.fit(usable: a.visibleFrame, anchor: icon, shutterClosed: false, screenWidth: a.frame.width)).frame
+    let home = try XCTUnwrap(CockpitShellLayout.fit(usable: a.visibleFrame, anchor: icon, screenWidth: a.frame.width)).frame
     assertInside(window.frame, a.visibleFrame, "opened from B, attached under the status item on A")
     let from = CGPoint(x: window.frame.minX + 60, y: window.frame.maxY - 30)
     page.titleDrag(.began, point: from)
@@ -134,7 +122,6 @@ import XCTest
     page.setAttached(true) // the strip's put-back key
     XCTAssertTrue(page.isAttached, "Reduce Motion: latched at once")
     XCTAssertEqual(window.frame, home, "back under the status item on A, not B's top right")
-    XCTAssertEqual(page.verificationRack.target, 1, "the rack holds it from the status item")
   }
   #endif
 
@@ -145,12 +132,12 @@ import XCTest
     XCTAssertEqual(usable, a.visibleFrame); XCTAssertEqual(anchor, icon)
     let placed = try XCTUnwrap(page.placement())
     assertInside(placed.frame, a.visibleFrame, "attached open from the icon")
-    let attached = try XCTUnwrap(CockpitShellLayout.fit(usable: a.visibleFrame, anchor: icon, shutterClosed: false, screenWidth: a.frame.width))
-    XCTAssertEqual(placed.frame, attached.frame, "the attached place under the icon (CKP-SHELL-33: its left shoulder, kept on screen)")
+    let attached = try XCTUnwrap(CockpitShellLayout.fit(usable: a.visibleFrame, anchor: icon, screenWidth: a.frame.width))
+    XCTAssertEqual(placed.frame, attached.frame, "the attached place under the icon")
   }
 
   /// D627 (owner 12-08): the app's target wins over the icon's display. The widget's ignition on B with the icon on A:
-  /// the cockpit, its launch tower and home are on B, from B's menu bar right edge.
+  /// the cockpit and home are on B, from B's menu bar right edge.
   func testD627AnAttachedOpenGoesToTheTargetDisplay() throws {
     let page = try page(click: clickOnB, target: b.frame)
     let edge = CockpitShellLayout.menuBarEdgeAnchor(screen: b)
@@ -158,7 +145,6 @@ import XCTest
     XCTAssertEqual(usable, b.visibleFrame); XCTAssertEqual(anchor, edge)
     let placed = try XCTUnwrap(page.placement())
     assertInside(placed.frame, b.visibleFrame, "attached open on the widget's display")
-    XCTAssertEqual(page.rackIcon(), edge, "the launch tower stands at B's menu bar edge")
     XCTAssertEqual(page.attachedHome(), placed.frame)
   }
 
@@ -172,10 +158,9 @@ import XCTest
       session.remember(CGPoint(x: 2600, y: 300), arrangement: page.recordKey)
       XCTAssertEqual(try XCTUnwrap(page.environment()).0, b.visibleFrame, "detached it stays where it was left, on B")
       // One cockpit size on every display (G3-132): the basis is the smallest display's, so home on B is A's size.
-      let home = try XCTUnwrap(CockpitShellLayout.fit(usable: expected.visibleFrame, anchor: icon, shutterClosed: false,
+      let home = try XCTUnwrap(CockpitShellLayout.fit(usable: expected.visibleFrame, anchor: icon,
                                                       screenWidth: expected.frame.width, basis: page.sizeBasis()))
       XCTAssertEqual(page.attachedHome(), home.frame, "home on the target display")
-      XCTAssertEqual(page.rackIcon(), icon)
       XCTAssertTrue(page.inCatchZone(home.frame))
       XCTAssertTrue(session.detached, "asking for home does not change the session")
     }
@@ -232,8 +217,7 @@ import XCTest
     defer { page.discard() }
     let window = try XCTUnwrap(page.window)
     let size = window.frame.size
-    let smallest = try XCTUnwrap(CockpitShellLayout.fit(usable: short.visibleFrame, anchor: CockpitShellLayout.hiddenIconAnchor(usable: short.visibleFrame),
-                                                        shutterClosed: false, screenWidth: short.frame.width))
+    let smallest = try XCTUnwrap(CockpitShellLayout.fit(usable: short.visibleFrame, anchor: CockpitShellLayout.hiddenIconAnchor(usable: short.visibleFrame), screenWidth: short.frame.width))
     XCTAssertEqual(size, smallest.frame.size, "the short display's size")
     let from = CGPoint(x: window.frame.minX + 60, y: window.frame.maxY - 30)
     page.titleDrag(.began, point: from)
@@ -257,64 +241,25 @@ import XCTest
     XCTAssertEqual(session.origin(for: page.recordKey), window.frame.origin, "the place is remembered")
   }
 
-  /// G3-132 (owner, 11-18) and D500 (owner, 11-30: no 85 % laptop cap): Auto is 100 %, and every choice is capped by the smallest display's visible height, down to
-  /// the D444 floor. Headless: the pure fit with the displays' basis, and the controller's `screens` seam.
+  /// G3-132: a short display caps the Deck's scale on every connected display.
   func testAutoAndTheCapFollowTheSetOfDisplays() throws {
-    let air = CockpitScreen(frame: CGRect(x: 0, y: 0, width: 1470, height: 956), visibleFrame: CGRect(x: 0, y: 70, width: 1470, height: 849))
-    let wide = CockpitScreen(frame: CGRect(x: 1470, y: 0, width: 2560, height: 1440), visibleFrame: CGRect(x: 1470, y: 0, width: 2560, height: 1415))
-    let hd = CockpitScreen(frame: CGRect(x: -1920, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: -1920, y: 0, width: 1920, height: 1055))
-    let small = CockpitScreen(frame: CGRect(x: 0, y: 0, width: 1280, height: 800), visibleFrame: CGRect(x: 0, y: 0, width: 1280, height: 775))
-    func scales(_ set: [CockpitScreen], _ size: CockpitSize = .automatic) throws -> [CGFloat] {
-      let basis = try XCTUnwrap(CockpitSizeBasis(screens: set))
-      return try set.map { screen in
-        let fit = try XCTUnwrap(CockpitShellLayout.fit(usable: screen.visibleFrame, anchor: CockpitShellLayout.hiddenIconAnchor(usable: screen.visibleFrame),
-                                                      shutterClosed: false, size: size, screenWidth: screen.frame.width, basis: basis))
-        XCTAssertTrue(CockpitShellLayout.bodyContained(fit.frame, in: screen.visibleFrame), "body fully visible on \(NSStringFromRect(screen.frame))")
-        return fit.scale
+    let short = CockpitScreen(frame: CGRect(x: 0, y: 0, width: 1200, height: 500),
+                              visibleFrame: CGRect(x: 0, y: 0, width: 1200, height: 480))
+    for screens in [[short, b], [b, short]] {
+      let basis = try XCTUnwrap(CockpitSizeBasis(screens: screens))
+      for screen in screens {
+        let anchor = CockpitShellLayout.hiddenIconAnchor(usable: screen.visibleFrame)
+        let fit = try XCTUnwrap(CockpitShellLayout.fit(usable: screen.visibleFrame, anchor: anchor, basis: basis))
+        XCTAssertEqual(fit.scale, 470 / 528, accuracy: 1e-9)
+        XCTAssertTrue(screen.visibleFrame.contains(fit.frame))
       }
+      XCTAssertEqual(CockpitShellLayout.actualPercent(size: .automatic, screens: screens), 89)
     }
-    // A laptop and an external display: Auto is 100 % capped on both by the Air's 839 pt under the gap (D500: 839 / 951, 88.2 %).
-    for order in [[air, wide], [wide, air]] {
-      for value in try scales(order) { XCTAssertEqual(value, 839 / 951, accuracy: 1e-9, "whichever display is listed first") }
-    }
-    // Two external displays: 100 % on both, capped by neither (the 1080p one has 1045 pt under the gap).
-    XCTAssertEqual(try scales([wide, hd]), [1, 1])
-    // A fixed 100 % with a small display connected: capped on both by the small display's room (765 / 951).
-    for value in try scales([small, wide], .percent100) { XCTAssertEqual(value, 765 / 951, accuracy: 1e-9) }
-    // D500: 80 % needs 761 pt of the 951 pt body, which the small display's 765 pt holds, so it draws at 80 % on both.
-    for value in try scales([small, wide], .percent80) { XCTAssertEqual(value, 0.8, accuracy: 1e-9, "80 % fits the small display") }
-    // D444: a display too short for the full cockpit at 75 % scales the one layout down on every display (no short version).
-    let tiny = CockpitScreen(frame: CGRect(x: 0, y: 0, width: 1280, height: 720), visibleFrame: CGRect(x: 0, y: 0, width: 1280, height: 695))
-    let basis = try XCTUnwrap(CockpitSizeBasis(screens: [tiny, wide]))
-    let onWide = try XCTUnwrap(CockpitShellLayout.fit(usable: wide.visibleFrame, anchor: CockpitShellLayout.hiddenIconAnchor(usable: wide.visibleFrame),
-                                                      shutterClosed: false, screenWidth: wide.frame.width, basis: basis))
-    XCTAssertEqual(onWide.profile, .full)
-    XCTAssertEqual(onWide.scale, (695 - 10) / 951, accuracy: 1e-9, "the tiny display's scale on the wide display too")
-    XCTAssertFalse(onWide.forcedClosed)
+    XCTAssertEqual(CockpitShellLayout.actualPercent(size: .automatic, screens: [b]), 100)
     XCTAssertNil(CockpitSizeBasis(screens: []))
-
-    // The controller: a drag (detached, remembered on either display) keeps the size; adding or removing a display
-    // recomputes it.
-    let session = CockpitShellSession()
-    let page = try page(session: session, click: nil)
-    page.screens = { [air, wide] }
-    session.detached = true
-    session.remember(CGPoint(x: 2000, y: 300), arrangement: page.recordKey)
-    let onTheWide = try XCTUnwrap(page.placement()).frame
-    session.remember(CGPoint(x: 200, y: 200), arrangement: page.recordKey)
-    let onTheAir = try XCTUnwrap(page.placement()).frame
-    XCTAssertEqual(onTheWide.size, onTheAir.size, "the same size on both displays")
-    XCTAssertEqual(onTheWide.width, 562, "Auto 100 %, capped by the Air (D500: 839 / 951)")
-    page.screens = { [wide] }
-    session.remember(CGPoint(x: 2000, y: 300), arrangement: page.recordKey)
-    XCTAssertEqual(try XCTUnwrap(page.placement()).frame.width, 636, "the Air unplugged: the external display alone is 100 %")
-    page.screens = { [wide, small] }
-    session.remember(CGPoint(x: 2000, y: 300), arrangement: page.recordKey)
-    XCTAssertEqual(try XCTUnwrap(page.placement()).frame.width, (636 * 765 / 951).rounded(.up), accuracy: 1,
-                   "a small display plugged in: Auto capped by its 775 pt")
   }
 
-  /// A remembered origin on a display that is no longer there is not replayed; the open goes to the click's display.
+  /// A remembered origin on a display that is no longer there is not replayed.
   func testAStaleDetachedOriginIsPlacedOnTheClickScreen() throws {
     let session = CockpitShellSession()
     let page = try page(session: session, click: clickOnB)
@@ -331,21 +276,13 @@ import XCTest
     let session = CockpitShellSession()
     let page = try page(session: session, click: clickOnB)
     session.detached = true
-    // D204 + D500: the cockpit is taller than A's room (its flame hangs below). An origin whose body is on screen is kept.
-    // The home frame is the one on A (where the replay lands), not the open placement, which is on B (the click).
-    let home = try XCTUnwrap(CockpitShellLayout.fit(usable: a.visibleFrame, anchor: icon, shutterClosed: false, screenWidth: a.frame.width)).frame
-    let origin = CGPoint(x: 200, y: home.minY + 5)
-    XCTAssertLessThan(origin.y, a.visibleFrame.minY, "the remembered flame hangs below A")
+    let origin = CGPoint(x: 200, y: 5)
     session.remember(origin, arrangement: page.recordKey)
     let (usable, _) = try XCTUnwrap(page.environment())
     XCTAssertEqual(usable, a.visibleFrame)
     let placed = try XCTUnwrap(page.placement())
     XCTAssertEqual(placed.frame.origin, origin, "replayed where it was left")
-    XCTAssertTrue(CockpitShellLayout.bodyContained(placed.frame, in: a.visibleFrame))
-    // A bottom-flush origin has its body's top above the menu bar: it moves down by the least needed.
-    session.remember(CGPoint(x: 200, y: 0), arrangement: page.recordKey)
-    let pulled = try XCTUnwrap(page.placement())
-    XCTAssertEqual(pulled.frame.origin.x, 200); XCTAssertEqual(pulled.frame.maxY, a.visibleFrame.maxY, accuracy: 1e-9)
+    XCTAssertTrue(a.visibleFrame.contains(placed.frame))
     // Partly off A's bottom: pulled back inside A rather than dropped.
     let clamped = try XCTUnwrap(CockpitScreenSelection.replayFrame(origin: CGPoint(x: 1300, y: -100), size: CGSize(width: 400, height: 300), screens: [a, b]))
     assertInside(clamped, a.visibleFrame, "clamped into the display it overlaps most")
@@ -355,15 +292,13 @@ import XCTest
   /// that holds it. A short display A beside a taller B: A's window is shorter than B's, so a probe at B's size overlapped B
   /// more and replayed the larger size onto A, shifting the window 20 pt and raising its top into A's menu-bar band.
   func testAColdDetachedReplayOnAShortDisplayKeepsItsOriginAndSize() throws {
-    let shortA = CockpitScreen(frame: CGRect(x: 0, y: 0, width: 1024, height: 576), visibleFrame: CGRect(x: 0, y: 0, width: 1024, height: 546))
+    let shortA = CockpitScreen(frame: CGRect(x: 0, y: 0, width: 1024, height: 500), visibleFrame: CGRect(x: 0, y: 0, width: 1024, height: 470))
     let tallB = CockpitScreen(frame: CGRect(x: 1024, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: 1024, y: 0, width: 1920, height: 1050))
-    let shortIcon = CGRect(x: 900, y: 546, width: 28, height: 30)
+    let shortIcon = CGRect(x: 900, y: 470, width: 28, height: 30)
     let displays = [shortA, tallB]
-    let attached = try XCTUnwrap(CockpitShellLayout.fit(usable: shortA.visibleFrame, anchor: shortIcon, shutterClosed: false,
+    let attached = try XCTUnwrap(CockpitShellLayout.fit(usable: shortA.visibleFrame, anchor: shortIcon,
                                                         screenWidth: shortA.frame.width, basis: CockpitSizeBasis(screens: displays)))
-    // Flush to A's right edge, at the permitted flame overhang: a legitimate remembered frame.
-    let origin = CGPoint(x: shortA.visibleFrame.maxX - attached.frame.width, y: attached.frame.minY)
-    XCTAssertLessThan(origin.y, shortA.visibleFrame.minY, "only the flame is below A")
+    let origin = attached.frame.origin
     let session = CockpitShellSession()
     session.detached = true
     let context = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "synthetic", generation: 1)
@@ -377,7 +312,7 @@ import XCTest
     XCTAssertEqual(placed.fit.scale, attached.scale, accuracy: 1e-9, "A's real fit")
     XCTAssertEqual(placed.frame.size, attached.frame.size)
     XCTAssertEqual(placed.frame.origin, origin, "the valid origin is kept")
-    XCTAssertTrue(CockpitShellLayout.bodyContained(placed.frame, in: shortA.visibleFrame))
+    XCTAssertTrue(shortA.visibleFrame.contains(placed.frame))
   }
 
   func testReopeningAfterABottomEdgeDragKeepsTheTargetDisplayAndSize() throws {
@@ -406,7 +341,7 @@ import XCTest
       let moved = page.dragFrame(start: start.frame, from: from, to: target)
       let handle = start.fit.scaledTitleDragFrame
       XCTAssertEqual(moved.minY + handle.minY, screen.visibleFrame.minY, accuracy: 1e-6, "strip bottom on \(NSStringFromRect(screen.visibleFrame))")
-      XCTAssertLessThan(moved.minY + start.fit.hullBottomInset, screen.visibleFrame.minY, "D635: the hull hangs below the edge too")
+      XCTAssertLessThan(moved.minY, screen.visibleFrame.minY, "D635: only the title strip is held on display")
       XCTAssertEqual(moved.size, start.frame.size)
     }
     // Top edge rule unchanged: dragged to the very top it stays under the menu bar.
@@ -530,15 +465,15 @@ import XCTest
   /// on B; the widget on A: detached at the place. Every cold open decides this before its first layout.
   func testAnOpenReadsOnlyTheRecordOfTheClickedDisplay() throws {
     let session = CockpitShellSession()
-    let homeA = try XCTUnwrap(CockpitShellLayout.fit(usable: a.visibleFrame, anchor: icon, shutterClosed: false, screenWidth: a.frame.width)).frame
-    let origin = CGPoint(x: 200, y: homeA.minY + 5)
+    let homeA = try XCTUnwrap(CockpitShellLayout.fit(usable: a.visibleFrame, anchor: icon, screenWidth: a.frame.width)).frame
+    let origin = CGPoint(x: 200, y: homeA.minY - 5)
     session.remember(origin, arrangement: key(a))
     session.detached = true
     let onB = try page(session: session, click: clickOnB, target: b.frame)
     onB.prepareOpenPlacement()
     XCTAssertFalse(session.detached, "B has no place: attached")
     XCTAssertNil(session.openingDisplay)
-    let homeB = try XCTUnwrap(CockpitShellLayout.fit(usable: b.visibleFrame, anchor: CockpitShellLayout.menuBarEdgeAnchor(screen: b), shutterClosed: false,
+    let homeB = try XCTUnwrap(CockpitShellLayout.fit(usable: b.visibleFrame, anchor: CockpitShellLayout.menuBarEdgeAnchor(screen: b),
                                                      screenWidth: b.frame.width, basis: onB.sizeBasis())).frame
     XCTAssertEqual(try XCTUnwrap(onB.placement()).frame, homeB, "under the mark on B")
     XCTAssertEqual(session.origin(for: key(a)), origin, "A's place is kept")
@@ -658,8 +593,8 @@ import XCTest
   /// has no place. The place on A the panel was leaving stays the record.
   func testAnExpandFromGlanceDuringACloseGrowsFromGlance() throws {
     let session = CockpitShellSession()
-    let homeA = try XCTUnwrap(CockpitShellLayout.fit(usable: a.visibleFrame, anchor: icon, shutterClosed: false, screenWidth: a.frame.width)).frame
-    session.remember(CGPoint(x: 200, y: homeA.minY + 5), arrangement: key(a))
+    let homeA = try XCTUnwrap(CockpitShellLayout.fit(usable: a.visibleFrame, anchor: icon, screenWidth: a.frame.width)).frame
+    session.remember(CGPoint(x: 200, y: homeA.minY - 5), arrangement: key(a))
     let page = try page(session: session, click: nil, target: a.frame)
     defer { page.discard() }
     var presence: [Bool] = []
@@ -684,8 +619,8 @@ import XCTest
   /// Owner finding of 2026-12-24: the panel was closed on A, then asked for on B. It opens at its place on B (the record
   /// there, else under the mark), also while the close on A still runs; A's place is kept.
   func testAPanelClosedOnOneDisplayAndAskedForOnAnotherOpensAtThatDisplaysPlace() throws {
-    let homeA = try XCTUnwrap(CockpitShellLayout.fit(usable: a.visibleFrame, anchor: icon, shutterClosed: false, screenWidth: a.frame.width)).frame
-    let onA = CGPoint(x: 200, y: homeA.minY + 5), onB = CGPoint(x: 2000, y: 300)
+    let homeA = try XCTUnwrap(CockpitShellLayout.fit(usable: a.visibleFrame, anchor: icon, screenWidth: a.frame.width)).frame
+    let onA = CGPoint(x: 200, y: homeA.minY - 5), onB = CGPoint(x: 2000, y: 300)
     for placeOnB in [false, true] {
       let session = CockpitShellSession()
       session.remember(onA, arrangement: key(a))
@@ -711,7 +646,7 @@ import XCTest
       XCTAssertEqual(session.detached, placeOnB, "a place on B is used, none means under the mark")
       XCTAssertEqual(session.origin(for: key(a)), left, "A's place is kept")
       let underMarkOnB = try XCTUnwrap(CockpitShellLayout.fit(usable: b.visibleFrame,
-        anchor: CockpitShellLayout.menuBarEdgeAnchor(screen: b), shutterClosed: false, screenWidth: b.frame.width,
+        anchor: CockpitShellLayout.menuBarEdgeAnchor(screen: b), screenWidth: b.frame.width,
         basis: page.sizeBasis())).frame.origin
       XCTAssertEqual(try XCTUnwrap(page.placement()).frame.origin, placeOnB ? onB : underMarkOnB, "at its place on B")
     }

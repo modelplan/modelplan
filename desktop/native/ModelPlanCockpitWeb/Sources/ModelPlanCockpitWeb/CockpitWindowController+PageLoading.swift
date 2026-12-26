@@ -295,12 +295,10 @@ extension CockpitWindowController {
     verificationDidDiscard?()
     #endif
     closeTask?.cancel(); closeTask = nil; cancelDrag(); putBackActivation.retire()
-    stopRack()
-    settlePendingShutter(); shutterMoving = false
+    stopMotion()
     if let window { leavePlace(window.frame) }
     shellSession.glanceGrown = nil
     input.removeOutsideMonitors()
-    removePassThroughMonitors()
     dragRegion?.event = nil; dragRegion = nil
     if let raw = bridge.unload(), let web {
       web.callAsyncJavaScript(

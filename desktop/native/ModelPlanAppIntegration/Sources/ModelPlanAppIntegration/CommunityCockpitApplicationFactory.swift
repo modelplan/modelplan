@@ -465,7 +465,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     private var teStartupWindow: Bool { usesTE && teFeel.selfTest && (0..<5).contains(Date().timeIntervalSince(teStartup)) }
 
     func deckSkin(_ preferences: SettingsPreferences) -> CockpitAppearance.Skin {
-        guard usesTE else { return preferences.skin == .grey ? .grey : .graphite }
+        guard usesTE else { return .graphite }
         return TEAppearanceRule.deckSkin(preferences.te.appearance)
     }
     init(bundle: URL, settingsStore: SettingsStore) {
@@ -815,8 +815,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var showTask: Task<Void,Never>?
     var wantsVisible=false
     private var pageOpened = false
-    private var entrance: CockpitEntrance = .fade
-    /// P2-50: the Glance the next open comes from (see `growFromGlance`); handed to the session at the open, like `entrance`.
+    /// P2-50: the Glance the next open comes from (see growFromGlance).
     private var glanceEntry: CockpitDeckPlacement.Entry?
     var fallback: EngineRowsConsole?
     private var appliedSettings: SettingsApplication?
@@ -956,7 +955,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             }
         case .openSettingsRow(let key):owner.settingsRow?(key)
         case .close:owner.coordinator?.requestClose()
-        case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.unreadAck,.teAcknowledgeUpdate,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook,
+        case .detach,.putBack,.scopeSelect,.rangeSelect,.cautionAck,.unreadAck,.teAcknowledgeUpdate,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook,
              .glanceToDeck,.glanceOpenMember,.glanceEscape,.glanceDismiss,.glanceConsent:
             // The page owns shell controls; the coordinator validates and
             // consumes scope selection. An unexpected escape fails closed.
@@ -1018,8 +1017,6 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     func refreshTourAnchors() { if wantsVisible { owner.coordinator?.refreshTourAnchors() } }
     func show() { show(fromStatusItem: false) }
     func show(fromStatusItem: Bool) {
-        // CKP-SHELL-33 (D186): an attached status-item or ignition open starts with the launch rack.
-        entrance = fromStatusItem && !owner.shell.detached ? .fromIcon : .fade
         wantsVisible=true
         recovery.beginOpen()
         DiagnosticsLog.shared.info("cockpit", "open requested source=\(fromStatusItem ? "status-item" : "other") pending=\(showTask != nil)")
@@ -1053,10 +1050,8 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             if owner.coordinator?.presented == false { owner.coordinator?.updateAppearance(owner.appearance) }
             owner.coordinator?.onIntent = { [weak self] intent in self?.handle(intent) }
             activate()
-            owner.shell.nextEntrance = entrance
             owner.shell.nextGlance = glanceEntry; glanceEntry = nil
             owner.coordinator?.open()
-            owner.shell.nextEntrance = .fade
             owner.shell.nextGlance = nil
             showTask = nil
         }

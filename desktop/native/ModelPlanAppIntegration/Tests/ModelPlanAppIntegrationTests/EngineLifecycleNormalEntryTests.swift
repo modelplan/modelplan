@@ -1228,9 +1228,9 @@ private actor LifecycleEngine: EngineClient {
             let usable = CGRect(x: 0, y: dock, width: width, height: height - bar - dock)
             let anchor = CGRect(x: width - iconFromRight, y: height - bar, width: 28, height: bar)
             let widget = CGRect(x: usable.maxX - size.width, y: usable.midY - size.height / 2, width: size.width, height: size.height)
-            let fit = try XCTUnwrap(CockpitShellLayout.fit(usable: usable, anchor: anchor, shutterClosed: false))
+            let fit = try XCTUnwrap(CockpitShellLayout.fit(usable: usable, anchor: anchor))
             let overlap = fit.frame.intersection(widget)
-            print("D49-GEOMETRY \(name) macDock=\(dock) iconFromRight=\(iconFromRight) widget=\(widget) cockpit=\(fit.frame) profile=\(fit.profile) overlap=\(overlap.isNull ? "none" : "\(overlap.width)x\(overlap.height)")")
+            print("D49-GEOMETRY \(name) macDock=\(dock) iconFromRight=\(iconFromRight) widget=\(widget) cockpit=\(fit.frame) overlap=\(overlap.isNull ? "none" : "\(overlap.width)x\(overlap.height)")")
         }}}
     }
 

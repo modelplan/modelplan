@@ -19,7 +19,6 @@ extension CockpitWindowController {
   public static func collectionBehavior(detached: Bool, te: Bool = false) -> NSWindow.CollectionBehavior {
     detached ? (te ? [.moveToActiveSpace, .fullScreenAuxiliary] : []) : [.moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle]
   }
-  var shutterPending: Bool { shutterTask != nil }
   public var hasNativeDeck: Bool { deck != nil }
   /// Spec item 4: the window counts for the Dock icon only while detached.
   public var detachedPresence: (visible: Bool, miniaturized: Bool) {
@@ -44,8 +43,7 @@ extension CockpitWindowController {
     let detached = shellSession.detached
     if let window {
       let level = Self.level(detached: detached, te: usesTE), behavior = Self.collectionBehavior(detached: detached, te: usesTE)
-      // G3-156: the rack follows the cockpit's level at once, so it is never above it for a frame.
-      if window.level != level { window.level = level; refreshRack() }
+      if window.level != level { window.level = level }
       if window.collectionBehavior != behavior { window.collectionBehavior = behavior }
     }
     // A widget press left over from before (its release never reached us) does not decide anything after this.
@@ -70,8 +68,8 @@ extension CockpitWindowController {
   public func open() {
     // P2-50 rule 3: an open that waits for the kept page's clear keeps Glance's frame for then.
     if freezeInProgress { reopenAfterFreeze = true; reopenGlance = shellSession.nextGlance; return }
-    // G3-123: an open during a running entrance (rack-first or fade) continues that transition's clock.
-    if closeTask != nil || !(entering || fadeEntranceTiming != nil) {
+    // G3-123: an open during a running entrance (fade) continues that transition's clock.
+    if closeTask != nil || fadeEntranceTiming == nil {
       transitionTiming.beginOpen(requestedAt: CockpitTimingLog.clickAt)
       timing(transitionTiming.openStage("window-start"))
     }
@@ -98,7 +96,6 @@ extension CockpitWindowController {
     guard shown else {
       shown = true; awaitingShown = true; rendersSinceOpen = 0
       if !bridge.ready { armBootstrapCheck() }
-      let entrance = shellSession.nextEntrance; shellSession.nextEntrance = .fade
       endWarmPaint(painted: false)
       if let web, web.superview == nil, let root = panel.contentView, let dragRegion {
         if let deck {
@@ -114,75 +111,32 @@ extension CockpitWindowController {
       if deck != nil && !freshnessHasRendered { publishShellStatus() }
       publishPluginState()
       installOutsideMonitors()
-      let target = panel.frame
-      let rackFirst = Self.opensRackFirst(entrance, reduceMotion: appearance.reduceMotion, detached: shellSession.detached, icon: rackIcon())
-      openedFromIcon = entrance == .fromIcon
       occlusionReported = false
-      if rackFirst {
-        // CKP-SHELL-33 (D186/D188, D299): the page is prepared from the click (ordered in at alpha 0, so it loads, takes its
-        // visibility and asks for data) while the rack's visible part extends; the cockpit comes out from under the menu bar
-        // before the rack is out, with whatever it has (the last reply until the fresh one lands), never waiting for data.
-        entering = true; rackHidesInHome = true
-        panel.alphaValue = 0
-        panel.setFrame(target.offsetBy(dx: 0, dy: CockpitLaunchRackTiming.openRise), display: false)
-        orderFrontActivated(panel)
-        rackExtension = 0; rackTarget = 0
-        // D299 (amends D188; WP-17, CKP-SHELL-53): one overlapped motion. The rack leads; the cockpit starts
-        // `cockpitOpenDelay` after the click, before the rack's visible part is out, and both end together.
-        let total = CockpitLaunchRackTiming.overlappedOpen
-        var cockpitStarted = false
-        runMotion(total, step: { [weak self] t in
-          guard let self else { return }
-          let progress = CockpitLaunchRackTiming.openProgress(elapsed: Double(t) * total)
-          self.rackExtension = progress.rack; self.rackTarget = self.rackExtension
-          guard progress.cockpit > 0, let panel = self.window, let home = self.layout?.frame else { return }
-          if !cockpitStarted {
-            cockpitStarted = true
-            // G3-123: the cockpit itself starts to show from here (window-visible is its alpha-0 order-in).
-            self.timing(self.transitionTiming.openStage("cockpit-motion-start"))
+      panel.alphaValue = appearance.reduceMotion ? 1 : 0
+      orderFrontActivated(panel)
+      if !appearance.reduceMotion {
+        fadeEntranceTimingCount += 1
+        let fade = fadeEntranceTimingCount
+        fadeEntranceTiming = fade
+        NSAnimationContext.runAnimationGroup({ context in
+          context.duration = Self.openFade
+          Self.animateOpacity(of: panel, to: 1)
+        }, completionHandler: { [weak self] in
+          Task { @MainActor in
+            guard let self else { return }
+            if self.fadeEntranceTiming == fade { self.fadeEntranceTiming = nil }
+            guard self.closeTask == nil, !self.ending else { return }
+            self.timing(self.transitionTiming.openStage("animation-complete"))
           }
-          let c = progress.cockpit, eased = 1 - pow(1 - c, 3)
-          panel.alphaValue = min(1, c * 2.2)
-          panel.setFrame(home.offsetBy(dx: 0, dy: CockpitLaunchRackTiming.openRise * (1 - eased)), display: true)
-        }, done: { [weak self] in
-          guard let self, let panel = self.window else { return }
-          self.entering = false; self.rackHidesInHome = false
-          self.timing(self.transitionTiming.openStage("animation-complete"))
-          self.rackExtension = 1; self.rackTarget = 1
-          panel.alphaValue = 1
-          if let frame = self.layout?.frame { panel.setFrame(frame, display: true) }
-          self.onShellChanged?()
         })
       } else {
-        // The rack is simply there when the attached cockpit hangs under the icon.
-        rackExtension = rackIcon() != nil && !shellSession.detached ? 1 : 0; rackTarget = rackExtension
-        refreshRack()
-        panel.alphaValue = appearance.reduceMotion ? 1 : 0
-        orderFrontActivated(panel)
-        if !appearance.reduceMotion {
-          fadeEntranceTimingCount += 1
-          let fade = fadeEntranceTimingCount
-          fadeEntranceTiming = fade
-          NSAnimationContext.runAnimationGroup({ context in
-            context.duration = Self.openFade
-            Self.animateOpacity(of: panel, to: 1)
-          }, completionHandler: { [weak self] in
-            Task { @MainActor in
-              guard let self else { return }
-              if self.fadeEntranceTiming == fade { self.fadeEntranceTiming = nil }
-              guard self.closeTask == nil, !self.ending else { return }
-              self.timing(self.transitionTiming.openStage("animation-complete"))
-            }
-          })
-        } else {
-          timing(transitionTiming.openStage("animation-complete"))
-        }
+        timing(transitionTiming.openStage("animation-complete"))
       }
       timing(transitionTiming.openStage("window-visible"))
       #if MODELPLAN_TEST_ONLY_SPI
-        verificationEntrance?(rackFirst ? "rack" : appearance.reduceMotion ? "instant" : "fade")
+        verificationEntrance?(appearance.reduceMotion ? "instant" : "fade")
       #endif
-      if !rackFirst { onShellChanged?() }
+      onShellChanged?()
       applyPresentationTraits()
       // B6 (owner 11-21): every open re-reads the one Dock presence. An attached open used to leave it alone, so a
       // stale regular policy (a window that left the screen without telling the presence) kept the Dock icon beside
@@ -194,19 +148,13 @@ extension CockpitWindowController {
       #endif
       return
     }
-    // A second open during the rack-first entrance lets it finish.
-    if entering, !wasClosing { bringToFront(panel); return }
     if wasClosing {
-      // Re-opened during the close: stop the running close motion or fade (a zero-length group replaces it) and
-      // present at the layout frame with the rack out, instead of leaving the window where the close had taken it.
-      // An interrupted release hold leaves the clamp open (the cockpit stays home; it closes again on the lug).
-      entering = false; rackHidesInHome = false; animation.cancelMotion(); releaseClampNow()
+      // Reopening cancels the fade and restores the layout frame.
       NSAnimationContext.runAnimationGroup { context in
         context.duration = 0
         Self.animateOpacity(of: panel, to: 1)
         panel.animator().setFrame(panel.frame, display: false)
       }
-      rackExtension = rackIcon() != nil && !shellSession.detached ? 1 : 0; rackTarget = rackExtension
       applyLayout()
       shellSession.openingDisplay = nil
       if regrown || moved { onShellChanged?() }
@@ -226,8 +174,6 @@ extension CockpitWindowController {
     if shellSession.detached || regrown || moved { onPresenceChanged?(shellSession.detached) }
     lastVisibility = nil; visibilityChanged()
   }
-  /// CKP-SHELL-33: true while the rack-first entrance of this open runs (the page is shown once the rack is out).
-  public var entersWithRack: Bool { entering }
   /// D204: whether the user can see the cockpit: shown and not closing, ordered in, not minimised, on the active Space
   /// and not fully covered (a partly covered window is visible), with the app not hidden. An open of an attached
   /// cockpit the user cannot see lays it out again under the icon of the display asked on before it comes in front.
@@ -290,12 +236,6 @@ extension CockpitWindowController {
     view.pageOwnsContextClick = { [weak self] point, answer in
       guard let self else { answer(false); return }
       self.pluginKeyAt(point, answer)
-    }
-    // Owner 11-19 (#1062): the first click on an inactive cockpit in the porthole band only activates it; the porthole
-    // opens the enlarged field on a click, so an activation click must not reach it. The rest of the page keeps first-click.
-    view.declinesActivationClick = { [weak self] point in
-      guard let layout = self?.layout else { return false }
-      return point.y < layout.portholeActivationBand
     }
     menuTarget.fire = { [weak self] in self?.toggleAttachment() }
     // Owner review 11-08 / CKP-SHELL-25: only the hull and canopy are drawn; the web view paints no backing of its
@@ -701,7 +641,7 @@ extension CockpitWindowController {
   public func windowDidChangeScreen(_ notification: Notification) {
     // #2624: only the user's drag changes a place; the TE Deck moves by itself only off a display that is gone.
     if usesTE { leaveRemovedDisplay(); return }
-    guard let window, shown, shellSession.detached, dragStart == nil, !entering, !animation.isMoving, closeTask == nil, !ending else { return }
+    guard let window, shown, shellSession.detached, dragStart == nil, !animation.isMoving, closeTask == nil, !ending else { return }
     fitToDropDisplay(window)
   }
   /// The detached cockpit's current place becomes its remembered origin and the layout is applied there. G3-132: the
@@ -718,22 +658,14 @@ extension CockpitWindowController {
     guard let window, window.isVisible, !ending else { return nil }
     return window.frame
   }
-  /// D88: the grow and shrink animate the frame; the content keeps its 636 pt bounds so it scales with it.
+  /// Keep the content bounds at the scaled Deck size.
   public func windowDidResize(_ notification: Notification) {
     guard let layout, let window, let content = window.contentView else { return }
-    // Scaled layouts (CKP-SHELL-07): the settled canvas is the scaled frame, not the 636-pt page. G3-108: while the
-    // shutter moves the bottom edge the content follows the live frame, so the cockpit slides instead of stretching.
-    let size = shutterMoving ? window.frame.size : layout.frame.size
+    let size = layout.frame.size
     if content.bounds.size != size { content.setBoundsSize(size) }
     updateDeckShadow()
-    // The attached shutter's frame and the rack cutout advance together on every resize.
-    if shutterMoving && !animation.isMoving { refreshRack() }
-    // D454 (macrev2-1269-1): the flame strip moved under a pointer that may not move.
-    syncPassThrough()
   }
-  /// D454 (macrev2-1269-1): every move of the window (a drag, a key detach or put-back flight, an animated layout, the
-  /// system) can bring the flame strip under a still pointer or take it away, so the pass-through follows the frame.
-  public func windowDidMove(_ notification: Notification) { syncPassThrough(); moveDeckLight() }
+  public func windowDidMove(_ notification: Notification) { moveDeckLight() }
   public func requestClose() {
     #if MODELPLAN_TEST_ONLY_SPI
     verificationCloseOrigin?("requested")
@@ -755,46 +687,19 @@ extension CockpitWindowController {
     forgetPluginDelivery(); stopPluginSampling()
     visibilityFence.invalidate(); visibilityTimeout?.cancel(); visibilityTimeout = nil
     receiptWatchdog.cancel(); renderWatchdog.cancel(); pauseHealth()
-    settlePendingShutter(); shutterMoving = false
-    // CKP-SHELL-33 (D186/D188): an attached cockpit opened from the icon reverses the open: it goes up under the menu
-    // bar while the hidden rack shortens behind it, then the rack's visible part retracts into the icon.
-    let reverse = openedFromIcon && !appearance.reduceMotion && !shellSession.detached && rackIcon() != nil && window != nil
-    // D439 (macrev2-1207-1): the reverse first opens the clamp, then the cockpit goes up.
-    let release = reverse ? CockpitDockingBoom.releaseHold(closure: clampClosure, reduceMotion: false) : 0
-    let reverseDuration = release + CockpitLaunchRackTiming.cockpitOpen + CockpitLaunchRackTiming.rackOpen
     #if MODELPLAN_TEST_ONLY_SPI
-    verificationCloseStarted?(appearance.reduceMotion ? 0 : reverse ? reverseDuration : 0.12)
-    verificationEntrance?(appearance.reduceMotion ? "instant" : reverse ? "rack" : "fade")
+    verificationCloseStarted?(appearance.reduceMotion ? 0 : 0.12)
+    verificationEntrance?(appearance.reduceMotion ? "instant" : "fade")
     #endif
     guard !appearance.reduceMotion, let window else { finishUserClose(); return }
-    finishEntrance(completesOpen: false)
-    let duration = reverse ? reverseDuration : 0.12
-    if reverse, let home = layout?.frame {
-      rackHidesInHome = true
-      releaseClamp { [weak self] in
-        self?.runMotion(CockpitLaunchRackTiming.cockpitOpen, step: { [weak self] t in
-          guard let self, let window = self.window else { return }
-          window.alphaValue = 1 - min(1, t * 1.2)
-          window.setFrame(home.offsetBy(dx: 0, dy: CockpitLaunchRackTiming.openRise * t * t * t), display: true)
-          self.rackExtension = 1 - 2.0 / 3 * t; self.rackTarget = self.rackExtension
-        }, done: { [weak self] in
-          guard let self else { return }
-          self.window?.alphaValue = 0
-          self.runMotion(CockpitLaunchRackTiming.rackOpen, step: { [weak self] t in
-            guard let self else { return }
-            self.rackExtension = (1 - t) / 3; self.rackTarget = self.rackExtension
-          }, done: { [weak self] in self?.rackExtension = 0; self?.rackTarget = 0; self?.refreshRack() })
-        })
-      }
-    } else {
-      NSAnimationContext.runAnimationGroup { context in
-        context.duration = duration
-        Self.animateOpacity(of: window, to: 0)
-      }
+    finishMotion()
+    let duration = 0.12
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = duration
+      Self.animateOpacity(of: window, to: 0)
     }
     closeTask = Task { @MainActor [weak self] in
-      // The rack's last frame lands on the driver's next tick; a reversed close waits one more beat for it.
-      do { try await Task.sleep(for: .milliseconds(Int(duration * 1_000) + (reverse ? 40 : 0))) } catch { return }
+      do { try await Task.sleep(for: .milliseconds(Int(duration * 1_000))) } catch { return }
       // The wait can end just before an open cancels this task: that open owns the window now.
       guard !Task.isCancelled else { return }
       self?.finishUserClose()
@@ -811,11 +716,10 @@ extension CockpitWindowController {
     shown = false; awaitingShown = false; openedAt = nil
     lastVisibility = nil; occlusionReported = false
     dismissal.disarm(); menuTrackingHold = nil; menuTrackingDepth = 0; endWidgetPress()
-    cancelDrag(); putBackActivation.retire(); stopRack()
+    cancelDrag(); putBackActivation.retire(); stopMotion()
     leavePlace(window.frame)
     shellSession.glanceGrown = nil
     input.removeOutsideMonitors()
-    removePassThroughMonitors()
     window.orderOut(nil)
     web?.isHidden = true
     timing(transitionTiming.gone())

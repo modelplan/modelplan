@@ -28,7 +28,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// DOCK-3.1-26: a short press opens with this fade.
   static let openFade: TimeInterval = 0.18
   /// D49 (b7-owner-18): the widget stays visible while the cockpit is open, so it sits ABOVE the attached cockpit
-  /// (`widgetLevel`); the cockpit and its launch rack are one level below. A widget being dragged rises to
+  /// (`widgetLevel`); the cockpit is one level below. A widget being dragged rises to
   /// `.statusBar`, above all of these.
   public static let panelLevel = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
   /// D49: the Quota Gauges's resting level, one above the cockpit, so the cockpit never covers it. Its order among
@@ -36,9 +36,6 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   public static let widgetLevel = NSWindow.Level(rawValue: panelLevel.rawValue + 1)
   /// Windows the open cockpit brings up (the enlarged field, the Help overlay) sit above it and above the widget.
   public static let aboveCockpitLevel = NSWindow.Level(rawValue: widgetLevel.rawValue + 1)
-  /// G3-108 (owner, build 14e): the shutter reads as the porthole closing or opening, 250 ms, the same time as the
-  /// page's own porthole motion (cockpit.css `cockpit-shutter`); Reduce Motion is instant (CKP-MOT-03).
-  public static let shutterDuration: TimeInterval = 0.25
   /// D88: help and hint panels carry this identifier; a press on one is not an outside click.
   public static let helpOverlayIdentifier = NSUserInterfaceItemIdentifier("modelplan.help-overlay")
   /// The enlarged field's panel carries this identifier. It opens from the cockpit and is wider than it, so a press on
@@ -82,44 +79,9 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   var closeTask: Task<Void, Never>?
   /// Walkthrough 11-17: a user put back keeps an active app active across the regular-to-accessory flip it causes.
   var putBackActivation = CockpitPutBackActivation()
-  /// G3-108: true while the shutter moves the window's bottom edge; the content then keeps the live window size, so
-  /// nothing is rescaled (the D88 grow and shrink keep the layout size and scale with the frame).
-  var shutterMoving = false
-  /// b7-owner-11h (owner 11-29): the scale a shutter toggle kept (`CockpitShellLayout.fit(keepingScale:)`), so the
-  /// attached fit the rack, the catch zone and the put back read matches the window until the next full relayout
-  /// (open, display change, size setting), which fits afresh and clears it.
-  var shutterScale: CGFloat?
-  /// G3-108: a later toggle's motion owns `shutterMoving`; an earlier motion's completion leaves it alone.
-  var shutterGeneration = 0
-  /// G3-108: a detached close lowers the top edge once the page has closed its porthole.
-  var shutterTask: Task<Void, Never>? {
-    didSet { if shutterTask == nil { (window as? CockpitPanel)?.pendingTopDrop = 0 } }
-  }
   var dragStart: (point: CGPoint, frame: CGRect, detached: Bool)?
   var dragRegion: CockpitWindowDragArea?
-  /// CKP-SHELL-33: the drag has been outside the catch zone since it tore off, and the rack is now reaching for it.
-  var dragArmed = false, dragCatching = false
-  /// CKP-SHELL-33: this open came from the menu bar icon, so an attached close reverses the rack-first open.
-  var openedFromIcon = false
-  /// True while the open's entrance runs; the hint anchor waits for its end.
-  var entering = false
-  /// CKP-SHELL-33: the launch rack under the attached cockpit, and its motion (see the Launch rack section).
-  lazy var rack = CockpitLaunchRack(art: CockpitRackArt.load(bundle))
-  var rackExtension: CGFloat = 0, rackTarget: CGFloat = 0
-  /// D439/D446: the boom's clamp, 0 open ... 1 closed on the lug. It closes once the boom is down and the cockpit is home.
-  var clampClosure: CGFloat = 0
-  /// D439 (macrev2-1207-1): a departure is holding the cockpit at home while the clamp opens.
-  var clampReleasing = false
-  var rackPace: TimeInterval = CockpitLaunchRackTiming.fullTravel
-  var rackSettledWaiters: [@MainActor () -> Void] = []
   let animation = CockpitWindowAnimation()
-  /// The nozzles are lit (the page's amber bell glow).
-  var ignited = false
-  /// D459: what the motions ask for (`ignite`) and the launch burn after a detach; the nozzles burn while either holds.
-  var ignitionRequested = false, launchBurning = false
-  var launchBurnTask: Task<Void, Never>?
-  /// The rack stays hidden inside the attached frame while the open's slide or the close runs.
-  var rackHidesInHome = false
   let menuTarget = CockpitMenuTarget()
   public let bridge: CockpitBridgeState
   public var makeNativeDeck: ((CockpitAppearance) -> (any CockpitDeckMount)?)?
@@ -149,7 +111,6 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     guard let self else { return [] }
     var live: DismissalSuppression = []
     if self.dragStart != nil { live.insert(.drag) }
-    if self.entering { live.insert(.opening) }
     if NSApp.modalWindow != nil || self.window?.attachedSheet != nil { live.insert(.modal) }
     return live
   }, close: { [weak self] reason in
@@ -336,58 +297,18 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     /// D454: holds the pointer at a screen point for the pass-through (the real pointer cannot be held still in CI).
     public var verificationPointer: (() -> CGPoint)?
     public var verificationCloseOrigin: ((String)->Void)?
-    /// "rack", "fade" or "instant" for each first show; "rack", "fade" or "instant" for each close (CKP-SHELL-33).
+    /// The fade or instant transition for each first show and close.
     public var verificationEntrance: ((String)->Void)?
     public var verificationContextMenu: NSMenu? { contextMenu() }
     public var verificationPlacement: (usable: CGRect, anchor: CGRect)? {
       didSet { applyLayout() }
     }
     public var verificationShellState: CockpitShellState? { currentShell }
-    public var verificationRootHeight: CGFloat? { layout?.rootHeight }
+    public var verificationRootHeight: CGFloat? { layout?.pageSize.height }
     public var verificationLayout: CockpitShellLayout? { layout }
     /// AppKit finished the animated destination layout; observing it never changes the animation or its frame.
     public var verificationLayoutAnimationCompleted: (() -> Void)?
     public var verificationDragRegion: NSView? { dragRegion }
-    /// CKP-SHELL-33: the launch rack as last drawn (extension 0-1, where it is heading, its panel when on screen),
-    /// whether the nozzles are lit, and whether a motion (open, landing, flight) is running.
-    public var verificationRack: (ext: CGFloat, target: CGFloat, panel: CGRect?, ignited: Bool, moving: Bool) {
-      (rackExtension, rackTarget, rack.panel?.isVisible == true ? rack.panel?.frame : nil, ignited, animation.isMoving)
-    }
-    /// G3-156: whether the rack is behind the cockpit window right now (nil while the rack is not on screen).
-    public var verificationRackBehindCockpit: Bool? { window.flatMap { rack.isBehind($0) } }
-    /// G3-156: called after every rack placement (each 60 Hz frame of an open, close, detach or put back).
-    public var verificationRackDrawn: (() -> Void)?
-    /// macrev2-1207-1 (test-only seam): while set, the rack driver's clock in seconds. The 60 Hz timer stops and the test
-    /// advances the driver tick by tick with `verificationAdvanceRack(by:)`, so a 0.14 s clamp release is observed frame
-    /// by frame on any runner. Clearing it hands the driver back to the real timer.
-    public var verificationManualRackClock: TimeInterval? {
-      didSet {
-        guard let verificationManualRackClock else { ensureRackTimer(); return }
-        // Only on entry: the last tick's time starts at the manual clock. Advancing the clock must not move it, or every
-        // manual tick would see no elapsed time (macrev2 round 4).
-        guard oldValue == nil else { return }
-        animation.enterManualClock(at: verificationManualRackClock)
-      }
-    }
-    /// Runs one driver tick `dt` seconds after the last one (manual clock only).
-    public func verificationAdvanceRack(by dt: TimeInterval) {
-      guard let clock = verificationManualRackClock else { return }
-      verificationManualRackClock = clock + dt
-      rackTick()
-    }
-    /// The rack clipping rectangle in its flipped view coordinates.
-    public var verificationRackMask: CGRect? { (rack.panel?.contentView as? CockpitRackView)?.maskedOut }
-    /// b7-owner-15: the rack's hidden-region polygon in its flipped view coordinates.
-    public var verificationRackMaskOutline: [CGPoint]? { (rack.panel?.contentView as? CockpitRackView)?.maskedOutline }
-    /// D430/D439/D538: the docking boom's pose as last drawn (nil while it is not on screen) and its clamp target.
-    public var verificationBoom: (pose: CockpitDockingBoom.Pose?, clampTarget: CGFloat) { (rack.pose, clampTarget()) }
-    /// Every ignition change sent to the page, in order.
-    public var verificationIgnition: ((Bool) -> Void)?
-    /// The cockpit's put-back motion reached home; carries the rack's extension (0-1) at that exact moment, observed
-    /// directly (not sampled), before the latch waits for the rack.
-    public var verificationLanded: ((CGFloat) -> Void)?
-    /// The landing a key detach chose (D187).
-    public var verificationLanding: ((CockpitDetachLanding.Plan) -> Void)?
     public var verificationDidOpen: ((WKWebView, NSWindow) -> Void)?
     public var verificationResource: ((String) -> Void)?
     public var configureVerification: ((WKWebViewConfiguration) -> Void)?
@@ -462,10 +383,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     shellSession: shellSession, screens: { [weak self] in self?.screens() ?? [] },
     anchor: anchor, statusScreen: statusScreen, openPoint: openPoint,
     size: { [weak self] in self?.appearance.size ?? .automatic },
-    usesTE: { [weak self] in self?.usesTE == true },
     currentLayout: { [weak self] in self?.layout },
     windowFrame: { [weak self] in self?.window?.frame },
-    shutterScale: { [weak self] in self?.shutterScale },
     placementOverride: { [weak self] in
       #if MODELPLAN_TEST_ONLY_SPI
       self?.verificationPlacement
@@ -477,6 +396,5 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// D641: the tour's cockpit targets on screen, keyed shutter / expand / cap. The page's DOM answers asynchronously, so
   /// this keeps the last answer; `refreshTourAnchors()` asks again. Empty while the cockpit is not settled on screen.
   public internal(set) var tourAnchorFrames: [String: CGRect] = [:]
-  /// A put back is flying (key, menu or a drag released in the catch zone) and latches at its end.
-  var flying = false
+  var returningHome = false
 }

@@ -65,7 +65,7 @@ public enum CockpitScreenSelection {
     return screens.first
   }
   /// D627 (owner 12-08, supersedes G3-128's "always the status item's display"): where an attached cockpit, its launch
-  /// rack and a put back go. `target` is the app's choice, the display of what was clicked: a click on the menu bar icon
+  /// put back go. `target` is the app's choice, the display of what was clicked: a click on the menu bar icon
   /// -> that copy's display; the widget's red button and every other open (shortcut, auto open, reopen, put back) -> the
   /// widget's display. It wins over an icon reported on another display. Without a target (no app), the icon's display.
   /// The status item window's display and the display at the global origin are never used: AppKit moves that window

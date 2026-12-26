@@ -98,7 +98,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
             let executable = bundle.appendingPathComponent("Contents/Helpers/modelplan")
             let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("settings-\(edition)"))
             let snapshot = await store.snapshot()
-            XCTAssertEqual(snapshot.preferences.skin, .graphite)
+            XCTAssertEqual(snapshot.preferences.skin, .teSystem)
             let rows = try SettingsCatalogue.rows(preferences: snapshot.preferences, context: .init(), pane: .appearance)
             XCTAssertFalse(rows.contains { $0.key == .skin })
 
@@ -145,7 +145,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
             page.open()
             defer { page.discard() }
             try await assertFinish(expected, page: page)
-            if channel == "beta" { XCTAssertEqual(page.verificationLayout?.usesTE, true) }
+            if channel == "beta" { XCTAssertEqual(page.verificationLayout?.pageSize, CGSize(width: 580, height: 528)) }
         }
     }
 
@@ -186,11 +186,10 @@ final class CommunityCockpitEntryTests:XCTestCase {
         shellSession: session, anchor: { icon })
       page.verificationPlacement = (usable: usable, anchor: icon)
       defer { page.discard() }
-      session.nextEntrance = .fade
       page.open()
       let window = try XCTUnwrap(page.window)
       (window.contentView?.subviews.first as? WKWebView)?.navigationDelegate = nil
-      let layout = try XCTUnwrap(CockpitShellLayout.fit(usable: usable, anchor: icon, shutterClosed: false, size: .percent85, screenWidth: usable.width))
+      let layout = try XCTUnwrap(CockpitShellLayout.fit(usable: usable, anchor: icon, size: .percent85, screenWidth: usable.width))
       XCTAssertEqual(layout.scale, 0.85, accuracy: 0.001)
       let content = try XCTUnwrap(window.contentView)
       let web = try XCTUnwrap(content.subviews.first as? WKWebView)
@@ -232,15 +231,12 @@ final class CommunityCockpitEntryTests:XCTestCase {
         let context=try CockpitEngineContext(sessionID:UUID(),storeEpoch:"synthetic",generation:1)
         return (owner,verified,context,anchor)
     }
-    @MainActor func testNormalFactoryReopenRetainsDetachedPositionAndShutter() throws {
+    @MainActor func testNormalFactoryReopenRetainsDetachedPosition() throws {
         let (owner,bundle,context,anchor)=try shellFixture()
         let first=owner.makePage(context:context,verified:bundle)
         first.open()
         let window=try XCTUnwrap(first.window)
         first.setAttached(false)
-        first.toggleShutter()
-        // The scaled cockpit (D51) fills the room above the Dock, so the open window's bottom edge is the screen's lowest allowed y;
-        // move up, not down, or the remembered origin would be clamped back and the position could not be told from a clamp.
         let origin=CGPoint(x:window.frame.minX-20,y:window.frame.minY+20)
         window.setFrameOrigin(origin)
         first.discard()
@@ -248,11 +244,10 @@ final class CommunityCockpitEntryTests:XCTestCase {
         defer { second.discard() }
         second.open()
         XCTAssertTrue(owner.shell.detached)
-        XCTAssertTrue(owner.shell.shutterClosed)
         let reopened=try XCTUnwrap(second.window)
         XCTAssertEqual(reopened.frame.origin.x,origin.x,accuracy:1)
         XCTAssertEqual(reopened.frame.origin.y,origin.y,accuracy:1)
-        let fit=try XCTUnwrap(CockpitShellLayout.fit(usable:try XCTUnwrap(NSScreen.main).visibleFrame,anchor:anchor,shutterClosed:true))
+        let fit=try XCTUnwrap(CockpitShellLayout.fit(usable:try XCTUnwrap(NSScreen.main).visibleFrame,anchor:anchor))
         XCTAssertEqual(reopened.frame.height,fit.frame.height,accuracy:1)
     }
     @MainActor func testNormalFactoryTrayPressDoesNotCloseButOutsidePressDoes() throws {
@@ -284,9 +279,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
         for _ in 0..<100 { if pages.count == 1 { break }; await Task.yield() }
         let first=try XCTUnwrap(pages.first)
         let window=try XCTUnwrap(first.window)
-        first.setAttached(false);first.toggleShutter()
-        // The scaled cockpit (D51) fills the room above the Dock, so the open window's bottom edge is the screen's lowest allowed y;
-        // move up, not down, or the remembered origin would be clamped back and the position could not be told from a clamp.
+        first.setAttached(false)
         let origin=CGPoint(x:window.frame.minX-20,y:window.frame.minY+20)
         window.setFrameOrigin(origin)
         app.toggleConsole() // G3-40: only the status icon toggles; the menu item only opens
@@ -297,91 +290,12 @@ final class CommunityCockpitEntryTests:XCTestCase {
         XCTAssertEqual(pages.count,2)
         let second=try XCTUnwrap(pages.last)
         let reopened=try XCTUnwrap(second.window)
-        XCTAssertTrue(owner.shell.detached);XCTAssertTrue(owner.shell.shutterClosed)
+        XCTAssertTrue(owner.shell.detached)
         XCTAssertEqual(reopened.frame.origin.x,origin.x,accuracy:1)
         XCTAssertEqual(reopened.frame.origin.y,origin.y,accuracy:1)
-        let fit=try XCTUnwrap(CockpitShellLayout.fit(usable:try XCTUnwrap(NSScreen.main).visibleFrame,anchor:anchor,shutterClosed:true))
+        let fit=try XCTUnwrap(CockpitShellLayout.fit(usable:try XCTUnwrap(NSScreen.main).visibleFrame,anchor:anchor))
         XCTAssertEqual(reopened.frame.height,fit.frame.height,accuracy:1)
         second.discard();await coordinator.shutdown();await app.composition.stop()
-    }
-    /// G3-108 (owner, build 14e) through the normal entry: the Dock's console button opens the cockpit through the real
-    /// composition with the cockpit entry enabled, and the page's shutterToggle intent (the controller's handler) closes
-    /// and reopens the porthole. Attached, the top edge stays under the icon and the body slides by the porthole band
-    /// in one motion; detached, the body (bottom edge) never moves and only the top edge does. Never rescaled: the
-    /// content bounds follow the live frame and the web view keeps the open canvas. CKP-PORT-09 (amended G3-108, 250 ms),
-    /// CKP-SHELL-07 (closing keeps the open scale), CKP-SHELL-05.
-    @MainActor func testG3_108NormalEntryShutterMovesOnlyWhereTheOwnerAsked() async throws {
-        let (owner,bundle,context,_)=try shellFixture()
-        owner.appearance = .init(theme:.night,locale:.en,profile:.full,reduceMotion:false)
-        let client=RouteClient()
-        var pages:[CockpitWindowController]=[]
-        let coordinator=EngineCockpitCoordinator { context in
-            let page=owner.makePage(context:context,verified:bundle);pages.append(page);return page
-        }
-        coordinator.bind(client:client);owner.coordinator=coordinator
-        let delivery=EngineDeliveryContext(sessionID:"s-"+context.sessionID.uuidString.lowercased(),floor:.init(storeEpoch:context.storeEpoch,generation:context.generation),revision:1)
-        await coordinator.consume(.context(delivery))
-        let app=EngineRowsEntry.make(configuration:.init(executableURL:URL(fileURLWithPath:"/synthetic/not-launched"),applicationVersion:"synthetic",allowedEnvironment:[:]),settingsStore:owner.settingsStore,createsNativePanels:false,cockpitEntryEnabled:true,
-            makeClient:{_,_ in client},makeConsole:{ composition in
-                SharedEngineCockpitConsole(owner:owner,composition:composition,activate:{})
-            },activateSettings:{})
-        app.composition.dock.setPresentationAllowed(true)
-        _=app.composition.dock.perform(NSSelectorFromString("openConsole"))
-        for _ in 0..<100 { if pages.count == 1 { break }; await Task.yield() }
-        let page=try XCTUnwrap(pages.first), window=try XCTUnwrap(page.window)
-        let content=try XCTUnwrap(window.contentView), web=try XCTUnwrap(content.subviews.first as? WKWebView)
-        web.navigationDelegate=nil
-        try await Task.sleep(for:.milliseconds(400))
-        let scale=web.pageZoom, canvas=web.frame.size
-        let band=((253-CockpitShellLayout.closedSlabBand)*scale).rounded(.down)
-        var times:[ContinuousClock.Instant]=[] // #3376: when each frame of the last toggle was read
-        func toggle() async throws -> [CGRect] {
-            var frames=[window.frame]
-            times=[ContinuousClock.now]
-            page.toggleShutter()
-            let deadline=ContinuousClock.now + .seconds(2)
-            var still=0
-            while ContinuousClock.now < deadline, still < 20 {
-                frames.append(window.frame);times.append(ContinuousClock.now)
-                XCTAssertEqual(content.bounds.size.width,window.frame.width,accuracy:0.5,"never rescaled")
-                XCTAssertEqual(content.bounds.size.height,window.frame.height,accuracy:0.5,"never rescaled")
-                XCTAssertEqual(web.frame.size,canvas,"the page canvas never changes");XCTAssertEqual(web.frame.minY,0)
-                still = frames[frames.count-2]==window.frame && !page.shutterMoving && !page.shutterPending ? still+1 : 0
-                try await Task.sleep(for:.milliseconds(5))
-            }
-            XCTAssertEqual(web.pageZoom,scale,"the toggle never changes the fit scale")
-            return frames
-        }
-        // Attached.
-        let start=window.frame
-        // #3376: a held Mac shows no frame in between; the same toggle is then measured again from the open frame.
-        var closing:[CGRect]=[], motion=MotionCheck(motion:CockpitWindowController.shutterDuration)
-        while motion.needsATry {
-            if motion.isRepeat { _=try await toggle();XCTAssertEqual(window.frame,start,"open again for another try") }
-            let frames=try await toggle()
-            closing+=frames
-            motion.record(between:frames.contains { $0.minY > start.minY+1 && $0.minY < start.minY+band-1 },at:times)
-        }
-        XCTAssertTrue(owner.shell.shutterClosed)
-        for frame in closing { XCTAssertEqual(frame.maxY,start.maxY,accuracy:0.5,"attached, the top edge stays under the icon") }
-        XCTAssertEqual(window.frame.minY-start.minY,band,accuracy:0.5,"the body rose by the porthole band")
-        XCTAssertTrue(motion.passed,"one motion, not a jump: \(motion.report); \(closing.map(\.minY))")
-        let opening=try await toggle()
-        for frame in opening { XCTAssertEqual(frame.maxY,start.maxY,accuracy:0.5) }
-        XCTAssertEqual(window.frame,start)
-        // Detached, lowered so the porthole has room above in both states, but only inside the visible frame (the scaled
-        // cockpit fills the room above the Dock; below it the replay clamps the body back, G3-79).
-        page.setAttached(false)
-        let usable=try XCTUnwrap(window.screen ?? NSScreen.main).visibleFrame
-        window.setFrameOrigin(.init(x:window.frame.minX,y:max(usable.minY.rounded(.up),window.frame.minY-60)))
-        let floating=window.frame
-        let detachedClose=try await toggle()
-        for frame in detachedClose { XCTAssertEqual(frame.minY,floating.minY,accuracy:0.5,"detached, the body never moves") }
-        XCTAssertEqual(window.frame.maxY,floating.maxY-band,accuracy:0.5,"only the top edge came down")
-        let detachedOpen=try await toggle()
-        for frame in detachedOpen { XCTAssertEqual(frame.minY,floating.minY,accuracy:0.5) }
-        XCTAssertEqual(window.frame,floating)
-        page.discard();await coordinator.shutdown();await app.composition.stop()
     }
     // G3-13 / R-06: exercise the ordinary entry and real CLI transport. No
     // refresh or second subscription is sent after the synthetic local update.
@@ -577,7 +491,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
         defer { try? FileManager.default.removeItem(at:root) }
         let settings=try EngineRowsEntry.makeSettingsStore(applicationSupport:root)
         let owner=CockpitConsoleOwner(bundle:root,settingsStore:settings)
-        owner.shell.detached=true;owner.shell.shutterClosed=true
+        owner.shell.detached=true
         let origin=CGPoint(x:123,y:456);owner.shell.remember(origin,arrangement:"synthetic")
         let client=RouteClient();var surface:SharedEngineCockpitConsole?
         let app=EngineRowsEntry.make(configuration:.init(executableURL:URL(fileURLWithPath:"/synthetic/not-launched"),applicationVersion:"synthetic",allowedEnvironment:[:]),settingsStore:settings,createsNativePanels:false,cockpitEntryEnabled:true,
@@ -592,7 +506,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
         XCTAssertFalse(try XCTUnwrap(surface).wantsVisible)
         _=app.composition.dock.perform(NSSelectorFromString("openConsole"))
         XCTAssertTrue(try XCTUnwrap(surface).wantsVisible)
-        XCTAssertTrue(owner.shell.detached);XCTAssertTrue(owner.shell.shutterClosed)
+        XCTAssertTrue(owner.shell.detached)
         XCTAssertEqual(owner.shell.origin(for:"synthetic"),origin)
         surface?.hide();await app.composition.stop()
     }
@@ -1240,10 +1154,10 @@ final class CommunityCockpitEntryTests:XCTestCase {
             let page=owner.makePage(context:context,verified:bundle)
             page.open()
             let window=try XCTUnwrap(page.window,name)
-            XCTAssertEqual(window.frame.maxY,anchor.minY-10,accuracy:1,"\(name): top is 10 pt under the icon")
+            XCTAssertEqual(window.frame.maxY,anchor.minY-6,accuracy:1,"\(name): top is 6 pt under the icon")
             XCTAssertLessThanOrEqual(window.frame.maxY,anchor.minY,"\(name): never above the icon")
-            let expected = try XCTUnwrap(CockpitShellLayout.fit(usable: usable, anchor: anchor, shutterClosed: false))
-            XCTAssertEqual(window.frame.minX,expected.frame.minX,accuracy:1,"\(name): shoulder aligned and clamped to the screen")
+            let expected = try XCTUnwrap(CockpitShellLayout.fit(usable: usable, anchor: anchor))
+            XCTAssertEqual(window.frame.minX,expected.frame.minX,accuracy:1,"\(name): centred and clamped to the screen")
             XCTAssertGreaterThanOrEqual(window.frame.minX,usable.minX-1,name)
             XCTAssertLessThanOrEqual(window.frame.maxX,usable.maxX+1,name)
             page.discard()

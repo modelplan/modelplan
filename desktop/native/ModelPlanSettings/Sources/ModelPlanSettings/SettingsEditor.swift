@@ -306,7 +306,7 @@ extension SettingsEditor {
         if let snapshot, let effective { onEnvironmentChange?(snapshot, effective) }
     }
     @discardableResult public func commit(_ edit: SettingsB20Edit) async throws -> SettingsSnapshot {
-        if case .skin(let skin) = edit, skin != .graphite, skin != .grey, !context.supportsTESkin {
+        if case .skin = edit, !context.supportsTESkin {
             throw SettingsEditorError.actionUnavailable
         }
         let id: String? = { if case .percentagePin(let id, _) = edit { return id }; return nil }()

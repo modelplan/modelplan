@@ -6,7 +6,6 @@ import ModelPlanTEShell
 /// W3: AppKit input and monitor lifetime. The host still decides dismissal, focus and navigation.
 @MainActor final class CockpitWindowInput {
   private var outsideMonitor: Any?, localMonitor: Any?, switchMonitor: Any?
-  private var passThroughMonitors: [Any] = []
 
   func installOutsideMonitors(
     globalPress: @escaping @MainActor @Sendable (NSEvent.EventType) -> Void,
@@ -36,47 +35,9 @@ import ModelPlanTEShell
     }
   }
 
-  /// D454: the reserve under the hull holds the whole flame, a transparent strip the full width of the window. AppKit
-  /// gives a window every click in its rectangle and has no per-region pass-through, so while the pointer is over the
-  /// flame-only part (below the bell row, `CockpitShellLayout.passThroughHeight`) the window ignores the mouse and the
-  /// click reaches whatever is beneath; it takes the mouse again as soon as the pointer leaves that strip. The global
-  /// monitor sees the moves while the window ignores the mouse, the local one while it does not.
-  func installPassThroughMonitors(deliver: @escaping @MainActor @Sendable (NSEvent.EventType, CGPoint, Int) -> Void) {
-    // A release ends a held press, and a scroll can follow a move the window did not see (macrev2-1269-1).
-    let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseUp, .rightMouseUp, .otherMouseUp,
-                                         .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel]
-    if let global = NSEvent.addGlobalMonitorForEvents(matching: events, handler: { event in
-      MainActor.assumeIsolated { deliver(event.type, Self.screenPoint(event), Self.releasedButton(event)) }
-    }) { passThroughMonitors.append(global) }
-    if let local = NSEvent.addLocalMonitorForEvents(matching: events, handler: { event in
-      MainActor.assumeIsolated { deliver(event.type, Self.screenPoint(event), Self.releasedButton(event)) }
-      return event
-    }) { passThroughMonitors.append(local) }
-  }
-
   func removeOutsideMonitors() {
     for monitor in [outsideMonitor, localMonitor, switchMonitor].compactMap({ $0 }) { NSEvent.removeMonitor(monitor) }
     outsideMonitor = nil; localMonitor = nil; switchMonitor = nil
-  }
-
-  func removePassThroughMonitors() {
-    for monitor in passThroughMonitors { NSEvent.removeMonitor(monitor) }
-    passThroughMonitors.removeAll()
-  }
-
-  /// An event's screen point: in its window's coordinates when it has one; a global event of another app's window
-  /// carries that window's coordinates, so the pointer's own location stands in for it.
-  static func screenPoint(_ event: NSEvent) -> CGPoint {
-    if let window = event.window { return window.convertPoint(toScreen: event.locationInWindow) }
-    return event.windowNumber == 0 ? event.locationInWindow : NSEvent.mouseLocation
-  }
-  /// The button a release lets go of (-1 for any other event: `buttonNumber` is read only where it is defined).
-  static let releases: [NSEvent.EventType] = [.leftMouseUp, .rightMouseUp, .otherMouseUp]
-  static func releasedButton(_ event: NSEvent) -> Int { releases.contains(event.type) ? event.buttonNumber : -1 }
-
-  static func buttonsAfterEvent(_ type: NSEvent.EventType, button: Int, held: Int) -> Int {
-    guard releases.contains(type), (0..<63).contains(button) else { return held }
-    return held & ~(1 << button)
   }
 }
 
@@ -123,11 +84,6 @@ import ModelPlanTEShell
     }
     super.close()
   }
-  /// G3-108: while a detached close waits for the page's porthole, the window is still open-sized but its top edge is
-  /// about to come down by this much. A move in that wait (a drag, a programmatic origin) is judged as the closed
-  /// cockpit: AppKit's constraint otherwise pulled the open-sized window down under the menu bar, so the body moved by
-  /// up to the porthole band and the remembered origin (and the reopen) came back lower than where it was put.
-  var pendingTopDrop: CGFloat = 0
   /// D510 (2026-11-30): the window has no minimize button (borderless, never .miniaturizable). Command-M and
   /// performMiniaturize hide it through the controller's close path, exactly like the close control; it is never
   /// miniaturized and never goes to the Dock.
@@ -169,9 +125,6 @@ import ModelPlanTEShell
        event.charactersIgnoringModifiers?.lowercased() == "w", onCloseKey?() == true { return true }
     return super.performKeyEquivalent(with: event)
   }
-  /// G3-159: the transparent reserve under the hull; AppKit's constraint judges the window without it, so the hull
-  /// (not the flame margin) is what reaches the screen's bottom edge.
-  var bottomOverhang: CGFloat = 0
   /// D635: the title strip in window points. While it is reachable on some display the panel keeps its frame as it is, so
   /// a detached cockpit can hang partly off an edge like a normal window; otherwise the constraint below applies.
   var reachHandle: CGRect?
@@ -179,14 +132,7 @@ import ModelPlanTEShell
   var reachApplies: () -> Bool = { false }
   override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
     if reachApplies(), let reachHandle, CockpitScreenSelection.reachable(frameRect, handle: reachHandle, in: NSScreen.screens.map(\.visibleFrame)) { return frameRect }
-    var judged = frameRect
-    if pendingTopDrop > 0, frameRect.height > pendingTopDrop { judged.size.height -= pendingTopDrop }
-    let drop = max(0, bottomOverhang)
-    guard judged.height > drop, drop > 0 || judged.height != frameRect.height else { return super.constrainFrameRect(frameRect, to: screen) }
-    judged.origin.y += drop; judged.size.height -= drop
-    var out = super.constrainFrameRect(judged, to: screen)
-    out.origin.y -= drop
-    return CGRect(origin: out.origin, size: frameRect.size)
+    return super.constrainFrameRect(frameRect, to: screen)
   }
 }
 /// #3302: the part of the window that moves it, as the background of a standard window without a title bar does: every
