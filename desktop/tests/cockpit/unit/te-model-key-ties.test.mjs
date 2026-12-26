@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-const { modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+const { modelKeys, quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
 
 const now = Date.parse('2026-12-13T12:00:00Z');
 const at = '2026-12-13T10:00:00Z';
@@ -100,3 +100,46 @@ for (const [name, cut] of [
     assert.deepEqual(ids(value), ['A', 'B']);
   });
 }
+
+test('D391 capped comparisons keep the visible subscription’s unlisted model and exclude the unticked tool’s', async () => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const feed = engineProviders()['codex-comparison'].display;
+  const instant = Date.parse('2026-11-04T12:00:00Z');
+  const hidden = 'fedcba9876543210';
+  const other = structuredClone(feed.projection.rows[0]);
+  other.id = 'zai';
+  other.surfaces = ['menu', 'settings'];
+  other.accounts[0].subscriptionRef = hidden;
+  feed.projection.rows.push(other);
+  feed.subscriptions.push({ subscriptionRef: hidden, accounts: [{ tool: other.id, account: other.accounts[0] }] });
+
+  const comparisons = feed.details.effortComparisons;
+  const all = comparisons.today.find(scope => scope.scope === 'all');
+  const own = comparisons.today.find(scope => scope.scope === feed.subscriptions[0].subscriptionRef);
+  const visibleModel = { model: 'unknown', modelDisplay: 'Codex history', tokens: 100, current: null };
+  const hiddenModel = { ...visibleModel, modelDisplay: 'Unticked history' };
+  all.models.push(visibleModel, hiddenModel);
+  own.models.push(visibleModel);
+  comparisons.today.push({ scope: hidden, models: [hiddenModel], otherModels: 0 });
+
+  const visible = quotaRows(feed, instant);
+  const unlisted = () => modelKeys(feed, visible, 'today', instant, true)
+    .filter(key => key.unlisted).map(key => key.model.name);
+  assert.deepEqual(unlisted(), ['Codex history'], 'complete scopes');
+  own.otherModels = 1;
+  assert.deepEqual(unlisted(), ['Codex history'], 'capped visible scope');
+  own.otherModels = 0;
+  comparisons.truncated = true;
+  assert.deepEqual(unlisted(), ['Codex history'], 'truncated comparisons');
+});
+
+test('D391 with a subscription off the Dock, All adds up the visible scopes and takes the later level', () => {
+  const value = compared([['A', 60, 'low', 'sub1'], ['B', 100, 'high', 'sub2']]);
+  value.projection.rows = [{ id: 'codex', surfaces: ['menu'], accounts: [{ subscriptionRef: 'unticked' }] }];
+  const scopes = value.details.effortComparisons.today;
+  scopes.find(entry => entry.scope === 'sub1').models[0].current.observedAt = '2026-12-13T09:00:00Z';
+  scopes.find(entry => entry.scope === 'sub2').models.push(
+    { model: 'A', tokens: 60, current: { effort: 'high', observedAt: at } });
+  value.details.effortComparisons.ladders.push({ model: 'A', current: 'high', efforts: ['low', 'high'], targets: [] });
+  assert.deepEqual(keys(value).map(key => [key.model.id, key.current]), [['A', 'high'], ['B', 'high']]);
+});

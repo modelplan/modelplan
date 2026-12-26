@@ -130,6 +130,32 @@ test('a model seen only in local counts is a used model on the comparison page, 
   }
 });
 
+test('D391 All keeps subscription-free Qwen counts alongside Codex, except for hidden or forgotten sources', async t => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows, modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const { setHiddenMembers } = await import('../../../cockpit/.tmp/compiled/src/members.js');
+  const now = Date.parse('2026-11-04T12:00:00Z');
+  const data = engineProviders()['codex-comparison'].display;
+  const reader = engineProviders()['qwen-local-counts'].display;
+  const [source] = reader.history.localCounts;
+  const [model] = reader.details.publication.models;
+  data.projection.rows.push(...reader.projection.rows);
+  data.details.publishedModels.push(model);
+  data.history = reader.history;
+  const rows = quotaRows(data, now);
+  const ids = all => modelKeys(data, rows, 'today', now, all).map(key => key.model.id);
+  const codex = ids(false);
+  assert.ok(codex.length);
+  assert.deepEqual(ids(true), [...codex, model.id]);
+
+  t.after(() => setHiddenMembers([]));
+  setHiddenMembers([source.source]);
+  assert.deepEqual(ids(true), codex);
+  setHiddenMembers([]);
+  data.history.localCounts = [{ ...source, subscriptionRef: 'fedcba9876543210' }];
+  assert.deepEqual(ids(true), codex);
+});
+
 test('a local count with a full model list marks no model as unused', async () => {
   const { engineProviders } = await import('../fidelity/fixtures.mjs');
   const { quotaRows, modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
