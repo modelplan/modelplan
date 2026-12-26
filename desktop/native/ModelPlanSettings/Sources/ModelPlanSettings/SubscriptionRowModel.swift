@@ -236,6 +236,13 @@ public struct SubscriptionRowModel: Equatable, Sendable {
                                                 consent: toolFacts?.consent, state: toolFacts?.state, causeCode: nil, visible: true,
                                                 position: nil, addedCount: ordered.count, status: pre.text,
                                                 needsAttention: pre.needsAttention, fix: fix, canAdd: tool.canRead))
+            } else if keyEntryAvailable, ReaderKeyProvider(rawValue: tool.tool)?.isAPIAccount == true {
+                // #3135: an API account has nothing to install; the key is what finds it, so its row says that and takes one.
+                let unused = SettingsText("No API key in use", "尚未启用 API 密钥")
+                absent.append(SubscriptionRow(id: tool.tool, tool: tool.tool, name: displayName, plan: "", section: .notInstalled,
+                                              consent: toolFacts?.consent, state: toolFacts?.state, causeCode: nil, visible: true,
+                                              position: nil, addedCount: ordered.count, status: unused, needsAttention: false,
+                                              fix: RowFixEntry(reason: unused, action: .init("Add key", "添加密钥"), target: .addKey), canAdd: false))
             } else {
                 absent.append(SubscriptionRow(id: tool.tool, tool: tool.tool, name: displayName, plan: "", section: .notInstalled,
                                               consent: toolFacts?.consent, state: toolFacts?.state, causeCode: nil, visible: true,

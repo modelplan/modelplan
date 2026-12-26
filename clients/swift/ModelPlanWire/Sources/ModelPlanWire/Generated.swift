@@ -7986,11 +7986,13 @@ public struct WireReaderKeyParams: Codable, Sendable {
 public enum WireReaderKeyProvider: Codable, Sendable, Equatable {
     case `zai`
     case `opencodego`
+    case `deepseek`
     case unknown(String)
     public init(rawValue: String) {
         switch rawValue {
         case "zai": self = .`zai`
         case "opencodego": self = .`opencodego`
+        case "deepseek": self = .`deepseek`
         default: self = .unknown(rawValue)
         }
     }
@@ -7998,6 +8000,7 @@ public enum WireReaderKeyProvider: Codable, Sendable, Equatable {
         switch self {
         case .`zai`: return "zai"
         case .`opencodego`: return "opencodego"
+        case .`deepseek`: return "deepseek"
         case .unknown(let value): return value
         }
     }

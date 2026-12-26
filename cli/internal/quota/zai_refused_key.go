@@ -174,16 +174,31 @@ func savedKeyFailure(code string) string {
 	return code
 }
 
-// applySavedKeyRefusal: the GLM row failed on the pasted key itself, the one saved now, and no other source took over.
-// A key found on this Mac and ZCode's sign-in keep their own codes.
+// applySavedKeyRefusal: the GLM or DeepSeek row failed on the pasted key itself, the one saved now, and no other
+// source took over. A key found on this Mac and ZCode's sign-in keep their own codes.
 func applySavedKeyRefusal(r *Report, p Paths) {
 	for i := range r.Sources {
 		s := &r.Sources[i]
-		if s.Source == "native:"+zaiVendor && zaiKeyRefusal(s.ErrorCode) && (zaiAdapter{}).SelectedRoute(p) == routeZaiManualKey && loadZaiRefusedKeys(p.Cache).pasted() {
+		zai := s.Source == "native:"+zaiVendor && zaiKeyRefusal(s.ErrorCode) && (zaiAdapter{}).SelectedRoute(p) == routeZaiManualKey && loadZaiRefusedKeys(p.Cache).pasted()
+		if zai || s.Source == "native:"+deepseekVendor && s.ErrorCode == "http_401" && pastedKeyRefused(p.Cache, deepseekVendor) {
 			s.ErrorCode = savedKeyFailure(s.ErrorCode)
 			s.Reason = s.ErrorCode
 		}
 	}
+}
+
+// pastedKeyRefused: the latest reading of provider was refused (401), and it was made with the pasted key saved now.
+func pastedKeyRefused(cache, provider string) bool {
+	s := loadNative(cache)
+	if s == nil || !ManualKeyPresent(cache, provider) {
+		return false
+	}
+	for _, e := range s.Providers {
+		if e.Provider == provider {
+			return e.ErrorCode == "http_401" && pastedKeyReading(cache, provider, e)
+		}
+	}
+	return false
 }
 
 // zcodeLoginReady: ZCode's sign-in can be read without asking anything more: its own scope and its Keychain
@@ -313,6 +328,9 @@ func zaiPassedKeyRetryAt(p Paths, budget readerAttempt) (time.Time, bool) {
 
 // ManualKeyRefusedNow: the provider refused the key saved for provider now, so it no longer works.
 func ManualKeyRefusedNow(dir, provider string) bool {
+	if provider == deepseekVendor {
+		return pastedKeyRefused(dir, provider)
+	}
 	return provider == zaiVendor && loadZaiRefusedKeys(dir).pasted() && ManualKeyPresent(dir, provider)
 }
 
