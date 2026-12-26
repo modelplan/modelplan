@@ -89,6 +89,11 @@ func TestCalendarColumnsLimits(t *testing.T) {
 			t.Fatal("over the node limit", err)
 		}
 	}
+	// The enclosing array adds exactly one visit to the 2,000,000-node table.
+	over := columnTableJSON(`[["x"]]`, `[]`, `[]`, `[{"t":[999999,[0,null,{"k":0}]]}]`)
+	if out, err := expandCalendarTable(over); !errors.Is(err, errCalendarExpanded) || out != nil {
+		t.Fatal("at 2,000,001 nodes", err, len(out))
+	}
 	// A single shared text expands to exactly 50,000,000 bytes, then one more.
 	for _, extra := range []int{0, 1} {
 		// 1,000 rows of 50,000 bytes including each comma, plus one byte
