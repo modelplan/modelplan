@@ -1861,7 +1861,7 @@ export const providerCatalogue = {
     {
       "id": "cursor.saved_login",
       "owner": "cursor",
-      "adapter": "",
+      "adapter": "cursor",
       "scope": "cursor.account_usage.saved_login",
       "configSource": ""
     },

@@ -1583,6 +1583,7 @@
     },
     {
       "id": "cursor.saved_login",
+      "adapter": "cursor",
       "candidate": {
         "required": false,
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
 	"net/http"
@@ -29,6 +30,48 @@ import (
 // ee890b5 (MIT), Token Monitor e1c393c (MIT); see docs/cursor-native-quota.md.
 // Credentials exist only in memory. No refresh, credential copy or browser access.
 var cursorReader = &nativeReader{Name: "Cursor", Regions: []string{"global"}, Profiles: cursorProfiles, Managed: collectCursorAccount, LoginFiles: cursorLoginFiles}
+
+type cursorAdapter struct{}
+
+func init() { registerReaderAdapter(cursorAdapter{}) }
+
+func (cursorAdapter) Detect(context.Context) adapterTarget {
+	return adapterTarget{profiles: cursorProfiles()}
+}
+
+func (cursorAdapter) Vendor() string { return toolid.Cursor }
+
+func (cursorAdapter) Routes() []contract.Route {
+	return []contract.Route{{
+		Owner: toolid.Cursor, ID: "cursor.saved_login", Permission: consent.ScopeCursorAccountUsageSavedLogin,
+		Priority: 1, BudgetGroup: "cursor.account_usage",
+	}}
+}
+
+func (cursorAdapter) DiagnosticRoute() string { return "saved-login" }
+func (cursorAdapter) Read() *nativeReader     { return cursorReader }
+
+// The period response needs the plan's interval and reset, which the live reader caches between reads.
+func (cursorAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+	var replies struct {
+		Plan  json.RawMessage `json:"plan"`
+		Usage json.RawMessage `json:"usage"`
+	}
+	failed := codexbarEntry{Provider: toolid.Cursor, Status: "error", ErrorCode: "schema_changed", ObservedAt: now.UTC()}
+	if json.Unmarshal(raw, &replies) != nil {
+		return failed
+	}
+	plan, details := parseCursorPlan(replies.Plan)
+	if details == nil && cursorFreePlan(replies.Plan) {
+		failed.ErrorCode = "no_plan"
+		return failed
+	}
+	windows, ok := parseCursorPeriod(replies.Usage, details, now)
+	if !ok {
+		return failed
+	}
+	return codexbarEntry{Provider: toolid.Cursor, Status: "ok", Plan: plan, Windows: windows, ObservedAt: now.UTC()}
+}
 
 // Cursor keeps its sign-in in SQLite, which may hold a new token only in the write-ahead log.
 func cursorLoginFiles(profile ReaderProfile) []string {

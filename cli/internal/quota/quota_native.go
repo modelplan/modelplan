@@ -150,7 +150,6 @@ var nativeReaders = map[string]*nativeReader{
 	"grok":       grokReader,
 	"gemini":     geminiReader,
 	"kimi":       kimiReader,
-	"cursor":     cursorReader,
 	"minimax":    minimaxReader,
 	"deepseek":   deepseekReader,
 	"opencodego": opencodegoReader,
