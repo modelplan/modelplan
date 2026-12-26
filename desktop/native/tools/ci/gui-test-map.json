@@ -425,6 +425,7 @@
           "CockpitSavedOrderTests",
           "CommunityCockpitEntryTests",
           "CredentialNormalEntryTests",
+          "DeckLightDragTests",
           "DockPulsePlacementNormalEntryTests",
           "DockRingCarryOrderTests",
           "EngineLifecycleNormalEntryTests",
@@ -598,8 +599,8 @@
         "app-integration": [
           "CockpitDetachedDeckTests",
           "CockpitMetalDragTests",
-          "DeckLightDragTests",
           "CommunityCockpitEntryTests",
+          "DeckLightDragTests",
           "NativeDeckMountTests"
         ]
       }
