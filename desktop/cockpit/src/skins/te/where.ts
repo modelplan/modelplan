@@ -301,9 +301,13 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     asOf({ month: 'short', day: 'numeric' })}</span>${activity ? ' · ' : ''}` : '';
   // Unassigned rows are listed too, so count the rows drawn, not the subscriptions' tallies.
   const listed = listedRows.length + unconfirmed.length;
-  const overflow = listed + Number(!!group) > rowsInView;
-  const fixedNotice = overflow ? (group ? sessionNotice : listClause) : '';
-  const listNotice = overflow ? '' : sessionNotice;
+  // The group's heading takes a row's height.
+  const drawnRows = listed + Number(!!group);
+  const overflow = drawnRows > rowsInView;
+  // A full list has no line left under its rows, so the notice floats at its foot.
+  const full = drawnRows >= rowsInView;
+  const fixedNotice = full ? (group ? sessionNotice : listClause) : '';
+  const listNotice = full ? '' : sessionNotice;
   const scrollScope = JSON.stringify([range, selected?.id ?? visible.map(row => row.id)]);
   // The floating notice never covers text of any session row (#2044): it keeps to the second line of the last column, the only
   // one empty there. A cut one is read on hover.
