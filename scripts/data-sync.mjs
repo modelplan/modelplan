@@ -130,7 +130,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   } else if (args[0] === "--close-overtaken") {
     const [, version, url] = args;
     for (const pr of openMirrors(process.env.GITHUB_REPOSITORY).filter(pr => mirrorVersion(pr) !== version)) {
-      gh("pr", "close", String(pr.number), "--comment", `Closed by data-sync: open-data.json now holds ${version}, so this mirror can no longer be proven; ${url} replaces it.`);
+      gh("pr", "close", String(pr.number), "--comment", `Closed by data-sync: A newer release, ModelPlan ${version}, replaces this mirror. See ${url}.`);
       console.log(`closed overtaken #${pr.number}`);
     }
   } else {
