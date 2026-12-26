@@ -706,11 +706,13 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		if x.Provider == "zai" {
 			attemptCtx, observation = observeZaiRead(attemptCtx)
 		}
-		readerCtx := productionReaderContext(attemptCtx, p, x.Provider)
+		fence := state.Fence()
+		readerCtx := productionReaderContext(readers.WithLiveAdmission(attemptCtx, func() bool {
+			return consent.CurrentFence(fence)
+		}), p, x.Provider)
 		// PRIV-05: the read transport checks both the key generation and the
 		// consent fence immediately before each dispatch. Either can change
 		// after the provider-level check or while the app supplies the key.
-		fence := state.Fence()
 		var stopped atomic.Bool
 		keyCtx := readers.WithLiveAdmission(attemptCtx, func() bool {
 			keyCurrent := !ManualKeyProvider(x.Provider) || manualKeyGenerationCurrent(p.Cache, x.Provider, generations[x.Provider])
@@ -745,13 +747,8 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				// The saved key file is unsafe or unreadable: fail this provider closed. Neither the saved key
 				// nor a detected key is sent anywhere, so a different account's usage cannot be shown.
 				e = codexbarEntry{Status: "error", ErrorCode: "file_unreadable", ObservedAt: now.UTC()}
-			} else if hasManual && x.Provider == "zai" && !zaiPastedKeyAdmitted() {
-				// macrev2-1162-2: a pasted GLM key kept after its own API-key Deny is never sent, whatever
-				// else admitted this provider; the row shows the consent cause instead.
-				e = codexbarEntry{Status: "error", ErrorCode: "consent_required", ObservedAt: now.UTC()}
-			} else if hasManual && x.Provider == "opencodego" && openCodeGoSource(p, x.KeyEnv) != openCodeGoFromManual {
-				// macrevb-1388-2: an entered OpenCode Go key goes only under the key scope. Allowing just the OpenCode
-				// store scope (D529) never sends it, and the entered key is the only one used (D90).
+			} else if hasManual && !nativePastedKeyAdmitted(p, x.Provider) {
+				// A retained key needs its own scope even when another route admitted the provider.
 				e = codexbarEntry{Status: "error", ErrorCode: "consent_required", ObservedAt: now.UTC()}
 			} else if hasManual {
 				// D90, owner decision 2026-11-14: a key the user entered wins over any detected key and is
@@ -1807,14 +1804,22 @@ func claudeBackoffIsLocal(cache string) bool {
 	return true
 }
 
-// zaiPastedKeyAdmitted: the GLM API-key scope (the pasted key's own admission) is not denied right now.
-// An undecided scope stays with the selection's own consent check, as before.
-func zaiPastedKeyAdmitted() bool {
-	current, mode := consent.Current()
-	if r, decided := current.Scopes[consent.ScopeZaiAccountUsageAPIKey]; decided && !r.Allowed {
-		return false
+// nativePastedKeyAdmitted guards both the local reference lookup and dispatch. A saved login
+// or an OpenCode store grant cannot authorize a pasted key.
+func nativePastedKeyAdmitted(p Paths, provider string) bool {
+	switch provider {
+	case "zai":
+		// An undecided GLM scope stays with the selection's own consent check.
+		current, mode := consent.Current()
+		r, decided := current.Scopes[consent.ScopeZaiAccountUsageAPIKey]
+		return mode != consent.Off && (!decided || r.Allowed)
+	case "opencodego":
+		admission := admissionFor(p)
+		return openCodeGoKeyScopeAllowed(admission.State(), admission.Mode())
+	default:
+		admission := admissionFor(p)
+		return pastedKeyScopeAllowed(provider, admission.State(), admission.Mode())
 	}
-	return mode != consent.Off
 }
 
 // pastedGLMKeyRoute: a pasted GLM key is saved and the GLM selection runs natively, unblocked.

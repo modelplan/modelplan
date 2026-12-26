@@ -306,7 +306,7 @@ test("scope steps: watched and producer policy diffs run, unwatched diffs skip, 
     const run = (b, event = "merge_group") => {
       const out = join(repo, "out.txt");
       writeFileSync(out, "");
-      const env = { ...process.env, BASE: b, EVENT: event, GITHUB_WORKSPACE: root, GITHUB_OUTPUT: out, RUNNER_TEMP: repo, QUEUE_PATHS: qp,
+      const env = { ...process.env, BASE: b, EVENT: event, DRAFT: "false", GITHUB_WORKSPACE: root, GITHUB_OUTPUT: out, RUNNER_TEMP: repo, QUEUE_PATHS: qp,
         MAC_PATHS: /^  MAC_PATHS: (.+)$/m.exec(text)?.[1], VISUAL_PATHS: /^\s+VISUAL_PATHS: (.+)$/m.exec(text)?.[1] ?? qp };
       const r = spawnSync("bash", ["-e", "-c", script], { cwd: repo, encoding: "utf8", env });
       return { status: r.status, out: readFileSync(out, "utf8") };

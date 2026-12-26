@@ -130,8 +130,6 @@ const eventKeys = async d => {
 const CHANGE = 'the change after #2501 (issue #3016)';
 const HIDDEN = 'an open question on #3007: what the window hides is still read, so "reading paused" would be untrue';
 const UNREADABLE = 'nobody yet: since #3007 the engine sends no such place, and the page shows what it is sent';
-/** The ruled words of the table, which went ahead of the code (#3357). */
-const WORDS = '#3280';
 const both = pr => ({ en: pr, 'zh-CN': pr });
 const en = pr => ({ en: pr });
 const zh = pr => ({ 'zh-CN': pr });
@@ -147,7 +145,7 @@ const STATES = {
       await d.reads(COLUMNS, week);
       await d.reads(COLUMNS, usage);
       await d.reads(RESETS, reset);
-    }, zh(WORDS)),
+    }),
     check('the five-hour heading', async d => {
       await d.open(two());
       await d.reads(COLUMNS, words('current-all', d.locale)[1].split(' / ')[0]);
@@ -178,12 +176,12 @@ const STATES = {
     check('the pace notes', async d => {
       await d.open(one());
       for (const pace of words('current-one', d.locale)[2].split(' / ')) await d.says(pace);
-    }, { en: CHANGE, 'zh-CN': WORDS }),
+    }, en(CHANGE)),
     check('windows, remaining, reserve and time strip', async d => {
       await d.open(one());
       await d.count('.te-home-window-row.te-window-row', 2);
       expect(await d.texts('.te-window-row [data-role=reading-number]')).toEqual(['90%', '10%']);
-      await d.says({ en: 'Reserve 1', 'zh-CN': '储备 1 次' }[d.locale]);
+      await d.says({ en: 'Spare resets 1×', 'zh-CN': '可重置 1 次' }[d.locale]);
       await d.count(LANES, 2);
     }),
     check('other subscriptions are not shown', async d => { await d.open(one()); await d.never('Claude Code'); }),
@@ -218,7 +216,7 @@ const STATES = {
     check('window, estimated time and basis', async d => {
       await d.open(scene([runningOut(), sub('claude')], { forecasts: runOut }));
       await d.says(fill(words('conclusion-run-out', d.locale)[0], 'Codex'));
-    }, zh(WORDS)),
+    }),
     check('"!" on the window, no calm sentence', async d => {
       await d.open(scene([runningOut(), sub('claude')], { forecasts: runOut }));
       await expect(d.page.locator('[data-reading$=":week"] .te-warning').first()).toHaveText('!');
@@ -262,7 +260,7 @@ const STATES = {
     check('what the greyed numbers are', async d => {
       await d.open(opened(failed('login_expired')));
       for (const sentence of words('failed-reading-user-must-act', d.locale).slice(1)) await d.says(sentence);
-    }, zh(WORDS)),
+    }),
     check('the grey numbers', async d => {
       await d.open(opened(failed('login_expired')));
       expect(await d.texts('.stale [data-role=reading-number]')).toEqual(['75%', '75%']);
@@ -447,7 +445,7 @@ const STATES = {
     check('the Subscriptions window says it is hidden', async d => {
       const row = await hiddenInWindow(d);
       expect(flat(await row.innerText())).toMatch(pattern(words('hidden-one', d.locale)[0]));
-    }, zh(WORDS)),
+    }),
     check('it can be restored in the Subscriptions window', async d => {
       const row = await hiddenInWindow(d);
       await row.locator('.te-sub-row-action button').click();
@@ -514,7 +512,7 @@ const STATES = {
       for (const sentence of words('reading', d.locale)) await d.says(sentence);
       await d.count(BUTTONS, 0);
       await d.noRowsOrStrip();
-    }, both(WORDS)),
+    }),
   ],
   'used-up': [
     check('"used", an empty bar, no percentage or warning', async d => {
@@ -528,7 +526,7 @@ const STATES = {
     check('the time until it returns', async d => {
       await d.open(scene([usedUp()]));
       await d.reads(RESETS, words('used-up', d.locale)[1]);
-    }, { en: CHANGE, 'zh-CN': WORDS }),
+    }, en(CHANGE)),
     check('wait for the reset', async d => {
       await d.open(opened(usedUp()));
       await d.says(words('used-up', d.locale)[2]);
@@ -554,7 +552,7 @@ const STATES = {
     check('the unknown time', async d => {
       await d.open(unknownReturn());
       await d.reads(`${ROWS} [data-reading$=":five"] small`, words('used-up-unknown-return', d.locale)[1]);
-    }, { en: CHANGE, 'zh-CN': WORDS }),
+    }, en(CHANGE)),
   ],
   'paid-use-api': [
     check('today\'s spend', async d => {
@@ -590,7 +588,7 @@ const STATES = {
       await d.open(scene([overage()]));
       await d.reads(VALUES, '0%');
       await d.never(words('used-up', d.locale)[0]);
-    }, zh(WORDS)),
+    }),
   ],
   'prepaid-balance': [
     check('wallet balance, pay as you go, no reset', async d => {
@@ -600,7 +598,7 @@ const STATES = {
       for (const sentence of rest) await d.says(sentence);
       await d.count(`${ROWS} .te-bar, ${CELLS}`, 0);
       expect(await d.glass()).not.toMatch(/\$\d/);
-    }, both(WORDS)),
+    }),
     check('the amount', async d => {
       await d.open(scene([sub('gemini', wallet)], { history: true }));
       await d.reads(`${ROWS} .te-payg-value b`, words('prepaid-balance', d.locale)[0].split(' ')[0]);
@@ -653,7 +651,7 @@ const STATES = {
     check('the line with the time', async d => {
       await d.open(nextReset('announced'));
       await d.says(words('announced-reset', d.locale)[0]);
-    }, zh(WORDS)),
+    }),
     check('a mark on the lane, previous and next event', async d => {
       await d.open(nextReset('announced'));
       await d.count('.te-tape-announced', 1);
@@ -811,11 +809,11 @@ const EXAMPLES = [
   ['five hours 90% left, 45 minutes to go', 'en', () => scene([sub('codex', { windows: [win('five', { left: 90, reset: after(45) }), win('week')] })]),
     ['Codex', '90%', 'In 45m']],
   ['a week that resets in 3 days 5 hours', 'zh-CN', () => scene([sub('codex', { windows: [win('five'), win('week', { reset: after(3 * 1440 + 300) })] })]),
-    ['3天5时后']],
+    ['3 天 5 小时后']],
   ['a reading 12 minutes old', 'en', () => scene([sub('codex', { observed: after(-12) })]), ['12m ago']],
   ['the same reading in Chinese', 'zh-CN', () => scene([sub('codex', { observed: after(-12) })]), ['12 分钟前']],
   ['a read that failed at 08:05', 'en', () => scene([sub('codex', { observed: '2026-12-23T08:05:00Z', failure: 'network' })]),
-    ['failed 08:05', '75%']],
+    ["Can't read · 08:05", '75%']],
   ['a read that last worked yesterday', 'zh-CN', () => scene([sub('codex', { observed: '2026-12-22T23:10:00Z', failure: 'network' })]),
     ['读不到 · 昨天']],
   ['a wallet holding 8 yuan', 'zh-CN', () => scene([sub('gemini', { api: true, windows: [], credits: { balance: 8, currency: 'CNY' } })]),
@@ -832,7 +830,7 @@ const EXAMPLES = [
   ['one monthly window, 12 days to go', 'en', () => scene([sub('codex', { windows: [win('month')] })]), ['Month', 'In 12d']],
   ['a week forecast to run out on Thursday at 09:00', 'en',
     () => scene([runningOut()], { forecasts: { codex: { week: '2026-12-24T09:00:00Z' } } }), ['runs out ~Thu 09:00', '12%']],
-  ['two extra resets in reserve', 'zh-CN', () => opened(sub('codex'), { resetCards: { codex: 2 } }), ['储备 2 次']],
+  ['two extra resets in reserve', 'zh-CN', () => opened(sub('codex'), { resetCards: { codex: 2 } }), ['可重置 2 次']],
   ['an extra reset confirmed for Saturday 08:15', 'en',
     () => scene([sub('codex', { windows: [win('five'), win('week', { reset: after(6 * 1440) })] })],
       { resetEvents: [resetEvent('confirmed', '2026-12-26T08:15:00Z')] }), ['extra reset Sat 08:15 (confirmed)']],

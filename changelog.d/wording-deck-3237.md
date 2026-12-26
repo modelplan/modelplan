@@ -1,0 +1,1 @@
+Plainer wording in the Deck, Glance, widget, menu and tour, in both languages: a failed read says when it last succeeded, reset counts and quota names are written out, a used-up card no longer says "this one is certain", and reading states drop internal terms. In Chinese, the time under a Deck bar spells out the hour unit.

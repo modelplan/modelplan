@@ -112,6 +112,8 @@ type accountSnap struct {
 	UsageAdmission       *consent.CaptureStamp `json:"usageAdmission,omitempty"`
 	// SubscriptionRef: the account's reference (identity.go); the identity itself is not kept.
 	SubscriptionRef string `json:"subscriptionRef,omitempty"`
+	// SessionBindingSince is the first observation of this uninterrupted subscription.
+	SessionBindingSince *time.Time `json:"sessionBindingSince,omitempty"`
 	// ReportedModels (D98): the model ids Codex itself lists for the signed-in account (app-server
 	// model/list), ids only, read with the same refresh and never more often. Empty when Codex did not
 	// answer or is too old to list models; then the published plan list and the developer match decide.
@@ -912,6 +914,13 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	commit := func(s *accountSnap) error {
 		s.CLI = codexCLIInfo(ctx, cache, codex)
 		s.LoginGeneration = loginGeneration
+		if s.Status == "ok" && s.SubscriptionRef != "" {
+			since := s.ObservedAt
+			if previous != nil && previous.Status == "ok" && previous.SubscriptionRef == s.SubscriptionRef && !previous.loginChanged(loginGeneration) {
+				since = previous.sessionBindingStart()
+			}
+			s.SessionBindingSince = &since
+		}
 		// macrev2-1493-6: a saved-sign-in reading belongs to its own scope, so revoking or
 		// forgetting that scope withdraws it; a runtime reading keeps the runtime scope.
 		scope := consent.ScopeCodexRuntimeUsage
@@ -1114,7 +1123,8 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	// Review macrevb-1316-3: discovery, the app-server and a fallback each start a program, and
 	// the consent writer does not wait for the reader lock. Every start re-checks the admission
 	// (the consent store's fence) first, so nothing starts after a revocation is saved.
-	ctx = withCodexLaunchGate(ctx, func() bool { return consent.CurrentFence(state.Fence()) })
+	live := func() bool { return consent.CurrentFence(state.Fence()) }
+	ctx = withCodexLaunchGate(readers.WithLiveAdmission(ctx, live), live)
 	// b9-owner-105 (owner 2026-12-04, revising D35): Codex's saved ChatGPT sign-in is read first,
 	// as CodexBar's resolveStrategies orders it ([PAT,] OAuth, CLI); the app-server below is the
 	// fallback for a sign-in it cannot use as it is (codex_oauth.go).
@@ -1168,6 +1178,9 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	end.failed = err != nil && !errors.Is(err, errCodexLaunchRevoked) && !errors.Is(err, errCodexAccountChanged) &&
 		!errors.Is(ctx.Err(), context.Canceled)
 	if errors.Is(err, errCodexLaunchRevoked) || err != nil && codexLaunchRefused(ctx) != nil {
+		if route == "app-server" {
+			end.failed = false
+		}
 		bb.Discard("consent")
 		return errCodexLaunchRevoked
 	}
@@ -1376,27 +1389,24 @@ func askCodexOnce(ctx context.Context, codex string, modelsOnly bool, failedStar
 	if err != nil {
 		return nil, err
 	}
-	if err := toolcli.Start(cmd); err != nil {
+	stop, err := startRuntime(ctx, cmd, in, out)
+	if err != nil {
 		return nil, err
 	}
-	markReadingDispatched(ctx)
 	answered := false // initialize got its answer, a result or an error
-	// A descendant that inherited stdout can keep the pipe open after the launcher dies: on the
-	// deadline, stop the whole group and close the read end so the scan below returns.
-	fired := make(chan struct{})
-	stop := context.AfterFunc(ctx, func() { defer close(fired); toolcli.KillGroup(cmd); _ = out.Close() })
 	defer func() {
-		// The deadline kill finishes before Wait reaps the launcher, so it never signals a
-		// recycled process group.
-		if !stop() {
-			<-fired
-		}
+		stop()
 		_ = in.Close()
 		_ = toolcli.Finish(cmd)
 		// A process stopped by a signal, ours included, has no exit code (-1).
 		*failedStart = !answered && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() > 0
 	}()
-	send := func(v any) error { b, _ := json.Marshal(v); _, err := in.Write(append(b, '\n')); return err }
+	writer := runtimeWriter{ctx, in}
+	send := func(v any) error {
+		b, _ := json.Marshal(v)
+		_, err := writer.Write(append(b, '\n'))
+		return err
+	}
 	sc := bufio.NewScanner(out)
 	sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
 	// rpcMessage: the text of the last JSON-RPC error, held in memory only to recover a rate-limit
@@ -1453,10 +1463,11 @@ func askCodexOnce(ctx context.Context, codex string, modelsOnly bool, failedStar
 		return &rlResponse{models: askCodexModels(send, wait)}, nil
 	}
 	hidden := hiddenAccountsOf(ctx)
+	hasExclusions := hidden != nil && len(hidden.hidden()) > 0
 	identity := ""
 	// Establish the identity before the limits request. Hidden accounts must
 	// still be screened before any usage is requested.
-	if hidden != nil || !IdentityOff() {
+	if hasExclusions || !IdentityOff() {
 		raw, err := codexAccountRead(send, wait)
 		if err == nil {
 			identity = codexIdentity(raw)

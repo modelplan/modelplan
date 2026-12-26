@@ -13,6 +13,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
 
 var acctNow = time.Date(2026, 10, 16, 8, 0, 0, 0, time.UTC)
@@ -94,6 +95,9 @@ func TestRefreshReadsTheAccountWithoutIdsAndNeverConsumes(t *testing.T) {
 	// The same account keeps its reference; the report carries it as verified.
 	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow.Add(2*time.Hour)); err != nil || loadAccount(cache).SubscriptionRef != ref {
 		t.Fatal("the reference is stable")
+	}
+	if got, since := CodexSessionBinding(cache, acctNow.Add(2*time.Hour)); got != ref || !since.Equal(acctNow) {
+		t.Fatalf("same subscription moved the session cutoff to %v", since)
 	}
 	r := Report{}
 	applyAccount(&r, cache, acctNow.Add(2*time.Hour))
@@ -788,5 +792,24 @@ func TestCodexConsentWithdrawnBeforePluginsRetryStartsNothingMore(t *testing.T) 
 	wantLaunches(t, launches(), codexPluginsOffLaunch)
 	if s := loadAccount(cache); s != nil && s.Status == "ok" {
 		t.Fatalf("a reading was recorded after the revocation: %+v", s)
+	}
+}
+
+func TestCodexSessionBindingChangesWithRuntimeAccount(t *testing.T) {
+	isolateHome(t)
+	cache := t.TempDir()
+	bin, _ := fakeCodex(t, acctResponse)
+	var previous string
+	for i, email := range []string{"a@example.com", "b@example.com", "a@example.com"} {
+		testenv.SetToolFixture(t, "MODELPLAN_TEST_CODEX_EMAIL", email)
+		at := acctNow.Add(time.Duration(i) * time.Hour)
+		if err := RefreshCodexAccount(context.Background(), cache, bin, at); err != nil {
+			t.Fatal(err)
+		}
+		ref, since := CodexSessionBinding(cache, at)
+		if ref == "" || ref == previous || !since.Equal(at) {
+			t.Fatalf("switch %d: reference %q, cutoff %v", i, ref, since)
+		}
+		previous = ref
 	}
 }

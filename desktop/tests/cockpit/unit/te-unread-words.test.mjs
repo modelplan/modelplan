@@ -45,7 +45,7 @@ const flat=html=>html.replace(/<[^>]+>/g,'|').replace(/\s*\|[\s|]*/g,'|').replac
 
 test('failed-reading-user-must-act: "?", the cause, the last good read, grey numbers and what they are',()=>{
  const words={en:`?|Sign-in expired|last ok ${clock(old)}|Greyed numbers are from then; a new read replaces them|Retry ⏎|Subscriptions`,
-  'zh-CN':`?|登录过期|上次成功 ${clock(old)}|上面是那时读到的数，已经变灰；读到新的会自动换掉|重试 ⏎|订阅管理`};
+  'zh-CN':`?|登录过期|上次成功 ${clock(old)}|灰色数字是上次读到的，读到新数会自动更新|重试 ⏎|订阅管理`};
  for(const locale of locales){
   const seen=scene('old reading, login_expired'),{upper,lower}=page(seen,locale,{selected:seen.rows[0]});
   assert.equal(flat(lower),words[locale]);
