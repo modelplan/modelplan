@@ -17,6 +17,8 @@ import ModelPlanWire
     /// The word on the second key, from what mounts the face (`TEGlanceNativeContent.panelWord`). The approved one is
     /// `top-key-full-panel` in desktop/tests/shared/states/glance.json (D935).
     let panelWord: String
+    /// The centre of the Deck on its display, in top-left fractions.
+    var deckPlace: CGPoint?
     var unread = false
     /// The alerts while their key is on. They take the place of the conclusion and the strip.
     var alerts: TEGlanceAlerts?
@@ -200,17 +202,20 @@ import ModelPlanWire
                  color: legend, align: .center)
         ink.lamp(center: CGPoint(x: alerts.maxX - 7.5, y: alerts.minY + 7.5), lit: unread || on, dark: dark,
                  color: on ? TEQuotaInk.accent : nil)
-        // D935: one word whether the Deck is open or not. The mark, a screen with a filled block in its upper right, is never
-        // dropped (top-key-full-panel).
+        // D935: keep the mark and four points of space before the whole word.
         let gap: CGFloat = 4, mark: CGFloat = 12
-        let width = min(ink.width(panelWord, size: 11), panel.width - mark - gap - 4)
+        let available = panel.width - mark - gap - 4
+        let size = ink.width(panelWord, size: 11) <= available ? CGFloat(11) : 10
+        let width = ink.width(panelWord, size: size)
         let x = panel.midX - (mark + gap + width) / 2
         legend.setStroke()
         let frame = NSBezierPath(roundedRect: CGRect(x: x + 0.6, y: panel.midY - 4.4, width: 10.8, height: 8.8), xRadius: 1, yRadius: 1)
         frame.lineWidth = 1.2
         frame.stroke()
-        ink.fill(CGRect(x: x + 5.4, y: panel.midY - 3, width: 4.6, height: 3.8), legend)
-        ink.text(panelWord, x: x + mark + gap, baseline: panel.midY + 3.75, width: width + 0.1, size: 11, color: legend)
+        let place = deckPlace ?? CGPoint(x: 0.5, y: 0.5)
+        let left = min(1, max(0, place.x)), top = min(1, max(0, place.y))
+        ink.fill(CGRect(x: x + 1.8 + 3.8 * left, y: panel.midY - 3.2 + 2.6 * top, width: 4.6, height: 3.8), legend)
+        ink.text(panelWord, x: x + mark + gap, baseline: panel.midY + 3.75, width: width + 0.1, size: size, color: legend)
     }
 
     /// A key held down: a darker face under a shaded upper lip. It is the key's own colour in the shade, so that it stays

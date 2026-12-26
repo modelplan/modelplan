@@ -305,6 +305,7 @@ actor WP15Engine: EngineClient {
                         finished: WireSurfaces? = nil,
                         previewed: (@Sendable (WireTimestamp) throws -> WireSurfaces)? = nil,
                         order: [String] = [],
+                        console: IgnitionConsole? = nil,
                         answer: (@Sendable (WireSurfacesQueryParams) throws -> WireSurfaces)? = nil) async throws
         -> (EngineDockMenuApplication, WP15Engine?) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("wp15-card-" + UUID().uuidString)
@@ -317,12 +318,13 @@ actor WP15Engine: EngineClient {
         var engine: WP15Engine?
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/not-launched"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
+            cockpitEntryEnabled: console == nil ? nil : true,
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
             makeClient: { _, store in
                 let value = WP15Engine(store: store, rows: rows, finished: finished, previewed: previewed, answer: answer)
                 engine = value; return value
             },
-            activateSettings: {})
+            makeConsole: console.map { deck in { _ in deck } }, activateSettings: {})
         addTeardownBlock { @MainActor in app.composition.dock.close(); await app.composition.stop() }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         return (app, engine)
@@ -1028,6 +1030,27 @@ actor WP15Engine: EngineClient {
             let unread = try await peakLine(.error)
             XCTAssertNil(unread, "no reading, no bar, no peak line")
         }
+    }
+
+    func testOpenDeckMarksOnlyItsSubscriptionAsTheScopeChanges() async throws {
+        let console = IgnitionConsole()
+        let (app, _) = try await launch([.tight, .keptRecent], console: console)
+        let view = app.composition.dock.dockView
+        var scope = TEDeckScope.subscription(WP15Rows.Member.tight.ref)
+        app.teDeckScope = { scope }
+        app.showConsole()
+        app.refreshTEDeckMarks()
+        XCTAssertEqual(view.teMarkedSubscriptionIDForChecks, WP15Rows.Member.tight.ref)
+        scope = .subscription(WP15Rows.Member.keptRecent.ref)
+        app.refreshTEDeckMarks()
+        XCTAssertEqual(view.teMarkedSubscriptionIDForChecks, WP15Rows.Member.keptRecent.ref)
+        scope = .all
+        app.refreshTEDeckMarks()
+        XCTAssertNil(view.teMarkedSubscriptionIDForChecks)
+        scope = .subscription(WP15Rows.Member.tight.ref)
+        app.refreshTEDeckMarks()
+        console.closeFromPage()
+        XCTAssertNil(view.teMarkedSubscriptionIDForChecks)
     }
 
     /// #2645: a card that is open for the subscription the Deck starts to show goes away; another one stays.

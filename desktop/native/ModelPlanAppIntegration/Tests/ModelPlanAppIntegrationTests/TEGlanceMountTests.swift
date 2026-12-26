@@ -95,6 +95,21 @@ import ModelPlanWire
         feed.onChange?()
         XCTAssertEqual(widgetHeard, 1, "the Glance does not take the rows' news from the medium widget")
         feed.onChange = listener
+        let screen = try XCTUnwrap(NSScreen.main)
+        let session = CockpitShellSession()
+        app.mountNativeGlance(reviewConsent: { _ in }, addSubscription: {}, deckPlace: {
+            session.deckPlace(fromGlance: $0, size: .automatic, anchor: nil)
+        })
+        glance.show(origin: .mark, offersDeck: false, display: screen.frame)
+        let view = try XCTUnwrap(glance.content?.view as? TEGlanceFaceView)
+        let grown = try XCTUnwrap(view.face?.deckPlace)
+        let display = try XCTUnwrap(CockpitScreenSelection.system().first { $0.frame == screen.frame })
+        session.remember(screen.visibleFrame.origin, arrangement: CockpitDeckPlacement.key(for: display), on: screen.frame)
+        feed.onChange?()
+        let remembered = try XCTUnwrap(view.face?.deckPlace)
+        XCTAssertLessThan(remembered.x, grown.x)
+        XCTAssertGreaterThan(remembered.y, grown.y)
+        glance.closeAtOnce()
         let content = PageContent()
         app.teGlanceContent = content
         XCTAssertTrue(content.enabled)
