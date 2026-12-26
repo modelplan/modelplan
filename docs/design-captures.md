@@ -28,6 +28,14 @@ of the pull request; a running one finishes. Other labels start and replace noth
 
 ## Design review
 
+With `DESIGN_ON_MAIN=on`, ordinary design changes can land without a head verdict.
+The gate records `DESIGN on main` on the merge group. A trusted head failure always blocks.
+Sensitive paths in `design-paths.conf`, shared JSON state tables and incomplete file lists
+require a head pass. Either `first-look` or `design-before` also requires one on a design change.
+Other switch values keep the existing verdict mode.
+After a deferred review, each release candidate needs `design/main` success on its own SHA
+until the next macOS release tag, even if the switch has since been turned off.
+
 Nothing in Actions starts the design review (`Design-conformance review`, the comment `modelplan-gates` reads) after a
 capture. It is written outside Actions, so somebody still starts it for each head. To start it from the end of a
 successful capture, these are missing:

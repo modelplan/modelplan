@@ -506,6 +506,100 @@ test("design marker: paths, pin-only bundle updates, DESIGN lines only in design
   }
 });
 
+const ordinaryLook = "desktop/cockpit/src/skins/te/models-entry.ts";
+const consentView = "desktop/cockpit/src/skins/te/overlays/consent.ts";
+
+function trialResults(files, { labels = [], comments = [], filesComplete = true, designOnMain = "on" } = {}) {
+  comments = [comment(v("merge", H, "macrev2")), ...comments];
+  const prResult = R.evaluatePr({
+    pr: pr({ labels }), files, filesComplete, conf, designMode: "enforce", designOnMain,
+    items: R.feed(comments, []), statuses: [compileOk], runs: greenCi.map((r) => ({ ...r, head_sha: H })),
+    verifiedEdge: () => false,
+  });
+  const group = R.evaluateGroup({ steps: [{ pr: 7, prResult, mergeProof: { ok: true } }], queueRuns: greenQueue });
+  assert.equal(group.state, prResult.state, group.why);
+  return [prResult, group];
+}
+
+product.test("#3623: ordinary changes record deferred review on the PR and group only during the trial", () => {
+  const designed = trialVerdict;
+  const files = [file(ordinaryLook)];
+  for (const result of trialResults(files)) {
+    assert.equal(result.state, R.SUCCESS, result.why);
+    assert.match(R.description(result.why), /DESIGN on main/);
+  }
+  for (const result of trialResults(files, { comments: [designed(H)] })) {
+    assert.equal(result.state, R.SUCCESS);
+    assert.doesNotMatch(result.why, /DESIGN on main/);
+  }
+  for (const designOnMain of ["", "ON", "off"])
+    assert.equal(trialResults(files, { designOnMain })[0].state, R.FAILURE);
+  for (const name of ["first-look", "design-before"])
+    assert.equal(trialResults(files, { labels: [{ name }] })[0].state, R.FAILURE);
+  assert.equal(trialResults(files, { filesComplete: false })[0].state, R.FAILURE);
+});
+
+function trialVerdict(sha, decision = "pass") {
+  return comment(`Design-conformance review\nDESIGN: ${decision} @ ${sha}\nEVIDENCE: capture/123`);
+}
+
+product.test("#3623: sensitive paths, state tables and both sides of a rename require the head pass", () => {
+  const designed = trialVerdict;
+  const states = "desktop/tests/shared/states/quota.json";
+  for (const path of [consentView, "desktop/cockpit/src/overview-cost.ts", "desktop/cockpit/src/skins/te/pages/quota.ts",
+    "desktop/cockpit/src/strings/te/quota.ts", "desktop/cockpit/src/skins/te/first-run.ts", states,
+    "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEGlanceFace.swift",
+    "desktop/native/ModelPlanDock/Logic/TEWidgetCardWords.swift"]) {
+    const files = [file(path)];
+    const [result] = trialResults(files);
+    assert.equal(result.state, R.FAILURE, path);
+    assert.match(result.why, /DESIGN missing/);
+    assert.equal(trialResults(files, { comments: [designed(H)] })[0].state, R.SUCCESS, path);
+  }
+  assert.equal(trialResults([file(states)], { designOnMain: "off" })[0].state, R.SUCCESS);
+  for (const [filename, previous_filename] of [[ordinaryLook, consentView], [consentView, ordinaryLook]]) {
+    const files = [file(filename, { status: "renamed", previous_filename })];
+    assert.equal(trialResults(files)[0].state, R.FAILURE);
+  }
+});
+
+product.test("#3623: a trusted failure vetoes any path only at the named head", () => {
+  const designed = trialVerdict;
+  for (const path of [ordinaryLook, "docs/a.md"]) {
+    const [result] = trialResults([file(path)], { comments: [designed(H, "fail")] });
+    assert.equal(result.state, R.FAILURE);
+    assert.match(result.why, /DESIGN fail/);
+  }
+  assert.equal(trialResults([file(ordinaryLook)], { comments: [designed(OLD, "fail")] })[0].state, R.SUCCESS);
+});
+
+product.test("#3623: the candidate needs its own design/main success after a deferred landing since the macOS tag", async () => {
+  const history = [
+    H + "\t" + OLD + " " + OLDER + "\t",
+    OLD + "\t" + OLDER + " " + H + "\t",
+    OLDER + "\t" + OLD + " " + H + "\ttag: refs/tags/macos-v1.0.0-b42",
+  ].join("\n");
+  const group = trialResults([file(ordinaryLook)])[1];
+  const gate = { context: R.CONTEXT, state: group.state, description: R.description(group.why) };
+  const success = { context: "design/main", state: R.SUCCESS };
+  const statuses = { [H]: [], [OLD]: [gate, success], [OLDER]: [gate] };
+  const check = () => R.requireReleaseDesign(H, history, async (sha) => statuses[sha]);
+  await assert.rejects(check(), /design\/main is missing/);
+  for (const state of ["pending", "failure", "error"]) {
+    statuses[H] = [{ ...success, state }, success];
+    await assert.rejects(check(), new RegExp("design/main is " + state));
+  }
+  statuses[H] = [success];
+  await check();
+  statuses[H] = [];
+  statuses[OLD] = [{ ...gate, state: R.PENDING }, gate];
+  await check();
+  statuses[OLD] = [{ ...gate, description: "group of 1: gates pass" }];
+  await check();
+  statuses[H] = [gate];
+  await assert.rejects(check(), /design\/main is missing/);
+});
+
 // Shipped files that draw or word what a user sees, found by content or kind and not by the patterns under test.
 const SWIFT_UI = /^\s*(?:@\w+\s+)?import (?:SwiftUI|AppKit|Cocoa|WebKit|WidgetKit|SceneKit|MetalKit|QuartzCore|CoreGraphics|CoreText)\b|\bNS(?:View|Window|Panel|Image|Color|Font|Menu)\b|:\s*(?:some )?View\b|\bCG(?:Context|Color)\b/m;
 // Not part of the app: tests, probes, verification and build or capture tools. Each entry must still exist.

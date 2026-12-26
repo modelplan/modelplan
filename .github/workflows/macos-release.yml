@@ -86,6 +86,7 @@ jobs:
       contents: read
       actions: read
       checks: read
+      statuses: read
       # The milestone of the version and what is open in it (#3057).
       issues: read
       pull-requests: read
@@ -132,6 +133,31 @@ jobs:
             echo "::error::$EXPECTED_SHA is older than the release boundary $RELEASE_BOUNDARY (#3059); choose a newer proven commit"
             exit 1
           fi
+      - name: Require design/main on the candidate after a deferred design review
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Before the gate first received this variable, no group could have deferred review.
+          introduced=$(git log --first-parent --reverse --format=%H -SDESIGN_ON_MAIN: "$EXPECTED_SHA" -- .github/workflows/merge-gates.yml)
+          if [ -z "$introduced" ]; then exit 0; fi
+          export DESIGN_START=${introduced%%$'\n'*}
+          node --input-type=module <<'JS'
+          import { execFileSync } from "node:child_process";
+          import { client } from "./scripts/merge-gates/github.mjs";
+          import { requireReleaseDesign } from "./scripts/merge-gates/rules.mjs";
+
+          const candidate = process.env.EXPECTED_SHA;
+          const history = execFileSync("git", ["log", "--first-parent", "--decorate=full",
+            "--format=%H%x09%P%x09%D", process.env.DESIGN_START + ".." + candidate], { encoding: "utf8" });
+          const gh = client({ repo: process.env.GITHUB_REPOSITORY, token: process.env.GITHUB_TOKEN });
+          await requireReleaseDesign(candidate, history, async (sha) => {
+            const { items, complete } = await gh.pages(`/commits/${sha}/statuses`, null, 1000);
+            if (!complete) throw new Error(`Incomplete status history for ${sha}`);
+            return items;
+          });
+          JS
       - name: Require full train proof at the release commit
         id: proof
         env:

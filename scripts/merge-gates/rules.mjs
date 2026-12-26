@@ -307,12 +307,13 @@ export function prPaths(files) {
 const bashEre = (re) => new RegExp(re.replaceAll("[[:space:]]", "\\s"));
 
 export function parseDesignConf(text) {
-  const conf = { include: [], exclude: [], pinonly: [] };
+  const conf = { include: [], exclude: [], pinonly: [], before: [] };
   for (const raw of text.split("\n")) {
     const line = raw.trim();
     if (!line || line.startsWith("#")) continue;
     const [kind, a, b, ...rest] = line.split(/\s+/);
     if (kind === "include") conf.include.push({ surface: a, re: bashEre(b), prefixes: rest });
+    else if (kind === "before" && a && !b) conf.before.push(bashEre(a));
     else if (kind === "exclude") conf.exclude.push(bashEre(b));
     else if (kind === "pinonly") conf.pinonly.push({ re: bashEre(a), line: bashEre(b) });
     else throw new Error(`design-paths.conf: unknown rule '${kind}'`);
@@ -350,6 +351,44 @@ export function designTouch(files, conf, complete = true) {
     if (f.previous_filename && f.previous_filename !== f.filename) consider(f.previous_filename, null);
   }
   return { touching: surfaces.size > 0, surfaces: [...surfaces] };
+}
+
+const ON_MAIN = "DESIGN on main";
+
+// Use the same decision for admission and for withdrawing a published green on a comment edit.
+export function designPolicy({ pr, files, conf, filesComplete, designOnMain, items }) {
+  const design = designTouch(files, conf, filesComplete);
+  const trial = designOnMain === "on";
+  const paths = trial && Array.isArray(files) ? prPaths(files) : [];
+  const states = paths.some((path) => /^desktop\/tests\/shared\/states\/.*\.json$/.test(path));
+  if (states) {
+    design.touching = true;
+    design.surfaces.push("state-tables");
+  }
+  const verdict = design.touching || trial ? designVerdict(items, pr.head.sha) : "not-required";
+  const decision = !design.touching && verdict !== "fail" ? "not-required" : verdict;
+  const before = design.touching && (!trial || states || design.surfaces.some((s) => s.startsWith("file-list-"))
+    || pr.labels?.some((label) => ["first-look", "design-before"].includes(label?.name ?? label))
+    || paths.some((path) => conf.before.some((re) => re.test(path))));
+  const blocked = (before && decision !== "pass") || (trial && (decision === "fail" || decision === "ambiguous"));
+  return { design, decision, blocked, deferred: design.touching && !before && decision === "missing" };
+}
+
+// A successful group status is the landing record. Read main's first parents, newest first,
+// stopping at the nearest macOS release tag even if the trial has since ended.
+export async function requireReleaseDesign(candidate, history, readStatuses) {
+  for (const line of history.trim().split("\n")) {
+    const [sha, parents, refs] = line.split("\t");
+    if (refs?.split(", ").some((ref) => ref.startsWith("tag: refs/tags/macos-v"))) break;
+    if (!parents?.includes(" ")) continue;
+    const statuses = await readStatuses(sha);
+    const gate = statuses.find((s) => s.context === CONTEXT);
+    if (gate?.state !== SUCCESS || !gate.description?.endsWith(" · " + ON_MAIN)) continue;
+    const current = sha === candidate ? statuses : await readStatuses(candidate);
+    const state = current.find((s) => s.context === "design/main")?.state ?? "missing";
+    if (state !== SUCCESS) throw new Error(`design/main is ${state} on ${candidate} after ${ON_MAIN} at ${sha}`);
+    return;
+  }
 }
 
 // ---- Carry (VERDICT-CARRY lines, review-land.sh) ----
@@ -1537,7 +1576,7 @@ export function prPolicyRuns(runs, paths, { dataSync = false, base = "main", str
     || (strictVisual && run.path === VISUAL_WORKFLOW) || !Object.hasOwn(resultNames, run.path));
 }
 
-export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex, admission = null, designMode = "shadow", filesComplete = true, claudeWait = null, reviews = [], macBuild = null, macBase }) {
+export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex, admission = null, designMode = "shadow", designOnMain, filesComplete = true, claudeWait = null, reviews = [], macBuild = null, macBase }) {
   const head = pr.head.sha;
   const connectorScope = connectorReviewScope(localScope, files);
   const highRisk = !connectorScope && codexAutoReview && highRiskLabel(pr.labels);
@@ -1568,8 +1607,8 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // label and description can change at the same head, so a block never depends on them.
   const reviewed = independentVerdict(items, head);
   const independent = reviewed === "block" ? reviewed : needsIndependentReview(pr, files, filesComplete) ? reviewed ?? "missing" : null;
-  const design = designTouch(files, conf, filesComplete);
-  const designDecision = design.touching ? designVerdict(items, head) : "not-required";
+  const { design, decision: designDecision, blocked: designBlocked, deferred: designDeferred } =
+    designPolicy({ pr, files, conf, filesComplete, designOnMain, items });
   const paths = prPaths(files);
   const override = tierOverride(items);
   // D482: the tier is the trusted override or the path tier; a ledger PR (R13) at least ledgerMinTier (1) and IMPORTANT; an
@@ -1628,7 +1667,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
     if (g) notes.push(`GLMREV ${g}`);
   }
   // Shadow keeps the advisory note, so a status reads as it did before enforcement; the decision itself is only logged.
-  if (designMode !== "enforce" && ["pass", "fail"].includes(designDecision)) notes.push(`DESIGN ${designDecision}`);
+  if (designOnMain !== "on" && designMode !== "enforce" && ["pass", "fail"].includes(designDecision)) notes.push(`DESIGN ${designDecision}`);
   // D243 step 2 (amends D2/D3/D97 at PR level): device evidence moved to the build gate; a missing or unreadable
   // Scenarios line or evidence line is reported only.
   const evidence = evidenceState(pr, items, head, tiers, { designTouching: design.touching });
@@ -1637,7 +1676,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (gap) notes.push(gap);
   const body = bodyVerdict(pr, files, { portRefs, dataSync, items });
   for (const a of body.advisory) if (!notes.includes(a)) notes.push(a);   // the shared advisory output; the unreadable-Scenarios text may already be there
-  const extra = { designMode, designDecision, picture: pictureChanged(visual, head), tier, review: route.cls, design: design.touching ? design.surfaces : [], carried, ...(auto ? { autoCarried: auto.from } : {}), glmFallback: fb.used, notes };
+  const extra = { designMode, designDecision, ...(designDeferred ? { designDeferred } : {}), picture: pictureChanged(visual, head), tier, review: route.cls, design: design.touching ? design.surfaces : [], carried, ...(auto ? { autoCarried: auto.from } : {}), glmFallback: fb.used, notes };
   const say = (why) => [why, ...(auto ? [auto.why] : []), ...(notes.length ? [`info: ${notes.join("; ")}`] : [])].join("; ");
   if (pr.draft) return res(PENDING, say("draft"), extra);
   if (body.fail) return res(FAILURE, say(body.fail), extra);
@@ -1646,7 +1685,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (blocked.length) return res(FAILURE, say(`VERDICT block ${blocked.join(" ")}`), extra);
   if (independent === "block") return res(FAILURE, say("independent review says block at this head"), extra);
   if (body.pending) return res(PENDING, say(body.pending), extra);
-  if (designMode === "enforce" && design.touching && designDecision !== "pass") return res(FAILURE, `DESIGN ${designDecision}: exact-head designer pass required`, extra);
+  if ((designMode === "enforce" || designOnMain === "on") && designBlocked) return res(FAILURE, `DESIGN ${designDecision}: exact-head designer pass required`, extra);
 
   // #2695: the flag is held by a finding whose clearance does not count here. Name it and the next step: codex-request.mjs never asks the
   // connector on a head Claude reviews, only once the label hands it over; on every other head it asks once by itself.
@@ -1735,7 +1774,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // D489 R11: a report for another base than the current merge ref's waits for a U11 re-run.
   if (vis?.state === PENDING) return res(PENDING, say(vis.why), extra);
   if (ci.state === PENDING) return res(PENDING, say(ci.why), { ...extra, checksInProgress: ci.checksInProgress });
-  return res(SUCCESS, say(`tier ${tier}: gates pass${chain.length ? ` (carried ${chain.length})` : ""}`), extra);
+  return res(SUCCESS, say(`${designDeferred ? ON_MAIN + " · " : ""}tier ${tier}: gates pass${chain.length ? ` (carried ${chain.length})` : ""}`), extra);
 }
 
 // ---- One merge-group commit ----
@@ -2241,7 +2280,8 @@ export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheck
   const judged = visualState(visual, bindGroup(groupSha, steps.map((s) => ({ decl: s.prResult.visual }))), { required: visualRequired });
   const vis = steps.some((s) => s.prResult.visual?.strict) ? judged : reportOnlyVisual(judged);
   if (vis?.state === FAILURE) return { state: FAILURE, why: `group ${vis.why}` };
-  return pendingPr ?? { state: SUCCESS, why: `group of ${steps.length}: gates pass` };
+  const deferred = steps.some(({ prResult }) => prResult.designDeferred);
+  return pendingPr ?? { state: SUCCESS, why: `group of ${steps.length}: gates pass${deferred ? " · " + ON_MAIN : ""}` };
 }
 
 // macrevb-1445-2: evaluations of one queue commit can overlap. Each workflow_run event has its own concurrency key (the
