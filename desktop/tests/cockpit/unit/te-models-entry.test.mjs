@@ -65,14 +65,16 @@ test('a model its subscription no longer offers is neither drawn nor an answer',
   assert.equal(comparison.answers.cheapestStronger, null);
 });
 
-test('the verdict, its base and the table read in both languages; a row with nobody to name takes the nearest', () => {
+test('the verdict, its base and the table read in both languages; a qualified answer takes precedence over nearest', () => {
   for (const [locale, verdict, plate, nearest] of [['en', 'Stronger ones all cost more', 'vs Alpha', 'nearest'], ['zh-CN', '更强的都更贵', '比 Alpha', '最接近']]) {
     const models = keys();
     const lower = entryLower(models, models[0], false, {}, locale);
     assert.match(lower, new RegExp('data-verdict="stronger-cost-more">' + verdict));
     assert.match(lower, new RegExp('data-role="te-base">' + plate));
-    assert.equal((lower.match(/data-role="te-answer"/g) ?? []).length, 3);
-    assert.match(lower, new RegExp('<em data-role="te-answer-why">' + nearest));
+    assert.equal((lower.match(/data-role="te-answer"/g) ?? []).length, 2);
+    assert.doesNotMatch(lower, new RegExp(nearest));
+    assert.match(lower, /data-answer="cheapestStronger" data-model-id="Beta"/);
+    assert.match(lower, /data-answer="strongestCheaper" data-model-id="Gamma"/);
     assert.doesNotMatch(lower, /价钱/);
   }
 });

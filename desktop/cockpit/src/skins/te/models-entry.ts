@@ -208,21 +208,34 @@ export function entryLower(keys: readonly ModelKey[], lit: ModelKey, showAll: bo
       html(other.modelId)}" role="group" aria-label="${html(reference)}">${titles}<span class="te-entry-names">${
       pairName('b', other.name, name)}${pairName('small', base.name, shortModelName(base.name, peers))}</span>${cells}</div>`;
   }
-  const table = (['cheapestStronger', 'strongestCheaper', 'fastest'] as const).slice(0, timed ? 3 : 2).flatMap((id, index) => {
+  // Each answer refers to the same point for a given model or level. Keep its first place in the table,
+  // and use the first nearest answer only when the point won no category.
+  const grouped = new Map<Row['point'], { id: keyof typeof rows; row: Row; index: number }[]>();
+  for (const [index, id] of (['cheapestStronger', 'strongestCheaper', 'fastest'] as const).entries()) {
     const row = rows[id];
-    if (!row) return [];
+    if (!row) continue;
+    const group = grouped.get(row.point) ?? [];
+    group.push({ id, row, index });
+    grouped.set(row.point, group);
+  }
+  const table = [...grouped.values()].map(group => {
+    const qualified = group.filter(answer => !answer.row.nearest);
+    const reasons = qualified.length ? qualified : [group[0]!];
+    const { id, row } = reasons[0]!;
     const { modelId, name, effort, used } = row.point;
-    const why = row.nearest ? words.nearest : words.reasons[index]!;
     const full = name + ' ' + spokenTier(modelId, effort);
     // One model's levels are told apart by their level alone.
     const who = levels ? `<i class="te-answer-tier">${tier(modelId, effort)}</i>` : `<span class="te-name" data-name="${html(shortModelName(name, peers))}">${html(shortModelName(name, peers))}</span>`;
     const values = figures(row);
-    const spoken = [words.answers[index], full, ...values.map((value, column) => columns[column] + ' ' + value),
+    const spoken = [...reasons.map(answer => words.answers[answer.index]), full, ...values.map((value, column) => columns[column] + ' ' + value),
       ...used ? [words.used] : facts.read === false || keys.find(key => key.model.id === modelId)!.useUnknown ? [] : [words.unused]].join(' · ');
-    return [`<div class="te-entry-row" data-role="te-answer" data-answer="${id}" data-model-id="${html(modelId)}"${row.nearest ? ' data-nearest="true"' : ''} role="group" aria-label="${html(spoken)}">
-      <b class="te-entry-name" title="${html(full)}">${who}</b>${values.map((value, column) => column === index ?
-        `<span class="te-entry-figure" data-deciding="true"><strong data-role="te-answer-gain">${value}</strong><em data-role="te-answer-why">${why}</em></span>` :
-        `<span class="te-entry-figure"><strong>${value}</strong></span>`).join('')}</div>`];
+    return `<div class="te-entry-row" data-role="te-answer" data-answer="${id}" data-model-id="${html(modelId)}"${row.nearest ? ' data-nearest="true"' : ''} role="group" aria-label="${html(spoken)}">
+      <b class="te-entry-name" title="${html(full)}">${who}</b>${values.map((value, column) => {
+        const reason = reasons.find(answer => answer.index === column);
+        if (!reason) return `<span class="te-entry-figure"><strong>${value}</strong></span>`;
+        const why = row.nearest ? words.nearest : words.reasons[column]!;
+        return `<span class="te-entry-figure" data-deciding="true"><strong data-role="te-answer-gain">${value}</strong><em data-role="te-answer-why" data-column="${column}">${why}</em></span>`;
+      }).join('')}</div>`;
   }).join('');
   const said = (beyondPlans ? words.planVerdict[verdict as keyof typeof words.planVerdict] : undefined) ??
     (levels ? words.levelVerdict : words.verdict)[verdict as keyof typeof words.verdict];
@@ -281,10 +294,12 @@ export function fitEntry(lower: HTMLElement) {
   for (const bar of lower.querySelectorAll<HTMLElement>('[data-width]')) bar.style.width = bar.dataset.width + 'px';
   for (const why of lower.querySelectorAll<HTMLElement>('[data-role=te-answer-why]')) {
     const row = why.closest<HTMLElement>('.te-entry-row')!;
-    const [ability, cost] = row.querySelectorAll<HTMLElement>('.te-entry-figure');
-    // "cheapest" is what names its row: with no room beside the ability it stands beside that row's cost.
-    const cells = [row.querySelector<HTMLElement>('[data-deciding]')!,
-      ...row.dataset.answer === 'cheapestStronger' && !row.dataset.nearest && ability && cost ? [cost] : []];
+    const figures = row.querySelectorAll<HTMLElement>('.te-entry-figure');
+    const column = Number(why.dataset.column);
+    const cells = [figures[column]!];
+    // "cheapest" can move to the cost if that figure has no reason of its own.
+    const cost = figures[1];
+    if (column === 0 && !row.dataset.nearest && cost && !cost.hasAttribute('data-deciding')) cells.push(cost);
     why.hidden = false;
     why.hidden = !cells.some(cell => {
       cell.append(why);
