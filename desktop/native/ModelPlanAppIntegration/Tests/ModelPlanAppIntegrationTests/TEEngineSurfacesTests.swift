@@ -24,6 +24,7 @@ private actor FeedEngine: EngineClient {
     private var holds = false, trailing = false
     private var failure: EngineClientError?
     private var nextChangeAt: String?
+    private var scene: String?
     private var gates: [Int: CheckedContinuation<Void, Never>] = [:]
     private var finished: Set<Int> = []
     init(store: EngineStore) { self.store = store }
@@ -34,6 +35,8 @@ private actor FeedEngine: EngineClient {
     /// Another accepted reply follows each page before its request completes.
     func trail(_ value: Bool) { trailing = value }
     func change(at stamp: String?) { nextChangeAt = stamp }
+    /// The pages hold the rows of this engine scene.
+    func show(scene name: String) { scene = name }
     func isHeld(_ number: Int) -> Bool { gates[number] != nil }
     func isFinished(_ number: Int) -> Bool { finished.contains(number) }
     func release(_ number: Int) { gates.removeValue(forKey: number)?.resume() }
@@ -46,7 +49,7 @@ private actor FeedEngine: EngineClient {
         if let failure { throw failure }
         if holds { await withCheckedContinuation { gates[number] = $0 } }
         let id = WireRequestID.string("page-\(number)")
-        let page = try TEEngineSurfacesTests.page("page \(number)", nextChangeAt: stamp)
+        let page = try TEEngineSurfacesTests.page("page \(number)", nextChangeAt: stamp, scene: scene)
         await store.consume(.response(requestID: id, .surfaces(.init(envelope: try .init(sessionId: delivery.sessionID,
             storeEpoch: delivery.floor.storeEpoch, consentGeneration: delivery.floor.generation, data: page), delivery: delivery))))
         if trailing { await store.consume(.response(requestID: .string("other-\(number)"), .unreadAcknowledged)) }
@@ -84,10 +87,14 @@ private actor FeedTimer {
         let data = try Data(contentsOf: captures.appendingPathComponent(name + ".json"))
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
-    nonisolated static func page(_ title: String, nextChangeAt: String?) throws -> WireSurfaces {
+    nonisolated static func page(_ title: String, nextChangeAt: String?, scene: String? = nil) throws -> WireSurfaces {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../../../../schema/app-cli/captures/WireSurfaces.json").standardizedFileURL
+            .appendingPathComponent("../../../../../schema/app-cli/" + (scene == nil ? "captures/WireSurfaces.json" : "surfaces/scenes.json")).standardizedFileURL
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        if let scene {
+            let scenes = try XCTUnwrap(root["scenes"] as? [[String: Any]])
+            root = try XCTUnwrap(scenes.first { $0["name"] as? String == scene }?["surfaces"] as? [String: Any])
+        }
         var glance = try XCTUnwrap(root["glance"] as? [String: Any])
         glance["title"] = ["en": title, "zh": title]
         root["glance"] = glance
@@ -258,6 +265,42 @@ private actor FeedTimer {
         XCTAssertFalse(f.feed.widget.rows.contains { $0.memberId == member })
         await f.engine.release(2)
         try await until("the answer is taken") { await f.engine.isFinished(2) }
+    }
+
+    /// #3331: "+2" and its sentence speak of two subscriptions that the answer does not name. One hidden since that answer
+    /// may be among them, so "+2" goes until the next answer. One that was hidden before the answer takes nothing away.
+    func testMoreGoesOnceASubscriptionIsHiddenAfterTheAnswer() async throws {
+        let f = Fixture(), first = delivery(1)
+        await f.engine.show(scene: "nine")
+        var next = SettingsPreferences()
+        next.subscriptions = .init(order: [], hiddenIDs: ["hidden-long-before"])
+        f.feed.configure(next)
+        f.feed.setWidget(wanted: true)
+        await open(f, first)
+        try await consent(f, first)
+        try await until("nine subscriptions are answered") { f.title == "page 1" }
+        func tiles() -> [String] { f.feed.widget.rows.map { $0.kind == .rest ? $0.value.en : $0.memberId } }
+        let seven = (1...7).map { "000000000000000\($0)" }
+        XCTAssertEqual(tiles(), seven + ["+2"])
+
+        await f.engine.hold(true)
+        next.subscriptionSettings = ["0000000000000001": .init(alias: "Work")]
+        f.feed.configure(next)
+        try await until("the alias is asked") { await f.engine.isHeld(2) }
+        XCTAssertEqual(tiles(), seven + ["+2"], "nothing was hidden since the answer")
+        XCTAssertEqual(f.title, "page 1")
+
+        next.subscriptions = .init(order: [], hiddenIDs: ["hidden-long-before", "0000000000000009"])
+        f.feed.configure(next)
+        XCTAssertEqual(tiles(), seven, "the seven tiles stay and +2 goes")
+        XCTAssertNil(f.title, "the Glance counts the same two in its last row, so it waits")
+        try await until("the hidden one is asked") { await f.engine.isHeld(3) }
+        await f.engine.release(2)
+        try await until("the older answer has arrived") { await f.engine.isFinished(2) }
+        XCTAssertEqual(tiles(), seven, "an answer from before the hiding brings nothing back")
+        await f.engine.release(3)
+        try await until("the next answer is shown") { f.title == "page 3" }
+        XCTAssertEqual(tiles(), seven + ["+2"], "what the next answer says stands, also with the same one still hidden")
     }
 
     /// #3272: a preview asks for its instant. The present rows stay until the answer; the end of it shows them again.

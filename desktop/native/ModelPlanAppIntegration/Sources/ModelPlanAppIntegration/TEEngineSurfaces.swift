@@ -21,7 +21,8 @@ import ModelPlanWire
     /// What the rows depend on in the store. A new value asks again; a new delivery also drops the rows.
     private struct Basis: Equatable { let delivery: EngineDeliveryContext; let rows: UInt64? }
     private struct Arrival { let requestID: WireRequestID; let reply: EngineReply<WireSurfaces> }
-    private struct Accepted { let surfaces: WireSurfaces; let delivery: EngineDeliveryContext }
+    /// `hidden` is what the user had hidden when this was asked.
+    private struct Accepted { let surfaces: WireSurfaces; let delivery: EngineDeliveryContext; let hidden: Set<String> }
 
     /// `display` may read differently now.
     var onChange: (() -> Void)?
@@ -75,7 +76,7 @@ import ModelPlanWire
 
     var display: Display {
         if !suspended, let delivery = liveDelivery {
-            if let accepted, accepted.delivery == delivery { return Display(surfaces: shown(accepted.surfaces), unread: unread) }
+            if let accepted, accepted.delivery == delivery { return Display(surfaces: shown(accepted), unread: unread) }
             return Display(surfaces: failed ? WireOfflineSurfaces.unreadable : WireOfflineSurfaces.loading, unread: unread)
         }
         switch store.snapshot.connection {
@@ -87,20 +88,22 @@ import ModelPlanWire
     /// The widget's rows: those of the previewed instant once the engine has answered for one, else those of `display`.
     var widget: WireSurface {
         if previewed != nil, !suspended, let previewedRows, previewedRows.delivery == liveDelivery {
-            return shown(previewedRows.surfaces).widget
+            return shown(previewedRows).widget
         }
         return display.surfaces.widget
     }
 
     /// The rows without a subscription hidden since the answer. The widget keeps its other tiles; the Glance, whose sentence
-    /// speaks of all of them, waits for the next answer.
-    private func shown(_ surfaces: WireSurfaces) -> WireSurfaces {
-        let hidden = preferences?.subscriptions.hiddenIDs ?? [], loading = WireOfflineSurfaces.loading
-        func stays(_ row: WireSurfaceRow) -> Bool { row.memberId.isEmpty || !hidden.contains(row.memberId) }
+    /// speaks of all of them, waits for the next answer. "+N" does not name the subscriptions it counts: one hidden since
+    /// may be among them, so it goes until the next answer.
+    private func shown(_ answer: Accepted) -> WireSurfaces {
+        let surfaces = answer.surfaces, loading = WireOfflineSurfaces.loading
+        let hidden = preferences?.subscriptions.hiddenIDs ?? [], countIsKnown = hidden.isSubset(of: answer.hidden)
+        func stays(_ row: WireSurfaceRow) -> Bool { row.kind == .rest ? countIsKnown : !hidden.contains(row.memberId) }
         func isWhole(_ surface: WireSurface) -> Bool { surface.rows.allSatisfy(stays) && surface.restRows.allSatisfy(stays) }
         let old = surfaces.widget, rows = old.rows.filter(stays)
         if isWhole(surfaces.glance), isWhole(old) { return surfaces }
-        // Only "+N" is left: it stands for others, and the next answer gives them their tiles.
+        // No subscription is left: the next answer says what stands here.
         let widget = rows.contains { !$0.memberId.isEmpty } ? try? WireSurface(state: old.state, title: old.title, range: old.range,
             sentence: old.sentence, note: old.note, rows: rows, restRows: old.restRows.filter(stays), days: old.days) : nil
         return (try? WireSurfaces(glance: isWhole(surfaces.glance) ? surfaces.glance : loading.glance, widget: widget ?? loading.widget,
@@ -255,7 +258,7 @@ import ModelPlanWire
             // A clear is on its way; it asks again.
             guard reply.delivery == delivery, liveDelivery == delivery else { return }
             let surfaces = reply.envelope.data
-            accepted = Accepted(surfaces: surfaces, delivery: delivery)
+            accepted = Accepted(surfaces: surfaces, delivery: delivery, hidden: preferences.subscriptions.hiddenIDs)
             failed = false
             wake(at: surfaces.nextChangeAt, token: token)
         } catch {
@@ -302,7 +305,8 @@ import ModelPlanWire
                     let instant = try WireTimestamp(ISO8601DateFormatter().string(from: at))
                     let reply = try await self.send(try self.query(preferences, at: instant))
                     guard !Task.isCancelled, self.previewed == at, reply.delivery == delivery, self.liveDelivery == delivery else { return }
-                    self.previewedRows = Accepted(surfaces: reply.envelope.data, delivery: delivery)
+                    self.previewedRows = Accepted(surfaces: reply.envelope.data, delivery: delivery,
+                                                  hidden: preferences.subscriptions.hiddenIDs)
                     self.onChange?()
                     return
                 } catch EngineClientError.localBusy {

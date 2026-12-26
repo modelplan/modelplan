@@ -164,7 +164,8 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 		return old(wire.SurfaceTileKept)
 	}
 	short := widgetWords(*m.window)
-	if m.displayUsedUp() {
+	if m.displayUsedUp() && !m.old() {
+		// An old reading keeps its number: only a current one says when the quota is back.
 		row.Tile = wire.SurfaceTileUsedUp
 		row.Label, row.LabelLong = text("恢复", "back"), wordf("%s 恢复", "%s back", widgetWords(*m.blocker))
 		row.Value, row.Unit = b.compact(m.returnsAt)
