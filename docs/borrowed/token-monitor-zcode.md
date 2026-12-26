@@ -16,4 +16,4 @@ ModelPlan differences, and why:
 - A BigModel (mainland) sign-in is never sent to `zcode.z.ai` (an international host); Token Monitor sends every family's JWT there. An entry whose base URL names the other region is refused.
 - The JWT's `exp` is checked before it is sent; an expired, missing or rejected credential is `login_expired` ("Sign in to ZCode again"). Token Monitor reports these as unavailable. A known account whose own key entry is missing is also `login_expired` (Token Monitor falls back to the billing leg).
 - No keyed hash or account key derived from the credential is stored (Token Monitor keys its accounts and spend tracking on a hash of the token).
-- Only `~/.zcode/v2` under the home directory; `ZCODE_DATA_BASE_DIR` is not honoured.
+- `ZCODE_DATA_BASE_DIR` (absolute, trimmed) replaces the home directory as ZCode's data base, as in Token Monitor; a relative value is ignored, as for ModelPlan's other path overrides. The sign-in folder is `<data base>/.zcode/v2`.

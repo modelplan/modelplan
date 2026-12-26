@@ -420,7 +420,10 @@ func ZCodePresent(home string) bool { return zcodePresent(home) }
 
 // zcodePresent: one of ZCode's own data folders exists. Presence metadata only.
 func zcodePresent(home string) bool {
-	for _, rel := range zcodeRoots {
+	if detect.LocalRoot(filepath.Join(detect.ZCodeDataBaseDir(home), ".zcode")) {
+		return true
+	}
+	for _, rel := range zcodeRoots[1:] {
 		if detect.LocalRoot(filepath.Join(home, filepath.FromSlash(rel))) {
 			return true
 		}

@@ -37,7 +37,8 @@ Signals are OR-ed. Initial evaluator forms and boundaries:
   `.claude`, `.codex`, `.zcode`, `.cursor`, `.copilot`, `.gemini`, `.kimi-code`,
   `.qwen`, `.kiro`, `.config/opencode`, and
   `Library/Application Support/{Cursor,Claude,Codex,ZCode}`. Claude/Codex root
-  overrides inside the home are honoured; outside/inaccessible roots stay unknown.
+  overrides and an absolute `ZCODE_DATA_BASE_DIR` inside the home are honoured;
+  outside/inaccessible roots stay unknown.
   A root another tool shares is not a signal by itself: Gemini CLI is detected by
   `gemini`, `.gemini/oauth_creds.json` or `.gemini/tmp`, because Google
   Antigravity also creates `~/.gemini` (G3-104); Antigravity itself is detected by
