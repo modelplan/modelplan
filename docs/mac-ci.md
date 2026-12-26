@@ -1012,35 +1012,48 @@ end (a lost runner, a failed checkout), no status is posted.
 
 ## Pull request Mac lanes (#3032)
 
-Two hosted Mac jobs of pull requests share three lanes, so at most three of those run at once. Merge groups,
+Three hosted Mac jobs of pull requests share four lanes, so at most four of those run at once. Merge groups,
 the train and `main` runs never wait for a lane. Other Mac jobs of pull requests are not in the lanes. The lanes are
-the concurrency groups `mac-pr-lane-0-3`, `mac-pr-lane-4-6` and `mac-pr-lane-7-9`.
+the concurrency groups `mac-pr-lane-0-3`, `mac-pr-lane-2-3`, `mac-pr-lane-4-6` and `mac-pr-lane-7-9`.
 
-**The `mac` job takes the free lane (#3163).** As its last step, `plan` reads each of the three lanes with
+**The `mac` job takes the free lane (#3163).** As its last step, `plan` reads each of the four lanes with
 `GET /repos/{owner}/{repo}/actions/concurrency_groups/{name}` (5 s each; 404 means empty). Of the lanes with the fewest
 runs and jobs, running or waiting, it takes the one the run number picks (`run number % how many tie`) and gives it
 out as `lane`. When any read fails, `lane` follows the last digit of the pull request number (table below), and `plan`
-does not fail over it. The `mac` job uses `lane` only when it is one of the three names, and `mac-pr-lane-7-9`
+does not fail over it. The `mac` job uses `lane` only when it is one of the four names, and `mac-pr-lane-7-9`
 otherwise: that is what happens while `main`'s `plan` script gives none, as on the pull request that adds it. The run's
 summary says which lane it took and why. A run that waits in a lane does not move to one that becomes free later. Two
 runs planned at the same moment can pick the same lane; then one waits.
 
-A hand-started `native-headless` keeps the lane of the last digit, and so does `plan` when it cannot read the lanes:
+A hand-started `native-headless` and the updater compile keep the lane of the last digit, and so does `plan` when it
+cannot read the lanes:
 
 | Last digit | Concurrency group |
 |---|---|
-| 0, 1, 2, 3 | `mac-pr-lane-0-3` |
+| 0, 1 | `mac-pr-lane-0-3` |
+| 2, 3 | `mac-pr-lane-2-3` |
 | 4, 5, 6 | `mac-pr-lane-4-6` |
 | 7, 8, 9 | `mac-pr-lane-7-9` |
 
-The four-lane trial ended on 2026-12-26 after merge-group Mac waits reached a median of 13 minutes and one `native-smoke` job waited 46 minutes (#3737).
+The key `mac-pr-lane-0-3` keeps its old name on purpose, although the table gives it only the numbers ending in 0 or
+1. A head with older workflow files still puts the numbers ending in 0 to 3 in that group, so old and new files share
+that one place and together never hold more places than meant.
 
-The jobs are `mac` (`mac-compile-pr.yml`, the job above) and a hand-started run of `native-headless`
-(`desktop.yml`, a dispatch with `pr=`). Each uses `queue: max` without `cancel-in-progress`: GitHub keeps up to 100
+The updater compile is in the lanes since #3737: on 2026-12-26 it took a third of a Mac on average outside them, and one
+merge-group Mac job waited 46 minutes. This is a trial, measured on 2026-12-27. Go back to three lanes, with the updater
+compile inside, if any of these happens (remove `mac-pr-lane-2-3` from the `mac` group and from `plan`'s list in `scripts/mac-compile/pr.mjs`, and
+let the numbers ending in 0 to 3 share `mac-pr-lane-0-3` again in the digit rules):
+
+- the median wait of merge-group Mac jobs is over 10 minutes;
+- one merge-group Mac job waits over 30 minutes;
+- a Mac job of the main train waits over 30 minutes.
+
+The jobs are `mac` (`mac-compile-pr.yml`, the job above), `compile` (`macos-updater-compile.yml`, only for pull requests
+that touch the updater's files) and a hand-started run of `native-headless` (`desktop.yml`, a dispatch with `pr=`). Each uses `queue: max` without `cancel-in-progress`: GitHub keeps up to 100
 waiting jobs in a group and cancels further ones, and it does not guarantee their order. Every other run of these jobs
 gets its own group. A lane cancels nothing.
 
-A pull request labelled `priority:P0` takes no lane: its `mac` job starts as soon as GitHub has a free Mac. `plan` reads
+A pull request labelled `priority:P0` takes no lane: its `mac` and `compile` jobs start as soon as GitHub has a free Mac. `plan` reads
 the label when it runs, so set it before the push; for a run that already waits, cancel it and re-run all jobs. A
 hand-started `native-headless` keeps its lane.
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// #3032: the hosted Mac jobs of pull requests share three lanes. The workflows' own group expressions are evaluated
+// #3032: the hosted Mac jobs of pull requests share four lanes. The workflows' own group expressions are evaluated
 // here as GitHub evaluates them.
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
@@ -13,8 +13,9 @@ import { promisify } from "node:util";
 import { jobLines, read } from "../mac-ci-routing.mjs";
 import { LANE_READ_MS, MAC_PR_LANES, pickLane } from "../mac-compile/pr.mjs";
 
-const LANES = ["0-3", "0-3", "0-3", "0-3", "4-6", "4-6", "4-6", "7-9", "7-9", "7-9"].map((r) => "mac-pr-lane-" + r);
-const JOBS = [["mac-compile-pr.yml", "mac"], ["desktop.yml", "native-headless"]];
+// Lane 0-1 keeps the key of the former lane 0-3, so old and new workflow files share that place (docs/mac-ci.md).
+const LANES = ["0-3", "0-3", "2-3", "2-3", "4-6", "4-6", "4-6", "7-9", "7-9", "7-9"].map((r) => "mac-pr-lane-" + r);
+const JOBS = [["mac-compile-pr.yml", "mac"], ["desktop.yml", "native-headless"], ["macos-updater-compile.yml", "compile"]];
 
 function evaluate(source, context) {
   const js = source.trim().replace(/^\$\{\{/, "").replace(/\}\}$/, "")
@@ -58,7 +59,19 @@ test("#3032: each last digit of a pull request number has its lane in native-hea
       keys.add(evaluate(headless, pr(number)));
     }
   }
-  assert.deepEqual([...keys].sort(), ["mac-pr-lane-0-3", "mac-pr-lane-4-6", "mac-pr-lane-7-9"]);
+  assert.deepEqual([...keys].sort(), ["mac-pr-lane-0-3", "mac-pr-lane-2-3", "mac-pr-lane-4-6", "mac-pr-lane-7-9"]);
+});
+
+test("#3737: the updater compile of a pull request has the lane of its last digit; P0 and a hand start have none", () => {
+  const updater = laneBlock("macos-updater-compile.yml", "compile");
+  const labelled = (number, ...names) => ({ github: { event_name: "pull_request", run_id: 90, event: { pull_request: { number, labels: names.map((name) => ({ name })) } } } });
+  for (let digit = 0; digit <= 9; digit++) {
+    for (const number of [digit || 10, 3030 + digit]) {
+      assert.equal(evaluate(updater, labelled(number, "priority:P1")), LANES[digit], `#${number}`);
+      assert.equal(evaluate(updater, labelled(number, "priority:P0")), "mac-outside-lanes-updater-90", `P0 #${number}`);
+    }
+  }
+  assert.equal(evaluate(updater, dispatch({})), "mac-outside-lanes-updater-90");
 });
 
 test("#3032: merge groups, pushes, schedules, the train, main dispatches and the owner pool stay outside the lanes", () => {
@@ -115,41 +128,41 @@ const gone = { status: 404 };
 const pick = async (given, { number = 3030, runNumber = 0, ...more } = {}) =>
   (await pickLane({ number, runNumber, repo: "o/r", token: "t", fetch: answers(...given), ...more })).lane;
 
-test("#3163: the lanes are the three of the workflows", () => {
+test("#3163: the lanes are the four of the workflows", () => {
   assert.deepEqual(MAC_PR_LANES, [...new Set(LANES)]);
   assert.match(laneBlock("mac-compile-pr.yml", "mac"), new RegExp(JSON.stringify(MAC_PR_LANES).replace(/[[\]]/g, "\\$&")));
 });
 
 test("#3163: the empty lane is chosen", async () => {
   for (let runNumber = 0; runNumber < 8; runNumber++) {
-    assert.equal(await pick([2, 0, 3], { runNumber }), "mac-pr-lane-4-6");
-    assert.equal(await pick([1, 3, 1], { runNumber }), ["mac-pr-lane-0-3", "mac-pr-lane-7-9"][runNumber % 2], "none empty: the shortest");
+    assert.equal(await pick([2, 1, 0, 3], { runNumber }), "mac-pr-lane-4-6");
+    assert.equal(await pick([2, 1, 3, 1], { runNumber }), ["mac-pr-lane-2-3", "mac-pr-lane-7-9"][runNumber % 2], "none empty: the shortest");
   }
 });
 
 test("#3163: a busy digit lane with two empty ones takes an empty one", async () => {
   // #3037 ends in 7: by its digit it would wait behind the busy lane 7-9.
-  const busy = [gone, gone, 4];
-  assert.equal(await pick(busy, { number: 3037, runNumber: 10 }), "mac-pr-lane-0-3");
+  const busy = [1, gone, gone, 4];
+  assert.equal(await pick(busy, { number: 3037, runNumber: 10 }), "mac-pr-lane-2-3");
   assert.equal(await pick(busy, { number: 3037, runNumber: 11 }), "mac-pr-lane-4-6");
 });
 
 test("#3163: lanes that tie are shared by the run number", async () => {
-  for (let runNumber = 40; runNumber < 48; runNumber++) assert.equal(await pick([0, 0, 0], { runNumber }), MAC_PR_LANES[runNumber % 3]);
+  for (let runNumber = 40; runNumber < 48; runNumber++) assert.equal(await pick([0, 0, 0, 0], { runNumber }), MAC_PR_LANES[runNumber % 4]);
   // The environment gives the run number as a string.
-  assert.equal(await pick([1, 0, 0], { runNumber: "41" }), "mac-pr-lane-7-9");
+  assert.equal(await pick([1, 0, 0, 0], { runNumber: "41" }), "mac-pr-lane-7-9");
 });
 
 test("#3163: 404 is an empty lane, not a failed read", async () => {
-  assert.equal(await pick([1, gone, 1], { number: 3037 }), "mac-pr-lane-4-6");
-  for (let runNumber = 0; runNumber < 3; runNumber++) assert.equal(await pick([gone, gone, gone], { runNumber }), MAC_PR_LANES[runNumber]);
+  assert.equal(await pick([1, 1, gone, 1], { number: 3037 }), "mac-pr-lane-4-6");
+  for (let runNumber = 0; runNumber < 4; runNumber++) assert.equal(await pick([gone, gone, gone, gone], { runNumber }), MAC_PR_LANES[runNumber]);
 });
 
 test("#3163: when any lane cannot be read, the last digit decides as before", async () => {
   const bad = [{ status: 403 }, { status: 422 }, { status: 500 }, { body: {} }, { body: { total_count: "0" } }, { body: { total_count: -1 } }, { body: null, status: 200 }];
   for (const answer of bad) {
-    // The other lanes are empty, so a pick from the two that were read would always take 7-9.
-    for (let digit = 0; digit <= 9; digit++) assert.equal(await pick([answer, 0, 0], { number: 3030 + digit, runNumber: 1 }), LANES[digit], JSON.stringify(answer));
+    // The other lanes are empty, so a pick from the three that were read would differ.
+    for (let digit = 0; digit <= 9; digit++) assert.equal(await pick([answer, 0, 0, 0], { number: 3030 + digit, runNumber: 1 }), LANES[digit], JSON.stringify(answer));
   }
   for (const fetch of [async () => { throw new TypeError("fetch failed"); }, async () => new Response("<html>", { status: 200 })]) {
     const { lane, why } = await pickLane({ number: "3037", runNumber: "1", repo: "o/r", token: "t", fetch });
@@ -165,7 +178,7 @@ test("#3163: a read that does not answer is given up after 5 s", async () => {
     signal.addEventListener("abort", () => { clearTimeout(held); no(signal.reason); });
   });
   const { lane, why } = await pickLane({ number: 3032, runNumber: 1, repo: "o/r", token: "t", fetch: silent, timeout: 20 });
-  assert.equal(lane, "mac-pr-lane-0-3");
+  assert.equal(lane, "mac-pr-lane-2-3");
   assert.match(why, /timeout/i);
 });
 
@@ -267,7 +280,7 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
 }
 
 test("#3393: only the upper layer's changes decide whether the plan asks for a Mac", async () => {
-  const options = { stack: {}, lanes: [0, 0, 0] };
+  const options = { stack: {}, lanes: [0, 0, 0, 0] };
   const docs = await runPlan({ ...options, file: "docs/a.md" });
   assert.match(docs.output, /^mac=false$/m);
   assert.deepEqual(docs.asked, []);
@@ -277,7 +290,7 @@ test("#3393: only the upper layer's changes decide whether the plan asks for a M
 
 for (const change of ["retarget", "rewind"]) {
   test(`#3393: a ${change} at the same head requires the wider plan after a successful stack build`, async () => {
-    const { initial, output, base } = await runPlan({ stack: { [change]: true }, file: "desktop/native/Package.swift", lanes: [0, 0, 0] });
+    const { initial, output, base } = await runPlan({ stack: { [change]: true }, file: "desktop/native/Package.swift", lanes: [0, 0, 0, 0] });
     assert.match(initial, /^mac=true$/m);
     assert.doesNotMatch(initial, /TEOuterShadowPanelTests/);
     assert.match(output, /^mac=true$/m);
@@ -289,7 +302,7 @@ for (const change of ["retarget", "rewind"]) {
 test("#3393: a parent cannot exclude a changed test before its exclusion lands on main", async () => {
   const frozen = "app-integration:DockAccessibilityFrameTests/testHitTestAtAPaintedRowAnswersThatRow";
   const file = "desktop/native/ModelPlanAppIntegration/Tests/DockAccessibilityFrameTests.swift";
-  const { output } = await runPlan({ stack: { frozen }, file, lanes: [0, 0, 0] });
+  const { output } = await runPlan({ stack: { frozen }, file, lanes: [0, 0, 0, 0] });
   assert.match(output, /filter\tDockAccessibilityFrameTests\t/);
   assert.doesNotMatch(output, /testHitTestAtAPaintedRowAnswersThatRow/);
 });
@@ -312,25 +325,25 @@ test("#3393: an unproven base stops the plan even for documentation", async () =
 });
 
 test("#3163: the plan gives out the lane it read, and does not fail when it cannot read one", async () => {
-  const free = await runPlan({ lanes: [1, 0, 2] });
+  const free = await runPlan({ lanes: [1, 1, 0, 2] });
   assert.match(free.output, /^mac=true$/m);
   assert.match(free.output, /^lane=mac-pr-lane-4-6$/m);
   assert.deepEqual([...free.asked].sort(), [...MAC_PR_LANES], "each lane once");
   assert.match(free.summary, /^Lane: mac-pr-lane-4-6 \(entries: .*mac-pr-lane-7-9 2\)\.$/m);
-  const failed = await runPlan({ lanes: [0, null, 0] });
+  const failed = await runPlan({ lanes: [0, 0, null, 0] });
   assert.match(failed.output, /^lane=mac-pr-lane-7-9$/m);
   assert.match(failed.summary, /by the last digit, a lane could not be read: mac-pr-lane-4-6: HTTP 500/);
 });
 
 test("#3163: the plan reads no lane for a priority:P0 pull request or without a Mac job", async () => {
   for (const more of [{ labels: ["priority:P0"] }, { file: "docs/a.md" }]) {
-    const { output, asked } = await runPlan({ lanes: [0, 0, 0], ...more });
+    const { output, asked } = await runPlan({ lanes: [0, 0, 0, 0], ...more });
     assert.match(output, /^lane=$/m, JSON.stringify(more));
     assert.deepEqual(asked, [], JSON.stringify(more));
   }
 });
 
-test("#3032: only those two jobs use a lane", () => {
+test("#3032, #3737: only those three jobs use a lane", () => {
   const dir = new URL("../../.github/workflows/", import.meta.url);
   const users = readdirSync(dir).filter((f) => read(".github/workflows/" + f).includes("mac-pr-lane-")).sort();
   assert.deepEqual(users, JOBS.map(([w]) => w).sort());
