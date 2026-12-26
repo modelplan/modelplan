@@ -334,7 +334,7 @@ globalThis.fetch = async (url) => {
   assert.deepEqual(verified({ native: { conclusion: "failure" } }).slice(0, 2), [1, ""]);
 });
 
-test("#3053: owed owner evidence stops a public release, not a private owner build", async () => {
+test("#3053, #3440: owed owner evidence stops a public app release, not a private owner build and not a CLI release", async () => {
   const r = trainRun(A);
   const check = async (over, allowOwed) => {
     const result = await verify({ gh: github({ trains: [r], jobs: { [r.id]: jobsOf(r, over.mode ?? "hosted", over) }, green: A }), git: line(A, G), sha: A, allowOwed });
@@ -345,7 +345,7 @@ test("#3053: owed owner evidence stops a public release, not a private owner bui
   assert.deepEqual(await check({}, true), [false, 4], "a hosted leg without proof permits nothing");
   assert.deepEqual(await check({ mode: "owner" }), [true, 0]);
   const flag = (file) => read(".github/workflows/" + file).split("\n").filter((l) => /train\.mjs verify/.test(l)).map((l) => l.includes("--allow-owed"));
-  assert.deepEqual([flag("release.yml"), flag("desktop.yml")], [[false], [true]], "macos-release.yml: workflow-policy.test.mjs");
+  assert.deepEqual([flag("release.yml"), flag("desktop.yml")], [[true], [true]], "macos-release.yml: workflow-policy.test.mjs");
 });
 
 test("#3394: reservation accepts a proven historical candidate despite a failed pool selector", async () => {

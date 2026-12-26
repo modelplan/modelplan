@@ -17,11 +17,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Require full train proof at the tagged commit
+      # Owed owner evidence (Keychain journey, Dock frames, frame costs) is about the Mac app, not the CLI (#3440).
+      - name: Require a passing main train at the tagged commit
         env:
           GITHUB_TOKEN: ${{ github.token }}
           INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }} # as train-ok.yml: both judge a train by the same rules
-        run: node scripts/train/train.mjs verify --sha "$(git rev-parse HEAD)"
+        run: node scripts/train/train.mjs verify --sha "$(git rev-parse HEAD)" --allow-owed
       - uses: actions/setup-go@v5
         with:
           go-version: "1.24"
