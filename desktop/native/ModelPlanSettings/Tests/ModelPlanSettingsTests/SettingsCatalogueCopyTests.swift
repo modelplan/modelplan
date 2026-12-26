@@ -42,6 +42,12 @@ final class SettingsCatalogueCopyTests: XCTestCase {
         XCTAssertEqual(row.title.chinese, "找到额度条快捷键")
         XCTAssertFalse(row.title.chinese.contains("隐藏"))
     }
+    /// A verified command-line tool is not yet allowed to read usage, and both languages say so.
+    func testReadyCommandLineToolSaysThatUsagePermissionIsSeparate() {
+        let about = SettingsAbout(cliVersion: "1.2.3", cliState: .ready)
+        XCTAssertEqual(about.cliStatus.english, "CLI component verified (1.2.3). Usage permission is separate.")
+        XCTAssertEqual(about.cliStatus.chinese, "命令行工具正常（1.2.3）；读取用量要另外授权")
+    }
     func testQuotaWindowChoicesUseGlossaryLabelsInBothLanguages() {
         XCTAssertEqual(SettingsWords.option("5h", key: .percentagePin, language: .english), "5h")
         XCTAssertEqual(SettingsWords.option("5h", key: .percentagePin, language: .chinese), "5小时")

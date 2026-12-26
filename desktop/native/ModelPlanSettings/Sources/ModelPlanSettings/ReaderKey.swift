@@ -76,7 +76,8 @@ public enum ReaderKeyOutcome: Equatable, Sendable {
         if self == .ok && provider.isAPIAccount { return Self.balanceReadable }
         guard self == .keyRefused && !provider.hasRegion else { return message }
         let name = SettingsScopeConsentView.toolName(provider.rawValue)
-        return .init("The provider did not accept this key. Check that it is a \(name.english) key, not a relay or third-party key.",
+        let article = name.english.first.map { "AEIOU".contains($0) } == true ? "an" : "a"
+        return .init("The provider did not accept this key. Check that it is \(article) \(name.english) key, not a relay or third-party key.",
                      "服务商不接受这个密钥。请确认它是 \(name.chinese) 的密钥，而不是中转或第三方服务的密钥。")
     }
     public var message: SettingsText {
