@@ -104,7 +104,8 @@ async function retryHostedMac(gh, run, io, rerun = `/actions/runs/${run.id}/reru
     if (!canHaveCapacityMiss(fresh) || fresh.run_attempt !== run.run_attempt) return;
     stop ??= hostedRetryStop(run, now());
     if (!stop) {
-      await gh.post(rerun, {});
+      // A delayed HTTP replay could start a merge-group retry after the acquisition cutoff.
+      await gh.post(rerun, {}, { retry: run.event !== "merge_group" });
       return;
     }
   } catch (error) {

@@ -304,6 +304,34 @@ test("a newer desktop dispatch supersedes only the same branch dispatch scope", 
   assert.deepEqual(control.posts, [`/actions/runs/${run.id}/rerun-failed-jobs`]);
 });
 
+test("#2248: a throttled merge-group rerun records one incident without posting past the cutoff", async (t) => {
+  const start = Date.parse(desktopRun().created_at);
+  const run = desktopRun({ event: "merge_group", head_branch: "gh-readonly-queue/main/pr-12-fixture",
+    updated_at: new Date(start + 142.5 * 60_000).toISOString() });
+  const w = worker(run, { 1: [fixtures.desktop.job] });
+  const rerun = `/actions/runs/${run.id}/rerun-failed-jobs`;
+  const requests = [];
+  let elapsed = 0;
+  t.mock.method(globalThis, "setTimeout", (callback, ms) => {
+    elapsed += ms;
+    callback();
+  });
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(new URL(url).pathname, `/repos/${REPO}${rerun}`);
+    assert.equal(options.method, "POST");
+    requests.push(w.io.now() + elapsed - start);
+    return new Response("throttled", { status: 429, headers: { "Retry-After": "45" } });
+  });
+  const api = client({ repo: REPO });
+  const post = w.gh.post;
+  w.gh.post = (path, body, options) => path === rerun ? api.post(path, body, options) : post(path, body);
+  await main(env, w.io);
+  await main(env, w.io);
+  assert.deepEqual(requests, [144.5 * 60_000]);
+  assert.deepEqual(w.posts, ["/issues"]);
+  assert.match(w.issues[0].body, /HTTP 429/);
+});
+
 for (const code of [403, 502]) {
   test(`HTTP ${code} on a capacity rerun records one incident and ends the gate wait`, async (t) => {
     const run = desktopRun({ jobs: [fixtures.desktop.job] });

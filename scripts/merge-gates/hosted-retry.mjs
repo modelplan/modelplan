@@ -167,20 +167,26 @@ export function hostedRetryDelay(run) {
   return 60_000 * 2 ** missCount(run);
 }
 
-export function hostedRetryStop(run, now) {
-  if (run.hostedRetryStopped) return "automatic retry stopped (see coordinator issue)";
+// A retry admitted just before the cutoff can supersede the completed attempt while the gate reads it.
+export function hostedRetryFailure(run, now) {
+  if (run.hostedRetryStopped) return { why: "automatic retry stopped (see coordinator issue)" };
   if (run.hostedMisses ? run.hostedMisses.some((miss) => miss.count >= miss.limit)
-    : run.run_attempt >= (run.nativeSmokeCapacity ? SMOKE_ATTEMPTS : HOSTED_ATTEMPTS)) return "attempt limit reached";
+    : run.run_attempt >= (run.nativeSmokeCapacity ? SMOKE_ATTEMPTS : HOSTED_ATTEMPTS)) return { why: "attempt limit reached" };
   const deadline = hostedRetryDeadline(run);
-  if (now >= deadline) return "time limit reached";
+  const cutoff = run.event === "merge_group" ? { confirmAttempts: true } : {};
+  if (now >= deadline) return { why: "time limit reached", ...cutoff };
   if (!Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1 ||
       !Number.isFinite(deadline) || !Number.isFinite(Date.parse(run.updated_at)))
-    return "automatic retry unavailable (missing run timing or attempt)";
+    return { why: "automatic retry unavailable (missing run timing or attempt)" };
   const retryAt = Math.max(now, Date.parse(run.updated_at) + hostedRetryDelay(run));
   const acquisition = run.event === "merge_group" ? ACQUISITION_WINDOW_MS : 0;
   if (retryAt + acquisition >= deadline)
-    return "next retry falls outside the time limit";
+    return { why: "next retry falls outside the time limit", ...cutoff };
   return null;
+}
+
+export function hostedRetryStop(run, now) {
+  return hostedRetryFailure(run, now)?.why ?? null;
 }
 
 export const hostedIncidentTitle = (run) => `Hosted Mac retry exhausted for run ${run.id}${run.hostedFamily ? ` (${familyName(run.hostedFamily)})` : ""}`;
