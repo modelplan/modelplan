@@ -111,6 +111,11 @@ import AppKit
 
   @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
   public override var wantsDefaultClipping: Bool { false }
+  /// A link that cannot be pressed is drawn at the shared disabled opacity, as the window's other controls are. Only
+  /// where it paints its own ink: AppKit's link already takes the system's disabled colour.
+  public override var isEnabled: Bool {
+    didSet { alphaValue = isEnabled || !drawn ? 1 : P.disabledControlOpacity; needsDisplay = true }
+  }
   public override var acceptsFirstResponder: Bool { isEnabled }
   public override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
   public override var isFlipped: Bool { drawn ? false : super.isFlipped }
