@@ -40,12 +40,9 @@ extension CockpitWindowController {
     if deckInputOwned { cancelDrag(); return }
     switch phase {
     case .began:
-      // A drag during the entrance or a landing starts from the settled frame.
-      finishEntrance()
-      if animation.isMoving { return }
+      finishMotion()
       putBackActivation.beginPutBack() // a drag may end in the catch zone
       dragStart = (point, window.frame, shellSession.detached)
-      dragArmed = false; dragCatching = false
     case .moved:
       guard let start = dragStart else { return }
       let dx = point.x - start.point.x, dy = point.y - start.point.y
@@ -53,28 +50,12 @@ extension CockpitWindowController {
       let newlyDetached = !shellSession.detached
       shellSession.detached = true
       if newlyDetached {
-        // Tear-off (CKP-SHELL-33): the rack retracts straight up into the icon. The pointer moves the cockpit, so it
-        // cannot be held: the clamp opens at once, before this first moved frame (D439, macrev2-1207-1).
-        releaseClampNow()
-        updateAppearance(appearance); retractRack()
-        startLaunchBurn() // D459: tearing the cockpit off the boom is a launch
+        updateAppearance(appearance)
       }
       // Build 14c (G3-79): the window stays inside the display under the pointer, so it can go to any display.
       window.setFrame(dragFrame(start: start.frame, from: start.point, to: point), display: true)
-      // D178/D187: no snap guide. Inside the catch zone, once the drag has been outside it, the rack extends to meet the
-      // cockpit and the nozzles light; leaving the zone retracts it and puts them out.
-      // The TE Deck has no rack to reach for it, and no cue before the release.
-      let inZone = !usesTE && inCatchZone(window.frame)
-      if !inZone { dragArmed = true }
-      let catching = inZone && dragArmed
-      if catching != dragCatching {
-        dragCatching = catching
-        if catching { extendRack(); ignite(true) } else { retractRack(); ignite(false) }
-      }
-      refreshRack()
     case .ended:
       guard let start = dragStart else { return }; dragStart = nil
-      defer { syncPassThrough() } // D454: the drag held the pass-through off; the pointer may now be over the strip
       guard shellSession.detached else { return }
       // The system lets a window go anywhere; a drop is held to the display like every other place of the Deck (D635).
       if usesTE, start.detached, window.frame != start.frame {
@@ -85,23 +66,10 @@ extension CockpitWindowController {
       // #2624: a click on the strip sends a press and a release too. It did not move the TE Deck, so it changes no place.
       let unmoved = usesTE && start.detached && window.frame == start.frame
       if !unmoved, inCatchZone(window.frame), let home = attachedHome() {
-        // The catch zone acts on the release only: straight home along the rack, then latched.
         forgetPlace(window.frame) // P2-50 rule 7: a put back clears the record of the display it leaves
-        dragCatching = false
         guard !appearance.reduceMotion else { latch(); return }
-        let start = window.frame
-        // G3-130: the rack (extending since the cockpit entered the zone) carries on at its pace during the ride home.
-        extendRack(); ignite(true); flying = true
-        // macrev2-1038-1: straight from where it was released, above or below home, with no first-frame jump.
-        runMotion(CockpitLaunchRackTiming.rideHome, step: { [weak self] t in
-          self?.window?.setFrameOrigin(CockpitPutBackPath.straight(from: start.origin, to: home.origin, at: t))
-        }, done: { [weak self] in
-          self?.window?.setFrame(home, display: true)
-          self?.reportLanded()
-          self?.whenRackSettled { [weak self] in self?.latch() }
-        })
+        returnHome(from: window.frame, to: home, duration: 0.3)
       } else {
-        if dragCatching { dragCatching = false; retractRack(); ignite(false) }
         shellSession.glanceGrown = nil // the user's own place now
         // macrev2-845-1: a drop on a shorter display refits there; the drag kept the old size, which can overhang it.
         if !unmoved { fitToDropDisplay(window) }
@@ -114,15 +82,11 @@ extension CockpitWindowController {
     case .cancelled: cancelDrag()
     }
   }
-  /// D181: within 40 pt of the attached place (its top-left corner), measured on the release. The TE Deck: within 32 pt
-  /// (#2624), of the place on the display it was let go on (`takeDisplay`).
+  /// The catch zone is checked on release, on the display that received the drop.
   func inCatchZone(_ frame: CGRect) -> Bool {
     guard let home = attachedHome() else { return false }
-    if usesTE { return CockpitDeckPlacement.snaps(frame, to: home) }
-    return hypot(frame.minX - home.minX, frame.maxY - home.maxY) <= CockpitLaunchRackTiming.catchZone
+    return CockpitDeckPlacement.snaps(frame, to: home)
   }
-  /// G3-159: the transparent reserve under the hull for the current layout (the placement's fit before the first layout).
-  var hullBottomInset: CGFloat { layout?.hullBottomInset ?? placement()?.fit.hullBottomInset ?? 0 }
   /// D635: the title strip in window points; a drag holds only this on a display, the rest of the window may hang off the edges.
   private var titleHandle: CGRect? { layout?.scaledTitleDragFrame ?? placement()?.fit.scaledTitleDragFrame }
   /// A drag's frame: on the display under the pointer (the test placement's usable frame under the SPI seam).
@@ -130,30 +94,22 @@ extension CockpitWindowController {
     #if MODELPLAN_TEST_ONLY_SPI
     if let verificationPlacement {
       return CockpitScreenSelection.dragFrame(start: start, from: from, to: point, screens: [], fallback: verificationPlacement.usable,
-                                                bottomOverhang: hullBottomInset, handle: titleHandle)
+                                                handle: titleHandle)
     }
     #endif
     return CockpitScreenSelection.dragFrame(start: start, from: from, to: point, screens: screens(), fallback: environment()?.0,
-                                            bottomOverhang: hullBottomInset, handle: titleHandle)
+                                            handle: titleHandle)
   }
   func cancelDrag() {
     dragRegion?.stopDrag(putBack: dragStart?.frame)
     guard let start = dragStart else { return }; dragStart = nil
-    defer { syncPassThrough() }
     let changed = shellSession.detached != start.detached
     shellSession.detached = start.detached; window?.setFrame(start.frame, display: true)
-    dragCatching = false; if !start.detached { endLaunchBurn() }; ignite(false)
-    if start.detached { retractRack() } else if rackIcon() != nil { extendRack() }
     updateAppearance(appearance)
     if changed { onShellChanged?(); onPresenceChanged?(false) }
   }
   func installOutsideMonitors() {
-    removePassThroughMonitors()
-    input.installPassThroughMonitors { [weak self] type, point, button in
-      self?.passThroughEvent(type, at: point, button: button)
-    }
     window?.acceptsMouseMovedEvents = true
-    syncPassThrough()
     input.installOutsideMonitors(
       globalPress: { [weak self] type in self?.globalPress(eventType: type) },
       commandPressed: { [weak self] in self?.userSwitchesAway() },
@@ -163,39 +119,6 @@ extension CockpitWindowController {
       })
   }
 
-  func removePassThroughMonitors() {
-    input.removePassThroughMonitors()
-    if let window, !warmPainting, window.ignoresMouseEvents { window.ignoresMouseEvents = false }
-  }
-
-  static func screenPoint(_ event: NSEvent) -> CGPoint { CockpitWindowInput.screenPoint(event) }
-  static func releasedButton(_ event: NSEvent) -> Int { CockpitWindowInput.releasedButton(event) }
-
-  /// D454 (macrev2-1269-1): a release no longer counts its own button as held.
-  func passThroughEvent(_ type: NSEvent.EventType, at point: CGPoint, button: Int, held: Int = NSEvent.pressedMouseButtons) {
-    syncPassThrough(at: point, pressedButtons: CockpitWindowInput.buttonsAfterEvent(type, button: button, held: held))
-  }
-
-  /// The pointer's screen location (a test can hold it still while the window moves under it).
-  private func pointerLocation() -> CGPoint {
-    #if MODELPLAN_TEST_ONLY_SPI
-    if let verificationPointer { return verificationPointer() }
-    #endif
-    return NSEvent.mouseLocation
-  }
-  /// D454: whether the window takes the mouse at `point` (screen coordinates; the pointer's own location by default).
-  /// A pressed button keeps the current state, so a drag or a press in progress is never cut; the warm paint keeps its
-  /// own setting. Invariant (macrev2-1269-1): at every press the flag matches the pointer's region, so this runs on
-  /// every pointer move, release and scroll, every frame change (`windowDidMove`/`windowDidResize`, each motion tick,
-  /// drag end, layout, latch) and every show and hide.
-  func syncPassThrough(at given: CGPoint? = nil, pressedButtons: Int = NSEvent.pressedMouseButtons) {
-    guard let window, !warmPainting, pressedButtons == 0 else { return }
-    let point = given ?? pointerLocation()
-    let pass = shown && !ending && dragStart == nil
-      && CockpitShellLayout.passesThrough(point, frame: window.frame, height: layout?.passThroughHeight ?? 0)
-    if window.ignoresMouseEvents != pass { window.ignoresMouseEvents = pass }
-  }
-  /// macrevd-1033-1: a press in another app or the Command key: a resign after this is the user's own switch.
   func userSwitchesAway() { putBackActivation.userSwitchesAway() }
   /// A press in another app (the global monitor). macrev2-1033-1: the switch intent is recorded synchronously, before
   /// the resign that click causes can reach the observer; the outside-press decision follows on the main actor as before.
@@ -224,7 +147,7 @@ extension CockpitWindowController {
   func outsidePress(_ point: CGPoint,eventType:NSEvent.EventType,external:Bool = false,contextClick:Bool = false) {
     // D454: a press on the flame-only strip under the bells is a press on what is beneath, so it counts as outside.
     guard !shellSession.detached, let window,
-          !window.frame.contains(point) || CockpitShellLayout.passesThrough(point, frame: window.frame, height: layout?.passThroughHeight ?? 0) else { return }
+          !window.frame.contains(point) else { return }
     // The owned tray completes one toggle on mouse-up. Its mouse-down is not
     // a competing outside dismissal, including with Reduce Motion/long holds.
     let isTray=anchor()?.contains(point) == true

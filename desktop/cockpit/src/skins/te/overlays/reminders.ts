@@ -25,7 +25,7 @@ export function paintReminderKey(c: TE, now: number) {
   const unreadLabel = unreadCount ? reminderWords.unread.replace('{n}', String(unreadCount)) : reminderWords.none;
   const alertsLabel = print(c, reminderKey, { text: c.text('alerts'), icon: 'alert' }).text;
   if (reminderKey.dataset.locale !== c.appearance.locale) {
-    reminderKey.innerHTML = (c.glance ? '' : icon(6)) + alertsLabel + '<i class="te-reminder-lamp" aria-hidden="true"></i>';
+    reminderKey.innerHTML = icon(6) + alertsLabel + '<i class="te-reminder-lamp" aria-hidden="true"></i>';
     reminderKey.dataset.locale = c.appearance.locale;
   }
   reminderKey.setAttribute('aria-label', unreadCount ? `${alertsLabel} · ${unreadLabel}` : alertsLabel);
@@ -146,7 +146,8 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
     // A quota row does not repeat the banked-reset count (item.detail): an expiring reserve has its own row.
     const followup = item.settings ? reminderAction(c, retry ? 'reminder-retry' : 'reminder-settings') : '';
     const tip = item.tip ? ` title="${html(c.local(item.tip))}"` : '';
-    return `<li data-level="${item.level}" data-newest="${item === firstUnread}" data-unread="${unread}" data-forecast="${forecast}"${tip}>
+    const news = item.news ? ` data-news="${html(item.news)}"` : '';
+    return `<li${news} data-level="${item.level}" data-newest="${item === firstUnread}" data-unread="${unread}" data-forecast="${forecast}"${tip}>
       <i aria-hidden="true">${forecast ? '!' : ''}</i><span>${html(sentence)}${last}${followup}</span>${date(item.at)}</li>`;
   }).join('');
 }

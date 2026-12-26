@@ -181,7 +181,7 @@ import AppKit
         if !model.notInstalled.isEmpty {
             if let last = arrangedSubviews.last { setCustomSpacing(16, after: last) }
             let title: SettingsText = configuration.notInstalledExpanded
-                ? .init("Hide supported tools that are not set up", "收起尚未设置的受支持工具")
+                ? .init("Hide supported tools and accounts that are not set up", "收起尚未设置的受支持工具和账户")
                 : .init("Supported, not set up (\(model.notInstalled.count))", "受支持，尚未设置（\(model.notInstalled.count)）")
             let toggle = button(title, id: "subscriptions.notInstalled.toggle", enabled: true) { [handlers = configuration.handlers] in handlers.toggleNotInstalled() }
             addArrangedSubview(toggle)
@@ -220,22 +220,24 @@ import AppKit
         // the part, the state and the cause, with at most one button. No red or amber in Settings (D516): the line is plain ink.
         let capability = row.position == nil ? nil : row.capability
         let lineText: SettingsText? = capability != nil ? capability?.line : row.status
+        let entry = configuration.keyEntry(row)
+        let offered = keyFieldStandsIn(for: row, entry: entry) ? nil : fix
         if let lineText {
             let status = NSTextField(wrappingLabelWithString: text(lineText))
             status.font = .systemFont(ofSize: SettingsGrid.statusFont); status.textColor = row.needsAttention ? UIToken.warn : (capability?.hasProblem == true ? .labelColor : .secondaryLabelColor)
             status.setAccessibilityIdentifier(prefix + "status." + row.id)
             var links: [NSButton] = []
             // #3001: the paused cause's own button comes first, then "Try again" and "Switch off".
-            if row.isNeverRead, let caused = row.withCauseFix, let own = fixButton(caused, prefix: prefix, id: "causeFix.") {
+            if row.isNeverRead, let caused = row.withCauseFix, !keyFieldStandsIn(for: caused, entry: entry), let own = fixButton(caused, prefix: prefix, id: "causeFix.") {
                 SettingsGrid.styleAsLink(own); links.append(own)
             }
-            if let fix { SettingsGrid.styleAsLink(fix); links.append(fix) }
+            if let offered { SettingsGrid.styleAsLink(offered); links.append(offered) }
             if row.isNeverRead {
                 let off = button(.init("Switch off", "关掉"), id: prefix + "switchOff." + row.id,
                                  enabled: configuration.canMutate && configuration.mayRead(row.tool)) { [handlers = configuration.handlers] in handlers.stopReading(row.tool) }
                 SettingsGrid.styleAsLink(off); links.append(off)
             }
-            if fix != nil, row.fix?.alternateKey == true || row.causeFix?.alternateKey == true {
+            if offered != nil, row.fix?.alternateKey == true || row.causeFix?.alternateKey == true {
                 // b8-owner-38: the row's own action comes first (ZCode's sign-in permission); the key entry stays a second choice.
                 let key = button(RowFixEntry.alternateKeyAction, id: prefix + "fix.key." + row.id, enabled: configuration.canMutate) { [handlers = configuration.handlers] in handlers.addKey(row) }
                 SettingsGrid.styleAsLink(key); links.append(key)
@@ -255,7 +257,7 @@ import AppKit
             let details = detailsBlock(row, capability: capability, prefix: prefix)
             below.addArrangedSubview(details); details.widthAnchor.constraint(equalTo: below.widthAnchor).isActive = true
         }
-        if let entry = configuration.keyEntry(row) { below.addArrangedSubview(entry) }
+        if let entry { below.addArrangedSubview(entry) }
         if let notice = configuration.notices[row.id] {
             let field = NSTextField(wrappingLabelWithString: text(notice))
             field.font = .systemFont(ofSize: 11); field.textColor = UIToken.warn; field.setAccessibilityIdentifier(prefix + "notice." + row.id)
@@ -367,6 +369,11 @@ import AppKit
         let actions = NSStackView(views: [copy, report]); actions.orientation = .horizontal; actions.spacing = 12
         block.addArrangedSubview(actions)
         return block
+    }
+
+    /// #3404: an API account's open key field is its "Add key"; the link above it would say it a second time.
+    func keyFieldStandsIn(for row: SubscriptionRow, entry: NSView?) -> Bool {
+        entry != nil && row.withCapabilityFix.fix?.target == .addKey && ReaderKeyProvider(rawValue: row.tool)?.isAPIAccount == true
     }
 
     func fixButton(_ row: SubscriptionRow, prefix: String, id: String = "fix.") -> ConnectionButton? {
