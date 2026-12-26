@@ -25,7 +25,7 @@ const (
 	placeNone     = "none"
 	placeNumber   = "number"        // the last valid reading with its "old" mark
 	placeQuestion = "question"      // "?"
-	placeAsking   = "number_asking" // that number, and the subscription's own page says "?" with the cause
+	placeAsking   = "number_asking" // that number with "?" and the cause
 	placeWaiting  = "waiting"       // the first run's sign-in that waits for permission, on the Glance alone
 )
 
@@ -100,7 +100,7 @@ func placeProjection(tool string, c placeInput) rows.Projection {
 	return rows.Build(input)
 }
 
-func placeOf(t *testing.T, where string, list []wire.SurfaceRow, tool string) string {
+func placeOf(t *testing.T, where, form string, list []wire.SurfaceRow, tool string, c placeInput) string {
 	t.Helper()
 	found := ""
 	for i, row := range list {
@@ -118,6 +118,11 @@ func placeOf(t *testing.T, where string, list []wire.SurfaceRow, tool string) st
 			t.Errorf("%s: not at its place in the saved order: %d %+v", where, i, row)
 		}
 		switch {
+		case form == "Glance" && row.Mark == wire.SurfaceMarkQuestion && row.Value.EN == "40" && row.Emphasis == wire.SurfaceEmphasisNone:
+			found = placeAsking
+			if cause, ok := causeWords(rows.Code(c.code)); !ok || row.Plan != cause {
+				t.Errorf("%s: plan %+v, want the cause %+v", where, row.Plan, cause)
+			}
 		case row.Mark == wire.SurfaceMarkQuestion:
 			found = placeQuestion
 		case strings.HasSuffix(row.Value.EN, "40") && row.Emphasis == wire.SurfaceEmphasisNone, prepaid(tool) && strings.Contains(row.Value.EN, "40"):
@@ -151,18 +156,15 @@ func TestD943EveryToolFollowsTheClassOfItsCause(t *testing.T) {
 				s := at(p, now, func(in *Input) { in.Params.Seen, in.Params.Order = &[]string{}, []string{placeRef} })
 				for form, list := range map[string][]wire.SurfaceRow{"Glance": s.Glance.Rows, "widget": s.Widget.Rows} {
 					want := c.want
-					if want == placeAsking {
-						// The Glance has room for the grey number; the widget's tile and a refused balance say "?".
-						if want = placeQuestion; form == "Glance" && !prepaid(tool) {
-							want = placeNumber
-						}
+					if want == placeAsking && (form == "widget" || prepaid(tool)) {
+						want = placeQuestion
 					}
 					// Nothing is allowed at all: a first run, whose Glance lists the sign-in as waiting (consent-first-run).
 					if c.consent == rows.ConsentUnset && !beside && form == "Glance" {
 						want = placeWaiting
 					}
 					where := fmt.Sprintf("%s, %s, beside another %t, %s", tool, c.name, beside, form)
-					if got := placeOf(t, where, list, tool); got != want {
+					if got := placeOf(t, where, form, list, tool, c); got != want {
 						t.Errorf("%s: %s, want %s", where, got, want)
 					}
 				}

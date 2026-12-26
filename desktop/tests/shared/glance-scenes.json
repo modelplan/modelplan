@@ -13,7 +13,7 @@
 {"id":"old","scene":"old"},
 {"id":"kept-dense-old","scene":"dense_old"},
 {"id":"failed-reading-no-action","scene":"failed_kept"},
-{"id":"failed-reading-user-must-act","scene":"unreadable","gaps":{"the \"?\" mark":2990,"the cause":2990}},
+{"id":"failed-reading-user-must-act","scene":"unreadable"},
 {"id":"failed-no-valid-reading-must-act","scene":"causes"},
 {"id":"failed-cause-texts","scene":"causes"},
 {"id":"failed-without-last-reading","scene":"never_read"},

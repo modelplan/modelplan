@@ -343,14 +343,15 @@ import ModelPlanWire
         // From five rows there is no second line: the age of an old value, or the plan that tells twins apart, stands
         // behind the name. The name gives way first, and the time at the end of the age is never cut.
         let old = row.kind == .subscription && row.emphasis == .none
-        // The user must act, but the old numbers stay in the columns: "?" stands before the cause. From five rows "?" stands
-        // behind the whole name, and the cause is in the row's tooltip.
+        // With kept numbers, "?" precedes the cause on the second line. In dense rows it sits between the name
+        // and the read time, with the cause in the tooltip.
         let asks = row.mark == .question && hasNumbers(row)
         let badge: CGFloat = asks ? 15 : 0
-        let tag = dense && !asks && (old || isTwin(row)) ? plan : ""
-        let tagRoom = asks ? 10 : min(ink.width(tag, size: 11), 76)
-        let besideName = dense && asks || !tag.isEmpty
-        let nameRoom = besideName ? room - tagRoom - 5 : room
+        let tag = dense && (old || isTwin(row)) ? plan : ""
+        let tagRoom = min(ink.width(tag, size: 11), 76)
+        let markRoom = dense && asks ? (tag.isEmpty ? 10 : badge) : 0
+        let besideName = markRoom > 0 || !tag.isEmpty
+        let nameRoom = besideName ? room - markRoom - tagRoom - 5 : room
         // Old twins have no plan to tell them apart: the number the engine puts behind the second name stays whole, and
         // a name of the user's own keeps its end.
         let oldTwin = besideName && (old || asks) && isTwin(row)
@@ -370,22 +371,26 @@ import ModelPlanWire
             end += 5
             if asks {
                 ink.badge("?", x: end, baseline: base)
-                end += tagRoom
-            } else {
+                end += markRoom
+            }
+            if !tag.isEmpty {
                 end += ink.text(tag, x: end, baseline: base, width: tagRoom + 0.1, size: 11,
                                 color: old ? TEQuotaInk.muted : TEQuotaInk.light, cut: .middle)
             }
         }
         // The name takes the arrow's room first; the whole row opens the Deck either way.
         if !row.memberId.isEmpty || row.kind == .add, end + 10 <= Self.left + room { ink.chevron(x: end + 4, baseline: base, lit: lit) }
+        // A long cause takes the short cell's reset line. Its number and bar stay above it.
+        let wideCause = !dense && asks && ink.width(plan, size: 11) > room - badge
         if !dense {
             // The wallet's label stands on this line in the second column; every other row without numbers leaves it free.
-            let width: CGFloat = hasNumbers(row) || !local(row.detail).isEmpty ? 118 : Self.right - Self.left
+            let planWidth: CGFloat = hasNumbers(row) || !local(row.detail).isEmpty ? 118 : Self.right - Self.left
+            let width = wideCause ? Self.long - Self.left : planWidth
             if asks { ink.badge("?", x: Self.left, baseline: y + 42.25) }
             ink.text(plan, x: Self.left + badge, baseline: y + 42.25, width: width - badge, size: 11,
                      color: row.emphasis == .plan ? TEQuotaInk.light : TEQuotaInk.muted, cut: old && !asks ? .middle : .end)
         }
-        if row.kind != .add { drawReading(row, at: y, alone: alone, ink) }
+        if row.kind != .add { drawReading(row, at: y, alone: alone, hideShortTime: wideCause, ink) }
     }
 
     /// Two subscriptions of one tool.
@@ -395,7 +400,7 @@ import ModelPlanWire
 
     private func hasNumbers(_ row: WireSurfaceRow) -> Bool { row.short != nil || row.long != nil || row.bar != nil }
 
-    private func drawReading(_ row: WireSurfaceRow, at y: CGFloat, alone: Bool, _ ink: TEQuotaInk) {
+    private func drawReading(_ row: WireSurfaceRow, at y: CGFloat, alone: Bool, hideShortTime: Bool, _ ink: TEQuotaInk) {
         let base = y + firstLine, value = local(row.value), detail = local(row.detail)
         if row.kind == .reading {
             for index in 0..<3 {
@@ -407,7 +412,8 @@ import ModelPlanWire
         if row.short != nil || row.long != nil {
             for (cell, x) in [(row.short, Self.short), (row.long, Self.long)] {
                 guard let cell else { continue }
-                draw(Cell(value: local(cell.value), unit: local(cell.unit), details: [local(cell.detail), local(cell.detailShort)],
+                let details = hideShortTime && x == Self.short ? [] : [local(cell.detail), local(cell.detailShort)]
+                draw(Cell(value: local(cell.value), unit: local(cell.unit), details: details,
                           warning: cell.mark == .warning, emphasis: cell.emphasis, bar: cell.bar), x: x, y: y, ink)
             }
             return

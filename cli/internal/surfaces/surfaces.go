@@ -372,6 +372,14 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 			row.Plan = wordf("旧 %s", "old %s", b.clock(*at))
 		}
 	}
+	// D943: a failed subscription with a kept number needs the user. In dense rows the time sits behind the name.
+	if m.State == rows.QuotaStateFailed && m.left != nil && !m.api() && !m.reading {
+		row.Mark = wire.SurfaceMarkQuestion
+		if !b.dense {
+			row.Plan = cause(m)
+		}
+		row.Spoken = plus(b.spoken(m), wordf("。%s", ". %s", cause(m)), opensDeck)
+	}
 	row.Tooltip = b.tooltip(m, row)
 	return row
 }

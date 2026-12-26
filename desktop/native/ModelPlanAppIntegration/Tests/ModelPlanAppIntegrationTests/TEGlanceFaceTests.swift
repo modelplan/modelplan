@@ -98,11 +98,12 @@ import XCTest
 
     /// `failed-reading-user-must-act` in desktop/tests/shared/states/glance.json, for the first rows of a scene.
     /// The tooltip is the engine's for a sign-in that expired beside a kept reading.
-    private static func mustAct(_ surface: WireSurface, rows count: Int = 1) throws -> WireSurface {
+    private static func denseMustAct(_ surface: WireSurface, rows count: Int = 1,
+                                     plan: [String: Any] = ["en": "old 09:20", "zh": "旧 09:20"]) throws -> WireSurface {
         try edited(surface) { rows in
             for index in 0..<count {
                 rows[index]["mark"] = "question"
-                keep(&rows[index], plan: text("Sign-in expired", "登录过期"))
+                keep(&rows[index], plan: plan)
                 rows[index]["tooltip"] = text("Sign-in expired · last ok 09:20", "登录过期 · 上次成功 09:20")
             }
         }
@@ -136,10 +137,9 @@ import XCTest
             ("one", try shows("rows-1").0),
             ("four", try shows("conclusion-run-out").0),
             ("eight", try shows("prepaid-balance").0),
-            // The engine does not deliver the "?" of this row yet (#2990), so it is put on the scene here.
-            ("kept", try mustAct(shows("failed-reading-user-must-act").0)),
-            // The same "?" with five or more rows: the names are whole and the cause is in the tooltip.
-            ("dense-must-act", try mustAct(glance("eight").0, rows: 2)),
+            ("kept", try shows("failed-reading-user-must-act").0),
+            // With five or more rows the mark and read time share the line with the name.
+            ("dense-must-act", try denseMustAct(glance("eight").0, rows: 2)),
             ("used-up", try shows("used-up").0),
             ("nine", try shows("rows-9-plus").0),
             ("dense-kept", try shows("kept-dense-old").0),
@@ -314,24 +314,29 @@ import XCTest
         let (surface, now) = try Self.glance("unreadable")
         let drawn = try Self.picture(surface, now: now, chinese: false, file: "unreadable")
         for row in surface.rows {
-            XCTAssertTrue(texts(drawn).contains(row.plan.en), "when it was last read")
+            XCTAssertTrue(texts(drawn).contains(row.plan.en), "the cause or last read time")
             for cell in [row.short, row.long].compactMap({ $0 }) {
                 let numbers = drawn.lines.filter { $0.text == cell.value.en }
                 XCTAssertFalse(numbers.isEmpty)
                 XCTAssertTrue(numbers.allSatisfy { !$0.white }, cell.value.en)
             }
         }
-        XCTAssertFalse(texts(drawn).contains("?"))
+        XCTAssertEqual(texts(drawn).filter { $0 == "?" }.count, 1)
+        XCTAssertEqual(surface.rows.filter { $0.mark == .question }.map { $0.plan.en }, ["Sign-in expired"])
+        XCTAssertEqual(surface.rows.filter { $0.mark == .none }.map { $0.plan.en }, ["failed yesterday 23:30"])
         let lane = channels(drawn, 110, 292.5)
         XCTAssertTrue(zip(lane, [106, 106, 102]).allSatisfy { abs($0 - $1) <= 2 }, "a kept lane is grey, not \(lane)")
     }
 
     /// With two rows and with eight.
     func testARowTheUserMustActOnKeepsItsGreyNumbersBehindAQuestionMark() throws {
-        for (name, baseline) in [("unreadable", CGFloat(82.25)), ("eight", CGFloat(52.5))] {
+        for (name, firstBaseline) in [("unreadable", CGFloat(82.25)), ("eight", CGFloat(52.5))] {
             let (scene, now) = try Self.glance(name)
-            let surface = try Self.mustAct(scene)
-            let row = surface.rows[0]
+            let surface = name == "eight" ? try Self.denseMustAct(scene) : scene
+            let index = try XCTUnwrap(surface.rows.firstIndex { $0.mark == .question })
+            let row = surface.rows[index]
+            let top = 40 + CGFloat(index) * 48
+            let baseline = firstBaseline + CGFloat(index) * 48
             let lane = try XCTUnwrap(surface.lanes?.firstIndex { $0.memberId == row.memberId })
             let laneY = 292.5 + CGFloat(lane) * 16
             for chinese in [true, false] {
@@ -340,19 +345,21 @@ import XCTest
                 XCTAssertEqual(texts(drawn).filter { $0 == "?" }.count, 1, place)
                 let mark = try XCTUnwrap(drawn.lines.first { $0.text == "?" }, place)
                 XCTAssertEqual(mark.frame.minY + 0.8 * mark.size, baseline, accuracy: 0.01, place)
-                let cause = drawn.lines.first { $0.text == (chinese ? row.plan.zh : row.plan.en) }
+                let plan = try XCTUnwrap(drawn.lines.first { $0.text == (chinese ? row.plan.zh : row.plan.en) }, place)
+                XCTAssertEqual(plan.frame.minY + 0.8 * plan.size, baseline, accuracy: 0.01, place)
+                XCTAssertLessThan(mark.frame.maxX, plan.frame.minX, place)
+                XCTAssertLessThanOrEqual(plan.frame.maxX, 148.1, place)
                 if name == "eight" {
-                    XCTAssertNil(cause, "\(place): the cause is in the tooltip")
-                } else {
-                    let cause = try XCTUnwrap(cause, place)
-                    XCTAssertEqual(cause.frame.minY + 0.8 * cause.size, baseline, accuracy: 0.01, place)
-                    XCTAssertLessThan(mark.frame.maxX, cause.frame.minX, place)
-                    XCTAssertLessThanOrEqual(cause.frame.maxX, 148.1, place)
+                    let title = try XCTUnwrap(drawn.lines.first { $0.text == (chinese ? row.name.zh : row.name.en) }, place)
+                    XCTAssertLessThan(title.frame.maxX, mark.frame.minX, place)
+                    XCTAssertFalse(plan.cut, place)
+                    XCTAssertEqual(plan.text, chinese ? "旧 09:20" : "old 09:20", place)
+                    XCTAssertFalse(texts(drawn).contains(chinese ? "登录过期" : "Sign-in expired"), place)
                 }
                 for (cell, x) in [(row.short, CGFloat(150)), (row.long, CGFloat(246))] {
                     let value = try XCTUnwrap(cell).value
                     let number = try XCTUnwrap(drawn.lines.first {
-                        $0.text == (chinese ? value.zh : value.en) && $0.frame.minX == x && $0.frame.minY < 60
+                        $0.text == (chinese ? value.zh : value.en) && $0.frame.minX == x && $0.frame.minY >= top && $0.frame.minY < top + 20
                     }, place)
                     XCTAssertFalse(number.white, place)
                 }
@@ -362,11 +369,42 @@ import XCTest
         }
     }
 
-    /// From five rows the cause would cut the name to "Co…": the name and "?" are whole, and the tooltip says the cause.
+    func testKeptCausesFitWithoutOverlappingTheResetTimes() throws {
+        let causes = [("Keychain access needed", "需要钥匙串访问权限"), ("No permission to read", "没有读取权限")]
+        for name in ["unreadable", "normal"] {
+            let (scene, now) = try Self.glance(name)
+            let surface = try Self.edited(scene) { rows in
+                for (index, cause) in causes.enumerated() {
+                    rows[index]["mark"] = "question"
+                    Self.keep(&rows[index], plan: Self.text(cause.0, cause.1))
+                }
+            }
+            for chinese in [true, false] {
+                let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "kept-causes-\(name)")
+                for (index, cause) in causes.enumerated() {
+                    let word = chinese ? cause.1 : cause.0
+                    let line = try XCTUnwrap(drawn.lines.first { $0.text == word }, word)
+                    XCTAssertFalse(line.cut, word)
+                    XCTAssertLessThanOrEqual(line.frame.maxX, 246, word)
+                    for other in drawn.lines where other.text != word {
+                        XCTAssertFalse(line.frame.intersects(other.frame), "\(word) overlaps \(other.text)")
+                    }
+                    let row = surface.rows[index]
+                    let short = try XCTUnwrap(row.short)
+                    let long = try XCTUnwrap(row.long)
+                    let times = drawn.lines.filter { $0.frame.midY > 40 + CGFloat(index) * 48 && $0.frame.midY < 88 + CGFloat(index) * 48 }
+                    XCTAssertEqual(times.contains { $0.text == (chinese ? short.detail.zh : short.detail.en) }, chinese, word)
+                    XCTAssertTrue(times.contains { $0.text == (chinese ? long.detail.zh : long.detail.en) }, word)
+                }
+            }
+        }
+    }
+
+    /// With no time to place beside the name, the name and "?" are whole, and the tooltip says the cause.
     func testADenseRowTheUserMustActOnKeepsItsWholeName() throws {
         let (scene, now) = try Self.glance("eight")
         let subscriptions = 7 // the eighth row is a wallet
-        let surface = try Self.mustAct(scene, rows: subscriptions)
+        let surface = try Self.denseMustAct(scene, rows: subscriptions, plan: Self.text("", ""))
         for chinese in [true, false] {
             let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "dense-must-act")
             let marks = drawn.lines.filter { $0.text == "?" }
