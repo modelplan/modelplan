@@ -780,7 +780,7 @@ for (const peak of [false, true]) {
     }
   });
 }
-test('D36 one unknown Today among known ones is not undercounted', async ({ page }) => {
+test('D36 one unknown Today among known ones is not undercounted', async ({ page }, testInfo) => {
   const data = usageSample();
   const [first, second] = data.history.subscriptions;
   const zero = { state: 'measured', tokens: 0, unit: 'total' };
@@ -794,8 +794,17 @@ test('D36 one unknown Today among known ones is not undercounted', async ({ page
   const known = rows.getByRole('row').filter({ hasText: 'Claude Code' });
   await expect(rows.getByRole('row').filter({ hasText: 'Codex' })).toContainText('No record');
   await expect(known.locator('[data-role=reading-number]')).toHaveText('500');
-  await expect(heading).toContainText('Today 500 tokens · Incomplete');
-  await expect(rows.getByText(/Share /)).toHaveCount(0);
+  const deck = page.locator('[data-role=te-deck]');
+  for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+    for (const [locale, expected] of [['zh-CN', '今天 500 token · 不完整'], ['en', 'Today 500 tokens · Incomplete']]) {
+      expect(await receive('appearance', { ...appearance, theme, locale })).toBe(true);
+      await expect(deck).toHaveAttribute('data-finish', finish);
+      await expect(heading).toContainText(expected);
+      await expect(rows.getByText(/Share |占 /)).toHaveCount(0);
+      await page.evaluate(() => document.fonts.ready);
+      await deck.screenshot({ path: testInfo.outputPath(`today-incomplete-${finish}-${locale}.png`), scale: 'css', animations: 'disabled' });
+    }
+  }
 
   first.usage.today = zero;
   expect(await receive('display', { data })).toBe(true);
