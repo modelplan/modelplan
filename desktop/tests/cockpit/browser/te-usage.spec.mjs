@@ -68,7 +68,7 @@ test.use({ timezoneId: 'UTC' });
 
 async function recordHeading(page, dailyFrom, {
   recordingSince = null, imported = false, subscription = false, local = false, stale = false, retained = false, countsOnly = false,
-  peak = false, missing = false,
+  peak = false, missing = false, unbucketed = false,
 } = {}) {
   const data = usageSample();
   const history = data.history;
@@ -88,6 +88,11 @@ async function recordHeading(page, dailyFrom, {
   if (peak) data.details.peaks = [{ rowId: 'codex', startsAt: '2026-11-04T10:00:00Z', endsAt: '2026-11-04T11:00:00Z', status: 'confirmed' }];
   // A detected tool without a row waits; Cursor has records that the total leaves out.
   if (missing) history.providerHistory = [{ tool: 'antigravity', availability: 'consent_required' }, { tool: 'cursor', availability: 'not_counted' }];
+  // A measured total above what the buckets add up to: the total stands, and no chart can be drawn under it.
+  if (unbucketed) for (const entry of history.subscriptions) {
+    const value = { state: 'measured', tokens: 5_000_000, unit: 'total', estimatedUsd: 2 };
+    entry.usage = { today: value, recent7d: value, recent30d: value };
+  }
   const receive = await openUsage(page, data);
   await page.getByRole('button', { name: 'Usage', exact: true }).click();
   if (subscription) await page.getByRole('button', { name: '1 · Codex' }).click();
@@ -192,6 +197,26 @@ test('D63 a selected subscription with only a local count takes no ledger start'
     await expect(state.chart).not.toContainText(locale === 'en' ? 'Recorded since' : '起记录');
   });
 });
+
+for (const [name, options, lines] of [
+  ['no-breakdown', { subscription: true }, 1],
+  ['all-no-breakdown', { stale: true, missing: true }, 2],
+]) {
+  test(`D63 the lines under a short total stay clear of the no-breakdown sentence: ${name}`, async ({ page }, testInfo) => {
+    const state = await recordHeading(page, options.subscription ? '2026-11-02' : '2026-10-26', { ...options, unbucketed: true });
+    const labels = options.subscription ? { en: '7 days 5M tokens', 'zh-CN': '7天 5M token' } :
+      { en: 'Since 10-26 10M tokens', 'zh-CN': '自 10-26 起 10M token' };
+    await captureRecordStart(page, testInfo, state, name, labels, async locale => {
+      const foot = state.chart.locator('[data-role=te-usage-waiting]');
+      await expect(state.chart.locator('[data-role=te-usage-bar]')).toHaveCount(0);
+      await expect.poll(async () => (await foot.innerText()).split('\n').length).toBe(lines);
+      const sentence = state.chart.locator('p:not([data-role=te-usage-waiting])');
+      await expect(sentence).toHaveText(locale === 'en' ? 'No time breakdown' : '没有时间明细');
+      const [above, below] = await Promise.all([foot.boundingBox(), sentence.boundingBox()]);
+      expect(below.y, `${name} ${locale}`).toBeGreaterThanOrEqual(above.y + above.height);
+    });
+  });
+}
 
 test('D63 a record shorter than 30 days labels the 30-day total with its start', async ({ page }, testInfo) => {
   const state = await recordHeading(page, '2026-10-26');
