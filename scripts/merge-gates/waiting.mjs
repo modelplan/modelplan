@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-// #2737: the ordinary wakes that wait for the publisher. GitHub's own run list is the record: every wake is a merge-gates run
+// #2737: the ordinary wakes that wait for the publisher. #3666: a group completion can replace a waiting completion of the
+// same group, so the drain still reads group subjects alongside PR subjects. GitHub's run list is the record: every wake is a merge-gates run
 // whose name holds its subject, and a run that a newer wake replaced stays listed as cancelled. A failed or timed-out run may
 // not have reached its own subject, so it counts as well. Which of them were served stands in a notice annotation of the drain that
 // served them (#2823): event runs cannot write the Actions cache. Without that notice they are all evaluated again.

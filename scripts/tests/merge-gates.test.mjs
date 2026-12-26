@@ -6738,7 +6738,7 @@ test("#2638, #2737: ordinary wakes share one key and never replace independent w
   shared(wakeRun(), "PR CI");
   shared(wakeRun({ conclusion: "cancelled", head_sha: OLD }), "a cancelled producer of another head");
   shared(wakeRun({ head_repository: { full_name: "fork/modelplan" } }), "fork CI");
-  shared(wakeRun(group), "group CI");
+  assert.deepEqual([drainKey(wakeRun(group)), admittedRun(wakeRun(group))], [`merge-gates-group-${H}`, true], "group CI");
   shared(wakeRun({ ...probe, event: "pull_request_review" }), "review");
   shared(wakeRun({ event: "workflow_dispatch", path: R.DATA_SYNC.repoChecks }), "branch CI");
   shared(wakeRun({ event: "workflow_dispatch", path: ".github/workflows/desktop.yml", head_branch: "main", display_title: `desktop PR GUI #7 @ ${H}` }), "PR GUI");
@@ -6837,7 +6837,7 @@ test("#2425: a run for a merge group whose queue branch is gone never asks for t
 test("#2737: the concurrency key and the gates job admit an ordinary wake by the same text", () => {
   // The event matrix above cannot know a marker that is added later to only one of the two.
   const doc = gatesYaml(), text = (expr) => expr.replace(/\s+/g, " ").trim();
-  const predicate = text(doc.concurrency.group).split(" && 'merge-gates-drain' || ")[0].replace(/^\$\{\{ /, "");
+  const predicate = text(doc.concurrency.group).split(" && (github.event.workflow_run.event == 'merge_group' && format(")[0].replace(/^\$\{\{ /, "");
   assert.ok(predicate.length > 1000);
   assert.ok(text(doc.jobs.gates.if).startsWith(`\${{ (${predicate.replace(/\)$/, "")}`), "the first part of the job's if");
 });
@@ -7203,7 +7203,7 @@ test("#2737: the run name of every ordinary wake holds the subject that the drai
     [wakeRun({ event: "merge_group", head_branch: branch }), { group: H, branch }],
     [wakeRun({ event: "workflow_dispatch", path: ".github/workflows/desktop.yml", head_branch: "main", display_title: `desktop PR GUI #7 @ ${OLD}` }), { pr: 7 }],
   ]) {
-    assert.equal(drainKey(github), DRAIN_KEY);
+    assert.equal(drainKey(github), subject.group ? `merge-gates-group-${subject.group}` : DRAIN_KEY);
     assert.deepEqual(W.subjectOf(wakeTitle(github)), subject, wakeTitle(github));
   }
   assert.deepEqual(W.subjectOf(wakeTitle(wakeRun({ path: PROBE }))), { head: H, lifecycle: true });

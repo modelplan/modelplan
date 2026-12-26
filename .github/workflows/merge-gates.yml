@@ -96,9 +96,9 @@ on:
         description: Run the deferred PR batch after queue recovery
         type: boolean
         default: false
-# #2737: ordinary wakes share one key, so one runs and one waits; a newer one replaces the waiting one, whose subject stays
-# in the run list. The running one serves every recorded subject (evaluate.mjs drain). Keep the predicate equal to the first
-# part of the job's if: a run that starts no job must not replace a waiting one.
+# #2737: PR wakes share one key. #3666: group completions share a key per head SHA. Within each key one runs and one waits.
+# A newer wake replaces the waiting one, whose subject stays in the run list for the drain (evaluate.mjs).
+# Keep the predicate equal to the first part of the job's if: a run that starts no job must not replace a waiting one.
 # #2425: recoveries that sweep the whole queue for one budget reset share a key, because each does the same work (24 were dispatched
 # in one second on 2026-12-23). Those that also hand on the PR batch have a key of their own. A continuation names the groups an
 # interrupted sweep still owes, so no other recovery answers for it.
@@ -128,7 +128,8 @@ concurrency:
     || github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch != ''
     && github.event.workflow_run.head_branch != github.event.repository.default_branch
     && !startsWith(github.event.workflow_run.head_branch, 'gh-readonly-queue/')))))
-    && 'merge-gates-drain' || inputs.queue_recovery == 'start' && inputs.queue_reset
+    && (github.event.workflow_run.event == 'merge_group' && format('merge-gates-group-{0}', github.event.workflow_run.head_sha)
+    || 'merge-gates-drain') || inputs.queue_recovery == 'start' && inputs.queue_reset
     && format('merge-gates-recovery-{0}{1}', inputs.queue_reset, inputs.recover_pr && '-with-pr-batch' || '') || format('merge-gates-run-{0}', github.run_id) }}
   cancel-in-progress: false
 permissions:
