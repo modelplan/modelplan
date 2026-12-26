@@ -624,4 +624,116 @@ extension SettingsFrameWindowServerTests {
             XCTAssertEqual(frame.bodyView.superview?.bounds.minY ?? -1, 0, accuracy: 0.5, context)
         }
     }
+
+    // MARK: - #3274: a build from source has no reserved bundle
+
+    /// What a page offers and says, whatever draws it.
+    private struct Offer {
+        var controls: Set<String> = []
+        var words: Set<String> = []
+    }
+
+    private func collect(_ view: NSView, into offer: inout Offer) {
+        var words = [view.accessibilityLabel() ?? ""]
+        if let button = view as? NSButton, !(view is NSPopUpButton) { words.append(button.title) }
+        if let menu = view as? NSPopUpButton { words += menu.itemTitles }
+        if let field = view as? NSTextField { words.append(field.stringValue) }
+        if let choices = view as? NSSegmentedControl { words += (0..<choices.segmentCount).map { choices.label(forSegment: $0) ?? "" } }
+        words.removeAll(where: \.isEmpty)
+        offer.words.formUnion(words)
+        if view is NSButton || view is NSSegmentedControl || view is NSStepper || (view as? NSTextField)?.isEditable == true {
+            let identifier: String? = view.accessibilityIdentifier()
+            offer.controls.insert(([identifier ?? ""] + words).joined(separator: "|"))
+        }
+        for child in view.subviews { collect(child, into: &offer) }
+    }
+
+    func testWithoutTheReservedBundleTheSettingsWindowOpensWithTheSystemsOwnFrame() async throws {
+        TEWindowLook.forced = false
+        defer { TEWindowLook.forced = nil }
+        let app = try application()
+        await app.reload()
+        try await app.editor.commit(SettingsB21Edit.language(.english))
+        let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() })
+        defer { host.suspend() }
+        let before = Set(NSApplication.shared.windows.map(\.windowNumber))
+        await host.present(origin: .userInitiated)
+        let window = try XCTUnwrap(NSApp.windows.first { !before.contains($0.windowNumber) && $0.isVisible })
+        let frame = try XCTUnwrap(window.contentView as? TEWindowFrame)
+        XCTAssertNil(host.surface, "the former window is not built")
+        XCTAssertFalse(window.styleMask.contains(.fullSizeContentView), "the content leaves the system's title bar alone")
+        XCTAssertEqual(window.titleVisibility, .visible)
+        XCTAssertFalse(window.titlebarAppearsTransparent)
+        XCTAssertTrue(window.isOpaque)
+        XCTAssertEqual(window.title, "General", "the title names the page shown")
+        XCTAssertEqual(frame.bounds.width, 640)
+        XCTAssertEqual(frame.navigationKeys.count, 9)
+        XCTAssertTrue(frame.navigationKeys.allSatisfy { type(of: $0) == NSButton.self }, "standard buttons")
+        XCTAssertEqual(frame.navigationKeys.first?.state, .on)
+        frame.navigationKeys.first?.performClick(nil)
+        XCTAssertEqual(frame.navigationKeys.first?.state, .on, "the selected page stays marked")
+        frame.navigationKeys[1].performClick(nil)
+        XCTAssertEqual(window.title, "Appearance")
+    }
+
+    /// TESettingsDestinationTests says which page each control is on. Both looks build the same pages, so a control or a
+    /// text the drawn window has and the system one lacks would be a setting a source build cannot reach.
+    func testEveryControlAndTextOfTheDrawnWindowIsInTheSystemOne() async throws {
+        defer { TEWindowLook.forced = nil }
+        let app = try application()
+        await app.reload()
+        try await app.editor.commit(SettingsB21Edit.language(.english))
+        let ids = nineSubscriptions(app)
+        let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
+        let plugin = try XCTUnwrap(CockpitPluginCatalogue.listed().first?.id)
+        let panes = ["general", "appearance", "dock", "notifications", "subscriptions", "models", "privacy", "diagnostics", "about"]
+        var offers: [Bool: [String: Offer]] = [:]
+        for drawn in [true, false] {
+            TEWindowLook.forced = drawn
+            let preview = try SettingsFramePreview(editor: app.editor, presence: presence, consentEntry: try entry(),
+                                                   cockpitPlugins: CockpitPluginSettingsModel(), measureCache: { 0 })
+            defer { preview.hide() }
+            let frame = try XCTUnwrap(preview.hostWindow.contentView as? TEWindowFrame)
+            for pane in panes {
+                preview.show(paneID: pane)
+                if pane == "subscriptions" {
+                    try await wait("the rows are on the page") {
+                        self.find("subscriptions.row." + ids[8], in: frame.bodyView) != nil
+                            && self.find("settings.cockpitPlugins.\(plugin).name", in: frame.bodyView) != nil
+                    }
+                }
+                // Rows that wait for an answer (the cache size, the consent facts) have it before they are read.
+                try await Task.sleep(for: .milliseconds(300))
+                frame.layoutSubtreeIfNeeded()
+                var offer = Offer()
+                collect(frame.bodyView, into: &offer)
+                for key in frame.navigationKeys { collect(key, into: &offer) }
+                XCTAssertFalse(offer.controls.isEmpty, "\(drawn) \(pane)")
+                offers[drawn, default: [:]][pane] = offer
+                if pane == "subscriptions", !drawn {
+                    for id in ids {
+                        let row = try XCTUnwrap(find("subscriptions.row." + id, in: frame.bodyView), id)
+                        for part in ["name", "visible", "drag", "up", "down"] {
+                            let view = try XCTUnwrap(find("subscriptions.\(part)." + id, in: row), "\(id) \(part)")
+                            let box = view.convert(view.bounds, to: row)
+                            XCTAssertTrue(row.bounds.insetBy(dx: -1, dy: -1).contains(box), "\(id) \(part): \(box) in \(row.bounds)")
+                        }
+                        XCTAssertLessThanOrEqual(row.convert(row.bounds, to: frame.bodyView).maxX, 432 + 8.5, id)
+                        // A name that is pressed to edit it has a row name's ink, also once it reads differently.
+                        let name = try XCTUnwrap(find("subscriptions.name." + id, in: row) as? NSButton, id)
+                        for title in [name.title, "Renamed"] {
+                            name.title = title
+                            XCTAssertEqual(name.attributedTitle.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor,
+                                           .labelColor, "\(id) \(title)")
+                        }
+                    }
+                }
+            }
+        }
+        for pane in panes {
+            let drawn = try XCTUnwrap(offers[true]?[pane]), system = try XCTUnwrap(offers[false]?[pane])
+            XCTAssertEqual(drawn.controls.subtracting(system.controls).sorted(), [], "\(pane): controls")
+            XCTAssertEqual(drawn.words.subtracting(system.words).sorted(), [], "\(pane): texts")
+        }
+    }
 }

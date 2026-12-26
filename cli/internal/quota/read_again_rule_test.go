@@ -64,7 +64,7 @@ func TestReadAgainKeyReader(t *testing.T) {
 	read := codexbarEntry{Provider: "opencodego", ErrorCode: "network", ManualKeyGeneration: manualKeyGenerations(p.Cache)["opencodego"]}
 	want := func(step string, wait time.Duration) {
 		t.Helper()
-		d, err := legacyRefreshDeadlines(p, "opencodego", read)
+		d, err := legacyRefreshDeadlines(p, "opencodego", read, now)
 		if err != nil || !d.auto.Equal(now.Add(wait)) || !d.manual.Equal(now.Add(readerFloor)) {
 			t.Fatalf("%s: automatic %v, requested %v (%v), want %v and the floor", step, d.auto.Sub(now), d.manual.Sub(now), err, wait)
 		}

@@ -94,8 +94,8 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
     var checkTEUpdates: (() -> Void)?
     private var teWindow: TEAuxiliaryPanel?
     private var framePreview: SettingsFramePreview?
-    /// #3151: the official edition opens the new window from every entry. An app that supplies its own surface keeps
-    /// it. The former window stays in the tree until a later change removes it; its journeys turn this off.
+    /// #3274: both editions open the new window from every entry. An app that supplies its own surface keeps it. The
+    /// former window stays in the tree until a later change removes it; its journeys turn this off.
     var opensNewWindow: Bool
     private var teObserver: UUID?
     private var teConsentObserver: UUID?
@@ -158,7 +158,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         self.application = application; self.scopeConsentEntry = scopeConsentEntry; self.canPresent = canPresent; self.environment = resolveEnvironment
         self.activate = activate
         self.presence = presence
-        opensNewWindow = makeSurface == nil && ProductionEdition.current == .official
+        opensNewWindow = makeSurface == nil
         self.makeSurface = makeSurface ?? { NativeSettingsWindowSurface(editor: $0, environment: resolveEnvironment, scopeConsentEntry: scopeConsentEntry, presence: presence) }
         super.init()
     }
