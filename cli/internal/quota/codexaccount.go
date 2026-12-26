@@ -14,11 +14,13 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -1292,7 +1294,75 @@ type rlWindow struct {
 	ResetsAt           *int64   `json:"resetsAt"`
 }
 
+// CodexBar a26ca57b UsageFetcher.swift:codexCreditLimit and CodexOAuthUsageFetcher.swift:
+// resolvedIndividualLimit. Keep optional fields raw so a malformed cap cannot spoil the reading.
+type codexIndividualLimit struct {
+	IndividualLimit      json.RawMessage `json:"individualLimit"`
+	IndividualLimitSnake json.RawMessage `json:"individual_limit"`
+}
+
+func (l codexIndividualLimit) raw() json.RawMessage {
+	if len(l.IndividualLimit) > 0 && string(l.IndividualLimit) != "null" {
+		return l.IndividualLimit
+	}
+	if string(l.IndividualLimitSnake) == "null" {
+		return nil
+	}
+	return l.IndividualLimitSnake
+}
+
+func codexMonthlyWindow(raw json.RawMessage, now time.Time) (Window, bool) {
+	var fields struct {
+		Limit          json.RawMessage `json:"limit"`
+		Used           json.RawMessage `json:"used"`
+		Remaining      json.RawMessage `json:"remainingPercent"`
+		RemainingSnake json.RawMessage `json:"remaining_percent"`
+		Reset          json.RawMessage `json:"resetsAt"`
+		ResetSnake     json.RawMessage `json:"resets_at"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &fields) != nil {
+		return Window{}, false
+	}
+	number := func(v json.RawMessage) *float64 {
+		if len(v) == 0 {
+			return nil
+		}
+		n, err := strconv.ParseFloat(strings.TrimSpace(strings.Trim(string(v), `"`)), 64)
+		if err != nil {
+			return nil
+		}
+		return finite(&n, 0, math.MaxFloat64)
+	}
+	limit := number(fields.Limit)
+	if limit == nil || *limit == 0 {
+		return Window{}, false
+	}
+	left := number(fields.Remaining)
+	if left == nil {
+		left = number(fields.RemainingSnake)
+	}
+	var used float64
+	if left != nil && *left <= 100 {
+		used = 100 - *left
+	} else if amount := number(fields.Used); amount != nil {
+		used = min(100, *amount / *limit * 100)
+	} else {
+		return Window{}, false
+	}
+	w := Window{Kind: "monthly", Limit: "credits", UsedPercent: &used, ObservedAt: now.UTC(), ResetMode: "fixed", DurationUnreported: true}
+	reset := number(fields.Reset)
+	if reset == nil {
+		reset = number(fields.ResetSnake)
+	}
+	if reset != nil && *reset >= 1 && *reset <= 253402300799 {
+		at := time.Unix(int64(*reset), 0).UTC()
+		w.ResetsAt = &at
+	}
+	return w, true
+}
+
 type rlSnapshot struct {
+	codexIndividualLimit
 	LimitID   *string    `json:"limitId"`
 	LimitName *string    `json:"limitName"`
 	Primary   *rlWindow  `json:"primary"`
@@ -1675,6 +1745,20 @@ func snapFrom(r *rlResponse, now time.Time) *accountSnap {
 		// The refusal of ordinary usage is the account's; the other two marks are the group's.
 		if markerIs(r.OrdinaryUsageAllowed, false) || markerIs(x.SpendControlReached, true) || codexReached(x.RateLimitReachedType) {
 			markFullestSpent(s.Windows[first:])
+		}
+	}
+	// The monthly cap is account-wide, even when repeated in multiple model buckets.
+	candidates := []*rlSnapshot{r.RateLimits}
+	for _, key := range keys {
+		candidates = append(candidates, snaps[key])
+	}
+	for _, candidate := range candidates {
+		if candidate == nil {
+			continue
+		}
+		if w, ok := codexMonthlyWindow(candidate.raw(), now); ok {
+			s.Windows = append(s.Windows, w)
+			break
 		}
 	}
 	if c := r.RateLimitResetCredit; c != nil && c.AvailableCount != nil && *c.AvailableCount >= 0 && *c.AvailableCount < 10000 {
@@ -2211,6 +2295,7 @@ func rateLimitsFromErrorBody(message string, now time.Time) *rlSnapshot {
 
 // whamRateLimit is the rate_limit object of ChatGPT's wham/usage response.
 type whamRateLimit struct {
+	codexIndividualLimit
 	Primary   json.RawMessage `json:"primary_window"`
 	Secondary json.RawMessage `json:"secondary_window"`
 }
@@ -2225,6 +2310,7 @@ func whamMainSnapshot(body []byte, now time.Time) *rlSnapshot {
 
 func whamUsageSnapshot(body []byte, now time.Time, balanceOnly bool) *rlSnapshot {
 	var b struct {
+		codexIndividualLimit
 		PlanType  *string        `json:"plan_type"`
 		RateLimit *whamRateLimit `json:"rate_limit"`
 		Credits   *struct {
@@ -2249,9 +2335,17 @@ func whamUsageSnapshot(body []byte, now time.Time, balanceOnly bool) *rlSnapshot
 	snap.PlanType = b.PlanType
 	// The account's spent markers sit beside rate_limit; they mark its group.
 	var spend struct {
+		codexIndividualLimit
 		Reached json.RawMessage `json:"reached"`
 	}
 	_ = json.Unmarshal(b.SpendControl, &spend) // another shape marks nothing
+	snap.IndividualLimit = b.raw()
+	if snap.IndividualLimit == nil && b.RateLimit != nil {
+		snap.IndividualLimit = b.RateLimit.raw()
+	}
+	if snap.IndividualLimit == nil {
+		snap.IndividualLimit = spend.raw()
+	}
 	snap.SpendControlReached, snap.RateLimitReachedType = spend.Reached, b.ReachedType
 	if c := b.Credits; c != nil {
 		snap.Credits = &rlCredits{HasCredits: c.HasCredits, Unlimited: c.Unlimited, Balance: c.Balance}

@@ -62,6 +62,8 @@ Consent: this route has its own scope, `codex.account_usage.saved_login`, an ext
 
 After a successful usage read, a second `GET https://chatgpt.com/backend-api/wham/rate-limit-reset-credits` on the same sign-in (plus `OpenAI-Beta: codex-1` and `originator: Codex Desktop`, as CodexBar `fetchRateLimitResetCredits`) reads the reset cards (`available_count`, each credit's id, status and expiry); its failure leaves the cards unknown and never fails the reading. No reference reads the Codex model list over the saved sign-in, so on this route `codex app-server` is started for `model/list` alone (initialize, initialized, model/list; no rate-limit or account read) at most once every 6 hours; the last list read within 7 days is kept in between, while that fails, and across failed usage reads.
 
+Both routes show one monthly credit window from a positive `individualLimit` with reported usage or remaining percentage. The saved-login reader checks the response root, `rate_limit`, then `spend_control`. The app-server reader checks `rateLimits` before the individual buckets. The cap is separate from the wallet and reset cards. See [CodexBar@a26ca57b](https://github.com/steipete/CodexBar/blob/a26ca57b518667a659d69524c473af2735069612/Sources/CodexBarCore/UsageFetcher.swift) and #3221.
+
 The token is never refreshed (no refresh-token exchange, no write to `auth.json`), logged, cached, stored, or put into an error; failures carry fixed codes. The snapshot records `route` (`oauth` or `app-server`), `modelsAt` and `modelsTriedAt`. This route reads plan, windows (including additional metered limits such as GPT Reserve), the usage-credit balance and the reset cards.
 
 ### Authentication source and refresh

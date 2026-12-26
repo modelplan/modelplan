@@ -813,3 +813,70 @@ func TestCodexSessionBindingChangesWithRuntimeAccount(t *testing.T) {
 		previous = ref
 	}
 }
+
+func TestCodexMonthlyCreditLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		oauth      bool
+	}{
+		{"app server", `{"rateLimits":{"individualLimit":{"limit":"200","used":50,"resetsAt":1793987862}},"rateLimitsByLimitId":{"codex":{"primary":{"windowDurationMins":300,"usedPercent":12}}}}`, false},
+		{"saved login", `{"plan_type":"team","rate_limit":{"primary_window":{"limit_window_seconds":18000,"used_percent":12}},"spend_control":{"individual_limit":{"limit":200,"remaining_percent":"75","resets_at":1793987862}}}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateHome(t)
+			var bin string
+			if tc.oauth {
+				home, srv, runtime, _ := codexOAuthFixture(t)
+				writeCodexAuth(t, home, codexSignedIn(t, acctNow.Add(240*time.Hour)))
+				srv.body = []byte(tc.body)
+				bin = runtime
+			} else {
+				codexGrant(t, consent.ScopeCodexRuntimeUsage)
+				bin, _ = fakeCodex(t, tc.body)
+			}
+			cache := t.TempDir()
+			if err := RefreshCodexAccount(t.Context(), cache, bin, acctNow); err != nil {
+				t.Fatal(err)
+			}
+			var report Report
+			applyAccount(&report, cache, acctNow)
+			Evaluate(&report.Accounts[0], acctNow)
+			row := replayRow(t, report, "codex", acctNow)
+			if row == nil || len(row.Accounts) != 1 || len(row.Accounts[0].Windows) != 2 {
+				t.Fatalf("expected session and monthly credit windows, got %+v", row)
+			}
+			for _, w := range row.Accounts[0].Windows {
+				if w.Role == rows.RoleMonthly && w.LimitKey == "credits" && w.RemainingPercent != nil && *w.RemainingPercent == 75 && w.ResetsAt != nil && w.ResetsAt.Unix() == 1793987862 {
+					return
+				}
+			}
+			t.Fatalf("missing monthly credit limit: %+v", row.Accounts[0].Windows)
+		})
+	}
+}
+
+func TestCodexMonthlyCreditLimitPrecedence(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		want       float64
+	}{
+		{"root before nested", `{"individual_limit":{"limit":100,"used":15},"rate_limit":{"primary_window":{"limit_window_seconds":18000,"used_percent":12},"individualLimit":{"limit":10,"used":3}},"spend_control":{"individual_limit":{"limit":10,"used":5}}}`, 15},
+		{"nested before spend control", `{"rate_limit":{"primary_window":{"limit_window_seconds":18000,"used_percent":12},"individualLimit":{"limit":10,"used":3}},"spend_control":{"individual_limit":{"limit":10,"used":5}}}`, 30},
+		{"repeated in buckets", `{"rateLimitsByLimitId":{"codex":{"primary":{"windowDurationMins":300,"usedPercent":12},"individualLimit":{"limit":5,"used":6}},"extra":{"individual_limit":{"limit":5,"used":6}}}}`, 100},
+		{"malformed usage", `{"rateLimits":{"primary":{"windowDurationMins":300,"usedPercent":12},"individualLimit":{"limit":5,"used":"NaN"}}}`, -1},
+		{"unbounded", `{"rateLimits":{"primary":{"windowDurationMins":300,"usedPercent":12},"individualLimit":{"limit":0,"used":0}}}`, -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := (codexAdapter{}).ParseWindows(json.RawMessage(tc.body), acctNow)
+			if e.Status != "ok" || len(e.Windows) == 0 || e.Windows[0].Kind != "five_hour" {
+				t.Fatalf("missing session window: %+v", e)
+			}
+			if tc.want < 0 && len(e.Windows) == 1 {
+				return
+			}
+			if len(e.Windows) != 2 || e.Windows[1].Kind != "monthly" || *e.Windows[1].UsedPercent != tc.want || e.Windows[1].ResetsAt != nil {
+				t.Fatalf("unexpected windows: %+v", e.Windows)
+			}
+		})
+	}
+}
