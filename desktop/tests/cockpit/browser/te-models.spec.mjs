@@ -2135,6 +2135,30 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
           expect(bounds.overflow).toBe('ellipsis');
         }
       }
+      // A third subscription without a plan name, or with an unrelated one, leaves the long twins apart.
+      row.accounts.push({ ...structuredClone(row.accounts[0]), subscriptionRef: 'c' + '2'.padStart(15, '0') });
+      twins.subscriptions.push({ subscriptionRef: row.accounts[2].subscriptionRef,
+        accounts: [{ tool: row.id, account: row.accounts[2] }] });
+      for (const [provider, names, tags, picture] of [
+        ['ZCode', ['GLM Coding Pro', 'GLM Coding Max', null], ['Pro', 'Max', null], 'glm-unnamed'],
+        ['Antigravity', ['Google AI Pro', 'Google AI Ultra', 'Free'], ['Pro', 'Ultra', 'Free'], 'google-free'],
+      ]) {
+        row.name = { en: provider, zh: provider };
+        for (const [index, account] of row.accounts.entries()) {
+          const name = names[index];
+          account.plan = { id: 'plan-' + index, ...name && { name: { en: name, zh: name } } };
+          twins.subscriptions[index].accounts[0].account = account;
+        }
+        expect(await receive('display', { data: twins })).toBe(true);
+        await expect(labels).toHaveText(tags.map(tag => tag ? provider + ' ' + tag : provider));
+        await capture('deck-quota-twins-' + picture);
+        const drawn = screen.locator('[data-tape-plan] > :last-child');
+        await expect(drawn).toHaveText(tags.filter(Boolean));
+        for (const tag of await drawn.all()) {
+          expect(await tag.evaluate(node => node.scrollWidth <= node.clientWidth &&
+            node.getBoundingClientRect().right <= node.parentElement.getBoundingClientRect().right)).toBe(true);
+        }
+      }
       expect(await receive('display', { data: teEdgeFixture('deck') })).toBe(true);
 
       await deck.locator('[data-role=te-subscription]').nth(1).click();

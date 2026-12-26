@@ -67,6 +67,33 @@ test('#3030 Deck lanes name each plan only when its provider has multiple lanes'
   }
 });
 
+test('#3030 Deck plan tags stay apart beside unrelated plans and never split a bracket or a Chinese name', () => {
+  const data = reading(-5);
+  const [base] = quotaRows(withQuotaDisplay(data), now);
+  const provider = { id: 'example', name: { en: 'Example', zh: '示例' } };
+  const tags = plans => {
+    const rows = plans.map((name, index) => ({
+      ...base, id: String(index), row: provider,
+      account: { ...base.account, subscriptionRef: String(index), plan: { id: String(index), ...name && { name: { en: name, zh: name } } } },
+    }));
+    const html = tapeHTML(data, rows, undefined, now, '7d', 'zh-CN', name => name.zh);
+    return html.split('data-role="tape-lane"').slice(1).map(lane =>
+      lane.split('<div class="te-tape-track"')[0].replace(/^[^>]*>|<[^>]+>/g, '').trim().slice('示例'.length).trim());
+  };
+  for (const [plans, expected] of [
+    [['GLM Coding Pro', 'GLM Coding Max', null], ['Pro', 'Max', '']],
+    [['Google AI Pro', 'Google AI Ultra', 'Free'], ['Pro', 'Ultra', 'Free']],
+    // Two different plans never share a tag.
+    [['Google AI Pro', 'Google AI Ultra', 'Pro'], ['Google AI Pro', 'Ultra', 'Pro']],
+    [['Coding Pro', 'Coding Max', 'Token Pro', 'Token Max'], ['Coding Pro', 'Coding Max', 'Token Pro', 'Token Max']],
+    // A cut never falls inside a bracket or a Chinese name.
+    [['Cursor Pro (Standard)', 'Cursor Pro (Composer Fast)'], ['(Standard)', '(Composer Fast)']],
+    [['GLM Coding Lite （新客 ¥118） 忙时', 'GLM Coding Lite （老客 ¥49） 忙时'], ['（新客 ¥118） 忙时', '（老客 ¥49） 忙时']],
+    [['个人版', '个人套餐'], ['个人版', '个人套餐']],
+    [['阿里云百炼 个人版', '阿里云百炼 团队版'], ['个人版', '团队版']],
+  ]) assert.deepEqual(tags(plans), expected, plans.join(' / '));
+});
+
 test('TS-15 a stale reading keeps its Glance lane and reset markers, none of them current',()=>{
  const data=reading(-25);
  const [lane,...rest]=lanes(data);

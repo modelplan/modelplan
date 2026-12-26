@@ -151,17 +151,31 @@ function monthTrack(windows: QuotaWindow[], markerWindow: QuotaWindow | undefine
   return `<svg class="te-month-track" viewBox="0 0 ${length} 7" preserveAspectRatio="none" aria-hidden="true">${bits}</svg>`;
 }
 
-// Drop only whole leading words shared by every plan, leaving a name on each lane.
-function planTag(plan: string, peers: string[], locale: string) {
-  const words = new Intl.Segmenter(locale, { granularity: 'word' });
-  let tag = plan;
-  for (const word of words.segment(plan)) {
-    if (!word.isWordLike || !word.index) continue;
-    const prefix = plan.slice(0, word.index);
-    if (!peers.every(peer => peer.startsWith(prefix) && peer.length > prefix.length)) break;
-    tag = plan.slice(word.index);
+// Drop the leading words a plan shares with the peers that start with its first word. Words end at a space
+// outside brackets, so no cut falls inside a bracket or a Chinese name, and each lane keeps at least one word.
+function shortPlan(plan: string, peers: string[]) {
+  const first = (name: string) => name.split(/\s/)[0];
+  const near = peers.filter(peer => first(peer) === first(plan));
+  let tag = plan, depth = 0;
+  if (!near.length) return tag;
+  for (let at = 0; at < plan.length; at++) {
+    if ('([（【'.includes(plan[at]!)) depth++;
+    else if (')]）】'.includes(plan[at]!)) depth--;
+    else if (!depth && /\s/.test(plan[at]!)) {
+      if (!near.every(peer => peer.startsWith(plan.slice(0, at + 1)))) break;
+      tag = plan.slice(at + 1);
+    }
   }
   return tag;
+}
+
+// Two different plan names never give one tag: those that would keep their full names.
+function planTag(plan: string, peers: string[]) {
+  const names = [...new Set([plan, ...peers])];
+  const tags = new Map(names.map(name => [name, shortPlan(name, names.filter(other => other !== name))]));
+  const clashes = (name: string) => tags.get(name) !== name && names.some(other => other !== name && tags.get(other) === tags.get(name));
+  for (let clash = names.find(clashes); clash !== undefined; clash = names.find(clashes)) tags.set(clash, clash);
+  return tags.get(plan)!;
 }
 
 export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: QuotaRow | undefined, now: number,
@@ -240,11 +254,10 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
   const html = lanes.map(({ row, name, short, windows: laneWindows }, index) => {
     // #2988: one pool's two periods share its name in the rows; their strips say the period too.
     const plain = laneNames[index]!, seconds = selected && selectedWindows ? laneWindows[0]?.wire.durationSeconds : null;
-    const peers = !selected && !compactName && row.account?.plan.name
+    const twins = !selected && !compactName && row.account?.plan.name
       ? rows.filter(other => other !== row && other.row.id === row.row.id && other.account)
-        .map(other => other.account?.plan.name ? local(other.account.plan.name) : '')
       : [];
-    const plan = peers.length && row.account?.plan.name ? local(row.account.plan.name) : '';
+    const plan = twins.length && row.account?.plan.name ? local(row.account.plan.name) : '';
     const label = plan ? plain + ' ' + plan : seconds && laneNames.filter(other => other === plain).length > 1 ? plain + ' ' + teShortWindow(locale, seconds) : plain;
     const windows = laneWindows.filter(window => !window.stale);
     const usable = !row.failed && !row.consent && windows.some(window => window.remaining !== null);
@@ -354,7 +367,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       retained ? item('retained', label + ' · ' + review('tapeNoReading') + unknown, now, end) + peaks + retainedResets + (compactName || failedRead ? marks : '') :
       monthBands + bands + peaks + gapBand + resets + marks + backText;
     const laneName = plan
-      ? `<span class="te-name" data-tape-plan title="${escapeHTML(label)}"><span class="te-name">${escapeHTML(plain)}</span><span class="te-name"> ${escapeHTML(planTag(plan, peers, locale))}</span></span>`
+      ? `<span class="te-name" data-tape-plan title="${escapeHTML(label)}"><span class="te-name">${escapeHTML(plain)}</span><span class="te-name"> ${escapeHTML(planTag(plan, twins.flatMap(other => other.account?.plan.name ? [local(other.account.plan.name)] : [])))}</span></span>`
       : nameHTML(label);
     return `<div class="te-tape-lane" data-role="tape-lane" role="group" aria-label="${spoken}"${missingRules ? ` title="${spoken}" data-tip="${spoken}"` : ''}>${laneName}
       <div class="te-tape-track">${track}</div></div>`;
