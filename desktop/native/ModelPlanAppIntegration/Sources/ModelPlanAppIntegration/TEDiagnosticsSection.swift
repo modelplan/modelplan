@@ -29,11 +29,15 @@ import ModelPlanWire
         }
     }
 
+    private static func signedOutTitle(_ t: TESettingsText) -> String {
+        t("未登录", "Signed out")
+    }
+
     /// The name already has a column. Use short labels only in this table, keeping shared help copy intact.
     static func shortReason(_ code: String, tool: String, text t: TESettingsText) -> String? {
         switch ReaderCauseTable.canonical(code) {
         case "login_expired": return t("登录过期", "Login expired")
-        case "not_signed_in": return t("未登录", "Signed out")
+        case "not_signed_in": return signedOutTitle(t)
         case "not_found": return t("未找到命令", "Not found")
         case "runtime_missing": return tool == SettingsConnectionTool.antigravity.rawValue ? t("未运行", "Not running") : t("缺少运行环境", "No runtime")
         case "timeout": return t("读取超时", "Timed out")
@@ -194,7 +198,7 @@ import ModelPlanWire
                 help("keychain", t("钥匙串", "Keychain"),
                      t("Claude Code 的登录存在钥匙串里，macOS 会问一次，选“始终允许”",
                        "Claude Code keeps its sign-in in the Keychain; macOS asks once, choose Always Allow"), t("说明 ↗", "Details ↗")),
-                help("signin", t("登录过期", "Signed out"), t("在那个工具里重新登录，再到订阅管理里点“重试”", "Sign in again in that tool, then press Retry in Subscriptions"), t("说明 ↗", "Details ↗")),
+                help("signin", Self.signedOutTitle(t), t("在那个工具里重新登录，再到订阅管理里点“重试”", "Sign in again in that tool, then press Retry in Subscriptions"), t("说明 ↗", "Details ↗")),
             ]),
             .init(id: "foot", content: TEWindowFooter(
                 t("想发给我们看：关于 › 导出诊断…", "To send it to us: About › Export Diagnostics…"), finish: finish)),
