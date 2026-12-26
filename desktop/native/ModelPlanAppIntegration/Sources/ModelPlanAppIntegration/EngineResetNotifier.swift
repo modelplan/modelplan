@@ -20,6 +20,7 @@ import ModelPlanSettings
     private let cacheURL:URL
     private let deliverToSystem:Bool
     private var pending=Set<String>()
+    private var deliveryGeneration = UUID()
     private var attachment:UUID?
     var deliveryOverride:(@MainActor (String,String) async throws -> Void)?
     /// Test seam with the Settings kind; set by a non-windowed host. Either override suppresses the OS.
@@ -66,7 +67,15 @@ import ModelPlanSettings
     func start() { guard let composition,attachment == nil else { return };attachment=composition.store.attach(self) }
     func stop() { if let attachment { composition?.store.detach(attachment) };attachment=nil }
     func clearPrivateViews(_ invalidation:EngineInvalidation) {
-        readings.removeAll()
+        // Queued work can resume after a new snapshot has arrived for the same key.
+        deliveryGeneration = UUID()
+        pending.removeAll()
+        guard invalidation.reason == .connectionLost || invalidation.reason == .protocolFault else {
+            readings.removeAll()
+            return
+        }
+        // A reconnect can span a reset. Only a locator lets us match the next reading.
+        readings = readings.filter { $0.value.locator != nil }
     }
     func apply(_ snapshot:EngineStoreSnapshot) {
         guard delivers else { return }
@@ -76,7 +85,8 @@ import ModelPlanSettings
         for event in events where event.status == "confirmed" {
             let key = event.rowID + "#" + event.id
             guard pending.insert(key).inserted else { continue }
-            Task { @MainActor [weak self] in await self?.sendIfAllowed(event, key: key) }
+            let generation = deliveryGeneration
+            Task { @MainActor [weak self] in await self?.sendIfAllowed(event, key: key, generation: generation) }
         }
     }
 
@@ -102,13 +112,14 @@ import ModelPlanSettings
         }
     }
 
-    private func sendIfAllowed(_ observed: EngineResetEvent, key: String) async {
-        defer { pending.remove(key) }
-        guard let composition, attachment != nil, await authorizeDelivery() else { return }
+    private func sendIfAllowed(_ observed: EngineResetEvent, key: String, generation: UUID) async {
+        defer { if deliveryGeneration == generation { pending.remove(key) } }
+        guard let composition, attachment != nil, deliveryGeneration == generation, await authorizeDelivery() else { return }
         let snapshot = await settings.snapshot()
         // Confirmation keeps the announcement's event ID on the wire. Read the current
         // status after suspension so a confirmation can replace an in-flight announcement.
-        guard attachment != nil, let event = currentEvent(matching: observed, in: composition) else { return }
+        guard attachment != nil, deliveryGeneration == generation,
+              let event = currentEvent(matching: observed, in: composition) else { return }
         let now = composition.currentDate()
         guard event.status == "confirmed", event.publishedAt <= now, now < event.expiresAt else { return }
         // A later confirmation can carry the same event ID beyond the announcement's expiry.
@@ -134,7 +145,9 @@ import ModelPlanSettings
     /// "Quota reset" (Settings kind `.reset`): a current reading of a member window reports a
     /// later reset instant than the one read before, after that earlier instant passed.
     private func applyQuotaResets(_ snapshot:EngineStoreSnapshot) {
-        let members=EngineAccountMemberCatalogue(rows:snapshot.rows?.projection.rows ?? []).members
+        // An empty store during reconnect says nothing about which accounts signed out.
+        guard let rows = snapshot.rows, !rows.projection.rows.isEmpty else { return }
+        let members = EngineAccountMemberCatalogue(rows: rows.projection.rows).members
         // A tool and route can be reused by another login when there is no subscription ref.
         // Forget only the missing or signed-out members, keeping other tools' baselines.
         let live = Set(members.filter { $0.account.valueState != .none && $0.account.lastFailure?.code != .notSignedIn }.map(\.id))
@@ -162,10 +175,11 @@ import ModelPlanSettings
                 let notice=SettingsNotice(kind:.reset,subscriptionID:member.id,episodeID:episode,beganAt:observed,expiresAt:reset)
                 let english=member.name(english:true),chinese=member.name(english:false)
                 let memberID=member.id,windowID=window.id
+                let generation = deliveryGeneration
                 Task { @MainActor [weak self] in
-                    defer { self?.pending.remove(pendingKey) }
+                    defer { if self?.deliveryGeneration == generation { self?.pending.remove(pendingKey) } }
                     await self?.deliver(notice,identifier:"quota-reset-"+memberID+"-"+episode,stillCurrent:{ [weak self] in
-                        guard let self, self.readings[memberID]?.session == session,
+                        guard let self, self.deliveryGeneration == generation, self.readings[memberID]?.session == session,
                               let composition=self.composition else { return false }
                         return composition.accountMembers.members.contains { $0.id == memberID && $0.account.windows.contains { $0.id == windowID } }
                     }) { isEnglish,showNames in

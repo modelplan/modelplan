@@ -383,6 +383,29 @@ extension NativeDeckInputTests {
         XCTAssertNil(deck.input.focusRing)
     }
 
+    func testKnobScrollKeepsKeyboardFocusVisibleButPointerFocusQuiet() throws {
+        try withFocusDeck { deck, window in
+            deck.apply(focusFrame("key-page-quota"))
+            let knob = try XCTUnwrap(deck.input.parts["knob"])
+            let wheel = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .line,
+                                              wheelCount: 1, wheel1: 1, wheel2: 0, wheel3: 0))
+            let scroll = try XCTUnwrap(NSEvent(cgEvent: wheel))
+            knob.scrollWheel(with: scroll)
+            deck.apply(focusFrame("knob"))
+            XCTAssertNil(deck.input.focusRing)
+
+            deck.apply(focusFrame("key-page-quota"))
+            let tab = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .shift,
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\t",
+                charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48))
+            XCTAssertTrue(deck.routeKey(tab))
+            XCTAssertEqual(deck.input.focusRing, "key-alert")
+            knob.scrollWheel(with: scroll)
+            deck.apply(focusFrame("knob"))
+            XCTAssertEqual(deck.input.focusRing, "knob")
+        }
+    }
+
     func testWindowShortcutsAndLCDTabHandoff() throws {
         _ = NSApplication.shared
         let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))

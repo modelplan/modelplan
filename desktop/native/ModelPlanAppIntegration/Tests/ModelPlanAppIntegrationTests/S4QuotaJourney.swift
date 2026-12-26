@@ -859,7 +859,7 @@ actor S4RowsClient: EngineClient {
     }
     /// A current Codex window read twice: the second reading reports the next reset instant after
     /// the first one passed. "Quota reset" on → delivered once per episode; off → not delivered.
-    static func quotaResetDelivery(capture:URL,kindOn:Bool,switchAccount:Bool = false) async throws {
+    static func quotaResetDelivery(capture:URL,kindOn:Bool,switchAccount:Bool = false,disconnect:Bool = false) async throws {
         var root=try JSONSerialization.jsonObject(with:Data(contentsOf:capture)) as! [String:Any]
         var projection=root["projection"] as! [String:Any],row=(projection["rows"] as! [[String:Any]])[0]
         var account=(row["accounts"] as! [[String:Any]])[0],window=(account["windows"] as! [[String:Any]])[0]
@@ -883,7 +883,7 @@ actor S4RowsClient: EngineClient {
         try await store.update { $0.language = .english; $0.notifications.optedIn = true; if !kindOn { $0.notifications.kinds.remove(.reset) } }
         let first=try rows(observed:start.addingTimeInterval(-7200),resets:start.addingTimeInterval(-3600),remaining:10)
         let entry=EngineRowsEntry.make(configuration:.init(executableURL:URL(fileURLWithPath:"/synthetic/never-launched"),applicationVersion:"s4",allowedEnvironment:[:],offline:true,readOnly:true),settingsStore:store,createsNativePanels:false,makeClient:{_,engine in S4RowsClient(store:engine,rows:first)},activateSettings:{})
-        var now=start
+        var now = disconnect ? start.addingTimeInterval(-5400) : start
         entry.composition.currentDate = { now }
         var deliveries:[String]=[]
         entry.composition.setNotificationDelivery { kind,episode in deliveries.append(kind.rawValue+"|"+episode) }
@@ -897,6 +897,16 @@ actor S4RowsClient: EngineClient {
         }
         try await Task.sleep(for:.milliseconds(50))
         try require(deliveries.isEmpty,"the first reading of a window must not notify")
+        if disconnect {
+            let engine = entry.composition.store
+            let before = try XCTUnwrapOrThrow(engine.snapshot.delivery)
+            try require(engine.snapshot.rows?.projection.rows.first?.accounts.first?.accountLocator != nil,
+                        "the reconnect fixture needs an account locator")
+            await engine.consume(.clearPrivateViews(.init(revision:before.revision + 1,reason:.connectionLost,
+                                                         previous:before,nextFloor:nil)))
+            try require(engine.snapshot.rows == nil,"connection loss must clear the rows")
+            now = start
+        }
         if switchAccount {
             var signedOut=account
             signedOut["valueState"]="none";signedOut["windows"]=[]
@@ -924,6 +934,10 @@ actor S4RowsClient: EngineClient {
         if kindOn {
             for _ in 0..<100 where deliveries.isEmpty { try await Task.sleep(for:.milliseconds(10)) }
             try require(deliveries.count == 1 && deliveries[0].hasPrefix("reset|quota:five-hour:"),"a read reset must deliver one Quota reset notice: \(deliveries)")
+            if disconnect {
+                let expired = Int(start.timeIntervalSince1970) - 3600
+                try require(deliveries == ["reset|quota:five-hour:\(expired)"],"the notice must name the pre-disconnect cycle")
+            }
         } else {
             try await Task.sleep(for:.milliseconds(100))
             try require(deliveries.isEmpty,"Quota reset off must not deliver: \(deliveries)")
