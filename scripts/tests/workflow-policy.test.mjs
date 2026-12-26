@@ -1652,6 +1652,11 @@ test("D488: desktop.yml gui-defer gates the queue's GUI legs and declares the co
   assert.equal(evalTerm("schedule", "skipped", ""), true);
 });
 
+test("#3389: the merge gate's workflow token cannot write statuses; only the App publishes them", () => {
+  const text = fs.readFileSync(new URL("../../" + MERGE_GATES_PATH, import.meta.url), "utf8");
+  assert.doesNotMatch(text, /statuses:\s*write|write-all/);
+});
+
 test("workflow policy: merge-gates.yml runs on GitHub-hosted runners only (#2737)", () => {
   const text = fs.readFileSync(new URL("../../" + MERGE_GATES_PATH, import.meta.url), "utf8");
   assert.deepEqual(workflowProblems(text, MERGE_GATES_PATH), []);
