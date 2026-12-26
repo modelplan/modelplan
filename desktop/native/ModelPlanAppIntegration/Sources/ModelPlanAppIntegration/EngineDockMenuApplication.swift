@@ -696,11 +696,19 @@ struct StatusNoticePresentation {
         settings.update(context: context)
         composition.traceProjectionInstalled(.settings)
     }
+    /// One Deck press owns its count, even if a second press overlaps it.
+    private final class MemberRefreshBatch {
+        var pending = 0
+        var started = 0
+    }
     /// Owner D277 (CKP-ENG-27): the cockpit's Refresh is the widget ring's per-member re-read; `all` asks for every
     /// stable member. Unknown keys and unstable members change nothing (activateMember guards both).
     func refreshFromCockpit(_ key: String) {
-        let ids = key == "all" ? composition.accountMembers.members.filter(\.isStable).map(\.id) : [key]
-        for id in ids { activateMember(id) }
+        guard key == "all" else { activateMember(key); return }
+        let batch = MemberRefreshBatch()
+        for member in composition.accountMembers.members where member.isStable {
+            activateMember(member.id, batch: batch)
+        }
     }
     private func isVisibleForRefresh(_ id: String) -> Bool {
         // The admitted engine snapshot retains hidden members. Visibility belongs to Settings.
@@ -710,7 +718,7 @@ struct StatusNoticePresentation {
             .presentedSubscriptionIDs(snapshot.inputs.map(\.id))
         return visible?.contains(id) == true
     }
-    private func activateMember(_ id: String) {
+    private func activateMember(_ id: String, batch: MemberRefreshBatch? = nil) {
         guard !terminating, !lifecyclePaused,
               isVisibleForRefresh(id) else { return }
         guard !memberRefreshInFlight.contains(id) else { return }
@@ -730,6 +738,7 @@ struct StatusNoticePresentation {
         memberRefreshInFlight.insert(id)
         currentCockpitPage?()?.updateMemberRefreshInFlight(true)
         handedOff = true
+        batch?.pending += 1
         Task { @MainActor [weak self, weak adapter] in
             guard let self else { return }
             var landed = true
@@ -737,6 +746,13 @@ struct StatusNoticePresentation {
                 self.memberRefreshInFlight.remove(id)
                 self.currentCockpitPage?()?.updateMemberRefreshInFlight(!self.memberRefreshInFlight.isEmpty)
                 if !landed { self.composition.dock.resolveRefreshReadout(id) }
+                if let batch {
+                    batch.pending -= 1
+                    if batch.pending == 0, batch.started > 0, self.composition.store.snapshot.delivery == delivery,
+                       self.composition.client.isCurrent(delivery) {
+                        self.recordRefresh(Self.startedRefreshes(batch.started))
+                    }
+                }
             }
             guard let adapter, !self.terminating, !self.lifecyclePaused,
                   self.composition.client.isCurrent(delivery),
@@ -746,7 +762,13 @@ struct StatusNoticePresentation {
                       $0.account.subscriptionRef == member.account.subscriptionRef && $0.account.accountLocator == member.account.accountLocator
                   }),
                   adapter.admission(for: member, delivery: delivery, now: Date()) == .ready else { landed = false; return }
-            do { try await adapter.request(member: member, delivery: delivery) }
+            do {
+                if let batch, let adapter = adapter as? AppServerMemberRefreshAdapter {
+                    try await adapter.request(member: member, delivery: delivery) { batch.started += 1 }
+                } else {
+                    try await adapter.request(member: member, delivery: delivery)
+                }
+            }
             catch {
                 landed = false
                 guard !self.terminating, self.composition.client.isCurrent(delivery),

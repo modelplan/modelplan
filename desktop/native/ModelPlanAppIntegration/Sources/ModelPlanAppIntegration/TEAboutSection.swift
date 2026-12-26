@@ -44,32 +44,12 @@ import ModelPlanTEShell
         }
     }
 
-    private static func checkedText(_ date: Date?, language: SettingsLanguage, automatic: Bool) -> String {
-        guard let date else { return "" }
-        let calendar = Calendar.current
-        let today = calendar.isDateInToday(date)
-        let english = language == .english
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: english ? "en_US_POSIX" : "zh_CN")
-        formatter.calendar = calendar
-        if today {
-            formatter.dateFormat = "HH:mm"
-        } else {
-            let sameYear = calendar.isDate(date, equalTo: Date(), toGranularity: .year)
-            formatter.dateFormat = english ? (sameYear ? "MMM d" : "MMM d, yyyy") : (sameYear ? "M月d日" : "yyyy年M月d日")
-        }
-        let value = formatter.string(from: date)
-        if english { return today ? "Checked today at \(value)" : "Last checked \(value)" }
-        if today { return "今天 \(value) 检查过" }
-        return automatic ? "\(value) 检查过" : "上次检查 \(value)"
-    }
-
     func refresh() {
         guard let p = editor.snapshot?.preferences else { return }
         let c = editor.context
         let update = UpdateRow.make(state: c.updateState, version: c.availableUpdateVersion, automatic: p.automaticUpdates,
                                     serviceAvailable: c.capabilities.updateServiceAvailable)
-        let checked = Self.checkedText(c.lastUpdateCheckDate, language: p.language, automatic: p.automaticUpdates)
+        let checked = c.updateCheckDateText(language: p.language, automatic: p.automaticUpdates)
         let key = [p.language.rawValue, checked, String(describing: update), p.updateChannel.rawValue, c.about.version,
                    c.about.buildNumber ?? "", c.about.cliExecutablePath ?? "", c.about.cliStatus.value(p.language),
                    String(c.capabilities.diagnosticsExportAvailable), String(c.licenseNotices.count),

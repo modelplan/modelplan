@@ -16,8 +16,18 @@ import ModelPlanCockpitWeb
     var starts: [(Bool, UpdateChannel)] = []
     var applies: [(Bool, UpdateChannel)] = []
     var checks = 0
-    func start(automaticChecks: Bool, channel: UpdateChannel) { starts.append((automaticChecks, channel)) }
-    func apply(automaticChecks: Bool, channel: UpdateChannel) { applies.append((automaticChecks, channel)) }
+    private var selected: UpdateChannel?
+    func start(automaticChecks: Bool, channel: UpdateChannel) {
+        starts.append((automaticChecks, channel))
+        selected = channel
+    }
+    func apply(automaticChecks: Bool, channel: UpdateChannel) {
+        applies.append((automaticChecks, channel))
+        // SparkleAppUpdateService.apply reports this synchronously before asking the new feed.
+        guard let previous = selected, channel != previous else { return }
+        selected = channel
+        onStateChange?(.notChecked, nil)
+    }
     func checkNow() { checks += 1 }
 }
 
@@ -129,6 +139,52 @@ private actor IdleEngineClient: EngineClient {
         later.onStateChange?(.current, nil)
         XCTAssertNil(third.teUpdateAlert)
         XCTAssertEqual(third.settingsHost.application.editor.context.lastUpdateCheckDate, moment)
+    }
+
+    func testChangingChannelClearsTheManualResultInBothAboutViews() async throws {
+        _ = NSApplication.shared
+        let profile = FileManager.default.temporaryDirectory.appendingPathComponent("update-channel-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: profile) }
+        let store = try SettingsStore(url: profile.appendingPathComponent("settings.json"))
+        try await store.update { $0.automaticUpdates = false; $0.updateChannel = .stable }
+        let app = EngineRowsEntry.make(
+            configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic",
+                                 allowedEnvironment: [:], offline: true, readOnly: true),
+            settingsStore: store, createsNativePanels: false, makeClient: { _, store in IdleEngineClient(store: store) },
+            makeSettingsSurface: { _ in SilentSettingsSurface() }, activateSettings: {})
+        let updater = RecordingUpdater()
+        app.updateService = updater
+        await app.prepare()
+        let editor = app.settingsHost.application.editor
+        let window = SettingsWindowController(editor: editor, environmentProvider: { .init() })
+        window.usesTESettingsContent = true
+        defer { window.close() }
+        window.selectPane("about")
+        let section = TEAboutSection(editor: editor, finish: .silver)
+        func labels(_ view: NSView) -> [String] {
+            ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap(labels)
+        }
+        let content = try XCTUnwrap(window.window?.contentView)
+        for language in [SettingsLanguage.english, .chinese] {
+            try await editor.commit(SettingsB21Edit.language(language))
+            try await editor.commit(SettingsB21Edit.updateChannel(.stable))
+            try editor.request(.checkForUpdates)
+            updater.lastUpdateCheckDate = Date()
+            updater.onStateChange?(.current, nil)
+            let current = language == .english ? "Up to date" : "已是最新"
+            XCTAssertTrue(labels(content).contains { $0.hasPrefix(current) })
+            XCTAssertTrue(labels(section.page).contains { $0.hasPrefix(current) })
+
+            try await editor.commit(SettingsB21Edit.updateChannel(.beta))
+            XCTAssertEqual(updater.applies.last?.1, .beta)
+            XCTAssertEqual(editor.context.updateState, .notChecked)
+            XCTAssertNil(editor.context.availableUpdateVersion)
+            XCTAssertFalse(labels(content).contains { $0.hasPrefix(current) })
+            XCTAssertFalse(labels(section.page).contains { $0.hasPrefix(current) })
+            XCTAssertTrue(labels(content).contains(language == .english ? "Automatic checks off" : "自动检查已关闭"))
+            let off = language == .english ? "Automatic checks are off" : "自动检查已关"
+            XCTAssertTrue(labels(section.page).contains { $0.hasPrefix(off) })
+        }
     }
 
     /// The production writer through to the page text: local time, both languages, no machine strings.

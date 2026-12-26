@@ -47,6 +47,9 @@ public enum DockMemberRefreshAdmission: Equatable, Sendable { case ready, deferr
         if isHidden(memberID) { withUnsafeCurrentTask { $0?.cancel() } }
     }
     func request(member: EngineAccountMember, delivery: EngineDeliveryContext) async throws {
+        try await request(member: member, delivery: delivery, onStarted: onStarted)
+    }
+    func request(member: EngineAccountMember, delivery: EngineDeliveryContext, onStarted: (() -> Void)?) async throws {
         guard admission(for: member, delivery: delivery, now: Date()) == .ready else { throw EngineClientError.unsupportedCapability }
         let target = try WireRefreshMember(rowId: member.rowID, route: member.account.route,
             subscriptionRef: member.account.subscriptionRef, accountLocator: member.account.accountLocator)
