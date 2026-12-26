@@ -457,7 +457,8 @@ struct StatusNoticePresentation {
         self.appBundleURL = bundleURL
         self.installedVersion = configuration.applicationVersion
         self.edition = edition
-        self.cockpitEntryEnabled = cockpitEntryEnabled ?? (Bundle(url: bundleURL)?.object(forInfoDictionaryKey: "ModelPlanCockpitEntryEnabled") as? Bool ?? false)
+        let requested = cockpitEntryEnabled ?? (Bundle(url: bundleURL)?.object(forInfoDictionaryKey: "ModelPlanCockpitEntryEnabled") as? Bool ?? false)
+        self.cockpitEntryEnabled = requested && edition == .official && CockpitConsoleOwner.supportsDeck(in: bundleURL)
         self.makeSettingsSurface = makeSettingsSurface; self.makeConsole = makeConsole; self.activateSettings = activateSettings
         let contextSource = EngineSettingsContext(bundle: bundleURL, executable: configuration.executableURL)
         self.contextSource = contextSource

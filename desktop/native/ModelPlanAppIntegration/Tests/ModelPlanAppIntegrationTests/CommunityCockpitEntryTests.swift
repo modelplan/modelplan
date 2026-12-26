@@ -104,20 +104,57 @@ final class CommunityCockpitEntryTests:XCTestCase {
 
             let owner = CockpitConsoleOwner(bundle: bundle, settingsStore: store)
             owner.adoptAppearance(snapshot, applied: nil)
-            let page = try owner.makePage(context: .init(sessionID: UUID(), storeEpoch: "te-appearance", generation: 1), executable: executable)
+            let context = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "te-appearance", generation: 1)
+            let entry = EngineRowsEntry.make(configuration: .init(executableURL: executable, applicationVersion: "synthetic", allowedEnvironment: [:]),
+                                             settingsStore: store, createsNativePanels: false, bundleURL: bundle, edition: .official,
+                                             makeClient: { _, _ in RouteClient() }, activateSettings: {})
+            XCTAssertEqual(entry.cockpitEntryEnabled, edition == "official")
+            XCTAssertEqual(entry.composition.dock.cockpitEntryEnabled, edition == "official")
+            guard edition == "official" else {
+                XCTAssertFalse(owner.usesTE)
+                XCTAssertThrowsError(try owner.makePage(context: context, executable: executable))
+                XCTAssertNil(owner.currentPage)
+                continue
+            }
+            let page = try owner.makePage(context: context, executable: executable)
             page.open()
             defer { page.discard() }
-            try await assertFinish(edition == "official" ? "silver" : "rocket", page: page)
-            if edition == "official" {
-                app.appearance = NSAppearance(named: .darkAqua)
-                try await assertFinish("black", page: page)
+            try await assertFinish("silver", page: page)
+            let layout = try XCTUnwrap(page.verificationLayout)
+            XCTAssertEqual(layout.pageSize, CGSize(width: 580, height: 528))
+            let web = try XCTUnwrap(page.verificationWebView)
+            let fits = try await web.evaluateJavaScript("""
+                (() => {
+                    const deck = document.querySelector('#cockpit[data-role=te-deck]');
+                    return deck.offsetWidth === 580 && deck.offsetHeight === 528 &&
+                        deck.offsetWidth <= innerWidth + 1 && deck.offsetHeight <= innerHeight + 1 &&
+                        !deck.querySelector('[data-shutter]');
+                })()
+                """) as? Bool
+            XCTAssertEqual(fits, true, "the Deck fits the viewport and has no shutter")
+            let drag = try XCTUnwrap(page.verificationDragRegion).frame
+            if page.hasNativeDeck {
+                XCTAssertEqual(drag, layout.webFrame)
+            } else {
+                let brand = try await web.evaluateJavaScript("""
+                    (() => {
+                        const mark = document.querySelector('.te-brand');
+                        return [mark.offsetLeft, mark.offsetTop, mark.offsetWidth, mark.offsetHeight];
+                    })()
+                    """) as? [Double]
+                let box = try XCTUnwrap(brand)
+                guard box.count == 4 else { XCTFail("Missing Deck brand geometry"); return }
+                let rect = CGRect(x: box[0], y: 528 - box[1] - box[3], width: box[2], height: box[3])
+                XCTAssertFalse(rect.isEmpty)
+                XCTAssertTrue(drag.contains(layout.windowRect(page: rect)), "the drag area covers the brand")
             }
+            app.appearance = NSAppearance(named: .darkAqua)
+            try await assertFinish("black", page: page)
         }
     }
 
     /// D770 (macrevb-1767-1): the official beta package (release identity, entry open, beta channel, no owner-test
-    /// marker) is admitted by the production page factory and renders the TE deck from the pinned official page, not
-    /// the Rocket; the same release bundle on the stable channel renders the Rocket (its entry is closed, above).
+    /// marker) renders the TE Deck from the pinned official page. The stable channel keeps the entry closed.
     @MainActor func testD770BetaReleasePackageRendersTheTEDeckNotTheRocket() async throws {
         guard NSScreen.main != nil else { throw XCTSkip("Needs a display for the packaged cockpit") }
         let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
@@ -132,7 +169,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
         let app = NSApplication.shared, initialAppearance = app.appearance
         defer { app.appearance = initialAppearance }
         app.appearance = NSAppearance(named: .aqua)
-        for (channel, expected) in [("beta", "silver"), ("stable", "rocket")] {
+        for channel in ["beta", "stable"] {
             let bundle = try Self.betaReleaseShapedApp(at: root.appendingPathComponent(channel), helper: helper, official: official,
                                                        channel: channel, entryOpen: channel == "beta")
             XCTAssertTrue(CommunityConsentBundleIdentity.matches(bundle: bundle))
@@ -140,12 +177,17 @@ final class CommunityCockpitEntryTests:XCTestCase {
             let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("settings-\(channel)"))
             let owner = CockpitConsoleOwner(bundle: bundle, settingsStore: store)
             owner.adoptAppearance(await store.snapshot(), applied: nil)
-            let page = try owner.makePage(context: .init(sessionID: UUID(), storeEpoch: "d770-\(channel)", generation: 1),
-                                          executable: bundle.appendingPathComponent("Contents/Helpers/modelplan"))
+            let context = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "d770-\(channel)", generation: 1)
+            let executable = bundle.appendingPathComponent("Contents/Helpers/modelplan")
+            guard channel == "beta" else {
+                XCTAssertThrowsError(try owner.makePage(context: context, executable: executable))
+                continue
+            }
+            let page = try owner.makePage(context: context, executable: executable)
             page.open()
             defer { page.discard() }
-            try await assertFinish(expected, page: page)
-            if channel == "beta" { XCTAssertEqual(page.verificationLayout?.pageSize, CGSize(width: 580, height: 528)) }
+            try await assertFinish("silver", page: page)
+            XCTAssertEqual(page.verificationLayout?.pageSize, CGSize(width: 580, height: 528))
         }
     }
 
@@ -154,7 +196,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
         var actual: String?
         repeat {
             if let web = page.verificationWebView {
-                actual = (try? await web.evaluateJavaScript("document.querySelector('[data-role=te-deck]')?.dataset.finish || (document.querySelector('#cockpit.ck') ? 'rocket' : '')")) as? String
+                actual = (try? await web.evaluateJavaScript("document.querySelector('[data-role=te-deck]')?.dataset.finish || ''")) as? String
                 if actual == expected { break }
             }
             try await Task.sleep(for: .milliseconds(30))

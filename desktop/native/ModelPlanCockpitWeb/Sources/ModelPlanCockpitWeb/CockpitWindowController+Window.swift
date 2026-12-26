@@ -203,6 +203,11 @@ extension CockpitWindowController {
     } else { panel.makeKeyAndOrderFront(nil) }
   }
   private func build() {
+    // A TE request must never fall back to the retired renderer when the bundle lacks the Deck assets.
+    guard !appearance.skin.usesTE || bundle.edition == "official" else {
+      fail(.unsupportedPageContract)
+      return
+    }
     if openedAt == nil { openedAt = ProcessInfo.processInfo.systemUptime }
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
