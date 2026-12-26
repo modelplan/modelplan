@@ -104,7 +104,7 @@ import ModelPlanWire
 
         let view = app.composition.dock.dockView
         let snapshot = await settings.snapshot()
-        XCTAssertEqual(snapshot.preferences.skin, .graphite)
+        XCTAssertEqual(snapshot.preferences.skin, .teSystem)
         XCTAssertFalse(view.presentedReadingsForChecks.isEmpty)
         XCTAssertNil(view.presentedSkinForChecks)
         XCTAssertEqual(view.bounds.width, 56)
