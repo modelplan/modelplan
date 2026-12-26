@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// #3344: the Deck's subscription manager after a press of Retry that started no read, with two signed-out rows and a row
-// that reads below them. It is the app's own panel: the native frame, the page of the official web build, and the rows
+// #3344: the Deck's subscription manager after a press of Retry that started no read: two signed-out rows with their
+// answers and a row that reads below them; and six failed rows with the short form of each note of a held press. It is the app's own panel: the native frame, the page of the official web build, and the rows
 // that TEManagedSubscriptions makes of the real answers. Silver and black, English and Chinese, 2x.
 import AppKit
 import WebKit
@@ -22,10 +22,12 @@ import ModelPlanWire
         defer { app.appearance = appearance }
         for (finish, theme) in [("silver", "day"), ("black", "night")] {
             app.appearance = NSAppearance(named: theme == "night" ? .darkAqua : .aqua)
-            for (language, suffix) in [(SettingsLanguage.english, "en"), (.chinese, "zh")] {
+            for (held, language, suffix) in [false, true].flatMap({ held -> [(Bool, SettingsLanguage, String)] in
+                [(held, .english, "en"), (held, .chinese, "zh")]
+            }) {
                 let panel = try XCTUnwrap(TEAuxiliaryPanel(bundle: bundle, surface: surface))
                 defer { panel.close() }
-                var state = try await answeredRows(language)
+                var state = try await answeredRows(language, held: held)
                 state["version"] = 1; state["locale"] = language.rawValue; state["theme"] = theme
                 state["reduceMotion"] = true; state["appearance"] = "system"; state["motion"] = "system"; state["contrast"] = false
                 state["channel"] = "stable"; state["canUpdate"] = false; state["keySounds"] = false; state["haptics"] = true
@@ -33,13 +35,14 @@ import ModelPlanWire
                 XCTAssertTrue(panel.show(state: state))
                 let window = try XCTUnwrap(panel.window)
                 let web = try XCTUnwrap(page(in: try XCTUnwrap(window.contentView)))
-                let expected = language == .english
+                let answers = language == .english
                     ? ["Sign in from Terminal first", "Retries at 14:06", "Sign in from Terminal first", "No reply; try again"]
                     : ["先去终端登录", "14:06 自动重试", "先去终端登录", "没回应，请重试"]
+                let expected = held ? RetryNotice.Wait.allCases.map { RetryNotice.waiting($0).short.value(language) } : answers
                 try await wait(for: expected, in: web)
                 let drawn = try await snapshot(web)
                 try picture(of: window, web: web, page: drawn)
-                    .write(to: out.appendingPathComponent("subscriptions-manager-retry-\(suffix)-\(finish).png"))
+                    .write(to: out.appendingPathComponent("subscriptions-manager-retry-\(held ? "held-" : "")\(suffix)-\(finish).png"))
             }
         }
     }
@@ -68,18 +71,23 @@ import ModelPlanWire
         return try VerifiedCockpitBundle(root: built, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
     }
 
-    /// The panel's rows as the app sends them: Kiro waits for a time, Cursor's press got no reply, Codex reads.
-    private static func answeredRows(_ language: SettingsLanguage) async throws -> [String: Any] {
+    /// The panel's rows as the app sends them: Kiro waits for a time, Cursor's press got no reply, Codex reads. `held`:
+    /// six tools whose reads failed, each with one of the notes of a held press.
+    private static func answeredRows(_ language: SettingsLanguage, held: Bool) async throws -> [String: Any] {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("te-retry-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         func signedOut(_ tool: String, _ name: String) -> SettingsSubscription {
             SettingsSubscription(id: tool, name: .init(name, name), vendor: tool, source: .unavailable, causeCode: "not_signed_in", tool: tool)
         }
+        let failed = [("kiro", "Kiro"), ("cursor", "Cursor"), ("copilot", "GitHub Copilot"), ("codex", "Codex"), ("claude", "Claude"),
+                      ("antigravity", "Antigravity")]
         var context = SettingsPageContext()
-        context.subscriptions = [signedOut("kiro", "Kiro"), signedOut("cursor", "Cursor"),
-                                 SettingsSubscription(id: "codex", name: .init("Codex", "Codex"), vendor: "openai", source: .fresh,
-                                                      tool: "codex", readRoute: .runtimeRpc, observedAt: Date())]
+        context.subscriptions = held ? failed.map { item in
+            SettingsSubscription(id: item.0, name: .init(item.1, item.1), vendor: item.0, source: .unavailable, causeCode: "rpc_error", tool: item.0)
+        } : [signedOut("kiro", "Kiro"), signedOut("cursor", "Cursor"),
+             SettingsSubscription(id: "codex", name: .init("Codex", "Codex"), vendor: "openai", source: .fresh,
+                                  tool: "codex", readRoute: .runtimeRpc, observedAt: Date())]
         let editor = SettingsEditor(store: try SettingsStore(url: directory.appendingPathComponent("preferences.json")), context: context)
         try await editor.store.update { $0.language = language }
         await editor.reload()
@@ -88,6 +96,10 @@ import ModelPlanWire
         let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: fixture))
         let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: rows), ready: { true })
         entry.controller.onRetryTool = { _ in }
+        if held {
+            for (item, wait) in zip(failed, RetryNotice.Wait.allCases) { entry.controller.setRetryNotice(RetryNotice.waiting(wait), tool: item.0) }
+            return TEManagedSubscriptions(entry: entry, editor: editor, focus: nil).snapshot()
+        }
         let waiting = try WireRefreshScheduled(scope: "kiro.runtime_usage", at: .init("2026-12-25T14:05:07Z"), disabledReason: .cooldown)
         let answer = try XCTUnwrap(RetryNotice.reply([waiting], tool: "kiro", timeZone: try XCTUnwrap(TimeZone(identifier: "UTC"))))
         let pressed = try XCTUnwrap(answer.until).addingTimeInterval(-240)

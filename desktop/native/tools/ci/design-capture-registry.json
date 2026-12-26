@@ -9,7 +9,8 @@
         "2417-settings-alerts",
         "3151-te-settings-window",
         "3593-te-kiro-format",
-        "3621-te-remove-subscription"
+        "3621-te-remove-subscription",
+        "3344-te-retry-waiting"
       ]
     },
     {
@@ -475,6 +476,33 @@
         "widget-floating-black-display.png",
         "widget-floating-black-2x.png",
         "position-line.txt"
+      ],
+      "verifier": null
+    },
+    "3344-te-retry-waiting": {
+      "filter": "EngineLifecycleNormalEntryTests/testHostedDesignCapture3344RetryWaiting",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3344.swift"
+      ],
+      "swiftFlags": [],
+      "npmBuild": false,
+      "outputs": [
+        "settings-retry-unchecked-before-en-silver.png",
+        "settings-retry-unchecked-before-en-black.png",
+        "settings-retry-unchecked-before-zh-silver.png",
+        "settings-retry-unchecked-before-zh-black.png",
+        "settings-retry-unchecked-after-en-silver.png",
+        "settings-retry-unchecked-after-en-black.png",
+        "settings-retry-unchecked-after-zh-silver.png",
+        "settings-retry-unchecked-after-zh-black.png",
+        "settings-retry-restart-before-permissions-en-silver.png",
+        "settings-retry-restart-before-permissions-en-black.png",
+        "settings-retry-restart-before-permissions-zh-silver.png",
+        "settings-retry-restart-before-permissions-zh-black.png",
+        "settings-retry-restart-after-permissions-en-silver.png",
+        "settings-retry-restart-after-permissions-en-black.png",
+        "settings-retry-restart-after-permissions-zh-silver.png",
+        "settings-retry-restart-after-permissions-zh-black.png"
       ],
       "verifier": null
     },

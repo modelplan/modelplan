@@ -267,13 +267,15 @@ public struct SubscriptionRowModel: Equatable, Sendable {
                                               needsAttention: false, fix: nil, canAdd: false))
             }
         }
-        // #3344: a held press keeps its tool's row, so its note has a place. With no cause to name, the row claims no
-        // state either: "Reading…" would stand against a note that says the reader is not running.
+        // #3344: a held press keeps its tool's row, so its note has a place.
         for tool in held where !(added + pending + detected).contains(where: { $0.tool == tool }) {
-            var row = pendingRow(tool)
-            row.showsStatus = row.causeCode != nil
-            pending.append(row)
+            pending.append(pendingRow(tool))
             absent.removeAll { $0.tool == tool }
+        }
+        // With no cause to name, such a row claims no state either: "Reading…" would stand against a note that says the
+        // reader is not running or the readings could not be loaded.
+        for index in pending.indices where held.contains(pending[index].tool) && pending[index].causeCode == nil {
+            pending[index].showsStatus = false
         }
         return SubscriptionRowModel(added: added + pending, detected: detected, notInstalled: absent)
     }
