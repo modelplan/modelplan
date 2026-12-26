@@ -159,8 +159,9 @@ type Event struct {
 	Stale   bool              `json:"stale,omitempty"`
 	Text    map[string]string `json:"text,omitempty"` // rendered by the CLI for plugins: zh, en
 
-	windowReset *time.Time // AnnouncedSurplus: the window's own reset when advised
-	noted       *time.Time // SwitchBack: when it was first derived
+	subscriptionRef string     // verified subscription for announced advice
+	windowReset     *time.Time // AnnouncedSurplus: the window's own reset when advised
+	noted           *time.Time // SwitchBack: when it was first derived
 }
 
 // Input bundles everything Derive reads. Digest and State may be nil.
@@ -746,8 +747,8 @@ func announcedEvents(a *quota.Account, d *digest.Digest, local map[string]rows.R
 	t := bestAt.UTC()
 	e := Event{Type: AnnouncedSurplus, Key: announcedKey(a, w, best.ID), Severity: "info",
 		Source: a.Source, Plan: a.Plan, Window: w.Kind, At: &t, InMinutes: minutesUntil(t, now), RemainingPercent: w.RemainingPercent, Stale: a.Stale,
-		Public:      &Public{ID: best.ID, Provider: best.Provider, EventType: best.EventType, Status: best.Status, URL: best.URL, When: best.Schedule.Label},
-		windowReset: w.ResetsAt}
+		Public:          &Public{ID: best.ID, Provider: best.Provider, EventType: best.EventType, Status: best.Status, URL: best.URL, When: best.Schedule.Label},
+		subscriptionRef: verifiedSubscriptionRef(a), windowReset: w.ResetsAt}
 	if h := a.Harness; h != nil {
 		e.Model, e.Effort = h.Model, h.Effort
 	}
@@ -769,8 +770,15 @@ func longerWindow(a *quota.Account) *quota.Window {
 	return w
 }
 
+func verifiedSubscriptionRef(a *quota.Account) string {
+	if a.Subscription != nil && a.Subscription.Status == "verified" {
+		return a.Subscription.Ref
+	}
+	return ""
+}
+
 func announcedKey(a *quota.Account, w *quota.Window, id string) string {
-	return strings.Join([]string{AnnouncedSurplus, a.Source, a.Plan, w.Kind, id}, "|")
+	return strings.Join([]string{AnnouncedSurplus, a.Source, a.Plan, w.Kind, verifiedSubscriptionRef(a), id}, "|")
 }
 
 // providerSource: whose public resets matter to which local account.

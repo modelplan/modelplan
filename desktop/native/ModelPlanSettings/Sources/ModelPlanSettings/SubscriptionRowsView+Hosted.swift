@@ -62,6 +62,8 @@ extension SubscriptionRowsView {
     private func hostedBelow(_ row: SubscriptionRow, look: any SettingsHostedLook, fix: ConnectionButton?, first: NSView?) -> [NSView] {
         var views: [NSView] = first.map { [$0] } ?? []
         let capability = row.position == nil ? nil : row.capability
+        let entry = configuration.keyEntry(row)
+        let offered = keyFieldStandsIn(for: row, entry: entry) ? nil : fix
         if let lineText = capability != nil ? capability?.line : row.status {
             let status = SettingsHostedLabel(wrappingLabelWithString: text(lineText))
             look.dress(status, capability?.hasProblem == true ? .name : .note)
@@ -70,10 +72,10 @@ extension SubscriptionRowsView {
             status.setAccessibilityIdentifier("subscriptions.status." + row.id)
             var links: [NSButton] = []
             // #3001: the paused cause's own button comes first, then "Try again" and "Switch off".
-            if row.isNeverRead, let caused = row.withCauseFix, let own = fixButton(caused, prefix: "subscriptions.", id: "causeFix.") {
+            if row.isNeverRead, let caused = row.withCauseFix, !keyFieldStandsIn(for: caused, entry: entry), let own = fixButton(caused, prefix: "subscriptions.", id: "causeFix.") {
                 styleAsLink(own); links.append(own)
             }
-            if let fix { styleAsLink(fix); links.append(fix) }
+            if let offered { styleAsLink(offered); links.append(offered) }
             if row.isNeverRead {
                 let off = button(.init("Switch off", "关掉"), id: "subscriptions.switchOff." + row.id,
                                  enabled: configuration.canMutate && configuration.mayRead(row.tool)) {
@@ -81,7 +83,7 @@ extension SubscriptionRowsView {
                 }
                 styleAsLink(off); links.append(off)
             }
-            if fix != nil, row.fix?.alternateKey == true || row.causeFix?.alternateKey == true {
+            if offered != nil, row.fix?.alternateKey == true || row.causeFix?.alternateKey == true {
                 let key = button(RowFixEntry.alternateKeyAction, id: "subscriptions.fix.key." + row.id, enabled: configuration.canMutate) {
                     [handlers = configuration.handlers] in handlers.addKey(row)
                 }
@@ -100,7 +102,7 @@ extension SubscriptionRowsView {
         if let capability, capability.hasProblem, configuration.expandedDetails.contains(row.id) {
             views.append(detailsBlock(row, capability: capability, prefix: "subscriptions."))
         }
-        if let entry = configuration.keyEntry(row) { views.append(entry) }
+        if let entry { views.append(entry) }
         if let notice = configuration.notices[row.id] {
             let field = SettingsHostedLabel(wrappingLabelWithString: text(notice))
             look.dress(field, .note); field.textColor = UIToken.warn

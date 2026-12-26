@@ -204,7 +204,7 @@ import XCTest
 }
 
 /// The least a hosting window supplies: the rows' actions do not depend on how it draws.
-@MainActor private final class PlainHostedLook: SettingsHostedLook {
+@MainActor final class PlainHostedLook: SettingsHostedLook {
     func font(_ role: SettingsHostedText) -> NSFont { .systemFont(ofSize: 13) }
     func color(_ role: SettingsHostedText) -> NSColor { .labelColor }
     func keySize(_ title: String, narrow: Bool) -> NSSize { NSSize(width: narrow ? 26 : 80, height: 26) }

@@ -1345,6 +1345,15 @@ var knowledgeEntrySchema = z9.object({
   formalPlanId: id2.nullable(),
   mappingStatus: z9.enum(["unmapped", "linked"])
 }).strict();
+var workloadKinds = [
+  "standard",
+  "lowCache",
+  "anthropic",
+  "gemini",
+  "geminiHelium",
+  "measured",
+  "unknown"
+];
 var knowledgeObservationSchema = z9.object({
   id: id2,
   entryId: id2,
@@ -1372,13 +1381,7 @@ var knowledgeObservationSchema = z9.object({
     diagnostics: z9.array(text5)
   }).strict(),
   workload: z9.object({
-    kind: z9.enum([
-      "standard",
-      "lowCache",
-      "anthropic",
-      "measured",
-      "unknown"
-    ]),
+    kind: z9.string().transform((kind) => workloadKinds.find((known) => known === kind) ?? "unknown"),
     cache: number3.max(1).nullable(),
     input: number3.max(1).nullable(),
     output: number3.max(1).nullable(),
@@ -2345,6 +2348,7 @@ function validateComponent(kind, value, manifest) {
     throw new Error("publication_invalid_calendar");
   if (kind === "methods" && (!isRecord(d.legacyPublication) || d.legacyPublication.publicationVersion !== manifest.comparisonVersion))
     throw new Error("publication_comparison_version_mismatch");
+  if (kind === "plans") return { ...value, data: validation.data };
 }
 
 // shared/public-record-codec.ts

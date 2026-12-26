@@ -13,6 +13,7 @@ const states = [
   'compare-ring-focus', 'ring-selected', '3d', 'capped', 'compare-close',
   'long-name', 'unlisted', 'unlisted-more', 'provisional', 'recommended', 'empty-range', 'unscored-range', 'no-chart',
   'mixed-history',
+  'outside-tier-entry', 'outside-tier-preview', 'outside-tier-3d', 'below-low-tier-preview',
 ];
 
 test('Models capture registration covers each state exactly once for both finishes and locales', () => {

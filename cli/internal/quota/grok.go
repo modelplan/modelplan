@@ -64,6 +64,10 @@ type grokAuth struct {
 	Team          string `json:"team_id"`
 }
 
+func (auth grokAuth) identity() string {
+	return auth.User + "\x00" + auth.PrincipalType + "\x00" + auth.Principal + "\x00" + auth.Team
+}
+
 // Pointer fields preserve omitted versus explicitly empty provider values.
 // Provider tables merge only over a base of the same type, as in the pinned
 // first-party GrokComConfigSection; an OIDC table cannot inherit OAuth2 defaults.
@@ -263,7 +267,7 @@ func collectGrok(ctx context.Context, c *http.Client, r readerContext) readerOut
 	}
 	auth, found := store[scope]
 	credentialKey := readerHash(r.Paths.Cache, "grok:credential", auth.Key)
-	identity := auth.User + "\x00" + auth.PrincipalType + "\x00" + auth.Principal + "\x00" + auth.Team
+	identity := auth.identity()
 	accountKey := readerHash(r.Paths.Cache, "grok:account", identity)
 	changed = (meta.CredentialKey != "" && (credentialKey == "" || meta.CredentialKey != credentialKey)) || (meta.AccountKey != "" && (accountKey == "" || meta.AccountKey != accountKey))
 	if !found || (auth.Mode != "oidc" && auth.Mode != "external") || strings.TrimRight(auth.Issuer, "/") != "https://auth.x.ai" || !grokID.MatchString(auth.User) || auth.Key == "" || len(auth.Key) > 16<<10 || strings.ContainsAny(auth.Key, " \t\r\n") {

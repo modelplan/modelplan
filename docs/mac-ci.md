@@ -936,7 +936,7 @@ pull request changes. A red one fails the job, and so blocks the merge. A hosted
   declare no type and pick nothing; the main train still runs every class.
 - **Build inputs.** Before the build the job makes both cockpit editions and their admission pins, with the commands of
   `cockpit-spi-tests`, and the two CLIs that some tests start (the public one, and the one with the reader fixtures for
-  `D726ReaderRouteJourneys`). On a hosted Mac the editions took 20 s, Go with the public CLI 45 s (train 51830642057), so there is no
+  `D726ReaderRouteJourneys`, which also draws the Deck of the official edition). On a hosted Mac the editions took 20 s, Go with the public CLI 45 s (train 51830642057), so there is no
   separate Linux job.
 - **Skips.** A skipped test is not a passed one, here and in the headless leg of this job: it is red and named with the reason it printed, unless
   `desktop/native/tools/ci/gui-left-out.json` names it. That list holds what the machine lacks and tests that are opt-in or deferred, never

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/digest"
+	"github.com/modelplan/modelplan/cli/internal/netproxy"
 	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/store"
 )
@@ -140,6 +141,8 @@ type Fallback struct {
 	HTTP      *http.Client
 	UserAgent string
 	Now       func() time.Time
+	// ObserveNetwork supplies the engine's observer for background requests.
+	ObserveNetwork func(context.Context) context.Context
 	// OnChange is called after a fetch changed the cached records.
 	OnChange func()
 
@@ -232,6 +235,9 @@ func (f *Fallback) NextDue() (at time.Time, ok bool) {
 
 func (f *Fallback) fetch(feed Feed, s *feedState) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	if f.ObserveNetwork != nil {
+		ctx = f.ObserveNetwork(ctx)
+	}
 	defer cancel()
 	f.mu.Lock()
 	etag := ""
@@ -296,6 +302,7 @@ func (f *Fallback) get(ctx context.Context, feed Feed, etag string) result {
 	if err != nil {
 		return result{err: err}
 	}
+	netproxy.ObserveResponse(ctx, resp)
 	defer resp.Body.Close()
 	switch resp.StatusCode {
 	case http.StatusOK:
