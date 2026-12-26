@@ -1202,19 +1202,19 @@ function macPinPending(pr, files, items) {
 // The part of the gate that reads the PR body, labels and pin approvals against the changed files. evaluatePr and scripts/check-pr-body.mjs both call
 // it, so the local check and modelplan-gates cannot disagree. Returns {fail, fails, pending, advisory}: fail (the first of the port
 // gate, then D493) is what the gate stops on; fails lists every independent failure so the local checker can print them all; and
-// pending (unverified citations or Mac pin approval) is what the gate acts on; advisory lists what it only reports in "info:" (Reference outside the
+// pending (unverified citations, Mac pin approval or an unreadable decision follow-up) is what the gate acts on; advisory lists what it only reports in "info:" (Reference outside the
 // port gate, a Scenarios line it cannot read). files: the PR files with their patch; dataSync as evaluatePr.
-export function bodyVerdict(pr, files, { portRefs = null, dataSync = false, items = [] } = {}) {
+export function bodyVerdict(pr, files, { portRefs = null, dataSync = false, items = [], decisionEvidence } = {}) {
   const paths = prPaths(files);
   const port = portProblem(pr, paths, portRefs);
-  const decision = dataSync ? null : decisionTestProblem(pr, files);
+  const decision = dataSync ? null : decisionTestProblem(pr, files, decisionEvidence);
   const advisory = [];
   const refNote = referenceProblem(pr, paths, false);
   if (refNote) advisory.push(refNote);
   const scen = parseScenarios(pr.body ?? "");
   if (scen.malformed) advisory.push(scen.malformed);
-  const fails = [port?.fail, decision].filter(Boolean);
-  return { fail: fails[0] ?? null, fails, pending: macPinPending(pr, files, items) ?? port?.pending ?? null, advisory };
+  const fails = [port?.fail, decision?.fail].filter(Boolean);
+  return { fail: fails[0] ?? null, fails, pending: macPinPending(pr, files, items) ?? port?.pending ?? decision?.pending ?? null, advisory };
 }
 
 // ---- Trains ----
@@ -1482,7 +1482,7 @@ export function prPolicyRuns(runs, paths, { dataSync = false, base = "main", str
     || (strictVisual && run.path === VISUAL_WORKFLOW) || !Object.hasOwn(resultNames, run.path));
 }
 
-export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex, admission = null, designMode = "shadow", filesComplete = true, claudeWait = null, reviews = [], macBuild = null }) {
+export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex, admission = null, designMode = "shadow", filesComplete = true, claudeWait = null, reviews = [], macBuild = null, decisionEvidence }) {
   const head = pr.head.sha;
   const connectorScope = connectorReviewScope(localScope, files);
   const highRisk = !connectorScope && codexAutoReview && highRiskLabel(pr.labels);
@@ -1576,7 +1576,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (evidence.state !== SUCCESS) notes.push(evidence.why);
   const gap = trainScenarioGap(pr, members);
   if (gap) notes.push(gap);
-  const body = bodyVerdict(pr, files, { portRefs, dataSync, items });
+  const body = bodyVerdict(pr, files, { portRefs, dataSync, items, decisionEvidence });
   for (const a of body.advisory) if (!notes.includes(a)) notes.push(a);   // the shared advisory output; the unreadable-Scenarios text may already be there
   const extra = { designMode, designDecision, picture: pictureChanged(visual, head), tier, review: route.cls, design: design.touching ? design.surfaces : [], carried, ...(auto ? { autoCarried: auto.from } : {}), glmFallback: fb.used, notes };
   const say = (why) => [why, ...(auto ? [auto.why] : []), ...(notes.length ? [`info: ${notes.join("; ")}`] : [])].join("; ");

@@ -1147,6 +1147,7 @@ async function gateReplay(check, { extraGroup = false, firstPaths = [], secondPa
       : state.checks && query.includes("query PendingChecks") ? checksReply(JSON.parse(query))
       : query.includes("query Releases") ? { data: { repository: { pullRequest: { releases: releases() } } } }
         : await reply(path, url.searchParams, req);
+    if (typeof data?.raw === "string") { res.writeHead(data.status, { "content-type": "application/json" }); res.end(data.raw); return; }
     if (path.endsWith("/status") && Array.isArray(data?.statuses)) {
       data = { ...data, statuses: data.statuses.map(({ creator, ...status }) => status) };
     }
@@ -2281,6 +2282,34 @@ test("2311: an unreadable PR head cannot cache a green result that bypasses D493
     assert.match(statuses.get(first).description, /D493.*D337/);
   });
 });
+
+for (const [name, answer] of [["HTTP 503", { status: 503, raw: "{}" }], ["invalid JSON", { status: 200, raw: "{" }]]) {
+  test(`#3355 the merge group does not read a left: issue again: ${name} is pending on the pull request, never red in a group`, async () => {
+    await gateReplay(async ({ replay, posts, statuses, requests, pulls, refs, group, first, setRefs, intercept }) => {
+      setRefs([refs[0]]);
+      pulls.splice(1);
+      pulls[0].body = "Scenarios: none\nSupersedes: D337 by D444 (part: old page), left: #71";
+      let response = { number: 71, state: "open", milestone: { number: 4 } };
+      intercept((path) => {
+        if (path === "/issues/71") return response;
+        if (path.startsWith("/compare/")) return { files: [
+          patchFile("scripts/tests/a.test.mjs", '@@ -1 +0,0 @@\n-test("D337 approved decision", () => {});'),
+        ] };
+      });
+      const admitted = await replay(undefined, "workflow_dispatch", { pr: "7" });
+      assert.equal(posts.get(first), R.SUCCESS, admitted.out);
+      response = answer;
+      const queued = await replay(undefined, "workflow_dispatch", { group_sha: group });
+      assert.equal(queued.code, 0, queued.out);
+      assert.equal(posts.get(group), R.SUCCESS, `${statuses.get(group)?.description}\n${queued.out}`);
+      assert.ok(!requests.includes("/issues/71"), queued.out);
+      const again = await replay(undefined, "workflow_dispatch", { pr: "7" });
+      assert.equal(again.code, 0, again.out);
+      assert.equal(statuses.get(first).state, R.PENDING, again.out);
+      assert.match(statuses.get(first).description, /D493.*#71 unreadable/);
+    });
+  });
+}
 
 // The replay repository's history never added decision-tests.mjs, so nothing in it can date the rule.
 test("#3389: D337 stays protected when GitHub leaves out a test file's patch, whatever main's history holds", async () => {
@@ -5161,13 +5190,13 @@ test("#3355 Supersedes by #<issue>: a missing comment address fails", () => {
 test("#3355 the old form is unchanged, and the message names every form", () => {
   assert.notEqual(dt([removed337], "Supersedes: D337 by D444").state, R.FAILURE, "no issue is asked for");
   assert.equal(dt([removed337], "Closes #3292\nSupersedes: D337 by D337").state, R.FAILURE);
-  assert.match(dt([removed337], "Closes #3292").why, /; add Supersedes: D337 by D<m>\|#<issue>/);
+  assert.match(dt([removed337], "Closes #3292").why, /; add Supersedes: D337 by D<m>\|#<issue> \[part: left\]/);
 });
 
 test("#3355 the hint is whole within the 140 characters of a status, however long the test's words are", () => {
   const long = patchFile("desktop/tests/cockpit/browser/b6-overview-alert-cap.spec.mjs",
     "@@ -1,2 +0,0 @@\n" + ["first", "second"].map((n) => `-test("D536: the totals row and the chart baseline do not move, ${n}", () => {`).join("\n"));
-  for (const [body, hint] of [["x", "add Supersedes: D536 by D<m>|#<issue>"], ["Supersedes: D536 by #3292", "#3292 needs Closes/Part of or comment address"]]) {
+  for (const [body, hint] of [["x", "add Supersedes: D536 by D<m>|#<issue> [part: left]"], ["Supersedes: D536 by #3292", "#3292 needs Closes/Part of or comment address"]]) {
     const { why } = dt([long], body);
     assert.ok(why.includes(hint) && why.indexOf(hint) + hint.length <= 139, why);
     assert.match(why, /D536 test removed\/retitled: D536: .*… in b6-overview-alert-cap\.spec\.mjs \+1; /);

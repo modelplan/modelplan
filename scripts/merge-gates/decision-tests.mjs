@@ -18,12 +18,14 @@
 // #3355: a decision recorded in an issue has no number; `Supersedes:` names it `#<issue>`. That issue must be one the PR
 //   closes or is part of (any of them when it names several), or one whose comment address
 //   (https://github.com/<repo>/issues/<issue>#issuecomment-<id>) is in the body.
+// Partial supersession also names what ends and, after `left:`, the open issue in a milestone that brings the rest.
 // NOT detected: changed assertions or bodies under an unchanged title; a test file with no patch (binary, too large, or
 //   renamed without edits); a title that builds the ID at run time; tests in files this module does not treat as test files;
 //   a test whose title was split over several lines. Rule 2 with no patch cannot be proven and fails closed.
 // A decision number is matched whole: D49 never matches D493.
 // In modelplan-gates "too large" does not hide a test: evaluate.mjs reads a patch that GitHub left out from the commits (#3389).
 
+import { RateLimitError } from "./budget.mjs";
 import { ownIssues, visible } from "../approved-target.mjs";
 
 export const DECISION_TESTS_RULE = "D493";
@@ -125,12 +127,52 @@ export function decisionIssue(body, repo = REPO) {
   return (n) => own.has(n) || new RegExp(`https://github\\.com/${at}/issues/${n}#issuecomment-\\d+`).test(shown);
 }
 
-const SUPERSEDES = /^\s*\**Supersedes:?\**:?\s*(D\d+)\s+by\s+(D\d+|#\d+)\s*$/i;
+const SUPERSEDES = /^\s*\**Supersedes:?\**:?\s*(D\d+)\s+by\s+(D\d+|#\d+)(?:\s+\(part:\s*([^)]+)\),\s*left:\s*#([1-9]\d*))?\s*$/i;
 const supersedesLines = (body) => String(body ?? "").split("\n").map((l) => SUPERSEDES.exec(l.replace(/\r$/, ""))).filter(Boolean)
-  .map((m) => ({ old: m[1].toUpperCase(), by: m[2].toUpperCase() }));
-export function parseSupersedes(body, repo = REPO) {
+  .map((m) => ({ old: m[1].toUpperCase(), by: m[2].toUpperCase(), part: m[3], left: m[4] }));
+
+const partialLines = (body) => supersedesLines(visible(body)).filter((line) => line.part?.trim());
+
+// The merge group does not read a `left:` issue again (admitted): the pull request was admitted with it (#3355).
+export async function readDecisionEvidence(body, files, { get, admitted = false }) {
+  const issues = new Map(), unreadable = new Set();
+  const partial = partialLines(body);
+  if (admitted || !partial.length) return { issues, unreadable, admitted };
+  const removed = new Set(testLineChanges(files).removed.map(({ id }) => id));
+  for (const { old, left } of partial) {
+    if (!removed.has(old)) continue;
+    const number = Number(left);
+    if (!issues.has(number) && !unreadable.has(number) && Number.isSafeInteger(number)) {
+      // A confirmed closed issue or missing milestone is a failure. An unreadable response needs a fresh read.
+      let issue;
+      try { issue = await get?.("/issues/" + left); }
+      catch (e) { if (e instanceof RateLimitError) throw e; }
+      const readable = Number.isSafeInteger(issue?.number) && ["open", "closed"].includes(issue.state)
+        && (issue.state === "closed" || issue.milestone === null || Number.isSafeInteger(issue.milestone?.number));
+      if (readable) issues.set(number, issue);
+      else unreadable.add(number);
+    }
+  }
+  return { issues, unreadable, admitted };
+}
+
+function provesPart({ left }, evidence) {
+  if (evidence?.admitted) return true;
+  const issue = evidence?.issues.get(Number(left));
+  return issue?.number === Number(left) && !issue.pull_request && issue.state === "open" && !!issue.milestone?.number;
+}
+
+export function parseSupersedes(body, repo = REPO, evidence, pending = new Map()) {
   const holds = decisionIssue(body, repo);
-  return new Set(supersedesLines(body).filter(({ old, by }) => (by[0] === "#" ? holds(Number(by.slice(1))) : old !== by)).map(({ old }) => old));
+  const valid = ({ old, by }) => by[0] === "#" ? holds(Number(by.slice(1))) : old !== by;
+  const full = supersedesLines(body).filter((line) => !line.part && valid(line));
+  const partial = partialLines(body).filter((line) => {
+    if (!valid(line)) return false;
+    const number = Number(line.left);
+    if (evidence?.unreadable?.has(number)) pending.set(line.old, number);
+    return provesPart(line, evidence);
+  });
+  return new Set([...full, ...partial].map(({ old }) => old));
 }
 
 const DECISIONS_LINE = /^\s*\**Decisions(?::\**|\**:)\s*(.*)$/i;
@@ -147,23 +189,30 @@ export function parseDecisions(body) {
 
 const short = (s, max) => (s.length > max ? s.slice(0, max - 1) + "…" : s);
 
-// null, or why the PR falls short (offending test and decision first, so the 140-character description keeps them).
-export function decisionTestProblem(pr, files) {
+// A definite failure takes precedence over an unreadable follow-up for a different decision.
+export function decisionTestProblem(pr, files, evidence) {
   const { removed, added } = testLineChanges(files);
-  const superseded = parseSupersedes(pr.body, pr.base?.repo?.full_name ?? REPO);
-  const gone = removed.filter((r) => !superseded.has(r.id));
+  const pending = new Map();
+  const superseded = parseSupersedes(pr.body, pr.base?.repo?.full_name ?? REPO, evidence, pending);
+  const gone = removed.filter((r) => !superseded.has(r.id) && !pending.has(r.id));
   if (gone.length) {
     const r = gone[0];
-    const unbacked = supersedesLines(pr.body).find((l) => l.old === r.id && l.by[0] === "#");
-    const hint = unbacked ? `${unbacked.by} needs Closes/Part of or comment address` : `add Supersedes: ${r.id} by D<m>|#<issue>`;
+    const holds = decisionIssue(pr.body, pr.base?.repo?.full_name ?? REPO);
+    const unbacked = supersedesLines(pr.body).find((l) => l.old === r.id && l.by[0] === "#" && !holds(Number(l.by.slice(1))));
+    const hint = unbacked ? `${unbacked.by} needs Closes/Part of or comment address` : `add Supersedes: ${r.id} by D<m>|#<issue> [part: left]`;
     const head = `${DECISION_TESTS_RULE}: ${r.id} test removed/retitled: `;
-    const tail = ` in ${r.path.split("/").pop()}${gone.length > 1 ? ` +${gone.length - 1}` : ""}; ${hint}`;
+    const count = gone.length > 1 ? ` +${gone.length - 1}` : "";
+    const room = 139 - head.length - " in ; ".length - count.length - hint.length;
+    const file = short(r.path.split("/").pop(), Math.max(1, room - 16));
+    const tail = ` in ${file}${count}; ${hint}`;
     // A status is cut at 140 characters (139 and an ellipsis): the test's words give way, so that the hint stays whole.
-    return head + short(r.line, Math.max(16, Math.min(48, 139 - head.length - tail.length))) + tail;
+    return { fail: head + short(r.line, Math.max(16, Math.min(48, room - file.length))) + tail };
   }
   const { claimed } = parseDecisions(pr.body);
   const have = new Set(added.map((a) => a.id));
   const lacking = claimed.filter((id) => !have.has(id));
-  if (lacking.length) return `${DECISION_TESTS_RULE}: Decisions claims ${lacking.join(", ")} but no added test title names it (or mark (no-build))`;
+  if (lacking.length) return { fail: `${DECISION_TESTS_RULE}: Decisions claims ${lacking.join(", ")} but no added test title names it (or mark (no-build))` };
+  const waiting = removed.find(({ id }) => !superseded.has(id) && pending.has(id));
+  if (waiting) return { pending: `${DECISION_TESTS_RULE}: ${waiting.id} left: #${pending.get(waiting.id)} unreadable; retry issue check` };
   return null;
 }

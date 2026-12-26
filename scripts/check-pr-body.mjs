@@ -13,13 +13,13 @@ import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { bodyVerdict, feed, portCitations, portTouch, prPaths } from "./merge-gates/rules.mjs";
 import { touchesWorkflows } from "./merge-gates/hosted.mjs";
-import { isTestFile } from "./merge-gates/decision-tests.mjs";
+import { isTestFile, readDecisionEvidence } from "./merge-gates/decision-tests.mjs";
 import { resolveCitations } from "./merge-gates/port-refs.mjs";
 
 const REF_FORM = "Reference: <app>@<commit-or-tag> <path>[, <path>][; <app>@<ref> <path>]   e.g. Reference: CodexBar@0827f30 Sources/CodexBar/Providers/Codex/CodexUsage.swift";
 const PORTED_FORM = "Ported from:\n- <app>@<sha> <their path>:<function> -> <our path>:<function>   e.g. - CodexBar@0827f30 Sources/CodexBar/Providers/Codex/CodexUsage.swift:fetch -> cli/internal/quota/codex.go:fetch";
 
-const ISSUE_FORM = "'Supersedes: D<n> by #<issue>' is the whole line. '#<issue>' counts when it is the issue this PR closes or is part of, or when the body also gives, on another line, the address of the comment that holds the decision: https://github.com/<owner>/<repo>/issues/<issue>#issuecomment-<id>";
+const ISSUE_FORM = "'#<issue>' counts when it is the issue this PR closes or is part of, or when the body also gives, on another line, the address of the comment that holds the decision: https://github.com/<owner>/<repo>/issues/<issue>#issuecomment-<id>";
 
 // [pattern on the gate's message, exact fix]. First match wins; the gate's message stays the headline.
 export const FIXES = [
@@ -41,7 +41,8 @@ export const FIXES = [
   [/mac-pin-allowed/, "Ask the coordinator to admit each new ref to the Mac runner group, post a comment starting with MAC-PIN-ALLOWED: <full workflow SHA> for each new ref, and apply the mac-pin-allowed label."],
   [/reference citations not verified/, "The gate could not resolve the citations (GitHub unreachable?). Re-run with --online and a GITHUB_TOKEN."],
   [/Scenarios line must be/, "Write 'Scenarios: none' or spec scenario IDs such as 'Scenarios: G3-12, S1-04' (letters, a dash, two or three digits); a free-text note goes in brackets after an ID."],
-  [/D493: .* test removed\/retitled/, `Add 'Supersedes: D<n> by D<m>' (a numbered decision) or 'Supersedes: D<n> by #<issue>' (the issue that holds the new decision) to the body for the removed decision test, or put the test title back. ${ISSUE_FORM}`],
+  [/D493: .* left: .* unreadable/, "Retry online when GitHub can return the issue and its milestone."],
+  [/D493: .* test removed\/retitled/, `Add 'Supersedes: D<n> by D<m>' (a numbered decision) or 'Supersedes: D<n> by #<issue>' (the issue that holds the new decision) to the body for the removed decision test, or put the test title back. ${ISSUE_FORM} For a partial change append ' (part: <what ends>), left: #<issue>' to either form. The issue after left must be open and in a milestone.`],
   [/D493: Decisions claims/, "Add a test whose title names the decision (D<n> as a delimited token), or mark it 'D<n> (no-build)' on the Decisions: line."],
 ];
 export const fixFor = (problem) => FIXES.find(([re]) => re.test(problem))?.[1] ?? "See docs/readers/integration-standard.md section 3 and .github/PULL_REQUEST_TEMPLATE.md.";
@@ -65,8 +66,8 @@ export function changedFiles(base, git = (args) => execFileSync("git", args, { e
 
 // {errors, pending, advisory: [{problem, fix}], paths}. portRefs: citation key -> ok|missing|error, as resolveCitations returns;
 // null leaves every citation unverified (pending), as in the gate.
-export function checkBody(body, files, { labels = [], portRefs = null, dataSync = false, items = [] } = {}) {
-  const v = bodyVerdict({ body, labels }, files, { portRefs, dataSync, items });
+export function checkBody(body, files, { labels = [], portRefs = null, dataSync = false, items = [], decisionEvidence } = {}) {
+  const v = bodyVerdict({ body, labels }, files, { portRefs, dataSync, items, decisionEvidence });
   const item = (problem) => ({ problem, fix: fixFor(problem) });
   return { errors: v.fails.map(item), pending: v.pending ? [item(v.pending)] : [], advisory: v.advisory.map(item), paths: prPaths(files) };
 }
@@ -101,16 +102,17 @@ async function main(argv) {
   const body = readFileSync(bodyFile, "utf8");
   const files = changedFiles(base);
   let portRefs = null;
-  if (!argv.includes("--offline") && portTouch(prPaths(files))) {
-    const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
-    const get = async (url) => {
-      const r = await fetch(url, { headers: { accept: "application/vnd.github+json", "user-agent": "modelplan-check-pr-body", ...(token && new URL(url).origin === "https://api.github.com" ? { authorization: `Bearer ${token}` } : {}) } });
-      if (!r.ok) throw new Error(`GET ${url}: HTTP ${r.status}`);
-      return r.json();
-    };
-    portRefs = await resolveCitations(portCitations(body), get, process.env.MODELPLAN_CHECK_API ? { api: process.env.MODELPLAN_CHECK_API } : {});
-  }
-  const options = { labels, portRefs };
+  const api = process.env.MODELPLAN_CHECK_API ?? "https://api.github.com/repos/modelplan/modelplan";
+  const online = !argv.includes("--offline");
+  const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
+  const get = async (url) => {
+    const r = await fetch(url, { headers: { accept: "application/vnd.github+json", "user-agent": "modelplan-check-pr-body", ...(token && new URL(url).origin === "https://api.github.com" ? { authorization: `Bearer ${token}` } : {}) } });
+    if (!r.ok) throw new Error(`GET ${url}: HTTP ${r.status}`);
+    return r.json();
+  };
+  if (online && portTouch(prPaths(files))) portRefs = await resolveCitations(portCitations(body), get, process.env.MODELPLAN_CHECK_API ? { api: process.env.MODELPLAN_CHECK_API } : {});
+  const decisionEvidence = await readDecisionEvidence(body, files, { get: online ? (path) => get(api + path) : null });
+  const options = { labels, portRefs, decisionEvidence };
   let r = checkBody(body, files, options);
   if (!argv.includes("--offline") && labels.includes("mac-pin-allowed") && r.pending.some(({ problem }) => /mac-pin-allowed/.test(problem))) {
     r = checkBody(body, files, { ...options, items: pinApprovalItems() });
