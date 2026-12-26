@@ -56,6 +56,15 @@ import XCTest
         let hidden = try entry("cursor.runtime_usage", .withheld)
         XCTAssertEqual(every([hidden, try entry("kiro.runtime_usage", .readOnly)])?.text.english, "Not read: reading is not allowed right now")
         XCTAssertEqual(every([hidden])?.text.english, "Not read: this subscription is hidden")
+
+        // Beside a problem of one tool the time is that of the others and says so. An old reading keeps its own.
+        let both = try XCTUnwrap(every([codex, kiro]))
+        XCTAssertEqual(both.besideProblem(of: ["claude"], timeZone: utc), .init("others: next read 14:06", "其他订阅 14:06 读取"))
+        XCTAssertEqual(both.besideProblem(of: ["kiro"], timeZone: utc), .init("others: next read 14:20", "其他订阅 14:20 读取"))
+        XCTAssertNil(both.besideProblem(of: ["kiro", "codex"], timeZone: utc))
+        XCTAssertEqual(both.next(of: "codex", timeZone: utc), .init("Retries at 14:20", "14:20 自动重试"))
+        XCTAssertNil(both.next(of: "claude", timeZone: utc))
+        XCTAssertEqual(RetryNotice.unanswered.besideProblem(of: ["claude"]), RetryNotice.unanswered.short, "no time to mistake")
     }
 
     private func makeController() -> ScopeConsentController {

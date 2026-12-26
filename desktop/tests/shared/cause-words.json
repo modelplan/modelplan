@@ -1654,16 +1654,16 @@
    "code": "http_401",
    "class": "user_must_act",
    "text": {
-    "en": "Sign-in expired",
-    "zh": "登录过期"
+    "en": "GLM key rejected",
+    "zh": "GLM 密钥被拒绝"
    },
    "nextStep": {
     "en": "Check the GLM API key in Settings",
     "zh": "请在设置中检查 GLM API 密钥"
    },
    "paused": {
-    "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
-    "zh": "从未读取成功，已暂停自动读取。上次尝试：登录过期。"
+    "en": "Never read successfully; automatic reading is paused. Last try: GLM key rejected.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：GLM 密钥被拒绝。"
    }
   },
   {

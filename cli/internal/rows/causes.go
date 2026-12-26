@@ -61,7 +61,9 @@ var glmCauses = causeWords{
 	CodeConsentRequired: {Text{EN: "ZCode sign-in found; reading it needs your permission", ZH: "已找到 ZCode 登录，读取需要你的授权"},
 		Text{EN: "ZCode sign-in found. Allow reading it in Settings to show its quota.", ZH: "已找到 ZCode 登录。在设置中允许读取后显示额度。"}},
 	CodeConsentDenied: {Text: Text{EN: "ZCode sign-in found; reading it was not allowed", ZH: "已找到 ZCode 登录，但未允许读取"}},
-	CodeHTTP401:       {Step: Text{EN: "Check the GLM API key in Settings", ZH: "请在设置中检查 GLM API 密钥"}},
+	// A refused key is no sign-in that ended: ZCode's own sign-in reports login_expired.
+	CodeHTTP401: {Text{EN: "GLM key rejected", ZH: "GLM 密钥被拒绝"},
+		Text{EN: "Check the GLM API key in Settings", ZH: "请在设置中检查 GLM API 密钥"}},
 	CodeLoginExpired:  {Step: Text{EN: "Sign in to ZCode again. ModelPlan reads it after you do.", ZH: "请重新登录 ZCode。登录后会自动读取。"}},
 	// D380: ZCode 3.19+ keeps its sign-in key in the macOS Keychain.
 	CodeKeychainUnset: {Step: ZCodeKeychainText}, CodeKeychainDenied: {Step: ZCodeKeychainText}, CodeKeychainCanceled: {Step: ZCodeKeychainText},

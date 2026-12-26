@@ -105,6 +105,21 @@ func TestEveryCauseHasOneClassAndOneSentenceEverywhere(t *testing.T) {
 	}
 }
 
+// A refused GLM key is not a sign-in that ended, which ZCode reports as login_expired.
+func TestARefusedGLMKeyIsNotCalledASignIn(t *testing.T) {
+	want := rows.Text{EN: "GLM key rejected", ZH: "GLM 密钥被拒绝"}
+	for code, own := range map[string]bool{"http_401": true, "login_expired": false} {
+		kept := placeProjection("zai", placeInput{code: code, consent: rows.ConsentAllowed, before: true, kept: hour}).Rows[0]
+		if last := kept.Accounts[0].LastFailure; last == nil || last.Text == nil || (*last.Text == want) != own {
+			t.Errorf("%s: a kept reading says %+v", code, last)
+		}
+		bare := placeProjection("zai", placeInput{code: code, consent: rows.ConsentAllowed, before: true})
+		if got := bare.Rows[0].Reason.Text; (got == want) != own {
+			t.Errorf("%s: the row says %+v", code, got)
+		}
+	}
+}
+
 // The Keychain is what the user must allow now; its account's older failure explains nothing any more.
 func TestARowThatNeedsTheKeychainSaysSoAfterAnOlderFailure(t *testing.T) {
 	kept := placeProjection("claude", placeInput{code: "timeout", consent: rows.ConsentAllowed, before: true, kept: hour})

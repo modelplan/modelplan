@@ -35,6 +35,32 @@ test('every cause, every tool, both languages: the Deck says the sentence of the
  }
 });
 
+// What the page itself says for these: its button or, for a sign-in, the approved words of tests/shared/states/quota.json.
+const OWN_HINT=new Set(['saved_key_refused','file_linked','http_403','file_unreadable','schema_changed','parse_error','login_expired','not_signed_in','http_401',
+ ...causes.map(cause=>cause.code).filter(code=>code.startsWith('keychain_')&&code!=='keychain_temporarily_unavailable')]);
+test('the Deck sends to the network only for a network cause; for the others it says the step of the engine',()=>{
+ const network={en:'Check the connection and retry now.',zh:'检查网络连接后重试'},signIn={en:/sign in to read again/,zh:/重新登录后会再读/};
+ const seen=new Set();
+ for(const locale of ['en','zh-CN'])for(const cause of causes)for(const tool of cause.tools){
+  const language=locale==='en'?'en':'zh',where=[tool,cause.code,locale].join(', ');
+  const failure={code:cause.code,class:cause.class,text:cause.text,nextStep:cause.nextStep,at:'2026-12-15T02:30:00Z'};
+  const c={appearance:{locale},local:text=>text[language],text:key=>key,shortTime:()=>'09:20',since:()=>''};
+  const row={id:tool,reason:{code:'stale_reading',text:{en:'the row',zh:'这一行'}},nextStep:null,accounts:[]},common={failed:true,stale:false,observed:NaN,windows:[],display:{state:'failed'}};
+  const step=cause.nextStep[language],said=cause.text[language]+' · ',rest=step.startsWith(said)?step.slice(said.length):step;
+  const refusedKey=tool==='zai'&&cause.code==='http_401';
+  for(const [from,selected] of [['account',{row,account:{lastFailure:failure,valueState:'none'},...common}],
+   ['row',{row:{...row,reason:{code:cause.code,text:cause.text},nextStep:{action:'none',text:cause.nextStep}},account:undefined,...common}]]){
+   const page=unread(c,selected,0),hints=[...page.matchAll(/<p>([\s\S]*?)<\/p>/g)].map(match=>plain(match[1]));
+   assert.equal(page.includes(network[language]),['network','timeout'].includes(cause.code),where+', '+from);
+   if(['network','timeout'].includes(cause.code)||OWN_HINT.has(cause.code)&&!refusedKey)continue;
+   assert.deepEqual(hints,[rest],where+', '+from);
+   assert.doesNotMatch(plain(page),signIn[language],where+', '+from);
+   seen.add(cause.code);
+  }
+ }
+ for(const code of ['unsupported_client','rpc_error','runtime_missing','http_429','http_5xx','key_missing','http_401'])assert.ok(seen.has(code),code);
+});
+
 test('a row that needs the Keychain says so, whatever its account\'s older read failed with',()=>{
  const timeout=causes.find(cause=>cause.code==='timeout');
  const account={lastFailure:{code:timeout.code,class:timeout.class,text:timeout.text,nextStep:timeout.nextStep},valueState:'retained'};

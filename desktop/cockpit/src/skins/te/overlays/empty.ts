@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { teFirstRunWords } from '../../../strings/te/first-run.js';
 import { DOCTOR_COMMAND, foundTools } from '../../../first-run-guide.js';
-import { keyToolNames, localToolNames } from '../../../provider-facts.js';
+import { glmKeyRowID, keyToolNames, localToolNames } from '../../../provider-facts.js';
 import { teCommonWords } from '../../../strings/te/common.js';
 import { teQuotaWords } from '../../../strings/te/quota.js';
 import { teEdgeWords } from '../../../strings/te/quota.js';
@@ -9,6 +9,15 @@ import { keptAfterFailure, readAt } from '../page.js';
 import type { QuotaRow } from '../quota.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html } from '../tape.js';
+
+/** What the engine says to do about it, without the sentence that the heading already gives. */
+function engineStep(c: TE, selected: QuotaRow) {
+  const failure = selected.row.state === 'needs_keychain' ? undefined : selected.account?.lastFailure;
+  const step = failure?.nextStep ?? selected.row.nextStep?.text;
+  if (!step) return '';
+  const said = c.local(failure?.text ?? selected.row.reason.text) + ' · ', text = c.local(step);
+  return text.startsWith(said) ? text.slice(said.length) : text;
+}
 
 /** Why the selected subscription has no new reading: the engine's sentence for its cause (#3313), with this page's own hint
  * and button. "?" stands only where the user must act, which Go decides: a failed verdict. A kept reading after any other
@@ -24,7 +33,7 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
   const privacy = code === 'privacy_blocked';
   const permission = code === 'file_unreadable';
   const format = ['schema_changed', 'parse_error', 'update_required'].includes(code);
-  const signIn = ['login_expired', 'not_signed_in', 'http_401'].includes(code);
+  const signIn = ['login_expired', 'not_signed_in'].includes(code) || (code === 'http_401' && selected.row.id !== glmKeyRowID);
   const savedKey = code === 'saved_key_refused';
   const linked = code === 'file_linked', denied = code === 'http_403';
   const last = Number.isFinite(selected.observed) ? `<small>${html(words.lastOk + readAt(c, selected.observed, now))}</small>` : '';
@@ -34,7 +43,7 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
   }
   const action = savedKey || keychain || privacy || linked || (format && !c.appearance.teCanUpdate) ? 'subscriptions' : permission ? 'permission' : format ? 'update' : 'retry';
   const hint = savedKey ? words.savedKeyHint : keychain ? words.keychainHint : privacy ? words.subscriptionPermissionsHint : linked ? words.linkedFile : denied ? words.providerDenied : permission ? words.permissionHint :
-    format ? (c.appearance.teCanUpdate ? words.updateHint : teEdgeWords[c.appearance.locale].formatSettings) : signIn || keychainBusy ? '' : words.networkHint;
+    format ? (c.appearance.teCanUpdate ? words.updateHint : teEdgeWords[c.appearance.locale].formatSettings) : signIn ? '' : code === 'network' || code === 'timeout' ? words.networkHint : html(engineStep(c, selected));
   // #2592: only where the page draws kept numbers; a wallet has no window, and its balance is not on this page.
   const kept = selected.windows.some(window => window.remaining !== null);
   const note = kept ? words.greyedUntilRead : signIn ? words.expiredUntilSignIn : '';

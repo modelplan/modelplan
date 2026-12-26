@@ -2218,16 +2218,23 @@ struct StatusNoticePresentation {
             diagnosticFacts.append(.init(providerID: member.rowID, name: provider, condition: condition))
         }
         // #3313: a press of Refresh that started no read is answered in the same one line.
+        let everyTool = scopeConsentEntry.controller.retryNotice(tool: ScopeConsentController.everyTool)
         var answers = [String: String]()
         for fact in diagnosticFacts where answers[fact.providerID] == nil {
             let own = composition.accountMembers.members.filter { $0.rowID == fact.providerID }.map(\.id)
-            answers[fact.providerID] = retryAnswer(tool: fact.providerID, member: own.first { isVisibleForRefresh($0) } ?? own.first)?.short.value(language)
+            let visible = own.first { isVisibleForRefresh($0) }
+            // An old reading gets no answer of its own; its time is in the one for every tool.
+            let answer = retryAnswer(tool: fact.providerID, member: visible ?? own.first)?.short ?? visible.flatMap { _ in everyTool?.next(of: fact.providerID) }
+            answers[fact.providerID] = answer?.value(language)
         }
         let diagnostics = ProviderDiagnosticSummary.lines(diagnosticFacts, answers: answers, english: english)
         let answered = ProviderDiagnosticSummary.lines(diagnosticFacts.filter { $0.condition != .permission && answers[$0.providerID] != nil },
                                                        answers: answers, english: english).first
-        // #3496: with no failed tool to answer for, the line says when the next of all quota reads comes.
-        let everyTool = answered == nil ? scopeConsentEntry.controller.retryNotice(tool: ScopeConsentController.everyTool) : nil
+        // #3496: with no failed tool to answer for, the line says when the next of all quota reads comes. Beside a problem
+        // that waits for the user, that time is the other subscriptions', and the line says so.
+        let general = answered == nil ? everyTool : nil
+        let problems = Set(diagnosticFacts.filter { $0.condition.rawValue >= ProviderDiagnosticCondition.stale.rawValue }.map(\.providerID))
+        let beside = general?.besideProblem(of: problems)?.value(language)
         var answerLine: DockMenuPresentationItem?
         // Master spec S2 / S17 (D474): the grey health line opens Settings › 订阅, where each subscription shows its fix.
         let openDiagnostics: (() -> Void)? = available ? { [weak self] in Task { await self?.settingsHost.present(paneID: "subscriptions", origin: .userInitiated) } } : nil
@@ -2238,17 +2245,16 @@ struct StatusNoticePresentation {
             menuItems.append(.init(title: (canRetry ? EngineRowsText.waitingForFresh : EngineRowsText.paused).value(language),
                                    target: canRetry ? self : nil, selector: canRetry ? #selector(refreshRows) : nil))
         } else if diagnostics.count == 1 {
-            let line = DockMenuPresentationItem(title: [diagnostics[0], everyTool?.short.value(language)].compactMap { $0 }.joined(separator: " · "), action: openDiagnostics)
+            let line = DockMenuPresentationItem(title: [diagnostics[0], beside].compactMap { $0 }.joined(separator: " · "), action: openDiagnostics)
             menuItems.append(line)
-            if answered != nil || everyTool != nil { answerLine = line }
+            if answered != nil || general != nil { answerLine = line }
         } else if diagnostics.count > 1 {
             let count = EngineRowsText.subscriptionProblems(diagnostics.count).value(language)
-            let answer = answered ?? everyTool?.short.value(language)
-            let line = DockMenuPresentationItem(title: [count, answer].compactMap { $0 }.joined(separator: " · "), action: openDiagnostics)
+            let line = DockMenuPresentationItem(title: [count, answered ?? beside].compactMap { $0 }.joined(separator: " · "), action: openDiagnostics)
             menuItems.append(line)
-            if answer != nil { answerLine = line }
-        } else if let everyTool {
-            let line = DockMenuPresentationItem(title: everyTool.text.value(language))
+            if answered != nil || general != nil { answerLine = line }
+        } else if let general {
+            let line = DockMenuPresentationItem(title: general.text.value(language))
             menuItems.append(line)
             answerLine = line
         } else if let offer = DetectedToolOffer.offers(content.menuRows, english: english).first {

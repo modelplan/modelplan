@@ -79,6 +79,12 @@ final class SubscriptionRowModelTests: XCTestCase {
         }
     }
 
+    /// #3313: a GLM key the provider refused is not a sign-in that ended.
+    func testARefusedGLMKeyIsNotCalledASignIn() {
+        let row = build([sub("zai", vendor: "zai", source: .unavailable, cause: "http_401")], order: ["zai"], tools: []).added[0]
+        XCTAssertEqual(row.status, SettingsText("GLM key rejected", "GLM 密钥被拒绝"))
+    }
+
     /// WP-16: a cause the card words as "No action needed" stays a plain fact on the row: card sentence, no attention flag.
     func testWP16UsageNotReportedIsAPlainFact() {
         let said = SettingsText("The X Subscription reports no usage percentage; only the balance is shown", "X 订阅不提供用量百分比，只显示余额")
