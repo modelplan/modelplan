@@ -66,6 +66,206 @@ async function openUsage(page, data, instant = now) {
 
 test.use({ timezoneId: 'UTC' });
 
+async function recordHeading(page, dailyFrom, {
+  recordingSince = null, imported = false, subscription = false, local = false, stale = false, retained = false, countsOnly = false,
+  peak = false, missing = false, unbucketed = false,
+} = {}) {
+  const data = usageSample();
+  const history = data.history;
+  history.dailyFrom = dailyFrom;
+  history.recordingSince = recordingSince;
+  history.cost.daily = history.cost.daily.filter(entry => entry.at >= dailyFrom);
+  if (imported) history.daily.push({ at: dailyFrom, source: 'codex', origin: 'import', observedOutputTokens: 500 });
+  if (local) {
+    const count = { measure: 'reader-total', tokens: 42, models: [] };
+    history.localCounts = [{ source: 'codex', subscriptionRef: history.subscriptions[0].subscriptionRef,
+      availability: 'ok', today: count, recent7d: count, recent30d: count }];
+  }
+  if (countsOnly) {
+    history.subscriptions = [];
+    delete history.cost;
+  } else if (stale) history.cost.publicationStale = true;
+  if (peak) data.details.peaks = [{ rowId: 'codex', startsAt: '2026-11-04T10:00:00Z', endsAt: '2026-11-04T11:00:00Z', status: 'confirmed' }];
+  // A detected tool without a row waits; Cursor has records that the total leaves out.
+  if (missing) history.providerHistory = [{ tool: 'antigravity', availability: 'consent_required' }, { tool: 'cursor', availability: 'not_counted' }];
+  // A measured total above what the buckets add up to: the total stands, and no chart can be drawn under it.
+  if (unbucketed) for (const entry of history.subscriptions) {
+    const value = { state: 'measured', tokens: 5_000_000, unit: 'total', estimatedUsd: 2 };
+    entry.usage = { today: value, recent7d: value, recent30d: value };
+  }
+  const receive = await openUsage(page, data);
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  if (subscription) await page.getByRole('button', { name: '1 · Codex' }).click();
+  if (retained) {
+    const nextDay = new Date('2026-11-05T12:00:00Z');
+    await page.clock.setFixedTime(nextDay);
+    expect(await receive('tick', { nowUnixMs: String(+nextDay), reason: 'deadline' })).toBe(true);
+  }
+  await page.getByRole('button', { name: subscription ? '7 days' : '30 days', exact: true }).click();
+  const chart = page.locator('.te-screen > .te-lower [data-role=te-usage-chart]');
+  return { chart, heading: chart.locator('h2'), receive };
+}
+
+async function captureRecordStart(page, testInfo, { heading, receive }, name, labels, verify) {
+  const deck = page.locator('[data-role=te-deck]');
+  for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+    for (const locale of ['en', 'zh-CN']) {
+      expect(await receive('appearance', { ...appearance, theme, locale, reduceMotion: true })).toBe(true);
+      await expect(deck).toHaveAttribute('data-finish', finish);
+      // The live heading can be ready while the outgoing chart still covers it.
+      await expect(deck.locator('.te-ghost')).toHaveCount(0);
+      await expect(heading).toContainText(labels[locale]);
+      await page.evaluate(() => document.fonts.ready);
+      await deck.evaluate(root => Promise.all(root.getAnimations({ subtree: true })
+        .filter(animation => Number.isFinite(animation.effect.getComputedTiming().endTime))
+        .map(animation => animation.finished)));
+      if (verify) await verify(locale);
+      await page.screenshot({ path: testInfo.outputPath(`${name}-${finish}-${locale}.png`), scale: 'css' });
+    }
+  }
+}
+
+test('D63 All keeps the range heading with only a local count', async ({ page }, testInfo) => {
+  const state = await recordHeading(page, '2026-11-02', { local: true, countsOnly: true });
+  await expect(page.locator('.te-screen > .te-top .te-local-caption')).toHaveCount(1);
+  const labels = { en: '30 days', 'zh-CN': '30天' };
+  await captureRecordStart(page, testInfo, state, 'local-only', labels, async locale => {
+    await expect(state.heading).toHaveText(labels[locale]);
+  });
+});
+
+for (const [name, options] of [
+  ['stale', { subscription: true, stale: true }],
+  ['kept-stale', { subscription: true, stale: true, retained: true }],
+  ['kept-local', { subscription: true, local: true, retained: true }],
+  ['all-kept-stale', { stale: true, retained: true }],
+  ['all-kept-local', { local: true, retained: true }],
+  ['all-kept-local-stale', { local: true, retained: true, stale: true }],
+  ['all-today-local-stale', { local: true, stale: true }],
+  ['all-today-local-peak', { local: true, peak: true }],
+  ['all-today-stale-peak', { stale: true, peak: true }],
+  ['all-kept-local-stale-missing', { local: true, retained: true, stale: true, missing: true }],
+]) {
+  test(`D63 short record keeps the notes visible with ${name}`, async ({ page }, testInfo) => {
+    const state = await recordHeading(page, options.subscription ? '2026-11-02' : '2026-10-26', options);
+    const { chart, heading } = state;
+    const labels = options.subscription ? { en: '7 days 3M tokens', 'zh-CN': '7天 3M token' } :
+      { en: 'Since 10-26 12M tokens', 'zh-CN': '自 10-26 起 12M token' };
+    await captureRecordStart(page, testInfo, state, name, labels, async locale => {
+      const notes = heading.locator('small');
+      if (options.retained) await expect(notes.locator('[data-role=te-usage-retained]')).toBeVisible();
+      if (options.stale) await expect(chart.locator('[data-role=te-usage-price-stale]')).toBeVisible();
+      await expect(notes).toContainText(options.subscription ? '≈$2.6' : '≈$12');
+      const fits = async line => {
+        const [scroll, client] = await line.evaluate(node => [node.scrollWidth, node.clientWidth]);
+        expect(scroll, `${name} ${locale} needs ${scroll}px in ${client}px`).toBeLessThanOrEqual(client);
+      };
+      await fits(notes);
+      const foot = chart.locator('[data-role=te-usage-waiting]');
+      await expect(foot).toBeVisible();
+      await fits(foot);
+      // The short All heading has no room for these notes beside the price; a subscription's short heading does.
+      if (options.local) await expect((options.subscription ? notes : foot).locator('[data-role=te-usage-local-excluded]')).toBeVisible();
+      if (!options.subscription) await expect(notes).toContainText(locale === 'en' ? '≈$12 est.' : '≈$12 估算');
+      if (options.peak) await expect(notes.locator('.te-usage-peak')).toBeVisible();
+      if (options.missing) {
+        const local = locale === 'en' ? 'Local counts not included · Prices may be out of date' : '不含本地计数 · 价格可能已过期';
+        const absent = locale === 'en' ? 'Allow history: antigravity · Not counted: Cursor' : '历史待授权：antigravity · 未计入：Cursor';
+        await expect.poll(() => foot.innerText()).toBe(absent + '\n' + local);
+      }
+      // No line, and no hatch, reaches a column or the amount over it.
+      await expect(chart.locator('.te-usage-amount').first()).toBeVisible();
+      const clear = await chart.evaluate(node => {
+        const bottom = node.querySelector('[data-role=te-usage-waiting]').getBoundingClientRect().bottom;
+        const tops = [...node.querySelectorAll('.te-usage-amount, [data-role=te-usage-bar], .te-usage-slot > span')]
+          .map(part => part.getBoundingClientRect().top);
+        for (const slot of node.querySelectorAll('.te-usage-slot[data-peak=true]'))
+          tops.push(slot.getBoundingClientRect().top + parseFloat(getComputedStyle(slot, '::before').top));
+        return Math.min(...tops) - bottom;
+      });
+      expect(clear, `${name} ${locale}`).toBeGreaterThanOrEqual(0);
+      if (options.subscription) await expect(foot).toHaveText(locale === 'en' ? 'Recorded since Nov 2' : '自 11月2日 起记录');
+    });
+  });
+}
+
+test('D63 a selected subscription with only a local count takes no ledger start', async ({ page }, testInfo) => {
+  const state = await recordHeading(page, '2026-11-02', { subscription: true, local: true, countsOnly: true });
+  const labels = { en: '7 days 42 tokens', 'zh-CN': '7天 42 token' };
+  await captureRecordStart(page, testInfo, state, 'local-only-subscription', labels, async locale => {
+    await expect(state.heading).toHaveText(labels[locale]);
+    await expect(state.chart).not.toContainText(locale === 'en' ? 'Recorded since' : '起记录');
+  });
+});
+
+for (const [name, options, lines] of [
+  ['no-breakdown', { subscription: true }, 1],
+  ['all-no-breakdown', { stale: true, missing: true }, 2],
+]) {
+  test(`D63 the lines under a short total stay clear of the no-breakdown sentence: ${name}`, async ({ page }, testInfo) => {
+    const state = await recordHeading(page, options.subscription ? '2026-11-02' : '2026-10-26', { ...options, unbucketed: true });
+    const labels = options.subscription ? { en: '7 days 5M tokens', 'zh-CN': '7天 5M token' } :
+      { en: 'Since 10-26 10M tokens', 'zh-CN': '自 10-26 起 10M token' };
+    await captureRecordStart(page, testInfo, state, name, labels, async locale => {
+      const foot = state.chart.locator('[data-role=te-usage-waiting]');
+      await expect(state.chart.locator('[data-role=te-usage-bar]')).toHaveCount(0);
+      await expect.poll(async () => (await foot.innerText()).split('\n').length).toBe(lines);
+      const sentence = state.chart.locator('p:not([data-role=te-usage-waiting])');
+      await expect(sentence).toHaveText(locale === 'en' ? 'No time breakdown' : '没有时间明细');
+      const [above, below] = await Promise.all([foot.boundingBox(), sentence.boundingBox()]);
+      expect(below.y, `${name} ${locale}`).toBeGreaterThanOrEqual(above.y + above.height);
+    });
+  });
+}
+
+test('D63 a record shorter than 30 days labels the 30-day total with its start', async ({ page }, testInfo) => {
+  const state = await recordHeading(page, '2026-10-26');
+  await expect(state.heading).toContainText('Since 10-26 12M tokens');
+  await captureRecordStart(page, testInfo, state, 'short-30d', { en: 'Since 10-26', 'zh-CN': '自 10-26 起' });
+});
+
+test('D63 imported history that starts earlier moves the start to the earliest day of either source', async ({ page }) => {
+  const { heading } = await recordHeading(page, '2026-10-21', { imported: true, recordingSince: '2026-10-26T12:00:00Z' });
+  await expect(heading).toContainText('Since 10-21');
+});
+
+test('D63 the Chinese label says where the record starts', async ({ page }) => {
+  const { heading, receive } = await recordHeading(page, '2026-10-26');
+  expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
+  await expect(heading).toContainText('自 10-26 起');
+});
+
+for (const back of [29, 40]) test(`D63 a record of ${back+1} days keeps the plain 30-day label`, async ({ page }) => {
+  const { heading } = await recordHeading(page, back === 29 ? '2026-10-06' : '2026-09-25');
+  await expect(heading).toHaveText('30 days 16M tokens ≈$16 est.');
+});
+
+test('D63 the Subscription usage block names a record shorter than its window', async ({ page }, testInfo) => {
+  const state = await recordHeading(page, '2026-11-02', { subscription: true });
+  const foot = state.chart.locator('[data-role=te-usage-waiting]');
+  await expect(foot).toContainText('Recorded since Nov 2');
+  await captureRecordStart(page, testInfo, state, 'recorded-since', { en: '7 days 3M tokens', 'zh-CN': '7天 3M token' },
+    async locale => expect(foot).toContainText(locale === 'en' ? 'Recorded since Nov 2' : '自 11月2日 起记录'));
+});
+
+test('D63 a full week of record keeps the plain 7-day heading', async ({ page }) => {
+  const { heading } = await recordHeading(page, '2026-10-29', { subscription: true });
+  await expect(heading).toHaveText('7 days 3M tokens ≈$2.6 est.');
+});
+
+test('D63 a calendar-invalid first day is not shown as a shifted date', async ({ page }) => {
+  const { heading } = await recordHeading(page, '2026-10-32');
+  await expect(heading).toHaveText('30 days 12M tokens ≈$12 est.');
+});
+
+test('D63 the ledger start covers days before the first observation and follows the retained range', async ({ page }) => {
+  const { heading, receive } = await recordHeading(page, '2026-11-03', { recordingSince: '2026-10-07T00:00:00Z' });
+  await expect(heading).toContainText('Since 10-07');
+  expect(await receive('tick', { nowUnixMs: String(Date.parse('2026-11-05T12:30:00Z')), reason: 'deadline' })).toBe(true);
+  await expect(heading).toContainText('Since 10-07');
+  await expect(heading).toContainText('As of Nov 4');
+});
+
 test('D712 macrevd-1896-1: the outgoing Usage page is inert and has no live heading or row selectors', async ({ page }) => {
   await openUsage(page, usageSample());
   await page.evaluate(() => {
