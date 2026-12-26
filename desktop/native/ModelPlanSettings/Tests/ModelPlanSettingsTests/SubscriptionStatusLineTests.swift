@@ -113,6 +113,18 @@ import XCTest
     }
 
     /// #3001: beside its link while the sentence takes at most two lines there, else under it.
+    func testADeeperLinkBaselineMovesTheReasonDown() {
+        let reason = NSTextField(labelWithString: "No API key in use")
+        reason.font = .systemFont(ofSize: 11)
+        let link = NSButton(title: "Add key", target: nil, action: nil)
+        link.font = .systemFont(ofSize: 20)
+        let line = SubscriptionStatusLine(reason: reason, links: [link])
+        line.frame = NSRect(x: 0, y: 0, width: 420, height: 60)
+        line.layout()
+        XCTAssertEqual(reason.frame.minY + reason.firstBaselineOffsetFromTop,
+                       link.frame.minY + link.firstBaselineOffsetFromTop, accuracy: 0.01)
+    }
+
     func testASentenceOfMoreThanTwoLinesHasItsLinkUnderIt() {
         for (sentence, under) in [("Not signed in.", false),
                                   (String(repeating: "The reading could not reach the provider. ", count: 6), true)] {

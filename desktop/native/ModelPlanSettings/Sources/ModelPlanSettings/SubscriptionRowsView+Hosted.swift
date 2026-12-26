@@ -59,18 +59,20 @@ extension SubscriptionRowsView {
     }
 
     /// The reason line with its fix, the details, the key entry and a notice: what the grid rows put under the name.
-    private func hostedBelow(_ row: SubscriptionRow, look: any SettingsHostedLook, fix: ConnectionButton?, first: NSView?) -> [NSView] {
+    private func hostedBelow(_ row: SubscriptionRow, look: any SettingsHostedLook, first: NSView?) -> [NSView] {
         var views: [NSView] = first.map { [$0] } ?? []
+        let entry = configuration.keyEntry(row)
+        let fix = fixButton(row, prefix: "subscriptions.", entry: entry)
         let capability = row.position == nil ? nil : row.capability
         if let lineText = capability != nil ? capability?.line : row.status {
             let status = SettingsHostedLabel(wrappingLabelWithString: text(lineText))
-            look.dress(status, capability?.hasProblem == true ? .name : .note)
+            look.dress(status, .name)
             status.font = look.font(.note)
             if row.needsAttention { status.textColor = UIToken.warn }
             status.setAccessibilityIdentifier("subscriptions.status." + row.id)
             var links: [NSButton] = []
             // #3001: the paused cause's own button comes first, then "Try again" and "Switch off".
-            if row.isNeverRead, let caused = row.withCauseFix, let own = fixButton(caused, prefix: "subscriptions.", id: "causeFix.") {
+            if row.isNeverRead, let caused = row.withCauseFix, let own = fixButton(caused, prefix: "subscriptions.", id: "causeFix.", entry: entry) {
                 styleAsLink(own); links.append(own)
             }
             if let fix { styleAsLink(fix); links.append(fix) }
@@ -100,7 +102,7 @@ extension SubscriptionRowsView {
         if let capability, capability.hasProblem, configuration.expandedDetails.contains(row.id) {
             views.append(detailsBlock(row, capability: capability, prefix: "subscriptions."))
         }
-        if let entry = configuration.keyEntry(row) { views.append(entry) }
+        if let entry { views.append(entry) }
         if let notice = configuration.notices[row.id] {
             let field = SettingsHostedLabel(wrappingLabelWithString: text(notice))
             look.dress(field, .note); field.textColor = UIToken.warn
@@ -231,7 +233,7 @@ extension SubscriptionRowsView {
         handle.setAccessibilityIdentifier("subscriptions.drag." + row.id)
         handle.setAccessibilityLabel(language == .english ? "Drag to reorder \(row.name.english)" : "拖动以调整 \(row.name.chinese) 的顺序")
         if !editable { handle.alphaValue = 0.35 }
-        let below = hostedBelow(row, look: look, fix: fixButton(row, prefix: "subscriptions."), first: stateLine(row, look: look))
+        let below = hostedBelow(row, look: look, first: stateLine(row, look: look))
         let line = hostedShell(row, look: look, name: name, controls: [visibility, handle, up, down], below: below)
         guard editable else { return }
         let move = configuration.handlers.move
@@ -251,13 +253,13 @@ extension SubscriptionRowsView {
             [handlers = configuration.handlers] in handlers.add(row.tool)
         }
         add.setAccessibilityLabel(language == .english ? "Add \(row.name.english)" : "添加 \(row.name.chinese)")
-        let below = hostedBelow(row, look: look, fix: fixButton(row, prefix: "subscriptions."), first: nil)
+        let below = hostedBelow(row, look: look, first: nil)
         _ = hostedShell(row, look: look, name: hostedLabel(row, text(row.name), look: look), controls: [add], below: below)
     }
 
     func hostedNotInstalledRow(_ row: SubscriptionRow, look: any SettingsHostedLook) {
         _ = hostedShell(row, look: look, name: hostedLabel(row, text(row.name), look: look), controls: [],
-                        below: hostedBelow(row, look: look, fix: fixButton(row, prefix: "subscriptions."), first: nil))
+                        below: hostedBelow(row, look: look, first: nil))
     }
 }
 

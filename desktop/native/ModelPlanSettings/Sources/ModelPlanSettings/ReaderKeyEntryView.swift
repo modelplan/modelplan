@@ -151,6 +151,7 @@ import AppKit
         let saved = entry.status.present
         title.stringValue = !inline ? entry.provider.title.value(language)
             : saved ? SettingsWords.text("A key is saved", "已保存密钥", language)
+            : entry.provider.isAPIAccount ? SettingsWords.text("Add a key", "添加密钥", language)
             : SettingsWords.text("Add a key (optional)", "添加密钥（可选）", language)
         field.placeholderString = saved ? SettingsWords.text("Paste a new key to replace it", "粘贴新密钥可替换", language)
             : SettingsWords.text("Paste your API key", "粘贴你的密钥", language)

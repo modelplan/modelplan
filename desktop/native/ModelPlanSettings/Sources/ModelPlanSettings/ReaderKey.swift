@@ -179,6 +179,7 @@ public extension ReaderKeyBackend {
     public private(set) var message: SettingsText?
     public private(set) var isBusy = false
     public var onChange: (() -> Void)?
+    var onRemoved: (() -> Void)?
     private let backend: ReaderKeyBackend
     /// The typed text that last passed a Test.
     private var verifiedKey: String?
@@ -254,6 +255,7 @@ public extension ReaderKeyBackend {
         let reply = await backend.remove(provider)
         if reply.outcome == .removed { typed = "" }
         finish(reply)
+        if reply.outcome == .removed { onRemoved?() }
     }
     /// Drop the typed key, for example when Settings closes.
     public func dismiss() { typed = ""; verifiedKey = nil; message = nil; onChange?() }

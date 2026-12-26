@@ -12,12 +12,15 @@ import ModelPlanWire
 @MainActor final class ReaderKeyRowLineTests: XCTestCase {
     private typealias Path = (scope: String, tool: String, route: String, state: String, detected: Bool, defaultCheck: Bool)
     @MainActor private final class StoredKeyBackend: ReaderKeyBackend {
-        let present: Bool
+        var present: Bool
         init(present: Bool) { self.present = present }
         func status(_ provider: ReaderKeyProvider) async -> ReaderKeyStatus { .init(present: present, region: present && provider == .zai ? .global : nil) }
         func set(_ provider: ReaderKeyProvider, key: String, region: ReaderKeyRegion?) async -> ReaderKeyReply { .init(outcome: .failed, status: .init(present: present, region: nil)) }
         func test(_ provider: ReaderKeyProvider, key: String?, region: ReaderKeyRegion?) async -> ReaderKeyReply { .init(outcome: .failed, status: .init(present: present, region: nil)) }
-        func remove(_ provider: ReaderKeyProvider) async -> ReaderKeyReply { .init(outcome: .failed, status: .init(present: present, region: nil)) }
+        func remove(_ provider: ReaderKeyProvider) async -> ReaderKeyReply {
+            present = false
+            return .init(outcome: .removed, status: .init(present: false, region: nil))
+        }
         func useFound(_ provider: ReaderKeyProvider, region: ReaderKeyRegion?) async -> ReaderKeyReply { .init(outcome: .failed, status: .init(present: present, region: nil)) }
         func offersFoundKey(_ provider: ReaderKeyProvider) -> Bool { false }
         func leavesKeyToSignedApp(_ provider: ReaderKeyProvider) -> Bool { false }
@@ -65,6 +68,53 @@ import ModelPlanWire
     private func loadEntry(_ root: NSView, _ provider: String) async throws {
         let entry = try XCTUnwrap(views(root).first { $0.accessibilityIdentifier() == "readerkey." + provider } as? ReaderKeyEntryView)
         await entry.entry.load()
+    }
+
+    func testDeepSeekKeyEditorAndReadingPathsInBothLanguages() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            let controller = controller()
+            controller.receiveAcceptedFacts(try facts([("deepseek.account_usage.api_key", "deepseek", "api_key_api", "unset", false, false)]))
+            let view = SettingsScopeConsentView(controller: controller, language: language, compactTools: true)
+            view.readerKeys = StoredKeyBackend(present: false)
+            view.setSubscriptionRows(.init(subscriptions: [], orderedIDs: [], hiddenIDs: [], canSave: true))
+            func button(_ id: String) throws -> ConnectionButton {
+                try XCTUnwrap(views(view).first { $0.accessibilityIdentifier() == id } as? ConnectionButton)
+            }
+            try button("subscriptions.notInstalled.toggle").invoke?()
+            XCTAssertEqual(try button("subscriptions.notInstalled.toggle").title, language == .english
+                ? "Hide supported tools and accounts that are not set up" : "收起尚未设置的受支持工具和账号")
+            let fix = try button("subscriptions.fix.deepseek")
+            XCTAssertEqual(fix.title, language == .english ? "Add key" : "添加密钥")
+            fix.invoke?()
+            XCTAssertNil(views(view).first { $0.accessibilityIdentifier() == "subscriptions.fix.deepseek" })
+            let entry = try XCTUnwrap(views(view).compactMap { $0 as? ReaderKeyEntryView }.first)
+            XCTAssertTrue(views(entry).compactMap { ($0 as? NSTextField)?.stringValue }.contains(language == .english ? "Add a key" : "添加密钥"))
+            view.setPathDetailsExpanded(true)
+            let expected = language == .english ? "This tool was not detected on this Mac. Saved permissions can still be revoked or forgotten."
+                : "未检测到该工具；仍可撤销或忘记已保存权限。"
+            XCTAssertTrue(views(view).compactMap { ($0 as? NSTextField)?.stringValue }.contains(expected))
+        }
+    }
+
+    func testRemovingAPreviouslySavedKeyKeepsTheResultVisibleAfterDetectionChanges() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            let controller = controller()
+            let scope = "deepseek.account_usage.api_key"
+            controller.receiveAcceptedFacts(try facts([(scope, "deepseek", "api_key_api", "denied", true, false)]))
+            let view = SettingsScopeConsentView(controller: controller, language: language, compactTools: true)
+            view.readerKeys = StoredKeyBackend(present: true)
+            view.setSubscriptionRows(.init(subscriptions: [], orderedIDs: [], hiddenIDs: [], canSave: true))
+            for _ in 0..<20 where !views(view).contains(where: { $0 is ReaderKeyEntryView }) {
+                await Task.yield()
+            }
+            let entry = try XCTUnwrap(views(view).compactMap { $0 as? ReaderKeyEntryView }.first)
+            XCTAssertTrue(entry.entry.canRemove)
+            await entry.entry.remove()
+            controller.receiveAcceptedFacts(try facts([(scope, "deepseek", "api_key_api", "denied", false, false)]))
+            XCTAssertEqual(text(view, "readerkey.deepseek.result"), language == .english ? "Key removed." : "密钥已移除。")
+            XCTAssertTrue(views(view).contains { $0 === entry })
+            XCTAssertNil(views(view).first { $0.accessibilityIdentifier() == "subscriptions.fix.deepseek" })
+        }
     }
 
     func testASavedKeyWithReadingOffDoesNotSayNoKeyWasFound() async throws {

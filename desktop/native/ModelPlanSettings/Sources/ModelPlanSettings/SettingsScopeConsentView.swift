@@ -998,7 +998,7 @@ import ModelPlanWire
                 // The tool is on this Mac but this path has nothing to read (for example no OpenCode Go subscription key).
                 label(.init("Nothing to read on this path: the tool is installed but no key for it was found. Saved permissions can still be revoked or forgotten.", "此读取路径还没有可读内容：已安装该工具，但没有找到对应的密钥；仍可撤销或忘记已保存权限。"))
             } else if scope.retired || !scope.detected {
-                label(.init("This tool is no longer detected. Saved permissions can still be revoked or forgotten.", "未检测到该工具；仍可撤销或忘记已保存权限。"))
+                label(.init("This tool was not detected on this Mac. Saved permissions can still be revoked or forgotten.", "未检测到该工具；仍可撤销或忘记已保存权限。"))
             } else if scope.disabledReason != nil {
                 label(.init("This path cannot be newly allowed under the engine's current policy. Existing permissions can still be revoked.", "引擎当前策略不允许新增授权；仍可撤销已有权限。"))
             }
@@ -1084,6 +1084,16 @@ import ModelPlanWire
         guard let provider = ReaderKeyProvider(rawValue: row.tool), row.section != .notInstalled || provider.isAPIAccount, !mountedKeyEntries.contains(provider),
               let section = readerKeySection() else { return nil }
         let entry = section.inlineEntry(for: provider)
+        if provider.isAPIAccount {
+            entry.entry.onRemoved = { [weak self, weak section] in
+                guard let self, let section, self.keySection === section else { return }
+                self.keyEntryOpen.insert(provider.rawValue)
+                self.notInstalledExpanded = true
+                self.render()
+                self.layoutSubtreeIfNeeded()
+                self.rowsView?.scrollToRow(provider.rawValue)
+            }
+        }
         guard keyEntryOpen.contains(row.tool) || entry.entry.status.hasKey else { return nil }
         mountedKeyEntries.insert(provider)
         return entry

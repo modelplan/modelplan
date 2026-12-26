@@ -22,6 +22,19 @@ final class TEWindowFrameTests: XCTestCase {
     XCTAssertEqual(try face("⌃ ⌥ M", 2, 700), NSFont.systemFont(ofSize: 11, weight: .medium))
   }
 
+  @MainActor
+  func testDisabledLinksUseTheSameMutedInkAsTheirRow() throws {
+    TEWindowLook.forced = true
+    defer { TEWindowLook.forced = nil }
+    for finish in TEWindowFrame.Finish.allCases {
+      let link = TEWindowLink("Third-party notices", finish: finish)
+      let palette = TEWindowPalette(finish: finish)
+      XCTAssertEqual(link.ink.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, palette.ink)
+      link.isEnabled = false
+      XCTAssertEqual(link.ink.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, palette.ink3)
+    }
+  }
+
   /// #3274: without the reserved bundle the frame draws nothing of its own: no Metal device, plate or drawn control.
   @MainActor
   func testWithoutTheReservedBundleTheWindowAndItsControlsAreTheSystems() throws {

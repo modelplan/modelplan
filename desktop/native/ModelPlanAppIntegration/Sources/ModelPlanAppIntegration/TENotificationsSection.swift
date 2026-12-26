@@ -70,7 +70,11 @@ import ModelPlanTEShell
                 open.setAccessibilityLabel(title)
                 return TESettingsRow(id: row.key.rawValue, title: title, note: row.subtitle.value(language), controls: [open])
             }
-            let rocker = TEWindowRocker(labels: [t("关", "Off"), t("开", "On")], selected: 0, finish: finish)
+            // The switch saves a preference. A blocked choice cannot deliver a notification.
+            let permitted = authorization == .authorized || authorization == .provisional
+            let enabledLabel = permitted ? t("开", "On")
+                : row.key == .notificationConsent ? t("已选择开启", "Opted in") : t("已选择", "Selected")
+            let rocker = TEWindowRocker(labels: [t("关", "Off"), enabledLabel], selected: 0, finish: finish)
             rocker.focusView.setAccessibilityLabel(title)
             rocker.onSelection = { [weak self] index in self?.set(row.key, index == 1) }
             rockers[row.key] = rocker

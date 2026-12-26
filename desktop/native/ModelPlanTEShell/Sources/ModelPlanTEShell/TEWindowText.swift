@@ -117,8 +117,8 @@ import AppKit
   public override func becomeFirstResponder() -> Bool { needsDisplay = true; return super.becomeFirstResponder() }
   public override func resignFirstResponder() -> Bool { needsDisplay = true; return super.resignFirstResponder() }
 
-  private var ink: NSAttributedString {
-    TEWindowDrawing.text(title, size: P.nameSize, color: palette.ink)
+  var ink: NSAttributedString {
+    TEWindowDrawing.text(title, size: P.nameSize, color: isEnabled ? palette.ink : palette.ink3)
   }
 
   public override var intrinsicContentSize: NSSize {
@@ -129,8 +129,10 @@ import AppKit
     guard drawn else { return super.draw(dirtyRect) }
     let label = ink
     TEWindowDrawing.text(label, in: bounds, leading: true)
-    palette.ink3.setFill()
-    NSRect(x: 0, y: P.linkUnderlineOffset - P.linkUnderlineWidth, width: bounds.width, height: P.linkUnderlineWidth).fill()
+    if isEnabled {
+      palette.ink3.setFill()
+      NSRect(x: 0, y: P.linkUnderlineOffset - P.linkUnderlineWidth, width: bounds.width, height: P.linkUnderlineWidth).fill()
+    }
     if window?.firstResponder === self { TEWindowDrawing.focus(bounds.insetBy(dx: -2, dy: -2), ink: palette.ink) }
   }
 }

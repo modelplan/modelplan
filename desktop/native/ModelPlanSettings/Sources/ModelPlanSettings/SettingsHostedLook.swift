@@ -63,8 +63,8 @@ final class SettingsHostedLabel: NSTextField {
         [SettingsWords.text("Off", "关", language), SettingsWords.text("On", "开", language)]
     }
 
-    private func words(_ button: NSButton, _ role: SettingsHostedText, underline: Bool) -> NSAttributedString {
-        var attributes: [NSAttributedString.Key: Any] = [.font: look.font(role), .foregroundColor: look.color(button.isEnabled ? role : .muted)]
+    func words(_ button: NSButton, _ role: SettingsHostedText, underline: Bool) -> NSAttributedString {
+        var attributes: [NSAttributedString.Key: Any] = [.font: look.font(role), .foregroundColor: look.color(button.isEnabled ? .name : .muted)]
         if underline { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingTail
@@ -165,6 +165,11 @@ final class SettingsHostedLabel: NSTextField {
     }
     override var isFlipped: Bool { dress == nil ? super.isFlipped : false }
     override var intrinsicContentSize: NSSize { dress?.size(of: self) ?? super.intrinsicContentSize }
+    override var firstBaselineOffsetFromTop: CGFloat {
+        // The drawn link uses the note font with a one-point inset, unlike the AppKit button cell.
+        guard let dress, case .link = dress.face else { return super.firstBaselineOffsetFromTop }
+        return 1 + dress.look.font(.note).ascender
+    }
     override var alignmentRectInsets: NSEdgeInsets {
         dress == nil ? super.alignmentRectInsets : NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
     }

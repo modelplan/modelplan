@@ -64,15 +64,18 @@ import AppKit
         let beside = sizes.isEmpty || room >= min(natural, Self.minimumReasonWidth)
             && reasonSize(width: min(natural, room)).height <= single.height * 2 + 1
         let reasonWidth = min(natural, beside ? room : limit)
-        let reasonFrame = NSRect(x: 0, y: 0, width: reasonWidth, height: reasonSize(width: reasonWidth).height)
+        let linkBaseline = links.map(\.firstBaselineOffsetFromTop).max() ?? 0
+        let baseline = beside ? max(reason.firstBaselineOffsetFromTop, linkBaseline) : 0
+        let reasonY = beside ? baseline - reason.firstBaselineOffsetFromTop : 0
+        let reasonFrame = NSRect(x: 0, y: reasonY, width: reasonWidth, height: reasonSize(width: reasonWidth).height)
         var x = beside ? reasonWidth + Self.spacing : 0
         var y = beside ? 0 : reasonFrame.maxY + Self.lineSpacing
         var frames: [NSRect] = []
         for (link, size) in zip(links, sizes) {
             // Links that do not fit side by side under the reason start a new line.
             if !beside, x > 0, x + size.width > limit { x = 0; y = (frames.last?.maxY ?? y) + Self.lineSpacing }
-            let baseline = beside ? max(0, reason.firstBaselineOffsetFromTop - link.firstBaselineOffsetFromTop) : 0
-            frames.append(NSRect(x: x, y: y + baseline, width: min(size.width, limit), height: size.height))
+            let offset = beside ? baseline - link.firstBaselineOffsetFromTop : 0
+            frames.append(NSRect(x: x, y: y + offset, width: min(size.width, limit), height: size.height))
             x += size.width + Self.spacing
         }
         return (reasonFrame, frames, max(reasonFrame.maxY, frames.map(\.maxY).max() ?? 0))

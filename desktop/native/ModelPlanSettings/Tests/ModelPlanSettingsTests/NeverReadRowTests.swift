@@ -30,6 +30,16 @@ import XCTest
                                           isReading: { _ in true }, name: { .init($0, $0) })
     }
 
+    func testHostedLinksUseReadableInkAndTheDrawnBaseline() throws {
+        let look = PlainHostedLook()
+        let button = ConnectionButton(title: "Add key", identifier: "test") {}
+        button.dress = .init(look: look, face: .link)
+        let dress = try XCTUnwrap(button.dress)
+        let words = dress.words(button, .note, underline: true)
+        XCTAssertEqual(words.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, look.color(.name))
+        XCTAssertEqual(button.firstBaselineOffsetFromTop, 1 + look.font(.note).ascender)
+    }
+
     func testThePausedRowSaysSoAndIsNoReminder() throws {
         let row = try XCTUnwrap(model().added.first)
         XCTAssertEqual(row.status, sentence)
@@ -206,7 +216,7 @@ import XCTest
 /// The least a hosting window supplies: the rows' actions do not depend on how it draws.
 @MainActor private final class PlainHostedLook: SettingsHostedLook {
     func font(_ role: SettingsHostedText) -> NSFont { .systemFont(ofSize: 13) }
-    func color(_ role: SettingsHostedText) -> NSColor { .labelColor }
+    func color(_ role: SettingsHostedText) -> NSColor { role == .name ? .labelColor : .secondaryLabelColor }
     func keySize(_ title: String, narrow: Bool) -> NSSize { NSSize(width: narrow ? 26 : 80, height: 26) }
     func drawKey(_ title: String, in bounds: NSRect, pressed: Bool, enabled: Bool, focused: Bool) {}
     func switchSize(_ labels: [String]) -> NSSize { NSSize(width: 92, height: 24) }

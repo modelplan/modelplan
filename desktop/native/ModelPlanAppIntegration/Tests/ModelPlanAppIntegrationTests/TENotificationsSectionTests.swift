@@ -64,6 +64,11 @@ import ModelPlanWire
             XCTAssertEqual(section.rows.map(\.id), ["notificationConsent"] + fallback + ["reset", "official"], scene.name)
             XCTAssertEqual(section.rows.first?.note, authorization.settingsStatus.english, scene.name)
             XCTAssertEqual(section.rockers[.notificationConsent]?.selectedSegment, scene.on ? 1 : 0, scene.name)
+            let permitted = authorization == .authorized || authorization == .provisional
+            for key in [SettingKey.notificationConsent, .reset, .official] {
+                let control = try XCTUnwrap(section.rockers[key]?.focusView as? NSSegmentedControl)
+                XCTAssertEqual(control.label(forSegment: 1), permitted ? "On" : key == .notificationConsent ? "Opted in" : "Selected")
+            }
             // With notifications off the kinds are dimmed; the switch and the way to System Settings stay.
             let kinds = ["reset", "official"]
             XCTAssertTrue(section.rows.filter { !kinds.contains($0.id) }.allSatisfy(\.enabled), scene.name)

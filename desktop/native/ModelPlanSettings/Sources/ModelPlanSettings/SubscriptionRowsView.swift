@@ -181,7 +181,7 @@ import AppKit
         if !model.notInstalled.isEmpty {
             if let last = arrangedSubviews.last { setCustomSpacing(16, after: last) }
             let title: SettingsText = configuration.notInstalledExpanded
-                ? .init("Hide supported tools that are not set up", "收起尚未设置的受支持工具")
+                ? .init("Hide supported tools and accounts that are not set up", "收起尚未设置的受支持工具和账号")
                 : .init("Supported, not set up (\(model.notInstalled.count))", "受支持，尚未设置（\(model.notInstalled.count)）")
             let toggle = button(title, id: "subscriptions.notInstalled.toggle", enabled: true) { [handlers = configuration.handlers] in handlers.toggleNotInstalled() }
             addArrangedSubview(toggle)
@@ -196,7 +196,7 @@ import AppKit
 
     /// One row on the grid. `cells` are the columns after the name: alias, switch, grip, up, down (or an Add button).
     /// The name column takes the free width, so every cell lands on the same vertical line in every row.
-    private func rowShell(_ row: SubscriptionRow, prefix: String, fix: ConnectionButton?, cells: [NSView]) -> SubscriptionDropRow {
+    private func rowShell(_ row: SubscriptionRow, prefix: String, cells: [NSView]) -> SubscriptionDropRow {
         let mark = SettingsGrid.cell(configuration.mark(row.tool), width: SettingsGrid.mark)
         let name = NSTextField(labelWithString: text(row.name))
         name.font = .systemFont(ofSize: 14, weight: .semibold); name.setAccessibilityIdentifier(prefix + "name." + row.id)
@@ -218,6 +218,8 @@ import AppKit
         // The reason in grey (orange when it needs attention), then the fix as a blue word after it, or under it (#2989).
         // b8-owner-56: an added subscription says nothing when every part reads fine; a tool with a problem gets one line naming
         // the part, the state and the cause, with at most one button. No red or amber in Settings (D516): the line is plain ink.
+        let entry = configuration.keyEntry(row)
+        let fix = fixButton(row, prefix: "subscriptions.", entry: entry)
         let capability = row.position == nil ? nil : row.capability
         let lineText: SettingsText? = capability != nil ? capability?.line : row.status
         if let lineText {
@@ -226,7 +228,7 @@ import AppKit
             status.setAccessibilityIdentifier(prefix + "status." + row.id)
             var links: [NSButton] = []
             // #3001: the paused cause's own button comes first, then "Try again" and "Switch off".
-            if row.isNeverRead, let caused = row.withCauseFix, let own = fixButton(caused, prefix: prefix, id: "causeFix.") {
+            if row.isNeverRead, let caused = row.withCauseFix, let own = fixButton(caused, prefix: prefix, id: "causeFix.", entry: entry) {
                 SettingsGrid.styleAsLink(own); links.append(own)
             }
             if let fix { SettingsGrid.styleAsLink(fix); links.append(fix) }
@@ -255,7 +257,7 @@ import AppKit
             let details = detailsBlock(row, capability: capability, prefix: prefix)
             below.addArrangedSubview(details); details.widthAnchor.constraint(equalTo: below.widthAnchor).isActive = true
         }
-        if let entry = configuration.keyEntry(row) { below.addArrangedSubview(entry) }
+        if let entry { below.addArrangedSubview(entry) }
         if let notice = configuration.notices[row.id] {
             let field = NSTextField(wrappingLabelWithString: text(notice))
             field.font = .systemFont(ofSize: 11); field.textColor = UIToken.warn; field.setAccessibilityIdentifier(prefix + "notice." + row.id)
@@ -369,8 +371,9 @@ import AppKit
         return block
     }
 
-    func fixButton(_ row: SubscriptionRow, prefix: String, id: String = "fix.") -> ConnectionButton? {
+    func fixButton(_ row: SubscriptionRow, prefix: String, id: String = "fix.", entry: NSView?) -> ConnectionButton? {
         guard let fix = row.withCapabilityFix.fix, !fix.isInformational else { return nil }
+        if fix.target == .addKey, entry != nil, ReaderKeyProvider(rawValue: row.tool)?.isAPIAccount == true { return nil }
         let available = configuration.fixAvailable(row)
         // An action the app cannot perform is not offered (no dead buttons); the status line still says what to do.
         // Keychain and key entry stay visible while they wait for a moment when the engine can take the change.
@@ -440,7 +443,7 @@ import AppKit
         if !editable { handle.alphaValue = 0.35 }
         visibility.translatesAutoresizingMaskIntoConstraints = false
         visibility.widthAnchor.constraint(equalToConstant: SettingsGrid.toggle).isActive = true
-        let line = rowShell(row, prefix: "subscriptions.", fix: fixButton(row, prefix: "subscriptions."),
+        let line = rowShell(row, prefix: "subscriptions.",
                             cells: capabilityCells(row) + [alias, visibility, handle, up, down])
         guard editable else { return }
         let move = configuration.handlers.move
@@ -460,12 +463,12 @@ import AppKit
         let add = button(.init("Add", "添加"), id: "subscriptions.add." + row.id, enabled: configuration.canMutate && row.canAdd,
                          help: .init("Fix the problem shown first, then add it.", "请先解决上面提到的问题，再添加。")) { [handlers = configuration.handlers] in handlers.add(row.tool) }
         add.setAccessibilityLabel(language == .english ? "Add \(row.name.english)" : "添加 \(row.name.chinese)")
-        _ = rowShell(row, prefix: "subscriptions.", fix: fixButton(row, prefix: "subscriptions."), cells: [add])
+        _ = rowShell(row, prefix: "subscriptions.", cells: [add])
     }
 
     private func notInstalledRow(_ row: SubscriptionRow) {
         if let look = configuration.look { return hostedNotInstalledRow(row, look: look) }
-        _ = rowShell(row, prefix: "subscriptions.", fix: fixButton(row, prefix: "subscriptions."), cells: [])
+        _ = rowShell(row, prefix: "subscriptions.", cells: [])
     }
 }
 
