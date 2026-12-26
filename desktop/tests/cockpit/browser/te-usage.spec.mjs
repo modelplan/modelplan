@@ -130,6 +130,8 @@ for (const [name, options] of [
   ['kept-stale', { subscription: true, stale: true, retained: true }],
   ['kept-local', { subscription: true, local: true, retained: true }],
   ['all-kept-stale', { stale: true, retained: true }],
+  ['all-kept-local', { local: true, retained: true }],
+  ['all-kept-local-stale', { local: true, retained: true, stale: true }],
 ]) {
   test(`D63 short record keeps the notes visible with ${name}`, async ({ page }, testInfo) => {
     const state = await recordHeading(page, options.subscription ? '2026-11-02' : '2026-10-26', options);
@@ -141,12 +143,18 @@ for (const [name, options] of [
       if (options.retained) await expect(notes.locator('[data-role=te-usage-retained]')).toBeVisible();
       if (options.stale) await expect(chart.locator('[data-role=te-usage-price-stale]')).toBeVisible();
       await expect(notes).toContainText(options.subscription ? '≈$2.6' : '≈$12');
-      if (options.local) await expect(notes.locator('[data-role=te-usage-local-excluded]')).toBeVisible();
-      const foot = chart.locator('[data-role=te-usage-waiting]');
-      await expect(foot).toBeVisible();
-      for (const line of [notes, foot]) {
+      const fits = async line => {
         const [scroll, client] = await line.evaluate(node => [node.scrollWidth, node.clientWidth]);
         expect(scroll, `${name} ${locale} needs ${scroll}px in ${client}px`).toBeLessThanOrEqual(client);
+      };
+      await fits(notes);
+      const foot = chart.locator('[data-role=te-usage-waiting]');
+      await expect(foot).toBeVisible();
+      await fits(foot);
+      if (options.local) {
+        // The kept All heading has no room for the note beside the price; a subscription's short heading does.
+        await expect((options.subscription ? notes : foot).locator('[data-role=te-usage-local-excluded]')).toBeVisible();
+        if (!options.subscription) await expect(notes).toContainText(locale === 'en' ? '≈$12 est.' : '≈$12 估算');
       }
       if (options.subscription) await expect(foot).toHaveText(locale === 'en' ? 'Recorded since Nov 2' : '自 11月2日 起记录');
     });

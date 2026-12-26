@@ -422,10 +422,12 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const price = usagePrice(total);
   // The engine decides whether the publication behind these prices is stale (cost.publicationStale).
   const staleLabel = price && cost?.publicationStale ? `<span data-role="te-usage-price-stale">${html(words.priceStale)}</span>` : '';
-  // A retained All total with a short date leaves too little room for the price warning.
-  const staleBelow = start && !selected && retained;
-  const foot = hasTotals ? [recordedSince, staleBelow ? staleLabel : '', elsewhere ? waiting.markup : '',
-    uncounted.markup].filter(Boolean).join(' · ') : '';
+  // Local counts are in no total: the line says so, and then claims no "All {n}".
+  const uncountedLocal = hasTotals && localEntries.length ? `<span data-role="te-usage-local-excluded">${html(words.localExcluded)}</span>` : '';
+  // A retained All total with a short date leaves too little room for the local-count note and the price warning.
+  const notesBelow = start && !selected && retained;
+  const foot = hasTotals ? [recordedSince, ...(notesBelow ? [uncountedLocal, staleLabel] : []),
+    elsewhere ? waiting.markup : '', uncounted.markup].filter(Boolean).join(' · ') : '';
   const nothing = !selected && historyUnread(data, rows) ? words.noFigures : undefined;
   // Time buckets describe whole sources. Require the chart to cover the displayed
   // bindings in the same unit, and require exclusive attribution for an account.
@@ -482,10 +484,8 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const retainedLabel = retained && (totals.size || hasTotals || single.length || localEntries.length) ? `<span data-role="te-usage-retained" title="${
     asOf({ year: 'numeric', month: 'short', day: 'numeric' })}">${asOf({ month: 'short', day: 'numeric' })}</span>` : '';
   const peakLabel = hasPeak && hasTotals && chartScoped ? `<span class="te-usage-peak">${words.peak}</span>` : '';
-  // Local counts are in no total: the line says so, and then claims no "All {n}".
-  const uncountedLocal = hasTotals && localEntries.length ? `<span data-role="te-usage-local-excluded">${html(words.localExcluded)}</span>` : '';
-  const qualifiers = [retainedLabel, hasTotals ? '' : recordedSince, uncountedLocal, uncountedLocal ? '' : allTotal,
-    estimate, staleBelow ? '' : staleLabel, peakLabel];
+  const qualifiers = [retainedLabel, hasTotals ? '' : recordedSince, notesBelow ? '' : uncountedLocal, uncountedLocal ? '' : allTotal,
+    estimate, notesBelow ? '' : staleLabel, peakLabel];
   const notice = providerHistoryNotice(data, selected, locale);
   return {
     scopeLabel,
