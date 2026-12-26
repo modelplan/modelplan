@@ -258,15 +258,26 @@ const skipped = (name, changed, options, why) => {
   assert.match(c.note, why);
 };
 
-test("#2872: provider literal inputs run the inventory and shrink-only baseline against the merge base", () => {
+test("#3476: provider literals run once against the merge base, including for Go-only changes", () => {
   const name = "provider literal inventory";
+  const provider = "desktop/tests/cockpit/unit/provider-literal-baseline.test.mjs";
   selectsOnly(name, ["desktop/cockpit/src/members.ts", "desktop/native/Sources/A/b.swift", "cli/internal/quota/a.go", "cli/cmd/provider-inventory/main.go",
-    "cli/go.mod", "desktop/tests/cockpit/unit/provider-literal-baseline.json", "desktop/tests/cockpit/unit/provider-id-inventory.json", ".github/workflows/repo-checks.yml"],
+    "cli/go.mod", provider, "desktop/tests/cockpit/unit/provider-id-inventory.json", ".github/workflows/repo-checks.yml"],
   ["README.md", "cli/cmd/modelplan/main.go", "cli/internal/quota/testdata/replay/a.json", "desktop/cockpit/web/cockpit.css", "desktop/native/README.md"]);
   const c = step(name, "cli/internal/quota/a.go", { base: "abc123" });
-  assert.deepEqual([c.cmd, ...c.args], ["node", "desktop/tests/cockpit/unit/provider-literal-baseline.test.mjs", "--check-inventory"]);
+  assert.deepEqual([c.cmd, ...c.args], ["node", provider, "--check-inventory"]);
   assert.deepEqual(c.env, { PROVIDER_LITERAL_BASE: "abc123" });
-  assert.ok(workflowText("repo-checks.yml").includes([c.cmd, ...c.args].join(" ")), "repo-checks.yml runs the same command");
+  const workflow = workflowText("repo-checks.yml");
+  assert.doesNotMatch(workflow, /provider-literal-baseline|--check-inventory/);
+  const suite = workflow.split(/^ {6}- /m).find((part) => part.includes("npm test --prefix desktop/cockpit"));
+  assert.match(suite, /PROVIDER_LITERAL_BASE: .*HEAD\^1/);
+  assert.match(suite, /PROVIDER_LITERAL_CHECK_INVENTORY: '1'/);
+  for (const file of [provider, "desktop/native/Sources/A/b.swift", "schema/example.json"]) {
+    const checks = selectChecks({ changed: [file], cockpitTests: [A, provider], goAvailable: true, base: "abc123" });
+    const runs = checks.filter((check) => check.args?.includes(provider));
+    assert.deepEqual(names(runs), ["cockpit unit tests (whole suite)"]);
+    assert.deepEqual(runs[0].env, { PROVIDER_LITERAL_BASE: "abc123", PROVIDER_LITERAL_CHECK_INVENTORY: "1" });
+  }
   skipped(name, "cli/internal/quota/a.go", { goAvailable: false }, /go, which is not on PATH/);
 });
 

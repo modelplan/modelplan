@@ -43,8 +43,8 @@ const WORKFLOW_TEST = "scripts/tests/workflow-policy.test.mjs";
 const LABEL_TEST = "scripts/tests/lbl-coverage.test.mjs";
 const SWIFT_TEXTS = "scripts/swift-texts.mjs";
 const OWN_STEP_TESTS = [WORKFLOW_TEST, LABEL_TEST]; // the script-test selections leave these to their own steps
-// What the scan and cli/cmd/provider-inventory read, the baselines, and the workflow the test takes its base ref from.
-const PROVIDER_LITERAL_INPUTS = /^desktop\/cockpit\/src\/|^desktop\/native\/.*\.swift$|^cli\/(internal\/(?!.*testdata\/)|cmd\/provider-inventory\/|go\.(mod|sum)$)|^desktop\/tests\/cockpit\/unit\/provider-(id|literal)-|^\.github\/workflows\/repo-checks\.yml$/;
+// Inputs of the scanner, the engine inventory and the workflow that runs the check.
+const PROVIDER_LITERAL_INPUTS = /^desktop\/cockpit\/src\/|^desktop\/native\/.*\.swift$|^cli\/(internal\/(?!.*testdata\/)|cmd\/provider-inventory\/|go\.(mod|sum)$)|^desktop\/tests\/cockpit\/unit\/provider-(id-inventory\.json|literal-baseline\.test\.mjs)$|^\.github\/workflows\/repo-checks\.yml$/;
 const PARTITION_INPUTS = /^desktop\/native\/(.*\.swift$|tools\/ci\/(native-test-partition\.json|native_test_partition\.py)$)|^desktop\/tests\/cockpit\/rocket-frozen\.json$/;
 const WORKFLOW_INPUTS = /^\.github\/(workflows|actions)\/|^scripts\/(workflow-policy\.mjs|step-timeout-baseline\.json|tests\/workflow-policy\.test\.mjs|mac-compile\/|train\/|pr-review\/sol\.mjs)/;
 const LABEL_INPUTS = /^desktop\/native\/.*\.swift$|^desktop\/cockpit\/src\/.*\.ts$|^scripts\/tests\/lbl-coverage\.test\.mjs$/;
@@ -171,9 +171,12 @@ export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goA
     { name: "changelog fragments", kind: "run", cmd: "node", args: ["scripts/changelog.mjs", "--check"] },
   ];
   const changedSet = new Set(changed);
-  const nodeTest = (name, files) => files.length && checks.push({ name, kind: "run", cmd: "node", args: ["--test", ...files] });
+  const nodeTest = (name, files, env) => files.length && checks.push({ name, kind: "run", cmd: "node", args: ["--test", ...files], ...(env && { env }) });
+  const cockpitSuite = changed.some((f) => COCKPIT_SUITE_INPUTS.test(f));
+  const providerInSuite = cockpitSuite && cockpitTests.includes(PROVIDER_LITERAL_TEST);
+  const providerEnv = { ...(base ? { PROVIDER_LITERAL_BASE: base } : {}), ...(goAvailable ? { PROVIDER_LITERAL_CHECK_INVENTORY: "1" } : {}) };
 
-  if (changed.some((f) => COCKPIT_SUITE_INPUTS.test(f))) {
+  if (cockpitSuite) {
     // Unit tests import the compiled output; rebuild it from this commit's TypeScript (what `npm test` does) so a missing
     // build cannot fail and a stale ignored build cannot pass.
     const cockpit = "desktop/cockpit";
@@ -182,7 +185,7 @@ export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goA
     checks.push({ name: "cockpit livery check", kind: "run", cmd: "node", args: ["sync-livery.mjs", "--check"], cwd: cockpit });
     checks.push({ name: "cockpit compile", kind: "run", cmd: "node", args: ["node_modules/typescript/bin/tsc"], cwd: cockpit, clean: `${cockpit}/.tmp/compiled` });
     checks.push({ name: "cockpit language audit", kind: "run", cmd: "node", args: ["--test", LANGUAGE_AUDIT] });
-    nodeTest("cockpit unit tests (whole suite)", cockpitTests.filter((t) => t !== LANGUAGE_AUDIT).sort());
+    nodeTest("cockpit unit tests (whole suite)", cockpitTests.filter((t) => t !== LANGUAGE_AUDIT).sort(), providerInSuite ? providerEnv : undefined);
   }
   if (changed.some((f) => f.startsWith("desktop/native/") || f.startsWith("desktop/cockpit/study/rocket-r1/strings/") || f.startsWith("desktop/cockpit/shared/runtime/strings/") || f.startsWith("scripts/check-i18n-pairs") || f === "scripts/i18n-pairs-allow.json")) {
     checks.push({ name: "i18n pairs", kind: "run", cmd: "node", args: ["scripts/check-i18n-pairs.mjs"] });
@@ -218,10 +221,10 @@ export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goA
   // Also run when the name or GUI-map selection above picked the test.
   const picked = (test) => scriptRelated.includes(test) || guiTests.includes(test);
   const skip = (name, note) => checks.push({ name, kind: "note", skipped: true, note });
-  if (touches(PROVIDER_LITERAL_INPUTS)) {
+  if (touches(PROVIDER_LITERAL_INPUTS) || providerInSuite) {
     const name = "provider literal inventory";
-    if (goAvailable) checks.push({ name, kind: "run", cmd: "node", args: [PROVIDER_LITERAL_TEST, "--check-inventory"], ...(base ? { env: { PROVIDER_LITERAL_BASE: base } } : {}) });
-    else skip(name, "provider literal inventory needs go, which is not on PATH; CI runs it");
+    if (!goAvailable) skip(name, "provider literal inventory needs go, which is not on PATH; CI runs it");
+    else if (!providerInSuite) checks.push({ name, kind: "run", cmd: "node", args: [PROVIDER_LITERAL_TEST, "--check-inventory"], ...(base ? { env: { PROVIDER_LITERAL_BASE: base } } : {}) });
   }
   // #3314: the same comparison repo checks runs; the body draft carries a `Swift-texts:` line when a surface grows.
   if (touches(SWIFT_TEXTS_INPUTS)) checks.push({ name: "Swift-chosen texts", kind: "run", cmd: "node", args: [SWIFT_TEXTS], env: { ...(base ? { SWIFT_TEXTS_BASE: base } : {}), ...(bodyFile ? { SWIFT_TEXTS_BODY_FILE: bodyFile } : {}) } });
