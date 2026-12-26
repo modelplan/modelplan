@@ -327,7 +327,7 @@ function judgeTarget({ number, base, head, pr }) {
   if (ok) return console.log(`Approved target of #${number}: ${targets.length} target file(s), ${product.length} product file(s); they do not travel together.`);
   const shown = (paths) => paths.map((path) => JSON.stringify(path)).join(", ");
   annotate("approved target", `Pull request #${number} changes the approved target (${shown(targets)}) together with product code (${shown(product)}).`);
-  console.log("Put the target change in its own pull request and name its decision issue in the body. Only one target change may travel with product code: a state table row loses its `code_differs` mark, or only names of the mark's closing `[differs: ...]` tag, and nothing else of the table changes.");
+  console.log("Put the target change in its own pull request and name its decision issue in the body. With product code, a state table row may remove its `code_differs` mark, remove names from the closing `[differs: ...]` tag, or add or replace engine scene names in `scene`. Nothing else in the table may change.");
 }
 
 async function startOfWork(argv, env, repo) {
