@@ -46,6 +46,12 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.train-idle.outputs.busy != 'true') }}
     # Same WP-17 fixture and budget reporter as the Linux nightly, with a
     # 30-minute engine idle window. The packaged app has its own job below.
+    # One hosted Mac at a time for every measurement (#3569): on 2026-12-26 its three jobs held three of the five Macs for 40
+    # minutes and the merge queue waited 36 minutes for one. A shared lane, not `needs`: a job run again repeats no other.
+    concurrency:
+      group: reader-perf-hosted-mac
+      queue: max
+      cancel-in-progress: false
     runs-on: macos-15
     timeout-minutes: 50
     steps:
@@ -85,15 +91,16 @@ jobs:
   # enforced, until first numbers exist; the job fails when a value it should deliver could not be measured.
   packaged-app:
     name: packaged-app (${{ matrix.column }})
-    # One hosted Mac at a time for the whole measurement (#3163): on 2026-12-26 its three jobs held three of the five Macs
-    # for 40 minutes and the merge queue waited 36 minutes for one.
-    needs: [train-idle, reader-perf-macos]
+    needs: train-idle
     if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.train-idle.outputs.busy != 'true') }}
+    concurrency: # the same lane as above
+      group: reader-perf-hosted-mac
+      queue: max
+      cancel-in-progress: false
     runs-on: macos-15
     timeout-minutes: 170
     strategy:
       fail-fast: false
-      max-parallel: 1
       matrix:
         column: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.before_sha != '' && '["after","before"]' || '["after"]') }}
     env:
