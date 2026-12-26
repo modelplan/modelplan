@@ -62,6 +62,16 @@ func TestUsageStateNamesWhatIsKnownOfTheRecords(t *testing.T) {
 	want("records older than the range", "grok", UsageEmpty, grok, day.AddDate(0, 0, 32))
 	want("permission withdrawn", "grok", "consent_required", nil, testNow)
 
+	// #3644: the reader retains incomplete records beyond the window used by the totals.
+	fixtureFile(t, filepath.Join(home, ".grok/sessions/project/session/usage.json"),
+		`{"turns":[{"turnNumber":1,"endedAt":"2026-10-23T10:00:00Z","usageIsIncomplete":true,"totalTokens":20,"modelUsage":{"grok-test":{"totalTokens":20}}}]}`)
+	cache = t.TempDir()
+	if r := ProductionHistory(home, cache, "grok", false, testNow); r.Availability != "partial" || len(r.Rows) != 0 || len(r.Unallocated) != 1 {
+		t.Fatalf("incomplete grok read: %+v", r)
+	}
+	want("recent incomplete record", "grok", UsageNotCounted, grok, testNow)
+	want("incomplete record 32 days old", "grok", "partial", grok, day.AddDate(0, 0, 32))
+
 	// A conversation without a usage record: read, and empty.
 	agWriteDB(t, filepath.Join(home, ".gemini/antigravity/conversations/one.db"), agDB{gens: map[int64][]byte{}})
 	if r := ProductionHistory(home, cache, antigravityTool, false, testNow); r.Availability != "ok" || len(r.Rows) != 0 {

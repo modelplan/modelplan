@@ -464,9 +464,9 @@ type Paths struct {
 	// last woke, as reported to this process; zero when unknown. With the local agent activity they
 	// set the read rhythm (#3166, refresh_schedule.go).
 	LookedAt, WokeAt time.Time
-	// NetworkReturnedAt: when the network last came back, as reported to this process; zero when
-	// unknown. It ends the wait after a network failure or a timeout (#3219, refresh_schedule.go).
+	// Only a system report can lift the first-read pause. Either signal ends a network back-off.
 	NetworkReturnedAt time.Time
+	NetworkAnsweredAt time.Time
 	eraseGuard        consent.EraseGuard // retry erasure fence, checked under the reader lock (macrevb-1218-5)
 }
 

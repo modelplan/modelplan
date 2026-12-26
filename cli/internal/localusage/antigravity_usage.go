@@ -1217,7 +1217,8 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 	for i, s := range steps {
 		// Typed ordinary steps mirror generations. Their timestamps still
 		// seed the generation lookup above (Tokei c5ec554, usage.30s.py:7810).
-		if typed && !stepRows[i].compaction {
+		// With no generation record at all there is nothing to mirror (#3589).
+		if typed && len(gens) > 0 && !stepRows[i].compaction {
 			continue
 		}
 		c := agContext{labels: labels, modelID: s.modelID, trajectoryTS: trajectoryTS, session: session}

@@ -35,9 +35,9 @@ type historyDatum struct {
 var errUnsupportedHistory = errors.New("unsupported history mapping")
 
 type historyDecodeState struct {
-	GrokScope string `json:"grokScope,omitempty"`
-	Protocol  string `json:"protocol,omitempty"`
-	StartDay  string `json:"startDay,omitempty"`
+	GrokScope string     `json:"grokScope,omitempty"`
+	Protocol  string     `json:"protocol,omitempty"`
+	StartAt   *time.Time `json:"startAt,omitempty"`
 }
 
 func historyCount(p *int64) *int64 {
