@@ -322,7 +322,7 @@ test("a job queued longer than the fallback means the pool is saturated or offli
 
 test("native-owner-gui has work only when the selection includes an ownerGui class", () => {
   const manifest = { packages: { a: { ownerGui: ["D41KeychainJourneyTests", "DockAccessibilityFrameTests"] }, b: {} } };
-  assert.equal(ownerGuiNeeded("full", manifest), true, "merge queue, nightly, main: the whole share");
+  assert.equal(ownerGuiNeeded("full", manifest), true, "merge queue, main: the whole share");
   assert.equal(ownerGuiNeeded("none", manifest), false);
   assert.equal(ownerGuiNeeded("SettingsWindowHostTests,S1GalleryTests", manifest), false);
   assert.equal(ownerGuiNeeded("S1GalleryTests,DockAccessibilityFrameTests", manifest), true);
@@ -385,8 +385,10 @@ test("desktop.yml: gui-pool picks the pool, the three GUI jobs follow it, truste
   assert.ok(job_(text, "native-owner-gui").includes("needs.gui-pool.outputs.owner_gui == 'true'"), "no ownerGui class selected: native-owner-gui is skipped, not queued");
   assert.match(job_(text, "native"), /owner_admitted == 'true'/);
   assert.match(job_(text, "native-owner-gui"), /owner_admitted == 'true'/);
-  assert.match(job_(text, "gui-owner-unavailable"), /owner_admitted != 'true'/);
-  assert.match(job_(text, "gui-owner-unavailable"), /exit 1/);
+  assert.equal(job_(text, "gui-owner-unavailable"), "");
+  const guard = parseWorkflowYaml(text).doc.jobs["gui-pool"].steps.at(-1);
+  assert.match(guard.if, /owner_admitted != 'true'/);
+  assert.match(guard.run, /exit 1/);
   assert.match(pool, /GUI_CLASSES: \$\{\{ needs\.gui-scope\.outputs\.classes \}\}/);
 });
 
@@ -435,7 +437,7 @@ test("a deferral is recorded by the job, the gate accepts nothing else", async (
   assert.equal(R.guiLegState([queueScope, covered], { cover, groupSha: "c".repeat(40), runId: 1 }).state, R.SUCCESS, "earlier entry covered by a deferred tail");
 });
 
-test("nightly alert names the PRs deferred since the last green nightly", async () => {
+test("nightly alert names the PRs deferred since the last owner GUI pass", async () => {
   const run = (id, pr, min) => ({ id, event: "merge_group", head_branch: `gh-readonly-queue/main/pr-${pr}-abc`, head_sha: "f".repeat(40), created_at: new Date(now - min * 60000).toISOString() });
   const deferred = new Set([1, 3]);
   const list = await collectDeferrals({ runs: [run(1, 11, 60), run(2, 12, 50), run(3, 13, 600)], jobsOf: async (r) => deferred.has(r.id) ? [{ name: "gui-owner-deferral", conclusion: "success" }] : [{ name: "gui-owner-deferral", conclusion: "skipped" }], sinceMs: now - 120 * 60000 });
@@ -474,7 +476,8 @@ globalThis.fetch = async (url, init) => {
   const [, base, head] = /\\/compare\\/(\\w+)\\.\\.\\.(\\w+)$/.exec(u.pathname) ?? [];
   if (base) return f.history.includes(base) ? ok({ status: f.history.indexOf(base) <= f.history.indexOf(head) ? "ahead" : "behind" }) : { ok: false, status: 404 };
   const size = Number(u.searchParams.get("per_page")), page = Number(u.searchParams.get("page") ?? 1);
-  const runs = u.searchParams.get("event") === "schedule" ? f.nightly : u.pathname.includes("/ci.yml/") ? f.shared ?? [] : f.queue;
+  const runs = u.pathname.includes("/train.yml/") ? f.trains ?? [] :
+    u.searchParams.get("event") === "schedule" ? f.nightly : u.pathname.includes("/ci.yml/") ? f.shared ?? [] : f.queue;
   return ok({ workflow_runs: runs.slice((page - 1) * size, page * size) });
 };`;
 function runAlert(t, fixture) {
@@ -492,6 +495,44 @@ const sha = (c) => c.repeat(40);
 const queued = (id, pr, head, created_at) => ({ id, event: "merge_group", head_branch: `gh-readonly-queue/main/pr-${pr}-abc`, head_sha: head, created_at });
 const nightlyRun = (id, conclusion, head, committed, created_at) => ({ id, event: "schedule", conclusion, head_sha: head, head_commit: { timestamp: committed }, created_at });
 const ownerJob = (conclusion) => [{ name: "native-owner-gui (macos-latest) / native-owner-gui (macos-latest)", labels: [L], conclusion }];
+
+test("#3382: a passing owner train clears only its own deferred commit before a hosted nightly fails", (t) => {
+  const train = (id, head_sha) => ({ id, head_sha, head_branch: "main", event: "workflow_dispatch",
+    status: "completed", conclusion: "success", run_attempt: 1, created_at: at("08:00:00") });
+  const owner = { name: "train-native / native (macos-latest)", labels: ["self-hosted", L],
+    runner_name: "owner", runner_group_name: "macs", status: "completed", conclusion: "success", run_attempt: 1 };
+  const { named, issue, out } = runAlert(t, {
+    history: [sha("d"), sha("e")],
+    queue: [queued(1, 11, sha("d"), at("07:00:00")), queued(2, 12, sha("e"), at("07:30:00"))],
+    trains: [train(701, sha("d")), train(702, sha("e")), train(703, sha("e"))],
+    jobs: {
+      701: [{ ...owner, head_sha: sha("d") }],
+      702: [{ ...owner, head_sha: sha("e"), name: "train-native / native-hosted-gui (macos-15)", labels: ["macos-15"] }],
+      703: [{ ...owner, head_sha: sha("d") }], // A job for the wrong SHA cannot clear the deferral.
+    },
+    nightly: [nightlyRun(900, "failure", sha("e"), at("07:30:00"), at("09:23:00"))],
+  });
+  assert.deepEqual(named, [12]);
+  assert.match(issue.title, /#12/);
+  assert.doesNotMatch(out, /#11\b/);
+});
+
+test("#3382: a partial retry keeps a native pass unless the native job ran again and failed", (t) => {
+  const head_sha = sha("d");
+  const train = { id: 701, head_sha, head_branch: "main", event: "workflow_dispatch",
+    status: "completed", conclusion: "success", run_attempt: 2, created_at: at("08:00:00") };
+  const native = { name: "train-native / native (macos-latest)", head_sha, labels: ["self-hosted", L],
+    runner_name: "owner", runner_group_name: "macs", status: "completed", conclusion: "success", run_attempt: 1 };
+  const alert = (jobs) => runAlert(t, {
+    history: [head_sha], queue: [queued(1, 11, head_sha, at("07:00:00"))],
+    trains: [train], jobs: { 701: jobs },
+    nightly: [nightlyRun(900, "failure", head_sha, at("07:00:00"), at("09:23:00"))],
+  });
+  const carried = alert([native, { name: "train-native-headless / native-headless (macos-latest)",
+    head_sha, status: "completed", conclusion: "success", run_attempt: 2 }]);
+  assert.equal(carried.issue, null, "retrying another job leaves the owner GUI pass in force");
+  assert.deepEqual(alert([native, { ...native, run_attempt: 2, conclusion: "failure" }]).named, [11]);
+});
 
 test("#2245: a nightly with a green owner GUI job verifies its commit even when the run is red", (t) => {
   const { named } = runAlert(t, {
@@ -752,12 +793,12 @@ test("a targeted partition migration requires the whole owner leg", async (t) =>
       : { workflow_runs: [{ id: 1 }] } }));
   const env = { LABEL: L, OWNER_VALUE: "owner-mac", OWNER_GUI_ELIGIBLE: "true", OWNER_GUI_RUNNER_MODE: "self-hosted", GUI_CLASSES: "MigratingTests", PARTITION_MANIFEST: manifest, EVENT_NAME: "workflow_dispatch", GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "modelplan/modelplan", OWN_RUN_ID: "99" };
   await main({ ...env, RUNNER_INVENTORY: live(0, 1) });
-  assert.match(fs.readFileSync(output, "utf8"), /^pool=hosted$/m, "#2430: online but busy: gui-owner-unavailable fails the run instead of queueing it");
+  assert.match(fs.readFileSync(output, "utf8"), /^pool=hosted$/m, "#2430: online but busy: gui-pool fails the run instead of queueing it");
   for (const RUNNER_INVENTORY of [undefined, live(0, 0), JSON.stringify({ at: Date.now(), error: "HTTP 401" }), JSON.stringify(inventory(1, 1, Date.now() - 120_000))]) {
     fs.writeFileSync(output, "");
     await main({ ...env, RUNNER_INVENTORY });
     assert.match(fs.readFileSync(output, "utf8"), /^pool=hosted$/m, `#2430: ${RUNNER_INVENTORY} never routes the migration to the owner pool`);
-    assert.match(fs.readFileSync(output, "utf8"), /^partition_aligned=false$/m, "gui-owner-unavailable then fails the run");
+    assert.match(fs.readFileSync(output, "utf8"), /^partition_aligned=false$/m, "gui-pool then fails the run");
   }
   fs.writeFileSync(output, "");
   await main({ ...env, FORCE: "hosted" });
@@ -766,7 +807,7 @@ test("a targeted partition migration requires the whole owner leg", async (t) =>
   assert.match(forced, /^partition_aligned=false$/m);
   const desktop = read(".github/workflows/desktop.yml");
   assert.match(job_(desktop, "native-hosted"), /partition_aligned == 'true'/);
-  assert.match(job_(desktop, "gui-owner-unavailable"), /partition_aligned != 'true'/);
+  assert.match(job_(desktop, "gui-pool"), /partition_aligned != 'true'/);
 });
 
 test("hosted GUI leg disabled in an older manifest: every non-empty selection needs the owner leg, so no GUI class is left unrun (macrevb-1485-6)", () => {
@@ -781,7 +822,7 @@ test("hosted GUI leg disabled in an older manifest: every non-empty selection ne
   assert.equal(hostedGuiDisabled(real), false, "#3053: the repository manifest has no off switch");
 });
 
-test("hosted GUI leg disabled in an older manifest: the owner leg is never deferred to the nightly run (it is the only GUI coverage)", async (t) => {
+test("hosted GUI leg disabled in an older manifest: the owner leg is never deferred (it is the only GUI coverage)", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pool-select-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const output = path.join(dir, "output");
@@ -939,7 +980,7 @@ test("#2459: train native-headless selects idle owner capacity and falls back on
   assert.match(headless, /fallback_attempt: .*needs\.nongui-pool\.result == 'success' && needs\.nongui-pool\.outputs\.pool == 'owner' && needs\.nongui-pool\.outputs\.attempt/);
 });
 
-test("#3053: a hosted-only dispatch asks for no owner GUI Mac, and only a dispatch can be one", async (t) => {
+test("#3053: a hosted-only dispatch asks for no owner GUI Mac, and nightlies independently select hosted", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pool-select-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   t.mock.method(globalThis, "fetch", async () => ({ ok: false, status: 503 }));
@@ -953,5 +994,5 @@ test("#3053: a hosted-only dispatch asks for no owner GUI Mac, and only a dispat
   assert.deepEqual(await run({}), ["hosted", "false", "false", "true"]);
   assert.deepEqual(await run({ RUNNER_INVENTORY: JSON.stringify(gone) }), ["hosted", "false", "false", "true"], "an absent owner Mac is no failure of this run");
   assert.deepEqual(await run({ HOSTED_ONLY: "false" }), ["hosted", "true", "false", "true"]);
-  for (const over of [{ EVENT_NAME: "merge_group" }, { EVENT_NAME: "schedule" }, { FORCE: "owner-mac" }]) assert.equal((await run(over))[1], "true", JSON.stringify(over));
+  for (const over of [{ EVENT_NAME: "merge_group" }, { FORCE: "owner-mac" }]) assert.equal((await run(over))[1], "true", JSON.stringify(over));
 });

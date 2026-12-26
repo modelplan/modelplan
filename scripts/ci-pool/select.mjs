@@ -96,7 +96,7 @@ function pick({ label, ownerValue = "owner", capacity = label === "modelplan-mac
 // An online but busy owner Mac is never selected, whatever the hosted load or the GUI partition (#2430): the work waits hosted.
 export const decide = pick;
 
-// Owner 2026-12-02: the merge-queue native-owner-gui leg may be deferred to the nightly main GUI run when the owner GUI
+// Owner 2026-12-02: the merge-queue native-owner-gui leg may be deferred when the owner GUI
 // Macs have started no GUI job for deferMinutes while GUI work waits (a queued GUI job older than that, or a
 // fresh live inventory without an online runner). A running GUI job, or one started inside the window, means the Macs work: the leg waits.
 export function ownerDeferral({ label, deferMinutes = 30, now = Date.now(), jobs = [], inventory = null, ownRunId = "" }) {
@@ -121,7 +121,7 @@ export async function mainSupportsDeferral(repo, token) {
 
 // Whether native-owner-gui has work: gui-scope's class selection ("full", "none" or comma-separated class names)
 // against the ownerGui classes of native-test-partition.json (the classes that cannot finish on a hosted Mac). A full
-// selection (merge queue, nightly, main) always has; an unreadable manifest or selection counts as needed.
+// selection (merge queue, main) always has; an unreadable manifest or selection counts as needed.
 // hostedGuiLeg "disabled" stands only in manifests older than #3053, whose hosted leg ran nothing. A branch may still carry one.
 export function hostedGuiDisabled(manifest) { return manifest?.hostedGuiLeg === "disabled"; }
 export function ownerGuiNeeded(classes, manifest) {
@@ -216,12 +216,14 @@ export function hostedSlot(runId, forced, cap = 2) {
 export async function main(env) {
   const label = env.LABEL, ownerValue = env.OWNER_VALUE || "owner";
   const opts = { label, ownerValue, capacity: Number(env.CAPACITY || (label === "modelplan-mac-gui" || label === NONGUI_LABEL ? 1 : 2)), force: env.FORCE || "", fallbackMinutes: Number(env.FALLBACK_MINUTES || 15), ownRunId: env.OWN_RUN_ID || "", inventory: parseInventory(env.RUNNER_INVENTORY), now: Date.now() };
+  const nightly = label === GUI_LABEL && env.EVENT_NAME === "schedule";
   const forced = opts.force === "hosted" || opts.force === ownerValue;
-  const canUseOwner = label !== "modelplan-mac-gui" ||
-    (env.OWNER_GUI_ELIGIBLE === "true" && env.OWNER_GUI_RUNNER_MODE?.toLowerCase() === "self-hosted");
+  const canUseOwner = label !== GUI_LABEL ||
+    (!nightly && env.OWNER_GUI_ELIGIBLE === "true" && env.OWNER_GUI_RUNNER_MODE?.toLowerCase() === "self-hosted");
   let result;
   try {
-    if (forced) result = decide(opts);
+    if (nightly) result = { pool: "hosted", reason: "nightly hosted GUI classes only" };
+    else if (forced) result = decide(opts);
     else if (!canUseOwner) result = { pool: "hosted", reason: "owner GUI admission is unavailable" };
     else if (label === NONGUI_LABEL && env.OWNER_NONGUI_RUNNER_MODE !== undefined &&
              env.OWNER_NONGUI_RUNNER_MODE.toLowerCase() !== "self-hosted") {
@@ -247,7 +249,7 @@ export async function main(env) {
         partitionAligned = !!manifest?.packages && !!baseline?.packages &&
           env.GUI_CLASSES.split(",").every((name) => ownerGuiNeeded(name, manifest) === ownerGuiNeeded(name, baseline));
       } catch { partitionAligned = false; }
-      // A mismatch never moves the run to an owner Mac that is not idle: gui-owner-unavailable then fails it with the reason.
+      // A mismatch never moves the run to an owner Mac that is not idle: gui-pool then fails it with the reason.
     }
   }
   console.log(`pool=${result.pool} (${result.reason})`);
@@ -258,28 +260,27 @@ export async function main(env) {
     // #3053: a gui_pool=hosted-only dispatch runs the hosted share alone and starts no owner Mac. The merge gate still asks such
     // a run for the owner leg whenever its record names an ownerGui class (rules.mjs prGuiState), so it proves none of them.
     const hostedOnly = env.HOSTED_ONLY === "true" && env.EVENT_NAME === "workflow_dispatch" && opts.force === "hosted";
-    const needed = !hostedOnly && ownerGuiNeeded(env.GUI_CLASSES, manifest);
+    const needed = !nightly && !hostedOnly && ownerGuiNeeded(env.GUI_CLASSES, manifest);
     out.push(`owner_gui=${needed}`);
-    summary.push(hostedOnly ? "native-owner-gui NOT RUN: a hosted-only dispatch starts no owner Mac, so this run proves no ownerGui class." : needed ? "native-owner-gui runs: ownerGui classes are in scope (selection: " + env.GUI_CLASSES + "); they run only on a self-hosted GUI Mac." : "native-owner-gui skipped: no ownerGui class in the selection (" + env.GUI_CLASSES + ").");
+    if (nightly) summary.push("Owner GUI classes are owed before a public release. See the gui-scope summary.");
+    else summary.push(hostedOnly ? "native-owner-gui NOT RUN: a hosted-only dispatch starts no owner Mac, so this run proves no ownerGui class." : needed ? "native-owner-gui runs: ownerGui classes are in scope (selection: " + env.GUI_CLASSES + "); they run only on a self-hosted GUI Mac." : "native-owner-gui skipped: no ownerGui class in the selection (" + env.GUI_CLASSES + ").");
     out.push(`hosted_slot=${hostedSlot(opts.ownRunId, opts.force === "hosted", Number(env.HOSTED_CAP || 2))}`);
     let deferred = false;
-    // Hosted GUI leg disabled (an older manifest): the owner leg is the only GUI coverage, so it is never deferred to the nightly run.
+    // Hosted GUI leg disabled (an older manifest): the owner leg is the only GUI coverage, so it is never deferred.
     if (needed && result.pool === "hosted" && env.EVENT_NAME === "merge_group" && opts.force !== ownerValue && !hostedGuiDisabled(manifest)) {
       try {
         const deferMinutes = Number(env.DEFER_MINUTES || 30);
         const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, { workflow: "desktop.yml", queueWorkflow: "ci.yml", completedSince: opts.now - deferMinutes * 60000 });
         const d = ownerDeferral({ label, deferMinutes, jobs, inventory: opts.inventory, ownRunId: opts.ownRunId, now: Date.now() });
-        if (d.defer && await mainSupportsDeferral(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN)) { deferred = true; summary.push("**DEFERRED** native-owner-gui: " + d.reason + ". The nightly main GUI run runs the ownerGui classes; a nightly failure alerts with the deferred PRs."); }
+        if (d.defer && await mainSupportsDeferral(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN)) { deferred = true; summary.push("**DEFERRED** native-owner-gui: " + d.reason + ". Owner GUI evidence is owed before a public release."); }
         else summary.push("owner leg not deferred: " + (d.defer ? "main's gate cannot verify a deferral yet" : d.reason));
       } catch (e) { summary.push("owner leg not deferred (" + String(e.message).slice(0, 100) + ")"); }
     }
     out.push(`deferred=${deferred}`);
-    // #2507: a required owner leg must not queue without a limit on Macs that the live inventory shows to be gone. The
-    // nightly run also needs that proof while the switch is on: no inventory at all means not measured. With the switch off,
-    // and in the merge queue, no inventory is read and the leg waits as before.
-    const gone = needed && !deferred && result.pool === "hosted" && (opts.inventory || (env.EVENT_NAME === "schedule" && env.INVENTORY_SWITCH?.toLowerCase() === "on")) ? poolUnavailable({ ...opts, now: Date.now() }) : null;
+    // #2507: a required owner leg must not queue on Macs that the live inventory shows to be gone.
+    const gone = needed && !deferred && result.pool === "hosted" && opts.inventory ? poolUnavailable({ ...opts, now: Date.now() }) : null;
     out.push(`owner_gone=${!!gone}`);
-    if (gone) summary.push("**NOT MEASURED ON OWNER HARDWARE** " + gone + ". native-owner-gui is not queued; gui-owner-unavailable fails this run.");
+    if (gone) summary.push("**NOT MEASURED ON OWNER HARDWARE** " + gone + ". native-owner-gui is not queued; gui-pool fails this run.");
     if (needed && result.pool === "hosted" && result.down && !deferred && !gone) {
       const w = "ownerGui classes are in scope but the self-hosted GUI Macs look down: native-owner-gui keeps waiting for one (no silent skip). " + result.reason;
       console.log("::warning::" + w); summary.push("**WARNING** " + w);

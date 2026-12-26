@@ -35,7 +35,7 @@ on:
     paths: ["desktop/**", "codex/ui/**", "codex/lib/**", "codex/cli-pin.json", "cli/internal/snapshot/**", "cli/internal/digest/**", "cli/internal/desktopcontract/**", "cli/internal/contracttest/**", "schema/**", "testdata/contract-v1/**", ".github/workflows/desktop.yml"]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-  # D169: the whole GUI share once a night on main (skipped when a nightly at main's head already passed or is running).
+  # D169: the hosted GUI share once a night on main (skipped when a nightly at main's head already passed or is running).
   schedule:
     - cron: "23 9 * * *"
   workflow_dispatch:
@@ -604,7 +604,7 @@ jobs:
   # pull_request events never start them (the Mac job of mac-compile-pr.yml and app-smoke cover a ready PR head).
   # A branch dispatch runs only the classes related to the branch's changes (gui_test_selection.py,
   # against its merge base with main); trusted-mac.yml itself forces the full share for every other
-  # run, so the merge queue and the nightly always test everything before and after main moves.
+  # run, so the merge queue selects the full share and the nightly runs its hosted classes.
   # D481: a dispatch with pr=<N> and sha=<head> of the PR's own head branch is the PR GUI leg: the classes come from
   # desktop/native/tools/ci/gui-test-map.json (head's and main's, unioned) for the PR's changed files, the run must be at
   # exactly that head, and no other job runs. No mapped class: run=false, nothing runs. modelplan-gates requires a
@@ -679,10 +679,13 @@ jobs:
             echo "::notice title=D481 PR GUI classes::$(jq -r .record <<<"$sel")"
             echo "::notice title=D481 PR GUI absent classes::$(jq -r .absentRecord <<<"$sel")"
           elif [ "$EVENT" = schedule ]; then
-            # Another nightly at the same commit is still queued or running, or one already passed its GUI leg there:
-            # do not take the GUI Mac for the same commit twice. Check the GUI jobs of completed runs
-            # (native, or the hosted pair native-hosted + native-owner-gui), since the Linux budget
-            # job can fail independently. Skipped or unreadable GUI jobs do not count.
+            # Name the debt even when another nightly already covered this commit.
+            jq -er '
+              if (.packages | type) != "object" or .hostedGuiLeg == "disabled" then error("invalid hosted GUI partition")
+              else ["Owner GUI classes owed before a public release (not run tonight)",
+                    (.packages[] | .ownerGui // [] | .[] | "- " + .)] | .[] end
+            ' desktop/native/tools/ci/native-test-partition.json >> "$GITHUB_STEP_SUMMARY"
+            # Only a successful hosted GUI job counts. The Linux budget job can fail independently.
             runs="repos/$REPO/actions/workflows/desktop.yml/runs?event=schedule&head_sha=$GITHUB_SHA&per_page=50"
             active=$(gh api "$runs" --jq '[.workflow_runs[] | select((.id | tostring) != env.GITHUB_RUN_ID)
               | select(.status != "completed")] | length') || active=0
@@ -692,13 +695,12 @@ jobs:
             for id in $finished; do
               [[ $id =~ ^[0-9]+$ ]] || continue
               ok=$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" --jq '[.jobs[] | select(.conclusion == "success") | .name] as $ok
-                | if any($ok[]; test("^native \\([^)]*\\) / native \\("))
-                    or (any($ok[]; test("^native-hosted \\([^)]*\\) / native-hosted-gui \\(")) and any($ok[]; test("^native-owner-gui \\([^)]*\\) / native-owner-gui \\(")))
+                | if any($ok[]; test("^native-hosted \\([^)]*\\) / native-hosted-gui \\("))
                   then "yes" else "no" end') || ok=no
               [ "$ok" = yes ] && { passed=$id; break; }
             done
             if [ "$active" != 0 ]; then run=false; echo "another nightly at $GITHUB_SHA is still queued or running"
-            elif [ -n "$passed" ]; then run=false; echo "nightly run $passed already passed its GUI leg at $GITHUB_SHA"; fi
+            elif [ -n "$passed" ]; then run=false; echo "nightly run $passed already passed its hosted GUI leg at $GITHUB_SHA"; fi
           elif [ "$EVENT" = workflow_dispatch ] && [ "$GUI_FULL" != true ] && [[ $REF == refs/heads/* ]] \
             && [ "$REF" != refs/heads/main ] && [[ $REF != refs/heads/release* ]]; then
             changed="$RUNNER_TEMP/d169-gui-changed.txt"
@@ -757,7 +759,7 @@ jobs:
   # Work already queued on an owner Mac cannot be moved independently of its workflow.
   gui-inventory:
     needs: [gui-scope, gui-defer]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) }}
     uses: ./.github/workflows/runner-inventory.yml
 
   gui-pool:
@@ -790,11 +792,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           # Mirror the pinned callee's owner route before calling either owner GUI task.
-          OWNER_GUI_ELIGIBLE: ${{ github.repository == 'modelplan/modelplan' && vars.MAC_CI_GUI == 'enabled' && ((github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear') || (github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/desktop.yml@refs/heads/main' && github.event.schedule == '23 9 * * *')) && (((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/heads/')) || (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) || (github.event_name == 'schedule' && github.ref == 'refs/heads/main')) }}
+          OWNER_GUI_ELIGIBLE: ${{ github.repository == 'modelplan/modelplan' && vars.MAC_CI_GUI == 'enabled' && (github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear') && (((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/heads/')) || (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/'))) }}
           OWNER_GUI_RUNNER_MODE: ${{ vars.MAC_CI_RUNNER_V2 }}
           LABEL: modelplan-mac-gui
           RUNNER_INVENTORY: ${{ needs.gui-inventory.outputs.inventory }}
-          INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }}
           OWNER_VALUE: owner-mac
           CAPACITY: ${{ vars.MAC_CI_GUI_CAPACITY || '1' }}
           FALLBACK_MINUTES: ${{ vars.MAC_CI_POOL_FALLBACK_MINUTES || '15' }}
@@ -806,11 +807,16 @@ jobs:
           DEFER_MINUTES: ${{ vars.MAC_CI_OWNER_DEFER_MINUTES || '30' }}
           OWN_RUN_ID: ${{ github.run_id }}
         run: node scripts/ci-pool/select.mjs
+      - name: Report missing owner GUI evidence
+        if: ${{ github.event_name != 'schedule' && (steps.pick.outputs.owner_gone == 'true' || (steps.pick.outputs.owner_admitted != 'true' && (steps.pick.outputs.pool == 'owner-mac' || (steps.pick.outputs.owner_gui == 'true' && steps.pick.outputs.deferred != 'true'))) || (steps.pick.outputs.pool == 'hosted' && steps.pick.outputs.partition_aligned != 'true')) }}
+        run: |
+          echo "::error::Owner GUI evidence is required and was not measured on owner hardware. Check that a GUI Mac is online, then owner runner admission and the selected classes against main's partition, then run the whole owner GUI leg."
+          exit 1
 
   # Owner 2026-12-02: the merge-queue owner GUI leg, deferred. gui-pool sets deferred=true only when the owner GUI Macs
   # started no GUI job for 30 minutes (MAC_CI_OWNER_DEFER_MINUTES) while GUI work waited, and main's gate can verify it
-  # (rules.mjs GUI_OWNER_DEFER_MARKER). This job stands in for native-owner-gui and records PR, head and classes; the nightly
-  # main GUI run runs the ownerGui classes and its gui-deferral-alert names the deferred PRs if it fails. Keep job and step names.
+  # (rules.mjs GUI_OWNER_DEFER_MARKER). This job stands in for native-owner-gui and records PR, head and classes.
+  # Keep the job and step names for the merge gate.
   gui-owner-deferral:
     needs: [gui-scope, gui-defer, gui-pool]
     if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) && github.event_name == 'merge_group' && needs.gui-pool.outputs.pool == 'hosted' && needs.gui-pool.outputs.owner_gui == 'true' && needs.gui-pool.outputs.deferred == 'true' }}
@@ -827,21 +833,11 @@ jobs:
           pr=$(sed -n 's|^gh-readonly-queue/main/pr-\([0-9][0-9]*\)-.*|\1|p' <<<"$QUEUE_REF")
           msg="deferred owner GUI leg: pr=${pr:-unknown} head=$HEAD_SHA classes=$CLASSES"
           echo "::notice title=D530 owner GUI leg deferred::$msg"
-          echo "$msg; the nightly main GUI run runs the ownerGui classes" | tee -a "$GITHUB_STEP_SUMMARY"
-
-  gui-owner-unavailable:
-    needs: gui-pool
-    if: ${{ !cancelled() && needs.gui-pool.result == 'success' && (needs.gui-pool.outputs.owner_gone == 'true' || (needs.gui-pool.outputs.owner_admitted != 'true' && (needs.gui-pool.outputs.pool == 'owner-mac' || (needs.gui-pool.outputs.owner_gui == 'true' && needs.gui-pool.outputs.deferred != 'true'))) || (needs.gui-pool.outputs.pool == 'hosted' && needs.gui-pool.outputs.partition_aligned != 'true')) }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Report missing owner GUI evidence
-        run: |
-          echo "::error::Owner GUI evidence is required and was not measured on owner hardware. Check that a GUI Mac is online, then owner runner admission and the selected classes against main's partition, then run the whole owner GUI leg."
-          exit 1
+          echo "$msg; owner GUI evidence is owed before a public release" | tee -a "$GITHUB_STEP_SUMMARY"
 
   gui-deferral-alert:
-    needs: [native, native-hosted, native-owner-gui, gui-owner-unavailable]
-    if: ${{ always() && github.event_name == 'schedule' && (needs.native.result == 'failure' || needs.native-hosted.result == 'failure' || needs.native-owner-gui.result == 'failure' || needs.gui-owner-unavailable.result == 'failure') }}
+    needs: native-hosted
+    if: ${{ always() && github.event_name == 'schedule' && needs.native-hosted.result == 'failure' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -856,7 +852,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - name: Name the PRs whose owner GUI leg was deferred since the last green nightly
+      - name: Name the PRs whose owner GUI leg was deferred since the last passing owner GUI job on a nightly
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -886,7 +882,7 @@ jobs:
     name: native-hosted (${{ matrix.os }})
     # The GUI leg minus the ownerGui classes on hosted macos-15 (owner D62, 11-08), which has a real WindowServer
     # session, so several PRs' GUI legs run in parallel instead of queueing for the one GUI Mac. Selected by
-    # MAC_CI_GUI_POOL=hosted or a gui_pool=hosted (or hosted-only) dispatch; same triggers as the job above.
+    # the nightly schedule, MAC_CI_GUI_POOL=hosted or a gui_pool=hosted (or hosted-only) dispatch.
     needs: [gui-scope, gui-defer, gui-pool]
     if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) && needs.gui-pool.outputs.pool == 'hosted' && needs.gui-pool.outputs.partition_aligned == 'true' }}
     concurrency:
@@ -908,7 +904,7 @@ jobs:
     # The ownerGui classes of native-test-partition.json (they cannot finish on a hosted Mac) on the owner's GUI Mac,
     # paired with native-hosted above: together they are exactly the GUI leg. gui-pool skips it when the selected classes
     # include no ownerGui class (nothing for the owner Mac to do); with ownerGui classes in scope it waits for a GUI Mac.
-    # A gui_pool=hosted-only dispatch never starts it: gui-pool reports no owner work then.
+    # Nightlies and gui_pool=hosted-only dispatches run only the hosted share.
     needs: [gui-scope, gui-defer, gui-pool]
     if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) && needs.gui-pool.outputs.pool == 'hosted' && needs.gui-pool.outputs.partition_aligned == 'true' && needs.gui-pool.outputs.owner_gui == 'true' && needs.gui-pool.outputs.deferred != 'true' && needs.gui-pool.outputs.owner_gone != 'true' && needs.gui-pool.outputs.owner_admitted == 'true' }}
     uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@166ab3a817fcfd373c8c3564893a8f7fdfac1d98

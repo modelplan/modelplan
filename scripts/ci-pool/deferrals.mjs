@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Owner 2026-12-02: merge-queue runs may defer native-owner-gui (job gui-owner-deferral, see desktop.yml gui-pool) to the nightly
-// main GUI run. When that nightly fails, name the deferred PRs no nightly owner GUI job has passed on, so they get fixed or reverted.
+// On a hosted nightly failure, list outstanding merge-queue deferrals.
+// Historical owner nightlies cover their ancestors. A main train proves its exact commit.
 //   node scripts/ci-pool/deferrals.mjs   (env: GITHUB_TOKEN, GITHUB_REPOSITORY, OWN_RUN_ID, GITHUB_STEP_SUMMARY)
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 // A merge group's desktop jobs are in its desktop.yml run, or in the ci.yml run that calls desktop.yml (#2312).
 export const DEFER_JOB = "gui-owner-deferral";
 const DEFER_JOBS = [DEFER_JOB, `desktop / ${DEFER_JOB}`];
-const QUEUE_PAGES = 8; // 100 runs each, per workflow.
+const RUN_PAGES = 8; // 100 runs each, per workflow.
 const JOB_REQUESTS = 800; // One or more per run read, against the token's hourly limit.
 export const prOfQueueBranch = (b) => Number(/^gh-readonly-queue\/main\/pr-([1-9][0-9]*)-/.exec(String(b ?? ""))?.[1]) || null;
 
@@ -49,13 +49,24 @@ async function unverified(list, nightly, contains) {
   return out;
 }
 
+// The alert checks the native GUI leg only. A green hosted train or a performance report
+// cannot clear the owner classes. A partial retry carries the last native result forward.
+function ownerTrainPassed(run, jobs) {
+  const [job] = jobs.filter((j) => j.name === "train-native / native (macos-latest)")
+    .sort((a, b) => b.run_attempt - a.run_attempt);
+  return job?.conclusion === "success" && job.head_sha === run.head_sha &&
+    Number.isSafeInteger(job.run_attempt) && job.run_attempt > 0 && job.run_attempt <= run.run_attempt &&
+    job.labels?.includes("self-hosted") && job.labels.includes("modelplan-mac-gui") &&
+    job.runner_name && job.runner_group_name && job.runner_group_name !== "GitHub Actions";
+}
+
 export const alertText = (list) => list.length
-  ? `Nightly main GUI run failed while owner GUI legs were deferred for ${list.map((d) => `#${d.pr} (${d.sha.slice(0, 8)}, run ${d.run})`).join(", ")}. Fix or revert them.`
-  : "Nightly main GUI run failed; no merge-queue owner GUI leg was deferred without a later passing nightly owner GUI job.";
+  ? `Nightly hosted GUI run failed. Outstanding owner GUI deferrals include ${list.map((d) => `#${d.pr} (${d.sha.slice(0, 8)}, run ${d.run})`).join(", ")}.`
+  : "Nightly hosted GUI run failed; no merge-queue owner GUI leg was deferred without later owner GUI evidence.";
 
 // GitHub refuses a title over 256 characters; the body always holds the whole list.
 const issueTitle = (list) => {
-  const title = `Nightly GUI failed with deferred owner GUI legs: ${list.map((d) => "#" + d.pr).join(", ")}`;
+  const title = `Nightly hosted GUI failed. Owner GUI evidence owed for ${list.map((d) => "#" + d.pr).join(", ")}`;
   return title.length > 256 ? `${title.slice(0, 253)}...` : title;
 };
 
@@ -84,7 +95,7 @@ async function main(env) {
       const batch = (await get(`${path}?event=merge_group&per_page=100&page=${page}`)).workflow_runs;
       for (const run of batch) runs.set(run.id, run);
       if (batch.length < 100 || Date.parse(batch.at(-1).created_at) < sinceMs) break;
-      if (page === QUEUE_PAGES) { truncated = true; break; }
+      if (page === RUN_PAGES) { truncated = true; break; }
     }
     return [...runs.values()];
   };
@@ -103,9 +114,28 @@ async function main(env) {
   // An unreadable comparison (a discarded group's commit can be gone) keeps the PR named.
   const contains = async (head, sha) => head === sha || get(`/compare/${sha}...${head}?per_page=1`)
     .then((c) => c.status === "ahead" || c.status === "identical", () => false);
-  const list = await unverified(await collectDeferrals({ runs, jobsOf: queueJobs, sinceMs }), green, contains);
-  const text = alertText(list) + (truncated ? ` Only the newest ${read} merge-queue runs were read; older deferred PRs may be missing.` : "");
-  console.log(`::error title=Nightly GUI failed::${text}`);
+  const outstanding = await unverified(await collectDeferrals({ runs, jobsOf: queueJobs, sinceMs }), green, contains);
+  const owed = new Set(outstanding.map((d) => d.sha));
+  // Read train jobs only for outstanding commits, within the same job request budget as the queue.
+  const trains = "/actions/workflows/train.yml/runs?branch=main&status=success&per_page=100";
+  let incompleteEvidence = false;
+  for (let page = 1; owed.size && page <= RUN_PAGES; page++) {
+    const batch = (await get(trains + "&page=" + page)).workflow_runs;
+    for (const run of batch) {
+      if (!owed.has(run.head_sha) || run.head_branch !== "main" || run.conclusion !== "success" ||
+          !["push", "workflow_dispatch"].includes(run.event)) continue;
+      if (requests >= JOB_REQUESTS) { incompleteEvidence = true; break; }
+      const jobs = await allJobs(counted, run.id);
+      if (ownerTrainPassed(run, jobs)) owed.delete(run.head_sha);
+    }
+    if (batch.length < 100 || !owed.size) break;
+    if (page === RUN_PAGES || requests >= JOB_REQUESTS) { incompleteEvidence = true; break; }
+  }
+  const list = outstanding.filter((d) => owed.has(d.sha));
+  const text = alertText(list)
+    + (truncated ? ` Only the newest ${read} merge-queue runs were read; older deferred PRs may be missing.` : "")
+    + (incompleteEvidence ? " The train lookup reached its limit. Some listed commits may already have owner evidence." : "");
+  console.log(`::error title=Nightly hosted GUI failed::${text}`);
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, text + "\n");
   if (list.length) {
     const r = await fetch(base + "/issues", { method: "POST", headers: { accept: "application/vnd.github+json", authorization: `Bearer ${env.GITHUB_TOKEN}` }, body: JSON.stringify({ title: issueTitle(list), body: text + `\n\nNightly run ${env.OWN_RUN_ID}.` }) });
