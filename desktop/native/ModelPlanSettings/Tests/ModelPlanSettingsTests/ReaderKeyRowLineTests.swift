@@ -170,7 +170,8 @@ import ModelPlanWire
     private func element(_ root: NSView, _ id: String) -> NSView? { views(root).first { $0.accessibilityIdentifier() == id } }
     /// The buttons ignore clicks without a visible window by design; this runs the button's own action.
     private func press(_ root: NSView, _ id: String) throws {
-        try XCTUnwrap(XCTUnwrap(element(root, id) as? ConnectionButton, id).invoke, id)()
+        let button = try XCTUnwrap(element(root, id) as? ConnectionButton, id)
+        try XCTUnwrap(button.invoke, id)()
     }
 
     /// #3404: DeepSeek's open key field is its "Add key", and without a key it has no reading, so the key is not

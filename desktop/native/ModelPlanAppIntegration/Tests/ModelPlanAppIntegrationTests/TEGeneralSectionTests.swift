@@ -1074,9 +1074,7 @@ import ModelPlanWire
         let model = SubscriptionRowModel.build(subscriptions: subscriptions, orderedIDs: paused.map { $0.0 }, hiddenIDs: [], tools: [],
                                                facts: [:], isReading: { _ in true }, name: { .init($0, $0) })
         for item in paused { XCTAssertNotNil(ScopeConsentMarks.image(for: item.0), "the picture shows the maker mark of \(item.0)") }
-        func find(_ id: String, in root: NSView) -> NSView? {
-            root.accessibilityIdentifier() == id ? root : root.subviews.lazy.compactMap { find(id, in: $0) }.first
-        }
+        func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
         for (finish, language) in TEWindowFrame.Finish.allCases.flatMap({ [($0, SettingsLanguage.english), ($0, .chinese)] }) {
             NSApplication.shared.appearance = NSAppearance(named: finish == .black ? .darkAqua : .aqua)
             var titles = [String: String]()
@@ -1110,8 +1108,8 @@ import ModelPlanWire
             window.displayIfNeeded()
             XCTAssertEqual(pane.frame.width, 432, accuracy: 0.5, "the window's one column width")
             for item in paused {
-                let name = try XCTUnwrap((find("subscriptions.alias.locked." + item.0, in: view)
-                    ?? find("subscriptions.name." + item.0, in: view)) as? NSTextField, item.0)
+                let ids = ["subscriptions.alias.locked." + item.0, "subscriptions.name." + item.0]
+                let name = try XCTUnwrap(all(view).first { ids.contains($0.accessibilityIdentifier()) } as? NSTextField, item.0)
                 XCTAssertEqual(name.stringValue, item.1)
                 XCTAssertLessThanOrEqual(name.intrinsicContentSize.width, name.bounds.width + 1, "cut off: \(item.1)")
             }
