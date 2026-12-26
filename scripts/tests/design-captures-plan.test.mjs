@@ -615,3 +615,19 @@ test("the three later scenarios are offered for the registered directories they 
   assert.deepEqual(offered("3515-te-reset-arrival-card"), ["ModelPlanTEShell"]);
   assert.deepEqual(offered("3515-te-reset-arrival-deck"), ["ModelPlanTEShell", "ModelPlanCockpitShell", "ModelPlanCockpitWeb"]);
 });
+
+test("the Deck tour captures step 4 in both finishes and languages, with Next focused only in Chinese (#2952)", () => {
+  const id = "te-tour-step4";
+  const p = plan("Design-captures: " + id, registry);
+  assert.equal(p.error, undefined);
+  assert.equal(p.npm, true);
+  const [scenario] = p.scenarios;
+  const harness = scenario.harnessFiles.map(file => fs.readFileSync(new URL("../../" + file, import.meta.url), "utf8")).join("\n");
+  assert.ok(harness.includes(`func ${scenario.filter.split("/")[1]}() async throws { try await edgeCaptures("tour-step4") }`));
+  const pictures = ["silver", "black"].flatMap(finish => [
+    `tour-step4-${finish}-en-US.png`, `tour-step4-${finish}-zh-CN.png`, `tour-step4-next-focus-${finish}-zh-CN.png`,
+  ]);
+  assert.deepEqual(scenario.outputs, ["manifest.json", ...pictures]);
+  const surfaces = registry.surfaces.filter(s => s.scenarios.includes(id)).map(s => s.path.split("/")[2]);
+  assert.deepEqual(surfaces, ["ModelPlanTEShell", "ModelPlanCockpitShell", "ModelPlanCockpitWeb"]);
+});

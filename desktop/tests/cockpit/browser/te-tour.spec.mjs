@@ -298,9 +298,21 @@ test.describe('at 2x', () => {
         const controls = guide.locator('.te-tour-controls');
         const next = controls.locator('[data-tour=next]');
         const where = locale + ' ' + theme;
-        const image = decodePng(await page.screenshot());
+        const suffix = (theme === 'day' ? 'silver' : 'black') + '-' + (locale === 'en' ? 'en-US' : locale);
+        const tape = page.locator('[data-role=quota-tape]');
+        await expect(tape).toBeVisible();
+        await expect(controls.locator(':focus')).toHaveCount(0);
+        const name = 'tour-step4-' + suffix;
+        const path = testInfo.outputPath(name + '.png');
+        const image = decodePng(await page.screenshot({ path }));
+        await testInfo.attach(name, { path, contentType: 'image/png' });
         const sentence = inkRows(image, await guide.locator('p').last().boundingBox());
         const keys = inkRows(image, await controls.boundingBox());
+        const days = await tape.locator('.te-tape-days').boundingBox();
+        const labels = inkRows(image, days);
+        const tapeTop = Math.min((await tape.boundingBox()).y, days.y, (await page.locator('.te-tour-border').boundingBox()).y);
+        expect.soft(Math.max(sentence.bottom, keys.bottom), where).toBeLessThan(tapeTop);
+        expect.soft(Math.max(sentence.bottom, keys.bottom), where).toBeLessThan(labels.top);
         // Different glyphs can extend one device pixel beyond each other at 2x.
         for (const edge of ['top', 'bottom']) {
           expect.soft(Math.abs(keys[edge] - sentence[edge]), where + ' ' + edge).toBeLessThanOrEqual(0.5);
@@ -311,20 +323,22 @@ test.describe('at 2x', () => {
           await page.keyboard.press('Tab');
         }
         await expect(next).toBeFocused();
-        const name = 'step-4-' + locale + '-' + (theme === 'day' ? 'silver' : 'black');
-        const path = testInfo.outputPath(name + '.png');
-        await page.screenshot({ path });
-        await testInfo.attach(name, { path, contentType: 'image/png' });
         if (locale === 'zh-CN') {
           await expect(next).toContainText('下一步');
+          const focusName = 'tour-step4-next-focus-' + suffix;
+          const focusPath = testInfo.outputPath(focusName + '.png');
+          await page.screenshot({ path: focusPath });
+          await testInfo.attach(focusName, { path: focusPath, contentType: 'image/png' });
           const line = await next.evaluate(node => {
             const style = getComputedStyle(node), box = node.getBoundingClientRect();
             const reach = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth);
-            return { x: box.left - reach, width: box.width + 2 * reach, top: box.top - reach };
+            return { x: box.left - reach, width: box.width + 2 * reach, top: box.top - reach, bottom: box.bottom + reach };
           });
           const paragraph = await guide.locator('p').first().boundingBox();
           const above = inkRows(image, { ...line, y: paragraph.y, height: paragraph.height });
           expect.soft(line.top - above.bottom, where).toBeGreaterThanOrEqual(1.5);
+          expect.soft(line.bottom, where).toBeLessThan(tapeTop);
+          expect.soft(line.bottom, where).toBeLessThan(labels.top);
         }
       }
     }
@@ -342,6 +356,7 @@ test.describe('at 2x', () => {
       });
       expect(lines, theme).toHaveLength(1);
       expect(lines[0], theme).toBeLessThanOrEqual((await guide.locator('.te-tour-controls').boundingBox()).x);
+      expect(lines[0], theme).toBeLessThan((await guide.locator('[data-tour=next]').boundingBox()).x);
     }
   });
 

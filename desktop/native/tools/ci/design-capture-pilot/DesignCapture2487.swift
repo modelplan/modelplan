@@ -70,6 +70,7 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture2487Alerts() async throws { try await edgeCaptures("alerts") }
     func testHostedDesignCapture2487Deck() async throws { try await edgeCaptures("deck") }
     func testHostedDesignCapture2487DeckWaiting() async throws { try await edgeCaptures("deck-waiting") }
+    func testHostedDesignCaptureTourStep4() async throws { try await edgeCaptures("tour-step4") }
     /// #2083: the light of the Deck away from its opening place. English only: the words are not the subject.
     func testHostedDesignCapture2083DeckLight() async throws { try await edgeCaptures("deck-light") }
 
@@ -510,7 +511,8 @@ extension G1SettingsJourneys {
         let noon = Date(timeIntervalSince1970: floor(now.timeIntervalSince1970 / 86400) * 86400 + 43200)
         let clock = ISO8601DateFormatter().string(from: area == "held-preview" ? noon : now)
         let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread",
-                     "quota-counts": "local-counts", "mixed-counts": "local-counts-mixed", "deck-light": "deck"][area] ?? area
+                     "quota-counts": "local-counts", "mixed-counts": "local-counts-mixed", "deck-light": "deck",
+                     "tour-step4": "deck"][area] ?? area
         let quota = area.hasPrefix("kiro-") || area.hasPrefix("mcp-") || area.hasPrefix("unread-")
         let review = area.hasPrefix("quota-all-") || area.hasPrefix("rows-") || area == "held-preview"
         var fixture: WireCockpitData
@@ -527,7 +529,7 @@ extension G1SettingsJourneys {
         owner.verifiedBundle = bundle
         owner.appearance = .init(theme: dark ? .night : .day, locale: locale == "en-US" ? .en : .zhCN,
                                  profile: .full, reduceMotion: true, size: .percent100, skin: dark ? .teBlack : .teSilver,
-                                 teCanUpdate: app.updateService != nil)
+                                 teTour: area == "tour-step4", teCanUpdate: app.updateService != nil)
         owner.hasSubscriptions = { true }
         /// Where the menu-bar icon stands, and with it the opening place under it (`deck-light` alone).
         var icon: CGRect?
@@ -590,11 +592,11 @@ extension G1SettingsJourneys {
                 (try? await web.callAsyncJavaScript("return " + expression, arguments: [:], in: nil, contentWorld: .page)) as? Bool == true
             }
         }
-        func image(_ name: String, hullCovered: Bool = false) async throws -> [String: Any] {
+        func image(_ name: String, hullCovered: Bool = false, scale: CGFloat = 1) async throws -> [String: Any] {
             try await waitDOM("document.querySelector('[data-role=te-deck]')?.dataset.finish === '\(dark ? "black" : "silver")'")
             _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
             try await edgeLampsSettled(window, mount, web, scenario: "\(name)-\(suffix)", hullCovered: hullCovered)
-            var result = try await capture.capture(window, scenario: "\(name)-\(suffix)", locale: locale, scale: 1)
+            var result = try await capture.capture(window, scenario: "\(name)-\(suffix)", locale: locale, scale: scale)
             let renderedFinish = try await web.evaluateJavaScript("document.querySelector('[data-role=te-deck]').dataset.finish") as? String
             result["teFinish"] = try XCTUnwrap(renderedFinish)
             return result
@@ -699,6 +701,33 @@ extension G1SettingsJourneys {
             try await press("key-page-usage")
             try await waitDOM("document.querySelector('[data-role=te-usage-rows]')?.textContent.includes('Aurora Frontier Research Preview Extended 2026')")
             images.append(try await image(first))
+        case "tour-step4":
+            // The tour dims the hull. Wait for the page and native frame to agree before each picture.
+            func tourKey(_ code: UInt16, _ characters: String) throws {
+                for type in [NSEvent.EventType.keyDown, .keyUp] {
+                    let event = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                        characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+                    if type == .keyDown { web.keyDown(with: event) } else { web.keyUp(with: event) }
+                }
+            }
+            try await waitDOM("!!document.querySelector('.te-tour[data-step=\"1\"]')")
+            window.makeFirstResponder(web)
+            for step in 2...4 {
+                try tourKey(124, "\u{f703}") // Right arrow
+                try await waitDOM("document.querySelector('.te-tour')?.dataset.step === '\(step)'")
+            }
+            try await g1Wait("step 4 on the native Deck") { mount.lastFrame?.tour?.step == 4 }
+            try await waitDOM("!!document.querySelector('.te-tour-controls') && !document.querySelector('.te-tour-controls :focus') && !!document.querySelector('[data-role=quota-tape]')")
+            images.append(try await image("tour-step4", hullCovered: true, scale: 2))
+            if locale == "zh-CN" {
+                // Tab reaches the tape first, then Next. Let the tour handle keyboard modality.
+                try tourKey(48, "\t")
+                try await waitDOM("document.activeElement.matches('[data-role=quota-tape]')")
+                try tourKey(48, "\t")
+                try await waitDOM("document.activeElement.matches('[data-kbd-nav] .te-tour [data-tour=next]')")
+                images.append(try await image("tour-step4-next-focus", hullCovered: true, scale: 2))
+            }
         case "deck":
             let tools = try JSONDecoder().decode(EdgeDeckTools.self, from: edgeOutput(["deck-tools"]))
             let screen = "document.querySelector('[data-role=te-screen]')"
