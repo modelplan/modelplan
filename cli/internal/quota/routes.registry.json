@@ -1,7 +1,7 @@
 {
   "schema": "modelplan-route-registry/1",
   "decision": "D507",
-  "note": "One entry per native reader route. D702 contracts name the symbol in the first authority file, sample input paths (or Go fixture source for scripted replays), allowed differences and the Go test command components. The existing D507 replay and custom fields carry additional cases and deviations. A pilot entry names one upstream authority at a pinned commit (with its licence there), the replay that guards it, every custom behaviour with its coverage or privacy gap, open deviations, and whether the upstream parser can run as a differential oracle or must be ported. Line ranges are at the pinned commit. Checked by d507_route_registry_test.go; the weekly upstream run (D507 step 6) reads the pins and file paths from here. An authority names no app or repository: both come from the tool's primary in scripts/merge-gates/reference-map.json (#3171), except where an entry states its own. Selections (D507 amendment, owner 2026-12-04, row D563): one entry per shipped provider pins the reference apps' source-selection functions (bodyHash of the normalized function at the pinned commit), our order and fallback classes, the tests that guard it and each narrower deviation with the decision that allows it; scripts/route-selectors.mjs checks them and compares them with upstream weekly. D726: each route records its native consent-to-card CI fixture variants or the specific missing coverage. The Claude statusline journey is supplementary local capture coverage. #3147: candidate says whether a release candidate requires the route's journey case (scripts/train/candidate-routes.mjs); a route that is not required says why, and is printed as unproven while it has no proof.",
+  "note": "One entry per native reader route. D702 contracts name the symbol in the first authority file, sample input paths (or Go fixture source for scripted replays), allowed differences and the Go test command components. The existing D507 replay and custom fields carry additional cases and deviations. A pilot entry names one upstream authority at a pinned commit (with its licence there), the replay that guards it, every custom behaviour with its coverage or privacy gap, open deviations, and whether the upstream parser can run as a differential oracle or must be ported. Line ranges are at the pinned commit. Checked by d507_route_registry_test.go; the weekly upstream run (D507 step 6) reads the pins and file paths from here. An authority names no app or repository: both come from the tool's primary in scripts/merge-gates/reference-map.json (#3171), except where an entry states its own. Selections (D507 amendment, owner 2026-12-04, row D563): one entry per shipped provider pins the reference apps' source-selection functions (bodyHash of the normalized function at the pinned commit), our order and fallback classes, the tests that guard it and each narrower deviation with the decision that allows it; scripts/route-selectors.mjs checks them and compares them with upstream weekly. D726: each route records its native consent-to-card CI fixture variants or the specific missing coverage. The Claude statusline journey is supplementary local capture coverage. #3147: candidate says whether a release candidate requires the route's journey case (scripts/train/candidate-routes.mjs); a route that is not required says why, and is printed as unproven while it has no proof. #3422: surfaces names where a journey case proves its figure; a candidate needs the Deck, the Glance and the widget for every case of a required route.",
   "routes": [
     {
       "id": "zcode.provider_file_key",
@@ -251,6 +251,7 @@
         "cases": [
           {
             "fixture": "zcode-signin",
+            "surfaces": ["deck", "glance", "widget"],
             "remaining": { "session": 63, "weekly": 88 },
             "steps": [
               { "answer": "unreachable", "state": "failed-reading-no-action", "remaining": { "session": 63, "weekly": 88 }, "lastFailure": "http_5xx", "withheldOnStart": true },
@@ -490,7 +491,7 @@
       },
       "journey": {
         "cases": [
-          { "fixture": "antigravity-hub", "remainingPercent": 65, "noAccount": true,
+          { "fixture": "antigravity-hub", "surfaces": ["deck", "glance", "widget"], "remainingPercent": 65, "noAccount": true,
             "omitted": {
               "keychain": "No Keychain question: the route asks the running app over loopback and reads no Keychain item.",
               "change-of-sign-in": "An answer names no account, so there is no second sign-in to tell apart."
@@ -671,7 +672,7 @@
       },
       "journey": {
         "cases": [
-          { "fixture": "antigravity-agy", "remainingPercent": 65, "noAccount": true,
+          { "fixture": "antigravity-agy", "surfaces": ["deck", "glance", "widget"], "remainingPercent": 65, "noAccount": true,
             "omitted": {
               "keychain": "No Keychain question: the agy program holds its own sign-in; ModelPlan reads no Keychain item.",
               "change-of-sign-in": "An answer names no account, so there is no second sign-in to tell apart."
@@ -735,7 +736,7 @@
       },
       "journey": {
         "cases": [
-          { "fixture": "antigravity-language-server", "remainingPercent": 65, "noAccount": true,
+          { "fixture": "antigravity-language-server", "surfaces": ["deck", "glance", "widget"], "remainingPercent": 65, "noAccount": true,
             "omitted": {
               "keychain": "No Keychain question: the route asks the running app over loopback and reads no Keychain item.",
               "change-of-sign-in": "An answer names no account, so there is no second sign-in to tell apart."
@@ -901,6 +902,7 @@
         "cases": [
           {
             "fixture": "codex-oauth",
+            "surfaces": ["deck", "glance", "widget"],
             "refusedFirst": true,
             "remaining": { "session": 69, "weekly": 84 },
             "omitted": {
@@ -1034,6 +1036,7 @@
         "cases": [
           {
             "fixture": "codex-app-server",
+            "surfaces": ["deck", "glance", "widget"],
             "refusedFirst": true,
             "remaining": { "session": 73, "weekly": 92 },
             "omitted": {
@@ -1102,6 +1105,7 @@
         "cases": [
           {
             "fixture": "codex-session-logs",
+            "surfaces": ["deck", "glance", "widget"],
             "local": true, "noAccount": true,
             "remaining": { "session": 57, "weekly": 79 },
             "omitted": {
@@ -1306,6 +1310,7 @@
         "cases": [
           {
             "fixture": "claude-file",
+            "surfaces": ["deck", "glance", "widget"],
             "remaining": { "session": 75, "weekly": 60 },
             "steps": [
               { "answer": "unreachable", "state": "failed-reading-no-action", "remaining": { "session": 75, "weekly": 60 }, "lastFailure": "http_5xx", "withheldOnStart": true },
@@ -1317,6 +1322,7 @@
           },
           {
             "fixture": "claude-keychain",
+            "surfaces": ["deck", "glance", "widget"],
             "remaining": { "session": 75, "weekly": 60 },
             "steps": [
               { "answer": "unreachable", "state": "failed-reading-no-action", "remaining": { "session": 75, "weekly": 60 }, "lastFailure": "http_5xx", "withheldOnStart": true },
@@ -1814,7 +1820,7 @@
       },
       "journey": {
         "cases": [
-          { "fixture": "kiro-acp", "remainingPercent": 70, "noAccount": true,
+          { "fixture": "kiro-acp", "surfaces": ["deck", "glance", "widget"], "remainingPercent": 70, "noAccount": true,
             "omitted": {
               "keychain": "No Keychain question: the kiro-cli program holds its own sign-in; ModelPlan reads no Keychain item.",
               "change-of-sign-in": "An answer names no account, so there is no second sign-in to tell apart."
@@ -1889,7 +1895,7 @@
       },
       "journey": {
         "cases": [
-          { "fixture": "copilot-sdk", "remainingPercent": 75, "noAccount": true,
+          { "fixture": "copilot-sdk", "surfaces": ["deck", "glance", "widget"], "remainingPercent": 75, "noAccount": true,
             "omitted": {
               "keychain": "No Keychain question: the copilot program holds its own sign-in; ModelPlan reads no Keychain item.",
               "change-of-sign-in": "An answer names no account, so there is no second sign-in to tell apart."
@@ -2100,6 +2106,7 @@
   "supplementaryJourneys": [
     {
       "fixture": "claude-statusline",
+      "surfaces": ["deck", "glance", "widget"],
       "reader": "claude",
       "scope": "claude.local_history",
       "local": true,

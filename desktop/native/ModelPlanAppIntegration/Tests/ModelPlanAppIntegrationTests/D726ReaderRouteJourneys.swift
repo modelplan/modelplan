@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
-import ModelPlanDock
+@_spi(DockResourceChecks) import ModelPlanDock
 import ModelPlanEngineClient
 import ModelPlanSettings
 import ModelPlanWire
@@ -42,6 +42,10 @@ private actor JourneyCredentialAgent: CredentialAgent {
         let noAccount: Bool
         /// #3099: the permission was refused before, so only the grant can start the first read.
         let refusedFirst: Bool
+        /// #3422: where the journey proves its figure.
+        let surfaces: [JourneySurface]
+        /// The language-server reply lists one quota per model and no plan-wide window.
+        var perModelOnly: Bool { id == "antigravity-language-server" }
     }
 
     /// What a reading must show. A case with one quota window names its number; a case with several names
@@ -86,6 +90,14 @@ private actor JourneyCredentialAgent: CredentialAgent {
         /// No reading of this route is still valid, so no number is left (#3099).
         var showsNoNumber: Bool { state == "failed-no-valid-reading-must-act" || onNoSurface }
         var quota: Quota { Quota(percent: remainingPercent, byRole: remaining) }
+        /// What becomes of the reading on the Deck, the Glance and the widget.
+        var reading: JourneyFigures.Reading {
+            if onNoSurface { return .gone }
+            if showsNoNumber { return .lost }
+            if lastFailure == nil { return .current }
+            if withheldOnStart == true { return .withheld }
+            return lastFailure == "http_401" || lastFailure == "login_expired" ? .signInEnded : .kept
+        }
     }
 
     private struct Fixture: Decodable {
@@ -96,11 +108,12 @@ private actor JourneyCredentialAgent: CredentialAgent {
         let local: Bool?
         let noAccount: Bool?
         let refusedFirst: Bool?
+        let surfaces: [JourneySurface]
 
         func route(tool: String, scope: String) -> Route {
             Route(id: fixture, tool: tool, scope: scope,
                   quota: Quota(percent: remainingPercent, byRole: remaining), steps: steps ?? [],
-                  local: local == true, noAccount: noAccount == true, refusedFirst: refusedFirst == true)
+                  local: local == true, noAccount: noAccount == true, refusedFirst: refusedFirst == true, surfaces: surfaces)
         }
     }
 
@@ -124,6 +137,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
             let remainingPercent: Double
             let steps: [Step]?
             let local: Bool?
+            let surfaces: [JourneySurface]
         }
 
         let routes: [Entry]
@@ -199,7 +213,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
         }
         let supplementary = registry.supplementaryJourneys.map { entry in
             Fixture(fixture: entry.fixture, remainingPercent: entry.remainingPercent, remaining: nil, steps: entry.steps,
-                    local: entry.local, noAccount: nil, refusedFirst: nil).route(tool: entry.reader, scope: entry.scope)
+                    local: entry.local, noAccount: nil, refusedFirst: nil, surfaces: entry.surfaces).route(tool: entry.reader, scope: entry.scope)
         }
         return registered + supplementary
     }
@@ -221,7 +235,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
             exec \(quote(executable)) "$@"
             """)
         let agent = JourneyCredentialAgent.values[route.id].map { JourneyCredentialAgent(value: $0) }
-        var application = try await launch(root: root, launcher: launcher, environment: environment, agent: agent)
+        var (application, surfaces) = try await launch(root: root, launcher: launcher, environment: environment, agent: agent)
         let requestsBefore: Int
         let credentialRequestsBefore: Int?
         do {
@@ -270,6 +284,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
             try await wait(route, "rendered quota card", in: application) {
                 self.shownCard(route, in: application).map { self.shows(route.quota, in: $0) } ?? false
             }
+            try await prove(route.quota, .current, of: route, "first reading", in: application, on: surfaces)
             XCTAssertEqual(try lineCount("journey-fallback.log", in: root), 0,
                            route.id + " the first reading asked the route it has to bypass")
             if let agent {
@@ -284,8 +299,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
                 // A step that keeps no number leaves no reading; the step after it continues from the last one.
                 if let shown = shownCard(route, in: application), !shown.member.account.windows.isEmpty { lastReading = shown }
                 let before = try XCTUnwrap(lastReading, route.id + " has no card to continue from")
-                await application.composition.stop()
-                application.composition.dock.close()
+                await quit(application, surfaces)
                 if let value = step.keychain { await agent?.signIn(value) }
                 // The local route has no vendor answer: its step is a new render, saved while the app is closed.
                 if route.id == "claude-statusline" {
@@ -295,10 +309,11 @@ private actor JourneyCredentialAgent: CredentialAgent {
                 let requestsBeforeStart = try lineCount("journey-requests.log", in: root)
                 let fallbacksBeforeStart = try lineCount("journey-fallback.log", in: root)
                 try step.answer.write(to: root.appendingPathComponent("journey-next"), atomically: true, encoding: .utf8)
-                application = try await launch(root: root, launcher: launcher, environment: environment, agent: agent)
+                (application, surfaces) = try await launch(root: root, launcher: launcher, environment: environment, agent: agent)
                 controller = application.scopeConsentEntry.controller
                 try await replay(step, of: route, after: before, in: application, root: root,
                                  requests: requestsBeforeStart, fallbacks: fallbacksBeforeStart, others: others)
+                try await prove(step.quota, step.reading, of: route, step.answer + " (" + step.state + ")", in: application, on: surfaces)
             }
 
             requestsBefore = try lineCount("journey-requests.log", in: root)
@@ -322,31 +337,118 @@ private actor JourneyCredentialAgent: CredentialAgent {
             XCTAssertEqual(reply.scope, route.scope)
             XCTAssertEqual(reply.disabledReason, .readOnly, route.id + " revoked refresh must be refused")
         } catch {
-            await application.composition.stop()
-            application.composition.dock.close()
+            await quit(application, surfaces)
             throw error
         }
-        await application.composition.stop()
-        application.composition.dock.close()
+        await quit(application, surfaces)
         XCTAssertEqual(try lineCount("journey-requests.log", in: root), requestsBefore,
                        route.id + " must make no reader requests after revocation")
         let credentialRequestsAfter = await agent?.count()
         XCTAssertEqual(credentialRequestsAfter, credentialRequestsBefore, route.id + " must make no credential requests after revocation")
+        // The train's step requires this line for each surface the registry names (scripts/train/journey-surfaces.mjs). It goes to
+        // the stream of XCTest's own lines, so that neither cuts the other.
+        for surface in route.surfaces {
+            FileHandle.standardError.write(Data("D726 journey \(route.id) proved its figures on: \(surface.rawValue)\n".utf8))
+        }
+    }
+
+    /// Each surface shows exactly the figures of the provider's answer, or none where no valid reading is left.
+    private func prove(_ quota: Quota, _ reading: JourneyFigures.Reading, of route: Route, _ stage: String,
+                       in application: EngineDockMenuApplication, on surfaces: JourneySurfaces) async throws {
+        let expected = JourneyFigures(byRole: quota.byRole ?? quota.percent.map { ["": $0] } ?? [:], reading: reading,
+                                      perModel: route.perModelOnly)
+        for surface in route.surfaces {
+            let end = ContinuousClock.now + .seconds(20)
+            var problem: String?
+            repeat {
+                if let drawing = try await surfaces.drawing(on: surface, tool: route.tool) {
+                    problem = expected.problem(on: surface, with: drawing)
+                    if problem == nil { break }
+                } else {
+                    problem = "has drawn nothing"
+                }
+                try await Task.sleep(for: .milliseconds(50))
+            } while ContinuousClock.now < end
+            if let problem {
+                XCTFail("\(route.id), \(surface.rawValue), \(stage): \(problem). Last seen: \(lastSeen(route, in: application, after: nil))")
+                throw CancellationError()
+            }
+        }
+    }
+
+    private func quit(_ application: EngineDockMenuApplication, _ surfaces: JourneySurfaces) async {
+        surfaces.close()
+        await application.composition.stop()
+        application.composition.dock.close()
+    }
+
+    /// #3422: a changed or a missing figure on one surface fails the check the journeys use, and no other surface hides it.
+    /// The rows are an engine scene's, so this needs no engine; te-audit-fast.spec.mjs shows the same on the drawn Deck.
+    func testD726_AChangedOrMissingFigureFailsItsSurface() throws {
+        let name = "consent_later"
+        struct Scenes: Decodable { struct Scene: Decodable { let name: String; let surfaces: WireSurfaces }; let scenes: [Scene] }
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/surfaces/scenes.json").standardizedFileURL
+        let scene = try XCTUnwrap(JSONDecoder().decode(Scenes.self, from: Data(contentsOf: file)).scenes.first { $0.name == name })
+        let answer = JourneyFigures(byRole: ["session": 62, "weekly": 71], reading: .current, perModel: false)
+
+        func glance(_ edit: (inout [[String: Any]]) throws -> Void) throws -> String? {
+            var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(scene.surfaces.glance)) as? [String: Any])
+            var single = try XCTUnwrap(object["single"] as? [String: Any])
+            var windows = try XCTUnwrap(single["windows"] as? [[String: Any]])
+            try edit(&windows)
+            single["windows"] = windows
+            object["single"] = single
+            let surface = try JSONDecoder().decode(WireSurface.self, from: JSONSerialization.data(withJSONObject: object))
+            let face = TEGlanceFace(surface: surface, now: Date(timeIntervalSince1970: 1_800_000_000), chinese: false, dark: true,
+                                    zaiMarkEnabled: true, panelWord: TEGlanceNativeContent.panelWord(chinese: false))
+            return answer.problem(on: .glance, with: try XCTUnwrap(JourneySurfaces.drawing(of: face, tool: "codex")))
+        }
+        func widget(_ edit: (inout [[String: Any]]) throws -> Void) throws -> String? {
+            let surface = try editedTEWidget(scene.surfaces.widget, edit)
+            let view = DockInstrumentView(frame: .zero)
+            defer { view.dispose() }
+            try view.applyTEWidget(TEWidgetTileFace(surface, chinese: false, zaiMarkEnabled: true).tiles, rows: [],
+                                   layout: TEWidgetLayout(side: 56, count: surface.rows.count), dark: true, locale: "en", topMark: nil,
+                                   now: Date(timeIntervalSince1970: 1_800_000_000), deckOpen: false, font: StaticDockPreviewHost.teWidgetFont)
+            return answer.problem(on: .widget, with: try XCTUnwrap(JourneySurfaces.drawing(of: view)))
+        }
+        func deck(_ figures: [JourneyDrawing.Figure]) -> String? { answer.problem(on: .deck, with: JourneyDrawing(figures: figures)) }
+        let other = ["en": "61", "zh": "61"], nothing = ["en": "—", "zh": "—"], empty = ["en": "", "zh": ""]
+
+        XCTAssertNil(try glance { _ in })
+        XCTAssertEqual(try glance { $0[1]["value"] = other }, #"draws ["session 61%", "weekly 71%"], the provider answered ["session 62%", "weekly 71%"]"#)
+        XCTAssertEqual(try glance { $0.remove(at: 1) }, #"draws ["weekly 71%"], the provider answered ["session 62%", "weekly 71%"]"#)
+        XCTAssertNotNil(try glance { windows in
+            let first = windows[0]["value"]
+            windows[0]["value"] = windows[1]["value"]
+            windows[1]["value"] = first
+        }, "a figure under the other window's name")
+
+        XCTAssertNil(try widget { _ in })
+        XCTAssertNotNil(try widget { $0[0]["value"] = other })
+        XCTAssertEqual(try widget { $0[0]["value"] = nothing; $0[0]["unit"] = empty }, "draws [], expected one figure")
+
+        XCTAssertNil(deck([.init(role: "session", text: "62%"), .init(role: "weekly", text: "71%")]))
+        XCTAssertNotNil(deck([.init(role: "session", text: "61%"), .init(role: "weekly", text: "71%")]))
+        XCTAssertNotNil(deck([.init(role: "weekly", text: "71%")]))
     }
 
     private typealias ShownCard = (member: EngineAccountMember, card: DockCardContent)
 
     private func launch(root: URL, launcher: URL, environment: [String: String],
-                        agent: JourneyCredentialAgent?) async throws -> EngineDockMenuApplication {
+                        agent: JourneyCredentialAgent?) async throws -> (EngineDockMenuApplication, JourneySurfaces) {
+        let surfaces = try JourneySurfaces()
         let settings = try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
         let application = EngineRowsEntry.make(configuration: .init(executableURL: launcher, applicationVersion: "synthetic-d726",
             allowedEnvironment: environment), settingsStore: settings, createsNativePanels: false,
             bundleURL: root.appendingPathComponent("Synthetic.app"), dockEnvironment: normalEntryTestEnvironment,
-            makeClient: { ProcessEngineClient(configuration: $0, credentialAgent: agent, consumer: $1) }, activateSettings: {})
+            makeClient: { surfaces.client($0, $1, agent: agent) }, activateSettings: {})
         await application.prepare()
         application.allowDockPresentation()
+        surfaces.open(application)
         await application.composition.start()
-        return application
+        return (application, surfaces)
     }
 
     /// The app opens again after the reader's own waiting time, with the permission and the readings of the step before,
@@ -404,7 +506,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
         let conclusion = shown.card.rows.first { $0.id == "te.conclusion" }?.value ?? ""
         // The language-server reply lists one quota per model and no plan-wide window. The card's headline then speaks
         // of the model with the least share left, under the name the engine gives it (#3206).
-        let perModelOnly = route.id == "antigravity-language-server"
+        let perModelOnly = route.perModelOnly
         var leastName = "", leastLeft = 0
         if perModelOnly {
             XCTAssertTrue(shown.member.account.windows.allSatisfy { $0.modelScope != nil },

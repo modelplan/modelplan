@@ -100,7 +100,9 @@ type selectionReference struct {
 }
 
 type registryJourneyCase struct {
-	Fixture          string
+	Fixture string
+	// #3422: where the case proves its figure; scripts/train/candidate-routes.mjs requires all three of a required route.
+	Surfaces         []string
 	RemainingPercent *float64
 	Remaining        map[string]float64
 	Steps            []struct {

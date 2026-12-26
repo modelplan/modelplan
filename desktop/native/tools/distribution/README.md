@@ -50,7 +50,8 @@ the train run and attempt `candidate` accepted is still the newest at that commi
 build, it also refuses a commit where a route marked `candidate.required` in
 `cli/internal/quota/routes.registry.json` has no journey case, or where the journeys did
 not run green in the commit's train, and names each such route (#3147,
-`scripts/train/candidate-routes.mjs`). Any other route without proof refuses nothing and is
+`scripts/train/candidate-routes.mjs`). It also names each surface (Deck, Glance, widget) where a
+journey of the route proves no figure (#3422, `scripts/train/journey-surfaces.mjs`). Any other route without proof refuses nothing and is
 printed as unproven for the release notes. The milestone named like the version's
 pre-release part (`beta.6`) must exist, hold issues and have none open (#3057). Its
 `build` job has no secrets and builds the ad-hoc package (with `updater` on, the

@@ -18,7 +18,8 @@ import { classifyOutcome, readOutcomes } from "../train/outcomes.mjs";
 import { evidence, RED_POLICY } from "../train/red.mjs";
 import { SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE, SHARED_MAC_LEGS, sharedMacMembers, stem } from "../train/shared-mac.mjs";
 import { reconcileTrain } from "../merge-gates/post-merge.mjs";
-import { checkCandidate, milestoneProblems, JOURNEY_ACTION, JOURNEY_LEG, REGISTRY } from "../train/candidate-routes.mjs";
+import { checkCandidate, milestoneProblems, JOURNEY_ACTION, JOURNEY_LEG, REGISTRY, SURFACE_CHECK } from "../train/candidate-routes.mjs";
+import { missingProof, provenLine, SURFACES } from "../train/journey-surfaces.mjs";
 
 const sha = (c) => c.repeat(40).slice(0, 40);
 const A = sha("a"), B = sha("b"), C = sha("c"), D = sha("d"), G0 = sha("0");
@@ -1624,7 +1625,7 @@ test("#2756: the last job is behind every other job, no job or leg depends on it
 
 // --- #3147: a release candidate needs every required route proven at its commit ------------------------------------------
 const ACTION = fs.readFileSync(new URL("../../" + JOURNEY_ACTION, import.meta.url), "utf8");
-const route = (id, over = {}) => ({ id, candidate: { required: true }, journey: { cases: [{ fixture: id }] }, ...over });
+const route = (id, over = {}) => ({ id, candidate: { required: true }, journey: { cases: [{ fixture: id, surfaces: SURFACES }] }, ...over });
 const LEFT_OUT = route("c.history", { candidate: { required: false, reason: "no quota window" }, journey: { reason: "no card" } });
 const NO_CASE = { journey: { reason: "Needs an invented answer." } };
 // GitHub's two milestone reads: the list, and what is open in the milestone (pull requests count as issues in both).
@@ -1702,6 +1703,55 @@ test("#3147: the registry requires exactly the decided routes, and each has a jo
   assert.deepEqual(required.map((r) => r.id).sort(), ["antigravity.agy_cli", "antigravity.hub", "antigravity.language_server", "claude.saved_login",
     "codex.app_server", "codex.oauth", "codex.session_logs", "copilot.runtime", "kiro.runtime", "zcode.signin"]);
   assert.deepEqual(required.filter((r) => !r.journey.cases?.length).map((r) => r.id), []);
+});
+
+// --- #3422: every journey proves its figure on the Deck, the Glance and the widget --------------------------------------
+test("#3422: a required route without a proof on a surface is refused, by the names of the route and the surface", async () => {
+  const cases = (...surfaces) => ({ journey: { cases: surfaces.map((s, i) => ({ fixture: "f" + i, surfaces: s })) } });
+  const at = async (over) => (await routesAt({ candidate: [route("a.login"), route("b.key", over)] })).problems;
+  for (const surface of SURFACES) {
+    const others = SURFACES.filter((s) => s !== surface);
+    assert.deepEqual(await at(cases(others)), [LACKS + "b.key: no proof on the " + surface]);
+    // Every case of a route counts: one full journey does not cover the other.
+    assert.deepEqual(await at(cases(SURFACES, others)), [LACKS + "b.key: no proof on the " + surface]);
+  }
+  const all = SURFACES.map((s) => LACKS + "b.key: no proof on the " + s);
+  for (const surfaces of [undefined, [], ["Deck"], "deck, glance, widget"]) assert.deepEqual(await at(cases(surfaces)), all, JSON.stringify(surfaces));
+});
+
+test("#3422: a step that does not check its log for every surface proves none", async () => {
+  const line = SURFACE_CHECK.replace(/[$"]/g, "\\$&");
+  const change = (to) => ACTION.replace(new RegExp(`^( *)${line}$`, "m"), to);
+  for (const action of [change(""), change("$1# " + SURFACE_CHECK.replace("$", "$$$$")), change("$1" + SURFACE_CHECK.replace("$", "$$$$") + " || true")]) {
+    assert.notEqual(action, ACTION);
+    assert.deepEqual((await routesAt({ action })).problems, ["a.login", "b.key"].flatMap((id) => SURFACES.map((s) => `${LACKS}${id}: no proof on the ${s}`)));
+  }
+});
+
+test("#3422: a route that is not required is reported per surface and refuses nothing", async () => {
+  const other = route("b.key", { candidate: { required: false, reason: "decided" }, journey: { cases: [{ fixture: "b", surfaces: ["deck", "glance"] }] } });
+  const { problems, unproven } = await routesAt({ candidate: [route("a.login"), other] });
+  assert.deepEqual({ problems, unproven }, { problems: [], unproven: ["b.key: no proof on the widget"] });
+});
+
+test("#3422: the log of the journeys must hold the line of every journey and surface of the registry", () => {
+  const registry = JSON.parse(fs.readFileSync(new URL("../../" + REGISTRY, import.meta.url), "utf8"));
+  const journeys = [...registry.routes.flatMap((r) => r.journey.cases ?? []), ...registry.supplementaryJourneys];
+  assert.deepEqual(journeys.filter((c) => SURFACES.some((s) => !c.surfaces?.includes(s))).map((c) => c.fixture), []);
+  const lines = journeys.flatMap((c) => SURFACES.map((s) => provenLine(c.fixture, s)));
+  assert.deepEqual(missingProof(registry, lines.join("\n")), []);
+  assert.deepEqual(missingProof(registry, lines.filter((l) => l !== provenLine("claude-keychain", "glance")).join("\n")),
+    ["claude.saved_login: the journey claude-keychain did not prove its figure on the glance"]);
+  assert.deepEqual(missingProof(registry, lines.filter((l) => l !== provenLine("claude-statusline", "widget")).join("\n")),
+    ["supplementary: the journey claude-statusline did not prove its figure on the widget"]);
+  assert.equal(missingProof(registry, "").length, lines.length);
+  assert.deepEqual(missingProof({ routes: [] }, ""), ["the registry has no journey"]);
+  // The journey writes exactly this line, and both steps that run the journeys read it.
+  const swift = fs.readFileSync(new URL("../../desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/D726ReaderRouteJourneys.swift", import.meta.url), "utf8");
+  assert.ok(swift.includes(provenLine("\\(route.id)", "\\(surface.rawValue)")));
+  for (const path of ["../../" + JOURNEY_ACTION, "../../.github/workflows/desktop.yml"]) {
+    assert.ok(fs.readFileSync(new URL(path, import.meta.url), "utf8").split("\n").some((l) => l.trim() === SURFACE_CHECK), path);
+  }
 });
 
 test("#3057: an open issue in the version's milestone refuses a candidate until it is closed", async () => {
