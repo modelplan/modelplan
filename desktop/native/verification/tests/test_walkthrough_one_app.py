@@ -1,18 +1,20 @@
 # SPDX-License-Identifier: MIT
-"""D57: test-build-walkthrough.yml finds the packaged app of any ref, before or after the rename,
-on both the artifact path and the fallback packager path."""
+"""D57: find and verify the app built from the selected ref, before or after the rename."""
 from pathlib import Path
-import re
 import subprocess
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[4]
 SCRIPT = ROOT / 'desktop/native/verification/walkthrough/one-app.sh'
+PACKAGER = ROOT / 'desktop/native/tools/package-neutral.sh'
 WORKFLOW = (ROOT / '.github/workflows/test-build-walkthrough.yml').read_text()
 
 
 class OneAppTests(unittest.TestCase):
+    FINDER = ('app=$(bash "$GITHUB_WORKSPACE/desktop/native/verification/walkthrough/one-app.sh" '
+              '"$RUNNER_TEMP/subject-build")')
+
     def find(self, *names):
         with tempfile.TemporaryDirectory() as folder:
             for name in names:
@@ -29,22 +31,37 @@ class OneAppTests(unittest.TestCase):
             with self.subTest(names=names):
                 self.assertNotEqual(self.find(*names)[0], 0)
 
-    def test_downloaded_app_signature_is_checked_before_use(self):
-        unpack = WORKFLOW.split("name: Check and unpack the artifact", 1)[1].split("name: Package the ref", 1)[0]
-        self.assertLess(unpack.index('one-app.sh" "$RUNNER_TEMP/subject-app")'),
-                        unpack.index('codesign --verify --deep --strict "$app"'))
-        self.assertLess(unpack.index('codesign --verify --deep --strict "$app"'), unpack.index('echo "APP=$app"'))
+    def assert_in_order(self, lines, expected):
+        self.assertEqual([line for line in lines if line in expected], expected)
 
-    def test_both_workflow_paths_use_the_finder_and_either_zip_name(self):
-        self.assertEqual(WORKFLOW.count('walkthrough/one-app.sh'), 2)
-        self.assertIn('one-app.sh" "$RUNNER_TEMP/subject-app")', WORKFLOW)
-        self.assertIn('one-app.sh" "$RUNNER_TEMP/subject-build")', WORKFLOW)
-        pattern = re.search(r"grep -oE '(\^\[0-9a-f\]\{64\}  ModelPlan\(-Community\)\?-native\\\.zip\$)'", WORKFLOW)
-        self.assertIsNotNone(pattern)
-        regex = pattern.group(1).replace('\\.', r'\.')
-        for name in ('ModelPlan-native.zip', 'ModelPlan-Community-native.zip'):
-            self.assertRegex('a' * 64 + '  ' + name, regex)
-        self.assertNotIn('ModelPlan.app" >> "$GITHUB_ENV"', WORKFLOW)
+    def test_packaged_app_signature_is_checked_before_use(self):
+        # The selected ref signs and verifies the bundle before the packaging command returns.
+        self.assert_in_order(PACKAGER.read_text().splitlines(), [
+            'set -euo pipefail',
+            'codesign --force --sign - --options runtime "$app"',
+            'codesign --verify --deep --strict "$app"',
+            "printf '%s\\n' \"$app\"",
+        ])
+
+        # The workflow must stop on a failed package or helper check before exposing APP.
+        lines = [line.strip() for line in WORKFLOW.splitlines()]
+        self.assert_in_order(lines[lines.index('walkthrough:'):], [
+            '- name: Package the ref with the cockpit entry open',
+            'set -euo pipefail',
+            'bash desktop/native/tools/package-neutral.sh "$RUNNER_TEMP/cli-archives" '
+            '"$RUNNER_TEMP/subject-build" --owner-test',
+            self.FINDER,
+            'python3 "$GITHUB_WORKSPACE/desktop/native/tools/distribution/'
+            'check_cli_pin_consistency.py" --repo . --app "$app" --source-sha "$SHA"',
+            'echo "APP=$app" >> "$GITHUB_ENV"',
+            'python3 "$dir/walkthrough.py" --app "$APP" --out "$RUNNER_TEMP/walkthrough" '
+            '--home "$RUNNER_TEMP/profile" \\',
+        ])
+
+    def test_workflow_uses_the_finder_for_the_packaged_app(self):
+        lines = [line.strip() for line in WORKFLOW.splitlines()]
+        self.assertEqual([line for line in lines if line.startswith('app=')], [self.FINDER])
+        self.assertEqual([line for line in lines if 'APP=' in line], ['echo "APP=$app" >> "$GITHUB_ENV"'])
 
 
 if __name__ == '__main__':
