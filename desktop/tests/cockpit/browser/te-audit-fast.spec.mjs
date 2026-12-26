@@ -144,6 +144,25 @@ test.describe('reader journeys on the Deck', () => {
       .toBe('draws [weekly 60%], the provider answered [session 75%, weekly 60%]');
   });
 
+  test('a page whose animations stand still draws the figures its fades end with', async ({ page, baseURL }) => {
+    // As in the native journey, whose page is in no window: the entrance of the Deck stays at its first frame, opacity 0.
+    await page.addInitScript(() => {
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (...input) { const animation = animate.apply(this, input); animation.pause(); return animation; };
+    });
+    const journey = journeys.find(entry => entry.fixture === 'zcode-signin');
+    await draw(page, baseURL, journey.reader, answerOf(journey, 0));
+    expect(await page.evaluate(() => getComputedStyle(document.querySelector('[data-role=te-deck]')).opacity)).toBe('0');
+    await onDeck(page, journey).toBeNull();
+    // A figure that a fade leaves hidden does not count, nor one that a loop holds hidden.
+    for (const timing of [{ duration: 150, fill: 'forwards' }, { duration: 150, iterations: Infinity }]) {
+      await page.locator('[data-role=te-deck] [data-role=quota-value][data-reading*=session] [data-role=reading-number]')
+        .evaluate((node, timing) => { node.getAnimations().forEach(animation => animation.cancel()); node.animate([{ opacity: 0 }, { opacity: 0 }], timing); }, timing);
+      expect(wrongFigures(journey, JSON.parse(await page.evaluate(deckFigures))), JSON.stringify(timing))
+        .toBe('draws [weekly 88%], the provider answered [session 63%, weekly 88%]');
+    }
+  });
+
   test('a hidden figure on the Deck makes a route fail', async ({ page, baseURL }) => {
     const journey = journeys.find(entry => entry.fixture === 'claude-file');
     await draw(page, baseURL, journey.reader, answerOf(journey, 0));

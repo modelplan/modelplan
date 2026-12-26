@@ -5,6 +5,12 @@
 // many subscriptions stand as lost readings.
 const deck = document.querySelector('[data-role=te-deck]');
 if (!deck) return null;
+// The Deck fades in when it opens. The native journey's page is in no window, where animations stand still, so the fade
+// would stay at its first frame. Bring every fade to its own end first: what is hidden then stays hidden. A loop has no end.
+for (const animation of deck.getAnimations({ subtree: true })) {
+  if (animation.effect.getComputedTiming().endTime === Infinity) continue;
+  if (animation.effect.getKeyframes().some(frame => 'opacity' in frame)) animation.finish();
+}
 // The browser says whether an element can be seen; it also needs a box with an area.
 const area = ({ width, height }) => width > 0 && height > 0;
 const seen = node => node.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true }) && area(node.getBoundingClientRect());
