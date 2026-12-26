@@ -81,9 +81,9 @@ private actor SettingsSceneEngine: EngineClient {
     }
 
     /// The `normal` engine scene's rows in the captured snapshot's envelope, and the notification scenes.
-    private func engineScenes() throws -> Scenes {
+    private func engineScenes(wallet: Bool = false) throws -> Scenes {
         let all = try schema("surfaces/scenes.json")
-        let scene = try XCTUnwrap((all["scenes"] as? [[String: Any]])?.first { $0["name"] as? String == "normal" })
+        let scene = try XCTUnwrap((all["scenes"] as? [[String: Any]])?.first { $0["name"] as? String == (wallet ? "eight" : "normal") })
         let projected = try XCTUnwrap(scene["projection"] as? [String: Any])
         var snapshot = try schema("captures/WireRowsSnapshot.json")
         var projection = try XCTUnwrap(snapshot["projection"] as? [String: Any])
@@ -108,6 +108,9 @@ private actor SettingsSceneEngine: EngineClient {
         var scopes = tools.map { tool -> [String: Any] in
             var scope = base
             scope["scope"] = tool + ".local_history"; scope["tool"] = tool; scope["route"] = "local_log"
+            if tool == ReaderKeyProvider.deepseek.rawValue {
+                scope["scope"] = tool + ".account_usage.api_key"; scope["route"] = "api_key_api"
+            }
             scope["state"] = "allowed"; scope["detected"] = true; scope["retired"] = false
             scope["defaultCheck"] = true; scope["cleanupPending"] = false
             scope.removeValue(forKey: "disabledReason"); scope.removeValue(forKey: "keychain")
@@ -268,6 +271,23 @@ private actor SettingsSceneEngine: EngineClient {
         return ["file": file, "section": key, "windowSizePoints": ["width": Double(bounds.width), "height": Double(bounds.height)]]
     }
 
+    /// The caller supplies the rows, so that a scenario can stage this file without another capture harness.
+    func drawKiroSettings(_ states: [(String, WireRowsSnapshot)], tool: String, into folder: URL, dark: Bool,
+                          locale: String) async throws {
+        let finish: TEWindowFrame.Finish = dark ? .black : .silver
+        for (state, rows) in states {
+            let scenes = Scenes(now: Date(), rows: rows, tools: [tool], notices: [])
+            let app = try await launch(scenes, finish: finish, english: locale == "en-US")
+            defer { app.settingsHost.suspend() }
+            let editor = app.settingsHost.application.editor
+            var context = editor.context
+            context.capabilities.updateServiceAvailable = true
+            editor.update(context: context)
+            _ = try await picture(app, pane: "subscriptions", key: "section-subs", scenes: scenes,
+                file: "settings-subs-kiro-format-\(state)-\(finish.rawValue)-\(locale).png", into: folder)
+        }
+    }
+
     func testCaptureSettingsWindowWhenRequested() async throws {
         guard let destination = ProcessInfo.processInfo.environment["TESETTINGS_WINDOW_OUTPUT"] else {
             throw XCTSkip("Set TESETTINGS_WINDOW_OUTPUT to capture the Settings window")
@@ -278,6 +298,7 @@ private actor SettingsSceneEngine: EngineClient {
         let appearance = application.appearance
         defer { application.appearance = appearance }
         let scenes = try engineScenes()
+        let wallet = try engineScenes(wallet: true)
         var images = [[String: Any]]()
         for finish in TEWindowFrame.Finish.allCases {
             application.appearance = NSAppearance(named: finish == .black ? .darkAqua : .aqua)
@@ -285,6 +306,12 @@ private actor SettingsSceneEngine: EngineClient {
                 let suffix = "\(finish.rawValue)-\(english ? "en-US" : "zh-CN").png"
                 let app = try await launch(scenes, finish: finish, english: english)
                 for (pane, key) in Self.sections {
+                    if pane == "subscriptions" {
+                        let balance = try await launch(wallet, finish: finish, english: english)
+                        images.append(try await picture(balance, pane: pane, key: key, scenes: wallet,
+                            file: "settings-subs-wallet-\(suffix)", into: folder))
+                        balance.settingsHost.suspend()
+                    }
                     images.append(try await picture(app, pane: pane, key: key, scenes: scenes,
                         file: "settings-\(key.dropFirst("section-".count))-\(suffix)", into: folder))
                 }

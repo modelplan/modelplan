@@ -184,7 +184,7 @@ func (s *RefreshScheduler) PendingDeadline(scope string) (time.Time, bool, bool)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
-	if until, pending := s.pending[key]; pending && !(unifiedReader(key) && s.deferredAutomatic(scope, key, now)) && !s.heldAutomatic(scope, key, now) {
+	if until, pending := s.pending[key]; pending && !s.deferredAutomatic(scope, key, now) && !s.heldAutomatic(scope, key, now) {
 		if !until.After(now) {
 			return time.Time{}, true, false
 		}
