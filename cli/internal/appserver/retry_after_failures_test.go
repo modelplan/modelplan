@@ -291,3 +291,152 @@ func TestAPressDuringACredentialWaitNamesNoTime(t *testing.T) {
 	press("a press after the wait")
 	waits(2)
 }
+
+// One press asks for every tool and the worker reads one at a time. A second press on a tool that still waits for the
+// reads ahead of it is answered with that read, not with the end of its slot five minutes away (#3344).
+func TestAPressOnAToolWaitingItsTurnIsAnsweredAsStarted(t *testing.T) {
+	backend, paths, _ := refreshFixture(t, consent.ScopeCodexRuntimeUsage)
+	if err := consent.Change(consent.Path(), func(state *consent.State) error {
+		return consent.Set(state, "kiro", true, "native:kiro", quota.BackendNative, time.Now())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	backend.view.Stamp = stampOfFence(consent.Capture().Fence())
+	backend.view.Projection.ConsentGeneration = backend.view.Stamp.Generation
+	backend.view.Scopes = append(backend.view.Scopes, consent.ScopeKiroRuntimeUsage)
+	clock := &syntheticRefreshClock{now: time.Now()}
+	start := clock.read()
+	var kiroDue atomic.Pointer[time.Time]
+	begun, release := make(chan string, 8), make(chan struct{})
+	s := NewRefreshScheduler(context.Background(), RefreshConfig{Backend: backend, Paths: paths, Now: clock.read,
+		Plan: func(_ quota.Paths, scope string, at time.Time) (quota.ScopeRefreshPlan, error) {
+			if due := kiroDue.Load(); due != nil && scope == consent.ScopeKiroRuntimeUsage && due.After(at) {
+				at = *due
+			}
+			return quota.ScopeRefreshPlan{Admitted: true, BudgetKnown: true, At: at}, nil
+		},
+		Run: func(ctx context.Context, _ quota.Paths, scope string, _ time.Time) error {
+			begun <- scope
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+			return nil
+		}})
+	defer s.Close()
+	press := func(scopes ...string) []wire.RefreshScheduled {
+		t.Helper()
+		got, _, err := s.Request(context.Background(), wire.RefreshRequestParams{Scopes: scopes})
+		if err != nil || len(got) == 0 {
+			t.Fatal(got, err)
+		}
+		return got
+	}
+	reads := func(want string) {
+		t.Helper()
+		select {
+		case got := <-begun:
+			if got != want {
+				t.Fatalf("read %s, want %s", got, want)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("no read of " + want)
+		}
+	}
+	press(consent.ScopeCodexRuntimeUsage)
+	reads(consent.ScopeCodexRuntimeUsage) // and it blocks the worker
+	press(consent.ScopeKiroRuntimeUsage)
+	for i := 1; i <= 2; i++ {
+		clock.set(start.Add(time.Duration(i) * time.Second))
+		for _, got := range press(consent.ScopeCodexRuntimeUsage, consent.ScopeKiroRuntimeUsage) {
+			if got.DisabledReason != nil || !got.At.Equal(clock.read()) {
+				t.Fatalf("press %d while the read waits its turn names a time: %+v", i, got)
+			}
+		}
+	}
+	// Nobody pressed: an automatic request keeps the end of the slot.
+	if got, _, err := s.request(context.Background(), wire.RefreshRequestParams{Scopes: []string{consent.ScopeKiroRuntimeUsage}}, true); err != nil || got[0].DisabledReason == nil || !got[0].At.After(clock.read()) {
+		t.Fatalf("an automatic request: %+v %v", got, err)
+	}
+	// The reader's own state moved on meanwhile: the waiting read will be planned to that time, and the reply names it.
+	due := clock.read().Add(40 * time.Second)
+	kiroDue.Store(&due)
+	if got := press(consent.ScopeKiroRuntimeUsage)[0]; got.DisabledReason == nil || *got.DisabledReason != wire.RefreshCooldown || !got.At.Equal(due) {
+		t.Fatalf("a press on a read with a later plan: %+v, want %s", got, due)
+	}
+	kiroDue.Store(nil)
+	close(release)
+	reads(consent.ScopeKiroRuntimeUsage)
+	time.Sleep(50 * time.Millisecond)
+	if len(begun) != 0 {
+		t.Fatalf("the presses left another read behind: %s", <-begun)
+	}
+}
+
+// A queued job with a real later time still names it, also when another tool's read is running.
+func TestAPressBehindARunningReadKeepsAQueuedTime(t *testing.T) {
+	backend, paths, _ := refreshFixture(t, consent.ScopeCodexRuntimeUsage)
+	if err := consent.Change(consent.Path(), func(state *consent.State) error {
+		return consent.Set(state, "kiro", true, "native:kiro", quota.BackendNative, time.Now())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	backend.view.Stamp = stampOfFence(consent.Capture().Fence())
+	backend.view.Projection.ConsentGeneration = backend.view.Stamp.Generation
+	backend.view.Scopes = append(backend.view.Scopes, consent.ScopeKiroRuntimeUsage)
+	clock := &syntheticRefreshClock{now: time.Now()}
+	due := clock.read().Add(20 * time.Second)
+	begun := make(chan struct{}, 1)
+	s := NewRefreshScheduler(context.Background(), RefreshConfig{Backend: backend, Paths: paths, Now: clock.read,
+		Plan: func(_ quota.Paths, scope string, at time.Time) (quota.ScopeRefreshPlan, error) {
+			if scope == consent.ScopeKiroRuntimeUsage {
+				at = due
+			}
+			return quota.ScopeRefreshPlan{Admitted: true, BudgetKnown: true, At: at}, nil
+		},
+		Run: func(ctx context.Context, _ quota.Paths, _ string, _ time.Time) error {
+			begun <- struct{}{}
+			<-ctx.Done()
+			return nil
+		}})
+	defer s.Close()
+	for i := 1; i <= 3; i++ {
+		got, _, err := s.Request(context.Background(), wire.RefreshRequestParams{Scopes: []string{consent.ScopeCodexRuntimeUsage, consent.ScopeKiroRuntimeUsage}})
+		if err != nil || got[0].DisabledReason != nil || got[1].DisabledReason == nil || *got[1].DisabledReason != wire.RefreshCooldown || !got[1].At.Equal(due) {
+			t.Fatalf("press %d: %+v %v, want %s", i, got, err, due)
+		}
+		if i == 1 {
+			select {
+			case <-begun:
+			case <-time.After(10 * time.Second):
+				t.Fatal("no read")
+			}
+		}
+	}
+}
+
+// The reader's file with its own limits cannot be read: nothing is read or queued, so the reply is not "it waits".
+func TestAPressWithUnreadableLimitsPromisesNoRead(t *testing.T) {
+	const scope = consent.ScopeCodexRuntimeUsage
+	backend, paths, cache := refreshFixture(t, scope)
+	path := filepath.Join(cache, "observed", "reader-attempts", "codex.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeRetryFile(t, path, "not the reader's file", 0o600)
+	s := NewRefreshScheduler(context.Background(), RefreshConfig{Backend: backend, Paths: paths,
+		Run: func(context.Context, quota.Paths, string, time.Time) error {
+			t.Error("read without known limits")
+			return nil
+		}})
+	defer s.Close()
+	got, _, err := s.Request(context.Background(), wire.RefreshRequestParams{Scopes: []string{scope}})
+	if err != nil || got[0].DisabledReason == nil || *got[0].DisabledReason != wire.RefreshBudgetUnknown {
+		t.Fatalf("%+v %v, want %s", got, err, wire.RefreshBudgetUnknown)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.scheduled) != 0 || len(s.pending) != 0 {
+		t.Fatalf("queued: %v %v", s.scheduled, s.pending)
+	}
+}

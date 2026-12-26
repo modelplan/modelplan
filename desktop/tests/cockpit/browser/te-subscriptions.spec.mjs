@@ -250,6 +250,53 @@ test('every short answer to Retry fits the state column in both languages', asyn
   }
 });
 
+// #3344: "Retries at" alone would say that waiting is enough, but a signed-out tool still needs its sign-in.
+test('a signed-out row keeps the sign-in line above the answer to Retry, clear of the button and the next row', async ({ page }) => {
+  await page.setViewportSize({ width: 536, height: 448 });
+  await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
+  const tool = (id, name, notice) => ({ id, name, plan: 'Pro', last: '', location: '', status: 'signed-out', reason: 'not_signed_in',
+    attached: true, routes: ['local'], actions: ['retry', 'dismiss'], ...(notice ? { notice } : {}) });
+  for (const theme of ['day', 'night']) for (const [locale, signIn, answer] of [
+    ['en', 'Sign in from Terminal first', 'Retries at 14:06'], ['zh-CN', '先去终端登录', '14:06 自动重试'],
+  ]) {
+    expect(await page.evaluate(([locale, theme, subscriptionTools]) => window.modelPlanTEPanel.receive({
+      version: 1, locale, theme, reduceMotion: true, appearance: 'system', motion: 'system',
+      contrast: false, channel: 'stable', canUpdate: false, keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3',
+      subscriptionTools,
+    }), [locale, theme, [tool('kiro', 'Kiro', answer), tool('cursor', 'Cursor', answer), tool('copilot', 'GitHub Copilot')]])).toBe(true);
+    await page.evaluate(() => document.fonts.ready);
+    const rows = await page.locator('.te-sub-manage-row').evaluateAll(rows => rows.map(row => {
+      const box = node => { const { left, right, top, bottom } = node.getBoundingClientRect(); return { left, right, top, bottom }; };
+      const column = row.querySelector('.te-sub-status'), words = document.createRange();
+      words.selectNodeContents(column.querySelector('span'));
+      return { row: box(row), column: box(column), button: box(row.querySelector('.te-sub-row-action button')), words: box(words),
+        lines: [...column.querySelectorAll('small')].map(line => {
+          const text = document.createRange();
+          text.selectNodeContents(line);
+          return { text: line.textContent, rects: text.getClientRects().length, ...box(text) };
+        }) };
+    }));
+    const where = `${theme} ${locale}`;
+    expect(rows.map(row => row.lines.map(line => line.text)), where).toEqual([[signIn, answer], [signIn, answer], [signIn]]);
+    rows.forEach((row, index) => {
+      for (const line of row.lines) {
+        expect(line.rects, `${where} "${line.text}" lines`).toBe(1);
+        expect(line.right, `${where} "${line.text}" beside the button`).toBeLessThanOrEqual(row.button.left);
+      }
+      // The English sign-in line is 131 px wide and passes the column's end by 16 px with or without an answer, into the
+      // free part before the button. The answer itself stays in the column and moves nothing sideways.
+      expect(row.lines[0].right, `${where} the sign-in line stays where it was`).toBeCloseTo(rows[2].lines[0].right, 1);
+      if (row.lines.length > 1) {
+        expect(row.lines[1].right, `${where} the answer in its column`).toBeLessThanOrEqual(row.column.right);
+        expect(row.lines[1].top, `${where} answer under the sign-in line`).toBeGreaterThanOrEqual(row.lines[0].bottom - 0.5);
+      }
+      expect(row.words.top, `${where} row ${index} above`).toBeGreaterThanOrEqual(row.row.top);
+      expect(row.words.bottom, `${where} row ${index} below`).toBeLessThanOrEqual(row.row.bottom);
+      if (rows[index + 1]) expect(row.words.bottom, `${where} next row`).toBeLessThanOrEqual(rows[index + 1].words.top);
+    });
+  }
+});
+
 const zcode = {
   id: 'zai', name: 'ZCode', plan: 'GLM Pro', status: 'reading', attached: true,
   location: '~/.zcode/config.json', last: '14:20',

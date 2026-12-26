@@ -16,7 +16,12 @@ test('the answer to Retry stands on the row, escaped, beside the button', () => 
   assert.match(body(pressed), /<small role="status">Retries at 14:06 &lt;b&gt;<\/small>/);
   assert.match(body(pressed), /data-sub-action="retry" data-sub-id="kiro"/);
   assert.doesNotMatch(body(tool), /role="status"/);
-  assert.match(body({ ...pressed, status: 'signed-out' }), /role="status"/);
+});
+
+test('a signed-out row keeps the sign-in line and shows the answer under it', () => {
+  assert.match(body({ ...tool, status: 'signed-out', reason: 'not_signed_in', notice: 'Retries at 14:06' }),
+    /<small>Sign in from Terminal first<\/small><small role="status">Retries at 14:06<\/small>/);
+  assert.doesNotMatch(body({ ...tool, notice: 'Retries at 14:06' }), /Sign in from Terminal first/);
 });
 
 test('a hidden row and a malformed answer show nothing', () => {

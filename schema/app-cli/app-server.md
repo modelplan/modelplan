@@ -312,7 +312,7 @@ type MemberRefreshResult struct {
 type RefreshScheduled struct { // result; deferral is a normal result, not an error
 	Scope          string    `json:"scope"`
 	At             time.Time `json:"at"`
-	DisabledReason *string   `json:"disabledReason,omitempty"` // "cooldown" | "read_only" | "offline" | "policy_pending" | "withheld"
+	DisabledReason *string   `json:"disabledReason,omitempty"` // "cooldown" | "read_only" | "offline" | "policy_pending" | "withheld" | "budget_unknown" (the read limits cannot be read; nothing was queued)
 }
 
 type HistoryQueryParams struct {

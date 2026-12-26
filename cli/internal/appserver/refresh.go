@@ -290,8 +290,8 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 			plan, err := s.plan(paths, scope, now)
 			switch {
 			case err != nil || !plan.BudgetKnown:
-				scheduled.At = now.Add(5 * time.Minute).UTC()
-				disable(wire.RefreshCooldown)
+				// Nothing is queued, so the reply names no time and does not say that the read waits (#3344).
+				disable(wire.RefreshBudgetUnknown)
 			case plan.PolicyPending || !plan.Admitted || !allowed[scope]:
 				disable(wire.RefreshReadOnly)
 			case automatic && plan.Paused:
@@ -331,18 +331,29 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 					s.scheduled[key] = refreshJob{scope: scope, key: key, stamp: stamp, at: now}
 					enqueued = true
 					s.signal()
-				} else if _, queued := s.scheduled[key]; busy && !queued && !automatic {
-					// A read of this tool is running, or waits for the sign-in the app was asked for (#3344):
-					// that is the read this press asks for. Neither the attempt it reserved nor the end of its
-					// slot is a time at which anything is read.
+				} else if job, queued := s.scheduled[key]; busy && !automatic && (!queued || job.dueFor(scope, stamp, at, now)) {
+					// A read of this tool is running, waits for the sign-in the app was asked for, or is due and
+					// waits only for the reads ahead of it (#3344): that is the read this press asks for. Neither
+					// the attempt it reserved nor the end of its slot is a time at which anything is read.
 					scheduled.At, scheduled.DisabledReason = now.UTC(), nil
-					// The running job may be an automatic one that will be held. This request must not go with it.
-					s.requested[key] = true
+					// The job may be an automatic one that will be held. This request must not go with it.
+					if !queued {
+						s.requested[key] = true
+					} else {
+						if job.stamp != stamp {
+							// Consent changed since: that job would be dropped, not read.
+							job = refreshJob{scope: scope, key: key, stamp: stamp, at: now}
+						}
+						job.automatic = false
+						s.scheduled[key] = job
+						s.signal()
+					}
 				} else if busy {
 					// A queued job moves up when its plan is now earlier, as after a new sign-in
 					// or grant (G3-103); the reply then follows the plan, not the old slot.
-					job := s.scheduled[key]
-					if !queued || job.scope != scope || job.stamp != stamp || !s.advanceQueued(key, job, at, now) {
+					if !automatic && queued && job.scope == scope && job.stamp == stamp && !job.at.After(now) {
+						// Due, but its plan moved to a later time: it is read then, which the reply already says.
+					} else if !queued || job.scope != scope || job.stamp != stamp || !s.advanceQueued(key, job, at, now) {
 						if !until.After(now) {
 							until = now.Add(5 * time.Minute)
 						}
@@ -376,6 +387,13 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 		s.config.Changed()
 	}
 	return result, stamp, nil
+}
+
+// dueFor reports that a press on scope is answered by this queued job as soon as the reads ahead of it
+// have ended. at is the press's own planned time: a job of the same scope is planned again before it
+// reads, so a later plan holds it back; another scope of the tool has its own plan.
+func (j refreshJob) dueFor(scope string, stamp Stamp, at, now time.Time) bool {
+	return !j.at.After(now) && (!at.After(now) || j.scope != scope && j.stamp == stamp)
 }
 
 // advanceQueued moves a queued, not yet running job up to an earlier planned time (G3-103: a new

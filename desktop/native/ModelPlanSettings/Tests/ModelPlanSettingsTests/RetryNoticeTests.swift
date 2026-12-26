@@ -36,8 +36,12 @@ import XCTest
     func testEveryOtherReplySaysWhy() throws {
         for (reason, english) in [(WireRefreshDisabledReason.withheld, "Not read: this subscription is hidden"),
                                   (.offline, "Not read: reading is offline"), (.readOnly, "Not read: reading is not allowed right now"),
+                                  (.budgetUnknown, "Not read: the reader could not check whether it may ask now"),
                                   (.unknown("later"), "Not read: reading is not allowed right now")] {
-            XCTAssertEqual(try reply([entry("kiro.runtime_usage", reason)])?.text.english, english)
+            let notice = try XCTUnwrap(reply([entry("kiro.runtime_usage", reason)]))
+            XCTAssertEqual(notice.text.english, english)
+            XCTAssertFalse(notice.promisesRead, "nothing is queued, so no words say that a read follows")
+            XCTAssertNil(notice.until)
         }
         XCTAssertNotNil(try reply([]), "a reply without this tool is no read either")
     }
@@ -66,25 +70,29 @@ import XCTest
         XCTAssertEqual(notice?.stringValue, answer.text.english)
     }
 
-    /// Press the row's "Try again" in the real view while the engine answers that the next read waits: the sentence stands on that row.
-    private func pressAndExpectTheTime(_ controller: ScopeConsentController, _ subscriptions: [SettingsSubscription], tool: String, id: String) throws {
-        let scheduled = try entry(tool + ".account_usage", .cooldown)
+    private let waits = SettingsText("Asked too recently; it will retry on its own at 14:06", "刚问过，14:06 会自动重试")
+
+    /// Press the row's "Try again" in the real view while the engine answers with `reason`: the sentence stands on that row,
+    /// or no sentence when `expected` is nil.
+    private func press(_ controller: ScopeConsentController, _ subscriptions: [SettingsSubscription], tool: String, id: String,
+                       reason: WireRefreshDisabledReason = .cooldown, hidden: Set<String> = [], expected: SettingsText?) throws {
+        let scheduled = try entry(tool + ".account_usage", reason)
         let answer = try XCTUnwrap(RetryNotice.reply([scheduled], tool: tool, timeZone: try XCTUnwrap(TimeZone(identifier: "UTC"))))
-        let now = try XCTUnwrap(answer.until).addingTimeInterval(-240)
+        let now = (answer.until ?? Date()).addingTimeInterval(-240)
         controller.clock = { now }
         for language in [SettingsLanguage.english, .chinese] {
             controller.setRetryNotice(nil, tool: tool)
             let view = SettingsScopeConsentView(controller: controller, language: language, compactTools: true)
             var asked: [String] = []
             view.rowActions.retry = { asked.append($0); controller.setRetryNotice(answer, tool: $0) }
-            view.setSubscriptionRows(SubscriptionRowsContext(subscriptions: subscriptions, orderedIDs: subscriptions.map(\.id), hiddenIDs: [], canSave: true))
+            view.setSubscriptionRows(SubscriptionRowsContext(subscriptions: subscriptions, orderedIDs: subscriptions.map(\.id), hiddenIDs: hidden, canSave: true))
             func notice() -> NSTextField? { views(view).first { $0.accessibilityIdentifier() == "subscriptions.notice." + id } as? NSTextField }
             XCTAssertNil(notice(), "nothing was pressed yet")
             let again = try XCTUnwrap(views(view).first { $0.accessibilityIdentifier() == "subscriptions.fix." + id } as? ConnectionButton)
             XCTAssertEqual(again.title, language == .english ? "Try again" : "再试一次")
             try XCTUnwrap(again.invoke)()
             XCTAssertEqual(asked, [tool])
-            XCTAssertEqual(notice()?.stringValue, language == .english ? "Asked too recently; it will retry on its own at 14:06" : "刚问过，14:06 会自动重试")
+            XCTAssertEqual(notice()?.stringValue, expected?.value(language))
         }
     }
 
@@ -98,7 +106,7 @@ import XCTest
                                                            isReading: { _ in true }, name: { .init($0, $0) }).added.first)
         XCTAssertEqual(row.causeFix?.action.english, "Sign in to kiro-cli")
         XCTAssertTrue(row.offersRetry)
-        try pressAndExpectTheTime(controller, [kiro], tool: "kiro", id: kiro.id)
+        try press(controller, [kiro], tool: "kiro", id: kiro.id, expected: waits)
     }
 
     /// A tool that was found but is not added offers the same press from its own list.
@@ -107,7 +115,31 @@ import XCTest
         controller.receiveAcceptedFacts(try ScopeConsentFixtures.facts())
         XCTAssertFalse(controller.isToolReading("cursor"), "it stands under \"Detected, not added yet\"")
         controller.setRowForTesting("cursor", state: .failed, code: "never_read", lastCause: "not_signed_in")
-        try pressAndExpectTheTime(controller, [], tool: "cursor", id: "cursor")
+        try press(controller, [], tool: "cursor", id: "cursor", reason: .readOnly,
+                  expected: .init("Not read: reading is not allowed right now", "没有读取：现在不允许读取"))
+    }
+
+    /// The engine drops a read that waited for a tool whose reading was switched off since: the row no longer says that it follows.
+    func testASwitchedOffToolNeverSaysThatAReadFollows() throws {
+        for (reads, expected) in [(true, waits), (false, nil)] as [(Bool, SettingsText?)] {
+            let controller = makeController()
+            controller.receiveAcceptedFacts(try ScopeConsentFixtures.facts(cursorDefault: reads))
+            XCTAssertEqual(controller.isToolReading("cursor"), reads)
+            controller.setRowForTesting("cursor", state: .failed, code: "never_read", lastCause: "not_signed_in")
+            try press(controller, [], tool: "cursor", id: "cursor", expected: expected)
+        }
+    }
+
+    /// The engine does not read a hidden subscription. Its row says so, and never that a read follows.
+    func testAHiddenRowNeverSaysThatAReadFollows() throws {
+        let controller = makeController()
+        controller.receiveAcceptedFacts(try ScopeConsentFixtures.facts())
+        let kiro = SettingsSubscription(id: "kiro#runtime_rpc", name: .init("Kiro", "Kiro"), vendor: "kiro", source: .unavailable,
+                                        causeCode: "never_read", tool: "kiro", lastCauseCode: "not_signed_in")
+        try press(controller, [kiro], tool: "kiro", id: kiro.id, expected: waits)
+        try press(controller, [kiro], tool: "kiro", id: kiro.id, hidden: [kiro.id], expected: nil)
+        try press(controller, [kiro], tool: "kiro", id: kiro.id, reason: .withheld, hidden: [kiro.id],
+                  expected: .init("Not read: this subscription is hidden", "没有读取：这项订阅已隐藏"))
     }
 
     func testTheNoticeEndsWithItsTime() {

@@ -61,5 +61,6 @@ export const retryAnswers = [
   ['Retries at {at}', '{at} 自动重试'],
   ['Hidden', '已隐藏'],
   ['Offline', '离线'],
+  ['Not read', '没有读取'],
   ['Not allowed now', '现在不允许读取'],
 ];

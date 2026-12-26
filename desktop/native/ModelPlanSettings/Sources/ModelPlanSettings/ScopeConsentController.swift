@@ -392,7 +392,12 @@ public struct FirstRunReading: Sendable, Equatable {
     /// What the row says under its reason until the time it names has come.
     public func retryNotice(tool: String) -> RetryNotice? {
         guard let notice = retryNotices[tool], notice.until.map({ $0 > clock() }) ?? true else { return nil }
-        return notice
+        return notice.promisesRead && isSwitchedOff(tool) ? nil : notice
+    }
+    /// Every quota source of the tool is known and none of them may be read, so the engine drops a read that was planned.
+    private func isSwitchedOff(_ tool: String) -> Bool {
+        let own = facts?.scopes.filter { $0.tool == tool && $0.route != .localLog && $0.route != .localSqlite } ?? []
+        return !own.isEmpty && !own.contains { isAllowed($0.scope) || isOnByDefault($0.scope) }
     }
     public func clearAcceptedPrivateState() {
         lastIntentRequestID = nil; pluginToken = nil; pluginPhase = .idle; expectedPluginTool = nil; completedPluginRequestID = nil; pendingPluginResults = []

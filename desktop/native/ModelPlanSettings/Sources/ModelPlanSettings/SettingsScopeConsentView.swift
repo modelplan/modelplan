@@ -1114,7 +1114,10 @@ import ModelPlanWire
         var notices = fixNotices
         // The tools that are found but not added offer the same press.
         for row in model.added + model.detected where notices[row.id] == nil && row.offersRetry {
-            notices[row.id] = controller.retryNotice(tool: row.tool)?.text
+            guard let notice = controller.retryNotice(tool: row.tool) else { continue }
+            // The engine does not read a hidden subscription, so its row never says that a read follows.
+            if notice.promisesRead && context.hiddenIDs.contains(row.id) { continue }
+            notices[row.id] = notice.text
         }
         let view = SubscriptionRowsView(.init(
             model: model, language: language, mark: { [weak self] in self?.markView($0) ?? NSView() }, toolName: { Self.toolName($0) },

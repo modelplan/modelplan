@@ -131,6 +131,8 @@ const (
 	RefreshPolicyPending RefreshDisabledReason = "policy_pending"
 	// RefreshWithheld: every account of the scope is on the app's do-not-read list.
 	RefreshWithheld RefreshDisabledReason = "withheld"
+	// RefreshBudgetUnknown: the reader's own limits cannot be read, so nothing was read or queued.
+	RefreshBudgetUnknown RefreshDisabledReason = "budget_unknown"
 )
 
 type PluginTool string

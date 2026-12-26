@@ -184,6 +184,13 @@ private actor CountingEngine: EngineClient {
         XCTAssertEqual(result.chinese, "已隐藏，跳过 1 项")
     }
 
+    func testAReadWithUnreadableLimitsIsNotCalledJustRefreshed() throws {
+        let result = EngineDockMenuApplication.refreshResult([
+            try .init(scope: "codex.runtime_usage", at: .init("2026-12-02T00:00:00Z"), disabledReason: .budgetUnknown)])
+        XCTAssertEqual(result.english, "Skipped (read limits unavailable): 1")
+        XCTAssertEqual(result.chinese, "查不到读取限额，跳过 1 项")
+    }
+
     func testACompletedProfileLaunchStartsNoEngineWhileTheOSGateIsClosed() async throws {
         let app = try await makeEntry("review-1124-closed-launch")
         let locks = NotificationCenter()

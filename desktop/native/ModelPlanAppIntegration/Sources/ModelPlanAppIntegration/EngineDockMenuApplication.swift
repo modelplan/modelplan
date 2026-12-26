@@ -431,6 +431,7 @@ struct StatusNoticePresentation {
             case .offline: why = ("offline", "离线")
             case .policyPending: why = ("waiting for update rules", "等待更新规则")
             case .withheld: why = ("hidden", "已隐藏")
+            case .budgetUnknown: why = ("read limits unavailable", "查不到读取限额")
             case .unknown: why = ("not available", "暂不可用")
             }
             english.append("Skipped (\(why.0)): \(reasons.count)"); chinese.append("\(why.1)，跳过 \(reasons.count) 项")
