@@ -1046,7 +1046,7 @@ func defaultEffortHint(style render.Style, st *store.Store, d *digest.Digest, re
 // output). What the user decides on (quota hints, once per event; the question which plan pays
 // for another vendor's model) is shown to the user as the hook's systemMessage and never reaches
 // the model. The model gets the task-start brief, a ladder for a new model, and one factual
-// notice per low/reset quota window per thread. A plugin may pass its setup notice so the
+// notice per low quota window and one surplus line per reason per thread. A plugin may pass its setup notice so the
 // hook prints one object. It never fails the prompt and never waits on the network.
 func adviseHook(stdin io.Reader, stdout io.Writer, style render.Style, st *store.Store, client *publication.Client, c common, harness, system, notice string) int {
 	return adviseHookAt(stdin, stdout, style, st, client, c, harness, system, notice, time.Now())
@@ -1141,6 +1141,8 @@ func adviseHookAt(stdin io.Reader, stdout io.Writer, style render.Style, st *sto
 				es = append(es, e)
 			}
 		}
+		// The user's configuration marks must not hide a fact from a new thread.
+		events := es
 		// Configuration advice once per model and effort, in whichever thread; account news once.
 		for i := range es {
 			es[i].Key = advise.ConfigKey(es[i])
@@ -1195,6 +1197,9 @@ func adviseHookAt(stdin io.Reader, stdout io.Writer, style render.Style, st *sto
 			}
 			facts := nameTopSession(st, harness, in.TranscriptPath, endpoint, state.QuotaNotices(in.SessionID, acct, now), now, deadline)
 			parts = append(parts, style.PromptNotices(facts)...)
+			if n := state.SurplusNotice(in.SessionID, acct, events, now, false); n != nil {
+				parts = append(parts, style.AgentSurplus(*n))
+			}
 		}
 		// Personal default-effort suggestions stay in text history and the status
 		// line. Hooks must neither expose them to plugins nor consume their notice.
@@ -1294,7 +1299,7 @@ func threadAccount(report quota.Report, harness, model string) *quota.Account {
 }
 
 // sessionStartHook: after Claude Code or Codex compacted or resumed a thread, the model gets
-// back the low or run-out quota notice that thread was sent, when it still holds. Nothing else
+// back the quota facts that thread was sent, when they still hold. Nothing else
 // is sent, refreshed or marked; the next prompt carries on as usual.
 func sessionStartHook(stdout io.Writer, style render.Style, st *store.Store, harness, session, model, source string, now time.Time) int {
 	if session == "" || os.Getenv("MODELPLAN_TASK_BRIEF") == "off" {
@@ -1312,12 +1317,17 @@ func sessionStartHook(stdout io.Writer, style render.Style, st *store.Store, har
 			model = "" // as on a prompt: the status line's reading for this session, not the start's default
 		}
 		acct := threadAccount(report, harness, model)
-		// A compacted or resumed thread gets back the run-out or used-up notice it was sent, while it
-		// still holds. A fresh session start says nothing.
+		// A fresh session start says nothing.
 		var lines []string
 		if source == "compact" || source == "resume" {
-			for _, n := range advise.Load(st.Dir).QuotaResend(session, acct, now) {
+			state := advise.Load(st.Dir)
+			for _, n := range state.QuotaResend(session, acct, now) {
 				lines = append(lines, style.QuotaNotice(n))
+			}
+			d, _, _ := publication.Load(st)
+			events := advise.Derive(advise.Input{Report: report, Digest: d, State: state, Now: now})
+			if n := state.SurplusNotice(session, acct, events, now, true); n != nil {
+				lines = append(lines, style.AgentSurplus(*n))
 			}
 		}
 		return lines

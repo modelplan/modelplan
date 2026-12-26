@@ -138,7 +138,7 @@ func engineLocalReads(t *testing.T, binary, cache string, files map[string]strin
 // the engine's own read log names consent as the reason for every source.
 func TestConsentResetStopsEveryLocalReadOfTheEngine(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "modelplan")
-	if raw, err := exec.Command("go", "build", "-ldflags", "-X main.version=1.0.0", "-o", binary, ".").CombinedOutput(); err != nil {
+	if raw, err := exec.Command("go", "build", "-buildvcs=false", "-ldflags", "-X main.version=1.0.0", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v: %s", err, raw)
 	}
 	testenv.IsolateHome(t)

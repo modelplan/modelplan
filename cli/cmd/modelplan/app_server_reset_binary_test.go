@@ -80,7 +80,7 @@ func TestResetEventsVerifiedPublicationRealBinary(t *testing.T) {
 		t.Fatalf("synthetic publication is not verified: %v", err)
 	}
 	binary := filepath.Join(t.TempDir(), "modelplan")
-	if raw, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+	if raw, err := exec.Command("go", "build", "-buildvcs=false", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v: %s", err, raw)
 	}
 	// The test owns publication state, including a temporarily empty cache. A live

@@ -1,0 +1,1 @@
+Codex reset hints now check consecutive account readings. An early weekly reset counts toward the first matching announcement, so a second reset can still prompt a hint. A regular rollover or a balance change alone no longer proves an early reset.

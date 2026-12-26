@@ -425,6 +425,7 @@
           "CockpitSavedOrderTests",
           "CommunityCockpitEntryTests",
           "CredentialNormalEntryTests",
+          "DeckLightDragTests",
           "DockPulsePlacementNormalEntryTests",
           "DockRingCarryOrderTests",
           "EngineLifecycleNormalEntryTests",
@@ -489,6 +490,7 @@
           "CommunityCockpitEntryTests",
           "CommunityDockSnapshotTests",
           "CommunityPlacementSaveTests",
+          "DeckLightDragTests",
           "DockBehaviourTests",
           "DockContentProviderTests",
           "DockWidgetStripJourneyTests",
@@ -599,6 +601,7 @@
           "CockpitDetachedDeckTests",
           "CockpitMetalDragTests",
           "CommunityCockpitEntryTests",
+          "DeckLightDragTests",
           "NativeDeckMountTests"
         ]
       }
