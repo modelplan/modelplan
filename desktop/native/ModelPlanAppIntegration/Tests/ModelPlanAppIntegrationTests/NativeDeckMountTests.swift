@@ -230,8 +230,7 @@ extension NativeDeckMountTests {
             #else
             // The hosted hardware test supplies its own frames. A controller with a stub page
             // can suspend input in response to the runner's window visibility or app activation.
-            let fit = try XCTUnwrap(CockpitShellLayout.fit(usable: placement.usable, anchor: placement.anchor,
-                                                          shutterClosed: false, size: size, usesTE: true))
+            let fit = try XCTUnwrap(CockpitShellLayout.fit(usable: placement.usable, anchor: placement.anchor, size: size))
             let window = CockpitPanel(contentRect: fit.frame, styleMask: [.borderless], backing: .buffered, defer: false)
             window.hidesOnDeactivate = false
             window.isReleasedWhenClosed = false

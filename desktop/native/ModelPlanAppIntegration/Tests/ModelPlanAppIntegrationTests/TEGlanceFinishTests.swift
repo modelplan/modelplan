@@ -110,7 +110,7 @@ import ModelPlanTEShell
         }
     }
 
-    private func preferences(_ appearance: SettingsTheme, skin: SettingsSkin = .graphite) -> SettingsPreferences {
+    private func preferences(_ appearance: SettingsTheme, skin: SettingsSkin = .teSystem) -> SettingsPreferences {
         var value = SettingsPreferences()
         value.te.appearance = appearance
         value.skin = skin
@@ -134,7 +134,7 @@ import ModelPlanTEShell
     /// The signed beta.5 fault: dark macOS with the TE appearance on day drew a black Glance beside a silver Deck.
     func testDayOnDarkMacOSIsSilverEvenWithTheSettingsSkinOnBlack() {
         XCTAssertEqual(TEAppearanceRule.glanceFinish(preferences(.day), systemIsDark: true), .silver)
-        for skin in [SettingsSkin.teBlack, .teSilver, .teSystem, .graphite, .grey] {
+        for skin in [SettingsSkin.teBlack, .teSilver, .teSystem] {
             XCTAssertEqual(TEAppearanceRule.glanceFinish(preferences(.day, skin: skin), systemIsDark: true), .silver,
                            "the Deck ignores the settings skin \(skin); so does Glance")
             XCTAssertEqual(TEAppearanceRule.glanceFinish(preferences(.night, skin: skin), systemIsDark: false), .black)

@@ -113,7 +113,7 @@ func keepPastReading(cache, tool string) {
 func pastReading(cache, tool string) bool {
 	if s := loadNative(cache); s != nil {
 		for _, e := range s.Providers {
-			if e.Provider == tool && (e.Status == "ok" || len(e.Windows) > 0 || e.SubscriptionRef != "") {
+			if e.Provider == tool && !e.Withheld && (len(e.Windows) > 0 || e.Balance != nil || len(e.Cards) > 0) {
 				return true
 			}
 		}
@@ -123,13 +123,14 @@ func pastReading(cache, tool string) bool {
 	}
 	if s, err := loadReaderState(cache, tool); err == nil {
 		for _, e := range s.Entries {
-			if e.Status == "ok" || e.Account != nil && len(e.Account.Windows) > 0 {
+			// A hidden account can have status ok with only its identity.
+			if a := e.Account; a != nil && (len(a.Windows) > 0 || a.Credits != nil || len(a.Cards) > 0) {
 				return true
 			}
 		}
 	}
 	if tool == toolid.Codex {
-		if s := loadAccount(cache); s != nil && (s.Status == "ok" || s.Good != nil || len(s.Windows) > 0) {
+		if s := loadAccount(cache); s != nil && !s.Withheld && (s.Status == "ok" || s.Good != nil || len(s.Windows) > 0) {
 			return true
 		}
 	}
