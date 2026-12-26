@@ -42,8 +42,8 @@ private actor JourneyCredentialAgent: CredentialAgent {
         let noAccount: Bool
         /// #3099: the permission was refused before, so only the grant can start the first read.
         let refusedFirst: Bool
-        /// #3422: a release candidate needs the figure on every surface. An optional route proves it where it is shown.
-        let needsEverySurface: Bool
+        /// An optional journey requires its named surfaces as well as those showing the first reading.
+        let requiredSurfaces: [JourneySurface]
         /// The language-server reply lists one quota per model and no plan-wide window.
         var perModelOnly: Bool { id == "antigravity-language-server" }
     }
@@ -108,11 +108,13 @@ private actor JourneyCredentialAgent: CredentialAgent {
         let local: Bool?
         let noAccount: Bool?
         let refusedFirst: Bool?
+        let surfaces: [JourneySurface]?
 
         func route(tool: String, scope: String, needsEverySurface: Bool) -> Route {
             Route(id: fixture, tool: tool, scope: scope,
                   quota: Quota(percent: remainingPercent, byRole: remaining), steps: steps ?? [],
-                  local: local == true, noAccount: noAccount == true, refusedFirst: refusedFirst == true, needsEverySurface: needsEverySurface)
+                  local: local == true, noAccount: noAccount == true, refusedFirst: refusedFirst == true,
+                  requiredSurfaces: needsEverySurface ? JourneySurface.allCases : surfaces ?? [])
         }
     }
 
@@ -221,7 +223,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
         }
         let supplementary = registry.supplementaryJourneys.map { entry in
             Fixture(fixture: entry.fixture, remainingPercent: entry.remainingPercent, remaining: nil, steps: entry.steps,
-                    local: entry.local, noAccount: nil, refusedFirst: nil).route(tool: entry.reader, scope: entry.scope, needsEverySurface: true)
+                    local: entry.local, noAccount: nil, refusedFirst: nil, surfaces: nil).route(tool: entry.reader, scope: entry.scope, needsEverySurface: true)
         }
         return registered + supplementary
     }
@@ -356,8 +358,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
     }
 
     /// Each surface shows exactly the figures of the provider's answer, or none where no valid reading is left. Returns the
-    /// surfaces that passed. Answer 0 is the first reading: a surface that then has no place for an optional route's
-    /// subscription is left out, and so has no line in the log.
+    /// surfaces that passed. Only an unnamed surface may be left out when the first reading has no row there.
     private func prove(_ quota: Quota, _ reading: JourneyFigures.Reading, of route: Route, answer: Int, in application: EngineDockMenuApplication,
                        on surfaces: JourneySurfaces, _ wanted: [JourneySurface]) async throws -> [JourneySurface] {
         let stage = answer == 0 ? "first reading" : route.steps[answer - 1].answer + " (" + route.steps[answer - 1].state + ")"
@@ -378,7 +379,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
                 try await Task.sleep(for: .milliseconds(50))
             } while ContinuousClock.now < end
             if let problem {
-                if answer == 0, !route.needsEverySurface, drawn == JourneyDrawing() { continue }
+                if answer == 0, !route.requiredSurfaces.contains(surface), drawn == JourneyDrawing() { continue }
                 XCTFail("\(route.id), \(surface.rawValue), \(stage): \(problem). Last seen: \(lastSeen(route, in: application, after: nil))")
                 throw CancellationError()
             }

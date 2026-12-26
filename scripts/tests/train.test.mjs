@@ -1637,11 +1637,11 @@ const milestoneReads = (milestones, open) => async (path) => {
 const LACKS = "Required route without proof: ";
 // The routes at the candidate's commit A and on main, and what the train at A recorded.
 const DONE = { number: 1, title: "beta.6", open_issues: 0, closed_issues: 4 };
-async function routesAt({ milestones = [DONE], open = [], version = "1.2.3-beta.6", candidate = [route("a.login"), route("b.key"), LEFT_OUT], main = candidate, records = sharedJobs, over = {}, action = ACTION }) {
+async function routesAt({ milestones = [DONE], open = [], version = "1.2.3-beta.6", candidate = [route("a.login"), route("b.key"), LEFT_OUT], main = candidate, records = sharedJobs, over = {}, action = ACTION, readLog = async () => linesOf({ fixture: "b.key" }).join("\n") }) {
   const r = run(A, over);
   const gh = { all: async (path) => (/^\/(milestones|issues)\?/.test(path) ? milestoneReads(milestones, open)(path) : /\/workflows\//.test(path) ? [r] : records(r)), get: async () => { throw new Error("HTTP 404"); } };
   const show = (sha, path) => { assert.equal(sha, A); return { [REGISTRY]: JSON.stringify({ routes: candidate }), [JOURNEY_ACTION]: action }[path]; };
-  return checkCandidate({ gh, git: { tree: () => null }, show, main: { routes: main }, sha: A, version });
+  return checkCandidate({ gh, git: { tree: () => null }, show, main: { routes: main }, sha: A, version, readLog });
 }
 
 test("#3147: a candidate passes when every required route has a case and the journeys ran green at its commit", async () => {
@@ -1747,7 +1747,9 @@ test("#3422: the coverage comes from the assertions that ran: a required route n
         { missing: [`claude.saved_login: the journey claude-keychain did not prove its figure on the ${surface} (first reading, recovered)`], unproven: [] });
     }
     assert.deepEqual(without(provenLine("claude-statusline", 0, "widget")).missing, ["supplementary: the journey claude-statusline did not prove its figure on the widget (first reading)"]);
-    assert.equal(proofOf(registry, []).missing.length, required.length * SURFACES.length);
+    const named = registry.routes.filter((r) => optionalReason(r.candidate))
+      .flatMap((r) => r.journey.cases ?? []).flatMap((c) => c.surfaces ?? []);
+    assert.equal(proofOf(registry, []).missing.length, required.length * SURFACES.length + named.length);
   }
   assert.deepEqual(proofOf({ routes: [] }, []).missing, ["the registry has no journey"]);
 });
@@ -1761,6 +1763,48 @@ test("#3422: an optional route needs only the surfaces it has, and these after e
   assert.deepEqual(at(optional, two.filter((l) => l !== provenLine("b", 1, "glance"))).missing, [says("glance", "closed")]);
   for (const mark of [undefined, { required: true }, { required: false }, { required: false, reason: " " }])
     assert.deepEqual(at(mark, two), { missing: [says("widget", "first reading, closed")], unproven: [] }, JSON.stringify(mark));
+});
+
+const optionalRegistry = JSON.parse(fs.readFileSync(new URL("../../cli/internal/quota/testdata/optional-journey.registry.json", import.meta.url), "utf8"));
+const optionalCases = optionalRegistry.routes[0].journey.cases;
+
+test("#3591: off-the-deck needs the widget even when it never appeared", () => {
+  const lines = optionalCases.flatMap((entry) => linesOf(entry));
+  const widget = (n) => provenLine("off-the-deck", n, "widget");
+  const without = (...removed) => proofOf(optionalRegistry, lines.filter((l) => !removed.includes(l)));
+  const missing = (answers) => ({
+    missing: [`cursor.saved_login: the journey off-the-deck did not prove its figure on the widget (${answers})`],
+    unproven: [],
+  });
+  assert.deepEqual(without(), { missing: [], unproven: [] });
+  assert.deepEqual(without(widget(0), widget(1)), missing("first reading, recovered"));
+  assert.deepEqual(without(widget(0)), missing("first reading"));
+  assert.deepEqual(without(widget(1)), missing("recovered"));
+});
+
+test("#3591: the candidate reports the optional surface absent from the successful journey job", async () => {
+  const candidate = [route("a.login"), ...optionalRegistry.routes];
+  const lines = optionalCases.flatMap((entry) => linesOf(entry, entry.surfaces ?? SURFACES));
+  let job;
+  const records = (r) => {
+    const jobs = sharedJobs(r);
+    job = jobs.find((j) => j.name === SHARED_MAC_LEGS[JOURNEY_LEG].job);
+    return jobs;
+  };
+  let readId;
+  const readLog = async (id) => {
+    readId = id;
+    return lines.map((line) => "2027-01-05T12:00:00.1234567Z " + line).join("\r\n");
+  };
+  const { problems, unproven } = await routesAt({ candidate, records, readLog });
+  assert.equal(readId, job.id);
+  assert.deepEqual(problems, []);
+  assert.deepEqual(unproven, [
+    "cursor.saved_login: the journey on-the-deck did not prove its figure on the widget (first reading, recovered)",
+    "cursor.saved_login: the journey off-the-deck did not prove its figure on the deck (first reading, recovered)",
+  ]);
+  const unreadable = await routesAt({ candidate, readLog: async () => { throw new Error("HTTP 404"); } });
+  assert.deepEqual(unreadable.unproven, ["cursor.saved_login: cannot read the journey log to verify deck, glance, widget"]);
 });
 
 test("#3422: the journey writes the lines the step reads, and both steps that run the journeys read them", () => {

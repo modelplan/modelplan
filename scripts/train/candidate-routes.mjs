@@ -9,7 +9,7 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { client } from "../merge-gates/github.mjs";
-import { optionalReason, REGISTRY, SURFACES } from "./journey-surfaces.mjs";
+import { optionalReason, REGISTRY, surfaceProof, SURFACES } from "./journey-surfaces.mjs";
 import { gitTools, verify } from "./train.mjs";
 
 export { REGISTRY };
@@ -67,11 +67,41 @@ export async function milestoneProblems({ gh, version }) {
   } catch (e) { return say("cannot be read: " + String(e?.message ?? e).split("\n")[0]); }
 }
 
-export async function checkCandidate({ gh, git, show, main, sha, version }) {
+async function readJourneyLog(id) {
+  const repo = process.env.GITHUB_REPOSITORY || "modelplan/modelplan";
+  const response = await fetch(`https://api.github.com/repos/${repo}/actions/jobs/${id}/logs`, {
+    headers: { authorization: `Bearer ${process.env.GITHUB_TOKEN}`, "user-agent": "modelplan-candidate-routes" },
+  });
+  if (!response.ok) throw new Error("HTTP " + response.status);
+  return response.text();
+}
+
+// The train records a successful step even when an optional surface was absent. Read the physical job
+// selected by the verdict, including on a partial rerun, and remove GitHub's line timestamps.
+async function optionalSurfaces(candidate, train, readLog) {
+  const routes = candidate.routes.filter((r) => optionalReason(r.candidate) && r.journey?.cases?.length);
+  if (!routes.length) return [];
+  const { id } = train.legs.find((l) => l.key === JOURNEY_LEG);
+  let log;
+  try {
+    log = (await readLog(id)).replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z /gm, "");
+  } catch {
+    return routes.map((r) => r.id + ": cannot read the journey log to verify " + SURFACES.join(", "));
+  }
+  const { missing, unproven } = surfaceProof({ routes }, log);
+  return [...missing, ...unproven];
+}
+
+export async function checkCandidate({ gh, git, show, main, sha, version, readLog = readJourneyLog }) {
   const milestone = await milestoneProblems({ gh, version });
   const { train } = await verify({ gh, git, sha });
   const action = show(sha, JOURNEY_ACTION);
-  const routes = routeProblems({ main, candidate: JSON.parse(show(sha, REGISTRY)), journey: journeyProblem(train.train, action), action });
+  const candidate = JSON.parse(show(sha, REGISTRY));
+  const journey = journeyProblem(train.train, action);
+  const routes = routeProblems({ main, candidate, journey, action });
+  if (!journey && checksSurfaces(action)) {
+    routes.unproven.push(...await optionalSurfaces(candidate, train.train, readLog));
+  }
   return { ...routes, problems: [...routes.problems.map((p) => "Required route without proof: " + p), ...milestone] };
 }
 
@@ -87,7 +117,7 @@ if (import.meta.url === "file://" + process.argv[1]) {
     const gh = client({ token: process.env.GITHUB_TOKEN, repo: process.env.GITHUB_REPOSITORY || "modelplan/modelplan" });
     const main = JSON.parse(readFileSync(new URL("../../" + REGISTRY, import.meta.url), "utf8"));
     const { required, problems, unproven } = await checkCandidate({ gh, git: gitTools(), show, main, sha, version: arg("--version") });
-    const notes = ["For the release notes, routes that refuse no candidate but have no proof:", ...unproven.map((u) => "- unproven: " + u)].join("\n");
+    const notes = ["For the release notes, unproven routes and surfaces:", ...unproven.map((u) => "- unproven: " + u)].join("\n");
     if (unproven.length) {
       console.log(notes);
       if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, notes + "\n");
