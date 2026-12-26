@@ -5161,16 +5161,18 @@ test("#3355 Supersedes by #<issue>: a missing comment address fails", () => {
 test("#3355 the old form is unchanged, and the message names every form", () => {
   assert.notEqual(dt([removed337], "Supersedes: D337 by D444").state, R.FAILURE, "no issue is asked for");
   assert.equal(dt([removed337], "Closes #3292\nSupersedes: D337 by D337").state, R.FAILURE);
-  assert.match(dt([removed337], "Closes #3292").why, /; add Supersedes: D337 by D<m>\|#<issue>/);
+  assert.match(dt([removed337], "Closes #3292").why, /; add Supersedes: D337 by D<m>\|#<issue> \[part: tests\|left\]/);
 });
 
 test("#3355 the hint is whole within the 140 characters of a status, however long the test's words are", () => {
   const long = patchFile("desktop/tests/cockpit/browser/b6-overview-alert-cap.spec.mjs",
     "@@ -1,2 +0,0 @@\n" + ["first", "second"].map((n) => `-test("D536: the totals row and the chart baseline do not move, ${n}", () => {`).join("\n"));
-  for (const [body, hint] of [["x", "add Supersedes: D536 by D<m>|#<issue>"], ["Supersedes: D536 by #3292", "#3292 needs Closes/Part of or comment address"]]) {
+  for (const [body, hint] of [["x", "add Supersedes: D536 by D<m>|#<issue> [part: tests|left]"], ["Supersedes: D536 by #3292", "#3292 needs Closes/Part of or comment address"]]) {
     const { why } = dt([long], body);
     assert.ok(why.includes(hint) && why.indexOf(hint) + hint.length <= 139, why);
-    assert.match(why, /D536 test removed\/retitled: D536: .*… in b6-overview-alert-cap\.spec\.mjs \+1; /);
+    const file = body === "x" ? /b6-overview-.*…/ : /b6-overview-alert-cap\.spec\.mjs/;
+    assert.match(why, /D536 test removed\/retitled: D536: .*… in .* \+1; /);
+    assert.match(why, file);
   }
 });
 

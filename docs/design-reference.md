@@ -84,7 +84,11 @@ One place per fact (#3052), each public standard once. The gate says what holds 
   own check, and a `code_differs` that ends in `[differs: engine]` or `[differs: native]` makes the engine's or the native table
   tests expect it and turns them red once the code meets the row.
 - A pull request that changes only these names its decision issue in the body, and the reviewer App compares the two. It needs no Mac
-  job, capture or design round, and no `Decisions:` or `Supersedes:` line for what a table records (a removed decision test still does).
+  job, capture or design round, and no `Decisions:` or `Supersedes:` line for what a table records.
+  If it removes or retitles a decision test, use `Supersedes: D<n> by D<m>` or `Supersedes: D<n> by #<issue>`.
+  The issue must be one the pull request closes or is part of, or the body must give the address of its deciding comment.
+  If only part ends, append ` (part: <what ends>), tests: <path>` or ` (part: <what ends>), left: #<issue>` to either form.
+  The path must point to a test at the pull request head whose title names `D<n>`. The issue after `left:` must be open and in a milestone.
 - The void list above goes when its last reader is gone.
 
 ## What the cockpit pictures prove
