@@ -312,8 +312,10 @@ import ModelPlanWire
 
     func testTheLoginRowKeepsTheKeyThatLeadsToTheFix() async throws {
         let editor = try await editor()
-        for (language, words) in [(SettingsLanguage.chinese, ["打开系统设置", "需要在 系统设置 › 登录项 里允许", "先把 ModelPlan 放进“应用程序”文件夹"]),
-                                  (.english, ["Open System Settings", "Allow it in System Settings › Login Items", "Move ModelPlan to the Applications folder first"])] {
+        for (language, words) in [(SettingsLanguage.chinese, ["打开系统设置", "需要在 系统设置 › 登录项 里允许", "先把 ModelPlan 放进“应用程序”文件夹",
+                                                             "此副本不支持，请用系统设置里的登录项"]),
+                                  (.english, ["Open System Settings", "Allow it in System Settings › Login Items", "Move ModelPlan to the Applications folder first",
+                                              "Not available in this copy. Use Login Items in System Settings"])] {
             try await speak(editor, language)
             for (state, outside, failure) in [(LoginServiceState.requiresApproval, false, nil as String?), (.unavailable, false, nil),
                                               (.unavailable, true, nil), (.notRegistered, false, "No permission.")] {
@@ -338,7 +340,11 @@ import ModelPlanWire
                 open.performClick(nil)
                 XCTAssertEqual(opened, [.loginItems])
                 if let failure { XCTAssertTrue(notes.contains { $0.hasSuffix(failure) }, "\(notes)") }
-                else { XCTAssertTrue(notes.contains(words[1]), "\(notes)") }
+                else {
+                    // #3387: the two states say different things; a dimmed switch never asks for approval.
+                    XCTAssertTrue(notes.contains(words[state == .unavailable ? 3 : 1]), "\(notes)")
+                    XCTAssertFalse(notes.contains(words[state == .unavailable ? 1 : 3]), "\(notes)")
+                }
             }
         }
     }
@@ -829,6 +835,30 @@ import ModelPlanWire
         }
     }
 
+    /// #3404: with no notices to show, the row greys its name; the link beside it must not look pressable.
+    func testTheLicencesLinkLooksAsUnavailableAsItsRow() async throws {
+        defer { TEWindowLook.forced = nil }
+        let editor = try await editor()
+        try await speak(editor, .english)
+        let dimmed = CGFloat(TEDesignParams.WindowFrame.Page.disabledControlOpacity)
+        // A build from source (the system look) takes AppKit's disabled colour, so no second dimming is added.
+        for drawn in [true, false] {
+            TEWindowLook.forced = drawn
+            for notices in [[], [SettingsLicenseNotice(component: "DM Sans", license: "OFL", text: "Synthetic notice")]] {
+                let section = TEAboutSection(editor: editor, finish: .silver)
+                var context = editor.context
+                context.licenseNotices = notices
+                editor.update(context: context)
+                section.page.frame = NSRect(x: 0, y: 0, width: 464, height: 650)
+                section.page.layoutSubtreeIfNeeded()
+                let link = try XCTUnwrap(section.page.controls.compactMap { $0 as? TEWindowLink }
+                    .first { $0.title.hasPrefix("Third-party notices") })
+                XCTAssertEqual(link.isEnabled, !notices.isEmpty)
+                XCTAssertEqual(link.alphaValue, drawn && notices.isEmpty ? dimmed : 1, accuracy: 0.001, "drawn \(drawn)")
+            }
+        }
+    }
+
     func testCaptureGeneralWhenRequested() async throws {
         guard let destination = ProcessInfo.processInfo.environment["TEGENERAL_OUTPUT"] else {
             throw XCTSkip("Set TEGENERAL_OUTPUT to capture the General page")
@@ -934,7 +964,12 @@ import ModelPlanWire
                 if name == "about" {
                     let states: [(String, SettingsUpdateState)] = [("latest", .current), ("available", .available),
                         ("checking", .checking), ("not-checked", .notChecked), ("failed", .failed), ("unavailable", .unavailable), ("off", .notChecked)]
+                    // #3387: each picture holds the state it is named for. A kept offer would turn "not checked" and
+                    // "off" into "available", and a saved check date would stand where "not checked" is said.
+                    var pictured = Set<[String]>()
                     for (label, state) in states where !english || label == "latest" {
+                        context.availableUpdateVersion = label == "available" ? "1.0.0-beta.5" : nil
+                        if label == "not-checked" { context.lastUpdateCheckDate = nil }
                         if label == "off" {
                             context.lastUpdateCheckDate = Calendar.current.date(byAdding: .day, value: -6, to: Date())
                             try await editor.store.update { $0.automaticUpdates = false }
@@ -949,6 +984,10 @@ import ModelPlanWire
                         let button = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSButton }.first)
                         XCTAssertEqual(button.isEnabled, label != "checking" && label != "unavailable", label)
                         if !english { XCTAssertEqual(bounds.height, 666, accuracy: 0.5) }
+                        let words = section.page.subviews.compactMap { ($0 as? NSTextField)?.stringValue }
+                        XCTAssertTrue(pictured.insert(words).inserted, "about-\(label) says the same as an earlier picture")
+                        if label == "not-checked" { XCTAssertTrue(words.contains("尚未检查"), "\(words)") }
+                        if label == "off" { XCTAssertTrue(words.contains { $0.hasPrefix("自动检查已关") }, "\(words)") }
                         try capture("about-" + label)
                     }
                     continue
@@ -958,9 +997,10 @@ import ModelPlanWire
                     let initial = context.subscriptions
                     context.subscriptions = [
                         initial[0],
+                        // #3387: both languages picture the same data, a refused Keychain item with its failed refresh.
                         .init(id: "claude", name: .init("Claude Code", "Claude Code"), vendor: "claude",
-                              source: english ? .unavailable : .fresh, causeCode: english ? "keychain_denied" : nil,
-                              tool: "claude", readRoute: .savedLoginApi, observedAt: time(41)),
+                              source: .unavailable, causeCode: "keychain_denied",
+                              tool: "claude", readRoute: .savedLoginApi, observedAt: time(12)),
                         initial[1],
                         .init(id: "antigravity", name: .init("Antigravity", "Antigravity"), vendor: "antigravity", source: .fresh,
                               tool: "antigravity", readRoute: .runtimeRpc, observedAt: time(40)),
@@ -971,7 +1011,7 @@ import ModelPlanWire
                     context.refreshHistory = [
                         .init(relativeTime: "10:07", scope: "ZCode", outcome: "读不到", reason: "login_expired"),
                         .init(relativeTime: "10:40", scope: "Antigravity", outcome: "正常", reason: ""),
-                        .init(relativeTime: "10:41", scope: "Claude Code", outcome: "正常", reason: ""),
+                        .init(relativeTime: "10:41", scope: "Claude Code", outcome: "读不到", reason: "keychain_denied"),
                         .init(relativeTime: "10:41", scope: "Codex", outcome: "正常", reason: ""),
                     ]
                     try await editor.store.update { $0.subscriptions.hiddenIDs.insert("kimi") }
@@ -1020,69 +1060,94 @@ import ModelPlanWire
                 }
             }
         }
-        try capturePausedRows(to: out)
-        try captureRetryAnswers(to: out)
+        try capturePausedRows(to: out, surface: surface, device: device, panes: panes)
+        try captureRetryAnswers(to: out, surface: surface, device: device, panes: panes)
         // #3291: the Deck, Glance and floating widget with their shadow panels, which no other hosted picture holds.
         try await TEBodyShadowPictures.write(to: out)
         try await TERetryAnswerPictures.write(to: out)
     }
 
-    /// #3001: the Subscriptions rows of paused tools at the smallest window's pane width, in both languages, light and
-    /// dark, with the app's maker marks and the reason an unverified row is locked. This test is the one opt-in capture a pull request runs from its own head (design-captures id 2404-te-settings-pages).
-    private func capturePausedRows(to out: URL) throws {
+    /// #3001: the Subscriptions rows of paused tools as the new window draws them. This test is the one opt-in capture a
+    /// pull request runs from its own head (design-captures id 2404-te-settings-pages).
+    private func capturePausedRows(to out: URL, surface: TELayout.Surface, device: MTLDevice,
+                                   panes: [String: String]) throws {
         let paused = [("kiro", "Kiro", "not_signed_in"), ("cursor", "Cursor", "network"), ("copilot", "GitHub Copilot", "closed")]
         let subscriptions = paused.map { item in
             SettingsSubscription(id: item.0, name: .init(item.1, item.1), vendor: item.0, source: .unavailable, isUnstable: true,
                                  causeCode: "never_read", tool: item.0, lastCauseCode: item.2)
         }
-        try captureRows(subscriptions, notices: [:], name: "subscriptions-paused", to: out)
+        try captureRows(subscriptions, notices: [:], name: "subscriptions-paused", to: out,
+                        surface: surface, device: device, panes: panes)
     }
 
     /// #3344: the same rows after a press of Retry that started no read: one names the full minute of the next read (its
     /// time has seconds), one says that the reader did not answer.
-    private func captureRetryAnswers(to out: URL) throws {
+    private func captureRetryAnswers(to out: URL, surface: TELayout.Surface, device: MTLDevice,
+                                     panes: [String: String]) throws {
         let subscriptions = [("kiro", "Kiro"), ("cursor", "Cursor")].map { item in
             SettingsSubscription(id: item.0, name: .init(item.1, item.1), vendor: item.0, source: .unavailable, causeCode: "rpc_error", tool: item.0)
         }
         let waiting = try WireRefreshScheduled(scope: "kiro.runtime_usage", at: .init("2026-12-25T14:05:07Z"), disabledReason: .cooldown)
         let answer = try XCTUnwrap(RetryNotice.reply([waiting], tool: "kiro", timeZone: try XCTUnwrap(TimeZone(identifier: "UTC"))))
-        try captureRows(subscriptions, notices: ["kiro": answer.text, "cursor": RetryNotice.unanswered.text], name: "subscriptions-retry", to: out)
+        try captureRows(subscriptions, notices: ["kiro": answer.text, "cursor": RetryNotice.unanswered.text], name: "subscriptions-retry",
+                        to: out, surface: surface, device: device, panes: panes)
     }
 
-    private func captureRows(_ subscriptions: [SettingsSubscription], notices: [String: SettingsText], name: String, to out: URL) throws {
-        let width = SettingsWindowController.minimumPaneWidth - NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
+    /// The rows at the new window's one column width, in both finishes and both languages, with the app's maker marks.
+    /// The former window's grid rows, which could be narrower and cut names, are not pictured: the app opens only the
+    /// new window (#3387).
+    private func captureRows(_ subscriptions: [SettingsSubscription], notices: [String: SettingsText], name: String, to out: URL,
+                             surface: TELayout.Surface, device: MTLDevice, panes: [String: String]) throws {
         let model = SubscriptionRowModel.build(subscriptions: subscriptions, orderedIDs: subscriptions.map(\.id), hiddenIDs: [], tools: [],
                                                facts: [:], isReading: { _ in true }, name: { .init($0, $0) })
         for item in subscriptions { XCTAssertNotNil(ScopeConsentMarks.image(for: item.id), "the picture shows the maker mark of \(item.id)") }
-        let looks: [(language: SettingsLanguage, appearance: NSAppearance.Name, suffix: String)] = [
-            (.english, .aqua, "en-light"), (.english, .darkAqua, "en-dark"),
-            (.chinese, .aqua, "zh-light"), (.chinese, .darkAqua, "zh-dark"),
-        ]
-        for (language, appearance, suffix) in looks {
+        func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
+        for (finish, language) in TEWindowFrame.Finish.allCases.flatMap({ [($0, SettingsLanguage.english), ($0, .chinese)] }) {
+            NSApplication.shared.appearance = NSAppearance(named: finish == .black ? .darkAqua : .aqua)
+            var titles = [String: String]()
+            for (key, id) in panes {
+                titles["section-" + key] = SettingsStructure.te.panes.first { $0.id == id }?.title.value(language)
+            }
+            let title = try XCTUnwrap(titles["section-subs"])
+            let frame = try TEWindowFrame(surface: surface, finish: finish, device: device, navigationTitles: titles)
+            let window = frame.makeWindow(title: title)
+            defer { window.close() }
+            frame.maximumContentHeight = 4000
+            frame.selectSection("section-subs")
+            frame.setTitle(title, in: window)
             let view = SubscriptionRowsView(.init(model: model, language: language,
                 mark: { SettingsScopeConsentView.markView($0, image: ScopeConsentMarks.image(for: $0)) }, toolName: { _ in .init("", "") },
                 lockedReason: { id in subscriptions.first { $0.id == id }?.persistenceDisabledReason }, canMutate: true, canSave: true,
                 canResetOrder: false, fixAvailable: { _ in true }, notInstalledExpanded: false, notices: notices, handlers: .init(),
-                highlightedID: nil, mayRead: { _ in true }))
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 420), styleMask: [.titled], backing: .buffered,
-                                  defer: false)
-            window.isReleasedWhenClosed = false
-            window.appearance = NSAppearance(named: appearance)
-            defer { window.close() }
-            let content = try XCTUnwrap(window.contentView)
-            view.translatesAutoresizingMaskIntoConstraints = false
-            content.addSubview(view)
-            NSLayoutConstraint.activate([view.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-                                         view.topAnchor.constraint(equalTo: content.topAnchor),
-                                         view.widthAnchor.constraint(equalToConstant: width)])
+                highlightedID: nil, look: TEHostedLook(finish: finish), mayRead: { _ in true }))
+            let pane = SettingsHostedPane(width: 432)
+            pane.add(view)
+            let page = TESettingsPage(finish: finish)
+            page.setGroups([.init(id: "permissions", content: pane)])
+            frame.layoutSubtreeIfNeeded()
+            page.frame = frame.bodyView.bounds
+            page.autoresizingMask = [.width, .height]
+            frame.bodyView.addSubview(page)
             // A status line's height follows the width the first pass gives it.
-            content.layoutSubtreeIfNeeded(); content.layoutSubtreeIfNeeded()
-            window.setContentSize(NSSize(width: width, height: view.frame.height.rounded(.up)))
-            content.layoutSubtreeIfNeeded()
+            for _ in 0..<2 { page.invalidateRowSizes(); page.layoutSubtreeIfNeeded() }
+            frame.setBodyHeight(page.contentHeight, reduceMotion: true)
+            frame.layoutSubtreeIfNeeded(); page.layoutSubtreeIfNeeded()
             window.displayIfNeeded()
-            let chrome = try XCTUnwrap(content.superview)
-            let bitmap = try XCTUnwrap(chrome.bitmapImageRepForCachingDisplay(in: chrome.bounds))
-            chrome.cacheDisplay(in: chrome.bounds, to: bitmap)
+            XCTAssertEqual(pane.frame.width, 432, accuracy: 0.5, "the window's one column width")
+            for item in subscriptions {
+                let ids = ["subscriptions.alias.locked." + item.id, "subscriptions.name." + item.id]
+                let label = try XCTUnwrap(all(view).first { ids.contains($0.accessibilityIdentifier()) } as? NSTextField, item.id)
+                XCTAssertEqual(label.stringValue, item.name.value(language))
+                XCTAssertLessThanOrEqual(label.intrinsicContentSize.width, label.bounds.width + 1, "cut off: \(item.id)")
+            }
+            let chrome = try XCTUnwrap(window.contentView?.superview)
+            let bounds = chrome.bounds
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width * 2),
+                pixelsHigh: Int(bounds.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            bitmap.size = bounds.size
+            chrome.cacheDisplay(in: bounds, to: bitmap)
+            let suffix = (language == .english ? "en-" : "zh-") + finish.rawValue
             try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
                 .write(to: out.appendingPathComponent("\(name)-\(suffix).png"))
         }

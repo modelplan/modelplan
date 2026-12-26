@@ -26,9 +26,4 @@ enum TEAppearanceRule {
     static func glanceFinish(_ appearance: SettingsTheme, systemIsDark: @autoclosure () -> Bool) -> TEGlanceFinish {
         isDark(appearance, systemIsDark: systemIsDark()) ? .black : .silver
     }
-    /// The theme the Glance page shows is its plate's finish: silver is day, black is night. The page paints its
-    /// wordmark, logo and keys from this theme, so it never differs from the plate under it.
-    static func glanceTheme(_ appearance: SettingsTheme, systemIsDark: @autoclosure () -> Bool) -> CockpitAppearance.Theme {
-        glanceFinish(appearance, systemIsDark: systemIsDark()) == .black ? .night : .day
-    }
 }

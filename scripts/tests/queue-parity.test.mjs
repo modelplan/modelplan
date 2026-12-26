@@ -547,7 +547,7 @@ export const PUSH_KEPT = Object.freeze({
   "dock-host-port.yml": TRAIN_OFF,
   "macos-distribution.yml": TRAIN_OFF,
   "official-dock.yml": TRAIN_OFF,
-  "repo-checks.yml": "to be decided in #3336",
+  "repo-checks.yml": TRAIN_OFF,
   "u10-candidate.yml": TRAIN_OFF,
   "u11-native.yml": TRAIN_OFF,
   "u14-engine-drive.yml": TRAIN_OFF,
@@ -559,8 +559,8 @@ export const PUSH_KEPT = Object.freeze({
   "u7-helper-producer.yml": "supplies the pinned credential helper, and the pin needs a wholly green run (hosted.mjs keepsPush)",
   "verification-pointer-helper.yml": TRAIN_OFF,
 });
-// The two entries whose push run still does work with the train on.
-const RUNS_WITH_TRAIN = new Set(["repo-checks.yml", "u7-helper-producer.yml"]);
+// The only entry whose push run still does work with the train on.
+const RUNS_WITH_TRAIN = new Set(["u7-helper-producer.yml"]);
 
 // The jobs a push to main can start. canRun lets a `!cancelled()` job outlive a need that cannot run; one whose condition
 // also asks for that need's success (desktop.yml's jobs behind gui-scope) cannot start either.
@@ -577,6 +577,33 @@ export function pushJobs(file, text, train) {
   }
   return [...can].filter(([, v]) => v).map(([k]) => k);
 }
+
+test("repo checks skips standalone main pushes with the train on", () => {
+  const file = "repo-checks.yml";
+  const text = readFileSync(join(dir, file), "utf8");
+  assert.deepEqual(pushJobs(file, text, "on"), []);
+  for (const off of ["", "off"]) assert.deepEqual(pushJobs(file, text, off), ["checks", "notices-macos"]);
+  const { events } = triggers(text);
+  const checks = jobs(text).get("checks").ifExpr;
+  const runs = (event, ref) => evalIf(checks.replaceAll("vars.MAIN_TRAIN", "'on'")
+    .replaceAll("github.workflow_ref", `'${ref}'`), event);
+
+  assert.ok(events.includes("workflow_call"));
+  const train = jobs(readFileSync(join(dir, "train.yml"), "utf8")).get("hosted-repo-checks");
+  const call = `    uses: ./.github/workflows/${file}\n`;
+  assert.ok(train.text.includes(call));
+  assert.equal(runs("push", TRAIN_REF), true);
+  assert.equal(runs("workflow_dispatch", TRAIN_REF), true);
+
+  const group = jobs(readFileSync(join(dir, "ci.yml"), "utf8")).get("repo-checks");
+  assert.ok(group.text.includes(call));
+  assert.equal(evalIf(group.ifExpr, "merge_group"), true);
+  assert.equal(runs("merge_group", "modelplan/modelplan/.github/workflows/ci.yml@refs/heads/gh-readonly-queue/main/pr-1"), true);
+  for (const event of ["pull_request", "workflow_dispatch"]) {
+    assert.ok(events.includes(event));
+    assert.equal(runs(event, `modelplan/modelplan/.github/workflows/${file}@refs/heads/main`), true);
+  }
+});
 
 test("#3336: a kept push trigger starts no job while the main train is on, and its jobs come back with it off", () => {
   for (const file of Object.keys(PUSH_KEPT)) {

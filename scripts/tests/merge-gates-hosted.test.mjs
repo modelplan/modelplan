@@ -285,6 +285,17 @@ test("post-merge workflow: valid shape, follows exactly the workflows that hold 
     assert.deepEqual(workflowProblems(wfText(`.github/workflows/${f}`), `.github/workflows/${f}`), [], f);
 });
 
+test("repo checks preserves the train-off notices leg", () => {
+  const path = ".github/workflows/repo-checks.yml";
+  const name = /^name: (.+)$/m.exec(wfText(path))[1];
+  assert.ok(wfText(".github/workflows/post-merge-hosted.yml").includes(`      - ${name}\n`));
+  const run = P.pickRun([{ id: 1, path, name, head_sha: H, event: "push", head_branch: "main",
+    status: "completed", conclusion: "failure" }]);
+  const rows = P.reconcile([], run, [linux("checks"), job("notices-macos", "failure")]);
+  assert.deepEqual(rows.map((row) => [row.path, row.job]), [[path, "notices-macos"]]);
+  assert.deepEqual(P.reconcile(rows, { ...run, id: 2 }, [job("notices-macos")]), []);
+});
+
 test("post-merge report: picks main's newest real run, lists red hosted legs with their first failing test", () => {
   const mk = (id, conclusion, over = {}) => ({ id, conclusion, status: "completed", event: "push", head_branch: "main", ...over });
   assert.equal(P.pickRun([mk(1, "failure"), mk(3, "cancelled"), mk(2, "success"), mk(4, "failure", { event: "pull_request" })]).id, 2);

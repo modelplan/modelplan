@@ -4,8 +4,8 @@ package surfaces
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
-
 	"slices"
 	"strings"
 	"testing"
@@ -21,10 +21,24 @@ const widgetTableFile = "../../../desktop/tests/shared/states/widget.json"
 // widgetSceneGap is the name of the gap of a row that no scene shows yet.
 const widgetSceneGap = "a scene"
 
+// A scene reference may be a single name, a list of names, or null.
+type sceneNames []string
+
+func (names *sceneNames) UnmarshalJSON(raw []byte) error {
+	var name string
+	if err := json.Unmarshal(raw, &name); err == nil {
+		*names = nil
+		if name != "" {
+			*names = sceneNames{name}
+		}
+		return nil
+	}
+	return json.Unmarshal(raw, (*[]string)(names))
+}
+
 type widgetTableRow struct {
 	ID, ZH, EN string
-	// Scenes is the field "scene": one name, several, or null.
-	Scenes []string
+	Scenes     sceneNames `json:"scene"`
 }
 
 func readWidgetTable(t *testing.T) []widgetTableRow {
@@ -33,41 +47,14 @@ func readWidgetTable(t *testing.T) []widgetTableRow {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var table []struct {
-		ID, ZH, EN string
-		Scene      any
-	}
+	var table []widgetTableRow
 	if err := json.Unmarshal(raw, &table); err != nil {
 		t.Fatal(err)
 	}
-	out := []widgetTableRow{}
-	for _, row := range table {
-		next := widgetTableRow{ID: row.ID, ZH: row.ZH, EN: row.EN}
-		switch scene := row.Scene.(type) {
-		case nil:
-		case string:
-			next.Scenes = []string{scene}
-		case []any:
-			for _, name := range scene {
-				value, ok := name.(string)
-				if !ok {
-					t.Fatalf("%s: expected a scene name", row.ID)
-				}
-				next.Scenes = append(next.Scenes, value)
-			}
-		default:
-			t.Fatalf("%s: the scene %v is no name", row.ID, scene)
-		}
-		out = append(out, next)
-	}
-	return out
+	return table
 }
 
-// widgetFact is one thing a row needs from its scene.
-type widgetFact struct {
-	name  string
-	holds func(scene) bool
-}
+type widgetFact = sceneFact
 
 // widgetFacts lists what each checked row needs. The strip's words are read from the table.
 func widgetFacts(t *testing.T) map[string][]widgetFact {
@@ -306,16 +293,7 @@ func widgetFacts(t *testing.T) map[string][]widgetFact {
 		"strip-refill":         {refill},
 		"strip-run-out":        {sentence("the run-out words", "strip-run-out")},
 		"strip-used-up":        {sentence("the used up words", "strip-used-up")},
-		"strip-failed": {
-			sentence("the unreadable word", "strip-failed"),
-			fact("only the subscriptions the user must act on", func(s scene) bool {
-				return !slices.ContainsFunc(s.Projection.Rows, func(r rows.Row) bool {
-					return strings.Contains(s.Surfaces.Widget.Sentence.EN, r.Name.EN) && !slices.ContainsFunc(r.Accounts, func(a rows.Account) bool {
-						return a.LastFailure != nil && a.LastFailure.Code == rows.CodeLoginExpired
-					})
-				})
-			}),
-		},
+		"strip-failed":         stripFailedFacts(said("strip-failed")),
 		"strip-old": {fact("no mark named", func(s scene) bool {
 			return len(s.Surfaces.Widget.Rows) > 0 && s.Surfaces.Widget.Sentence == (rows.Text{})
 		})},
@@ -324,6 +302,31 @@ func widgetFacts(t *testing.T) map[string][]widgetFact {
 			w := s.Surfaces.Widget
 			return len(w.Rows) == 2 && w.Rows[0].Mark == wire.SurfaceMarkInverted && w.Rows[1].Tile == wire.SurfaceTileUsedUp && strings.HasPrefix(w.Sentence.EN, w.Rows[0].Name.EN+" runs out early; "+w.Rows[1].Name.EN+" used up")
 		})},
+	}
+}
+
+// The live table and the regression fixture supply their own wording to the same checks.
+func stripFailedFacts(word rows.Text) []widgetFact {
+	mustAct := func(a rows.Account) bool {
+		return a.LastFailure != nil && rows.Describe(a.LastFailure.Code).Class == rows.ClassUserMustAct
+	}
+	return []widgetFact{
+		{"a failure the user must act on", func(s scene) bool {
+			return slices.ContainsFunc(s.Projection.Rows, func(r rows.Row) bool {
+				return slices.ContainsFunc(r.Accounts, mustAct)
+			})
+		}},
+		{"the unreadable word", func(s scene) bool {
+			got := s.Surfaces.Widget.Sentence
+			return strings.Contains(got.ZH, word.ZH) && strings.Contains(got.EN, word.EN)
+		}},
+		{"only the subscriptions the user must act on", func(s scene) bool {
+			got := s.Surfaces.Widget.Sentence
+			return !slices.ContainsFunc(s.Projection.Rows, func(r rows.Row) bool {
+				named := strings.Contains(got.EN, r.Name.EN) || strings.Contains(got.ZH, r.Name.ZH)
+				return named && !slices.ContainsFunc(r.Accounts, mustAct)
+			})
+		}},
 	}
 }
 
@@ -348,60 +351,21 @@ func widgetProblems(table []widgetTableRow, gaps map[string]map[string]int, scen
 			add("%s: row named twice", row.ID)
 		}
 		seen[row.ID] = true
-		named := map[string]bool{widgetSceneGap: true}
-		record := func(name string, there bool, lack string) {
-			named[name] = true
-			switch issue, recorded := gaps[row.ID][name]; {
-			case !there && !recorded:
-				add("%s: %s", row.ID, lack)
-			case there && recorded:
-				add("%s: has %s: remove the gap", row.ID, name)
-			case recorded && issue <= 0:
-				add("%s: the gap %s names no issue", row.ID, name)
-			}
+		rowGaps := gaps[row.ID]
+		issue, recorded := rowGaps[widgetSceneGap]
+		switch {
+		case !recorded && len(row.Scenes) == 0:
+			add("%s: names no scene", row.ID)
+		case recorded && len(row.Scenes) > 0:
+			add("%s: has a scene: remove the gap", row.ID)
+		case recorded && issue <= 0:
+			add("%s: the gap %s names no issue", row.ID, widgetSceneGap)
 		}
-		record(widgetSceneGap, len(row.Scenes) > 0, "names no scene")
-		shown := []scene{}
-		for _, name := range row.Scenes {
-			if slices.ContainsFunc(shown, func(s scene) bool { return s.Name == name }) {
-				add("%s: scene %q named twice", row.ID, name)
-			}
-			if s, known := scenes[name]; known {
-				shown = append(shown, s)
-			} else {
-				add("%s: no scene %q", row.ID, name)
-			}
+		if recorded {
+			rowGaps = maps.Clone(rowGaps)
+			delete(rowGaps, widgetSceneGap)
 		}
-		for _, s := range shown {
-			if len(shown) > 1 && !slices.ContainsFunc(facts[row.ID], func(f widgetFact) bool { return f.holds(s) }) {
-				add("%s: scene %s supplies no fact", row.ID, s.Name)
-			}
-		}
-		if len(shown) > 1 && row.ID != "a11y-cell-states" {
-			add("%s: expected a single scene", row.ID)
-		}
-		if len(facts[row.ID]) == 0 {
-			add("%s: nobody has said what this row needs", row.ID)
-		}
-		met := len(shown) > 0 && len(facts[row.ID]) > 0
-		for _, f := range facts[row.ID] {
-			if len(shown) == 0 {
-				named[f.name] = true
-				continue
-			}
-			there := slices.ContainsFunc(shown, f.holds)
-			met = met && there
-
-			record(f.name, there, fmt.Sprintf("scene %s lacks %s", strings.Join(row.Scenes, ", "), f.name))
-		}
-		if marks.differs[row.ID] && met {
-			add("%s: the scene holds the row: delete the mark ([differs: engine] in its code_differs)", row.ID)
-		}
-		for name := range gaps[row.ID] {
-			if !named[name] {
-				add("%s: the gap %q is no fact of this row", row.ID, name)
-			}
-		}
+		out = append(out, sceneProblems(row.ID, row.Scenes, scenes, facts[row.ID], rowGaps, marks.differs[row.ID])...)
 	}
 	slices.Sort(out)
 	return out
@@ -410,6 +374,56 @@ func widgetProblems(table []widgetTableRow, gaps map[string]map[string]int, scen
 func TestEveryWidgetTableRowNamesASceneThatHoldsIt(t *testing.T) {
 	for _, problem := range widgetProblems(readWidgetTable(t), nil, goldenScenes(t), widgetFacts(t), readTableMarks(t, "widget")) {
 		t.Error(problem)
+	}
+}
+
+func TestStripFailedChecksEachScene(t *testing.T) {
+	facts := map[string][]widgetFact{"strip-failed": stripFailedFacts(text("读不到", "unreadable"))}
+	failed := func(name rows.Name, code rows.Code) rows.Row {
+		return rows.Row{Name: name, Accounts: []rows.Account{{LastFailure: &rows.Failure{Code: code}}}}
+	}
+	kept := scene{Name: "kept_used"}
+	kept.Projection.Rows = []rows.Row{failed(rows.Name{ZH: "订阅甲", EN: "First"}, rows.CodeLoginExpired)}
+	kept.Surfaces.Widget.Sentence = text("订阅甲 读不到", "First unreadable")
+	unreadable := kept
+	unreadable.Name = "unreadable"
+	unreadable.Projection.Rows = append(kept.Projection.Rows, failed(rows.Name{ZH: "订阅乙", EN: "Second"}, rows.CodeNetwork))
+	scenes := map[string]scene{"unreadable": unreadable, "kept_used": kept}
+	row := widgetTableRow{ID: "strip-failed", Scenes: []string{"unreadable", "kept_used"}}
+	check := func() []string {
+		return widgetProblems([]widgetTableRow{row}, nil, scenes, facts, tableMarks{})
+	}
+	if got := check(); len(got) != 0 {
+		t.Fatalf("adding kept_used: %v", got)
+	}
+	row.Scenes = []string{"kept_used"}
+	if got := check(); len(got) != 0 {
+		t.Fatalf("replacing unreadable: %v", got)
+	}
+
+	// A sentence alone cannot prove that a subscription requires action.
+	withoutFailure := scenes["kept_used"]
+	withoutFailure.Name = "without_failure"
+	withoutFailure.Projection.Rows = nil
+	scenes["without_failure"] = withoutFailure
+	row.Scenes = []string{"unreadable", "without_failure"}
+	if got := check(); !slices.Contains(got, "strip-failed: scene without_failure lacks a failure the user must act on") {
+		t.Errorf("missing input condition: %q", got)
+	}
+
+	// Each language can wrongly announce the network failure independently.
+	row.Scenes = []string{"unreadable", "kept_used"}
+	want := "strip-failed: scene unreadable lacks only the subscriptions the user must act on"
+	for language, sentence := range map[string]rows.Text{
+		"English only": text("订阅甲 读不到", "First unreadable, Second unreadable"),
+		"Chinese only": text("订阅甲 读不到；订阅乙 读不到", "First unreadable"),
+	} {
+		broken := unreadable
+		broken.Surfaces.Widget.Sentence = sentence
+		scenes["unreadable"] = broken
+		if got := check(); !slices.Contains(got, want) {
+			t.Errorf("%s: network failure announced: %q, want %q", language, got, want)
+		}
 	}
 }
 
@@ -454,7 +468,7 @@ func TestTheWidgetSceneCheckRefuses(t *testing.T) {
 		"a gap for what is there": {func(table []widgetTableRow, gaps map[string]map[string]int) []widgetTableRow {
 			gaps["strip-old"] = map[string]int{"no mark named": 3051}
 			return table
-		}, "strip-old: has no mark named: remove the gap"},
+		}, "strip-old: scene old has no mark named: remove the gap"},
 		"a scene gap for a row with a scene": {func(table []widgetTableRow, gaps map[string]map[string]int) []widgetTableRow {
 			gaps["strip-old"] = map[string]int{widgetSceneGap: 3051}
 			return table
