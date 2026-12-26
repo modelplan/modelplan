@@ -1992,8 +1992,11 @@ func zcodeGenerationRetryDue(p Paths, now time.Time) bool {
 // one-minute floor). The desktop planner (PlanScopeRefresh) and the CLI due check (NativeDue) use it,
 // so the read the dispatcher admits at once is also planned at once (macrevb-1413-1).
 func zcodeGenerationRetryAt(p Paths) (time.Time, bool) {
-	g, ok := p.ReaderAccessGrant(zaiVendor)
-	if !ok || p.Cache == "" || g.ConfigSource == nil || (g.ConfigSource.Tool != zcodeFileTool && g.ConfigSource.Tool != zcodeLoginTool) || g.Generation == "" {
+	if p.ReaderAccess == nil || p.Cache == "" {
+		return time.Time{}, false
+	}
+	g, ok := p.ReaderAccess.Grants["zai"]
+	if !ok || g.ConfigSource == nil || (g.ConfigSource.Tool != "zcode" && g.ConfigSource.Tool != zcodeLoginTool) || g.Generation == "" {
 		return time.Time{}, false
 	}
 	s := loadZaiConfigState(p.Cache)
