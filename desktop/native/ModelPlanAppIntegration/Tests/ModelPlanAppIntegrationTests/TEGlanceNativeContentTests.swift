@@ -36,7 +36,7 @@ import XCTest
         return try XCTUnwrap(JSONDecoder().decode(Fixture.self, from: data).scenes.first { $0.name == name }, name).surfaces.glance
     }
 
-    private func content() -> TEGlanceNativeContent {
+    private func content(chinese: Bool = false) -> TEGlanceNativeContent {
         let content = TEGlanceNativeContent(environment: .init(
             surface: { [unowned self] in surface },
             want: { [unowned self] in wanted.append($0 != nil) },
@@ -44,7 +44,7 @@ import XCTest
                 TEGlanceAlerts(rows: unread.map { .init(id: $0, memberID: $0, name: $0, message: "", time: "") }, ids: unread, update: nil, chinese: chinese)
             },
             acknowledge: { [unowned self] ids, _ in acknowledged.append(ids) },
-            chinese: { false }, dark: { false }, zaiMarkEnabled: true, now: { Date(timeIntervalSince1970: 1_797_000_000) },
+            chinese: { chinese }, dark: { false }, zaiMarkEnabled: true, now: { Date(timeIntervalSince1970: 1_797_000_000) },
             addSubscription: { [unowned self] in settings += 1 },
             reviewConsent: { [unowned self] in reviewed.append($0) }))
         content.enabled = true
@@ -180,7 +180,7 @@ import XCTest
         XCTAssertTrue(panel.allowsToolTipsWhenApplicationIsInactive)
         XCTAssertNil(surface.subject)
         let summary = try XCTUnwrap(face.face?.summary)
-        XCTAssertTrue(summary.contains(surface.sentence.en))
+        XCTAssertEqual(summary, "Nothing can be read now")
         let rowTips = surface.rows.compactMap(\.tooltip?.en)
         XCTAssertEqual(face.tips.values.sorted(), (rowTips + [summary]).sorted())
         let summaryTag = try XCTUnwrap(face.tips.first { $0.value == summary }?.key)
@@ -198,6 +198,46 @@ import XCTest
         XCTAssertEqual(words, "Can't reach the service · last ok 09:20")
         content.didHide()
         XCTAssertTrue(face.tips.isEmpty)
+    }
+
+    /// The tooltip is the sentence and its grey note. The line under the strip is on screen, so only VoiceOver has it.
+    func testAnUnnamedConclusionSaysItsSentenceAndBasisUnderThePointer() throws {
+        let cases: [(String, Bool, String?, String)] = [
+            ("all_kept", false, "Nothing can be read now", "Nothing can be read now"),
+            ("all_kept", true, "现在都读不到", "现在都读不到"),
+            ("peak_one", false, "Lasts to the reset (at current pace)",
+             "Lasts to the reset (at current pace) Hatching = peak, weekdays 10–18"),
+            ("peak_one", true, "够用到下次重置（按当前速度）", "够用到下次重置 （按当前速度） 斜线 = 高峰 工作日 10–18"),
+            ("empty", false, nil, ""),
+            ("empty", true, nil, ""),
+        ]
+        for (name, chinese, words, spoken) in cases {
+            surface = try Self.scene(name)
+            XCTAssertNil(surface.subject, name)
+            let content = content(chinese: chinese)
+            content.willShow(offersDeck: false) {}
+            let face = try XCTUnwrap(content.view as? TEGlanceFaceView)
+            let shown = try XCTUnwrap(face.face, name)
+            XCTAssertEqual(shown.summary, spoken, name)
+            let rowTips = shown.elements.compactMap(\.tooltip)
+            XCTAssertEqual(face.tips.values.sorted(), (rowTips + [words].compactMap { $0 }).sorted(), name)
+            content.didHide()
+        }
+    }
+
+    /// With nothing unread the alerts add no element, so only the summary says that the tooltips are others now.
+    func testAlertsWithNothingUnreadTakeTheTooltipOfTheConclusionAway() throws {
+        surface = try Self.scene("all_kept")
+        let content = content()
+        let (_, panel) = try open(content)
+        let face = try XCTUnwrap(content.view as? TEGlanceFaceView)
+        let words = "Nothing can be read now", rowTips = surface.rows.compactMap(\.tooltip?.en)
+        XCTAssertEqual(face.tips.values.sorted(), (rowTips + [words]).sorted())
+        try click(alertsKey, panel)
+        XCTAssertTrue(content.takesEscape)
+        XCTAssertEqual(face.tips.values.sorted(), rowTips.sorted())
+        try click(alertsKey, panel)
+        XCTAssertEqual(face.tips.values.sorted(), (rowTips + [words]).sorted())
     }
 
     func testAlertsOpenCloseAndMarkAsReadWhatWasUnreadThen() throws {

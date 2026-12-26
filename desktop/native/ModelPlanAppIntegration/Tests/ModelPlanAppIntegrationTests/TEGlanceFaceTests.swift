@@ -200,6 +200,47 @@ import XCTest
                 }
             }
         }
+        for (state, surface) in states where ["all-kept", "peak-one", "empty"].contains(state) {
+            for dark in [false, true] {
+                for chinese in [false, true] {
+                    try tooltipPicture(surface, now: now, chinese: chinese, dark: dark, state: state, into: folder)
+                }
+            }
+        }
+    }
+
+    /// The face with the tooltip of its conclusion written beside it. A drawn face has no system tooltip window, so the
+    /// picture holds the string the app registers over the dashed area, and says that the test wrote it there.
+    private static func tooltipPicture(_ surface: WireSurface, now: Date, chinese: Bool, dark: Bool, state: String,
+                                       into folder: URL) throws {
+        let face = TEGlanceFace(surface: surface, now: now, chinese: chinese, dark: dark, zaiMarkEnabled: true,
+                                panelWord: Self.panelWord(chinese))
+        let drawn = try picture(surface, now: now, chinese: chinese, dark: dark, file: "glance-face-\(state)")
+        let size = CGSize(width: TEGlanceFace.size.width * 2, height: TEGlanceFace.size.height)
+        let context = try XCTUnwrap(CGContext(data: nil, width: Int(size.width) * 2, height: Int(size.height) * 2, bitsPerComponent: 8,
+            bytesPerRow: 0, space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.translateBy(x: 0, y: size.height * 2)
+        context.scaleBy(x: 2, y: -2)
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        NSColor(white: 0.9, alpha: 1).setFill()
+        CGRect(origin: .zero, size: size).fill()
+        drawn.bitmap.draw(in: CGRect(origin: .zero, size: TEGlanceFace.size), from: .zero, operation: .sourceOver, fraction: 1,
+                          respectFlipped: true, hints: nil)
+        let area = NSBezierPath(rect: TEGlanceFace.summaryFrame)
+        area.setLineDash([3, 2], count: 2, phase: 0)
+        NSColor.systemPink.setStroke()
+        area.stroke()
+        func write(_ text: String, y: CGFloat, size: CGFloat) {
+            (text as NSString).draw(in: CGRect(x: TEGlanceFace.size.width + 16, y: y, width: TEGlanceFace.size.width - 32, height: 60),
+                                    withAttributes: [.font: NSFont.systemFont(ofSize: size), .foregroundColor: NSColor.black])
+        }
+        write("Written by the test, not the system tooltip window. Tooltip over the dashed area:", y: 200, size: 11)
+        write(face.conclusionTip ?? "(none: no tooltip is registered there)", y: 250, size: 13)
+        let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
+        let file = folder.appendingPathComponent("glance-face-\(state)-tooltip-\(dark ? "black" : "silver")-\(chinese ? "zh" : "en").png")
+        try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: file)
     }
 
     /// Every word the display object holds for the Glance, in one language.

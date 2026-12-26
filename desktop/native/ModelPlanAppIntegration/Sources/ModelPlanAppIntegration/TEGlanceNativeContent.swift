@@ -197,13 +197,8 @@ import ModelPlanWire
         for element in next?.elements ?? [] {
             if let tooltip = element.tooltip, !tooltip.isEmpty { tips[addToolTip(element.frame, owner: self, userData: nil)] = tooltip }
         }
-        // A summary without a subject has no control. Its static VoiceOver text already uses this frame.
-        if let next, next.alerts == nil, next.surface.subject == nil {
-            let summary = next.summary
-            if !summary.isEmpty {
-                tips[addToolTip(TEGlanceFace.summaryFrame, owner: self, userData: nil)] = summary
-            }
-        }
+        // A conclusion without a subject has no control, so no element carries its tooltip.
+        if let words = next?.conclusionTip { tips[addToolTip(TEGlanceFace.summaryFrame, owner: self, userData: nil)] = words }
         NSAccessibility.post(element: self, notification: .layoutChanged)
     }
 
