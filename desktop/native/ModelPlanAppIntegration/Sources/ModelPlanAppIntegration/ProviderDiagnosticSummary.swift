@@ -23,7 +23,8 @@ struct ProviderReadHistory: Sendable {
     func hasRead(_ rowID: String) -> Bool { read.contains(rowID) }
 }
 enum ProviderDiagnosticSummary {
-    static func lines(_ facts: [ProviderDiagnosticFact], english: Bool) -> [String] {
+    /// `answers`: per tool, why the last press of Refresh or "Read again" started no read. It is newer than the condition.
+    static func lines(_ facts: [ProviderDiagnosticFact], answers: [String: String] = [:], english: Bool) -> [String] {
         var best: [String: ProviderDiagnosticFact] = [:]
         var order: [String] = []
         for fact in facts where !fact.providerID.isEmpty && !fact.name.isEmpty && fact.condition.rawValue >= ProviderDiagnosticCondition.stale.rawValue {
@@ -33,6 +34,7 @@ enum ProviderDiagnosticSummary {
         return order.compactMap { id in
             guard let fact = best[id] else { return nil }
             let text: String
+            if fact.condition != .permission, let answer = answers[id] { return fact.name + (english ? ": " : "：") + answer }
             switch fact.condition {
             case .stale: text = english ? "Reading stale · Details…" : "读数已过期 · 查看…"
             case .refreshUnavailable: text = english ? "Refresh unavailable · Details…" : "刷新暂不可用 · 查看…"

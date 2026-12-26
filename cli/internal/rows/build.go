@@ -505,8 +505,8 @@ func applyOutcome(row *Row, in Input, c *candidate, outcome Outcome) {
 	}
 }
 
-// ZCodeKeychainText (D380) and ZCodeUnreadableText (owner 11-22) are ZCode's own next steps. The
-// Swift copies in Settings, first run and the Dock card use the same words; a test pins them.
+// ZCodeKeychainText (D380) and ZCodeUnreadableText (owner 11-22) are ZCode's own next steps. The app
+// draws these words from the row; only its first-run page repeats the unreadable line, and a test pins that copy.
 var (
 	ZCodeKeychainText = Text{EN: "ZCode may keep its sign-in key in the Keychain. Allow ModelPlan to read it in Settings; when macOS asks, choose Always Allow.",
 		ZH: "ZCode 的登录密钥可能保存在钥匙串中。请在设置中允许 ModelPlan 读取；macOS 询问时请选择“始终允许”。"}

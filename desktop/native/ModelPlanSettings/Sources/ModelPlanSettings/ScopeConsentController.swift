@@ -120,7 +120,11 @@ public struct FirstRunReading: Sendable, Equatable {
     /// #2991: the engine's local usage state per tool; no entry for a tool whose figures come from the history ledgers.
     private var rowLocalUsage: [String: String] = [:]
     /// #3344: per tool, why the last press of "Retry" started no read.
-    private var retryNotices: [String: RetryNotice] = [:]
+    private var retryNotices: [String: RetryNotice] = [:] {
+        didSet { if retryNotices != oldValue { onRetryNoticesChanged?() } }
+    }
+    /// #3313: the widget card and the menu show the same answers; the app redraws them when one comes or goes.
+    public var onRetryNoticesChanged: (@MainActor () -> Void)?
     private var observers: [UUID: @MainActor () -> Void] = [:]
     /// Owner 11-12 (first run v1): the scan the page shows while the reader starts and reads. The clock is
     /// injectable so tests move time without waiting.
