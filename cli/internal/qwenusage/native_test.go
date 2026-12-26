@@ -638,9 +638,14 @@ func TestQwenNativeMidReplayRotationAtTheSessionCap(t *testing.T) {
 	}
 	put(t, path, []byte(qwenPadding()))
 	full := map[string]int64{"qwen-model": 20000}
-	wantQwen(t, "rotated", qwenPass(root, cache, a, 3), "partial", full)
-	// The recovered session did not fit, so the finished replay cannot say ok.
-	wantQwen(t, "finished", qwenPass(root, cache, a, 4), "partial", full)
+	wantQwen(t, "first rotation", qwenPass(root, cache, a, 3), "partial", full)
+	// The padding staged no sessions. A second rotation cannot recover the session that did not fit.
+	if err := os.Rename(path, path+".second"); err != nil {
+		t.Fatal(err)
+	}
+	put(t, path, []byte(qwenSummary("session-00000", "qwen-model", 1, now)))
+	wantQwen(t, "second rotation", qwenPass(root, cache, a, 4), "partial", full)
+	wantQwen(t, "unchanged", qwenPass(root, cache, a, 5), "partial", full)
 }
 
 // Every session has its own total, so the sum shows which ones a full history kept.
