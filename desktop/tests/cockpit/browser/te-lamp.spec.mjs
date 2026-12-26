@@ -2,8 +2,8 @@
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 
-for (const theme of ['day', 'night']) {
-  test(`D24: the Deck subscription activity uses the shared phase and respects Reduce Motion (${theme})`, async ({ page }) => {
+for (const [form, theme] of [['deck', 'day'], ['deck', 'night']]) {
+  test(`D24: the ${form} subscription activity uses the shared phase and respects Reduce Motion (${theme})`, async ({ page }) => {
     await page.setViewportSize({ width: 580, height: 528 });
     await page.clock.setFixedTime(new Date('2026-11-04T12:00:00Z'));
     await page.emulateMedia({ reducedMotion: 'no-preference' });

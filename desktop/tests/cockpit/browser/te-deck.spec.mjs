@@ -843,35 +843,37 @@ test('Signed Deck redesign: row ticks mirror the numbered key and arrow focus st
   await expect(page.getByRole('table')).toHaveAccessibleName('Quota · Claude Code');
 });
 
-test('D772: the Deck suppresses browser chrome while preserving text input and keyboard focus', async ({ page }) => {
-  const { receive } = await open(page);
-  expect(await receive('display', { data: readings() })).toBe(true);
-  const instrument = page.locator('[data-role=te-deck]');
-  const title = instrument.locator('.te-screen-title');
-  const key = instrument.locator('[data-role=te-subscription]').first();
-  await expect(title).toHaveCSS('-webkit-user-select', 'none');
-  const caption = await title.locator('b').boundingBox();
-  await page.mouse.move(caption.x + 4, caption.y + 4);
-  await page.mouse.down();
-  await page.mouse.move(caption.x + caption.width - 4, caption.y + 4, { steps: 4 });
-  await page.mouse.up();
-  expect(await page.evaluate(() => getSelection().toString())).toBe('');
-  await expect(instrument.locator('.te-top')).toHaveCSS('overscroll-behavior', 'none');
-  await expect(page.locator('html')).toHaveCSS('overscroll-behavior', 'none');
-  await expect(key).toHaveCSS('cursor', 'default');
-  await key.focus();
-  await expect(key).toBeFocused();
-  await expect(key).toHaveCSS('outline-style', 'none');
-  expect(await title.evaluate(node => ['contextmenu', 'dragstart'].map(type =>
-    node.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }))))).toEqual([false, false]);
-  expect(await instrument.evaluate(root => {
-    const field = root.appendChild(document.createElement('input'));
-    field.value = 'Typed text';
-    field.focus();
-    field.select();
-    return [getComputedStyle(field).getPropertyValue('-webkit-user-select'), field.selectionEnd];
-  })).toEqual(['text', 10]);
-});
+for (const form of ['deck']) {
+  test(`D772: ${form} suppresses browser chrome while preserving text input and keyboard focus`, async ({ page }) => {
+    const { receive } = await open(page);
+    expect(await receive('display', { data: readings() })).toBe(true);
+    const instrument = page.locator('[data-role=te-deck]');
+    const title = instrument.locator('.te-screen-title');
+    const key = instrument.locator('[data-role=te-subscription]').first();
+    await expect(title).toHaveCSS('-webkit-user-select', 'none');
+    const caption = await title.locator('b').boundingBox();
+    await page.mouse.move(caption.x + 4, caption.y + 4);
+    await page.mouse.down();
+    await page.mouse.move(caption.x + caption.width - 4, caption.y + 4, { steps: 4 });
+    await page.mouse.up();
+    expect(await page.evaluate(() => getSelection().toString())).toBe('');
+    await expect(instrument.locator('.te-top')).toHaveCSS('overscroll-behavior', 'none');
+    await expect(page.locator('html')).toHaveCSS('overscroll-behavior', 'none');
+    await expect(key).toHaveCSS('cursor', 'default');
+    await key.focus();
+    await expect(key).toBeFocused();
+    await expect(key).toHaveCSS('outline-style', 'none');
+    expect(await title.evaluate(node => ['contextmenu', 'dragstart'].map(type =>
+      node.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }))))).toEqual([false, false]);
+    expect(await instrument.evaluate(root => {
+      const field = root.appendChild(document.createElement('input'));
+      field.value = 'Typed text';
+      field.focus();
+      field.select();
+      return [getComputedStyle(field).getPropertyValue('-webkit-user-select'), field.selectionEnd];
+    })).toEqual(['text', 10]);
+  });
+}
 
 for (const theme of ['day', 'night']) {
   test(`D772: ${theme} uses the D24 shell layers and a single moving range indicator`, async ({ page }) => {
@@ -2150,7 +2152,7 @@ for (const [theme, finish, ink] of [
   });
 }
 
-test('D771 b14-owner-39: the Deck shows the widget’s seen subscriptions and leave pending tools to Subscriptions', async ({ page }) => {
+test('D771 b14-owner-39: the Deck shows the widget’s seen subscriptions and leaves pending tools to Subscriptions', async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 580, height: 528 });
   await page.clock.setFixedTime(now);
