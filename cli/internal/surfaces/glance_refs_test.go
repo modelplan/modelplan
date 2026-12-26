@@ -24,12 +24,14 @@ const glanceRefsFile = "../../../desktop/tests/shared/glance-scenes.json"
 // that brings it.
 type glanceRef struct {
 	ID    string         `json:"id"`
-	Scene string         `json:"scene"`
+	Scene sceneNames     `json:"scene"`
 	Gaps  map[string]int `json:"gaps,omitempty"`
 }
 
-// glanceFact is one thing a row needs from the display object of its scene.
-type glanceFact struct {
+type glanceFact = sceneFact
+
+// A sceneFact is one condition or visible fact the row requires in each scene.
+type sceneFact struct {
 	name  string
 	holds func(scene) bool
 }
@@ -520,44 +522,52 @@ func glanceProblems(table []string, refs []glanceRef, scenes map[string]scene, f
 		if marks.sceneless[id] && (i < 0 || len(facts[id]) == 0) {
 			continue
 		}
-		if i < 0 {
+		if i < 0 || len(refs[i].Scene) == 0 {
 			add("%s: names no scene", id)
 			continue
 		}
-		s, known := scenes[refs[i].Scene]
+		ref := refs[i]
+		out = append(out, sceneProblems(id, ref.Scene, scenes, facts[id], ref.Gaps, marks.differs[id])...)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// Each named scene must show the whole row. Gaps and engine marks apply to each scene separately.
+func sceneProblems(id string, names sceneNames, scenes map[string]scene, facts []sceneFact, gaps map[string]int, differs bool) []string {
+	var out []string
+	add := func(format string, a ...any) { out = append(out, fmt.Sprintf(format, a...)) }
+	if len(facts) == 0 {
+		add("%s: nobody has said what this row needs", id)
+	}
+	for name := range gaps {
+		if !slices.ContainsFunc(facts, func(f sceneFact) bool { return f.name == name }) {
+			add("%s: the gap %q is no fact of this row", id, name)
+		}
+	}
+	for _, name := range names {
+		s, known := scenes[name]
 		if !known {
-			add("%s: no scene %q", id, refs[i].Scene)
+			add("%s: no scene %q", id, name)
 			continue
 		}
-		if len(facts[id]) == 0 {
-			add("%s: nobody has said what this row needs", id)
-		}
-		named := map[string]bool{}
-		met := len(facts[id]) > 0
-		for _, f := range facts[id] {
-			named[f.name] = true
-			met = met && f.holds(s)
-			switch issue, recorded := refs[i].Gaps[f.name]; {
-			case !f.holds(s) && !recorded:
-				if !marks.differs[id] {
-					add("%s: scene %s lacks %s", id, s.Name, f.name)
-				}
-			case recorded && f.holds(s):
-				add("%s: scene %s has %s: remove the gap", id, s.Name, f.name)
+		met := len(facts) > 0
+		for _, f := range facts {
+			there := f.holds(s)
+			met = met && there
+			switch issue, recorded := gaps[f.name]; {
+			case !there && !recorded && !differs:
+				add("%s: scene %s lacks %s", id, name, f.name)
+			case there && recorded:
+				add("%s: scene %s has %s: remove the gap", id, name, f.name)
 			case recorded && issue <= 0:
 				add("%s: the gap %s names no issue", id, f.name)
 			}
 		}
-		for name := range refs[i].Gaps {
-			if !named[name] {
-				add("%s: the gap %q is no fact of this row", id, name)
-			}
-		}
-		if marks.differs[id] && met {
-			add("%s: scene %s holds the row: delete the mark ([differs: engine] in its code_differs)", id, s.Name)
+		if differs && met {
+			add("%s: scene %s holds the row: delete the mark ([differs: engine] in its code_differs)", id, name)
 		}
 	}
-	slices.Sort(out)
 	return out
 }
 
@@ -585,11 +595,11 @@ func TestTheGlanceSceneCheckRefuses(t *testing.T) {
 		},
 			"new-state: names no scene"},
 		"a scene that does not exist": {func(table []string, refs []glanceRef) ([]string, []glanceRef) {
-			at(refs, "current").Scene = "nowhere"
+			at(refs, "current").Scene = sceneNames{"nowhere"}
 			return table, refs
 		}, `current: no scene "nowhere"`},
 		"a scene without the fact": {func(table []string, refs []glanceRef) ([]string, []glanceRef) {
-			at(refs, "conclusion-run-out").Scene = "calm"
+			at(refs, "conclusion-run-out").Scene = sceneNames{"calm"}
 			return table, refs
 		}, `conclusion-run-out: scene calm lacks "!" on the cell`},
 		"a new gap": {func(table []string, refs []glanceRef) ([]string, []glanceRef) {
@@ -609,6 +619,45 @@ func TestTheGlanceSceneCheckRefuses(t *testing.T) {
 		if got := glanceProblems(changedTable, refs, scenes, facts, tableMarks{}); !slices.Contains(got, c.want) {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
+	}
+}
+
+func TestGlanceChecksEachScene(t *testing.T) {
+	var refs []glanceRef
+	if err := json.Unmarshal([]byte(`[{"id":"current","scene":["normal","calm"]}]`), &refs); err != nil {
+		t.Fatal(err)
+	}
+	scenes, facts := goldenScenes(t), glanceFacts(t)
+	check := func() []string {
+		return glanceProblems([]string{"current"}, refs, scenes, facts, tableMarks{})
+	}
+	if got := check(); len(got) != 0 {
+		t.Fatalf("two complete scenes: %v", got)
+	}
+	// Each scene still supplies a fact the other lacks.
+	normal, calm := scenes["normal"], scenes["calm"]
+	for _, row := range normal.Surfaces.Glance.Rows {
+		for _, cell := range []*wire.SurfaceCell{row.Short, row.Long} {
+			if cell != nil {
+				cell.Emphasis = wire.SurfaceEmphasisNone
+			}
+		}
+	}
+	for _, row := range calm.Surfaces.Glance.Rows {
+		for _, cell := range []*wire.SurfaceCell{row.Short, row.Long} {
+			if cell != nil {
+				cell.Bar = nil
+			}
+		}
+	}
+	scenes["normal"], scenes["calm"] = normal, calm
+	got := check()
+	want := []string{
+		"current: scene calm lacks a bar with its time needle and the time to the reset",
+		"current: scene normal lacks a white main number beside a grey one",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("split facts: %q, want %q", got, want)
 	}
 }
 
