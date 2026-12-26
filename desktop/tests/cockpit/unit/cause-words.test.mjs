@@ -33,3 +33,16 @@ test('every cause, every tool, both languages: the Deck says the sentence of the
   assert.ok(plain(unread(c,bare,0)).includes(cause.text[language]),where+', no account');
  }
 });
+
+test('a row that needs the Keychain says so, whatever its account\'s older read failed with',()=>{
+ const timeout=causes.find(cause=>cause.code==='timeout');
+ const account={lastFailure:{code:timeout.code,class:timeout.class,text:timeout.text,nextStep:timeout.nextStep},valueState:'retained'};
+ for(const [locale,language] of [['en','en'],['zh-CN','zh']]){
+  const reason={code:'keychain_unset',text:{en:'Keychain access needed',zh:'需要钥匙串访问权限'}};
+  const c={appearance:{locale},local:text=>text[language],text:key=>key,shortTime:()=>'09:20',since:()=>''};
+  const said=unread(c,{row:{id:'claude',state:'needs_keychain',reason,accounts:[account]},account,failed:true,stale:false,observed:NaN,windows:[],display:{state:'failed'}},0);
+  assert.ok(plain(said).includes(reason.text[language]),said);
+  assert.ok(!said.includes(timeout.text[language]),said);
+  assert.match(said,/data-act="subscriptions"/);
+ }
+});

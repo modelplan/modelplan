@@ -2225,6 +2225,9 @@ struct StatusNoticePresentation {
         let diagnostics = ProviderDiagnosticSummary.lines(diagnosticFacts, answers: answers, english: english)
         let answered = ProviderDiagnosticSummary.lines(diagnosticFacts.filter { $0.condition != .permission && answers[$0.providerID] != nil },
                                                        answers: answers, english: english).first
+        // #3496: with no failed tool to answer for, the line says when the next of all quota reads comes.
+        let everyTool = answered == nil ? scopeConsentEntry.controller.retryNotice(tool: ScopeConsentController.everyTool) : nil
+        var answerLine: DockMenuPresentationItem?
         // Master spec S2 / S17 (D474): the grey health line opens Settings › 订阅, where each subscription shows its fix.
         let openDiagnostics: (() -> Void)? = available ? { [weak self] in Task { await self?.settingsHost.present(paneID: "subscriptions", origin: .userInitiated) } } : nil
         // MENU-50: one problem line. Feedback and the paused state come first (paused with a retry is the retry); then
@@ -2234,10 +2237,19 @@ struct StatusNoticePresentation {
             menuItems.append(.init(title: (canRetry ? EngineRowsText.waitingForFresh : EngineRowsText.paused).value(language),
                                    target: canRetry ? self : nil, selector: canRetry ? #selector(refreshRows) : nil))
         } else if diagnostics.count == 1 {
-            menuItems.append(.init(title: diagnostics[0], action: openDiagnostics))
+            let line = DockMenuPresentationItem(title: [diagnostics[0], everyTool?.short.value(language)].compactMap { $0 }.joined(separator: " · "), action: openDiagnostics)
+            menuItems.append(line)
+            if answered != nil || everyTool != nil { answerLine = line }
         } else if diagnostics.count > 1 {
             let count = EngineRowsText.subscriptionProblems(diagnostics.count).value(language)
-            menuItems.append(.init(title: [count, answered].compactMap { $0 }.joined(separator: " · "), action: openDiagnostics))
+            let answer = answered ?? everyTool?.short.value(language)
+            let line = DockMenuPresentationItem(title: [count, answer].compactMap { $0 }.joined(separator: " · "), action: openDiagnostics)
+            menuItems.append(line)
+            if answer != nil { answerLine = line }
+        } else if let everyTool {
+            let line = DockMenuPresentationItem(title: everyTool.text.value(language))
+            menuItems.append(line)
+            answerLine = line
         } else if let offer = DetectedToolOffer.offers(content.menuRows, english: english).first {
             menuItems.append(.init(title: offer.title, accessibilityID: "status.detected." + offer.rowID,
                 action: available ? { [weak self] in Task { await self?.settingsHost.present(paneID: "subscriptions", origin: .userInitiated) } } : nil))
@@ -2314,6 +2326,8 @@ struct StatusNoticePresentation {
                 help: available && cockpitEntryEnabled ? { [weak self] in self?.showTEHelp() } : nil,
                 feedback: { [weak self] in self?.openFeedback() },
                 update: teUpdateMenuItem(language: language))
+            // This menu has no problem line of its own; a press of Refresh is still answered.
+            if let answerLine { menuItems.insert(answerLine, at: 0) }
         }
         LivePrivateMenus.scrubItems(menu)
         component.replace(with: menuItems)
@@ -2745,17 +2759,21 @@ struct StatusNoticePresentation {
     }
     /// One request for every source; each of these tools then shows its own answer.
     private func askAgain(_ tools: [String]) {
+        let answer = awaitAnswer(tools)
+        Task { [weak self] in await self?.composition.refresh(onResult: answer) }
+    }
+    /// Takes the last answers away and gives each of these tools the one of this press. `everyTool` stands for the whole menu.
+    private func awaitAnswer(_ tools: [String]) -> @MainActor (Result<EngineMenuRefreshResult, Error>) -> Void {
         let controller = scopeConsentEntry.controller
-        for tool in tools { controller.setRetryNotice(nil, tool: tool) }
-        Task { [weak self] in
-            await self?.composition.refresh(onResult: { result in
-                for tool in tools {
-                    switch result {
-                    case .success(let reply): controller.setRetryNotice(RetryNotice.reply(reply.scheduled, tool: tool), tool: tool)
-                    case .failure: controller.setRetryNotice(RetryNotice.unanswered, tool: tool)
-                    }
+        for tool in tools + [ScopeConsentController.everyTool] { controller.setRetryNotice(nil, tool: tool) }
+        return { result in
+            for tool in tools {
+                switch result {
+                case .success(let reply):
+                    controller.setRetryNotice(RetryNotice.reply(reply.scheduled, tool: tool == ScopeConsentController.everyTool ? nil : tool), tool: tool)
+                case .failure: controller.setRetryNotice(RetryNotice.unanswered, tool: tool)
                 }
-            })
+            }
         }
     }
     /// The answer as a widget card or the menu may show it. The engine does not read a hidden subscription, so its row
@@ -2774,8 +2792,10 @@ struct StatusNoticePresentation {
     }
     @objc func refreshRows() {
         if lifecyclePaused || lifecycleEngineStopped { lifecycleCoordinator?.retryPending(); return }
+        let tools = toolsWithoutAReading + [ScopeConsentController.everyTool]
         #if MODELPLAN_U6_DRIVE
         if let driveGuard {
+            let answer = awaitAnswer(tools)
             Task {
                 // The product handler owns the one RPC; the test hook only observes its result.
                 var observer: U6DriveGuard.RefreshObservation?
@@ -2784,12 +2804,12 @@ struct StatusNoticePresentation {
                     if observer == nil { try? await Task.sleep(for: .milliseconds(20)) }
                 }
                 guard let observer else { return }
-                await composition.refresh(prepared: observer.prepared, onResult: observer.result)
+                await composition.refresh(prepared: observer.prepared, onResult: { result in observer.result(result); answer(result) })
             }
             return
         }
         #endif
-        askAgain(toolsWithoutAReading)
+        askAgain(tools)
     }
     private func retireApplicationSurfaces() {
         helpRevealTask?.cancel(); helpRevealTask = nil

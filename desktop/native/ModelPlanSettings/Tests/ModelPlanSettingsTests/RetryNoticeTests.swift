@@ -46,6 +46,18 @@ import XCTest
         XCTAssertNotNil(try reply([]), "a reply without this tool is no read either")
     }
 
+    /// #3496: the menu's Refresh asks for every tool, so any started quota read is an answer and the earliest time counts.
+    func testTheAnswerForEveryToolNamesTheEarliestRead() throws {
+        let utc = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        func every(_ scheduled: [WireRefreshScheduled]) -> RetryNotice? { RetryNotice.reply(scheduled, tool: nil, timeZone: utc) }
+        let codex = try entry("codex.runtime_usage", .cooldown, at: "2026-12-25T14:20:00Z"), kiro = try entry("kiro.runtime_usage", .cooldown)
+        XCTAssertEqual(every([codex, kiro, try entry("codex.local_history")])?.short.english, "Retries at 14:06")
+        XCTAssertNil(every([codex, try entry("kiro.runtime_usage")]))
+        let hidden = try entry("cursor.runtime_usage", .withheld)
+        XCTAssertEqual(every([hidden, try entry("kiro.runtime_usage", .readOnly)])?.text.english, "Not read: reading is not allowed right now")
+        XCTAssertEqual(every([hidden])?.text.english, "Not read: this subscription is hidden")
+    }
+
     private func makeController() -> ScopeConsentController {
         ScopeConsentController(commands: EngineClientScopeConsentCommands(client: ScopeConsentTestClient(), ready: { true }, makeGrant: { intent in
             try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic", expectGeneration: 1, consentTextVersion: 17,

@@ -459,7 +459,8 @@ func planName(m member) rows.Text {
 // cause is why a subscription has no current reading, in the engine's words for its tool (rows/causes.go): the account's
 // own failure, else the row's reason.
 func cause(m member) rows.Text {
-	if last := m.account.LastFailure; last != nil && last.Text != nil {
+	// A row that needs the Keychain waits for the user whatever its account's last read said, like its class.
+	if last := m.account.LastFailure; m.row.State != rows.StateNeedsKeychain && last != nil && last.Text != nil {
 		return *last.Text
 	}
 	return m.row.Reason.Text

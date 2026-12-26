@@ -104,3 +104,16 @@ func TestEveryCauseHasOneClassAndOneSentenceEverywhere(t *testing.T) {
 		t.Errorf("%s is out of date (%v); run: go test ./internal/surfaces -run TestEveryCause -args -update-causes", causesPath, err)
 	}
 }
+
+// The Keychain is what the user must allow now; its account's older failure explains nothing any more.
+func TestARowThatNeedsTheKeychainSaysSoAfterAnOlderFailure(t *testing.T) {
+	kept := placeProjection("claude", placeInput{code: "timeout", consent: rows.ConsentAllowed, before: true, kept: hour})
+	row := kept.Rows[0]
+	if last := row.Accounts[0].LastFailure; last == nil || last.Text == nil {
+		t.Fatalf("no kept failure: %+v", last)
+	}
+	row.State, row.Reason = rows.StateNeedsKeychain, rows.Reason{Code: rows.CodeKeychainUnset, Text: rows.Describe(rows.CodeKeychainUnset).Text}
+	if got := cause(member{row: row, account: row.Accounts[0]}); got != row.Reason.Text || got.EN == "" {
+		t.Errorf("says %+v, want %+v", got, row.Reason.Text)
+	}
+}

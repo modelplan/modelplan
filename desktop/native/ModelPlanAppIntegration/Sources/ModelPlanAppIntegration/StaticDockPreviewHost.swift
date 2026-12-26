@@ -3379,7 +3379,9 @@ struct DockHelpInteraction: Equatable {
     /// The open card takes the latest words without waiting for a ring redraw.
     func refreshOpenCard() {
         guard !retired, !card.isHidden, let id = cardID, id != Self.emptyCardID else { return }
-        if let controller = interactionController, controller.isActive { controller.refresh() } else { showCard(id) }
+        // A card the pointer did not open is not in the controller's hands, and one that is closing stays closed.
+        if let controller = interactionController, controller.isActive, controller.presentation?.card.subscriptionID == id { controller.refresh() }
+        else if cardDrawerClose == nil { showCard(id) }
     }
     /// D371 B4e: a subscription card's footer label when the cockpit can be opened from here; "" hides the row.
     func cockpitFooter(for id: String, language: SettingsLanguage) -> String {
@@ -3449,7 +3451,7 @@ struct DockHelpInteraction: Equatable {
     /// G3-136: the empty reason card is open now (for checks).
     @_spi(DockResourceChecks) public var emptyCardShownForChecks: Bool { cardID == Self.emptyCardID && !card.isHidden }
     private func interactionCardContent(_ id: String) -> DockCardContent? { try? cardContent(for:id) }
-    private func showCard(_ id: String, supplied: DockCardContent? = nil) {
+    func showCard(_ id: String, supplied: DockCardContent? = nil) {
         guard permitted, !retired, preferences.showDock,
               (try? memberSafePreferences.presentedSubscriptionIDs(model?.inputs.map(\.id) ?? []))?.contains(id) == true,
               let content = supplied ?? interactionCardContent(id), content.subscriptionID == id,

@@ -1025,6 +1025,7 @@ import ModelPlanWire
         // #3291: the Deck, Glance and floating widget with their shadow panels, which no other hosted picture holds.
         try await TEBodyShadowPictures.write(to: out)
         try await TERetryAnswerPictures.write(to: out)
+        try await TERetryAnswerNativePictures.write(to: out)
     }
 
     /// #3001: the Subscriptions rows of paused tools at the smallest window's pane width, in both languages, light and

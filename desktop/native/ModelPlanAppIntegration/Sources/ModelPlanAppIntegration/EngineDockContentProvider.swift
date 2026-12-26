@@ -596,7 +596,10 @@ public enum EngineDeadlineFacts {
                 ? ReaderCause(member.account.lastFailure, row: stated) : nil
             let cause: ReaderCause?
             // Only a member that is failing carries a cause; a stale but live row keeps its own status.
-            if let retainedFailure {
+            if retainedFailure != nil, member.row.state == .needsKeychain {
+                // What the user must do now, not why an older read failed.
+                cause = stated
+            } else if let retainedFailure {
                 cause = retainedFailure
             } else if failing {
                 let (reason, nextStep) = message(member.row, now: context.now)
@@ -875,13 +878,14 @@ public enum EngineDeadlineFacts {
         case .none, .unknown: return sourceName(.knownUnknown)
         }
     }
-    /// Why this member has no new reading: its account's own failure, else what its row says. The widget and the Glance take
-    /// the same one (cli/internal/surfaces, `cause`).
+    /// Why this member has no new reading: its account's own failure, else what its row says. A row that needs the Keychain
+    /// waits for the user whatever the last read said. The widget and the Glance take the same one (cli/internal/surfaces, `cause`).
     private func cause(_ member: EngineAccountMember, now: Date) -> ReaderCause {
         let (reason, nextStep) = message(member.row, now: now), stated = ReaderCause(reason, nextStep: nextStep)
         let failing: Bool
         switch member.row.state {
-        case .failed, .stale, .needsAction, .needsKeychain: failing = true
+        case .needsKeychain: return stated
+        case .failed, .stale, .needsAction: failing = true
         default: failing = member.account.valueState == .retained
         }
         return failing ? ReaderCause(member.account.lastFailure, row: stated) ?? stated : stated

@@ -14,7 +14,10 @@ import ModelPlanEngineStore
     private let now = ISO8601DateFormatter().date(from: "2026-11-16T01:00:00Z")!
 
     /// A kept reading of every tool of `entry`, two hours old, after a read that failed for this cause.
-    private func content(_ entry: CauseWords.Entry, language: SettingsLanguage) async throws -> (DockContent, refs: [String]) {
+    /// The retry pictures draw the same rows.
+    static func rows(_ entry: CauseWords.Entry, state: String = "stale",
+                     reason: [String: Any] = ["code": "stale_reading", "text": ["en": "generic words", "zh": "generic words"]],
+                     nextStep: [String: Any]? = nil, names: [String] = []) throws -> (snapshot: WireRowsSnapshot, refs: [String]) {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
@@ -31,11 +34,12 @@ import ModelPlanEngineStore
                                       "text": ["en": entry.text.en, "zh": entry.text.zh],
                                       "nextStep": ["en": entry.nextStep.en, "zh": entry.nextStep.zh]]
             for key in ["resetCards", "quotaDisplay"] { account.removeValue(forKey: key) }
-            row["id"] = tool; row["vendorKey"] = tool; row["order"] = index + 1; row["state"] = "stale"
-            row["name"] = ["en": "Tool \(index)", "zh": "工具 \(index)"]
+            row["id"] = tool; row["vendorKey"] = tool; row["order"] = index + 1; row["state"] = state
+            row["name"] = names.indices.contains(index) ? ["en": names[index], "zh": names[index]] : ["en": "Tool \(index)", "zh": "工具 \(index)"]
             row["consent"] = "allowed"; row["surfaces"] = ["dock", "menu", "settings"]
-            row["reason"] = ["code": "stale_reading", "text": ["en": "generic words", "zh": "generic words"]]
+            row["reason"] = reason
             for key in ["expiresAt", "stateAfterExpiry", "quotaDisplay", "nextStep"] { row.removeValue(forKey: key) }
+            if let nextStep { row["nextStep"] = nextStep }
             row["accounts"] = [account]
             return row
         }
@@ -43,20 +47,25 @@ import ModelPlanEngineStore
         root["projection"] = projection
         let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
         XCTAssertEqual(rows.projection.invalidRowCount, 0, entry.code)
+        return (rows, refs)
+    }
+
+    private func content(_ rows: WireRowsSnapshot, language: SettingsLanguage) async throws -> DockContent {
         let store = EngineStore(), source = EngineDockMenuProvider(store: store), provider = EngineDockContentProvider(source: source)
         provider.language = language == .english ? "en" : "zh-CN"
         let context = EngineDeliveryContext(sessionID: "synthetic", floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)
         await store.consume(.connection(.ready(context))); await store.consume(.context(context))
         await store.consume(.rowsChanged(.init(envelope: try .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,
             consentGeneration: 7, data: rows), delivery: context), invalidRowCount: 0))
-        return (provider.makeContent(.init(snapshot: nil, diagnostics: .init(), now: now)), refs)
+        return provider.makeContent(.init(snapshot: nil, diagnostics: .init(), now: now))
     }
 
     func testTheHoverCardTheMenuAndSettingsSayWhatTheEngineSaysForEveryCause() async throws {
         XCTAssertGreaterThan(CauseWords.entries.count, 40)
         for entry in CauseWords.entries {
             for language in [SettingsLanguage.english, .chinese] {
-                let (content, refs) = try await content(entry, language: language)
+                let (rows, refs) = try Self.rows(entry)
+                let content = try await content(rows, language: language)
                 let words = entry.text.text.value(language), menu = (content.menuStatusLines ?? []).joined(separator: "\n")
                 XCTAssertEqual(content.snapshot.presentationRows.count, refs.count, entry.code)
                 for (tool, ref) in zip(entry.tools, refs) {
@@ -71,6 +80,27 @@ import ModelPlanEngineStore
                 }
                 XCTAssertTrue(menu.contains(words), "\(entry.code): \(menu)")
                 XCTAssertFalse(menu.contains("generic words"), entry.code)
+            }
+        }
+    }
+
+    /// The Keychain is what the user must allow now; the timeout of an older read is still beside the kept numbers.
+    func testARowThatNeedsTheKeychainSaysSoAfterAnOlderFailure() async throws {
+        let timeout = try XCTUnwrap(CauseWords.entries.first { $0.code == "timeout" && $0.tools.contains("claude") })
+        let (rows, refs) = try Self.rows(timeout, state: "needs_keychain",
+            reason: ["code": "keychain_unset", "text": ["en": "Keychain access needed", "zh": "需要钥匙串访问权限"]],
+            nextStep: ["action": "open_settings_keychain", "text": ["en": "Allow Keychain reading in Settings", "zh": "在设置允许读取钥匙串"]])
+        for (language, words) in [(SettingsLanguage.english, "Keychain access needed"), (.chinese, "需要钥匙串访问权限")] {
+            let content = try await content(rows, language: language)
+            let menu = (content.menuStatusLines ?? []).joined(separator: "\n"), old = timeout.text.text.value(language)
+            XCTAssertTrue(menu.contains(words), menu)
+            XCTAssertFalse(menu.contains(old), menu)
+            for (tool, ref) in zip(timeout.tools, refs) {
+                let card = try XCTUnwrap(content.snapshot.presentationRows[ref], tool)
+                XCTAssertTrue(card.reason.contains(words), "\(tool): \(card.reason)")
+                XCTAssertFalse(card.reason.contains(old), "\(tool): \(card.reason)")
+                let row = try XCTUnwrap(content.snapshot.subscriptions.first { $0.id == ref }, tool)
+                XCTAssertEqual(row.cause?.code, "keychain_unset", tool)
             }
         }
     }

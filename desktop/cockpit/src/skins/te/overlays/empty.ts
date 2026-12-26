@@ -15,7 +15,8 @@ import { escapeHTML as html } from '../tape.js';
  * failure names its cause and offers the retry. */
 export function unread(c: TE, selected: QuotaRow, now: number) {
   const words = teQuotaWords[c.appearance.locale], subscriptions = teCommonWords[c.appearance.locale].subscriptions;
-  const failure = selected.account?.lastFailure, code = failure?.code ?? selected.row.reason.code;
+  // A row that needs the Keychain waits for the user whatever its account's last read said, like its class in Go.
+  const failure = selected.row.state === 'needs_keychain' ? undefined : selected.account?.lastFailure, code = failure?.code ?? selected.row.reason.code;
   const label = html(c.local(failure?.text ?? selected.row.reason.text));
   // Busy for now is no lost access (#2157): nothing to grant.
   const keychainBusy = code === 'keychain_temporarily_unavailable';
