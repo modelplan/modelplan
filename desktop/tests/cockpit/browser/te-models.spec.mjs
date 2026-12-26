@@ -2940,33 +2940,38 @@ function entryCases() {
     return withEffortComparisons(data);
   };
   return [
+    { name: 'three-answers', data: () => publishedFive(models => {
+      Object.assign(models[2].efforts[1], { ability: 5, cost: .5 });
+      models[3].efforts[1].time = 15;
+    }), lit: 'Model 1', used: 5, hollow: 3, names: 7, verdict: 'stronger-cost-more',
+      answers: ['comparison-1', 'comparison-2', 'comparison-3'] },
     { name: 'all-subscriptions', data: () => comparisonFixture(5), lit: 'Model 1', used: 5, hollow: 3, names: 7,
-      verdict: 'stronger-cost-more', answers: ['comparison-1', 'comparison-1', 'comparison-1'] },
+      verdict: 'stronger-cost-more', answers: ['comparison-1'] },
     { name: 'nine-used', data: () => comparisonFixture(9), lit: 'Model 1', used: 9, hollow: 0, names: 8,
-      verdict: 'stronger-cost-more', answers: ['comparison-1', 'comparison-1', 'comparison-1'], count: 9 },
+      verdict: 'stronger-cost-more', answers: ['comparison-1'], count: 9 },
     { name: 'one-used', data: () => comparisonFixture(1), lit: 'Model 1', used: 1, hollow: 6, names: 7,
-      verdict: 'stronger-cost-more', answers: ['comparison-1', 'comparison-1', 'comparison-1'] },
+      verdict: 'stronger-cost-more', answers: ['comparison-1'] },
     { name: 'subscription-own', data: () => offering([0, 2, 4, 6]), pick: '1 · Codex', lit: 'Model 1', used: 2, hollow: 2, names: 4,
-      verdict: 'stronger-cost-more', answers: ['comparison-2', 'comparison-2', 'comparison-2'] },
+      verdict: 'stronger-cost-more', answers: ['comparison-2'] },
     { name: 'subscription-two', data: () => offering([0, 2]), pick: '1 · Codex', lit: 'Model 1', used: 2, hollow: 0, names: 2,
       verdict: 'stronger-cost-more', answers: ['comparison-2'] },
     // One model: its levels, the recommended one lit.
     { name: 'subscription-one', data: () => offering([0]), pick: '1 · Codex', lit: '★M', used: 1, hollow: 2, names: 3,
-      verdict: 'stronger-cost-more', answers: ['comparison-0', 'comparison-0', 'comparison-0'] },
+      verdict: 'stronger-cost-more', answers: ['comparison-0', 'comparison-0'], levels: ['H', 'L'] },
     { name: 'nothing-used-recent', data: older, range: 'today', lit: 'Model 2', key: /Model 2/, used: 0, hollow: 8, names: 8,
-      verdict: 'stronger-cost-more', answers: ['comparison-2', 'comparison-0', 'comparison-0'] },
+      verdict: 'stronger-cost-more', answers: ['comparison-2', 'comparison-0'] },
     { name: 'nothing-used-ever', data: never, lit: 'Model 9', key: /Model 9/, used: 0, hollow: 8, names: 8,
-      verdict: 'no-stronger', answers: ['comparison-7', 'comparison-7', 'comparison-0'] },
+      verdict: 'no-stronger', answers: ['comparison-7', 'comparison-0'] },
     // With no local history, "nothing used" is not known: the chart marks the strongest and no model key lights.
     { name: 'quota-only', data: noHistory, lit: 'Model 9', key: null, used: 0, hollow: 8, names: 8,
-      verdict: 'no-stronger', answers: ['comparison-7', 'comparison-7', 'comparison-0'] },
+      verdict: 'no-stronger', answers: ['comparison-7', 'comparison-0'] },
     // The nearest of "nothing stronger" is the strongest of every offered model, so it is drawn too.
     { name: 'nothing-stronger', data: topLit, lit: 'Model 1', used: 5, names: 6, verdict: 'no-stronger',
-      answers: ['comparison-10', 'comparison-1', 'comparison-1'], hollow: 1 },
+      answers: ['comparison-10', 'comparison-1'], hollow: 1 },
     { name: 'answer-not-drawn', data: undrawn, lit: 'Model 1', used: 5, hollow: 3, names: 8,
-      verdict: 'stronger-cost-more', answers: ['comparison-1', 'comparison-1', 'comparison-10'] },
+      verdict: 'stronger-cost-more', answers: ['comparison-1', 'comparison-10'] },
     { name: 'show-all', data: () => comparisonFixture(5), showAll: true, lit: 'Model 1', used: 5, hollow: 6, names: 7,
-      verdict: 'stronger-cost-more', answers: ['comparison-1', 'comparison-1', 'comparison-1'] },
+      verdict: 'stronger-cost-more', answers: ['comparison-1'] },
   ];
 }
 
@@ -3028,6 +3033,7 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
           const answers = page.locator('[data-role=te-answer]');
           await expect(page.locator('.te-entry-columns > span')).toHaveText(words.columns);
           expect(await answers.evaluateAll(nodes => nodes.map(node => node.dataset.modelId)), entry.name).toEqual(entry.answers);
+          if (entry.levels) await expect(answers.locator('.te-answer-tier')).toHaveText(entry.levels);
           // Every model the lower half names is on the chart, its point and name white.
           const named = await chart.locator('g.answer circle, g.lit circle').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).color));
           expect(named.length, entry.name).toBeGreaterThan(1);
@@ -3282,18 +3288,55 @@ const onGlass = locator => locator.evaluateAll(nodes => nodes.map(node => {
 
 for (const locale of ['en', 'zh-CN']) {
   const zh = locale === 'zh-CN';
+  test(`#3529: Opus lit on Claude alone, with both Sonnet reasons and a qualified answer over nearest (${locale})`, async ({ page }) => {
+    const data = comparisonFixture(3);
+    const { details } = data;
+    const [opus, fable, sonnet] = details.publishedModels;
+    details.publishedModels = details.publication.models = [opus, fable, sonnet];
+    for (const [model, name, ability, cost, time] of [
+      [opus, 'Claude Opus 5.6', 30, 4, 30], [fable, 'Claude Fable 5.2', 35, 6, 45],
+      [sonnet, 'Claude Sonnet 5.6', 25, 2, 15],
+    ]) {
+      model.name = name;
+      Object.assign(model.efforts[1], { ability, cost, time });
+    }
+    const claude = details.subscriptions[1];
+    claude.reportedModels = [opus.id, fable.id, sonnet.id];
+    details.subscriptions = [claude];
+    data.subscriptions = [data.subscriptions[1]];
+    data.history.subscriptions = [data.history.subscriptions[1]];
+    for (const session of details.recentSessions) Object.assign(session, { source: 'claude', subscriptionRef: claude.subscriptionRef });
+    delete details.effortComparisons;
+    await openEntry(page, entryNamed('all-subscriptions'), locale, withEffortComparisons(data));
+    await expect(page.locator('g.lit .model-name')).toContainText('Opus 5.6');
+    const rows = page.locator('.te-entry-row');
+    await expect(rows).toHaveCount(2);
+    await expect(rows.first()).toHaveAttribute('data-model-id', fable.id);
+    const winner = rows.last();
+    await expect(winner).toHaveAttribute('data-model-id', sonnet.id);
+    await expect(winner.locator('.te-entry-figure')).toHaveText(zh ? ['−17%', '×0.5其中最强', '×2.0最快'] :
+      ['−17%', '×0.5strongest', '×2.0fastest']);
+    for (const why of await winner.locator('[data-role=te-answer-why]').all()) await expect(why).toBeVisible();
+    await expect(winner).toHaveAccessibleName(zh ? /更省里最强 · 最快 · Claude Sonnet 5.6/ : /Strongest cheaper · Fastest · Claude Sonnet 5.6/);
+
+    await openEntry(page, entryNamed('all-subscriptions'), locale);
+    await expect(rows).toHaveCount(1);
+    await expect(rows.locator('[data-role=te-answer-why]')).toHaveText(zh ? '其中最省' : 'cheapest');
+    await expect(rows).toHaveAccessibleName(zh ? /^更强里最便宜 · Model 2/ : /^Cheapest stronger · Model 2/);
+  });
+
   test(`#2855 1: the answers are a table on the Deck's grid, every row with a model and all its figures (${locale})`, async ({ page }) => {
     // Twenty times the cost and 120 % more ability: the longest figures of the table.
     const long = comparisonFixture(5);
     for (const model of long.details.publishedModels) if (model.id !== 'comparison-0') Object.assign(model.efforts[1], { ability: 22, cost: 20 });
-    for (const [entry, data] of [...['all-subscriptions', 'nothing-stronger', 'subscription-one'].map(name => [entryNamed(name)]), [entryNamed('all-subscriptions'), long]]) {
+    for (const [entry, data] of [...['all-subscriptions', 'nothing-stronger', 'subscription-one', 'three-answers'].map(name => [entryNamed(name)]), [entryNamed('all-subscriptions'), long]]) {
       await openEntry(page, entry, locale, data ? withEffortComparisons(data) : entry.data());
       const rows = page.locator('.te-entry-row');
-      await expect(rows).toHaveCount(3);
+      await expect(rows).toHaveCount(entry.answers.length);
       expect((await onGlass(page.locator('.te-entry-columns > span'))).map(at => at.x)).toEqual([150, 246, 342]);
       expect((await onGlass(rows.first().locator('.te-entry-figure'))).map(at => at.x)).toEqual([150, 246, 342]);
       const baselines = (await onGlass(page.locator('.te-entry-figure:nth-of-type(1) strong'))).map(at => at.y);
-      for (const [index, y] of [300, 322, 344].entries()) expect(Math.abs(baselines[index] - y), `row ${index}`).toBeLessThanOrEqual(1);
+      for (const [index, y] of [300, 322, 344].slice(0, entry.answers.length).entries()) expect(Math.abs(baselines[index] - y), `row ${index}`).toBeLessThanOrEqual(1);
       expect(await page.locator('.te-entry-figure, .te-entry-name').evaluateAll(nodes => nodes.filter(node => node.scrollWidth > node.clientWidth).map(node => node.textContent))).toEqual([]);
       for (const row of await rows.all()) await expect(row.locator('.te-entry-figure strong')).toHaveCount(3);
       await expect(page.locator('[data-role=te-screen]')).not.toContainText('价钱');
@@ -3396,11 +3439,11 @@ test('#2855 second review 1: the verdict and the answers speak of every model in
   await expect(page.locator('[data-role=te-verdict]')).toHaveText('Stronger ones all cost more');
   await expect(rows.first()).toHaveAttribute('data-model-id', 'comparison-9');
   await expect(answerMark(page, 9).locator('text.model-name')).toHaveText('Model 10');
-  // The fastest of all is beaten on price and ability: row 3 names it, not the lit model's "nearest".
+  // The fastest of all is beaten on price and ability and has its own row.
   await openEntry(page, entryNamed('answer-not-drawn'));
-  await expect(rows.nth(2)).toHaveAttribute('data-model-id', 'comparison-10');
-  await expect(rows.nth(2)).toContainText('×6.0');
-  await expect(rows.nth(2)).not.toContainText('nearest');
+  await expect(rows.last()).toHaveAttribute('data-model-id', 'comparison-10');
+  await expect(rows.last()).toContainText('×6.0');
+  await expect(rows.last()).not.toContainText('nearest');
   await expect(answerMark(page, 10).locator('text.model-name')).toHaveText('Model 11');
   // "Show all models" only adds drawings, also of a model no subscription offers.
   const data = comparisonFixture(5);
@@ -3783,6 +3826,37 @@ for (const [name, unscored] of [['one-unscored', 1], ['ten-unscored', 10]]) {
 // Pictures for the second design review: the states one action past rest, and those it had no picture of.
 for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
   for (const locale of ['en', 'zh-CN']) {
+    test(`TE display visual evidence: Models entry combined reasons #3529 ${finish} ${locale}`, async ({ page }) => {
+      const data = publishedFive(models => {
+        Object.assign(models[1].efforts[1], { ability: 20, cost: .5, time: 15 });
+      });
+      const receive = await openEntry(page, entryNamed('all-subscriptions'), locale, data);
+      expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
+      await still(page);
+      await page.evaluate(() => document.fonts.ready);
+      const row = page.locator('.te-entry-row');
+      await expect(row).toHaveCount(1);
+      await expect(row).toHaveAttribute('data-model-id', 'comparison-1');
+      const cells = row.locator('.te-entry-figure');
+      await expect(cells.locator('strong')).toHaveText(['+100%', '×0.5', '×2.0']);
+      const reasons = locale === 'en' ? ['cheapest', 'strongest', 'fastest'] : ['其中最省', '其中最强', '最快'];
+      await expect(row.locator('[data-role=te-answer-why]')).toHaveCount(reasons.length);
+      for (const [column, reason] of reasons.entries()) {
+        const cell = cells.nth(column);
+        const why = cell.locator('[data-role=te-answer-why]');
+        await expect(why).toHaveText(reason);
+        await expect(why).toBeVisible({ timeout: 1000 });
+        const box = await cell.boundingBox(), label = await why.boundingBox();
+        expect(label.x).toBeGreaterThanOrEqual(box.x);
+        expect(label.x + label.width).toBeLessThanOrEqual(box.x + box.width);
+        expect(label.y).toBeGreaterThanOrEqual(box.y);
+        expect(label.y + label.height).toBeLessThanOrEqual(box.y + box.height);
+      }
+      const out = process.env.COCKPIT_TE_VISUAL_OUT;
+      if (out) await page.locator('[data-role=te-deck]').screenshot({
+        path: join(out, `models-entry-combined-reasons-${finish}-${locale}-1x.png`), scale: 'device', animations: 'disabled' });
+    });
+
     test(`TE display visual evidence: Models entry further states ${finish} ${locale}`, async ({ page }) => {
       test.setTimeout(120000);
       const out = process.env.COCKPIT_TE_VISUAL_OUT;
@@ -3975,7 +4049,7 @@ test('#2855 third review R2: the hint offers 3D if and only if a press on Models
 
 test('#2855 third review R3: "cheapest" stays, beside the cost where the ability has no room for it', async ({ page }) => {
   const row = page.locator('[data-role=te-answer][data-answer=cheapestStronger]');
-  const why = row.locator('[data-role=te-answer-why]');
+  const why = row.locator('[data-role=te-answer-why][data-column="0"]');
   const place = () => why.evaluate(node => {
     const cells = [...node.closest('.te-entry-row').querySelectorAll('.te-entry-figure')];
     const at = cells.indexOf(node.parentElement);
@@ -4176,20 +4250,20 @@ for (const locale of ['en', 'zh-CN']) {
     const published = (change = () => {}) => () => named(publishedFive(change));
     const plans = change => () => named(plansUpTo(5, change));
     const words = (en, zh) => locale === 'en' ? en : zh;
-    for (const [state, { entry = 'all-subscriptions', data, showAll = false, lit, note = false, rows = 3 }, said] of [
+    for (const [state, { entry = 'all-subscriptions', data, showAll = false, lit, note = false, rows = 1 }, said] of [
       ['cost more', { data: published() }, words('Stronger ones all cost more', '更强的都更贵')],
       ['costs less', { data: published(models => { models[1].efforts[1].cost = .5; }) },
         words('A stronger one costs less', '有更强的还更便宜')],
       ['costs the same', { data: published(models => { models[1].efforts[1].cost = 1; }) },
         words('A stronger one costs the same', '有更强的，成本一样')],
-      ['nothing stronger', { data: published(models => { models[0].efforts[1].ability = 90; }) }, words('Nothing stronger', '没有更强的')],
-      ['plans, nothing stronger', { data: plans(), showAll: true, lit: 4 },
+      ['nothing stronger', { data: published(models => { models[0].efforts[1].ability = 90; }), rows: 2 }, words('Nothing stronger', '没有更强的')],
+      ['plans, nothing stronger', { data: plans(), showAll: true, lit: 4, rows: 2 },
         words('In your plans: nothing stronger', '订阅内没有更强的')],
       ['plans, cost more, provisional', { data: plans(models => {
         models[5].efforts[1].cost = .5;
         Object.assign(models[10].efforts[1], { ability: 95, provisional: true });
       }), showAll: true, note: true }, words('In your plans: stronger ones all cost more', '订阅内更强的都更贵')],
-      ['levels', { entry: 'subscription-one', data: () => named(entryNamed('subscription-one').data()) },
+      ['levels', { entry: 'subscription-one', data: () => named(entryNamed('subscription-one').data()), rows: 2 },
         words('Stronger levels all cost more', '更强的档位都更贵')],
     ]) {
       const receive = await openEntry(page, entryNamed(entry), locale, data());
