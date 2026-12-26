@@ -69,8 +69,6 @@ extension CockpitWindowController {
         switch intent {
         case .detach: setAttached(false)
         case .putBack: setAttached(true)
-        case .shutterToggle:
-          toggleShutter()
         // F05: a dismissal from the blocked page can close a shown window or cancel its queued reopen.
         case .close: if shown || reopenAfterFreeze || !bridge.blocked, !closedThroughEntry() { closeAnimated() }
         case .pluginsEdit(let state):

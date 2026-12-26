@@ -15,5 +15,6 @@
   "basis": "remaining",
   "timeZone": "Asia/Shanghai",
   "glanceSlots": 8,
+  "glanceOpened": true,
   "at": "2026-10-29T12:00:00Z"
 }

@@ -210,6 +210,21 @@ private actor FeedTimer {
         XCTAssertEqual(asked, 1)
     }
 
+    func testOpeningGlanceOverTheWidgetReportsOnlyTheOpening() async throws {
+        let (f, first) = try await shown()
+        f.feed.setWidget(wanted: true)
+        f.feed.setGlance(on: nil)
+        try await rows(f, first, sequence: 1)
+        try await until("the widget updates") { f.title == "page 2" }
+
+        f.feed.setGlance(on: Self.display)
+        try await until("Glance opens with the same slots") { f.title == "page 3" }
+        try await rows(f, first, sequence: 2)
+        try await until("the open Glance updates") { f.title == "page 4" }
+        let openings = await f.engine.queries.map(\.glanceOpened)
+        XCTAssertEqual(openings, [true, nil, true, nil])
+    }
+
     func testSlotsFollowTheDisplayOfTheGlance() async throws {
         XCTAssertEqual(TEEngineSurfaces.glanceSlots(usableHeight: 461), 5, "floor((461 - 174) / 48)")
         XCTAssertEqual(TEEngineSurfaces.glanceSlots(usableHeight: 462), 6)
