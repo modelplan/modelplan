@@ -619,6 +619,22 @@ const STATES = {
         await d.reads('[data-role=quota-home-balance] small', `${read} ${when}`);
       }
     }),
+    // #3289: a kept balance is a kept number, so a failed sign-in follows the row of a reading that asks the user to act.
+    check('a failed sign-in keeps the grey balance and says what grey means', async d => {
+      const row = 'failed-reading-user-must-act';
+      const colour = () => d.page.locator('[data-role=quota-home-balance] .te-payg-value b').evaluate(node => getComputedStyle(node).color);
+      await d.open(opened(sub('gemini', wallet), { history: true }));
+      const current = await colour();
+      for (const [failure, history] of [['http_401', true], ['login_expired', false]]) {
+        await d.open(opened(sub('gemini', { ...wallet, failure, observed: SEEN_0920 }), { history }));
+        await d.reads('[data-role=quota-home-balance] b', '¥12.50');
+        expect(await colour(), 'the kept balance is greyed').not.toBe(current);
+        for (const sentence of words(row, d.locale).slice(1)) await d.says(sentence);
+        expect(await d.labels()).toEqual(expect.arrayContaining(keys(row, d.locale)));
+        await d.press('retry', 'refreshMember');
+        await d.press('subscriptions', 'openSettingsSubscriptions');
+      }
+    }),
     check('the opened row shows no spend', async d => {
       await d.open(opened(sub('gemini', wallet), { history: true }));
       expect(await d.glass()).not.toMatch(/\$\d/);
