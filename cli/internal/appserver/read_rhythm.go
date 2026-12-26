@@ -21,17 +21,17 @@ const lookReplan = 30 * time.Second
 func (s *RefreshScheduler) Looks(h Handler) Handler {
 	serve := h.Handle
 	h.Handle = func(ctx context.Context, raw json.RawMessage, stamp Stamp) (Reply, error) {
-		s.looked()
+		s.Looked()
 		return serve(ctx, raw, stamp)
 	}
 	return h
 }
 
-// looked records a view's look and has the queued reads replanned. It starts no automatic pass: a
+// Looked records a view's look and has the queued reads replanned. It starts no automatic pass: a
 // pass woken beside a request the user is making can finish a read of the same source before that
 // request is queued, which then reads it a second time. A source with nothing queued is picked up by
 // the next ordinary pass, within a minute.
-func (s *RefreshScheduler) looked() {
+func (s *RefreshScheduler) Looked() {
 	if last := s.noteLook(); last == nil || s.now().Sub(*last) >= lookReplan {
 		s.replanAsked.Store(true)
 		s.signal()

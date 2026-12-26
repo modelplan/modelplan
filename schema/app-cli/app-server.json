@@ -8427,6 +8427,9 @@
           ],
           "type": "string"
         },
+        "glanceOpened": {
+          "type": "boolean"
+        },
         "glanceSlots": {
           "maximum": 8,
           "minimum": 4,
