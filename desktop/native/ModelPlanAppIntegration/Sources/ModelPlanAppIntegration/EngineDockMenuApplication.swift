@@ -2716,11 +2716,12 @@ struct StatusNoticePresentation {
     func retryReading(_ tool: String) {
         if lifecyclePaused || lifecycleEngineStopped { lifecycleCoordinator?.retryPending(); return }
         let controller = scopeConsentEntry.controller
-        controller.setRetryNotice(nil, tool: tool)
+        let running = controller.beginRetry(tool: tool)
         Task { [weak self] in
             await self?.composition.refresh(onResult: { result in
                 switch result {
-                case .success(let reply): controller.setRetryNotice(RetryNotice.reply(reply.scheduled, tool: tool), tool: tool)
+                case .success(let reply):
+                    controller.setRetryNotice(RetryNotice.reply(reply.scheduled, tool: tool), tool: tool, continuing: running)
                 case .failure: controller.setRetryNotice(RetryNotice.unanswered, tool: tool)
                 }
             })

@@ -513,7 +513,15 @@
         "focus-language-black.png",
         "focus-rocker-black.png",
         "focus-key-black.png",
-        "disabled-black.png"
+        "disabled-black.png",
+        "subscriptions-retry-silver-en.png",
+        "subscriptions-retry-silver-zh.png",
+        "subscriptions-retry-black-en.png",
+        "subscriptions-retry-black-zh.png",
+        "subscriptions-manager-retry-silver-en.png",
+        "subscriptions-manager-retry-silver-zh.png",
+        "subscriptions-manager-retry-black-en.png",
+        "subscriptions-manager-retry-black-zh.png"
       ],
       "verifier": null
     },

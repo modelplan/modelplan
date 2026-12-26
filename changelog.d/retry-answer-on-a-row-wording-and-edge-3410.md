@@ -1,1 +1,1 @@
-Settings and the subscription manager now show “Reading…” after Retry starts a quota read and clear it when the read finishes or fails.
+Settings and the subscription manager now show “Reading…” after Retry starts a quota read. The notice clears when the row reports a result or after 30 seconds if no result arrives. Hiding the subscription or switching reading off also hides the notice.

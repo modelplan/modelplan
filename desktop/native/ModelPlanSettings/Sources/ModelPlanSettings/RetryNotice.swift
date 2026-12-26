@@ -9,7 +9,7 @@ public struct RetryNotice: Equatable, Sendable {
     public let short: SettingsText
     /// The engine reads the tool then without another press. Nil when it named no time.
     public let until: Date?
-    /// The words say that the reader asks again on its own. False on a row the engine does not read.
+    /// The reader is working or will try again on its own. Both answers require a visible, enabled row.
     public let promisesRead: Bool
     /// The engine's admission time, used to distinguish this attempt from the reading already on the row.
     let readingSince: Date?
@@ -18,12 +18,11 @@ public struct RetryNotice: Equatable, Sendable {
         self.readingSince = nil
     }
 
-    private init(readingSince: Date) {
-        let words = SettingsText("Reading…", "正在读取…")
-        self.text = words
-        self.short = words
+    private init(text: SettingsText, short: SettingsText, readingSince: Date) {
+        self.text = text
+        self.short = short
         self.until = nil
-        self.promisesRead = false
+        self.promisesRead = true
         self.readingSince = readingSince
     }
 
@@ -37,7 +36,8 @@ public struct RetryNotice: Equatable, Sendable {
         let own = scheduled.filter { $0.scope.hasPrefix(tool + ".") && !$0.scope.hasSuffix(".local_history") }
         let admitted = own.filter { $0.disabledReason == nil }
         if let started = admitted.compactMap({ date($0.at) }).min() {
-            return RetryNotice(readingSince: started)
+            return RetryNotice(text: .init("Reading…", "正在读取…"), short: .init("Reading…", "正在读取…"),
+                               readingSince: started)
         }
         let waiting = own.filter { $0.disabledReason == .cooldown }
         if !waiting.isEmpty {

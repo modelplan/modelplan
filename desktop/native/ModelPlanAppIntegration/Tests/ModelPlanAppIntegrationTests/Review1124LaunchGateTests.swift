@@ -151,7 +151,7 @@ private actor CountingEngine: EngineClient {
 
             await engine.answer(nil)
             press()
-            for _ in 0..<300 where controller.retryNotice(tool: "kiro") == nil { try await Task.sleep(for: .milliseconds(10)) }
+            for _ in 0..<300 where controller.retryNotice(tool: "kiro") != .unanswered { try await Task.sleep(for: .milliseconds(10)) }
             XCTAssertEqual(controller.retryNotice(tool: "kiro"), RetryNotice.unanswered, name)
         }
     }
