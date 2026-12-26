@@ -1,0 +1,1 @@
+The CLI now reads a published billing calendar more than twice the size of the present one, and `modelplan windows` says why when it refuses a calendar instead of leaving its windows out without a word.

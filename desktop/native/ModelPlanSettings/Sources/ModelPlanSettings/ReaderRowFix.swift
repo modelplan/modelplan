@@ -37,7 +37,8 @@ public struct RowFixEntry: Equatable, Sendable {
 extension ReaderCauseTable {
     private static func rowIsGLM(_ tool: String?) -> Bool { ["zai", "zcode", "glm"].contains((tool ?? "").lowercased()) }
     private static func rowIsKiro(_ tool: String?) -> Bool { (tool ?? "").lowercased() == "kiro" }
-    static func rowIsKeyProvider(_ tool: String?) -> Bool { rowIsGLM(tool) || ["opencodego", "opencode"].contains((tool ?? "").lowercased()) }
+    private static func rowIsDeepSeek(_ tool: String?) -> Bool { ReaderKeyProvider(rawValue: (tool ?? "").lowercased()) == .deepseek }
+    static func rowIsKeyProvider(_ tool: String?) -> Bool { rowIsGLM(tool) || rowIsDeepSeek(tool) || ["opencodego", "opencode"].contains((tool ?? "").lowercased()) }
 
     /// `keyEntryAvailable`: the app can show the manual key entry (D90). A missing key then offers "Add key"
     /// for the key-based providers, after auto-detect found nothing.
@@ -77,6 +78,7 @@ extension ReaderCauseTable {
         }
         if canon == "key_missing", keyEntryAvailable, rowIsKeyProvider(tool) {
             return .init(reason: rowIsGLM(tool) ? .init("No GLM Coding Plan sign-in found in ZCode", "ZCode 里没有找到 GLM 编程套餐的登录")
+                                              : rowIsDeepSeek(tool) ? .init("No DeepSeek API key found", "没有找到 DeepSeek API 密钥")
                                               : .init("No OpenCode Go key found", "没有找到 OpenCode Go 的密钥"),
                          action: .init("Add key", "添加密钥"), target: .addKey)
         }

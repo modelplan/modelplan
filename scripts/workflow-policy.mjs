@@ -1594,14 +1594,15 @@ export const TRAIN_CONCURRENCY = "concurrency:\n  group: ${{ github.ref == 'refs
 export const TRAIN_ON = "on:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n        description: Exact main SHA requested by cadence or candidate reservation\n        type: string\n        required: false\n      owner_gui:\n        description: Run both GUI legs on the owner GUI Mac instead of hosted Macs. For a commit that is to be released (CLI or app)\n        type: boolean\n        default: false\n        required: false";
 const TRAIN_ROLLBACK_ON = TRAIN_ON.replace("on:\n", "on:\n  push:\n    branches: [main]\n");
 const REPO_CHECKS_PATH = ".github/workflows/repo-checks.yml";
-const REPO_CHECKS_CONCURRENCY = "concurrency:\n  group: repo-checks-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}\n  queue: max\n  cancel-in-progress: false";
+const REPO_CHECKS_CONCURRENCY = "concurrency:\n  group: repo-checks-${{ github.event.pull_request.number && format('pr-{0}-{1}', github.event.pull_request.number, github.event.pull_request.head.sha) || github.run_id }}\n  queue: max\n  cancel-in-progress: false";
 
 export function macConcurrencyProblems(text, path = "") {
   const problems = [];
   const conc = topLevelBlock(text, "concurrency");
-  // #2204: even pending PR runs must be allowed to record the queue-only notices skip.
+  // #2204: even pending PR runs must be allowed to record the queue-only notices skip. #3368: only the runs of one head queue
+  // behind each other, so an older commit never holds a newer one.
   if (path === REPO_CHECKS_PATH) {
-    return conc?.trimEnd() === REPO_CHECKS_CONCURRENCY ? [] : ["repo checks must queue PR runs without cancellation and give each non-PR run its own group"];
+    return conc?.trimEnd() === REPO_CHECKS_CONCURRENCY ? [] : ["repo checks must queue the runs of one PR head without cancellation and give each other head and each non-PR run its own group"];
   }
   const on = topLevelBlock(text, "on");
   if (conc?.trimEnd() === TRAIN_CONCURRENCY || /main-train/.test(conc ?? "")) {

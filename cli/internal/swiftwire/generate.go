@@ -20,6 +20,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/appserver/wireschema"
+	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
@@ -151,6 +152,10 @@ func load(root string) (*model, error) {
 				}
 			}
 		}
+	}
+	// As in the schema: the providers that take a pasted key come from the provider descriptor.
+	if d := m.Types["wire.ReaderKeyProvider"]; d != nil {
+		d.Enum = quota.ManualKeyProviders()
 	}
 	return m, nil
 }

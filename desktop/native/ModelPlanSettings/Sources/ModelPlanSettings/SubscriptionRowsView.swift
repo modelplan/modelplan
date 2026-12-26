@@ -3,7 +3,7 @@ import AppKit
 
 /// D87 slice 6/7 and D371 (B5): the Subscriptions rows. Every row sits on one column grid (`SettingsGrid`): mark, name and
 /// status line, alias field, display switch, grip, up, down. The status line carries the fix action as a blue word
-/// (D202). Then "Detected, not added yet" with an Add button on the right, then a collapsed "Supported, not installed".
+/// (D202). Then "Detected, not added yet" with an Add button on the right, then a collapsed "Supported, not set up".
 /// It draws a `SubscriptionRowModel` and reports presses to the host; it never grants, revokes or saves anything itself.
 @MainActor final class SubscriptionRowsView: NSStackView {
     struct Handlers {
@@ -181,8 +181,8 @@ import AppKit
         if !model.notInstalled.isEmpty {
             if let last = arrangedSubviews.last { setCustomSpacing(16, after: last) }
             let title: SettingsText = configuration.notInstalledExpanded
-                ? .init("Hide supported tools that are not installed", "收起未安装的受支持工具")
-                : .init("Supported, not installed (\(model.notInstalled.count))", "受支持，未安装（\(model.notInstalled.count)）")
+                ? .init("Hide supported tools that are not set up", "收起尚未设置的受支持工具")
+                : .init("Supported, not set up (\(model.notInstalled.count))", "受支持，尚未设置（\(model.notInstalled.count)）")
             let toggle = button(title, id: "subscriptions.notInstalled.toggle", enabled: true) { [handlers = configuration.handlers] in handlers.toggleNotInstalled() }
             addArrangedSubview(toggle)
             if configuration.notInstalledExpanded {
@@ -465,7 +465,7 @@ import AppKit
 
     private func notInstalledRow(_ row: SubscriptionRow) {
         if let look = configuration.look { return hostedNotInstalledRow(row, look: look) }
-        _ = rowShell(row, prefix: "subscriptions.", fix: nil, cells: [])
+        _ = rowShell(row, prefix: "subscriptions.", fix: fixButton(row, prefix: "subscriptions."), cells: [])
     }
 }
 

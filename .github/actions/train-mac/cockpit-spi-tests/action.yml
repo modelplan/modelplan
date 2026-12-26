@@ -19,7 +19,7 @@ runs:
     - uses: actions/setup-node@v4
       with:
         node-version: "24"
-    - name: Build the canonical cockpit editions and admission pins
+    - name: Build the canonical cockpit editions and admission pins for Glance
       shell: bash
       run: |
         npm ci --prefix desktop/cockpit --ignore-scripts

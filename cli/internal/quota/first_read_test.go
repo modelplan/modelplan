@@ -360,6 +360,7 @@ func TestPastedKeyTheKeychainDidNotGiveIsNotCounted(t *testing.T) {
 	for _, c := range []struct{ name, provider, key, host, body string }{
 		{"GLM", "zai", fakeZaiKey, "api.z.ai", zaiOKBody},
 		{"OpenCode Go", "opencodego", fakeGoKey, "opencode.ai", goOKBody},
+		{"DeepSeek", "deepseek", fakeDeepSeekKey, "api.deepseek.com", deepseekReplyCNY},
 	} {
 		// Locked, not answering, refused.
 		for _, status := range []string{"temporarily_unavailable", "timeout", "denied"} {
@@ -367,6 +368,7 @@ func TestPastedKeyTheKeychainDidNotGiveIsNotCounted(t *testing.T) {
 				isolateHome(t)
 				t.Setenv("Z_AI_API_KEY", "")
 				t.Setenv("OPENCODE_API_KEY", "")
+				t.Setenv("DEEPSEEK_API_KEY", "")
 				ks := &keyServer{body: c.body}
 				useClient(t, ks.serve(t), c.host)
 				p := nativePaths(t)

@@ -19,6 +19,9 @@ import { FALLBACK_LEGS } from "../train/fallback.mjs";
 import { SHARED_MAC_LEGS } from "../train/shared-mac.mjs";
 import { WEBKIT_SHARDS } from "../merge-gates/queue-mac.mjs";
 
+// #3368: a test that reads product files. These run also when a pull request leaves the rest of this file out.
+const product = { test: (title, ...rest) => test(`reads product files: ${title}`, ...rest) };
+
 // PyYAML is optional locally and on hosted images; repo-checks installs it and sets MODELPLAN_REQUIRE_YAML=1, where an
 // unavailable parser is itself a failure. The structural (parsed) assertions run only when it is present.
 const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
@@ -144,7 +147,7 @@ test("both workflow extensions are checked", () => {
   assert.ok(!isWorkflowFile(".github/workflows/README.md"));
 });
 
-test("composite action run steps have a shell and use runner schema keys", { skip: !HAVE_YAML }, () => {
+product.test("composite action run steps have a shell and use runner schema keys", { skip: !HAVE_YAML }, () => {
   // https://github.com/actions/runner/blob/main/src/Runner.Worker/action_yaml.json#L120-L138
   const runKeys = new Set(["name", "id", "if", "run", "env", "continue-on-error", "working-directory", "shell"]);
   const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -226,6 +229,8 @@ test("#2204: repo checks queues follow-up PR events without cancelling the pendi
     text.replace("  queue: max\n", ""),
     text.replace("cancel-in-progress: false", "cancel-in-progress: ${{ github.event_name == 'pull_request' }}"),
     text.replace("|| github.run_id", "|| github.sha"),
+    // #3368: a group per pull request makes a new commit wait behind the checks of its old ones.
+    text.replace("format('pr-{0}-{1}', github.event.pull_request.number, github.event.pull_request.head.sha)", "format('pr-{0}', github.event.pull_request.number)"),
   ]) {
     assert.notEqual(changed, text);
     assert.ok(macConcurrencyProblems(changed, path).length > 0);
@@ -383,7 +388,7 @@ test("macrevb-579-3 regressions: every matrix/runs-on expression form is recogni
   assert.deepEqual(draftGuardProblems("on:\n  pull_request:\n  push:\n  workflow_dispatch:\njobs:\n  a:\n    strategy:\n      matrix:\n        os: ${{ github.event.pull_request.draft && fromJSON('[\"ubuntu-latest\"]') || fromJSON('[\"ubuntu-latest\",\"macos-latest\"]') }}\n    runs-on: ${{ matrix.os }}\n"), []);
   assert.ok(draftGuardProblems("on:\n  pull_request:\n  push:\n  workflow_dispatch:\njobs:\n  a:\n    strategy:\n      matrix:\n        os: ${{ (github.event_name == 'merge_group') && fromJSON('[\"ubuntu-latest\"]') || fromJSON('[\"macos-latest\"]') }}\n    runs-on: ${{ matrix.os }}\n").length > 0, "a merge_group-only ubuntu branch still runs macOS on drafts");
 });
-test("v1 install guide matches the supported package and update policy", async () => {
+product.test("v1 install guide matches the supported package and update policy", async () => {
   const { readFile } = await import("node:fs/promises");
   const guide = await readFile(new URL("../../docs/install-beta.md", import.meta.url), "utf8");
   const obsolete = /\buniversal\b|\bmacOS\s*14\b|\bSparkle\b|\bappcast\b/i;
@@ -727,7 +732,7 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
 
 // D481 (owner 2026-11-27): a PR whose paths map to GUI classes needs an exact-head PR GUI run of those classes before
 // modelplan-gates passes. The run is a desktop dispatch of the PR's own head branch with pr=<n> and sha=<head>.
-test("D481: a pr+sha dispatch is the PR GUI leg: exact head on its own branch, mapped classes only, nothing else runs", () => {
+product.test("D481: a pr+sha dispatch is the PR GUI leg: exact head on its own branch, mapped classes only, nothing else runs", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/desktop.yml", import.meta.url), "utf8");
   const job = (name) => new RegExp(`^  ${name}:\\n((?:(?:    .*)?\\n)+)`, "m").exec(text)?.[1] ?? "";
   assert.match(text, /^      sha:\n        description: .*\n        type: string\n        default: ""$/m, "workflow_dispatch input sha");
@@ -1470,7 +1475,7 @@ test("D254: the PR-triggered Mac workflows carry the PR-only cancel and the shar
   }
 });
 
-test("D254: trusted-mac.yml changes only together with a pin to exactly that content (callers and the runner group pin its SHA)", () => {
+product.test("D254: trusted-mac.yml changes only together with a pin to exactly that content (callers and the runner group pin its SHA)", () => {
   const pin = /workflows\/trusted-mac\.yml@([0-9a-f]{40})/g;
   const callers = workflows().filter(([, text]) => /uses: .*workflows\/trusted-mac\.yml@/.test(text));
   const pins = callers.flatMap(([, text]) => [...text.matchAll(pin)].map((m) => m[1])).sort();
@@ -1976,7 +1981,7 @@ test("test-build-walkthrough: the workflow token never reaches a step that runs 
   assert.equal((text.match(/\$\{\{ github\.token \}\}/g) ?? []).length, 2, "the token is named only by those two steps");
   for (const [why, bad] of [
     ["a job env token in the geometry job", text.replace("    needs: resolve\n    runs-on: macos-15\n    timeout-minutes: 30\n", "    needs: resolve\n    runs-on: macos-15\n    timeout-minutes: 30\n    env:\n      GH_TOKEN: ${{ github.token }}\n")],
-    ["a job env token in the walk job", text.replace("    continue-on-error:", "    env:\n      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n    continue-on-error:")],
+    ["a job env token in the walk job", text.replace("    timeout-minutes: 45\n", "    timeout-minutes: 45\n    env:\n      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n")],
     ["a workflow env token", text.replace("\njobs:\n", "\nenv:\n  GH_TOKEN: ${{ github.token }}\njobs:\n")],
     ["the token on the swift test step", text.replace("          DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer\n        run: |\n          swift test", "          DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          swift test")],
     ["the token on the walk", text.replace("          LANGUAGE: ${{ matrix.language }}\n", "          LANGUAGE: ${{ matrix.language }}\n          GH_TOKEN: ${{ github.token }}\n")],
@@ -2001,13 +2006,45 @@ test("test-build-walkthrough resolves its subject once to a full sha before any 
 });
 
 // #3091: the daily run walks one leg at a time, so it holds two hosted Macs at most (geometry runs beside it). A
-// dispatch is release evidence somebody waits for and is not limited.
-test("test-build-walkthrough: only the scheduled run is throttled (#3091)", { skip: !HAVE_YAML && "PyYAML unavailable" }, () => {
+// dispatch on main is release evidence somebody waits for and is not limited. One from another branch walks two (#3163).
+test("test-build-walkthrough: the scheduled run and a branch's dispatch are throttled, main's dispatch is not (#3091, #3163)", { skip: !HAVE_YAML && "PyYAML unavailable" }, () => {
   const parsed = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8"));
   assert.ok(parsed.doc, parsed.error ?? "no parsed document");
   const limit = parsed.doc.jobs.walkthrough.strategy["max-parallel"];
-  assert.equal(limit, "${{ github.event_name == 'schedule' && 1 || 256 }}", "256 is the most legs a matrix can have");
+  assert.equal(limit, "${{ github.event_name == 'schedule' && 1 || github.ref == 'refs/heads/main' && 256 || 2 }}");
+  // ==, && and || on these strings and numbers mean the same in a workflow expression and in JavaScript.
+  const legs = new Function("github", `return ${limit.slice(3, -2)}`);
+  for (const [event_name, ref, most] of [["schedule", "refs/heads/main", 1], ["workflow_dispatch", "refs/heads/main", 256],
+    ["workflow_dispatch", "refs/heads/claude/a-branch", 2], ["workflow_dispatch", "refs/heads/main-2", 2]])
+    assert.equal(legs({ event_name, ref }), most, `${event_name} on ${ref}; 256 is the most legs a matrix can have`);
   assert.equal(parsed.doc.jobs["notch-geometry"].needs, "resolve", "geometry runs beside the legs");
+});
+
+// #3362: only the synthetic leg decided, and four red dogfood legs stayed unseen in a green run.
+function walkthroughLegProblems(doc) {
+  const problems = [], { walkthrough } = doc.jobs, legs = walkthrough.strategy.matrix.include.map((m) => m.leg);
+  for (const leg of ["synthetic", "dogfood-zh", "dogfood-en", "dogfood-zh-black", "dogfood-en-black", "keychain"])
+    if (!legs.includes(leg)) problems.push(`${leg} is not walked`);
+  for (const [name, job] of Object.entries(doc.jobs)) for (const part of [job, ...(job.steps ?? [])])
+    if (part["continue-on-error"] !== undefined) problems.push(`${name}: ${part === job ? "the job" : part.name ?? part.uses} may fail unseen`);
+  if (walkthrough.strategy["fail-fast"] !== false) problems.push("one red leg stops the others");
+  return problems;
+}
+
+test("test-build-walkthrough: every leg decides the result and none stops the others (#3362)", { skip: !HAVE_YAML && "PyYAML unavailable" }, () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8");
+  const parse = (t) => { const p = parseWorkflowYaml(t); assert.ok(p.doc, p.error ?? "no parsed document"); return p.doc; };
+  assert.deepEqual(walkthroughLegProblems(parse(text)), []);
+  for (const [why, bad] of [
+    ["only the synthetic leg decides", text.replace("    timeout-minutes: 45\n", "    timeout-minutes: 45\n    continue-on-error: ${{ matrix.leg != 'synthetic' }}\n")],
+    ["a walk that may fail", text.replace("      - name: Walk the app\n", "      - name: Walk the app\n        continue-on-error: true\n")],
+    ["a red leg cancels the rest", text.replace("fail-fast: false", "fail-fast: true")],
+    ["the default cancels the rest", text.replace(/      fail-fast: false.*\n/, "")],
+    ["a dropped leg", text.replace("- leg: keychain\n", "- leg: other\n")],
+  ]) {
+    assert.notEqual(bad, text, `mutation applies: ${why}`);
+    assert.equal(walkthroughLegProblems(parse(bad)).length, 1, why);
+  }
 });
 
 test("D587 WP2: only a push-to-main/dispatch workflow may use the coalescing main-train group", () => {
@@ -2176,7 +2213,7 @@ test("#3059: a publishable build must be higher than the published one; an owner
   assert.equal(candidate(one.merge).calls[0], `node scripts/train/train.mjs verify --sha ${one.merge}`);
 });
 
-test("#3059: a main commit older than the release boundary is refused, whatever its files say", { skip: !HAVE_YAML }, (t) => {
+product.test("#3059: a main commit older than the release boundary is refused, whatever its files say", { skip: !HAVE_YAML }, (t) => {
   const { candidate, old, boundary } = releaseWorld(t);
   const r = candidate(old);
   assert.ok(!r.ok);
