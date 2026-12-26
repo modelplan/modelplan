@@ -77,6 +77,8 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture2487Alerts() async throws { try await edgeCaptures("alerts") }
     func testHostedDesignCapture2487Deck() async throws { try await edgeCaptures("deck") }
     func testHostedDesignCapture2487DeckWaiting() async throws { try await edgeCaptures("deck-waiting") }
+    /// #2083: the light of the Deck away from its opening place. English only: the words are not the subject.
+    func testHostedDesignCapture2083DeckLight() async throws { try await edgeCaptures("deck-light") }
     func testHostedDesignCapture2487GlanceMaterial() async throws { try await edgeCaptures("glance-material") }
 
     func testHostedDesignCapture2400QuotaGlance() async throws { try await edgeCaptures("quota-glance") }
@@ -94,7 +96,7 @@ extension G1SettingsJourneys {
         var images: [[String: Any]] = []
         for (finish, dark) in [("silver", false), ("black", true)] {
             app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-            for locale in ["en-US", "zh-CN"] {
+            for locale in area == "deck-light" ? ["en-US"] : ["en-US", "zh-CN"] {
                 let suffix = "\(finish)-\(locale)"
                 if area == "settings" {
                     images += try await edgeSettings(capture, suffix: suffix, locale: locale, dark: dark)
@@ -191,7 +193,7 @@ extension G1SettingsJourneys {
     private func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
         let clock = ISO8601DateFormatter().string(from: Date())
         let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread",
-                     "quota-glance": "local-counts", "mixed-counts": "local-counts-mixed", "glance-material": "deck"][area] ?? area
+                     "quota-glance": "local-counts", "mixed-counts": "local-counts-mixed", "glance-material": "deck", "deck-light": "deck"][area] ?? area
         var fixture = try edgeData(first, clock: clock)
         let rows = try WireRowsSnapshot(sequence: 1, projection: fixture.projection)
         let app = try await entry(locale: locale, captureSkin: dark ? .teBlack : .teSilver, captureRows: rows)
@@ -204,6 +206,14 @@ extension G1SettingsJourneys {
         owner.appearance = .init(theme: dark ? .night : .day, locale: locale == "en-US" ? .en : .zhCN,
                                  profile: .full, reduceMotion: true, size: .percent100, skin: dark ? .teBlack : .teSilver)
         owner.hasSubscriptions = { true }
+        /// Where the menu-bar icon stands, and with it the opening place under it (`deck-light` alone).
+        var icon: CGRect?
+        if area == "deck-light" {
+            // The stored setting by its name, so that this file also builds with an app that does not have it.
+            UserDefaults.standard.set(true, forKey: "experimentalDeckLightFollows")
+            owner.anchor = { icon }
+        }
+        defer { if area == "deck-light" { UserDefaults.standard.removeObject(forKey: "experimentalDeckLightFollows") } }
         let coordinator = EngineCockpitCoordinator { [weak owner] context in
             guard let owner else { throw CockpitBridgeError.unavailable }
             let page = owner.makePage(context: context, verified: bundle)
@@ -306,6 +316,32 @@ extension G1SettingsJourneys {
             XCTAssertTrue(mount.routeKey(help), "The Deck accepted the key that opens the keyboard help")
             try await waitDOM("!!document.querySelector('dialog[open]')")
             images.append(try await image("deck-keyboard-help", hullCovered: true))
+        case "deck-light":
+            try await waitDOM("!!document.querySelector('[data-role=te-screen]')?.querySelector('[data-role=quota-value]')")
+            // Taken out without a flight; then with motion, which the light needs, and a steady run lamp: only the light draws.
+            let top = window.frame.maxY
+            deck.setAttached(false)
+            owner.appearance = .init(theme: dark ? .night : .day, locale: .en, profile: .full, reduceMotion: false,
+                                     size: .percent100, skin: dark ? .teBlack : .teSilver, teSteadyLamp: true)
+            coordinator.updateAppearance(owner.appearance)
+            let screen = try XCTUnwrap(window.screen), usable = screen.visibleFrame, size = window.frame.size
+            let left = usable.minX.rounded(.up), right = (usable.maxX - size.width).rounded(.down), middle = ((left + right) / 2).rounded()
+            // The icon stands at the other side (for "low" straight above), so the Deck is a full display away from its opening place.
+            let places: [(name: String, opening: CGFloat, origin: CGPoint)] = [
+                ("deck-light-far-left", right, CGPoint(x: left, y: top - size.height)),
+                ("deck-light-far-right", left, CGPoint(x: right, y: top - size.height)),
+                ("deck-light-low", middle, CGPoint(x: middle, y: usable.minY.rounded(.up))),
+            ]
+            for place in places {
+                let draws = mount.metal.drawCount
+                icon = CGRect(x: place.opening + size.width / 2 - 12, y: usable.maxY, width: 24, height: max(1, screen.frame.maxY - usable.maxY))
+                window.setFrameOrigin(place.origin)
+                deck.fitToDropDisplay(window)
+                XCTAssertEqual(window.frame.origin, place.origin, "\(place.name): the Deck stands where the picture says")
+                try await g1Wait("the light of \(place.name)") { mount.metal.drawCount > draws }
+                try await Task.sleep(for: .milliseconds(600)) // its way takes 300 ms
+                images.append(try await image(place.name))
+            }
         case "models-nine":
             let chart = "document.querySelector('[data-role=te-effort-map]')"
             let compare = "document.querySelector('[data-role=te-model-comparison]')"

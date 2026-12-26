@@ -850,7 +850,13 @@
   "smallLcd.lineLit": 1.5,
   "smallLcd.lineFloor": 0.3,
   "smallLcd.glint": 0.09,
-  "shadow.key.root": 0.45
+  "shadow.key.root": 0.45,
+  "lampMove.share": 0.3,
+  "lampMove.x": 0.01253,
+  "lampMove.y": 0.02678,
+  "lampMove.xx": 0.00033,
+  "lampMove.xy": -0.00158,
+  "lampMove.yy": 0.0013
  },
  "surfaces": {
   "glance": {

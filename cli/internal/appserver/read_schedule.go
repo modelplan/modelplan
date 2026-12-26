@@ -182,6 +182,20 @@ func (s *RefreshScheduler) userActed(tool string, stamp Stamp) {
 	s.asked[tool] = stamp
 }
 
+// revealFailure lets an explicit Refresh show the completed attempt even when
+// the next read must wait. A provisional mark for a running read has neither
+// a streak nor a recovery result. The caller holds s.mu, as in beginRead.
+func revealFailure(cache, tool string, stamp Stamp) bool {
+	record := readFailureRecord(cache, tool)
+	if !record.Withheld || (record.Streak == 0 && !record.Recovering) {
+		return false
+	}
+	record.Withheld = false
+	return consent.Publish(fenceOf(stamp), func() error {
+		return writeFailureRecord(cache, tool, record)
+	}) == nil
+}
+
 // HoldUpdates reports whether ordinary view updates wait for the end of the quiet time. The worker
 // calls Changed then, so the subscriber gets one update with everything in it.
 func (s *RefreshScheduler) HoldUpdates() bool {

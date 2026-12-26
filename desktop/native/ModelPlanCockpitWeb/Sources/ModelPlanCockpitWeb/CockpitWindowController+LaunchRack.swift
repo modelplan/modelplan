@@ -50,6 +50,7 @@ extension CockpitWindowController {
     openClampIfDeparted()
     if animation.stepMotion(at: now) {
       syncPassThrough() // D454 (macrev2-1269-1): the window moved under the pointer this tick
+      if !animation.isMoving { moveDeckLight() } // #2083: the last step can be too short for a draw of its own
     }
     refreshRack()
     if rackExtension == rackTarget, !rackSettledWaiters.isEmpty {
@@ -99,6 +100,7 @@ extension CockpitWindowController {
     // in the same step and before anything below moves the boom or the cockpit.
     if clampReleasing { releaseClampNow() }
     animation.cancelMotion(); rackSettledWaiters = []
+    defer { moveDeckLight() } // #2083: the motion ends here, short of its last step
     if flying { flying = false; latch(); return }
     if entering {
       entering = false; rackHidesInHome = false

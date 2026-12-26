@@ -314,6 +314,57 @@ for (const locale of ['en', 'zh-CN']) {
   });
 }
 
+test('#2883 holding and releasing the knob keeps a tape preview', async ({ page }) => {
+  const deck = await open(page, { locale: 'en' }, data => { withEffortComparisons(withFiveEffortSessions(data)); });
+  await deck.tape.press('Shift+ArrowRight');
+  const moment = await deck.moment();
+  const dial = page.locator('[data-role=te-dial]');
+  await expect(dial).toBeEnabled();
+  await dial.hover();
+  await page.mouse.down();
+  // Hold past the knob's 260 ms comparison threshold.
+  await page.waitForTimeout(400);
+  await expect(deck.plate).toHaveText(moment);
+  await page.mouse.up();
+  await expect(deck.plate).toHaveText(moment);
+  await expect(deck.ghost).toHaveAttribute('data-on', 'true');
+});
+
+test('#2883 after a mouse scrub the arrows move the tape', async ({ page }) => {
+  const deck = await open(page, { locale: 'en' }, data => {
+    withEffortComparisons(withFiveEffortSessions(data));
+    for (const row of data.projection.rows) {
+      for (const window of row.accounts[0].windows) window.resetsAt = '2026-11-04T17:00:00Z';
+    }
+    codexWeekAtOne(data);
+  });
+  await page.mouse.move(deck.band.x + deck.band.width / 4, deck.y);
+  await page.mouse.down();
+  await page.mouse.move(deck.band.x + deck.band.width / 2, deck.y);
+  await page.mouse.up();
+  await expect(deck.tape).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect(deck.plate).toHaveText('17:00');
+  await expect(deck.tape).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect(deck.plate).toHaveText('13:00');
+  await page.keyboard.press('ArrowRight');
+  await expect(deck.plate).toHaveText('17:00');
+});
+
+test('#2883 the preview plate clears the conclusion', async ({ page }) => {
+  const deck = await open(page, { locale: 'en' });
+  await page.mouse.click(deck.band.x + deck.band.width / 2, deck.y);
+  await expect(deck.plate).toBeVisible();
+  // The current Deck shows the quota conclusion above the ruler in place of the old Available line.
+  const line = page.locator('.te-quota-conclusion');
+  const ruler = deck.tape.locator('.te-tape-ruler-plate');
+  await expect(line).toContainText('Preview');
+  await expect(ruler).toBeVisible();
+  const [heading, plate] = await Promise.all([line.boundingBox(), ruler.boundingBox()]);
+  expect(plate.y).toBeGreaterThanOrEqual(heading.y + heading.height);
+});
+
 test('turning the knob goes back to now first', async ({ page }) => {
   const deck = await open(page, {}, data => { withEffortComparisons(withFiveEffortSessions(data)); });
   await deck.tape.press('Shift+ArrowRight');

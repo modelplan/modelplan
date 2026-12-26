@@ -156,7 +156,7 @@ func NewSharedBackend(config SharedConfig) (*SharedBackend, error) {
 func (b *SharedBackend) Capabilities() []string {
 	caps := []string{"rows", "consent", "credentials", "diagnostics", "refreshDecisionsV1", CapabilityWindowSources, CapabilityCockpitDetailsV1, CapabilityAccountTodayV1, CapabilityCockpitForecastV1, CapabilityForecastProducerV1, CapabilityCockpitHistoryV1, CapabilityCockpitLocalCountsV1, CapabilityCockpitModelsV1, CapabilityCockpitSessionsV1, CapabilityCockpitPeaksV1, CapabilityCockpitPeakCalendarV1, CapabilityCockpitPublicationStateV1, CapabilityCockpitVisibleScopeV1, CapabilityAPIAccountsV1, CapabilityWindowDeadlinesV1, CapabilityQuotaDisplayV1, CapabilityWidgetRefillV1, CapabilityWindowExpiryV1, CapabilityLocalUsageV1, CapabilityLastCauseV1, CapabilityCredentialRecoveryV1, CapabilityPartialGrantV1}
 	if b.config.ResetPublication != nil {
-		caps = append(caps, CapabilityResetEvents, CapabilityResetEventLinksV1)
+		caps = append(caps, CapabilityResetEvents, CapabilityResetEventLinksV1, CapabilityResetArrivalsV1)
 	}
 	if b.config.ResetFallback != nil {
 		caps = append(caps, CapabilityResetEventFallbackV1)
@@ -422,6 +422,7 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 		quota.RememberReadBefore(p.Cache, projection, admission.Fence())
 	}
 	var resetEvents *[]rows.ResetEvent
+	var resetRecords []json.RawMessage
 	var publicModels []digest.Model
 	var publicCheckedAt time.Time
 	var publicSpeedTiers []digest.SpeedTier
@@ -450,6 +451,7 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 			publicCheckedAt = d.CheckedAt
 			publicSpeedTiers = d.Speed
 			publicMultipliers = d.Multipliers
+			resetRecords = d.Resets
 			events, dropped := resetevents.ProjectWithMemo(d, projection, in.Now, b.resetMemo)
 			droppedResetConfirmations = dropped
 			resetEvents = &events
@@ -467,13 +469,17 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 			}
 			return false
 		}); len(records) > 0 {
-			var published []rows.ResetEvent
+			own := resetevents.Reports{Records: resetRecords}
 			if resetEvents != nil {
-				published = *resetEvents
+				own.Events = *resetEvents
 			}
-			merged := resetevents.MergeFallback(published, resetevents.ProjectFallback(records, projection, in.Now, b.fallbackMemo), publicationAt)
-			resetEvents = &merged
+			feed := resetevents.Reports{Events: resetevents.ProjectFallback(records, projection, in.Now, b.fallbackMemo), Records: records}
+			merged := resetevents.MergeFallback(own, feed, publicationAt)
+			resetEvents, resetRecords = &merged.Events, merged.Records
 		}
+	}
+	if resetEvents != nil {
+		resetevents.AttachArrivals(*resetEvents, resetRecords, projection, report, in.Now)
 	}
 	facts := wire.ConsentFacts{TextVersion: consent.TextVersion, Scopes: []wire.ConsentScope{}}
 	if !changed && detected["opencodego"] {

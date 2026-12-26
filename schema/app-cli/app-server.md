@@ -454,6 +454,14 @@ server keeps that cache current with the ordinary public publication sync, which
 needs no consent and carries no account data; `--offline` and `--read-only` start
 no fetch. The events themselves start no fetch, and queries read only the cache.
 
+With `resetArrivalsV1` and `resetEvents`, a direct reset can carry optional
+`arrivals` on the rows projection and in cockpit details. Each entry names the
+local `subscriptionRef` and a `state` of `arrived`, `not_arrived` or `cannot_tell`.
+Only `arrived` carries `arrivedAt`, the start of the new period. A missing array,
+missing subscription or unknown state means `cannot_tell`. The public status
+keeps its own meaning. Reset credits use their existing count rule. The engine
+keeps the comparison in the local account snapshot and sends it only over stdio.
+
 The server advertises `resetEventFallbackV1` when a fallback is configured (D559).
 While the engine has no usable publication (the cache cannot be loaded or verified,
 whatever its timestamps say; a fresh cache waits for its first sync's outcome), its last successful check is older than 2 hours, or its last
