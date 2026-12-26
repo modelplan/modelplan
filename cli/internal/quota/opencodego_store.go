@@ -257,13 +257,18 @@ var readOpenCodeGoStoredKey = openCodeGoStoredKey
 // fetchOpenCodeGoFromStore (D529): the stored key, read only while the store scope is live, held in memory for the
 // one pinned request, which is dispatched only while the scope is still live. It returns the key for the keyed
 // reference only (never stored).
-func fetchOpenCodeGoFromStore(ctx context.Context, c *http.Client, fence consent.Fence, region string, now time.Time) (codexbarEntry, string) {
+func fetchOpenCodeGoFromStore(ctx context.Context, c *http.Client, fence consent.Fence, region string, now time.Time, checkedKey *string) (codexbarEntry, string) {
 	live := openCodeGoStoreLive(fence)
 	withdrawn := codexbarEntry{Status: "error", ErrorCode: "consent_required", Error: "consent_required", ObservedAt: now.UTC()}
 	if !live() {
 		return withdrawn, ""
 	}
-	key := readOpenCodeGoStoredKey()
+	var key string
+	if checkedKey != nil {
+		key = *checkedKey
+	} else {
+		key = readOpenCodeGoStoredKey()
+	}
 	if !live() {
 		return withdrawn, ""
 	}
@@ -272,4 +277,30 @@ func fetchOpenCodeGoFromStore(ctx context.Context, c *http.Client, fence consent
 		return withdrawn, ""
 	}
 	return e, key
+}
+
+// A stored answer can survive a restart, but its key can change outside
+// ModelPlan. Compare the existing reference under the selected scope without
+// allocating a new one. Only the store route may open the store.
+func openCodeGoCacheMatches(p Paths, x Selection, e codexbarEntry) bool {
+	switch openCodeGoSource(p, x.KeyEnv) {
+	case openCodeGoFromManual:
+		return pastedKeyReading(p.Cache, x.Provider, e)
+	case openCodeGoFromEnv:
+		if e.SubscriptionRef == "" || IdentityOff() {
+			return false
+		}
+		return lookupSubscription(p.Cache, nativeIdentityBasis(x), nativeDetectedKey(p, x)) == e.SubscriptionRef
+	case openCodeGoFromStore:
+		if e.SubscriptionRef == "" || IdentityOff() {
+			return false
+		}
+		live := openCodeGoStoreLive(admissionFor(p).Fence())
+		if !live() {
+			return false
+		}
+		key := readOpenCodeGoStoredKey()
+		return live() && lookupSubscription(p.Cache, openCodeStoreIdentityBasis, key) == e.SubscriptionRef
+	}
+	return false
 }

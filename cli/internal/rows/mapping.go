@@ -2,6 +2,7 @@
 package rows
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 )
@@ -135,17 +136,66 @@ func reasonForTool(tool string, outcome Outcome) Reason {
 var unexplainedCauses = map[Code]bool{"": true, CodeOther: true, CodeClosed: true, CodeRPCError: true,
 	CodeHTTP403: true, CodeParseError: true, CodeNoUsageWindows: true}
 
+// A closed reader has a more specific explanation only when the native
+// source recorded an exit. Never use a cached message as row text.
+func kiroExitFor(tool string, sources []SourceState, code, cause Code) *KiroExit {
+	if code != CodeClosed && code != CodeStaleReading && !(code == CodeNeverRead && cause == CodeClosed) {
+		return nil
+	}
+	for _, s := range sources {
+		if s.Source == "native:kiro" && CanonicalTool(s.Source) == tool && s.ErrorCode == "closed" && s.KiroExit.Valid() {
+			return s.KiroExit
+		}
+	}
+	return nil
+}
+
+func (e *KiroExit) reason() Text {
+	if e.Step == "initialize" {
+		return Text{EN: fmt.Sprintf("Kiro CLI exited during startup (exit code %d)", e.ExitCode),
+			ZH: fmt.Sprintf("Kiro CLI 在启动时退出（退出码 %d）", e.ExitCode)}
+	}
+	return Text{EN: fmt.Sprintf("Kiro CLI exited before replying to the usage request (exit code %d)", e.ExitCode),
+		ZH: fmt.Sprintf("Kiro CLI 在回复用量请求前退出（退出码 %d）", e.ExitCode)}
+}
+
+func (e *KiroExit) nextStep() Text {
+	if e.Step == "initialize" {
+		return Text{EN: "Update Kiro CLI, then refresh", ZH: "更新 Kiro CLI 后刷新"}
+	}
+	return Text{EN: "Check your Kiro CLI sign-in, then refresh", ZH: "检查 Kiro CLI 登录状态后刷新"}
+}
+
+func attemptReason(tool string, outcome Outcome, cause Code, exit *KiroExit) Reason {
+	if outcome.Code == CodeNeverRead && cause != "" {
+		return neverReadReason(tool, cause, exit)
+	}
+	reason := reasonForTool(tool, outcome)
+	if exit != nil && outcome.Code == CodeClosed {
+		reason.Text = exit.reason()
+	}
+	if exit != nil && outcome.Code == CodeStaleReading {
+		said := exit.reason()
+		reason.Text.EN += ". " + said.EN
+		reason.Text.ZH += "。" + said.ZH
+	}
+	return reason
+}
+
 // neverReadReason is the line of a paused row: that reading has stopped, and how the last try ended in
 // the words that cause has on any other row.
-func neverReadReason(tool string, cause Code) Reason {
+func neverReadReason(tool string, cause Code, exit *KiroExit) Reason {
 	en, zh := "Never read successfully; automatic reading is paused.", "从未读取成功，已暂停自动读取。"
 	if cause != "" {
 		said := reasonForTool(tool, Describe(cause)).Text
+		if exit != nil {
+			said = exit.reason()
+		}
 		// A paused tool does not retry, so a cause that promises it drops the promise.
 		en += " Last try: " + midSentence(strings.TrimSuffix(said.EN, "; it will retry on its own")) + "."
 		zh += "上次尝试：" + strings.TrimSuffix(said.ZH, "，稍后自动重试") + "。"
 	}
-	if unexplainedCauses[cause] {
+	if unexplainedCauses[cause] && exit == nil {
 		en += " No subscription any more?"
 		zh += "订阅已经停了？"
 	}

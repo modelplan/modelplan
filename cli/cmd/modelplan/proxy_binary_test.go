@@ -20,7 +20,7 @@ import (
 func TestProxyPasswordCanaryRealBinary(t *testing.T) {
 	const canary = "CANARY-PROXY-PASSWORD-7f3a"
 	binary := filepath.Join(t.TempDir(), "modelplan")
-	if b, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+	if b, err := exec.Command("go", "build", "-buildvcs=false", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v: %s", err, b)
 	}
 	l, err := net.Listen("tcp", "127.0.0.1:0")
