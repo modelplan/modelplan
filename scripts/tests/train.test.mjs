@@ -671,9 +671,9 @@ test("canary: a later failed attempt on a commit that passed supersedes its succ
 });
 
 const walkOf = (s) => ({ id: 77, path: ".github/workflows/test-build-walkthrough.yml", head_branch: "main", event: "workflow_dispatch", head_sha: s, display_title: "Test build walkthrough " + s, status: "completed", conclusion: "success" });
-// The walkthrough's job records. Only the two Mac jobs decide; a dogfood leg may fail.
+// The walkthrough's job records of a green run: every leg passed (#3362).
 const walkJobs = (walk, over = {}) => ["resolve", "walkthrough (dogfood-zh)", ...WALKTHROUGH_JOBS].map((name) => ({ id: nextId++, name, run_id: walk.id, head_sha: walk.head_sha, status: "completed",
-  conclusion: name.includes("dogfood") ? "failure" : "success", ...(name === "resolve" ? { runner_name: "GitHub Actions 2", labels: ["ubuntu-latest"] } : HOSTED15), ...(over[name] ?? {}) })).filter((j) => !j.absent);
+  conclusion: "success", ...(name === "resolve" ? { runner_name: "GitHub Actions 2", labels: ["ubuntu-latest"] } : HOSTED15), ...(over[name] ?? {}) })).filter((j) => !j.absent);
 const walksOf = (...walks) => Object.fromEntries(walks.map((w) => [w.id, walkJobs(w)]));
 test("canary: a build needs a passing train at exactly its commit, green at or past it and the D553 walkthrough", async () => {
   const ra = run(A);

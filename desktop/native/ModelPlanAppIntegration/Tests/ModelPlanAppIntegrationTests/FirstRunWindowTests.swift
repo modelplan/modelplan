@@ -10,11 +10,11 @@ import ModelPlanTEShell
 import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
-/// #2976: pictures of the one-page first run in its own window: the list, one tool's consent, no tool found and an engine
-/// that failed, in silver and black, English and Chinese. The window, the page and its words come from the app's own host
-/// over invented facts; nothing on this Mac is read. Opt-in: the design capture 2976-te-first-run
-/// (design-capture-pilot/DesignCapture2976.swift) sets TEFIRSTRUN_WINDOW_OUTPUT and builds the official page first.
-@MainActor final class FirstRunWindowCaptureTests: XCTestCase {
+/// #2976: the one-page first run in its own window: the list, one tool's consent, no tool found and an engine that failed.
+/// The window, the page and its words come from the app's own host over invented facts; nothing on this Mac is read.
+/// With TEFIRSTRUN_WINDOW_OUTPUT the same test also draws every state in silver and black, English and Chinese: the design
+/// capture 2976-te-first-run (design-capture-pilot/DesignCapture2976.swift) sets it.
+@MainActor final class FirstRunWindowTests: XCTestCase {
     private struct Scene { let name: String, focus: String?, engine: SettingsWindowHost.FirstRunEngine, tools: Bool, shows: String }
     private static let scenes = [
         Scene(name: "list", focus: nil, engine: .ready, tools: true, shows: "[data-first-row=codex]"),
@@ -89,12 +89,9 @@ import ModelPlanWire
         return ["file": file, "windowSizePoints": ["width": Double(bounds.width), "height": Double(bounds.height)]]
     }
 
-    func testCaptureFirstRunWindowWhenRequested() async throws {
-        guard let destination = ProcessInfo.processInfo.environment["TEFIRSTRUN_WINDOW_OUTPUT"] else {
-            throw XCTSkip("Set TEFIRSTRUN_WINDOW_OUTPUT to capture the first-run window")
-        }
-        let folder = URL(fileURLWithPath: destination, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    func testTheWindowShowsTheListOneConsentNoToolAndAFailedEngine() async throws {
+        let folder = ProcessInfo.processInfo.environment["TEFIRSTRUN_WINDOW_OUTPUT"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        if let folder { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
         let official = repository().appendingPathComponent("desktop/cockpit/.tmp/official")
         let manifest = try Data(contentsOf: official.appendingPathComponent("bundle-manifest.json"))
         let bundle = try VerifiedCockpitBundle(root: official, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
@@ -106,9 +103,9 @@ import ModelPlanWire
         defer { application.appearance = appearance }
         SettingsFramePreview.configureTypography()
         var images = [[String: Any]]()
-        for finish in TEWindowFrame.Finish.allCases {
+        for finish in folder == nil ? [.silver] : TEWindowFrame.Finish.allCases {
             application.appearance = NSAppearance(named: finish == .black ? .darkAqua : .aqua)
-            for english in [true, false] {
+            for english in folder == nil ? [true] : [true, false] {
                 for scene in Self.scenes {
                     let file = "first-run-\(scene.name)-\(finish.rawValue)-\(english ? "en-US" : "zh-CN").png"
                     let profile = FileManager.default.temporaryDirectory.appendingPathComponent("first-run-capture-" + UUID().uuidString)
@@ -133,11 +130,12 @@ import ModelPlanWire
                     let window = try XCTUnwrap(host.firstRunWindow, file)
                     let web = try XCTUnwrap(window.contentView.flatMap(webView(in:)), file)
                     try await wait(for: scene.shows, in: web, file)
-                    images.append(try await picture(window, web: web, file: file, into: folder))
+                    if let folder { images.append(try await picture(window, web: web, file: file, into: folder)) }
                     host.closeFirstRun()
                 }
             }
         }
+        guard let folder else { return }
         let data = try JSONSerialization.data(withJSONObject: ["captures": images], options: [.prettyPrinted, .sortedKeys])
         try data.write(to: folder.appendingPathComponent("manifest.json"))
     }

@@ -99,7 +99,6 @@
         "label:Effort preview": "label:档位预演",
         "label^:Alerts": "label^:提醒",
         "label^:Preview ": "label^:预演 ",
-        "label^:Preview GPT-6.1 Sol ": "label^:预演 GPT-6.1 Sol ",
         "title^:7 days": "title^:7天",
         "value~: session": "value~:个会话",
         "value~:Compare only, nothing changes": "value~:只是比较，不改任何设置",

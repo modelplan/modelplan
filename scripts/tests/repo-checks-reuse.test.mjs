@@ -3,11 +3,12 @@
 // scratch merge commit and a local API, and read the step conditions of the shipped workflow.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
+import { SUCCESS, ciState, prRunScope } from "../merge-gates/rules.mjs";
 
 const PATH = ".github/workflows/repo-checks.yml", REPO = "modelplan/modelplan";
 const PROOF = "Look for finished full checks of this head and base", REUSED = "Full checks reused";
@@ -220,7 +221,54 @@ test("#2740: main advances during a full run: the run passes and proves the test
   }
 });
 
+test("#3368: a new commit waits for no older one, and the proof and the notices-macos skip stay with their own head", async (t) => {
+  const expression = /^  group: repo-checks-\$\{\{ (.*) \}\}$/m.exec(text)[1];
+  const format = (pattern, ...values) => pattern.replace(/\{(\d)\}/g, (_, i) => values[i]);
+  const group = (event, run_id) => String(new Function("github", "format", `return ${expression}`)({ event: { pull_request: {}, ...event }, run_id }, format));
+  const f = fixture(t);
+  const scopeOf = async () => (await runStep(f, "Scope (which inputs changed)", { env: { GITHUB_EVENT_NAME: "pull_request" } })).outputs["notices-mac"];
+  // Two heads of PR 7: only the older one changes a Swift manifest.
+  f.git("checkout", "-q", "pr");
+  writeFileSync(join(f.dir, "Package.swift"), "");
+  f.git("add", "Package.swift");
+  f.git("commit", "-q", "-m", "manifest");
+  const older = { ...f, head: f.git("rev-parse", "HEAD") };
+  f.git("rm", "-q", "Package.swift");
+  f.git("commit", "-q", "-m", "manifest removed");
+  const newer = { ...f, head: f.git("rev-parse", "HEAD") };
+  const event = (h) => ({ pull_request: f.pr({ head: { sha: h.head, ref: "pr" } }) });
+  const checkout = (h) => { f.git("checkout", "-q", "--detach", f.base); f.git("merge", "-q", "--no-ff", "--no-edit", h.head); };
+
+  assert.notEqual(group(event(older), 1), group(event(newer), 2), "another head has another group");
+  assert.equal(group(event(newer), 1), group(event(newer), 2), "the events of one head queue, so a later one finds the proof");
+  assert.notEqual(group(event(newer), 1), group({ pull_request: { ...event(newer).pull_request, number: 8 } }, 1), "another pull request at the same head");
+  assert.notEqual(group({}, 1), group({}, 2), "every other event has a group of its own");
+
+  // Both runs end in any order; each head finds only its own.
+  const runOf = (h, id) => ({ id, head_sha: h.head, steps: [markerFor(7, h.head, f.base)], job: { head_sha: h.head } });
+  for (const [mine, other] of [[older, newer], [newer, older]]) {
+    checkout(mine);
+    const ask = async (entries) => (await judge(mine, entries, { event: event(mine) })).outputs;
+    assert.deepEqual(await ask([runOf(other, 10)]), { exact: "true", base: f.base, reuse: "false" }, "the other head proves nothing");
+    assert.equal((await ask([runOf(mine, 10), runOf(other, 11)])).reuse, "true");
+    assert.equal((await ask([runOf(mine, 10), { ...runOf(other, 11), conclusion: "failure" }])).reuse, "true", "nor does it disprove anything");
+    assert.equal(await scopeOf(), String(mine === older), "the notices scope is the run's own");
+  }
+  // The skip is decided from the run's own event and its own checks job.
+  const notices = text.slice(text.indexOf("\n  notices-macos:\n"), text.indexOf("\n  # Native required check."));
+  assert.match(notices, /^    needs: \[checks, mac-tail\]$/m);
+  assert.match(notices, /^    if: .*needs\.checks\.outputs\.notices-mac == 'true'\) && github\.event_name != 'pull_request' && /m);
+  // The gate reads that skip from the runs of the head it judges: the older head's green does not stand in for the newer one.
+  const record = (h, id) => ({ id, workflow_id: 5, path: PATH, name: "repo checks", event: "pull_request", status: "completed", conclusion: "success", run_attempt: 1,
+    head_sha: h.head, head_branch: "pr", head_repository: { full_name: REPO }, pull_requests: [{ number: 7 }] });
+  const scope = prRunScope({ number: 7, head: { sha: newer.head, ref: "pr", repo: { full_name: REPO } }, base: { ref: "main", repo: { full_name: REPO } } });
+  assert.notEqual(ciState([record(older, 1)], [], { required: [PATH], scope }).state, SUCCESS);
+  assert.equal(ciState([record(older, 1), record(newer, 2)], [], { required: [PATH], scope }).state, SUCCESS);
+});
+
 const GUARD = "steps.proof.outputs.reuse != 'true'";
+// #3368: a step a product change leaves out, and the one that then runs instead.
+const [LEFT_OUT, INSTEAD] = ["!=", "=="].map((is) => `\${{ !cancelled() && ${GUARD} && steps.scope.outputs.process-tests ${is} 'false' }}`);
 const EVERY_EVENT = "${{ !cancelled() && github.event_name == 'pull_request' }}";
 test("#2740: only the expensive steps carry the guard; everything else runs on every PR event", () => {
   const unguarded = steps.filter((s) => !s.if.includes(GUARD)).map((s) => [s.name, s.if]);
@@ -238,18 +286,78 @@ test("#2740: only the expensive steps carry the guard; everything else runs on e
     [METADATA, EVERY_EVENT],
     ["CLI candidate pin: compare candidate or changed native pin to its release tag", EVERY_EVENT],
     ["PR-open gate lint: warn on missing design IDs or unlisted staging", EVERY_EVENT],
+    // #3314: judges the current body, and the merge group.
+    ["source-policy: Swift-chosen texts do not grow (#3314)", "${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}"],
     // #3094: judges the current body, and the merge group.
     ["repair marks: none names this pull request (#3094)", "${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}"],
   ]);
   // The guard is only ever false when a pull_request step said so: every other event has no proof output and runs in full.
   const notices = "steps.scope.outputs.notices == 'true'", pr = "github.event_name == 'pull_request'";
   const allowed = [GUARD, `!cancelled() && ${GUARD}`, `!cancelled() && ${notices} && ${GUARD}`, `!cancelled() && ${pr} && ${GUARD}`].map((c) => `\${{ ${c} }}`);
+  allowed.push(LEFT_OUT, INSTEAD);
   const guarded = steps.filter((s) => s.if.includes(GUARD) && s !== markerStep());
   for (const s of guarded) assert.ok(allowed.includes(s.if), `${s.name}: ${s.if}`);
   assert.ok(guarded.length > 40);
   assert.deepEqual(guarded.filter((s) => s.if.includes(notices)).map((s) => s.name.split(":")[0]), ["third-party notices", "third-party notices"]);
   assert.equal(step(PROOF).id, "proof");
   assert.equal(steps.filter((s) => s.id === "proof").length, 1);
+});
+
+test("#3368: only a pull request whose change was read and names no process file leaves the process tests out", async (t) => {
+  const SCOPE = "Scope (which inputs changed)";
+  // The merge commit of a change to `paths`; a pair moves a file.
+  const change = (...paths) => {
+    const f = fixture(t);
+    const put = (path) => { mkdirSync(dirname(join(f.dir, path)), { recursive: true }); writeFileSync(join(f.dir, path), "x\n".repeat(40)); };
+    f.git("checkout", "-q", "--detach", f.base);
+    for (const [from] of paths.filter(Array.isArray)) put(from);
+    f.git("add", "-A");
+    f.git("commit", "-q", "--allow-empty", "-m", "files");
+    const base = f.git("rev-parse", "HEAD");
+    for (const path of paths) {
+      if (Array.isArray(path)) { mkdirSync(dirname(join(f.dir, path[1])), { recursive: true }); f.git("mv", ...path); } else put(path);
+    }
+    f.git("add", "-A");
+    f.git("commit", "-q", "--allow-empty", "-m", "change");
+    const head = f.git("rev-parse", "HEAD");
+    f.git("checkout", "-q", "--detach", base);
+    f.git("merge", "-q", "--no-ff", "--no-edit", head);
+    return f;
+  };
+  const answer = async (f, env = {}) => {
+    const result = await runStep(f, SCOPE, { env: { GITHUB_EVENT_NAME: "pull_request", ...env } });
+    assert.equal(result.status, 0, result.log);
+    return result.outputs["process-tests"];
+  };
+  const app = change("desktop/a.swift", "cli/main.go", "desktop/scripts/x.mjs", "scripts-old/x.mjs", "desktop/native/tools/other/x.py", "docs/a.md");
+  assert.equal(await answer(app), "false");
+  for (const path of ["scripts/x.mjs", "scripts/tests/fixtures/a.json", ".github/workflows/ci.yml", ".github/\u00fc.yml", "desktop/native/tools/ci/new.pl", "desktop/native/verification/a/b.tsv",
+    ["scripts/moved.mjs", "desktop/moved.mjs"]]) assert.equal(await answer(change("desktop/a.swift", path)), "true", String(path));
+  assert.equal(await answer(change()), "true", "a change that names no file");
+  // The same product change with a tool that fails: no clean answer, so everything runs.
+  const bin = mkdtempSync(join(tmpdir(), "repo-checks-bin-"));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  for (const [tool, body] of [["git", "echo desktop/a.swift; exit 128"], ["git", "exit 0"], ["grep", "exit 2"]]) {
+    writeFileSync(join(bin, tool), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+    assert.equal(await answer(app, { PATH: `${bin}:${process.env.PATH}` }), "true", `${tool}: ${body}`);
+    rmSync(join(bin, tool));
+  }
+  // A called workflow sees the event of its caller: the train's push, dispatch or schedule. No answer runs every step.
+  for (const event of ["merge_group", "push", "workflow_dispatch", "schedule"]) assert.equal(await answer(app, { GITHUB_EVENT_NAME: event }), undefined, event);
+});
+
+test("#3368: only self-tests are left out, and the tests in them that read product files run instead", () => {
+  const files = (s) => s.run.match(/scripts\/tests\/[\w.-]+\.test\.mjs/g) ?? [];
+  const out = steps.filter((s) => s.if === LEFT_OUT), instead = steps.filter((s) => s.if === INSTEAD);
+  assert.ok(out.length > 15);
+  for (const s of out) assert.match(s.run, /^node --test(?: scripts\/tests\/[\w.-]+\.test\.mjs)+$/, s.name);
+  assert.equal(instead.length, 1);
+  assert.match(instead[0].run, /^"node --test --test-name-pattern='\^reads product files: '(?: scripts\/tests\/[\w.-]+\.test\.mjs)+"$/);
+  const source = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+  const marked = out.flatMap(files).filter((path) => /^product\.test\(/m.test(source(path)));
+  assert.deepEqual(files(instead[0]).sort(), marked.sort());
+  assert.ok(marked.length > 0);
+  for (const path of marked) assert.ok(source(path).includes("const product = { test: (title, ...rest) => test(`reads product files: ${title}`, ...rest) };"), path);
 });
 
 test("#2740: the marker follows all expensive work, names PR, head and base, and needs a full success", () => {

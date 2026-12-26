@@ -381,7 +381,7 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 		},
 		"failed-cause-texts": {
 			fact("a \"?\" row for each cause", func(s scene) bool {
-				return len(listed(s)) == 3 && !slices.ContainsFunc(listed(s), func(r wire.SurfaceRow) bool { return r.Mark != wire.SurfaceMarkQuestion })
+				return len(listed(s)) == 4 && !slices.ContainsFunc(listed(s), func(r wire.SurfaceRow) bool { return r.Mark != wire.SurfaceMarkQuestion })
 			}),
 			networkGone(),
 			said("the sign-in cause", choice(causes, 0)),
@@ -503,8 +503,9 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 }
 
 // glanceProblems is every way the references fall short: a row without a scene, a scene without a fact its row needs
-// that no gap records, and a gap that records nothing or what is there.
-func glanceProblems(table []string, refs []glanceRef, scenes map[string]scene, facts map[string][]glanceFact) []string {
+// that no gap records, and a gap that records nothing or what is there. A row the table marks for the engine must lack at
+// least one of its facts instead (table_marks_test.go).
+func glanceProblems(table []string, refs []glanceRef, scenes map[string]scene, facts map[string][]glanceFact, marks tableMarks) []string {
 	out := []string{}
 	add := func(format string, a ...any) { out = append(out, fmt.Sprintf(format, a...)) }
 	seen := map[string]bool{}
@@ -516,6 +517,9 @@ func glanceProblems(table []string, refs []glanceRef, scenes map[string]scene, f
 	}
 	for _, id := range table {
 		i := slices.IndexFunc(refs, func(r glanceRef) bool { return r.ID == id })
+		if marks.sceneless[id] && (i < 0 || len(facts[id]) == 0) {
+			continue
+		}
 		if i < 0 {
 			add("%s: names no scene", id)
 			continue
@@ -529,11 +533,15 @@ func glanceProblems(table []string, refs []glanceRef, scenes map[string]scene, f
 			add("%s: nobody has said what this row needs", id)
 		}
 		named := map[string]bool{}
+		met := len(facts[id]) > 0
 		for _, f := range facts[id] {
 			named[f.name] = true
+			met = met && f.holds(s)
 			switch issue, recorded := refs[i].Gaps[f.name]; {
 			case !f.holds(s) && !recorded:
-				add("%s: scene %s lacks %s", id, s.Name, f.name)
+				if !marks.differs[id] {
+					add("%s: scene %s lacks %s", id, s.Name, f.name)
+				}
 			case recorded && f.holds(s):
 				add("%s: scene %s has %s: remove the gap", id, s.Name, f.name)
 			case recorded && issue <= 0:
@@ -545,13 +553,16 @@ func glanceProblems(table []string, refs []glanceRef, scenes map[string]scene, f
 				add("%s: the gap %q is no fact of this row", id, name)
 			}
 		}
+		if marks.differs[id] && met {
+			add("%s: scene %s holds the row: delete the mark ([differs: engine] in its code_differs)", id, s.Name)
+		}
 	}
 	slices.Sort(out)
 	return out
 }
 
 func TestEveryGlanceRowNamesASceneThatHoldsIt(t *testing.T) {
-	for _, problem := range glanceProblems(glanceRowIDs(t), readGlanceRefs(t), goldenScenes(t), glanceFacts(t)) {
+	for _, problem := range glanceProblems(glanceRowIDs(t), readGlanceRefs(t), goldenScenes(t), glanceFacts(t), readTableMarks(t, "glance")) {
 		t.Error(problem)
 	}
 }
@@ -595,7 +606,7 @@ func TestTheGlanceSceneCheckRefuses(t *testing.T) {
 		}, "announced-reset: scene announced has a mark on the lane: remove the gap"},
 	} {
 		changedTable, refs := c.change(slices.Clone(table), readGlanceRefs(t))
-		if got := glanceProblems(changedTable, refs, scenes, facts); !slices.Contains(got, c.want) {
+		if got := glanceProblems(changedTable, refs, scenes, facts, tableMarks{}); !slices.Contains(got, c.want) {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
 	}
@@ -618,9 +629,9 @@ func TestTheGlanceRowsThatTheFieldsOf3140Bring(t *testing.T) {
 		without[name] = s
 	}
 	table, refs, facts := glanceRowIDs(t), readGlanceRefs(t), glanceFacts(t)
-	with := glanceProblems(table, refs, goldenScenes(t), facts)
+	with := glanceProblems(table, refs, goldenScenes(t), facts, tableMarks{})
 	missing := []string{}
-	for _, problem := range glanceProblems(table, refs, without, facts) {
+	for _, problem := range glanceProblems(table, refs, without, facts, tableMarks{}) {
 		if !slices.Contains(with, problem) {
 			id, _, _ := strings.Cut(problem, ":")
 			missing = append(missing, id)

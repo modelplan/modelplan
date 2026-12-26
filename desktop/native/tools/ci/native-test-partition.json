@@ -120,7 +120,9 @@
         "TEDetentGateTests",
         "TEEngineSurfacesTests",
         "TEEntryRouterTests",
+        "TEGlanceAlertsTests",
         "TEGlanceGeometryTests",
+        "TEGlanceInteractionTests",
         "TEWidgetLayoutTests",
         "TEWidgetRefillTests",
         "U8ConsentJourneyTests",
@@ -178,6 +180,14 @@
           "reason": "requires a display with more than 700 points of usable height for the full cockpit"
         },
         "CockpitShutterMotionTests/testG3_108ReduceMotionTogglesAtOnce": {
+          "leg": "gui",
+          "reason": "requires a display with more than 700 points of usable height for the full cockpit"
+        },
+        "CockpitShutterMotionTests/testG3_108ShutterMotionCheckRefusesAnImmediateToggle": {
+          "leg": "gui",
+          "reason": "requires a display with more than 700 points of usable height for the full cockpit"
+        },
+        "CockpitShutterMotionTests/testG3_108ShutterMotionCheckMeasuresAgainAfterAHeldTry": {
           "leg": "gui",
           "reason": "requires a display with more than 700 points of usable height for the full cockpit"
         },
@@ -384,11 +394,6 @@
         "TEApprovedBehaviourTests/testWidgetDrawnOffScreenAtTwoTimesTakesTheTwoTimesPlate": {
           "leg": "gui",
           "reason": "requires a Metal device to draw the widget plate at 2x; skips only when no device is available"
-        },
-        "FirstRunWindowCaptureTests/testCaptureFirstRunWindowWhenRequested": {
-          "leg": "gui",
-          "reason": "opt-in capture of the first-run window: runs only with TEFIRSTRUN_WINDOW_OUTPUT naming an output directory, which no CI leg supplies",
-          "ownMacSkipsToo": true
         },
         "SettingsWindowCaptureTests/testCaptureSettingsWindowWhenRequested": {
           "leg": "gui",

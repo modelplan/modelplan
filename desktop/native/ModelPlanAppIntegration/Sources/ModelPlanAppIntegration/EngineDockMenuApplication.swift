@@ -62,7 +62,7 @@ struct StatusNoticePresentation {
         }
     }
     private var syncingTEGlance = false
-    /// F01 (D695): the page in the Glance panel's content host (the community factory's `TEGlancePageContent`).
+    /// F01 (D695): what stands in the Glance panel's content host (the community factory's `TEGlanceNativeContent`).
     var teGlanceContent: TEGlanceContent? {
         didSet {
             if let oldValue, oldValue !== teGlanceContent { oldValue.enabled = false }
@@ -818,13 +818,19 @@ struct StatusNoticePresentation {
     /// The widget shows its empty station while no tool is read. That is the first run's page as long as a tool waits for
     /// consent or none was found; with a tool already allowed, the reason is in Settings.
     func openEmptyWidgetTarget() {
+        if !openConsentFromEmptySurface() { settingsHost.action() }
+    }
+    /// The one row of an empty Glance, by the same rule; otherwise it adds a subscription in Settings.
+    func openEmptyGlanceTarget() {
+        if !openConsentFromEmptySurface() { Task { await settingsHost.present(paneID: "subscriptions", origin: .userInitiated) } }
+    }
+    private func openConsentFromEmptySurface() -> Bool {
         let consent = scopeConsentEntry.controller
         let tools = consent.settingsTools.map(\.tool)
         guard let firstRunFlow, consent.facts != nil,
-              tools.contains(where: waitsForQuotaConsent) || !tools.contains(where: consent.isQuotaReading) else {
-            settingsHost.action(); return
-        }
+              tools.contains(where: waitsForQuotaConsent) || !tools.contains(where: consent.isQuotaReading) else { return false }
         Task { await firstRunFlow.openFirstRun() }
+        return true
     }
     /// G3-46: a squeezed status item has no visible icon anchor. The cockpit uses the notch edge
     /// on the status item's display for that fallback (D378).

@@ -408,6 +408,9 @@ private actor GateProbe {
         try XCTUnwrap(app.composition.dock.showConsent)()
         try await wait { page.shows == shown + 2 }
         XCTAssertNil(page.focus)
+        page.onClosed?()
+        app.openEmptyGlanceTarget()
+        try await wait { page.shows == shown + 3 }
         XCTAssertEqual(launch.settings.shows, 0)
         let grants = await launch.engine.recordedGrants()
         XCTAssertTrue(grants.isEmpty)

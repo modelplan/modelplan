@@ -136,6 +136,20 @@ func (s *Store) PutObject(hash string, b []byte) error {
 	return writeAtomic(p, b)
 }
 
+// CalendarRefusalPath holds why the last sync refused the optional calendar.
+func (s *Store) CalendarRefusalPath() string { return filepath.Join(s.Dir, "calendar-refusal.json") }
+
+// PutCalendarRefusal writes that note; nil removes it.
+func (s *Store) PutCalendarRefusal(b []byte) error {
+	if b == nil {
+		if err := os.Remove(s.CalendarRefusalPath()); !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	return writeAtomic(s.CalendarRefusalPath(), b)
+}
+
 // ManifestCopyPath is one source's verified manifest, kept by its hash beside manifest.json: two sources can
 // publish the same publication ID with different manifest bytes (macrevb-1515-2), and manifest.json holds only
 // the displayed one.

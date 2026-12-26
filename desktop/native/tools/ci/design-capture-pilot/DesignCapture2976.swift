@@ -15,7 +15,7 @@ final class DesignCapture2976: XCTestCase {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = ["xcrun", "xctest", "-XCTest",
-                             "ModelPlanAppIntegrationTests.FirstRunWindowCaptureTests/testCaptureFirstRunWindowWhenRequested",
+                             "ModelPlanAppIntegrationTests.FirstRunWindowTests/testTheWindowShowsTheListOneConsentNoToolAndAFailedEngine",
                              Bundle(for: Self.self).bundlePath]
         process.environment = environment
         try process.run()

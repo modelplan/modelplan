@@ -94,11 +94,21 @@ import ModelPlanWire
         app.installStatusItem(); app.renderMenu()
         app.teEntry.doubleClickMs = { 0 }    // every click below is a press of its own
         let glance = try XCTUnwrap(app.teGlance as? TEGlanceWindow, "the TE skin has a Glance")
-        XCTAssertNotNil(glance.content, "the factory installs the page content")
+        XCTAssertTrue(glance.content is TEGlanceNativeContent, "the factory mounts the native face")
+        XCTAssertTrue(glance.contentHost.subviews.first is TEGlanceFaceView)
+        XCTAssertTrue(glance.body.isHidden, "the face draws the plate itself")
+        let feed = app.composition.teSurfaces, listener = feed.onChange
+        var widgetHeard = 0
+        feed.onChange = { widgetHeard += 1 }
+        app.mountNativeGlance(reviewConsent: { _ in }, addSubscription: {})
+        feed.onChange?()
+        XCTAssertEqual(widgetHeard, 1, "the Glance does not take the rows' news from the medium widget")
+        feed.onChange = listener
         let content = PageContent()
         app.teGlanceContent = content
         XCTAssertTrue(content.enabled)
         XCTAssertTrue(glance.content === content)
+        XCTAssertFalse(glance.body.isHidden)
         app.composition.applySettings(try XCTUnwrap(app.composition.latestSettings))
         XCTAssertEqual(content.settingsApplications, 1, "Glance follows committed settings before the Deck is created")
         let button = try XCTUnwrap(app.statusButtonForTesting)

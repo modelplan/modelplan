@@ -93,7 +93,7 @@ export function isExempt({ ref, own, bot }) {
 const CANDIDATES = 100;
 const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // Without comments and fenced blocks; one that is never closed reaches to the end, as on GitHub.
-const visible = (text) => String(text ?? "").replace(/\r/g, "").replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/^ {0,3}(```|~~~)[\s\S]*?(?:^ {0,3}\1.*|(?![\s\S]))/gm, " ");
+export const visible = (text) => String(text ?? "").replace(/\r/g, "").replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/^ {0,3}(```|~~~)[\s\S]*?(?:^ {0,3}\1.*|(?![\s\S]))/gm, " ");
 
 // The issues a body says the pull request belongs to: GitHub's closing keywords, or "Part of #<n>" at the start of a line or
 // sentence. "Refs #<n>", "left: #<n>" and a number in passing only mention an issue.

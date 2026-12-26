@@ -6,12 +6,14 @@
 #   env BASE     the merge base of main and the head; empty when it could not be read
 #       HEAD     the head commit, checked out in the current directory
 #       SCRATCH  the scratch path that holds the built app-integration tests
+#       MODELPLAN_U11_TEST_CLI  the real CLI of this head for the tests that start it; without it they skip, which is red
 #       GUI_SECONDS (default 280)  the time cap: with the clean-up the whole step ends within 5 minutes
 #       GUI_IDLE_SECONDS (default 90)  a run that the cap stopped after this long without a line of output hung
 #
-# Red: a failed test, a share that did not run exactly as selected, a skip the owner's Mac would not make, a hang, or a cap
-# reached before one class finished. Green with names: classes that did not fit into the cap (the closest to the change run
-# first) and classes listed as unstable (gui-unstable.json on main). The main train runs both.
+# Red: a failed test, a share that did not run exactly as selected, a skip that gui-left-out.json on main does not allow, a
+# selected class that did not run without a reason on main, a hang, or a cap reached before one class finished. Green with
+# names: classes that did not fit into the cap (a warning; the closest to the change run first) and classes listed as
+# unstable (gui-unstable.json on main). The main train runs both.
 # A selection that cannot be made asks for the whole hosted GUI share. The last line names what ran and what was left out.
 set -euo pipefail
 tools=desktop/native/tools/ci
@@ -29,8 +31,9 @@ partition() { python3 "$tools/native_test_partition.py" "$1" --package app-integ
 finish() {
   local status=$? line
   [ -z "${dock_hidden:-}" ] || { defaults write com.apple.dock autohide -bool false; killall Dock || true; }
-  # One line in any case. When it cannot be made the step is red: "mac pr result" asks for it.
-  line=$(python3 "$select_py" report --only "$only" --log "$all" --late "$late") || { line=; status=1; }
+  # One line in any case. When it cannot be made the step is red: "mac pr result" asks for it. 3: it names a refused class.
+  line=$(python3 "$select_py" report --only "$only" --log "$all" --late "$late") || { [ $? = 3 ] || line=; status=1; }
+  [ ! -s "$late" ] || echo "::warning title=GUI classes held for the main train::did not fit into the time cap: $(paste -sd, "$late")"
   if [ -n "$line" ]; then
     line="$line; $([ "$status" = 0 ] && echo passed || echo FAILED) in ${SECONDS} s"
     echo "$line"
@@ -97,8 +100,8 @@ while IFS= read -r batch <&3; do
     failed=1
   fi
   cat "$log" >> "$all"
-  # Exactly the batch (of a stopped one, the classes it finished) ran, nothing failed, and every skip is one the owner's Mac makes too.
-  partition verify --only "$batch" --log "$log" || failed=1
+  # Exactly the batch (of a stopped one, the classes it finished) ran, nothing failed, and every skip is one that main allows here.
+  partition verify --left-out-ref origin/main --only "$batch" --log "$log" || failed=1
   [ "$batch" = none ] || finished=1
 done 3< "$dir/batches.txt"
 [ "$finished" = 1 ] || { echo "::error::the time cap was reached before one GUI class finished"; failed=1; }
