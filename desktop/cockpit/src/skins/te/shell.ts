@@ -37,7 +37,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
   // D466: the Deck counts presence for eligible news, but only the open Alerts list draws its lines.
   let visible = false;
   function lookAtAlerts() {
-    if (c.glance || !visible || !c.model || !c.alerts) return false;
+    if (!visible || !c.model || !c.alerts) return false;
     const marks = renderedMarks(c.lower);
     const now = Math.max(c.model.now, Date.now());
     const events = drawnNews(c.model.data, now).filter(event => marks.has(newsMark(event)));
@@ -107,7 +107,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
 
   const replaceModel = (value: DeckModel) => {
     c.model = value;
-    if (!c.glance) newsClock.observe(drawnNews(value.data, value.now), value.now, visible, false);
+    newsClock.observe(drawnNews(value.data, value.now), value.now, visible, false);
   };
   let readDelay: number | undefined;
   let readTimer: Animation | undefined;
@@ -191,7 +191,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
       }
     },
     visible(value) {
-      if (c.glance || value === visible) return;
+      if (value === visible) return;
       visible = value;
       const now = Math.max(c.model?.now ?? 0, Date.now());
       newsClock.present(value, now);
