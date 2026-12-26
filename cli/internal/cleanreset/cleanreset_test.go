@@ -141,6 +141,15 @@ func TestChosenDataFolder(t *testing.T) {
 	t.Setenv("MODELPLAN_CACHE", chosen)
 	put(t, chosen, "state.json")
 	put(t, chosen, "observed", "cycles.json")
+	hash := strings.Repeat("a", 64)
+	put(t, chosen, "objects", hash+".json")
+	put(t, chosen, "releases", hash[:24], "manifest.json")
+	put(t, chosen, "releases", hash[:24], hash+".json")
+	put(t, chosen, "diagnostics", "observe-decisions.json")
+	put(t, chosen, "observed", "readers", "codex.json")
+	put(t, chosen, "codexbar", "0.83.0", "CodexBarCLI")
+	put(t, chosen, "read-schedule", "codex.read-before.json")
+	put(t, chosen, "first-read", "codex.json")
 	put(t, chosen, "reader-keys-v1.json")
 	standard := put(t, h, dataDir(t, h), "state.json")
 	settings := put(t, h, ".config", "modelplan", "consent.json")
@@ -400,7 +409,7 @@ func TestLockOrderIsTheCapturesOrder(t *testing.T) {
 }
 
 // What an earlier reset left (the lock files) is nothing to remove, but still keeps readers out
-// while data is removed. A link with a lock's name is not one.
+// while data is removed.
 func TestOnlyLockFilesLeft(t *testing.T) {
 	h := home(t)
 	config := filepath.Join(h, ".config", "modelplan")
@@ -422,11 +431,83 @@ func TestOnlyLockFilesLeft(t *testing.T) {
 	if !errors.Is(err, consent.ErrBusy) || len(removed) != 0 || !exists(data) {
 		t.Errorf("beside a reader: removed %v, %v", removed, err)
 	}
-	outside := put(t, h, "outside")
-	link(t, outside, filepath.Join(config, "consent.json.lock"))
 	apply(t)
-	if exists(data) || exists(filepath.Join(config, "consent.json.lock")) || !exists(outside) {
-		t.Error("the data or the link was left, or the link was followed")
+	if exists(data) || !exists(filepath.Join(config, "consent.json.readers.lock")) {
+		t.Error("reset must clear the data and keep the reader lock")
+	}
+}
+
+func TestChosenDataFolderRefusesForeignContents(t *testing.T) {
+	for _, path := range []string{
+		"releases/0123456789abcdef01234567/archive.zip", "releases/manifest.json",
+		"objects/notes.json", "diagnostics/notes.json", "observed/notes.json",
+		"observed/readers/notes.json", "codexbar/1.2.3/archive.zip",
+		"read-schedule/notes.json", "first-read/notes.json", "state.json/notes.txt",
+	} {
+		t.Run(path, func(t *testing.T) {
+			h := home(t)
+			cache := filepath.Join(h, "chosen")
+			t.Setenv("MODELPLAN_CACHE", cache)
+			settings := put(t, h, ".config", "modelplan", "consent.json")
+			state := put(t, cache, "detected-tools.json")
+			plan, err := New()
+			if err != nil {
+				t.Fatal(err)
+			}
+			foreign := put(t, cache, path)
+			if _, err := New(); !errors.Is(err, ErrForeign) {
+				t.Errorf("preview: %v", err)
+			}
+			if removed, err := plan.Apply(nil); !errors.Is(err, ErrForeign) || len(removed) != 0 {
+				t.Errorf("reset removed %v: %v", removed, err)
+			}
+			if !exists(settings) || !exists(state) || !exists(foreign) {
+				t.Error("reset removed files from a refused profile")
+			}
+		})
+	}
+}
+
+func TestLinkedConsentLocksRefuseReset(t *testing.T) {
+	for _, suffix := range []string{".lock", ".readers.lock"} {
+		for _, kind := range []string{"dangling", "existing"} {
+			t.Run(suffix+"/"+kind, func(t *testing.T) {
+				h := home(t)
+				data := put(t, h, dataDir(t, h), "state.json")
+				settings := put(t, h, ".config", "modelplan", "consent.json")
+				plan, err := New()
+				if err != nil {
+					t.Fatal(err)
+				}
+				target := filepath.Join(h, "outside")
+				if kind == "existing" {
+					// A followed link would contend with this lock and report busy.
+					_, unlock, err := lockFile(target)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer unlock()
+				}
+				path := settings + suffix
+				link(t, target, path)
+				if _, err := New(); !errors.Is(err, ErrLink) || !strings.Contains(err.Error(), path) {
+					t.Errorf("preview: %v", err)
+				}
+				if removed, err := plan.Apply(nil); !errors.Is(err, ErrLink) || len(removed) != 0 {
+					t.Errorf("reset removed %v: %v", removed, err)
+				}
+				// Exercise the open itself, as if the link appeared after inspection.
+				if unlock, err := lockClients(); !errors.Is(err, ErrLink) {
+					if unlock != nil {
+						unlock()
+					}
+					t.Errorf("locking: %v", err)
+				}
+				if !exists(settings) || !exists(data) || !exists(path) || exists(target) != (kind == "existing") {
+					t.Error("reset changed the profile or the link target")
+				}
+			})
+		}
 	}
 }
 
