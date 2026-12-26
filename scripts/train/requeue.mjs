@@ -20,7 +20,7 @@
 // Switch: vars.TRAIN_REQUEUE == 'off' skips the job (rollback); unset = on.
 //   node scripts/train/requeue.mjs [--dry-run]   GITHUB_TOKEN (actions: write, checks: read), GITHUB_REPOSITORY
 import { appendFileSync } from "node:fs";
-import { onlyPublisherJobFailed, retryTrainAcquisition, withoutPublisherJob } from "../merge-gates/hosted-retry.mjs";
+import { retryTrainAcquisition, withoutPublisherJob } from "../merge-gates/hosted-retry.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { recentTrain } from "./cadence.mjs";
 import { judgeTrain, latestPerSha, ownerGuiHint, POLICY } from "./train.mjs";
@@ -91,7 +91,7 @@ export async function reserveCandidate({ gh, sha, dryRun = false, say = () => {}
     if (!page.complete) throw new Error("incomplete candidate train job listing");
     const jobs = page.items.filter((job) => job.run_attempt === candidate.run_attempt);
     const carried = page.items.filter((job) => job.run_attempt < candidate.run_attempt);
-    if (candidate.conclusion === "success" || onlyPublisherJobFailed(jobs)) verdict = await judgeTrain(gh, { run: candidate, jobs, sha, carried });
+    verdict = await judgeTrain(gh, { run: candidate, jobs, sha, carried });
   }
   const head = (await gh.get("/git/ref/heads/main"))?.object?.sha;
   const plan = reservationPlan({ runs, sha, verdict, head });

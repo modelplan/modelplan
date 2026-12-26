@@ -15,7 +15,7 @@
 import { parseInventory, poolState, poolUnavailable } from "../ci-pool/select.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { recentTrain } from "./cadence.mjs";
-import { DEFERRED_CONTEXT, evaluateSha, gitTools, latestPerSha, ownerGuiHint, POLICY, readGreen } from "./train.mjs";
+import { DEFERRED_CONTEXT, evaluateSha, gitTools, latestPerSha, POLICY, readGreen } from "./train.mjs";
 
 const GUI_LABEL = "modelplan-mac-gui";
 export const LABEL = "train-owner-deferred";
@@ -118,7 +118,9 @@ export function render({ latest, since, candidates, state = "unknown" }, repo) {
     "",
     "- outstanding since: " + new Date(since).toISOString(),
     "- newest deferred commit: " + link(latest.sha) + ", train run " + latest.run + ", legs " + latest.keys.join(", "),
-    ...candidates.map((sha) => "- release candidate without owner evidence: " + link(sha) + ". " + ownerGuiHint(sha)),
+    ...candidates.map((sha) => "- release candidate without owner evidence: " + link(sha)
+      + ". While this commit is the head of main, reserve it with `gh workflow run train-ok.yml --ref main -f candidate_sha=" + sha
+      + "`. The reservation requests owner hardware for a new train subject to the three-hour window."),
     "",
     "The `" + DEFERRED_CONTEXT + "` check on each commit lists the deferred evidence. This issue closes when a later full train passes and no release candidate owes owner evidence.",
     `<!-- train-owner-deferred since=${since} -->`,

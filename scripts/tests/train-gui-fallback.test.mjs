@@ -15,7 +15,7 @@ import { classifyOutcome, dailyRates } from "../train/outcomes.mjs";
 import { runRed } from "../train/red.mjs";
 import { SHARED_MAC_LEGS, sharedMacJobs } from "../train/shared-mac.mjs";
 import { WINDOW_MS } from "../train/cadence.mjs";
-import { reservationPlan } from "../train/requeue.mjs";
+import { reservationPlan, reserveCandidate } from "../train/requeue.mjs";
 import { buildCheck, deferredEvidence, describe, gitTools, GREEN_RULES, hostedLegs, owedText, POLICY, publish, runnerOk, statusFor, trainVerdict, verify } from "../train/train.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 
@@ -207,7 +207,10 @@ function github({ trains, jobs, green = G, issues = [], candidates = [], head = 
   let lists = 0;
   const at = (path) => /head_sha=([0-9a-f]{40})/.exec(path)?.[1];
   return { writes,
-    pages: async () => ({ complete: true, items: trains }),
+    pages: async (path) => {
+      const match = /^\/actions\/runs\/(\d+)\/jobs/.exec(path);
+      return { complete: true, items: match ? jobs[match[1]] : trains };
+    },
     all: async (path) => {
       if (path.startsWith("/actions/workflows/train.yml/runs")) { if (!at(path)) { lists++; return onList(lists) ?? trains; } return trains.filter((r) => r.head_sha === at(path)); }
       if (path.startsWith("/actions/workflows/train-ok.yml/runs")) return candidates;
@@ -345,16 +348,35 @@ test("#3053: owed owner evidence stops a public release, not a private owner bui
   assert.deepEqual([flag("release.yml"), flag("desktop.yml")], [[false], [true]], "macos-release.yml: workflow-policy.test.mjs");
 });
 
+test("#3394: reservation accepts a proven historical candidate despite a failed pool selector", async () => {
+  const r = trainRun(A, { event: "workflow_dispatch", conclusion: "failure" });
+  const jobs = jobsOf(r, "owner", { "native-headless": { ...HOSTED, labels: ["macos-latest"] } });
+  jobs.push({ ...jobs[0], id: id++, name: "nongui-pool / pick", conclusion: "failure" });
+  const gh = github({ trains: [r], jobs: { [r.id]: jobs }, head: B, green: B });
+  const release = await verify({ gh, git: line(B, A, G), sha: A });
+  assert.deepEqual([release.ok, release.owed], [true, []]);
+  assert.deepEqual(await reserveCandidate({ gh, sha: A }), { run: null, why: "candidate already has full proof" });
+  assert.deepEqual(gh.writes, []);
+});
+
 test("#3053: owner evidence is owed per release candidate, never per train", async () => {
   const r = trainRun(A, ago(3 * HOLD_MS)), entry = [r, "hosted", { proven: true }];
   assert.deepEqual((await sweep([entry], { inventory: stock(1, 1) })).writes, [], "no incident and no recovery train");
   const issues = [issueBy("<!-- train-owner-deferred since=1 -->")];
   assert.deepEqual((await sweep([entry, [trainRun(B, ago(4 * HOLD_MS)), "hosted"]], { issues })).writes, ["/issues/7/comments", "/issues/7"], "it covers an older deferred train");
   const candidate = { event: "workflow_dispatch", head_branch: "main", conclusion: "success", created_at: new Date(NOW - 3600_000).toISOString(), display_title: "train-ok candidate " + A };
-  const out = await sweep([entry], { candidates: [candidate] });
+  // The reservation joined a running hosted train. Its completion opens the incident inside the admission window.
+  const recent = { ...r, run_started_at: ago(HOLD_MS).run_started_at, updated_at: ago(0).updated_at };
+  const gh = github({ trains: [recent], jobs: { [r.id]: jobsOf(recent, "hosted", { proven: true }) } });
+  assert.match((await reserveCandidate({ gh, sha: A, now: NOW })).why, /within the last three hours/);
+  assert.deepEqual(gh.writes, []);
+  const out = await sweep([[recent, "hosted", { proven: true }]], { candidates: [candidate] });
   assert.deepEqual(out.writes, ["/labels", "/issues"]);
-  assert.match(out.bodies[1].body, /release candidate without owner evidence/);
-  assert.ok(out.bodies[1].body.includes("owner_gui=true -f expected_sha=" + A));
+  const body = out.bodies[1].body;
+  assert.match(body, /release candidate without owner evidence/);
+  assert.match(body, /requests owner hardware/);
+  assert.ok(body.includes("gh workflow run train-ok.yml --ref main -f candidate_sha=" + A));
+  assert.doesNotMatch(body, /gh workflow run train\.yml/);
   const verdict = judge(r, jobsOf(r, "hosted", { proven: true }));
   assert.equal(reservationPlan({ runs: [r], sha: A, verdict, head: A }).dispatch, true);
   assert.match(reservationPlan({ runs: [r], sha: A, verdict, head: B }).why, /owner_gui=true/);
