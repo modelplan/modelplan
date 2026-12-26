@@ -464,7 +464,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     private var teStartupWindow: Bool { usesTE && teFeel.selfTest && (0..<5).contains(Date().timeIntervalSince(teStartup)) }
 
     func deckSkin(_ preferences: SettingsPreferences) -> CockpitAppearance.Skin {
-        guard usesTE else { return preferences.skin == .grey ? .grey : .graphite }
+        guard usesTE else { return .graphite }
         return TEAppearanceRule.deckSkin(preferences.te.appearance)
     }
     init(bundle: URL, settingsStore: SettingsStore) {
@@ -475,7 +475,8 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         // deck as the owner test build. A stable package keeps the entry closed, so it never reaches this page.
         let betaCockpit = app?.object(forInfoDictionaryKey: "ModelPlanCockpitEntryEnabled") as? Bool == true
             && app?.object(forInfoDictionaryKey: "ModelPlanUpdateChannel") as? String == "beta"
-        var skin: CockpitAppearance.Skin? = ownerTest || betaCockpit ? .teSystem : nil
+        let hasDeck = (ownerTest || betaCockpit) && Self.supportsDeck(in: bundle)
+        var skin: CockpitAppearance.Skin? = hasDeck ? .teSystem : nil
         #if MODELPLAN_TEST_ONLY_SPI
         if CommunityCockpitApplicationFactory.verificationFrozenRocket { skin = nil }
         #endif
@@ -505,16 +506,31 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         let verified = await preparation.value
         if verifiedBundle == nil { verifiedBundle = verified }
     }
+    /// Until #3335, the community page lacks the reserved TE stylesheet and artwork.
+    /// Keep the entry closed even for an owner-test package that requests it.
+    nonisolated static func supportsDeck(in bundle: URL) -> Bool {
+        guard Bundle(url: bundle)?.object(forInfoDictionaryKey: "ModelPlanEdition") as? String != "neutral" else { return false }
+        let marker = bundle.appendingPathComponent("Contents/Resources/build-edition.json")
+        // An injected console can run without a packaged page.
+        guard FileManager.default.fileExists(atPath: marker.path) else { return true }
+        return hasOfficialPage(at: marker)
+    }
+
+    nonisolated private static func hasOfficialPage(at marker: URL) -> Bool {
+        guard let data = try? Data(contentsOf: marker), data.count <= 1024,
+              let value = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
+        return value["edition"] as? String == "official"
+    }
+
     nonisolated private static func admit(bundle: URL,pins: [String:String]) throws -> VerifiedCockpitBundle {
         guard CommunityConsentBundleIdentity.matches(bundle:bundle) || CommunityConsentBundleIdentity.matchesOwnerTest(bundle:bundle)
         else { throw CockpitBridgeError.unavailable }
         let editionURL=bundle.appendingPathComponent("Contents/Resources/build-edition.json")
-        var edition="community"
-        if let data=try? Data(contentsOf:editionURL),data.count<=1024,
-           let value=(try? JSONSerialization.jsonObject(with:data)) as? [String:Any],value["edition"] as? String == "official" { edition="official" }
-        guard let pin=pins[edition] else { throw CockpitBridgeError.unavailable }
-        return try VerifiedCockpitBundle(root:bundle.appendingPathComponent("Contents/Resources/Cockpit"),
-            manifestSHA256:pin,allowOfficial:edition == "official")
+        guard hasOfficialPage(at: editionURL), let pin = pins["official"] else { throw CockpitBridgeError.unavailable }
+        let page = try VerifiedCockpitBundle(root: bundle.appendingPathComponent("Contents/Resources/Cockpit"),
+                                             manifestSHA256: pin, allowOfficial: true)
+        guard page.edition == "official" else { throw CockpitBridgeError.unavailable }
+        return page
     }
     /// CKP-SHELL-20 (owner D50): the hidden page starts with the saved appearance, so the first frame
     /// shown is already in the user's language and settings.
@@ -584,6 +600,11 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     func makePage(context: CockpitEngineContext, executable: URL) throws -> CockpitWindowController {
         guard executable.standardizedFileURL == bundle.appendingPathComponent("Contents/Helpers/modelplan").standardizedFileURL
         else { throw CockpitBridgeError.unavailable }
+        #if MODELPLAN_TEST_ONLY_SPI
+        guard usesTE || CommunityCockpitApplicationFactory.verificationFrozenRocket else { throw CockpitBridgeError.unavailable }
+        #else
+        guard usesTE else { throw CockpitBridgeError.unavailable }
+        #endif
         let verified=try verifiedBundle ?? Self.admit(bundle:bundle,pins:CommunityCockpitApplicationFactory.manifestPins)
         verifiedBundle=verified
         return makePage(context:context,verified:verified)
@@ -728,8 +749,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var showTask: Task<Void,Never>?
     var wantsVisible=false
     private var pageOpened = false
-    private var entrance: CockpitEntrance = .fade
-    /// P2-50: the Glance the next open comes from (see `growFromGlance`); handed to the session at the open, like `entrance`.
+    /// P2-50: the Glance the next open comes from (see growFromGlance).
     private var glanceEntry: CockpitDeckPlacement.Entry?
     var fallback: EngineRowsConsole?
     private var appliedSettings: SettingsApplication?
@@ -869,7 +889,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             }
         case .openSettingsRow(let key):owner.settingsRow?(key)
         case .close:owner.coordinator?.requestClose()
-        case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.unreadAck,.teAcknowledgeUpdate,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook:
+        case .detach,.putBack,.scopeSelect,.rangeSelect,.cautionAck,.unreadAck,.teAcknowledgeUpdate,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook:
             // The page owns shell controls; the coordinator validates and
             // consumes scope selection. An unexpected escape fails closed.
             hide()
@@ -930,8 +950,6 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     func refreshTourAnchors() { if wantsVisible { owner.coordinator?.refreshTourAnchors() } }
     func show() { show(fromStatusItem: false) }
     func show(fromStatusItem: Bool) {
-        // CKP-SHELL-33 (D186): an attached status-item or ignition open starts with the launch rack.
-        entrance = fromStatusItem && !owner.shell.detached ? .fromIcon : .fade
         wantsVisible=true
         recovery.beginOpen()
         DiagnosticsLog.shared.info("cockpit", "open requested source=\(fromStatusItem ? "status-item" : "other") pending=\(showTask != nil)")
@@ -965,10 +983,8 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             if owner.coordinator?.presented == false { owner.coordinator?.updateAppearance(owner.appearance) }
             owner.coordinator?.onIntent = { [weak self] intent in self?.handle(intent) }
             activate()
-            owner.shell.nextEntrance = entrance
             owner.shell.nextGlance = glanceEntry; glanceEntry = nil
             owner.coordinator?.open()
-            owner.shell.nextEntrance = .fade
             owner.shell.nextGlance = nil
             showTask = nil
         }

@@ -759,7 +759,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		e.Account.Subscription.Ref != "" && e.Account.Subscription.Ref == previous.Account.Subscription.Ref
 	if !out.Hidden && (sameClaudeSubscription || sameGrokSubscription) && e.Account != nil && previous.Account != nil && e.Status == "ok" && !out.Invalidate &&
 		!generationChanged && captureAllowed(p, provider, previous.Admission, false) {
-		old := displayReading{plan: previous.Metadata.Plan, windows: previous.Account.Windows, lastGoodAt: previous.Account.ObservedAt}
+		old := displayReading{plan: previous.Account.Plan, windows: previous.Account.Windows, lastGoodAt: previous.Account.ObservedAt}
 		attempt := displayAttempt{plan: e.Metadata.Plan, ok: true, windows: e.Account.Windows, observedAt: e.Account.ObservedAt}
 		reading := decideDisplay(old, attempt, now, displayBoundary{})
 		e.Account.Windows = reading.windows
@@ -875,8 +875,12 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		// D943: before the state that says the login or grant changed, so no later read finds the old references.
 		// A read that succeeds says nothing of a change, so the account it names is compared with the one before.
 		otherAccount := e.Status == "ok" && previous.Metadata.AccountKey != "" && previous.Metadata.AccountKey != e.Metadata.AccountKey
-		if e.LoginChanged || e.GenerationChanged || otherAccount {
-			if err := forgetReadBeforeAccounts(p.Cache, rows.CanonicalTool(provider)); err != nil {
+		if generationChanged || e.GenerationChanged || e.LoginChanged || otherAccount {
+			locator := ""
+			if !generationChanged && !e.GenerationChanged {
+				locator = readerProfileLocator(p.Cache, provider, profileKey)
+			}
+			if err := forgetReadBeforeAccounts(p.Cache, rows.CanonicalTool(provider), locator); err != nil {
 				return err
 			}
 		}

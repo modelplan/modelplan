@@ -40,15 +40,9 @@ struct StatusNoticePresentation {
     private var statusPressPending = false
     private lazy var teStatusImage = CommunityMenuBarResources.teTemplateImage(
         in: appBundleURL.appendingPathComponent("Contents/Resources/TE", isDirectory: true))
+    /// The package selects the Deck and its menu together. A saved finish only controls appearance.
     var usesPackagedTEDeck = false
-    private var usesTEMenuBar: Bool {
-        guard edition == .official else { return false }
-        if usesPackagedTEDeck { return true }
-        switch composition.latestSettings?.effective.skin.rawValue {
-        case "teSystem", "teSilver", "teBlack": return true
-        default: return false
-        }
-    }
+    private var usesTEMenuBar: Bool { edition == .official && usesPackagedTEDeck }
     /// D695: the one TE entry state machine. The mark's click and menu, the widget's tiles and top key and the Deck and
     /// Glance keys all go through it, so a press made while a surface still animates sees where it is going.
     private(set) lazy var teEntry: TEEntryCoordinator = makeTEEntry()
@@ -463,7 +457,8 @@ struct StatusNoticePresentation {
         self.appBundleURL = bundleURL
         self.installedVersion = configuration.applicationVersion
         self.edition = edition
-        self.cockpitEntryEnabled = cockpitEntryEnabled ?? (Bundle(url: bundleURL)?.object(forInfoDictionaryKey: "ModelPlanCockpitEntryEnabled") as? Bool ?? false)
+        let requested = cockpitEntryEnabled ?? (Bundle(url: bundleURL)?.object(forInfoDictionaryKey: "ModelPlanCockpitEntryEnabled") as? Bool ?? false)
+        self.cockpitEntryEnabled = requested && edition == .official && CockpitConsoleOwner.supportsDeck(in: bundleURL)
         self.makeSettingsSurface = makeSettingsSurface; self.makeConsole = makeConsole; self.activateSettings = activateSettings
         let contextSource = EngineSettingsContext(bundle: bundleURL, executable: configuration.executableURL)
         self.contextSource = contextSource
@@ -1916,7 +1911,7 @@ struct StatusNoticePresentation {
     }
     /// Test seam for the display a status menu was used on (production: the status item copy's).
     var teStatusDisplayOverride: CGRect?
-    /// The TE skin has a Glance; any other skin has none (and an open one goes away at once).
+    /// Glance follows the packaged TE Deck and closes when that entry is unavailable.
     private func syncTEGlance() {
         let wanted = usesTEMenuBar && !terminating
         // A settings change reaches here through `menuDidChange`: an open Glance takes the new finish at once.
