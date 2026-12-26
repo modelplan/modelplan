@@ -316,7 +316,7 @@ actor SettingsJourneyClient: EngineClient {
         XCTAssertTrue(chineseMenu.delegate is DockStatusMenu)
         let chineseDockMenu = dock.menu()
         XCTAssertTrue(chineseDockMenu.delegate is DockSliverMenu)
-        XCTAssertEqual(chineseMenu.items.filter { !$0.isSeparatorItem && $0.accessibilityIdentifier() != "status.rangeTotal" }.map(\.title), ["时间段", "打开完整面板", "找回完整面板", "居中", "显示额度条", "找到额度条", "重置位置", "设置…", "说明…", "发送反馈…", "退出 ModelPlan"])
+        XCTAssertEqual(chineseMenu.items.filter { !$0.isSeparatorItem && $0.accessibilityIdentifier() != "status.rangeTotal" }.map(\.title), ["时间段", "打开完整面板", "找回完整面板", "居中", "显示额度条", "找到额度条", "重置位置", "设置…", "帮助…", "发送反馈…", "退出 ModelPlan"])
         XCTAssertEqual(Array(chineseDockMenu.items.filter { !$0.isSeparatorItem }.suffix(5)).map(\.title), ["打开完整面板", "自动收起", "设置…", "重置位置", "退出 ModelPlan"])
         XCTAssertTrue(chineseMenu.items.contains { $0.title == "设置…" })
         XCTAssertTrue(chineseMenu.items.contains { $0.title == "打开完整面板" })
