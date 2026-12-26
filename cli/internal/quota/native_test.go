@@ -125,6 +125,47 @@ func nativePaths(t *testing.T) Paths {
 	return p
 }
 
+func TestGLMRemovedKeyHidesCachedReading(t *testing.T) {
+	for _, source := range []string{"environment", "store"} {
+		t.Run(source, func(t *testing.T) {
+			isolateHome(t)
+			_, done := zaiServer(t)
+			defer done()
+			p := nativePaths(t)
+			if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "zai", Backend: BackendNative, Enabled: true}); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("Z_AI_API_KEY", "")
+			if source == "environment" {
+				t.Setenv("Z_AI_API_KEY", "test-key")
+			} else if err := SetManualKey(p.Cache, "zai", "test-key", "global"); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now()
+			if err := RefreshNative(context.Background(), p, now); err != nil {
+				t.Fatal(err)
+			}
+			if a := zcodeAccount(Read(p, now)); a == nil || len(a.Windows) == 0 {
+				t.Fatal("missing initial reading")
+			}
+
+			// Remove the credential alone, leaving the successful probe in the cache.
+			if source == "environment" {
+				if err := os.Unsetenv("Z_AI_API_KEY"); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := writeManualKeys(p.Cache, nil); err != nil {
+				t.Fatal(err)
+			}
+			r := Read(p, now.Add(time.Minute))
+			status, found := zaiSource(r)
+			if !found || status.Status != "missing" || status.ErrorCode != "no_key" || zcodeAccount(r) != nil {
+				t.Fatalf("after removal: account=%t source=%+v", zcodeAccount(r) != nil, status)
+			}
+		})
+	}
+}
+
 func TestNativeZaiRefresh(t *testing.T) {
 	isolateHome(t)
 	seen, done := zaiServer(t)
