@@ -79,6 +79,7 @@ type Window struct {
 	ScopeKnown    bool     `json:"scopeKnown,omitempty"`
 	Kind          string   `json:"kind"` // five_hour | weekly | monthly | spend | unknown
 	Limit         string   `json:"limit,omitempty"`
+	MCPRemaining  *int64   `json:"mcpRemaining,omitempty"`
 	UsedPercent   *float64 `json:"usedPercent"`
 	WindowMinutes int      `json:"windowMinutes,omitempty"`
 	// DurationUnreported keeps WindowMinutes as a sort key when cycle length is unknown.
