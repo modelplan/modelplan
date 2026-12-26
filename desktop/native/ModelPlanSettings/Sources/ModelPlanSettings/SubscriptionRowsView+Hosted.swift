@@ -138,7 +138,10 @@ extension SubscriptionRowsView {
         line.orientation = .vertical; line.alignment = .leading; line.spacing = 2
         line.edgeInsets = .init(top: 4, left: 0, bottom: 4, right: 0)
         line.addArrangedSubview(top)
-        top.widthAnchor.constraint(equalTo: line.widthAnchor).isActive = true
+        // #3274: Auto Layout places a button's alignment rect; a system button's frame reaches past it, so the last one
+        // would stick out of the row. The drawn keys have no such margin.
+        let overhang = look.keepsSystemControls ? controls.last?.alignmentRectInsets.right ?? 0 : 0
+        top.widthAnchor.constraint(equalTo: line.widthAnchor, constant: -overhang).isActive = true
         if !below.isEmpty {
             let column = NSStackView(views: below); column.orientation = .vertical; column.alignment = .leading; column.spacing = 2
             column.translatesAutoresizingMaskIntoConstraints = false

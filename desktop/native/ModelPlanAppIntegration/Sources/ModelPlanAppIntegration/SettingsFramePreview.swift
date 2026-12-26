@@ -148,7 +148,7 @@ import ModelPlanTEWindowLayout
         guard window.isVisible, finish != frame.finish || nowEnglish != english,
               let next = try? TEWindowFrame(surface: surface, finish: finish, navigationTitles: Self.names(english: nowEnglish)) else { return }
         let selected = frame.selectedSection ?? "section-general"
-        let bodyHeight = frame.bounds.height - titleHeight
+        let bodyHeight = frame.bounds.height - frame.headerHeight
         english = nowEnglish
         frame = next
         next.install(in: window, title: nowEnglish ? "Settings" : "设置")
