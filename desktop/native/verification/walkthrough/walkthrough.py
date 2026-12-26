@@ -22,6 +22,8 @@ import tempfile
 import time
 import zlib
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/distribution"))
+import check_cli_pin_consistency as cli_pin
 import acceptance_seed
 import dogfood_seed
 from silhouette_gaps import check_window, plate_luma
@@ -1564,6 +1566,10 @@ def run(args, host):
     problems = check_bundle(info, args.source_sha)
     if problems:
         raise SystemExit("; ".join(problems))
+    reported = cli_pin.run_helper_version(app / cli_pin.HELPER)
+    if not re.fullmatch(r"modelplan [^\s]+\n", reported):
+        raise SystemExit("invalid bundled helper version")
+    provenance = cli_pin.cli_provenance(info, info["ModelPlanPublicSource"], reported.split()[1])
     if args.profile:
         seed = load_profile(args.profile)
     else:
@@ -1618,7 +1624,7 @@ def run(args, host):
     host_facts = {k: v for k, v in facts.items() if k != "sessionUser"}
     manifest = {"schemaVersion": 1, "profile": walk_config.get("profile", "synthetic"), "language": args.language,
                 "finish": args.finish or "default", "sourceSHA": info.get("ModelPlanPublicSource"),
-                "artifact": args.artifact, "host": host_facts, "steps": walkthrough.results, "checks": checks}
+                **provenance, "artifact": args.artifact, "host": host_facts, "steps": walkthrough.results, "checks": checks}
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1, sort_keys=True), encoding="utf-8")
     (out / "SUMMARY.md").write_text(summary(manifest), encoding="utf-8")
     shutil.rmtree(home, ignore_errors=True)

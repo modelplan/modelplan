@@ -183,7 +183,9 @@ def make_app(directory):
     manifest = {'schemaVersion': 1, 'sha256': sha(helper), 'bytes': helper.stat().st_size,
                 'inputSHA256': 'c' * 64, 'bundleIdentifier': 'ai.modelplan.credential-agent'}
     (contents / 'Resources/credential-agent.json').write_text(json.dumps(manifest, sort_keys=True) + '\n')
+    cli_version = json.loads((ROOT / devid.cli_pin.PIN).read_text())['version']
     (contents / 'Info.plist').write_bytes(plistlib.dumps({
+        'ModelPlanPublicSource': SOURCE, 'ModelPlanHelperVersion': cli_version,
         'CFBundleIdentifier': 'ai.modelplan.app', 'CFBundleExecutable': 'ModelPlan', 'ModelPlanEdition': 'official',
         'CFBundleShortVersionString': '0.1.0', 'CFBundleVersion': '1', 'ModelPlanBundledHelperSHA256': sha(cli),
         'ModelPlanCockpitEntryEnabled': False}))
@@ -586,6 +588,10 @@ class Notarization(unittest.TestCase):
         self.assertEqual(receipt['bundleIdentifier'], 'ai.modelplan.app')
         self.assertEqual(receipt['architectures'], ['arm64'])
         self.assertEqual(receipt['sourceCommit'], SOURCE)
+        version = json.loads((ROOT / devid.cli_pin.PIN).read_text())['version']
+        self.assertEqual((receipt['cliOrigin'], receipt['cliVersion'], receipt['cliReleaseTag']),
+                         ('release', version, 'v' + version))
+        self.assertNotIn('cliSourceCommit', receipt)
         sums = (self.output / 'SHA256SUMS').read_text()
         self.assertIn('  ModelPlan-arm64.zip\n', sums)
         self.assertIn(sha(self.output / 'ModelPlan-arm64.zip'), sums)
@@ -856,6 +862,7 @@ class OwnerTestPackage(unittest.TestCase):
         self.app, self.pin = make_app(self.root)
         info_path = self.app / 'Contents/Info.plist'
         info = plistlib.loads(info_path.read_bytes())
+        del info['ModelPlanHelperVersion']
         info.update(ModelPlanOwnerTestBuild=True, ModelPlanCockpitEntryEnabled=True)
         info_path.write_bytes(plistlib.dumps(info))
         self.output = self.root / 'signed-artifact'
@@ -906,6 +913,18 @@ class OwnerTestPackage(unittest.TestCase):
         self.assertIs(receipt['updateCandidate'], False)
         self.assertEqual(receipt['updateFeedURL'], UpdaterBuild.FEED)
         self.assertEqual(receipt['archive'], 'ModelPlan-owner-test-arm64.zip')
+
+        version = json.loads((ROOT / devid.cli_pin.PIN).read_text())['version']
+        self.assertEqual((receipt['cliOrigin'], receipt['cliVersion'], receipt['cliSourceCommit']),
+                         ('source', version + '+owner.' + SOURCE[:12], SOURCE))
+        self.assertNotIn('cliReleaseTag', receipt)
+        publish = devid._load('publish', Path(__file__).with_name('update_publish.py'))
+        # Even a receipt mistakenly marked as a candidate with the public archive name must be refused.
+        receipt.update(updateCandidate=True, archive='ModelPlan-arm64.zip')
+        (self.output / 'build-receipt.json').write_text(json.dumps(receipt))
+        (self.output / 'ModelPlan-owner-test-arm64.zip').rename(self.output / receipt['archive'])
+        with self.assertRaisesRegex(publish.PublishError, 'owner test build'):
+            publish.receipt(self.output, receipt['version'], receipt['build'], UpdaterBuild.FEED, self.root / 'feed')
 
     def test_owner_test_package_without_the_owner_test_flag_is_refused(self):
         mac = FakeMac(self.app)
