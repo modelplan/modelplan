@@ -8,6 +8,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { requiredNotGreen } from "../auto-merge/decide.mjs";
 import { SUCCESS, ciState, prRunScope } from "../merge-gates/rules.mjs";
 
 const PATH = ".github/workflows/repo-checks.yml", REPO = "modelplan/modelplan";
@@ -29,14 +30,28 @@ const markerFor = (number, head, base) => markerStep().name.replace("${{ github.
   .replace("${{ github.event.pull_request.head.sha }}", head).replace("${{ steps.proof.outputs.base }}", base);
 
 // A pull_request checkout: a merge commit whose parents are the base and the head.
-function fixture(t) {
+function fixture(t, { pinned = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "repo-checks-reuse-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: dir, encoding: "utf8", stdio: "pipe" }).trim();
   git("init", "-q", "-b", "main");
+  if (pinned) {
+    const minimum = join(dir, "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineRowsEntry.swift");
+    mkdirSync(dirname(minimum), { recursive: true });
+    writeFileSync(minimum, 'let minimumAppServerVersion = "1.0.0"');
+    writeFileSync(join(dir, "desktop/native/consent-cli-pin.json"), '{"version":"1.0.0"}');
+    mkdirSync(join(dir, "cli"));
+    writeFileSync(join(dir, "cli/main.go"), "package main");
+    git("add", ".");
+  }
   git("commit", "-q", "--allow-empty", "-m", "base");
   const base = git("rev-parse", "HEAD");
   git("checkout", "-q", "-b", "pr");
+  if (pinned) {
+    git("tag", "v1.0.0", base);
+    writeFileSync(join(dir, "cli/main.go"), "package main\nfunc main() {}");
+    git("add", "cli/main.go");
+  }
   git("commit", "-q", "--allow-empty", "-m", "head");
   const head = git("rev-parse", "HEAD");
   git("checkout", "-q", "main");
@@ -377,7 +392,7 @@ test("#3477: an overtaken run succeeds without a refreshed event, proof or downs
   const newer = f.pr({ head: { sha: "c".repeat(40), ref: "pr" } });
   const result = await runStep(f, METADATA, { routes: { "/pulls/7": newer } });
   assert.equal(result.status, 0, result.log);
-  assert.deepEqual(result.outputs, {});
+  assert.deepEqual(result.outputs, { overtaken: "true" });
   assert.equal(existsSync(join(f.dir, "pr-event.json")), false);
   assert.equal(step(METADATA).id, "metadata");
   for (const next of steps.slice(at(METADATA) + 1)) {
@@ -387,6 +402,53 @@ test("#3477: an overtaken run succeeds without a refreshed event, proof or downs
     assert.equal(enabled(outputs, { event_name: "pull_request" }, () => true, () => false), false, next.name);
   }
   full(await judge(f, [{ id: 10, steps: [METADATA] }]), "an overtaken run has no proof even if the old head returns");
+});
+
+test("#3477: a superseded rerun on a shared head cannot clear another PR's failed candidate check", async (t) => {
+  const f = fixture(t);
+  const old = f.pr({ number: 8 });
+  const newer = { ...old, head: { ...old.head, sha: "c".repeat(40) } };
+  const stale = await runStep(f, METADATA, { event: { pull_request: old }, routes: { "/pulls/8": newer } });
+  assert.equal(stale.status, 0, stale.log);
+  assert.match(checksJob, /^      overtaken: \$\{\{ steps\.metadata\.outputs\.overtaken \}\}$/m);
+
+  const expression = /^  result:\n    name: \$\{\{ (.*) \}\}/m.exec(text)[1];
+  const resultName = new Function("github", "needs", "return " + expression);
+  const report = (startedAt, result, outputs) => ({
+    __typename: "CheckRun", status: "COMPLETED", startedAt, conclusion: result.toUpperCase(),
+    name: resultName({ event_name: "pull_request" }, { checks: { result, outputs } }),
+  });
+  const required = ["repo-checks result"];
+  const failed = report("2026-12-26T10:00:00Z", "failure", {});
+  const rerun = report("2026-12-26T11:00:00Z", "success", stale.outputs);
+  assert.equal(requiredNotGreen([failed, rerun], required), "repo-checks result is failure");
+  const passed = report("2026-12-26T12:00:00Z", "success", { current: "true" });
+  assert.equal(requiredNotGreen([failed, rerun, passed], required), null);
+  assert.equal(rerun.name, "repo-checks result (non-admission)");
+  assert.equal(report("2026-12-26T13:00:00Z", "failure", stale.outputs).name, required[0]);
+});
+
+test("#3477: missing labels fail the read before proof for a candidate with an unpinned CLI change", async (t) => {
+  const f = fixture(t, { pinned: true });
+  const candidate = f.pr({ labels: [{ name: "release-candidate" }] });
+  const event = { pull_request: candidate };
+  const read = current => runStep(f, METADATA, { event, routes: { "/pulls/7": current } });
+  const merge = f.git("rev-parse", "HEAD");
+  f.git("checkout", "-q", "--detach", f.head);
+  const complete = await read(candidate);
+  assert.equal(complete.status, 0, complete.log);
+  const checker = new URL("../../desktop/native/tools/distribution/check_cli_pin_consistency.py", import.meta.url).pathname;
+  const refreshed = join(f.dir, "pr-event.json");
+  assert.throws(() => execFileSync("python3", [checker, "--repo", f.dir, "--merge", merge, "--event", refreshed], { stdio: "pipe" }),
+    error => error.status === 1 && error.stderr.toString().includes("differs from pinned CLI tag"));
+
+  const partial = await read({ ...candidate, labels: undefined });
+  assert.notEqual(partial.status, 0, partial.log);
+  assert.deepEqual(partial.outputs, {});
+  assert.equal(existsSync(refreshed), false);
+  const expression = markerStep().if.slice(3, -2);
+  const enabled = new Function("steps", "success", "return " + expression);
+  assert.equal(enabled({ metadata: { outputs: partial.outputs }, proof: { outputs: { exact: "true", reuse: "false" } } }, () => true), false);
 });
 
 test("#2740: metadata checks judge the current PR and unreadable metadata fails closed", async (t) => {
@@ -404,12 +466,18 @@ test("#2740: metadata checks judge the current PR and unreadable metadata fails 
   assert.deepEqual(late.outputs, { current: "true" });
   assert.deepEqual(late.event, { action: "x", pull_request: candidate });
   assert.deepEqual((await read(candidate, f.pr())).event.pull_request.labels, []);
+  assert.equal((await read(candidate, f.pr({ body: null }))).status, 0);
   const other = "c".repeat(40);
   for (const [why, current] of [
     ["missing head", f.pr({ head: null })],
     ["invalid head", f.pr({ head: { sha: "unknown" } })],
     ["another PR with another head", f.pr({ number: 8, head: { sha: other } })],
     ["malformed JSON", "{"],
+    ["missing title", f.pr({ title: undefined })],
+    ["missing body", f.pr({ body: undefined })],
+    ["missing branch", f.pr({ head: { sha: f.head } })],
+    ["invalid labels", f.pr({ labels: null })],
+    ["missing label name", f.pr({ labels: [{}] })],
     ["retargeted", f.pr({ base: { sha: f.base, ref: "next" } })],
     ["no base", f.pr({ base: null })],
     ["another PR", f.pr({ number: 8 })],

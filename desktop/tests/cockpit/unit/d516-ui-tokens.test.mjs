@@ -38,14 +38,25 @@ test('retired near-duplicate hexes (STANDARD 3, rule 4) appear nowhere in the co
  assert.deepEqual(hits,[]);
 });
 
+const forbidden=new Set(Object.entries(colours)
+ .filter(([name])=>name==='info'||name.startsWith('status.'))
+ .flatMap(([,token])=>[token.dark,token.day]));
+
 function rawStatusColours(source){
- const forbidden=['#5ad9ba','#eac17b','#ef4444','#ff5f5f','#9fd2ff'];
- return (source.match(HEX)||[]).map(h=>h.toLowerCase()).filter(h=>forbidden.includes(h));
+ return (source.match(HEX)||[]).map(h=>h.toLowerCase()).filter(h=>forbidden.has(h));
 }
 
-test('ordinary hex values are allowed, status and info colours are forbidden even in upper case',()=>{
+test('ordinary hex values are allowed and both themes forbid raw status and info colours in either case',()=>{
  assert.deepEqual(rawStatusColours('#123456 #abcdef'),[]);
- assert.deepEqual(rawStatusColours('#123456 #EF4444 #9fd2ff'),['#ef4444','#9fd2ff']);
+ for(const [name,token] of Object.entries(colours)){
+  if(name!=='info'&&!name.startsWith('status.'))continue;
+  for(const theme of ['dark','day']){
+   const value=token[theme];
+   for(const hex of [value,value.toUpperCase()]){
+    assert.deepEqual(rawStatusColours('color: '+hex),[value],name+' '+theme+' '+hex);
+   }
+  }
+ }
 });
 
 test('cockpit CSS and TS use tokens for status and info colours',()=>{

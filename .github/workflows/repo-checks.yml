@@ -44,6 +44,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       notices-mac: ${{ steps.scope.outputs.notices-mac }}
+      overtaken: ${{ steps.metadata.outputs.overtaken }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -431,9 +432,16 @@ jobs:
           }
           if (now.head.sha !== was.head.sha) {
             console.log("::notice::This PR has a newer head. Its own run decides.");
+            appendFileSync(env.GITHUB_OUTPUT, "overtaken=true\n");
             process.exit(0);
           }
           if (now.base?.ref !== was.base.ref) throw new Error("The PR changed its base branch");
+          const nonempty = value => typeof value === "string" && value.trim().length > 0;
+          if (!Array.isArray(now.labels) || !now.labels.every(label => nonempty(label?.name))
+              || !nonempty(now.head.ref) || !nonempty(now.title)
+              || (now.body !== null && typeof now.body !== "string")) {
+            throw new Error("GitHub returned incomplete PR metadata");
+          }
           writeFileSync(`${env.RUNNER_TEMP}/pr-event.json`, JSON.stringify({ ...event, pull_request: { ...now, base: was.base } }));
           appendFileSync(env.GITHUB_OUTPUT, "current=true\n");
           JS
@@ -510,9 +518,10 @@ jobs:
           TMPDIR="$GITHUB_WORKSPACE/.tmp/notices" python3 -m unittest discover -s scripts/tests -p test_third_party_notices.py -v
           rm -rf .tmp/notices
 
-  # Native required check. Always evaluate dependencies, including cancelled and skipped jobs.
+  # A successful overtaken run must not replace another PR's required result on the same commit.
+  # Failures, cancellations and missing outputs still report under the required name.
   result:
-    name: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'repo-checks result' || 'repo-checks result (non-admission)' }}
+    name: ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && (needs.checks.result != 'success' || needs.checks.outputs.overtaken != 'true'))) && 'repo-checks result' || 'repo-checks result (non-admission)' }}
     needs: [checks]
     if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !inputs.queue_run }}
     runs-on: ubuntu-latest
