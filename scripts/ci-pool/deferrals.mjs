@@ -50,10 +50,12 @@ async function unverified(list, nightly, contains) {
 }
 
 // The alert checks the native GUI leg only. A green hosted train or a performance report
-// cannot clear the owner classes. Match the current attempt and the exact deferred SHA.
-function ownerTrainJob(run, job) {
-  return job.name === "train-native / native (macos-latest)" && job.conclusion === "success" &&
-    job.head_sha === run.head_sha && job.run_attempt === run.run_attempt &&
+// cannot clear the owner classes. A partial retry carries the last native result forward.
+function ownerTrainPassed(run, jobs) {
+  const [job] = jobs.filter((j) => j.name === "train-native / native (macos-latest)")
+    .sort((a, b) => b.run_attempt - a.run_attempt);
+  return job?.conclusion === "success" && job.head_sha === run.head_sha &&
+    Number.isSafeInteger(job.run_attempt) && job.run_attempt > 0 && job.run_attempt <= run.run_attempt &&
     job.labels?.includes("self-hosted") && job.labels.includes("modelplan-mac-gui") &&
     job.runner_name && job.runner_group_name && job.runner_group_name !== "GitHub Actions";
 }
@@ -124,7 +126,7 @@ async function main(env) {
           !["push", "workflow_dispatch"].includes(run.event)) continue;
       if (requests >= JOB_REQUESTS) { incompleteEvidence = true; break; }
       const jobs = await allJobs(counted, run.id);
-      if (jobs.some((job) => ownerTrainJob(run, job))) owed.delete(run.head_sha);
+      if (ownerTrainPassed(run, jobs)) owed.delete(run.head_sha);
     }
     if (batch.length < 100 || !owed.size) break;
     if (page === RUN_PAGES || requests >= JOB_REQUESTS) { incompleteEvidence = true; break; }

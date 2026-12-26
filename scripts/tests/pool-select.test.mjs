@@ -517,6 +517,23 @@ test("#3382: a passing owner train clears only its own deferred commit before a 
   assert.doesNotMatch(out, /#11\b/);
 });
 
+test("#3382: a partial retry keeps a native pass unless the native job ran again and failed", (t) => {
+  const head_sha = sha("d");
+  const train = { id: 701, head_sha, head_branch: "main", event: "workflow_dispatch",
+    status: "completed", conclusion: "success", run_attempt: 2, created_at: at("08:00:00") };
+  const native = { name: "train-native / native (macos-latest)", head_sha, labels: ["self-hosted", L],
+    runner_name: "owner", runner_group_name: "macs", status: "completed", conclusion: "success", run_attempt: 1 };
+  const alert = (jobs) => runAlert(t, {
+    history: [head_sha], queue: [queued(1, 11, head_sha, at("07:00:00"))],
+    trains: [train], jobs: { 701: jobs },
+    nightly: [nightlyRun(900, "failure", head_sha, at("07:00:00"), at("09:23:00"))],
+  });
+  const carried = alert([native, { name: "train-native-headless / native-headless (macos-latest)",
+    head_sha, status: "completed", conclusion: "success", run_attempt: 2 }]);
+  assert.equal(carried.issue, null, "retrying another job leaves the owner GUI pass in force");
+  assert.deepEqual(alert([native, { ...native, run_attempt: 2, conclusion: "failure" }]).named, [11]);
+});
+
 test("#2245: a nightly with a green owner GUI job verifies its commit even when the run is red", (t) => {
   const { named } = runAlert(t, {
     history: [sha("a"), sha("c"), sha("d"), sha("e"), sha("f")],
