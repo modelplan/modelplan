@@ -31,8 +31,8 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
-	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/profile"
+	"github.com/modelplan/modelplan/cli/internal/providerdesc"
 )
 
 // Kind is the stable name of a place.
@@ -81,13 +81,18 @@ var BundleIDs = []string{"ai.modelplan.app", "org.modelplan.community.swift.scaf
 
 // Only these directories can contain ModelPlan data. A file name never admits a subtree.
 var cacheDirs = []string{"objects", "releases", "diagnostics", "first-read", "read-schedule", "codexbar", "observed"}
-var cacheFiles = []string{"state.json", "sync.lock", "detected-tools.json", "reader-keys-v1.json", ".tmp-*", ".keys-*", "state.json.tmp-*"}
+var cacheFiles = []string{
+	"state.json", "sync.lock", "detected-tools.json", "reader-keys-v1.json",
+	"calendar-refusal.json", "desktop-notice-marks.json",
+}
+
+// Go uses os.CreateTemp. The Codex disk adapter appends a UUID to the destination.
+var rootTemp = regexp.MustCompile(`^\.(tmp|keys|detected-tools|desktop-notices)-[0-9]+$`)
+var nodeTemp = regexp.MustCompile(`\.tmp-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
 func knownCacheEntry(name string) bool {
-	return slices.Contains(cacheDirs, name) || slices.ContainsFunc(cacheFiles, func(pattern string) bool {
-		ok, _ := filepath.Match(pattern, name)
-		return ok
-	})
+	return slices.Contains(cacheDirs, name) || slices.Contains(cacheFiles, name) ||
+		rootTemp.MatchString(name) || nodeTemp.ReplaceAllString(name, "") == "state.json"
 }
 
 // Publication IDs and hashes have the shapes checked by publication/sync.go.
@@ -97,10 +102,16 @@ var (
 	objectFile     = regexp.MustCompile(`^[0-9a-f]{64}\.json$`)
 	helperDir      = regexp.MustCompile(`^codexbar/([0-9]+\.[0-9]+\.[0-9]+|\.fetch-[0-9]+)$`)
 	temporaryFile  = regexp.MustCompile(`^\.tmp-[0-9]+$`)
-	cacheTools     = detect.Fallback().Detectors
+	cacheTools     = providerdesc.All().Providers
 )
 
 var observedFiles = []string{
+	"cycles-feeds.json", "pace-feeds.json",
+	// Older builds left marker files before the switch to persistent flock files.
+	"native.lock", "codexbar.lock", "codex-account.lock", "subscriptions.lock",
+	"pace.lock", "cycles.lock", "speed.lock", "perf.lock",
+	"pace-warning.lock", "effort-suggestion.lock", "advice-save-error.lock",
+	"deepseek-baseline.json",
 	"cycles.json", "pace.json", "pace-warning.json", "effort-suggestion.json", "advice.json", "advice-save-error.json",
 	"speed.json", "perf.json", "imported.json", "daily-long.json", "cleared.json", "accounting.json.gz",
 	"project-key", "project-worktrees.json", "project-roots.json", "manual-key-generations.json",
@@ -135,7 +146,7 @@ func knownCachePath(path string, mode fs.FileMode) bool {
 	case ".":
 		return knownCacheEntry(name) && !slices.Contains(cacheDirs, name)
 	case "objects":
-		return objectFile.MatchString(name) || temporaryFile.MatchString(name)
+		return objectFile.MatchString(nodeTemp.ReplaceAllString(name, "")) || temporaryFile.MatchString(name)
 	case "diagnostics":
 		return name == "observe-decisions.json" || diagnosticsTemp.MatchString(name)
 	case "codexbar":
@@ -143,7 +154,7 @@ func knownCachePath(path string, mode fs.FileMode) bool {
 	case "observed/keychain":
 		return name == "claude-code.json" || name == "claude-code.json.lock" || keychainTemp.MatchString(name)
 	case "observed/blackbox":
-		return blackboxFile.MatchString(name)
+		return name == "ring.lock" || blackboxFile.MatchString(name)
 	case "observed":
 		if slices.Contains(dataLocks, name) || slices.Contains(observedFiles, name) || observedVariable.MatchString(name) {
 			return true
@@ -154,7 +165,8 @@ func knownCachePath(path string, mode fs.FileMode) bool {
 		}
 	default:
 		if publicationDir.MatchString(dir) {
-			return name == "manifest.json" || objectFile.MatchString(name) || temporaryFile.MatchString(name)
+			dest := nodeTemp.ReplaceAllString(name, "")
+			return dest == "manifest.json" || objectFile.MatchString(dest) || temporaryFile.MatchString(name)
 		}
 		return helperDir.MatchString(dir) && name == "CodexBarCLI"
 	}
@@ -162,8 +174,11 @@ func knownCachePath(path string, mode fs.FileMode) bool {
 }
 
 func knownToolFile(dir, name string) bool {
+	if dir == "observed/reader-attempts" && name == "claude-session.json" {
+		return true
+	}
 	for _, tool := range cacheTools {
-		id := tool.ProviderID
+		id := tool.ID
 		switch dir {
 		case "first-read", "observed/reader-attempts":
 			if name == id+".json" {
@@ -174,7 +189,7 @@ func knownToolFile(dir, name string) bool {
 				return true
 			}
 		case "observed/readers":
-			if name == id+".json" || name == id+".json.lock.flock" {
+			if name == id+".json" || name == id+".json.lock" || name == id+".json.lock.flock" {
 				return true
 			}
 		case "observed":

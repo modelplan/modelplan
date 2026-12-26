@@ -11,6 +11,9 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/history"
+	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/store"
 	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
 
@@ -131,6 +134,50 @@ func TestLinkedPlaceRefusesBeforeAnyRemoval(t *testing.T) {
 		if entries, _ := os.ReadDir(moved); len(entries) != 1 || !exists(settings) {
 			t.Errorf("%s: something was removed", place)
 		}
+	}
+}
+
+func TestChosenCacheAcceptsWriterOutput(t *testing.T) {
+	cache := filepath.Join(home(t), "chosen")
+	t.Setenv("MODELPLAN_CACHE", cache)
+	st, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutCalendarRefusal([]byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(cache, "observed"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, ledger := range []string{history.Path(cache), history.PacePath(cache)} {
+		if err := quota.WriteLedgerFeeds(quota.LedgerFeedsPath(ledger), []quota.LedgerFeed{{Readings: 1}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Interrupted writes and files left behind by earlier releases.
+	const suffix = ".tmp-01234567-89ab-4def-8123-456789abcdef"
+	hash := strings.Repeat("a", 64)
+	for _, path := range []string{
+		"desktop-notice-marks.json", ".desktop-notices-123", ".detected-tools-123",
+		"state.json" + suffix, "objects/" + hash + ".json" + suffix,
+		"releases/" + hash[:24] + "/manifest.json" + suffix,
+		"observed/reader-attempts/claude-session.json", "observed/reader-attempts/minimax.json",
+		"observed/deepseek-baseline.json", "observed/blackbox/ring.lock",
+		"observed/readers/claude.json.lock", "observed/native.lock",
+	} {
+		put(t, cache, path)
+	}
+	foreign := put(t, cache, ".tmp-notes")
+	if _, err := New(); !errors.Is(err, ErrForeign) || !exists(foreign) {
+		t.Fatalf("foreign temporary file: %v", err)
+	}
+	if err := os.Remove(foreign); err != nil {
+		t.Fatal(err)
+	}
+	apply(t)
+	if !onlyDataLocks(cache, "observed") || exists(st.CalendarRefusalPath()) {
+		t.Fatal("reset left writer output behind")
 	}
 }
 
