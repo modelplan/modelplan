@@ -61,10 +61,11 @@ Do not edit `CHANGELOG.md` in a PR: add one small file under `changelog.d/` inst
 
 Release notes for every release must be English only: do not include Chinese lines or bilingual pairs. Prepare and review the English notes before publication. If the release workflow generates notes, replace them with the reviewed English notes after publication and verify the published text.
 
-The plugins bring their own CLI: each pins one release in `cli-pin.json` (version and per-platform SHA-256) and fetches it with `hooks/fetch-cli.sh`. So a CLI change ships in two steps:
+The plugins bring their own CLI: each pins one release in `cli-pin.json` (version and per-platform SHA-256) and fetches it with `hooks/fetch-cli.sh`. To ship a CLI change, follow these steps.
 
-1. Merge the CLI change and push the tag `vX.Y.Z` on the merge commit; the release workflow builds the archives and `checksums.txt`.
-2. Run `node scripts/pin-cli.mjs vX.Y.Z` (writes both plugins' `cli-pin.json`) and `node scripts/changelog.mjs --collate vX.Y.Z` (moves the `Unreleased` entries and `changelog.d/` fragments under a version heading and deletes the fragments), bump both plugin versions, open a PR. CI runs `node scripts/pin-cli.mjs --check` against the published release.
+1. Merge the CLI change. Choose an unused version `X.Y.Z` without the `v` prefix and a commit on `main` with a passing main train. Replace `<sha>` with its full 40-character SHA and run `gh workflow run release.yml --ref main -f version=X.Y.Z -f sha=<sha>`.
+2. Check the draft release for the archives and `checksums.txt`. Publish it at the same commit with `gh release edit vX.Y.Z --target <sha> --draft=false --latest`. Publishing creates the tag `vX.Y.Z`.
+3. Run `node scripts/pin-cli.mjs vX.Y.Z` (writes both plugins' `cli-pin.json`) and `node scripts/changelog.mjs --collate vX.Y.Z` (moves the `Unreleased` entries and `changelog.d/` fragments under a version heading and deletes the fragments), bump both plugin versions, open a PR. CI runs `node scripts/pin-cli.mjs --check` against the published release.
 
 The CLI itself pins the CodexBar CLI release that `modelplan codexbar` fetches, in `cli/internal/quota/codexbar-pin.json`. The weekly `codexbar-pin` workflow runs `node scripts/pin-codexbar.mjs --latest` and the live contract test, then opens a PR. Close and reopen that PR to run CI; a new pin ships with the next CLI release.
 
@@ -82,6 +83,6 @@ By contributing you agree that your contribution is licensed under the [MIT Lice
 
 **更新日志**：PR 不直接改 `CHANGELOG.md`，而是在 `changelog.d/` 下新增一个小文件，这样并行的 PR 不会冲突。条目只用英文，详见 `changelog.d/README.md`；CI 运行 `node scripts/changelog.mjs --check`。
 
-**发版**：所有版本的发布说明只使用英文，不写中文或中英对照；发布前准备并审核英文说明，若流程自动生成说明，发布后须替换为已审核的英文说明并核验发布内容。插件自带 CLI，各自在 `cli-pin.json` 里锁定一个版本和各平台的 SHA-256。所以 CLI 的改动分两步发：先合并并在合并提交上打 `vX.Y.Z` 标签，等发版流程生成程序包和 `checksums.txt`；再运行 `node scripts/pin-cli.mjs vX.Y.Z` 写入两个插件的 `cli-pin.json`，运行 `node scripts/changelog.mjs --collate vX.Y.Z` 把 `Unreleased` 条目和 `changelog.d/` 片段移到版本标题下并删除片段，升两个插件的版本号并开 PR，CI 会用 `node scripts/pin-cli.mjs --check` 对照已发布的版本核验。CLI 自己锁定 `modelplan codexbar` 下载的 CodexBar CLI 版本，写在 `cli/internal/quota/codexbar-pin.json`。每周的 `codexbar-pin` 流程会运行 `node scripts/pin-codexbar.mjs --latest` 和实时格式检查，再开 PR；关闭并重新打开这个 PR 才会跑 CI，新锁定的版本随下一次 CLI 发版生效。
+**发版**：所有版本的发布说明只使用英文，不写中文或中英对照；发布前准备并审核英文说明，若流程自动生成说明，发布后须替换为已审核的英文说明并核验发布内容。插件自带 CLI，各自在 `cli-pin.json` 里锁定一个版本和各平台的 SHA-256。发布 CLI 改动时，先合并改动，选用未使用的版本号 `X.Y.Z`（不带 `v` 前缀），并在 `main` 上选择一个已通过 main train 检查的提交。将 `<sha>` 替换为该提交的完整 40 位 SHA，运行 `gh workflow run release.yml --ref main -f version=X.Y.Z -f sha=<sha>`。检查草稿中是否包含程序包和 `checksums.txt`，再运行 `gh release edit vX.Y.Z --target <sha> --draft=false --latest`，在同一提交上发布该草稿。发布时会创建标签 `vX.Y.Z`。发布后运行 `node scripts/pin-cli.mjs vX.Y.Z` 写入两个插件的 `cli-pin.json`，运行 `node scripts/changelog.mjs --collate vX.Y.Z` 把 `Unreleased` 条目和 `changelog.d/` 片段移到版本标题下并删除片段，升两个插件的版本号并开 PR，CI 会用 `node scripts/pin-cli.mjs --check` 对照已发布的版本核验。CLI 自己锁定 `modelplan codexbar` 下载的 CodexBar CLI 版本，写在 `cli/internal/quota/codexbar-pin.json`。每周的 `codexbar-pin` 流程会运行 `node scripts/pin-codexbar.mjs --latest` 和实时格式检查，再开 PR；关闭并重新打开这个 PR 才会跑 CI，新锁定的版本随下一次 CLI 发版生效。
 
 **Pull request**：按上表在本地跑对应检查。客户端不自己排名、只读匿名不上传、从不替用户切换模型或档位、中英文同步更新。提交即表示你同意以 [MIT 许可](LICENSE)发布你的贡献。`desktop/official-visuals/` 里的官方视觉例外：它有自己的[许可](desktop/official-visuals/LICENSE.md)，外部修改需要另签书面协议。
