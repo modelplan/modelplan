@@ -6,7 +6,7 @@ import { quotaTimeline } from '../quota-display-fixture.mjs';
 
 linkCompiledStudy();
 const { displayedWindow, longColumn, monthlyOnly, monthlyQuota, quotaCells, quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
-const { windowRow } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
+const { quotaRowsHTML, value, windowRow } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
 const { glanceConclusion, quotaEvents } = await import('../../../cockpit/.tmp/compiled/src/skins/te/glance.js');
 const { teBackIn, teLongColumn } = await import('../../../cockpit/.tmp/compiled/src/strings/te/quota.js');
 
@@ -235,9 +235,10 @@ function mcpRow(locale, { extra = {}, reading = {}, runsOut, ahead = 0 } = {}) {
   // The five hours are tighter than the count, so an old count's window does not make the whole subscription old.
   const windows = [win('session', 10, 3 * HOUR), win('mcp', 30, DAY, { mcpRemaining: 3, ...extra })];
   const rows = rowsOf(member('zai', windows, runsOut, reading));
-  const c = { ...glance(rows, locale), glance: false, tapeOffset: ahead, tapeReadingAt: ahead ? now + ahead : null };
+  const c = { ...glance(rows, locale), glance: false, tapeOffset: ahead, tapeReadingAt: ahead ? now + ahead : null, shortTime: clock };
   return windowRow(c, rows[0].windows[1], rows[0], now);
 }
+const clock = at => new Date(at).toISOString().slice(11, 16);
 
 test('an old or kept MCP count is greyed like its percentage, a fresh one is not (#3028)', () => {
   const earlier = at(-12 * 60_000);
@@ -248,8 +249,52 @@ test('an old or kept MCP count is greyed like its percentage, a fresh one is not
       'the reading is old': { extra: { observedAt: earlier }, reading: { observedAt: earlier, freshUntil: at(-60_000) } },
       'kept after a failed read': { reading: { valueState: 'retained', lastFailure: { code: 'network', at: at(-30_000) } } },
     })) assert.ok(mcpRow(locale, options).includes(`<b><span class="te-muted">${wording}</span></b>`), `${locale}: ${state}`);
-    // The first case is the kept window beside fresh ones: it has the line that says nothing new was read.
-    assert.match(mcpRow(locale, { extra: { observedAt: earlier, current: false } }), /te-kept-line/);
+  }
+});
+
+test('a kept MCP count says when it was read, by the time today and by the date before (#3028)', () => {
+  const line = html => html.match(/<small class="te-kept-line">(.*?)<\/small>/)?.[1];
+  for (const [locale, today, before] of [
+    ['en', 'No current reading · read 11:48', 'No current reading · read 11/3'],
+    ['zh-CN', '没有当前读数 · 11:48 读到', '没有当前读数 · 11/3 读到'],
+  ]) {
+    for (const [ago, words] of [[12 * 60_000, today], [26 * HOUR, before]]) {
+      assert.equal(line(mcpRow(locale, { extra: { observedAt: at(-ago), current: false } })), words);
+    }
+    // Without a count the row has no old figure in its name, and the line stays as it was.
+    assert.equal(line(mcpRow(locale, { extra: { observedAt: at(-12 * 60_000), current: false, mcpRemaining: undefined } })),
+      today.split(' · ')[0]);
+  }
+});
+
+test('a labelled value cell keeps the plain MCP name, on the Deck and on the Glance (#3028)', () => {
+  const rows = rowsOf(member('zai', [win('mcp', 30, DAY, { mcpRemaining: 3 })]));
+  for (const locale of ['en', 'zh-CN']) for (const onGlance of [false, true]) {
+    const c = { ...glance(rows, locale), glance: onGlance, shortTime: clock };
+    const cell = value(c, rows[0].windows[0], rows[0], now, true, false, '', true);
+    assert.match(cell, /MCP/);
+    assert.doesNotMatch(cell, /left|剩/, `${locale} ${onGlance ? 'Glance' : 'Deck'}`);
+  }
+});
+
+test('the Glance writes no MCP count, with one subscription or several, also without token readings (#3028)', () => {
+  const tokens = left => [win('session', left, HOUR), win('weekly', left, 3 * DAY)];
+  const count = win('mcp', 30, 9 * DAY, { mcpRemaining: 3 });
+  const others = ['codex', 'claude', 'cursor', 'gemini'].map(id => member(id, tokens(60)));
+  for (const [shape, windows] of [['with token readings', [...tokens(80), count]], ['token windows without a value', [...tokens(null), count]],
+    ['the count alone', [count]]]) {
+    const zcode = member('zai', windows);
+    // One subscription, two to four rows, and the dense rows from five on.
+    for (const members of [[zcode], [zcode, others[0]], [zcode, ...others]]) {
+      const rows = rowsOf(...members);
+      for (const locale of ['en', 'zh-CN']) {
+        const c = { ...glance(rows, locale), model: undefined, range: '7d', shortTime: clock };
+        const html = quotaRowsHTML(c, undefined, rows.slice(0, 4), now, true);
+        const where = `${shape}, ${members.length} subscriptions, ${locale}`;
+        assert.match(html, /zai/, where);
+        assert.doesNotMatch(html, /MCP: \d|MCP 剩|left|剩/, where);
+      }
+    }
   }
 });
 

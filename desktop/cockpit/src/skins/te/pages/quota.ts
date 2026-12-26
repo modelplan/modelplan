@@ -37,13 +37,12 @@ function callsLeft(c: TE, window: QuotaWindow, row: QuotaRow, now: number): stri
   return teMCPRemaining(c.appearance.locale, mcpRemaining);
 }
 
-const windowLabel = (c: TE, window: QuotaWindow, row: QuotaRow, now: number): string =>
-  callsLeft(c, window, row, now) ?? c.local(window.wire.label);
-
-/** A row's name as HTML. The count is a number of the reading, so an old or kept one takes the percentage's grey. */
+/** A window row's name as HTML, on one subscription's page. Only there does the MCP count stand: a labelled value cell keeps
+ *  the plain name, and the Glance shows no count. The count is a number of the reading, so an old or kept one is greyed. */
 function rowName(c: TE, window: QuotaWindow, row: QuotaRow, now: number): string {
-  const name = html(windowLabel(c, window, row, now));
-  return (row.stale || window.stale) && callsLeft(c, window, row, now) ? `<span class="te-muted">${name}</span>` : name;
+  const count = callsLeft(c, window, row, now);
+  const name = html(count ?? c.local(window.wire.label));
+  return count && (row.stale || window.stale) ? `<span class="te-muted">${name}</span>` : name;
 }
 
 export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now: number, showLabel: boolean | string, emphasized: boolean, compactWindow = '', narrow = false): string {
@@ -64,7 +63,7 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
   // A window that has reset by the preview's instant has no countdown, whatever time the plate shows.
   const left = window.reset - now - countdownOffset(c, now);
   const waiting = !failedDetail && !keptWindow && until > 0 && left > 0 ? c.since(left / 60_000) : '';
-  const label = typeof showLabel === 'string' ? showLabel : showLabel ? windowLabel(c, window, row, now) : '';
+  const label = typeof showLabel === 'string' ? showLabel : showLabel ? c.local(window.wire.label) : '';
   // After the month's prefix the line runs on: no capital, and the short word for a time nobody knows.
   const monthPrefix = label === teLongColumn[c.appearance.locale].prefix;
   // The longer units do not fit after that prefix, nor in a billed line that shares its row with another reading.
@@ -91,7 +90,10 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
     const date = new Date(at);
     return teGlanceWords[c.appearance.locale].read(dayOffset(now, at) === 0 ? c.shortTime(at) : (date.getMonth() + 1) + '/' + date.getDate());
   };
-  const keptLine = !keptWindow ? '' : narrow ? joined(label, readWords()) : joined(label, words.noNewReading);
+  // #3028: a kept MCP count is an old figure in its row's name, so that row's line also says when it was read.
+  const keptCount = showLabel === false && !narrow && keptWindow && !!callsLeft(c, window, row, now);
+  const keptLine = !keptWindow ? '' : narrow ? joined(label, readWords()) :
+    joined(label, words.noNewReading, keptCount ? readWords() : '');
   const payg = `${teGlanceWords[c.appearance.locale].payg} ${teWithoutHours(reset)}`;
   const unknownReset = !Number.isFinite(window.reset);
   const unit = /^\d+$/.test(number) ? '%' : '';
