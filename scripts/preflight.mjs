@@ -307,7 +307,8 @@ const killGroup = (pid) => { try { process.kill(-pid, "SIGKILL"); } catch { /* a
 const sweepGroups = () => { for (const pid of groups) killGroup(pid); groups.clear(); };
 process.on("exit", sweepGroups);
 for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => { sweepGroups(); process.exit(130); });
-export function runGrouped(cmd, args, { cwd, env, timeoutMs = 600000 } = {}) {
+const STEP_TIMEOUT_MS = 600000;
+export function runGrouped(cmd, args, { cwd, env, timeoutMs = STEP_TIMEOUT_MS } = {}) {
   return new Promise((ok) => {
     const child = spawn(cmd, args, { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
@@ -315,10 +316,15 @@ export function runGrouped(cmd, args, { cwd, env, timeoutMs = 600000 } = {}) {
     let error = null;
     let timedOut = false;
     groups.add(child.pid);
-    child.stdout.on("data", (d) => { stdout += d; });
+    // A batch has no wall-clock budget. Each Node test has its own timeout, and
+    // the group watchdog still kills a blocked runner that stops reporting results.
+    const timer = setTimeout(() => { timedOut = true; killGroup(child.pid); }, timeoutMs);
+    child.stdout.on("data", (d) => {
+      stdout += d;
+      if (args[0] === "--test" && /^(?:not )?ok \d+ /m.test(d.toString())) timer.refresh();
+    });
     child.stderr.on("data", (d) => { stderr += d; });
     child.once("error", (e) => { error = e; });
-    const timer = setTimeout(() => { timedOut = true; killGroup(child.pid); }, timeoutMs);
     child.once("close", (status) => {
       clearTimeout(timer);
       killGroup(child.pid); // sweep stragglers the command left in its group
@@ -513,7 +519,7 @@ export async function runChecks({ root, snap, head, base, bodyFile = null, tePro
     teProtoDiffOut: teProtoDiff ? resolve(common, "preflight", "te-proto-diff") : null,
   });
   console.log(`preflight: ${changed.length} changed file(s) vs ${base.slice(0, 9)}, HEAD ${head.slice(0, 9)}, checked in a detached snapshot of that commit`);
-  for (const c of checks) {
+  for (const [index, c] of checks.entries()) {
     if (c.kind === "note") {
       console.log(`${c.skipped ? "SKIP" : "NOTE"}  ${c.name}: ${c.note}`);
       if (c.skipped) skipped.push(c.note);
@@ -527,7 +533,7 @@ export async function runChecks({ root, snap, head, base, bodyFile = null, tePro
       for (const dir of ["study", "shared"]) symlinkSync(resolve(snap, c.cwd, dir), resolve(compiled, dir), "dir");
     }
     const args = c.args[0] === "--test"
-      ? ["--test", "--test-reporter=tap", `--test-concurrency=${NODE_TEST_CONCURRENCY}`, ...c.args.slice(1)] : c.args;
+      ? ["--test", "--test-reporter=tap", `--test-timeout=${STEP_TIMEOUT_MS}`, `--test-concurrency=${NODE_TEST_CONCURRENCY}`, ...c.args.slice(1)] : c.args;
     const label = `${c.name}: ${[c.cmd, ...args].join(" ")}`;
     // A timed-out Playwright server can still be shutting down when the next spec starts.
     const port = c.name === "webkit spec" ? { COCKPIT_TEST_PORT: String(await freePort()) } : {};
@@ -553,7 +559,17 @@ export async function runChecks({ root, snap, head, base, bodyFile = null, tePro
     const output = `${r.stdout}\n${r.stderr}`;
     const perPackage = c.perPackage ? goPackageLines(output) : [];
     if (perPackage.length) console.log(perPackage.map((l) => `      ${l}`).join("\n"));
-    if (r.timedOut) { failed++; console.log(`FAIL  ${label} (step timed out after ${took}; process group killed)`); continue; }
+    if (r.timedOut) {
+      failed++;
+      console.log(`FAIL  ${label} (step timed out after ${took}; process group killed)`);
+      // The bundle test removes the official output before rebuilding it. If interrupted
+      // there, restore it for the remaining browser checks without clearing the failure.
+      if (c.name === "cockpit unit tests (whole suite)" && checks.some((step) => step.name === "webkit spec") &&
+          !existsSync(resolve(snap, "desktop/cockpit/.tmp/official/bundle-manifest.json"))) {
+        checks.splice(index + 1, 0, { name: "restore cockpit official build", kind: "run", cmd: "node", args: ["build.mjs", "--official"], cwd: "desktop/cockpit" });
+      }
+      continue;
+    }
     // go test can exit zero without running the named test, so a route contract also needs its pass event.
     if (args[0] === "--test" && r.status === 0 && !/^# pass [1-9]\d*$/m.test(r.stdout)) {
       failed++;

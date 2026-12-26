@@ -387,6 +387,21 @@ test("a timed-out grouped run leaves no listener behind", async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
+test("a progressing Node batch can outlast one timeout interval", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "preflight-progress-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "progress.test.mjs");
+  writeFileSync(file, `
+    import test from "node:test";
+    for (let i = 0; i < 4; i++) test("step " + i, () => new Promise(resolve => setTimeout(resolve, 400)));
+  `);
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  const r = await runGrouped(process.execPath, ["--test", "--test-reporter=tap", file], { env, timeoutMs: 1200 });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /# pass 4/);
+});
+
 test("runGrouped reports status and output of a normal run", async () => {
   const r = await runGrouped(process.execPath, ["-e", "console.log('hi');process.exit(3)"], { timeoutMs: 10000 });
   assert.equal(r.status, 3);
@@ -543,6 +558,7 @@ if (a[0] === "test") console.log(JSON.stringify({ Action: "pass", Test: a[a.inde
   chmodSync(join(bin, "go"), 0o755);
   const env = { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` };
   delete env.PR_BODY_FILE;
+  delete env.NODE_TEST_CONTEXT;
   const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: dir, encoding: "utf8" });
   git("init", "-q");
   git("add", "-A");
