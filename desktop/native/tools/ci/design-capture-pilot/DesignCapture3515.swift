@@ -28,7 +28,7 @@ final class DesignCapture3515: XCTestCase {
     @MainActor private func captureCard(appearance: SettingsTheme, language: SettingsLanguage, to file: URL) async throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let confirmed = now.addingTimeInterval(-300)
-        let event = EngineResetEvent(id: "credit", rowID: "synthetic", provider: "openai", status: "confirmed",
+        let event = EngineResetEvent(id: "credit", rowID: "synthetic", provider: "synthetic", status: "confirmed",
             publishedAt: confirmed, expiresAt: now.addingTimeInterval(3600), planIDs: nil, confirms: "announcement",
             kind: "reset_credit", confirmedAt: confirmed, confirmedAtBasis: "observed")
         let readings = [(count: 1, at: confirmed.addingTimeInterval(-60)), (count: 1, at: now)]
