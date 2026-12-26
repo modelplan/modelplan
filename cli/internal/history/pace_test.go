@@ -168,7 +168,37 @@ func TestPaceSeparatesAccountsAtNearlyEqualResets(t *testing.T) {
 	if len(ledger.Cycles) != 2 || ledger.Cycles[0].Points != 0 || ledger.Cycles[1].Points != 0 {
 		t.Fatalf("mixed account cycles: %+v", ledger.Cycles)
 	}
-	if groups := paceOf(t, cache, reset.Add(time.Minute)).Groups; len(groups) != 2 {
+	v := PaceView{Ledger: ledger, OK: true, Recording: true, Now: reset.Add(time.Minute)}
+	if groups := v.GroupsShowing(1); len(groups) != 2 || groups[0].SubscriptionRef != "account-a" || groups[1].SubscriptionRef != "account-b" ||
+		len(groups[0].Cycles) != 1 || groups[0].Cycles[0].LastUsed != 10 || len(groups[1].Cycles) != 1 || groups[1].Cycles[0].LastUsed != 90 {
 		t.Fatalf("mixed account groups: %+v", groups)
+	}
+}
+
+func TestPaceSnapshotLimitsCyclesAcrossAccounts(t *testing.T) {
+	v := PaceView{OK: true, Recording: true, Now: now}
+	for i := 0; i < 12; i++ {
+		reset := now.Add(-time.Duration(i) * time.Hour)
+		v.Ledger.Cycles = append(v.Ledger.Cycles, PaceCycle{
+			Source: "codex", Plan: "pro", Kind: "five_hour", WindowMinutes: 300,
+			SubscriptionRef: []string{"account-a", "account-b"}[i%2],
+			ResetsAt:        reset, FirstObservedAt: reset.Add(-2 * time.Hour), LastObservedAt: reset.Add(-time.Hour), Points: float64(i + 1),
+		})
+	}
+	groups := v.History().Groups
+	if len(groups) != 1 {
+		t.Fatalf("snapshot groups: %+v", groups)
+	}
+	g := groups[0]
+	if g.SubscriptionRef != "" || g.ClosedCycles != 12 || g.ValidCycles != 12 || g.ObservedIntervalRatePerHour == nil || *g.ObservedIntervalRatePerHour != 6.5 {
+		t.Fatalf("want all cycles counted in the rate: %+v", g)
+	}
+	if len(g.Cycles) != 10 {
+		t.Fatalf("want ten cycles, got %d", len(g.Cycles))
+	}
+	for i, c := range g.Cycles {
+		if c.Points != float64(i+1) {
+			t.Fatalf("cycle %d: %+v", i, c)
+		}
 	}
 }
