@@ -35,6 +35,24 @@ test('the copied short answers to Retry match the Swift source (#3344)', () => {
   assert.deepEqual(answers, retryAnswers, 'copy the words to native-values.mjs, so that te-subscriptions.spec.mjs measures them');
 });
 
+const integration = file => native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/' + file + '.swift');
+
+test('Read again passes the card tool to the retry answer and draws it on the card (#3496)', () => {
+  const app = integration('EngineDockMenuApplication');
+  const card = app.slice(app.indexOf('composition.dock.cardActionRequested ='), app.indexOf('scopeConsentEntry.view.rowActions.retry ='));
+  assert.match(card, /refresh\(onResult:/);
+  assert.match(card, /answer\(result, tool: subscription\?\.tool\)/);
+  assert.match(integration('StaticDockPreviewHost'), /notice\.text\.value\(preferences.language\)/);
+});
+
+test('Refresh uses its own reply for the menu problem line (#3496)', () => {
+  const app = integration('EngineDockMenuApplication');
+  const refresh = app.slice(app.indexOf('@objc func refreshRows()'), app.indexOf('private func retireApplicationSurfaces()'));
+  assert.match(refresh, /refresh\(onResult:/);
+  assert.match(refresh, /answer\(result, tool: nil\)/);
+  assert.match(app, /menuRetryNotice\?\.text\.value\(language\)/);
+});
+
 test('a changed Deck click fixture reaches the browser spec through its hash', () => {
   for (const [name, hash] of Object.entries(deckClickFixtureHashes)) {
     const text = native('ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/Fixtures/' + name);

@@ -19,10 +19,14 @@ public struct RetryNotice: Equatable, Sendable {
     public static let unanswered = RetryNotice(text: .init("Not read: the reader did not answer. Try again", "没有读取：读取服务没有回应，请再试一次"),
                                                short: .init("No reply; try again", "没回应，请重试"))
 
-    /// The engine's reply for `tool`. Nil when a read of its quota started: the row then shows the result itself.
-    public static func reply(_ scheduled: [WireRefreshScheduled], tool: String, timeZone: TimeZone = .current) -> RetryNotice? {
-        // A press asks for every source. The tool's local records say nothing about its quota.
-        let own = scheduled.filter { $0.scope.hasPrefix(tool + ".") && !$0.scope.hasSuffix(".local_history") }
+    /// A card or Settings row asks about one tool. Menu Refresh asks about all quota sources.
+    /// A started read answers the press itself. Local records say nothing about quota.
+    public static func reply(_ scheduled: [WireRefreshScheduled], tool: String?, timeZone: TimeZone = .current) -> RetryNotice? {
+        let own = scheduled.filter { entry in
+            guard !entry.scope.hasSuffix(".local_history") else { return false }
+            guard let tool else { return true }
+            return entry.scope.hasPrefix(tool + ".")
+        }
         guard !own.contains(where: { $0.disabledReason == nil }) else { return nil }
         let waiting = own.filter { $0.disabledReason == .cooldown }
         if !waiting.isEmpty {

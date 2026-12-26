@@ -1131,14 +1131,20 @@ struct StatusNoticePresentation {
         // "重新读取", one foreground refresh, the same request as the menu's Refresh and a Settings row's Retry.
         composition.dock.cardActionRequested = { [weak self] id in
             guard let self else { return }
-            let vendor = self.settings.editor.context.subscriptions.first { $0.id == id }?.vendor
+            let subscription = self.settings.editor.context.subscriptions.first { $0.id == id }
+            let vendor = subscription?.vendor
             if self.scopeConsentEntry.controller.needsKeychainAccess, vendor == nil || vendor == "claude" {
                 Task { await self.scopeConsentEntry.controller.allowKeychain() }
             } else if let vendor, self.scopeConsentEntry.controller.needsKeychainAccess(tool: vendor), vendor != "claude" {
                 // D380: ZCode's Keychain card asks for its own Keychain choice the same way.
                 Task { await self.scopeConsentEntry.controller.allowKeychain(tool: vendor) }
             } else {
-                Task { await self.composition.refresh() }
+                let show = self.composition.dock.beginCardRetry(id)
+                Task {
+                    await self.composition.refresh(onResult: { result in
+                        show(Self.answer(result, tool: subscription?.tool))
+                    })
+                }
             }
         }
         // D87 slice 6: a row's "Retry" asks the engine for one foreground refresh, the same request as the menu's.
@@ -1378,6 +1384,7 @@ struct StatusNoticePresentation {
     private func withdrawForLifecycle() {
         guard !terminating else { return }
         if !dockPresentationGateOpen { launchOpen = nil }
+        clearMenuRetry()
         // Scrub before Dock suspension: its callbacks may synchronously rebuild the status menu.
         if let liveStatusMenu { LivePrivateMenus.scrub(liveStatusMenu) }
         statusHelpRequestID = nil
@@ -2129,9 +2136,12 @@ struct StatusNoticePresentation {
         let menu = component.menu
         let canRetry = lifecyclePaused && dockPresentationGateOpen
         let helpError = helpMapUnavailable ? SettingsText("Help unavailable. Try again when the Quota Bar are visible.", "说明暂不可用，请在额度条可见时重试。").value(language) : nil
-        let normalDetail = helpError ?? showFeedbackText(language) ?? (lifecyclePaused ? (canRetry ? EngineRowsText.waitingForFresh : EngineRowsText.paused).value(language) : composition.menuPresentation.detail)
-        let detail = setupActive ? FirstRunCopy.menuTip.value(language) : normalDetail
         let cleared = composition.provider.dockContent.status == .cleared
+        if cleared { clearMenuRetry() }
+        let retryText = menuRetryNotice?.text.value(language)
+        let feedback = helpError ?? retryText ?? showFeedbackText(language)
+        let normalDetail = feedback ?? (lifecyclePaused ? (canRetry ? EngineRowsText.waitingForFresh : EngineRowsText.paused).value(language) : composition.menuPresentation.detail)
+        let detail = setupActive ? FirstRunCopy.menuTip.value(language) : normalDetail
         if cleared { LivePrivateMenus.scrub(menu) }
         let english = language == .english
         func label(_ en: String, _ zh: String) -> String { english ? en : zh }
@@ -2208,7 +2218,7 @@ struct StatusNoticePresentation {
         let openDiagnostics: (() -> Void)? = available ? { [weak self] in Task { await self?.settingsHost.present(paneID: "subscriptions", origin: .userInitiated) } } : nil
         // MENU-50: one problem line. Feedback and the paused state come first (paused with a retry is the retry); then
         // one subscription's own line, or a count when more than one has a problem; then a newly detected tool (D238).
-        if let feedback = helpError ?? showFeedbackText(language) { menuItems.append(.init(title: feedback)) }
+        if let feedback { menuItems.append(.init(title: feedback)) }
         else if lifecyclePaused {
             menuItems.append(.init(title: (canRetry ? EngineRowsText.waitingForFresh : EngineRowsText.paused).value(language),
                                    target: canRetry ? self : nil, selector: canRetry ? #selector(refreshRows) : nil))
@@ -2292,6 +2302,7 @@ struct StatusNoticePresentation {
                 help: available && cockpitEntryEnabled ? { [weak self] in self?.showTEHelp() } : nil,
                 feedback: { [weak self] in self?.openFeedback() },
                 update: teUpdateMenuItem(language: language))
+            if let retryText { menuItems.insert(.init(title: retryText), at: 0) }
         }
         LivePrivateMenus.scrubItems(menu)
         component.replace(with: menuItems)
@@ -2383,7 +2394,7 @@ struct StatusNoticePresentation {
         button.image=sized;button.imageScaling = .scaleProportionallyDown;button.imagePosition = .imageLeading
     }
     public func menuWillOpen(_ menu: NSMenu) {
-        // renderMenu keeps this menu current; never overwrite its first action with a reader diagnostic.
+        retryPopover.close()
     }
     /// Shared by the native status item and detached presentation checks.
     /// Feedback belongs to the menu/accessibility detail; the title remains the quota value.
@@ -2456,7 +2467,7 @@ struct StatusNoticePresentation {
         if button.accessibilityLabel() != label { button.setAccessibilityLabel(label) }
         button.setAccessibilityElement(true); button.setAccessibilityRole(.button)
         button.setAccessibilityIdentifier("status.item")
-        let detail = usesTEMenuBar && !setUp ? "ModelPlan" : detail
+        let detail = usesTEMenuBar && !setUp && menuRetryNotice == nil ? "ModelPlan" : detail
         statusTooltip = detail
         let tooltip = statusTooltipHidden ? nil : detail
         if button.toolTip != tooltip { button.toolTip = tooltip }
@@ -2723,15 +2734,69 @@ struct StatusNoticePresentation {
         controller.setRetryNotice(nil, tool: tool)
         Task { [weak self] in
             await self?.composition.refresh(onResult: { result in
-                switch result {
-                case .success(let reply): controller.setRetryNotice(RetryNotice.reply(reply.scheduled, tool: tool), tool: tool)
-                case .failure: controller.setRetryNotice(RetryNotice.unanswered, tool: tool)
-                }
+                controller.setRetryNotice(Self.answer(result, tool: tool), tool: tool)
             })
         }
     }
+    private static func answer(_ result: Result<EngineMenuRefreshResult, Error>, tool: String?) -> RetryNotice? {
+        switch result {
+        case .success(let reply): return RetryNotice.reply(reply.scheduled, tool: tool)
+        case .failure: return .unanswered
+        }
+    }
+
+    private var menuRetryNotice: RetryNotice?
+    private var menuRetryID: UUID?
+    private let retryPopover = NSPopover()
+
+    private func clearMenuRetry() {
+        menuRetryID = nil
+        menuRetryNotice = nil
+        retryPopover.close()
+    }
+
+    private func showMenuRetry(_ notice: RetryNotice, id: UUID) {
+        let now = composition.currentDate()
+        guard menuRetryID == id, !terminating, !lifecyclePaused,
+              notice.until.map({ $0 > now }) ?? true else { return }
+        menuRetryNotice = notice
+        renderMenu()
+        // AppKit closes the menu on selection. Show the answer at the status item now as well.
+        if let button = status?.button, button.window?.isVisible == true, !statusItemHidden {
+            let language = composition.latestSettings?.effective.language ?? .fallback
+            let label = NSTextField(labelWithString: notice.text.value(language))
+            label.sizeToFit()
+            let controller = NSViewController()
+            controller.view = NSView(frame: label.frame.insetBy(dx: -12, dy: -10))
+            label.frame.origin = NSPoint(x: 12, y: 10)
+            controller.view.addSubview(label)
+            retryPopover.contentViewController = controller
+            retryPopover.behavior = .transient
+            retryPopover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        }
+        let wait = notice.until?.timeIntervalSince(now) ?? 6
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(min(wait, 6)))
+            guard self?.menuRetryID == id else { return }
+            self?.retryPopover.close()
+            if wait > 6 { try? await Task.sleep(for: .seconds(wait - 6)) }
+            guard let self, self.menuRetryID == id else { return }
+            self.clearMenuRetry()
+            self.renderMenu()
+        }
+    }
+
     @objc func refreshRows() {
         if lifecyclePaused || lifecycleEngineStopped { lifecycleCoordinator?.retryPending(); return }
+        let hadNotice = menuRetryNotice != nil
+        clearMenuRetry()
+        if hadNotice { renderMenu() }
+        let id = UUID()
+        menuRetryID = id
+        let answer: @MainActor (Result<EngineMenuRefreshResult, Error>) -> Void = { [weak self] result in
+            guard let notice = Self.answer(result, tool: nil) else { return }
+            self?.showMenuRetry(notice, id: id)
+        }
         Task {
             #if MODELPLAN_U6_DRIVE
             if let driveGuard {
@@ -2742,14 +2807,18 @@ struct StatusNoticePresentation {
                     if observer == nil { try? await Task.sleep(for: .milliseconds(20)) }
                 }
                 guard let observer else { return }
-                await composition.refresh(prepared: observer.prepared, onResult: observer.result)
+                await composition.refresh(prepared: observer.prepared, onResult: { result in
+                    observer.result(result)
+                    answer(result)
+                })
                 return
             }
             #endif
-            await composition.refresh()
+            await composition.refresh(onResult: answer)
         }
     }
     private func retireApplicationSurfaces() {
+        clearMenuRetry()
         helpRevealTask?.cancel(); helpRevealTask = nil
         spotlight.finish(.cancelled)
         settings.editor.onHostRequest = nil

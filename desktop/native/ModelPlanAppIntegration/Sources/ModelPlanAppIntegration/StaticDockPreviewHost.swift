@@ -557,6 +557,37 @@ struct DockHelpInteraction: Equatable {
     public var menuBarPreferencesChanged: (() -> Void)?
     /// D41: the owner runs the card's local action; this host holds no consent state.
     public var cardActionRequested: ((String) -> Void)?
+    private var cardRetryID: UUID?
+    private var cardRetryNotice: RetryNotice?
+
+    /// A reply belongs to the press, across redraws of the same card. Closing or switching cards retires it.
+    func beginCardRetry(_ id: String) -> @MainActor (RetryNotice?) -> Void {
+        let press = UUID()
+        cardRetryID = press
+        if cardRetryNotice != nil {
+            cardRetryNotice = nil
+            if cardID == id { showCard(id) }
+        }
+        return { [weak self] notice in
+            guard let self, self.cardRetryID == press, self.cardID == id, let notice else { return }
+            let wait = notice.until?.timeIntervalSince(self.currentDate())
+            guard wait.map({ $0 > 0 }) ?? true else { return }
+            self.cardRetryNotice = notice
+            self.showCard(id)
+            guard let wait else { return }
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(wait))
+                guard let self, self.cardRetryID == press, self.cardID == id else { return }
+                self.cardRetryNotice = nil
+                self.showCard(id)
+            }
+        }
+    }
+
+    private func retryText(for id: String, at now: Date) -> String? {
+        guard cardID == id, let notice = cardRetryNotice, notice.until.map({ $0 > now }) ?? true else { return nil }
+        return notice.text.value(preferences.language)
+    }
     /// Composition invalidates its retained provider and deadline before close returns.
     var onWillRetire: (() -> Void)?
     /// Screen-coordinate anchors exist only while the actual Dock panel is visible.
@@ -2993,6 +3024,9 @@ struct DockHelpInteraction: Equatable {
             // V1-FINAL §12: a kept reading says quietly why it is not new; no badge, no alert.
             additional.append(.init(id: "kept-cause", kind: .footnote, label: "", value: row.reason))
         }
+        if (unreadable || kept), let answer = retryText(for: id, at: now) {
+            additional.append(.init(id: "retry", kind: .footnote, label: "", value: answer))
+        }
         let footerAlert = loading || unreadable ? nil
             : DockCardAlertRule.alert(input: projected, runOutTimes: row.runOutTimes, fullWindowIDs: row.fullWindowIDs, redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, now: now)
         if footerAlert != nil {
@@ -3114,7 +3148,7 @@ struct DockHelpInteraction: Equatable {
             let observed = row.cardReadingState == .errorLastGood && (live.remainingPercent != nil || headline != nil)
                 ? row.cardObservedAt(selectedWindowID: spokenWindowID) : nil
             conclusion = TEWidgetTime.cannotRead(lastReadAt: observed, now: now, chinese: !english)
-            reason = [row.reason, row.nextStep].filter { !$0.isEmpty }.joined(separator: " · ")
+            reason = retryText(for: input.id, at: now) ?? [row.reason, row.nextStep].filter { !$0.isEmpty }.joined(separator: " · ")
         } else if row.payAsYouGo {
             conclusion = english ? "Pay as you go" : "按量付费，没有额度"
             reason = row.paidToday.map { english ? "Today \($0)" : "今天 \($0)" } ?? ""
@@ -3409,6 +3443,7 @@ struct DockHelpInteraction: Equatable {
         }
         cardGeneration &+= 1
         let token = cardGeneration
+        clearCardRetry()
         cardID = Self.emptyCardID; cardPresentedRevision = content.revision; cardPresentedGeneration = inputGeneration; card.isHidden = false; card.menu = nil
         card.appearance = NSAppearance(named: (application?.effective.darkAppearance ?? true) ? .darkAqua : .aqua)
         card.permitsAction = { [weak self] id, _ in
@@ -3436,7 +3471,7 @@ struct DockHelpInteraction: Equatable {
     /// G3-136: the empty reason card is open now (for checks).
     @_spi(DockResourceChecks) public var emptyCardShownForChecks: Bool { cardID == Self.emptyCardID && !card.isHidden }
     private func interactionCardContent(_ id: String) -> DockCardContent? { try? cardContent(for:id) }
-    private func showCard(_ id: String, supplied: DockCardContent? = nil) {
+    func showCard(_ id: String, supplied: DockCardContent? = nil) {
         guard permitted, !retired, preferences.showDock,
               (try? memberSafePreferences.presentedSubscriptionIDs(model?.inputs.map(\.id) ?? []))?.contains(id) == true,
               let content = supplied ?? interactionCardContent(id), content.subscriptionID == id,
@@ -3450,6 +3485,7 @@ struct DockHelpInteraction: Equatable {
         cardPanel?.ignoresMouseEvents = false
         cardGeneration &+= 1
         let token = cardGeneration, feed = inputGeneration
+        if cardID != id { clearCardRetry() }
         cardID = id; cardPresentedRevision = content.revision; cardPresentedGeneration = feed; card.isHidden = false
         recordNewsLook(ids: [id])
         // The look clears the pointer dots for this item (§5.1); the sliver applies it when it is next drawn.
@@ -3749,7 +3785,13 @@ struct DockHelpInteraction: Equatable {
         if let controller = interactionController, controller.isActive { controller.dismissCard() }
         dismissCard()
     }
+    private func clearCardRetry() {
+        cardRetryID = nil
+        cardRetryNotice = nil
+    }
+
     private func dismissCard() {
+        clearCardRetry()
         stopCardMove()
         cardDrawerClose?.cancel(); cardDrawerClose = nil
         card.layer?.removeAllAnimations()
