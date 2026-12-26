@@ -550,10 +550,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		now := time.Now()
 		type advice struct {
 			state  *advise.State
+			fence  consent.Fence
+			json   map[string]any
 			events []advise.Event
 		}
 		claimed := map[string]bool{}
-		view := stableOutput(func(admission consent.Admission, final bool) advice {
+		view := stableOutputBeforeCheck(func(admission consent.Admission, final bool) advice {
 			state := advise.Load(st.Dir) // again on every run: a discarded one leaves no mark
 			report := quota.ReadPermitted(quota.ProductionPathsWithAdmission(st.Dir, version, admission), now)
 			if !final {
@@ -565,16 +567,26 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			if !c.json {
 				es = claimPaceWarningsOnce(st.Dir, es, now, claimed)
 			}
-			return advice{state, es}
-		})
-		state, es := view.state, view.events
-		if c.json {
-			saveAdviceState(state, st.Dir, now)
-			for i := range es {
-				es[i].Text = map[string]string{"zh": render.Style{T: render.ZH}.AdviceLine(es[i]), "en": render.Style{T: render.EN}.AdviceLine(es[i])}
+			view := advice{state: state, events: es, fence: admission.Fence()}
+			if c.json {
+				for i := range es {
+					es[i].Text = map[string]string{"zh": render.Style{T: render.ZH}.AdviceLine(es[i]), "en": render.Style{T: render.EN}.AdviceLine(es[i])}
+				}
+				view.json = map[string]any{"schemaVersion": 1, "evaluatedAt": now.UTC(), "events": nonNil(es)}
 			}
-			return printJSON(stdout, map[string]any{"schemaVersion": 1, "evaluatedAt": now.UTC(), "events": nonNil(es)})
+			return view
+		}, func(view advice) {
+			if c.json {
+				// A withdrawal during contention must discard this output too.
+				_ = view.state.WaitForSave(st.Dir)
+			}
+		})
+		if c.json {
+			code := printJSON(stdout, view.json)
+			saveJSONAdviceState(view.state, st.Dir, now, view.fence)
+			return code
 		}
+		state, es := view.state, view.events
 		style.Advice(stdout, es)
 		for _, e := range es {
 			if advise.IsPaceWarning(e.Type) {
