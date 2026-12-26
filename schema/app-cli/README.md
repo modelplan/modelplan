@@ -427,8 +427,10 @@ diagnosis. Without the capability the field is removed.
 `surfaces/query` (P2-31, P2-34; capability `surfacesV1`) returns the finished
 content of the two native forms, the Glance and the widget: rows in the shared
 order, numbers, marks, the conclusion, what VoiceOver says, all in both
-languages. It reads the current view and starts no reader; the parameters are
-display preferences only. A client draws the rows and decides nothing. It asks
+languages. It reads the current view. On opening Glance the client sends
+`glanceOpened: true` once, even when the widget already has rows. The engine
+records a look and replans queued reads under the usual limits. Widget queries,
+previews and background updates omit this field. The client asks
 again at `nextChangeAt`, on `rows/changed` and when a preference changes. The
 reply may have no scope: before the first consent the rows say what is waiting.
 A Glance row has two quotas, `short` (five hours) and `long` (the week or the

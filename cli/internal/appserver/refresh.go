@@ -111,9 +111,9 @@ type RefreshScheduler struct {
 	// lookedAt and wokeAt: the latest view or request of the user's and the latest reported wake,
 	// two signals of the read rhythm (#3166, read_rhythm.go); read without mu.
 	lookedAt, wokeAt atomic.Pointer[time.Time]
-	// networkReturnedAt: the latest system return or network answer, read without mu.
-	networkReturnedAt atomic.Pointer[time.Time]
-	replanAsked       atomic.Bool // a view looked: the worker replans the queued reads
+	// System returns and completed answers have independent clocks, read without mu.
+	networkReturnedAt, networkAnsweredAt atomic.Pointer[time.Time]
+	replanAsked                          atomic.Bool // a view looked: the worker replans the queued reads
 }
 
 func (s *RefreshScheduler) now() time.Time {

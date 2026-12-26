@@ -50,7 +50,7 @@ import XCTest
   /// On a real window the close returns at once, leaves the window taking input while it fades, asking twice is
   /// harmless, and the discard follows by itself. Uses no verification hook.
   func testCloseOnAWindowReturnsAtOnceKeepsInputAndEndsByItself() async throws {
-    let session = CockpitShellSession(); session.nextEntrance = .fade
+    let session = CockpitShellSession()
     let page = try make(reduceMotion: false, session: session, anchor: true)
     let window = try openOnScreen(page)
     let frameBefore = window.frame
@@ -89,7 +89,7 @@ import XCTest
   /// The open fade constant, and an ignition open with Reduce Motion shows the window at full opacity at once.
   func testOpenFadeConstantAndReduceMotionOpensInstantly() throws {
     XCTAssertEqual(CockpitWindowController.openFade, 0.18)
-    let session = CockpitShellSession(); session.nextEntrance = .fade
+    let session = CockpitShellSession()
     let calm = try make(reduceMotion: true, session: session, anchor: true)
     let calmWindow = try openOnScreen(calm)
     XCTAssertEqual(calmWindow.alphaValue, 1, "Reduce Motion: no fade")
@@ -120,7 +120,7 @@ extension CockpitCloseFadeAndHostTests {
 
   /// A second close request does not restart the fade, and an icon-anchored ignition open closes by fading.
   func testSecondCloseRequestDoesNotRestartTheFade() async throws {
-    let session = CockpitShellSession(); session.nextEntrance = .fade
+    let session = CockpitShellSession()
     let page = try make(reduceMotion: false, session: session, anchor: true)
     _ = try openOnScreen(page)
     var reported: [TimeInterval] = [], entrances: [String] = []
@@ -153,19 +153,18 @@ extension CockpitCloseFadeAndHostTests {
   /// The ignition sets the plain fade entrance before open(): even with the menu bar icon anchor available, it
   /// opens in place with the open fade (grow is only for the icon), and Reduce Motion opens instantly.
   func testIgnitionShortPressOpensWithTheOpenFade() async throws {
-    let session = CockpitShellSession(); session.nextEntrance = .fade // what the ignition press sets
+    let session = CockpitShellSession()
     let page = try make(reduceMotion: false, session: session, anchor: true)
     var entrances: [String] = []
     page.verificationEntrance = { entrances.append($0) }
     let window = try openOnScreen(page)
-    XCTAssertEqual(entrances, ["fade"], "the ignition opens with the fade, not the icon grow")
-    XCTAssertEqual(session.nextEntrance, .fade)
+    XCTAssertEqual(entrances, ["fade"], "the window opens with the fade")
     XCTAssertEqual(window.frame, page.verificationLayout?.frame, "it opens at its own place, not at the icon")
     let settled = NSPredicate { _, _ in window.alphaValue == 1 }
     let faded = XCTNSPredicateExpectation(predicate: settled, object: nil)
     await fulfillment(of: [faded], timeout: 3)
 
-    let calmSession = CockpitShellSession(); calmSession.nextEntrance = .fade
+    let calmSession = CockpitShellSession()
     let calm = try make(reduceMotion: true, session: calmSession, anchor: true)
     var calmEntrances: [String] = []
     calm.verificationEntrance = { calmEntrances.append($0) }
