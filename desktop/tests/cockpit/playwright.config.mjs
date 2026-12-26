@@ -17,7 +17,7 @@ export default defineConfig({
   testDir:fileURLToPath(new URL('./browser',import.meta.url)),
   outputDir:fileURLToPath(new URL('../../cockpit/.tmp/test-results',import.meta.url)),
   snapshotPathTemplate:fileURLToPath(new URL('../../official-visuals/cockpit-baselines/{projectName}/{arg}{ext}',import.meta.url)),
-  fullyParallel:false,workers:1,retries:process.env.CI?1:0,timeout:30000,
+  fullyParallel:false,workers:process.env.CI?'100%':1,retries:process.env.CI?1:0,timeout:30000,
   projects: [
     { name: 'behaviour', testIgnore: rocketSpecs, use: webkit },
     { name: 'rocket', testMatch: rocketSpecs, use: webkit },

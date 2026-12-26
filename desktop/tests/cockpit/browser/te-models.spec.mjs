@@ -11,6 +11,8 @@ import { withEffortComparisons, withoutCurrentEfforts } from '../te-comparison-f
 import { acceptanceFixture } from '../acceptance-fixture.mjs';
 import { scenes, mutators } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 
+test.describe.configure({ mode: 'parallel' }); // the longest file; its tests share nothing
+
 const now = new Date('2026-11-04T12:30:00Z');
 const independentCost = JSON.parse(readFileSync(new URL('../../../../testdata/cost-fixture/independent-cost.json', import.meta.url), 'utf8'));
 
