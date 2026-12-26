@@ -55,5 +55,5 @@ runs:
           || { echo "::error::NativeDeckMountTests/testBrandEdgesHavePartialCoverageAtBothBackingScales did not run and pass"; exit 1; }
         grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.D726ReaderRouteJourneys testD726_ConsentToRealReaderCardByRoute]' passed" "$log" \
           || { echo "::error::D726ReaderRouteJourneys did not run and pass"; exit 1; }
-        # Each journey proves its figure on the Deck, the Glance and the widget; the candidate check requires this line as it stands.
+        # Which surfaces each journey proved its figure on; the candidate check requires this command.
         node scripts/train/journey-surfaces.mjs "$log"

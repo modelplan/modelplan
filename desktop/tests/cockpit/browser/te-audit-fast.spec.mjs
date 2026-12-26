@@ -125,4 +125,24 @@ test.describe('reader journeys on the Deck', () => {
     expect(wrongFigures(journey, await draw(page, baseURL, journey.reader, missing)))
       .toBe('draws [weekly 60%], the provider answered [session 75%, weekly 60%]');
   });
+
+  test('a hidden figure on the Deck makes a route fail', async ({ page, baseURL }) => {
+    const journey = journeys.find(entry => entry.fixture === 'claude-file');
+    expect(wrongFigures(journey, await draw(page, baseURL, journey.reader, answerOf(journey, 0)))).toBeNull();
+    const number = '[data-role=te-deck] [data-role=quota-value][data-reading*=session] [data-role=reading-number]';
+    expect(await page.locator(number).count()).toBe(1);
+    for (const [target, css] of [['number', 'visibility: hidden'], ['number', 'display: none'], ['number', 'display: inline-block; width: 0; height: 0; overflow: hidden'],
+      ['number', 'font-size: 0'], ['value', 'visibility: hidden'], ['value', 'display: none'], ['value', 'display: block; width: 0; height: 0; overflow: hidden']]) {
+      const hide = style => page.locator(number).evaluate((node, [target, style]) => {
+        const box = target === 'number' ? node : node.closest('[data-role=quota-value]');
+        if (style === null) box.style.cssText = box.dataset.styleBefore;
+        else { box.dataset.styleBefore = box.getAttribute('style') ?? ''; box.style.cssText += ';' + style.replaceAll(';', ' !important;') + ' !important'; }
+      }, [target, style]);
+      await hide(css);
+      expect.soft(wrongFigures(journey, JSON.parse(await page.evaluate(deckFigures))), target + ' ' + css)
+        .toBe('draws [weekly 60%], the provider answered [session 75%, weekly 60%]');
+      await hide(null);
+      expect(wrongFigures(journey, JSON.parse(await page.evaluate(deckFigures)))).toBeNull();
+    }
+  });
 });

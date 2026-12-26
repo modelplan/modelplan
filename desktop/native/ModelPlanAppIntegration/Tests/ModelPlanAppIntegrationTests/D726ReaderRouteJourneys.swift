@@ -42,8 +42,8 @@ private actor JourneyCredentialAgent: CredentialAgent {
         let noAccount: Bool
         /// #3099: the permission was refused before, so only the grant can start the first read.
         let refusedFirst: Bool
-        /// #3422: where the journey proves its figure.
-        let surfaces: [JourneySurface]
+        /// #3422: a release candidate needs the figure on every surface. An optional route proves it where it is shown.
+        let needsEverySurface: Bool
         /// The language-server reply lists one quota per model and no plan-wide window.
         var perModelOnly: Bool { id == "antigravity-language-server" }
     }
@@ -108,12 +108,11 @@ private actor JourneyCredentialAgent: CredentialAgent {
         let local: Bool?
         let noAccount: Bool?
         let refusedFirst: Bool?
-        let surfaces: [JourneySurface]
 
-        func route(tool: String, scope: String) -> Route {
+        func route(tool: String, scope: String, needsEverySurface: Bool) -> Route {
             Route(id: fixture, tool: tool, scope: scope,
                   quota: Quota(percent: remainingPercent, byRole: remaining), steps: steps ?? [],
-                  local: local == true, noAccount: noAccount == true, refusedFirst: refusedFirst == true, surfaces: surfaces)
+                  local: local == true, noAccount: noAccount == true, refusedFirst: refusedFirst == true, needsEverySurface: needsEverySurface)
         }
     }
 
@@ -128,6 +127,16 @@ private actor JourneyCredentialAgent: CredentialAgent {
             let reader: String
             let scope: String
             let journey: Journey
+            let candidate: Candidate?
+
+            /// Only required: false with a reason leaves a route out, as in scripts/train/journey-surfaces.mjs.
+            struct Candidate: Decodable {
+                let required: Bool?
+                let reason: String?
+                var isOptional: Bool {
+                    self.required == false && reason?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                }
+            }
         }
 
         struct Supplementary: Decodable {
@@ -137,7 +146,6 @@ private actor JourneyCredentialAgent: CredentialAgent {
             let remainingPercent: Double
             let steps: [Step]?
             let local: Bool?
-            let surfaces: [JourneySurface]
         }
 
         let routes: [Entry]
@@ -209,11 +217,11 @@ private actor JourneyCredentialAgent: CredentialAgent {
 
     private func fixtureRoutes(in registry: Registry) -> [Route] {
         let registered = registry.routes.flatMap { entry in
-            (entry.journey.cases ?? []).map { $0.route(tool: entry.reader, scope: entry.scope) }
+            (entry.journey.cases ?? []).map { $0.route(tool: entry.reader, scope: entry.scope, needsEverySurface: entry.candidate?.isOptional != true) }
         }
         let supplementary = registry.supplementaryJourneys.map { entry in
             Fixture(fixture: entry.fixture, remainingPercent: entry.remainingPercent, remaining: nil, steps: entry.steps,
-                    local: entry.local, noAccount: nil, refusedFirst: nil, surfaces: entry.surfaces).route(tool: entry.reader, scope: entry.scope)
+                    local: entry.local, noAccount: nil, refusedFirst: nil).route(tool: entry.reader, scope: entry.scope, needsEverySurface: true)
         }
         return registered + supplementary
     }
@@ -284,7 +292,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
             try await wait(route, "rendered quota card", in: application) {
                 self.shownCard(route, in: application).map { self.shows(route.quota, in: $0) } ?? false
             }
-            try await prove(route.quota, .current, of: route, "first reading", in: application, on: surfaces)
+            let shownOn = try await prove(route.quota, .current, of: route, answer: 0, in: application, on: surfaces, JourneySurface.allCases)
             XCTAssertEqual(try lineCount("journey-fallback.log", in: root), 0,
                            route.id + " the first reading asked the route it has to bypass")
             if let agent {
@@ -295,7 +303,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
             // The other tools' rows as the first reading had them: a signed-out tool must take none of them away (#3351).
             let others = Set(application.composition.store.snapshot.rows?.projection.rows.map(\.id) ?? []).subtracting([route.tool])
             var lastReading: ShownCard?
-            for step in route.steps {
+            for (number, step) in route.steps.enumerated() {
                 // A step that keeps no number leaves no reading; the step after it continues from the last one.
                 if let shown = shownCard(route, in: application), !shown.member.account.windows.isEmpty { lastReading = shown }
                 let before = try XCTUnwrap(lastReading, route.id + " has no card to continue from")
@@ -313,7 +321,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
                 controller = application.scopeConsentEntry.controller
                 try await replay(step, of: route, after: before, in: application, root: root,
                                  requests: requestsBeforeStart, fallbacks: fallbacksBeforeStart, others: others)
-                try await prove(step.quota, step.reading, of: route, step.answer + " (" + step.state + ")", in: application, on: surfaces)
+                _ = try await prove(step.quota, step.reading, of: route, answer: number + 1, in: application, on: surfaces, shownOn)
             }
 
             requestsBefore = try lineCount("journey-requests.log", in: root)
@@ -345,23 +353,23 @@ private actor JourneyCredentialAgent: CredentialAgent {
                        route.id + " must make no reader requests after revocation")
         let credentialRequestsAfter = await agent?.count()
         XCTAssertEqual(credentialRequestsAfter, credentialRequestsBefore, route.id + " must make no credential requests after revocation")
-        // The train's step requires this line for each surface the registry names (scripts/train/journey-surfaces.mjs). It goes to
-        // the stream of XCTest's own lines, so that neither cuts the other.
-        for surface in route.surfaces {
-            FileHandle.standardError.write(Data("D726 journey \(route.id) proved its figures on: \(surface.rawValue)\n".utf8))
-        }
     }
 
-    /// Each surface shows exactly the figures of the provider's answer, or none where no valid reading is left.
-    private func prove(_ quota: Quota, _ reading: JourneyFigures.Reading, of route: Route, _ stage: String,
-                       in application: EngineDockMenuApplication, on surfaces: JourneySurfaces) async throws {
+    /// Each surface shows exactly the figures of the provider's answer, or none where no valid reading is left. Returns the
+    /// surfaces that passed. Answer 0 is the first reading: a surface that then has no place for an optional route's
+    /// subscription is left out, and so has no line in the log.
+    private func prove(_ quota: Quota, _ reading: JourneyFigures.Reading, of route: Route, answer: Int, in application: EngineDockMenuApplication,
+                       on surfaces: JourneySurfaces, _ wanted: [JourneySurface]) async throws -> [JourneySurface] {
+        let stage = answer == 0 ? "first reading" : route.steps[answer - 1].answer + " (" + route.steps[answer - 1].state + ")"
+        var passed: [JourneySurface] = []
         let expected = JourneyFigures(byRole: quota.byRole ?? quota.percent.map { ["": $0] } ?? [:], reading: reading,
                                       perModel: route.perModelOnly)
-        for surface in route.surfaces {
+        for surface in wanted {
             let end = ContinuousClock.now + .seconds(20)
-            var problem: String?
+            var problem: String?, drawn: JourneyDrawing?
             repeat {
-                if let drawing = try await surfaces.drawing(on: surface, tool: route.tool) {
+                drawn = try await surfaces.drawing(on: surface, tool: route.tool)
+                if let drawing = drawn {
                     problem = expected.problem(on: surface, with: drawing)
                     if problem == nil { break }
                 } else {
@@ -370,10 +378,16 @@ private actor JourneyCredentialAgent: CredentialAgent {
                 try await Task.sleep(for: .milliseconds(50))
             } while ContinuousClock.now < end
             if let problem {
+                if answer == 0, !route.needsEverySurface, drawn == JourneyDrawing() { continue }
                 XCTFail("\(route.id), \(surface.rawValue), \(stage): \(problem). Last seen: \(lastSeen(route, in: application, after: nil))")
                 throw CancellationError()
             }
+            passed.append(surface)
+            // The train's step reads what was proven from these lines (scripts/train/journey-surfaces.mjs). They go to the stream
+            // of XCTest's own lines, so that neither cuts the other.
+            FileHandle.standardError.write(Data("D726 journey \(route.id) answer \(answer) proved its figure on: \(surface.rawValue)\n".utf8))
         }
+        return passed
     }
 
     private func quit(_ application: EngineDockMenuApplication, _ surfaces: JourneySurfaces) async {
