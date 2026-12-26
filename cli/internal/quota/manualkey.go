@@ -165,9 +165,14 @@ func manualKeyProvidersPath(dir string) string {
 	return filepath.Join(dir, "observed", "manual-key-providers.json")
 }
 
-// savedManualKeyProviders reads only provider names. A missing or unsafe key file
-// cannot supply a key. Checking its metadata also handles a reset or a loose mode.
-func savedManualKeyProviders(dir string) []string {
+// A legacy counter above one can mean either replacement or removal.
+// Preserve that selection until the next write records the exact names.
+const (
+	ManualKeyMigrationNeeded = "migration-needed"
+	manualKeySaved           = "present"
+)
+
+func savedManualKeyProviders(dir string) map[string]string {
 	if dir == "" {
 		return nil
 	}
@@ -177,17 +182,19 @@ func savedManualKeyProviders(dir string) []string {
 	}
 	path := manualKeyProvidersPath(dir)
 	record, err := os.Lstat(path)
+	presence := map[string]string{}
 	if errors.Is(err, os.ErrNotExist) {
-		// The old writer bumped a counter on save and removal. A first save
-		// is unambiguous, as is a single provider with a nonempty key file.
 		generations := manualKeyGenerations(dir)
-		var providers []string
 		for id, generation := range generations {
-			if ManualKeyProvider(id) && (generation == 1 || len(generations) == 1 && generation > 0) {
-				providers = append(providers, id)
+			if !ManualKeyProvider(id) || generation == 0 {
+				continue
+			}
+			presence[id] = manualKeySaved
+			if generation > 1 && len(generations) > 1 {
+				presence[id] = ManualKeyMigrationNeeded
 			}
 		}
-		return providers
+		return presence
 	}
 	if err != nil || !record.Mode().IsRegular() || record.Mode().Perm()&0o077 != 0 || os.SameFile(info, record) {
 		return nil
@@ -201,13 +208,23 @@ func savedManualKeyProviders(dir string) []string {
 		if !ManualKeyProvider(id) {
 			return nil
 		}
+		presence[id] = manualKeySaved
 	}
-	return providers
+	return presence
 }
 
-// ManualKeyPresent checks the provider record without opening the key file.
+// ManualKeyPresence returns the provider's metadata-only status. An empty
+// status means absent. A pending migration is evidence of a possible key.
+func ManualKeyPresence(dir, provider string) string {
+	if !ManualKeyProvider(provider) {
+		return ""
+	}
+	return savedManualKeyProviders(dir)[provider]
+}
+
+// ManualKeyPresent conservatively retains a possible saved source until migration.
 func ManualKeyPresent(dir, provider string) bool {
-	return ManualKeyProvider(provider) && slices.Contains(savedManualKeyProviders(dir), provider)
+	return ManualKeyPresence(dir, provider) != ""
 }
 
 type zaiManualKeyVerdict struct {
@@ -226,7 +243,7 @@ func projectZaiManualKeyPresent(dir string) bool {
 	// Older profiles without a record can still be classified by the quota
 	// reader when it inspects the old file.
 	var err error
-	if _, statErr := os.Lstat(manualKeyProvidersPath(dir)); errors.Is(statErr, os.ErrNotExist) {
+	if _, statErr := os.Lstat(manualKeyProvidersPath(dir)); errors.Is(statErr, os.ErrNotExist) && len(manualKeyGenerations(dir)) == 0 {
 		_, present, err = loadManualKeyChecked(dir, "zai")
 	}
 	if err == nil && revision != "" && readerFileRevision(path) == revision {

@@ -233,6 +233,98 @@ func TestManualKeyPresenceBeforeProviderRecord(t *testing.T) {
 	}
 }
 
+func TestLegacyProfileWithoutDeepSeek(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "observed"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manualKeyGenerationPath(dir), []byte(`{"zai":2,"opencodego":1}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ManualKeyPath(dir), []byte(`{"schemaVersion":1,"providers":{"zai":{"key":"synthetic-glm","region":"global"},"opencodego":{"key":"synthetic-go"}}}`), 0); err != nil {
+		t.Fatal(err)
+	}
+	if ManualKeyPresence(dir, deepseekVendor) != "" || ManualKeyPresent(dir, deepseekVendor) {
+		t.Fatal("a different provider's history must not imply a DeepSeek key")
+	}
+}
+
+func TestMixedLegacyManualKeyPresence(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		deepseek bool
+	}{
+		{"replaced", true},
+		{"removed", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateHome(t)
+			t.Setenv("DEEPSEEK_API_KEY", "")
+			d529Set(t, nil, nil)
+			dir := t.TempDir()
+			if err := os.Mkdir(filepath.Join(dir, "observed"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			// Both histories have identical counters. Only an authorized read
+			// can distinguish a replacement from a removal.
+			if err := os.WriteFile(manualKeyGenerationPath(dir), []byte(`{"deepseek":2,"zai":1}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			entries := map[string]ManualKey{zaiVendor: {Key: fakeZaiKey, Region: "global"}}
+			if tc.deepseek {
+				entries[deepseekVendor] = ManualKey{Key: fakeDeepSeekKey}
+			}
+			data, err := json.Marshal(manualKeyFile{SchemaVersion: 1, Providers: entries})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(ManualKeyPath(dir), data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			read := readManualKeyFile
+			t.Cleanup(func() { readManualKeyFile = read })
+			denyRead := func(string, int64) ([]byte, string) {
+				t.Fatal("presence check opened the credential file")
+				return nil, "unreadable"
+			}
+			readManualKeyFile = denyRead
+			p := Paths{Cache: dir}
+			if !ManualKeyPresent(dir, deepseekVendor) || !ManualKeyPresent(dir, zaiVendor) {
+				t.Fatal("lost a possible saved provider")
+			}
+			ss, err := Selections(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var found bool
+			for _, x := range ss {
+				if x.Provider == deepseekVendor {
+					found = x.Origin == "manual-key" && x.Blocked != "no-key" && strings.Contains(x.Read, "migration")
+				}
+			}
+			if !found {
+				t.Fatal("expected a saved selection pending migration")
+			}
+			if row := diagnosticRow(t, ReaderDiagnostics(p, time.Now()), deepseekVendor); row.Detected != ManualKeyMigrationNeeded {
+				t.Fatal("diagnostics must distinguish a pending migration from a missing key")
+			}
+			if _, err := os.Stat(manualKeyProvidersPath(dir)); !os.IsNotExist(err) {
+				t.Fatal("presence checks must not publish guesses")
+			}
+			// The next explicit write records the exact names for both histories.
+			readManualKeyFile = read
+			if err := SetManualKey(dir, zaiVendor, fakeOtherKey, "global"); err != nil {
+				t.Fatal(err)
+			}
+			readManualKeyFile = denyRead
+			if ManualKeyPresent(dir, deepseekVendor) != tc.deepseek || !ManualKeyPresent(dir, zaiVendor) ||
+				ManualKeyPresence(dir, deepseekVendor) == ManualKeyMigrationNeeded {
+				t.Fatal("incorrect provider record after migration")
+			}
+		})
+	}
+}
+
 func TestManualKeyRejectsBadInputWithoutEchoingIt(t *testing.T) {
 	dir := t.TempDir()
 	for _, c := range []struct{ provider, key, region string }{

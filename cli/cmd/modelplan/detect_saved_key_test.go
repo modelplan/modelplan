@@ -3,6 +3,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/modelplan/modelplan/cli/internal/quota"
@@ -47,4 +48,29 @@ func TestSavedDeepSeekKeyDetectsTheAccount(t *testing.T) {
 	if detected() {
 		t.Fatal("still detected after Remove")
 	}
+}
+
+func TestDetectMixedLegacySavedKeys(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("DEEPSEEK_API_KEY", "")
+	st := &store.Store{Dir: t.TempDir()}
+	observed := filepath.Join(st.Dir, "observed")
+	if err := os.Mkdir(observed, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(observed, "manual-key-generations.json"), []byte(`{"deepseek":2,"zai":1}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(quota.ManualKeyPath(st.Dir), []byte(`{"schemaVersion":1,"providers":{"deepseek":{"key":"synthetic-deepseek"},"zai":{"key":"synthetic-glm","region":"global"}}}`), 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range detection(st).Tools {
+		if tool.ProviderID == "deepseek" {
+			if !tool.Detected || tool.NextStep != "saved key migration needed" {
+				t.Fatal("expected the saved account with a migration notice")
+			}
+			return
+		}
+	}
+	t.Fatal("missing DeepSeek entry")
 }

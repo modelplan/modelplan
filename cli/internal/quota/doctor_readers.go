@@ -314,7 +314,9 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 	}
 	presence := map[string]bool{}
 	env := detect.Local()
-	env.DeepSeekKeySet = env.DeepSeekKeySet || ManualKeyPresent(p.Cache, deepseekVendor)
+	deepseekKey := ManualKeyPresence(p.Cache, deepseekVendor)
+	pending := !env.DeepSeekKeySet && deepseekKey == ManualKeyMigrationNeeded
+	env.DeepSeekKeySet = env.DeepSeekKeySet || deepseekKey != ""
 	for _, tool := range detect.Run(cat, env, p.CLIVersion, "").Tools {
 		presence[tool.ProviderID] = tool.Detected
 	}
@@ -349,6 +351,9 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 			admitted = false
 		}
 		row := ReaderDiagnostic{Provider: id, Detected: yesNo(presence[id]), Consent: diagnosticConsent(policy, id, class), Admitted: yesNo(admitted), Last: "unknown", State: "unavailable:not_admitted", Beta: n.Managed != nil || id == "copilot" || id == "antigravity" || (id == "zai" && g.ConfigSource != nil), RuntimeKind: readerRuntimeKind(id)}
+		if id == deepseekVendor && pending {
+			row.Detected = ManualKeyMigrationNeeded
+		}
 		if id == "opencodego" {
 			row.Routes = OpenCodeGoRouteDiagnostics(p)
 		}
@@ -425,7 +430,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 			row.Last = diagnosticAge(last, now)
 		default:
 			e, exists := old[id]
-			if id == "zai" && (zaiSource == zaiPastedKey || zaiSource == zaiDetectedKey) {
+			if exists && id == "zai" && (zaiSource == zaiPastedKey || zaiSource == zaiDetectedKey) {
 				e, exists = nativeJoin(p, x, e, exists, now)
 				if native != nil && exists && e.Status != "" {
 					row.Refresh = native.ZaiRefresh
@@ -750,14 +755,20 @@ func OpenCodeGoRouteDiagnostics(p Paths) []ReaderRouteDiagnostic {
 	state, mode := admission.State(), admission.Mode()
 	keyScope, storeScope := consent.ScopeOpenCodeGoAccountUsageAPIKey, consent.ScopeOpenCodeGoAccountUsageOpenCodeStore
 	keyEnv := openCodeGoKeyEnv(p)
-	keyPresent := ManualKeyPresent(p.Cache, "opencodego")
+	saved := ManualKeyPresence(p.Cache, "opencodego")
+	keyPresent := saved != ""
 	if openCodeGoKeyScopeAllowed(state, mode) {
 		keyPresent = keyPresent || os.Getenv(keyEnv) != ""
 	} else if keyEnv == opencodegoReader.KeyEnv {
 		keyPresent = keyPresent || detect.Local().OpenCodeKeySet
 	}
 	key := routeDiagnostic(admission, "api-key", keyScope, keyPresent)
-	if !keyPresent && !openCodeGoKeyScopeAllowed(state, mode) {
+	if saved == ManualKeyMigrationNeeded {
+		key.Presence = ManualKeyMigrationNeeded
+		if key.Admitted {
+			key.Admitted, key.Reason = false, ManualKeyMigrationNeeded
+		}
+	} else if !keyPresent && !openCodeGoKeyScopeAllowed(state, mode) {
 		key.Presence = "unknown"
 	}
 	store := routeDiagnostic(admission, "stored-key", storeScope, openCodeGoStorePresent())

@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -214,7 +213,7 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 	// D90: a pasted key makes the provider a selection too. Consent still decides below whether it is read.
 	saved := savedManualKeyProviders(p.Cache)
 	for _, provider := range []string{"zai", "opencodego", deepseekVendor} {
-		if _, configured := by[provider]; !configured && slices.Contains(saved, provider) {
+		if _, configured := by[provider]; !configured && saved[provider] != "" {
 			by[provider] = Selection{Provider: provider, Backend: BackendNative, Origin: "manual-key"}
 		}
 	}
@@ -269,16 +268,19 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 				x.EndpointNotice = DeepSeekEndpointNotice
 				x.Read = "env:" + x.KeyEnv
 				x.SecretPolicy = "Key is never printed, stored or copied; no credential files, browser sessions or other hosts. Only the sanitized balance (money, no key or account id) is cached."
-				if slices.Contains(saved, x.Provider) {
+				if saved[x.Provider] != "" {
 					x.Read = "the API key entered in ModelPlan"
 					x.SecretPolicy = "The entered key is kept on this Mac and never printed, logged or copied into a cache; no credential files, browser sessions or other hosts. Only the sanitized balance (money, no key or account id) is cached."
 				}
+			}
+			if saved[x.Provider] == ManualKeyMigrationNeeded {
+				x.Read = "saved key migration needed"
 			}
 			if x.KeyEnv != "" {
 				// Only whether a source is there; the value stays where it is.
 				// PRIV-05a: OpenCode Go's key variable is looked at only under the key scope (D529).
 				envSource := x.Provider != "opencodego" || openCodeGoKeyScopeAllowed(policy, mode)
-				x.KeySet = envSource && os.Getenv(x.KeyEnv) != "" || slices.Contains(saved, x.Provider)
+				x.KeySet = envSource && os.Getenv(x.KeyEnv) != "" || saved[x.Provider] != ""
 				if x.Provider == "opencodego" && !x.KeySet && policy.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode) {
 					// D529: OpenCode's store has an opencode-go entry (existence only; the key is read at fetch).
 					x.KeySet = openCodeGoStorePresent()
