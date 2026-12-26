@@ -8,6 +8,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { finalVerdict } from "../ci-ok/final.mjs";
 import { requiredNotGreen } from "../auto-merge/decide.mjs";
 import { SUCCESS, ciState, prRunScope } from "../merge-gates/rules.mjs";
 
@@ -410,18 +411,34 @@ test("#3477: a superseded rerun on a shared head cannot clear another PR's faile
   const newer = { ...old, head: { ...old.head, sha: "c".repeat(40) } };
   const stale = await runStep(f, METADATA, { event: { pull_request: old }, routes: { "/pulls/8": newer } });
   assert.equal(stale.status, 0, stale.log);
+  assert.match(checksJob, /^      current: \$\{\{ steps\.metadata\.outputs\.current \}\}$/m);
   assert.match(checksJob, /^      overtaken: \$\{\{ steps\.metadata\.outputs\.overtaken \}\}$/m);
 
   const expression = /^  result:\n    name: \$\{\{ (.*) \}\}/m.exec(text)[1];
   const resultName = new Function("github", "needs", "return " + expression);
-  const report = (startedAt, result, outputs) => ({
-    __typename: "CheckRun", status: "COMPLETED", startedAt, conclusion: result.toUpperCase(),
-    name: resultName({ event_name: "pull_request" }, { checks: { result, outputs } }),
-  });
+  const expect = /EXPECT: >-\n +([^\n]+)/.exec(text.slice(text.indexOf("\n  result:\n")))[1];
+  const report = (startedAt, result, outputs) => {
+    const github = { event_name: "pull_request" };
+    const needs = { checks: { result, outputs } };
+    const expected = JSON.parse(expect.replace(/\$\{\{(.*?)\}\}/g, (_, expr) =>
+      new Function("github", "needs", "return " + expr)(github, needs)));
+    return {
+      __typename: "CheckRun", status: "COMPLETED", startedAt,
+      conclusion: finalVerdict(needs, expected).ok ? "SUCCESS" : "FAILURE",
+      name: resultName(github, needs),
+    };
+  };
   const required = ["repo-checks result"];
   const failed = report("2026-12-26T10:00:00Z", "failure", {});
   const rerun = report("2026-12-26T11:00:00Z", "success", stale.outputs);
   assert.equal(requiredNotGreen([failed, rerun], required), "repo-checks result is failure");
+  // Actions can suppress a masked job output even though the metadata step succeeded.
+  for (const outputs of [{}, { current: "", overtaken: "" }]) {
+    const masked = report("2026-12-26T11:30:00Z", "success", outputs);
+    assert.equal(masked.name, required[0]);
+    assert.equal(requiredNotGreen([failed, masked], required), "repo-checks result is failure");
+    assert.equal(masked.conclusion, "FAILURE");
+  }
   const passed = report("2026-12-26T12:00:00Z", "success", { current: "true" });
   assert.equal(requiredNotGreen([failed, rerun, passed], required), null);
   assert.equal(rerun.name, "repo-checks result (non-admission)");

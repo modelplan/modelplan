@@ -44,6 +44,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       notices-mac: ${{ steps.scope.outputs.notices-mac }}
+      current: ${{ steps.metadata.outputs.current }}
       overtaken: ${{ steps.metadata.outputs.overtaken }}
     steps:
       - uses: actions/checkout@v4
@@ -537,5 +538,5 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           EXPECT: >-
-            {"checks": "success"}
+            {"checks": "${{ (github.event_name == 'merge_group' || needs.checks.outputs.current == 'true' || needs.checks.outputs.overtaken == 'true') && 'success' || 'unreadable' }}"}
         run: node scripts/ci-ok/final.mjs

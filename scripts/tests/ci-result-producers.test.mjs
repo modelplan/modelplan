@@ -107,6 +107,7 @@ test("D2357: each required result has its own context and runs with explicit nee
     assert.match(result, /run: node scripts\/ci-ok\/final\.mjs/, file);
     for (const event of ["pull_request", "merge_group"]) {
       const outs = (value) => ({
+        "needs.checks.outputs.current": value,
         "needs.queue-scope.outputs.run": value,
         "needs.queue-scope.outputs.visual": value,
         "needs.shared-queue-scope.outputs.ci-run": value,
