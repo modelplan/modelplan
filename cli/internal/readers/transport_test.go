@@ -54,6 +54,20 @@ func TestAdmissionRedLineFixedRequestSet(t *testing.T) {
 	}
 }
 
+func TestClaudeUsageQueryPinned(t *testing.T) {
+	record := readertest.NewTransport(readertest.Response{StatusCode: 200})
+	client := &http.Client{Transport: readers.NewReadTransport(consent.ScopeClaudeAccountUsageSavedLogin, record)}
+	const usage = "https://api.anthropic.com/api/oauth/usage"
+	for _, suffix := range []string{"", "?cedar_ember=0", "?cedar_ember=1&extra=1"} {
+		if err := send(client, "GET", usage+suffix); !errors.Is(err, readers.ErrRequestNotAllowed) {
+			t.Fatalf("unexpected usage query accepted: %s", suffix)
+		}
+	}
+	if err := send(client, "GET", usage+"?cedar_ember=1"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAdmissionUnknownScopeFailsClosed(t *testing.T) {
 	record := readertest.NewTransport()
 	client := &http.Client{Transport: readers.NewReadTransport("gemini.future_scope", record)}

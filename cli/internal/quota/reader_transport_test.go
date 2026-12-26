@@ -158,7 +158,7 @@ func TestProductionReaderClientsEnforceReadBoundary(t *testing.T) {
 					switch provider {
 					case "claude":
 						p, at = claudeTestPaths(t), claudeTestNow
-						endpoint, scope = "https://api.anthropic.com/api/oauth/usage", consent.ScopeClaudeAccountUsageSavedLogin
+						endpoint, scope = "https://api.anthropic.com/api/oauth/usage?cedar_ember=1", consent.ScopeClaudeAccountUsageSavedLogin
 						profile, err := os.ReadFile("testdata/claude-account/profile.json")
 						if err != nil {
 							t.Fatal(err)

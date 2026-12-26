@@ -1531,12 +1531,14 @@ public struct RowsResetCardSource: Codable, Sendable {
 public enum RowsResetCardSourceKind: Codable, Sendable, Equatable {
     case `codexAccount`
     case `codexbar`
+    case `claudeAccount`
     case `zcodeAccount`
     case unknown(String)
     public init(rawValue: String) {
         switch rawValue {
         case "codex-account": self = .`codexAccount`
         case "codexbar": self = .`codexbar`
+        case "claude-account": self = .`claudeAccount`
         case "zcode-account": self = .`zcodeAccount`
         default: self = .unknown(rawValue)
         }
@@ -1545,6 +1547,7 @@ public enum RowsResetCardSourceKind: Codable, Sendable, Equatable {
         switch self {
         case .`codexAccount`: return "codex-account"
         case .`codexbar`: return "codexbar"
+        case .`claudeAccount`: return "claude-account"
         case .`zcodeAccount`: return "zcode-account"
         case .unknown(let value): return value
         }

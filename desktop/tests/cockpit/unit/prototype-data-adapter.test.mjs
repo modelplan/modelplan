@@ -34,6 +34,8 @@ test('a subscription with no cockpit detail shows its own reset cards as the res
  account.subscriptionRef=null;
  account.resetCards={state:'complete',count:3,earliestExpiresAt:at,items:[{id:id('a'),expiresAt:at},{id:id('b'),expiresAt:at},{id:id('c'),expiresAt:'2026-11-25T00:00:00Z'}],truncated:false,sources:[{source:'zcode-account',observedAt:'2026-11-21T12:00:00Z'}]};
  assert.deepEqual(prototypeEngineSupplement(account).resetCards,[{kind:'reset',count:2,expiresAt:at},{kind:'reset',count:1,expiresAt:'2026-11-25T00:00:00Z'}]);
+ const claude={...account,resetCards:{...account.resetCards,sources:[{source:'claude-account',observedAt:'2026-11-21T12:00:00Z'}]}};
+ assert.deepEqual(prototypeEngineSupplement(claude).resetCards,prototypeEngineSupplement(account).resetCards);
  // a partial list keeps the unlisted rest, with no expiry
  account.resetCards={...account.resetCards,state:'partial',count:5};
  assert.deepEqual(prototypeEngineSupplement(account).resetCards.at(-1),{kind:'reset',count:2,expiresAt:null});

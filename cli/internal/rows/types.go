@@ -83,8 +83,9 @@ const (
 type ResetCardSourceKind string
 
 const (
-	ResetCardCodexAccount ResetCardSourceKind = "codex-account"
-	ResetCardCodexBar     ResetCardSourceKind = "codexbar"
+	ResetCardCodexAccount  ResetCardSourceKind = "codex-account"
+	ResetCardCodexBar      ResetCardSourceKind = "codexbar"
+	ResetCardClaudeAccount ResetCardSourceKind = "claude-account"
 	// ResetCardZCodeAccount: ZCode's Coding Plan reset opportunities (zcode_reset.go).
 	ResetCardZCodeAccount ResetCardSourceKind = "zcode-account"
 )
