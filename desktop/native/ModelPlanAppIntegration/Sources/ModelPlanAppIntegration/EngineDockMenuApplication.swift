@@ -1332,15 +1332,13 @@ struct StatusNoticePresentation {
     private func applyLifecycle(previous: AppLifecycleState, current: AppLifecycleState) {
         guard !terminating else { return }
         if !waitingRetries.isEmpty {
-            if !current.osGateOpen || (previous.delivery != nil && current.delivery != previous.delivery) || current.presentation == .withdrawn {
-                waitingRetries.removeAll()
-            } else if case .unavailable = current.presentation {
-                for tool in waitingRetries { scopeConsentEntry.controller.setRetryNotice(.unanswered, tool: tool) }
-                waitingRetries.removeAll()
-            } else if current.presentation == .ready {
+            if current.presentation == .ready {
                 let tools = waitingRetries
                 waitingRetries.removeAll()
                 refreshRetries(tools)
+            } else {
+                // A restart takes the rows' notes away, and what a press waits for changes with the state.
+                holdRetries(waitingRetries, current)
             }
         }
         if current.presentation == .ready, previous.presentation != .ready {
@@ -2733,41 +2731,57 @@ struct StatusNoticePresentation {
     @objc private func showAbout() { Task { await settingsHost.present(paneID:"about",origin:.userInitiated) } }
     /// #3344: "Retry" on one tool's row. It starts a read, or the row says at once why not and when the engine asks again.
     func retryReading(_ tool: String) {
-        let controller = scopeConsentEntry.controller
         let reason = lifecycleState?.reason.rawValue ?? "unmanaged"
         DiagnosticsLog.shared.info("retry", "pressed reason=\(reason)")
-        if let state = lifecycleState, state.presentation != .ready {
-            guard state.osGateOpen, state.presentation == .recovering else {
-                controller.setRetryNotice(.unanswered, tool: tool)
-                lifecycleCoordinator?.retryPending()
-                return
-            }
-            waitingRetries.insert(tool)
-            controller.setRetryNotice(.init(text: EngineRowsText.suspended(state.reason), short: EngineRowsText.waiting),
-                                      tool: tool)
-            return
+        sendOrHoldRetries([tool])
+        // No reader, or nothing from it: start it again. The held press goes out when it is back.
+        if let state = lifecycleState, state.osGateOpen, case .unavailable = state.presentation { lifecycleCoordinator?.retryPending() }
+    }
+
+    private func sendOrHoldRetries(_ tools: Set<String>) {
+        if let state = lifecycleState, state.presentation != .ready { holdRetries(tools, state) }
+        else { refreshRetries(tools) }
+    }
+
+    /// Keeps the presses until the app is ready and says on each row what that waits for. A closed OS gate (sleep, lock,
+    /// no display) ends the wait instead: nothing is sent later, so no row still says so.
+    private func holdRetries(_ tools: Set<String>, _ state: AppLifecycleState) {
+        let note = state.osGateOpen ? RetryNotice.waiting(Self.retryWait(state.reason)) : nil
+        if note == nil { waitingRetries.subtract(tools) } else { waitingRetries.formUnion(tools) }
+        for tool in tools { scopeConsentEntry.controller.setRetryNotice(note, tool: tool) }
+    }
+
+    private static func retryWait(_ reason: AppLifecycleState.Reason) -> RetryNotice.Wait {
+        switch reason {
+        case .preparing, .engineStarting, .ready, .paused, .terminating: return .readerStart
+        case .awaitingRows: return .readings
+        case .awaitingConsent: return .permissionCheck
+        case .engineUnavailable: return .reader
+        case .consentUnavailable: return .failedPermissionCheck
+        case .rowsUnavailable: return .failedReadings
         }
-        refreshRetries([tool])
     }
 
     private func refreshRetries(_ tools: Set<String>) {
         let controller = scopeConsentEntry.controller
         let delivery = lifecycleState?.delivery
         Task { [weak self] in
-            guard let self, !self.terminating, self.lifecycleState?.delivery == delivery else { return }
-            guard !self.lifecyclePaused else {
-                for tool in tools { self.retryReading(tool) }
-                return
-            }
+            guard let self, !self.terminating else { return }
+            // The app moved on before the request: the press waits again, or goes to the reader that is there now.
+            guard !self.lifecyclePaused, self.lifecycleState?.delivery == delivery else { return self.sendOrHoldRetries(tools) }
             DiagnosticsLog.shared.info("retry", "request")
             await self.composition.refresh(onResult: { result in
-                guard !self.terminating, self.lifecycleState?.delivery == delivery else { return }
+                guard !self.terminating else { return }
+                // The reader was replaced while it had the request, so the one that is there now has not been asked.
+                guard self.lifecycleState?.delivery == delivery else { return self.sendOrHoldRetries(tools) }
                 switch result {
                 case .success(let reply):
                     DiagnosticsLog.shared.info("retry", "reply")
                     for tool in tools { controller.setRetryNotice(RetryNotice.reply(reply.scheduled, tool: tool), tool: tool) }
                 case .failure:
                     DiagnosticsLog.shared.info("retry", "failed")
+                    // The reader went down with the request: the press waits for it, and no row says it did not answer.
+                    if self.lifecyclePaused { return self.sendOrHoldRetries(tools) }
                     for tool in tools { controller.setRetryNotice(.unanswered, tool: tool) }
                 }
             })

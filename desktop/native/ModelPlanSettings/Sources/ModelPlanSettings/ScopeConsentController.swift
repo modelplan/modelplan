@@ -121,6 +121,10 @@ public struct FirstRunReading: Sendable, Equatable {
     private var rowLocalUsage: [String: String] = [:]
     /// #3344: per tool, why the last press of "Retry" started no read.
     private var retryNotices: [String: RetryNotice] = [:]
+    /// #3344: the last reading's tools that failed before any account exists and that the engine may read.
+    private var failedWithoutAccount: [String] = []
+    /// Those tools while the permissions are not checked yet: `settingsTools` is empty then, and a "Retry" still shows.
+    public var uncheckedFailedTools: [String] { facts == nil ? failedWithoutAccount : [] }
     private var observers: [UUID: @MainActor () -> Void] = [:]
     /// Owner 11-12 (first run v1): the scan the page shows while the reader starts and reads. The clock is
     /// injectable so tests move time without waiting.
@@ -372,6 +376,11 @@ public struct FirstRunReading: Sendable, Equatable {
             if !list.isEmpty { readings[row.id] = list }
         }
         rowReadings = readings
+        failedWithoutAccount = value.projection.rows.filter { row in
+            let failed = row.state == .failed || row.reason.code.rawValue == "never_read"
+            let mayRead = row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired
+            return row.kind == .tool && row.accounts.isEmpty && failed && mayRead
+        }.map(\.id)
         // A current reading answers the press.
         retryNotices = retryNotices.filter { rowStates[$0.key] != .fresh }
         changed()
@@ -406,7 +415,8 @@ public struct FirstRunReading: Sendable, Equatable {
         if facts != nil { factsClearedSinceAccepted = true }
         facts = nil; rowsSummary = nil; claudeRowState = nil; rowConsent = nil; selectedIDs = []; phase = .idle
         if !firstRunAnsweredWithRefusal { firstRunToolChoices = [:]; firstRunOptInChoices = [:]; keychainLater = false }
-        rowCodes = [:]; rowStates = [:]; rowLastCauses = [:]; rowReadings = [:]; rowLocalUsage = [:]; retryNotices = [:]; changed()
+        rowCodes = [:]; rowStates = [:]; rowLastCauses = [:]; rowReadings = [:]; rowLocalUsage = [:]; retryNotices = [:]
+        failedWithoutAccount = []; changed()
     }
     /// D41: Claude Code's saved-login path, when it is here and usable.
     private var claudeSavedLogin: WireConsentScope? {

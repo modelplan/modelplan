@@ -146,10 +146,11 @@ public struct SubscriptionRowModel: Equatable, Sendable {
     /// Merge the engine's consent facts, row status, cause code and visibility into one row per subscription.
     /// - subscriptions/orderedIDs: the shared order (hidden ones keep their place);
     /// - tools: `ScopeConsentController.settingsTools` (detected tools, then supported absent ones).
+    /// - unchecked: `ScopeConsentController.uncheckedFailedTools`; of these, a row with a "Retry" is drawn.
     public static func build(subscriptions: [SettingsSubscription], orderedIDs: [String], hiddenIDs: Set<String>,
                              tools: [FirstRunTool], facts: [String: ToolRowFacts], isReading: (String) -> Bool,
                              keyEntryAvailable: Bool = false, capabilityFacts: [String: [ReaderCapability: CapabilityFacts]] = [:],
-                             name: (String) -> SettingsText) -> SubscriptionRowModel {
+                             unchecked: [String] = [], name: (String) -> SettingsText) -> SubscriptionRowModel {
         let byID = Dictionary(subscriptions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let ordered = orderedIDs.filter { byID[$0] != nil }
         let addedTools = Set(ordered.compactMap { byID[$0]?.tool.lowercased() })
@@ -204,29 +205,39 @@ public struct SubscriptionRowModel: Equatable, Sendable {
         }
 
         var detected: [SubscriptionRow] = [], absent: [SubscriptionRow] = [], pending: [SubscriptionRow] = []
+        // b8-owner-25: no subscription exists yet, so nothing is shown in the widget or cockpit: `visible` is false.
+        // The row's switch is then the tool's reading (#3001), on while it reads, and it can be switched off.
+        // Reading by default but no engine row yet: it belongs under "My subscriptions", without order controls.
+        // D322: a reader that failed before any account exists says why, with the table's cause and next step.
+        // b7-owner-11g: a missing opt-in (ZCode's saved-login scope) is not "still reading"; the first-run list
+        // keeps dropping these codes through actionableCode, only this no-engine-row case keeps them.
+        func pendingRow(_ tool: String) -> SubscriptionRow {
+            let toolFacts = facts[tool]
+            let displayName = name(tool)
+            let failCode = actionableCode(toolFacts?.code) ?? Self.consentCode(toolFacts?.code)
+            let failFix = failCode.flatMap { ReaderCauseTable.rowEntry(code: $0, tool: tool, toolName: displayName.english, keyEntryAvailable: keyEntryAvailable) }
+            let lastCause = failCode == "never_read" ? toolFacts?.lastCause : nil
+            var row = SubscriptionRow(id: tool, tool: tool, name: displayName, plan: "", section: .added,
+                                      consent: toolFacts?.consent, state: toolFacts?.state, causeCode: failFix == nil ? nil : failCode, visible: false,
+                                      position: nil, addedCount: ordered.count,
+                                      status: failCode == "never_read"
+                                          ? ReaderCauseTable.neverRead(lastCause: lastCause, tool: tool, toolName: displayName.english)
+                                          : failFix?.reason ?? SettingsText("Reading…", "正在读取…"),
+                                      needsAttention: failCode != "never_read" && failFix.map { !$0.isInformational } ?? false, fix: failFix, canAdd: false)
+            row.causeFix = SubscriptionCapabilities.causeButton(tool: tool, toolName: displayName, lastCause: lastCause, keyEntryAvailable: keyEntryAvailable)
+            return row
+        }
+        // #3344: the permissions are not checked yet, so `tools` is empty. A failed row that takes a "Retry" is there all the same.
+        for tool in unchecked where !addedTools.contains(tool.lowercased()) {
+            let row = pendingRow(tool)
+            if row.offersRetry { pending.append(row) }
+        }
         for tool in tools where !addedTools.contains(tool.tool.lowercased()) {
             let toolFacts = facts[tool.tool]
             let displayName = name(tool.tool)
             if tool.detected {
                 if tool.canRead && isReading(tool.tool) {
-                    // b8-owner-25: no subscription exists yet, so nothing is shown in the widget or cockpit: `visible` is false.
-                    // The row's switch is then the tool's reading (#3001), on while it reads, and it can be switched off.
-                    // Reading by default but no engine row yet: it belongs under "My subscriptions", without order controls.
-                    // D322: a reader that failed before any account exists says why, with the table's cause and next step.
-                    // b7-owner-11g: a missing opt-in (ZCode's saved-login scope) is not "still reading"; the first-run list
-                    // keeps dropping these codes through actionableCode, only this no-engine-row case keeps them.
-                    let failCode = actionableCode(toolFacts?.code) ?? Self.consentCode(toolFacts?.code)
-                    let failFix = failCode.flatMap { ReaderCauseTable.rowEntry(code: $0, tool: tool.tool, toolName: displayName.english, keyEntryAvailable: keyEntryAvailable) }
-                    let lastCause = failCode == "never_read" ? toolFacts?.lastCause : nil
-                    var row = SubscriptionRow(id: tool.tool, tool: tool.tool, name: displayName, plan: "", section: .added,
-                                                   consent: toolFacts?.consent, state: toolFacts?.state, causeCode: failFix == nil ? nil : failCode, visible: false,
-                                                   position: nil, addedCount: ordered.count,
-                                                   status: failCode == "never_read"
-                                                       ? ReaderCauseTable.neverRead(lastCause: lastCause, tool: tool.tool, toolName: displayName.english)
-                                                       : failFix?.reason ?? SettingsText("Reading…", "正在读取…"),
-                                                   needsAttention: failCode != "never_read" && failFix.map { !$0.isInformational } ?? false, fix: failFix, canAdd: false)
-                    row.causeFix = SubscriptionCapabilities.causeButton(tool: tool.tool, toolName: displayName, lastCause: lastCause, keyEntryAvailable: keyEntryAvailable)
-                    pending.append(row)
+                    pending.append(pendingRow(tool.tool))
                     continue
                 }
                 let pre = prerequisite(tool: tool, name: displayName.english, facts: toolFacts, keyEntryAvailable: keyEntryAvailable)

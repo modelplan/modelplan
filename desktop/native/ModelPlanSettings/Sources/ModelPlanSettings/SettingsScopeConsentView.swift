@@ -1094,7 +1094,8 @@ import ModelPlanWire
         let model = SubscriptionRowModel.build(
             subscriptions: context.subscriptions, orderedIDs: context.orderedIDs, hiddenIDs: context.hiddenIDs,
             tools: controller.settingsTools, facts: controller.toolRowFacts, isReading: { [controller] in controller.isToolReading($0) },
-            keyEntryAvailable: readerKeys != nil, capabilityFacts: controller.capabilityFacts, name: { Self.toolName($0) })
+            keyEntryAvailable: readerKeys != nil, capabilityFacts: controller.capabilityFacts,
+            unchecked: controller.uncheckedFailedTools, name: { Self.toolName($0) })
         mountedKeyEntries = []
         var handlers = SubscriptionRowsView.Handlers()
         handlers.setVisible = { [weak self] id, visible in self?.rowActions.setVisible?(id, visible) }
@@ -1135,7 +1136,7 @@ import ModelPlanWire
             keyEntry: { [weak self] row in self?.rowKeyEntry(row) },
             aliasField: { [weak self] row in self?.rowActions.aliasField?(row.id) },
             look: look, keyViewsChanged: { [weak self] in self?.rowActions.keyViewsChanged?() },
-            mayRead: { [controller] tool in controller.mayReadTool(tool) }))
+            mayRead: { [controller] tool in controller.mayReadTool(tool) || controller.uncheckedFailedTools.contains(tool) }))
         rowsView = view
         addArrangedSubview(view)
         view.widthAnchor.constraint(equalTo: widthAnchor).isActive = true

@@ -2,7 +2,7 @@
 import Foundation
 import ModelPlanWire
 
-/// #3344: what a press of "Retry" says when it started no read: why not, and when the reader asks again on its own.
+/// #3344: what a press of "Retry" says when it started no read: why not, or what it still waits for before it is sent.
 public struct RetryNotice: Equatable, Sendable {
     public let text: SettingsText
     /// The same answer for the subscription manager, whose state column is 132 points wide.
@@ -19,6 +19,39 @@ public struct RetryNotice: Equatable, Sendable {
     public static let unanswered = RetryNotice(text: .init("Not read: the reader did not answer. Try again", "没有读取：读取服务没有回应，请再试一次"),
                                                short: .init("No reply; try again", "没回应，请重试"))
 
+    /// What a press waits for while the app holds it.
+    public enum Wait: CaseIterable, Sendable {
+        case readerStart, readings, permissionCheck, reader, failedPermissionCheck, failedReadings
+    }
+
+    /// The app sends a held press once that is there, so each says what it waits for.
+    public static func waiting(_ wait: Wait) -> RetryNotice {
+        switch wait {
+        case .readerStart:
+            return .init(text: .init("The reader is starting; Retry is sent when it is ready", "读取服务正在启动，启动好后发送这次重试"),
+                         short: .init("Sends once started", "启动后发送"))
+        case .readings:
+            return .init(text: .init("Waiting for current readings; Retry is sent when they arrive", "正在等待读数更新，读数到了就发送这次重试"),
+                         short: .init("Sends after readings", "读数到了发送"))
+        case .permissionCheck:
+            return .init(text: .init("Checking reading permissions; Retry is sent when that is done", "正在确认读取权限，确认后发送这次重试"),
+                         short: .init("Sends after check", "确认权限后发送"))
+        case .reader:
+            return .init(text: .init("The reader is not running; Retry is sent when it is back", "读取服务没有运行，恢复后发送这次重试"),
+                         short: .init("Not running; will send", "没运行，恢复后发送"))
+        case .failedPermissionCheck:
+            return .init(text: .init("Could not check reading permissions; Retry is sent once they are checked", "无法确认读取权限，确认到权限后发送这次重试"),
+                         short: .init("Sends after check", "确认权限后发送"))
+        case .failedReadings:
+            return .init(text: .init("Could not load readings; Retry is sent once they load", "无法载入读数，载入后发送这次重试"),
+                         short: .init("Sends after readings", "读数到了发送"))
+        }
+    }
+
+    /// A read waits for the engine's cooldown and the engine named no time for it.
+    static let retriesOnItsOwn = RetryNotice(text: .init("Asked too recently; it will retry on its own", "刚问过，稍后自动重试"),
+                                             short: .init("Retries on its own", "稍后自动重试"), promisesRead: true)
+
     /// The engine's reply for `tool`. Nil when a read of its quota started: the row then shows the result itself.
     public static func reply(_ scheduled: [WireRefreshScheduled], tool: String, timeZone: TimeZone = .current) -> RetryNotice? {
         // A press asks for every source. The tool's local records say nothing about its quota.
@@ -26,10 +59,7 @@ public struct RetryNotice: Equatable, Sendable {
         guard !own.contains(where: { $0.disabledReason == nil }) else { return nil }
         let waiting = own.filter { $0.disabledReason == .cooldown }
         if !waiting.isEmpty {
-            guard let next = waiting.compactMap({ date($0.at) }).min() else {
-                return .init(text: .init("Asked too recently; it will retry on its own", "刚问过，稍后自动重试"),
-                             short: .init("Retries on its own", "稍后自动重试"), promisesRead: true)
-            }
+            guard let next = waiting.compactMap({ date($0.at) }).min() else { return retriesOnItsOwn }
             let clock = DateFormatter()
             clock.locale = Locale(identifier: "en_US_POSIX"); clock.timeZone = timeZone; clock.dateFormat = "HH:mm"
             // Rounded up to the full minute, like every time still to wait in the app: never written earlier than the truth.
