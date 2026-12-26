@@ -43,8 +43,8 @@ successful capture, these are missing:
 
 ## Choosing scenarios
 
-The capture scenario of a new surface lands first, as its own small pull request. The job takes the registry and the
-harness files from `main`, so a scenario that a pull request adds cannot be captured before it is merged.
+A change of a surface that no scenario shows brings its own scenario in the same pull request and declares it. When a
+pull request changes the registry or a harness file, the job takes both from its head; otherwise from `main`.
 
 Add one line to the PR body:
 
@@ -103,8 +103,8 @@ verifier's last line, or the missing output. Scenarios after the failed one do n
 before it are uploaded as `design-captures-partial-pr-<pr>-<sha>`, which is not a complete capture. A job that never got a hosted
 runner has no such line; GitHub's own annotation says so, and a re-run is enough.
 
-A compile error in a harness file means `main`'s harness and the PR's code disagree: fix the harness on `main`, or
-merge `main` into the PR.
+A compile error in a harness file means the harness and the PR's code disagree: merge `main` into the PR, or fix the
+harness in the PR, which is then captured with its own.
 
 `lamps not settled after 10.0 s` comes from a `2487-*`, `2525-*` or `2400-*` Deck scenario. Before each image the harness compares the
 lamps of the page, of the native frame and of the hull on screen, and it saves no image while they differ. The message
@@ -118,9 +118,10 @@ it did, the app lost or did not present its last hull drawing: that is a fault t
   condition that starts it, line for line.
 - The declaration is read from the pull request through the API when the job runs, not from the PR's checkout. A new
   body takes effect on the next run (re-run the failed jobs, or dispatch the workflow with `pr` and `sha`).
-- The registry, the parser (`scripts/design-captures-plan.mjs`), the extra harness `.swift` files and the verifier are
-  taken from `main`. PR content never supplies them or any shell text; only validated registry ids reach
-  the job.
+- The parser (`scripts/design-captures-plan.mjs`) is taken from `main` and checks every value of the registry; no shell text
+  comes from it. The registry, the harness `.swift` files and the verifier are `main`'s too, unless the pull request changes
+  them: then they are its own, like the tests this job runs from it anyway, and the run says so. The design reviewer reads
+  that harness change with the pictures.
 - The subject is the verified full head SHA of the PR (the job fails if it is no longer the head when it starts). Each scenario writes
   to `design-captures/<id>/` in the artifact.
 
@@ -131,12 +132,9 @@ compositing, font and Retina judgments still need V1 (#2460).
 
 ## Adding a scenario
 
-The workflow reads the registry, the harness and the verifier from `main`, so a change cannot capture with a scenario
-that only its own branch has: the run ends in `Unknown design-capture scenario`. Land the harness first. Add the
-scenario in a PR of its own, merge it, and declare the id in the change's PR after that.
-
-Add an entry to the registry in that PR: `filter` (`Class/testName`), `harnessFiles` (`.swift` files under the
-integration tests or `desktop/native/tools/ci/`, copied from `main` into the subject's test target), `swiftFlags`
+Add an entry to the registry in the pull request that needs the picture, and declare its id there: `filter`
+(`Class/testName`), `harnessFiles` (`.swift` files under the integration tests or
+`desktop/native/tools/ci/`, copied into the subject's test target), `swiftFlags`
 (`-DNAME`), `npmBuild`, `outputs` (files that must be non-empty) and `verifier` (`null` or a `.py` under
 `desktop/native/tools/ci/`). `node --test scripts/tests/design-captures-plan.test.mjs` checks the shape.
 Add the id to the `surfaces` entry of each directory it shows, once any PR into `main` can run it.
