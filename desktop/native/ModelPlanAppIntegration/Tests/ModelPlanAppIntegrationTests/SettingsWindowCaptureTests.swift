@@ -305,12 +305,11 @@ private actor SettingsSceneEngine: EngineClient {
             editor.update(context: context)
             try await Task.sleep(for: .milliseconds(100))
             frame.layoutSubtreeIfNeeded()
-            var labels: [String] = []
-            func collect(_ view: NSView) {
+            var views: [NSView] = [frame], labels: [String] = []
+            while let view = views.popLast() {
                 if let label = view.accessibilityLabel() { labels.append(label) }
-                view.subviews.forEach(collect)
+                views.append(contentsOf: view.subviews)
             }
-            collect(frame)
             // A row of the table reads "tool, reason, count"; the counts of one tool differ from one another.
             for (tool, counts) in invented {
                 for number in counts.values {
