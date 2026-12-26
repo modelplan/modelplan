@@ -1881,7 +1881,7 @@ const catalogueJSON = `{
     {
       "id": "minimax.api_key",
       "owner": "minimax",
-      "adapter": "",
+      "adapter": "minimax",
       "scope": "minimax.account_usage.api_key",
       "configSource": ""
     },
