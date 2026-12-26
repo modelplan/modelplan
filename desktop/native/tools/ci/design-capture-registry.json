@@ -8,7 +8,8 @@
         "2487-te-settings",
         "2417-settings-alerts",
         "3151-te-settings-window",
-        "3593-te-kiro-format"
+        "3593-te-kiro-format",
+        "3621-te-remove-subscription"
       ]
     },
     {
@@ -22,7 +23,9 @@
         "3313-te-cause-words",
         "te-widget-held-preview",
         "3576-te-quota-status",
-        "3582-te-quota-rows"
+        "3582-te-quota-rows",
+        "3515-te-reset-arrival-card",
+        "3515-te-reset-arrival-deck"
       ]
     },
     {
@@ -34,7 +37,8 @@
         "3313-te-cause-words",
         "te-widget-held-preview",
         "3576-te-quota-status",
-        "3582-te-quota-rows"
+        "3582-te-quota-rows",
+        "3515-te-reset-arrival-deck"
       ]
     },
     {
@@ -50,7 +54,8 @@
         "3313-te-cause-words",
         "te-widget-held-preview",
         "3576-te-quota-status",
-        "3582-te-quota-rows"
+        "3582-te-quota-rows",
+        "3515-te-reset-arrival-deck"
       ]
     }
   ],
@@ -1839,6 +1844,73 @@
         "rows-reading-black-zh-CN.png"
       ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+    },
+    "3621-te-remove-subscription": {
+      "filter": "DesignCapture3621/testHostedDesignCapture3621RemoveSheet",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture3621.swift"
+      ],
+      "swiftFlags": [],
+      "npmBuild": false,
+      "outputs": [
+        "manifest.json",
+        "remove-sheet-silver-en-US.png",
+        "remove-sheet-silver-zh-CN.png",
+        "remove-sheet-black-en-US.png",
+        "remove-sheet-black-zh-CN.png"
+      ],
+      "verifier": null
+    },
+    "3515-te-reset-arrival-card": {
+      "filter": "DesignCapture3515/testHostedDesignCapture3515ResetArrivalCard",
+      "harnessFiles": [
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture3515.swift"
+      ],
+      "swiftFlags": [],
+      "npmBuild": true,
+      "outputs": [
+        "card-arrived-announced-silver-en-US.png",
+        "card-arrived-announced-silver-zh-CN.png",
+        "card-arrived-announced-black-en-US.png",
+        "card-arrived-announced-black-zh-CN.png",
+        "card-arrived-confirmed-silver-en-US.png",
+        "card-arrived-confirmed-silver-zh-CN.png",
+        "card-arrived-confirmed-black-en-US.png",
+        "card-arrived-confirmed-black-zh-CN.png",
+        "card-arrived-earlier-day-silver-en-US.png",
+        "card-arrived-earlier-day-silver-zh-CN.png",
+        "card-arrived-earlier-day-black-en-US.png",
+        "card-arrived-earlier-day-black-zh-CN.png",
+        "card-arrived-old-reading-silver-en-US.png",
+        "card-arrived-old-reading-silver-zh-CN.png",
+        "card-arrived-old-reading-black-en-US.png",
+        "card-arrived-old-reading-black-zh-CN.png",
+        "card-confirmed-cannot-tell-silver-en-US.png",
+        "card-confirmed-cannot-tell-silver-zh-CN.png",
+        "card-confirmed-cannot-tell-black-en-US.png",
+        "card-confirmed-cannot-tell-black-zh-CN.png"
+      ],
+      "verifier": null
+    },
+    "3515-te-reset-arrival-deck": {
+      "filter": "DesignCapture3515/testHostedDesignCapture3515ResetArrivalDeck",
+      "harnessFiles": [
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture3515.swift"
+      ],
+      "swiftFlags": [],
+      "npmBuild": true,
+      "outputs": [
+        "alerts-arrived-silver-en-US.png",
+        "alerts-arrived-silver-zh-CN.png",
+        "alerts-arrived-black-en-US.png",
+        "alerts-arrived-black-zh-CN.png",
+        "quota-arrived-silver-en-US.png",
+        "quota-arrived-silver-zh-CN.png",
+        "quota-arrived-black-en-US.png",
+        "quota-arrived-black-zh-CN.png"
+      ],
+      "verifier": null
     }
   }
 }

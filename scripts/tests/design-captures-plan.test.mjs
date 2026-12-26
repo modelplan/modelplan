@@ -530,3 +530,51 @@ test("the review fixtures carry the engine readings that the Deck needs (#3660)"
   }
   assert.ok(harness.includes('locale == "en-US" ? "Similar" : "接近"'));
 });
+
+test("the Remove sheet scenario presents the app's own sheet and requires every finish and language (#3621)", () => {
+  const p = plan("Design-captures: 3621-te-remove-subscription", registry);
+  assert.equal(p.error, undefined);
+  assert.equal(p.npm, false, "the sheet is native");
+  const [scenario] = p.scenarios;
+  const file = "desktop/native/tools/ci/design-capture-pilot/DesignCapture3621.swift";
+  assert.deepEqual(scenario.harnessFiles, [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift", file]);
+  const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+  assert.ok(harness.includes(`func ${scenario.filter.split("/")[1]}()`));
+  // The sheet is the app's, so a head that changes its words or buttons is pictured as it is.
+  assert.match(harness, /TEManagedSubscriptions\.removalAlert\(.*\n\s*alert\.beginSheetModal\(for: window\)/);
+  const pictures = ["silver", "black"].flatMap((finish) =>
+    ["en-US", "zh-CN"].map((locale) => `remove-sheet-${finish}-${locale}.png`));
+  assert.deepEqual(scenario.outputs, ["manifest.json", ...pictures]);
+});
+
+test("the reset arrival scenarios run the pull request's captures from a harness that names none of its types (#3515)", () => {
+  const file = "desktop/native/tools/ci/design-capture-pilot/DesignCapture3515.swift";
+  const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+  assert.doesNotMatch(harness, /import ModelPlan/);
+  for (const [id, test, variable, names] of [
+    ["3515-te-reset-arrival-card", "testCaptureTheResetArrivalCard", "TEARRIVAL_CARD_OUTPUT",
+      ["card-arrived-announced", "card-arrived-confirmed", "card-arrived-earlier-day", "card-arrived-old-reading",
+        "card-confirmed-cannot-tell"]],
+    ["3515-te-reset-arrival-deck", "testCaptureTheResetArrivalDeck", "TEARRIVAL_DECK_OUTPUT",
+      ["alerts-arrived", "quota-arrived"]],
+  ]) {
+    const p = plan("Design-captures: " + id, registry);
+    assert.equal(p.error, undefined);
+    assert.equal(p.npm, true);
+    const [scenario] = p.scenarios;
+    assert.deepEqual(scenario.harnessFiles, [file]);
+    // The registered outer test hands its own child test the directory, under the name that test reads.
+    const outer = harness.split(`func ${scenario.filter.split("/")[1]}()`)[1].split("\n    }")[0];
+    assert.ok(outer.includes(`run("D3515ResetArrivalCaptureTests/${test}", writingTo: "${variable}")`), id);
+    assert.deepEqual(scenario.outputs, names.flatMap((name) => ["silver", "black"].flatMap((finish) =>
+      ["en-US", "zh-CN"].map((locale) => `${name}-${finish}-${locale}.png`))), id);
+  }
+});
+
+test("the three later scenarios are offered for the registered directories they show (#3621, #3515)", () => {
+  const offered = (id) => registry.surfaces.filter((s) => s.scenarios.includes(id)).map((s) => s.path.split("/")[2]);
+  assert.deepEqual(offered("3621-te-remove-subscription"), ["ModelPlanSettings"]);
+  assert.deepEqual(offered("3515-te-reset-arrival-card"), ["ModelPlanTEShell"]);
+  assert.deepEqual(offered("3515-te-reset-arrival-deck"), ["ModelPlanTEShell", "ModelPlanCockpitShell", "ModelPlanCockpitWeb"]);
+});
