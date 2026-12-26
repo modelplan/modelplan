@@ -269,8 +269,11 @@ test("#3368: a new commit waits for no older one, and the proof and the notices-
 const GUARD = "steps.proof.outputs.reuse != 'true'";
 // #3368: a step a product change leaves out, and the one that then runs instead.
 const [LEFT_OUT, INSTEAD] = ["!=", "=="].map((is) => `\${{ !cancelled() && ${GUARD} && steps.scope.outputs.process-tests ${is} 'false' }}`);
+const CURRENT = "steps.metadata.outputs.current == 'true'";
+const CURRENT_OR_GROUP = "${{ !cancelled() && (steps.metadata.outputs.current == 'true' || github.event_name == 'merge_group') }}";
 const EVERY_EVENT = "${{ !cancelled() && github.event_name == 'pull_request' }}";
 test("#2740: only the expensive steps carry the guard; everything else runs on every PR event", () => {
+  assert.ok(steps.every(s => !s.name.includes("missing design IDs") && !s.run.includes("unlisted staging")));
   const unguarded = steps.filter((s) => !s.if.includes(GUARD)).map((s) => [s.name, s.if]);
   assert.deepEqual(unguarded, [
     ["actions/checkout@v4", ""],
@@ -284,12 +287,11 @@ test("#2740: only the expensive steps carry the guard; everything else runs on e
     ["approved target, and the issue a pull request belongs to (#3052)", "${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}"],
     ["CLI candidate pin: check out the PR head", EVERY_EVENT],
     [METADATA, EVERY_EVENT],
-    ["CLI candidate pin: compare candidate or changed native pin to its release tag", EVERY_EVENT],
-    ["PR-open gate lint: warn on missing design IDs or unlisted staging", EVERY_EVENT],
+    ["CLI candidate pin: compare candidate or changed native pin to its release tag", "${{ !cancelled() && steps.metadata.outputs.current == 'true' }}"],
     // #3314: judges the current body, and the merge group.
-    ["source-policy: Swift-chosen texts do not grow (#3314)", "${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}"],
+    ["source-policy: Swift-chosen texts do not grow (#3314)", CURRENT_OR_GROUP],
     // #3094: judges the current body, and the merge group.
-    ["repair marks: none names this pull request (#3094)", "${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}"],
+    ["repair marks: none names this pull request (#3094)", CURRENT_OR_GROUP],
   ]);
   // The guard is only ever false when a pull_request step said so: every other event has no proof output and runs in full.
   const notices = "steps.scope.outputs.notices == 'true'", pr = "github.event_name == 'pull_request'";
@@ -362,15 +364,32 @@ test("#3368: only self-tests are left out, and the tests in them that read produ
 
 test("#2740: the marker follows all expensive work, names PR, head and base, and needs a full success", () => {
   const marker = markerStep(), index = steps.indexOf(marker);
-  assert.equal(marker.if, `\${{ success() && steps.proof.outputs.exact == 'true' && ${GUARD} }}`);
+  assert.equal(marker.if, `\${{ success() && ${CURRENT} && steps.proof.outputs.exact == 'true' && ${GUARD} }}`);
   for (const ref of ["github.event.pull_request.number", "github.event.pull_request.head.sha", "steps.proof.outputs.base"]) assert.ok(marker.name.includes(`\${{ ${ref} }}`), ref);
   assert.equal(steps.findLastIndex((s) => s.if.includes(GUARD)), index);
   assert.equal(at(PROOF), 1, "the evidence is read before repository code runs");
   assert.ok(at("CLI candidate pin: check out the PR head") < at("CLI candidate pin: test the candidate gate"));
-  assert.ok(at(METADATA) > index && at(METADATA) + 1 === at("CLI candidate pin: compare candidate or changed native pin to its release tag"));
+  assert.ok(at(METADATA) + 1 === index && index + 1 === at("CLI candidate pin: compare candidate or changed native pin to its release tag"));
 });
 
-test("#2740: metadata checks judge the current PR; stale events and unreadable metadata fail closed", async (t) => {
+test("#3477: an overtaken run succeeds without a refreshed event, proof or downstream checks", async (t) => {
+  const f = fixture(t);
+  const newer = f.pr({ head: { sha: "c".repeat(40), ref: "pr" } });
+  const result = await runStep(f, METADATA, { routes: { "/pulls/7": newer } });
+  assert.equal(result.status, 0, result.log);
+  assert.deepEqual(result.outputs, {});
+  assert.equal(existsSync(join(f.dir, "pr-event.json")), false);
+  assert.equal(step(METADATA).id, "metadata");
+  for (const next of steps.slice(at(METADATA) + 1)) {
+    const expression = next.if.slice(3, -2);
+    const enabled = new Function("steps", "github", "success", "cancelled", "return " + expression);
+    const outputs = { metadata: { outputs: result.outputs }, proof: { outputs: { exact: "true", reuse: "false" } } };
+    assert.equal(enabled(outputs, { event_name: "pull_request" }, () => true, () => false), false, next.name);
+  }
+  full(await judge(f, [{ id: 10, steps: [METADATA] }]), "an overtaken run has no proof even if the old head returns");
+});
+
+test("#2740: metadata checks judge the current PR and unreadable metadata fails closed", async (t) => {
   const f = fixture(t);
   const written = join(f.dir, "pr-event.json");
   const read = async (event, current) => {
@@ -382,11 +401,15 @@ test("#2740: metadata checks judge the current PR; stale events and unreadable m
   // An older removal event that runs late still sees the label that is on the PR now, and the reverse.
   const late = await read(f.pr(), candidate);
   assert.equal(late.status, 0, late.log);
+  assert.deepEqual(late.outputs, { current: "true" });
   assert.deepEqual(late.event, { action: "x", pull_request: candidate });
   assert.deepEqual((await read(candidate, f.pr())).event.pull_request.labels, []);
   const other = "c".repeat(40);
   for (const [why, current] of [
-    ["changed head", f.pr({ head: { sha: other, ref: "pr" } })],
+    ["missing head", f.pr({ head: null })],
+    ["invalid head", f.pr({ head: { sha: "unknown" } })],
+    ["another PR with another head", f.pr({ number: 8, head: { sha: other } })],
+    ["malformed JSON", "{"],
     ["retargeted", f.pr({ base: { sha: f.base, ref: "next" } })],
     ["no base", f.pr({ base: null })],
     ["another PR", f.pr({ number: 8 })],
@@ -397,9 +420,8 @@ test("#2740: metadata checks judge the current PR; stale events and unreadable m
     assert.notEqual(stale.status, 0, why);
     assert.equal(stale.event, null, why);
   }
-  // Both consumers read the refreshed event, never the one that triggered the run.
+  // The candidate check reads the refreshed event.
   assert.match(step("CLI candidate pin: compare candidate or changed native pin to its release tag").run, /--event "\$RUNNER_TEMP\/pr-event\.json"$/);
-  assert.match(step("PR-open gate lint: warn on missing design IDs or unlisted staging").run, /^ *GITHUB_EVENT_PATH="\$RUNNER_TEMP\/pr-event\.json" python3 "\$RUNNER_TEMP\/pr_open_gate_lint\.py"$/m);
 });
 
 test("#2740: the candidate check follows label addition and removal through the refreshed event", async (t) => {

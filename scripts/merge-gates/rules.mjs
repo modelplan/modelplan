@@ -434,7 +434,7 @@ const GATE_PATH = ROUTING_AREAS.find(({ area }) => area === "gates-ci").re;
 const AUDIT_ONLY_GATE_PATHS = [
   /^\.github\/workflows\/(dependency-wake|mac-tail|runner-smoke|train)[^/]*$/i,
   /^scripts\/(ci-pool|train)\/|^scripts\/(approved-target|repair-marks|dependency-wake|workflow-policy|route-selectors|mac-ci-routing|check-source-policy|check-pr-body|check-font-pack|check-porthole-pack|check-visual-pack|check-i18n-pairs|check-swift-test-targets|swift-texts)\.mjs$/i,
-  /^scripts\/(mac-ci-routing|step-timeout-baseline|i18n-pairs-allow)\.json$|^scripts\/(pr_open_gate_lint|third-party-notices)\.py$/i,
+  /^scripts\/(mac-ci-routing|step-timeout-baseline|i18n-pairs-allow)\.json$|^scripts\/third-party-notices\.py$/i,
   /^desktop\/native\/tools\/ci\/[^/]+$|^source-policy\.json$/i,
 ];
 const REQUIRED_CHECK_PATHS = new Set([
