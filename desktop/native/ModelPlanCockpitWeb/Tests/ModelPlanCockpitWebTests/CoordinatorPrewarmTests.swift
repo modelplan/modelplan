@@ -289,7 +289,7 @@ final class CoordinatorPrewarmTests: XCTestCase {
     EngineDeliveryContext(sessionID: "s-" + UUID().uuidString.lowercased(),
       floor: .init(storeEpoch: "synthetic", generation: generation), revision: 2)
   }
-  private func reply(_ delivery: EngineDeliveryContext, name: String? = nil) throws -> EngineClientEvent {
+  private func reply(_ delivery: EngineDeliveryContext, name: String? = nil, history: Bool = false) throws -> EngineClientEvent {
     let bytes = try Data(contentsOf: XCTUnwrap(
       Bundle.module.url(forResource: "cockpit", withExtension: "json", subdirectory: "Fixtures")))
     var root = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
@@ -298,6 +298,12 @@ final class CoordinatorPrewarmTests: XCTestCase {
       var rows = try XCTUnwrap(projection["rows"] as? [[String: Any]])
       rows[0]["name"] = ["en": name, "zh": name]
       projection["rows"] = rows; root["projection"] = projection
+    }
+    if history {
+      // The shared history sample; its 30-day bindings count 1 and 3 sessions.
+      let shared = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .appendingPathComponent("../../../../../testdata/client-v1.6/cockpit-history.json").standardizedFileURL
+      root["history"] = try JSONSerialization.jsonObject(with: Data(contentsOf: shared))
     }
     let data = try JSONDecoder().decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: root))
     let envelope = try WireEnvelope(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
@@ -673,6 +679,42 @@ final class CoordinatorPrewarmTests: XCTestCase {
     coordinator.open()
     XCTAssertEqual(page.displayedNames, ["cached"], "the reopen draws nothing cached")
     await coordinator.shutdown(); await client.complete()
+  }
+
+  /// #3293: a closed Deck asks no more, so Settings › Diagnostics takes the session counts it left down and asks again.
+  /// The counts also outlive a reply too large to keep, or a large history would never show any.
+  @MainActor func testDiagnosticsAsksAgainForTheSessionCountsOfAClosedDeck() async throws {
+    for limit in [1 << 20, 16] {
+      var pages: [WarmProbe] = [], counts: [[Int]] = []
+      let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); pages.append(page); return page }
+      let client = CountingClient(); coordinator.bind(client: client)
+      coordinator.replyCacheLimit = limit
+      coordinator.onHistoryBindings = { counts.append($0.map(\.sessions)) }
+      let session = delivery()
+      await coordinator.consume(.context(session))
+      coordinator.open()
+      let page = try XCTUnwrap(pages.last)
+      page.freezesOnClose = true
+      await settle { await client.requests >= 1 }
+      await coordinator.consume(try reply(session, history: true))
+      await client.complete(); await coordinator.joinCurrentQueryForVerification()
+      coordinator.requestClose()
+      XCTAssertEqual(counts.last, [1, 3], "limit \(limit): the close leaves the counts")
+      let before = await client.requests
+      coordinator.refresh()  // what a row change does
+      let unasked = await client.requests
+      XCTAssertEqual(unasked, before, "limit \(limit): a hidden page does not ask again by itself")
+      coordinator.refreshHistoryDiagnostics()
+      XCTAssertEqual(counts.last, [], "limit \(limit): the old counts are not shown as current")
+      await settle { await client.requests > before }
+      let asked = await client.requests
+      XCTAssertEqual(asked, before + 1, "limit \(limit): Diagnostics asks")
+      await coordinator.consume(try reply(session, history: true))
+      XCTAssertEqual(counts.last, [1, 3], "limit \(limit): the fresh counts are shown")
+      await coordinator.consume(.clearPrivateViews(.init(revision: 3, reason: .generationAdvanced, previous: session, nextFloor: nil)))
+      XCTAssertEqual(counts.last, [], "limit \(limit): a consent change still takes them down")
+      await coordinator.shutdown(); await client.complete()
+    }
   }
 
   /// Releasing the speculative page for memory pressure leaves the app idle until a click.

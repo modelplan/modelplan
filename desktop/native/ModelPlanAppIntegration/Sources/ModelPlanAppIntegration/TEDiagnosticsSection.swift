@@ -13,10 +13,12 @@ import ModelPlanWire
     private let finish: TEWindowFrame.Finish
     private var observer: UUID?
     private var structure: [[String]] = []
+    private let onShown: () -> Void
 
-    init(editor: SettingsEditor, finish: TEWindowFrame.Finish) {
+    init(editor: SettingsEditor, finish: TEWindowFrame.Finish, onShown: @escaping () -> Void = {}) {
         self.editor = editor
         self.finish = finish
+        self.onShown = onShown
         page = TESettingsPage(finish: finish)
         super.init()
         observer = editor.observeChanges { [weak self] in self?.refresh() }
@@ -28,6 +30,8 @@ import ModelPlanWire
             if let observer { editor.removeChangeObserver(observer) }
         }
     }
+
+    func shown() { onShown() }
 
     /// Only fixed labels and counts cross into Settings. Imports without a session count as zero.
     static func sessionCounts(_ bindings: [WireCockpitUsageBinding]) -> [String: [String: Int]] {

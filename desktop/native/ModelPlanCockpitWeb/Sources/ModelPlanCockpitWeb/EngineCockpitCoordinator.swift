@@ -342,13 +342,16 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     let data: WireCockpitData
     let trace: DeliveryTrace.QueryMark?
   }
-  /// Only accepted replies reach Settings. Clearing the reply clears the counts with it.
+  /// Only accepted replies reach Settings. Clearing the reply clears the counts with it, except at the size cap.
   public var onHistoryBindings: (([WireCockpitUsageBinding]) -> Void)?
+  private var droppingOversizedReply = false
+  /// Settings › Diagnostics asked for fresh counts and no query has started since.
+  private var diagnosticsWanted = false
   private var lastReply: ReadingReply? {
     didSet {
       cachedReplyBytes = nil
       if lastReply == nil { openingReply = nil; openingFreshPending = false; openingShown = false }
-      onHistoryBindings?(lastReply?.data.history?.usage?.recent30d.bindings ?? [])
+      if !droppingOversizedReply { onHistoryBindings?(lastReply?.data.history?.usage?.recent30d.bindings ?? []) }
     }
   }
   /// b9-owner-97: the most a reply kept across a close (or for a hidden page) may weigh as JSON; a larger one is dropped
@@ -363,7 +366,12 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     guard let last = lastReply else { return }
     let bytes = (try? JSONEncoder().encode(last.data).count) ?? Int.max
     CockpitTimingLog.record("prewarm cache bytes=\(bytes) limit=\(replyCacheLimit)")
-    guard bytes <= replyCacheLimit else { uncachedDelivery = last.delivery; lastReply = nil; return }
+    guard bytes <= replyCacheLimit else {
+      // The cap is about the readings' memory. The session counts in Settings are a few numbers and stay.
+      uncachedDelivery = last.delivery
+      droppingOversizedReply = true; lastReply = nil; droppingOversizedReply = false
+      return
+    }
     cachedReplyBytes = bytes
   }
   // A warm open holds the reply present at the click until onShown; a faster fresh query waits behind it.
@@ -1075,15 +1083,25 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     cancelReadRetry(); readRetryAttempt = 0
     refresh()
   }
+  /// Settings › Diagnostics came on screen. A hidden Deck and Glance do not ask again by themselves, so the counts they
+  /// left may be old: take them down and ask. Without a loaded page to ask through, none are shown.
+  public func refreshHistoryDiagnostics() {
+    if !presented, !glancePresented { onHistoryBindings?([]) }
+    diagnosticsWanted = true
+    refresh()
+  }
   public func refresh() {
     // D695 (F01): a shown Glance asks with its own ticket while the Deck has no loaded page; the reply feeds both.
     guard let client, let ticket = page?.queryTicket ?? (glancePresented ? glancePage?.queryTicket : nil), let delivery else { return }
-    // A hidden page asks only to fill an empty last reply; while it stays hidden, row changes wait for the open.
-    guard presented || glancePresented || (lastReply?.delivery != delivery && uncachedDelivery != delivery) else { return }
+    // A hidden page asks only to fill an empty last reply, or for Diagnostics; while it stays hidden, row changes wait for
+    // the open.
+    guard presented || glancePresented || diagnosticsWanted ||
+      (lastReply?.delivery != delivery && uncachedDelivery != delivery) else { return }
     guard request == nil else {
       refreshAgain = true
       return
     }
+    diagnosticsWanted = false
     // Another reason to ask (a row change, a page that asks again) ends a hold; the query starts now.
     lastRenderHold?.task.cancel(); lastRenderHold = nil
     let token = UUID()

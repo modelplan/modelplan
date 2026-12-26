@@ -138,6 +138,7 @@ import ModelPlanTEWindowLayout
         owner.coordinator?.onHistoryBindings = { [weak application] bindings in
             application?.updateHistoryDiagnostics(bindings)
         }
+        application.settingsHost.onDiagnosticsShown = { [weak owner] in owner?.coordinator?.refreshHistoryDiagnostics() }
         owner.coordinator?.rangeState = application.cockpitRange
         application.selectTEDeckScope = { [weak owner] scope in
             switch scope {
