@@ -180,12 +180,15 @@ def check_tile_figures(tree, path, bounds, measures):
     # TEWidgetTileLayout.readoutRect in points, small, medium and large. The top third can
     # overlap the mark or a caption. The lamp and the bar lie outside the rectangle.
     readouts = {48: (5, 19, 41, 16), 56: (6, 22, 48, 19), 64: (7, 25, 55, 22)}
+    # The width of TEWidgetTileLayout.badge and the size of the unit, in points.
+    marks = {48: (8, 9), 56: (10, 11), 64: (10, 12)}
     missing = []
     for tile in tiles:
         x, y, side, _ = tile["frame"]
         if round(side) not in readouts:
             raise WalkthroughError("unexpected widget tile size: %s" % side)
         dx, dy, w, h = readouts[round(side)]
+        badge, unit = marks[round(side)]
         left = round((x - wx + dx) * sx)
         right = round((x - wx + dx + w) * sx)
         top = round((y - wy + dy + h / 3) * sy)
@@ -193,15 +196,33 @@ def check_tile_figures(tree, path, bounds, measures):
         if not (0 <= left < right <= width and 0 <= top < bottom <= height):
             raise WalkthroughError("widget readout outside the window capture")
         # Measure contrast against the local plate. Ignore transparent pixels and isolated highlights.
-        pixels = [[sum(row[i:i + 3]) / 3 for i in range(left * bpp, right * bpp, bpp)
-                   if bpp == 3 or row[i + 3] >= 128] for row in rows[top:bottom]]
-        levels = sorted(level for line in pixels for level in line)
+        def levels_of(row):
+            return [sum(row[i:i + 3]) / 3 if bpp == 3 or row[i + 3] >= 128 else None
+                    for i in range(left * bpp, right * bpp, bpp)]
+        pixels = [levels_of(row) for row in rows[top:bottom]]
+        levels = sorted(level for line in pixels for level in line if level is not None)
         plate = levels[len(levels) // 2] if levels else 0
-        strokes = [sum(level >= plate + 60 for level in line) for line in pixels]
-        area = sum(strokes) / (sx * sy)
-        span = sum(count > 0 for count in strokes) / sy
+
+        def bright(level):
+            return level is not None and level >= plate + 60
+        # The warning badge is a light plate that reaches below the baseline, where no figure does (TEQuotaInk.badge).
+        # A run as wide as the plate in the first pixel row under the baseline marks its columns, which are not counted.
+        under = [bright(level) for level in levels_of(rows[bottom])] + [False] if bottom < height else []
+        plated, start = set(), None
+        for column, lit in enumerate(under):
+            if lit and start is None:
+                start = column
+            elif not lit and start is not None:
+                if column - start >= (badge - 2) * sx:
+                    plated.update(range(start - round(sx), column + round(sx)))
+                start = None
+        columns = [[i for i, level in enumerate(line) if bright(level) and i not in plated] for line in pixels]
+        area = sum(map(len, columns)) / (sx * sy)
+        span = sum(bool(line) for line in columns) / sy
+        # A figure starts at the left edge of the readout. Its ink reaches further than the unit alone would.
+        reach = max((line[-1] + 1 for line in columns if line), default=0) / sx
         measures[tile["id"]] = round(area, 1)
-        if area < 12 or span < 5:
+        if area < 12 or span < 5 or reach <= unit + 4:
             missing.append(tile["id"])
     if missing:
         raise WalkthroughError("no visible figure on " + ", ".join(missing))

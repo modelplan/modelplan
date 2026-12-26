@@ -77,6 +77,7 @@ itself (see `publication-fresh-profile` below). That is the only network use, an
 At `widget-rest` the walk checks the figure on each tile reporting a quota percentage.
 It crops the readout from the window PNG using the tile's accessibility frame and records
 the area of bright strokes above the plate in `measures.figureStrokeArea`.
+The warning badge's columns are left out, and the strokes left must reach further than the unit alone.
 
 The Widget walk checks hover cards against their tiles’ accessibility frames, carries and snaps the widget by its
 painted body, and measures S/M/L tiles at 48/56/64 points. It captures the collapsed edge sliver separately, then
