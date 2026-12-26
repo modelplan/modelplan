@@ -263,6 +263,88 @@ test('P2-60: the keyboard focus line of a tour control stays clear of its letter
 test.describe('at 2x', () => {
   test.use({ deviceScaleFactor: 2 });
 
+  async function stepFour(page, locale, theme) {
+    const guide = await openTour(page, locale, theme);
+    await expect(page.locator('.te-deck')).toHaveAttribute('data-finish', theme === 'day' ? 'silver' : 'black');
+    for (let step = 1; step < 4; step++) await page.keyboard.press('ArrowRight');
+    await expect(guide).toHaveAttribute('data-step', '4');
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    return guide;
+  }
+
+  // Use P2-60's brightness threshold and measure the first and last ink rows in points.
+  function inkRows({ width, channels, data }, box) {
+    const rows = [];
+    for (let y = Math.round(box.y * 2); y < Math.round((box.y + box.height) * 2); y++) {
+      for (let x = Math.ceil(box.x * 2); x < Math.floor((box.x + box.width) * 2); x++) {
+        if (data[(y * width + x) * channels + 1] > 60) {
+          rows.push(y / 2);
+          break;
+        }
+      }
+    }
+    expect(rows, 'visible ink in ' + JSON.stringify(box)).not.toHaveLength(0);
+    return { top: rows[0], bottom: rows.at(-1) + 0.5 };
+  }
+
+  test('Tour step 4 aligns the controls with the last sentence', async ({ page }, testInfo) => {
+    test.setTimeout(60000);
+    for (const locale of ['en', 'zh-CN']) {
+      for (const theme of ['day', 'night']) {
+        const guide = await stepFour(page, locale, theme);
+        const controls = guide.locator('.te-tour-controls');
+        const next = controls.locator('[data-tour=next]');
+        const where = locale + ' ' + theme;
+        const image = decodePng(await page.screenshot());
+        const sentence = inkRows(image, await guide.locator('p').last().boundingBox());
+        const keys = inkRows(image, await controls.boundingBox());
+        // Different glyphs can extend one device pixel beyond each other at 2x.
+        for (const edge of ['top', 'bottom']) {
+          expect.soft(Math.abs(keys[edge] - sentence[edge]), where + ' ' + edge).toBeLessThanOrEqual(0.5);
+        }
+
+        await guide.getByRole('heading').focus();
+        for (let presses = 0; presses < 20 && !await next.evaluate(node => node === document.activeElement); presses++) {
+          await page.keyboard.press('Tab');
+        }
+        await expect(next).toBeFocused();
+        const name = 'step-4-' + locale + '-' + (theme === 'day' ? 'silver' : 'black');
+        const path = testInfo.outputPath(name + '.png');
+        await page.screenshot({ path });
+        await testInfo.attach(name, { path, contentType: 'image/png' });
+        if (locale === 'zh-CN') {
+          await expect(next).toContainText('下一步');
+          const line = await next.evaluate(node => {
+            const style = getComputedStyle(node), box = node.getBoundingClientRect();
+            const reach = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth);
+            return { x: box.left - reach, width: box.width + 2 * reach, top: box.top - reach };
+          });
+          const paragraph = await guide.locator('p').first().boundingBox();
+          const above = inkRows(image, { ...line, y: paragraph.y, height: paragraph.height });
+          expect.soft(line.top - above.bottom, where).toBeGreaterThanOrEqual(1.5);
+        }
+      }
+    }
+  });
+
+  test('Tour step 4 keeps the final push on one line', async ({ page }) => {
+    for (const theme of ['day', 'night']) {
+      const guide = await stepFour(page, 'en', theme);
+      const sentence = guide.locator('p').last();
+      expect.soft(await sentence.textContent(), theme).toBe('Push once more at the right end to see further');
+      const lines = await sentence.evaluate(node => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return Array.from(range.getClientRects(), rect => rect.right);
+      });
+      expect(lines, theme).toHaveLength(1);
+      expect(lines[0], theme).toBeLessThanOrEqual((await guide.locator('.te-tour-controls').boundingBox()).x);
+    }
+  });
+
   test('P2-60: no ink of the step 4 paragraphs falls on the focus line of a tour control, in both languages and finishes', async ({ page }) => {
     for (const locale of ['en', 'zh-CN']) {
       for (const theme of ['day', 'night']) {
