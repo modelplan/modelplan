@@ -155,10 +155,14 @@ func (r *grantRig) shownOnlyTheReference(ref string) {
 func TestTheReadAfterAKeychainGrantAsksNoUsageForAHiddenClaudeAccount(t *testing.T) {
 	const scope = consent.ScopeClaudeAccountUsageSavedLogin
 	const usage, profile = "/api/oauth/usage", "/api/oauth/profile"
-	for _, hide := range []bool{true, false} {
-		t.Run(map[bool]string{true: "hidden", false: "empty list"}[hide], func(t *testing.T) {
+	for _, when := range []string{"before grant", "during profile", "empty list"} {
+		t.Run(when, func(t *testing.T) {
+			var hideDuringProfile func()
 			r := newGrantRig(t, "claude", func(path string) string {
 				if path == profile {
+					if hideDuringProfile != nil {
+						hideDuringProfile()
+					}
 					return `{"account":{"uuid":"grant-account"},"organization":{"uuid":"grant-org"}}`
 				}
 				reset := time.Now().Add(6 * time.Hour).UTC().Format(time.RFC3339)
@@ -175,18 +179,24 @@ func TestTheReadAfterAKeychainGrantAsksNoUsageForAHiddenClaudeAccount(t *testing
 			if read.SubscriptionRef == nil || len(read.Windows) == 0 {
 				t.Fatalf("the first read named no account: %+v", read)
 			}
-			if hide {
+			switch when {
+			case "before grant":
 				r.scheduler.Exclude(excludeList(*read.SubscriptionRef))
-			} else {
+			case "during profile":
+				hideDuringProfile = func() { r.scheduler.Exclude(excludeList(*read.SubscriptionRef)) }
+			case "empty list":
 				r.scheduler.Exclude(excludeList())
 			}
 			r.revoke(scope)
 			sent := r.allow(scope, "synthetic-grant")
-			if !hide {
+			if when == "empty list" {
 				if !slices.Contains(sent, usage) || len(r.account().Windows) == 0 {
 					t.Fatalf("a shown account was not read: %v", sent)
 				}
 				return
+			}
+			if when == "during profile" && !slices.Equal(sent, []string{profile}) {
+				t.Fatalf("the first hide during the profile request allowed %v", sent)
 			}
 			if len(sent) > 1 || len(sent) == 1 && sent[0] != profile {
 				t.Fatalf("a hidden account was asked for more than its identity: %v", sent)

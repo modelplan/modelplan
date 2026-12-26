@@ -26,7 +26,7 @@ const deck = (locale, more = {}) => ({
 });
 
 test('the Deck words a grant as expiring, never as a reset or an unknown time', () => {
-  for (const [locale, words, wrong] of [['en', 'Expires in 2d', /[Rr]eset|\bIn 2d|Time unknown/], ['zh-CN', '2d后到期', /恢复|重置|时间未知/]]) {
+  for (const [locale, words, wrong] of [['en', 'Expires in 2d', /[Rr]eset|\bIn 2d|[Tt]ime unknown/], ['zh-CN', '2d后到期', /恢复|重置|时间未知/]]) {
     const window = grant(80);
     for (const html of [value(deck(locale), window, row([window]), now, false, true), windowRow(deck(locale), window, row([window]), now)]) {
       const text = visible(html);
@@ -78,7 +78,7 @@ test('an ordinary window with no known reset still says so, whatever expiry its 
   for (const role of ['session', 'weekly', 'monthly']) {
     const ordinary = grant(80);
     ordinary.wire.role = role;
-    for (const [locale, words, wrong] of [['en', 'Time unknown', /Expires/], ['zh-CN', '时间未知', /到期/]]) {
+    for (const [locale, words, wrong] of [['en', 'Time unknown', /Expires/], ['zh-CN', '恢复时间未知', /到期/]]) {
       const text = visible(value(deck(locale), ordinary, row([ordinary]), now, false, true));
       assert.ok(text.includes(words), text);
       assert.doesNotMatch(text, wrong);

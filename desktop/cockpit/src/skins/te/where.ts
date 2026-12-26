@@ -148,7 +148,9 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   const duration = (at: string, running: boolean) => {
     const minutes = Math.floor((now - Date.parse(at)) / 60_000);
     if (running && appearance.locale === 'en' && minutes >= 0 && minutes < 60) return minutes + ' min';
-    return Number.isFinite(minutes) && minutes >= 0 ? teDuration(appearance.locale, minutes) : '';
+    if (!Number.isFinite(minutes) || minutes < 0) return '';
+    const span = teDuration(appearance.locale, minutes);
+    return running ? span : words.elapsed(minutes, span);
   };
   const modelNames = sessionList.map(session => session.model ? labels.get(session.model)?.name ?? '' : '');
   const listedRows = sessionList.map(session => {
