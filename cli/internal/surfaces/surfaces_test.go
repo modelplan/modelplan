@@ -599,8 +599,8 @@ func TestTheCardDoesNotShowAKeptWindowAsCurrent(t *testing.T) {
 }
 
 func TestTheCardAsksForNoPermissionForALinkedFile(t *testing.T) {
-	linked := gone("codex", rows.CodeFileLinked)
-	linked.before = true
+	// Every window has reset since the last read; the engine's record keeps the place because the user must act.
+	linked := sub{tool: "codex", windows: []rows.WindowInput{week(71, -hour)}, failed: string(rows.CodeFileLinked), age: 3 * day, before: true}
 	card := at(project(linked), now).Widget.Rows[0].Card
 	if card == nil || card.NextStep != rows.Describe(rows.CodeFileLinked).Text || card.NextStep == (rows.Text{}) {
 		t.Errorf("card = %+v", card)
