@@ -202,7 +202,7 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 			return nil, func() {}, err
 		}
 		handlers["cockpit/query"] = cockpit
-		nativeForms, err := queries.SurfacesHandler(queries.SurfacesConfig{State: shared, Peaks: surfacePeaks(st), Spent: local.spentToday})
+		nativeForms, err := queries.SurfacesHandler(queries.SurfacesConfig{State: shared, Peaks: surfacePeaks(st), Spent: local.surfaceSpend})
 		if err != nil {
 			return nil, func() {}, err
 		}
@@ -213,6 +213,8 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 			}
 			return server.CredentialHold(provider)
 		}})
+		ctx = scheduler.ObserveNetwork(ctx)
+		aihot.ObserveNetwork = scheduler.ObserveNetwork
 		handlers["refresh/request"] = scheduler.Handler()
 		handlers["cockpit/query"] = scheduler.Looks(cockpit)
 		handlers["system/signal"] = scheduler.SignalHandler()

@@ -13,7 +13,7 @@ import (
 )
 
 // The do-not-read list (ADR 0002, amended for #2672). The app names the subscriptions the user has
-// hidden; RefreshScheduler, the only user of the list, starts no account read for them. The list
+// hidden. RefreshScheduler holds the list for scheduled reads and snapshot login checks. The list
 // lives in this process alone: it is never stored, never changes a row, and an engine that was not
 // told of one reads as before. Reads of local logs and the user's own refresh of one named
 // subscription are not held back.
@@ -158,6 +158,11 @@ func (s *RefreshScheduler) withHiddenAccounts(ctx context.Context, paths quota.P
 		excluded, _ := s.exclusions()
 		return excluded
 	})
+}
+
+func (s *RefreshScheduler) hiddenMember(id string) bool {
+	excluded, _ := s.exclusions()
+	return excluded[id]
 }
 
 // scopeAccounts lists the accounts that a read of scope refreshes, with the ids the app knows them

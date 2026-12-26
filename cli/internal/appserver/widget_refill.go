@@ -7,6 +7,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 type widgetRefillAccount struct {
@@ -58,6 +59,11 @@ func (r *widgetRefills) apply(projection *rows.Projection, stamp Stamp, now time
 			}
 			if account.Kind == rows.AccountKindAPI || (key.subscription == "" && key.locator == "") ||
 				(row.State != rows.StateFresh && row.State != rows.StateStale) || row.Reason.Code == rows.CodeEstimated {
+				continue
+			}
+			// An unnamed saved login can change accounts at the same Kimi profile.
+			// The locator identifies the path, so it cannot prove a refill.
+			if row.ID == toolid.Kimi && account.Route == rows.RouteSavedLoginAPI && key.subscription == "" {
 				continue
 			}
 			previous := r.last[key]
