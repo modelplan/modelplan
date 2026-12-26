@@ -8,7 +8,7 @@ import test from "node:test";
 import fixtures from "./fixtures/hosted-not-acquired.json" with { type: "json" };
 import macPrJobs from "./fixtures/mac-pr-jobs-51661060813.json" with { type: "json" };
 import { client } from "../merge-gates/github.mjs";
-import { NOT_ACQUIRED, capacityNotes, readCapacityOnly, isCapacityMiss, readHostedRetry, HOSTED_RETRY_WORKFLOWS } from "../merge-gates/hosted-retry.mjs";
+import { NOT_ACQUIRED, capacityNotes, readCapacityOnly, isCapacityMiss, readHostedRetry, hostedRetryStop, HOSTED_RETRY_WORKFLOWS } from "../merge-gates/hosted-retry.mjs";
 import { ciState, queueCommitState, QUEUE_WORKFLOWS } from "../merge-gates/rules.mjs";
 import { main } from "../rerun-once.mjs";
 import { judgeTrain, POLICY } from "../train/train.mjs";
@@ -105,11 +105,14 @@ test("hosted acquisition miss keeps the PR and merge group pending beyond the or
   const { job } = fixtures.desktop;
   const run = desktopRun({ jobs: [job], event: "merge_group", head_branch: "gh-readonly-queue/main/pr-1896-aaa" });
   const { gh } = worker(run);
-  const now = Date.parse(run.updated_at) + 3 * 60 * 60_000;
+  const now = Date.parse(run.updated_at) + 100 * 60_000;
   await readHostedRetry(gh, run, now);
   assert.deepEqual(ciState([run], [], { required: [], now }), {
     state: "pending", why: "waiting for a hosted Mac: desktop", info: null, checksInProgress: true,
   });
+  const pr = { ...run, ...prHead };
+  const threeHoursLater = Date.parse(pr.updated_at) + 3 * 60 * 60_000;
+  assert.equal(ciState([pr], [], { required: [], now: threeHoursLater }).state, "pending");
   const check = { id: job.id, check_suite: { id: run.check_suite_id }, status: job.status, conclusion: job.conclusion };
   const green = QUEUE_WORKFLOWS.filter((path) => path !== run.path).map((path, i) => ({
     ...run, id: i + 10, workflow_id: i + 10, check_suite_id: i + 10, path, conclusion: "success",
@@ -121,6 +124,41 @@ test("hosted acquisition miss keeps the PR and merge group pending beyond the or
   const expired = queueCommitState({ queueRuns: [run, ...green], queueCheckRuns: [check], now: now + 60 * 60_000 });
   assert.equal(expired.state, "failure");
   assert.match(expired.why, /hosted Mac infrastructure.*time limit reached/);
+});
+
+test("#2248: five 25-minute misses leave the sixth attempt too late for the merge queue", async () => {
+  const start = Date.parse(desktopRun().created_at);
+  const minute = (n) => start + n * 60_000;
+  const run = desktopRun({ event: "merge_group", head_branch: "gh-readonly-queue/main/pr-12-fixture",
+    jobs: [fixtures.desktop.job] });
+  // The first four backoffs total 30 minutes. The next 32 would put the retry at minute 187.
+  for (const [index, finished] of [25, 52, 81, 114, 155].entries()) {
+    run.run_attempt = index + 1;
+    run.updated_at = new Date(minute(finished)).toISOString();
+    if (finished < 155) assert.equal(hostedRetryStop(run, minute(finished)), null);
+  }
+  const { gh, io, posts, waits } = worker(run, { 5: run.jobs });
+  await readHostedRetry(gh, run, minute(155));
+  for (const elapsed of [155, 179]) {
+    const verdict = ciState([run], [], { required: [], now: minute(elapsed) });
+    assert.equal(verdict.state, "failure");
+    assert.match(verdict.why, /hosted Mac infrastructure/);
+  }
+  await main(env, io);
+  assert.deepEqual(waits, []);
+  assert.deepEqual(posts, ["/issues"]);
+  assert.equal(hostedRetryStop({ ...run, ...prHead }, minute(179)), null);
+});
+
+test("#2248: the acquisition window must fit after backoff or a late worker start", () => {
+  const run = desktopRun({ event: "merge_group" });
+  const start = Date.parse(run.created_at);
+  const minute = (n) => start + n * 60_000;
+  run.updated_at = new Date(minute(142)).toISOString();
+  assert.equal(hostedRetryStop(run, minute(142)), null);
+  assert.ok(hostedRetryStop(run, minute(145)));
+  run.updated_at = new Date(minute(143)).toISOString();
+  assert.ok(hostedRetryStop(run, minute(143)));
 });
 
 test("hosted acquisition classification requires zero steps, no runner and the exact annotation", async () => {
