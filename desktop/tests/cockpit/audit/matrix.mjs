@@ -24,7 +24,7 @@ const expectations = (scenario, canary) => ({
   peakDrawn: scenario === 'zcode-peak',
 });
 
-/** The scenario's pages x ranges x scopes on one loaded deck, then its Glance. Resolves to { states, violations }. */
+/** The scenario's pages x ranges x scopes on one loaded deck. Resolves to { states, violations }. */
 export async function auditScenario(browser, base, scenario, finish, lang, cfg, brandFiles) {
   const states = [], violations = [];
   const canary = scenario === 'pending-consent' || scenario === 'mixed-consent';
@@ -46,7 +46,7 @@ export async function auditScenario(browser, base, scenario, finish, lang, cfg, 
   const context = await browser.newContext({ deviceScaleFactor: 1, timezoneId: 'UTC' });
   try {
     const page = await context.newPage();
-    const opened = await openState(page, base, scenario, { finish, lang, form: 'deck' });
+    const opened = await openState(page, base, scenario, { finish, lang });
     const deck = page.locator('[data-role=te-deck]');
     const press = async locator => { await locator.click({ force: true, timeout: 3000 }); await page.waitForTimeout(120); };
     await record(page, opened, { kind: 'deck', page: 0, range: 'today', scope: 'all', selected: null });
@@ -90,12 +90,5 @@ export async function auditScenario(browser, base, scenario, finish, lang, cfg, 
       }
     }
   } finally { await context.close(); }
-  const glanceContext = await browser.newContext({ deviceScaleFactor: 1, timezoneId: 'UTC' });
-  try {
-    const page = await glanceContext.newPage();
-    const opened = await openState(page, base, scenario, { finish, lang, form: 'glance' });
-    // Glance has no range keys: it shows the shell's range (Today here), so it is one view.
-    await record(page, opened, { kind: 'glance', page: 0, range: 'today', scope: 'all', selected: null });
-  } finally { await glanceContext.close(); }
   return { states, violations };
 }

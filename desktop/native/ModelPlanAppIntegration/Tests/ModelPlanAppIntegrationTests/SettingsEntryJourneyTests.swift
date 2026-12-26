@@ -81,7 +81,6 @@ import ModelPlanWire
         let deck = SharedEngineCockpitConsole(owner: owner, composition: app.composition, isForeground: { true }, activate: {})
         // The console takes an intent only from a Deck that is up.
         deck.wantsVisible = true
-        let glance = TEGlancePageContent(owner: owner, coordinator: EngineCockpitCoordinator { _ in throw CockpitBridgeError.unavailable })
         let intents: [(CockpitIntent, String, String)] = [
             (.openSettings, "section-models", "Settings"),
             (.openSettingsSubscriptions, "section-subs", "manage subscriptions"),
@@ -91,10 +90,11 @@ import ModelPlanWire
             try await reset(app)
             deck.handle(intent)
             try await expect(section, after: "Deck: " + name, in: app)
-            try await reset(app)
-            glance.handle(intent)
-            try await expect(section, after: "Glance: " + name, in: app)
         }
+        // The native Glance's one way into Settings is Add, which the factory wires to this.
+        try await reset(app)
+        try XCTUnwrap(owner.settingsSubscriptions)()
+        try await expect("section-subs", after: "Glance: add a subscription", in: app)
         try await reset(app)
         deck.handle(.openSettingsUpdate)
         try await expect("section-about", after: "Deck: update", in: app)

@@ -13,7 +13,7 @@ const {cautionItems}=await import(src+'caution.js');
 const {calendarFromCockpit,effectiveAt}=await import(src+'calendar-data.js');
 const {calendarModel}=await import(src+'calendar-model.js');
 const {tapeHTML,tapeEventTime}=await import(src+'skins/te/tape.js');
-const {quotaEvents}=await import(src+'skins/te/glance.js');
+const {quotaEvents}=await import(src+'skins/te/quota-events.js');
 const {hhmm}=await import(src+'calendar-time.js');
 const {relativeMoment}=await import('../../../cockpit/shared/runtime/mfd-pages/fmt.js');
 
@@ -35,7 +35,7 @@ function strip(d,lang){
  const account=d.projection.rows[0].accounts[0];
  const row={id:'a',row:d.projection.rows[0],account,windows:[],failed:false,consent:false,stale:false,display:{readingUsable:true}};
  const mark=/class="te-tape-announced"[^>]*data-tip="([^"]*)"[\s\S]*?data-tape-event="(\d+)"/.exec(tapeHTML(d,[row],undefined,NOW,'7d',lang,v=>v[lang]));
- const events=quotaEvents({model:{data:d},glance:true},[row],NOW).ordered.filter(e=>e.kind==='announced');
+ const events=quotaEvents({model:{data:d}},[row],NOW).ordered.filter(e=>e.kind==='announced');
  assert.equal(events.length,1);
  return {tip:mark[1],at:Number(mark[2]),event:events[0]};
 }

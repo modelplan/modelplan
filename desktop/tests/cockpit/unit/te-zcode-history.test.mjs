@@ -218,8 +218,7 @@ test('#2592 the usage column describes usage only: a failed ZCode read is neithe
   }
 });
 
-test('#2590 Quota and Usage agree on covered zero and missing history, and Glance makes no usage claim', async () => {
-  const { glanceRowHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/glance.js');
+test('#2590 Quota and Usage agree on covered zero and missing history', () => {
   const member = { ...row, windows: [], display: { cells: [] }, account: { ...row.account, plan: {} } };
   const data = fixture();
   const zero = { state: 'measured', tokens: 0, unit: 'total' };
@@ -230,12 +229,8 @@ test('#2590 Quota and Usage agree on covered zero and missing history, and Glanc
     const c = { appearance: { locale: 'en' }, local: name => name.en, text: key => key, range, model: { data }, rows: [member] };
     const quota = renderHomeUsage(c, true, now).column(member);
     const usage = usageHTML(data, [member], [member], undefined, [], now, now, range, 'en', blank, blank, blank).top;
-    // #2733 took the usage figure out of the Glance, so it can contradict neither page.
-    const glance = glanceRowHTML(c, member, '', now, blank);
     assert.match(quota, expected);
     assert.match(usage, range === 'today' ? /data-role="reading-number">0/ : expected);
-    assert.match(glance, /glance-row-open/);
-    assert.doesNotMatch(glance, /No record|Not reported|tokens|glance-usage/);
     assert.doesNotMatch(usage, /Not reported/);
     assert.doesNotMatch(quota, /Not reported/, 'a ZCode range gap does not establish vendor capability');
   }

@@ -409,11 +409,6 @@
           "leg": "gui",
           "reason": "requires a Metal device to compare the rendered Glance hull and key shadows; skips only when no device is available"
         },
-        "TEGlanceMountTests/testD695F01MarkClickRendersAQuotaRowAndThePagerFromTheEngineReply": {
-          "leg": "gui",
-          "reason": "requires the canonical official cockpit and generated pins supplied by the hosted desktop cockpit tests",
-          "ownMacSkipsToo": true
-        },
         "TEWidgetTileFaceTests/testTheShellIsDrawnAgainOnlyForAnotherGeometryOrFinish": {
           "leg": "gui",
           "reason": "requires a Metal device to render the widget shell whose cache it checks; skips only when no device is available"

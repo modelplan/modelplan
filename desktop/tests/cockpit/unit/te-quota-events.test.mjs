@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: MIT
+// What the Deck's strip and event list do with a subscription at its limit: when it is back, and which lane it draws.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {linkCompiledStudy} from '../compiled-study-link.mjs';
+import {sampleWithDetails} from '../fixture.mjs';
+import {withQuotaDisplay} from '../quota-display-fixture.mjs';
+
+linkCompiledStudy();
+const {quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+const {tapeHTML}=await import('../../../cockpit/.tmp/compiled/src/skins/te/tape.js');
+const {quotaEvents}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-events.js');
+
+const now=Date.parse('2026-11-04T12:00:00Z');
+const at=minutes=>new Date(now+minutes*60_000).toISOString();
+
+// One subscription with a 5-hour and a weekly window, read a minute ago.
+function reading(five,week){
+ const data=sampleWithDetails();
+ const row=data.projection.rows[0],account=row.accounts[0],seed=account.windows[0];
+ data.projection.rows=[row];
+ row.state='fresh';row.expiresAt=null;
+ Object.assign(account,{observedAt:at(-1),freshUntil:at(60),valueState:'current'});
+ account.windows=[['five','session',18_000,'5 hours',five],['week','weekly',604_800,'Week',week]]
+  .map(([id,role,durationSeconds,name,fields])=>({...seed,id,role,durationSeconds,label:{en:name,zh:name},
+   current:true,full:false,validUntil:at(60),displayUntil:null,...fields}));
+ data.details.resetEvents=[];
+ data.details.forecasts=[];
+ return data;
+}
+const forecast=(data,windowId,runsOutAt)=>{
+ const row=data.projection.rows[0],account=row.accounts[0];
+ data.details.forecasts=[{source:row.id,subscriptionRef:account.subscriptionRef,windowId,runsOutAt,pace:'tight',basis:'recent-rate',observedAt:account.observedAt}];
+};
+const back=data=>quotaEvents({model:{data}},quotaRows(withQuotaDisplay(data),now),now).ordered.filter(event=>event.kind==='restore').map(event=>event.at);
+
+test('D757: a subscription is back only when all its used-up windows are',()=>{
+ const used=reset=>({remainingPercent:0,resetsAt:reset});
+ assert.deepEqual(back(reading(used(at(60)),used(at(180)))),[Date.parse(at(180))]);
+ assert.deepEqual(back(reading(used(at(60)),used(null))),[]);
+});
+
+test('the return follows overlapping hard-limit forecasts and keeps gaps',()=>{
+ const data=reading({remainingPercent:0,resetsAt:at(60)},{remainingPercent:40,resetsAt:at(180)});
+ for(const [runsOut,expected] of [[at(30),at(180)],[at(60),at(180)],[at(90),at(60)]]){
+  forecast(data,'week',runsOut);
+  assert.deepEqual(back(data),[Date.parse(expected)],runsOut);
+ }
+ data.projection.rows[0].accounts[0].windows[1].resetsAt=null;
+ assert.deepEqual(back(data),[Date.parse(at(60))]);
+ // D26 §7.4 (P2-28): a run-out with no known reset is not trusted, so it cannot keep the subscription blocked.
+ forecast(data,'week',at(30));
+ assert.deepEqual(back(data),[Date.parse(at(60))]);
+});
+
+const lane=data=>tapeHTML(data,quotaRows(withQuotaDisplay(data),now),undefined,now,'7d','en',name=>name.en).split('class="te-tape-track">')[1].split('</div>')[0];
+
+test('a lane at its limit stays usable on overage',()=>{
+ const html=lane(reading({remainingPercent:0,full:true,resetsAt:at(60)},{remainingPercent:40,resetsAt:at(3*24*60)}));
+ assert.match(html,/class="te-tape-metered"/);
+ assert.doesNotMatch(html,/class="te-tape-empty-rail"/);
+});
+
+test('an exhausted hard limit wins over an overage-enabled window',()=>{
+ const html=lane(reading({remainingPercent:0,full:true,resetsAt:at(60)},{remainingPercent:0,resetsAt:at(3*24*60)}));
+ assert.match(html,/class="te-tape-empty-rail"/);
+ assert.match(html,/class="te-tape-available"/);
+});

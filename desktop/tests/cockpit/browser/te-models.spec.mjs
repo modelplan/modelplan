@@ -3230,7 +3230,7 @@ test('#2887: in the native shell a press on a chart level moves the knob to it',
       ['/src/bridge.js', '/src/deck-model.js', '/src/skins/te/index.js'].map(path => import(path)));
     window.frames = [];
     const root = document.getElementById('cockpit');
-    const skin = createTESkin('deck', { frame: frame => window.frames.push(structuredClone(frame)) });
+    const skin = createTESkin({ frame: frame => window.frames.push(structuredClone(frame)) });
     let bridge;
     const mounted = skin.mount(root, { action: (...call) => bridge.action(...call), acknowledge: ids => bridge.acknowledgeCautions(ids), pin() {}, plugins: {} });
     bridge = new CockpitBridge(id, location.origin, () => {}, { ...mounted.view, render: (data, at) => skin.render(deckModel(data, at)) }, () => crypto.randomUUID());

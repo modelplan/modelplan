@@ -43,7 +43,7 @@ import QuartzCore
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        // Match the page's header and the two-point margin around its screen. The page writes the words on these caps.
+        // Match the face's header and the two-point margin around its screen.
         let keys = TEGlanceGeometry.keys
         let glass = CGRect(x: 10, y: 50, width: bounds.width - 20, height: bounds.height - 60)
         if usesMaterial, let image = plate.image(.glance, size: bounds.size, radius: TEGlanceGeometry.cornerRadius, dark: finish == .black,
@@ -52,7 +52,7 @@ import QuartzCore
             image.draw(in: bounds, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
         } else if let context = NSGraphicsContext.current?.cgContext {
             TEGlancePlate.draw(in: context, size: bounds.size, finish: finish, keys: keys)
-            // The page draws no key face here (`TEGlancePage`), it writes only the words.
+            // Without the material the caps are plain faces.
             TEGlancePlate.keyFace(finish).setFill()
             for key in keys {
                 let cap = CGRect(x: key.minX, y: bounds.height - key.maxY, width: key.width, height: key.height)
@@ -64,24 +64,24 @@ import QuartzCore
 
 /// D695 / F01: what fills `contentHost`: the native face (`TEGlanceNativeContent`).
 @MainActor protocol TEGlanceContent: AnyObject {
-    /// The page's view (nil while there is none: the plate alone shows).
+    /// The content's view (nil while there is none: the plate alone shows).
     var view: NSView? { get }
-    /// A new page (a rebuilt one) replaced `view`; Glance installs it.
+    /// A new view replaced `view`; Glance installs it.
     var onViewChanged: (() -> Void)? { get set }
-    /// The page takes Esc first: it closes its own layers (Alerts, a preview) and then asks for `glanceEscape`.
+    /// The content takes Esc first: it closes its own layers (Alerts, a preview) and then asks for `glanceEscape`.
     var takesEscape: Bool { get }
-    /// The plate's finish was read again while Glance is on screen (a setting, or macOS switching light or dark): the page takes the same finish.
+    /// The plate's finish was read again while Glance is on screen (a setting, or macOS switching light or dark): the content takes the same finish.
     func finishDidChange()
-    /// Glance is about to grow: show and feed the page; `ready` runs once its data is on screen (or at once without any).
+    /// Glance is about to grow: show and feed the content; `ready` runs once its data is on screen (or at once without any).
     func willShow(offersDeck: Bool, ready: @escaping @MainActor () -> Void)
-    /// Glance went away (closed or handed to the Deck): the page forgets what it showed.
+    /// Glance went away (closed or handed to the Deck): the content forgets what it showed.
     func didHide()
     func applySettings(_ value: SettingsApplication)
-    /// The page's own entry actions (its 展开 / 到完整面板 key, its last Esc, ⌘W) go here: the entry state machine.
+    /// The content's own entry actions (its 展开 / 到完整面板 key, its last Esc, ⌘W) go here: the entry state machine.
     var route: ((TEEntry) -> Void)? { get set }
     /// The content draws the plate too, so the body under it stays away.
     var drawsPlate: Bool { get }
-    /// The app has a Glance (the TE skin): keep a loaded page for it.
+    /// The app has a Glance (the TE skin): keep the content ready for it.
     var enabled: Bool { get set }
     /// The Glance is fully open: only then do its presses and keys count.
     func inputDidChange(enabled: Bool)

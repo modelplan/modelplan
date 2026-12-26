@@ -18,10 +18,10 @@ const readTable = name => JSON.parse(readFileSync(new URL(`${name}.json`, TABLES
 // The title of each spec's tests: the row, and whether it is an expected failure.
 const SPECS = {
   quota: { file: 'quota-states.spec.mjs', view: 'quota-view.mjs', row: /^state (\S+) \((?:en|zh-CN)\)/, fails: /^state \S+ \((?:en|zh-CN)\), differs: / },
-  glance: { file: 'te-glance-states.spec.mjs', view: 'glance-widget-view.mjs', row: /^(\S+) · (?:en|zh-CN)(?: · |$)/, fails: / · expected failure: / },
 };
-// The widget's checks are native tests, which Linux cannot run: its marks are not judged here.
-const NOT_JUDGED = ['widget'];
+// The Glance's and the widget's checks are native tests, which Linux cannot run: their marks are not judged here.
+// Glance marks written against the web page, which is gone (#2176), stay until a native check judges their row.
+const NOT_JUDGED = ['glance', 'widget'];
 
 /** The marked rows with no expected failure, the marked rows that no check covers, and the rows with an expected failure
  *  and no key. A null says nothing, so it is no false mark; its key still has to stay while the row differs. */

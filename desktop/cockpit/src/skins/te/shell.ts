@@ -6,9 +6,7 @@ import { drawnNews, newsClock } from '../../news-clock.js';
 import { INITIAL_RANGE } from '../../range.js';
 import { nextSessionActivityDeadline } from '../../session-activity.js';
 import { buildControls } from './controls.js';
-import { glanceResetDeadline } from './glance.js';
 import { mountHardware, type HardwarePort } from './hardware.js';
-import type { TEForm } from './index.js';
 import { act, inputOwner, releaseKey, wireInput, wireKeyPress } from './input.js';
 import { createPages } from './pages/registry.js';
 import { quotaDeadline } from './quota.js';
@@ -22,8 +20,8 @@ import { countedDay, nextUsageDeadline } from './usage.js';
 /** #2119: how long after an open the readings still decide an automatic model choice. */
 const ENTRY_MS = 3000;
 
-export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm, port?: HardwarePort) {
-  const c = createTE(root, actions, form);
+export function mountTE(root: HTMLElement, actions: CockpitActions, port?: HardwarePort) {
+  const c = createTE(root, actions);
   c.pages = createPages();
   c.refresh = () => {
     c.root.toggleAttribute('data-alerts-open', c.alerts);
@@ -90,7 +88,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     c.gap = gap;
     c.refresh();
   }, { signal });
-  if (!c.glance) wireTape(c);
+  wireTape(c);
   wireKeyPress(c);
   if (port) c.hardware = mountHardware(c, port);
 
@@ -132,8 +130,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       const nextRange = value.range ?? INITIAL_RANGE;
       const revision = value.scopeRevision ?? 0;
       const reviewsConsent = c.scope.startsWith('consent:');
-      const nextScope = c.glance ? (reviewsConsent ? c.scope : 'all') :
-        (!reviewsConsent || value.scope !== c.hostScope || revision !== c.hostScopeRevision) ? value.scope : c.scope;
+      const nextScope = (!reviewsConsent || value.scope !== c.hostScope || revision !== c.hostScopeRevision) ? value.scope : c.scope;
       if (c.root.dataset.tourStep === undefined) {
         if (nextScope !== c.scope) c.gap = null;
         // A range the tape widened for its preview is not the host's: only a new choice there replaces it (D875).
@@ -166,8 +163,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       updateReadingIndicator();
       if (value) {
         c.refresh();
-        // The Glance window grows and shrinks natively (#1704); only the Deck page plays its own open.
-        if (!c.glance) moveForm(c, true);
+        moveForm(c, true);
         if (c.appearance?.teSelfTest && !c.selfTestDone && c.root.dataset.reduceMotion !== 'true') {
           c.selfTestDone = true;
           c.root.dataset.selfTest = 'true';
@@ -184,16 +180,14 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       if (!c.model) return null;
       const next = Math.min(quotaDeadline(c.rows, c.model.now) ?? Infinity, nextSessionActivityDeadline(c.model.received, c.model.now),
         newsClock.nextChange(drawnNews(c.model.data, c.model.now), c.model.now) ?? Infinity,
-        c.glance ? glanceResetDeadline(c) : Infinity,
         c.model.data.details?.effortComparisons ? nextUsageDeadline(c.model.now, '30d') : Infinity,
         ...c.pages.list.map(page => page.nextDeadline?.(c) ?? Infinity));
       return Number.isFinite(next) ? next : null;
     },
-    glance(value: boolean) { if (c.glance && c.offersDeck !== value) { c.offersDeck = value; c.refresh(); } },
-    // #1756: Glance's "Allow in the Deck" opens this tool's disclosure here, over whatever page or subscription was shown.
+    // #1756: a consent disclosure the host hands to the Deck opens this tool's disclosure here, over whatever page or subscription was shown.
     consentReview(tool: string) {
       const currentOwner = inputOwner(c);
-      if (c.glance || currentOwner === 'help' || currentOwner === 'tour' || !pendingTools(c).some(entry => entry.id === tool)) return;
+      if (currentOwner === 'help' || currentOwner === 'tour' || !pendingTools(c).some(entry => entry.id === tool)) return;
       if (c.screenPage !== 0) { c.pages.models.onLeave(); c.screenPage = 0; }
       c.scope = 'consent:' + tool;
       resetDial();

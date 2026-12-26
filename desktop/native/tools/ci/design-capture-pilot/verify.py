@@ -13,11 +13,7 @@ scenarios = [
     "about-current", "about-checking", "about-available", "about-automatic-off",
     "about-updater-unavailable", "about-after-read", "diagnostics",
     "menubar-unread", "menubar-read",
-] + [
-    f"te-{surface}-{state}"
-    for surface in ("deck", "glance")
-    for state in ("closed-unread", "alerts-unread", "closed-read", "alerts-read")
-]
+] + [f"te-deck-{state}" for state in ("closed-unread", "alerts-unread", "closed-read", "alerts-read")]
 expected = {f"{scenario}-{variant}" for scenario in scenarios for variant in variants}
 head = os.environ["MODELPLAN_DESIGN_CAPTURE_SHA"]
 pr = int(os.environ["MODELPLAN_DESIGN_CAPTURE_PR"])

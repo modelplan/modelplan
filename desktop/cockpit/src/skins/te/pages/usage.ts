@@ -16,7 +16,7 @@ export function createUsagePage(): TEPage {
     },
     nextDeadline(c) {
       return c.model?.data.history?.coverage === 'local-history' ?
-        nextUsageDeadline(c.model.now, c.glance || c.screenPage === 1 ? c.range : '30d') : Infinity;
+        nextUsageDeadline(c.model.now, c.screenPage === 1 ? c.range : '30d') : Infinity;
     },
   };
 }
