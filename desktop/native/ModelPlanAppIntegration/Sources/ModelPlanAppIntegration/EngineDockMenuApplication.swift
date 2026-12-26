@@ -2219,8 +2219,8 @@ struct StatusNoticePresentation {
         // #3313: a press of Refresh that started no read is answered in the same one line.
         var answers = [String: String]()
         for fact in diagnosticFacts where answers[fact.providerID] == nil {
-            let member = composition.accountMembers.members.first { $0.rowID == fact.providerID && isVisibleForRefresh($0.id) }
-            answers[fact.providerID] = retryAnswer(tool: fact.providerID, member: member?.id)?.short.value(language)
+            let own = composition.accountMembers.members.filter { $0.rowID == fact.providerID }.map(\.id)
+            answers[fact.providerID] = retryAnswer(tool: fact.providerID, member: own.first { isVisibleForRefresh($0) } ?? own.first)?.short.value(language)
         }
         let diagnostics = ProviderDiagnosticSummary.lines(diagnosticFacts, answers: answers, english: english)
         let answered = ProviderDiagnosticSummary.lines(diagnosticFacts.filter { $0.condition != .permission && answers[$0.providerID] != nil },
