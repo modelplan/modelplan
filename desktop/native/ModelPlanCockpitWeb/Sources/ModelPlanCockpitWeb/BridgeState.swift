@@ -782,6 +782,13 @@ public final class CockpitBridgeState {
     guard ready, !blocked, admitsGlanceActions else { throw CockpitBridgeError.unavailable }
     return try envelope("glance", extra: ["offersDeck": offersDeck])
   }
+  /// #3596: the Deck may have moved on by delivery time. Name the failed instant so it can check.
+  func endFailedPreview(at: Date) throws -> String {
+    guard ready, !blocked, supportsAppearance else { throw CockpitBridgeError.unavailable }
+    let ms = (at.timeIntervalSince1970 * 1000).rounded()
+    guard ms >= 0, ms <= Double(Self.maximumUnixMs) else { throw CockpitBridgeError.invalidMessage }
+    return try envelope("endFailedPreview", extra: ["atUnixMs": String(UInt64(ms))])
+  }
   /// #1756 (TE Deck): open this tool's consent disclosure (Glance handed it over). No receipt: presentation only.
   public func consentReview(tool: String) throws -> String {
     guard ready, !blocked else { throw CockpitBridgeError.unavailable }

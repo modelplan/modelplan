@@ -32,7 +32,7 @@ private actor FeedEngine: EngineClient {
     nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { authority.isCurrent(context) }
 
     func hold(_ value: Bool) { holds = value }
-    func failPreview(_ error: EngineClientError) { previewFailure = error }
+    func failPreview(_ error: EngineClientError?) { previewFailure = error }
     func fail(_ error: EngineClientError?) { failure = error }
     /// Another accepted reply follows each page before its request completes.
     func trail(_ value: Bool) { trailing = value }
@@ -524,15 +524,24 @@ private actor FeedTimer {
 
     func testAHeldPreviewThatCannotBeRefreshedIsDropped() async throws {
         let f = try await heldPreview()
+        let instant = Self.clock.addingTimeInterval(3600)
+        var returned: [Date] = []
+        f.feed.onPreviewFailure = { returned.append($0) }
         await f.engine.failPreview(.unsupportedCapability)
         await f.timer.fire()
         try await until("both instants are asked again") { await self.count(f) == 4 }
+        try await until("the strip returns to now") { returned == [instant] }
         try await until("the failed preview gives way to the new current rows") {
             if let current = f.title, current != "page 1" { return f.feed.widget.title.en == current }
             return false
         }
         let queries = await f.engine.queries
         XCTAssertEqual(queries.compactMap { $0.at?.rawValue }, ["2026-12-24T13:00:00Z", "2026-12-24T13:00:00Z"])
+        await f.engine.failPreview(nil)
+        f.feed.preview(at: instant)
+        try await until("pressing the same minute asks again") { f.feed.widget.title.en == "page 5" }
+        let repeated = await f.engine.queries.last
+        XCTAssertEqual(repeated?.at?.rawValue, "2026-12-24T13:00:00Z")
     }
 
     func testNextChangeAtAsksAgain() async throws {

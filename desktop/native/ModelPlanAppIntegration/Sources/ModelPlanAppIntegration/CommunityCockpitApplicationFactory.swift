@@ -178,6 +178,10 @@ import ModelPlanTEWindowLayout
         owner.presence = application.dockPresence
         application.currentCockpitPage = { [weak owner] in owner?.currentPage }
         owner.deckTape = { [weak application] date in application?.composition.dock.setTETapePreview(date) }
+        application.composition.teSurfaces.onPreviewFailure = { [weak owner] at in
+            owner?.deckTape?(nil)
+            owner?.currentPage?.endFailedPreview(at: at)
+        }
         owner.anchor = { [weak application] in application?.cockpitAnchor }
         owner.statusScreen = { [weak application] in application?.cockpitStatusScreen }
         owner.takesDisplay = { [weak application] in application?.deckTookDisplay($0) }

@@ -14,7 +14,7 @@ import { createPages } from './pages/registry.js';
 import { quotaDeadline } from './quota.js';
 import { moveForm, refresh } from './screen.js';
 import { after, createTE, focusElement } from './state.js';
-import { keepTape, pickRange, resetTape, restoreTapeReading, wireTape } from './tape-input.js';
+import { endFailedPreview, keepTape, pickRange, resetTape, restoreTapeReading, wireTape } from './tape-input.js';
 import { mountTETour } from './tour.js';
 import { pendingTools } from './overlays/consent.js';
 import { countedDay, nextUsageDeadline } from './usage.js';
@@ -216,6 +216,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
         ...c.pages.list.map(page => page.nextDeadline?.(c) ?? Infinity));
       return Number.isFinite(next) ? next : null;
     },
+    endFailedPreview(at) { endFailedPreview(c, at); },
     glance(value: boolean) { if (c.glance && c.offersDeck !== value) { c.offersDeck = value; c.refresh(); } },
     // #1756: Glance's "Allow in the Deck" opens this tool's disclosure here, over whatever page or subscription was shown.
     consentReview(tool: string) {
