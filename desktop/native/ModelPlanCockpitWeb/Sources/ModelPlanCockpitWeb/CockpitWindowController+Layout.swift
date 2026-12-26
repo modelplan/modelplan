@@ -43,6 +43,7 @@ extension CockpitWindowController {
   /// The open TE Deck goes to its place on the app's target display, at once: attached until a record or a pulled Glance
   /// says otherwise.
   private func takePlace(userInitiated: Bool) {
+    dragRegion?.clearPutBack()
     shellSession.detached = false
     prepareOpenPlacement()
     applyLayout()

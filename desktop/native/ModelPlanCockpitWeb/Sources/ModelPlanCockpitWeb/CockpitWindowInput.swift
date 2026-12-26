@@ -253,6 +253,9 @@ import ModelPlanTEShell
     if bySystem { putBack = frame }
   }
 
+  /// A new placement supersedes the cancelled drag's starting frame, even while the button is still down.
+  func clearPutBack() { putBack = nil }
+
   /// The window server need not send the release of its own drag, so the button is watched until it is up.
   private func followSystemDrag() {
     release?.cancel()

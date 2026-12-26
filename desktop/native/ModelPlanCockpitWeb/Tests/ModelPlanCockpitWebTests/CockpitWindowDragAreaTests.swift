@@ -67,6 +67,51 @@ import XCTest
     area.mouseUp(with: try click(.leftMouseUp))
     XCTAssertEqual(phases, [.began, .ended], "a release that does arrive is not a second one")
   }
+  func testNewDisplayPlacementSurvivesReleaseOfACancelledSystemDrag() throws {
+    _ = NSApplication.shared
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let html = Data("<!doctype html><title>synthetic</title>".utf8)
+    try html.write(to: root.appendingPathComponent("index.html"))
+    let manifest = try JSONSerialization.data(withJSONObject: [
+      "schemaVersion": 1, "edition": "official", "interfaceOnly": true, "files": ["index.html": VerifiedCockpitBundle.digest(html)],
+    ])
+    try manifest.write(to: root.appendingPathComponent("bundle-manifest.json"))
+    let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
+
+    // Keep both synthetic displays beyond the real menu bars so AppKit cannot constrain the frames.
+    let left = ((NSScreen.screens.map(\.frame.maxX).max() ?? 0) + 100).rounded(.up)
+    let frame = CGRect(x: left, y: 0, width: 1512, height: 982)
+    let a = CockpitScreen(frame: frame, visibleFrame: frame, identity: "A")
+    let b = CockpitScreen(frame: frame.offsetBy(dx: frame.width, dy: 0), visibleFrame: frame.offsetBy(dx: frame.width, dy: 0), identity: "B")
+    let session = CockpitShellSession()
+    let start = CGPoint(x: left + 100, y: 100)
+    session.remember(start, arrangement: CockpitDeckPlacement.key(for: a), on: a.frame)
+    var target = a.frame
+    let page = CockpitWindowController(bundle: bundle, context: try .init(sessionID: UUID(), storeEpoch: "synthetic", generation: 1),
+      appearance: .init(theme: .night, locale: .en, profile: .full, reduceMotion: true, skin: .teBlack), shellSession: session,
+      anchor: { CGRect(x: left + 700, y: 958, width: 28, height: 24) }, statusScreen: { target })
+    page.screens = { [a, b] }
+    defer { page.discard() }
+    page.open()
+    let window = try XCTUnwrap(page.window)
+    let area = try XCTUnwrap(page.dragRegion)
+    XCTAssertEqual(window.frame.origin, start)
+    area.buttonHeld = { true }
+    area.systemDrag = { window, _ in window.setFrameOrigin(CGPoint(x: start.x + 50, y: start.y)) }
+    area.mouseDown(with: try click(.leftMouseDown))
+    XCTAssertTrue(area.isDragging)
+    XCTAssertNotEqual(window.frame.origin, start)
+
+    target = b.frame
+    page.goHome()
+    XCTAssertFalse(area.isDragging)
+    let placed = window.frame
+    XCTAssertTrue(b.frame.intersects(placed))
+    area.mouseUp(with: try click(.leftMouseUp))
+    XCTAssertEqual(window.frame, placed)
+  }
   func testARightClickAndAControlClickReachTheContextMenuAndStartNoDrag() throws {
     let area = view(); var asked = 0, phases: [CockpitWindowDragArea.Phase] = []
     area.contextMenu = { _ in asked += 1 }
