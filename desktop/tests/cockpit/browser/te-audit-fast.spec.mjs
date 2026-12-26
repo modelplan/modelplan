@@ -13,6 +13,7 @@ import { FAST, auditScenario, brandFilesOf } from '../audit/matrix.mjs';
 import { classify } from '../audit/known.mjs';
 import { judge, providerWithData, snapshot, whoIs } from '../audit/invariants.mjs';
 import { openState, SCENARIOS } from '../audit/open.mjs';
+import { optionalReason } from '../../../../scripts/train/journey-surfaces.mjs';
 
 const official = fileURLToPath(new URL('../../../cockpit/.tmp/official', import.meta.url));
 
@@ -55,10 +56,23 @@ test('TE audit rejects a provider dropped from Usage after a valid bridge delive
 const repo = path => fileURLToPath(new URL('../../../../' + path, import.meta.url));
 const registry = JSON.parse(readFileSync(repo('cli/internal/quota/routes.registry.json'), 'utf8'));
 const deckFigures = `(() => {${readFileSync(repo('desktop/tests/shared/deck-quota-figures.js'), 'utf8')}})()`;
-const journeys = [
-  ...registry.routes.flatMap(route => (route.journey.cases ?? []).map(entry => ({ ...entry, route: route.id, reader: route.reader }))),
-  ...registry.supplementaryJourneys.map(entry => ({ ...entry, route: entry.scope })),
+// A required journey needs the Deck; one of an optional route is checked here only when its `surfaces` name the Deck.
+const deckJourneys = ({ routes, supplementaryJourneys }) => [
+  ...routes.flatMap(route => (route.journey.cases ?? []).filter(entry => !optionalReason(route.candidate) || entry.surfaces?.includes('deck'))
+    .map(entry => ({ ...entry, route: route.id, reader: route.reader }))),
+  ...supplementaryJourneys.map(entry => ({ ...entry, route: entry.scope })),
 ];
+const journeys = deckJourneys(registry);
+
+test('an optional reader journey is checked on the Deck only when it names the Deck', () => {
+  const optional = (fixture, surfaces) => ({ id: fixture, reader: 'codex', candidate: { required: false, reason: 'decided' }, journey: { cases: [{ fixture, surfaces, steps: [] }] } });
+  const added = [optional('on-the-deck', ['deck', 'glance']), optional('off-the-deck', ['glance', 'widget']), optional('names-none')];
+  const fixtures = deckJourneys({ ...registry, routes: [...registry.routes, ...added] }).map(entry => entry.fixture);
+  expect(fixtures.filter(fixture => !journeys.some(entry => entry.fixture === fixture))).toEqual(['on-the-deck']);
+  // Every journey of a required route stays checked, whatever it names.
+  const required = registry.routes.filter(route => !optionalReason(route.candidate)).flatMap(route => (route.journey.cases ?? []).map(entry => entry.fixture));
+  expect(journeys.map(entry => entry.fixture)).toEqual(expect.arrayContaining(required));
+});
 
 /** What is wrong with the drawn figures, or null. A case with one figure names no window; a case with several names each one's. */
 function wrongFigures({ remaining, remainingPercent, state }, { figures, lost }) {
@@ -100,15 +114,16 @@ test.describe('reader journeys on the Deck', () => {
     await deliver('visibility', { visible: true, occluded: false, key: true });
     await deliver('display', { data });
     await deliver('shell', { ...shell, scope });
-    return JSON.parse(await page.evaluate(deckFigures));
   }
+  /** What is wrong on the Deck once its figures have faded in, for an expectation. */
+  const onDeck = (page, expected, message) => expect.poll(async () => wrongFigures(expected, JSON.parse(await page.evaluate(deckFigures))), { message });
 
   for (const journey of journeys) {
     test('reader journey ' + journey.fixture + ' (' + journey.route + ') draws its figure after every answer', async ({ page, baseURL }) => {
       test.setTimeout(60_000);
       for (const [number, expected] of [journey, ...journey.steps].entries()) {
-        const drawn = await draw(page, baseURL, journey.reader, answerOf(journey, number));
-        expect(wrongFigures(expected, drawn), journey.route + ', deck, ' + (expected.answer ?? 'first reading')).toBeNull();
+        await draw(page, baseURL, journey.reader, answerOf(journey, number));
+        await onDeck(page, expected, journey.route + ', deck, ' + (expected.answer ?? 'first reading')).toBeNull();
       }
     });
   }
@@ -118,23 +133,27 @@ test.describe('reader journeys on the Deck', () => {
     const session = data => data.projection.rows.find(row => row.id === journey.reader).accounts[0].windows.find(window => window.role === 'session');
     const changed = answerOf(journey, 0), missing = answerOf(journey, 0);
     session(changed).remainingPercent -= 1;
-    expect(wrongFigures(journey, await draw(page, baseURL, journey.reader, changed)))
+    await draw(page, baseURL, journey.reader, changed);
+    await onDeck(page, journey)
       .toBe('draws [session 74%, weekly 60%], the provider answered [session 75%, weekly 60%]');
     const { accounts } = missing.projection.rows.find(row => row.id === journey.reader);
     accounts[0].windows = accounts[0].windows.filter(window => window.role !== 'session');
-    expect(wrongFigures(journey, await draw(page, baseURL, journey.reader, missing)))
+    await draw(page, baseURL, journey.reader, missing);
+    await onDeck(page, journey)
       .toBe('draws [weekly 60%], the provider answered [session 75%, weekly 60%]');
   });
 
   test('a hidden figure on the Deck makes a route fail', async ({ page, baseURL }) => {
     const journey = journeys.find(entry => entry.fixture === 'claude-file');
-    expect(wrongFigures(journey, await draw(page, baseURL, journey.reader, answerOf(journey, 0)))).toBeNull();
+    await draw(page, baseURL, journey.reader, answerOf(journey, 0));
+    await onDeck(page, journey).toBeNull();
     const number = '[data-role=te-deck] [data-role=quota-value][data-reading*=session] [data-role=reading-number]';
     expect(await page.locator(number).count()).toBe(1);
     for (const [target, css] of [['number', 'visibility: hidden'], ['number', 'display: none'], ['number', 'display: inline-block; width: 0; height: 0; overflow: hidden'],
-      ['number', 'font-size: 0'], ['value', 'visibility: hidden'], ['value', 'display: none'], ['value', 'display: block; width: 0; height: 0; overflow: hidden']]) {
+      ['number', 'font-size: 0'], ['value', 'visibility: hidden'], ['value', 'display: none'], ['value', 'display: block; width: 0; height: 0; overflow: hidden'],
+      ['number', 'opacity: 0'], ['parent', 'opacity: 0']]) {
       const hide = style => page.locator(number).evaluate((node, [target, style]) => {
-        const box = target === 'number' ? node : node.closest('[data-role=quota-value]');
+        const box = { number: node, parent: node.parentElement, value: node.closest('[data-role=quota-value]') }[target];
         if (style === null) box.style.cssText = box.dataset.styleBefore;
         else { box.dataset.styleBefore = box.getAttribute('style') ?? ''; box.style.cssText += ';' + style.replaceAll(';', ' !important;') + ' !important'; }
       }, [target, style]);
@@ -142,7 +161,7 @@ test.describe('reader journeys on the Deck', () => {
       expect.soft(wrongFigures(journey, JSON.parse(await page.evaluate(deckFigures))), target + ' ' + css)
         .toBe('draws [weekly 60%], the provider answered [session 75%, weekly 60%]');
       await hide(null);
-      expect(wrongFigures(journey, JSON.parse(await page.evaluate(deckFigures)))).toBeNull();
+      await onDeck(page, journey).toBeNull();
     }
   });
 });

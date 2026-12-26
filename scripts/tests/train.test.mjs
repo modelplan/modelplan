@@ -19,7 +19,7 @@ import { evidence, RED_POLICY } from "../train/red.mjs";
 import { SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE, SHARED_MAC_LEGS, sharedMacMembers, stem } from "../train/shared-mac.mjs";
 import { reconcileTrain } from "../merge-gates/post-merge.mjs";
 import { checkCandidate, milestoneProblems, JOURNEY_ACTION, JOURNEY_LEG, REGISTRY, checksSurfaces } from "../train/candidate-routes.mjs";
-import { provenLine, surfaceProof, SURFACES } from "../train/journey-surfaces.mjs";
+import { optionalReason, provenLine, surfaceProof, SURFACES } from "../train/journey-surfaces.mjs";
 
 const sha = (c) => c.repeat(40).slice(0, 40);
 const A = sha("a"), B = sha("b"), C = sha("c"), D = sha("d"), G0 = sha("0");
@@ -1733,18 +1733,22 @@ const linesOf = ({ fixture, steps = [] }, surfaces = SURFACES) => [0, ...steps.m
 const proofOf = (registry, lines) => surfaceProof(registry, lines.join("\n"));
 
 test("#3422: the coverage comes from the assertions that ran: a required route needs every surface after every answer", () => {
-  const registry = JSON.parse(fs.readFileSync(new URL("../../" + REGISTRY, import.meta.url), "utf8"));
-  const journeys = [...registry.routes.flatMap((r) => r.journey.cases ?? []), ...registry.supplementaryJourneys];
-  assert.ok(journeys.every((c) => !("surfaces" in c)), "no list beside the assertions");
-  const lines = journeys.flatMap((c) => linesOf(c));
-  assert.deepEqual(proofOf(registry, lines), { missing: [], unproven: [] });
-  const without = (...gone) => proofOf(registry, lines.filter((l) => !gone.includes(l)));
-  for (const surface of SURFACES) {
-    assert.deepEqual(without(provenLine("claude-keychain", 0, surface), provenLine("claude-keychain", 2, surface)),
-      { missing: [`claude.saved_login: the journey claude-keychain did not prove its figure on the ${surface} (first reading, recovered)`], unproven: [] });
+  const own = JSON.parse(fs.readFileSync(new URL("../../" + REGISTRY, import.meta.url), "utf8"));
+  const more = route("d.optional", { candidate: LEFT_OUT.candidate, journey: { cases: [{ fixture: "d", surfaces: ["deck"], steps: [] }] } });
+  // An additional optional journey changes nothing.
+  for (const registry of [own, { ...own, routes: [...own.routes, more] }]) {
+    const required = [...registry.routes.filter((r) => !optionalReason(r.candidate)).flatMap((r) => r.journey.cases ?? []), ...registry.supplementaryJourneys];
+    assert.ok(required.length > registry.supplementaryJourneys.length && required.every((c) => !("surfaces" in c)), "no list beside the assertions");
+    const lines = registry.routes.flatMap((r) => r.journey.cases ?? []).concat(registry.supplementaryJourneys).flatMap((c) => linesOf(c));
+    assert.deepEqual(proofOf(registry, lines), { missing: [], unproven: [] });
+    const without = (...gone) => proofOf(registry, lines.filter((l) => !gone.includes(l)));
+    for (const surface of SURFACES) {
+      assert.deepEqual(without(provenLine("claude-keychain", 0, surface), provenLine("claude-keychain", 2, surface)),
+        { missing: [`claude.saved_login: the journey claude-keychain did not prove its figure on the ${surface} (first reading, recovered)`], unproven: [] });
+    }
+    assert.deepEqual(without(provenLine("claude-statusline", 0, "widget")).missing, ["supplementary: the journey claude-statusline did not prove its figure on the widget (first reading)"]);
+    assert.equal(proofOf(registry, []).missing.length, required.length * SURFACES.length);
   }
-  assert.deepEqual(without(provenLine("claude-statusline", 0, "widget")).missing, ["supplementary: the journey claude-statusline did not prove its figure on the widget (first reading)"]);
-  assert.equal(proofOf(registry, []).missing.length, journeys.length * SURFACES.length);
   assert.deepEqual(proofOf({ routes: [] }, []).missing, ["the registry has no journey"]);
 });
 

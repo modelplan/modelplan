@@ -5,33 +5,23 @@
 // many subscriptions stand as lost readings.
 const deck = document.querySelector('[data-role=te-deck]');
 if (!deck) return null;
-const sized = ({ width, height }) => width > 0 && height > 0;
-// Hidden is no box (display: none), visibility, or no size, also when a box around it clips it to nothing.
-const visible = (rect, element) => {
-  if (!sized(rect) || getComputedStyle(element).visibility !== 'visible') return false;
-  for (let box = element; box; box = box.parentElement) {
-    const { display, overflowX, overflowY } = getComputedStyle(box);
-    if (!['contents', 'inline'].includes(display) && (overflowX !== 'visible' || overflowY !== 'visible') && !sized(box.getBoundingClientRect())) return false;
+// The browser says whether an element can be seen; it also needs a box with an area.
+const area = ({ width, height }) => width > 0 && height > 0;
+const seen = node => node.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true }) && area(node.getBoundingClientRect());
+// The text has its own box: the "%" keeps the number's box open when the digits have no size.
+const written = node => {
+  const texts = document.createTreeWalker(node, NodeFilter.SHOW_TEXT), range = document.createRange();
+  while (texts.nextNode()) {
+    range.selectNodeContents(texts.currentNode);
+    if (texts.currentNode.data.trim() && !area(range.getBoundingClientRect())) return false;
   }
   return true;
-};
-// Every piece of text counts by itself: the "%" of a figure has its own size.
-const drawn = node => {
-  if (!node) return false;
-  const texts = document.createTreeWalker(node, NodeFilter.SHOW_TEXT), range = document.createRange();
-  let seen = visible(node.getBoundingClientRect(), node);
-  while (seen && texts.nextNode()) {
-    if (!texts.currentNode.data.trim()) continue;
-    range.selectNodeContents(texts.currentNode);
-    seen = visible(range.getBoundingClientRect(), texts.currentNode.parentElement);
-  }
-  return seen;
 };
 const figures = [...deck.querySelectorAll('[data-role=quota-value]')].flatMap(value => {
   // `data-reading` is the subscription and the window; the engine's id of a window begins with its role.
   const role = value.dataset.reading.slice(value.dataset.readingOwner.length + 1).split(':')[0];
   const number = value.querySelector('[data-role=reading-number]');
-  return drawn(number) ? [{ role, text: number.textContent.trim() }] : [];
+  return number && seen(value) && seen(number) && written(number) ? [{ role, text: number.textContent.trim() }] : [];
 });
-const lost = [...deck.querySelectorAll('[data-role=never-read]')].filter(drawn).length;
+const lost = [...deck.querySelectorAll('[data-role=never-read]')].filter(seen).length;
 return JSON.stringify({ figures, lost });
