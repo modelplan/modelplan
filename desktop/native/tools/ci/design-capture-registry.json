@@ -215,6 +215,29 @@
       ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
     },
+    "2083-te-deck-light": {
+      "filter": "G1SettingsJourneys/testHostedDesignCapture2083DeckLight",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_TEST_ONLY_SPI"
+      ],
+      "npmBuild": true,
+      "outputs": [
+        "manifest.json",
+        "contact-sheet.html",
+        "deck-light-far-left-silver-en-US.png",
+        "deck-light-far-right-silver-en-US.png",
+        "deck-light-low-silver-en-US.png",
+        "deck-light-far-left-black-en-US.png",
+        "deck-light-far-right-black-en-US.png",
+        "deck-light-low-black-en-US.png"
+      ],
+      "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+    },
     "2487-te-deck-waiting": {
       "filter": "G1SettingsJourneys/testHostedDesignCapture2487DeckWaiting",
       "harnessFiles": [

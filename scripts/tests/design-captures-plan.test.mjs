@@ -128,6 +128,21 @@ test("the mixed count scenario pictures Quota, Usage and Where from the mixed fi
     ["en-US", "zh-CN"].map((locale) => `${name}-${finish}-${locale}.png`)))]);
 });
 
+test("the Deck light scenario takes both finishes at the three far places, in one language", () => {
+  const p = plan("Design-captures: 2083-te-deck-light", registry);
+  assert.equal(p.error, undefined);
+  const [s] = p.scenarios;
+  const harness = fs.readFileSync(new URL("../../desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift", import.meta.url), "utf8");
+  assert.match(harness, new RegExp(`func ${s.filter.split("/")[1]}\\(\\).*edgeCaptures\\("deck-light"\\)`));
+  const places = [...harness.matchAll(/\("(deck-light-[\w-]+)", /g)].map((m) => m[1]);
+  assert.deepEqual(places, ["deck-light-far-left", "deck-light-far-right", "deck-light-low"]);
+  assert.deepEqual(s.outputs, ["manifest.json", "contact-sheet.html", ...["silver", "black"].flatMap((finish) => places.map((place) => `${place}-${finish}-en-US.png`))]);
+  // The stored key is a plain text in the harness, which has to build without the app's constant.
+  const app = fs.readFileSync(new URL("../../desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityCockpitApplicationFactory.swift", import.meta.url), "utf8");
+  const key = app.match(/deckLightFollowsKey = "(\w+)"/)[1];
+  assert.ok(harness.includes(`set(true, forKey: "${key}")`));
+});
+
 test("the Where notices wait accepts the account line a full list states below the projects", () => {
   const harness = fs.readFileSync(new URL("../../desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift", import.meta.url), "utf8");
   assert.match(harness, /te-where-sessions\] \.te-muted, \[data-role=te-where-account\]'\)"\)\s+images\.append\(try await image\("where-notices"\)\)/);

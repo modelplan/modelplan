@@ -43,6 +43,12 @@ if output.name == "2487-te-alerts":
             if before.read_bytes() == after.read_bytes():
                 raise SystemExit(f"{finish}-{locale}: the menu bar did not change after acknowledgement")
 
+if output.name == "2083-te-deck-light":
+    for finish in ("silver", "black"):
+        places = {(output / f"deck-light-{place}-{finish}-en-US.png").read_bytes() for place in ("far-left", "far-right", "low")}
+        if len(places) != 3:
+            raise SystemExit(f"{finish}: the light did not move with the Deck")
+
 tiles = "\n".join(f'<figure><a href="{name}"><img src="{name}" alt="{name}"></a><figcaption>{name}</figcaption></figure>'
                   for name in sorted(expected))
 (output / "contact-sheet.html").write_text(f"""<!doctype html>
