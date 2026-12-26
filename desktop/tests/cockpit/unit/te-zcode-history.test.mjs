@@ -330,7 +330,8 @@ test('#2590 Usage All leaves a missing row with bound observations out of its to
     const view = allUsage(data, range);
     assert.match(view.top, /No record/);
     assert.equal(rowSum(view), 9000);
-    assert.equal(heading(view), rangeName(range) + ' 9K tokens');
+    assert.equal(heading(view), rangeName(range) + ' 9K tokens' + (range === 'today' ? ' · Incomplete' : ''));
+    if (range === 'today') assert.doesNotMatch(view.top, /Share /);
     assert.doesNotMatch(view.lower, noRecorded);
   }
   // With no reading at all, and nothing unbound, the page has no usage to total.

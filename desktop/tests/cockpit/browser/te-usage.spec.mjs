@@ -780,6 +780,30 @@ for (const peak of [false, true]) {
     }
   });
 }
+test('D36 one unknown Today among known ones is not undercounted', async ({ page }) => {
+  const data = usageSample();
+  const [first, second] = data.history.subscriptions;
+  const zero = { state: 'measured', tokens: 0, unit: 'total' };
+  first.usage = { today: { ...zero, state: 'not-reported' }, recent7d: zero, recent30d: zero };
+  second.usage = { today: { ...zero, tokens: 500 }, recent7d: zero, recent30d: zero };
+  Object.assign(data.history.cost, { daily: [], hourly: [], models: { today: [], recent7d: [], recent30d: [] } });
+  const receive = await openUsage(page, data);
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  const heading = page.locator('[data-role=te-usage-chart] h2');
+  const rows = page.locator('[data-role=te-usage-rows]');
+  const known = rows.getByRole('row').filter({ hasText: 'Claude Code' });
+  await expect(rows.getByRole('row').filter({ hasText: 'Codex' })).toContainText('No record');
+  await expect(known.locator('[data-role=reading-number]')).toHaveText('500');
+  await expect(heading).toContainText('Today 500 tokens · Incomplete');
+  await expect(rows.getByText(/Share /)).toHaveCount(0);
+
+  first.usage.today = zero;
+  expect(await receive('display', { data })).toBe(true);
+  await expect(heading).toContainText('Today 500 tokens');
+  await expect(heading).not.toContainText('Incomplete');
+  await expect(known).toContainText('Share 100%');
+});
+
 test('CKP-04 / CKP-07: a measured zero is a reading, and retained unassigned totals say their day', async ({ page }) => {
   const data = usageSample();
   const zero = { state: 'measured', tokens: 0, unit: 'total' };
