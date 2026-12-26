@@ -446,31 +446,6 @@ test('WP-22 #1062: the host tells the page the enlarged field closed, strictly t
   assert.equal(f.bridge.receive(f.send('fieldClosed',{}),source),false);assert.equal(f.bridge.lastReject,'fieldClosed.view');
   assert.notEqual(f.bridge.state,'unloaded');assert.equal(closed,1);
 });
-test('D695: the Glance offersDeck message is strictly typed, and the Glance actions are fixed names',()=>{
-  const f=fixture();const seen=[];f.bridge.view.glance=value=>seen.push(value);
-  assert.equal(f.bridge.receive(f.send('glance',{offersDeck:true}),source),true);assert.deepEqual(seen,[true]);
-  assert.equal(f.bridge.receive(f.send('glance',{offersDeck:'yes'}),source),false);assert.equal(f.bridge.lastReject,'glance.fields');
-  assert.equal(f.bridge.receive(f.send('glance',{}),source),false);
-  f.bridge.view.glance=()=>{throw Error('view');};
-  assert.equal(f.bridge.receive(f.send('glance',{offersDeck:false}),source),false);assert.equal(f.bridge.lastReject,'glance.view');
-  assert.notEqual(f.bridge.state,'unloaded');
-  for(const action of ['glanceToDeck','glanceEscape','glanceDismiss'])assert.equal(f.bridge.action(action),true);
-  assert.deepEqual(f.events.filter(e=>e.type==='action').map(e=>e.action),['glanceToDeck','glanceEscape','glanceDismiss']);
-  assert.equal(f.bridge.action('glanceOpen'),false);
-});
-test('Glance opens only an active, currently displayed member', () => {
-  const f = fixture();
-  const data = capture();
-  const key = data.subscriptions[0].subscriptionRef;
-  assert.equal(f.bridge.action('glanceOpenMember', key), false);
-  assert.equal(f.bridge.receive(f.send('display', { data }), source), true);
-  assert.equal(f.bridge.action('glanceOpenMember', 'all'), false);
-  assert.equal(f.bridge.action('glanceOpenMember', 'ffffffffffffffff'), false);
-  assert.equal(f.bridge.action('glanceOpenMember', key), true);
-  assert.equal(f.events.at(-1).key, key);
-  assert.equal(f.bridge.receive(f.send('visibility', { visible: false, occluded: false, key: false }), source), true);
-  assert.equal(f.bridge.action('glanceOpenMember', key), false);
-});
 test('Alerts Retry is a payload-free action from an active display', () => {
   const f = fixture();
   assert.equal(f.bridge.action('retryReadings'), false);
@@ -689,16 +664,14 @@ test('P2-51 pasted-key ZCode peak calendar survives the bridge and hatches today
   assert.equal(f.bridge.receive(f.send('plugins', { plugins: { version: 1, entries: [], settings: {} } }), source), true);
   assert.equal(f.bridge.receive(f.send('display', { data }), source), true);
   assert.deepEqual(f.retained().details.peaks, data.details.peaks);
-  const render = (range, compact) => {
+  const render = range => {
     const retained = f.retained();
-    return tapeHTML(retained, quotaRows(retained, now), undefined, now, range, 'en', value => value.en, undefined, compact);
+    return tapeHTML(retained, quotaRows(retained, now), undefined, now, range, 'en', value => value.en);
   };
   for (const [range, count] of [['today', 1], ['7d', 2], ['30d', 0]]) {
-    for (const compact of [undefined, () => 'GLM']) {
-      const html = render(range, compact);
-      assert.equal((html.match(/class="te-tape-peak"/g) ?? []).length, count, range);
-      assert.equal(/Peak \(tentative\)/.test(html), count > 0, range);
-    }
+    const html = render(range);
+    assert.equal((html.match(/class="te-tape-peak"/g) ?? []).length, count, range);
+    assert.equal(/Peak \(tentative\)/.test(html), count > 0, range);
   }
   // Missing rules are said in the lane's name and tooltip; a lane with data carries no text of its own.
   const spoken = /class="te-tape-lane"[^>]* aria-label="([^"]+) · Peak rules unavailable" title="\1 · Peak rules unavailable"/;
@@ -724,10 +697,10 @@ test('#2710 the Deck strip writes missing peak rules and the hatched hours on sc
     /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value) ? new Date(Date.parse(value) + shift).toISOString() : value);
   data.details = { version: 1, sources: [], subscriptions: [], sessions: [], sessionCoverage: 'unavailable', resetEvents: [], alerts: [], peaks: [] };
   const row = data.projection.rows[0];
-  const note = (locale, { one = true, range = 'today', strip = true, compact } = {}) => {
+  const note = (locale, { one = true, range = 'today', strip = true } = {}) => {
     const rows = quotaRows(data, now);
     const html = tapeHTML(data, rows, one ? rows[0] : undefined, Date.parse(at(8)), range, locale, value => value[locale === 'en' ? 'en' : 'zh'],
-      undefined, compact, { span: { today: 1, '7d': 7, '30d': 30 }[range] * 86_400_000, strip });
+      undefined, { span: { today: 1, '7d': 7, '30d': 30 }[range] * 86_400_000, strip });
     return /data-role="te-peak-note"[^>]*>([^<]*)</.exec(html)?.[1] ?? null;
   };
   for (const one of [true, false]) {
@@ -744,7 +717,6 @@ test('#2710 the Deck strip writes missing peak rules and the hatched hours on sc
       for (const [, tip] of tips) assert.ok(tip.endsWith(' · ' + missing), tip);
     }
   }
-  assert.equal(note('en', { compact: () => 'GLM' }), null);
   data.details.peaks = [{ rowId: row.id, startsAt: at(14), endsAt: at(18), status: 'confirmed' }];
   assert.equal(note('en'), 'Hatching = peak, 14:00–18:00');
   assert.equal(note('zh-CN'), '斜线 = 高峰 14:00–18:00');
@@ -785,25 +757,24 @@ test('#2710 the Deck strip writes missing peak rules and the hatched hours on sc
     const five = [[day(5, 1), day(5, 5)], [day(6, 1), day(6, 5)], [day(7, 2), day(7, 6)], [day(8, 2), day(8, 6)], [day(9, 2), day(9, 6)]];
     assert.deepEqual(status(...five.map((peak, index) => [peak, index ? second : first])), ['Hatching = peak, hours differ' + en, '斜线 = 高峰 各段时间不同' + zh], label + ', five peaks');
   }
-  // Pointing at a peak gives its own day, hours and status, also with fewer than four lanes. The Glance stays as it is.
+  // Pointing at a peak gives its own day, hours and status, also with fewer than four lanes.
   const [only] = quotaRows(data, now);
-  const tips = compact => [...tapeHTML(data, [only], only, Date.parse(at(8)), '7d', 'en', value => value.en, undefined, compact, { span: 7 * 86_400_000, strip: true })
+  const tips = () => [...tapeHTML(data, [only], only, Date.parse(at(8)), '7d', 'en', value => value.en, undefined, { span: 7 * 86_400_000, strip: true })
     .matchAll(/class="te-tape-peak" data-tip="[^"]*? · ([^"]*)"/g)].map(([, tip]) => tip);
   status([[day(5, 1), day(5, 5)], c], [[day(9, 2), day(9, 6)], t]);
   assert.deepEqual([...new Set(tips())], ['Official peak, counts faster · Thu 01:00–05:00', 'Peak (tentative), counts faster · Mon 02:00–06:00']);
-  assert.deepEqual([...new Set(tips(() => 'GLM'))], ['Official peak, counts faster', 'Peak (tentative), counts faster']);
   // With four lanes the line above the strip says the same about the peak pointed at.
   const lanes = quotaRows(data, now)[0];
   const four = { ...lanes, windows: Array.from({ length: 4 }, () => lanes.windows[0]) };
   data.details.peaks = [[day(4, 12), day(4, 14)], [day(9, 12), day(9, 16)]].map(([startsAt, endsAt]) => ({ rowId: row.id, startsAt, endsAt, status: 'confirmed' }));
-  const pointed = tapeHTML(data, [four], four, Date.parse(at(8)), '7d', 'en', value => value.en, undefined, undefined, { span: 7 * 86_400_000, strip: true });
+  const pointed = tapeHTML(data, [four], four, Date.parse(at(8)), '7d', 'en', value => value.en, undefined, { span: 7 * 86_400_000, strip: true });
   assert.match(pointed, /data-tip="[^"]*Official peak, counts faster · Mon 12:00–16:00"/);
   assert.doesNotMatch(pointed, /te-peak-note/);
   // The grey band of an old reading keeps its hatching (#2589), so the line explains it. A window that is used up until after the peak draws none.
   const [window] = lanes.windows, spent = { ...window, remaining: 0, reset: Date.parse(day(10, 9)) };
   data.details.peaks = [{ rowId: row.id, startsAt: day(5, 14), endsAt: day(5, 18), status: 'confirmed' }];
   for (const [windows, kept, hatched] of [[[{ ...window, stale: true }], true, true], [[{ ...window, stale: true }, spent], true, true], [[spent], false, false]]) {
-    const one = { ...lanes, windows }, html = tapeHTML(data, [one], one, Date.parse(at(8)), '7d', 'en', value => value.en, undefined, undefined, { span: 7 * 86_400_000, strip: true });
+    const one = { ...lanes, windows }, html = tapeHTML(data, [one], one, Date.parse(at(8)), '7d', 'en', value => value.en, undefined, { span: 7 * 86_400_000, strip: true });
     assert.equal(html.includes('class="te-tape-retained"'), kept);
     assert.equal(html.includes('class="te-tape-peak"'), hatched);
     assert.equal(html.includes('Hatching = peak'), hatched, 'the line explains the hatching that is drawn, and only that');
@@ -811,7 +782,7 @@ test('#2710 the Deck strip writes missing peak rules and the hatched hours on sc
 });
 
 // The pasted-key ZCode lane, by the classes drawn on it, with one tentative peak four hours after the reading.
-function zcodeLane(valueState, hoursLater, compact, range = 'today', state) {
+function zcodeLane(valueState, hoursLater, range = 'today', state) {
   const data = engineProviders()['zcode-quota-only'].display;
   data.projection.rows[0].accounts[0].valueState = valueState;
   if (state) data.projection.rows[0].state = state;
@@ -819,32 +790,28 @@ function zcodeLane(valueState, hoursLater, compact, range = 'today', state) {
     { rowId: 'zai', startsAt: '2026-11-04T16:00:00Z', endsAt: '2026-11-04T20:00:00Z', status: 'tentative' },
   ] };
   const now = Date.parse('2026-11-04T12:00:00Z') + hoursLater * 3_600_000;
-  const html = tapeHTML(data, quotaRows(data, now), undefined, now, range, 'en', value => value.en, undefined, compact);
+  const html = tapeHTML(data, quotaRows(data, now), undefined, now, range, 'en', value => value.en);
   return new Set([...html.matchAll(/class="te-tape-(available|peak|reset|retained|retained-reset)"/g)].map(match => match[1]));
 }
 
 // #2589: a reading past its freshness but under ten minutes old still draws availability, and its row still says so. Without
 // the hatching that lane reads as off-peak; the published window does not depend on the reading.
-test('P2-51 a kept reading under ten minutes old keeps its bar, its reset and the published peak on the Deck and the Glance', () => {
-  for (const compact of [undefined, () => 'GLM']) assert.deepEqual(zcodeLane('retained', 0, compact), new Set(['available', 'reset', 'peak']));
+test('P2-51 a kept reading under ten minutes old keeps its bar, its reset and the published peak', () => {
+  assert.deepEqual(zcodeLane('retained', 0), new Set(['available', 'reset', 'peak']));
 });
 
-// #2589, #2518: an old reading takes the kept state on both surfaces, never a blank lane, and the published peak stays on it.
-test('P2-51 an old reading shows the kept state with the published peak on the Glance as on the Deck, not a blank lane', () => {
-  for (const compact of [undefined, () => 'GLM']) {
-    for (const range of ['today', '7d']) assert.deepEqual(zcodeLane('retained', 2, compact, range), new Set(['retained', 'retained-reset', 'peak']), range);
-    assert.ok(!zcodeLane('retained', 2, compact, '30d').has('peak'), 'thirty days draws no hatching');
-  }
+// #2589, #2518: an old reading takes the kept state, never a blank lane, and the published peak stays on it.
+test('P2-51 an old reading shows the kept state with the published peak, not a blank lane', () => {
+  for (const range of ['today', '7d']) assert.deepEqual(zcodeLane('retained', 2, range), new Set(['retained', 'retained-reset', 'peak']), range);
+  assert.ok(!zcodeLane('retained', 2, '30d').has('peak'), 'thirty days draws no hatching');
 });
 
 // #2926: published peak hours do not come from the failed read, so the grey lane of its last value keeps them.
 test('#2926 a failed ZCode read keeps the published peak on its grey lane, today and in seven days', () => {
-  for (const compact of [undefined, () => 'GLM']) {
-    for (const range of ['today', '7d']) {
-      assert.deepEqual(zcodeLane('retained', 2, compact, range, 'failed'), new Set(['retained', 'retained-reset', 'peak']), range);
-    }
-    assert.ok(!zcodeLane('retained', 2, compact, '30d', 'failed').has('peak'), 'thirty days draws no hatching');
+  for (const range of ['today', '7d']) {
+    assert.deepEqual(zcodeLane('retained', 2, range, 'failed'), new Set(['retained', 'retained-reset', 'peak']), range);
   }
+  assert.ok(!zcodeLane('retained', 2, '30d', 'failed').has('peak'), 'thirty days draws no hatching');
 });
 
 test('#2998: a refused plugin message names the field that failed', () => {

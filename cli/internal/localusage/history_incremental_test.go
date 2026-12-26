@@ -458,3 +458,101 @@ func TestHistoryGrokContradictoryScopeStaysExcludedAfterDisappearance(t *testing
 		})
 	}
 }
+
+func TestQwenHistoryAcrossFiles(t *testing.T) {
+	const tool = "qwen"
+	keyed := qwenHistoryLine("shared", 100)
+	unkeyed := qwenUnkeyedLine("2026-10-23T10:00:01Z", "10")
+	for _, mode := range []string{"fresh", "legacy"} {
+		t.Run(mode, func(t *testing.T) {
+			root, cache, a := t.TempDir(), t.TempDir(), historyTestAccess(t)
+			dir := filepath.Join(root, "projects", "p", "chats")
+			original, fork := filepath.Join(dir, "a.jsonl"), filepath.Join(dir, "b.jsonl")
+			fixtureFile(t, original, keyed+unkeyed)
+			fixtureFile(t, fork, strings.Replace(keyed, "private-session-canary", "fork", 1)+unkeyed)
+			now := testNow
+			refresh := func(want int64) HistoryResult {
+				t.Helper()
+				r := RefreshHistory(context.Background(), tool, root, cache, a, now)
+				now = now.Add(time.Hour)
+				if len(r.Rows) != 1 || r.Rows[0].Input == nil {
+					t.Fatalf("missing input in rows %+v", r.Rows)
+				}
+				if got := *r.Rows[0].Input; got != want {
+					t.Fatalf("input = %d, want %d", got, want)
+				}
+				return r
+			}
+			if mode == "legacy" {
+				// Reproduce the v1 cache with both cursors at EOF and one key per file.
+				RefreshHistory(context.Background(), tool, root, cache, a, now)
+				now = now.Add(time.Hour)
+				s := historyReadState(cache, tool, a)
+				s.QwenDecoder = 1
+				clear(s.Entries)
+				rows, err := decodeHistory(tool, []byte(keyed+unkeyed), true, &historyDecodeState{})
+				if err != nil || len(rows) != 2 {
+					t.Fatal(rows, err)
+				}
+				for _, name := range []string{"a.jsonl", "b.jsonl"} {
+					rel := filepath.Join("projects", "p", "chats", name)
+					file := historyHash(a.Key, "history/path/"+a.ProfileRef+"/"+tool, rel)
+					for _, row := range rows {
+						id := historyHash(a.Key, "history/entry/"+a.ProfileRef+"/"+tool, historySession(tool, rel)+"\x00"+row.ID)
+						s.Entries[id] = historyStored{File: file, At: row.At, Model: row.Model, CapturedAt: testNow, HistoryCounts: row.Counts}
+					}
+				}
+				if len(s.Entries) != 4 || !historySave(historyPath(cache, tool, a), s) {
+					t.Fatal("seed legacy cache")
+				}
+			}
+			refresh(110)
+			if r := refresh(110); r.BytesRead != 0 {
+				t.Fatal("unchanged files reread", r.BytesRead)
+			}
+			fixtureFile(t, fork, qwenHistoryLine("new", 5))
+			refresh(115)
+			fixtureFile(t, fork, keyed+unkeyed)
+			refresh(115)
+			if err := os.Remove(fork); err != nil {
+				t.Fatal(err)
+			}
+			refresh(115)
+		})
+	}
+}
+
+func TestGeminiHistoryKeepsSessionKeys(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"session-a.json", "session-b.json"} {
+		fixtureFile(t, filepath.Join(root, "tmp", "p", "chats", name), sessionJSON(messageOne))
+	}
+	r := RefreshHistory(context.Background(), "gemini", root, t.TempDir(), historyTestAccess(t), testNow)
+	if len(r.Rows) != 1 || r.Rows[0].Input == nil || *r.Rows[0].Input != 200 {
+		t.Fatal(r.Rows)
+	}
+}
+
+func TestQwenHistorySharedSnapshotRewrite(t *testing.T) {
+	root, cache, a := t.TempDir(), t.TempDir(), historyTestAccess(t)
+	dir := filepath.Join(root, "projects", "p", "chats")
+	first, second := filepath.Join(dir, "session-a.json"), filepath.Join(dir, "session-b.json")
+	fixtureFile(t, first, sessionJSON(messageOne))
+	fixtureFile(t, second, sessionJSON(messageOne))
+	r := RefreshHistory(context.Background(), "qwen", root, cache, a, testNow)
+	if len(r.Rows) != 1 || r.Rows[0].Input == nil || *r.Rows[0].Input != 100 {
+		t.Fatal(r.Rows)
+	}
+	// Rewrite the snapshot listed on the stored row, leaving the other untouched.
+	for _, entry := range historyReadState(cache, "qwen", a).Entries {
+		path := first
+		if entry.File == historyHash(a.Key, "history/path/"+a.ProfileRef+"/qwen", filepath.Join("projects", "p", "chats", "session-b.json")) {
+			path = second
+		}
+		fixtureFile(t, path, sessionJSON(""))
+	}
+	r = RefreshHistory(context.Background(), "qwen", root, cache, a, testNow.Add(time.Hour))
+	if len(r.Rows) != 1 || r.Rows[0].Input == nil || *r.Rows[0].Input != 100 {
+		t.Fatal(r.Rows)
+	}
+}

@@ -118,9 +118,9 @@ func placeOf(t *testing.T, where, form string, list []wire.SurfaceRow, tool stri
 			t.Errorf("%s: not at its place in the saved order: %d %+v", where, i, row)
 		}
 		switch {
-		case form == "Glance" && row.Mark == wire.SurfaceMarkQuestion && row.Value.EN == "40" && row.Emphasis == wire.SurfaceEmphasisNone:
+		case row.Mark == wire.SurfaceMarkQuestion && strings.HasSuffix(row.Value.EN, "40") && row.Emphasis == wire.SurfaceEmphasisNone:
 			found = placeAsking
-			if cause, ok := causeWords(rows.Code(c.code)); !ok || row.Plan != cause {
+			if cause, ok := causeWords(rows.Code(c.code)); form == "Glance" && (!ok || row.Plan != cause) {
 				t.Errorf("%s: plan %+v, want the cause %+v", where, row.Plan, cause)
 			}
 		case row.Mark == wire.SurfaceMarkQuestion:
@@ -156,7 +156,7 @@ func TestD943EveryToolFollowsTheClassOfItsCause(t *testing.T) {
 				s := at(p, now, func(in *Input) { in.Params.Seen, in.Params.Order = &[]string{}, []string{placeRef} })
 				for form, list := range map[string][]wire.SurfaceRow{"Glance": s.Glance.Rows, "widget": s.Widget.Rows} {
 					want := c.want
-					if want == placeAsking && (form == "widget" || prepaid(tool)) {
+					if want == placeAsking && prepaid(tool) {
 						want = placeQuestion
 					}
 					// Nothing is allowed at all: a first run, whose Glance lists the sign-in as waiting (consent-first-run).

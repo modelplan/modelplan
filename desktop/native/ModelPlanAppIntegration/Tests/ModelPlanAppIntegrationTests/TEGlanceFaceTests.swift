@@ -30,7 +30,25 @@ import XCTest
     /// The Glance of the scene that shows a row of desktop/tests/shared/states/glance.json. Go holds each row's scene to
     /// what the row needs (cli/internal/surfaces); the pictures of the capture run are taken from the same list.
     private static func shows(_ row: String) throws -> (WireSurface, Date) {
-        struct Reference: Decodable { let id: String; let scene: String }
+        struct Reference: Decodable {
+            let id: String
+            let scene: String
+
+            enum CodingKeys: String, CodingKey { case id, scene }
+
+            init(from decoder: Decoder) throws {
+                let fields = try decoder.container(keyedBy: CodingKeys.self)
+                let row = try fields.decode(String.self, forKey: .id)
+                id = row
+                // The capture takes one picture per row. Go checks every listed scene.
+                if let name = try? fields.decode(String.self, forKey: .scene) {
+                    scene = name
+                } else {
+                    let names = try fields.decode([String].self, forKey: .scene)
+                    scene = try XCTUnwrap(names.first, row)
+                }
+            }
+        }
         let all = try JSONDecoder().decode([Reference].self, from: read("desktop/tests/shared/glance-scenes.json"))
         return try glance(XCTUnwrap(all.first { $0.id == row }, row).scene)
     }
@@ -318,33 +336,35 @@ import XCTest
         }
     }
 
+    /// The first row could only not be read, which asks for nothing (D943); the second row's sign-in expired, and it
+    /// asks with "?" (`failed-reading-user-must-act`).
     func testUnreadableKeepsTheOldNumbersGrey() throws {
         let (surface, now) = try Self.glance("unreadable")
         let drawn = try Self.picture(surface, now: now, chinese: false, file: "unreadable")
         for row in surface.rows {
-            XCTAssertTrue(texts(drawn).contains(row.plan.en), "the cause or last read time")
+            XCTAssertTrue(texts(drawn).contains(row.plan.en), "when it was last read, or why it cannot be")
             for cell in [row.short, row.long].compactMap({ $0 }) {
                 let numbers = drawn.lines.filter { $0.text == cell.value.en }
                 XCTAssertFalse(numbers.isEmpty)
                 XCTAssertTrue(numbers.allSatisfy { !$0.white }, cell.value.en)
             }
         }
+        XCTAssertEqual(surface.rows.map { $0.mark == .question }, [false, true])
         XCTAssertEqual(texts(drawn).filter { $0 == "?" }.count, 1)
         XCTAssertEqual(surface.rows.filter { $0.mark == .question }.map { $0.plan.en }, ["Sign-in expired"])
-        XCTAssertEqual(surface.rows.filter { $0.mark == .none }.map { $0.plan.en }, ["failed yesterday 23:30"])
+        XCTAssertEqual(surface.rows.filter { $0.mark == .none }.map { $0.plan.en }, ["Can't read · last yesterday 23:30"])
         let lane = channels(drawn, 110, 292.5)
         XCTAssertTrue(zip(lane, [106, 106, 102]).allSatisfy { abs($0 - $1) <= 2 }, "a kept lane is grey, not \(lane)")
     }
 
-    /// With two rows and with eight.
+    /// With two rows and with eight. The engine asks on the second of the two; no row of the eight asks, so one is made to.
     func testARowTheUserMustActOnKeepsItsGreyNumbersBehindAQuestionMark() throws {
-        for (name, firstBaseline) in [("unreadable", CGFloat(82.25)), ("eight", CGFloat(52.5))] {
+        for (name, index, baseline) in [("unreadable", 1, CGFloat(130.25)), ("eight", 0, CGFloat(52.5))] {
             let (scene, now) = try Self.glance(name)
             let surface = name == "eight" ? try Self.denseMustAct(scene) : scene
-            let index = try XCTUnwrap(surface.rows.firstIndex { $0.mark == .question })
             let row = surface.rows[index]
+            XCTAssertEqual(row.mark, .question, name)
             let top = 40 + CGFloat(index) * 48
-            let baseline = firstBaseline + CGFloat(index) * 48
             let lane = try XCTUnwrap(surface.lanes?.firstIndex { $0.memberId == row.memberId })
             let laneY = 292.5 + CGFloat(lane) * 16
             for chinese in [true, false] {
@@ -367,7 +387,7 @@ import XCTest
                 for (cell, x) in [(row.short, CGFloat(150)), (row.long, CGFloat(246))] {
                     let value = try XCTUnwrap(cell).value
                     let number = try XCTUnwrap(drawn.lines.first {
-                        $0.text == (chinese ? value.zh : value.en) && $0.frame.minX == x && $0.frame.minY >= top && $0.frame.minY < top + 20
+                        $0.text == (chinese ? value.zh : value.en) && $0.frame.minX == x && $0.frame.minY > top && $0.frame.minY < top + 20
                     }, place)
                     XCTAssertFalse(number.white, place)
                 }
@@ -884,7 +904,7 @@ import XCTest
         for chinese in [true, false] {
             let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "run-out-long-name")
             let name = try XCTUnwrap(drawn.lines.first { isName($0, of: subject, chinese) })
-            let rest = try XCTUnwrap(drawn.lines.first { $0.text == (chinese ? "每周额度约 四 15:30 用完" : "weekly runs out ~Thu 15:30") })
+            let rest = try XCTUnwrap(drawn.lines.first { $0.text == (chinese ? "每周额度约 周四 15:30 用完" : "weekly runs out ~Thu 15:30") })
             XCTAssertTrue(name.cut)
             XCTAssertFalse(rest.cut)
             XCTAssertGreaterThan(name.frame.width, 50)

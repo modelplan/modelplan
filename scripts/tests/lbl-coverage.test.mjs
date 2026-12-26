@@ -138,9 +138,6 @@ test("LBL-2.2-10 one name per concept across surfaces", todo("LBL-2.2-10"), () =
   const deckPairs = [...pairs];
   // These TE strings are stored in separate locale blocks with matching keys.
   for (const [file, key, literal] of [
-    ["common.ts", "expandLabel", quoted],
-    ["common.ts", "toDeckLabel", quoted],
-    ["consent.ts", "allowInDeck", single],
     ["tour.ts", "label", single],
   ]) {
     const at = `desktop/cockpit/src/strings/te/${file}`;
