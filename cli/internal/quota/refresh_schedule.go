@@ -56,7 +56,7 @@ func PlanScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 func signedInAgain(p Paths, tool string) bool {
 	if tool == zaiVendor {
 		_, moved := zcodeGenerationRetryAt(p)
-		return moved
+		return moved || zcodeRepeatedSignIn(p)
 	}
 	if tool == toolid.Codex {
 		return codexSignedInAgain(p.Cache, CodexHome())

@@ -477,7 +477,8 @@ func TestNeverReadZCodePausesUntilGenerationChanges(t *testing.T) {
 		change    func(*refusedKeyRig)
 	}{
 		{"sign-in", zcodeAccountCanary, func(r *refusedKeyRig) {
-			r.login(refusedKeyScanLogin)
+			dir := r.login(refusedKeyScanLogin)
+			b11Touch(r.t, r.now.Add(-time.Minute), filepath.Join(dir, "credentials.json"))
 			grantZCodeKeychain(r.t, "allow")
 		}, func(r *refusedKeyRig) {
 			switchZCodeAccount(r.t, ZCodeLoginDir(r.home), "account-key-after")
@@ -544,6 +545,50 @@ func TestNeverReadZCodePausesUntilGenerationChanges(t *testing.T) {
 				t.Fatalf("switched off: %d requests, due %v", len(r.sent), NativeDue(p, later.Add(time.Hour)))
 			}
 		})
+	}
+}
+
+// A new credential for the same account leaves the sign-in generation unchanged.
+func TestNeverReadZCodeResumesAfterSigningInAgain(t *testing.T) {
+	r := newRefusedKeyRig(t)
+	dir := r.login(refusedKeyScanLogin)
+	grantZCodeKeychain(t, "allow")
+	credentials := filepath.Join(dir, "credentials.json")
+	b11Touch(t, r.now.Add(-time.Minute), credentials)
+	r.status[zcodeAccountCanary] = 503
+	for i := range FirstReadLimit {
+		if got := r.read(); got != zcodeAccountCanary {
+			t.Fatalf("read %d sent %q", i, got)
+		}
+	}
+	p := r.paths()
+	scope := SelectedZaiAccountScope(p)
+	plan, err := PlanScopeRefresh(p, scope, r.now)
+	if err != nil || !plan.Paused || NativeDue(p, plan.At) {
+		t.Fatalf("want paused after five failures: %+v, %v", plan, err)
+	}
+
+	replaceZCodeAccountKey(t, dir, "account-key-after")
+	b11Touch(t, r.now.Add(time.Second), credentials)
+	p = r.paths()
+	state := loadZaiConfigState(r.cache)
+	if zcodeGenerationMoved(p, state) || !zcodeSignedInSince(p, state.AttemptAt) {
+		t.Fatal("fixture must signal a repeated sign-in without changing generation")
+	}
+	at := r.now.Add(readerFloor)
+	plan, err = PlanScopeRefresh(p, scope, r.now.Add(time.Second))
+	if err != nil || plan.Paused || !plan.At.Equal(at) || NativeDue(p, at.Add(-time.Second)) || !NativeDue(p, at) {
+		t.Fatalf("want retry at %v: plan %+v, %v, due %v", at, plan, err, NativeDue(p, at))
+	}
+	r.sent = nil
+	if err := ExecuteScopeRefresh(context.Background(), p, scope, at.Add(-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.sent) != 0 {
+		t.Fatal("dispatched before the retry floor")
+	}
+	if got := r.read(); got != "account-key-after" || len(r.sent) != 1 || !loadFirstRead(r.cache, "zai").Read {
+		t.Fatalf("repeated sign-in sent %q in %d requests", got, len(r.sent))
 	}
 }
 

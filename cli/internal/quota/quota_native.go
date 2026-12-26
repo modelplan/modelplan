@@ -281,9 +281,14 @@ func antigravityRetryFor(p Paths, provider string) bool {
 	return provider == "antigravity" && antigravityRetryDue(p)
 }
 
-// newZCodeRoute: a moved ZCode route generation is a new sign-in.
+// A repeated sign-in ends the pause but keeps the ordinary reader floor and any
+// server hold. Both callers still check the deadlines from zaiRefreshDeadlines.
 func newZCodeRoute(p Paths, provider string, now time.Time) bool {
-	return provider == "zai" && zcodeGenerationRetryDue(p, now)
+	return provider == "zai" && (zcodeGenerationRetryDue(p, now) || zcodeRepeatedSignIn(p))
+}
+
+func zcodeRepeatedSignIn(p Paths) bool {
+	return zcodeLoginRoute(p, zaiVendor) && FirstReadPaused(p, zaiVendor) && zcodeSignedInAgain(p, loadZaiConfigState(p.Cache))
 }
 
 // zaiTakeoverDue: the source that takes over from a refused GLM key was not read yet (#2986). It is another
@@ -316,7 +321,7 @@ func NativeDue(p Paths, now time.Time) bool {
 	on := active(p, BackendNative)
 	legacy := on[:0]
 	for _, x := range on {
-		// A moved ZCode route generation is due at once, as the dispatcher admits it (macrevb-1413-1).
+		// Use the same ZCode retry rule as the dispatcher (macrevb-1413-1).
 		if !legacyNativeReader(p, x.Provider) {
 			continue
 		}
@@ -636,7 +641,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			return err
 		}
 		due := err == nil && !now.Before(deadlines.next(IsManualRefresh(ctx))) && (retry || n.budgetDue(p.Cache, now))
-		// #3001: a tool never read pauses after five failed reads; a moved ZCode route is a new sign-in.
+		// #3001: a tool never read pauses after five failed reads until a new sign-in or a user request.
 		keepPastReading(p.Cache, x.Provider)
 		if !retry && !diagnostic && !askedByUser(ctx) && !newZCodeRoute(p, x.Provider, now) && !zaiTakeoverDue(p, x.Provider) && FirstReadPaused(p, x.Provider) {
 			due = false
