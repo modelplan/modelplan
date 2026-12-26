@@ -223,6 +223,8 @@ func readerJourneyCases(t *testing.T) []journeyCase {
 			Journey           struct {
 				Cases  []journeyCase
 				Reason string
+				// GoCases run here only: the native journey leaves them out, and Reason names the issue that adds them back.
+				GoCases []journeyCase
 			}
 		}
 		SupplementaryJourneys []journeyCase
@@ -244,7 +246,10 @@ func readerJourneyCases(t *testing.T) []journeyCase {
 		if hasCases == hasReason {
 			t.Fatalf("%s must declare journey cases or a missing-coverage reason", route.ID)
 		}
-		for _, fixture := range route.Journey.Cases {
+		if len(route.Journey.GoCases) > 0 && !strings.Contains(route.Journey.Reason, "#") {
+			t.Fatalf("%s: a case left out of the native journey names the issue that adds it back", route.ID)
+		}
+		for _, fixture := range slices.Concat(route.Journey.Cases, route.Journey.GoCases) {
 			fixture.Reader, fixture.Scope = route.Reader, route.Scope
 			cases = append(cases, fixture)
 		}

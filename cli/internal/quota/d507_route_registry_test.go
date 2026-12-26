@@ -126,6 +126,8 @@ type registryRoute struct {
 	Journey struct {
 		Cases  []registryJourneyCase
 		Reason string
+		// Cases that only the Go journey runs; Reason names the issue that adds them to the native one.
+		GoCases []registryJourneyCase
 	} `json:"journey"`
 	// #3147: whether a release candidate needs this route's journey case, or why it does not.
 	Candidate *struct {

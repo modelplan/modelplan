@@ -1547,7 +1547,8 @@
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
       },
       "journey": {
-        "cases": [
+        "reason": "Left out of the native journey until #3707: its first run also allows the API key, the unset key variable is recorded as the route, and the saved sign-in is not read. The Go journey, which allows this permission alone, runs goCases.",
+        "goCases": [
           { "fixture": "kimi-saved-login", "remainingPercent": 63,
             "omitted": { "keychain": "This route makes no Keychain request." },
             "steps": [
@@ -1600,7 +1601,8 @@
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
       },
       "journey": {
-        "cases": [
+        "reason": "Left out of the native journey until #3707: the engine does not read a Kimi key on its own, so the native step's read does not happen. The Go journey, which asks for that read, runs goCases.",
+        "goCases": [
           { "fixture": "kimi-api-key", "remainingPercent": 63,
             "omitted": { "keychain": "This route makes no Keychain request." },
             "steps": [
