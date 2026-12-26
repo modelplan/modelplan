@@ -234,6 +234,16 @@ final class D166ResetCreditTests: XCTestCase {
         let ahead = EngineResetEvent(id: "ahead", rowID: "codex", provider: "openai", status: "announced", publishedAt: confirmed.addingTimeInterval(-3600),
             expiresAt: confirmed.addingTimeInterval(86400), planIDs: nil, confirms: nil, arrivals: [ref: .notArrived])
         XCTAssertEqual(EngineDockContentProvider.cardEvent([direct, ahead], account: account, at: later)?.id, "ahead", "a second reset stays ahead")
+        // News keeps the card, unless a reset published after it has arrived on this account.
+        let banked = EngineResetEvent(id: "banked", rowID: "codex", provider: "openai", status: "confirmed", publishedAt: confirmed.addingTimeInterval(-3600),
+            expiresAt: confirmed.addingTimeInterval(86400), planIDs: nil, confirms: "banked", kind: "reset_credit")
+        XCTAssertEqual(EngineDockContentProvider.cardEvent([banked, direct], account: account, news: banked, at: later)?.id, "direct")
+        XCTAssertEqual(EngineDockContentProvider.cardEvent([banked, direct, ahead], account: account, news: banked, at: later)?.id, "ahead",
+                       "a reset still ahead takes the card from the arrival, the older news does not")
+        let newer = EngineResetEvent(id: "newer", rowID: "codex", provider: "openai", status: "confirmed", publishedAt: confirmed,
+            expiresAt: confirmed.addingTimeInterval(86400), planIDs: nil, confirms: "newer", kind: "reset_credit")
+        XCTAssertEqual(EngineDockContentProvider.cardEvent([direct, newer], account: account, news: newer, at: later)?.id, "newer",
+                       "news published after the arrival")
         // An older announcement takes the card only while its window is open, a direct reset and an extra one alike.
         for kind in ["direct_reset", "reset_credit"] {
             func older(through: Date) -> EngineResetEvent {

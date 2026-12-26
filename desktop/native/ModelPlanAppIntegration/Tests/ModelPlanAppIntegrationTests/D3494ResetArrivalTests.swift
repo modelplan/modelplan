@@ -235,6 +235,18 @@ import ModelPlanSettings
         }
     }
 
+    func testOlderNewsKeepsItsDotAndLeavesTheCardToANewerArrival() async throws {
+        var banked = event(first, "confirmed", published: -7_200)
+        banked["kind"] = "reset_credit"
+        let direct = event(second, "announced", published: -3_600, through: 3_600, arrivals: [arrived(a, at: -600)])
+        let app = try await launch(rows([banked, direct]))
+        _ = try await notifications(2)
+        XCTAssertEqual(try card(app, a, second).value, "Reset on this account since " + clockText(-600))
+        XCTAssertEqual(try card(app, a, second).pill, "Announced")
+        XCTAssertEqual(dot(app, a)?.id, first, "the banked reset is still news")
+        XCTAssertEqual(dot(app, a)?.kind, .resetCredit)
+    }
+
     func testARestartOfTheAppKeepsOneNotificationPerReset() async throws {
         let before = try await launch(rows([event(first, "announced", published: -3_600, through: 3_600,
                                                   arrivals: [answer(a, "not_arrived")])]))

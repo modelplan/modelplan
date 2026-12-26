@@ -266,12 +266,14 @@ public enum EngineDeadlineFacts {
     /// record is settled: an announcement stays (awaiting confirmation once its window has passed) until the pending cap,
     /// a confirmation until it expires. An event that has arrived on this account (#3494) gives way to an announcement
     /// that is still ahead, not to one whose window has ended. A second Mac that never saw the dot (or whose clock ran out) still shows it.
-    static func cardEvent(_ events: [EngineResetEvent], account: RowsAccount, at now: Date) -> EngineResetEvent? {
+    static func cardEvent(_ events: [EngineResetEvent], account: RowsAccount, news: EngineResetEvent? = nil, at now: Date) -> EngineResetEvent? {
         let confirmedIDs = Set(events.filter { $0.status == "confirmed" }.compactMap(\.confirms))
         let shown = events.filter { event in
             guard event.status != "announced" || !confirmedIDs.contains(event.id) else { return false }
             return !event.pendingRetired(at: now)
         }
+        // The event with the dot also takes the card, unless a reset published after it has arrived here (#3494).
+        if let news, !shown.contains(where: { $0.publishedAt > news.publishedAt && $0.arrivedAt(for: account) != nil }) { return news }
         let newest = shown.max { $0.publishedAt < $1.publishedAt }
         guard newest?.arrivedAt(for: account) != nil else { return newest }
         return shown.filter { event in
@@ -427,8 +429,8 @@ public enum EngineDeadlineFacts {
             }
             passSignals.append(signal)
             // The card keeps the message after the dot is out (neutral state word, no dot glyph).
-            if let event = preferred ?? Self.cardEvent(memberEvents, account: member.account, at: context.now) {
-                let isNews = preferred != nil
+            if let event = Self.cardEvent(memberEvents, account: member.account, news: preferred, at: context.now) {
+                let isNews = event.id == preferred?.id && event.status == preferred?.status
                 cardShownEvent = event
                 let wording = EngineResetEventWording(english: english)
                 let arrivedAt = event.arrivedAt(for: member.account)
@@ -572,7 +574,7 @@ public enum EngineDeadlineFacts {
             // D544: an API account's plan line says how it is paid ("API · 按量付费"), never a subscription plan.
             let planName: String = account.kind == .api ? APIBalanceRing.planLine(english: english) : account.plan.name.map { text($0) } ?? ""
             // The kept card item carries the same sources as the news item did (original, official, AIHot).
-            let linkList = (preferred ?? cardShownEvent).map(resetEventLinks) ?? []
+            let linkList = cardShownEvent.map(resetEventLinks) ?? []
             var presentation = DockContentRow(input: input, reason: reasonText, nextStep: nextStepText,
                 originalObservedAt: date(account.observedAt), plan: planName,
                 sourceName: Self.sourceName(account, tool: row.id, english: english), resetTimes: resets, windowDescriptions: descriptions,
