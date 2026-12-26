@@ -45,12 +45,9 @@ type Armed struct {
 	Plan    string    `json:"plan,omitempty"`
 	Window  string    `json:"window"`
 	ResetAt time.Time `json:"resetAt"`
-	// WindowResetAt: for an announced reset, the window's own reset when we advised. Only a
-	// reading taken after the announced time with a later window reset shows it reached us.
+	// Legacy fields retained for advice files shared with older versions.
 	WindowResetAt *time.Time `json:"windowResetAt,omitempty"`
-	// Remaining: for an announced reset, the window's remaining percent when we advised. More
-	// left later also shows the reset reached us (a fixed window only fills up between resets).
-	Remaining *float64 `json:"remaining,omitempty"`
+	Remaining     *float64   `json:"remaining,omitempty"`
 	// From: the configuration in use when this window was first advised on in this cycle; after
 	// the reset the user is pointed back to it. Nil in state written before 0.5.18 (then ★).
 	From *Config `json:"from,omitempty"`
@@ -361,18 +358,27 @@ func (s *State) arm(es []Event) {
 // it was advised on (and Codex Fast off if it was turned on since), or say the allowance is back
 // after an exhausted window. Nothing when the user is on that configuration already: a hint they
 // did not follow left nothing to undo.
-func (s *State) switchBack(r quota.Report, d *digest.Digest, now time.Time) []Event {
-	// An announced reset can land before its stated time: then it reset at the reading that shows it.
+func (s *State) switchBack(r quota.Report, d *digest.Digest, now time.Time, answers arrivals) []Event {
+	// An announced switch-back requires the same account evidence as the spend hint.
+	landed := map[int]bool{}
 	for i := range s.Armed {
 		a := &s.Armed[i]
-		if a.Type != AnnouncedSurplus || !now.Before(a.ResetAt) {
+		if a.Type != AnnouncedSurplus {
 			continue
 		}
-		if acct := accountFor(r, a); acct != nil && reached(acct, a) {
-			if w := windowNow(acct, a.Window); w.ObservedAt.Before(a.ResetAt) {
-				a.ResetAt = w.ObservedAt
-				s.changed = true
-			}
+		acct := accountFor(r, a)
+		if acct == nil {
+			continue
+		}
+		id := a.Key[strings.LastIndex(a.Key, "|")+1:]
+		at := answers[acct][id].ArrivedAt
+		if at == nil {
+			continue
+		}
+		landed[i] = true
+		if !a.ResetAt.Equal(*at) {
+			a.ResetAt = *at
+			s.changed = true
 		}
 	}
 	// One hint per window: a window advised more than once (surplus, then tight) or over
@@ -380,7 +386,7 @@ func (s *State) switchBack(r quota.Report, d *digest.Digest, now time.Time) []Ev
 	latest := map[string]int{}
 	var order []string
 	for i, a := range s.Armed {
-		if now.Before(a.ResetAt) || now.Sub(a.ResetAt) > a.lasts() {
+		if (a.Type == AnnouncedSurplus && !landed[i]) || now.Before(a.ResetAt) || now.Sub(a.ResetAt) > a.lasts() {
 			continue
 		}
 		k := strings.Join([]string{a.Source, a.Plan, a.Window}, "|")
@@ -402,9 +408,6 @@ func (s *State) switchBack(r quota.Report, d *digest.Digest, now time.Time) []Ev
 		}
 		// A newer reading that still shows this window used up has not really reset.
 		if still := windowNow(acct, a.Window); still != nil && still.Pace == "exhausted" {
-			continue
-		}
-		if a.Type == AnnouncedSurplus && !restarted(acct, a) {
 			continue
 		}
 		cfg := current(acct, d)
@@ -471,41 +474,13 @@ func (e Event) InStatusLine(now time.Time) bool {
 	return e.Type != SwitchBack || e.noted == nil || now.Sub(*e.noted) <= switchBackShown
 }
 
-// restarted: a reading taken at or after the announced time (or the time the reset was seen to
-// land) shows the announced reset reached this account.
-func restarted(acct *quota.Account, a *Armed) bool {
-	w := windowNow(acct, a.Window)
-	return reached(acct, a) && !w.ObservedAt.Before(a.ResetAt)
-}
-
-// reached: the window shows a later reset than when we advised (by more than reading jitter), or
-// announcedRise points more left: the announced reset reached this account.
-func reached(acct *quota.Account, a *Armed) bool {
-	w := windowNow(acct, a.Window)
-	if w == nil || w.ResetsAt == nil || a.WindowResetAt == nil {
-		return false
-	}
-	return w.ResetsAt.After(a.WindowResetAt.Add(time.Hour)) ||
-		a.Remaining != nil && w.RemainingPercent != nil && *w.RemainingPercent >= *a.Remaining+announcedRise
-}
-
-// reachedKey: whether the announced reset advised on under this key already reached the account.
-func (s *State) reachedKey(acct *quota.Account, key string) bool {
-	if s == nil {
-		return false
-	}
-	for i := range s.Armed {
-		if s.Armed[i].Key == key {
-			return reached(acct, &s.Armed[i])
-		}
-	}
-	return false
-}
-
 func accountFor(r quota.Report, a *Armed) *quota.Account {
 	var acct *quota.Account
 	for i := range r.Accounts {
 		if r.Accounts[i].Source == a.Source && r.Accounts[i].Plan == a.Plan {
+			if acct != nil && a.Type == AnnouncedSurplus {
+				return nil // an old plan-wide key cannot distinguish two subscriptions
+			}
 			acct = &r.Accounts[i]
 		}
 	}

@@ -342,7 +342,7 @@ failure is told in the train's summary and check, and the sweep below opens or u
 A hosted `train-native` counts as passed only when its proof step (`hostedFallback.proof` in `policy.json`) succeeded, that is,
 every class of the hosted share ran and passed (#3053). Then `train-ok` is `success` and `green` moves, and the check lists what
 is owed. The owed evidence belongs to a release candidate, not to a train: `train.mjs verify` refuses a public release without
-it, and with `--allow-owed` lets a private owner build pass and names what was not run.
+it, and with `--allow-owed` lets a private owner build or a CLI release pass and names what was not run: the owed classes are about the Mac app.
 
 Without that proof (no such step, a skipped or unreadable one) and with everything else passed, a separate `train-deferred`
 check is `success` and lists the missing evidence, `train-ok` is `neutral`, and `green` does not move. A failure stays a
@@ -1148,7 +1148,7 @@ Wait for `node scripts/train/train.mjs verify --sha <full SHA>` to succeed befor
 starting a build or release. A test build also requires
 `node scripts/train/train.mjs build-check --sha <full SHA> --walkthrough-run <id>`.
 The Mac release candidate job independently verifies the exact full train and green. A public release also needs the owed owner
-evidence; the private owner test build passes `--allow-owed` and names what was not run (#3053).
+evidence; the private owner test build and the CLI release pass `--allow-owed` and name what was not run (#3053, #3440).
 A train dispatched with `owner_gui=true` produces that evidence (see "GUI legs without a GUI Mac"); the refusal of `verify` prints the command (#3250).
 Every `train.mjs verify` step passes `INVENTORY_SWITCH`, so it accepts exactly the trains that the publisher accepts (#2751).
 A red train receives immediate investigation through the existing red procedure.

@@ -308,8 +308,12 @@ func buildCandidate(in Input, c *candidate) Row {
 	}
 	outcome := classify(f)
 	applyOutcome(&row, in, c, outcome)
-	if outcome.Code == CodeNeverRead && f.Latest == AttemptResultFailed {
-		row.Reason = neverReadReason(c.id, f.Failure) // #3001: paused, and the line still says what failed
+	if f.Latest == AttemptResultFailed {
+		exit := kiroExitFor(c.id, c.sources, outcome.Code, f.Failure)
+		row.Reason = attemptReason(c.id, outcome, f.Failure, exit)
+		if exit != nil {
+			row.NextStep.Text = exit.nextStep()
+		}
 	}
 	if offeredLater(c, f) {
 		// D238: a tool installed after the first run and not yet decided is offered in the menu
