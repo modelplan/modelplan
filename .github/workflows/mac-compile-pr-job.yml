@@ -247,7 +247,9 @@ jobs:
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)' > "$CHANGED_FILES"
           # A pull request that brings scenes is captured with its own: this job runs its tests anyway and holds no secret.
           SCENES="$TRUSTED"
-          if grep -Eq '^desktop/native/tools/ci/design-capture-(registry\.json$|pilot/)|/DesignCapture[^/]*\.swift$' "$CHANGED_FILES"; then
+          list=desktop/native/tools/ci/design-capture-registry.json
+          { echo "$list"; jq -r '.scenarios[] | .harnessFiles[], (.verifier // empty)' "$TRUSTED/$list"; } > "$RUNNER_TEMP/scene-files.txt"
+          if grep -qxFf "$RUNNER_TEMP/scene-files.txt" "$CHANGED_FILES"; then
             SCENES="$RUNNER_TEMP/own-scenes"
             mkdir -p "$SCENES"
             git archive HEAD -- desktop/native/tools/ci desktop/native/ModelPlanAppIntegration/Tests | tar -x -C "$SCENES"
@@ -255,7 +257,7 @@ jobs:
             echo "::notice::The scenes and their harness are this pull request's own"
           fi
           echo "SCENES=$SCENES" >> "$GITHUB_ENV"
-          node "$TRUSTED/scripts/design-captures-plan.mjs" "$SCENES/desktop/native/tools/ci/design-capture-registry.json"
+          node "$TRUSTED/scripts/design-captures-plan.mjs" "$SCENES/$list"
       - name: Capture the declared scenarios
         id: capture
         if: ${{ !cancelled() && steps.captures.outcome == 'success' }}

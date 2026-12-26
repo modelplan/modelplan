@@ -103,8 +103,8 @@ verifier's last line, or the missing output. Scenarios after the failed one do n
 before it are uploaded as `design-captures-partial-pr-<pr>-<sha>`, which is not a complete capture. A job that never got a hosted
 runner has no such line; GitHub's own annotation says so, and a re-run is enough.
 
-A compile error in a harness file means `main`'s harness and the PR's code disagree: fix the harness on `main`, or
-merge `main` into the PR.
+A compile error in a harness file means the harness and the PR's code disagree: merge `main` into the PR, or fix the
+harness in the PR, which is then captured with its own.
 
 `lamps not settled after 10.0 s` comes from a `2487-*`, `2525-*` or `2400-*` Deck scenario. Before each image the harness compares the
 lamps of the page, of the native frame and of the hull on screen, and it saves no image while they differ. The message
@@ -132,8 +132,9 @@ compositing, font and Retina judgments still need V1 (#2460).
 
 ## Adding a scenario
 
-Add an entry to the registry in the pull request that needs the picture, and declare its id there: `filter` (`Class/testName`), `harnessFiles` (`.swift` files under the
-integration tests or `desktop/native/tools/ci/`, copied into the subject's test target), `swiftFlags`
+Add an entry to the registry in the pull request that needs the picture, and declare its id there: `filter`
+(`Class/testName`), `harnessFiles` (`.swift` files under the integration tests or
+`desktop/native/tools/ci/`, copied into the subject's test target), `swiftFlags`
 (`-DNAME`), `npmBuild`, `outputs` (files that must be non-empty) and `verifier` (`null` or a `.py` under
 `desktop/native/tools/ci/`). `node --test scripts/tests/design-captures-plan.test.mjs` checks the shape.
 Add the id to the `surfaces` entry of each directory it shows, once any PR into `main` can run it.

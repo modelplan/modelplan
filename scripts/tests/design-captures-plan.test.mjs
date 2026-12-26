@@ -382,7 +382,13 @@ test("the images of scenarios that passed survive a later failure, and nothing o
   assert.equal(upload.with.path, "${{ runner.temp }}/design-captures-passed/");
 });
 
-test("the job's declaration step fails before any capture on a missing declaration", { skip: !HAVE_YAML }, (t) => {
+test("a registry entry cannot name another scenario's id", () => {
+  const own = structuredClone(registry);
+  own.scenarios[own.default].id = "../elsewhere";
+  assert.equal(plan("", own).scenarios[0].id, own.default);
+});
+
+test("the job's declaration step fails before any capture on a missing declaration", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
   const step = jobSteps().find((item) => item.id === "captures");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "design-captures-plan-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -405,10 +411,12 @@ test("the job's declaration step fails before any capture on a missing declarati
   }
 });
 
-test("a pull request that changes scenes is captured with its own registry and harness, any other with main's", { skip: !HAVE_YAML }, (t) => {
+test("a pull request that changes scenes is captured with its own registry and harness, any other with main's", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
   const step = jobSteps().find((item) => item.id === "captures");
   const registryFile = "desktop/native/tools/ci/design-capture-registry.json", pilot = "desktop/native/tools/ci/design-capture-pilot/DesignCapture9999.swift";
-  for (const [changed, own] of [[registryFile, true], [pilot, true], [SETTINGS, false]]) {
+  const tests = "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/";
+  for (const [changed, own] of [[registryFile, true], [`${tests}HostedDesignCapture.swift`, true], [`${tests}G1SettingsJourneys.swift`, true],
+    ["desktop/native/tools/ci/design-capture-pilot/verify2487.py", true], [`${tests}OtherTests.swift`, false], [SETTINGS, false]]) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "design-captures-own-"));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     const head = path.join(dir, "head");
@@ -428,6 +436,7 @@ test("a pull request that changes scenes is captured with its own registry and h
     assert.equal(r.status, own ? 0 : 1, r.stdout + r.stderr);
     const from = path.join(dir, own ? "own-scenes" : "trusted");
     assert.match(fs.readFileSync(env.GITHUB_ENV, "utf8"), new RegExp(`^SCENES=${from}$`, "m"));
+    assert.equal(/^MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA=head-sha$/m.test(fs.readFileSync(env.GITHUB_ENV, "utf8")), own);
     if (own) assert.equal(fs.readFileSync(path.join(from, pilot), "utf8"), "head");
     else assert.match(r.stdout, /Unknown design-capture scenario "9999-own"/);
   }
