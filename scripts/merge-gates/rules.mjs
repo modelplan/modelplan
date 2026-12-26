@@ -474,6 +474,36 @@ const REQUIRED_CHECK_PATHS = new Set([
 export function auditGatePath(path) {
   return !TEST_RE.test(path) && (GATE_PATH.test(path) || AUDIT_ONLY_GATE_PATHS.some((pattern) => pattern.test(path)) || REQUIRED_CHECK_PATHS.has(path));
 }
+// #3594 (#3571 landed over its own "VERDICT: block"): a process change (label process, or the line of the
+// description) that reaches a gate path lands only on a merge of its independent review at the exact head. No other pull
+// request is looked at. The program that marks drafts ready follows the same rule.
+const PROCESS_LINE = /^\W*process change:(?!\W*no\b)/im;
+const REVIEWED_ALWAYS = /^\.github\/(workflows|actions)\/|(^|\/)AGENTS\.md$|(^|\/)rocket-frozen\.json$/;   // also in a test directory
+const REVIEWED_SHIPS = /^desktop\/native\/tools\/(distribution\/|[^/]*(identity|sign|seal|bundle))|^scripts\/(lander\/|[^/]*(release|sign|notar))|^cli\/internal\/releaseguard\/|^cli\/(internal\/cliupdate\/|cmd\/modelplan\/update\.go$)|^install\.sh$|^scripts\/install|(^|\/)(fetch|install)-cli\.sh$|\/AppUpdate\.swift$|^desktop\/native\/ModelPlanCredentialAgent\/tools\//;
+const REVIEWED_EXEMPT = /(^|\/)(tests?|Tests|testdata|fixtures)\/|(^|\/)test_[^/]*$|_test\.go$|\.(test|spec)\.m?[jt]s$/;
+// A renamed or copied file counts by both of its paths (prPaths); a list that is incomplete or gives no old path needs the review.
+export function needsIndependentReview(pr, files, complete = true) {
+  if (!(pr.labels ?? []).some((l) => l?.name === "process") && !PROCESS_LINE.test(pr.body ?? "")) return false;
+  if (!complete || !files.length || files.length >= FILE_LIST_LIMIT || files.some((f) => (f.status === "renamed" || f.status === "copied") && !f.previous_filename)) return true;
+  return prPaths(files).some((p) => REVIEWED_ALWAYS.test(p) || !p.endsWith(".md") && (REVIEWED_SHIPS.test(p) && !REVIEWED_EXEMPT.test(p) || auditGatePath(p)));
+}
+// What the independent review of exactly this head says: "block", "merge" or null. A trusted comment whose first line starts
+// with "Independent review" and names the head; "VERDICT: merge" is a line of its own outside a code block. A block wins.
+export function independentVerdict(items, head) {
+  let said = null;
+  for (const x of items) {
+    if (x.kind !== "comment" || !isTrusted(x.user)) continue;
+    const [first, ...rest] = lines(x.body);
+    if (!first.startsWith("Independent review") || !first.includes(head)) continue;
+    let fenced = false;
+    for (const l of rest) {
+      if (/^ {0,3}(```|~~~)/.test(l)) fenced = !fenced;
+      else if (/^VERDICT: block\b/i.test(l)) return "block";
+      else if (!fenced && l.trimEnd() === "VERDICT: merge") said = "merge";
+    }
+  }
+  return said;
+}
 export const NORMAL = "normal";
 export const IMPORTANT = "important";
 // paths: prPaths(files); labels: REST label objects or names; override: tierOverride(items) (only review-routing.json
@@ -1522,6 +1552,8 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
     if (unproven) return res(mirror.state === PENDING ? PENDING : FAILURE, `data mirror not proven: ${mirror.why}`);
     dataSync = true;
   }
+  // #3594: read before the fallback filters below drop older items.
+  const independent = needsIndependentReview(pr, files, filesComplete) ? independentVerdict(items, head) ?? "missing" : null;
   const design = designTouch(files, conf, filesComplete);
   const designDecision = design.touching ? designVerdict(items, head) : "not-required";
   const paths = prPaths(files);
@@ -1598,6 +1630,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
 
   const blocked = [...lanes].filter(([, v]) => v === "block").map(([l]) => l);
   if (blocked.length) return res(FAILURE, say(`VERDICT block ${blocked.join(" ")}`), extra);
+  if (independent === "block") return res(FAILURE, say("independent review says block at this head"), extra);
   if (body.pending) return res(PENDING, say(body.pending), extra);
   if (designMode === "enforce" && design.touching && designDecision !== "pass") return res(FAILURE, `DESIGN ${designDecision}: exact-head designer pass required`, extra);
 
@@ -1623,6 +1656,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
     const choices = tier === 1 ? [...eligible.filter((l) => !SOL_LANES.includes(l)), ...SOL_LANES] : eligible;
     missing.push(`VERDICT ${choices.join(" or ")} merge`);
   }
+  if (independent === "missing") missing.push("an independent review merge at the exact head");
   // A PR opened with the workflow token starts no pull_request run, so data-sync.yml dispatches ci.yml and
   // repo-checks.yml on the branch; prRunScope accepts those same-repository runs on the PR's branch. Both are
   // required before an admitted PR can pass.

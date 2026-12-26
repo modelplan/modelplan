@@ -8760,3 +8760,37 @@ test("#3032: the gate script reads the mac pr build-and-test job and the reviewe
     });
   }
 });
+
+test("#3594: a process change that reaches a gate path lands only on a merge of its independent review at the exact head", () => {
+  const gated = [file("scripts/merge-gates/rules.mjs")], labelled = pr({ labels: [{ name: "process" }] });
+  const own = (word, sha = H) => comment(`Independent review of ${sha}\n\n> a finding\n\nVERDICT: ${word}${word === "block" ? ` at ${sha}` : ""}`);
+  const gate = (comments, { p = labelled, files = gated, filesComplete } = {}) => evalPr({ p, files, filesComplete, comments: [comment(v("merge", p.head.sha, "macrev2")), ...comments] });
+  const asks = /independent review/i;
+  assert.equal(gate([own("merge")]).state, R.SUCCESS, gate([own("merge")]).why);
+  // #3571: queued before the verdict, and ready by hand, are the same head without one. The group fails on it too.
+  const unreviewed = gate([]);
+  assert.equal(unreviewed.state, R.PENDING);
+  assert.match(unreviewed.why, asks);
+  assert.equal(R.evaluateGroup({ steps: [{ pr: 7, prResult: unreviewed, mergeProof: { ok: true } }], queueRuns: greenQueue }).state, R.FAILURE);
+  for (const comments of [[own("block")], [own("block"), own("merge")], [own("merge"), own("block")]]) assert.equal(gate(comments).state, R.FAILURE, gate(comments).why);
+  // A push after the merge verdict.
+  assert.equal(gate([own("merge")], { p: { ...labelled, head: { ...labelled.head, sha: OLDER } } }).state, R.PENDING);
+  for (const no of [comment(`Independent review of ${H}\n\n\`\`\`\nVERDICT: merge\n\`\`\``), comment(`Independent review of ${H}\n\n> VERDICT: merge`), comment(`A note\n\nVERDICT: merge`), { ...own("merge"), user: { login: "someone", id: 1 } }])
+    assert.equal(gate([no]).state, R.PENDING, no.body);
+  assert.equal(gate([], { p: pr({ body: "Process change: yes" }), files: [file("AGENTS.md")] }).state, R.PENDING);
+  // A renamed or copied file counts by both of its paths; an incomplete list needs the review.
+  const moved = (previous_filename, filename, status = "renamed") => [file(filename, { status, previous_filename })];
+  for (const status of ["renamed", "copied"]) {
+    const routine = gate([], { files: moved("docs/agents/lander.md", "docs/agents/landing.md", status) });
+    assert.doesNotMatch(routine.why, asks);
+    for (const [from, to] of [["scripts/merge-gates/rules.mjs", "docs/a.md"], ["docs/a.md", "scripts/merge-gates/new.mjs"], [undefined, "docs/a.md"]])
+      assert.match(gate([], { files: moved(from, to, status) }).why, asks, `${status} ${from} -> ${to}`);
+  }
+  assert.match(gate([], { files: [file("docs/a.md")], filesComplete: false }).why, asks);
+  // Silent for every other pull request: no process mark, a routine process change, a test file.
+  for (const other of [{ p: pr() }, { p: pr({ body: "Process change: no" }) }, { files: [file("docs/agents/lander.md")] }, { files: [file("scripts/tests/x.test.mjs")] }]) {
+    const result = gate([], other);
+    assert.equal(result.state, R.SUCCESS, result.why);
+    assert.doesNotMatch(result.why, asks);
+  }
+});
