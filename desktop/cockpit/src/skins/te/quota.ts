@@ -511,7 +511,7 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   const latest = new Map<string, { effort: string; at: number }>();
   const see = (model: string | null, effort: string | null | undefined, timestamp: string | undefined) => {
     const at = Date.parse(timestamp ?? '');
-    if (!offDock || !model || !effort || !byID.get(model)?.efforts.some(level => level.effort === effort)) return;
+    if (!offDock || !model || !effort || !byID.has(model)) return;
     if (at <= now && at > (latest.get(model)?.at ?? -Infinity)) latest.set(model, { effort, at });
   };
   const recorded = currentDay && data.history?.coverage === 'local-history' ? data.history.usage?.[period] : undefined;
@@ -530,6 +530,7 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   const levelled = (key: ModelKey): ModelKey => {
     const current = latest.get(key.model.id)?.effort;
     if (!current) return key;
+    if (!key.model.efforts.some(level => level.effort === current)) return fallbackKey(key.model);
     const ladder = ladderFor(key.model, current);
     return ladder ? { model: key.model, current, base: current, ladder } : { ...fallbackKey(key.model, true), current };
   };

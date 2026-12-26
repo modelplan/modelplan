@@ -255,6 +255,14 @@ test('D391 off the Dock a key marks the newest level among its own entry and adm
     sessionRef: source, state: 'running' });
   feed.details.sessions = [running('codex', 'high', '2026-11-04T11:00:00Z'), running('zcode', 'medium', '2026-11-04T12:00:00Z')];
   assert.equal(read().key.current, 'high');
+  // The newest run was at a level with no published entry, so no older level stands for it.
+  const sessions = feed.details.sessions;
+  feed.details.sessions = [...sessions, { ...running('codex', 'xhigh', '2026-11-04T11:30:00Z'), sessionRef: 'later' }];
+  assert.equal(read().key.current, null);
+  feed.details.sessions = sessions;
+  const visible = feed.details.effortComparisons.recent30d.find(scope => scope.scope === first);
+  visible.models = [{ ...entry, current: { effort: 'xhigh', observedAt: '2026-11-04T11:30:00Z' } }];
+  assert.equal(read().key.current, null);
   for (const scope of feed.details.effortComparisons.recent30d) scope.models = [];
   assert.equal(read().key.current, 'high');
   feed.details.sessions = [feed.details.sessions[1]];
