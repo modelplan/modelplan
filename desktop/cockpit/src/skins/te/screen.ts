@@ -243,10 +243,11 @@ export function refresh(c: TE, deliveredAt: number) {
 }
 
 function fitQuotaStatus(top: HTMLElement) {
-  // Quota All keeps the spare count or the failure on the line and the full reading in its title.
+  // Keep the date beside a failure. Shorten the reserve wording before giving up the plan name.
   for (const status of top.querySelectorAll<HTMLElement>('.te-reading strong small[data-compact]')) {
     status.textContent = status.title;
     if (status.scrollWidth > status.clientWidth) status.textContent = status.dataset.compact!;
+    if (status.dataset.spare && status.scrollWidth > status.clientWidth) status.textContent = status.dataset.spare;
   }
 }
 

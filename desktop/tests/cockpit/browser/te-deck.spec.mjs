@@ -776,10 +776,11 @@ for (const [locale, words] of Object.entries({
   });
 }
 
-for (const count of [1, 2]) {
-  const spare = count === 1 ? '1 spare reset' : '2 spare resets';
-  test(`#3543 Deck Quota All keeps ${spare} visible with Pro 200`, async ({ page }) => {
-    const { receive } = await open(page, 'day', { appearance: { ...appearance, locale: 'en', reduceMotion: true } });
+for (const locale of ['en', 'zh-CN']) for (const count of [1, 2]) {
+  const spare = locale === 'zh-CN' ? `可重置 ${count} 次` : count === 1 ? '1 spare reset' : '2 spare resets';
+  const brief = locale === 'zh-CN' ? `可重置 ${count}` : `res. ${count}`;
+  test(`#3543 Deck Quota All keeps Pro 200 and ${spare} visible (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
     const data = quotaHomeDesignFixture();
     const account = data.projection.rows[0].accounts[0];
     account.plan.name = { en: 'Pro 200', zh: 'Pro 200' };
@@ -793,10 +794,14 @@ for (const count of [1, 2]) {
     const { scrollWidth, clientWidth } = await line.evaluate(node => ({ scrollWidth: node.scrollWidth, clientWidth: node.clientWidth }));
     expect(clientWidth).toBeGreaterThan(0);
     expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
-    await expect(line).toHaveText(spare);
-    account.plan.name.en = 'Pro';
+    await expect(line).toHaveText('Pro 200 · ' + (locale === 'en' ? brief : spare));
+    account.plan.name = { en: 'Pro', zh: 'Pro' };
     expect(await receive('display', { data })).toBe(true);
     await expect(line).toHaveText('Pro · ' + spare);
+    account.plan.name = { en: 'Extended subscription plan', zh: 'Extended subscription plan' };
+    expect(await receive('display', { data })).toBe(true);
+    await expect(line).toHaveText(spare);
+    await expect(line).toHaveAttribute('title', 'Extended subscription plan · ' + spare);
   });
 }
 

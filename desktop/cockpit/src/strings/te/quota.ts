@@ -62,7 +62,7 @@ export const teGlanceWords = {
     all: (count: number) => `Quota · All ${count}`, more: (count: number) => `${count} more`, moreLabel: (count: number) => `${count} more, on the Deck`,
     unread: 'not read yet · see what first', waiting: 'waiting for consent',
     lastRead: (time: string) => `Last read ${time}`, outOfDate: 'Out of date', failedRead: 'Can\'t read · last ',
-    used: 'used', payg: 'PAYG', separator: ', ', lastsOne: 'Lasts to the reset', lastsAll: 'All last to their reset', pace: '(at current pace)', week: 'week', month: 'month', day: 'day', other: 'other', tighterHidden: (name: string) => `${name} limits you first, not shown here`, read: (time: string) => `read ${time}`,
+    used: 'used', payg: 'PAYG', separator: ', ', lastsOne: 'Lasts to the reset', lastsAll: 'All last to their reset', pace: '(at current pace)', week: 'week', month: 'month', day: 'day', other: 'other', tighterHidden: (name: string) => `${name} is tighter, not shown here`, read: (time: string) => `read ${time}`,
     noCurrent: 'No current reading', noRunOut: 'Nothing looks set to run out early',
     noneCurrent: (count: number) => `None of the ${count} has a current reading`,
     lastsNamed: (names: string[]) => {
@@ -79,7 +79,7 @@ export const teGlanceWords = {
     all: (count: number) => `额度 · 全部 ${count} 个`, more: (count: number) => `另外 ${count} 个`, moreLabel: (count: number) => `另外 ${count} 个，在完整面板里看`,
     unread: '还没读 · 打开看要读什么', waiting: '等你同意',
     lastRead: (time: string) => `上次 ${time}`, outOfDate: '读数过期', failedRead: '读不到 · 上次 ',
-    used: '用完', payg: '按量', separator: '、', lastsOne: '够用到下次重置', lastsAll: '都够用到下次重置', pace: '（按当前速度）', week: '周', month: '月', day: '日', other: '其他', tighterHidden: (name: string) => `${name}会先到限，这里没显示`, read: (time: string) => `${time} 读到`,
+    used: '用完', payg: '按量', separator: '、', lastsOne: '够用到下次重置', lastsAll: '都够用到下次重置', pace: '（按当前速度）', week: '周', month: '月', day: '日', other: '其他', tighterHidden: (name: string) => `${name}更紧，这里没显示`, read: (time: string) => `${time} 读到`,
     noCurrent: '没有当前读数', noRunOut: '还看不出会提前用完',
     noneCurrent: (count: number) => `${count} 个都没有当前读数`,
     lastsNamed: (names: string[]) => names.length > 1 ? `${names.slice(0, -1).join('、')}和${names.at(-1)}都够用到下次重置` : `${names[0]}够用到下次重置`,

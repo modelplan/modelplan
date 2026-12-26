@@ -27,6 +27,11 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
     const row = deck.locator('.te-quota-home-row').filter({ hasText: 'Codex' });
     const numbers = '[data-role=reading-number]';
     await expect(row.locator(numbers)).toHaveText(['67%', '42%']);
+    await page.evaluate(() => document.fonts.ready);
+    const status = row.locator('strong small');
+    await expect(status).toHaveAttribute('title', locale === 'en' ? "Can't read · last read 09:20" : '读不到 · 上次成功 09:20');
+    await expect(status).toContainText('09:20');
+    expect(await status.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
     await row.click();
     const top = deck.locator('.te-top[data-single=true]');
     const cause = deck.locator('.te-lower h2');
@@ -101,9 +106,8 @@ test('PA-10 keeps the last successful reading dated and never forecasts a failed
       await expect(screen).toContainText('67%');
       if (form === 'deck') {
         await expect(screen.locator('.te-quota-home-row strong small')).toHaveAttribute('title', "Can't read · last read 11:52");
-      } else {
-        await expect(screen).toContainText('11:52');
       }
+      await expect(screen).toContainText('11:52');
       await expect(screen).not.toContainText(/12:29|available:|runs? out|at current pace|at this pace/i);
       await expect(screen.locator('.te-warning')).toHaveCount(0);
       // #2837: the lane keeps the grey band and the reset mark of the value the row still shows.
@@ -136,7 +140,7 @@ test('PA-10 keeps the last successful reading dated and never forecasts a failed
   }
 });
 
-// #2512 CKP-08: the All rows are narrow. Quota keeps the full date in the title and shows it when it fits.
+// #2512 CKP-08: the All rows are narrow. Quota keeps the date visible and the full wording in the title.
 const failedDays = [
   { name: 'earlier today', observedAt: '2026-11-04T09:20:00Z', en: ["Can't read · 09:20", "Can't read · last read 09:20", '09:20', "Can't read · last 09:20"],
     'zh-CN': ['读不到 · 09:20', '读不到 · 上次成功 09:20', '09:20', '读不到 · 上次 09:20'] },
@@ -187,7 +191,7 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) for 
           probe.remove();
           return fits;
         });
-        await expect(status).toHaveText(fits ? long : locale === 'en' ? "Can't read" : '读不到');
+        await expect(status).toHaveText(fits ? long : short);
         expect(await status.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
       }
       await page.getByRole('button', { name: locale === 'en' ? 'Usage' : '用量', exact: true }).click();

@@ -802,7 +802,7 @@ const EXAMPLES = [
   ['a reading 12 minutes old', 'en', () => scene([sub('codex', { observed: after(-12) })]), ['12m ago']],
   ['the same reading in Chinese', 'zh-CN', () => scene([sub('codex', { observed: after(-12) })]), ['12 分钟前']],
   ['a read that failed at 08:05', 'en', () => scene([sub('codex', { observed: '2026-12-23T08:05:00Z', failure: 'network' })]),
-    ["Can't read", '75%']],
+    ["Can't read · 08:05", '75%']],
   ['a read that last worked yesterday', 'zh-CN', () => scene([sub('codex', { observed: '2026-12-22T23:10:00Z', failure: 'network' })]),
     ['读不到 · 上次成功 昨天']],
   ['a wallet holding 8 yuan', 'zh-CN', () => scene([sub('gemini', { api: true, windows: [], credits: { balance: 8, currency: 'CNY' } })]),
@@ -841,8 +841,7 @@ for (const locale of LOCALES) test(`rule: an old number has its date (${locale})
     await d.open(scene([sub('codex', { observed }), sub('claude', { observed, failure: 'network' })]));
     for (const status of await page.locator(STATUS).all()) {
       await expect(status).toHaveAttribute('title', date);
-      const text = await status.textContent();
-      if (text !== (locale === 'en' ? "Can't read" : '读不到')) expect(text).toMatch(date);
+      await expect(status).toHaveText(date);
     }
     await d.open(opened(sub('codex', { observed, failure: 'network' })));
     for (const line of await d.texts(`${LINE} small`)) expect(line).toMatch(date);
@@ -991,6 +990,7 @@ for (const locale of LOCALES) test(`transition: a read fails and returns (${loca
     await d.receive('display', { data: make(sub('codex', { failure: 'network' })).data });
     const status = page.locator(`${STATUS}, .te-home-plan`);
     await expect(status).toHaveAttribute('title', /10:39/);
+    await expect(status).toContainText('10:39');
     await d.receive('display', { data: make(sub('codex')).data });
     await expect(status).not.toHaveAttribute('title', /10:39/);
     await expect.poll(() => facts(page)).toEqual(before);
@@ -1025,9 +1025,11 @@ for (const locale of LOCALES) test(`transition: midnight (${locale})`, async ({ 
     sub('claude', { observed: '2026-12-23T23:10:00Z', failure: 'network', windows: night })], { now }));
   const failed = page.locator(STATUS).last();
   await expect(failed).toHaveAttribute('title', /23:10/);
+  await expect(failed).toContainText('23:10');
   await moveTo(d, '2026-12-24T00:12:00Z');
   // The reading from before midnight is now yesterday's and says so.
   await expect(failed).toHaveAttribute('title', /yesterday|昨天/i);
+  await expect(failed).toHaveText(/yesterday|yday|昨天/i);
   expect((await d.texts(STATUS)).join(' ')).not.toContain('23:10');
   expect(await d.texts(VALUES)).toEqual(['75%', '75%', '75%', '75%']);
 });

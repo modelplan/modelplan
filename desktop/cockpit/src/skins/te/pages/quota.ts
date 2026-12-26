@@ -412,9 +412,11 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     const status = reading || [plan, spare].filter(Boolean).join(' · ');
     if (c.glance) return glanceRowHTML(c, row, status, now, cellLabel);
     const failed = !expired && (row.failed || keptAfterFailure(row));
-    const compact = failed ? c.text('cannotRead') : !reading && plan && spare;
+    const shortReserve = !reading && plan && reserve?.count ? teGlanceReserveText(c.appearance.locale, reserve.count) : '';
+    const compact = failed ? observe(c, row, now, true) : shortReserve && `${plan} · ${shortReserve}`;
+    const fallback = shortReserve ? ` data-spare="${html(spare)}"` : '';
     const statusHTML = !selected && compact ?
-      `<small class="te-name" title="${html(status)}" data-compact="${html(compact)}">${html(status)}</small>` : nameHTML(status, 'small');
+      `<small class="te-name" title="${html(status)}" data-compact="${html(compact)}"${fallback}>${html(status)}</small>` : nameHTML(status, 'small');
     const summary = `<strong>${rowBrand(c, row)}<span>
         ${nameHTML(name, 'span', 'te-reading-name')}
         ${statusHTML}</span></strong>`;

@@ -1,1 +1,1 @@
-Deck Quota All keeps spare resets and window names visible, and shows when a failed read last succeeded in the row or its title. Glance names the hidden windows that limit you first. Where uses the singular for one unlinked session.
+Deck Quota All keeps the plan beside spare resets when space allows, preserves window names and shows when a failed read last succeeded. Glance names tighter windows that are hidden. Where uses the singular for one unlinked session.
