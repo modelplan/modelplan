@@ -141,7 +141,7 @@
           "exists": "ax^:dock.subscription."
         },
         {
-          "absent": "ax:settings.sidebar"
+          "absent": "settings-window"
         }
       ]
     },
@@ -1774,7 +1774,7 @@
     {
       "id": "settings-window",
       "title": "Open Settings with Command-comma",
-      "expected": "Command-comma opens Settings and its subscription management control has rendered.",
+      "expected": "Command-comma opens Settings and its Subscriptions navigation key has rendered.",
       "actions": [
         {
           "op": "when",
@@ -1833,10 +1833,7 @@
           "op": "await",
           "target": {
             "within": "settings-window",
-            "match": [
-              "ax:settings.search",
-              "ax:settings.subscriptions.manage"
-            ]
+            "match": "ax:section-subs"
           },
           "timeout": 30
         },
@@ -1860,10 +1857,7 @@
         {
           "opened": {
             "within": "settings-window",
-            "match": [
-              "ax:settings.search",
-              "ax:settings.subscriptions.manage"
-            ]
+            "match": "ax:section-subs"
           }
         },
         {
@@ -1874,30 +1868,20 @@
     {
       "id": "subscriptions-window",
       "title": "Open the Subscriptions window",
-      "expected": "Manage opens the Subscriptions window with its Add control.",
+      "expected": "Select Subscriptions in Settings and open Manage Subscriptions to see the Add control.",
       "actions": [
         {
-          "op": "when",
-          "present": {
+          "op": "click",
+          "target": {
             "within": "settings-window",
-            "match": "ax:settings.pane.subscriptions"
-          },
-          "then": [
-            {
-              "op": "clickAlong",
-              "target": {
-                "within": "settings-window",
-                "match": "ax:settings.pane.subscriptions"
-              },
-              "dx": 110
-            }
-          ]
+            "match": "ax:section-subs"
+          }
         },
         {
           "op": "await",
           "target": {
             "within": "settings-window",
-            "match": "ax:settings.subscriptions.manage"
+            "match": "label:Manage Subscriptions…"
           },
           "timeout": 20
         },
@@ -1905,7 +1889,7 @@
           "op": "click",
           "target": {
             "within": "settings-window",
-            "match": "ax:settings.subscriptions.manage"
+            "match": "label:Manage Subscriptions…"
           }
         },
         {
