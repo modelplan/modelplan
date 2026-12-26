@@ -2317,6 +2317,66 @@ test("#3389: D337 stays protected when GitHub leaves out a test file's patch, wh
   });
 });
 
+// The same head and group go green, then lose both the declaration that allowed it and the means to read one patch.
+// 300 listed files: GitHub's list is capped, so the evaluator takes the list and every patch from the commits.
+for (const [title, padding] of [["GitHub's file list", 0], ["a capped file list", 298]]) {
+  test(`#3389: a patch that cannot be read withdraws both approvals as pending and names the file (${title})`, async () => {
+    const decidedFile = "scripts/tests/protected.test.mjs", largeFile = "scripts/tests/large.test.mjs";
+    await gateReplay(async ({ replay, headRun, dir, base, git, pulls, refs, setRefs, intercept, statuses }) => {
+      pulls.splice(1);
+      const commit = (files, parent) => {
+        git("read-tree", parent);
+        for (const [path, text] of Object.entries(files)) {
+          mkdirSync(join(dir, dirname(path)), { recursive: true });
+          writeFileSync(join(dir, path), text);
+          git("add", path);
+        }
+        return git("commit-tree", git("write-tree"), "-m", "Change the test files", "-p", parent);
+      };
+      const parent = commit({ [decidedFile]: 'test("D337 approved decision", () => {});\n', [largeFile]: "// before\n" }, base);
+      git("update-ref", "refs/heads/main", parent);
+      const head = commit({ [decidedFile]: "// gone\n", [largeFile]: "// after\n" }, parent);
+      const group = git("commit-tree", git("rev-parse", `${head}^{tree}`), "-m", "group 7", "-p", parent, "-p", head);
+      const branch = refs[0].ref.slice("refs/heads/".length);
+      setRefs([{ ref: refs[0].ref, object: { sha: group } }]);
+      Object.assign(pulls[0], { changed_files: 2, body: "Scenarios: none\nSupersedes: D337 by D444",
+        head: { ...pulls[0].head, sha: head }, base: { ...pulls[0].base, sha: parent } });
+      intercept((path, query) => {
+        if (path === `/compare/${parent}...${head}`) return { files: [
+          { filename: decidedFile, status: "modified", patch: '@@ -1 +1 @@\n-test("D337 approved decision", () => {});\n+// gone' },
+          { filename: largeFile, status: "modified" },
+          ...Array.from({ length: padding }, (_, i) => file(`docs/${i}.md`)),
+        ] };
+        if (path === "/actions/runs" && query.get("head_sha") === group) return { workflow_runs:
+          R.QUEUE_WORKFLOWS.map((workflow, i) => qrun(workflow, "success", 100 + i, "completed", { head_sha: group, head_branch: branch })) };
+        const sha = /^\/commits\/([0-9a-f]{40})\/status$/.exec(path)?.[1];
+        if (sha) return { statuses: statuses.has(sha) ? [statuses.get(sha)] : [] };
+      });
+      const state = () => [statuses.get(head)?.state, statuses.get(group)?.state];
+      const edited = () => replay({ ...headRun, path: ".github/workflows/merge-gates-probe.yml", head_sha: head });
+      const approved = await edited();
+      assert.equal(approved.code, 0, approved.out);
+      assert.deepEqual(state(), [R.SUCCESS, R.SUCCESS], approved.out);
+
+      pulls[0].body = "Scenarios: none";
+      const blob = git("rev-parse", `${head}:${largeFile}`);
+      const object = join(dir, ".git", "objects", blob.slice(0, 2), blob.slice(2)), offline = join(dir, "offline-blob");
+      renameSync(object, offline);
+      const unread = await edited();
+      assert.equal(unread.code, 0, unread.out);
+      assert.deepEqual(state(), [R.PENDING, R.PENDING], unread.out);
+      for (const sha of [head, group]) assert.ok(statuses.get(sha).description.includes(largeFile), statuses.get(sha).description);
+
+      // No further event: the scheduled run reads again and judges.
+      renameSync(offline, object);
+      const recovered = await replay(undefined, "schedule");
+      assert.equal(recovered.code, 0, recovered.out);
+      assert.deepEqual(state(), [R.FAILURE, R.FAILURE], recovered.out);
+      for (const sha of [head, group]) assert.match(statuses.get(sha).description, /D493.*D337/);
+    });
+  });
+}
+
 test("2323: an unreadable carry proof withdraws green and recovery counts the carried block", async () => {
   for (const explicit of [true, false]) {
     await gateReplay(async ({ replay, statuses, posts, pulls, setRefs, intercept, evaluationFile, dir, base }) => {

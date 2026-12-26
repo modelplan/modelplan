@@ -473,6 +473,11 @@ const sameEvidencePr = (a, b) => samePr(a, b) && a.body === b.body && a.title ==
   a.base.sha === b.base.sha && JSON.stringify(a.labels) === JSON.stringify(b.labels);
 const gateStatus = (statuses) => statuses?.find((s) => s.context === CONTEXT) ?? null;
 
+// #3389: a patch that cannot be read is no reason to end without a verdict, which would leave an earlier approval standing.
+class UnreadPatch extends Error {
+  constructor(file, cause) { super(`cannot read the patch of ${file}`, { cause }); }
+}
+
 async function filesAtPrHead(pr) {
   const head = pr.head.sha;
   // #2966: GitHub keeps base.sha from an earlier moment. Against it, a head that merged main lists main's files and hides one
@@ -481,7 +486,10 @@ async function filesAtPrHead(pr) {
   const base = !G.ensure(cwd, head) ? null : pr.base.ref === "main" ? G.mergeBase(cwd, MAIN, head) : pr.base.sha;
   if (base === head || !G.ensure(cwd, base)) throw new Error("PR comparison commits unavailable");
   const range = `${base}...${head}`;
-  const patch = (paths) => G.git(cwd, ["--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", range, "--", ...paths]);
+  const patch = (file, paths) => {
+    try { return G.git(cwd, ["--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", range, "--", ...paths]); }
+    catch (e) { throw new UnreadPatch(file, e); }
+  };
   const { files } = await gh.get(`/compare/${range}?per_page=1`);
   if (!Array.isArray(files)) throw new Error("PR comparison returned no file list");
   if (files.length < 300) {
@@ -492,7 +500,7 @@ async function filesAtPrHead(pr) {
       return (omitted && (isTestFile(f.filename) || touchesWorkflows(prPaths([f]))))
         || ((omitted || designMode === "enforce") && conf.pinonly.some(({ re }) => re.test(f.filename)));
     });
-    for (const f of missing) f.patch = patch(prPaths([f]));
+    for (const f of missing) f.patch = patch(f.filename, prPaths([f]));
     return files;
   }
   // GitHub caps compare's file list at 300. Read the complete comparison from the same commits.
@@ -503,7 +511,7 @@ async function filesAtPrHead(pr) {
     const filename = paths.at(-1);
     // CI_FILE: sensitiveReview reads these patches, so the gate classifies the head as the request and prepare scripts do.
     const read = isTestFile(filename) || touchesWorkflows(paths) || paths.some((p) => CI_FILE.test(p)) || conf.pinonly.some(({ re }) => re.test(filename));
-    complete.push({ filename, previous_filename: paths.at(-2), patch: read ? patch(paths) : undefined });
+    complete.push({ filename, previous_filename: paths.at(-2), patch: read ? patch(filename, paths) : undefined });
   }
   return complete;
 }
@@ -536,12 +544,18 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
     invalidateEvidence?.();
     return { pr, result: { ...admission, head, admissionPending: admission.state === PENDING, previousGate: gateStatus(combined.statuses) } };
   }
+  let unread;
   const [reviewEvidence, files, runs, members] = await Promise.all([
     readReviewEvidence(number),
-    filesAtPrHead(pr),
+    filesAtPrHead(pr).catch((e) => { if (!(e instanceof UnreadPatch)) throw e; unread = e; }),
     gh.all(`/actions/runs?head_sha=${head}`, "workflow_runs", 500),
     readTrainMembers(pr),
   ]);
+  if (unread) {
+    invalidateEvidence?.();
+    log({ pr: number, head, unreadPatch: unread.message, git: String(unread.cause?.stderr || unread.cause).slice(0, 200) });
+    return { pr, result: { state: PENDING, why: `${unread.message}; a later run reads it again`, head, unreadPatch: true, previousGate: gateStatus(combined.statuses) } };
+  }
   const { comments, reviews } = reviewEvidence;
   combined.statuses = await effectiveCompileStatuses(gh, repo, head, number, combined.statuses ?? [], () => activeCompileRuns(gh));
   const policyRuns = prPolicyRuns(runs, prPaths(files), { dataSync: !!dataSyncRunId(pr), base: pr.base.ref, strictVisual: skinSplit(pr) });
@@ -1067,6 +1081,7 @@ async function groupResultOnce(groupSha, reads) {
     });
     if (pr.head.sha !== p[1]) return { state: PENDING, why: `#${pr.number} head moved` };
     if (!result) return { state: PENDING, why: `#${pr.number} is draft, held or closed` };
+    if (result.unreadPatch) return { state: PENDING, why: `#${pr.number}: ${result.why}` };
     steps.unshift({ pr: pulls[0].number, prResult: result, mergeProof, sha: c, snapshot: pr, release, reviewEvidence });
     c = p[0];
   }
