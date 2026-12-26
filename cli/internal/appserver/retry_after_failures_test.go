@@ -4,6 +4,8 @@ package appserver
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -292,6 +294,106 @@ func TestAPressDuringACredentialWaitNamesNoTime(t *testing.T) {
 	waits(2)
 }
 
+// The app's background credential operation runs inside the budgeted reader. Retry arrives
+// after the consent store changes, while the server still has the original operation open.
+func TestRetryDuringABrokerCredentialWaitReadsUnderNewConsent(t *testing.T) {
+	const scope = consent.ScopeClaudeAccountUsageSavedLogin
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("MODELPLAN_READERS", "")
+	backend, paths, _ := claudeGrantFixture(t)
+	backend.view.Projection.ConsentGeneration = backend.view.Stamp.Generation
+	clock := &syntheticRefreshClock{now: time.Now().UTC()}
+	const token = "synthetic-replacement"
+	var reads atomic.Int32
+	transport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = transport })
+	http.DefaultTransport = credentialTestTransport{func(req *http.Request) (*http.Response, error) {
+		if !quota.IsManualRefresh(req.Context()) || req.Header.Get("Authorization") != "Bearer "+token {
+			t.Error("the provider did not receive the manual read with the replacement credential")
+		}
+		body := `{"account":{"uuid":"keychain-account"}}`
+		if req.URL.Path == "/api/oauth/usage" {
+			reads.Add(1)
+			body = `{"five_hour":{"utilization":25}}`
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+	}}
+
+	broker := &CredentialBroker{PathsFor: paths}
+	var server *Server
+	s := NewRefreshScheduler(context.Background(), RefreshConfig{
+		Backend: backend, Paths: broker.Paths, Run: quota.ExecuteScopeRefresh, Now: clock.read,
+		CredentialHold: func(provider string) (bool, time.Time) { return server.CredentialHold(provider) },
+	})
+	t.Cleanup(s.Close)
+	c := startClient(t, Config{Backend: backend, Handlers: map[string]Handler{"refresh/request": s.Handler()}})
+	server = c.server
+	broker.Request = server.ReadCredential
+	c.initializeWith(t, []string{"rows", "consent", "credentials", "refresh"})
+
+	press := func(id int) {
+		t.Helper()
+		got := refreshReply(t, c, id, scope)[0]
+		if got.DisabledReason != nil || !got.At.Equal(clock.read()) {
+			t.Fatalf("Retry: %+v", got)
+		}
+	}
+	press(2)
+	first := credentialRequestOf(t, c)
+	changeRetryConsent(t, backend)
+	press(3)
+	next := credentialRequestOf(t, c)
+	if next.Data.Interactive || next.Data.Scope != scope || next.Data.OperationID == first.Data.OperationID ||
+		next.ConsentGeneration != backend.view.Stamp.Generation || next.StoreEpoch != backend.view.Stamp.Epoch ||
+		next.ConsentGeneration == first.ConsentGeneration {
+		t.Fatalf("expected a fresh background operation under the new consent: %+v", next)
+	}
+
+	oldToken := "synthetic-old"
+	c.send(t, 4, "credentials/result", wire.CredentialResult{OperationID: first.Data.OperationID, Outcome: wire.OutcomeOK, AccessToken: &oldToken})
+	if reply := c.response(t, 4); reply["error"] == nil || errorOf(t, reply).Code != wire.CodeCredentialRejected {
+		t.Fatal("the old credential was accepted")
+	}
+	if reads.Load() != 0 {
+		t.Fatal("the old answer started a read")
+	}
+	newToken := token
+	expires := clock.read().Add(time.Hour)
+	c.send(t, 5, "credentials/result", wire.CredentialResult{
+		OperationID: next.Data.OperationID, Outcome: wire.OutcomeOK, AccessToken: &newToken, ExpiresAt: &expires,
+	})
+	if reply := c.response(t, 5); reply["error"] != nil {
+		t.Fatalf("replacement credential refused: %s", reply["error"])
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		s.mu.Lock()
+		_, busy := s.pending[refreshSource(scope)]
+		s.mu.Unlock()
+		if !busy {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the replacement read did not finish")
+		}
+	}
+	if got := quota.ScopeRefreshOutcome(paths(consent.Capture()), scope, clock.read()); reads.Load() != 1 || got != "succeeded" {
+		t.Fatalf("got %d usage reads, outcome %q, want one successful read", reads.Load(), got)
+	}
+}
+
+func changeRetryConsent(t *testing.T, backend *memoryBackend) {
+	t.Helper()
+	if err := consent.Change(consent.Path(), func(state *consent.State) error {
+		return consent.Set(state, "kiro", true, "native:kiro", quota.BackendNative, time.Now())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	backend.mu.Lock()
+	backend.view.Stamp = stampOfFence(consent.Capture().Fence())
+	backend.view.Projection.ConsentGeneration = backend.view.Stamp.Generation
+	backend.mu.Unlock()
+}
+
 func TestAPressAfterAConsentChangeDuringACredentialWaitReads(t *testing.T) {
 	retry := retryAfterCredentialConsentChange(t, false)
 	if !retry.next.manualRefresh {
@@ -368,15 +470,7 @@ func retryAfterCredentialConsentChange(t *testing.T, expire bool) *credentialRet
 	}
 	old := press()
 	need := awaitCredentialRequest(t, requests)
-	if err := consent.Change(consent.Path(), func(state *consent.State) error {
-		return consent.Set(state, "kiro", true, "native:kiro", quota.BackendNative, time.Now())
-	}); err != nil {
-		t.Fatal(err)
-	}
-	backend.mu.Lock()
-	backend.view.Stamp = stampOfFence(consent.Capture().Fence())
-	backend.view.Projection.ConsentGeneration = backend.view.Stamp.Generation
-	backend.mu.Unlock()
+	changeRetryConsent(t, backend)
 	if expire {
 		clock.set(clock.read().Add(wire.RequestTimeout + time.Second))
 	}
