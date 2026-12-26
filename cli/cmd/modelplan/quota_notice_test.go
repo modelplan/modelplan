@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/advise"
+	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/render"
 	"github.com/modelplan/modelplan/cli/internal/store"
@@ -154,7 +155,7 @@ func TestHookQuotaIsSilentWhileItLasts(t *testing.T) {
 				now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
 				// The week resets in under a day: little left is only "nearly out" with more than a day to go.
 				reset5, resetW := now.Add(3*time.Hour), now.Add(20*time.Hour)
-				for _, left := range []float64{90, 25, 18, 8, 5, 2, 1} {
+				for _, left := range []float64{25, 18, 8, 5, 2, 1} {
 					h.reading(harness, now, hookWindow("five_hour", left, reset5), hookWindow("weekly", left, resetW))
 					for _, thread := range []string{"thread", "other-thread"} {
 						if got := h.prompt(thread, now); got != "" {
@@ -495,5 +496,158 @@ func TestHookWeeklyRecentPaceReadsTheQuotaForecast(t *testing.T) {
 				t.Fatalf("quiet reading resent: %q", got)
 			}
 		})
+	}
+}
+
+func TestHookAgentSurplusBeforeWeeklyReset(t *testing.T) {
+	for _, harness := range []string{"claude-code", "codex"} {
+		for _, lang := range []string{"en", "zh"} {
+			t.Run(harness+"/"+lang, func(t *testing.T) {
+				h := newQuotaHookTest(t, harness, lang)
+				now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
+				reset5, resetW := now.Add(3*time.Hour), now.Add(20*time.Hour)
+				week := hookWindow("weekly", 90, resetW)
+				// With both windows the engine names the one that resets first.
+				for _, tc := range []struct {
+					thread  string
+					windows []quota.Window
+					at      time.Time
+					label   string
+				}{
+					{"thread", []quota.Window{hookWindow("five_hour", 90, reset5), week}, reset5, quotaLine(lang, "5-hour", "5小时")},
+					{"weekly", []quota.Window{week}, resetW, quotaLine(lang, "Weekly", "每周")},
+				} {
+					h.reading(harness, now, tc.windows...)
+					at := tc.at.Local().Format("2006-01-02 15:04 MST")
+					want := tc.label + quotaLine(lang,
+						" quota has room to spare and resets at "+at+". You may suggest a stronger model or higher effort (the user switches) and send independent work to more subagents.",
+						"额度有余量，将于 "+at+" 重置。可以建议使用更强的模型或更高的档位（由用户切换），也可以把独立任务分给更多子代理。")
+					if got := h.prompt(tc.thread, now); got != want {
+						t.Fatalf("first prompt: %q", got)
+					}
+					if got := h.prompt(tc.thread, now); got != "" {
+						t.Fatalf("repeated line: %q", got)
+					}
+					if got := h.sessionStart(tc.thread, "compact", now); got != want {
+						t.Fatalf("compact: %q", got)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestHookAgentSurplus(t *testing.T) {
+	for _, harness := range []string{"claude-code", "codex"} {
+		for _, lang := range []string{"en", "zh"} {
+			t.Run(harness+"/"+lang, func(t *testing.T) {
+				h := newQuotaHookTest(t, harness, lang)
+				now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+				stamp := func(at time.Time) string { return at.Local().Format("2006-01-02 15:04 MST") }
+				tail := quotaLine(lang, " You may suggest a stronger model or higher effort (the user switches) and send independent work to more subagents.",
+					"可以建议使用更强的模型或更高的档位（由用户切换），也可以把独立任务分给更多子代理。")
+				check := func(got, want string) {
+					t.Helper()
+					if got != want || strings.Contains(got, "%") {
+						t.Fatalf("got %q, want %q", got, want)
+					}
+				}
+				check(h.prompt("thread", now), "")
+				reset := now.Add(2 * time.Hour)
+				h.reading(harness, now, hookWindow("five_hour", 85, reset))
+				own := quotaLine(lang, "5-hour quota has room to spare and resets at "+stamp(reset)+".",
+					"5小时额度有余量，将于 "+stamp(reset)+" 重置。") + tail
+				check(h.prompt("thread", now), own)
+				check(h.prompt("thread", now), "")
+				check(h.prompt("other", now), own)
+				check(h.sessionStart("thread", "startup", now), "")
+				check(h.sessionStart("thread", "compact", now), own)
+				check(h.sessionStart("thread", "resume", now), own)
+				check(h.sessionStart("thread", "compact", reset), "")
+
+				// The next week is only two hours old. Its clock cannot yet
+				// lead the allowance by the usual five points.
+				later := reset.Add(2 * time.Hour)
+				week := hookWindow("weekly", 100, reset.Add(7*24*time.Hour))
+				h.reading(harness, later, week)
+				check(h.sessionStart("thread", "resume", later), "")
+				fresh := quotaLine(lang, "Weekly quota reset at "+stamp(reset)+" and has room to spare.",
+					"每周额度已于 "+stamp(reset)+" 重置，目前有余量。") + tail
+				check(h.prompt("thread", later), fresh)
+				check(h.prompt("thread", later), "")
+				check(h.sessionStart("thread", "compact", later), fresh)
+				check(h.sessionStart("thread", "resume", later), fresh)
+				h.reading(harness, later, week, hookWindow("five_hour", 0, later.Add(time.Hour)))
+				short := quotaLine(lang, "5-hour quota is used up; it resets in 1 hour.", "5小时额度已用完，1 小时后重置。")
+				check(h.prompt("thread", later), short)
+				check(h.prompt("thread", later), "")
+				check(h.sessionStart("thread", "resume", later), short)
+			})
+		}
+	}
+}
+
+func TestHookAgentSurplusAnnouncement(t *testing.T) {
+	for _, harness := range []string{"claude-code", "codex"} {
+		for _, lang := range []string{"en", "zh"} {
+			t.Run(harness+"/"+lang, func(t *testing.T) {
+				now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+				deadline := now.Add(30 * time.Minute)
+				announcement := publicationJSON(t, []map[string]any{{
+					"id": "notice", "provider": "openai", "eventType": "direct_reset_announced",
+					"status": "upstream-announced", "publishedAt": now.Add(-time.Hour),
+					"schedule": map[string]any{"through": deadline},
+				}})
+				reset := now.Add(6 * 24 * time.Hour)
+				// Independent accounts keep a gain of 26 points from looking like a reset.
+				t.Run("short", func(t *testing.T) {
+					h := newQuotaHookTest(t, harness, lang)
+					h.publish(`"resets":[]`, `"resets":`+string(announcement))
+					// The announcement cannot override a real day-one pace warning.
+					h.reading(harness, now, hookWindow("weekly", 60, reset))
+					short := quotaLine(lang,
+						"Weekly quota: 40% used, day 1 of 7 begun (even share 14%); at the average pace so far it runs out in about 36 hours (resets in 6 days).",
+						"每周额度：已用 40%，已进入第 1 天（共 7 天，均匀份额 14%）；按目前的平均速度，约 36 小时后用完（6 天后重置）。")
+					if got := h.prompt("short", now); !strings.HasSuffix(got, short) || strings.Contains(got, "room to spare") || strings.Contains(got, "有余量") {
+						t.Fatalf("short quota: %q", got)
+					}
+					if got := h.prompt("short", now); got != "" {
+						t.Fatalf("after warning: %q", got)
+					}
+				})
+				h := newQuotaHookTest(t, harness, lang)
+				h.publish(`"resets":[]`, `"resets":`+string(announcement))
+				d, _, err := publication.Load(h.st)
+				if err != nil || len(d.Resets) != 1 {
+					t.Fatalf("cached announcement: %v", err)
+				}
+				h.reading(harness, now, hookWindow("weekly", 86, reset))
+				got := h.prompt("thread", now)
+				if harness == "claude-code" {
+					if strings.Contains(got, "public announcement") || strings.Contains(got, "公开公告") {
+						t.Fatal(got)
+					}
+					return
+				}
+				at := deadline.Local().Format("2006-01-02 15:04 MST")
+				want := quotaLine(lang,
+					"Weekly quota has room to spare. A public announcement says it will reset by "+at+" if this account is covered. Only this account’s own reading can confirm the reset. You may suggest a stronger model or higher effort (the user switches) and send independent work to more subagents.",
+					"每周额度有余量。公开公告称，若本账号在适用范围内，额度将在 "+at+" 前重置。只有本账号的读数才能确认重置。可以建议使用更强的模型或更高的档位（由用户切换），也可以把独立任务分给更多子代理。")
+				if !strings.HasSuffix(got, "\n\n"+want) || h.prompt("thread", now) != "" {
+					t.Fatal(got)
+				}
+				for _, source := range []string{"compact", "resume"} {
+					if got := h.sessionStart("thread", source, now); got != want {
+						t.Fatal(got)
+					}
+					if got := h.sessionStart("thread", source, deadline); got != "" {
+						t.Fatal(got)
+					}
+				}
+				if got := h.prompt("thread", deadline); got != "" {
+					t.Fatal(got)
+				}
+			})
+		}
 	}
 }
