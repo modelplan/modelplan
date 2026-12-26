@@ -270,8 +270,25 @@ jobs:
   assert.deepEqual(check(`\${{ !cancelled() && ${exclude} && inputs.gui }}`), []);
   assert.deepEqual(check(`(${exclude}) && inputs.gui`), []);
   assert.equal(check(`${exclude} || inputs.gui`).length, 1);
+  assert.equal(check(`vars[github.ref_type == 'branch' && ${exclude} && 'SKIP_MAC'] != 'true'`).length, 1);
   assert.equal(check(`contains('${exclude.replaceAll("'", "''")}', github.ref)`).length, 1);
   assert.equal(check(`always() # ${exclude}`).length, 1);
+});
+
+test("#3478: the next job's PR exclusion cannot guard a Mac job, even with a header comment", () => {
+  for (const comment of ["", " # manual only"]) {
+    const workflow = `on:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  mac:
+    runs-on: macos-latest
+  upload:${comment}
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+`;
+    assert.ok(draftGuardProblems(workflow).some((problem) => problem.includes("macOS job mac")));
+  }
 });
 
 product.test("#3478: the frozen Rocket report is no longer dispatchable", () => {
