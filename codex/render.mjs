@@ -116,6 +116,19 @@ export function duration(min,q) {
 }
 export function renderQuota(quota,lang="zh",advice=null,setup=null) {
   const q=quotaWords[lang],a=quota?.account,status=s=>setup?setupStatusLines(setup,q):hintStatus(advice,q);
+  if(quota?.summary){
+    const summary=quota.summary;
+    const lines=summary.rows.flatMap(row=>[
+      `${row.name?.[lang]??row.id} · ${row.state}${row.reason?.text?.[lang]?` · ${row.reason.text[lang]}`:""}`,
+      ...row.accounts.flatMap(account=>[
+        `  ${account.plan?.name?.[lang]??account.plan?.id??""} · ${account.route} · ${account.valueState}${account.quotaDisplay?.[0]?.state?` · ${account.quotaDisplay[0].state}`:""}`,
+        ...account.windows.map(window=>`    ${window.label?.[lang]??window.role} ${typeof window.remainingPercent==="number"?`${window.remainingPercent}% ${lang==="zh"?"剩余":"remaining"}`:"—"} · ${window.current?lang==="zh"?"当前":"current":lang==="zh"?"非当前":"not current"}${window.observedAt?` · ${q.observed.replace("%s", window.observedAt)}`:""}${window.resetsAt?` · ${q.resets} ${window.resetsAt}`:""}`),
+        ...(account.credits?.balance!=null?[`    ${q.usage.replace("%b",account.credits.balance)}`]:[]),
+        ...(account.resetCards?.count!=null?[`    ${q.credits.replace("%n",account.resetCards.count).replace("%e","")}`]:[]),
+      ]),
+    ]);
+    return [summary.status==="unavailable"?`${q.none} (${summary.reason})`:q.title,...lines,...(advice?.events??[]).map(e=>e.text[lang]??e.text.en),...status()].join("\n")+"\n";
+  }
   if(!a)return `${q.none}${quota?.reason?" ("+quota.reason+")":""}.\n`+[...otherLines(quota,q),...status()].map(l=>l+"\n").join("");
   const age=w=>typeof w?.ageMinutes==="number"&&w.ageMinutes>60?` · ${q.observed.replace("%s",duration(w.ageMinutes,q))}`:"";
   const head=[q.title,a.plan].filter(Boolean).join(" · ")+(a.stale?` · ${q.stale}`:"");
