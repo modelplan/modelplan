@@ -5,6 +5,8 @@ import { assertChartOrder } from '../chart-order.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 import { withEffortComparisons } from '../te-comparison-fixture.mjs';
 
+test.use({ timezoneId: 'UTC' });
+
 const now = new Date('2026-11-04T12:00:00Z');
 
 function readings() {
