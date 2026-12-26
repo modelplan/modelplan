@@ -84,6 +84,11 @@ func quotaTimelineHeld(row Row, a Account, now time.Time, held *windowHold) ([]Q
 			instants = append(instants, at.Add(after).UTC())
 		}
 	}
+	if read := balanceReadAt(a); read != nil {
+		year, month, day := read.In(now.Location()).Date()
+		midnight := time.Date(year, month, day+1, 0, 0, 0, 0, now.Location())
+		add(&midnight, 0) // the balance's read time takes its day from here on
+	}
 	add(a.ObservedAt, StaleHintAfter)
 	add(a.ObservedAt, RetainedAvailability+time.Millisecond)
 	add(a.FreshUntil, 0)
@@ -103,6 +108,9 @@ func quotaTimelineHeld(row Row, a Account, now time.Time, held *windowHold) ([]Q
 	var changes []windowHoldChange
 	evaluate := func(at time.Time) QuotaDisplay {
 		out := decideQuotaHeld(row, a, at, held)
+		if out.State != QuotaStateConsent {
+			out.Balance = quotaBalance(a, at, now.Location())
+		}
 		if held != nil {
 			if len(changes) == 0 || changes[len(changes)-1].hold != *held {
 				changes = append(changes, windowHoldChange{at: at, hold: *held})

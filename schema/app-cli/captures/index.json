@@ -409,6 +409,16 @@
       ]
     },
     {
+      "file": "RowsQuotaBalance.json",
+      "type": "RowsQuotaBalance",
+      "optional": [],
+      "required": [
+        "label",
+        "amount",
+        "read"
+      ]
+    },
+    {
       "file": "RowsQuotaCell.json",
       "type": "RowsQuotaCell",
       "optional": [
@@ -469,6 +479,14 @@
         },
         {
           "field": "headline",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "balance",
           "omission": true,
           "null": false,
           "wrongType": true,

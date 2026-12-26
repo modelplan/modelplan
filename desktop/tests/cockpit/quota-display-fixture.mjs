@@ -38,6 +38,23 @@ function headline(windows,current,at){
  return {windowId:w.wire.id,state:w.state,text};
 }
 
+// The wallet's words (quota_balance.go). The specs run the engine's clock in UTC.
+const readAt=account=>account.kind==='api'&&account.credits?.unit==='money'&&Number.isFinite(account.credits.balance)?
+ ms(account.credits.observedAt??account.observedAt):NaN;
+const day=at=>new Date(at).toISOString().slice(0,10);
+function wallet(account,at){
+ const c=account.credits;
+ if(account.kind!=='api'||c?.unit!=='money'||!Number.isFinite(c.balance)||!before(at,c.displayUntil))return;
+ const sign=({USD:'$',CNY:'¥'})[c.currency]??(c.currency?c.currency+' ':''),amount=sign+c.balance.toFixed(2),read=readAt(account);
+ let en='read time unknown',zh='读取时间未知';
+ if(Number.isFinite(read)){
+  const date=new Date(read),clock=date.toISOString().slice(11,16);
+  const when=day(read)===day(at)?clock:`${date.getUTCMonth()+1}/${date.getUTCDate()} ${clock}`;
+  en='last read '+when;zh='上次成功 '+when;
+ }
+ return {label:{en:'Wallet balance',zh:'钱包余额'},amount:{en:amount,zh:amount},read:{en,zh}};
+}
+
 function decide(row,account,forecasts,at){
  const consent=row.state==='needs_consent'||['denied','unset'].includes(row.consent)||row.reason?.code==='consent_changed';
  // A subscription's reading kept through a timeout is old, not failed, while the row is only stale.
@@ -85,7 +102,8 @@ function decide(row,account,forecasts,at){
  const tightest=chosen.filter(w=>w&&usable(w)).sort(tighter)[0];
  const horizon=Math.min(Infinity,...hard.filter(w=>w.state==='runs_out').map(w=>w.horizon)),strength=Math.min(100,...hard.map(w=>w.left));
  const late=horizon===Infinity?0:Math.max(0,9_999_999_999_999-horizon),said=headline(windows,current,at);
- return {...(said?{headline:said}:{}),state,available:readingUsable&&room,payAsYouGo,readingUsable,
+ const words=consent?undefined:wallet(account,at);
+ return {...(said?{headline:said}:{}),...(words?{balance:words}:{}),state,available:readingUsable&&room,payAsYouGo,readingUsable,
   order:`${Number(payAsYouGo)}${Number(api)}${String(late).padStart(13,'0')}${(100-strength).toFixed(2).padStart(6,'0')}`,
   ...(limiting?{limitingWindowId:limiting.wire.id}:{}),...(tightest?{tightestWindowId:tightest.wire.id}:{}),
   cells:chosen.map(w=>w&&state!=='none'?{windowId:w.wire.id,...(w.plan?{}:{scoped:true})}:{}),
@@ -94,7 +112,8 @@ function decide(row,account,forecasts,at){
 
 /** Without `now` the timeline starts before every clock in the reading, so a scenario may set the page clock anywhere. */
 export function quotaTimeline(row,account,forecasts=[],now){
- const instants=[ms(account.observedAt),ms(account.observedAt)+STALE,ms(account.observedAt)+HOUR+1,ms(account.freshUntil),ms(account.credits?.displayUntil),
+ const read=readAt(account),midnight=Number.isFinite(read)?[Date.parse(day(read)+'T00:00:00Z')+24*HOUR]:[]; // the read time takes its day from here on
+ const instants=[...midnight,ms(account.observedAt),ms(account.observedAt)+STALE,ms(account.observedAt)+HOUR+1,ms(account.freshUntil),ms(account.credits?.displayUntil),
   ...(account.windows??[]).flatMap(w=>[ms(w.observedAt)+STALE,ms(w.validUntil),ms(w.displayUntil),ms(w.resetsAt)]),...forecasts.map(f=>ms(f.runsOutAt))]
   .filter(at=>at>(now??-Infinity)).sort((a,b)=>a-b);
  const timeline=[decide(row,account,forecasts,now??(instants[0]??0)-1)];

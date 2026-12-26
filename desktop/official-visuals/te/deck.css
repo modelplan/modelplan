@@ -1255,6 +1255,11 @@ details.te-sub-disclosure > summary { padding:0 14px; cursor:pointer }
 .te-deck .te-home-quota-cell:has(+ .te-home-quota-cell > .te-missing) :is(.te-overage-reset,.te-label-reset,.te-kept-line) {
   width:184px;
 }
+/* #3289: the same beside an empty column on the left (Copilot's one window). A line too long for its cell runs that way as
+   far as it needs; a line that fits stays under its number. */
+.te-deck .te-home-quota-cell:has(> .te-missing) + .te-home-quota-cell .te-value small.te-label-reset {
+  left:auto; box-sizing:border-box; width:max-content; min-width:100%; max-width:184px;
+}
 .te-deck .te-home-single.stale .te-value { color:var(--te-muted) }
 
 /* P2-44 shared quota empty state. Its first row starts at the title rule. */

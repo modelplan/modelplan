@@ -133,7 +133,7 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 	}
 	row.SpokenPlain = b.spokenPlain(m)
 	if m.api() && (m.balance() || failed && balance) {
-		row.Tile, row.Value = wire.SurfaceTileAmount, same(money(*m.account.Credits, true))
+		row.Tile, row.Value = wire.SurfaceTileAmount, same(rows.Money(*m.account.Credits, true))
 		if m.old() {
 			return old(wire.SurfaceTileKept)
 		}

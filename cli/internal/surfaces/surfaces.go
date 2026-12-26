@@ -340,7 +340,7 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 		row.Plan = text("等你同意 · 在完整面板里看要读什么", "waiting for consent · open the Deck to see what is read")
 		row.Value, row.Emphasis = text("还没读", "not read yet"), wire.SurfaceEmphasisPlan
 	case m.api() && m.balance():
-		row.Value, row.Detail = same(money(*m.account.Credits, false)), text("余额", "balance")
+		row.Value, row.Detail = same(rows.Money(*m.account.Credits, false)), text("余额", "balance")
 	case m.left == nil && m.State == rows.QuotaStateFailed:
 		row.Mark, row.Value = wire.SurfaceMarkQuestion, briefCause(m)
 		short, long := b.lastOK(m)
@@ -609,7 +609,7 @@ func (b *builder) spoken(m member) rows.Text {
 	case m.api() && b.plain:
 		out = plus(out, text("，按量付费", ", pay as you go"), running)
 	case m.api() && m.account.Credits != nil && m.account.Credits.Balance != nil:
-		out = plus(out, wordf("，按量付费，余额 %s", ", pay as you go, balance %s", same(money(*m.account.Credits, false))), running)
+		out = plus(out, wordf("，按量付费，余额 %s", ", pay as you go, balance %s", same(rows.Money(*m.account.Credits, false))), running)
 	case m.left == nil && m.AvailabilityNotice != nil && m.AvailabilityNotice.ShowWithAvailable:
 		// The engine withdrew a reading that is out of date (#2708).
 		return plus(out, text("，读数已过期", ", reading is out of date"), running)
