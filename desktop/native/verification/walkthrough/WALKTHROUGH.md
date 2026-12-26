@@ -11,13 +11,11 @@ acceptance: real readers, real tools and device checks stay with the booked runs
 A scheduled run (daily, main's head) needs nothing: it walks the commit it was triggered at. For any other commit, dispatch:
 
 ```sh
-gh workflow run test-build-walkthrough.yml -R modelplan/modelplan -f ref=<branch or commit> [-f run_id=<desktop run>]
+gh workflow run test-build-walkthrough.yml -R modelplan/modelplan -f ref=<branch or commit>
 ```
 
-The workflow looks for the artifact `native-app-test-<sha>` from a `desktop.yml` run with
-`owner_test=true`. It checks that the run is `desktop.yml` at that commit and checks the inner zip against
-`BUILD.txt`. With no live artifact it packages the ref with `--owner-test` itself; since #1594 / D665
-`desktop.yml` no longer uploads the owner test app, so new runs always package it here.
+Each leg packages the resolved commit with `--owner-test`, builds its CLI from that checkout and
+checks the bundled helper's version, source and hashes before launching the app.
 The synthetic artifact is `walkthrough-<sha>`. The four finish and language artifacts below are the
 packaged macOS capture input for batch D766 comparisons. Artifacts are kept seven days and upload even when
 an assertion fails. To test a change to the walkthrough itself, also specify `--ref <walkthrough-branch>`.
@@ -76,6 +74,11 @@ itself (see `publication-fresh-profile` below). That is the only network use, an
 
 ## Feature journeys
 
+At `widget-rest` the walk checks the figure on each tile reporting a quota percentage.
+It crops the readout from the window PNG using the tile's accessibility frame and records
+the area of bright strokes above the plate in `measures.figureStrokeArea`.
+The warning badge's columns are left out, and the strokes left must reach further than the unit alone.
+
 The Widget walk checks hover cards against their tiles’ accessibility frames, carries and snaps the widget by its
 painted body, and measures S/M/L tiles at 48/56/64 points. It captures the collapsed edge sliver separately, then
 hovers it to recover the previous placement. After the Deck closes, a click on the real menu-bar item opens Glance
@@ -94,7 +97,7 @@ window to be ahead of the other one, and the Deck to be the app's focused window
 
 ## Output
 
-`manifest.json` records `sourceSHA`, `artifact`, `finish`, `language`, and `host` (display, permissions and GPU).
+`manifest.json` records `sourceSHA`, `cliOrigin`, `cliVersion`, `cliSourceCommit` or `cliReleaseTag`, `finish`, `language`, and `host` (display, permissions and GPU).
 
 - `steps[]`: `step`, `title`, `expected`, `prototype`, `status` (`pass`, `fail`, `not-run`, `skipped`), `reason`,
   `seconds` (how long the step took), `measures` (numbers a step records, below), `file` (full screen), `crop`
@@ -201,8 +204,8 @@ The synthetic leg also captures a third tile and the exhausted tile. The 13-inch
 sign-in can only be in the Keychain. On its first-run row the `keychain-later` step presses Later: the reader is allowed,
 stays without Keychain access, and nothing reads the Keychain. `walk.readable` lists the readings of the readable
 subscriptions. The `readable-tiles` check (after the walk) and `restart-readings` (after quit and relaunch) require a
-widget tile for each, so the unreadable reader may not hide them. A tile without a value reports its percentage in its
-help.
+widget tile for each, so the unreadable reader may not hide them. A tile without a value says its percentage in its
+label, and an empty window as "used up".
 
 Every leg decides the result of the run: one red leg makes it red, and the others still walk and report (`fail-fast:
 false`). Before #3362 only the synthetic leg decided, so an older run that reads `success` can hold red dogfood or

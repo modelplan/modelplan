@@ -23,8 +23,7 @@ import ModelPlanWire
         var reviewConsent: @MainActor (String) -> Void
     }
 
-    /// The word on the second key today (`expand` in desktop/cockpit/src/strings/te/common.ts). D935 renames it, with #2635
-    /// for every place that writes it.
+    /// The word on the second key today. D935 renames it, with #2635 for every place that writes it.
     static func panelWord(chinese: Bool) -> String { chinese ? "展开" : "Expand" }
 
     let environment: Environment

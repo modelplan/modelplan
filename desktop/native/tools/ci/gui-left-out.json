@@ -2,6 +2,8 @@
   "schemaVersion": 1,
   "_comment": "#3053: what the pull request Mac job may leave out of its headless leg and of the GUI classes it selected; everything else that does not run is red. \"skips\": \"Class/test\": why it may skip there (the machine lacks something, or the test is opt-in or deferred); never a missing build input (cockpit bundles, their pins, the test CLIs), which the job builds. \"buildFlags\": why the classes behind a compile flag do not run in this job, and where they run. The job reads main's copy, never the pull request's, so a new entry lands in a pull request of its own first (docs/mac-ci.md).",
   "skips": {
+    "D3515ResetArrivalCaptureTests/testCaptureTheResetArrivalCard": "opt-in capture of the hover card with a reset row: runs only with TEARRIVAL_CARD_OUTPUT naming an output directory, which no CI leg supplies",
+    "D3515ResetArrivalCaptureTests/testCaptureTheResetArrivalDeck": "opt-in capture of the hosted Deck with a reset: runs only with TEARRIVAL_DECK_OUTPUT naming an output directory, which no CI leg supplies",
     "DesignCapture3048/testHostedDesignCapture3048CardSlide": "requires the output directory set by the hosted design-captures workflow",
     "D3515ResetArrivalCaptureTests/testCaptureTheResetArrivalCard": "opt-in capture of the hover card with a reset row: runs only with TEARRIVAL_CARD_OUTPUT naming an output directory, which no CI leg supplies",
     "D3515ResetArrivalCaptureTests/testCaptureTheResetArrivalDeck": "opt-in capture of the hosted Deck with a reset: runs only with TEARRIVAL_DECK_OUTPUT naming an output directory, which no CI leg supplies",

@@ -71,6 +71,24 @@ import ModelPlanWire
         }
     }
 
+    // The wallet uses the same failed account and finished tile as the hover card.
+    func drawKeptBalance(into folder: URL) async throws {
+        let scene = try XCTUnwrap(cardScenes().first { $0.name == "kept-balance" })
+        for (sizeName, size) in Self.sizes {
+            for finish in Self.finishes {
+                for (locale, language) in Self.locales {
+                    try await withApp(scene, appearance: finish.appearance, size: size, language: language) { app in
+                        let view = app.composition.dock.dockView
+                        let words = try XCTUnwrap(view.teTileWordsForChecks(Self.ref(0)))
+                        XCTAssertTrue(words.contains("$18.46"))
+                        let file = "widget-\(sizeName)-kept-balance-\(finish.name)-\(locale.prefix(2)).png"
+                        try write(try draw(view), to: folder.appendingPathComponent(file))
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: - The pictures
 
     private struct Shot {
@@ -173,8 +191,9 @@ import ModelPlanWire
         var lasting = false
         var reserve = false
         var resetArrived = false
-        /// A prepaid API account's wallet, in yuan.
+        /// A prepaid API account’s wallet.
         var balance: Double? = nil
+        var currency = "CNY"
         /// The engine's return time of a used-up quota or of paid use, already rounded: value, unit (English, Chinese).
         var back: (value: String, en: String, zh: String)? = nil
     }
@@ -282,7 +301,9 @@ import ModelPlanWire
                                           age: 4_800, failure: "login_expired")]),
             ("reserve", [Sub(provider: "codex", windows: [week(34)], reserve: true)]),
             ("overage", [paid("codex", value: "2h", en: "2h", zh: "2时")]),
-            ("prepaid", [Sub(provider: "deepseek", windows: [], balance: 12.5)]),
+            ("prepaid", [Sub(provider: "deepseek", windows: [], balance: 18.46, currency: "USD")]),
+            ("kept-balance", [Sub(provider: ReaderKeyProvider.deepseek.rawValue, windows: [], state: "failed",
+                                  value: "retained", age: 4_800, failure: "network", balance: 18.46, currency: "USD")]),
             ("monthly-only", [Sub(provider: "codex", windows: [month(60, 288)])]),
             ("long-names", [Sub(provider: "copilot", plan: "Enterprise Business Unlimited", windows: [week(34)],
                                 state: "stale", value: "retained", age: 1_500)]),
@@ -393,8 +414,10 @@ import ModelPlanWire
             let window = sub.windows.first, left = window?.left ?? 0
             let word = window?.role == "session" ? ("5时", "5h") : window?.role == "monthly" ? ("月", "mo") : ("周", "wk")
             if let balance = sub.balance {
-                let amount = String(format: "¥%.2f", balance)
-                return try engineTile(Self.ref(index), .amount, vendor: vendor, plan: plan, label: ("余额", "Balance"),
+                let amount = String(format: "$%.2f", balance)
+                let kept = sub.value == "retained"
+                return try engineTile(Self.ref(index), kept ? .kept : .amount, vendor: vendor, plan: plan,
+                                      label: kept ? ("旧", "old") : ("余额", "Balance"),
                                       value: (amount, amount), under: ("余额", "Balance"), spoken: (name, name))
             }
             if window?.full == true, let back = sub.back {
@@ -459,6 +482,25 @@ import ModelPlanWire
         row["expiresAt"] = "2099-01-01T00:00:00Z"
         row.removeValue(forKey: "stateAfterExpiry"); row.removeValue(forKey: "nextStep")
         return try decoded(root, projection, rows: [row])
+    }
+
+    static func providerID(for code: String) throws -> String {
+        switch code {
+        case "schema_changed": return "kiro"
+        case "unsupported_client": return "gemini"
+        case "keychain_denied", "saved_key_refused": return "zai"
+        case "network": return "codex"
+        default: throw CocoaError(.coderInvalidValue)
+        }
+    }
+
+    /// The same engine rows feed the Deck, the Settings window and the hover cards.
+    func failureRows(_ code: String, kept: Bool) throws -> WireRowsSnapshot {
+        let provider = try Self.providerID(for: code)
+        let state = code == "keychain_denied" ? "needs_keychain" :
+            ["unsupported_client", "saved_key_refused"].contains(code) ? "needs_action" : "failed"
+        return try snapshot([Sub(provider: provider, windows: kept ? [week(34)] : [], state: state,
+                                 value: kept ? "retained" : "none", age: 4_800, failure: code)])
     }
 
     /// `later`: the next delivery of the same rows.
@@ -527,7 +569,7 @@ import ModelPlanWire
             }
             if let balance = sub.balance {
                 account["kind"] = "api"; account["route"] = "api_key_api"
-                account["credits"] = ["balance": balance, "unit": "money", "currency": "CNY"]
+                account["credits"] = ["balance": balance, "unit": "money", "currency": sub.currency, "observedAt": stamp(-sub.age)]
             }
             var row = template
             row.removeValue(forKey: "quotaDisplay"); row.removeValue(forKey: "refreshNotBefore")
@@ -549,7 +591,16 @@ import ModelPlanWire
                                    "availableAt": NSNull(), "disabledReason": NSNull()]
                 row["expiresAt"] = NSNull(); row["stateAfterExpiry"] = NSNull()
             }
-            row["accounts"] = [account]
+            if let code = sub.failure, let words = Self.causeWords[code] {
+                if sub.value == "none" { row["surfaces"] = ["menu", "settings"] }
+                row["reason"] = ["code": code, "text": words]
+                if code == "unsupported_client" { row["nextStep"] = NSNull() }
+                if code == "keychain_denied" || code == "saved_key_refused" {
+                    row["nextStep"] = ["action": code == "keychain_denied" ? "open_settings_keychain" : "open_settings_consent",
+                                       "text": ["en": "Review access in Subscriptions", "zh": "在订阅中检查权限"]]
+                }
+            }
+            row["accounts"] = sub.value == "none" ? [[String: Any]]() : [account]
             rows.append(row)
             // A run-out estimate is for the first window; "lasts" is said of every window.
             func forecast(_ window: Window, runsOutAt: Any, pace: String, basis: String) {
@@ -566,21 +617,71 @@ import ModelPlanWire
             }
         }
         // The reset reached this account ten minutes ago, within the announced window.
-        let reset = D3494Scene(now: wall)
-        let events = subs.indices.filter { subs[$0].resetArrived }.map { index in
-            reset.event("synthetic-reset-1", "announced", published: -3_600, through: 3_600,
-                        arrivals: [reset.arrived(Self.ref(index), at: -600)])
+        let events: [[String: Any]] = subs.indices.filter { subs[$0].resetArrived }.map { index in
+            ["version": 1, "id": "synthetic-reset-1", "provider": "openai", "rowId": "codex", "planIds": ["pro"],
+             "status": "announced", "publishedAt": stamp(-3_600), "expiresAt": stamp(86_400),
+             "source": ["kind": "publication", "publicationId": "0123456789abcdef01234567", "url": "https://example.test/reset"],
+             "schedule": ["precision": "window", "from": stamp(-3_600), "through": stamp(3_600)],
+             "arrivals": [["subscriptionRef": Self.ref(index), "state": "arrived", "arrivedAt": stamp(-600)]]]
         }
         let result = try decoded(root, projection, rows: rows, forecasts: forecasts, resetEvents: events)
         XCTAssertEqual(result.projection.resetEvents?.count, events.count, "the synthetic reset was dropped")
         // The decoder also drops a wallet or a failure it cannot read, which would picture another state.
         for (sub, row) in zip(subs, result.projection.rows) {
             let account = row.accounts.first
+            if sub.value == "none" {
+                XCTAssertTrue(row.accounts.isEmpty)
+                continue
+            }
             XCTAssertEqual(account?.windows.count, sub.windows.count, sub.provider)
             XCTAssertEqual(account?.credits != nil, sub.balance != nil, sub.provider)
             XCTAssertEqual(account?.lastFailure != nil, sub.failure != nil, sub.provider)
         }
         return result
+    }
+
+    private static let causeWords = [
+        "unsupported_client": ["en": "The provider no longer serves this tool for this account; use its replacement",
+                               "zh": "服务商已停止为此账户提供这个工具，请改用替代工具"],
+        "keychain_denied": ["en": "ZCode may keep its sign-in key in the Keychain. Allow ModelPlan to read it in Settings; when macOS asks, choose Always Allow.",
+                            "zh": "ZCode 的登录密钥可能保存在钥匙串中。请在设置中允许 ModelPlan 读取；macOS 询问时请选择“始终允许”。"],
+        "saved_key_refused": ["en": "The saved key no longer works", "zh": "保存的密钥已失效"],
+        "schema_changed": ["en": "The data format has changed", "zh": "数据格式变了"],
+        "network": ["en": "Can't reach the service", "zh": "连不上服务"]
+    ]
+
+    func drawCauseCards(into folder: URL, dark: Bool, locale: String) async throws {
+        let finish: SettingsTheme = dark ? .night : .day
+        let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
+        let suffix = "\(dark ? "black" : "silver")-\(locale).png"
+        for (code, name) in [("unsupported_client", "retired"), ("keychain_denied", "keychain"), ("network", "network")] {
+            let provider = try Self.providerID(for: code)
+            let state = code == "unsupported_client" ? "needs_action" : code == "keychain_denied" ? "needs_keychain" : "failed"
+            let kept = Sub(provider: provider, windows: [week(34)], state: state, value: "retained", age: 4_800, failure: code)
+            let failed = Sub(provider: provider, windows: [], state: state, value: "none", failure: code)
+            let scene = WidgetScene(name: name, rows: .subs([kept]))
+            try await withApp(scene, appearance: finish, size: .medium, language: language) { app in
+                let host = app.composition.dock
+                try presentSyntheticHostCard(host, id: Self.ref(0))
+                try write(try draw(card: host.card), to: folder.appendingPathComponent("card-long-kept-\(name)-\(suffix)"))
+            }
+            if code == "network" { continue }
+            // With no previous reading there is no account to hover. Supply the same cause to the card host.
+            let row = try XCTUnwrap(snapshot([failed]).projection.rows.first)
+            let title = language == .english ? row.name.en : row.name.zh
+            let reason = language == .english ? row.reason.text.en : row.reason.text.zh
+            var input = DockInstrumentInput(id: Self.ref(0), name: title, windows: [])
+            input.dataState = .unavailable
+            let card = DockContentRow(input: input, reason: reason, nextStep: "", cardReadingState: .error)
+            try await withSuppliedCard(SuppliedScene(name: name, row: card), appearance: finish, language: language) { view in
+                try write(try draw(card: view), to: folder.appendingPathComponent("card-long-failed-\(name)-\(suffix)"))
+            }
+            let empty = WidgetScene(name: name, rows: .subs([failed]), empty: "causes")
+            try await withApp(empty, appearance: finish, size: .medium, language: language) { app in
+                let view = try emptyCard(app.composition.dock)
+                try write(try draw(card: view), to: folder.appendingPathComponent("empty-long-cause-\(name)-\(suffix)"))
+            }
+        }
     }
 
     // MARK: - Cards no engine row reaches
@@ -734,6 +835,7 @@ import ModelPlanWire
             "card-states-reserve": ["card-reserve"],
             "card-states-overage": ["card-overage"],
             "card-states-prepaid": ["card-prepaid"],
+            "card-states-kept-balance": ["card-prepaid", "tile-old"],
             "card-states-monthly-only": ["card-monthly-only"],
             "card-states-long-names": ["card-long-names"],
             "card-states-pay-as-you-go": ["card-paid-api"],

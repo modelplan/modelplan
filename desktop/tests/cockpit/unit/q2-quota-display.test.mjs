@@ -11,7 +11,7 @@ const {conforms}=await import('../../../cockpit/.tmp/compiled/src/schema.js');
 const {definitions}=await import('../../../cockpit/.tmp/compiled/generated/wire.js');
 const {displayedWindow,quotaCells,quotaDeadline,quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
 const {availableRows,quotaPace,value}=await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
-const {glanceConclusion}=await import('../../../cockpit/.tmp/compiled/src/skins/te/glance.js');
+const {quotaEvents}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-events.js');
 
 const read=path=>JSON.parse(readFileSync(new URL('../../../../'+path,import.meta.url),'utf8'));
 const table=read('cli/internal/rows/testdata/quota-display.json'),now=Date.parse(table.now);
@@ -107,7 +107,7 @@ test('Q2: a legacy row without an account still offers consent review',()=>{
 
 const surface = rows => ({
  appearance: {locale: 'en'}, local: text => text.en, text: key => key,
- since: String, tapeOffset: 0, glance: true, page: 0, rows,
+ since: String, tapeOffset: 0, page: 0, rows,
 });
 
 test('Q2: a stale window in a fresh account is kept visibly without current-reading attributes or pace', () => {
@@ -128,7 +128,7 @@ test('Q2: a stale window in a fresh account is kept visibly without current-read
  assert.match(value(c, displayedWindow(row), row, now, false, true), /data-reading-value/);
 });
 
-test('Q2: Glance names the weekly forecast even when the session window is held', () => {
+test('Q2: the weekly forecast stands even when the session window is held', () => {
  const base = table.cases.find(c => c.name === 'the cells hold the short and the long window');
  const short = base.account.windows.find(window => window.role === 'session');
  const weekly = base.account.windows.find(window => window.role === 'weekly');
@@ -139,10 +139,10 @@ test('Q2: Glance names the weekly forecast even when the session window is held'
   windows: base.display[0].windows.map(window => window.id === weekly.id
    ? {...window, state: 'runs_out', runsOutAt: runOut} : window)};
  const row = rowOf({...base, account, display: [verdict]});
- const html = glanceConclusion(surface([row]), row, [row], now);
+ const forecast = quotaEvents(surface([row]), [row], now).runOuts[0];
  assert.equal(displayedWindow(row)?.wire.id, short.id);
- assert.match(html, /data-estimate="true"/);
- assert.ok(html.includes('weekly runs out'), html);
+ assert.equal(forecast?.window.wire.id, weekly.id);
+ assert.equal(forecast.at, Date.parse(runOut));
 });
 
 test('Q2: mixed window verdicts keep stale quota out of the current reading and pace', () => {
