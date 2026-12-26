@@ -18,6 +18,7 @@ import * as Gui from "../merge-gates/gui-defer.mjs";
 import { allJobs, collectDeferrals } from "../ci-pool/deferrals.mjs";
 import { finalVerdict } from "../ci-ok/final.mjs";
 import { matches, pathList } from "../ci-ok/queue-scope.mjs";
+import { PRODUCER_WORKFLOWS } from "../ci-ok/producer-scope.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -95,13 +96,35 @@ test("#2312 a desktop change runs the desktop family and its native smoke, and t
 
 test("#2312 a producer-policy change runs every Linux family, also when an earlier entry of the window made it", (t) => {
   const want = [...ALWAYS, "desktop-run", "u11-cockpit-visual", ...LINUX.map((family) => `${family}-run`)].sort();
-  for (const file of ["scripts/ci-ok/final.mjs", "scripts/ci-pool/select.mjs", "scripts/merge-gates/rules.mjs", ".github/workflows/merge-gates.yml"]) {
+  for (const file of ["scripts/ci-ok/final.mjs", ".github/workflows/ci.yml", ".github/workflows/mac-tail.yml"]) {
     const s = scratch(t);
     const earlier = s.commit(file);
     assert.deepEqual(trueOf(s.run().outputs), want, file);
     s.commit("docs/later.txt");
     assert.deepEqual(trueOf(s.run({ BASE: earlier }).outputs), want, `${file} earlier in the window`);
   }
+});
+
+test("a change of the merge gate, the runner choice or another workflow adds no family, for itself and for later entries", (t) => {
+  for (const file of ["scripts/merge-gates/rules.mjs", "scripts/ci-pool/select.mjs", ".github/workflows/merge-gates.yml"]) {
+    const s = scratch(t);
+    const earlier = s.commit(file);
+    const own = trueOf(s.run().outputs);
+    assert.ok(!own.includes("u11-cockpit-run"), file);
+    s.commit("docs/later.txt");
+    assert.deepEqual(trueOf(s.run({ BASE: earlier }).outputs), ALWAYS, `${file} earlier in the window`);
+  }
+});
+
+test("the producer workflows are ci.yml and every workflow that it calls, also through another one", () => {
+  // Only the Mac pool's helpers stay outside: they choose or list runners and write no Linux result.
+  const helpers = ["nongui-pool", "runner-inventory"].map((name) => `.github/workflows/${name}.yml`);
+  const reached = new Set([CI]);
+  for (const path of reached) {
+    for (const [, called] of wfText(path).matchAll(/\buses:\s*["']?\.\/(\.github\/workflows\/[^\s"'#]+)/g)) reached.add(called);
+  }
+  assert.ok(reached.size > 20);
+  assert.deepEqual([...reached].sort(), [...PRODUCER_WORKFLOWS, ...helpers].sort());
 });
 
 test("#2312 a wrong commit, event or base and a missing or repeated path list fail without any decision", (t) => {

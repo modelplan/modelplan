@@ -644,12 +644,17 @@ extension DecodeTests {
                                                // The Glance's own drawing states (#2972): peak hours and names that need room in the conclusion.
                                                "announced_claude", "run_out_long_name", "peak_one", "peak_tentative", "peak_unavailable",
                                                // The widget's own drawing states (#3272): kept numbers that count what is used, today's spend, a peak over a third.
-                                               "kept_used", "spent_today", "peak_third"])
+                                               "kept_used", "spent_today", "peak_third",
+                                               // The scenes the state tables' rows name beside those (#3141).
+                                               "friday_risk", "thursday_return", "system_permission", "refill", "unread_alerts", "strip_marks", "spoken",
+                                               "login_kept", "login_lost", "network_kept", "old_week", "monthly_only", "wallet_only", "one_week", "quiet",
+                                               "card_peak"])
         for scene in scenes {
             for (surface, isGlance) in [(scene.surfaces.glance, true), (scene.surfaces.widget, false)] {
                 XCTAssertTrue(surface.state.isKnown, scene.name)
-                // #3050: while the first reads run the Glance draws its waiting line and no row. Every other surface has rows.
-                if isGlance && surface.state == .loading {
+                // #3050: while the first reads run the Glance draws its waiting line and no row. With nothing readable and nothing
+                // to say about it, it has none either (#3141). Every other surface has rows.
+                if isGlance && (surface.state == .loading || scene.name == "nothing_to_show") {
                     XCTAssertTrue(surface.rows.isEmpty, scene.name)
                 } else {
                     XCTAssertTrue((1...8).contains(surface.rows.count), scene.name)

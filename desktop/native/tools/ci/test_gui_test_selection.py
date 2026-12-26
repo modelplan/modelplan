@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import gui_test_selection as selection
 import native_test_partition as partition
@@ -66,6 +67,46 @@ class SelectTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             mode, classes = selection.select(list(changed), self.root, MANIFEST)
         return selection.render(mode, classes)
+
+    def check_cut_skip(self, earlier_batch):
+        pkg = MANIFEST["packages"]["app-integration"]
+        listed = [f"{pkg['testModule']}.{case}" for case in
+                  ("FastTests/testA", "WindowTests/testA", "WidgetTests/testA", "WidgetTests/testB")]
+        finished = ("Test Case '-[ModelPlanAppIntegrationTests.WindowTests testA]' passed (0.1 seconds).\n"
+                    "Test Suite 'WindowTests' passed at 2026-12-25 07:42:38.641.\n")
+        partial = ("Test Case '-[ModelPlanAppIntegrationTests.WidgetTests testA]' skipped (0.1 seconds).\n"
+                   "Test Case '-[ModelPlanAppIntegrationTests.WidgetTests testB]' started.\n")
+        batch = "WidgetTests" if earlier_batch else "WindowTests,WidgetTests"
+        log = self.root / "batch.log"
+        for allowed in (True, False):
+            with self.subTest(allowed=allowed):
+                skips = {"WidgetTests/testA": "opt-in"} if allowed else {}
+                log.write_text(partial if earlier_batch else finished + partial)
+                out, err = io.StringIO(), io.StringIO()
+                with patch.object(partition, "trusted_left_out", return_value={"skips": skips, "buildFlags": {}}):
+                    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                        status = selection.main(["cut", "--only", batch, "--log", str(log), "--root", str(self.root)])
+                    combined = (finished if earlier_batch else "") + log.read_text()
+                    line, refused = selection.report("WindowTests,WidgetTests", combined, self.root, MANIFEST,
+                                                     late=["WidgetTests"])
+                done = out.getvalue().strip()
+                self.assertEqual(done, "none" if earlier_batch else "WindowTests")
+                _, expected, _ = partition.plan(pkg, listed, "hosted-gui", partition.parse_only(done))
+                self.assertEqual(partition.verify(pkg, expected, log.read_text(), "hosted-gui", skips), [])
+                self.assertEqual(refused, [])
+                self.assertIn("1 ran", line)
+                self.assertIn("time cap and stay in the train: WidgetTests", line)
+                if allowed:
+                    self.assertEqual(status, 0, err.getvalue())
+                else:
+                    self.assertNotEqual(status, 0)
+                    self.assertIn("ModelPlanAppIntegrationTests.WidgetTests/testA", err.getvalue())
+
+    def test_cut_checks_skips_when_another_class_finished(self):
+        self.check_cut_skip(earlier_batch=False)
+
+    def test_cut_checks_skips_when_only_an_earlier_batch_finished(self):
+        self.check_cut_skip(earlier_batch=True)
 
     def test_ci_package_and_test_infrastructure_select_the_full_suite(self):
         for path in [".github/workflows/desktop.yml", ".github/workflows/trusted-mac.yml",

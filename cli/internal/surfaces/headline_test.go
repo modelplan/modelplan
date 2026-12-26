@@ -4,7 +4,9 @@ package surfaces
 import (
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
@@ -24,6 +26,34 @@ func TestPerModelQuotasAreNotSaidToHaveNoReading(t *testing.T) {
 	spoken := s.Glance.Rows[0].Spoken
 	if !strings.Contains(spoken.EN, "Pro 20% left") || strings.Contains(spoken.EN, "no reading") {
 		t.Errorf("spoken %+v", spoken)
+	}
+}
+
+// The widget's spoken parts hold the same reading, with the percentage apart from the rest so that it can be left out.
+func TestPerModelQuotasKeepTheirReadingInStructuredSpeech(t *testing.T) {
+	forecast := runsOut(model("Pro", 20), 30*time.Minute)
+	for _, tc := range []struct {
+		name string
+		age  time.Duration
+		pro  rows.WindowInput
+		want wire.SurfaceSpeech
+	}{
+		{"left", 0, model("Pro", 20), wire.SurfaceSpeech{Value: same("20%"), State: text("剩", "left"), Timing: text("3天后重置", "resets in 3d")}},
+		{"runs out", 0, forecast, wire.SurfaceSpeech{Value: same("20%"), State: text("剩", "left"), Timing: text("预计 30分后用完", "runs out in 30m")}},
+		{"used up", 0, model("Pro", 0), wire.SurfaceSpeech{State: text("用完", "used up"), Timing: text("3天后恢复", "back in 3d")}},
+		{"old", 20 * time.Minute, model("Pro", 20), wire.SurfaceSpeech{Value: same("20%"), State: text("剩", "left"), LastRead: text("20 分钟前读到", "read 20 min ago")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := at(project(sub{tool: "antigravity", plan: "pro", age: tc.age, windows: []rows.WindowInput{model("Flash", 80), tc.pro}}), now).Widget.Rows[0]
+			if row.Speech == nil {
+				t.Fatalf("row = %+v", row)
+			}
+			got := *row.Speech
+			tc.want.Name, tc.want.Window = row.Name, same("Pro")
+			if got != tc.want {
+				t.Errorf("speech = %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }
 
