@@ -139,7 +139,10 @@ func TestTheNumberOfATileCanBeLeftUnspoken(t *testing.T) {
 	}
 	for _, s := range scenes() {
 		for _, row := range s.Surfaces.Widget.Rows {
-			has := row.MemberID != "" && row.Value != same("—") || row.Tile == wire.SurfaceTileUsedUp || row.Tile == wire.SurfaceTilePaidUse
+			has := row.MemberID != "" && row.Value != same("—") || row.Tile == wire.SurfaceTileUsedUp || row.Tile == wire.SurfaceTilePaidUse || row.Tile == wire.SurfaceTileRest
+			if s.Name == "nine" && row.Tile == wire.SurfaceTileRest {
+				checkRestTilePlainSentence(t, row)
+			}
 			if (row.SpokenPlain != nil) != has {
 				t.Errorf("%s: %s %s, plain %+v", s.Name, row.Tile, row.Name.EN, row.SpokenPlain)
 			}
@@ -153,6 +156,28 @@ func TestTheNumberOfATileCanBeLeftUnspoken(t *testing.T) {
 			}
 		}
 	}
+}
+
+func checkRestTilePlainSentence(t *testing.T, row wire.SurfaceRow) {
+	t.Helper()
+	want := text("其余 2 个，有的会提前用完，打开完整面板看它们", "2 more, some run out early, opens the Deck")
+	if row.Tile != wire.SurfaceTileRest || row.SpokenPlain == nil || *row.SpokenPlain != want {
+		t.Errorf("rest tile %s: plain %+v, want %+v", row.Tile, row.SpokenPlain, want)
+	}
+}
+
+func TestTheRestTileHasAPlainSentenceWhenCountedAsUsed(t *testing.T) {
+	nine := sceneNamed(t, "nine")
+	tiles := at(nine.Projection, now, func(in *Input) {
+		// Keep the same subscriptions behind +N in both modes.
+		for _, row := range nine.Surfaces.Widget.Rows {
+			if row.MemberID != "" {
+				in.Params.Order = append(in.Params.Order, row.MemberID)
+			}
+		}
+		in.Params.Basis = wire.SurfaceBasisUsed
+	}).Widget.Rows
+	checkRestTilePlainSentence(t, tiles[len(tiles)-1])
 }
 
 // State table, "widget-twins": the user's own name, else the first plan word the other does not have, else the number.
