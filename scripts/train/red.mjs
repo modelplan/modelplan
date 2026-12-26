@@ -133,12 +133,21 @@ export function parseState(body) {
 // macrevb-1544-6: everything this module or revert.mjs writes in public (incident title, body, embedded state, comments,
 // the revert PR) is built from this allow-list only. A failed leg is its policy key, its class and the failing step's
 // name (text of the public workflow file); never the runner name, runner group, labels or a free-text reason, which
-// carry owner-runner identity (train.mjs's "why"). A fixed phrase per class stands in for the detail.
+// carry owner-runner identity (train.mjs's "why"). Shared job outcomes are reported separately from revert eligibility.
 export const CLASSES = Object.freeze({ product: "failed on an admitted runner", infrastructure: "runner, admission or setup problem", missing: "no job for this leg in the attempt" });
 const SAFE_KEY = /^[a-z0-9][a-z0-9:._-]{0,80}$/i;
 const safeStep = (s) => (typeof s === "string" && s ? s.replace(/[\x00-\x1f]/g, " ").slice(0, 160) : null);
+const SHARED_CAUSE = "one job for several checks, cause not separated";
 export function publicLeg(f) {
-  return { key: SAFE_KEY.test(String(f?.key ?? "")) ? f.key : "unknown", cls: Object.hasOwn(CLASSES, f?.cls) ? f.cls : "infrastructure", step: safeStep(f?.step), ...(f?.tests?.length ? { outcome: "test failure", tests: f.tests.filter((id) => /^[A-Za-z_][A-Za-z0-9_./:-]{0,199}$/.test(id)) } : {}) };
+  const leg = {
+    key: SAFE_KEY.test(String(f?.key ?? "")) ? f.key : "unknown",
+    cls: Object.hasOwn(CLASSES, f?.cls) ? f.cls : "infrastructure",
+    step: safeStep(f?.step),
+  };
+  const tests = f?.tests?.filter((id) => /^[A-Za-z_][A-Za-z0-9_./:-]{0,199}$/.test(id));
+  if (tests?.length) return { ...leg, outcome: "test failure", tests };
+  if (f?.shared || f?.outcome === SHARED_CAUSE) return { ...leg, outcome: SHARED_CAUSE };
+  return leg;
 }
 const sha40 = (v) => (/^[0-9a-f]{40}$/.test(String(v ?? "")) ? v : null);
 const int = (v) => (Number.isSafeInteger(v) ? v : null);
@@ -159,10 +168,15 @@ export function publicState(s) {
 export function renderIncident(input, repo) {
   const s = publicState(input);
   const cell = (v) => String(v ?? "").replaceAll("|", BS + "|");
-  const legs = s.failed.map((f) => "| " + f.key + " | " + f.cls + " | " + cell(f.step) + " | " + (f.tests?.length ? cell(f.tests.join(", ")) + "; " : "") + CLASSES[f.cls] + " |");
+  const legs = s.failed.map((f) => {
+    const detail = f.tests?.length ? f.outcome + ": " + f.tests.join(", ") : f.outcome ?? CLASSES[f.cls];
+    return "| " + f.key + " | " + (f.outcome ? "shared job" : f.cls) + " | " + cell(f.step) + " | " + cell(detail) + " |";
+  });
   const a = s.attribution;
+  const shared = s.failed.some((f) => f.outcome);
   const next = a.kind === "culprit"
     ? "Culprit: #" + a.culprit.pr + " (merge " + a.culprit.sha.slice(0, 12) + "): " + a.why + ". " + (s.revertPr ? "Revert: #" + s.revertPr + "." : s.plannedAt ? "A revert PR is being opened (planned " + s.plannedAt + ")." : "TRAIN_REVERT is off: the qualified fixer decides.")
+    : shared ? "No automatic revert: a shared job cannot establish which merge caused the failure. The qualified fixer decides."
     : "No automatic revert (" + a.kind + "): " + a.why + ". The qualified fixer decides.";
   return [
     "The main train is red (D587 WP3). Merging continues; test builds are withheld for every commit from " + s.red.slice(0, 12) + " until green passes it.",
@@ -307,6 +321,20 @@ export async function latestRunAt(gh, sha) {
   return latestPerSha(await gh.all(WORKFLOW_API + "/runs?branch=main&head_sha=" + sha, "workflow_runs", 100)).get(sha) ?? null;
 }
 
+// A red train holds builds. Use the earliest open release milestone, excluding
+// the backlog. Keep the incident visible even if the plan cannot be read.
+async function incidentMilestone(gh, say) {
+  try {
+    const { items, complete } = await gh.pages("/milestones?state=open", null, 1000);
+    const milestones = items.filter((m) => Number.isSafeInteger(m.number) && m.title?.trim() && m.title.trim().toLowerCase() !== "later");
+    const releases = milestones.filter((m) => /^(?:beta|rc)\.\d+$|^\d+\.\d+\.\d+$/.test(m.title));
+    const candidates = releases.length ? releases : milestones;
+    if (complete && candidates.length) return candidates.sort((a, b) => a.number - b.number)[0].number;
+  } catch { /* The incident still needs to wake the fixer. */ }
+  say({ warning: "No open milestone available for the red train incident" });
+  return undefined;
+}
+
 // One pass. Returns the revert plan to hand to the revert job (or null).
 export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun = false, switchOn = true, readRange = rangeOf, now = () => new Date().toISOString(), repo = "modelplan/modelplan", say = () => {} }) {
   // CR-1796709538: TRAIN_RED_INCIDENT (default off) gates every write of this pass: reruns, incidents and closes.
@@ -380,7 +408,8 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
     } else if (number) { if (changed) await gh.patch("/issues/" + number, { body }); }
     else {
       try { await gh.post("/labels", { name: LABEL, color: "b60205", description: "The main train is red (D587 WP3); merging continues, builds are held" }); } catch { /* exists */ }
-      number = (await gh.post("/issues", { title: "Main train red at " + state.red.slice(0, 12) + ": " + state.failed.map((f) => f.key).join(", "), body, labels: [LABEL] })).number;
+      const milestone = await incidentMilestone(gh, say);
+      number = (await gh.post("/issues", { title: "Main train red at " + state.red.slice(0, 12) + ": " + state.failed.map((f) => f.key).join(", "), body, labels: [LABEL, "priority:P0"], milestone })).number;
     }
     if (!dryRun) {
       if (revert) out = revertPlan(state, number);

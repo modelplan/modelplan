@@ -220,6 +220,12 @@ function world(over = {}) {
   const w = { green: G, runs: [], jobs: {}, commitPulls: {}, pulls: {}, issues: {}, nextNumber: 500, writes: [], prs: [], failPullCreate: 0, onList: null, listCount: 0, ...over };
   const runsBy = (q) => w.runs.filter((r) => !q.head_sha || r.head_sha === q.head_sha);
   const gh = {
+    pages: async (p) => {
+      if (p === "/milestones?state=open") return { complete: true, items: [
+        { title: "Later", number: 1 }, { title: "beta.8", number: 9 }, { title: "beta.7", number: 8 },
+      ] };
+      throw new Error("unexpected pages " + p);
+    },
     get: async (p) => {
       if (/^\/check-runs\/\d+\/annotations$/.test(p)) return [];
       if (p === "/git/ref/heads/green") { if (!w.green) throw new Error("GET: HTTP 404"); return { object: { sha: w.green } }; }
@@ -727,6 +733,67 @@ test("macrevb-1544-8: a newer run at the same SHA that appeared after the first 
 });
 
 
+for (const fixture of ["51804167431", "synthetic-names"]) {
+  test("#3330: shared Mac incident " + fixture, async () => {
+    const { run, job, annotations, synthetic } = JSON.parse(fs.readFileSync(
+      new URL("./fixtures/train-red-" + fixture + ".json", import.meta.url)));
+    const sha = run.head_sha;
+    const w = world({ runs: [{ ...trainRun(run.id, sha, run.run_attempt), ...run }] });
+    // Supply the passing checks and an identical first failure to give attribution
+    // its strongest case. Only the second attempt's failed job is recorded.
+    const shared = (name, attempt) => ({
+      ...job, name, id: ++jobId, run_attempt: attempt, head_sha: sha, status: "completed",
+      runner_name: job.runner_assigned ? "synthetic-hosted" : null, runner_group_name: "GitHub Actions",
+      conclusion: "success", steps: sharedMacMembers(name).map(([, { step }]) =>
+        ({ name: step, status: "completed", conclusion: "success" })),
+    });
+    const failed = (attempt) => {
+      const result = shared(job.name, attempt);
+      result.conclusion = job.conclusion;
+      if (attempt === run.run_attempt) result.id = job.id;
+      result.steps[0] = job.steps[0];
+      return result;
+    };
+    w.jobs[run.id + "#1"] = [
+      ...attemptJobs(sha, 1).filter((j) => !/train-(transport|sequences)/.test(j.name)),
+      failed(1), shared("hosted-mac-evidence-v2", 1),
+    ];
+    w.jobs[run.id + "#2"] = [failed(2)];
+    w.commitPulls[sha] = [merged(12, sha, "seed-gui-regression")];
+    const pages = w.gh.pages;
+    w.gh.pages = async (path) => path === "/check-runs/" + job.id + "/annotations"
+      ? { items: annotations, complete: true } : pages(path);
+    const plan = await runRed({ gh: w.gh, incidentOn: true, revertOn: true, tools: tools([sha, G]),
+      readRange: () => [{ sha, files: culpritPr.files }] });
+    assert.equal(plan, null);
+    const created = posts(w, /^\/issues$/);
+    assert.equal(created.length, 1);
+    const issue = created[0][2];
+    assert.deepEqual(issue.labels, [LABEL, "priority:P0"]);
+    assert.equal(issue.milestone, 8);
+    const state = parseState(issue.body);
+    assert.equal(state.attribution.kind, "infrastructure");
+    assert.equal(state.attribution.culprit, null);
+    assert.equal(state.previous[0].cls, "infrastructure");
+    assert.equal(state.previous[0].step, job.steps[0].name);
+    assert.equal(state.failed[0].step, job.steps[0].name);
+    assert.equal(state.failed[0].cls, "infrastructure");
+    const report = issue.body.split("<!-- train-red-state")[0];
+    assert.doesNotMatch(report, /runner, admission or setup problem|no product failure|Cannot open/);
+    if (synthetic) {
+      assert.match(report, /cockpit-spi-tests \| test failure: ExampleTests\.test_load, ExampleTests\.test_mount/);
+    } else {
+      assert.equal(annotations.length, 30);
+      assert.equal(annotations.filter((a) => a.annotation_level === "failure" &&
+        a.title === "" && a.message === "Cannot open: File exists").length, 25);
+      assert.equal(annotations.filter((a) => a.annotation_level === "warning").length, 5);
+      assert.ok(annotations.every((a) => a.title !== "main train test failure"));
+      assert.match(report, /cockpit-spi-tests \| one job for several checks, cause not separated/);
+      assert.doesNotMatch(report, /test failure/);
+    }
+  });
+}
+
 // Recorded first attempts from the public Jobs API. Runner admission and the
 // merge range are synthetic; a second identical failure is a counterfactual
 // replay, since the incident switch has never been enabled. No logs are used.
@@ -814,7 +881,7 @@ for (const [fixture, kind, keys] of [
       assert.deepEqual(state.failed.map((f) => f.key).sort(), [...keys].sort());
       if (fixture === "shared-engine-drive") {
         assert.deepEqual(state.failed[0], { key: keys[0], cls: "infrastructure", step: "engine-drive", outcome: "test failure", tests: ["DriverTests.test_run"] });
-        assert.match(renderIncident(state, "modelplan/modelplan"), /engine-drive \| DriverTests\.test_run/);
+        assert.match(renderIncident(state, "modelplan/modelplan"), /engine-drive \| test failure: DriverTests\.test_run/);
       }
       assert.equal(state.attribution.kind, kind);
       assert.deepEqual(state.attribution.culprit, kind === "culprit" ? { sha: R1, pr: 12 } : null);
