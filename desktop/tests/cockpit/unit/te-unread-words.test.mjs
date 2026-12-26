@@ -134,8 +134,8 @@ test('the Subscriptions window: signed out and an ended sign-in are two texts, a
  assert.equal(status('en',failed('network')),'·|Can’t reach the service');
  assert.equal(status('zh-CN',failed('schema_changed')),'·|接口变了');
  const changed = { ...failed('schema_changed'), tool: 'kiro', actions: ['update'] };
- assert.equal(status('en', changed), '?|Answer format changed; needs a ModelPlan update');
- assert.equal(status('zh-CN', changed), '?|返回格式变了，需更新 ModelPlan');
+ assert.equal(status('en', changed), '·|Answer format changed; needs a ModelPlan update');
+ assert.equal(status('zh-CN', changed), '·|返回格式变了，需更新 ModelPlan');
  assert.equal(status('en',failed('file_unreadable')),'?|No permission to read');
  assert.equal(status('en',failed('network','')),'?|Can’t reach the service');
 });
@@ -153,19 +153,20 @@ test('every cause the user must act on has its own words, never those of a lost 
  }
 });
 
-test('Kiro changed answers offer an update over the last reading', () => {
+test('Kiro changed answers keep Retry now over the last reading with or without an updater', () => {
   const seen = scene('old reading, schema_changed');
   const row = seen.data.projection.rows[0];
   row.id = 'kiro';
   row.reason = { code: 'stale_reading', text: { en: 'Showing the last reading', zh: '显示的是上次读到的数' } };
   row.nextStep = { action: 'refresh', text: { en: 'Refresh later', zh: '稍后再刷新' } };
   seen.rows = quotaRows(seen.data, now, true);
-  for (const locale of locales) {
-    const { lower } = page(seen, locale, { selected: seen.rows[0] });
-    assert.match(lower, locale === 'en' ? /Answer format changed; needs a ModelPlan update/ : /返回格式变了，需更新 ModelPlan/);
-    assert.doesNotMatch(lower, /data-act="retry"/);
-    assert.match(lower, /data-act="subscriptions"/);
-    const updating = page(seen, locale, { selected: seen.rows[0], teCanUpdate: true });
-    assert.match(updating.lower, /data-act="update"/);
+  for (const locale of locales) for (const teCanUpdate of [false, true]) {
+    const { upper, lower } = page(seen, locale, { selected: seen.rows[0], teCanUpdate });
+    assert.equal(flat(lower), locale === 'en'
+      ? `Answer format changed; needs a ModelPlan update|last ok ${clock(old)}|Retry now`
+      : `返回格式变了，需更新 ModelPlan|上次成功 ${clock(old)}|现在重试`);
+    assert.match(lower, /data-act="retry"/);
+    assert.doesNotMatch(lower, /data-act="(?:update|subscriptions)"|te-badge/);
+    assert.match(upper, /data-remaining="40"/);
   }
 });

@@ -113,7 +113,8 @@ export function subscriptionPanel(post: (message: string) => void) {
       return tool.reasonLabel || words.failed;
     };
     // D943: "?" asks for something. After a failure the user can do nothing about, a subscription that was read before has none.
-    const nothingToDo = (tool: Tool) => tool.status === 'failed' && !!tool.last && [words.network, words.changed].some(text => text === failure(tool));
+    const nothingToDo = (tool: Tool) => tool.status === 'failed' && !!tool.last &&
+      [words.network, words.changed, teCopy[locale].kiroFormatChanged].some(text => text === failure(tool));
     const actionFor = (tool: Tool) => {
       if (tool.status === 'signed-out') return tool.actions.includes('retry') ? 'retry' : undefined;
       if (tool.reason === 'saved_key_refused') return tool.actions.includes('key') ? 'key' : undefined;

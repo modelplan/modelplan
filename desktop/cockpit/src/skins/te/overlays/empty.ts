@@ -29,10 +29,7 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
     signIn ? c.text(code === 'not_signed_in' ? 'signedOut' : 'signInExpired') : linked || denied ? c.text('cannotRead') : c.text('network');
   const last = Number.isFinite(selected.observed) ? `<small>${html(words.lastOk + readAt(c, selected.observed, now))}</small>` : '';
   if (keptAfterFailure(selected)) {
-    if (needsUpdate && !c.appearance.teCanUpdate) {
-      return `<h2>${label}${last}</h2><button type="button" data-primary data-act="subscriptions">${subscriptions}</button>`;
-    }
-    const update = (needsUpdate || code === 'update_required') && c.appearance.teCanUpdate;
+    const update = code === 'update_required' && c.appearance.teCanUpdate;
     return `<h2>${label}${last}</h2><button type="button" data-primary data-act="${update ? 'update' : 'retry'}">${c.text(update ? 'checkUpdates' : 'retry')}</button>`;
   }
   const action = savedKey || keychain || privacy || linked || (format && !c.appearance.teCanUpdate) ? 'subscriptions' : permission ? 'permission' : format ? 'update' : 'retry';
