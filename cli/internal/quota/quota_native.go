@@ -12,6 +12,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
 	"maps"
 	"net/http"
@@ -1496,7 +1497,7 @@ func nativeJoin(p Paths, x Selection, e codexbarEntry, ok bool, now time.Time) (
 	}
 	if ok && (e.Status == "ok" || len(e.Windows) != 0 || e.Balance != nil || e.expiredQuotaReading) {
 		ok = captureAllowed(p, x.Provider, e.Admission, false)
-		if ok && x.Provider == "opencodego" && x.Blocked == "" {
+		if ok && x.Provider == toolid.OpenCodeGo && x.Blocked == "" {
 			ok = openCodeGoCacheMatches(p, x, e)
 		}
 	}
