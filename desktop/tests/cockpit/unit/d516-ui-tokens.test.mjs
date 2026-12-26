@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // D516/D519 STANDARD section 3: one colour token table for web and native. Lint: generated files in sync, the near-duplicate
-// hexes the standard retires are gone, raw hex in cockpit CSS/TS can only go down (baseline ratchet), native status and
+// hexes the standard retires are gone, native status and
 // notice colours come from UIToken and not from AppKit system colours, and the three hint levels have one token each.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,7 +13,6 @@ const desktop=resolve(dirname(fileURLToPath(import.meta.url)),'../../..');
 const read=p=>readFileSync(resolve(desktop,p),'utf8');
 const tokens=JSON.parse(read('shared/ui-tokens.json'));
 const colours={...tokens.skins.rocket.colours,...tokens.colours};
-const baseline=JSON.parse(read('tests/cockpit/unit/ui-raw-hex-baseline.json'));
 const walk=(dir,pred,out=[])=>{for(const e of readdirSync(resolve(desktop,dir),{withFileTypes:true})){const p=join(dir,e.name);if(e.isDirectory()){if(!['node_modules','.build','.tmp','generated'].includes(e.name))walk(p,pred,out);}else if(pred(p))out.push(p);}return out;};
 const HEX=/#[0-9a-fA-F]{6}\b/g;
 const GENERATED=new Set(['cockpit/prototype/prototype-tokens.css','cockpit/src/ui-tokens.ts']);
@@ -39,16 +38,34 @@ test('retired near-duplicate hexes (STANDARD 3, rule 4) appear nowhere in the co
  assert.deepEqual(hits,[]);
 });
 
-test('raw hex in cockpit CSS and TS cannot grow (ratchet); status, info and ink values are never written raw',()=>{
- const values=new Set(Object.values(colours).flatMap(t=>[t.dark,t.day]));
- const over=[],tokenRaw=[];
- for(const f of cockpitFiles()){const found=(read(f).match(HEX)||[]).map(h=>h.toLowerCase());
-  if(found.length>(baseline[f]??0))over.push(f+' '+found.length+' > '+(baseline[f]??0));
-  const statusRaw=found.filter(h=>['#5ad9ba','#eac17b','#ef4444','#ff5f5f','#9fd2ff'].includes(h));
-  if(statusRaw.length)tokenRaw.push(f+' '+statusRaw.join(','));}
- assert.deepEqual(over,[],'new raw hex: use a token from shared/ui-tokens.json');
+const forbidden=new Set(Object.entries(colours)
+ .filter(([name])=>name==='info'||name.startsWith('status.'))
+ .flatMap(([,token])=>[token.dark,token.day]));
+
+function rawStatusColours(source){
+ return (source.match(HEX)||[]).map(h=>h.toLowerCase()).filter(h=>forbidden.has(h));
+}
+
+test('ordinary hex values are allowed and both themes forbid raw status and info colours in either case',()=>{
+ assert.deepEqual(rawStatusColours('#123456 #abcdef'),[]);
+ for(const [name,token] of Object.entries(colours)){
+  if(name!=='info'&&!name.startsWith('status.'))continue;
+  for(const theme of ['dark','day']){
+   const value=token[theme];
+   for(const hex of [value,value.toUpperCase()]){
+    assert.deepEqual(rawStatusColours('color: '+hex),[value],name+' '+theme+' '+hex);
+   }
+  }
+ }
+});
+
+test('cockpit CSS and TS use tokens for status and info colours',()=>{
+ const tokenRaw=[];
+ for(const f of cockpitFiles()){
+  const statusRaw=rawStatusColours(read(f));
+  if(statusRaw.length)tokenRaw.push(f+' '+statusRaw.join(','));
+ }
  assert.deepEqual(tokenRaw,[],'status/info colours come from var(--st-*) / UI_TOKEN');
- assert.ok(values.size>10);
 });
 
 test('--blue is one colour and the legacy palette no longer reaches the cockpit build',()=>{

@@ -61,18 +61,22 @@ test('two changes that each remove or keep texts are green in either order and t
   assert.deepEqual(judge(r.root, r.base, kept, ''), []);
 });
 
-test('one more text is red, with the line it is green, and a line with a wrong number is red (#3314)', t => {
+test('one more text is red, with the line it is green, and exceeding the limit is red (#3314)', t => {
   const r = repo(t);
   const more = r.branch({ [ROWS]: START[ROWS] + word('多', 'c') });
   const [line, ...rest] = judge(r.root, r.base, more, 'Closes #1\n');
   assert.match(line, /^hover card: 5 texts chosen in Swift, 4 at the base \(.*CommunityUnboundDockRows\.swift \+1\).*Swift-texts: \+1 hover card, <reason>$/);
   assert.deepEqual(rest, []);
   assert.deepEqual(judge(r.root, r.base, more, 'Closes #1\r\nSwift-texts: +1 hover card, until the engine sends it\r\n'), []);
-  assert.match(judge(r.root, r.base, more, 'Swift-texts: +2 hover card, x')[0], /says \+2, the surface changed by \+1/);
-  const [other, menus] = judge(r.root, r.base, more, 'Swift-texts: +1 menus, x');
+  const limit = 'Swift-texts: +2 hover card, x';
+  for (const head of [more, r.base, r.branch({ [ROWS]: word('一') })]) {
+    assert.deepEqual(judge(r.root, r.base, head, limit), []);
+  }
+  const excess = r.branch({ [ROWS]: START[ROWS] + word('多', 'c') + word('四', 'd') + word('五', 'e') });
+  assert.match(judge(r.root, r.base, excess, limit)[0], /says \+2, the surface changed by \+3/);
+  const [other, ...restOfSurfaces] = judge(r.root, r.base, more, 'Swift-texts: +1 menus, x');
   assert.match(other, /^hover card: 5 texts/);
-  assert.match(menus, /^menus: the body says \+1, the surface changed by 0/);
-  assert.match(judge(r.root, r.base, r.base, 'Swift-texts: +1 hover card, x')[0], /changed by 0/);
+  assert.deepEqual(restOfSurfaces, []);
   // A table read is a choice too.
   const read = r.branch({ [MENU]: START[MENU] + 'let c = WidgetCardText.usedUp.value(language)\n' });
   assert.match(judge(r.root, r.base, read, '')[0], /^menus: 3 texts chosen in Swift, 2 at the base/);
@@ -246,8 +250,10 @@ test('repo checks runs it for pull requests and merge groups, against their base
   const step = workflow.split(/^ {6}- /m).find(part => part.includes('node scripts/swift-texts.mjs'));
   assert.ok(step, 'repo-checks.yml no longer runs scripts/swift-texts.mjs');
   const evaluate = (key, github) => new Function('github', `return (${new RegExp(`^ +${key}: \\$\\{\\{(.*)\\}\\}$`, 'm').exec(step)[1]})`)(github);
-  const condition = event_name => new Function('github', 'cancelled', `return (${/^ +if: \$\{\{(.*)\}\}$/m.exec(step)[1]})`)({ event_name }, () => false);
-  assert.deepEqual(['pull_request', 'merge_group', 'push', 'workflow_dispatch'].map(condition), [true, true, false, false]);
+  const condition = (event_name, current = event_name === 'pull_request' ? 'true' : '') => new Function('github', 'cancelled', 'steps', `return (${/^ +if: \$\{\{(.*)\}\}$/m.exec(step)[1]})`)({ event_name }, () => false, { metadata: { outputs: { current } } });
+  assert.deepEqual(['pull_request', 'merge_group', 'push', 'workflow_dispatch'].map(name => condition(name)), [true, true, false, false]);
+  assert.equal(condition('pull_request', ''), false);
+  assert.equal(condition('merge_group', ''), true);
   assert.equal(evaluate('SWIFT_TEXTS_BASE', { event_name: 'pull_request', event: {} }), 'HEAD^1');
   assert.equal(evaluate('SWIFT_TEXTS_BASE', { event_name: 'merge_group', event: { merge_group: { base_sha: 'abc' } } }), 'abc');
   assert.doesNotMatch(step, /proof/, 'an edited body must be read again, so reused full checks may not skip this');
