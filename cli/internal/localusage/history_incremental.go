@@ -147,7 +147,8 @@ const kimiPairedReadVersion = 2
 // Version 4 records costUsdTicks (Tokei 915e33b).
 // Version 5 keeps each model's tokens when the model costs conflict with the turn cost (A08), so caches
 // decoded by version 4 are read again once.
-const grokDecoderVersion = 5
+// Version 6 marks every row of an incomplete turn, including its separate cost row.
+const grokDecoderVersion = 6
 
 type historyGate struct {
 	SchemaVersion int `json:"schemaVersion"`

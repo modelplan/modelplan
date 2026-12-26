@@ -232,7 +232,7 @@ import ModelPlanWire
                      "\(title.chinese) · \(presence.chinese) · \(grant.chinese) · \(admission.chinese) · \(reason.chinese)")
     }
     private func label(_ text: SettingsText, secondary: Bool = false, heading: Bool = false) {
-        let field = NSTextField(wrappingLabelWithString: text.value(language))
+        let field = SettingsHostedLabel(wrappingLabelWithString: text.value(language))
         field.font = heading ? .systemFont(ofSize: 13, weight: .semibold) : .systemFont(ofSize: secondary ? 12 : 13)
         if secondary { field.textColor = .secondaryLabelColor }
         field.lineBreakMode = .byWordWrapping; field.maximumNumberOfLines = 0
@@ -257,13 +257,13 @@ import ModelPlanWire
     private func gap() { if let last = arrangedSubviews.last { setCustomSpacing(16, after: last) } }
     /// D371 (opus-r7): a Settings row. Name and note on the left, the button(s) on the right, a thin line below.
     private func settingsRow(_ title: SettingsText, note: SettingsText?, buttons rowButtons: [NSView], id: String) {
-        let name = NSTextField(wrappingLabelWithString: title.value(language))
+        let name = SettingsHostedLabel(wrappingLabelWithString: title.value(language))
         name.font = .systemFont(ofSize: 13, weight: .semibold)
         wrappingLabels.append(name)
         var copyViews: [NSView] = [name]
         var notes: [NSTextField] = []
         if let note {
-            let field = NSTextField(wrappingLabelWithString: note.value(language))
+            let field = SettingsHostedLabel(wrappingLabelWithString: note.value(language))
             field.font = .systemFont(ofSize: 12); field.textColor = .secondaryLabelColor
             wrappingLabels.append(field); notes.append(field); copyViews.append(field)
         }
@@ -930,12 +930,12 @@ import ModelPlanWire
                 line([button(.init("Confirm plugin installation", "确认安装插件"), id: "scope.plugin.confirm") { [weak self] in await self?.controller.confirmPluginInstall(id) },
                       synchronousButton(.init("Cancel", "取消"), id: "scope.plugin.cancel") { [weak self] in self?.controller.cancelPluginConfirmation() }])
             case .sending: label(.init("Sending the plugin request…", "正在提交插件请求…"))
-            case .unverified: label(.init("Plugin installation could not be verified. Check the plugin in the target tool; no installation success is assumed.", "无法核验插件安装结果，请在目标工具中检查插件；尚未假定安装成功。"))
+            case .unverified: label(.init("Could not confirm the plugin was installed. Check in that tool.", "确认不了装没装上，请在那个工具里看一下。"))
             case .result(let status):
                 switch status {
-                case .installed: label(.init("The engine reports the plugin installed. Check it in the target tool.", "引擎报告插件已安装，请在目标工具中检查。"))
-                case .planned: label(.init("The plugin installation plan is ready. Follow the target tool's plugin setup instructions.", "插件安装计划已就绪，请按照目标工具的插件设置说明操作。"))
-                case .instructions: label(.init("The host tool needs manual plugin setup. Follow its plugin setup instructions.", "宿主工具需要手动设置插件，请按照其插件设置说明操作。"))
+                case .installed: label(.init("The plugin is installed. Check it in that tool.", "插件装好了，请在那个工具里看一下。"))
+                case .planned: label(.init("Follow that tool's instructions to finish installing.", "按那个工具的说明完成安装。"))
+                case .instructions: label(.init("Set up the plugin by hand in that tool.", "需要在那个工具里手动设置插件。"))
                 case .failed: label(.init("The plugin installation did not finish. Check the target tool and try again.", "插件安装未完成，请检查目标工具后重试。"))
                 case .unknown: label(.init("The plugin result is not recognized. Check the target tool.", "无法识别插件结果，请在目标工具中检查。"))
                 }
@@ -990,7 +990,7 @@ import ModelPlanWire
             if let last = arrangedSubviews.last { setCustomSpacing(14, after: last) }
             label(title, heading: true)
             if scope.route == .savedLoginApi && buildSigning == .unsigned {
-                label(.init("This reading path needs a signed build.", "此读取路径需要签名版本。"))
+                label(.init("This needs the signed app.", "这种读取方式需要正式签名的应用。"))
             }
             if !scope.route.isKnown || scope.route == .knownUnknown {
                 label(.init("This reading path is not recognized. Update the app or check the tool connection; Revoke and Forget remain available.", "尚不识别此读取路径。请更新应用或检查工具连接；仍可撤销或忘记已保存权限。"))
@@ -1030,7 +1030,7 @@ import ModelPlanWire
             else {
                 let saved = [synchronousButton(.init("Revoke this path…", "撤销此路径授权…"), id: "scope.revoke." + id, enabled: controller.canMutate) { [weak self] in self?.controller.requestRevoke(id) },
                              synchronousButton(.init("Forget saved permission…", "忘记已保存权限…"), id: "scope.forget." + id, enabled: controller.canMutate) { [weak self] in self?.controller.requestForget(id) }]
-                if let look {
+                if let look, !look.keepsSystemControls {
                     // The window's switch carries no title, so the choice is named beside it.
                     box.dress = .init(look: look, face: .toggle(language))
                     let name = NSTextField(labelWithString: box.title); look.dress(name, .name)
@@ -1117,12 +1117,20 @@ import ModelPlanWire
         handlers.toggleNotInstalled = { [weak self] in
             guard let self else { return }; self.notInstalledExpanded.toggle(); self.render()
         }
+        var notices = fixNotices
+        // The tools that are found but not added offer the same press.
+        for row in model.added + model.detected where notices[row.id] == nil && row.offersRetry {
+            guard let notice = controller.retryNotice(tool: row.tool) else { continue }
+            // The engine does not read a hidden subscription, so its row never says that a read follows.
+            if notice.promisesRead && context.hiddenIDs.contains(row.id) { continue }
+            notices[row.id] = notice.text
+        }
         let view = SubscriptionRowsView(.init(
             model: model, language: language, mark: { [weak self] in self?.markView($0) ?? NSView() }, toolName: { Self.toolName($0) },
             lockedReason: { id in context.subscriptions.first { $0.id == id }?.persistenceDisabledReason },
             canMutate: controller.canMutate, canSave: context.canSave, canResetOrder: context.canResetOrder && rowActions.resetOrder != nil,
             fixAvailable: { [weak self] row in self?.canPerformFix(row.withCapabilityFix) ?? false },
-            notInstalledExpanded: notInstalledExpanded, notices: fixNotices, handlers: handlers, highlightedID: highlightedRowID,
+            notInstalledExpanded: notInstalledExpanded, notices: notices, handlers: handlers, highlightedID: highlightedRowID,
             expandedDetails: expandedDetails,
             keyEntry: { [weak self] row in self?.rowKeyEntry(row) },
             aliasField: { [weak self] row in self?.rowActions.aliasField?(row.id) },

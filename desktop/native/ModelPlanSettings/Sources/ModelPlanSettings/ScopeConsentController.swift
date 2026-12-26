@@ -119,6 +119,8 @@ public struct FirstRunReading: Sendable, Equatable {
     private var rowReadings: [String: [FirstRunReading]] = [:]
     /// #2991: the engine's local usage state per tool; no entry for a tool whose figures come from the history ledgers.
     private var rowLocalUsage: [String: String] = [:]
+    /// #3344: per tool, why the last press of "Retry" started no read.
+    private var retryNotices: [String: RetryNotice] = [:]
     private var observers: [UUID: @MainActor () -> Void] = [:]
     /// Owner 11-12 (first run v1): the scan the page shows while the reader starts and reads. The clock is
     /// injectable so tests move time without waiting.
@@ -370,7 +372,32 @@ public struct FirstRunReading: Sendable, Equatable {
             if !list.isEmpty { readings[row.id] = list }
         }
         rowReadings = readings
+        // A current reading answers the press.
+        retryNotices = retryNotices.filter { rowStates[$0.key] != .fresh }
         changed()
+    }
+    /// #3344: the answer to a press of "Retry" for this tool; nil takes the last one away.
+    public func setRetryNotice(_ notice: RetryNotice?, tool: String) {
+        guard retryNotices[tool] != notice else { return }
+        retryNotices[tool] = notice; changed()
+        guard let notice, let until = notice.until else { return }
+        let wait = max(0, until.timeIntervalSince(clock()))
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(wait + 1))
+            // The engine reads now; a newer press has its own answer.
+            guard let self, self.retryNotices[tool] == notice else { return }
+            self.setRetryNotice(nil, tool: tool)
+        }
+    }
+    /// What the row says under its reason until the time it names has come.
+    public func retryNotice(tool: String) -> RetryNotice? {
+        guard let notice = retryNotices[tool], notice.until.map({ $0 > clock() }) ?? true else { return nil }
+        return notice.promisesRead && isSwitchedOff(tool) ? nil : notice
+    }
+    /// Every quota source of the tool is known and none of them may be read, so the engine drops a read that was planned.
+    private func isSwitchedOff(_ tool: String) -> Bool {
+        let own = facts?.scopes.filter { $0.tool == tool && $0.route != .localLog && $0.route != .localSqlite } ?? []
+        return !own.isEmpty && !own.contains { isAllowed($0.scope) || isOnByDefault($0.scope) }
     }
     public func clearAcceptedPrivateState() {
         lastIntentRequestID = nil; pluginToken = nil; pluginPhase = .idle; expectedPluginTool = nil; completedPluginRequestID = nil; pendingPluginResults = []
@@ -379,7 +406,7 @@ public struct FirstRunReading: Sendable, Equatable {
         if facts != nil { factsClearedSinceAccepted = true }
         facts = nil; rowsSummary = nil; claudeRowState = nil; rowConsent = nil; selectedIDs = []; phase = .idle
         if !firstRunAnsweredWithRefusal { firstRunToolChoices = [:]; firstRunOptInChoices = [:]; keychainLater = false }
-        rowCodes = [:]; rowStates = [:]; rowLastCauses = [:]; rowReadings = [:]; rowLocalUsage = [:]; changed()
+        rowCodes = [:]; rowStates = [:]; rowLastCauses = [:]; rowReadings = [:]; rowLocalUsage = [:]; retryNotices = [:]; changed()
     }
     /// D41: Claude Code's saved-login path, when it is here and usable.
     private var claudeSavedLogin: WireConsentScope? {

@@ -43,6 +43,7 @@ FAILURES_BEFORE_REFRESH = 4
 MANUAL_SPACING_SECONDS = 31  # The engine answers a manual refresh at most every 30 seconds.
 STAGE = re.compile(r"timing launch stage=(\S+) uptimeMs=(\d+)")
 FRESH = re.compile(r"^(\S+) .*\breader tool=codex state=fresh\b")
+READER = re.compile(r"\breader tool=codex (state=.*)$")
 
 
 class MeasurementError(Exception):
@@ -156,6 +157,12 @@ def fresh_at(lines: list[str]) -> float | None:
         if match:
             return datetime.fromisoformat(match[1].replace("Z", "+00:00")).timestamp()
     return None
+
+
+def after_press(asked: int, lines: list[str]) -> str:
+    """What followed a press that brought no reading: it tells a press that asked nothing from a read that failed (#3344)."""
+    states = [match[1] for match in map(READER.search, lines) if match]
+    return f"{asked} readings asked after the press, row then: {', '.join(states[-3:]) or 'unchanged'}"
 
 
 def saw_fresh(lines: list[str], tool: str) -> bool:
@@ -382,7 +389,10 @@ def measure_manual_refresh(rig: Rig, settings: Path) -> dict:
             pressed = time.time()
             session.ui.op_press({"by": "id", "value": button})
             returned = time.time()
-            shown = session.wait_for(lambda: fresh_at(log.lines()), 60, "the refreshed Codex reading")
+            try:
+                shown = session.wait_for(lambda: fresh_at(log.lines()), 60, "the refreshed Codex reading")
+            except MeasurementError as error:
+                raise MeasurementError(f"{error}; {after_press(len(attempts()) - known, log.lines())}") from error
             asked = attempts()[known:]
             if len(asked) != 1 or asked[0] < pressed - 0.01 or shown < pressed:
                 raise MeasurementError("an automatic reading ran together with the manual refresh")

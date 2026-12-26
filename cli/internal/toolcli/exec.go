@@ -292,6 +292,15 @@ func Finish(cmd *exec.Cmd) error {
 	return err
 }
 
+// FinishAfterExit gives a child that closed its pipe a short chance to exit on
+// its own. Keep its process group reserved until Finish, even on timeout.
+func FinishAfterExit(cmd *exec.Cmd, grace time.Duration) {
+	timer := time.AfterFunc(grace, func() { _ = cmd.Process.Kill() })
+	_ = waitExited(cmd.Process.Pid)
+	timer.Stop()
+	_ = Finish(cmd)
+}
+
 // Run runs the command and then stops anything it left behind, in its process group or tagged.
 // It waits for the child to exit without reaping it (waitExited), stops the group while the
 // exited child still holds the group id, and only then reaps it.

@@ -179,7 +179,6 @@ enum HostVerifiedWindowError: Error, Equatable {
             // #3143: so are the published peak windows and whether the plan has peak rules.
             rows[input.id]?.peaks = row.peaks
             rows[input.id]?.hasPeakRules = row.hasPeakRules
-            rows[input.id]?.needsUser = row.needsUser
             // #2088 / #2392: the facts the widget and its card read from the row. A forecast and a refill are about a
             // current reading only; the may-run-over mark holds for a kept reading too.
             rows[input.id]?.mayRunOverWindowIDs = row.mayRunOverWindowIDs.intersection(shownIDs)
@@ -187,7 +186,6 @@ enum HostVerifiedWindowError: Error, Equatable {
             rows[input.id]?.widgetRefill = row.widgetRefill.flatMap { provenIDs.contains($0.windowID) ? $0 : nil }
             rows[input.id]?.payAsYouGo = admitted && row.payAsYouGo
             rows[input.id]?.paidToday = admitted ? row.paidToday : nil
-            rows[input.id]?.walletAmount = admitted ? row.walletAmount : nil
         }
         let snapshot = CommunityDockSnapshot(inputs: inputs, subscriptions: original.subscriptions,
             presentationRows: rows, unavailableReason: original.unavailableReason,

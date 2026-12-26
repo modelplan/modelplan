@@ -18,7 +18,7 @@ type Tool = {
   id: string; name: string; plan: string; last: string; location: string; attached: boolean;
   localLocation?: string; routeFacts?: string[];
   status: typeof states[number]; routes: Route[]; actions: Action[];
-  activeRoute?: Route; reason?: string; reasonLabel?: string; age?: string; metered?: boolean;
+  activeRoute?: Route; reason?: string; reasonLabel?: string; notice?: string; age?: string; metered?: boolean;
   tool?: string; dismissed?: boolean; keyRefused?: boolean; detected?: boolean;
   /** False on a dismissed row whose reading is not paused. */
   hidden?: boolean;
@@ -58,6 +58,7 @@ export function validSubscriptions(value: Record<string, unknown>) {
       (tool.routeFacts === undefined || Array.isArray(tool.routeFacts) && tool.routeFacts.length <= 4 && tool.routeFacts.every((fact: unknown) => bounded(fact, 256))) &&
       (tool.activeRoute === undefined || oneOf(tool.activeRoute, routes)) &&
       (tool.reason === undefined || bounded(tool.reason, 64)) && (tool.reasonLabel === undefined || bounded(tool.reasonLabel, 180)) &&
+      (tool.notice === undefined || bounded(tool.notice, 180)) &&
       (tool.age === undefined || bounded(tool.age, 64)) && (tool.metered === undefined || typeof tool.metered === 'boolean') &&
       Array.isArray(tool.routes) && tool.routes.length <= routes.length && tool.routes.every((route: unknown) => oneOf(route, routes)) &&
       Array.isArray(tool.actions) && tool.actions.length <= actions.length && tool.actions.every((action: unknown) => oneOf(action, actions)) &&
@@ -185,7 +186,7 @@ export function subscriptionPanel(post: (message: string) => void) {
         return `<div class="te-sub-manage-row" data-expanded="${selected}" data-hidden="${hidden}" data-sub-row="${html(tool.id)}">
           ${handle}${visible}${summary}
           <span class="te-sub-status" data-state="${tool.status}">${plate}<span>${html(status)}
-            ${signIn ? `<small>${words.relogin}</small>` : ''}</span></span>
+            ${signIn ? `<small>${words.relogin}</small>` : ''}${tool.notice && !hidden ? `<small role="status">${html(tool.notice)}</small>` : ''}</span></span>
           <div class="te-sub-row-action">${hidden ? button(words.show, 'restore', tool.id, 'te-sub-outline', words.showRow.replace('{name}', () => tool.name)) : primary ? button(signIn ? words.retryLogin : primary === 'key' && replaces ? words.replaceKey : shortActions[primary],
             primary === 'allow' || primary === 'key' && !replaces ? 'pick' : primary, tool.id, 'te-sub-primary',
             signIn ? words.retryLogin : primary === 'key' && replaces ? words.replaceKey : words[primary]) : ''}</div></div>${selected ? opened(tool, currentRoute, primary) : ''}`;

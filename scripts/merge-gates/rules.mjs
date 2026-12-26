@@ -266,6 +266,18 @@ export function macBuildJob(jobs) {
     && !(j.conclusion === "cancelled" && !(j.steps ?? []).some((s) => s.conclusion && s.conclusion !== "skipped"));
   return (jobs ?? []).filter((j) => MAC_BUILD_JOB.test(j.name) && did(j)).sort((a, b) => (b.run_attempt ?? 1) - (a.run_attempt ?? 1))[0] ?? null;
 }
+// A parent can land on main at the same SHA. The two comparisons can then use
+// different exclusions, so the proof also identifies which base the PR targets.
+export function macComparison(pr, base) {
+  return `${pr.base.ref === "main" ? "main" : "parent"}:${base}`;
+}
+// A workflow run can be retried after a retarget. Only the build attempt's own steps
+// identify which comparison it used. A missing, ambiguous or failed record proves nothing.
+export function macBuildMatchesBase(job, base) {
+  const records = (job.steps ?? []).filter((s) => s.name?.startsWith("Mac comparison base "));
+  return /^(main|parent):[0-9a-f]{40}$/.test(base) && records.length === 1 && records[0].conclusion === "success"
+    && records[0].name === `Mac comparison base ${base}`;
+}
 // The "mac pr" runs of this pull request at this head, newest first. The run title names both.
 export function macPrRunsOf(runs, { number, head, repo }) {
   return runs.filter((r) => String(r.path ?? "").split("@")[0] === MAC_PR_WORKFLOW && r.head_sha === head && r.head_repository?.full_name === repo
@@ -1203,11 +1215,11 @@ function macPinPending(pr, files, items) {
 // it, so the local check and modelplan-gates cannot disagree. Returns {fail, fails, pending, advisory}: fail (the first of the port
 // gate, then D493) is what the gate stops on; fails lists every independent failure so the local checker can print them all; and
 // pending (unverified citations or Mac pin approval) is what the gate acts on; advisory lists what it only reports in "info:" (Reference outside the
-// port gate, a Scenarios line it cannot read). files: the PR files with their patch; decisionTests/dataSync as evaluatePr.
-export function bodyVerdict(pr, files, { portRefs = null, decisionTests = false, dataSync = false, items = [] } = {}) {
+// port gate, a Scenarios line it cannot read). files: the PR files with their patch; dataSync as evaluatePr.
+export function bodyVerdict(pr, files, { portRefs = null, dataSync = false, items = [] } = {}) {
   const paths = prPaths(files);
   const port = portProblem(pr, paths, portRefs);
-  const decision = decisionTests && !dataSync ? decisionTestProblem(pr, files) : null;
+  const decision = dataSync ? null : decisionTestProblem(pr, files);
   const advisory = [];
   const refNote = referenceProblem(pr, paths, false);
   if (refNote) advisory.push(refNote);
@@ -1482,7 +1494,7 @@ export function prPolicyRuns(runs, paths, { dataSync = false, base = "main", str
     || (strictVisual && run.path === VISUAL_WORKFLOW) || !Object.hasOwn(resultNames, run.path));
 }
 
-export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex, admission = null, designMode = "shadow", filesComplete = true, claudeWait = null, reviews = [], macBuild = null }) {
+export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex, admission = null, designMode = "shadow", filesComplete = true, claudeWait = null, reviews = [], macBuild = null, macBase }) {
   const head = pr.head.sha;
   const connectorScope = connectorReviewScope(localScope, files);
   const highRisk = !connectorScope && codexAutoReview && highRiskLabel(pr.labels);
@@ -1576,12 +1588,11 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (evidence.state !== SUCCESS) notes.push(evidence.why);
   const gap = trainScenarioGap(pr, members);
   if (gap) notes.push(gap);
-  const body = bodyVerdict(pr, files, { portRefs, decisionTests, dataSync, items });
+  const body = bodyVerdict(pr, files, { portRefs, dataSync, items });
   for (const a of body.advisory) if (!notes.includes(a)) notes.push(a);   // the shared advisory output; the unreadable-Scenarios text may already be there
   const extra = { designMode, designDecision, picture: pictureChanged(visual, head), tier, review: route.cls, design: design.touching ? design.surfaces : [], carried, ...(auto ? { autoCarried: auto.from } : {}), glmFallback: fb.used, notes };
   const say = (why) => [why, ...(auto ? [auto.why] : []), ...(notes.length ? [`info: ${notes.join("; ")}`] : [])].join("; ");
   if (pr.draft) return res(PENDING, say("draft"), extra);
-  // D493: only for heads that contain the commit that added decision-tests.mjs (evaluate.mjs decides decisionTests).
   if (body.fail) return res(FAILURE, say(body.fail), extra);
 
   const blocked = [...lanes].filter(([, v]) => v === "block").map(([l]) => l);
@@ -1662,8 +1673,11 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
     return res(PENDING, say(`waiting for mac-compile at this head${needsCompile(paths) || files.length >= FILE_LIST_LIMIT ? "" : " (Design-captures asks: re-run mac pr)"}`), extra);
   if (!dataSync && macBuild?.unreadable) return res(PENDING, say("the mac pr jobs cannot be read"), extra);
   if (built && built.status !== "completed") return res(PENDING, say("waiting for the mac build and tests at this head"), { ...extra, checksInProgress: true });
+  if (mac && built && !macBuildMatchesBase(built, macComparison(pr, macBase)))
+    return res(PENDING, say("waiting for a mac pr build against the current comparison base; re-run mac pr"), extra);
   // A success posted by a "mac pr" run is its early one: without that run's build-and-test job it proves nothing yet.
-  const early = (s) => s.context === COMPILE_CONTEXT && runs.some((r) => String(r.path ?? "").split("@")[0] === MAC_PR_WORKFLOW && String(s.target_url ?? "").endsWith(`/actions/runs/${r.id}`));
+  const early = (s) => s.context === COMPILE_CONTEXT && (s.macPr || runs.some((r) =>
+    String(r.path ?? "").split("@")[0] === MAC_PR_WORKFLOW && String(s.target_url ?? "").endsWith(`/actions/runs/${r.id}`)));
   if (!dataSync && !built && (statuses ?? []).some(early))
     return res(PENDING, say("waiting for the mac build-and-test job of this pull request and head"), { ...extra, checksInProgress: true });
   // The list is whole: evaluate.mjs reads a comparison past GitHub's cap from git, so a proof file cannot hide behind it.

@@ -32,18 +32,17 @@ import ModelPlanWire
     // MARK: - Rows covered and rows left out
 
     private static let covered: Set<String> = [
-        "tile-current-s-m", "tile-current-l", "tile-run-out", "tile-used-up", "tile-used-up-unknown", "tile-old",
+        "tile-current-s-m", "tile-current-l", "tile-counted-used", "tile-run-out", "tile-used-up", "tile-used-up-unknown", "tile-old",
         "tile-failed-must-act-no-reading", "tile-failed-must-act-kept-reading", "tile-failed-nothing-to-show",
         "tile-no-consent", "tile-overage", "tile-prepaid", "tile-monthly-only", "widget-one", "widget-many",
         "widget-overflow", "widget-twins", "widget-none", "widget-reading", "card-current", "card-all-windows",
-        "card-reserve", "card-run-out", "card-used-up", "card-used-up-unknown", "card-old",
+        "tile-paid-api", "widget-all-hidden", "card-reserve", "card-run-out", "card-used-up", "card-used-up-unknown", "card-old",
         "card-failed-no-action-kept", "card-failed-must-act-kept", "card-failed-must-act-no-reading", "card-overage",
         "card-monthly-only", "card-prepaid", "card-suppressed", "strip-keyboard-focus", "strip-run-out",
         "strip-used-up", "strip-failed", "strip-old", "strip-unread", "strip-label", "a11y-cell", "a11y-cell-states",
     ]
 
     private static let leftOut: [String: String] = [
-        "tile-paid-api": "no wire field brings today's spend to the native widget",
         "card-paid-api": "no wire field brings today's spend to the native widget",
         "tile-peak": "pixels only; the table gives no words",
         "tile-announced-reset": "the row asks for no words",
@@ -51,7 +50,6 @@ import ModelPlanWire
         "tile-running": "lamp only",
         "tile-orange-line": "pixels only, with the Deck open",
         "key-unread": "lamp colour only",
-        "widget-all-hidden": "not covered: needs a hidden-subscription profile",
         "card-peak": "peak facts come from a publication this fixture does not load",
         "card-permission-system": "the sentence is the engine's reason text; a fixture would feed the words it checks",
         "card-permission-keychain": "the sentence is the engine's reason text; a fixture would feed the words it checks",
@@ -74,87 +72,70 @@ import ModelPlanWire
 
     // MARK: - Widget cells
 
-    func testCurrentAndRunOutCells() async throws {
-        for language in languages {
-            let three = try await launch([
-                Sub(name: "Alpha", windows: [.init(.fiveHour, left: 62, resetIn: 7_200)]),
-                Sub(name: "Beta", windows: [.init(.week, left: 41, resetIn: 367_200)]),
-                Sub(name: "Gamma", windows: [.init(.month, left: 23, resetIn: 1_040_400)]),
-            ], language: language)
-            let cells = try painted(three)
-            XCTAssertTrue(cells.joined().contains("62"), "the widget painted its readings")
-            check("tile-current-s-m", language, try allLines(cells, "tile-current-s-m", language))
-
-            let large = try await launch([Sub(name: "Alpha", windows: [.init(.week, left: 62, resetIn: 349_200)])],
-                                         language: language, size: .large)
-            let largeCells = try painted(large)
-            XCTAssertTrue(largeCells.joined().contains("62"))
-            check("tile-current-l", language, try allLines(largeCells, "tile-current-l", language))
-
-            let early = try await launch([Sub(name: "Alpha", windows: [.init(.week, left: 30, resetIn: 259_200)],
-                                              runOutIn: 86_400)], language: language)
-            XCTAssertNotNil(try reading(early, 0).widgetRunOutAt, "the estimate reached the widget")
-            check("tile-run-out", language, try allLines(try painted(early), "tile-run-out", language))
+    /// #3272: a tile draws the engine's row, so its words are checked on the engine's own scenes. Where the table's
+    /// example has another figure than the scene, that figure alone is replaced.
+    private func scene(_ name: String, _ figures: [(String, String)] = []) throws -> WireSurface {
+        var json = String(decoding: try JSONEncoder().encode(teWidgetScene(name)), as: UTF8.self)
+        for (old, new) in figures {
+            XCTAssertTrue(json.contains(old), "\(name) has \(old)")
+            json = json.replacingOccurrences(of: old, with: new)
         }
+        return try JSONDecoder().decode(WireSurface.self, from: Data(json.utf8))
     }
 
-    func testUsedUpOldAndMonthlyCells() async throws {
+    private func painted(_ surface: WireSurface, _ language: SettingsLanguage, side: CGFloat = 56) throws -> [String] {
+        let view = DockInstrumentView(frame: .zero)
+        defer { view.dispose() }
+        let chinese = language == .chinese
+        try view.applyTEWidget(TEWidgetTileFace(surface, chinese: chinese, zaiMarkEnabled: true).tiles, rows: [],
+                               layout: TEWidgetLayout(side: side, count: surface.rows.count), dark: true, locale: chinese ? "zh-Hans" : "en",
+                               topMark: nil, now: now, deckOpen: false, font: StaticDockPreviewHost.teWidgetFont)
+        return try painted(view)
+    }
+
+    func testTheTilesOfTheEnginesScenes() throws {
         for language in languages {
-            let used = try await launch([
-                Sub(name: "Alpha", windows: [.init(.week, left: 0, resetIn: 93_600)]),
-                Sub(name: "Beta", windows: [.init(.week, left: 0, resetIn: 509_760)]),
-            ], language: language, finished: try usedUpReturns([("26", "时", "h"), ("5.9", "天", "d")]))
-            XCTAssertEqual(try reading(used, 0).remainingPercent, 0)
-            // The tile writes the engine's return time (#2850), which arrives after the rows.
-            for _ in 0..<500 {
-                if try allLines(try painted(used), "tile-used-up", language) { break }
-                try await Task.sleep(for: .milliseconds(10))
+            let current = try painted(scene("normal"), language) + painted(scene("week_and_month"), language)
+            check("tile-current-s-m", language, try allLines(current, "tile-current-s-m", language))
+            let checks: [(String, WireSurface, CGFloat)] = try [
+                ("tile-current-l", scene("eight"), 64), ("tile-run-out", scene("normal"), 56),
+                ("tile-used-up", scene("used_up"), 56), ("tile-used-up-unknown", scene("used_up_unknown"), 56),
+                ("tile-old", scene("old"), 56), ("tile-overage", scene("paid_use"), 56), ("tile-counted-used", scene("counted_used"), 56),
+                ("tile-failed-must-act-kept-reading", scene("unreadable", [("\"64\"", "\"34\"")]), 56),
+                ("tile-prepaid", scene("eight", [("$18.46", "¥12.50")]), 56),
+                ("tile-monthly-only", scene("months", [("13", "12")]), 64),
+                ("widget-twins", scene("twins", [("\"200\"", "\"Max\""), ("\"100\"", "\"Pro\"")]), 56),
+                ("widget-all-hidden", scene("all_hidden"), 56),
+            ]
+            for (id, surface, side) in checks {
+                let lines = try painted(surface, language, side: side)
+                let holds = try id == "widget-twins" ? contains(lines.joined(separator: "\n"), id, language) : allLines(lines, id, language)
+                check(id, language, holds)
             }
-            check("tile-used-up", language, try allLines(try painted(used), "tile-used-up", language))
-
-            let unknown = try await launch([Sub(name: "Alpha", windows: [.init(.week, left: 0, resetIn: nil)])],
-                                           language: language)
-            XCTAssertEqual(try reading(unknown, 0).remainingPercent, 0)
-            check("tile-used-up-unknown", language,
-                  try allLines(try painted(unknown), "tile-used-up-unknown", language))
-
-            let old = try await launch([Sub(name: "Alpha", windows: [.init(.week, left: 34, resetIn: 367_200)],
-                                            state: "stale", value: "retained", age: 1_800)], language: language)
-            XCTAssertEqual(try reading(old, 0).remainingPercent, 34)
-            let oldWords = try painted(old)
-            if language == .english {
-                check("tile-old", language, try allLines(oldWords, "tile-old", language))
-            } else {
-                // Main already paints the Chinese word.
-                check("tile-old", language,
-                      try contains(oldWords.joined(separator: "\n"), "tile-old", language))
-            }
-
-            let monthly = try await launch([Sub(name: "Alpha", windows: [.init(.month, left: 60, resetIn: 1_040_400)])],
-                                           language: language, size: .large)
-            let cells = try painted(monthly)
-            XCTAssertTrue(cells.joined().contains("60"))
-            check("tile-monthly-only", language, try allLines(cells, "tile-monthly-only", language))
+            let spent = try painted(scene("spent_today"), language).joined(separator: "\n")
+            check("tile-paid-api", language, try contains(spent, "tile-paid-api", language))
         }
     }
 
     func testFailedAndUnallowedCells() async throws {
         let healthy = Sub(name: "Alpha", windows: [.init(.week, left: 62, resetIn: 367_200)])
         for language in languages {
+            // The engine keeps the tile of a subscription that was read before (cli/internal/surfaces, #3272), also where
+            // the native readings have nothing for it.
             let lost = try await launch([healthy, Sub(name: "Beta", windows: [.init(.week)], state: "failed",
                                                       value: "none", failure: "login_expired")], language: language,
-                                        readBefore: [healthy, Sub(name: "Beta", windows: healthy.windows)])
-            XCTAssertNotNil(lost.view.presentedReadingsForChecks[ref(0)])
-            let shown = lost.view.presentedReadingsForChecks[ref(1)] != nil
-            let lostWords = try allLines(try painted(lost), "tile-failed-must-act-no-reading", language)
-            check("tile-failed-must-act-no-reading", language, shown && lostWords)
-
-            let kept = try await launch([Sub(name: "Alpha", windows: [.init(.week, left: 34, resetIn: 367_200)],
-                                             state: "failed", value: "retained", age: 4_800,
-                                             failure: "login_expired")], language: language)
-            XCTAssertNotNil(kept.view.presentedReadingsForChecks[ref(0)])
-            check("tile-failed-must-act-kept-reading", language,
-                  try allLines(try painted(kept), "tile-failed-must-act-kept-reading", language))
+                                        readBefore: [healthy, Sub(name: "Beta", windows: healthy.windows)],
+                                        finished: try engineWidget([
+                                            engineTile(ref(0), .normal, label: ("周", "wk"), value: ("62", "62"), unit: ("%", "%"),
+                                                       lit: 8, spoken: ("Alpha", "Alpha")),
+                                            engineTile(ref(1), .unreadable, label: ("读不到", "No data"), value: ("—", "—"),
+                                                       mark: .question, needsUser: true, spoken: ("Beta，读不到", "Beta, can't read")),
+                                        ]))
+            for _ in 0..<500 where lost.view.teTilesForChecks.count != 2 || lost.view.teTilesForChecks.last?.strip != .unreadable {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            check("tile-failed-must-act-no-reading", language,
+                  try allLines(try painted(lost), "tile-failed-must-act-no-reading", language))
 
             let silent = try await launch([healthy, Sub(name: "Beta", windows: [.init(.week)], state: "failed",
                                                         value: "none", failure: "network")], language: language)
@@ -167,24 +148,6 @@ import ModelPlanWire
             XCTAssertNotNil(unallowed.view.presentedReadingsForChecks[ref(0)])
             // The tool has no account and so no ref of its own: the allowed tool's cell must be the only one.
             check("tile-no-consent", language, Array(unallowed.view.presentedReadingsForChecks.keys) == [ref(0)])
-        }
-    }
-
-    func testOverageAndPrepaidCells() async throws {
-        for language in languages {
-            let over = try await launch([Sub(name: "Alpha", windows: [
-                .init(.fiveHour, left: 0, resetIn: 7_200, full: true), .init(.week, left: 42, resetIn: 367_200),
-            ])], language: language, finished: try enginePaidUse(ref(0), zh: "5.9天", en: "5.9d"))
-            // The tile writes the engine's return time, which arrives after the rows.
-            for _ in 0..<500 {
-                if try painted(over).joined().contains("5.9") { break }
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            check("tile-overage", language, try allLines(try painted(over), "tile-overage", language))
-
-            let wallet = try await launch([Sub(name: "Wallet", windows: [], balance: 12.5)], language: language)
-            XCTAssertTrue(try reading(wallet, 0).readout.contains("12.50"))
-            check("tile-prepaid", language, try allLines(try painted(wallet), "tile-prepaid", language))
         }
     }
 
@@ -211,15 +174,6 @@ import ModelPlanWire
             XCTAssertEqual(more.accessibilityValue() as? String, "2")
             check("widget-overflow", language,
                   try contains(try painted(crowd).joined(separator: "\n"), "widget-overflow", language))
-
-            let twins = try await launch([
-                Sub(name: "Codex", plan: "Max", windows: [.init(.week, left: 62, resetIn: 367_200)]),
-                Sub(name: "Codex", plan: "Pro", windows: [.init(.week, left: 41, resetIn: 367_200)], sameRow: true),
-            ], language: language)
-            XCTAssertEqual(twins.view.presentedReadingsForChecks.count, 2)
-            let words = try painted(twins)
-            let tagged = try parts("widget-twins", language).joined().contains { words.contains(plain($0)) }
-            check("widget-twins", language, tagged)
         }
     }
 
@@ -345,23 +299,27 @@ import ModelPlanWire
 
     // MARK: - Spoken labels
 
-    func testSpokenCellLabels() async throws {
+    /// VoiceOver says the engine's sentence of a tile as it is.
+    func testSpokenCellLabels() throws {
         for language in languages {
-            let running = try await launch([Sub(name: "Codex", windows: [.init(.week, left: 34, resetIn: 396_000)],
-                                                running: 2)], language: language)
-            let cell = try spoken(running, 0)
-            XCTAssertTrue(cell.contains("34%"))
-            check("a11y-cell", language, try contains(cell, "a11y-cell", language))
+            func spoken(_ surface: WireSurface) throws -> String {
+                let view = DockInstrumentView(frame: .zero)
+                defer { view.dispose() }
+                let chinese = language == .chinese
+                try view.applyTEWidget(TEWidgetTileFace(surface, chinese: chinese, zaiMarkEnabled: true).tiles, rows: [],
+                                       layout: TEWidgetLayout(side: 56, count: surface.rows.count), dark: true,
+                                       locale: chinese ? "zh-Hans" : "en", topMark: nil, now: now, deckOpen: false,
+                                       font: StaticDockPreviewHost.teWidgetFont)
+                return (view.accessibilityChildren() ?? []).compactMap { ($0 as? NSAccessibilityElement)?.accessibilityLabel() }
+                    .joined(separator: "\n")
+            }
+            let running = try spoken(scene("normal", [("64%", "34%"), ("4d 3h", "4d 14h"), ("4天3时", "4天14时")]))
+            check("a11y-cell", language, try contains(running, "a11y-cell", language))
 
-            let states = try await launch([
-                Sub(name: "Codex", windows: [.init(.week, left: 30, resetIn: 259_200)], runOutIn: 93_600),
-                Sub(name: "Claude", windows: [.init(.week, left: 0, resetIn: 93_600)]),
-            ], language: language)
-            let both = try spoken(states, 0) + "\n" + spoken(states, 1)
-            // The table lists five examples; these two cells show the run-out and the used-up one.
+            let both = plain(try spoken(scene("normal", [("2d 5h", "1d 2h"), ("2天5时", "1天2时")])) + spoken(scene("used_up")))
+            // The table lists five examples; these two tiles show the run-out and the used-up one.
             let expected = try parts("a11y-cell-states", language).prefix(2).flatMap { $0 }
-            check("a11y-cell-states", language,
-                  expected.allSatisfy { both.contains(plain($0)) })
+            check("a11y-cell-states", language, expected.allSatisfy { both.contains(plain($0)) })
         }
     }
 
@@ -379,7 +337,8 @@ import ModelPlanWire
                 ("strip-failed", [calm, lost], 0), ("strip-unread", [calm], 2), ("strip-label", [early, used], 2),
             ]
             for state in states {
-                let scene = try await launch(state.subs, language: language, autoHide: true, unread: state.unread)
+                let scene = try await launch(state.subs, language: language, autoHide: true, unread: state.unread,
+                                             needsUser: state.id == "strip-failed" ? [ref(1)] : [])
                 let strip = try sliver(scene)
                 // #2859: the strip has monochrome marks only, so the state is in the mark's kind, not in a colour.
                 XCTAssertTrue(strip.quotaSegmentColorRolesForChecks.isEmpty, state.id)
@@ -471,8 +430,9 @@ import ModelPlanWire
 
     /// The strings the widget paints, one entry each, recorded while the view draws. Text read back from a PDF joins
     /// a caption and the number beside it into one line.
-    private func painted(_ scene: Scene) throws -> [String] {
-        let view = scene.view
+    private func painted(_ scene: Scene) throws -> [String] { try painted(scene.view) }
+
+    private func painted(_ view: DockInstrumentView) throws -> [String] {
         let image = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         let strings = view.teStringsPaintedForChecks { view.cacheDisplay(in: view.bounds, to: image) }
         XCTAssertFalse(strings.isEmpty, "the widget painted text")
@@ -491,13 +451,6 @@ import ModelPlanWire
     private func text(_ card: DockCardContent) -> String {
         ([card.name, card.plan, card.sourceAndAge, card.stateLabel, card.actionLabel]
             + card.rows.flatMap { [$0.label, $0.value, $0.detail] }).joined(separator: "\n")
-    }
-
-    private func spoken(_ scene: Scene, _ index: Int) throws -> String {
-        let children = (scene.view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
-        let node = try XCTUnwrap(children.first { $0.accessibilityIdentifier() == "dock.subscription." + ref(index) })
-        return plain([node.accessibilityLabel() ?? "", node.accessibilityValue() as? String ?? "",
-                      node.accessibilityHelp() ?? ""].joined(separator: " "))
     }
 
     private func sliver(_ scene: Scene) throws -> DockSliverView {
@@ -682,24 +635,13 @@ import ModelPlanWire
         return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
     }
 
-    /// The engine's widget form for used-up subscriptions, in order: its return time already rounded, as value and unit.
-    private func usedUpReturns(_ times: [(value: String, zh: String, en: String)]) throws -> WireSurfaces {
-        let empty = try RowsText(en: "", zh: ""), back = try RowsText(en: "back", zh: "恢复")
-        let rows = try times.enumerated().map { index, time in
-            try WireSurfaceRow(kind: .subscription, memberId: ref(index), rowId: ref(index), markDimmed: true,
-                name: empty, plan: empty, label: back, labelLong: back, value: RowsText(en: time.value, zh: time.value),
-                unit: RowsText(en: time.en, zh: time.zh), detail: empty, mark: .none, emphasis: .value,
-                bar: WireSurfaceBar(lit: 0), peak: false, spoken: back)
-        }
-        let widget = try WireSurface(state: .ready, title: empty, range: empty, sentence: empty, note: empty,
-                                     rows: rows, restRows: [], days: [])
-        return try WireSurfaces(glance: widget, widget: widget)
-    }
-
     /// `readBefore` is delivered first, then `subs`: the states of a subscription that has been read on this Mac.
+    /// `finished` is the engine's answer; without one plain rows stand for the readings. `needsUser` are the ones whose
+    /// failure the user has to act on, which the engine says.
     private func launch(_ subs: [Sub], language: SettingsLanguage, size: SettingsSize = .medium,
                         autoHide: Bool = false, unread: Int = 0, delivers: Bool = true,
-                        readBefore: [Sub]? = nil, finished: WireSurfaces? = nil) async throws -> Scene {
+                        readBefore: [Sub]? = nil, finished: WireSurfaces? = nil,
+                        needsUser: Set<String> = []) async throws -> Scene {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("state-table-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let settings = try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
@@ -723,6 +665,17 @@ import ModelPlanWire
                 return made
             }, activateSettings: {})
         addTeardownBlock { @MainActor in app.composition.dock.close(); await app.composition.stop() }
+        if !needsUser.isEmpty {
+            app.composition.dock.teStatedRowsForChecks = { surface, readings, model in
+                TEWidgetRowsForChecks.standIn(surface, readings, model).flatMap { stated in
+                    try? editedTEWidget(stated) { rows in
+                        for index in rows.indices where needsUser.contains(rows[index]["memberId"] as? String ?? "") {
+                            rows[index]["needsUser"] = true
+                        }
+                    }
+                }
+            }
+        }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         if readBefore != nil {
             let context = try XCTUnwrap(engine).context

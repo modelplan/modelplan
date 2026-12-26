@@ -241,12 +241,6 @@
     "shown": "yes",
     "mark": "question",
     "value": "66"
-   },
-   "pending": {
-    "value": {
-     "today": "",
-     "waitsFor": "#3051: the kept number should stand beside \"?\", and the widget draws \"?\" alone"
-    }
    }
   },
   {
