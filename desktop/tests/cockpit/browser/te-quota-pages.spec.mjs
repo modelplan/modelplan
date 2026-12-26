@@ -39,10 +39,10 @@ test('#3165 Quota All highlights the dash for the focused numbered key', async (
   await expect(ticks).toHaveCount(await rows.count());
   const key = page.locator('[data-role=te-subscription][data-act="0"]');
   const tick = page.locator('[data-lcd-key="0"]').locator(role('quota-home-tick'));
-  await expect(tick).toHaveCSS('background-color', 'rgb(60, 60, 58)');
+  await expect(tick).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await key.focus();
   await expect(tick).toHaveCSS('background-color', 'rgb(240, 240, 236)');
-  await expect(ticks.nth(1)).toHaveCSS('background-color', 'rgb(60, 60, 58)');
+  await expect(ticks.nth(1)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
 });
 
 test('Q-10, #2990: a selected failure keeps the last valid numbers in grey, as All does', async ({ page }) => {
