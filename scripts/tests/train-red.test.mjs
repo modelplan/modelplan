@@ -11,6 +11,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { DEPENDENCY_INSTALL_STEPS, publicState, publicLeg, attribute, plan, nextState, inert, rangeOf, verifyRange, renderIncident, parseState, REVERT_BRANCH, evidence, notReproduced, failingStep, runRed, assess, LABEL, RED_POLICY } from "../train/red.mjs";
 import { validPlan, carriedLines, revertBody, openRevert } from "../train/revert.mjs";
+import { milestoneProblems } from "../train/candidate-routes.mjs";
 import { runTrainRequeue } from "../train/requeue.mjs";
 import { sharedMacMembers } from "../train/shared-mac.mjs";
 import { POLICY, evaluateSha } from "../train/train.mjs";
@@ -733,6 +734,48 @@ test("macrevb-1544-8: a newer run at the same SHA that appeared after the first 
 });
 
 
+for (const scenario of ["Later", "missing", "refused"]) {
+  test("#3330: an unrelated red train leaves beta.7 releasable (" + scenario + ")", async () => {
+    const { w, range } = seeded();
+    const release = { title: "beta.7", number: 8, closed_issues: 1, open_issues: 0 };
+    const later = { title: "Later", number: 42 };
+    const milestones = scenario === "missing" ? [release] : [release, later];
+    const { all, post } = w.gh;
+    const attempts = [];
+    w.gh.pages = async (path) => {
+      assert.equal(path, "/milestones?state=open");
+      return { items: milestones, complete: true };
+    };
+    w.gh.all = async (path, ...args) => {
+      if (path === "/milestones?state=all") return milestones;
+      if (path === "/issues?state=open&milestone=8") {
+        return Object.values(w.issues).filter((issue) => issue.milestone === release.number);
+      }
+      return all(path, ...args);
+    };
+    w.gh.post = async (path, body) => {
+      if (path !== "/issues") return post(path, body);
+      attempts.push(body.milestone);
+      if (scenario === "refused" && body.milestone === later.number) {
+        throw new Error("POST /issues: HTTP 422 Validation Failed");
+      }
+      const { number } = await post(path, body);
+      w.issues[number].milestone = body.milestone;
+      if (body.milestone === release.number) release.open_issues++;
+      return { number };
+    };
+    const gate = () => milestoneProblems({ gh: w.gh, version: "1.2.3-beta.7" });
+    assert.deepEqual(await gate(), []);
+    await runRed({ gh: w.gh, incidentOn: true, revertOn: false, tools: tools([R1, G]), readRange: () => range });
+    assert.equal(posts(w, /^\/issues$/).length, 1);
+    assert.deepEqual(await gate(), []);
+    assert.deepEqual(attempts, { Later: [42], missing: [undefined], refused: [42, undefined] }[scenario]);
+    const issue = posts(w, /^\/issues$/)[0][2];
+    assert.deepEqual(issue.labels, [LABEL, "priority:P0"]);
+    if (scenario !== "Later") assert.ok(!Object.hasOwn(issue, "milestone"));
+  });
+}
+
 for (const fixture of ["51804167431", "synthetic-names"]) {
   test("#3330: shared Mac incident " + fixture, async () => {
     const { run, job, annotations, synthetic } = JSON.parse(fs.readFileSync(
@@ -770,7 +813,7 @@ for (const fixture of ["51804167431", "synthetic-names"]) {
     assert.equal(created.length, 1);
     const issue = created[0][2];
     assert.deepEqual(issue.labels, [LABEL, "priority:P0"]);
-    assert.equal(issue.milestone, 8);
+    assert.equal(issue.milestone, 1);
     const state = parseState(issue.body);
     assert.equal(state.attribution.kind, "infrastructure");
     assert.equal(state.attribution.culprit, null);

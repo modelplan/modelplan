@@ -321,18 +321,23 @@ export async function latestRunAt(gh, sha) {
   return latestPerSha(await gh.all(WORKFLOW_API + "/runs?branch=main&head_sha=" + sha, "workflow_runs", 100)).get(sha) ?? null;
 }
 
-// A red train holds builds. Use the earliest open release milestone, excluding
-// the backlog. Keep the incident visible even if the plan cannot be read.
-async function incidentMilestone(gh, say) {
+// A later red train must not block an already proven release candidate.
+async function createIncident(gh, issue, say) {
+  let milestone;
   try {
     const { items, complete } = await gh.pages("/milestones?state=open", null, 1000);
-    const milestones = items.filter((m) => Number.isSafeInteger(m.number) && m.title?.trim() && m.title.trim().toLowerCase() !== "later");
-    const releases = milestones.filter((m) => /^(?:beta|rc)\.\d+$|^\d+\.\d+\.\d+$/.test(m.title));
-    const candidates = releases.length ? releases : milestones;
-    if (complete && candidates.length) return candidates.sort((a, b) => a.number - b.number)[0].number;
-  } catch { /* The incident still needs to wake the fixer. */ }
-  say({ warning: "No open milestone available for the red train incident" });
-  return undefined;
+    if (complete) milestone = items.find((m) => m.title === "Later")?.number;
+  } catch { /* Keep the incident visible if the plan cannot be read. */ }
+  if (Number.isSafeInteger(milestone)) {
+    try {
+      return await gh.post("/issues", { ...issue, milestone });
+    } catch (error) {
+      // Retry only a rejected create, never an uncertain outcome.
+      if (!/^POST \/issues: HTTP 4\d\d\b/.test(error.message)) throw error;
+    }
+  }
+  say({ warning: "Opening the red train incident without the Later milestone" });
+  return gh.post("/issues", issue);
 }
 
 // One pass. Returns the revert plan to hand to the revert job (or null).
@@ -408,8 +413,10 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
     } else if (number) { if (changed) await gh.patch("/issues/" + number, { body }); }
     else {
       try { await gh.post("/labels", { name: LABEL, color: "b60205", description: "The main train is red (D587 WP3); merging continues, builds are held" }); } catch { /* exists */ }
-      const milestone = await incidentMilestone(gh, say);
-      number = (await gh.post("/issues", { title: "Main train red at " + state.red.slice(0, 12) + ": " + state.failed.map((f) => f.key).join(", "), body, labels: [LABEL, "priority:P0"], milestone })).number;
+      number = (await createIncident(gh, {
+        title: "Main train red at " + state.red.slice(0, 12) + ": " + state.failed.map((f) => f.key).join(", "),
+        body, labels: [LABEL, "priority:P0"],
+      }, say)).number;
     }
     if (!dryRun) {
       if (revert) out = revertPlan(state, number);
