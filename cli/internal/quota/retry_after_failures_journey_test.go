@@ -76,20 +76,24 @@ func TestRetryAfterFourFailedReadsEveryTool(t *testing.T) {
 
 // D202: a failed read that keeps the earlier reading is still this call's failure; reported as not
 // attempted, a first automatic failure is shown instead of withheld.
-func TestFailedMiniMaxReadCountsBesideAKeptReading(t *testing.T) {
-	r := newReadAgainRig(t, "minimax key", "")
-	r.tool.Answer("network")
-	plan, err := quota.PlanScopeRefresh(r.tool.Paths(consent.Capture()), r.tool.Scope, r.clock())
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.after(plan.At.Sub(r.tool.Start) + plan.At.Sub(r.clock()))
-	if r.tool.Asked {
-		r.refresh()
-	}
-	r.wantRead("a read that fails beside the kept reading")
-	if got := quota.ScopeRefreshOutcome(r.tool.Paths(consent.Capture()), r.tool.Scope, r.readBegan()); got != "failed" {
-		t.Fatalf("the failed read ended as %q", got)
+func TestFailedKeyReadCountsBesideAKeptReading(t *testing.T) {
+	for _, tool := range []string{"minimax key", "opencode go environment key"} {
+		t.Run(tool, func(t *testing.T) {
+			r := newReadAgainRig(t, tool, "")
+			r.tool.Answer("network")
+			plan, err := quota.PlanScopeRefresh(r.tool.Paths(consent.Capture()), r.tool.Scope, r.clock())
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.after(plan.At.Sub(r.tool.Start) + plan.At.Sub(r.clock()))
+			if r.tool.Asked {
+				r.refresh()
+			}
+			r.wantRead("a read that fails beside the kept reading")
+			if got := quota.ScopeRefreshOutcome(r.tool.Paths(consent.Capture()), r.tool.Scope, r.readBegan()); got != "failed" {
+				t.Fatalf("the failed read ended as %q", got)
+			}
+		})
 	}
 }
 

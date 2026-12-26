@@ -232,6 +232,10 @@ done
 		return readAgainPasted(t, readAgainBody(t, consent.ScopeOpenCodeGoAccountUsageAPIKey, "opencodego",
 			`{"usage":{"rolling":{"usagePercent":12,"resetInSec":600},"weekly":{"usagePercent":40,"resetInSec":86400}}}`, now), "opencodego")
 	},
+	"opencode go environment key": func(t *testing.T, _ func() time.Time) ReadAgainTool {
+		return readAgainEnvironment(t, consent.ScopeOpenCodeGoAccountUsageAPIKey, "opencodego",
+			`{"usage":{"rolling":{"usagePercent":12,"resetInSec":600},"weekly":{"usagePercent":40,"resetInSec":86400}}}`, minimaxNow)
+	},
 	"kimi key": func(t *testing.T, _ func() time.Time) ReadAgainTool {
 		f := readAgainEnvironment(t, consent.ScopeKimiAccountUsageAPIKey, "kimi", string(kimiFixture(t, "counts")), kimiNow)
 		f.Asked = true

@@ -373,7 +373,11 @@ private actor JourneyCredentialAgent: CredentialAgent {
         }
         let withheld = step.withheldOnStart == true
         if !withheld {
-            _ = try await application.composition.client.refresh(.init(scopes: [route.scope]), timeout: nil)
+            // OpenCode's stored-key permission sits beside the tool's key permission, and the engine files its own
+            // next read under the key one. A request that names only the stored-key permission is refused while that
+            // read waits; the app's Refresh names none.
+            let scopes: [String]? = route.scope == "opencodego.account_usage.opencode_store" ? nil : [route.scope]
+            _ = try await application.composition.client.refresh(.init(scopes: scopes), timeout: nil)
         }
         if step.showsNoNumber {
             try await wait(route, name + ": cause without a number", in: application, after: before) {
