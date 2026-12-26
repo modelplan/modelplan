@@ -261,6 +261,13 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 	cold := meta.CredentialKey != credentialKey || meta.AccountKey == "" || meta.VerifiedAt.After(r.Now) || r.Now.Sub(meta.VerifiedAt) >= 24*time.Hour
 	proven := false
 	var binding *Binding
+	if !IdentityOff() {
+		// A cached profile from an earlier read may lack its reference.
+		if r.Previous.Account != nil {
+			binding = r.Previous.Account.Subscription
+		}
+		cold = cold || binding == nil || binding.Ref == ""
+	}
 	if cold {
 		var profile claudeOAuthProfile
 		state, retry, code := claudeGet(ctx, c, "/api/oauth/profile", oauth.AccessToken, usable, &profile, r.Now)
@@ -283,13 +290,12 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 			meta.OrganizationKey != "" && meta.OrganizationKey == before.OrganizationKey
 		if !IdentityOff() {
 			ref := r.Grant.publishSubscription(r.Paths.Cache, "claude-oauth", account+"\x00"+org, r.Now)
-			if ref != "" {
-				binding = &Binding{Ref: ref, Status: "verified", Basis: "claude-oauth", ObservedAt: r.Now.UTC()}
+			if ref == "" {
+				out := claudeFailure("unavailable", "Account reference unavailable")
+				out.Invalidate = true
+				return out
 			}
-		}
-	} else {
-		if !IdentityOff() && r.Previous.Account != nil {
-			binding = r.Previous.Account.Subscription
+			binding = &Binding{Ref: ref, Status: "verified", Basis: "claude-oauth", ObservedAt: r.Now.UTC()}
 		}
 	}
 	if binding != nil && HiddenAccount(ctx, binding.Ref) || binding == nil && hiddenAccountsOf(ctx).unverified(toolid.Claude) {

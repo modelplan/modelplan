@@ -18,7 +18,10 @@ import (
 
 // refuseClaudePublish makes the Claude grant's fenced publish report that consent changed, as it does
 // when a grant raises the consent generation while a default reading made under the old one is in flight.
-func refuseClaudePublish(p Paths, refuse *atomic.Bool) {
+func refuseClaudePublish(t *testing.T, p Paths, refuse *atomic.Bool) {
+	t.Helper()
+	// The account is already known, so the refusal applies to the finished reading.
+	seedClaudeReference(t, p.Cache, claudeTestNow)
 	g := p.ReaderAccess.Grants["claude"]
 	g.Publish = func(write func() error) error {
 		if refuse.Load() {
@@ -48,7 +51,7 @@ func TestDiscardedClaudeReadingLeavesNoWait(t *testing.T) {
 	claudeTestServer(t, &status, &paths)
 	var refuse atomic.Bool
 	refuse.Store(true)
-	refuseClaudePublish(p, &refuse)
+	refuseClaudePublish(t, p, &refuse)
 	ctx := context.Background()
 	if err := refreshManaged(ctx, p, "claude", claudeTestNow); !errors.Is(err, consent.ErrChanged) && (err == nil || !strings.Contains(err.Error(), "consent changed")) {
 		t.Fatalf("first reading was not refused: %v", err)
@@ -75,7 +78,7 @@ func TestDiscardedClaudeReadingRetriesOnce(t *testing.T) {
 	claudeTestServer(t, &status, &paths)
 	var refuse atomic.Bool
 	refuse.Store(true)
-	refuseClaudePublish(p, &refuse)
+	refuseClaudePublish(t, p, &refuse)
 	for i := 0; i < 6; i++ {
 		_ = refreshManaged(context.Background(), p, "claude", claudeTestNow)
 	}
@@ -98,7 +101,7 @@ func TestDiscardedClaudeReadingKeepsProviderWait(t *testing.T) {
 	claudeTestServer(t, &status, &paths)
 	var refuse atomic.Bool
 	refuse.Store(true)
-	refuseClaudePublish(p, &refuse)
+	refuseClaudePublish(t, p, &refuse)
 	_ = refreshManaged(context.Background(), p, "claude", claudeTestNow)
 	refuse.Store(false)
 	_ = refreshManaged(context.Background(), p, "claude", claudeTestNow)
