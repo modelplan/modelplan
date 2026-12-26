@@ -35,14 +35,21 @@ private actor SettingsSceneEngine: EngineClient {
     func diagnostics(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
 }
 
-/// No key is saved and nothing is sent: the DeepSeek row only needs the key area to exist.
-@MainActor private final class NoSavedKeys: ReaderKeyBackend {
-    private let empty = ReaderKeyStatus(present: false, region: nil)
-    private var refusal: ReaderKeyReply { .init(outcome: .failed, status: empty) }
-    func status(_ provider: ReaderKeyProvider) async -> ReaderKeyStatus { empty }
+/// Nothing is read or sent: the DeepSeek row only needs the key area to exist, with or without a key that Remove
+/// takes away.
+@MainActor private final class SceneKeys: ReaderKeyBackend {
+    private var saved: Bool
+    init(saved: Bool = false) { self.saved = saved }
+    private var now: ReaderKeyStatus { .init(present: saved, region: nil) }
+    private var refusal: ReaderKeyReply { .init(outcome: .failed, status: now) }
+    func status(_ provider: ReaderKeyProvider) async -> ReaderKeyStatus { now }
     func set(_ provider: ReaderKeyProvider, key: String, region: ReaderKeyRegion?) async -> ReaderKeyReply { refusal }
     func test(_ provider: ReaderKeyProvider, key: String?, region: ReaderKeyRegion?) async -> ReaderKeyReply { refusal }
-    func remove(_ provider: ReaderKeyProvider) async -> ReaderKeyReply { refusal }
+    func remove(_ provider: ReaderKeyProvider) async -> ReaderKeyReply {
+        guard saved else { return refusal }
+        saved = false
+        return .init(outcome: .removed, status: now)
+    }
     func useFound(_ provider: ReaderKeyProvider, region: ReaderKeyRegion?) async -> ReaderKeyReply { refusal }
     func offersFoundKey(_ provider: ReaderKeyProvider) -> Bool { false }
     func leavesKeyToSignedApp(_ provider: ReaderKeyProvider) -> Bool { false }
@@ -51,7 +58,8 @@ private actor SettingsSceneEngine: EngineClient {
 
 /// #3151: pictures of the new Settings window, opened as the app opens it: every section, the notifications section in
 /// each state of the engine's scenes, silver and black, English and Chinese, Subscriptions once with nine
-/// subscriptions, and once with the DeepSeek row and its open key field (#3135, silver). The window has one width and
+/// subscriptions, and with the DeepSeek row: its open key field (#3135), its never-detected reading path and its row
+/// after Remove (#3404). The window has one width and
 /// grows with its page, so each picture shows the whole page at that width, also where a smaller display would scroll it.
 /// The system window of a build from source (#3274) follows, every section in English, light and dark. Every account,
 /// name and path is invented. Opt-in: the design capture
@@ -73,9 +81,9 @@ private actor SettingsSceneEngine: EngineClient {
     }
 
     /// The `normal` engine scene's rows in the captured snapshot's envelope, and the notification scenes.
-    private func engineScenes() throws -> Scenes {
+    private func engineScenes(wallet: Bool = false) throws -> Scenes {
         let all = try schema("surfaces/scenes.json")
-        let scene = try XCTUnwrap((all["scenes"] as? [[String: Any]])?.first { $0["name"] as? String == "normal" })
+        let scene = try XCTUnwrap((all["scenes"] as? [[String: Any]])?.first { $0["name"] as? String == (wallet ? "eight" : "normal") })
         let projected = try XCTUnwrap(scene["projection"] as? [String: Any])
         var snapshot = try schema("captures/WireRowsSnapshot.json")
         var projection = try XCTUnwrap(snapshot["projection"] as? [String: Any])
@@ -100,6 +108,9 @@ private actor SettingsSceneEngine: EngineClient {
         var scopes = tools.map { tool -> [String: Any] in
             var scope = base
             scope["scope"] = tool + ".local_history"; scope["tool"] = tool; scope["route"] = "local_log"
+            if tool == ReaderKeyProvider.deepseek.rawValue {
+                scope["scope"] = tool + ".account_usage.api_key"; scope["route"] = "api_key_api"
+            }
             scope["state"] = "allowed"; scope["detected"] = true; scope["retired"] = false
             scope["defaultCheck"] = true; scope["cleanupPending"] = false
             scope.removeValue(forKey: "disabledReason"); scope.removeValue(forKey: "keychain")
@@ -209,10 +220,23 @@ private actor SettingsSceneEngine: EngineClient {
         try await Task.sleep(for: .milliseconds(200))
     }
 
+    /// Removes the saved DeepSeek key with the button a user presses, the collapsed list opened first.
+    private func removeDeepSeekKey(_ frame: NSView) async throws {
+        for id in ["subscriptions.notInstalled.toggle", "readerkey.deepseek.remove"] {
+            try await wait(id) { (control(id, in: frame) as? NSButton)?.isEnabled == true }
+            try XCTUnwrap(control(id, in: frame) as? NSButton, id).performClick(nil)
+            frame.layoutSubtreeIfNeeded()
+        }
+        try await wait("Remove says what it did") {
+            let said = (control("readerkey.deepseek.result", in: frame) as? NSTextField)?.stringValue
+            return said == "Key removed." || said == "密钥已移除。"
+        }
+    }
+
     /// Opens a section through the app's own entry and writes the whole window, title bar included, at 2x.
     private func picture(_ app: EngineDockMenuApplication, pane: String, key: String, scenes: Scenes,
-                         permission: String? = nil, nineSubscriptions: Bool = false, deepSeekKey: Bool = false,
-                         file: String, into folder: URL) async throws -> [String: Any] {
+                         permission: String? = nil, nineSubscriptions: Bool = false,
+                         prepare: (@MainActor (NSView) async throws -> Void)? = nil, file: String, into folder: URL) async throws -> [String: Any] {
         await app.settingsHost.present(paneID: pane, origin: .userInitiated)
         try await invent(app, scenes, permission: permission, nineSubscriptions: nineSubscriptions)
         let window = try XCTUnwrap(app.settingsHost.window, file)
@@ -220,7 +244,7 @@ private actor SettingsSceneEngine: EngineClient {
         XCTAssertEqual(frame.selectedSection, key, file)
         // A page that measures itself in the background (the privacy cache) resizes the window once it has the number.
         try await Task.sleep(for: .milliseconds(500))
-        if deepSeekKey { try await openDeepSeekKey(frame) }
+        try await prepare?(frame)
         // The whole page in one picture, whatever the size of the display that draws it.
         frame.maximumContentHeight = 4000
         frame.layoutSubtreeIfNeeded()
@@ -247,6 +271,23 @@ private actor SettingsSceneEngine: EngineClient {
         return ["file": file, "section": key, "windowSizePoints": ["width": Double(bounds.width), "height": Double(bounds.height)]]
     }
 
+    /// The caller supplies the rows, so that a scenario can stage this file without another capture harness.
+    func drawKiroSettings(_ states: [(String, WireRowsSnapshot)], tool: String, into folder: URL, dark: Bool,
+                          locale: String) async throws {
+        let finish: TEWindowFrame.Finish = dark ? .black : .silver
+        for (state, rows) in states {
+            let scenes = Scenes(now: Date(), rows: rows, tools: [tool], notices: [])
+            let app = try await launch(scenes, finish: finish, english: locale == "en-US")
+            defer { app.settingsHost.suspend() }
+            let editor = app.settingsHost.application.editor
+            var context = editor.context
+            context.capabilities.updateServiceAvailable = true
+            editor.update(context: context)
+            _ = try await picture(app, pane: "subscriptions", key: "section-subs", scenes: scenes,
+                file: "settings-subs-kiro-format-\(state)-\(finish.rawValue)-\(locale).png", into: folder)
+        }
+    }
+
     func testCaptureSettingsWindowWhenRequested() async throws {
         guard let destination = ProcessInfo.processInfo.environment["TESETTINGS_WINDOW_OUTPUT"] else {
             throw XCTSkip("Set TESETTINGS_WINDOW_OUTPUT to capture the Settings window")
@@ -257,6 +298,7 @@ private actor SettingsSceneEngine: EngineClient {
         let appearance = application.appearance
         defer { application.appearance = appearance }
         let scenes = try engineScenes()
+        let wallet = try engineScenes(wallet: true)
         var images = [[String: Any]]()
         for finish in TEWindowFrame.Finish.allCases {
             application.appearance = NSAppearance(named: finish == .black ? .darkAqua : .aqua)
@@ -264,6 +306,12 @@ private actor SettingsSceneEngine: EngineClient {
                 let suffix = "\(finish.rawValue)-\(english ? "en-US" : "zh-CN").png"
                 let app = try await launch(scenes, finish: finish, english: english)
                 for (pane, key) in Self.sections {
+                    if pane == "subscriptions" {
+                        let balance = try await launch(wallet, finish: finish, english: english)
+                        images.append(try await picture(balance, pane: pane, key: key, scenes: wallet,
+                            file: "settings-subs-wallet-\(suffix)", into: folder))
+                        balance.settingsHost.suspend()
+                    }
                     images.append(try await picture(app, pane: pane, key: key, scenes: scenes,
                         file: "settings-\(key.dropFirst("section-".count))-\(suffix)", into: folder))
                 }
@@ -277,14 +325,21 @@ private actor SettingsSceneEngine: EngineClient {
                         nineSubscriptions: true, file: "settings-subs-nine-\(suffix)", into: folder))
                 }
                 app.settingsHost.suspend()
-                if finish == .silver {
-                    // Its own launch, so no other picture gains a DeepSeek row.
-                    let keyed = try await launch(scenes, finish: finish, english: english, deepSeek: true)
-                    keyed.scopeConsentEntry.readerKeys = NoSavedKeys()
-                    images.append(try await picture(keyed, pane: "subscriptions", key: "section-subs", scenes: scenes,
-                        deepSeekKey: true, file: "settings-subs-deepseek-key-\(suffix)", into: folder))
-                    keyed.settingsHost.suspend()
-                }
+                // Its own launches, so no other picture gains a DeepSeek row.
+                let keyed = try await launch(scenes, finish: finish, english: english, deepSeek: true)
+                keyed.scopeConsentEntry.readerKeys = SceneKeys()
+                images.append(try await picture(keyed, pane: "subscriptions", key: "section-subs", scenes: scenes,
+                    prepare: openDeepSeekKey, file: "settings-subs-deepseek-key-\(suffix)", into: folder))
+                images.append(try await picture(keyed, pane: "subscriptions", key: "section-subs", scenes: scenes,
+                    prepare: { frame in
+                        try XCTUnwrap(self.control("scope.details.toggle", in: frame) as? NSButton).performClick(nil)
+                    }, file: "settings-subs-deepseek-paths-\(suffix)", into: folder))
+                keyed.settingsHost.suspend()
+                let saved = try await launch(scenes, finish: finish, english: english, deepSeek: true)
+                saved.scopeConsentEntry.readerKeys = SceneKeys(saved: true)
+                images.append(try await picture(saved, pane: "subscriptions", key: "section-subs", scenes: scenes,
+                    prepare: removeDeepSeekKey, file: "settings-subs-deepseek-removed-\(suffix)", into: folder))
+                saved.settingsHost.suspend()
             }
         }
         // #3274: the same window as a build from source draws it, with no reserved bundle.

@@ -46,8 +46,6 @@ import ModelPlanTEWindowLayout
     static var verificationClosePresenter: ((CockpitPluginClosePrompt) -> Bool)?
     #if MODELPLAN_TEST_ONLY_SPI
     public static var verificationPage: ((CockpitWindowController) -> Void)?
-    /// F01: each Glance page the factory makes, for the entry journeys that read its web view.
-    static var verificationGlancePage: ((TEGlancePage) -> Void)?
     static var verificationPageFactory: EngineCockpitCoordinator.PageFactory?
     static var verificationConsoleNotice: (@MainActor (CockpitUnavailableNotice) -> Void)?
     static var verificationNoticeGrace: Duration?
@@ -164,10 +162,9 @@ import ModelPlanTEWindowLayout
             application.cockpitNews?.onLooked = { [weak composition] in composition?.dock.newsLooksChanged() }
             // b8-owner-55 (D549): the empty cockpit names what the engine detected, even before any subscription exists.
             application.cockpitDetection = CockpitDetectionBridge(coordinator: coordinator, controller: application.scopeConsentEntry.controller)
-            // Sol G1 (D695): a Deck that finishes opening late closes a Glance on its display.
-            owner.bindGlance(coordinator)
             application.mountNativeGlance(reviewConsent: { [weak coordinator] in coordinator?.requestConsentReview($0) },
                                           addSubscription: { [weak application] in application?.openEmptyGlanceTarget() })
+            // Sol G1 (D695): a Deck that finishes opening late closes a Glance on its display.
             let openedForGlance = coordinator.onOpened
             coordinator.onOpened = { [weak application] in
                 openedForGlance?()
@@ -405,12 +402,10 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var retryReadings: (() -> Void)?
     var refreshMember: ((String) -> Void)?
     var teUpdateAlert: (() -> TEUpdateAlert?)?
-    private weak var currentGlancePage: TEGlancePage?
 
     func publishTEUpdateReminder() {
         let alert = teUpdateAlert?()
         currentPage?.bridge.teUpdateAlert = alert
-        currentGlancePage?.bridge.teUpdateAlert = alert
         coordinator?.updateAppearance(appearance)
     }
 
@@ -468,7 +463,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     private var teStartupWindow: Bool { usesTE && teFeel.selfTest && (0..<5).contains(Date().timeIntervalSince(teStartup)) }
 
     func deckSkin(_ preferences: SettingsPreferences) -> CockpitAppearance.Skin {
-        guard usesTE else { return preferences.skin == .grey ? .grey : .graphite }
+        guard usesTE else { return .graphite }
         return TEAppearanceRule.deckSkin(preferences.te.appearance)
     }
     init(bundle: URL, settingsStore: SettingsStore) {
@@ -479,7 +474,8 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         // deck as the owner test build. A stable package keeps the entry closed, so it never reaches this page.
         let betaCockpit = app?.object(forInfoDictionaryKey: "ModelPlanCockpitEntryEnabled") as? Bool == true
             && app?.object(forInfoDictionaryKey: "ModelPlanUpdateChannel") as? String == "beta"
-        var skin: CockpitAppearance.Skin? = ownerTest || betaCockpit ? .teSystem : nil
+        let hasDeck = (ownerTest || betaCockpit) && Self.supportsDeck(in: bundle)
+        var skin: CockpitAppearance.Skin? = hasDeck ? .teSystem : nil
         #if MODELPLAN_TEST_ONLY_SPI
         if CommunityCockpitApplicationFactory.verificationFrozenRocket { skin = nil }
         #endif
@@ -509,16 +505,31 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         let verified = await preparation.value
         if verifiedBundle == nil { verifiedBundle = verified }
     }
+    /// Until #3335, the community page lacks the reserved TE stylesheet and artwork.
+    /// Keep the entry closed even for an owner-test package that requests it.
+    nonisolated static func supportsDeck(in bundle: URL) -> Bool {
+        guard Bundle(url: bundle)?.object(forInfoDictionaryKey: "ModelPlanEdition") as? String != "neutral" else { return false }
+        let marker = bundle.appendingPathComponent("Contents/Resources/build-edition.json")
+        // An injected console can run without a packaged page.
+        guard FileManager.default.fileExists(atPath: marker.path) else { return true }
+        return hasOfficialPage(at: marker)
+    }
+
+    nonisolated private static func hasOfficialPage(at marker: URL) -> Bool {
+        guard let data = try? Data(contentsOf: marker), data.count <= 1024,
+              let value = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
+        return value["edition"] as? String == "official"
+    }
+
     nonisolated private static func admit(bundle: URL,pins: [String:String]) throws -> VerifiedCockpitBundle {
         guard CommunityConsentBundleIdentity.matches(bundle:bundle) || CommunityConsentBundleIdentity.matchesOwnerTest(bundle:bundle)
         else { throw CockpitBridgeError.unavailable }
         let editionURL=bundle.appendingPathComponent("Contents/Resources/build-edition.json")
-        var edition="community"
-        if let data=try? Data(contentsOf:editionURL),data.count<=1024,
-           let value=(try? JSONSerialization.jsonObject(with:data)) as? [String:Any],value["edition"] as? String == "official" { edition="official" }
-        guard let pin=pins[edition] else { throw CockpitBridgeError.unavailable }
-        return try VerifiedCockpitBundle(root:bundle.appendingPathComponent("Contents/Resources/Cockpit"),
-            manifestSHA256:pin,allowOfficial:edition == "official")
+        guard hasOfficialPage(at: editionURL), let pin = pins["official"] else { throw CockpitBridgeError.unavailable }
+        let page = try VerifiedCockpitBundle(root: bundle.appendingPathComponent("Contents/Resources/Cockpit"),
+                                             manifestSHA256: pin, allowOfficial: true)
+        guard page.edition == "official" else { throw CockpitBridgeError.unavailable }
+        return page
     }
     /// CKP-SHELL-20 (owner D50): the hidden page starts with the saved appearance, so the first frame
     /// shown is already in the user's language and settings.
@@ -554,7 +565,6 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             // A click waits for the same bundle check and may have made its page first. That page is kept after a close
             // like every later one (D397); without this its first close threw the Deck away.
             self?.currentPage?.keepClearedPageAfterClose = true
-            self?.coordinator?.prewarmGlance()
         }
     }
     /// What the page treats as hidden: Settings visibility and, in a TE build, what the Subscriptions window's Hide
@@ -589,34 +599,14 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     func makePage(context: CockpitEngineContext, executable: URL) throws -> CockpitWindowController {
         guard executable.standardizedFileURL == bundle.appendingPathComponent("Contents/Helpers/modelplan").standardizedFileURL
         else { throw CockpitBridgeError.unavailable }
+        #if MODELPLAN_TEST_ONLY_SPI
+        guard usesTE || CommunityCockpitApplicationFactory.verificationFrozenRocket else { throw CockpitBridgeError.unavailable }
+        #else
+        guard usesTE else { throw CockpitBridgeError.unavailable }
+        #endif
         let verified=try verifiedBundle ?? Self.admit(bundle:bundle,pins:CommunityCockpitApplicationFactory.manifestPins)
         verifiedBundle=verified
         return makePage(context:context,verified:verified)
-    }
-    /// Reads macOS light or dark; tests replace it.
-    var systemIsDark: @MainActor () -> Bool = { TEAppearanceRule.systemIsDark(NSApplication.shared.effectiveAppearance) }
-    /// The theme of the Glance page: its plate's finish, by the one rule (`TEAppearanceRule`) from the TE appearance setting.
-    func glanceTheme() -> CockpitAppearance.Theme {
-        TEAppearanceRule.glanceTheme(teFeel.appearance, systemIsDark: systemIsDark())
-    }
-    /// The coordinator builds the Glance page here and asks for its theme at every send.
-    func bindGlance(_ coordinator: EngineCockpitCoordinator) {
-        coordinator.makeGlancePage = { [weak self] context in
-            guard let self else { throw CockpitBridgeError.unavailable }
-            return try self.makeGlancePage(context: context)
-        }
-        coordinator.glanceTheme = { [weak self] in self?.glanceTheme() ?? .night }
-    }
-    /// D695 (F01): the Glance form of the same verified page for the native Glance panel.
-    func makeGlancePage(context: CockpitEngineContext) throws -> TEGlancePage {
-        guard let verified = verifiedBundle else { throw CockpitBridgeError.unavailable }
-        let page = TEGlancePage(bundle: verified, context: context, appearance: appearance.withTheme(glanceTheme()))
-        page.bridge.teUpdateAlert = teUpdateAlert?()
-        currentGlancePage = page
-        #if MODELPLAN_TEST_ONLY_SPI
-        CommunityCockpitApplicationFactory.verificationGlancePage?(page)
-        #endif
-        return page
     }
     /// #2083 (experimental): the light on the Deck follows its window. Absent means off.
     nonisolated static let deckLightFollowsKey = "experimentalDeckLightFollows"
@@ -669,66 +659,6 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         CommunityCockpitApplicationFactory.verificationPage?(page)
         #endif
         return page
-    }
-}
-
-/// D695 / F01: the cockpit page's Glance form (`TEGlancePage`) as content of the Glance panel, fed by the Deck's
-/// coordinator. The app shows `TEGlanceNativeContent` instead (#2972); the journeys of the page still use this one. Its entry
-/// actions go to the entry state machine; its Alerts keys reach the same app actions as the Deck's.
-@MainActor final class TEGlancePageContent: TEGlanceContent {
-    private weak var owner: CockpitConsoleOwner?
-    private weak var coordinator: EngineCockpitCoordinator?
-    var route: ((TEEntry) -> Void)?
-    var onViewChanged: (() -> Void)?
-    func finishDidChange() { coordinator?.refreshGlanceTheme() }
-    init(owner: CockpitConsoleOwner, coordinator: EngineCockpitCoordinator) {
-        self.owner = owner
-        self.coordinator = coordinator
-        coordinator.onGlancePageChanged = { [weak self] _ in self?.onViewChanged?() }
-        coordinator.onGlanceIntent = { [weak self] intent in self?.handle(intent) }
-    }
-    var enabled: Bool {
-        get { coordinator?.glanceEnabled ?? false }
-        set { coordinator?.glanceEnabled = newValue }
-    }
-    var view: NSView? { coordinator?.glancePage?.view }
-    var takesEscape: Bool { coordinator?.glancePage?.takesEscape == true }
-    /// Counts shows and hides, so a show that waited for the bundle check never presents a Glance closed meanwhile.
-    private var shows = 0
-    func willShow(offersDeck: Bool, ready: @escaping @MainActor () -> Void) {
-        guard let coordinator else { ready(); return }
-        shows += 1
-        // WP-17: a Glance opened during the launch check of the bundle waits for it, off the main thread.
-        if coordinator.glancePage == nil, let owner, owner.verifiedBundle == nil {
-            let show = shows
-            Task { @MainActor [weak self, weak owner] in
-                await owner?.awaitPreparedBundle()
-                guard let self, self.shows == show else { return }
-                self.coordinator?.showGlance(offersDeck: offersDeck, drawn: ready)
-            }
-            return
-        }
-        coordinator.showGlance(offersDeck: offersDeck, drawn: ready)
-    }
-    func didHide() { shows += 1; coordinator?.hideGlance() }
-    func applySettings(_ value: SettingsApplication) { owner?.applySettingsAppearance(value) }
-    func handle(_ intent: CockpitIntent) {
-        switch intent {
-        case .glanceToDeck: route?(.glanceToDeck)
-        case .glanceOpenMember(let key): route?(.glanceOpenMember(key))
-        case .glanceEscape: route?(.glanceEscape)
-        case .glanceDismiss: route?(.glanceDismiss)
-        // macrevb-1756-1: the Deck opens on this tool's consent disclosure, whatever it showed before, where the grant works.
-        case .glanceConsent(let tool):
-            coordinator?.requestConsentReview(tool)
-            route?(.menuOpenDeck)
-        case .retryReadings: owner?.retryReadings?()
-        case .openSettingsSubscriptions: owner?.settingsSubscriptions?()
-        case .openSettingsRow(let key): owner?.settingsRow?(key)
-        case .chooseSetup, .openSettings: owner?.settings?()
-        // Glance draws none of the Deck's other controls; anything else is ignored.
-        default: break
-        }
     }
 }
 
@@ -818,8 +748,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var showTask: Task<Void,Never>?
     var wantsVisible=false
     private var pageOpened = false
-    private var entrance: CockpitEntrance = .fade
-    /// P2-50: the Glance the next open comes from (see `growFromGlance`); handed to the session at the open, like `entrance`.
+    /// P2-50: the Glance the next open comes from (see growFromGlance).
     private var glanceEntry: CockpitDeckPlacement.Entry?
     var fallback: EngineRowsConsole?
     private var appliedSettings: SettingsApplication?
@@ -959,8 +888,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             }
         case .openSettingsRow(let key):owner.settingsRow?(key)
         case .close:owner.coordinator?.requestClose()
-        case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.unreadAck,.teAcknowledgeUpdate,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook,
-             .glanceToDeck,.glanceOpenMember,.glanceEscape,.glanceDismiss,.glanceConsent:
+        case .detach,.putBack,.scopeSelect,.rangeSelect,.cautionAck,.unreadAck,.teAcknowledgeUpdate,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook:
             // The page owns shell controls; the coordinator validates and
             // consumes scope selection. An unexpected escape fails closed.
             hide()
@@ -1019,8 +947,6 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var attachmentHintAnchor: CockpitAttachmentHintAnchor? { wantsVisible ? owner.coordinator?.attachmentHintAnchor : nil }
     func show() { show(fromStatusItem: false) }
     func show(fromStatusItem: Bool) {
-        // CKP-SHELL-33 (D186): an attached status-item or ignition open starts with the launch rack.
-        entrance = fromStatusItem && !owner.shell.detached ? .fromIcon : .fade
         wantsVisible=true
         recovery.beginOpen()
         DiagnosticsLog.shared.info("cockpit", "open requested source=\(fromStatusItem ? "status-item" : "other") pending=\(showTask != nil)")
@@ -1054,10 +980,8 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             if owner.coordinator?.presented == false { owner.coordinator?.updateAppearance(owner.appearance) }
             owner.coordinator?.onIntent = { [weak self] intent in self?.handle(intent) }
             activate()
-            owner.shell.nextEntrance = entrance
             owner.shell.nextGlance = glanceEntry; glanceEntry = nil
             owner.coordinator?.open()
-            owner.shell.nextEntrance = .fade
             owner.shell.nextGlance = nil
             showTask = nil
         }

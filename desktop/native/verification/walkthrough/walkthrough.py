@@ -22,9 +22,11 @@ import tempfile
 import time
 import zlib
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/distribution"))
+import check_cli_pin_consistency as cli_pin
 import acceptance_seed
 import dogfood_seed
-from silhouette_gaps import check_window, plate_luma
+from silhouette_gaps import check_window, plate_luma, read_pixels
 
 APP_EXECUTABLE = "ModelPlan"
 # D57: a ref from before the rename packages "ModelPlan Community.app" with this executable; the walkthrough
@@ -169,6 +171,68 @@ def tile_order(tree):
     return sorted(tiles, key=lambda node: (round(node["frame"][1]), round(node["frame"][0])))
 
 
+def check_tile_figures(tree, path, bounds, measures):
+    """Check each quota figure in the window capture, using AX points and the PNG's actual scale."""
+    tiles = [tile for tile in tile_order(tree) if any(
+        re.search(r"[0-9]\s*[%％]", str(tile.get(key, ""))) for key in ("value", "help", "label"))]
+    if not tiles:
+        raise WalkthroughError("no seeded quota readings on the widget")
+    width, height, bpp, rows = read_pixels(path)
+    wx, wy, ww, wh = bounds
+    sx, sy = width / ww, height / wh
+    # TEWidgetTileLayout.readoutRect in points, small, medium and large. The top third can
+    # overlap the mark or a caption. The lamp and the bar lie outside the rectangle.
+    readouts = {48: (5, 19, 41, 16), 56: (6, 22, 48, 19), 64: (7, 25, 55, 22)}
+    # The width of TEWidgetTileLayout.badge and the size of the unit, in points.
+    marks = {48: (8, 9), 56: (10, 11), 64: (10, 12)}
+    missing = []
+    for tile in tiles:
+        x, y, side, _ = tile["frame"]
+        if round(side) not in readouts:
+            raise WalkthroughError("unexpected widget tile size: %s" % side)
+        dx, dy, w, h = readouts[round(side)]
+        badge, unit = marks[round(side)]
+        left = round((x - wx + dx) * sx)
+        right = round((x - wx + dx + w) * sx)
+        top = round((y - wy + dy + h / 3) * sy)
+        bottom = round((y - wy + dy + h) * sy)
+        if not (0 <= left < right <= width and 0 <= top < bottom <= height):
+            raise WalkthroughError("widget readout outside the window capture")
+        # Measure contrast against the local plate. Ignore transparent pixels and isolated highlights.
+        def levels_of(row):
+            return [sum(row[i:i + 3]) / 3 if bpp == 3 or row[i + 3] >= 128 else None
+                    for i in range(left * bpp, right * bpp, bpp)]
+        pixels = [levels_of(row) for row in rows[top:bottom]]
+        levels = sorted(level for line in pixels for level in line if level is not None)
+        plate = levels[len(levels) // 2] if levels else 0
+
+        def bright(level):
+            return level is not None and level >= plate + 60
+        # The warning badge is a light plate that reaches below the baseline, where no figure does (TEQuotaInk.badge).
+        # A run as wide as the plate in the first pixel row under the baseline marks its columns, which are not counted.
+        under = [bright(level) for level in levels_of(rows[bottom])] + [False] if bottom < height else []
+        plated, start = set(), None
+        for column, lit in enumerate(under):
+            if lit and start is None:
+                start = column
+            elif not lit and start is not None:
+                if column - start >= (badge - 2) * sx:
+                    plated.update(range(start - round(sx), column + round(sx)))
+                start = None
+        columns = [[i for i, level in enumerate(line) if bright(level) and i not in plated] for line in pixels]
+        area = sum(map(len, columns)) / (sx * sy)
+        span = sum(bool(line) for line in columns) / sy
+        # A figure starts at the left edge of the readout, where a unit that stayed in its place does not.
+        # Its ink also reaches further than a unit that moved left would.
+        start = min((line[0] for line in columns if line), default=right - left) / sx
+        reach = max((line[-1] + 1 for line in columns if line), default=0) / sx
+        measures[tile["id"]] = round(area, 1)
+        if area < 12 or span < 5 or start > 4 or reach <= unit + 4:
+            missing.append(tile["id"])
+    if missing:
+        raise WalkthroughError("no visible figure on " + ", ".join(missing))
+
+
 def names_tile(name, label):
     """Whether a card's name is the tile's name. The medium widget's tile says the engine's whole sentence (#3138):
     "Codex, 5-hour quota 15% left, runs out in 30m". Its name is the part before the first separator that follows it,
@@ -177,9 +241,14 @@ def names_tile(name, label):
 
 
 def tile_reading(node):
-    """The number a tile reports. A tile that says a whole sentence has no value of its own (#3138); its help keeps the
-    window, the percentage and the state ("5h · 0% · Used up · back in 23m"). An unreadable tile has it in neither."""
-    return str(node.get("value") or node.get("help") or "")
+    """The number a tile reports: its value, or the sentence that it says instead (#3138): "Codex, weekly quota 41% left,
+    resets in 2d 18h". An unreadable tile has the number in neither."""
+    return str(node.get("value") or node.get("label") or "")
+
+
+def reading_percents(reading):
+    """The percentages of a tile_reading. The English sentence of an empty window has none and says "used up"."""
+    return re.findall(r"\d+%", reading) or (["0%"] if "used up" in reading else [])
 
 
 # What the Deck prints on its model keys and beside the knob (effortMark in the cockpit's dot.ts).
@@ -986,6 +1055,12 @@ class Walkthrough:
             raise WalkthroughError("a new window opened")
         if kind == "windowClosed" and not self.window_baseline - window_ids(self.windows()):
             raise WalkthroughError("no window closed")
+        if kind == "tileFigures":
+            window = record.get("window")
+            if not window:
+                raise WalkthroughError("no window capture for the widget figures")
+            measures = record.setdefault("measures", {}).setdefault("figureStrokeArea", {})
+            check_tile_figures(tree, shot_dir / window["file"], window["bounds"], measures)
         if kind == "noGaps":
             # The step's window capture keeps its alpha, so a see-through hairline inside the silhouette shows even on a
             # black desktop (owner test build 6: a 1 px line under the closed cockpit's cap).
@@ -1363,7 +1438,7 @@ def readable_tiles(host, walkthrough, seconds=45):
     deadline = host.now() + seconds
     while True:
         readings = sorted(tile_reading(n) for n in resolve_all(walkthrough.tree(), "ax^:dock.subscription."))
-        shown = [percent for reading in readings for percent in re.findall(r"\d+%", reading)]
+        shown = [percent for reading in readings for percent in reading_percents(reading)]
         missing = []
         for percent in expected:
             if percent in shown:
@@ -1574,6 +1649,10 @@ def run(args, host):
     problems = check_bundle(info, args.source_sha)
     if problems:
         raise SystemExit("; ".join(problems))
+    reported = cli_pin.run_helper_version(app / cli_pin.HELPER)
+    if not re.fullmatch(r"modelplan [^\s]+\n", reported):
+        raise SystemExit("invalid bundled helper version")
+    provenance = cli_pin.cli_provenance(info, info["ModelPlanPublicSource"], reported.split()[1])
     if args.profile:
         seed = load_profile(args.profile)
     else:
@@ -1628,7 +1707,7 @@ def run(args, host):
     host_facts = {k: v for k, v in facts.items() if k != "sessionUser"}
     manifest = {"schemaVersion": 1, "profile": walk_config.get("profile", "synthetic"), "language": args.language,
                 "finish": args.finish or "default", "sourceSHA": info.get("ModelPlanPublicSource"),
-                "artifact": args.artifact, "host": host_facts, "steps": walkthrough.results, "checks": checks}
+                **provenance, "artifact": args.artifact, "host": host_facts, "steps": walkthrough.results, "checks": checks}
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1, sort_keys=True), encoding="utf-8")
     (out / "SUMMARY.md").write_text(summary(manifest), encoding="utf-8")
     shutil.rmtree(home, ignore_errors=True)

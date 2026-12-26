@@ -25,10 +25,11 @@ import shutil
 import signal
 import subprocess
 import sys
-import tarfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "verification/walkthrough"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "distribution"))
+import source_cli  # noqa: E402
 import packaged_fixtures as fixtures  # noqa: E402
 import walkthrough as walk  # noqa: E402
 from perf_report import REQUIRED, stats  # noqa: E402
@@ -50,25 +51,11 @@ class MeasurementError(Exception):
     """A value could not be measured; the message is printed as the reason."""
 
 
-# Engine archives
-
 def build_archives(subject: Path, out: Path) -> None:
-    out.mkdir(parents=True, exist_ok=False)
-    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=subject, text=True).strip()
-    version = json.loads((subject / "codex/cli-pin.json").read_text())["version"] + "+perf." + commit[:12]
-    checksums = []
-    for arch in ("arm64", "amd64"):
-        folder = out / f"modelplan_darwin_{arch}"
-        folder.mkdir()
-        subprocess.run(["go", "build", "-trimpath", "-ldflags", "-X main.version=" + version,
-                        "-o", str(folder.resolve() / "modelplan"), "./cmd/modelplan"], cwd=subject / "cli", check=True,
-                       env={**os.environ, "GOOS": "darwin", "GOARCH": arch, "CGO_ENABLED": "0"})
-        shutil.copyfile(subject / "cli/THIRD-PARTY-NOTICES.md", folder / "THIRD-PARTY-NOTICES.md")
-        archive = out / f"{folder.name}.tar.gz"
-        with tarfile.open(archive, "w:gz") as writer:
-            writer.add(folder, arcname=folder.name)
-        checksums.append(f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}")
-    (out / "checksums.txt").write_text("\n".join(checksums) + "\n")
+    sha = os.environ.get("SUBJECT_SHA")
+    if sha is None:
+        sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=subject, text=True).strip()
+    source_cli.build_archives(subject, sha, out, perf=True)
 
 
 # Process sampling

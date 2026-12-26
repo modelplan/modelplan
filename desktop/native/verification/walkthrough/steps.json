@@ -169,6 +169,9 @@
         },
         {
           "nonblank": "window-of:ax:dock.ignition"
+        },
+        {
+          "tileFigures": true
         }
       ],
       "d766State": "widget-rest"

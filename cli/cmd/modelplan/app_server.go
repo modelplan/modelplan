@@ -202,7 +202,7 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 			return nil, func() {}, err
 		}
 		handlers["cockpit/query"] = cockpit
-		nativeForms, err := queries.SurfacesHandler(queries.SurfacesConfig{State: shared, Peaks: surfacePeaks(st), Spent: local.spentToday})
+		nativeForms, err := queries.SurfacesHandler(queries.SurfacesConfig{State: shared, Peaks: surfacePeaks(st), Spent: local.surfaceSpend})
 		if err != nil {
 			return nil, func() {}, err
 		}

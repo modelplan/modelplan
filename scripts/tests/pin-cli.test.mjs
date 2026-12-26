@@ -11,6 +11,42 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
+async function checkReleaseSteps(section, train, review, tagCreated) {
+  const [guide, workflow] = await Promise.all([
+    readFile(path.join(repo, "CONTRIBUTING.md"), "utf8"),
+    readFile(path.join(repo, ".github/workflows/release.yml"), "utf8"),
+  ]);
+  const steps = guide.match(section)?.[0];
+  assert.ok(steps, "missing CLI release steps");
+  assert.doesNotMatch(steps, /\bpush\b|git tag|打[^。]*标签|推送.*标签/);
+
+  const dispatch = workflow.match(/^# +(?<command>gh workflow run release\.yml .+)$/m).groups.command;
+  const publish = workflow.match(/^# +(?<command>gh release edit .+)$/m).groups.command;
+  const version = dispatch.match(/-f version=(\d+\.\d+\.\d+)/)[1];
+  let remaining = steps;
+  for (const step of [
+    train,
+    dispatch.replace(version, "X.Y.Z").replace("<full commit of main>", "<sha>"),
+    review,
+    publish.replace(version, "X.Y.Z").replace("<the same commit>", "<sha>"),
+    tagCreated,
+    "node scripts/pin-cli.mjs vX.Y.Z",
+  ]) {
+    const index = remaining.indexOf(step);
+    assert.notEqual(index, -1, `missing or out of order: ${step}`);
+    remaining = remaining.slice(index + step.length);
+  }
+}
+
+test("the English CLI release steps match release.yml", async () => {
+  await checkReleaseSteps(/The plugins bring their own CLI[\s\S]*?(?=\n\nThe CLI itself)/,
+    "passing main train", "Check the draft", "creates the tag");
+});
+
+test("the Chinese CLI release steps match release.yml", async () => {
+  await checkReleaseSteps(/插件自带 CLI[\s\S]*?(?=CLI 自己锁定)/, "已通过 main train 检查", "检查草稿", "创建标签");
+});
+
 const native = "desktop/native";
 const fixtures = `${native}/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/Fixtures`;
 const consentTest = `${native}/tools/distribution/test_consent_input.py`;
