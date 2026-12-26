@@ -99,7 +99,11 @@ test('PA-10 keeps the last successful reading dated and never forecasts a failed
       expect(await receive('display', { data })).toBe(true);
       const screen = page.locator('[data-role=te-screen]');
       await expect(screen).toContainText('67%');
-      await expect(screen).toContainText('11:52');
+      if (form === 'deck') {
+        await expect(screen.locator('.te-quota-home-row strong small')).toHaveAttribute('title', "Can't read · last read 11:52");
+      } else {
+        await expect(screen).toContainText('11:52');
+      }
       await expect(screen).not.toContainText(/12:29|available:|runs? out|at current pace|at this pace/i);
       await expect(screen.locator('.te-warning')).toHaveCount(0);
       // #2837: the lane keeps the grey band and the reset mark of the value the row still shows.
@@ -124,6 +128,7 @@ test('PA-10 keeps the last successful reading dated and never forecasts a failed
       const line = await screen.locator('.te-tape-now').boundingBox();
       expect(word.x).toBeGreaterThanOrEqual(line.x + line.width);
       await expect(lane.locator('.te-tape-retained, .te-tape-retained-reset')).toHaveCount(0);
+      await expect(screen.locator('[title*="11:52"]')).toHaveCount(0);
       await expect(screen).not.toContainText(/greyed numbers|67%|11:52|12:29|available:|runs? out|at current pace|at this pace/i);
     } finally {
       await page.close();
