@@ -56,6 +56,12 @@
   "tools": [
     {
       "tool": "codex",
+      "savedResets": {
+        "status": "met",
+        "evidence": [
+          "quota/codexaccount_test.go"
+        ]
+      },
       "v1Target": 3,
       "postV1Target": 3,
       "current": 3,
@@ -134,6 +140,14 @@
     },
     {
       "tool": "claude",
+      "savedResets": {
+        "status": "missing",
+        "issue": 3164,
+        "reason": "Real-account confirmation of a saved reset is pending.",
+        "evidence": [
+          "quota/claudeaccount_test.go"
+        ]
+      },
       "v1Target": 3,
       "postV1Target": 3,
       "current": 3,
@@ -211,6 +225,12 @@
     },
     {
       "tool": "zcode",
+      "savedResets": {
+        "status": "met",
+        "evidence": [
+          "quota/zcode_reset_test.go"
+        ]
+      },
       "readerIds": [
         "zai"
       ],
@@ -293,6 +313,12 @@
     },
     {
       "tool": "kimi",
+      "savedResets": {
+        "status": "n/a",
+        "app": "CodexBar",
+        "commit": "4fe80b9893462a85ea3a472f76afdcba2d913a27",
+        "checked": "2026-12-25"
+      },
       "v1Target": 2,
       "postV1Target": 3,
       "current": 2,
@@ -360,6 +386,12 @@
     },
     {
       "tool": "minimax",
+      "savedResets": {
+        "status": "n/a",
+        "app": "CodexBar",
+        "commit": "4fe80b9893462a85ea3a472f76afdcba2d913a27",
+        "checked": "2026-12-25"
+      },
       "v1Target": 1,
       "postV1Target": 2,
       "current": 1,
@@ -420,6 +452,12 @@
     },
     {
       "tool": "antigravity",
+      "savedResets": {
+        "status": "n/a",
+        "app": "CodexBar",
+        "commit": "4fe80b9893462a85ea3a472f76afdcba2d913a27",
+        "checked": "2026-12-25"
+      },
       "v1Target": 2,
       "postV1Target": 3,
       "current": 2,
@@ -495,6 +533,12 @@
     },
     {
       "tool": "gemini",
+      "savedResets": {
+        "status": "n/a",
+        "app": "CodexBar",
+        "commit": "4fe80b9893462a85ea3a472f76afdcba2d913a27",
+        "checked": "2026-12-25"
+      },
       "v1Target": 2,
       "postV1Target": 3,
       "current": 2,
@@ -565,6 +609,12 @@
     },
     {
       "tool": "copilot",
+      "savedResets": {
+        "status": "n/a",
+        "app": "CodexBar",
+        "commit": "4fe80b9893462a85ea3a472f76afdcba2d913a27",
+        "checked": "2026-12-25"
+      },
       "v1Target": 2,
       "postV1Target": 3,
       "current": 2,
@@ -637,6 +687,12 @@
     },
     {
       "tool": "cursor",
+      "savedResets": {
+        "status": "n/a",
+        "app": "CodexBar",
+        "commit": "4fe80b9893462a85ea3a472f76afdcba2d913a27",
+        "checked": "2026-12-25"
+      },
       "v1Target": 2,
       "postV1Target": 2,
       "current": 2,
@@ -701,6 +757,12 @@
     },
     {
       "tool": "kiro",
+      "savedResets": {
+        "status": "n/a",
+        "app": "CodexBar",
+        "commit": "4fe80b9893462a85ea3a472f76afdcba2d913a27",
+        "checked": "2026-12-25"
+      },
       "v1Target": 2,
       "postV1Target": 2,
       "current": 1,
@@ -761,6 +823,12 @@
     },
     {
       "tool": "opencode",
+      "savedResets": {
+        "status": "n/a",
+        "app": "CodexBar",
+        "commit": "4fe80b9893462a85ea3a472f76afdcba2d913a27",
+        "checked": "2026-12-25"
+      },
       "readerIds": [
         "opencodego"
       ],
@@ -838,6 +906,12 @@
     },
     {
       "tool": "amp",
+      "savedResets": {
+        "status": "n/a",
+        "app": "CodexBar",
+        "commit": "4fe80b9893462a85ea3a472f76afdcba2d913a27",
+        "checked": "2026-12-25"
+      },
       "v1Target": 0,
       "postV1Target": 3,
       "current": 0,
@@ -906,6 +980,11 @@
     },
     {
       "tool": "grok",
+      "savedResets": {
+        "status": "missing",
+        "issue": 3527,
+        "reason": "The billing reader does not read the inventory in CodexBar 4fe80b98 GrokRemainingResetsFetcher.swift."
+      },
       "v1Target": 2,
       "postV1Target": 3,
       "current": 2,
@@ -973,6 +1052,12 @@
     },
     {
       "tool": "droid",
+      "savedResets": {
+        "status": "n/a",
+        "app": "CodexBar",
+        "commit": "4fe80b9893462a85ea3a472f76afdcba2d913a27",
+        "checked": "2026-12-25"
+      },
       "v1Target": 0,
       "postV1Target": 2,
       "current": 0,
@@ -1027,6 +1112,12 @@
     },
     {
       "tool": "qwen",
+      "savedResets": {
+        "status": "n/a",
+        "app": "CodexBar",
+        "commit": "4fe80b9893462a85ea3a472f76afdcba2d913a27",
+        "checked": "2026-12-25"
+      },
       "v1Target": 2,
       "postV1Target": 3,
       "current": 2,
@@ -1089,6 +1180,12 @@
     },
     {
       "tool": "deepseek",
+      "savedResets": {
+        "status": "n/a",
+        "app": "CodexBar",
+        "commit": "4fe80b9893462a85ea3a472f76afdcba2d913a27",
+        "checked": "2026-12-25"
+      },
       "v1Target": 1,
       "postV1Target": 1,
       "current": 1,

@@ -56,6 +56,30 @@ test("every row is well formed", () => {
   }
 });
 
+test("saved resets have independent evidence, an open issue or a dated reference", () => {
+  for (const row of rows) {
+    const saved = row.savedResets;
+    const name = row.tool + " savedResets";
+    assert.ok(saved && ["met", "missing", "n/a"].includes(saved.status), name + ": required");
+    if (saved.status === "met") {
+      assert.ok(Array.isArray(saved.evidence) && saved.evidence.length > 0, name + ": met needs a test");
+    }
+    for (const rel of saved.evidence ?? []) {
+      assert.ok(rel.endsWith("_test.go") && exists(rel), name + ": missing Go test " + rel);
+    }
+    if (saved.status === "missing") {
+      assert.ok(typeof saved.reason === "string" && saved.reason.trim(), name + ": missing needs a reason");
+      assert.ok(Number.isSafeInteger(saved.issue) && saved.issue > 0, name + ": missing needs an issue");
+    }
+    if (saved.status === "n/a") {
+      assert.ok(typeof saved.app === "string" && saved.app.trim(), name + ": reference app required");
+      assert.match(saved.commit, /^[a-f0-9]{7,40}$/, name + ": commit required");
+      assert.match(saved.checked, /^\d{4}-\d{2}-\d{2}$/, name + ": review date required");
+      assert.equal(new Date(saved.checked).toISOString().slice(0, 10), saved.checked, name + ": invalid date");
+    }
+  }
+});
+
 test("every reader in code has a levels.json row", () => {
   const known = new Set(rows.flatMap(ids));
   const missing = [...codeTools()].filter(([id]) => !known.has(id));

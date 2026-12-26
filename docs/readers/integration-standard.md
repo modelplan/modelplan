@@ -272,7 +272,7 @@ Update a card only when one of these happens:
 
 **Watch.** A lower-cost model runs the watch weekly and before each release. It works through these steps:
 
-1. For each reference project, diff that tool's files from the pinned commit to the current head.
+1. For each reference project, diff that tool's files from the pinned commit to the current head. Compare the response fields the reference reads on each route with the fields our reader consumes. List each reference-only field by route and JSON path, including fields in existing answers that have no reported failures.
 2. Scan new issues that mention the tool.
 3. Write a short change report.
 4. If a card is affected, propose the card update, with what changed and why.

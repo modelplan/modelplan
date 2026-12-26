@@ -19,7 +19,7 @@ tests. Services that require HTTP/2 cannot be read through this guarded path.
 | Scope prefix / route | HTTPS authority | Fixed requests, in order | Maximum |
 | --- | --- | --- | --- |
 | `minimax.account_usage.api_key` | `api.minimax.io` or `api.minimaxi.com` | GET `/v1/token_plan/remains`, optional GET `/v1/api/openplatform/coding_plan/remains` | 2, same selected region |
-| `claude.account_usage.saved_login` | `api.anthropic.com` | optional GET `/api/oauth/profile`, GET `/api/oauth/usage` | 2 |
+| `claude.account_usage.saved_login` | `api.anthropic.com` | optional GET `/api/oauth/profile`, GET `/api/oauth/usage?cedar_ember=1` | 2 |
 | `kimi.account_usage.api_key` | `api.kimi.com` or `api.kimi.ai` | GET `/coding/v1/usages` | 1 |
 | `kimi.account_usage.saved_login` | `api.kimi.com` | GET `/coding/v1/usages` | 1 |
 | `zai.account_usage.api_key` | `api.z.ai` or `open.bigmodel.cn` | GET `/api/monitor/usage/quota/limit` | 1 |

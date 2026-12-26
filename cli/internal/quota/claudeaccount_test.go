@@ -12,7 +12,85 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/keychain"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 )
+
+func TestClaudeSavedResets(t *testing.T) {
+	const one = `{"resets_left":1,"paused":false,"ends_at":"2026-10-27T13:00:00Z"}`
+	const two = `{"resets_left":2,"resets_total":2,"paused":false,"usable_now":false,"starts_at":"2026-10-27T12:00:00Z","ends_at":"2026-10-27T14:00:00+01:00","id":"handle-canary"}`
+	for _, tc := range []struct {
+		name, block string
+		want        int
+	}{
+		{"missing", "", 0},
+		{"unreadable", `,"cedar_ember":{"eligible":true,"grants":{}}`, 0},
+		{"ineligible", `,"cedar_ember":{"eligible":false,"grants":[` + one + `]}`, 0},
+		{"one", `,"cedar_ember":{"eligible":true,"grants":[` + one + `]}`, 1},
+		{"two", `,"cedar_ember":{"eligible":true,"grants":[` + two + `]}`, 2},
+		{"mixed", `,"cedar_ember":{"eligible":true,"grants":[` + one + `,` + two + `,
+			{"resets_left":1,"paused":true},{"resets_left":0,"paused":false},
+			{"resets_left":1,"paused":false,"starts_at":"2026-10-27T12:00:01Z"},
+			{"resets_left":1,"paused":false,"ends_at":"2026-10-27T12:00:00Z"},
+			{"resets_left":1,"paused":false,"ends_at":"invalid"},{"resets_left":1},
+			{"resets_left":-1,"paused":false},{"resets_left":2,"resets_total":1,"paused":false},
+			{"resets_left":1,"paused":false,"starts_at":null,"ends_at":null}]}`, 4},
+		{"too many resets", `,"cedar_ember":{"eligible":true,"grants":[` + one + `,{"resets_left":50,"paused":false}]}`, 0},
+		{"too many grants", `,"cedar_ember":{"eligible":true,"grants":[` + strings.Repeat("null,", 200) + one + `]}`, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"five_hour":{"utilization":20,"resets_at":"2026-10-27T16:00:00Z"}` + tc.block + "}"
+			got := (claudeAdapter{}).ParseWindows([]byte(body), claudeTestNow)
+			if got.Status != "ok" || len(got.Windows) != 1 {
+				t.Fatal("lost usage window")
+			}
+			if tc.want == 0 {
+				if got.Cards != nil {
+					t.Fatal("unexpected inventory")
+				}
+				return
+			}
+			if len(got.Cards) == 0 || got.Cards[0].Kind != "full" || !got.Cards[0].ExpiresAt.Equal(claudeTestNow.Add(time.Hour)) {
+				t.Fatal("missing expiry")
+			}
+			facts := accountResetFacts(rows.ResetCardClaudeAccount, got.Cards, claudeTestNow, claudeTestNow)
+			if *facts.Count != tc.want || len(facts.Items) != tc.want || facts.State != rows.ResetCardComplete {
+				t.Fatalf("wrong inventory: %+v", facts)
+			}
+			remaining := liveCards(got.Cards, claudeTestNow.Add(time.Hour))
+			if tc.name == "mixed" {
+				if len(remaining) != 1 || remaining[0].ExpiresAt != nil || *remaining[0].Count != 1 {
+					t.Fatal("lost open expiry")
+				}
+			} else if len(remaining) != 0 {
+				t.Fatal("expired cards kept")
+			}
+		})
+	}
+}
+
+func TestClaudeSavedResetsReading(t *testing.T) {
+	p := claudeTestPaths(t)
+	status, paths := 200, []string{}
+	claudeTestServer(t, &status, &paths, `{"five_hour":{"utilization":20,"resets_at":"2026-10-27T16:00:00Z"},
+		"cedar_ember":{"eligible":true,"grants":[{"id":"handle-canary","resets_left":2,"paused":false,"ends_at":"2026-10-27T12:30:00Z"}]}}`)
+	if err := RefreshNative(context.Background(), p, claudeTestNow); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(readerPath(p.Cache, "claude"))
+	if err != nil || strings.Contains(string(b), "handle-canary") {
+		t.Fatal("unsafe or missing cache")
+	}
+	var report Report
+	applyManaged(&report, p, "claude", claudeTestNow)
+	if len(report.Accounts) != 1 || len(report.Accounts[0].Cards) != 1 || *report.Accounts[0].Cards[0].Count != 2 {
+		t.Fatal("missing cards in report")
+	}
+	a := report.Accounts[0]
+	input := managedRowsAccount("claude", "profile", &a, p.Cache, claudeTestNow, false)
+	if input.ResetCards == nil || *input.ResetCards.Count != 2 || input.ResetCards.Sources[0].Source != rows.ResetCardClaudeAccount {
+		t.Fatal("missing row facts")
+	}
+}
 
 var claudeTestNow = time.Date(2026, 10, 27, 12, 0, 0, 0, time.UTC)
 
@@ -74,8 +152,14 @@ func claudeTestServer(t *testing.T, status *int, paths *[]string, usage ...strin
 		name := ""
 		switch r.URL.Path {
 		case "/api/oauth/profile":
+			if r.URL.RawQuery != "" {
+				t.Error("unexpected profile query")
+			}
 			name = "profile.json"
 		case "/api/oauth/usage":
+			if r.URL.RawQuery != "cedar_ember=1" {
+				t.Error("missing reset inventory query")
+			}
 			if len(usage) > 0 {
 				_, _ = w.Write([]byte(usage[0]))
 				return
