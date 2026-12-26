@@ -151,6 +151,40 @@ func wholeCell(t *testing.T, id string) rows.Text {
 	return rows.Text{}
 }
 
+func glanceSubscriptions(s scene) []wire.SurfaceRow {
+	return slices.DeleteFunc(slices.Clone(s.Surfaces.Glance.Rows), func(r wire.SurfaceRow) bool { return r.Kind != wire.SurfaceRowSubscription })
+}
+
+func glanceRowFact(name string, holds func(wire.SurfaceRow) bool) glanceFact {
+	return glanceFact{name, func(s scene) bool { return slices.ContainsFunc(glanceSubscriptions(s), holds) }}
+}
+
+func glanceCells(r wire.SurfaceRow) []wire.SurfaceCell {
+	out := []wire.SurfaceCell{}
+	for _, c := range []*wire.SurfaceCell{r.Short, r.Long} {
+		if c != nil {
+			out = append(out, *c)
+		}
+	}
+	return out
+}
+
+func glanceCellFact(name string, holds func(wire.SurfaceCell) bool) glanceFact {
+	return glanceRowFact(name, func(r wire.SurfaceRow) bool { return slices.ContainsFunc(glanceCells(r), holds) })
+}
+
+func currentGlanceFacts(reset rows.Text) []glanceFact {
+	return []glanceFact{
+		glanceRowFact("a white main number beside a grey one", func(r wire.SurfaceRow) bool {
+			c := glanceCells(r)
+			return len(c) == 2 && (c[0].Emphasis == wire.SurfaceEmphasisValue) != (c[1].Emphasis == wire.SurfaceEmphasisValue)
+		}),
+		glanceCellFact("a bar with its time needle and the time to the reset", func(c wire.SurfaceCell) bool {
+			return c.Bar != nil && c.Bar.Needle != nil && reads(c.Detail, reset)
+		}),
+	}
+}
+
 // glanceFacts lists what each row of the table needs. Words are read from the table.
 func glanceFacts(t *testing.T) map[string][]glanceFact {
 	t.Helper()
@@ -171,27 +205,11 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 			return slices.ContainsFunc(want, func(w rows.Text) bool { return reads(line(glance(s)), w) })
 		})
 	}
-	listed := func(s scene) []wire.SurfaceRow {
-		return slices.DeleteFunc(slices.Clone(glance(s).Rows), func(r wire.SurfaceRow) bool { return r.Kind != wire.SurfaceRowSubscription })
-	}
-	anyRow := func(name string, holds func(wire.SurfaceRow) bool) glanceFact {
-		return fact(name, func(s scene) bool { return slices.ContainsFunc(listed(s), holds) })
-	}
+	listed, anyRow := glanceSubscriptions, glanceRowFact
 	rowOf := func(s scene, tool string) bool {
 		return slices.ContainsFunc(glance(s).Rows, func(r wire.SurfaceRow) bool { return r.RowID == tool })
 	}
-	cells := func(r wire.SurfaceRow) []wire.SurfaceCell {
-		out := []wire.SurfaceCell{}
-		for _, c := range []*wire.SurfaceCell{r.Short, r.Long} {
-			if c != nil {
-				out = append(out, *c)
-			}
-		}
-		return out
-	}
-	anyCell := func(name string, holds func(wire.SurfaceCell) bool) glanceFact {
-		return anyRow(name, func(r wire.SurfaceRow) bool { return slices.ContainsFunc(cells(r), holds) })
-	}
+	cells, anyCell := glanceCells, glanceCellFact
 	columns := func(short, long rows.Text) glanceFact {
 		return fact("the column titles", func(s scene) bool {
 			c := glance(s).Columns
@@ -348,15 +366,7 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 			})
 			return counted && !slices.ContainsFunc(glanceTexts(glance(s)), func(got rows.Text) bool { return strings.Contains(got.EN, "MCP") })
 		})},
-		"current": {
-			anyRow("a white main number beside a grey one", func(r wire.SurfaceRow) bool {
-				c := cells(r)
-				return len(c) == 2 && (c[0].Emphasis == wire.SurfaceEmphasisValue) != (c[1].Emphasis == wire.SurfaceEmphasisValue)
-			}),
-			anyCell("a bar with its time needle and the time to the reset", func(c wire.SurfaceCell) bool {
-				return c.Bar != nil && c.Bar.Needle != nil && reads(c.Detail, words("current", "")[0])
-			}),
-		},
+		"current": currentGlanceFacts(words("current", "")[0]),
 		"old": {anyRow("a grey row with its age in the place of the plan, no \"!\" and no lane times", func(r wire.SurfaceRow) bool {
 			return (reads(r.Plan, choice(old, 0)) || reads(r.Plan, choice(old, 1))) && r.Emphasis == wire.SurfaceEmphasisNone &&
 				r.Mark == wire.SurfaceMarkNone && r.Lane != nil && !slices.ContainsFunc(r.Lane.Bands, func(b wire.SurfaceBand) bool { return b.Time != nil })
@@ -627,7 +637,21 @@ func TestGlanceChecksEachScene(t *testing.T) {
 	if err := json.Unmarshal([]byte(`[{"id":"current","scene":["normal","calm"]}]`), &refs); err != nil {
 		t.Fatal(err)
 	}
-	scenes, facts := goldenScenes(t), glanceFacts(t)
+	facts := map[string][]glanceFact{"current": currentGlanceFacts(text("{t}后", "in {t}"))}
+	fresh := func(name string) scene {
+		s := scene{Name: name}
+		s.Surfaces.Glance.Rows = []wire.SurfaceRow{{
+			Kind: wire.SurfaceRowSubscription,
+			Short: &wire.SurfaceCell{
+				Emphasis: wire.SurfaceEmphasisValue,
+				Detail:   text("2小时后", "in 2h"),
+				Bar:      &wire.SurfaceBar{Needle: ptr(0.5)},
+			},
+			Long: &wire.SurfaceCell{Emphasis: wire.SurfaceEmphasisNone},
+		}}
+		return s
+	}
+	scenes := map[string]scene{"normal": fresh("normal"), "calm": fresh("calm")}
 	check := func() []string {
 		return glanceProblems([]string{"current"}, refs, scenes, facts, tableMarks{})
 	}
@@ -635,22 +659,8 @@ func TestGlanceChecksEachScene(t *testing.T) {
 		t.Fatalf("two complete scenes: %v", got)
 	}
 	// Each scene still supplies a fact the other lacks.
-	normal, calm := scenes["normal"], scenes["calm"]
-	for _, row := range normal.Surfaces.Glance.Rows {
-		for _, cell := range []*wire.SurfaceCell{row.Short, row.Long} {
-			if cell != nil {
-				cell.Emphasis = wire.SurfaceEmphasisNone
-			}
-		}
-	}
-	for _, row := range calm.Surfaces.Glance.Rows {
-		for _, cell := range []*wire.SurfaceCell{row.Short, row.Long} {
-			if cell != nil {
-				cell.Bar = nil
-			}
-		}
-	}
-	scenes["normal"], scenes["calm"] = normal, calm
+	scenes["normal"].Surfaces.Glance.Rows[0].Short.Emphasis = wire.SurfaceEmphasisNone
+	scenes["calm"].Surfaces.Glance.Rows[0].Short.Bar = nil
 	got := check()
 	want := []string{
 		"current: scene calm lacks a bar with its time needle and the time to the reset",

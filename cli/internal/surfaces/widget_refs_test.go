@@ -146,10 +146,6 @@ func widgetFacts(t *testing.T) map[string][]widgetFact {
 	}
 	daysLeft := regexp.MustCompile(`^in \d+d$`)
 
-	mustAct := func(a rows.Account) bool {
-		return a.LastFailure != nil && rows.Describe(a.LastFailure.Code).Class == rows.ClassUserMustAct
-	}
-
 	return map[string][]widgetFact{
 		"tile-current-l": {
 			tile("the number and its bar", func(r wire.SurfaceRow) bool { return r.Value.EN != "" && r.Bar != nil }),
@@ -206,20 +202,37 @@ func widgetFacts(t *testing.T) map[string][]widgetFact {
 		"strip-refill":         {tiles},
 		"strip-run-out":        {sentence("the run-out words", "strip-run-out")},
 		"strip-used-up":        {sentence("the used up words", "strip-used-up")},
-		"strip-failed": {
-			account("a failure the user must act on", mustAct),
-			sentence("the unreadable word", "strip-failed"),
-			fact("only the subscriptions the user must act on", func(s scene) bool {
-				return !slices.ContainsFunc(s.Projection.Rows, func(r rows.Row) bool {
-					return strings.Contains(s.Surfaces.Widget.Sentence.EN, r.Name.EN) && !slices.ContainsFunc(r.Accounts, mustAct)
-				})
-			}),
-		},
+		"strip-failed":         stripFailedFacts(said("strip-failed")),
 		"strip-old": {fact("no mark named", func(s scene) bool {
 			return len(s.Surfaces.Widget.Rows) > 0 && s.Surfaces.Widget.Sentence == (rows.Text{})
 		})},
 		"strip-unread": {tiles, unread},
 		"strip-label":  {sentence("each mark by name", "strip-run-out", "strip-used-up"), unread},
+	}
+}
+
+// The live table and the regression fixture supply their own wording to the same checks.
+func stripFailedFacts(word rows.Text) []widgetFact {
+	mustAct := func(a rows.Account) bool {
+		return a.LastFailure != nil && rows.Describe(a.LastFailure.Code).Class == rows.ClassUserMustAct
+	}
+	return []widgetFact{
+		{"a failure the user must act on", func(s scene) bool {
+			return slices.ContainsFunc(s.Projection.Rows, func(r rows.Row) bool {
+				return slices.ContainsFunc(r.Accounts, mustAct)
+			})
+		}},
+		{"the unreadable word", func(s scene) bool {
+			got := s.Surfaces.Widget.Sentence
+			return strings.Contains(got.ZH, word.ZH) && strings.Contains(got.EN, word.EN)
+		}},
+		{"only the subscriptions the user must act on", func(s scene) bool {
+			got := s.Surfaces.Widget.Sentence
+			return !slices.ContainsFunc(s.Projection.Rows, func(r rows.Row) bool {
+				named := strings.Contains(got.EN, r.Name.EN) || strings.Contains(got.ZH, r.Name.ZH)
+				return named && !slices.ContainsFunc(r.Accounts, mustAct)
+			})
+		}},
 	}
 }
 
@@ -273,7 +286,17 @@ func TestEveryWidgetTableRowNamesASceneThatHoldsIt(t *testing.T) {
 }
 
 func TestStripFailedChecksEachScene(t *testing.T) {
-	facts, scenes := widgetFacts(t), goldenScenes(t)
+	facts := map[string][]widgetFact{"strip-failed": stripFailedFacts(text("读不到", "unreadable"))}
+	failed := func(name rows.Name, code rows.Code) rows.Row {
+		return rows.Row{Name: name, Accounts: []rows.Account{{LastFailure: &rows.Failure{Code: code}}}}
+	}
+	kept := scene{Name: "kept_used"}
+	kept.Projection.Rows = []rows.Row{failed(rows.Name{ZH: "订阅甲", EN: "First"}, rows.CodeLoginExpired)}
+	kept.Surfaces.Widget.Sentence = text("订阅甲 读不到", "First unreadable")
+	unreadable := kept
+	unreadable.Name = "unreadable"
+	unreadable.Projection.Rows = append(kept.Projection.Rows, failed(rows.Name{ZH: "订阅乙", EN: "Second"}, rows.CodeNetwork))
+	scenes := map[string]scene{"unreadable": unreadable, "kept_used": kept}
 	row := widgetTableRow{ID: "strip-failed", Scenes: []string{"unreadable", "kept_used"}}
 	check := func() []string {
 		return widgetProblems([]widgetTableRow{row}, nil, nil, scenes, facts, tableMarks{})
@@ -296,21 +319,19 @@ func TestStripFailedChecksEachScene(t *testing.T) {
 		t.Errorf("missing input condition: %q", got)
 	}
 
-	// Announce the network failure alongside the expired sign-in, as in the review of #3571.
-	broken := scenes["unreadable"]
-	for _, r := range broken.Projection.Rows {
-		if slices.ContainsFunc(r.Accounts, func(a rows.Account) bool {
-			return a.LastFailure != nil && a.LastFailure.Code == rows.CodeNetwork
-		}) {
-			broken.Surfaces.Widget.Sentence.EN += ", " + r.Name.EN + " unreadable"
-			broken.Surfaces.Widget.Sentence.ZH += "，" + r.Name.ZH + " 读不到"
-		}
-	}
-	scenes["unreadable"] = broken
+	// Each language can wrongly announce the network failure independently.
 	row.Scenes = []string{"unreadable", "kept_used"}
 	want := "strip-failed: scene unreadable lacks only the subscriptions the user must act on"
-	if got := check(); !slices.Contains(got, want) {
-		t.Errorf("network failure announced: %q, want %q", got, want)
+	for language, sentence := range map[string]rows.Text{
+		"English only": text("订阅甲 读不到", "First unreadable, Second unreadable"),
+		"Chinese only": text("订阅甲 读不到；订阅乙 读不到", "First unreadable"),
+	} {
+		broken := unreadable
+		broken.Surfaces.Widget.Sentence = sentence
+		scenes["unreadable"] = broken
+		if got := check(); !slices.Contains(got, want) {
+			t.Errorf("%s: network failure announced: %q, want %q", language, got, want)
+		}
 	}
 }
 

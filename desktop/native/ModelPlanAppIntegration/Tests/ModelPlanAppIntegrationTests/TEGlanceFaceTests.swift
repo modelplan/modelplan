@@ -30,7 +30,24 @@ import XCTest
     /// The Glance of the scene that shows a row of desktop/tests/shared/states/glance.json. Go holds each row's scene to
     /// what the row needs (cli/internal/surfaces); the pictures of the capture run are taken from the same list.
     private static func shows(_ row: String) throws -> (WireSurface, Date) {
-        struct Reference: Decodable { let id: String; let scene: String }
+        struct Reference: Decodable {
+            let id: String
+            let scene: String
+
+            enum CodingKeys: String, CodingKey { case id, scene }
+
+            init(from decoder: Decoder) throws {
+                let fields = try decoder.container(keyedBy: CodingKeys.self)
+                id = try fields.decode(String.self, forKey: .id)
+                // The capture takes one picture per row. Go checks every listed scene.
+                if let name = try? fields.decode(String.self, forKey: .scene) {
+                    scene = name
+                } else {
+                    let names = try fields.decode([String].self, forKey: .scene)
+                    scene = try XCTUnwrap(names.first, id)
+                }
+            }
+        }
         let all = try JSONDecoder().decode([Reference].self, from: read("desktop/tests/shared/glance-scenes.json"))
         return try glance(XCTUnwrap(all.first { $0.id == row }, row).scene)
     }
