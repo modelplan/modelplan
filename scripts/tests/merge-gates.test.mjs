@@ -1216,11 +1216,21 @@ async function gateReplay(check, { extraGroup = false, firstPaths = [], secondPa
       if (path === "/actions/runs") {
         const sha = query.get("head_sha");
         const pull = pulls.find((p) => p.head.sha === sha);
+        const mac = compiled.has(sha) && run(R.MAC_PR_WORKFLOW, "success", compiled.get(sha), "completed", {
+          head_sha: sha, run_attempt: 1, display_title: `mac pr #${pull?.number} @ ${sha}`,
+        });
         return { workflow_runs: queueRuns.get(sha) ?? (!pull ? [] : [
           run(R.ANCHOR_WORKFLOW, "success", pull.number, "completed", { head_sha: sha, pull_requests: [{ number: pull.number }] }),
           ...(sha === first && eventRun.event !== "merge_group" ? [eventRun] : []),
+          ...(mac ? [mac] : []),
         ]) };
       }
+      const compiledHead = proofRun(Number(/^\/actions\/runs\/(\d+)\/attempts\/1\/jobs$/.exec(path)?.[1]));
+      if (compiledHead) return { total_count: 1, jobs: [{
+        id: 1, run_id: compiled.get(compiledHead), head_sha: compiledHead, name: "mac / build",
+        status: "completed", conclusion: "success", run_attempt: 1,
+        steps: [{ name: `Mac comparison base main:${base}`, conclusion: "success" }],
+      }] };
       if (/^\/actions\/runs\/\d+\/jobs$/.test(path)) {
         const id = Number(path.split("/")[3]);
         const queueRun = [...queueRuns.values()].flat().find((r) => r.id === id);
@@ -8663,16 +8673,72 @@ test("#2791: the trusted account's change request, approval and dismissal start 
   assert.equal(probeIf(ev("submitted", "commented", R.TRUSTED.login, "OWNER")), false, "a comment changes nothing");
 });
 
+for (const change of ["retarget", "rewind"]) {
+  test(`#3393: the gate requires a new build after a ${change} at the same head`, async () => {
+    await gateReplay(async ({ replay, posts, statuses, intercept, setCompiled, first, base, pulls, git, commit }) => {
+      const [upper, parent] = pulls;
+      const earlier = commit("earlier parent", base);
+      const current = commit("parent", earlier);
+      // Preserve the PR number and head while changing only the live comparison.
+      upper.head.sha = git("commit-tree", `${first}^{tree}`, "-m", "upper", "-p", current);
+      const head = upper.head.sha;
+      parent.head.sha = current;
+      upper.base = { ...parent.head };
+      upper.stack = parent.stack = { number: 1 };
+      upper.merged_at = parent.merged_at = null;
+      setCompiled(head);
+      let builtAgainst = `parent:${current}`;
+      const mac = run(R.MAC_PR_WORKFLOW, "success", 9000, "completed", {
+        head_sha: head, run_attempt: 1, display_title: `mac pr #7 @ ${head}`,
+      });
+      intercept((path, query) => {
+        if (path === "/stacks" && upper.stack) return [{
+          id: 1, number: 1, open: true, base: parent.base, pull_requests: [parent, upper],
+        }];
+        if (path === "/actions/runs" && query.get("head_sha") === head)
+          return { workflow_runs: [run(R.ANCHOR_WORKFLOW, "success", 20, "completed", { head_sha: head }), mac] };
+        if (path === "/actions/runs/9000/attempts/1/jobs") return { total_count: 1, jobs: [{
+          id: 1, run_id: 9000, head_sha: head, name: "mac / build", status: "completed", conclusion: "success", run_attempt: 1,
+          steps: [{ name: `Mac comparison base ${builtAgainst}`, conclusion: "success" }],
+        }] };
+        if (path === "/issues/7/comments") return [{ ...comment(v("merge", head, "macrev2")), created_at: "2026-11-04T00:00:00Z" }];
+        if (path === `/compare/${upper.base.sha}...${head}`) return { files: [
+          file("desktop/native/Package.swift"), ...(upper.base.sha !== current ? [file("desktop/native/ModelPlanSettings/Package.swift")] : []),
+        ] };
+      });
+      const judged = async () => {
+        const result = await replay(mac);
+        assert.equal(result.code, 0, result.out);
+        return `${posts.get(head)} ${statuses.get(head)?.description}`;
+      };
+      assert.match(await judged(), /^success /);
+      if (change === "retarget") {
+        parent.state = "closed";
+        delete upper.stack;
+        upper.base = parent.base;
+      } else {
+        parent.head.sha = earlier;
+        upper.base = { ...parent.head };
+      }
+      assert.match(await judged(), /^pending .*current comparison base/);
+      builtAgainst = `${change === "retarget" ? "main" : "parent"}:${upper.base.sha}`;
+      assert.match(await judged(), /^success /);
+    });
+  });
+}
+
 test("#3032: the gate script reads the mac pr build-and-test job and the reviewer App's approval of a changed proof file", async () => {
   const APP = { login: R.REVIEWER_APP.login, id: R.REVIEWER_APP.id, type: "Bot" };
   for (const proof of [false, true]) {
-    await gateReplay(async ({ replay, posts, statuses, intercept, setCompiled, first }) => {
+    await gateReplay(async ({ replay, posts, statuses, intercept, setCompiled, first, base }) => {
       setCompiled(first);
-      let conclusion = "failure", reviews = [];
+      let conclusion = "failure", reviews = [], builtAgainst = `main:${base}`;
       const mac = run(R.MAC_PR_WORKFLOW, "success", 9000, "completed", { head_sha: first, run_attempt: 1, display_title: `mac pr #7 @ ${first}` });
       intercept((path, query) => {
         if (path === "/actions/runs" && query.get("head_sha") === first) return { workflow_runs: [run(R.ANCHOR_WORKFLOW, "success", 20, "completed", { head_sha: first }), mac] };
-        if (path === "/actions/runs/9000/attempts/1/jobs") return { total_count: 1, jobs: [{ id: 1, run_id: 9000, head_sha: first, name: "mac / build", status: "completed", conclusion, run_attempt: 1, steps: [{ name: "Build", conclusion: "success" }] }] };
+        if (path === "/actions/runs/9000/attempts/1/jobs") return { total_count: 1, jobs: [{ id: 1, run_id: 9000, head_sha: first, name: "mac / build", status: "completed", conclusion, run_attempt: 1, steps: [
+          { name: `Mac comparison base ${builtAgainst}`, conclusion: "success" }, { name: "Build", conclusion: "success" },
+        ] }] };
         if (path === "/issues/7/comments") return [{ ...comment(v("merge", first, "macrev2")), created_at: "2026-11-04T00:00:00Z" }];
         if (path === "/pulls/7/reviews") return reviews;
         if (path.startsWith("/compare/") && path.endsWith(`...${first}`)) return { files: [file(proof ? "scripts/mac-compile/run.sh" : "desktop/native/Package.swift", { patch: "@@ -1 +1 @@\n-a\n+b" })] };
@@ -8684,6 +8750,9 @@ test("#3032: the gate script reads the mac pr build-and-test job and the reviewe
       };
       assert.match(await judged(), /^failure .*mac build and tests failure at this head/);
       conclusion = "success";
+      builtAgainst = `main:${"b".repeat(40)}`;
+      assert.match(await judged(), /^pending .*current comparison base/);
+      builtAgainst = `main:${base}`;
       if (!proof) return assert.match(await judged(), /^success /);
       assert.match(await judged(), /^pending .*needs the reviewer App's approval of this head/);
       reviews = [{ id: 1, user: APP, state: "APPROVED", commit_id: first, submitted_at: "2026-11-04T01:00:00Z", body: `CODEX-TRANSLATOR: ${"f".repeat(64)}` }];
