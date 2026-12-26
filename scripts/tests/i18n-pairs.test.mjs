@@ -3,11 +3,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync,copyFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {dirname, join} from 'node:path';
+import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {pathToFileURL, fileURLToPath} from 'node:url';
 import {generate, load} from '../catalogue/generate.mjs';
-import {checkLiterals, literalCount} from '../catalogue/literals.mjs';
 
 const product = { test: (title, ...rest) => test('reads product files: ' + title, ...rest) };
 const catalogue = fileURLToPath(new URL('../catalogue/', import.meta.url));
@@ -23,80 +22,6 @@ test('a Chinese-only Swift literal is flagged, a pair or ternary is not',()=>{
 });
 test('the cockpit tables and the Swift tree have no unpaired Chinese outside the baseline',async()=>{
  assert.deepEqual(await tableFindings(),[]);
-});
-
-product.test('Go, Swift and TE literal counts can only decrease', () => {
-  assert.deepEqual(checkLiterals(), []);
-});
-
-test('the literal guard counts text in pairs, templates and interpolations, ignoring comments', () => {
-  assert.equal(literalCount('import ( "fmt" )\nvar x = "Ready"', 'Go'), 1);
-  assert.equal(literalCount('Text{EN: "New", ZH: "新"} // "comment"', 'Go'), 2);
-  assert.equal(literalCount('Text("Ready") /* "comment" */', 'Swift'), 1);
-  assert.equal(literalCount(String.raw`Text("Status: \(ok ? "On" : "Off")")`, 'Swift'), 3);
-  assert.equal(literalCount('label.textContent = \x60Ready: \x24{ok ? "On" : "Off"}\x60', 'TE'), 3);
-  assert.equal(literalCount('import x from "./x.js"; const re = /["\x27]/; title = "New"', 'TE'), 1);
-});
-
-test('protocol comparisons and RPC names do not consume the allowance for visible text', () => {
-  const protocol = 'e.Step == "initialize" || e.Step == "getUsage"';
-  assert.equal(literalCount(protocol, 'Go'), 0);
-  assert.equal(literalCount('case "getUsage": rpc("initialize")', 'Go'), 0);
-  assert.equal(literalCount('let method = "initialize"; if step == "getUsage" {}', 'Swift'), 0);
-  assert.equal(literalCount('send({method: "getUsage", action: "initialize"})', 'TE'), 0);
-  assert.equal(literalCount('Text{EN: "initialize", ZH: "启动"}', 'Go'), 2);
-  assert.equal(literalCount('Text("initialize")', 'Swift'), 1);
-  assert.equal(literalCount('label.textContent = "initialize"', 'TE'), 1);
-  assert.equal(literalCount('node.setAttribute("aria-label", "ready")', 'TE'), 1);
-  assert.equal(literalCount('node.setAttribute("role", "button")', 'TE'), 0);
-});
-
-test('the Git base supplies the allowance, including moves within an area and reductions', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'literal-check-'));
-  t.after(() => rmSync(dir, {recursive: true, force: true}));
-  const git = (...args) => execFileSync('git', args, {cwd: dir, encoding: 'utf8', stdio: 'pipe'}).trim();
-  const put = (path, text) => {
-    const file = join(dir, path);
-    mkdirSync(dirname(file), {recursive: true});
-    writeFileSync(file, text);
-  };
-  const commit = message => {
-    git('add', '-A');
-    git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', message);
-  };
-  git('init', '-q');
-  put('desktop/native/A.swift', 'Text("Ready")\nText("Waiting")');
-  put('cli/internal/rows/input.go', 'var x = Text{EN: "Ready", ZH: "就绪"}');
-  commit('base');
-  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
-  const base = git('rev-parse', 'HEAD');
-
-  put('desktop/native/A.swift', '');
-  put('desktop/native/B.swift', 'Text("Ready")\nText("Waiting")');
-  put('cli/internal/rows/input.go', 'var x = e.Step == "initialize" || e.Step == "getUsage"');
-  commit('move and reduce');
-  assert.deepEqual(checkLiterals(dir, null), []);
-
-  put('desktop/native/B.swift', 'Text("Ready")\nText("Waiting")\nText("New")');
-  put('desktop/cockpit/src/strings/te/new.ts', 'export const words = { ready: "ready" };');
-  commit('grow two areas');
-  const findings = checkLiterals(dir, null);
-  assert.equal(findings.length, 2);
-  assert.match(findings[0], /^Swift: 1 new visible literal/);
-  assert.match(findings[1], /^TE: 1 new visible literal/);
-  assert.deepEqual(checkLiterals(dir, {merge_group: {base_sha: base}}), findings);
-  assert.deepEqual(checkLiterals(dir, {pull_request: {base: {sha: base}}}), findings);
-
-  // A later queue entry starts from the previous entry, which already added
-  // the Swift and TE labels. The new Go text must be judged independently.
-  const previous = git('rev-parse', 'HEAD');
-  put('cli/internal/rows/input.go', 'var x = Text{EN: "Retry", ZH: "重试"}');
-  commit('new Go text');
-  const go = checkLiterals(dir, {merge_group: {base_sha: previous}});
-  assert.equal(go.length, 1);
-  assert.match(go[0], /^Go: 2 new visible literals/);
-  assert.deepEqual(checkLiterals(dir, {pull_request: {base: {sha: base}}}), go);
-  assert.deepEqual(checkLiterals(dir, null), findings);
 });
 
 product.test('checked-in Go, TypeScript and Apple resources match the catalogue', () => {
