@@ -440,7 +440,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - name: Build the canonical cockpit editions and admission pins for Glance
+      - name: Build the canonical cockpit editions and admission pins
         run: |
           npm ci --prefix desktop/cockpit --ignore-scripts
           npm run build --prefix desktop/cockpit
@@ -452,7 +452,7 @@ jobs:
           cache-dependency-path: cli/go.sum
       - name: Build the fixture-enabled reader journey engine
         run: go -C cli build -tags modelplan_reader_journey -o "$RUNNER_TEMP/modelplan-reader-journey" ./cmd/modelplan
-      - name: Require the bundled Glance page to render the engine reply
+      - name: Require the mounted official Deck page and the reader route journey
         timeout-minutes: 15
         env:
           MODELPLAN_READER_JOURNEY_CLI: ${{ runner.temp }}/modelplan-reader-journey
@@ -460,14 +460,11 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          test=testD695F01MarkClickRendersAQuotaRowAndThePagerFromTheEngineReply
-          log="$RUNNER_TEMP/te-glance.log"
+          log="$RUNNER_TEMP/cockpit-spi.log"
           # A missing resource bundle must be a fallback, not a crash; no other job tests this package.
           swift test --package-path desktop/shared/swift-resources --scratch-path "$RUNNER_TEMP/resource-lookup-build" --jobs 2
           swift test --package-path desktop/native/ModelPlanAppIntegration --scratch-path "$RUNNER_TEMP/cockpit-spi-build" --jobs 2 \
-            -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --filter "(TEGlanceMountTests/$test|NativeDeckMountTests|D726ReaderRouteJourneys)" 2>&1 | tee "$log"
-          grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.TEGlanceMountTests $test]' passed" "$log" \
-            || { echo "::error::TEGlanceMountTests/$test did not run and pass"; exit 1; }
+            -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --filter "(NativeDeckMountTests|D726ReaderRouteJourneys)" 2>&1 | tee "$log"
           grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.NativeDeckMountTests testLCDEnvelopeExcludesKeysAndSeams]' passed" "$log" \
             || { echo "::error::NativeDeckMountTests did not run and pass"; exit 1; }
           # The brand-edge check skips without the official bundle (the native partition allows that skip on the GUI leg), so it must run and pass here.

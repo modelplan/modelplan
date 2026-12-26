@@ -606,8 +606,7 @@
     {
       "area": "te-glance",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{TEGlanceWindow,TEGlanceGeometry,TEAppearanceRule,TEGlanceNativeContent,TEGlanceInteraction,TEGlanceMount}.swift",
-        "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/TEGlancePage.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{TEGlanceWindow,TEGlanceGeometry,TEAppearanceRule,TEGlanceNativeContent,TEGlanceInteraction,TEGlanceMount}.swift"
       ],
       "classes": {
         "app-integration": [

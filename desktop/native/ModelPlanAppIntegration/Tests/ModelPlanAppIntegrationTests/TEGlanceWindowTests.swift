@@ -406,7 +406,7 @@ import XCTest
         XCTAssertTrue(CGImageDestinationFinalize(target))
     }
 
-    /// The real panel's body at 1x in both finishes (the plate the window draws; the page's Glance form comes later).
+    /// The real panel's body at 1x in both finishes (the plate the window draws, without its content).
     func testD703WritesTheRealPanelAtOneX() throws {
         let root = ProcessInfo.processInfo.environment["RUNNER_TEMP"].map { URL(fileURLWithPath: $0, isDirectory: true) }
             ?? FileManager.default.temporaryDirectory

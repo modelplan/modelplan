@@ -8,7 +8,7 @@ public struct DeliveryTraceEvent: Sendable {
     public enum Stage: String, Equatable, Sendable {
         case intent, engineReady, consentAccepted, rowsAccepted, projectionInstalled, projectionAbandoned, queryStarted, queryAccepted, pageRendered
     }
-    public enum Surface: String, Hashable, Sendable { case widget, menu, settings, deck, glance }
+    public enum Surface: String, Hashable, Sendable { case widget, menu, settings, deck }
     public enum Outcome: String, Sendable { case running, withdrawn, terminating, accepted, installed, rendered, rejected, failed, dropped }
 
     public let stage: Stage

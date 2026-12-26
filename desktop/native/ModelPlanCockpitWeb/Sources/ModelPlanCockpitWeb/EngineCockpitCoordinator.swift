@@ -204,13 +204,12 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     didSet {
       guard newsItems != oldValue else { return }
       page?.setNews(newsItems)
-      glancePage?.setNews(newsItems)
     }
   }
   /// D474 decision 3 (C45): the app's seen-subscriptions memory; handed to every page and re-sent when it changes.
   /// Nil (an app without the store) sends nothing, so the page keeps every member.
   public var seenIDs: [String]? {
-    didSet { if seenIDs != oldValue, let seenIDs { page?.setSeen(seenIDs); glancePage?.setSeen(seenIDs) } }
+    didSet { if seenIDs != oldValue, let seenIDs { page?.setSeen(seenIDs) } }
   }
   /// The engine’s accepted rows summary for the Deck when tool readers are off.
   public var readersOffText: [String: String]? {
@@ -220,7 +219,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   /// Nil (no consent facts yet) sends nothing.
   public var detectedTools: [CockpitDetectedTool]? {
     didSet {
-      if detectedTools != oldValue, let detectedTools { page?.setDetected(detectedTools); glancePage?.setDetected(detectedTools, idle: detectedIdle) }
+      if detectedTools != oldValue, let detectedTools { page?.setDetected(detectedTools) }
     }
   }
   /// macrevb-1463-1: no reading path is allowed on this Mac, so the cockpit query is refused and no display will come.
@@ -228,7 +227,6 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     didSet {
       guard detectedIdle != oldValue else { return }
       page?.setDetectedIdle(detectedIdle)
-      if let detectedTools { glancePage?.setDetected(detectedTools, idle: detectedIdle) }
     }
   }
   /// D466: announcements the open cockpit drew for the first time; the app records them (`recordNewsLook`).
@@ -249,14 +247,10 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   /// not a current member is ignored once a reply is known; before the first reply it is held, and `showLastReply`
   /// resets it to All if the reply has no such member. A cockpit that is already open only switches.
   public func selectScope(_ key: String) {
-    let handoff = admittingGlanceScope.flatMap { $0.key == key ? $0 : nil }
-    let indexed = CockpitMemberScopes.isIndexedFallback(key)
-    guard CockpitMemberScopes.isValidKey(key), !hiddenMembers.contains(key), !indexed || handoff != nil,
-      handoff != nil || scopeMembers.isEmpty || scopeMembers.contains(key) else { return }
-    indexedGlanceScope = indexed ? handoff : nil
+    guard CockpitMemberScopes.isValidKey(key), !hiddenMembers.contains(key), !CockpitMemberScopes.isIndexedFallback(key),
+      scopeMembers.isEmpty || scopeMembers.contains(key) else { return }
     selectedScope = key
-    if !indexed || deckReplyID == handoff?.replyID { page?.selectScopeFromApp(key) }
-    glancePage?.updateScope("all") // D879: the Glance always shows every subscription; the Deck's selection never reaches it
+    page?.selectScopeFromApp(key)
     scopeMemory?.save(Self.persistable(key) ? key : nil)
   }
   /// One reading for a running plugin, to the current page only.
@@ -285,8 +279,8 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public var rangeState: CockpitRangeState? {
     didSet {
       if let token = rangeObservation { oldValue?.removeObserver(token); rangeObservation = nil }
-      rangeObservation = rangeState?.observe { [weak self] value in self?.page?.updateRange(value); self?.glancePage?.updateRange(value) }
-      page?.updateRange(selectedRange); glancePage?.updateRange(selectedRange)
+      rangeObservation = rangeState?.observe { [weak self] value in self?.page?.updateRange(value) }
+      page?.updateRange(selectedRange)
     }
   }
   private var rangeObservation: UUID?
@@ -311,18 +305,11 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   private var hiddenReferences: [String] {
     Array(hiddenMembers.filter { $0 != "all" && !$0.contains("#") && CockpitMemberScopes.isValidKey($0) }.sorted().prefix(128))
   }
-  private struct ReplyScope {
-    let key: String
-    let replyID: UUID
-  }
-  private var admittingGlanceScope: ReplyScope?
-  private var indexedGlanceScope: ReplyScope?
   private var deckReplyID: UUID?
-  private var glanceReplyID: UUID?
   private var request: Task<Void, Never>?
   private var requestToken: UUID?
   private var requestTicket: CockpitQueryTicket?
-  private var requestTrace: (mark: DeliveryTrace.QueryMark, surface: DeliveryTraceEvent.Surface)?
+  private var requestTrace: DeliveryTrace.QueryMark?
   public var deliveryTrace: DeliveryTrace?
   private var refreshAgain = false
   /// True from open() until the shown page closes. A prewarmed page is not presented.
@@ -495,91 +482,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public func goHome() { if presented { page?.goHome() } }
   /// b9-owner-81: whether the shown cockpit is in front of the user (key window of the active app).
   public var isInFront: Bool { presented ? page?.isInFront ?? true : false }
-  // MARK: D695 TE Glance (spec 1.3, F01)
-
-  public typealias GlancePageFactory = (CockpitEngineContext) throws -> any CockpitGlancePage
-  /// Builds the Glance form of the page for a context (the app's verified bundle and appearance).
-  public var makeGlancePage: GlancePageFactory?
-  /// The Glance page was made or went away; the app installs its view in the Glance panel's content host.
-  public var onGlancePageChanged: (((any CockpitGlancePage)?) -> Void)?
-  /// What the Glance page asks the app for (its three entry actions, Alerts' retry and Settings keys).
-  public var onGlanceIntent: ((CockpitIntent) -> Void)?
   public var onTEUpdateAcknowledged: ((UUID) -> Void)?
-  public private(set) var glancePage: (any CockpitGlancePage)?
-  /// The theme the Glance page shows. The app answers with its plate's finish (black is night, silver is day), so the
-  /// plate and the page cannot disagree; nil leaves the Deck's theme. Read at every send to the Glance page.
-  public var glanceTheme: (@MainActor () -> CockpitAppearance.Theme)?
-  /// The theme the Glance page was last handed (nil: none yet, or no `glanceTheme`).
-  private var glanceThemeSent: CockpitAppearance.Theme?
-  private func glanceAppearance(_ appearance: CockpitAppearance) -> CockpitAppearance {
-    guard let glanceTheme else { glanceThemeSent = nil; return appearance }
-    let theme = glanceTheme()
-    glanceThemeSent = theme
-    return appearance.withTheme(theme)
-  }
-  /// The plate's finish can change with no settings change (macOS switched light or dark, or Glance was hidden when it
-  /// did): the page is sent its appearance again, only when its theme is not the one it was last handed.
-  public func refreshGlanceTheme() {
-    guard let page = glancePage, let lastAppearance, let glanceTheme, glanceTheme() != glanceThemeSent else { return }
-    page.updateAppearance(glanceAppearance(lastAppearance))
-  }
-  /// True from `showGlance` until `hideGlance`.
-  public private(set) var glancePresented = false
-  private var glanceGeneration: UUID?
-  /// The open waiting for its first draw (the panel grows only once the page shows the data it was given).
-  private var glanceDrawn: (@MainActor () -> Void)?
-  /// Pages that went away before they ever drew; three stop rebuilding until Glance is enabled again.
-  private var glanceFailures = 0
-  /// The app has a Glance (the TE skin): keep one loaded page for it; without one the page goes.
-  public var glanceEnabled = false {
-    didSet {
-      guard glanceEnabled != oldValue else { return }
-      glanceFailures = 0
-      if glanceEnabled { prewarmGlance() } else { hideGlance(); discardGlance() }
-    }
-  }
-
-  /// Builds and loads the Glance page once there is a context, so the first open waits for one display only.
-  public func prewarmGlance() {
-    guard glanceEnabled, glancePage == nil, glanceFailures < 3, let makeGlancePage, let delivery,
-      let context = try? Self.bridgeContext(delivery), let page = try? makeGlancePage(context) else { return }
-    let generation = UUID()
-    glanceGeneration = generation
-    if let lastAppearance { page.updateAppearance(glanceAppearance(lastAppearance)) } else { glanceThemeSent = nil }
-    page.updateScope("all")
-    page.updateRange(selectedRange)
-    page.setNews(newsItems)
-    page.setSeen(seenIDs ?? [])
-    if let detectedTools { page.setDetected(detectedTools, idle: detectedIdle) }
-    page.onReady = { [weak self] in
-      guard let self, self.glanceGeneration == generation else { return }
-      self.glanceReady()
-    }
-    page.onRendered = { [weak self] in
-      guard let self, self.glanceGeneration == generation else { return }
-      self.glanceFailures = 0
-      let drawn = self.glanceDrawn; self.glanceDrawn = nil; drawn?()
-    }
-    page.onIntent = { [weak self] intent in
-      guard let self, self.glanceGeneration == generation else { return }
-      self.receiveGlanceIntent(intent)
-    }
-    page.onClosed = { [weak self] in
-      guard let self, self.glanceGeneration == generation else { return }
-      self.glanceGeneration = nil
-      self.glancePage = nil
-      self.glanceFailures += 1
-      self.onGlancePageChanged?(nil)
-      // An open never waits on a page that is gone; the plate shows and the next page is fed when it is ready.
-      let drawn = self.glanceDrawn; self.glanceDrawn = nil; drawn?()
-      self.prewarmGlance()
-    }
-    glancePage = page
-    onGlancePageChanged?(page)
-    if glancePresented { page.present(true, offersDeck: glanceOffersDeck) }
-    page.load()
-  }
-  private var glanceOffersDeck = false
 
   /// #1756: a consent disclosure Glance handed to the Deck, held until a Deck page can show it.
   public private(set) var consentReviewRequest: String?
@@ -592,84 +495,6 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     guard let tool = consentReviewRequest, let page, page.reviewConsent(tool) else { return }
     consentReviewRequest = nil
   }
-
-  /// Glance is about to grow: the page becomes visible and is fed the last reply for this delivery; `drawn` runs once
-  /// that is on screen, at once when there is nothing to draw yet, or when the page goes away. A Deck that is not
-  /// presented leaves the fresh query to Glance.
-  public func showGlance(offersDeck: Bool, drawn: @escaping @MainActor () -> Void) {
-    guard glanceEnabled else { drawn(); return }
-    glancePresented = true
-    glanceOffersDeck = offersDeck
-    glanceDrawn = drawn
-    if let page = glancePage {
-      refreshGlanceTheme()
-      page.present(true, offersDeck: offersDeck)
-      if page.queryTicket != nil { glanceReady() }
-    } else {
-      glanceFailures = 0
-      prewarmGlance()
-      // The empty panel may grow while the engine starts. A late page will still mount and request its data.
-      if glancePage == nil { glanceDrawn = nil; drawn() }
-    }
-  }
-  /// Glance went away (closed, or handed to the Deck): the page empties itself; nothing private stays in it.
-  public func hideGlance() {
-    guard glancePresented else { return }
-    glancePresented = false
-    glanceDrawn = nil; glanceReplyID = nil
-    if !presented, let ticket = requestTicket, ticket == glancePage?.queryTicket { cancelQuery() }
-    glancePage?.present(false, offersDeck: false)
-  }
-  private func glanceReady() {
-    guard glancePresented, let page = glancePage, page.queryTicket != nil else { return }
-    // macrevb-1756-2: with nothing cached the open keeps waiting (the window's own cap ends the wait), so a first reply
-    // that lands within it is drawn before Glance grows.
-    if let last = lastReply { displayOnGlance(last) }
-    // A presented Deck's own query feeds both; otherwise Glance asks for fresh data now.
-    if !presented { refresh() }
-  }
-  /// The reply for the current delivery, on a shown Glance whose page holds the same context. Never retagged.
-  @discardableResult private func displayOnGlance(_ reply: ReadingReply) -> Bool {
-    guard glancePresented, let page = glancePage, let ticket = page.queryTicket, let delivery, reply.delivery == delivery,
-      let context = try? Self.bridgeContext(delivery), ticket.context == context else { return false }
-    if !presented {
-      scopeMembers = CockpitMemberScopes.keys(reply.data)
-      if CockpitMemberScopes.isIndexedFallback(selectedScope) || !scopeMembers.contains(selectedScope) { selectedScope = "all" }
-    }
-    glanceReplyID = reply.id
-    page.display(reply.data, ticket: ticket, trace: deliveryTrace?.displayReceipt(reply.trace, surface: .glance))
-    page.updateScope("all")
-    return true
-  }
-  private func receiveGlanceIntent(_ intent: CockpitIntent) {
-    switch intent {
-    case .scopeSelect, .cautionAck, .pinnedModels, .rangeSelect, .newsLook, .unreadAck, .teAcknowledgeUpdate: receiveIntent(intent)
-    case .glanceOpenMember(let key):
-      guard glancePresented, let delivery, key != "all", !hiddenMembers.contains(key) else { return }
-      if let reply = lastReply, reply.id == glanceReplyID, reply.delivery == delivery, CockpitMemberScopes.keys(reply.data).contains(key) {
-        admittingGlanceScope = ReplyScope(key: key, replyID: reply.id)
-      } else if CockpitMemberScopes.isIndexedFallback(key) || !scopeMembers.contains(key) {
-        return
-      }
-      defer { admittingGlanceScope = nil }
-      onGlanceIntent?(intent)
-    // Glance has no plugin columns.
-    case .pluginsRunning, .pluginsEdit, .pluginClose: return
-    default: onGlanceIntent?(intent)
-    }
-  }
-  /// Privacy: a clear reaches Glance before the consumer acknowledges it; a page that cannot clear is disposed.
-  private func clearGlance() async {
-    glanceDrawn = nil; glanceReplyID = nil
-    if let glance = glancePage { await glance.clearPrivateViews(adopting: nil) }
-  }
-  private func discardGlance() {
-    let page = glancePage
-    glanceGeneration = nil; glancePage = nil; glanceDrawn = nil; glanceReplyID = nil
-    page?.discard()
-    if page != nil { onGlancePageChanged?(nil) }
-  }
-
 
   public init(downstream: (any EngineClientEventConsumer)? = nil, makePage: @escaping PageFactory) {
     self.downstream = downstream
@@ -852,10 +677,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     guard let page, let ticket = page.queryTicket, let delivery, let last = reply, last.delivery == delivery,
       let context = try? Self.bridgeContext(delivery), ticket.context == context else { return false }
     scopeMembers = CockpitMemberScopes.keys(last.data)
-    let matchesGlanceReply = indexedGlanceScope?.key == selectedScope && indexedGlanceScope?.replyID == last.id
-    if (CockpitMemberScopes.isIndexedFallback(selectedScope) && !matchesGlanceReply) || !scopeMembers.contains(selectedScope) {
-      selectedScope = "all"; indexedGlanceScope = nil
-    }
+    if CockpitMemberScopes.isIndexedFallback(selectedScope) || !scopeMembers.contains(selectedScope) { selectedScope = "all" }
     CockpitTimingLog.record("open display=last clickMs=\(CockpitTimingLog.sinceClick())")
     trace("display.last")
     deckReplyID = last.id
@@ -923,22 +745,18 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   }
   /// Go's decision that no tool is allowed (`consent_rejected` on `cockpit/query` only) is an answer, not a failure: no
   /// notice and no timed retry. A grant moves the generation and a row change asks again, so the open page fills by itself.
-  /// The set can also empty at one generation, without a clear event: then what the pages still show is cleared here.
+  /// The set can also empty at one generation, without a clear event: then what the page still shows is cleared here.
   private func showNothingAllowed() async {
     requestTicket = nil // nothing may be admitted for this request any more
     cancelReadRetry(); readRetryAttempt = 0
     lastReply = nil; presentedPageRendered = false; scopeMembers.removeAll()
     engineRestarting = false; endBusy()
     if presented { CockpitFailureLog.record("cockpit-read nothing-allowed"); onNothingAllowed?() }
-    guard deckReplyID != nil || glanceReplyID != nil, let delivery, let context = try? Self.bridgeContext(delivery) else { return }
+    guard deckReplyID != nil, let delivery, let context = try? Self.bridgeContext(delivery) else { return }
     let clear = Task { @MainActor [weak self] in
       guard let self else { return }
       if let page = self.page, self.deckReplyID != nil {
         await self.clearKeepingWarmCount(page, adopting: context); page.updateScope(self.selectedScope)
-      }
-      if let glance = self.glancePage, self.glanceReplyID != nil {
-        self.glanceReplyID = nil
-        await glance.clearPrivateViews(adopting: context); glance.updateScope("all")
       }
     }
     emptying = clear
@@ -1002,8 +820,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     }
     if case .scopeSelect(let key)=intent {
       guard delivery != nil,scopeMembers.contains(key), !hiddenMembers.contains(key) else { return }
-      indexedGlanceScope = nil
-      selectedScope=key; page?.updateScope(key); glancePage?.updateScope("all")
+      selectedScope=key; page?.updateScope(key)
       scopeMemory?.save(Self.persistable(key) ? key : nil); return
     }
     if case .rangeSelect(let value)=intent {
@@ -1017,12 +834,11 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     let previouslyHidden = hiddenReferences
     hiddenMembers = Set(appearance.hiddenMembers)
     if hiddenMembers.contains(selectedScope) {
-      selectedScope = "all"; scopeMemory?.save(nil); page?.updateScope("all"); glancePage?.updateScope("all")
+      selectedScope = "all"; scopeMemory?.save(nil); page?.updateScope("all")
     }
     if let old = lastAppearance, old.skin.usesTE != appearance.skin.usesTE { close() }
     lastAppearance = appearance
     page?.updateAppearance(appearance)
-    if let glance = glancePage { glance.updateAppearance(glanceAppearance(appearance)) }
     // The engine ranks "all" without the hidden subscriptions, so a change asks again (AUD-05).
     if hiddenReferences != previouslyHidden { refresh() }
   }
@@ -1047,7 +863,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     prewarmTask?.cancel(); prewarmTask = nil
     let previous = page, wasPresented = presented
     page = nil; pageGeneration = nil; scopeMembers.removeAll(); presented = false; presentedPageRendered = false
-    deckReplyID = nil; indexedGlanceScope = nil
+    deckReplyID = nil
     openingReply = nil; openingFreshPending = false; openingShown = false
     if wasPresented { capCachedReply() }
     previous?.discard()
@@ -1070,10 +886,9 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     refresh()
   }
   public func refresh() {
-    // D695 (F01): a shown Glance asks with its own ticket while the Deck has no loaded page; the reply feeds both.
-    guard let client, let ticket = page?.queryTicket ?? (glancePresented ? glancePage?.queryTicket : nil), let delivery else { return }
+    guard let client, let ticket = page?.queryTicket, let delivery else { return }
     // A hidden page asks only to fill an empty last reply; while it stays hidden, row changes wait for the open.
-    guard presented || glancePresented || (lastReply?.delivery != delivery && uncachedDelivery != delivery) else { return }
+    guard presented || (lastReply?.delivery != delivery && uncachedDelivery != delivery) else { return }
     guard request == nil else {
       refreshAgain = true
       return
@@ -1083,10 +898,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     let token = UUID()
     requestToken = token
     requestTicket = ticket
-    let surface: DeliveryTraceEvent.Surface = page?.queryTicket == nil ? .glance : .deck
-    if let mark = deliveryTrace?.queryStarted(for: delivery, surface: surface) {
-      requestTrace = (mark, surface)
-    }
+    requestTrace = deliveryTrace?.queryStarted(for: delivery, surface: .deck)
     let hiddenSubscriptions = hiddenReferences
     trace("query.start")
     if presented, busyTimer == nil { armBusy() }
@@ -1140,11 +952,9 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     do {
       let context = try Self.bridgeContext(next)
       if let page { await clearKeepingWarmCount(page, adopting: context); page.updateScope(selectedScope) }
-      if let glance = glancePage { glanceReplyID = nil; await glance.clearPrivateViews(adopting: context); glance.updateScope("all") }
       refresh()
       if pendingOpen { pendingOpen = false; open() }
       schedulePrewarm()
-      prewarmGlance()
     } catch {
       delivery = nil
       close()
@@ -1171,7 +981,6 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
         await emptying?.value
         // A prewarmed page cleared here is not a failure of that page (CKP-SHELL-20).
         if let page { await clearKeepingWarmCount(page, adopting: nil); page.updateScope(selectedScope) }
-        await clearGlance()
         break
       }
       if invalidation.reason == .generationAdvanced || invalidation.reason == .epochChanged { scopeMemory?.save(nil); cautionMemory?.save([]); ackedCautions = [] }
@@ -1180,18 +989,17 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
       // Do not adopt a guessed session from nextFloor. The subsequent
       // admitted context event supplies the complete authoritative identity.
       if let page { await clearKeepingWarmCount(page, adopting: nil); page.updateScope("all") }
-      await clearGlance()
     case .context(let context), .connection(.ready(let context)):
       await adopt(context)
     case .response(_, .cockpit(let reply)):
       if let ticket = requestTicket, let delivery, reply.delivery == delivery,
-        ticket == page?.queryTicket || ticket == glancePage?.queryTicket,
+        ticket == page?.queryTicket,
         reply.envelope.sessionId == delivery.sessionID,
         reply.envelope.storeEpoch == delivery.floor.storeEpoch,
         reply.envelope.consentGeneration == delivery.floor.generation
       {
-        if let requestTrace { deliveryTrace?.queryAccepted(requestTrace.mark, surface: requestTrace.surface) }
-        let reading = ReadingReply(delivery: delivery, data: reply.envelope.data, trace: requestTrace?.mark)
+        if let requestTrace { deliveryTrace?.queryAccepted(requestTrace, surface: .deck) }
+        let reading = ReadingReply(delivery: delivery, data: reply.envelope.data, trace: requestTrace)
         lastReply = reading; readRetryAttempt = 0
         engineRestarting = false
         if presented { endBusy() }
@@ -1203,14 +1011,12 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
           openingFreshPending = true
         } else if presented {
           scopeMembers=CockpitMemberScopes.keys(reply.envelope.data)
-          if CockpitMemberScopes.isIndexedFallback(selectedScope) || !scopeMembers.contains(selectedScope) { selectedScope="all"; indexedGlanceScope = nil }
+          if CockpitMemberScopes.isIndexedFallback(selectedScope) || !scopeMembers.contains(selectedScope) { selectedScope="all" }
           deckReplyID = reading.id
           page?.display(reply.envelope.data, ticket: ticket, trace: deliveryTrace?.displayReceipt(reading.trace, surface: .deck))
           page?.updateScope(selectedScope)
           onDisplayed?()
         }
-        // D695 (F01): a shown Glance draws the same reply, with its own page's ticket for the same context.
-        displayOnGlance(reading)
       }
     case .rowsChanged: refresh()
     case .connection(.stopped(let reason)):
@@ -1261,7 +1067,6 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     prewarmEnabled = false
     engineRestarting = false
     close()
-    glanceEnabled = false
     delivery = nil; selectedScope="all"; scopeMembers.removeAll(); lastReply = nil
     let current = ownedClient
     ownedClient = nil; borrowedClient = nil

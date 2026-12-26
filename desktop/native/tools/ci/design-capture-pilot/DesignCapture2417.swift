@@ -205,7 +205,6 @@ extension G1SettingsJourneys {
         let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
         let owner = CockpitConsoleOwner(bundle: root, settingsStore: app.settingsHost.application.editor.store)
         owner.verifiedBundle = bundle
-        owner.systemIsDark = { variant.dark }
         owner.appearance = .init(theme: variant.dark ? .night : .day, locale: variant.chinese ? .zhCN : .en, profile: .full,
                                  reduceMotion: true, skin: variant.dark ? .teBlack : .teSilver)
         owner.hasSubscriptions = { true }

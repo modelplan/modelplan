@@ -68,7 +68,7 @@ export function failingStep(job) {
 // #2282: steps that run npm ci and then build or test. The Jobs API has one result for the whole step, so a failed download
 // looks like a broken build: the step is named, but it is no product evidence. Split the install out to make it one again.
 export const DEPENDENCY_INSTALL_STEPS = Object.freeze(["Build the official cockpit and its pins", "Canonical web/native pin regression (no GUI)",
-  "Build the canonical cockpit editions and admission pins for Glance", "Build both editions, generate their pins, rebuild from scratch and require the same pins"]);
+  "Build the canonical cockpit editions and admission pins", "Build both editions, generate their pins, rebuild from scratch and require the same pins"]);
 // The failed legs of one judged attempt with their failing step. A product failure without a failing step, or failing in
 // a setup step, becomes infrastructure. earlier: the verdict of the attempt before; a leg rerun-failed-jobs did not rerun
 // because it passed there is not a failure of this attempt.
