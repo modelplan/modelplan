@@ -365,6 +365,104 @@ type agStep struct {
 	ts      int64
 }
 
+// An unlinked mirror may carry an enum on only one side. Match the raw
+// counters before resolving models or applying any timestamp fallback.
+func (u agUsage) counters() agUsage {
+	return agUsage{
+		input: u.input, totalOut: u.totalOut, cacheCreate: u.cacheCreate,
+		cacheRead: u.cacheRead, reasoning: u.reasoning, visibleOut: u.visibleOut,
+	}
+}
+
+type agMirrorKey struct {
+	ts     int64
+	counts agUsage
+}
+
+type agMirror struct {
+	gen  *agGeneration
+	used bool
+}
+
+type agMirrors struct {
+	byID           map[string]*agMirror
+	keyed, unkeyed map[agMirrorKey][]*agMirror
+	counts         map[agUsage]bool
+}
+
+func newAgMirrors() agMirrors {
+	return agMirrors{
+		byID:    make(map[string]*agMirror),
+		keyed:   make(map[agMirrorKey][]*agMirror),
+		unkeyed: make(map[agMirrorKey][]*agMirror),
+		counts:  make(map[agUsage]bool),
+	}
+}
+
+func (m agMirrors) add(g *agGeneration, u agUsage) {
+	if !u.tokenBearing() {
+		return
+	}
+	key := agMirrorKey{g.ts, u.counters()}
+	m.counts[key.counts] = true
+	entry := &agMirror{gen: g}
+	ids := u.identityKeys()
+	if len(ids) == 0 {
+		m.unkeyed[key] = append(m.unkeyed[key], entry)
+		return
+	}
+	for _, id := range ids {
+		m.byID[id] = entry
+	}
+	m.keyed[key] = append(m.keyed[key], entry)
+}
+
+// Reserve shared IDs before matching by counters, even when the keyed
+// step comes later in the conversation.
+func (m agMirrors) byIdentity(u agUsage) *agGeneration {
+	for _, id := range u.identityKeys() {
+		if entry := m.byID[id]; entry != nil {
+			entry.used = true
+			return entry.gen
+		}
+	}
+	return nil
+}
+
+func agTakeMirror(queue map[agMirrorKey][]*agMirror, key agMirrorKey) *agGeneration {
+	for len(queue[key]) > 0 {
+		entry := queue[key][0]
+		queue[key] = queue[key][1:]
+		if !entry.used {
+			return entry.gen
+		}
+	}
+	return nil
+}
+
+// Two calls with different IDs stay distinct. A trajectory timestamp
+// dates a conversation, so it cannot establish a match between calls.
+func (m agMirrors) take(ts int64, u agUsage) (gen *agGeneration, ambiguous bool) {
+	key := agMirrorKey{ts, u.counters()}
+	if ts == 0 {
+		return nil, m.counts[key.counts]
+	}
+	gen = m.takeCounts(key, u)
+	if gen != nil {
+		return gen, false
+	}
+	key.ts = 0
+	return nil, len(m.unkeyed[key]) > 0 || (len(u.identityKeys()) == 0 && len(m.keyed[key]) > 0)
+}
+
+func (m agMirrors) takeCounts(key agMirrorKey, u agUsage) *agGeneration {
+	gen := agTakeMirror(m.unkeyed, key)
+	if gen == nil && len(u.identityKeys()) == 0 {
+		gen = agTakeMirror(m.keyed, key)
+	}
+	return gen
+}
+
 func agModelUsage(b []byte) (agUsage, error) {
 	fs, err := agDecode(b)
 	if err != nil {
@@ -905,6 +1003,9 @@ func agAppend(events *[]agEvent, idTS map[string]agStamp, u agUsage, c agContext
 		// Each attempt has its own enum. Never inherit the last answer's model.
 		model = c.compactionModels[u.modelID]
 		if model == "" {
+			model = idModel
+		}
+		if model == "" {
 			model = agDefaultModel
 		}
 	case idModel != "" && agResolution(idModel) == 2:
@@ -1166,7 +1267,18 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 	// Tokei c5ec554, usage.30s.py:7889-7905. A conflicting enum cannot
 	// identify a billable model. Keep the mapping local to this database.
 	compactionModels := make(map[uint64]string)
-	for _, g := range gens {
+	links := make(map[int64]bool)
+	mirrors := newAgMirrors()
+	for i := range gens {
+		g := &gens[i]
+		if g.usage != nil && g.usage.tokenBearing() {
+			for _, idx := range g.stepIdx {
+				links[idx] = true
+			}
+			if len(g.stepIdx) == 0 {
+				mirrors.add(g, *g.usage)
+			}
+		}
 		id := g.modelID
 		if id == 0 && g.usage != nil {
 			id = g.usage.modelID
@@ -1214,32 +1326,68 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 			seed(g.ts, agGenerationIdentities(session, genRows[i].idx, g.stepIdx), allUsages(g.usage, g.retries))
 		}
 	}
+	// Explicit links cover the whole step. Only unlinked generations
+	// can cover another step by timestamp and counters.
+	covered := make([]*agGeneration, len(steps))
 	for i, s := range steps {
-		// Typed ordinary steps mirror generations. Their timestamps still
-		// seed the generation lookup above (Tokei c5ec554, usage.30s.py:7810).
-		// With no generation record at all there is nothing to mirror (#3589).
-		if typed && len(gens) > 0 && !stepRows[i].compaction {
-			continue
+		if !stepRows[i].compaction && s.usage != nil && !links[stepRows[i].idx] {
+			covered[i] = mirrors.byIdentity(*s.usage)
+		}
+	}
+	for i, s := range steps {
+		gen := covered[i]
+		if !stepRows[i].compaction {
+			if links[stepRows[i].idx] {
+				continue
+			}
+			if gen == nil && s.usage != nil {
+				var ambiguous bool
+				gen, ambiguous = mirrors.take(s.ts, *s.usage)
+				if ambiguous {
+					dropped++
+					continue
+				}
+			}
 		}
 		c := agContext{labels: labels, modelID: s.modelID, trajectoryTS: trajectoryTS, session: session}
 		if stepRows[i].compaction {
 			c.compactionModels = compactionModels
 		} else {
 			c.model = agRowModel(s.model, s.modelID, labels)
-			if c.model == "" {
+			if c.model == "" && (!typed || len(gens) == 0) {
 				c.model = generationModel
 			}
 		}
 		if s.ts > 0 {
 			c.ts, c.hasTS = agStamp{s.ts, 3}, true
 		}
-		if s.usage != nil {
+		if s.usage != nil && gen == nil {
 			c.fallback = []string{"step:" + session + ":" + strconv.FormatInt(stepRows[i].idx, 10)}
 			if agAppend(&events, idTS, *s.usage, c) {
 				dropped++
 			}
 		}
+		var retries agMirrors
+		if gen != nil && len(s.retries) > 0 {
+			retries = newAgMirrors()
+			for _, r := range gen.retries {
+				retries.add(gen, r)
+			}
+			for _, r := range s.retries {
+				retries.byIdentity(r)
+			}
+		}
 		for n, r := range s.retries {
+			if gen != nil {
+				if retries.byIdentity(r) != nil {
+					continue
+				}
+				// The primary already established the link, even if
+				// the generation has no timestamp of its own.
+				if match := retries.takeCounts(agMirrorKey{gen.ts, r.counters()}, r); match != nil {
+					continue
+				}
+			}
 			c.fallback = agRetryIdentity("step", session, stepRows[i].idx, n)
 			if agAppend(&events, idTS, r, c) {
 				dropped++
