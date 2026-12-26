@@ -1,14 +1,32 @@
 name: release
+# A CLI release (#3440): everything is checked, tested and built first and ends as a draft; a draft makes no tag. Publishing the
+# draft at the same commit makes the tag, so a refused or failed run uses up no version:
+#   gh workflow run release.yml --ref main -f version=0.5.98 -f sha=<full commit of main>
+#   gh release edit v0.5.98 --target <the same commit> --draft=false --latest
+run-name: "CLI v${{ inputs.version }} at ${{ inputs.sha }}"
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version without v, for example 0.5.98"
+        required: true
+      sha:
+        description: "Full commit of main with a passing main train"
+        required: true
+concurrency:
+  group: cli-release
+  cancel-in-progress: false
 permissions:
   contents: write
   actions: read
   checks: read
 jobs:
   build:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ inputs.version }}
+      SHA: ${{ inputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -17,12 +35,26 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      # Owed owner evidence (Keychain journey, Dock frames, frame costs) is about the Mac app, not the CLI (#3440).
-      - name: Require a passing main train at the tagged commit
+      - name: Refuse a wrong or used version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version must be x.y.z"; exit 1; }
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::sha must be a full commit"; exit 1; }
+          git merge-base --is-ancestor "$SHA" HEAD || { echo "::error::$SHA is not on main"; exit 1; }
+          [ -z "$(git tag -l "v$VERSION")" ] || { echo "::error::the tag v$VERSION exists already"; exit 1; }
+          used=$(gh release list -R "$GITHUB_REPOSITORY" -L 200 --json tagName -q '.[].tagName')
+          if grep -qxF "v$VERSION" <<<"$used"; then echo "::error::a release or draft v$VERSION exists already"; exit 1; fi
+      # The verifier of main judges the commit. Owed owner evidence (Keychain journey, Dock frames, frame costs) is about the Mac
+      # app, not the CLI.
+      - name: Require a passing main train at the commit
         env:
           GITHUB_TOKEN: ${{ github.token }}
           INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }} # as train-ok.yml: both judge a train by the same rules
-        run: node scripts/train/train.mjs verify --sha "$(git rev-parse HEAD)" --allow-owed
+        run: node scripts/train/train.mjs verify --sha "$SHA" --allow-owed
+      - name: Take the commit
+        run: git checkout -q --detach "$SHA"
       - uses: actions/setup-go@v5
         with:
           go-version: "1.24"
@@ -31,8 +63,6 @@ jobs:
         run: go test ./...
       - name: Build
         working-directory: cli
-        env:
-          VERSION: ${{ github.ref_name }}
         run: |
           set -eu
           mkdir -p ../dist
@@ -41,14 +71,19 @@ jobs:
             out="modelplan_${os}_${arch}"
             mkdir -p "/tmp/$out"
             CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
-              -ldflags "-s -w -X main.version=${VERSION#v}" \
+              -ldflags "-s -w -X main.version=$VERSION" \
               -o "/tmp/$out/modelplan$ext" ./cmd/modelplan
             cp ../LICENSE THIRD-PARTY-NOTICES.md "/tmp/$out/"
             if [ "$os" = windows ]; then (cd /tmp && zip -qr "$GITHUB_WORKSPACE/dist/$out.zip" "$out")
             else tar -C /tmp -czf "../dist/$out.tar.gz" "$out"; fi
           done
           (cd ../dist && sha256sum * > checksums.txt)
-      - name: Release
+      - name: Leave a draft release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" dist/* --title "${{ github.ref_name }}" --generate-notes
+        run: |
+          set -eu
+          last=$(gh release list -R "$GITHUB_REPOSITORY" -L 200 --exclude-drafts --json tagName -q '[.[].tagName|select(test("^v[0-9]+[.][0-9]+[.][0-9]+$"))][0]')
+          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f "tag_name=v$VERSION" -f "target_commitish=$SHA" \
+            -f "previous_tag_name=$last" -q .body > /tmp/notes.md
+          gh release create "v$VERSION" dist/* -R "$GITHUB_REPOSITORY" --draft --title "v$VERSION" --notes-file /tmp/notes.md
