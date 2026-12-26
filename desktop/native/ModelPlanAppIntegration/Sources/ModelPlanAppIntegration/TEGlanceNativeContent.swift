@@ -198,6 +198,13 @@ import ModelPlanWire
         for element in next?.elements ?? [] {
             if let tooltip = element.tooltip, !tooltip.isEmpty { tips[addToolTip(element.frame, owner: self, userData: nil)] = tooltip }
         }
+        // A summary without a subject has no control. Its static VoiceOver text already uses this frame.
+        if let next, next.alerts == nil, next.surface.subject == nil {
+            let summary = next.summary
+            if !summary.isEmpty {
+                tips[addToolTip(TEGlanceFace.summaryFrame, owner: self, userData: nil)] = summary
+            }
+        }
         NSAccessibility.post(element: self, notification: .layoutChanged)
     }
 
@@ -266,12 +273,11 @@ import ModelPlanWire
         guard let face else { return [] }
         if spoken.isEmpty {
             spoken = face.elements.map { element in
-                let help = element.target == .conclusion && element.action == nil ? nil : element.tooltip
-                return TEGlanceSpokenElement(in: self, frame: element.frame, label: element.spoken, help: help, press: element.action.map { action in
+                TEGlanceSpokenElement(in: self, frame: element.frame, label: element.spoken, help: element.tooltip, press: element.action.map { action in
                     { [weak self] in self?.content?.perform(action) }
                 })
             }
-            if !face.summary.isEmpty, face.alerts != nil || face.surface.subject != nil {
+            if !face.summary.isEmpty {
                 spoken.insert(TEGlanceSpokenElement(in: self, frame: TEGlanceFace.summaryFrame, label: face.summary, help: nil, press: nil),
                               at: face.elements.filter { !$0.target.isKey && !$0.target.isAlert && $0.target != .conclusion }.count)
             }

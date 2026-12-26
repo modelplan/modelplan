@@ -78,8 +78,6 @@ import ModelPlanWire
                                frame: CGRect(x: Self.left - 4, y: Self.lower + 2, width: line.chevron + 8 - Self.left + 4, height: 29)
                                    .offsetBy(dx: Self.screen.minX, dy: Self.screen.minY),
                                spoken: local(subject.spoken), action: .route(.glanceOpenMember(subject.memberId)), tooltip: summary))
-        } else if alerts == nil, !summary.isEmpty {
-            all.append(Element(target: .conclusion, frame: Self.summaryFrame, spoken: summary, action: nil, tooltip: summary))
         }
         for (index, alert) in (alerts?.rows ?? []).enumerated() {
             let spoken = [alert.name, alert.message, alert.time].filter { !$0.isEmpty }.joined(separator: " ")
