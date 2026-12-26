@@ -88,6 +88,8 @@ extension G1SettingsJourneys {
     #if MODELPLAN_HELD_PREVIEW
     func testHostedDesignCaptureHeldPreview() async throws { try await edgeCaptures("held-preview") }
     #endif
+    func testHostedDesignCapture3576() async throws { try await edgeCaptures("quota-status") }
+    func testHostedDesignCapture3582() async throws { try await edgeCaptures("quota-rows") }
     func testHostedDesignCapture3593() async throws { try await edgeCaptures("kiro-format") }
     func testHostedDesignCapture3028() async throws { try await edgeCaptures("mcp") }
     func testHostedDesignCapture3313() async throws { try await edgeCaptures("cause-words") }
@@ -104,7 +106,15 @@ extension G1SettingsJourneys {
             app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             for locale in area == "deck-light" ? ["en-US"] : ["en-US", "zh-CN"] {
                 let suffix = "\(finish)-\(locale)"
-                if area == "kiro-format" {
+                if area == "quota-status" {
+                    for variant in ["quota-all-named-countdown", "quota-all-failed", "quota-all-spare-resets"] {
+                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
+                    }
+                } else if area == "quota-rows" {
+                    for variant in ["rows-top", "rows-long-plan", "rows-old", "rows-failed", "rows-reading"] {
+                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
+                    }
+                } else if area == "kiro-format" {
                     try await SettingsWindowCaptureTests(selector: NSSelectorFromString("testCaptureSettingsWindowWhenRequested")).drawKiroSettings(into: capture.output, dark: dark, locale: locale)
                     for variant in ["kiro-format-update", "kiro-format-no-updater"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
@@ -213,73 +223,157 @@ extension G1SettingsJourneys {
 
     /// Extend the compared ladder, retaining the five ordinary detents and the recommended Medium.
     private func tierFixture(clock: String, below: Bool) throws -> WireCockpitData {
-        let bytes = try edgeOutput(["models-five", clock])
-        var data = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
-        var details = try XCTUnwrap(data["details"] as? [String: Any])
-        let tier = below ? "none" : "extreme"
-        let ability: Double = below ? 4 : 20
-        let cost: Double = below ? 0.4 : 3
-        let time: Double = below ? 18 : 75
-        func extend(_ models: inout [[String: Any]]) throws {
-            var levels = try XCTUnwrap(models[0]["efforts"] as? [[String: Any]])
-            levels.insert(["effort": tier, "label": tier.capitalized, "ability": ability, "cost": cost,
-                           "time": time, "star": false], at: below ? 0 : levels.count)
-            models[0]["efforts"] = levels
+        try reviewFixture(below ? "none" : "extreme", clock: clock)
+    }
+
+    // The subject's existing Deck fixture supplies the wire envelope and its history. Keep the
+    // review data in the trusted harness and exercise it independently in the plan test.
+    private static let reviewScenes = """
+    function reviewScene(teEdgeFixture, scene, clock, vendor, title) {
+      const now = Date.parse(clock);
+      const at = minutes => new Date(now + minutes * 60000).toISOString();
+      if (scene === 'extreme' || scene === 'none') {
+        const data = teEdgeFixture('models-five', clock);
+        const { publishedModels, publication, effortComparisons, recentSessions } = data.details;
+        const levels = [
+          ['low', 'Low', 30, 1], ['medium', 'Medium', 40, 2], ['high', 'High', 50, 3],
+          ['xhigh', 'Extra high', 55, 4], ['max', 'Max', 60, 5],
+        ].map(([effort, label, ability, cost]) => ({ effort, label, ability, cost, time: 60, star: effort === 'high' }));
+        const compared = { effort: scene, label: scene === 'none' ? 'None' : 'Extreme',
+          ability: scene === 'none' ? 20 : 65, cost: scene === 'none' ? 0.5 : 6, time: 15, star: false };
+        if (scene === 'none') levels.unshift(compared);
+        else levels.push(compared);
+        for (const model of [publishedModels[0], publication.models[0]]) {
+          model.efforts = levels;
+          model.recommended = 'high';
         }
-        var models = try XCTUnwrap(details["publishedModels"] as? [[String: Any]])
-        try extend(&models)
-        details["publishedModels"] = models
-        var publication = try XCTUnwrap(details["publication"] as? [String: Any])
-        var published = try XCTUnwrap(publication["models"] as? [[String: Any]])
-        try extend(&published)
-        publication["models"] = published
-        details["publication"] = publication
-        var comparisons = try XCTUnwrap(details["effortComparisons"] as? [String: Any])
-        for range in ["today", "recent7d", "recent30d"] {
-            var scopes = try XCTUnwrap(comparisons[range] as? [[String: Any]])
-            for index in scopes.indices {
-                var entries = try XCTUnwrap(scopes[index]["models"] as? [[String: Any]])
-                for position in entries.indices where entries[position]["model"] as? String == "comparison-0" {
-                    var current = try XCTUnwrap(entries[position]["current"] as? [String: Any])
-                    current["effort"] = tier
-                    entries[position]["current"] = current
-                }
-                scopes[index]["models"] = entries
-            }
-            comparisons[range] = scopes
+        const id = publishedModels[0].id;
+        for (const range of ['today', 'recent7d', 'recent30d']) {
+          for (const scope of effortComparisons[range]) {
+            for (const entry of scope.models) if (entry.model === id && entry.current) entry.current.effort = scene;
+          }
         }
-        var ladders = try XCTUnwrap(comparisons["ladders"] as? [[String: Any]])
-        var ladder = ladders[0]
-        ladder["current"] = tier
-        var efforts = try XCTUnwrap(ladder["efforts"] as? [String])
-        efforts.insert(tier, at: below ? 0 : efforts.count)
-        ladder["efforts"] = efforts
-        var targets = try XCTUnwrap(ladder["targets"] as? [[String: Any]])
-        targets.insert(["effort": tier, "abilityTarget": ability, "costTarget": cost, "timeTarget": time],
-                       at: below ? 0 : targets.count)
-        for index in targets.indices {
-            let a = try XCTUnwrap(targets[index]["abilityTarget"] as? Double)
-            let c = try XCTUnwrap(targets[index]["costTarget"] as? Double)
-            let t = try XCTUnwrap(targets[index]["timeTarget"] as? Double)
-            targets[index]["abilityBaseline"] = ability
-            targets[index]["abilityDelta"] = a - ability
-            targets[index]["abilityRelative"] = (a - ability) / ability
-            targets[index]["abilityRatio"] = a / ability
-            targets[index]["abilityPercent"] = Int(((a - ability) / ability * 100).rounded())
-            targets[index]["costCurrent"] = cost
-            targets[index]["costRatio"] = c / cost
-            targets[index]["timeCurrent"] = time
-            targets[index]["speedRatio"] = time / t
+        recentSessions.find(session => session.model === id).effort = scene;
+        for (const ladder of effortComparisons.ladders.filter(item => item.model === id)) {
+          ladder.current = scene;
+          ladder.efforts = levels.map(level => level.effort);
+          ladder.targets = levels.map(level => {
+            const delta = level.ability - compared.ability;
+            return { effort: level.effort, abilityBaseline: compared.ability, abilityTarget: level.ability,
+              abilityDelta: delta, abilityRelative: delta / compared.ability, abilityRatio: level.ability / compared.ability,
+              abilityPercent: Math.round(delta / compared.ability * 100), costCurrent: compared.cost, costTarget: level.cost,
+              costRatio: level.cost / compared.cost, timeCurrent: compared.time, timeTarget: level.time,
+              speedRatio: compared.time / level.time };
+          });
         }
-        ladder["targets"] = targets
-        ladders[0] = ladder
-        comparisons["ladders"] = ladders
-        details["effortComparisons"] = comparisons
-        var sessions = try XCTUnwrap(details["recentSessions"] as? [[String: Any]])
-        sessions[0]["effort"] = tier
-        details["recentSessions"] = sessions
-        data["details"] = details
-        return try WireDecoder.decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: data))
+        return data;
+      }
+
+      const data = teEdgeFixture('deck', clock);
+      const rows = data.projection.rows;
+      const held = scene === 'held-preview';
+      const single = scene.startsWith('rows-') || held;
+      rows.length = single ? 1 : scene === 'quota-all-named-countdown' ? 2 : scene === 'quota-all-spare-resets' ? 3 : 4;
+      const plans = ['Pro', 'Pro 200', 'Pro 200 Extended Research and Development Subscription'];
+      const reserve = !held && (single || scene === 'quota-all-spare-resets');
+      data.details.subscriptions = [];
+      data.details.forecasts = [];
+      data.projection.forecasts = [];
+      data.projection.resetEvents = [];
+      data.details.resetEvents = [];
+      data.history.subscriptions = data.history.subscriptions.slice(0, rows.length);
+      for (const [index, row] of rows.entries()) {
+        const account = row.accounts[0];
+        const plan = single ? plans[scene === 'rows-long-plan' ? 2 : 1] : plans[index] ?? plans[0];
+        Object.assign(row, { state: 'fresh', reason: { code: 'ok', text: { en: 'Reading available', zh: '已有读数' } },
+          nextStep: null, expiresAt: null, stateAfterExpiry: null });
+        delete row.refreshNotBefore;
+        for (const key of ['activity', 'today', 'credits', 'widgetRefill', 'refreshNotBefore', 'resetCards']) delete account[key];
+        account.plan = { id: 'plan-' + index, name: { en: plan, zh: plan } };
+        const failed = scene === 'rows-failed' || scene === 'quota-all-failed' && index < 3;
+        const kept = failed || scene === 'rows-old';
+        const age = scene === 'quota-all-failed' ? [20, 1440, 4320, 1][index] : kept ? 80 : 1;
+        const observed = at(-age);
+        const code = index === 2 ? 'login_expired' : 'network';
+        Object.assign(account, { observedAt: observed, freshUntil: at(kept ? -1 : 60),
+          valueState: kept ? 'retained' : 'current', lastFailure: failed ? { code, at: at(-1) } : null });
+        if (kept) {
+          row.state = failed ? 'failed' : 'stale';
+          row.reason = { code: failed ? code : 'stale_reading', text: { en: 'Showing the last reading', zh: '显示的是上次读到的数' } };
+        }
+        const windows = account.windows.slice(0, 2);
+        if (!held && (single || scene === 'quota-all-named-countdown')) {
+          const third = { ...windows[0], id: 'extra', poolKey: 'models', label: { en: 'Extra model', zh: '专项型号' } };
+          if (index === 1) {
+            Object.assign(row, { id: vendor, vendorKey: vendor, name: title });
+            Object.assign(third, { id: 'mcp-month', limitKey: 'mcp', poolKey: 'main', role: 'monthly',
+              durationSeconds: 2592000, label: { en: 'MCP', zh: 'MCP' } });
+          }
+          windows.push(third);
+        }
+        for (const [position, window] of windows.entries()) {
+          const extra = position === 2;
+          const reset = at(extra && index === 1 ? 92 * 60 : position === 1 ? 7 * 1440 : 120);
+          Object.assign(window, { remainingPercent: extra && !single ? 0 : [75, 60, 35][position],
+            observedAt: observed, current: !kept, resetsAt: reset, validUntil: reset, displayUntil: reset });
+          delete window.expiresAt;
+        }
+        account.windows = windows;
+        if (held) {
+          windows.splice(0, 1);
+          const window = windows[0];
+          window.resetsAt = at(240);
+          window.validUntil = window.displayUntil = window.resetsAt;
+          account.freshUntil = at(10);
+          const forecast = { source: row.id, subscriptionRef: account.subscriptionRef, windowId: window.id,
+            observedAt: observed, runsOutAt: at(180), pace: 'tight', basis: 'recent-rate' };
+          data.details.forecasts = [forecast];
+          data.projection.forecasts = [forecast];
+        }
+        const limiting = windows.at(-1).id;
+        const display = account.quotaDisplay[0];
+        Object.assign(display, { state: kept ? 'stale' : single || windows.length === 2 ? 'normal' : 'used_up',
+          limitingWindowId: limiting, tightestWindowId: limiting, cells: held ? [{}, { windowId: limiting }] :
+            windows.slice(0, 2).map(w => ({ windowId: w.id })),
+          windows: windows.map(w => ({ id: w.id, state: kept ? 'stale' : w.remainingPercent === 0 ? 'used_up' : 'normal' })) });
+        account.quotaDisplay = [display];
+        if (reserve) {
+          const expiry = at(7 * 1440);
+          const cards = { state: 'complete', count: 1, earliestExpiresAt: expiry, truncated: false,
+            items: [{ id: String(index + 1).repeat(64), expiresAt: expiry }],
+            sources: [{ source: 'codex-account', observedAt: observed }] };
+          account.resetCards = cards;
+          data.details.subscriptions.push({ subscriptionRef: account.subscriptionRef, credits: null, today: [], resetCounts: [], resetCards: cards });
+        }
+      }
+      data.subscriptions = rows.map(row => ({ subscriptionRef: row.accounts[0].subscriptionRef,
+        accounts: [{ tool: row.id, account: row.accounts[0] }] }));
+      return data;
+    }
+    """
+
+    private func reviewFixture(_ name: String, clock: String) throws -> WireCockpitData {
+        let process = Process()
+        let pipe = Pipe()
+        let module = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/tests/cockpit/te-edge-fixture.mjs")
+        let script = Self.reviewScenes + """
+
+        const { teEdgeFixture } = await import(process.argv[1]);
+        process.stdout.write(JSON.stringify(reviewScene(teEdgeFixture, process.argv[2], process.argv[3], process.argv[4], { en: process.argv[5], zh: process.argv[6] })));
+        """
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        let vendor = ReaderKeyProvider.zai.rawValue
+        let title = SettingsScopeConsentView.toolName(vendor)
+        process.arguments = ["node", "--input-type=module", "-e", script, module.absoluteString, name, clock,
+                             vendor, title.english, title.chinese]
+        process.standardOutput = pipe
+        try process.run()
+        let bytes = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+        let result = try WireDecoder.decode(WireCockpitData.self, from: bytes)
+        XCTAssertEqual(result.projection.invalidRowCount, 0)
+        return result
     }
 
     // Keep the wire fixture in the harness. Older decoders ignore the optional call count.
@@ -401,11 +495,17 @@ extension G1SettingsJourneys {
     }
 
     private func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
-        let clock = ISO8601DateFormatter().string(from: Date())
-        let first = ["held-preview": "deck", "where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread",
+        let now = Date()
+        let noon = Date(timeIntervalSince1970: floor(now.timeIntervalSince1970 / 86400) * 86400 + 43200)
+        let clock = ISO8601DateFormatter().string(from: area == "held-preview" ? noon : now)
+        let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread",
                      "quota-glance": "local-counts", "mixed-counts": "local-counts-mixed", "glance-material": "deck", "deck-light": "deck"][area] ?? area
         let quota = area.hasPrefix("kiro-") || area.hasPrefix("mcp-") || area.hasPrefix("unread-") || area == "saved-key"
-        var fixture = try (quota ? quotaFixture(area, clock: clock) : edgeData(first, clock: clock))
+        let review = area.hasPrefix("quota-all-") || area.hasPrefix("rows-") || area == "held-preview"
+        var fixture: WireCockpitData
+        if review { fixture = try reviewFixture(area, clock: clock) }
+        else if quota { fixture = try quotaFixture(area, clock: clock) }
+        else { fixture = try edgeData(first, clock: clock) }
         let rows = try WireRowsSnapshot(sequence: 1, projection: fixture.projection)
         let updater = area == "kiro-format-update" ? EdgeCaptureUpdater() : nil
         let app = try await entry(locale: locale, updateService: updater, captureSkin: dark ? .teBlack : .teSilver, captureRows: rows)
@@ -436,6 +536,10 @@ extension G1SettingsJourneys {
         }
         owner.coordinator = coordinator
         coordinator.updateAppearance(owner.appearance)
+        if area == "held-preview" {
+            coordinator.rangeState = CockpitRangeState()
+            coordinator.rangeState?.select(.today)
+        }
         let client = EdgeRouteClient()
         coordinator.bind(client: client)
         let delivery = EngineDeliveryContext(sessionID: "s-" + UUID().uuidString.lowercased(),
@@ -455,6 +559,11 @@ extension G1SettingsJourneys {
         addTeardownBlock { @MainActor in await coordinator.shutdown(); await client.finishCaptureQuery() }
         coordinator.open()
         let deck = try XCTUnwrap(owner.currentPage)
+        #if MODELPLAN_HELD_PREVIEW
+        if area == "held-preview" {
+            deck.verificationNoWindowClock = { UInt64(noon.timeIntervalSince1970 * 1000) }
+        }
+        #endif
         let window = try XCTUnwrap(deck.window)
         let web = try XCTUnwrap(deck.verificationWebView)
         window.makeKeyAndOrderFront(nil)
@@ -486,12 +595,14 @@ extension G1SettingsJourneys {
         switch area {
         #if MODELPLAN_HELD_PREVIEW
         case "held-preview":
-            try await DesignCaptureWidget(selector: NSSelectorFromString("testHostedDesignCapture2088WidgetFace")).heldPreview(suffix: suffix, dark: dark, locale: locale, out: capture.output) { dock in
+            let widget = DesignCaptureWidget(selector: NSSelectorFromString("testHostedDesignCapture2088WidgetFace"))
+            defer { owner.deckTape = nil }
+            try await widget.heldPreview(suffix: suffix, dark: dark, locale: locale, out: capture.output, noon: noon) { dock in
                 owner.deckTape = { date in dock.setTETapePreview(date) }
                 _ = try await web.evaluateJavaScript("document.querySelector('.te-tape-now')?.click()")
-                defer { owner.deckTape = nil }
+                deck.verificationFreshnessTick(.clockChange)
                 let tape = "document.querySelector('[data-role=quota-tape]')"
-                try await waitDOM("!!\(tape)")
+                try await waitDOM("\(tape)?.dataset.range === 'today' && document.querySelector('[data-role=reading-number]')?.textContent === '60%'")
                 window.makeFirstResponder(web)
                 _ = try await web.evaluateJavaScript("\(tape).focus()")
                 for type in [NSEvent.EventType.keyDown, .keyUp] {
@@ -501,10 +612,47 @@ extension G1SettingsJourneys {
                     if type == .keyDown { web.keyDown(with: event) } else { web.keyUp(with: event) }
                 }
                 try await waitDOM("!document.querySelector('[data-role=tape-handle]').hidden")
-                try await g1Wait("the held time reaches the widget") { dock.dockView.teTapeTimeForChecks != nil }
-                return try await captureSingleWindow(window, scale: 2)
+                try await g1Wait("the held time reaches the widget") { dock.dockView.teTapeTimeForChecks == noon.addingTimeInterval(3600) }
+            } display: { image in
+                let screen = try XCTUnwrap(window.screen)
+                let bounds = screen.frame
+                let deckImage = try await captureSingleWindow(window, scale: 1)
+                let frame = window.frame.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
+                let size = CGSize(width: CGFloat(image.width) / 2, height: CGFloat(image.height) / 2)
+                let x = frame.maxX + size.width <= bounds.width ? frame.maxX : frame.minX - size.width
+                let widgetFrame = CGRect(origin: CGPoint(x: x, y: frame.midY - size.height / 2), size: size)
+                XCTAssertTrue(CGRect(origin: .zero, size: bounds.size).contains(widgetFrame))
+                let canvas = try XCTUnwrap(CGContext(data: nil, width: Int(bounds.width), height: Int(bounds.height),
+                    bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                canvas.setFillColor(CGColor(gray: 0.52, alpha: 1))
+                canvas.fill(CGRect(origin: .zero, size: bounds.size))
+                canvas.draw(deckImage, in: frame)
+                canvas.draw(image, in: widgetFrame)
+                return try XCTUnwrap(canvas.makeImage())
             }
         #endif
+        case "quota-all-named-countdown", "quota-all-failed", "quota-all-spare-resets":
+            let count = fixture.projection.rows.count
+            try await waitDOM("document.querySelectorAll('.te-quota-home-row').length === \(count)")
+            images.append(try await image(area))
+        case "rows-top", "rows-long-plan", "rows-old", "rows-failed", "rows-reading":
+            try await press("key-sub-1")
+            let list = "document.querySelector('[data-role=quota-home-window-scroll]')"
+            try await waitDOM("\(list)?.querySelectorAll('.te-home-window-row').length === 6")
+            if area == "rows-reading" {
+                deck.setEngineBusy(true)
+                defer { deck.setEngineBusy(false) }
+                try await waitDOM("!!document.querySelector('.te-home-plan[role=status]')")
+                images.append(try await image(area))
+            } else {
+                images.append(try await image(area))
+                if area == "rows-top" {
+                    _ = try await web.evaluateJavaScript("\(list).scrollTop = \(list).scrollHeight")
+                    try await waitDOM("\(list).scrollTop > 0 && Math.abs(\(list).scrollHeight - \(list).clientHeight - \(list).scrollTop) < 2")
+                    images.append(try await image("rows-end"))
+                }
+            }
         case "kiro-format-update", "kiro-format-no-updater", "unread-retired", "unread-retired-kept",
              "unread-keychain", "unread-network":
             try await press("key-sub-1")
@@ -685,7 +833,7 @@ extension G1SettingsJourneys {
             let peer = "document.querySelector('[data-role=te-model-point][data-model-id=comparison-1]')"
             try await waitDOM("!!\(peer) && !!\(chart)?.querySelector(\(entry) ? 'g.lit .model-name' : 'g.focus .model-name')")
             try await js("\(peer).dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))")
-            let close = locale == "en-US" ? "Close" : "接近"
+            let close = locale == "en-US" ? "Similar" : "接近"
             try await waitDOM("\(compare)?.textContent.includes('Model 2') && document.querySelector('[data-role=comparison-value]')?.textContent === '\(close)'")
             images.append(try await image("deck-models-compare-close"))
             fixture = try edgeData("models-unlisted", clock: clock)
@@ -745,11 +893,22 @@ extension G1SettingsJourneys {
                 try await press("key-model-1")
                 coordinator.refresh()
                 let mark = below ? "NONE" : "EXTR"
-                try await waitDOM("document.querySelector('[data-role=te-base]')?.textContent.includes('Model 1') && !document.querySelector('[data-role=te-preview-point]')")
+                try await waitDOM("document.querySelector('[data-role=te-base]')?.textContent.includes('Model 1') && !document.querySelector('[data-role=te-preview-point]') && document.querySelector('[data-model-id=comparison-0]')?.dataset.cost === '3'")
                 XCTAssertEqual(fixture.details?.effortComparisons?.ladders.first?.current, below ? "none" : "extreme")
                 if !below { images.append(try await image("deck-models-outside-tier-entry")) }
+                // An outside tier has no physical detent. Start from the native knob's actual
+                // position and finish on High, even when the needle rests there at entry.
                 try await g1Wait("knob ready") { mount.input.canUse(knob) && !deck.engineBusy }
-                XCTAssertTrue(below ? knob.accessibilityPerformIncrement() : knob.accessibilityPerformDecrement())
+                let start = mount.input.knob.shown
+                let steps = start == .high ? [TEEffortLevel.medium, .high] :
+                    TEEffortLevel.allCases.filter { start < .high ? $0 > start && $0 <= .high : $0 < start && $0 >= .high }
+                let path = start > .high ? Array(steps.reversed()) : steps
+                for tier in path {
+                    try await g1Wait("knob ready") { mount.input.canUse(knob) && !deck.engineBusy }
+                    let increase = tier > mount.input.knob.shown
+                    XCTAssertTrue(increase ? knob.accessibilityPerformIncrement() : knob.accessibilityPerformDecrement())
+                    try await waitDOM("document.querySelector('.te-compare-head .te-badge')?.textContent.endsWith('\(tier.code)')")
+                }
                 try await waitDOM("!!\(chart)?.querySelector('circle.preview') && document.querySelector('[data-role=comparison-now]')?.textContent.includes('\(mark)')")
                 if !below {
                     images.append(try await image("deck-models-outside-tier-preview"))

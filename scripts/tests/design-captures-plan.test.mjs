@@ -479,6 +479,8 @@ test("the review scenarios require every finish, language and widget size (#3660
     "3313-te-cause-words": ["card-long-kept-retired", "card-long-kept-keychain", "card-long-kept-network",
       "card-long-failed-retired", "card-long-failed-keychain", "empty-long-cause-retired", "empty-long-cause-keychain",
       "deck-unread-retired", "deck-unread-retired-kept", "deck-unread-keychain", "deck-unread-network", "glance-saved-key"],
+    "3576-te-quota-status": ["quota-all-named-countdown", "quota-all-failed", "quota-all-spare-resets"],
+    "3582-te-quota-rows": ["rows-top", "rows-end", "rows-long-plan", "rows-old", "rows-failed", "rows-reading"],
     "te-widget-held-preview": ["before", "refreshed", "dropped", "dropped-display"].map((state) => "widget-held-preview-" + state),
   };
   for (const [id, names] of Object.entries(states)) {
@@ -490,6 +492,10 @@ test("the review scenarios require every finish, language and widget size (#3660
     assert.ok(harness.includes("func " + scenario.filter.split("/")[1] + "()"));
     const sizes = id === "te-widget-held-preview" ? ["-small", "-medium", "-large"] : [""];
     const expected = ["manifest.json"];
+    if (id === "3576-te-quota-status" || id === "3582-te-quota-rows") {
+      assert.equal(scenario.verifier, "desktop/native/tools/ci/design-capture-pilot/verify2487.py");
+      expected.push("contact-sheet.html");
+    }
     for (const name of names) {
       for (const finish of ["silver", "black"]) {
         for (const locale of ["en-US", "zh-CN"]) {
@@ -502,4 +508,49 @@ test("the review scenarios require every finish, language and widget size (#3660
       assert.equal(surface.scenarios.includes(id), !surface.path.includes("ModelPlanSettings/") || id === "3593-te-kiro-format");
     }
   }
+});
+
+test("the review fixtures carry the engine readings that the Deck needs (#3660)", async () => {
+  const { teEdgeFixture } = await import("../../desktop/tests/cockpit/te-edge-fixture.mjs");
+  const harness = fs.readFileSync(new URL("../../desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift", import.meta.url), "utf8");
+  const script = harness.split('private static let reviewScenes = """')[1].split('"""')[0];
+  const reviewScene = Function(script + "\nreturn reviewScene")();
+  const noon = "2026-12-24T12:00:00Z";
+  const scene = (name) => reviewScene(teEdgeFixture, name, noon, "zai", { en: "ZCode", zh: "ZCode" });
+  const accounts = (name) => scene(name).projection.rows.map((row) => row.accounts[0]);
+  const countdowns = accounts("quota-all-named-countdown").map((account) => account.windows[2]);
+  assert.deepEqual(countdowns.map((window) => [window.remainingPercent, (Date.parse(window.resetsAt) - Date.parse(noon)) / 3600000]), [[0, 2], [0, 92]]);
+  assert.equal(countdowns[1].limitKey, "mcp");
+  assert.notEqual(countdowns[0].poolKey, "main");
+  const failures = accounts("quota-all-failed");
+  assert.deepEqual(failures.map((account) => account.lastFailure?.code), ["network", "network", "login_expired", undefined]);
+  assert.deepEqual(failures.map((account) => account.observedAt.slice(0, 10)), ["2026-12-24", "2026-12-23", "2026-12-21", "2026-12-24"]);
+  const plans = accounts("quota-all-spare-resets");
+  assert.deepEqual(plans.slice(0, 2).map((account) => account.plan.name.en), ["Pro", "Pro 200"]);
+  assert.ok(plans[2].plan.name.en.length > 30 && plans.every((account) => account.resetCards.count > 0));
+  for (const name of ["rows-top", "rows-long-plan", "rows-old", "rows-failed", "rows-reading"]) {
+    const data = scene(name);
+    assert.equal(data.projection.rows.length, 1);
+    assert.equal(data.projection.rows[0].accounts[0].windows.length, 3);
+    assert.ok(data.details.subscriptions[0].resetCards.count > 0);
+    assert.ok(data.history.subscriptions[0].usage.today.tokens > 0 && data.history.subscriptions[0].usage.recent7d.tokens > 0);
+  }
+  assert.equal(accounts("rows-top")[0].plan.name.en, "Pro 200");
+  assert.equal(accounts("rows-old")[0].valueState, "retained");
+  assert.equal(accounts("rows-failed")[0].lastFailure.code, "network");
+  const preview = scene("held-preview");
+  assert.equal(preview.projection.rows[0].accounts[0].windows[0].remainingPercent, 60);
+  assert.equal(preview.details.forecasts[0].runsOutAt, "2026-12-24T15:00:00.000Z");
+  for (const [tier, ability, cost] of [["extreme", 65, 6], ["none", 20, 0.5]]) {
+    const { publishedModels, recentSessions, effortComparisons } = scene(tier).details;
+    const model = publishedModels[0];
+    assert.equal(model.recommended, "high");
+    assert.equal(recentSessions[0].effort, tier);
+    assert.equal(effortComparisons.ladders[0].current, tier);
+    assert.deepEqual(model.efforts.filter((level) => level.effort !== tier).map((level) => [level.ability, level.cost, level.time]),
+      [[30, 1, 60], [40, 2, 60], [50, 3, 60], [55, 4, 60], [60, 5, 60]]);
+    const compared = model.efforts.find((level) => level.effort === tier);
+    assert.deepEqual([compared.ability, compared.cost, compared.time, compared.star], [ability, cost, 15, false]);
+  }
+  assert.ok(harness.includes('locale == "en-US" ? "Similar" : "接近"'));
 });
