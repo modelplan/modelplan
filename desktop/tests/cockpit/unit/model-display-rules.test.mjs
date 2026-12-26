@@ -87,7 +87,7 @@ test('provider fixtures respect explicit unbound history and retain the legacy U
     assert.match(explicitWhere.top, /1 session without an account/);
     assert.match(explicitWhere.top, /data-reading-owner="unbound"/);
     const explicitUsage = usageHTML(data, rows, rows, selected, keysWithBindings, now, now, '30d', 'en', blank, blank, blank);
-    assert.match(explicitUsage.top, /Sessions without an account/);
+    assert.match(explicitUsage.top, /Records without an account/);
     assert.doesNotMatch(explicitUsage.top, /data-reading-value=/);
 
     // Older engines supply verified source totals without session binding facts.

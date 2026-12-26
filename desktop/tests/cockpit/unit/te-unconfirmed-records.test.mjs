@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: MIT
+// #3293: what Usage and Where claim about records that match no account.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { usageHTML } from '../../../cockpit/.tmp/compiled/src/skins/te/usage.js';
+import { whereHTML } from '../../../cockpit/.tmp/compiled/src/skins/te/where.js';
+
+const now = new Date(2026, 11, 17, 12).getTime();
+const account = 'codex-account';
+const codex = { id: account, account: { subscriptionRef: account, plan: {} },
+  row: { id: 'codex', name: { en: 'Codex', zh: 'Codex' } }, consent: false };
+const binding = (over = {}) => ({ source: 'codex', subscriptionRef: null, state: 'unbound', reason: 'before_cutoff', sessions: 1,
+  tokens: { total: 500, output: 500, complete: true }, slots: [0, 0, 0, 0, 500], costUsd: null, pricedTokens: 0, ...over });
+const session = (sessionRef, subscriptionRef, over = {}) => ({ sessionRef, subscriptionRef, source: 'codex', model: null, effort: null,
+  title: null, projectRef: null, projectKind: 'none', projectLabel: null, projectState: 'shown', tokens: { total: 500 },
+  firstObservedAt: new Date(now - 7_200_000).toISOString(), lastObservedAt: new Date(now - 3_600_000).toISOString(), ...over });
+const fixture = ({ bindings, sessions = [], running = [] }) => ({
+  subscriptions: [{ subscriptionRef: account }],
+  details: { sessions: running.map(sessionRef => ({ sessionRef, subscriptionRef: null, state: 'running' })) },
+  history: { coverage: 'local-history', subscriptions: [], usage: { measure: 'total-tokens', recent30d: {
+    bindings, sessions, projects: [], subscriptionProjects: [], otherSessions: { count: 0 }, otherProjects: { count: 0 } } } },
+});
+const usage = (data, selected, locale) =>
+  usageHTML(data, [codex], [codex], selected, [], now, now, '30d', locale, () => '', () => '', () => '');
+const where = (data, selected, locale, rows = [codex]) =>
+  whereHTML(data, rows, rows, selected, '30d', { locale, showProjectNames: true }, now, now, () => '');
+const pageText = page => page.top + page.lower;
+
+const languages = [
+  ['en', { records: 'Records without an account', sessionClaim: /sessions? without an account|[1-9]\d* sessions?\b/i,
+    noProjects: 'No projects recorded', noConfirmedProjects: 'No confirmed projects', idle: 'All idle', running: 'Running',
+    noUse: 'No confirmed use', notInTotal: '500 tokens · not in total', empty: 'No sessions recorded' }],
+  ['zh-CN', { records: '没对上账号的记录', sessionClaim: /没对上账号 · [^<]*会话|[1-9]\d* 个会话/,
+    noProjects: '没有项目记录', noConfirmedProjects: '没有已确认的项目', idle: '都空闲', running: '运行中',
+    noUse: '没有已确认的用量', notInTotal: '500 token · 未计入合计', empty: '没有会话记录' }],
+];
+
+for (const [locale, words] of languages) {
+  // Imports and Codex background review runs belong to no listed session.
+  for (const [kind, over] of [['imports', { reason: 'imported_without_session', sessions: 0 }],
+    ['background reviews', { reason: undefined, sessions: 0 }]]) {
+    test(`#3293 ${kind} only: Usage and Where claim no session without an account (${locale})`, () => {
+      const data = fixture({ bindings: [binding(over)] });
+      for (const selected of [codex, undefined]) for (const page of [usage(data, selected, locale), where(data, selected, locale)]) {
+        assert.ok(pageText(page).includes(words.records), 'the records are named');
+        assert.doesNotMatch(pageText(page), words.sessionClaim);
+      }
+    });
+  }
+
+  test(`#3293 unconfirmed records alone: the chart title and its key agree (${locale})`, () => {
+    const page = usage(fixture({ bindings: [binding()] }), codex, locale);
+    assert.ok(/<h2[^>]*>[^<]*/.exec(page.lower)[0].includes(words.noUse), 'the title says that nothing is confirmed');
+    assert.ok(page.lower.includes(`${words.records} · ${words.notInTotal}`), 'the chart names its only series');
+  });
+
+  test(`#3293 unconfirmed sessions only: Where does not say that no project was recorded (${locale})`, () => {
+    const data = fixture({ bindings: [binding()], sessions: [session('u1', null, { projectKind: 'named', projectRef: 'p', projectLabel: 'demo' })] });
+    const page = where(data, codex, locale);
+    assert.match(page.top, /demo/);
+    assert.ok(!page.lower.includes(words.noProjects), 'the sessions above have projects');
+    assert.ok(page.lower.includes(words.noConfirmedProjects));
+    // With nothing at all, the page still says that nothing was recorded.
+    assert.ok(where(fixture({ bindings: [] }), codex, locale).lower.includes(words.noProjects));
+  });
+
+  test(`#3293 a running unconfirmed session: no "all idle" is written over it (${locale})`, () => {
+    const bindings = [binding(), binding({ subscriptionRef: account, state: 'bound', reason: undefined })];
+    const sessions = [session('own', account), session('u1', null)];
+    const running = where(fixture({ bindings, sessions, running: ['u1'] }), codex, locale);
+    assert.ok(running.top.includes(words.running));
+    assert.ok(!running.lower.includes(words.idle));
+    assert.ok(where(fixture({ bindings, sessions }), codex, locale).lower.includes(words.idle), 'both idle: still said');
+  });
+
+  test(`#3293 a tool without a confirmed subscription still lists its unconfirmed sessions on Where (${locale})`, () => {
+    const signedOut = { ...codex, id: 'codex', account: undefined };
+    const data = fixture({ bindings: [binding({ reason: 'signed_out_at_read' })], sessions: [session('u1', null)] });
+    data.subscriptions = [];
+    const page = where(data, signedOut, locale, [signedOut]);
+    assert.match(page.top, /data-reading-owner="unbound"/);
+    assert.ok(!page.top.includes(words.empty));
+    assert.ok(page.top.includes('te-where-unconfirmed'));
+  });
+}

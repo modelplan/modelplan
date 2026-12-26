@@ -917,6 +917,37 @@ for (const locale of ['en', 'zh-CN']) {
   });
 }
 
+// #3293: the unconfirmed group's heading takes a row's place, so the counter names the session rows really in view.
+for (const [own, unconfirmed, top, bottom] of [[0, 5, '1–3 / 5', '2–5 / 5'], [2, 2, '1–3 / 4', '2–4 / 4'], [0, 4, '1–3 / 4', '1–4 / 4']]) {
+  test(`#3293: ${own} confirmed and ${unconfirmed} unconfirmed sessions are counted as they are in view`, async ({ page }) => {
+    const data = manySessions(own + unconfirmed);
+    data.history.usage.today.sessions.slice(own).forEach(session => { session.subscriptionRef = null; });
+    data.history.usage.today.bindings = [{ source: 'codex', state: 'unbound', subscriptionRef: null, sessions: unconfirmed,
+      reason: 'signed_out_at_read', pricedTokens: 0, tokens: tokens(4_000), costUsd: null }];
+    const { sessions } = await openWhere(page, data);
+    await page.getByRole('button', { name: '1 · Codex' }).click();
+    await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations().map(a => a.finished)));
+    await expect(sessions.getByRole('row')).toHaveCount(own + unconfirmed);
+    const position = page.locator('[data-role=te-where-position]');
+    // The session rows drawn whole inside the list's box, by their place in the list.
+    const inView = () => sessions.evaluate(list => {
+      const view = list.getBoundingClientRect();
+      const places = [...list.querySelectorAll('.te-where-session')].flatMap((row, index) => {
+        const { top, bottom } = row.getBoundingClientRect();
+        return top >= view.top - 1 && bottom <= view.bottom + 1 ? [index + 1] : [];
+      });
+      return `${places[0]}–${places.at(-1)} / ${list.querySelectorAll('.te-where-session').length}`;
+    });
+    await expect(position).toHaveText(top);
+    expect(await inView()).toBe(top);
+    await sessions.evaluate(list => { list.scrollTop = list.scrollHeight; });
+    await expect(position).toHaveText(bottom);
+    expect(await inView()).toBe(bottom);
+    await sessions.evaluate(list => { list.scrollTop = 0; });
+    await expect(position).toHaveText(top);
+  });
+}
+
 test('#2044: unassigned sessions count towards the visible range and can be reached', async ({ page }) => {
   const data = manySessions(6);
   const today = data.history.usage.today;

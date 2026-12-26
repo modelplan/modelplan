@@ -15,11 +15,11 @@ const fixture = bindings => ({
 });
 const page = (data, selected, locale) =>
   usageHTML(data, rows, rows, selected, [], now, now, '30d', locale, () => '', () => '', () => '').top;
-const notice = html => /<p class="te-muted" data-role="te-usage-unbound">(.*?)<\/p>/.exec(html)?.[1].replace(/<b class="te-usage-grey-key">/, "").replace(/ · 8 (?:tokens|token)<\/b><br>/, " · ") ?? null;
+const notice = html => /<p class="te-muted" data-role="te-usage-unbound">(.*?)<\/p>/.exec(html)?.[1].replace(/<b(?: class="te-usage-grey-key")?>/, "").replace(/ · 8 (?:tokens|token)<\/b><br>/, " · ") ?? null;
 
 for (const [locale, line, twoAccounts, beforeCutoff] of [
-  ['en', 'Sessions without an account', 'Two accounts used the same session.', 'The records predate account verification.'],
-  ['zh-CN', '没对上账号', '同一会话使用过两个账号。', '记录早于账号验证。'],
+  ['en', 'Records without an account', 'Two accounts used the same session.', 'The records predate account verification.'],
+  ['zh-CN', '没对上账号的记录', '同一会话使用过两个账号。', '记录早于账号验证。'],
 ]) {
   test(`#2668 Usage: the unassigned-history line follows the selected subscription's tool (${locale})`, () => {
     const data = fixture([unbound('zcode', 'two_accounts')]);

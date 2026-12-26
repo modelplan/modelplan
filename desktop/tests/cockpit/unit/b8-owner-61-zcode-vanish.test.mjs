@@ -106,7 +106,7 @@ for (const provider of ['zcode', 'codex']) for (const variant of ['bound', 'unbo
       assert.match(allWhere.top, /data-reading-value="9300"/);
       if (variant === 'unbound') {
         assert.match(allUsage.top, /data-role="te-usage-unbound"/);
-        assert.match(accountUsage.top, /Sessions without an account/);
+        assert.match(accountUsage.top, /Records without an account/);
         assert.doesNotMatch(accountUsage.top, /data-reading-value="9300"/);
         assert.match(allWhere.top, /data-reading-owner="unbound"/);
         assert.match(accountWhere.top, /1 session without an account/);
@@ -140,7 +140,8 @@ test('incomplete session bindings use output tokens throughout the Usage range t
   assert.match(all.lower, /130 output tokens/);
 });
 
-test('output-only account history leaves the unconfirmed heading and grey bar in total tokens', () => {
+// One scale holds one unit: the two series would read as 30 against 100 although one counts output and one total tokens.
+test('account history in another unit than the unconfirmed records draws no second bar and names both units', () => {
   const scenario = PROVIDER_SCENARIOS['provider-zcode-unbound'];
   const wire = scenario.mut(scenes[scenario.scene]().data);
   const instant = Date.parse('2026-11-04T12:00:00Z');
@@ -156,8 +157,10 @@ test('output-only account history leaves the unconfirmed heading and grey bar in
   const render = selected => usageHTML(wire, rows, rows, selected, [], instant, instant, 'today', 'en', () => '', () => '', () => '');
   const account = render(rows[0]);
   assert.match(account.lower, /Today 30 output tokens/);
-  assert.match(account.lower, /data-role="te-usage-unconfirmed"[^>]*Sessions without an account · 100 tokens/);
-  assert.match(account.top, /Sessions without an account · 100 tokens/);
+  assert.doesNotMatch(account.lower, /te-usage-unconfirmed|data-split|te-usage-grey-key|te-usage-own-key/);
+  assert.match(account.lower, /data-role="te-usage-bar"[^>]*30 output tokens/);
+  assert.match(account.lower, /data-role="te-usage-key">Records without an account · 100 total tokens · not in total</);
+  assert.match(account.top, /<b>Records without an account · 100 total tokens<\/b>/);
   const all = render(undefined);
   assert.match(all.lower, /Today 50 output tokens/);
   assert.match(all.top, /data-reading-value="20" data-reading-unit="output"/);
@@ -192,7 +195,7 @@ test('mixed session attribution hides account chart bars across all ranges', () 
     }
     const mixed = usageHTML(wire, rows, rows, row, [], instant, instant, range, 'en', () => '', () => '', () => '');
     assert.match(mixed.lower, /100 tokens/);
-    assert.match(mixed.lower, /data-role="te-usage-unconfirmed"[^>]*Sessions without an account · 9.2K tokens/);
+    assert.match(mixed.lower, /data-role="te-usage-unconfirmed"[^>]*Records without an account · 9.2K tokens/);
     assert.match(mixed.lower, /data-role="te-usage-bar"[^>]*100 tokens/);
     assert.doesNotMatch(mixed.lower, /9.3K tokens/);
     window.bindings.pop();

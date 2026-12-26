@@ -1177,6 +1177,101 @@ for (const peak of [false, true]) {
   });
 }
 
+/** A selected Codex account with unconfirmed records; `own` is the account's use per column of 5 (30d) and 7 (7d). */
+function unconfirmedSample({ own, unconfirmed, extraModels = 0 }) {
+  const data = structuredClone(PROVIDER_SCENARIOS['provider-codex-unbound'].mut(sampleWithDetails()));
+  const bound = PROVIDER_SCENARIOS['provider-codex-bound'].mut(sampleWithDetails()).history;
+  if (own) data.history.subscriptions = bound.subscriptions;
+  for (const [key, width] of [['recent30d', 5], ['recent7d', 7]]) {
+    const window = data.history.usage[key];
+    const padded = slots => [...slots, ...Array(width - slots.length).fill(0)];
+    window.bindings[0].slots = padded(unconfirmed);
+    if (!own) continue;
+    const mine = structuredClone(bound.usage[key]);
+    mine.bindings[0].slots = padded(own);
+    window.bindings.push(...mine.bindings);
+    window.sessions.push(...mine.sessions);
+    window.subscriptionProjects = mine.subscriptionProjects;
+    window.sessionCount++;
+    window.tokens.total += mine.tokens.total;
+    const models = window.subscriptionProjects[0].models;
+    for (let index = 0; index < extraModels; index++) models.push({ ...models[0], model: 'extra-model-' + index, tokens: 10 });
+  }
+  return data;
+}
+
+async function openUnconfirmed(page, data, look, lever = 2) {
+  const receive = await openUsage(page, data);
+  expect(await receive('appearance', { ...appearance, reduceMotion: true, ...look })).toBe(true);
+  await page.locator('[data-role=te-subscription]').first().click();
+  await page.locator('[data-role=te-range-key]').nth(lever).click();
+  await page.locator('[data-role=te-page-key]').nth(1).click();
+}
+
+const paint = (locator, pseudo) => locator.evaluate((element, pseudo) => {
+  const style = getComputedStyle(element, pseudo);
+  return { fill: style.backgroundColor, edge: style.borderTopStyle === 'none' ? 0 : parseFloat(style.borderTopWidth), ink: style.borderTopColor };
+}, pseudo);
+const clear = 'rgba(0, 0, 0, 0)';
+
+for (const theme of ['night', 'day']) for (const teContrast of [false, true]) {
+  test(`#3293: the two series differ by shape and match their keys, ${theme}${teContrast ? ', Increase Contrast' : ''}`, async ({ page }, info) => {
+    await openUnconfirmed(page, unconfirmedSample({ own: [500, 1000, 4500, 0, 3300], unconfirmed: [300, 2000, 1000, 3000, 3000] }),
+      { theme, teContrast });
+    // The second column holds both series on one past day.
+    const slot = page.locator('.te-usage-slot').nth(1);
+    const own = await paint(slot.locator('[data-role=te-usage-bar]'));
+    const other = await paint(slot.locator('[data-role=te-usage-unconfirmed]'));
+    expect(own.fill).not.toBe(clear);
+    expect(own.edge).toBe(0);
+    expect(other).toMatchObject({ fill: clear, edge: 1 });
+    for (const key of ['[data-role=te-usage-key]', '[data-role=te-usage-unbound] .te-usage-grey-key'])
+      expect(await paint(page.locator(key), '::before')).toEqual(other);
+    expect((await paint(page.locator('[data-role=te-usage-chart] h2'), '::before')).fill).toBe(own.fill);
+    await page.screenshot({ path: info.outputPath('usage.png'), animations: 'disabled' });
+  });
+}
+
+for (const [lever, range] of [[2, '30d'], [1, '7d']]) {
+  test(`#3293: an account's amount stands over its own bar beside a taller unconfirmed one, ${range}`, async ({ page }, info) => {
+    await openUnconfirmed(page, unconfirmedSample({ own: [500, 500, 5000, 0, 3300], unconfirmed: [3000, 2000, 1000, 3000, 300] }), {}, lever);
+    const left = (await page.locator('.te-lower').boundingBox()).x;
+    let checked = 0;
+    for (const slot of await page.locator('.te-usage-slot').all()) {
+      const amount = slot.locator('.te-usage-amount'), grey = slot.locator('[data-role=te-usage-unconfirmed]');
+      if (!await amount.count() || !await grey.count()) continue;
+      const [text, own, other] = await Promise.all([amount.boundingBox(), slot.locator('[data-role=te-usage-bar]').boundingBox(),
+        grey.boundingBox()]);
+      expect(text.x + text.width, 'the number ends short of the unconfirmed bar').toBeLessThanOrEqual(other.x);
+      expect(text.x + text.width).toBeGreaterThan(own.x + own.width / 2);
+      expect(Math.abs(own.y - (text.y + text.height))).toBeLessThanOrEqual(2);
+      expect(text.x, 'and is not cut at the glass').toBeGreaterThanOrEqual(left);
+      checked++;
+    }
+    expect(checked).toBeGreaterThanOrEqual(3);
+    await page.screenshot({ path: info.outputPath('usage.png'), animations: 'disabled' });
+  });
+}
+
+for (const locale of ['en', 'zh-CN']) for (const mixed of [false, true]) {
+  test(`#3293: the chart names its series without scrolling, ${mixed ? 'four or more models' : 'unconfirmed only'}, ${locale}`, async ({ page }, info) => {
+    await openUnconfirmed(page, unconfirmedSample({ own: mixed ? [0, 1000, 5000, 0, 3300] : null,
+      unconfirmed: [300, 2000, 1000, 3000, 3000], extraModels: 4 }), { locale });
+    if (mixed) expect(await page.locator('[data-role=te-usage-rows] [role=row]').count()).toBeGreaterThanOrEqual(4);
+    const heading = locale === 'en' ? 'Records without an account' : '没对上账号的记录';
+    const key = page.locator('[data-role=te-usage-key]');
+    await expect(key).toHaveText(`${heading} · 9.3K ${locale === 'en' ? 'tokens · not in total' : 'token · 未计入合计'}`);
+    const title = page.locator('[data-role=te-usage-chart] h2');
+    await expect(title).toContainText(mixed ? '9.3K' : locale === 'en' ? 'No confirmed use' : '没有已确认的用量');
+    const [line, chart] = await Promise.all([key.boundingBox(), page.locator('.te-lower').boundingBox()]);
+    expect(line.y).toBeGreaterThanOrEqual(chart.y);
+    expect(line.y + line.height).toBeLessThanOrEqual(chart.y + chart.height);
+    expect(await page.locator('[data-role=te-usage-waiting]').evaluate(element => element.scrollWidth - element.clientWidth),
+      'the key is not cut').toBeLessThanOrEqual(0);
+    await page.screenshot({ path: info.outputPath('usage.png'), animations: 'disabled' });
+  });
+}
+
 for (const locale of ['en', 'zh-CN']) for (const mixed of [false, true]) {
   test(`#3293 Codex ${mixed ? 'mixed' : 'unconfirmed only'} ${locale}`, async ({ page }, info) => {
     const data = structuredClone(PROVIDER_SCENARIOS['provider-codex-unbound'].mut(sampleWithDetails()));
@@ -1198,7 +1293,7 @@ for (const locale of ['en', 'zh-CN']) for (const mixed of [false, true]) {
     await page.locator('[data-role=te-subscription]').first().click();
     await page.locator('[data-role=te-range-key]').nth(2).click();
     await page.locator('[data-role=te-page-key]').nth(1).click();
-    const heading = locale === 'en' ? 'Sessions without an account' : '没对上账号';
+    const heading = locale === 'en' ? 'Records without an account' : '没对上账号的记录';
     await expect(page.locator('[data-role=te-usage-unbound]')).toContainText(heading);
     await expect(page.locator('[data-role=te-usage-unconfirmed]')).toHaveCount(5);
     await expect(page.locator('[data-role=te-usage-bar]')).toHaveCount(mixed ? 3 : 0);
@@ -1209,6 +1304,7 @@ for (const locale of ['en', 'zh-CN']) for (const mixed of [false, true]) {
     await expect(page.locator('.te-where-session')).toHaveCount(mixed ? 2 : 1);
     await expect(page.locator('.te-where-projects h2')).toContainText(locale === 'en' ?
       (mixed ? '1 session' : '0 confirmed sessions') : (mixed ? '1 个会话' : '0 个已确认会话'));
+    if (!mixed) await expect(page.locator('.te-where-projects')).not.toContainText(locale === 'en' ? 'No projects recorded' : '没有项目记录');
     await page.screenshot({ path: info.outputPath('where.png'), animations: 'disabled' });
   });
 }
