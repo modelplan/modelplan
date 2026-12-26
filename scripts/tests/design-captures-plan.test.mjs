@@ -483,6 +483,23 @@ test("the first-run scenario runs the pull request's capture from a trusted harn
   assert.deepEqual([...scenario.outputs].sort(), [...pictures, "manifest.json"].sort());
 });
 
+test("first-run refused sign-in captures only the three steps in both finishes and languages (#3634)", () => {
+  const id = "first-run-refused-signin";
+  const p = plan("Design-captures: " + id, registry, [SETTINGS]);
+  assert.equal(p.error, undefined);
+  const [scenario] = p.scenarios;
+  const file = "desktop/native/tools/ci/design-capture-pilot/DesignCapture3634.swift";
+  assert.deepEqual(scenario.harnessFiles, [file]);
+  const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+  const [type, method] = scenario.filter.split("/");
+  assert.ok(harness.includes(`class ${type}:`) && harness.includes(`func ${method}()`));
+  const pictures = ["after-refusal", "box-ticked", "box-unticked"].flatMap((step) =>
+    ["silver", "black"].flatMap((finish) =>
+      ["en-US", "zh-CN"].map((locale) => `${step}-${finish}-${locale}.png`)));
+  assert.deepEqual(scenario.outputs, pictures);
+  assert.ok(registry.surfaces.some((s) => SETTINGS.startsWith(s.path) && s.scenarios.includes(id)));
+});
+
 test("the review scenarios require every finish, language and widget size (#3660)", () => {
   const states = {
     "3593-te-kiro-format": ["deck-kiro-format-update", "deck-kiro-format-no-updater", "subscriptions-manager-kiro-format",

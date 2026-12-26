@@ -225,6 +225,11 @@ import AppKit
             doneButton.title = page.done.value(language); helpButton.title = page.seeWhatsHere.value(language)
             helpButton.isHidden = !page.showsExploration
             if scopeUnavailable { errorMessage = SettingsWords.text("Reading permissions are busy. Close and try again.", "读取权限正在处理，请关闭后重试。", language) }
+            if errorMessage != nil, let controller = scopeConsentEntry?.controller, !controller.firstRunRefusals.isEmpty {
+                let retrying = controller.firstRunRefusals.contains { controller.isFirstRunToolChosen($0.tool) }
+                errorMessage = FirstRunCopy.refused(controller.firstRunRefusals, savedOthers: controller.firstRunSavedOthers,
+                                                    retrying: retrying).value(language)
+            }
             status.stringValue = errorMessage ?? ""; status.isHidden = errorMessage == nil
             switch scopeConsentEntry?.controller.firstRunDoneBlock {
             case .some(.engineStarting), .some(.engineFailed):
@@ -288,10 +293,7 @@ import AppKit
             // first; if they cannot be sent the page stays open with them.
             if let entry = self.scopeConsentEntry, !(await entry.controller.commitFirstRunChoices()) {
                 guard self.active, self.generation == expectedGeneration else { return }
-                let refusals = entry.controller.firstRunRefusals
-                let message = refusals.isEmpty ? FirstRunCopy.rejected
-                    : FirstRunCopy.refused(refusals, savedOthers: entry.controller.firstRunSavedOthers)
-                self.errorMessage = message.value(self.editor.snapshot?.preferences.language ?? .fallback)
+                self.errorMessage = FirstRunCopy.rejected.value(self.editor.snapshot?.preferences.language ?? .fallback)
                 return
             }
             guard self.active, self.generation == expectedGeneration else { return }

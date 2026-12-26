@@ -79,7 +79,7 @@ public enum FirstRunCopy {
     public static let notSaved = SettingsText("Not saved · tick to try again", "没能保存 · 勾选可重试")
     /// Issue #2984: names each tool the engine did not save and why; the other choices are saved. A tool that is on by
     /// default stays on, so its line says that its setting is unchanged and the text does not promise to finish without it.
-    @MainActor static func refused(_ refusals: [FirstRunRefusal], savedOthers: Bool) -> SettingsText {
+    @MainActor static func refused(_ refusals: [FirstRunRefusal], savedOthers: Bool, retrying: Bool = false) -> SettingsText {
         let lines = refusals.map { refusal -> SettingsText in
             let name = SettingsScopeConsentView.toolName(refusal.tool), why = reason(refusal.reason)
             if refusal.onByDefault {
@@ -88,11 +88,12 @@ public enum FirstRunCopy {
             return .init("\(name.english) wasn\u{2019}t saved: \(why.english).", "\(name.chinese) 没能保存：\(why.chinese)。")
         }
         let next: SettingsText
-        switch (refusals.contains(where: \.onByDefault), refusals.count > 1) {
-        case (true, false): next = .init("Press Done to finish, or tick it to try again.", "点\u{201C}完成\u{201D}可结束设置，或重新勾选再试。")
-        case (true, true): next = .init("Press Done to finish, or tick them to try again.", "点\u{201C}完成\u{201D}可结束设置，或重新勾选再试。")
-        case (false, false): next = .init("Press Done to finish without it, or tick it to try again.", "点\u{201C}完成\u{201D}可先跳过，或重新勾选再试。")
-        case (false, true): next = .init("Press Done to finish without them, or tick them to try again.", "点\u{201C}完成\u{201D}可先跳过它们，或重新勾选再试。")
+        switch (retrying, refusals.contains(where: \.onByDefault), refusals.count > 1) {
+        case (true, _, _): next = .init("Press Done to retry the ticked choices.", "点\u{201C}完成\u{201D}可重试已勾选的选项。")
+        case (false, true, false): next = .init("Press Done to finish, or tick it to try again.", "点\u{201C}完成\u{201D}可结束设置，或重新勾选再试。")
+        case (false, true, true): next = .init("Press Done to finish, or tick them to try again.", "点\u{201C}完成\u{201D}可结束设置，或重新勾选再试。")
+        case (false, false, false): next = .init("Press Done to finish without it, or tick it to try again.", "点\u{201C}完成\u{201D}可先跳过，或重新勾选再试。")
+        case (false, false, true): next = .init("Press Done to finish without them, or tick them to try again.", "点\u{201C}完成\u{201D}可先跳过它们，或重新勾选再试。")
         }
         return .init((lines.map(\.english) + (savedOthers ? ["Your other choices are saved."] : [])
                         + [next.english]).joined(separator: " "),

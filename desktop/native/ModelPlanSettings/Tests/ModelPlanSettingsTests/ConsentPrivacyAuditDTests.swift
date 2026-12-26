@@ -105,6 +105,12 @@ import ModelPlanWire
         XCTAssertFalse(rest?.denyIDs.contains(cursor) ?? false, "not recorded as the user's refusal")
         controller.chooseFirstRunTool("cursor", chosen: true)
         XCTAssertTrue(try XCTUnwrap(controller.firstRunChoiceIntent()).allowIDs.contains(cursor), "a new tick tries again")
+        let retry = FirstRunCopy.refused(controller.firstRunRefusals, savedOthers: true, retrying: true)
+        XCTAssertEqual(page.errorMessage, retry.value(try XCTUnwrap(editor.snapshot).preferences.language))
+        XCTAssertFalse(retry.english.contains("finish without"))
+        XCTAssertFalse(retry.chinese.contains("跳过"))
+        controller.chooseFirstRunTool("cursor", chosen: false)
+        XCTAssertEqual(page.errorMessage, message)
     }
 
     private typealias Path = (scope: String, tool: String, state: WireConsentState)

@@ -9,7 +9,8 @@
         "2417-settings-alerts",
         "3151-te-settings-window",
         "3593-te-kiro-format",
-        "3621-te-remove-subscription"
+        "3621-te-remove-subscription",
+        "first-run-refused-signin"
       ]
     },
     {
@@ -1906,6 +1907,29 @@
         "quota-arrived-silver-zh-CN.png",
         "quota-arrived-black-en-US.png",
         "quota-arrived-black-zh-CN.png"
+      ],
+      "verifier": null
+    },
+    "first-run-refused-signin": {
+      "filter": "DesignCapture3634/testHostedDesignCapture3634FirstRun",
+      "harnessFiles": [
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture3634.swift"
+      ],
+      "swiftFlags": [],
+      "npmBuild": false,
+      "outputs": [
+        "after-refusal-silver-en-US.png",
+        "after-refusal-silver-zh-CN.png",
+        "after-refusal-black-en-US.png",
+        "after-refusal-black-zh-CN.png",
+        "box-ticked-silver-en-US.png",
+        "box-ticked-silver-zh-CN.png",
+        "box-ticked-black-en-US.png",
+        "box-ticked-black-zh-CN.png",
+        "box-unticked-silver-en-US.png",
+        "box-unticked-silver-zh-CN.png",
+        "box-unticked-black-en-US.png",
+        "box-unticked-black-zh-CN.png"
       ],
       "verifier": null
     }
