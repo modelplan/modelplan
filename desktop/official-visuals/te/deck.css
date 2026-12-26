@@ -622,8 +622,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-verdict-answers, .te-entry-pair) { position:absolute; inset:0; white-space:nowrap }
 .te-deck .te-entry-columns span { position:absolute; top:32px; color:var(--te-muted); font:500 11px/12px var(--te-font) }
 .te-deck .te-entry-columns span:nth-child(1) { left:150px }
-.te-deck .te-entry-columns span:nth-child(2) { left:246px }
-.te-deck .te-entry-columns span:nth-child(3) { left:342px }
+.te-deck .te-entry-columns span:nth-child(2) { left:var(--te-cost-left, 246px) }
+.te-deck .te-entry-columns span:nth-child(3) { left:var(--te-speed-left, 342px) }
 .te-deck .te-entry-columns::after { content:''; position:absolute; left:30px; right:6px; top:48px; height:1px; background:#222221 }
 .te-deck .te-entry-row { position:absolute; left:0; right:0; top:51px; height:16px }
 .te-deck .te-entry-row:nth-child(3) { top:73px }
@@ -633,9 +633,16 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-entry-name i, .te-deck .te-entry-figure em { font-style:normal }
 .te-deck .te-entry-name i.star { color:var(--te-accent) }
 .te-deck .te-entry-figure { position:absolute; top:0; width:94px; overflow:hidden; line-height:16px; display:flex; align-items:baseline; gap:5px }
-.te-deck .te-entry-figure:nth-of-type(1) { left:150px }
-.te-deck .te-entry-figure:nth-of-type(2) { left:246px }
-.te-deck .te-entry-figure:nth-of-type(3) { left:342px }
+.te-deck .te-entry-figure:nth-of-type(1) { left:150px; width:var(--te-ability-width, 94px) }
+.te-deck .te-entry-figure:nth-of-type(2) { left:var(--te-cost-left, 246px) }
+.te-deck .te-entry-figure:nth-of-type(3) { left:var(--te-speed-left, 342px); width:var(--te-speed-width, 94px) }
+/* When both figures have reasons, "cheapest" needs room beside the gain. */
+.te-deck .te-verdict-answers:has([data-deciding]:first-of-type + [data-deciding]) {
+  --te-ability-width:102px;
+  --te-cost-left:254px;
+  --te-speed-left:350px;
+  --te-speed-width:92px;
+}
 .te-deck .te-entry-figure strong { color:var(--te-muted); font:600 14px/16px var(--te-font) }
 .te-deck .te-entry-figure[data-deciding] strong { color:var(--te-ink) }
 .te-deck .te-entry-figure em { color:var(--te-muted); font:500 11px/12px var(--te-font) }

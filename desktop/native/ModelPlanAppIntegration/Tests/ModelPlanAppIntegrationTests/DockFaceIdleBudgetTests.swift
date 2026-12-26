@@ -213,7 +213,7 @@ import ModelPlanWire
             XCTAssertFalse(used.contains("!"), "\(side): \(used)")
             let card = try XCTUnwrap(dock.cardContent(for: id))
             XCTAssertEqual(card.rows.first?.value, "Weekly used up, back in 2d 9h")
-            XCTAssertEqual(card.rows.first { $0.id == "te.basis" }?.value, "this one is certain")
+            XCTAssertNil(card.rows.first { $0.id == "te.basis" })
             XCTAssertEqual(card.rows.first { $0.id == "quota:" + WP15Rows.weekly }?.value, "used")
             dock.setTETapePreview(nil)
             try checkForecast(percent: "42%", minutes: 40, timeLeft: 35)

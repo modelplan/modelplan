@@ -308,5 +308,9 @@ test('a page that lists a local count draws no share', async () => {
   rows.push({ ...rows[0], id: other, account: { ...rows[0].account, subscriptionRef: other } });
   assert.doesNotMatch(usage('en', undefined).top, /te-usage-caption">Share /);
   data.history.localCounts = [];
+  // Removing the local count leaves the first subscription without a reading.
+  assert.doesNotMatch(usage('en', undefined).top, /te-usage-caption">Share /);
+  const zero = { ...measured, tokens: 0 };
+  data.history.subscriptions.push({ subscriptionRef: rows[0].id, sources: [], usage: { today: zero, recent7d: zero, recent30d: zero } });
   assert.match(usage('en', undefined).top, /te-usage-caption">Share /);
 });

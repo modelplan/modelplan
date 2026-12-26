@@ -19,7 +19,7 @@ const zcodeRowID = providerCatalogue.providers.find(provider =>
 export function tapePlateTime(locale: 'en' | 'zh-CN', at: number, now: number, clock: string) {
   const date = new Date(at), days = dayOffset(now, at);
   if (days === 0) return clock;
-  return (days <= 6 ? date.toLocaleDateString(locale, { weekday: teTapeWeekdayWidth[locale] }) : teEventMonthDay[locale](date)) + ' ' + clock;
+  return (days <= 6 ? date.toLocaleDateString(locale, { weekday: 'short' }) : teEventMonthDay[locale](date)) + ' ' + clock;
 }
 
 /** D759: round forecasts down. */

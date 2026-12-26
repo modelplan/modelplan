@@ -256,8 +256,10 @@ extension TEGlanceContent {
 
     func handOffToDeck() {
         vanish()
-        giveKeyboardBack = nil    // the Deck takes the keyboard
+        surfaceFollows()    // the Deck takes the keyboard
     }
+
+    func surfaceFollows() { giveKeyboardBack = nil }
 
     /// Off the screen without a movement; whatever still ran (an open, a close, a pull, the wait for the page) is void.
     private func vanish() {
@@ -275,7 +277,8 @@ extension TEGlanceContent {
 
     /// The panel never activates ModelPlan, so macOS hands the keys back by itself when it goes. Only when ModelPlan came to
     /// the front meanwhile and has no window for the keys does the app that had them need this step. An app the user pressed
-    /// to close the Glance is in front already and stays there.
+    /// to close the Glance is in front already and stays there. While another ModelPlan surface is still on its way there is
+    /// no such window either; `surfaceFollows` has dropped the step then (#3188).
     private func returnKeyboard() {
         let back = giveKeyboardBack
         giveKeyboardBack = nil

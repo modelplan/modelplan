@@ -15,6 +15,10 @@ on:
       sha:
         type: string
         required: true
+      base:
+        description: Comparison kind and full SHA from the Linux plan
+        type: string
+        required: true
       plan:
         description: run.sh's TSV rows (scripts/mac-compile/pr.mjs)
         type: string
@@ -66,6 +70,13 @@ jobs:
           [ "$state" = open ] || { echo "::error::nothing built: PR #$PR is $state"; exit 1; }
           [ "$draft" = false ] || [ "$pictures" = true ] || [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] ||
             { echo "::error::nothing built: PR #$PR is back in draft"; exit 1; }
+      # A rerun keeps its run ID. Record the comparison on the build attempt itself.
+      - name: Mac comparison base ${{ inputs.base }}
+        # Older planners emit no base. Their builds carry no comparison proof.
+        if: inputs.base != ''
+        env:
+          BASE: ${{ inputs.base }}
+        run: '[[ "$BASE" =~ ^(main|parent):[0-9a-f]{40}$ ]]'
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: ${{ inputs.sha }}

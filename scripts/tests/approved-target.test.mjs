@@ -224,6 +224,23 @@ test("#3406: a row may lose names of the closing tag of its note together with p
   ]) f.passes(label, { [TABLE]: after, ...code() });
 });
 
+test("#3141: a row may name another engine scene together with product code, and nothing else with it", (t) => {
+  const f = fixture(t, { files: { [TABLE]: table(edit(ROWS, "used", { scene: "normal" })) } });
+  const named = edit(edit(ROWS, "used", { scene: "used_up" }), "old", { scene: "old_week" });
+  f.passes("a new and another scene", { [TABLE]: table(named), ...code() });
+  f.passes("a list of scenes", { [TABLE]: table(edit(named, "old", { scene: ["old_week", "old"] })), ...code() });
+  f.passes("a scene and a mark that goes", { [TABLE]: table(without(edit(named, "calm", { scene: "calm" }), "calm")), ...code() });
+  for (const [why, rows] of [
+    ["a scene and a changed word", edit(named, "old", { en: "Old" })],
+    ["a scene and a new mark", edit(named, "old", { code_differs: "Code differs." })],
+    ["a lost scene", ROWS],
+    ["words in the place of a scene", edit(ROWS, "old", { scene: "Shows the old week" })],
+    ["no name", edit(ROWS, "old", { scene: null })],
+    ["an empty list", edit(ROWS, "old", { scene: [] })],
+    ["another new field", edit(named, "old", { action: "none" })],
+  ]) f.fails(why, { [TABLE]: table(rows), ...code() });
+});
+
 test("#3406: any other change of a tagged note fails", (t) => {
   const f = fixture(t, { files: { [TABLE]: table(TAGGED) } });
   const text = "Code writes another sentence.";

@@ -185,7 +185,7 @@ public enum TourText {
                 body: SettingsText("Drag it to another effort to try it; the big screen compares cost and ability, and tool settings stay unchanged. ★ is the recommended effort.",
                                    "拖到别的档位试算，大屏比较成本和能力，不改工具设置。★ 是推荐档位。"),
                 footnote: SettingsText("Hold ⌥ for help any time · Right-click the menu bar icon › Help… to replay the tour",
-                                       "按住 ⌥ 随时看说明 · 菜单栏图标右键 › 说明… 可重看导览"),
+                                       "按住 ⌥ 随时看说明 · 菜单栏图标右键 › 帮助… 可重看导览"),
                 primary: done, secondary: nil, circles: [.init(anchor: .firstEffortSliderCap, dashed: false)])
         }
     }

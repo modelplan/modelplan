@@ -115,6 +115,7 @@ func ApplyGrant(file string, grant Grant, hooks GrantHooks) (GrantReceipt, error
 	requestHash := hex.EncodeToString(hash[:])
 	key := ReceiptKey(grant.ExpectStoreEpoch, grant.RequestID)
 	cleanup := append(append([]string{}, grant.Deny...), grant.Forget...)
+	var runtimeInFlight bool
 	err := Transaction(file, func(s *State) error {
 		// Check the epoch before tuple-keyed receipt lookup, even at the same numeric generation.
 		if grant.ExpectStoreEpoch != s.StoreEpoch {
@@ -302,6 +303,16 @@ func ApplyGrant(file string, grant Grant, hooks GrantHooks) (GrantReceipt, error
 		}
 		s.Requests[key] = Receipt{RequestHash: requestHash, Result: encoded, PendingForget: cleanup, ForgetScopes: forgetScopes}
 		pruneReceipts(s, key)
+		// Sample the reader lock before publishing the denial. A runtime can
+		// stop and release it as soon as the new fence is visible, while the
+		// cleanup hook is still waiting. Leave that denial for RetryCleanup.
+		if slices.ContainsFunc(grant.Deny, runtimeScope) {
+			unlock, err := lockFileSharedOS(file + ".readers.lock")
+			if err == nil {
+				unlock()
+			}
+			runtimeInFlight = errors.Is(err, ErrBusy)
+		}
 		return nil
 	}, func(s *State) error {
 		if len(cleanup) == 0 {
@@ -313,7 +324,8 @@ func ApplyGrant(file string, grant Grant, hooks GrantHooks) (GrantReceipt, error
 			for _, f := range grant.Forget {
 				forget = forget || f == id
 			}
-			if hooks.Cleanup == nil || hooks.Cleanup(id, forget) != nil {
+			deferred := runtimeInFlight && !forget && runtimeScope(id)
+			if deferred || hooks.Cleanup == nil || hooks.Cleanup(id, forget) != nil {
 				pending = append(pending, id)
 			}
 		}
@@ -405,6 +417,11 @@ func (a Admission) ScopeFacts(detected map[string]bool) []ScopeFact {
 		out = append(out, fact)
 	}
 	return out
+}
+
+func runtimeScope(id string) bool {
+	d, ok := Definition(id)
+	return ok && d.Class == Runtime
 }
 
 func scopeTool(id string) string {

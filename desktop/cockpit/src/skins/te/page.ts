@@ -3,6 +3,7 @@ import type { Appearance } from '../../bridge.js';
 import type { DeckModel } from '../../deck-model.js';
 import type { CockpitRange } from '../../range.js';
 import { tePageNames } from '../../strings/te/common.js';
+import { teGlanceWords } from '../../strings/te/quota.js';
 import { providerMarkFile } from '../../provider-marks.js';
 import { brand } from './brand.js';
 import type { TEForm } from './index.js';
@@ -107,7 +108,8 @@ export function observe(c: TE, row: QuotaRow, now: number, narrow = false): stri
   if (!Number.isFinite(row.observed)) return row.failed ? c.text('cannotRead') : '';
   if (row.failed || keptAfterFailure(row)) {
     if (!narrow) return c.text('failed') + readAt(c, row.observed, now);
-    return c.text('failedShort') + (daysBefore(row.observed, now) === 1 ? c.text('yesterdayShort') : readAt(c, row.observed, now));
+    const lead = c.glance ? teGlanceWords[c.appearance.locale].failedRead : c.text('failedShort');
+    return lead + (daysBefore(row.observed, now) === 1 ? c.text('yesterdayShort') : readAt(c, row.observed, now));
   }
   if (!row.stale) return '';
   const minutes = (now - row.observed) / 60_000;

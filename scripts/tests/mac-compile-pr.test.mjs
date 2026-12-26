@@ -160,10 +160,14 @@ test("#3032: a fixture or manifest change compiles the package that holds it", (
 test("#3032: an earlier run at the same head counts only when its build, and the captures it owes, passed", async () => {
   const sha = "a".repeat(40), repo = "modelplan/modelplan";
   const run = (over = {}) => ({ id: 5, path: ".github/workflows/mac-compile-pr.yml", head_sha: sha, head_repository: { full_name: repo }, display_title: `mac pr #7 @ ${sha}`, ...over });
-  const build = (over = {}) => ({ name: "mac / build", conclusion: "success", steps: [], ...over });
+  const base = `main:${"b".repeat(40)}`;
+  const build = ({ steps = [], ...over } = {}) => ({ name: "mac / build", conclusion: "success",
+    steps: [{ name: `Mac comparison base ${base}`, conclusion: "success" }, ...steps], ...over });
   const gh = (runs, jobs) => ({ get: async () => ({ workflow_runs: runs }), all: async () => jobs });
-  const done = (runs, jobs, captures = false) => doneBy(gh(runs, jobs), repo, 7, sha, "9", captures);
+  const done = (runs, jobs, captures = false) => doneBy(gh(runs, jobs), repo, 7, sha, "9", captures, base);
   assert.equal(await done([run()], [build()]), 5);
+  assert.equal(await done([run()], [{ ...build(), steps: [] }]), null, "an unbound build");
+  assert.equal(await done([run()], [build({ steps: [{ name: `Mac comparison base main:${sha}`, conclusion: "success" }] })]), null, "ambiguous base");
   assert.equal(await done([run({ id: 9 })], [build()]), null, "not itself");
   assert.equal(await done([run({ head_repository: { full_name: "fork/x" } })], [build()]), null);
   await assert.rejects(done([run()], [build({ conclusion: "failure" })]), /nothing is built again/);
@@ -172,6 +176,20 @@ test("#3032: an earlier run at the same head counts only when its build, and the
   assert.equal(await done([run()], [build({ steps: [{ name: CAPTURE_STEP, conclusion: "success" }] })], true), null, "a capture step is green even when it failed");
   assert.equal(await done([run()], [build({ steps: [{ name: CAPTURES_DONE_STEP, conclusion: "success" }] })], true), 5);
   assert.ok(MAC_BUILD_JOB.test("mac / build") && !MAC_BUILD_JOB.test("mac / verdict"));
+});
+
+test("#3393: the caller carries the planner's base to the build attempt's successful step", { skip: !HAVE_YAML }, () => {
+  const caller = parseWorkflowYaml(read(".github/workflows/mac-compile-pr.yml")).doc.jobs;
+  const job = parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc;
+  assert.equal(caller.plan.outputs.base, "${{ steps.plan.outputs.base }}");
+  assert.equal(caller.mac.with.base, "${{ needs.plan.outputs.base }}");
+  assert.equal(job.on.workflow_call.inputs.base.required, true);
+  const step = job.jobs.build.steps.find((s) => s.name === "Mac comparison base ${{ inputs.base }}");
+  assert.equal(step.env.BASE, "${{ inputs.base }}");
+  const validate = (BASE) => spawnSync("bash", ["-c", step.run], { env: { BASE } }).status;
+  assert.equal(validate(`main:${"a".repeat(40)}`), 0);
+  assert.equal(validate(`parent:${"a".repeat(40)}`), 0);
+  assert.equal(validate(`parent:${"a".repeat(8)}`), 1);
 });
 
 test("#3032 review 3: captures are a report with their own result and time; compile and tests keep their 90 minutes", { skip: !HAVE_YAML }, () => {

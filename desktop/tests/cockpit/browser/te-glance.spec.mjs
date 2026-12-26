@@ -322,7 +322,7 @@ test('D695: Chinese Glance fits 展开 and 5时 without cutting (silver and blac
     await expect(page.locator('.te-glance-labels small')).toHaveText(['5时', '周']);
     const line = page.locator('[data-role=glance-conclusion]');
     expect(await line.evaluate(node => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().height <= 25)).toBe(true);
-    await expect(line).toHaveAccessibleName(/^Gemini CLI .+ 回到额度内（现在按量）$/);
+    await expect(line).toHaveAccessibleName(/^Gemini CLI .+ 恢复额度（现在按量付费）$/);
     await expect(page.locator('.te-glance-row').nth(3).locator('.te-value > small')).toHaveText('按量 · 1时后');
     await page.screenshot({ path: testInfo.outputPath(`te-glance-${theme === 'day' ? 'silver' : 'black'}-zh-to-deck-1x.png`), scale: 'css' });
   }
@@ -390,12 +390,12 @@ test('#2067: an ordinary reset stays on the Glance strip and is no news in the c
   expect(await receive('display', { data })).toBe(true);
   await expect(markers).toHaveCount(1);
   await expect(markers.first()).toBeVisible();
-  await expect(conclusion).toHaveAccessibleName('No early run-out known');
+  await expect(conclusion).toHaveAccessibleName('Nothing looks set to run out early');
 
   account.windows.push(week);
   expect(await receive('display', { data })).toBe(true);
   await expect(markers).toHaveCount(2);
-  await expect(conclusion).toHaveAccessibleName('No early run-out known');
+  await expect(conclusion).toHaveAccessibleName('Nothing looks set to run out early');
 });
 
 test('D757: the Glance conclusion waits for all currently exhausted windows', async ({ page }) => {
@@ -472,10 +472,10 @@ test('P2-28: Glance announces a run-out only before a known reset', async ({ pag
   week.resetsAt = null;
   expect(await receive('display', { data })).toBe(true);
   // The row's other window still names a reset, so the sentence does not say that nothing changes.
-  await expect(conclusion).toHaveText('No early run-out known');
+  await expect(conclusion).toHaveText('Nothing looks set to run out early');
   week.resetsAt = '2026-11-04T12:15:00Z';
   expect(await receive('display', { data })).toBe(true);
-  await expect(conclusion).toHaveText('No early run-out known');
+  await expect(conclusion).toHaveText('Nothing looks set to run out early');
 });
 
 test('D895 x51: Glance names the local day of a forecast and reset', async ({ browser }, testInfo) => {
@@ -493,7 +493,7 @@ test('D895 x51: Glance names the local day of a forecast and reset', async ({ br
       runsOutAt: '2026-11-05T04:07:00Z', pace: 'tight', basis: 'recent-rate', observedAt: account.observedAt }];
     expect(await receive('display', { data })).toBe(true);
     const conclusion = page.locator('[data-role=glance-conclusion]');
-    await expect(conclusion.locator('[data-estimate=true]')).toContainText('每周额度约 四 04:00 用完');
+    await expect(conclusion.locator('[data-estimate=true]')).toContainText('每周额度约 周四 04:00 用完');
     // An ordinary reset, with quota left: the strip still marks it on its local day, and it is not the conclusion (D926).
     data.details.forecasts = [];
     expect(week.remainingPercent).toBeGreaterThan(0);
@@ -502,11 +502,11 @@ test('D895 x51: Glance names the local day of a forecast and reset', async ({ br
     await expect(reset).toHaveCount(1);
     await expect(reset).toBeVisible();
     await expect(reset).toHaveAttribute('data-tip', /周五 04:08$/);
-    await expect(conclusion).toHaveText('没有已知的提前用完');
+    await expect(conclusion).toHaveText('还看不出会提前用完');
     // Used up, the same reset is what comes back.
     week.remainingPercent = 0;
     expect(await receive('display', { data })).toBe(true);
-    await expect(conclusion).toHaveText('现在都用不了 · 最早 Codex 五 04:08 恢复');
+    await expect(conclusion).toHaveText('现在都用不了 · 最早 Codex 周五 04:08 恢复');
   } finally {
     await page.close();
   }
@@ -718,7 +718,7 @@ test('D831: the Glance keeps an acknowledged update as a read row with the lamp 
   expect(await receive('appearance', { ...appearance, teUpdateReminder: offer, teUpdateRead: true })).toBe(true);
   const key = page.locator('[data-role=te-alert]');
   await key.press('Enter');
-  await expect(page.locator('[data-role=te-reminder-list] li', { hasText: 'App update available' })).toHaveAttribute('data-unread', 'false');
+  await expect(page.locator('[data-role=te-reminder-list] li', { hasText: 'A ModelPlan update is available' })).toHaveAttribute('data-unread', 'false');
   await expect(key).toHaveAttribute('data-unread', '1'); // the fixture's one unread quota record, not the update
 });
 
@@ -780,7 +780,7 @@ for (const locale of ['en', 'zh-CN']) {
     expect((await boxes(page, '.te-glance-row .te-bar')).map(({ x, right }) => [x, right])).toEqual([[246, 326], [150, 230], [246, 326], [246, 326]]);
     await expect(page.locator('[data-role=glance-usage], [data-role=page-index]')).toHaveCount(0);
     await expect(page.locator('.te-glance-row').nth(1)).not.toContainText('MCP');
-    await expect(line(page)).toContainText(zh ? '每周额度约 五 02:00 用完' : 'weekly runs out ~Fri 02:00');
+    await expect(line(page)).toContainText(zh ? '每周额度约 周五 02:00 用完' : 'weekly runs out ~Fri 02:00');
     expect(await line(page).evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
     expect((await boxes(page, '[data-role=tape-lane] .te-tape-track')).map(({ x, right }) => [x, right])).toEqual([[104, 330], [104, 330], [104, 330]]);
     await expect(page.locator('[data-role=tape-day]').first()).toHaveText(zh ? '7天' : '7d');
@@ -796,13 +796,13 @@ for (const locale of ['en', 'zh-CN']) {
     expect((await boxes(page, '[data-role=glance-back]')).map(({ right }) => right)).toEqual([326, 230, 326, 326, 326]);
     await expect(page.locator('.te-glance-row strong small')).toHaveText(['Max', 'Pro']);
     await expect(page.locator('[data-role=tape-lane]')).toHaveCount(3);
-    await expect(page.locator('[data-role=glance-lanes-rest]')).toHaveText(zh ? '其余 2 个都够用到恢复' : 'The other 2 last to their reset');
+    await expect(page.locator('[data-role=glance-lanes-rest]')).toHaveText(zh ? '其余 2 个都够用到下次重置' : 'The other 2 last to their reset');
     // Eight fit without a second page; nothing is said to last without the engine's judgement.
     expect(await receive('display', { data: scene([codex, max, pro, zcode, antigravity, kimi, gemini, ['grok', 'Grok', 'Pro', ['m', 40, 400]]], { judged: false }) })).toBe(true);
     await settle(page);
     expect((await boxes(page, '.te-glance-row')).map(({ y }) => y)).toEqual([40, 64, 88, 112, 136, 160, 184, 208]);
     expect(await back(page)).toHaveLength(8);
-    await expect(page.locator('[data-role=glance-lanes-rest]')).toHaveText(zh ? '其余 5 个没有已知的提前用完' : 'No early run-out known for the other 5');
+    await expect(page.locator('[data-role=glance-lanes-rest]')).toHaveText(zh ? '其余 5 个看不出会提前用完' : 'No early run-out known for the other 5');
     await expect(page.locator('[data-role=page-index], [data-role=glance-rest]')).toHaveCount(0);
     await page.keyboard.press('Alt+ArrowDown');
     await expect(page.locator('.te-glance-row')).toHaveCount(8);
@@ -845,12 +845,12 @@ for (const locale of ['en', 'zh-CN']) {
     await expect(page.locator('[data-role=glance-row-open]')).toHaveAccessibleName(/^Kimi /);
     await expect(tape).toHaveAttribute('data-range', '30d');
     await expect(page.locator('[data-role=tape-day]')).toHaveText(zh ? ['30天', '11/9', '11/16', '11/23', '11/30'] : ['30d', 'Nov 9', 'Nov 16', 'Nov 23', 'Nov 30']);
-    await expect(line(page).locator('span')).toHaveText(zh ? '够用到恢复' : 'Lasts to the reset');
+    await expect(line(page).locator('span')).toHaveText(zh ? '够用到下次重置' : 'Lasts to the reset');
     expect(await receive('display', { data: scene([only, ['gemini', 'Gemini', 'Pro', ['m', 41, 500]]]) })).toBe(true);
     await settle(page);
     await expect(page.locator('.te-glance-labels small')).toHaveText([zh ? '月' : 'Month']);
     await expect(page.locator('.te-glance-row .te-value > small').first()).toHaveText(zh ? '11天20时后' : 'In 11d 20h');
-    await expect(line(page).locator('span')).toHaveText(zh ? '都够用到恢复' : 'All last to their reset');
+    await expect(line(page).locator('span')).toHaveText(zh ? '都够用到下次重置' : 'All last to their reset');
     // One week among them, and the strip is seven days again.
     expect(await receive('display', { data: scene([only, codex]) })).toBe(true);
     await expect(tape).toHaveAttribute('data-range', '7d');
@@ -875,7 +875,7 @@ for (const locale of ['en', 'zh-CN']) {
     const { receive } = await open(page, 'day', locale);
     await page.evaluate(() => document.fonts.ready);
     const read = await clock(page, '2026-11-04T11:55:00Z'), earlier = await clock(page, '2026-11-04T11:40:00Z');
-    const failed = zh ? '读不到 · ' : "Can't read · ", none = zh ? '没有当前读数 · ' : 'No current reading · ';
+    const failed = zh ? '读不到 · 上次成功 ' : "Can't read · last read ", none = zh ? '没有当前读数 · ' : 'No current reading · ';
     const kept = ['codex', 'Codex', 'Pro 200', ['h', 80, 3], ['w', 38, 111]];
     const build = members => {
       const data = scene(members);
@@ -956,7 +956,7 @@ for (const locale of ['en', 'zh-CN']) {
     const spare = () => state.evaluate(node => node.closest('.te-glance-row').getBoundingClientRect().bottom -
       Math.max(...[node, ...node.querySelectorAll('small')].map(part => part.getBoundingClientRect().bottom)));
     const four = build([codex, max, antigravity, gemini]), five = build([codex, max, antigravity, gemini, kimi]);
-    for (const [count, data, words] of [[4, four, zh ? '还没读 · 进去看要读什么' : 'not read yet · see what first'], [5, five, zh ? '等你同意' : 'waiting for consent']]) {
+    for (const [count, data, words] of [[4, four, zh ? '还没读 · 打开看要读什么' : 'not read yet · see what first'], [5, five, zh ? '等你同意' : 'waiting for consent']]) {
       expect(await receive('display', { data })).toBe(true);
       for (const theme of ['day', 'night']) {
         expect(await receive('appearance', { ...appearance, theme, locale })).toBe(true);
@@ -1065,7 +1065,7 @@ for (const locale of ['en', 'zh-CN']) {
     await finishes(page, receive, locale, async finish => {
       await page.screenshot({ path: testInfo.outputPath(`glance-one-subscriptions-${finish}-${name}.png`) });
       await expect(page.locator('.te-glance-row')).toContainText(['', '', 'MCP']);
-      await expect(line).toHaveText(zh ? '5时和周都够用到恢复' : '5h and week last to their reset');
+      await expect(line).toHaveText(zh ? '5时和周都够用到下次重置' : '5h and week last to their reset');
       expect(await page.locator('[data-role=glance-conclusion]').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
       await expect(lanes).toHaveCount(2);
       await expect(page.locator('[data-role=quota-tape]')).not.toContainText('MCP');
@@ -1074,7 +1074,7 @@ for (const locale of ['en', 'zh-CN']) {
     const calm = scene([['zai', 'ZCode', 'GLM Pro', ['h', 68, 3.1], ['w', 61, 96], ['mcp', 80, 300]]]);
     expect(await receive('display', { data: calm })).toBe(true);
     await settle(page);
-    await expect(line).toHaveText(zh ? '够用到恢复' : 'Lasts to the reset');
+    await expect(line).toHaveText(zh ? '够用到下次重置' : 'Lasts to the reset');
     await expect(lanes).toHaveCount(3);
   });
 }
@@ -1188,8 +1188,8 @@ for (const locale of ['en', 'zh-CN']) {
     for (const id of ['zai', 'antigravity', 'claude']) for (const own of data.projection.rows.find(row => row.id === id).accounts) failRead(own);
     expect(await receive('display', { data })).toBe(true);
     await settle(page);
-    await expect(conclusion).toHaveText(zh ? '没有已知的提前用完' : 'No early run-out known');
-    await expect(rest).toHaveText(zh ? '其余 4 个没有已知的提前用完' : 'No early run-out known for the other 4');
+    await expect(conclusion).toHaveText(zh ? '还看不出会提前用完' : 'Nothing looks set to run out early');
+    await expect(rest).toHaveText(zh ? '其余 4 个看不出会提前用完' : 'No early run-out known for the other 4');
     expect(await fits()).toBe(true);
     expect(await uncut(rest)).toBe(true);
     await expect(page.locator('[data-role=te-screen]')).not.toContainText(spanWords);
@@ -1243,9 +1243,9 @@ for (const locale of ['en', 'zh-CN']) {
       // The plan's own window takes the cell from a tighter daily one, which is named as left out (#2932).
       const pro = cell(page, /Pro(?! 200)/, 'short').and(page.locator('[data-reading$=":h"]'));
       await expect(pro).toContainText('90%');
-      await expect(pro).toHaveAttribute('title', zh ? '每日更紧，这里没显示' : 'Daily is tighter, not shown here');
+      await expect(pro).toHaveAttribute('title', zh ? '每日剩得更少，这里没显示' : 'Daily has less left, not shown here');
       // The model's tighter week is left out, and the cell says so to the pointer and to a screen reader.
-      const week = cell(page, 'Max', 'long'), hidden = zh ? '专项型号更紧，这里没显示' : 'Extra model is tighter, not shown here';
+      const week = cell(page, 'Max', 'long'), hidden = zh ? '专项型号剩得更少，这里没显示' : 'Extra model has less left, not shown here';
       await expect(week).toHaveAttribute('data-reading', /:w$/);
       await expect(week).toContainText('71%');
       await expect(week).toHaveAttribute('title', hidden);
@@ -1380,7 +1380,7 @@ test.describe('#2067 Glance conclusion and row states', () => {
     test(`#2067: the line says the weekly quota runs out, not only its title (${locale})`, async ({ page }) => {
       const { receive } = await open(page, 'day', locale);
       for (const [runsOutAt, words] of [['2026-11-04T14:00:00Z', zh ? '每周额度约 14:00 用完' : 'weekly runs out ~14:00'],
-        ['2026-11-05T14:00:00Z', zh ? '每周额度约 四 14:00 用完' : 'weekly runs out ~Thu 14:00']]) {
+        ['2026-11-05T14:00:00Z', zh ? '每周额度约 周四 14:00 用完' : 'weekly runs out ~Thu 14:00']]) {
         const data = pair();
         const [row] = data.projection.rows, [account] = row.accounts, [session, week] = account.windows;
         session.resetsAt = week.resetsAt = '2026-11-06T15:00:00Z';
@@ -1400,8 +1400,8 @@ test.describe('#2067 Glance conclusion and row states', () => {
       expect(await receive('display', { data })).toBe(true);
       await settle(page);
       const line = conclusionOf(page);
-      await expect(line.locator('span[data-estimate]')).toHaveText(zh ? '13:00 回到额度内' : 'back within quota 13:00');
-      const full = zh ? '13:00 回到额度内（现在按量）' : 'back within quota 13:00 (pay-as-you-go now)';
+      await expect(line.locator('span[data-estimate]')).toHaveText(zh ? '13:00 恢复额度' : 'back within quota 13:00');
+      const full = zh ? '13:00 恢复额度（现在按量付费）' : 'back within quota 13:00 (pay-as-you-go now)';
       await expect(line.locator('span[data-estimate]')).toHaveAttribute('title', full);
       await expect(line).toHaveAccessibleName(`Synthetic subscription with a long name ${full}`);
     });
@@ -1414,14 +1414,14 @@ test.describe('#2067 Glance conclusion and row states', () => {
       data.details.subscriptions = [{ subscriptionRef: account.subscriptionRef, credits: null, resetCounts: [], today: [], resetCards: { state: 'complete', count: 1,
         truncated: false, sources: [], items: [{ id: '1'.padStart(64, '0'), expiresAt: '2026-11-07T12:00:00Z' }] } }];
       expect(await receive('display', { data })).toBe(true);
-      await expect(page.locator('.te-glance-row .te-glance-plan').first()).toHaveText(zh ? 'Pro 200 · 储备 1' : 'Pro 200 · res. 1');
+      await expect(page.locator('.te-glance-row .te-glance-plan').first()).toHaveText(zh ? 'Pro 200 · 可重置 1' : 'Pro 200 · res. 1');
     });
 
     for (const theme of ['day', 'night']) {
       test(`#2067: an announced or confirmed reset keeps its name and its status (${locale}, ${theme})`, async ({ page }, testInfo) => {
         const { receive } = await open(page, theme, locale);
         const line = conclusionOf(page), text = line.locator('span[data-estimate]');
-        const days = [['today', '2026-11-04T16:00:00Z', '16:00'], ['later', '2026-11-06T16:00:00Z', zh ? '五 16:00' : 'Fri 16:00']];
+        const days = [['today', '2026-11-04T16:00:00Z', '16:00'], ['later', '2026-11-06T16:00:00Z', zh ? '周五 16:00' : 'Fri 16:00']];
         const show = async (status, name, at, id) => {
           const data = pair();
           const [row] = data.projection.rows;
@@ -1437,7 +1437,7 @@ test.describe('#2067 Glance conclusion and row states', () => {
           const bracket = status === 'announced' ? (zh ? '（待确认）' : ' (unconfirmed)') : (zh ? '（已确认）' : ' (confirmed)');
           // #2919: a cut announced line drops its bracket ("announced" says it); a cut confirmed line keeps it and drops "extra".
           const announced = status === 'announced';
-          const sentence = announced ? (zh ? `官宣 ${time} 重置` : `announced reset ${time}`) : (zh ? `${time} 额外重置` : `extra reset ${time}`);
+          const sentence = announced ? (zh ? `官方公告 ${time} 重置` : `announced reset ${time}`) : (zh ? `${time} 额外重置` : `extra reset ${time}`);
           return { full: sentence + bracket, bracket, short: announced ? sentence : (zh ? `${time} 重置` : `reset ${time}`) + bracket };
         };
         const fit = () => line.evaluate(node => {
@@ -1484,9 +1484,9 @@ test.describe('#2067 Glance conclusion and row states', () => {
       const { receive } = await open(page, 'day', locale);
       // [reading taken, failed row, old row]
       for (const [observedAt, failed, old] of [
-        ['2026-11-04T11:35:00Z', zh ? '读不到 · 11:35' : 'failed 11:35', zh ? /^25\s?分.*前$/ : /^25\s?m.* ago$/],
-        ['2026-11-04T02:00:00Z', zh ? '读不到 · 02:00' : 'failed 02:00', zh ? '上次 02:00' : 'Last 02:00'],
-        ['2026-11-03T10:00:00Z', zh ? '读不到 · 昨天' : 'failed yday', zh ? '上次 昨天' : 'Last yesterday'],
+        ['2026-11-04T11:35:00Z', zh ? '读不到 · 上次 11:35' : "Can't read · last 11:35", zh ? /^25\s?分.*前$/ : /^25\s?m.* ago$/],
+        ['2026-11-04T02:00:00Z', zh ? '读不到 · 上次 02:00' : "Can't read · last 02:00", zh ? '上次 02:00' : 'Last 02:00'],
+        ['2026-11-03T10:00:00Z', zh ? '读不到 · 上次 昨天' : "Can't read · last yday", zh ? '上次 昨天' : 'Last yesterday'],
       ]) {
         const data = pair();
         const [broken, quiet] = data.projection.rows;
@@ -1558,7 +1558,7 @@ for (const locale of ['en', 'zh-CN']) {
   test(`#2932: from five rows a tighter daily window that the 5-hour one stands before is named (${locale})`, async ({ page }) => {
     const { receive } = await open(page, 'day', locale);
     await page.evaluate(() => document.fonts.ready);
-    const left = window => zh ? `${window}更紧，这里没显示` : `${window} is tighter, not shown here`;
+    const left = window => zh ? `${window}剩得更少，这里没显示` : `${window} has less left, not shown here`;
     const daily = left(zh ? '每日' : 'Daily'), model = left(zh ? '专项型号' : 'Extra model');
     const row = member => page.locator('[data-role=glance-row-open]').filter({ hasText: member });
     const short = member => row(member).locator('.te-glance-dense[data-column=short]');
@@ -1641,7 +1641,7 @@ for (const locale of ['en', 'zh-CN']) {
     // With an old value: the grey band without words; the quota row above names the failed read.
     await expect(lane('Claude').locator('.te-tape-retained').first()).toBeVisible();
     await expect(lane('Claude')).not.toContainText(cannot);
-    await expect(page.locator('.te-glance-row').filter({ hasText: 'Claude' }).locator('.te-glance-plan')).toHaveText(zh ? /^读不到 · \d\d:\d\d$/ : /^failed \d\d:\d\d$/);
+    await expect(page.locator('.te-glance-row').filter({ hasText: 'Claude' }).locator('.te-glance-plan')).toHaveText(zh ? /^读不到 · 上次 \d\d:\d\d$/ : /^Can't read · last \d\d:\d\d$/);
     // Without one: the lane says it.
     await expect(lane('Antigravity').locator('.te-tape-unread')).toHaveText(cannot);
     await expect(lane('Antigravity').locator('.te-tape-retained')).toHaveCount(0);

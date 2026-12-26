@@ -478,7 +478,7 @@ class UnreadPatch extends Error {
   constructor(file, cause) { super(`cannot read the patch of ${file}`, { cause }); }
 }
 
-async function filesAtPrHead(pr) {
+async function comparisonAtPrHead(pr) {
   const head = pr.head.sha;
   // #2966: GitHub keeps base.sha from an earlier moment. Against it, a head that merged main lists main's files and hides one
   // put back to its state there. A stack layer keeps its base.sha: the admission proves it is the parent's live head.
@@ -501,7 +501,7 @@ async function filesAtPrHead(pr) {
         || ((omitted || designMode === "enforce") && conf.pinonly.some(({ re }) => re.test(f.filename)));
     });
     for (const f of missing) f.patch = patch(f.filename, prPaths([f]));
-    return files;
+    return { base, files };
   }
   // GitHub caps compare's file list at 300. Read the complete comparison from the same commits.
   const fields = G.git(cwd, ["diff", "--name-status", "-z", "--find-renames", range]).split("\0");
@@ -513,7 +513,7 @@ async function filesAtPrHead(pr) {
     const read = isTestFile(filename) || touchesWorkflows(paths) || paths.some((p) => CI_FILE.test(p)) || conf.pinonly.some(({ re }) => re.test(filename));
     complete.push({ filename, previous_filename: paths.at(-2), patch: read ? patch(filename, paths) : undefined });
   }
-  return complete;
+  return { base, files: complete };
 }
 
 async function readReviewEvidence(number) {
@@ -545,9 +545,9 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
     return { pr, result: { ...admission, head, admissionPending: admission.state === PENDING, previousGate: gateStatus(combined.statuses) } };
   }
   let unread;
-  const [reviewEvidence, files, runs, members] = await Promise.all([
+  const [reviewEvidence, comparison, runs, members] = await Promise.all([
     readReviewEvidence(number),
-    filesAtPrHead(pr).catch((e) => { if (!(e instanceof UnreadPatch)) throw e; unread = e; }),
+    comparisonAtPrHead(pr).catch((e) => { if (!(e instanceof UnreadPatch)) throw e; unread = e; }),
     gh.all(`/actions/runs?head_sha=${head}`, "workflow_runs", 500),
     readTrainMembers(pr),
   ]);
@@ -556,6 +556,7 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
     log({ pr: number, head, unreadPatch: unread.message, git: String(unread.cause?.stderr || unread.cause).slice(0, 200) });
     return { pr, result: { state: PENDING, why: `${unread.message}; a later run reads it again`, head, unreadPatch: true, previousGate: gateStatus(combined.statuses) } };
   }
+  const { files, base: macBase } = comparison;
   const { comments, reviews } = reviewEvidence;
   combined.statuses = await effectiveCompileStatuses(gh, repo, head, number, combined.statuses ?? [], () => activeCompileRuns(gh));
   const policyRuns = prPolicyRuns(runs, prPaths(files), { dataSync: !!dataSyncRunId(pr), base: pr.base.ref, strictVisual: skinSplit(pr) });
@@ -589,7 +590,7 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
     log({ pr: number, head, mirror: sync.mirror });
     if (sync.mirror.state !== SUCCESS) invalidateEvidence?.();
   }
-  let result = evaluatePr({ designMode, filesComplete: Number.isSafeInteger(pr.changed_files) && files.length === pr.changed_files, codex, claudeWait: claudeSelected(env.AUTO_REVIEW_PROVIDER) ? claudeWait(comments, head) : null, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge: (oldSha, newSha) => explicitCarry(oldSha, newSha).ok, reviews, macBuild, proveMainMerges: trackProof(proveMainMerges), conf, members, tiers, sync, glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null, admission });
+  let result = evaluatePr({ designMode, filesComplete: Number.isSafeInteger(pr.changed_files) && files.length === pr.changed_files, codex, claudeWait: claudeSelected(env.AUTO_REVIEW_PROVIDER) ? claudeWait(comments, head) : null, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge: (oldSha, newSha) => explicitCarry(oldSha, newSha).ok, reviews, macBuild, macBase, proveMainMerges: trackProof(proveMainMerges), conf, members, tiers, sync, glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null, admission });
   if (carryUnreadable) {
     invalidateEvidence?.();
     if (result.state !== FAILURE) result = { ...result, state: PENDING, why: "carry proof temporarily unavailable", carryUnreadable };
@@ -1253,7 +1254,8 @@ async function evaluateGroupWake(groupSha, { created = false, pr = null, complet
 async function voidUnapprovedDesign(number) {
   const pr = await gh.get(`/pulls/${number}`);
   if (!ready(pr)) return;
-  const files = await filesAtPrHead(pr).catch((e) => { if (e instanceof RateLimitError) throw e; return null; });
+  const comparison = await comparisonAtPrHead(pr).catch((e) => { if (e instanceof RateLimitError) throw e; return null; });
+  const files = comparison?.files;
   if (!designTouch(files, conf, files?.length === pr.changed_files).touching) return;
   if (designVerdict(feed(await gh.all(`/issues/${number}/comments`), []), pr.head.sha) === "pass") return;
   const combined = await gh.get(`/commits/${pr.head.sha}/status`);

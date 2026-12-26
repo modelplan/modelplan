@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { teParams } from '../../../generated/te-params.js';
-import { dialAngle } from './controls.js';
+import { dialAngle, ladderAngles, scaleAngle } from './controls.js';
 import { COCKPIT_RANGES, nextCockpitRange } from '../../range.js';
 import type { CockpitRange } from '../../range.js';
 import { hiddenState } from '../../members.js';
@@ -682,7 +682,7 @@ export function wireInput(c: TE) {
     if (event.key === 'Escape' && !event.metaKey && !event.altKey && settle?.playState === 'running') {
       const from = needleAngle();
       c.act('dial');
-      settleNeedle(from, dialAngle(dialModel(c)?.base));
+      settleNeedle(from, restingAngle());
       event.preventDefault();
       return;
     }
@@ -777,6 +777,10 @@ export function wireInput(c: TE) {
     }
   };
 
+  const restingAngle = (preview?: string | null) => {
+    const key = dialModel(c);
+    return dialAngle(preview ?? key?.base, key?.ladder);
+  };
   const needleAngle = () => {
     const transform = getComputedStyle(needle).transform;
     if (transform === 'none') return 0;
@@ -816,7 +820,7 @@ export function wireInput(c: TE) {
     c.holdingDial = false;
     if (restore && held.subject === subject()) c.preview = held.before;
     c.refresh();
-    settleNeedle(held.angle, restore ? dialAngle(c.preview ?? dialModel(c)?.base) : held.angle);
+    settleNeedle(scaleAngle(held.angle), restore ? restingAngle(c.preview) : scaleAngle(held.angle));
   };
   c.endKnobDrag = () => {
     cancelDrag(false);
@@ -844,14 +848,15 @@ export function wireInput(c: TE) {
     event.stopPropagation();
     event.preventDefault();
     dial.focus({ preventScroll: true });
+    const angles = ladderAngles(key.ladder.efforts);
     const angle = needleAngle();
     // Take over from the line's current presentation, including during a snap.
     needle.style.transition = 'none';
     needle.style.transform = rotation(angle);
     stopMotion();
     drag = { ...bounds, pointer: event.pointerId, subject: subject(), origin, last: origin,
-      rim: radius(origin) >= knob.grabInnerPt, moved: false, frozen: false, angle, selected,
-      angles: key.ladder.efforts.map(dialAngle), before: c.preview, push: 0, latched: false };
+      rim: radius(origin) >= knob.grabInnerPt, moved: false, frozen: false, selected,
+      angle: angle + angles[selected] - scaleAngle(angles[selected]), angles, before: c.preview, push: 0, latched: false };
     dial.setPointerCapture(event.pointerId);
     if (c.preview) drag.hold = after(c, dial, knob.abHoldMs, () => {
       if (!drag || drag.moved || drag.subject !== subject()) return;
@@ -888,7 +893,7 @@ export function wireInput(c: TE) {
       bounce?.cancel();
     }
     d.push += requested - d.angle;
-    needle.style.transform = rotation(d.angle);
+    needle.style.transform = rotation(scaleAngle(d.angle));
 
     let next = d.selected;
     const direction = Math.sign(d.angle - d.angles[next]);
@@ -906,7 +911,8 @@ export function wireInput(c: TE) {
     if (!d.latched && Math.abs(d.push) >= knob.stopOutDeg - 1e-9) {
       d.latched = true;
       if (c.root.dataset.reduceMotion !== 'true') {
-        bounce = needle.animate([d.angle, d.angle + Math.sign(d.push) * knob.stopBackoffDeg, d.angle]
+        const stop = scaleAngle(d.angle);
+        bounce = needle.animate([stop, stop + Math.sign(d.push) * knob.stopBackoffDeg, stop]
           .map(angle => ({ transform: rotation(angle) })), { duration: knob.stopMs, easing: teParams.tok26.curve.stop });
       }
     }
@@ -920,7 +926,7 @@ export function wireInput(c: TE) {
     if (held || d.moved) c.refresh();
     if (d.subject !== subject()) return;
     if (!held && !d.moved && radius(position(event, d)) <= knob.grabOuterPt) c.act('dial');
-    settleNeedle(held ? dialAngle(dialModel(c)?.base) : d.angle, dialAngle(c.preview ?? dialModel(c)?.base));
+    settleNeedle(held ? restingAngle() : scaleAngle(d.angle), restingAngle(c.preview));
   }, { signal });
   for (const event of ['lostpointercapture', 'pointercancel'] as const) {
     dial.addEventListener(event, event => {
