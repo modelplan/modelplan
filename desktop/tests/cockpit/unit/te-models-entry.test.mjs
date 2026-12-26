@@ -7,7 +7,7 @@ import { linkCompiledStudy } from '../compiled-study-link.mjs';
 linkCompiledStudy();
 const src = '../../../cockpit/.tmp/compiled/src/';
 const { modelUsage, comparisonOf, entryLower, historyRead, unreadUnknown, unscoredCount } = await import(src + 'skins/te/models-entry.js');
-const { modelKeys } = await import(src + 'skins/te/quota.js');
+const { modelKeys, selectedModelID } = await import(src + 'skins/te/quota.js');
 const { createModelsPage } = await import(src + 'skins/te/pages/models.js');
 const { setHiddenMembers } = await import(src + 'members.js');
 const { allowsAction } = await import(src + 'skins/te/input.js');
@@ -15,7 +15,7 @@ const { allowsAction } = await import(src + 'skins/te/input.js');
 const now = Date.parse('2026-11-04T12:30:00Z');
 const [first, second] = ['00000000000000b0', '00000000000000b1'];
 const row = ref => ({ id: ref, account: { subscriptionRef: ref } });
-const session = (model, subscriptionRef, effort, lastObservedAt) => ({ model, subscriptionRef, effort, lastObservedAt });
+const session = (model, subscriptionRef, effort, lastObservedAt) => ({ source: 'codex', model, subscriptionRef, effort, lastObservedAt });
 const data = sessions => ({
   subscriptions: [{ subscriptionRef: first }, { subscriptionRef: second }],
   projection: { rows: [first, second].map(ref => ({ id: 'codex', surfaces: ['dock'],
@@ -45,6 +45,67 @@ test('a hidden subscription lends the All page no use and no level', () => {
     // An unbound record may be the hidden subscription's, so it is left out as well.
     assert.deepEqual([...all.lastUsedAt.keys()].sort(), ['now', 'old']);
   } finally { setHiddenMembers([]); }
+});
+
+function admissionFeed() {
+  const feed = data([]);
+  const [visible, hidden] = feed.projection.rows;
+  hidden.id = 'zai';
+  hidden.surfaces = ['menu', 'settings'];
+  const rows = [{ id: first, row: visible, account: visible.accounts[0] }];
+  const model = (id, developerId) => ({ id, name: id, developerId, recommended: 'medium', efforts: [level('medium', 20, 1)] });
+  feed.details.publishedModels = [model('own', 'openai'), model('foreign', 'zhipuai'), model('recorded', 'zhipuai')];
+  return { feed, rows };
+}
+
+test('D391 an unticked subscription contributes no models; its live and recorded sessions add none', () => {
+  const { feed, rows } = admissionFeed();
+  const at = '2026-11-04T12:20:00Z';
+  const foreign = { ...session('foreign', null, 'high', at), source: 'zcode', sessionRef: 'a' };
+  feed.details.sessions = [{ ...foreign, state: 'running' }];
+  feed.details.recentSessions = [
+    { ...foreign, model: 'recorded', sessionRef: 'b' },
+    { ...foreign, model: 'unknown', modelDisplay: 'GLM-5.3', sessionRef: 'c' },
+    { ...session('own', null, 'medium', at), sessionRef: 'd' },
+  ];
+  const keys = modelKeys(feed, rows, '30d', now, true);
+  assert.deepEqual(keys.map(key => key.model.id), ['own']);
+  assert.deepEqual([...modelUsage(feed, rows, false, '30d', now).usedEfforts.keys()], ['own']);
+  assert.equal(selectedModelID('', [...keys, key('foreign', [])], feed, rows, true, now), 'own');
+});
+
+test("D391 history usage of an unticked developer adds no fader; a ticked developer's ranked model still leads", () => {
+  const { feed, rows } = admissionFeed();
+  const observation = (model, tokens) => ({ model, tokens, effort: 'medium', lastObservedAt: '2026-11-04T12:20:00Z' });
+  const unboundModels = [observation('foreign', 8000), observation('own', 1000)];
+  feed.history = { coverage: 'local-history', usage: { measure: 'total-tokens', recent30d: { unboundModels } } };
+  const ids = () => modelKeys(feed, rows, '30d', now, true).map(key => key.model.id);
+  assert.deepEqual(ids(), ['own']);
+  assert.deepEqual([...modelUsage(feed, rows, false, '30d', now).lastUsedAt.keys()], ['own']);
+  feed.details.effortComparisons = { recent30d: [{ scope: 'all', models: unboundModels }] };
+  assert.deepEqual(ids(), ['own']);
+});
+
+test('D391 with no ticked subscription, history usage adds no model at all', () => {
+  const { feed } = admissionFeed();
+  feed.projection.rows[0].surfaces = ['menu', 'settings'];
+  const window = { unboundModels: [{ model: 'own', tokens: 1000, effort: 'medium', lastObservedAt: '2026-11-04T12:20:00Z' }] };
+  feed.history = { coverage: 'local-history', usage: { measure: 'total-tokens', recent7d: window, recent30d: window } };
+  for (const range of ['7d', '30d']) {
+    assert.deepEqual(modelKeys(feed, [], range, now, true, true, true, true, true), []);
+    assert.equal(modelUsage(feed, [], false, range, now).lastUsedAt.size, 0);
+  }
+});
+
+test('D391 a scored model outside the listed set gets no usage-only row; an unscored or unlisted one still does', () => {
+  const { feed, rows } = admissionFeed();
+  feed.details.publishedModels.push({ id: 'plain', name: 'Plain', efforts: [], recommended: '' });
+  const record = (model, modelDisplay) => ({ model, modelDisplay, tokens: 1000, effort: null, lastObservedAt: '2026-11-04T12:20:00Z' });
+  feed.history = { coverage: 'local-history', usage: { measure: 'total-tokens', recent30d: {
+    unboundModels: [record('foreign')], subscriptionProjects: [{ subscriptionRef: first,
+      models: [record('plain'), record('unknown', 'New name')] }],
+  } } };
+  assert.deepEqual(modelKeys(feed, rows, '30d', now, true).map(key => key.model.id), ['plain', 'unlisted:New name']);
 });
 
 const level = (effort, ability, cost, more = {}) => ({ effort, label: effort, ability, cost, time: 30, star: effort === 'medium', ...more });
