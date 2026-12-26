@@ -1807,6 +1807,14 @@ test("#3591: the candidate reports the optional surface absent from the successf
   assert.deepEqual(unreadable.unproven, ["cursor.saved_login: cannot read the journey log to verify deck, glance, widget"]);
 });
 
+test("#3591: fixture surfaces must decode as JourneySurface", () => {
+  const source = fs.readFileSync(new URL("../../desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/D726JourneySurfaces.swift", import.meta.url), "utf8");
+  const declaration = source.match(/enum JourneySurface\s*:\s*([^{]+)/);
+  assert.ok(declaration, "JourneySurface declaration");
+  assert.ok(declaration[1].split(",").map((type) => type.trim()).includes("Decodable"),
+    "Fixture: Decodable requires JourneySurface to decode its optional surfaces array");
+});
+
 test("#3422: the journey writes the lines the step reads, and both steps that run the journeys read them", () => {
   const swift = fs.readFileSync(new URL("../../desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/D726ReaderRouteJourneys.swift", import.meta.url), "utf8");
   assert.ok(swift.includes(provenLine("\\(route.id)", "\\(answer)", "\\(surface.rawValue)")));
