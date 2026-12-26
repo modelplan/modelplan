@@ -76,7 +76,7 @@ import XCTest
     func testLoginRequiresApprovalRemainsObservedAndDisableUsesModernServiceOnly() {
         let service = LoginService(), item = PulseLoginItem(isAppBundle: true, service: service)
         XCTAssertEqual(item.request(enabled: true, origin: .explicitUserChoice), .performed(.needsApproval))
-        XCTAssertEqual(item.request(enabled: true, origin: .firstRunCompletion), .unchanged(.needsApproval))
+        XCTAssertEqual(item.request(enabled: true, origin: .explicitUserChoice), .unchanged(.needsApproval))
         XCTAssertEqual(service.registers, 1, "approval-required must not be repaired/re-registered")
         XCTAssertEqual(item.request(enabled: false, origin: .explicitUserChoice), .performed(.off))
         XCTAssertEqual(service.unregisters, 1)
@@ -140,7 +140,6 @@ import XCTest
             XCTAssertEqual(item.state, .unavailable, "\(location)")
             XCTAssertEqual(item.isNotFound, location == .elsewhere); XCTAssertEqual(item.isTranslocated, location == .translocated)
             XCTAssertEqual(item.request(enabled: true, origin: .explicitUserChoice), .unsupported)
-            XCTAssertEqual(item.request(enabled: true, origin: .firstRunCompletion), .unsupported)
             XCTAssertEqual(service.registers, 0)
             service.value = .on
             XCTAssertEqual(item.state, .on)
@@ -156,6 +155,6 @@ import XCTest
         service.fail = false; service.value = .on
         XCTAssertEqual(item.request(enabled: true, origin: .explicitUserChoice), .unchanged(.on))
         XCTAssertEqual(service.registers, 1)
-        XCTAssertEqual(item.request(enabled: false, origin: .firstRunCompletion), .performed(.off))
+        XCTAssertEqual(item.request(enabled: false, origin: .explicitUserChoice), .performed(.off))
     }
 }

@@ -11,15 +11,11 @@ import ModelPlanWire
 private actor G1SettingsEngine: EngineClient {
     let store: EngineStore
     let rows: WireRowsSnapshot
-    /// The reader's handshake answer. First run v1 (#881, FR-9-10/FR-9-11, owner 11-12 answer 3) keeps Done disabled
-    /// until it arrives, so the first-run journeys need it; nil keeps the other journeys as they were.
-    let facts: WireConsentFacts?
     let context = EngineDeliveryContext(sessionID: "g1-settings", floor: .init(storeEpoch: "g1-settings", generation: 1), revision: 1)
-    init(store: EngineStore, rows: WireRowsSnapshot, facts: WireConsentFacts? = nil) { self.store = store; self.rows = rows; self.facts = facts }
+    init(store: EngineStore, rows: WireRowsSnapshot) { self.store = store; self.rows = rows }
     nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { true }
     func start() async throws -> EngineDeliveryContext {
         await store.consume(.connection(.ready(context))); await store.consume(.context(context))
-        if let facts { await store.consume(.consentChanged(.init(envelope: try .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch, consentGeneration: 1, data: facts), delivery: context))) }
         await store.consume(.rowsChanged(.init(envelope: try .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch, consentGeneration: 1, data: rows), delivery: context), invalidRowCount: rows.projection.invalidRowCount))
         return context
     }
@@ -67,7 +63,7 @@ private struct G1WaitTimedOut: Error {}
     }
 
     func entry(locale: String, discoveredMembers: Int? = nil, profileURL: URL? = nil,
-                       startsComposition: Bool = true, handshake: Bool = false,
+                       startsComposition: Bool = true,
                        updateService: (any AppUpdateServing)? = nil, automaticUpdates: Bool? = nil,
                        captureSkin: SettingsSkin? = nil, captureRows: WireRowsSnapshot? = nil) async throws -> EngineDockMenuApplication {
         let profile = profileURL ?? FileManager.default.temporaryDirectory.appendingPathComponent("g1-settings-" + UUID().uuidString)
@@ -93,18 +89,10 @@ private struct G1WaitTimedOut: Error {}
             projection["rows"] = rows; root["projection"] = projection
         }
         let rows = try captureRows ?? WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
-        var facts: WireConsentFacts?
-        if handshake {
-            // The captured facts with no tool scopes: the reader answered and found nothing to tick, so Done needs no choice.
-            let factsCapture = capture.deletingLastPathComponent().appendingPathComponent("WireConsentFacts.json")
-            var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: factsCapture)) as? [String: Any])
-            object["scopes"] = [[String: Any]]()
-            facts = try WireDecoder.decode(WireConsentFacts.self, from: JSONSerialization.data(withJSONObject: object))
-        }
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: [locale])
         if let automaticUpdates { try await store.update { $0.automaticUpdates = automaticUpdates } }
         if let captureSkin { try await store.update { $0.skin = captureSkin; $0.theme = captureSkin == .teBlack ? .night : .day } }
-        let app = EngineRowsEntry.make(configuration: .init(executableURL: profile.appendingPathComponent("not-launched"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true), settingsStore: store, createsNativePanels: false, bundleURL: profile.appendingPathComponent("Synthetic.app"), edition: captureSkin == nil ? .current : .official, makeClient: { _, target in G1SettingsEngine(store: target, rows: rows, facts: facts) }, activateSettings: {})
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: profile.appendingPathComponent("not-launched"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true), settingsStore: store, createsNativePanels: false, bundleURL: profile.appendingPathComponent("Synthetic.app"), edition: captureSkin == nil ? .current : .official, makeClient: { _, target in G1SettingsEngine(store: target, rows: rows) }, activateSettings: {})
         app.settingsHost.opensNewWindow = false // #3151: this journey reads the former window
         addTeardownBlock { @MainActor in await app.composition.stop() }
         app.updateService = updateService
@@ -113,18 +101,6 @@ private struct G1WaitTimedOut: Error {}
         return app
     }
     func flatten(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(flatten) }
-    /// First run v1 (#881, owner 11-12 answer 3): Done opens with the reader's handshake. Wait for that state change.
-    private func waitUntilEnabled(_ button: NSButton, file: StaticString = #filePath, line: UInt = #line) async throws {
-        try await g1Wait("the first-run Done button to enable (reader handshake answered)", file: file, line: line) { button.isEnabled }
-        XCTAssertTrue(button.isEnabled, "Done opens once the reader answered the handshake", file: file, line: line)
-    }
-    private func firstRun(_ app: EngineDockMenuApplication) async throws -> NSWindow {
-        let before = Set(NSApplication.shared.windows.map(ObjectIdentifier.init))
-        await app.restoreFirstRunIfNeeded()
-        let window = try XCTUnwrap(NSApplication.shared.windows.first { !before.contains(ObjectIdentifier($0)) && $0.isVisible })
-        addTeardownBlock { @MainActor in window.close() }
-        return window
-    }
     private func control<T: NSView>(_ id: String, in window: NSWindow, as type: T.Type) throws -> T {
         let root = try XCTUnwrap(window.contentView)
         return try XCTUnwrap(flatten(root).first { $0.accessibilityIdentifier() == id } as? T, "Missing \(id)")
@@ -172,102 +148,6 @@ private struct G1WaitTimedOut: Error {}
         }
         addTeardownBlock { @MainActor in editor.removeCommitObserver(id) }
         return { acknowledged.count }
-    }
-    func testG1_FR_9_02_FirstRunPrivacyText() async throws {
-        for (locale, expected) in [("en-US", "Nothing on this Mac is uploaded; only public data is downloaded"), ("zh-CN", "不上传任何本机数据，只下载公开数据")] {
-            let app = try await entry(locale: locale)
-            let window = try await firstRun(app)
-            let privacy = try control("firstRun.privacy", in: window, as: NSTextField.self)
-            XCTAssertEqual(privacy.stringValue, expected)
-            XCTAssertFalse(privacy.isHiddenOrHasHiddenAncestor)
-            XCTAssertEqual(privacy.accessibilityValue() ?? privacy.accessibilityLabel(), expected)
-        }
-    }
-
-    func testG1_FR_9_03_PublicRecommendationFollowsPrivacy() async throws {
-        for locale in ["en-US", "zh-CN"] {
-            let app = try await entry(locale: locale)
-            let window = try await firstRun(app)
-            let privacy = try control("firstRun.privacy", in: window, as: NSTextField.self)
-            let line = try control("firstRun.publicRecommendation", in: window, as: NSTextField.self)
-            XCTAssertFalse(line.isHiddenOrHasHiddenAncestor)
-            XCTAssertEqual(line.stringValue, locale.hasPrefix("zh") ? "推荐用的是 ModelPlan 公开发布的模型数据，不会上传你的使用记录。" : "Recommendations use ModelPlan's published model data; your usage never leaves this Mac.")
-            let privacyFrame = privacy.convert(privacy.bounds, to: nil)
-            let recommendationFrame = line.convert(line.bounds, to: nil)
-            XCTAssertLessThan(recommendationFrame.midY, privacyFrame.midY)
-        }
-    }
-
-    func testG1_FR_9_06_LoginChoiceDefaultAndCompletion() async throws {
-        for enabled in [true, false] {
-            let app = try await entry(locale: "en-US", handshake: true)
-            let window = try await firstRun(app)
-            let login = try control("firstRun.login", in: window, as: NSButton.self)
-            let done = try control("firstRun.done", in: window, as: NSButton.self)
-            try await waitUntilEnabled(done)
-            XCTAssertEqual(login.state, .on)
-            XCTAssertEqual(login.accessibilityHelp(), "You can turn this off in Settings")
-            // FR-9-11: the login choice and Done share the footer row, the choice on the left.
-            XCTAssertLessThan(login.convert(login.bounds, to: nil).minX, done.convert(done.bounds, to: nil).minX)
-            XCTAssertLessThan(abs(login.convert(login.bounds, to: nil).midY - done.convert(done.bounds, to: nil).midY), 40)
-            if !enabled { XCTAssertTrue(login.isEnabled); login.performClick(nil) }
-            done.performClick(nil)
-            try await g1Wait("onboarding to be saved as completed") { await app.foundationStore.snapshot().preferences.onboarding.completed }
-            let saved = await app.foundationStore.snapshot()
-            XCTAssertTrue(saved.preferences.onboarding.completed)
-            XCTAssertEqual(saved.preferences.openAtLogin, enabled)
-        }
-    }
-
-    // G3-24 (owner ledger): on a fresh profile the first-run sheet appears by itself on the normal launch
-    // path, and never again once onboarding is complete. Nothing here calls restoreFirstRunIfNeeded():
-    // the lifecycle's ready step does (EngineDockMenuApplication.startLifecycle onReady), exactly as
-    // applicationDidFinishLaunching starts it; only the OS signal sources are synthetic.
-    private func launch(_ app: EngineDockMenuApplication) {
-        app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(),
-                           displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
-    }
-    private func firstRunWindowNow(after before: Set<ObjectIdentifier>) -> NSWindow? {
-        NSApplication.shared.windows.first(where: { window in
-            !before.contains(ObjectIdentifier(window)) && window.isVisible &&
-                (window.contentView.map { flatten($0).contains { $0.accessibilityIdentifier() == "firstRun.done" } } ?? false)
-        })
-    }
-    /// Absence check: the relaunch is already at its ready step, and the sheet must still not appear within 1.5 s.
-    private func firstRunWindow(after before: Set<ObjectIdentifier>, seconds: Double) async throws -> NSWindow? {
-        let end = ContinuousClock.now + .seconds(seconds)
-        repeat {
-            if let window = firstRunWindowNow(after: before) { return window }
-            try await Task.sleep(for: .milliseconds(20))
-        } while ContinuousClock.now < end
-        return nil
-    }
-    func testG1_G3_24_FirstRunAppearsOnlyUntilOnboardingCompletes() async throws {
-        let profile = FileManager.default.temporaryDirectory.appendingPathComponent("g1-g3-24-" + UUID().uuidString)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: profile.path), "Precondition: a fresh synthetic profile")
-        let before = Set(NSApplication.shared.windows.map(ObjectIdentifier.init))
-        let app = try await entry(locale: "en-US", profileURL: profile, startsComposition: false, handshake: true)
-        XCTAssertEqual(app.settingsHost.application.editor.snapshot?.preferences.onboarding.completed, false)
-        launch(app)
-        try await g1Wait("the normal launch to present the first-run sheet on a fresh profile") { firstRunWindowNow(after: before) != nil }
-        let window = try XCTUnwrap(firstRunWindowNow(after: before), "The normal launch must present the first-run sheet on a fresh profile")
-        addTeardownBlock { @MainActor in window.close() }
-        XCTAssertFalse(app.lifecyclePaused)
-        let done = try control("firstRun.done", in: window, as: NSButton.self)
-        try await waitUntilEnabled(done); done.performClick(nil)
-        try await g1Wait("onboarding to be saved as completed") { await app.foundationStore.snapshot().preferences.onboarding.completed }
-        let saved = await app.foundationStore.snapshot()
-        XCTAssertTrue(saved.preferences.onboarding.completed)
-        window.close(); await app.stopLifecycle(); await app.composition.stop()
-
-        let relaunchBefore = Set(NSApplication.shared.windows.map(ObjectIdentifier.init))
-        let reopened = try await entry(locale: "en-US", profileURL: profile, startsComposition: false, handshake: true)
-        launch(reopened)
-        try await g1Wait("the relaunch to reach the ready step") { !reopened.lifecyclePaused }
-        XCTAssertFalse(reopened.lifecyclePaused, "Precondition: the relaunch reached the ready step that restores first run")
-        let again = try await firstRunWindow(after: relaunchBefore, seconds: 1.5)
-        XCTAssertNil(again, "A completed profile must not get the first-run sheet again")
-        again?.close(); await reopened.stopLifecycle()
     }
 
     /// SET-9-08 as amended by owner decision D87 item 1 (G3-68, #788): the Quota Gauges pane keeps

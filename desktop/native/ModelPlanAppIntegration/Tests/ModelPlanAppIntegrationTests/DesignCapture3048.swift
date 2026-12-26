@@ -217,7 +217,6 @@ private enum CardSlidePlace: String, CaseIterable { case right, left, floating }
             makeSettingsSurface: { _ in CardSlideNoWindowSurface() },
             isolatedResetNotificationLedger: profile.appendingPathComponent("reset-notifications.json"), activateSettings: {})
         app.makeFirstRunSurface = { _ in CardSlideNoWindowSurface() }
-        app.makeFirstRunSurfaceWithConsent = { _, _ in CardSlideNoWindowSurface() }
         await app.prepare()
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
         app.allowDockPresentation()

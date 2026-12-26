@@ -10,7 +10,6 @@ import (
 	"slices"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
-	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/providerdesc"
 	"github.com/modelplan/modelplan/cli/internal/quota"
@@ -75,28 +74,6 @@ func ProviderOutputs(root string) (map[string][]byte, error) {
 				p.Capabilities[key] = providerdesc.Capability{Support: providerdesc.Unsupported}
 			}
 		}
-	}
-	// Mirror only the bootstrap detector's filesystem presence hints. The live
-	// detector and consent policy retain authority over all other signals.
-	for order, entry := range detect.Fallback().Detectors {
-		p := index[entry.ProviderID]
-		if p == nil || p.FirstRunPresence != nil {
-			return nil, fmt.Errorf("invalid provisional detector %s", entry.ProviderID)
-		}
-		presence := &providerdesc.Presence{Order: order, Commands: []string{}, Paths: []string{}}
-		for _, raw := range entry.Signals {
-			var signal detect.Signal
-			if err := json.Unmarshal(raw, &signal); err != nil {
-				return nil, err
-			}
-			switch signal.Type {
-			case "command":
-				presence.Commands = append(presence.Commands, signal.Name)
-			case "path":
-				presence.Paths = append(presence.Paths, signal.Value)
-			}
-		}
-		p.FirstRunPresence = presence
 	}
 	for _, p := range catalogue.Providers {
 		for alias, name := range p.DisplayAliases {
@@ -220,11 +197,6 @@ public struct StaticProviderCapability: Codable, Sendable {
     public let limitation: String?
 }
 
-public struct StaticProviderPresence: Codable, Sendable {
-    public let order: Int
-    public let commands, paths: [String]
-}
-
 public struct StaticProviderText: Codable, Sendable {
     public let en, zh: String
 }
@@ -232,7 +204,6 @@ public struct StaticProviderText: Codable, Sendable {
 public struct StaticProviderDescriptor: Codable, Sendable {
     public let sessionDisplay, firstRunTitle: Bool
     public let displayAliases: [String: String]?
-    public let firstRunPresence: StaticProviderPresence?
     public let readDisclosure, firstRunDisclosure: StaticProviderText?
     public let id, en, zh, brandKey, logoKey: String
     public let defaultMakers, aliases, historySources, countSources, consentScopes, routeIds, regions: [String]

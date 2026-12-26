@@ -1405,6 +1405,34 @@
       ],
       "verifier": null
     },
+    "2976-te-first-run": {
+      "filter": "DesignCapture2976/testHostedDesignCapture2976FirstRun",
+      "harnessFiles": [
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2976.swift"
+      ],
+      "swiftFlags": [],
+      "npmBuild": true,
+      "outputs": [
+        "manifest.json",
+        "first-run-list-silver-en-US.png",
+        "first-run-consent-silver-en-US.png",
+        "first-run-none-silver-en-US.png",
+        "first-run-failed-silver-en-US.png",
+        "first-run-list-silver-zh-CN.png",
+        "first-run-consent-silver-zh-CN.png",
+        "first-run-none-silver-zh-CN.png",
+        "first-run-failed-silver-zh-CN.png",
+        "first-run-list-black-en-US.png",
+        "first-run-consent-black-en-US.png",
+        "first-run-none-black-en-US.png",
+        "first-run-failed-black-en-US.png",
+        "first-run-list-black-zh-CN.png",
+        "first-run-consent-black-zh-CN.png",
+        "first-run-none-black-zh-CN.png",
+        "first-run-failed-black-zh-CN.png"
+      ],
+      "verifier": null
+    },
     "3151-te-settings-window": {
       "filter": "DesignCapture3151/testHostedDesignCapture3151SettingsWindow",
       "harnessFiles": [

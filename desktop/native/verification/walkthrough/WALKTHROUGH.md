@@ -198,8 +198,8 @@ The synthetic leg also captures a third tile and the exhausted tile. The 13-inch
 ### Keychain leg (#2587)
 
 `keychain.json` is `synthetic.json` plus a Claude Code settings file with no credential file, so on macOS Claude Code's
-sign-in can only be in the Keychain. On its first-run row the `keychain-later` step presses Later: the reader is allowed,
-stays without Keychain access, and nothing reads the Keychain. `walk.readable` lists the readings of the readable
+sign-in can only be in the Keychain. Its first-run row waits for its own consent (`keychain-waits`) and the walk allows
+nothing there, so nothing reads the Keychain. `walk.readable` lists the readings of the readable
 subscriptions. The `readable-tiles` check (after the walk) and `restart-readings` (after quit and relaunch) require a
 widget tile for each, so the unreadable reader may not hide them. A tile without a value reports its percentage in its
 help.

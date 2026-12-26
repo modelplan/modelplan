@@ -34,7 +34,7 @@
  "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/ScopeConsentController.swift": 16,
  "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/Settings65Data.swift": 1,
  "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/SettingsEditor.swift": 2,
- "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/SettingsScopeConsentView.swift": 51,
+ "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/SettingsScopeConsentView.swift": 47,
  "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/SubscriptionCapabilities.swift": 6,
  "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/SubscriptionRowModel.swift": 2,
  "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/ToolKeyLines.swift": 1,

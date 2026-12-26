@@ -44,7 +44,10 @@ DECK_WINDOW = "window:ModelPlan"
 SURFACE_TITLES = {
     "settings-window": ("ModelPlan Settings", "Settings", "设置"),
     "subscriptions-window": ("ModelPlan Subscriptions", "Subscriptions", "订阅"),
+    "first-run-window": ("Set up ModelPlan", "开始使用 ModelPlan"),
 }
+# The plate between the first-run page's glass and its footer line: a click there presses nothing and allows nothing.
+FIRST_RUN_PLATE = [0.5, 0.902]
 MIN_COLOURS = 24  # Coarse 12-bit colours: a blank, black or single-tone render has far fewer.
 MAX_DOMINANT = 0.97
 # An empty state's own text, measured on its own area: its antialiased glyphs give far more tones than a blank screen
@@ -301,13 +304,6 @@ class Host:
         """Start another application with one ordinary window at `frame`; it runs until `stop_stream`."""
         return subprocess.Popen([self.helper_path, "cover", *map(str, frame)], stdout=subprocess.DEVNULL)
 
-    def stream_log(self, command, log):
-        """Start a background log reader; a host without the tool (or a refusal) just has no log."""
-        try:
-            return subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
-        except OSError:
-            return None
-
     @staticmethod
     def sleep(seconds):
         time.sleep(seconds)
@@ -436,7 +432,7 @@ class Walkthrough:
             self.measures["secondsTo:%s" % action["target"]] = round(self.host.now() - started, 2)
 
     def op_awaitAbsent(self, action):
-        """Wait until a target has left the screen, such as the first-run page still looking for tools."""
+        """Wait until a target has left the screen, such as a closed window."""
         deadline = self.host.now() + action.get("timeout", 15)
         while not self.is_absent(action["target"]):
             if self.host.now() >= deadline:
@@ -462,8 +458,8 @@ class Walkthrough:
 
     def op_when(self, action):
         """Run nested actions only when a target is on screen ("present"), is not ("absent"), or shows a value
-        ("equals": {"target", "value"}), so one walk fits a build with the flow and a build without it (the
-        first-run chooser, a widget that starts collapsed)."""
+        ("equals": {"target", "value"}), so one walk fits a build with the flow and a build without it (such as
+        a widget that starts collapsed)."""
         if "equals" in action:
             node = resolve(self.full_tree(), action["equals"]["target"])
             hit = node is not None and str(node.get("value")) == action["equals"]["value"]
@@ -756,6 +752,22 @@ class Walkthrough:
 
     def op_key(self, action):
         self.host.helper("key", action["name"])
+
+    def op_focusWindow(self, action):
+        """Click a place of one of the app's windows that has no control, then wait until that window has the keyboard
+        focus. A window that opened by itself is in front but does not have it: a key typed then goes to another app."""
+        self.op_clickIn(action)
+        self.await_front(lambda facts: facts.get("frontmostPid") == self.pid
+                         and (facts.get("focused") or {}).get("title") in SURFACE_TITLES[action["target"]],
+                         "a click in %s did not give it the keyboard focus" % action["target"])
+
+    def close_first_run(self, timeout):
+        """Close the first-run page of a fresh profile. It allows nothing; the profile's own grants stand."""
+        self.op_await({"target": "first-run-window", "timeout": timeout})
+        self.op_focusWindow({"target": "first-run-window", "at": FIRST_RUN_PLATE})
+        self.op_key({"name": "cmd-w"})
+        self.op_awaitAbsent({"target": "first-run-window", "timeout": 20})
+        self.op_park({})
 
     def op_pressSeededModel(self, action):
         """Press the key of the first seeded live model that the run's own publication lists with its observed effort.
@@ -1380,7 +1392,7 @@ def restart_checks(host, walkthrough, exe, env, log, before):
         host.sleep(0.5)
     checks.append({"check": "restart-first-use-hint", "status": "info", "detail": {"newWindowWithin": HINT_SECONDS, "seen": hint}})
     tree = walkthrough.tree()
-    checks.append(outcome("restart-no-first-run", resolve(tree, "ax:firstRun.done") is None, {}))
+    checks.append(outcome("restart-no-first-run", resolve(tree, "first-run-window") is None, {}))
     after = widget_frame(walkthrough)
     # The widget is anchored by its edge and its centre along the edge; its height follows the station count,
     # which can differ right after a relaunch (a reader that is not read yet), so height is not compared here.
@@ -1423,9 +1435,7 @@ def fresh_profile_probe(host, walkthrough, exe, cli, home, seed, out):
     with (out / "fresh-app.log").open("w", encoding="utf-8") as log:
         process, _, reading = launch_app(host, walkthrough, exe, env, log)
         try:
-            walkthrough.op_press({"by": "id", "value": "firstRun.login"})
-            walkthrough.op_press({"by": "id", "value": "firstRun.done"})
-            walkthrough.op_awaitAbsent({"target": "ax:firstRun.done", "timeout": 20})
+            walkthrough.close_first_run(20)
             walkthrough.await_target(WIDGET_KEY, 20)
             walkthrough.op_click({"target": WIDGET_KEY})
         except WalkthroughError as error:
@@ -1640,11 +1650,6 @@ def report_only_failures(manifest):
     return [r["step"] for r in manifest["steps"] if r["status"] not in ("pass", "skipped") and r.get("reportOnly")]
 
 
-# The first-run tour invite logs which gate input is false (D641); debug level is only kept while a stream reads it.
-TOUR_LOG_COMMAND = ["/usr/bin/log", "stream", "--style", "compact", "--level", "debug",
-                    "--predicate", 'subsystem == "org.modelplan.community" AND category == "tour"']
-
-
 def stop_stream(stream):
     if stream is None:
         return
@@ -1656,19 +1661,10 @@ def stop_stream(stream):
 
 
 def walk_app(host, walkthrough, exe, cli, env, out):
-    with (out / "tour.log").open("w", encoding="utf-8") as tour_log:
-        stream = host.stream_log(TOUR_LOG_COMMAND, tour_log)
-        try:
-            return walk_app_logged(host, walkthrough, exe, cli, env, out)
-        finally:
-            stop_stream(stream)
-
-
-def walk_app_logged(host, walkthrough, exe, cli, env, out):
     checks = []
     with (out / "app.log").open("w", encoding="utf-8") as log:
-        # A fresh profile opens the first-run window and shows no widget until Done (#881), so the first
-        # reading is timed from the end of the first-run Done step, not from launch.
+        # A fresh profile opens the first-run page over the widget, so the first reading is timed from the step
+        # that closes the page, not from launch.
         process, first_window, _ = launch_app(host, walkthrough, exe, env, log, wait_reading=False)
         checks.append(outcome("launch", first_window is not None and process.poll() is None,
                               {"firstWindowSeconds": first_window}))

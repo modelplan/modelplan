@@ -47,26 +47,9 @@ public struct FirstRunTool: Sendable, Equatable {
     public var keyMissing: Bool = false
     public var canRead: Bool { detected && block == nil && !scopes.isEmpty }
 }
-/// Issue #2984: a tool whose first-run choice the engine did not save, with the engine's fixed reason code.
-public struct FirstRunRefusal: Sendable, Equatable {
-    public let tool: String, reason: String
-    /// A path of the tool was on by default when Done was pressed. The refusal leaves that as it was.
-    public var onByDefault = false
-}
-/// D61: one quota window of a tool as the first-run page reads it out.
-public enum FirstRunReadingKind: Sendable, Equatable { case fiveHour, weekly }
-public struct FirstRunReading: Sendable, Equatable {
-    public let kind: FirstRunReadingKind
-    /// Whole percent left, 0...100.
-    public let percent: Int
-    public init(kind: FirstRunReadingKind, percent: Int) { self.kind = kind; self.percent = percent }
-}
 /// Transient UI choices over already-accepted facts. No persistence or protocol acceptance logic.
 @MainActor public final class ScopeConsentController {
     public private(set) var facts: WireConsentFacts?
-    /// True from a privacy clear that dropped accepted facts until replacement facts arrive. First-run
-    /// Done must not complete in that window: the user's choices were discarded and never sent.
-    public private(set) var factsClearedSinceAccepted = false
     public private(set) var rowsSummary: RowsRowsSummary?
     public private(set) var selectedIDs = Set<String>()
     public private(set) var phase: ScopeConsentPhase = .idle
@@ -87,65 +70,28 @@ public struct FirstRunReading: Sendable, Equatable {
     private var activeRequestToken: UUID?
     private var acceptedFactsCallbackToken = UUID()
     private var visibleDraftBasisToken = UUID()
-    private var firstRunExplicitSelection=false
-    /// G3-45: the user's own first-run changes; untouched tools follow their default.
-    private var firstRunToolChoices: [String: Bool] = [:]
-    /// G3-155: the user's own ticks of a tool's separate opt-in path; absent means off.
-    private var firstRunOptInChoices: [String: Bool] = [:]
-    /// HIST-IMP-03: the request ID of the first-run Done grant, until its receipt arrives.
-    private var firstRunGrantRequestID: String?
-    /// #2984: what the last first-run Done could not save, for the page's message.
-    public private(set) var firstRunRefusals: [FirstRunRefusal] = []
-    /// Every tool a first-run Done could not save. Such a tool is shown unticked until the user ticks it again; nothing
-    /// is sent for it before that. A privacy clear keeps it: it comes with every committed grant.
-    private var firstRunRefusedTools = Set<String>()
-    /// The answers that the first-run Done in flight took: the ticks on the page and what each tool was sent as.
-    private struct FirstRunDraft { var tools: [String: Bool], optIns: [String: Bool], keychainLater: Bool, sent: [String: Bool], onByDefault: Set<String> }
-    private var firstRunSentDraft: FirstRunDraft?
-    /// Set when a Done was answered with a refusal, whether or not it saved anything: the page stays open and the next Done
-    /// can finish setup. From then on a privacy clear, which every committed grant brings, keeps the user's answers.
-    private var firstRunAnsweredWithRefusal = false
-    /// The choices saved by a Done that was answered with a refusal, until the user changes one. The next Done does not send
-    /// them again and does not undo them; a decision made elsewhere since then stands.
-    private var firstRunSavedChoices: [String: Bool] = [:]
-    /// Whether that Done saved the other choices.
-    public private(set) var firstRunSavedOthers = false
     /// The grant whose receipt says that nothing was saved.
     private var uncommittedRequestID: String?
+    /// #2976: the tools whose last press on "Allow reading" was refused or not sent, until that tool is allowed. Kept when
+    /// the engine goes away, because that is one of the reasons why a press was not saved.
+    private var unsavedQuotaTools: Set<String> = []
+    private var quotaRequest: (id: String, tool: String)?
     private var rowCodes: [String: RowsCode] = [:]
     private var rowStates: [String: RowsState] = [:]
     /// #3001: how the last read of a paused tool ended.
     private var rowLastCauses: [String: RowsCode] = [:]
-    private var rowReadings: [String: [FirstRunReading]] = [:]
     /// #2991: the engine's local usage state per tool; no entry for a tool whose figures come from the history ledgers.
     private var rowLocalUsage: [String: String] = [:]
     /// #3344: per tool, why the last press of "Retry" started no read.
     private var retryNotices: [String: RetryNotice] = [:]
-    private var observers: [UUID: @MainActor () -> Void] = [:]
-    /// Owner 11-12 (first run v1): the scan the page shows while the reader starts and reads. The clock is
-    /// injectable so tests move time without waiting.
+    /// The time a Retry notice is measured by; injectable, so that tests move it without waiting.
     public var clock: @MainActor () -> Date = { Date() }
-    fileprivate var firstRunPresence: [String]?
-    fileprivate var firstRunDraftStartedAt: Date?
-    fileprivate var firstRunEngineReadyAt: Date?
-    fileprivate var firstRunEngineFailedFlag = false
-    /// The page's "Try again" for a reader that did not start; the app wires it to the lifecycle retry.
-    public var onRetryEngine: (@MainActor () -> Void)?
-    /// "Look again" on the empty page: the host runs the local presence check once more.
-    public var onLookAgain: (@MainActor () -> Void)?
+    private var observers: [UUID: @MainActor () -> Void] = [:]
     /// "Try again" on one row that did not answer in time: the host asks the reader to read that tool.
     public var onRetryTool: (@MainActor (String) -> Void)?
-    fileprivate var firstRunToolRetryAt: [String: Date] = [:]
     public init(commands: any ScopeConsentCommands, copyReport: (@MainActor (String) throws -> Void)? = nil) {
         self.commands = commands; self.copyReport = copyReport
     }
-    /// Presentation policy only; no grant, persistence, inspection or assumed restore.
-    public func beginFirstRunDraft() -> Bool {
-        guard case .idle=phase else { return false }
-        firstRunExplicitSelection=true;selectedIDs=[];firstRunToolChoices=[:];firstRunOptInChoices=[:];firstRunRefusals=[];firstRunRefusedTools=[];forgetFirstRunSave();firstRunDraftStartedAt = clock();changed();return true
-    }
-    public func endFirstRunDraft() { firstRunExplicitSelection=false; forgetFirstRunSave() }
-    private func forgetFirstRunSave() { firstRunSentDraft = nil; firstRunAnsweredWithRefusal = false; firstRunSavedChoices = [:] }
     public var canRequestPlugin: Bool { commands.isReady && pluginToken == nil }
     public func requestPluginInstall(_ tool: WirePluginTool) {
         guard canRequestPlugin, tool.isKnown else { return }
@@ -202,12 +148,16 @@ public struct FirstRunReading: Sendable, Equatable {
         switch phase { case .sending, .waitingForFacts: return false; default: return true }
     }
     public var canInspect: Bool { commands.isReady && inspectionToken == nil && activeRequestToken == nil }
-    private var claudeRowState: RowsState?, keychainLater = false
+    private var claudeRowState: RowsState?
     /// G3-67: the engine's own consent per tool row, from the accepted rows; nil until the first rows are accepted.
     private var rowConsent: [String: RowsConsent]?
     public func canChoose(_ id: String) -> Bool {
         guard canMutate, let scope = facts?.scopes.first(where: { $0.scope == id }) else { return false }
-        return scope.route.isKnown && scope.route != .knownUnknown && scope.detected && !scope.retired && scope.disabledReason == nil && scope.state != .allowed && !scope.cleanupPending
+        return isOpen(scope)
+    }
+    /// The path is here and waits for a decision, whether or not a grant can be sent at this moment.
+    private func isOpen(_ scope: WireConsentScope) -> Bool {
+        scope.route.isKnown && scope.route != .knownUnknown && scope.detected && !scope.retired && scope.disabledReason == nil && scope.state != .allowed && !scope.cleanupPending
     }
     @discardableResult public func requestRevoke(_ id: String) -> ScopeConsentConfirmation? {
         requestTightening(id, mutation: .revoke(scope: id))
@@ -242,10 +192,7 @@ public struct FirstRunReading: Sendable, Equatable {
         acceptedFactsCallbackToken = UUID()
         let previous = facts
         let unchanged = sameVisibleFacts(previous, value)
-        factsClearedSinceAccepted = false
         facts = value // Every value here was already accepted by M0; none is protocol-filtered here.
-        if firstRunEngineReadyAt == nil { firstRunEngineReadyAt = clock() }
-        firstRunEngineFailedFlag = false
         if !unchanged {
             visibleDraftBasisToken = UUID()
             selectedIDs.formIntersection(Set(value.scopes.map(\.scope)))
@@ -260,6 +207,7 @@ public struct FirstRunReading: Sendable, Equatable {
             }
             if case .confirmation = phase { phase = .idle }
         }
+        unsavedQuotaTools = unsavedQuotaTools.filter { !isQuotaAllowed($0) }
         if case .waitingForFacts = phase { phase = .idle }
         notice = value.scopes.contains(where: \.cleanupPending) ? .cleanupPending : .none
         changed()
@@ -279,9 +227,11 @@ public struct FirstRunReading: Sendable, Equatable {
     }
     /// Correlated feedback only. M0 already decided whether the receipt is historical.
     public func receiveAcceptedGrant(_ value: EngineGrantResult) {
-        if !value.receipt.committed { uncommittedRequestID = value.receipt.requestId }
-        // Before the fence below: a committed grant clears the private views ahead of its own receipt.
-        if value.receipt.requestId == firstRunGrantRequestID { receiveFirstRunRefusals(value.receipt) }
+        if !value.receipt.committed {
+            uncommittedRequestID = value.receipt.requestId
+            // The receipt can also come after the request has been answered.
+            if let quotaRequest, quotaRequest.id == value.receipt.requestId { unsavedQuotaTools.insert(quotaRequest.tool); changed() }
+        }
         guard !value.supersededByLaterConsent, value.receipt.requestId == lastIntentRequestID else { return }
         switch value.receipt.code {
         case .cleanupPending: notice = .cleanupPending
@@ -292,36 +242,6 @@ public struct FirstRunReading: Sendable, Equatable {
         // No receipt field is copied into facts, selected scopes or permission badges.
         changed()
     }
-    private func receiveFirstRunRefusals(_ receipt: WireConsentReceipt) {
-        let onByDefault = firstRunSentDraft?.onByDefault ?? []
-        firstRunRefusals = (receipt.refused ?? []).map { FirstRunRefusal(tool: $0.tool, reason: $0.reason, onByDefault: onByDefault.contains($0.tool)) }
-        firstRunSavedOthers = receipt.committed
-        guard !firstRunRefusals.isEmpty else { return }
-        firstRunRefusedTools.formUnion(firstRunRefusals.map(\.tool))
-        keepFirstRunAnswers(saved: receipt.committed)
-        for refusal in firstRunRefusals {
-            firstRunToolChoices[refusal.tool] = nil
-            firstRunOptInChoices = firstRunOptInChoices.filter { !$0.key.hasPrefix(refusal.tool + ".") }
-            logSaveRefusal(DiagnosticsLog.safeID(refusal.reason) + " tool=" + DiagnosticsLog.safeID(refusal.tool))
-        }
-        changed()
-    }
-    /// The page stays open after a refusal, and a privacy clear may have dropped the user's answers. Puts them back: what
-    /// was saved is remembered as saved, what was not saved or not sent (a tool that could not be read) stays the user's
-    /// answer, and an answer given while the grant was in flight wins.
-    private func keepFirstRunAnswers(saved: Bool) {
-        guard let draft = firstRunSentDraft else { return }
-        firstRunSentDraft = nil; firstRunAnsweredWithRefusal = true
-        let newer = firstRunToolChoices.filter { draft.tools[$0.key] != $0.value }
-        let newerOptIns = firstRunOptInChoices.filter { draft.optIns[$0.key] != $0.value }
-        for (tool, chosen) in draft.sent where saved && !isFirstRunRefused(tool) && newer[tool] == nil { firstRunSavedChoices[tool] = chosen }
-        firstRunToolChoices = draft.tools.filter { !saved || draft.sent[$0.key] == nil }.merging(newer) { _, new in new }
-        firstRunOptInChoices = draft.optIns.filter { choice in !firstRunSavedChoices.keys.contains { choice.key.hasPrefix($0 + ".") } }
-            .merging(newerOptIns) { _, new in new }
-        keychainLater = keychainLater || draft.keychainLater
-    }
-    /// The engine did not save this tool's choice, and the user has not ticked it again since.
-    public func isFirstRunRefused(_ tool: String) -> Bool { firstRunRefusedTools.contains(tool) }
     public func receiveAcceptedDiagnostics(_ value: WireDiagnostics) {
         // Final copy allow-list: numeric summary only. No raw errors, identifiers, versions or timestamps.
         let uptime = value.uptimeSeconds >= 0 ? String(value.uptimeSeconds) : "unavailable"
@@ -352,26 +272,6 @@ public struct FirstRunReading: Sendable, Equatable {
         rowStates = Dictionary(value.projection.rows.map { ($0.id, $0.state) }, uniquingKeysWith: { first, _ in first })
         rowLastCauses = Dictionary(value.projection.rows.compactMap { row in row.reason.lastCause.map { (row.id, $0) } }, uniquingKeysWith: { first, _ in first })
         rowLocalUsage = Dictionary(value.projection.rows.compactMap { row in row.localUsage.map { (row.id.lowercased(), $0) } }, uniquingKeysWith: { first, _ in first })
-        var readings: [String: [FirstRunReading]] = [:]
-        for row in value.projection.rows where row.kind == .tool {
-            // The plan-wide windows the engine currently reads; the tightest one per period.
-            var fiveHour: Double?, weekly: Double?
-            for account in row.accounts where account.valueState == .current {
-                for window in account.windows where window.current && window.modelScope == nil {
-                    guard let left = window.remainingPercent else { continue }
-                    switch window.role {
-                    case .session: fiveHour = min(fiveHour ?? left, left)
-                    case .weekly: weekly = min(weekly ?? left, left)
-                    default: break
-                    }
-                }
-            }
-            var list: [FirstRunReading] = []
-            if let fiveHour { list.append(.init(kind: .fiveHour, percent: Int(max(0, min(100, fiveHour)).rounded()))) }
-            if let weekly { list.append(.init(kind: .weekly, percent: Int(max(0, min(100, weekly)).rounded()))) }
-            if !list.isEmpty { readings[row.id] = list }
-        }
-        rowReadings = readings
         // A current reading answers the press.
         retryNotices = retryNotices.filter { rowStates[$0.key] != .fresh }
         changed()
@@ -402,23 +302,14 @@ public struct FirstRunReading: Sendable, Equatable {
     public func clearAcceptedPrivateState() {
         lastIntentRequestID = nil; pluginToken = nil; pluginPhase = .idle; expectedPluginTool = nil; completedPluginRequestID = nil; pendingPluginResults = []
         activeRequestToken = nil; inspectionToken = nil; diagnosticsToken = nil; diagnosticsSummary = nil;diagnosticsPresentation=nil; notice = .none
-        firstRunEngineReadyAt = nil; firstRunToolRetryAt = [:]
-        if facts != nil { factsClearedSinceAccepted = true }
         facts = nil; rowsSummary = nil; claudeRowState = nil; rowConsent = nil; selectedIDs = []; phase = .idle
-        if !firstRunAnsweredWithRefusal { firstRunToolChoices = [:]; firstRunOptInChoices = [:]; keychainLater = false }
-        rowCodes = [:]; rowStates = [:]; rowLastCauses = [:]; rowReadings = [:]; rowLocalUsage = [:]; retryNotices = [:]; changed()
+        rowCodes = [:]; rowStates = [:]; rowLastCauses = [:]; rowLocalUsage = [:]; retryNotices = [:]; changed()
     }
     /// D41: Claude Code's saved-login path, when it is here and usable.
     private var claudeSavedLogin: WireConsentScope? {
         facts?.scopes.first {
             $0.tool == "claude" && $0.route == .savedLoginApi && $0.detected && !$0.retired && $0.disabledReason == nil && !$0.cleanupPending
         }
-    }
-    /// D41: the first-run sheet asks once, unless the login reads without the Keychain or the
-    /// user already chose. Later only hides the question; nothing is recorded.
-    public var asksForKeychainOnFirstRun: Bool {
-        guard let scope = claudeSavedLogin, !keychainLater else { return false }
-        return scope.keychain == .unset && claudeRowState != .fresh
     }
     /// D41: the standing state after Later or a refusal. It is shown, never prompted.
     public var needsKeychainAccess: Bool {
@@ -445,7 +336,6 @@ public struct FirstRunReading: Sendable, Equatable {
         default: return false
         }
     }
-    public func chooseKeychainLater() { keychainLater = true; changed() }
     /// D41: the button is the consent, so no second confirmation. The engine's foreground read
     /// after this grant is what makes macOS show its dialog; nothing else may trigger it.
     public func allowKeychain() async { await allowKeychain(tool: "claude") }
@@ -544,6 +434,63 @@ public struct FirstRunReading: Sendable, Equatable {
         phase = .confirmation(value); changed()
         return value
     }
+
+    /// #2976: the one path that a tool's consent on the first-run page stands for. The page discloses that path only, so
+    /// local history and every further sign-in keep their own question. A path the user refused before is offered again
+    /// (the page opens on the user's own press); nothing here allows it. It says what the tool waits for, also while the
+    /// engine is away or another grant is on its way: only `allowQuota` needs `canMutate`.
+    public func quotaConsentScope(forTool tool: String) -> WireConsentScope? {
+        let open = (facts?.scopes ?? []).filter { $0.tool == tool && isOpen($0) }
+        for route in [RowsRoute.runtimeRpc, .statusLine, .savedLoginApi] {
+            if let scope = open.first(where: { $0.route == route && !Self.separateOptInScopes.contains($0.scope) }) { return scope }
+        }
+        // A key that the tool itself saved on this Mac, never one the user would still have to type.
+        let keys = open.filter { $0.route == .apiKeyApi }
+        if let found = keys.first(where: { scope in
+            facts?.readerRoutes?.contains { $0.scope == scope.scope && $0.presence == "present" } == true
+        }) { return found }
+        // The engine's row waits for the sign-in: a key path that is only on by default would bring nothing.
+        if savedLoginFollowsTool(tool), let signIn = firstRunOptIn(forTool: tool),
+           let scope = open.first(where: { $0.scope == signIn.scope }) { return scope }
+        return keys.first(where: \.defaultCheck)
+    }
+    /// The paths of the tool that can bring its quota. Local history alone is not that.
+    private func quotaScopes(_ tool: String) -> [WireConsentScope] {
+        (facts?.scopes ?? []).filter { $0.tool == tool && $0.route != .localLog }
+    }
+    /// The user allowed a quota path of this tool. A path that is only on by default has no decision and is not that.
+    public func isQuotaAllowed(_ tool: String) -> Bool { quotaScopes(tool).contains { $0.state == .allowed } }
+    /// The engine still erases what a refused quota path of this tool had kept; it can be offered again after that.
+    public func isQuotaCleanupPending(_ tool: String) -> Bool { quotaScopes(tool).contains(where: \.cleanupPending) }
+    /// #2976: whether an undecided quota path is read already. A compiled default alone does not say so: a store that asks
+    /// first ignores it. Only the engine's accepted rows do, so without rows the answer is no.
+    public enum QuotaDefault: Sendable, Equatable { case no, unsure, reading }
+    public func quotaDefault(_ tool: String) -> QuotaDefault {
+        let open = quotaScopes(tool).filter { isOnByDefault($0.scope) }
+        guard !open.isEmpty, let consent = rowConsent?[tool], consent == .implicit || consent == .allowed else { return .no }
+        if rowStates[tool] == .fresh || rowStates[tool] == .stale { return .reading }
+        // The row speaks for the whole tool: "allowed" can stand for its local history only, and "implicit" does not
+        // open a Keychain sign-in.
+        return consent == .implicit && open.contains { $0.keychain == nil || $0.keychain == .allow } ? .reading : .unsure
+    }
+    /// A quota path of the tool is read now: allowed, or by default and the engine says so.
+    public func isQuotaReading(_ tool: String) -> Bool { isQuotaAllowed(tool) || quotaDefault(tool) == .reading }
+    /// The user's press on "Allow reading" in that tool's own consent: one grant with that one path and, where the sign-in
+    /// is in the Keychain, its Keychain choice, which the page names. Returns what became of the press.
+    @discardableResult public func allowQuota(forTool tool: String) async -> ScopeConsentAttempt {
+        guard let scope = quotaConsentScope(forTool: tool) else { return .notSent }
+        guard canMutate else { unsavedQuotaTools.insert(tool); changed(); return .notSent }
+        let keychain = scope.keychain != nil && scope.keychain != .allow ? [scope.scope] : []
+        let value = ScopeConsentConfirmation(id: UUID(), intent: .init(mutation: .allow(scopes: [scope.scope], keychain: keychain)))
+        quotaRequest = (value.intent.requestID, tool)
+        phase = .confirmation(value); changed()
+        let attempt = await confirm(value.id)
+        if attempt == .sent, uncommittedRequestID != value.intent.requestID { unsavedQuotaTools.remove(tool) } else { unsavedQuotaTools.insert(tool) }
+        changed()
+        return attempt
+    }
+    /// #2976: the user pressed "Allow reading" for this tool, and nothing was saved.
+    public func isQuotaNotSaved(_ tool: String) -> Bool { unsavedQuotaTools.contains(tool) }
 
     @discardableResult public func requestAllow() -> ScopeConsentConfirmation? {
         let eligible = selectedIDs.filter { canChoose($0) }.sorted()
@@ -648,10 +595,6 @@ public struct FirstRunReading: Sendable, Equatable {
         }
         return error is ScopeConsentCommandFailure || error is EngineConsentGrantError ? .rejected : .sent
     }
-    /// D61: the 5h and weekly values the engine reads for this tool now; empty until a reading exists.
-    public func firstRunReadings(forTool tool: String) -> [FirstRunReading] { rowReadings[tool] ?? [] }
-    /// D41: the first-run page offers Allow and Later on the Claude Code row while the Keychain question is open.
-    public var firstRunKeychainChoiceOpen: Bool { asksForKeychainOnFirstRun && isFirstRunToolChosen("claude") }
     /// G3-38 / G3-45: why a detected tool cannot be read, when the engine's rows say so.
     public func block(forTool tool: String) -> ScopeToolBlock? {
         switch rowCodes[tool] {
@@ -699,28 +642,6 @@ public struct FirstRunReading: Sendable, Equatable {
             absent.append(FirstRunTool(tool: scope.tool, scopes: [], routes: [], block: nil, promptsKeychain: false, detected: false))
         }
         return firstRunTools + absent
-    }
-    /// G3-153: row codes that say, for sure, there is nothing to read now: no plan, not signed in, a login type or
-    /// local login data that cannot be read. A timeout, a network error or a pending read is not in this set: it may
-    /// succeed on a retry, so its tool stays ticked.
-    static let definitiveNothingToRead: Set<String> = [
-        "no_plan", "not_signed_in", "login_expired", "unsupported_login", "unsupported_client", "team_unsupported", "codex_custom_provider",
-        "file_missing", "file_unreadable", "file_linked", "region_refused",
-    ]
-    /// True when the engine's row for this tool is a definitive "nothing to read" answer.
-    public func firstRunToolHasNothingToRead(_ tool: String) -> Bool {
-        rowCodes[tool].map { Self.definitiveNothingToRead.contains($0.rawValue) } ?? false
-    }
-    /// Checked unless the user unchecked it, it cannot be read, the engine says there is nothing to read (G3-153:
-    /// untouched only; a choice the user made always stands), or every path was already refused.
-    public func isFirstRunToolChosen(_ tool: String) -> Bool {
-        guard let entry = firstRunTools.first(where: { $0.tool == tool }), entry.canRead else { return false }
-        if let choice = firstRunToolChoices[tool] { return choice }
-        if isFirstRunRefused(tool) { return false }
-        let states = entry.scopes.compactMap { id in facts?.scopes.first { $0.scope == id }?.state }
-        if let saved = firstRunSavedChoices[tool] { return states.contains(.allowed) || (saved && !states.allSatisfy { $0 == .denied }) }
-        if firstRunToolHasNothingToRead(tool) { return false }
-        return !states.allSatisfy { $0 == .denied }
     }
     /// Settings: a tool reads when any standard path of it is read (explicitly allowed or on by default).
     /// Sampling #954: requiring every path showed Off while the history was still read (Off, then On while the
@@ -783,25 +704,12 @@ public struct FirstRunReading: Sendable, Equatable {
         let value = ScopeConsentConfirmation(id: UUID(), intent: .init(mutation: .revokeTool(scopes: deny)))
         phase = .confirmation(value); changed(); return value
     }
-    public func chooseFirstRunTool(_ tool: String, chosen: Bool) {
-        guard canMutate, firstRunTools.contains(where: { $0.tool == tool && $0.canRead }) else { return }
-        firstRunRefusedTools.remove(tool); firstRunSavedChoices[tool] = nil
-        firstRunToolChoices[tool] = chosen; changed()
-    }
     /// G3-155: the tool's own opt-in path (ZCode's QR-code sign-in; D529: OpenCode's stored OpenCode Go key), when the
     /// engine found it on this Mac. The OpenCode store path is detected only when OpenCode's store has an opencode-go entry.
     /// macrevb-1388-4: a refused OpenCode store path is never presented again, in first run as in Settings.
     public func firstRunOptIn(forTool tool: String) -> WireConsentScope? {
         facts?.scopes.first { $0.tool == tool && ($0.scope == ZCodeSavedLogin.scope || ($0.scope == OpenCodeStoredKey.scope && $0.state != .denied))
             && $0.detected && !$0.retired && $0.disabledReason == nil && !$0.cleanupPending }
-    }
-    /// Off unless the user ticked it, or it is already allowed. b8-owner-37: when the engine says the sign-in is the
-    /// route it reads (`savedLoginIsTheRoute`), the box follows the tool's own tick; the user can still untick it.
-    public func isFirstRunOptInChosen(_ scope: String) -> Bool {
-        if let choice = firstRunOptInChoices[scope] { return choice }
-        guard let entry = facts?.scopes.first(where: { $0.scope == scope }) else { return false }
-        if entry.state == .allowed { return true }
-        return firstRunSavedChoices[entry.tool] == nil && savedLoginFollowsTool(entry.tool) && isFirstRunToolChosen(entry.tool)
     }
     /// b8-owner-36/37: the engine's row for this tool says ZCode's QR-code sign-in is the route it would read and what it
     /// still waits for (its permission or its Keychain choice): no provider-file key took the route. Then the tool's own
@@ -828,10 +736,6 @@ public struct FirstRunReading: Sendable, Equatable {
         let needsKeychain = scope.keychain != nil && scope.keychain != .allow
         if scope.state != .allowed || needsKeychain { allow.append(scope.scope) }
         if needsKeychain { keychain.append(scope.scope) }
-    }
-    public func chooseFirstRunOptIn(_ scope: String, chosen: Bool) {
-        guard canMutate, let entry = facts?.scopes.first(where: { $0.scope == scope }), firstRunOptIn(forTool: entry.tool) != nil else { return }
-        firstRunOptInChoices[scope] = chosen; changed()
     }
     /// D529: an OpenCode Go row that reads nothing for want of a key, while OpenCode's own store has one and that path was
     /// never decided, offers to read it. A refusal is remembered (never offered again); Settings › Data & Privacy withdraws.
@@ -864,94 +768,6 @@ public struct FirstRunReading: Sendable, Equatable {
         let value = ScopeConsentConfirmation(id: UUID(), intent: .init(mutation: mutation))
         phase = .confirmation(value); changed(); return value
     }
-    /// D61 (3): when any tool can be read, at least one must be ticked before Done.
-    public var firstRunChoiceSatisfied: Bool {
-        guard !factsClearedSinceAccepted else { return false } // choices were reset with the facts: wait for new ones
-        if firstRunAnsweredWithRefusal {
-            // The rule held when Done was pressed, and the engine refused what was ticked. So nothing ticked is an answer
-            // now, unless the user has just unticked the last tool that is still allowed.
-            let open = firstRunTools.filter { $0.canRead && !isFirstRunRefused($0.tool) }
-            return open.contains { isFirstRunToolChosen($0.tool) } || !open.contains { $0.scopes.contains { isAllowed($0) } }
-        }
-        // A tool the engine says has nothing to read does not hold Done back when the user left it unticked.
-        // Nor does one the engine did not save: Done then finishes without it.
-        let readable = firstRunTools.filter { $0.canRead && !isFirstRunRefused($0.tool) && (!firstRunToolHasNothingToRead($0.tool) || firstRunToolChoices[$0.tool] != nil) }
-        return readable.isEmpty || readable.contains { isFirstRunToolChosen($0.tool) }
-    }
-    /// The one grant Done sends: checked tools allowed, unchecked ones refused. A tool that cannot
-    /// be read is left as it is. A Keychain-capable path (by access class, D61) gets its Keychain
-    /// read only when ticked, when no Keychain choice exists yet and its tool does not already read
-    /// without it, so macOS asks at most once (D41).
-    public func firstRunChoiceIntent() -> ScopeConsentIntent? {
-        guard let facts else { return nil }
-        var allow: [String] = [], deny: [String] = [], keychain: [String] = []
-        // A tool the engine did not save is left as it is: shown unticked, which is not the user's refusal.
-        for entry in firstRunTools where entry.canRead && !isFirstRunRefused(entry.tool) {
-            let chosen = isFirstRunToolChosen(entry.tool)
-            for id in entry.scopes {
-                guard let scope = facts.scopes.first(where: { $0.scope == id }) else { continue }
-                // Already saved: only a path that has no decision yet still takes the saved choice.
-                if let saved = firstRunSavedChoices[entry.tool], scope.state != .unset || saved != chosen { continue }
-                if chosen {
-                    if scope.state != .allowed { allow.append(id) }
-                    if scope.keychain == .unset, rowStates[scope.tool] != .fresh, !keychainLater {
-                        if scope.state == .allowed { allow.append(id) }
-                        keychain.append(id)
-                    }
-                } else if scope.state != .denied {
-                    deny.append(id)
-                }
-            }
-            // The user's own untick withdraws the whole tool: also an allowed path that the tick never covers, such as a
-            // separate sign-in saved by an earlier Done. As with Off in Settings, a path not found now counts too.
-            if firstRunToolChoices[entry.tool] == false {
-                deny += facts.scopes.filter { $0.tool == entry.tool && $0.state == .allowed && !entry.scopes.contains($0.scope) }.map(\.scope)
-            }
-        }
-        // G3-155: a separate opt-in path is allowed only by its own tick, never because its tool is ticked; unticked
-        // after being allowed, it is refused. Untouched and not allowed, it stays as it is.
-        // b8-owner-37: the tick also sends the path's Keychain choice; without it the engine kept the sign-in waiting
-        // (keychain_unset) and Done read nothing. When the sign-in is the only route, the tool's tick stands for it.
-        for entry in firstRunTools where entry.canRead && !isFirstRunRefused(entry.tool) {
-            guard let optIn = firstRunOptIn(forTool: entry.tool) else { continue }
-            let explicit = firstRunOptInChoices[optIn.scope]
-            guard explicit != nil || (firstRunSavedChoices[entry.tool] == nil && savedLoginFollowsTool(entry.tool)) else { continue }
-            if isFirstRunOptInChosen(optIn.scope), isFirstRunToolChosen(entry.tool) {
-                savedLoginAllow(optIn, allow: &allow, keychain: &keychain)
-            } else if (explicit != nil || optIn.state == .allowed), optIn.state != .denied, !deny.contains(optIn.scope) {
-                deny.append(optIn.scope)
-            }
-        }
-        guard !allow.isEmpty || !deny.isEmpty else { return nil }
-        return .init(mutation: .choose(allow: allow, deny: deny, keychain: keychain), partial: true)
-    }
-    /// Done's one consent request (owner 10-27: one first-run consent). Returns false when the request
-    /// was not sent or the engine rejected it, so the page stays open with the user's choices. #2984: also false
-    /// when the engine saved the others but not every tool; `firstRunRefusals` then names those.
-    public func commitFirstRunChoices() async -> Bool {
-        guard !factsClearedSinceAccepted else { logSaveRefusal("factsCleared"); return false }
-        guard facts != nil else { return true }
-        guard firstRunChoiceSatisfied else { logSaveRefusal("noToolChosen"); return false }
-        guard let intent = firstRunChoiceIntent() else { return true }
-        guard canMutate else { logSaveRefusal("notReady"); return false }
-        let value = ScopeConsentConfirmation(id: UUID(), intent: intent)
-        let sent = firstRunTools.filter { $0.canRead && !isFirstRunRefused($0.tool) && firstRunSavedChoices[$0.tool] == nil }
-        firstRunSentDraft = FirstRunDraft(tools: firstRunToolChoices, optIns: firstRunOptInChoices, keychainLater: keychainLater,
-                                          sent: Dictionary(uniqueKeysWithValues: sent.map { ($0.tool, isFirstRunToolChosen($0.tool)) }),
-                                          onByDefault: Set(sent.filter { $0.scopes.contains { isOnByDefault($0) } }.map(\.tool)))
-        firstRunGrantRequestID = intent.requestID; firstRunRefusals = []; firstRunSavedOthers = false
-        phase = .confirmation(value); changed()
-        let attempt = await confirm(value.id)
-        if attempt == .notSent { logSaveRefusal("notSent") }
-        return attempt == .sent && firstRunRefusals.isEmpty
-    }
-    /// HIST-IMP-03: true once, for the committed receipt of the first-run Done grant. Ordinary
-    /// Settings allow, revoke and forget receipts never start the first-run import.
-    public func takeCommittedFirstRunGrant(_ value: EngineGrantResult) -> Bool {
-        guard let id = firstRunGrantRequestID, value.receipt.requestId == id else { return false }
-        firstRunGrantRequestID = nil
-        return value.committedAt != nil && !value.supersededByLaterConsent && value.receipt.code == .ok
-    }
     /// A user-triggered read only. Its completion cannot replace accepted permission facts.
     public func inspectConsent() async {
         guard canInspect, !Task.isCancelled else { return }
@@ -972,118 +788,11 @@ public struct FirstRunReading: Sendable, Equatable {
 
 }
 
-// MARK: - First-run scan (owner 11-12, D216)
-
-/// The reader's state as the first-run page shows it. `waiting` and `slow` carry the seconds waited.
-public enum FirstRunEngineState: Equatable, Sendable { case starting, waiting(Int), slow(Int), ready, failed }
-/// One tool row of the scan. `reading` and `slowReading` carry the seconds waited; every other case is a result.
-public enum FirstRunToolStatus: Equatable, Sendable {
-    case finding, waitingForEngine, reading(Int), slowReading(Int)
-    case read, readAfterDone, signInNeeded, unsupportedLogin, couldNotRead, notRead, notSaved, notReadable
-    /// False while the row is still waiting for something; true for every result (a timeout counts: it never blocks).
-    public var isSettled: Bool {
-        switch self {
-        case .finding, .waitingForEngine, .reading, .slowReading: return false
-        default: return true
-        }
-    }
-}
-/// Why Done cannot be pressed yet (owner 11-12 answer 3: the reason is always shown).
-public enum FirstRunDoneBlock: Equatable, Sendable { case engineStarting, engineFailed, chooseOne }
-
 extension ScopeConsentController {
-    /// Seconds a reader may take for one tool before its row says "couldn't read" (E3).
-    public static let firstRunToolTimeout = 15
-    /// The reader should answer the handshake within this many seconds (E3); past it the page says how long it has waited.
-    public static let firstRunHandshakeTarget = 3
-    /// After this long the page says the reader is much slower than usual.
-    public static let firstRunSlowEngine = 15
-    /// A single tool starts saying how long it has been reading after this many seconds.
-    public static let firstRunSlowTool = 5
-
-    private func secondsSince(_ date: Date?) -> Int {
-        guard let date else { return 0 }
-        return max(0, Int(clock().timeIntervalSince(date)))
-    }
-    /// The local check of which tools are here (E2); it only lists rows early, the reader's rows decide (SET-9-37).
-    public func setFirstRunPresence(_ ids: [String]) { firstRunPresence = ids; changed() }
-    public var firstRunPresenceDone: Bool { firstRunPresence != nil }
-    public func setFirstRunEngineFailed(_ failed: Bool) {
-        guard firstRunEngineFailedFlag != failed else { return }
-        firstRunEngineFailedFlag = failed
-        if !failed { firstRunDraftStartedAt = clock() }
-        changed()
-    }
-    /// One clock step for the page's timers; the view calls it every second while the scan runs.
-    public func firstRunTick() { changed() }
-    public var firstRunEngine: FirstRunEngineState {
-        if firstRunEngineFailedFlag { return .failed }
-        if facts != nil { return .ready }
-        let waited = secondsSince(firstRunDraftStartedAt)
-        if waited >= Self.firstRunSlowEngine { return .slow(waited) }
-        return waited >= Self.firstRunHandshakeTarget ? .waiting(waited) : .starting
-    }
-    /// The rows the page lists: the reader's own once they exist, the local presence check before that.
-    public var firstRunListTools: [FirstRunTool] {
-        if facts != nil { return firstRunTools }
-        return (firstRunPresence ?? []).map { FirstRunTool(tool: $0, scopes: [], routes: [], block: nil, promptsKeychain: false) }
-    }
-    /// Supported tools this Mac does not have, for the "Not on this Mac" line; empty until the local check ran.
-    public var firstRunNotFound: [String] {
-        guard firstRunPresence != nil || facts != nil else { return [] }
-        let here = Set(firstRunListTools.map(\.tool))
-        return FirstRunPresenceCatalogue.tools.map(\.id).filter { !here.contains($0) }
-    }
-    public func firstRunToolStatus(_ tool: String) -> FirstRunToolStatus {
-        guard facts != nil else { return firstRunPresence?.contains(tool) == true ? .waitingForEngine : .finding }
-        guard let entry = firstRunTools.first(where: { $0.tool == tool }) else { return .notReadable }
-        if entry.block == .unsupportedLogin { return .unsupportedLogin }
-        if entry.block == .notSignedIn { return .signInNeeded }
-        if !entry.canRead { return .notReadable }
-        if isFirstRunRefused(tool) { return .notSaved }
-        if !isFirstRunToolChosen(tool) { return .notRead }
-        if rowReadings[tool]?.isEmpty == false || rowStates[tool] == .fresh || rowStates[tool] == .stale { return .read }
-        if entry.promptsKeychain { return .readAfterDone }
-        if rowStates[tool] == .failed { return .couldNotRead }
-        // Once the reader's rows are in, a tool is still being read only while its own row says pending; a row in any other
-        // state (needs consent, empty, ...) or no row at all is an answer, not something to wait for.
-        if rowConsent != nil, rowStates[tool] != .pending { return .read }
-        let waited = secondsSince(firstRunToolRetryAt[tool] ?? firstRunEngineReadyAt)
-        if waited >= Self.firstRunToolTimeout { return .couldNotRead }
-        return waited >= Self.firstRunSlowTool ? .slowReading(waited) : .reading(waited)
-    }
-    /// The honest count: rows with a result over rows listed.
-    public var firstRunProgress: (done: Int, total: Int) {
-        let tools = firstRunListTools
-        return (tools.filter { firstRunToolStatus($0.tool).isSettled }.count, tools.count)
-    }
-    /// True once the local check ran and every listed row has a result (or the reader failed to start).
-    public var firstRunScanSettled: Bool {
-        guard firstRunPresence != nil else { return false }
-        if firstRunEngineFailedFlag { return true }
-        guard facts != nil else { return false }
-        let progress = firstRunProgress
-        return progress.done == progress.total
-    }
-    public var firstRunDoneBlock: FirstRunDoneBlock? {
-        switch firstRunEngine {
-        case .ready: return firstRunChoiceSatisfied ? nil : .chooseOne
-        case .failed: return .engineFailed
-        default: return .engineStarting
-        }
-    }
-    /// Done stays disabled until the reader answered the handshake: the choices are saved through it (FR-9-10).
-    public var firstRunCanFinish: Bool { firstRunDoneBlock == nil }
-    public func retryFirstRunEngine() { onRetryEngine?() }
-    public func lookAgainForTools() { onLookAgain?() }
-    /// One row's "Try again": its 15 seconds start over; the reader is asked to read it.
-    public func retryFirstRunTool(_ tool: String) {
-        firstRunToolRetryAt[tool] = clock(); onRetryTool?(tool); changed()
-    }
     /// Test seam: put an engine row's state and readings in place without building a wire snapshot.
-    func setRowForTesting(_ tool: String, state: RowsState, readings: [FirstRunReading] = [], code: String? = nil, lastCause: String? = nil) {
+    func setRowForTesting(_ tool: String, state: RowsState, code: String? = nil, lastCause: String? = nil) {
         rowCodes[tool] = code.flatMap { RowsCode(rawValue: $0) }
         rowLastCauses[tool] = lastCause.flatMap { RowsCode(rawValue: $0) }
-        rowStates[tool] = state; rowReadings[tool] = readings.isEmpty ? nil : readings; changed()
+        rowStates[tool] = state; changed()
     }
 }

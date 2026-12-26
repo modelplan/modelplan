@@ -12,7 +12,7 @@ import { teSubscriptionWords } from '../../strings/te/subscriptions.js';
 import { brand } from './brand.js';
 import { savedLoginOf } from './overlays/consent.js';
 import { noToolHTML } from './overlays/empty.js';
-import type { TESubscriptionSnapshot } from './subscriptions.js';
+import { failureCause, knownAction, type TESubscriptionSnapshot } from './subscriptions.js';
 import { escapeHTML as html } from './tape.js';
 
 /** Whether the provider's sign-in may sit in the Keychain, as its own read disclosure says. */
@@ -27,18 +27,25 @@ type Tool = NonNullable<TESubscriptionSnapshot['subscriptionTools']>[number];
 const found = (tool: Tool) => tool.attached || tool.actions.includes('allow') || tool.status !== 'not-found';
 export const firstRunFound = (tools: readonly Tool[]) => tools.filter(tool => !tool.id.startsWith('declared:') && !tool.dismissed && found(tool));
 
-const waiting = (tool: Tool) => tool.actions.includes('allow');
+/** The tool waits for its own consent. That is what the host says of it, not whether a grant can be sent right now: while
+    another tool's grant is on its way, the row keeps its words and its key is only disabled. */
+const waiting = (tool: Tool) => tool.status === 'waiting' && tool.quotaConsent !== 'none';
+const askable = (tool: Tool) => waiting(tool) && tool.actions.includes('allow');
+/** What the heading counts: sign-ins that wait or are allowed, not tools that are refused, signed out or without quota. */
+const counted = (tool: Tool) => waiting(tool) || tool.quotaConsent === 'allowed' || tool.status === 'reading';
 
 export function firstRunPanel(post: (message: string) => void) {
   /** The one tool whose consent is open; empty on the list. */
   let asking = '';
+  /** The tool the host last opened the page for. A later snapshot repeats it; it opens the consent once. */
+  let taken = '';
   let listed: readonly Tool[] = [];
   const send = (key: string, value: string) => post(JSON.stringify({ action: 'manage', key, value }));
   const fill = (text: string, vars: Record<string, string | number>) =>
     Object.entries(vars).reduce((out, [key, value]) => out.replace('{' + key + '}', () => String(value)), text);
-  const link = (label: string, action: string, id: string, primary = false, spoken = label) =>
+  const link = (label: string, action: string, id: string, primary = false, spoken = label, enabled = true) =>
     `<button type="button" class="${primary ? 'te-sub-primary' : 'te-sub-outline'}"${primary ? ' data-primary' : ''} data-first-action="${action}" data-first-id="${html(id)}"${
-      spoken === label ? '' : ` aria-label="${html(spoken)}"`}>${html(label)}</button>`;
+      spoken === label ? '' : ` aria-label="${html(spoken)}"`}${enabled ? '' : ' disabled'}>${html(label)}</button>`;
 
   /** What the tool's sign-in is read from, as the host names it. */
   function source(words: Words, locale: Locale, tool: Tool) {
@@ -70,22 +77,28 @@ export function firstRunPanel(post: (message: string) => void) {
   };
 
   function state(words: Words, locale: Locale, tool: Tool) {
-    if (waiting(tool)) return teConsentWords[locale].signInFound;
-    if (tool.attached && tool.status === 'reading') return tool.plan ? fill(words.allowedPlan, { plan: tool.plan }) : words.allowed;
+    if (waiting(tool)) return tool.notSaved ? words.notSaved : tool.quotaConsent === 'default' ? words.readByDefault : teConsentWords[locale].signInFound;
+    if (tool.status === 'waiting') return words.noQuota;
+    // The host cannot say whether a read runs right now, so an allowed tool without a reading does not claim one. The name
+    // beside it has the plan, which only a reading brings.
+    if (tool.status === 'reading') return tool.plan || tool.last ? words.allowed : words.allowedUnread;
     if (tool.status === 'signed-out') return words.signedOut;
-    if (tool.status === 'failed') return tool.reason === 'file_unreadable' ? words.needsDisk : words.failed;
-    return words.readingNow;
+    if (tool.status === 'failed') return tool.reason === 'file_unreadable' ? words.needsDisk : failureCause(locale, tool) || words.failed;
+    return teSubscriptionWords[locale][tool.status];
   }
 
   function row(words: Words, locale: Locale, tool: Tool) {
     const name = html([tool.name, tool.plan].filter(Boolean).join(' · '));
+    // An action of a newer host draws no key; the row names it, so it does not just look as if nothing can be done.
+    const text = [state(words, locale, tool), ...tool.actions.filter(action => !knownAction(action))].join(' · ');
     const inner = `<span class="te-sub-mark">${brand(tool.tool ?? tool.id, tool.name)}</span>
-      <span class="te-first-name"><b>${name}</b><small>${html(state(words, locale, tool))}</small><small>${html(source(words, locale, tool).text)}</small></span>`;
+      <span class="te-first-name"><b>${name}</b><small${tool.status === 'failed' ? ' class="te-first-cause"' : ''}>${html(text)}</small><small>${html(source(words, locale, tool).text)}</small></span>`;
     // A waiting row opens that tool's own consent; it grants nothing by itself.
-    const open = waiting(tool) ? `<button type="button" class="te-first-open" data-first-action="ask" data-first-id="${html(tool.id)}">${inner}</button>` :
+    const open = waiting(tool) ? `<button type="button" class="te-first-open" data-first-action="ask" data-first-id="${html(tool.id)}"${askable(tool) ? '' : ' disabled'}>${inner}</button>` :
       `<div class="te-first-open">${inner}</div>`;
     const repair = waiting(tool) ? '' : tool.actions.includes('permissions') ? link(words.openSettings, 'permissions', tool.id) :
-      tool.actions.includes('retry') ? link(words.retry, 'retry', tool.id) : '';
+      tool.actions.includes('retry') ? link(words.retry, 'retry', tool.id) :
+      tool.actions.includes('update') ? link(words.update, 'update', tool.id) : '';
     return `<div class="te-first-row-page" data-first-row="${html(tool.id)}">${open}${repair}</div>`;
   }
 
@@ -93,18 +106,23 @@ export function firstRunPanel(post: (message: string) => void) {
     const here = firstRunFound(tools);
     listed = here;
     if (!here.length) {
-      // No claim before the host's list is in. A found tool the user dismissed is still a found tool.
-      if (!tools.length) return `<p class="te-first-note">${words.readingNow}</p>`;
+      // A found tool the user dismissed is still a found tool.
       if (!tools.some(found)) return noToolHTML(locale, 'data-first-action="connect-key"');
       return `<section class="te-empty-state"><div class="te-empty-intro"><h2>${teEdgeWords[locale].noSubscriptions}</h2></div>
         <div class="te-empty-actions">${link(teCommonWords[locale].subscriptions + ' ⏎', 'connect-key', '', true)}</div></section>`;
     }
-    const first = here.find(waiting);
+    const first = here.find(askable) ?? here.find(waiting);
+    const count = here.filter(counted).length;
+    // A sign-in that is read, or may be read, without a decision: the heading must not promise to ask before reading.
+    const read = here.some(tool => waiting(tool) && (tool.quotaConsent === 'default' || tool.quotaConsent === 'unsure'));
+    // Without a waiting sign-in no question comes any more.
+    const heading = !count ? words.emptyUnread : !first ? count === 1 ? words.allowedOne : fill(words.allowedTitle, { n: count }) : count === 1 ? read ? words.foundOneReading : words.foundOne :
+      fill(read ? words.foundTitleReading : words.foundTitle, { n: count });
     return `<div class="te-first-list">${here.map(tool => row(words, locale, tool)).join('')}
       <button type="button" class="te-first-add" data-first-action="connect-key">${html(words.addSubscription)}</button></div>
-      <div class="te-first-foot"><h2>${here.length === 1 ? words.foundOne : fill(words.foundTitle, { n: here.length })}</h2>
-      <p class="te-muted">${words.privacy}</p>
-      ${first ? link(fill(words.review, { name: first.name }), 'ask', first.id, true) : ''}</div>`;
+      <div class="te-first-foot"><h2>${heading}</h2>
+      ${first ? link(fill(words.review, { name: first.name }), 'ask', first.id, true, undefined, askable(first)) :
+        link(words.done, 'done', '', true, words.done.replace(' ⏎', ''))}</div>`;
   }
 
   function consent(words: Words, locale: Locale, tool: Tool) {
@@ -114,26 +132,39 @@ export function firstRunPanel(post: (message: string) => void) {
     const reads = keychain ? words.quotaToken : either ? words.quotaTokenEither :
       file ? fill(words.signInToken, { file }) : subscription.quotaEndpoint;
     const line = (term: string, text: string) => `<p><i>${term}</i>${html(text)}</p>`;
-    return `<div class="te-first-consent" data-first-consent="${html(tool.id)}"><h2>${html(fill(words.consentTitle, { name: tool.name }))}</h2>
+    return `<div class="te-first-consent" data-first-consent="${html(tool.id)}"><h2>${html(fill(tool.quotaConsent === 'default' ? words.consentTitleReading : words.consentTitle, { name: tool.name }))}</h2>
       <div class="te-first-detail">
       ${line(words.detailReads, reads)}
       ${line(keychain ? words.keychain : words.detailWhere, keychain ? words.keychainNote : shown || subscription.signIn)}
       ${line(words.detailKeeps, words.detailStorage)}
       ${line(words.detailNever, fill(words.detailLimits, { name: tool.name }))}</div>
       <div class="te-first-withdraw"><p>${words.withdraw}</p>${link(words.withdrawKey, 'connect-key', '')}</div>
-      <div class="te-first-actions">${link(words.allow, 'allow', tool.id, true, words.allow.replace(' ⏎', '') + ' ' + tool.name)}
+      <div class="te-first-actions">${link(words.allow, 'allow', tool.id, true, words.allow.replace(' ⏎', '') + ' ' + tool.name, askable(tool))}
       ${link(teCopy[locale].notNow + ' Esc', 'back', tool.id)}</div></div>`;
+  }
+
+  /** No list yet: the engine still looks, or it failed and the page says so with the one way on. */
+  function engineNote(words: Words, engine: NonNullable<TESubscriptionSnapshot['firstRunEngine']>) {
+    if (engine === 'looking') return `<p class="te-first-note" role="status">${words.looking}</p>`;
+    return `<section class="te-empty-state" data-role="te-first-failed" role="alert"><div class="te-empty-intro"><h2>${words.engineFailed}</h2>
+      ${engine === 'failed' ? `<p class="te-muted">${words.nothingRead}</p>` : ''}</div>
+      <div class="te-empty-actions">${link(words.tryAgain + ' ⏎', 'engine-retry', '', true, words.tryAgain)}</div></section>`;
   }
 
   return {
     render(state: TESubscriptionSnapshot, locale: Locale) {
       const words = teFirstRunWords[locale];
       const tools = state.subscriptionTools ?? [];
+      const screen = (body: string) => `<div class="te-sub-manage-screen te-first" data-role="te-first-run">${body}</div>`;
+      const engine = state.firstRunEngine ?? (tools.length ? 'ready' : 'looking');
+      // The tool the page was opened for is taken once the list is in, not before.
+      if (engine !== 'ready') { asking = ''; listed = []; return screen(engineNote(words, engine)); }
+      if (state.subscriptionFocus && state.subscriptionFocus !== taken) asking = taken = state.subscriptionFocus;
       const tool = firstRunFound(tools).find(item => item.id === asking && waiting(item));
       // A consent the host no longer asks for is closed, so it cannot come back on a later snapshot.
       if (!tool) asking = '';
       const body = tool ? consent(words, locale, tool) : list(words, locale, tools);
-      return `<div class="te-sub-manage-screen te-first" data-role="te-first-run">${body}</div>`;
+      return screen(body);
     },
     /** Escape on an open consent does what "Not now" does; false when the list is showing. */
     back() {
@@ -144,11 +175,13 @@ export function firstRunPanel(post: (message: string) => void) {
     activate(button: HTMLButtonElement) {
       const action = button.dataset.firstAction ?? '', id = button.dataset.firstId ?? '';
       if (action === 'connect-key') { post(JSON.stringify({ action: 'firstRunSubscriptions' })); return; }
-      if (action === 'ask') { if (listed.some(tool => tool.id === id && waiting(tool))) asking = id; return; }
+      if (action === 'done') { post(JSON.stringify({ action: 'close' })); return; }
+      if (action === 'engine-retry') { post(JSON.stringify({ action: 'firstRunRetry' })); return; }
+      if (action === 'ask') { if (listed.some(tool => tool.id === id && askable(tool))) asking = id; return; }
       if (action === 'back') { asking = ''; return; }
       // Allow is only ever sent from the tool's own open consent, and names that one tool.
       if (action === 'allow') { if (id !== asking) return; asking = ''; send(id, action); return; }
-      if (action === 'permissions' || action === 'retry') send(id, action);
+      if (action === 'permissions' || action === 'retry' || action === 'update') send(id, action);
     },
   };
 }

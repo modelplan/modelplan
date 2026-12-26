@@ -6,7 +6,8 @@ import ModelPlanSettings
 import ModelPlanCommunityHost
 @testable import ModelPlanAppIntegration
 
-@MainActor private final class ConnectionSurfaceFake: SettingsWindowSurface, FirstRunFrontRaising {
+@MainActor private final class ConnectionSurfaceFake: SettingsWindowSurface, FirstRunFrontRaising, FirstRunClosing {
+    var onClosed: (@MainActor () -> Void)?
     var prepares = 0, shows = 0, hides = 0, raises = 0
     func raiseToFront() { raises += 1 }
     var onPrepare: (() -> Void)?
@@ -76,6 +77,78 @@ import ModelPlanCommunityHost
         XCTAssertEqual(surface.raises, 2, "an explicit open is raised too")
         flow.dispose()
     }
+    func testAShownPageIsSavedAndAClosedOneIsNotShownAgain() async throws {
+        let application = try application(), surface = ConnectionSurfaceFake(); var closed = 0
+        let flow = try CommunityConnectionFlow(application: application, canPresent: { true }, showSettings: { _ in XCTFail("unexpected") },
+            makeFirstRun: { _ in surface })
+        flow.onSetupClosed = { closed += 1 }
+        await flow.presentSetupAtLaunch()
+        XCTAssertEqual(surface.shows, 1); XCTAssertTrue(flow.isPresentingSetup)
+        let saved = await application.editor.store.snapshot()
+        XCTAssertTrue(saved.preferences.onboarding.completed, "saved while the page is up")
+        surface.onClosed?()
+        XCTAssertFalse(flow.isPresentingSetup); XCTAssertEqual(closed, 1)
+        await flow.restoreFirstRunIfNeeded(); await flow.presentSetupAtLaunch()
+        XCTAssertEqual(surface.shows, 1)
+        flow.dispose()
+        let relaunched = try CommunityConnectionFlow(application: application, canPresent: { true }, showSettings: { _ in XCTFail("unexpected") },
+            makeFirstRun: { _ in surface })
+        await relaunched.presentSetupAtLaunch(); await relaunched.restoreFirstRunIfNeeded()
+        XCTAssertEqual(surface.shows, 1, "the invitation appears once")
+        relaunched.dispose()
+    }
+    /// The engine's ready signal restores in the background. It must not swallow the press that is opening the page.
+    func testARestoreDuringTheUsersOpenDoesNotDropThePress() async throws {
+        let application = try application(), surface = ConnectionSurfaceFake()
+        let flow = try CommunityConnectionFlow(application: application, canPresent: { true }, showSettings: { _ in XCTFail("unexpected") },
+            makeFirstRun: { _ in surface })
+        await flow.presentSetupAtLaunch()
+        surface.onClosed?()
+        var restores = 0
+        flow.admit = { [weak flow] in restores += 1; await flow?.restoreFirstRunIfNeeded(); return true }
+        await flow.openFirstRun(tool: "codex")
+        XCTAssertEqual(restores, 1); XCTAssertEqual(surface.shows, 2)
+        // A lock during the open still ends it, and the ended press does not hold later restores back.
+        surface.onClosed?()
+        flow.admit = { [weak flow] in flow?.suspend(); return true }
+        await flow.openFirstRun()
+        XCTAssertEqual(surface.shows, 2)
+        flow.admit = { true }
+        await flow.openFirstRun(); flow.suspend()
+        await flow.restoreFirstRunIfNeeded()
+        XCTAssertEqual(surface.shows, 4, "an interrupted page still comes back")
+        flow.dispose()
+    }
+    func testSleepTakesAnOpenPageAwayAndBringsItBackWithoutTakingFocus() async throws {
+        let application = try application(), surface = ConnectionSurfaceFake(); var activations = 0
+        let flow = try CommunityConnectionFlow(application: application, canPresent: { true }, showSettings: { _ in XCTFail("unexpected") },
+            activate: { activations += 1 }, makeFirstRun: { _ in surface })
+        await flow.presentSetupAtLaunch()
+        flow.suspend()
+        XCTAssertEqual(surface.hides, 1); XCTAssertTrue(flow.interrupted)
+        await flow.restoreFirstRunIfNeeded()
+        XCTAssertEqual(surface.shows, 2); XCTAssertEqual(activations, 1)
+        surface.onClosed?(); flow.suspend()
+        await flow.restoreFirstRunIfNeeded()
+        XCTAssertEqual(surface.shows, 2, "closed before the sleep: it stays closed")
+        flow.dispose()
+    }
+    func testAPageThatIsNotAdmittedIsNeitherShownNorCountedAsShown() async throws {
+        let application = try application(), surface = ConnectionSurfaceFake(); var admitted = false
+        let flow = try CommunityConnectionFlow(application: application, canPresent: { true }, showSettings: { _ in XCTFail("unexpected") },
+            makeFirstRun: { _ in surface })
+        flow.admit = { admitted }
+        await flow.presentSetupAtLaunch(); await flow.restoreFirstRunIfNeeded(); await flow.openFirstRun()
+        XCTAssertEqual(surface.shows, 0); XCTAssertEqual(surface.prepares, 0)
+        var saved = await application.editor.store.snapshot()
+        XCTAssertFalse(saved.preferences.onboarding.completed)
+        admitted = true
+        await flow.reopenSetup()
+        XCTAssertEqual(surface.shows, 1)
+        saved = await application.editor.store.snapshot()
+        XCTAssertTrue(saved.preferences.onboarding.completed)
+        flow.dispose()
+    }
     func testExistingFirstRunActionReachesSurfaceWithoutTakingSystemEffectReceiver() async throws {
         let application = try application(), surface = ConnectionSurfaceFake()
         await application.reload(); var hostRequests = 0
@@ -100,8 +173,7 @@ import ModelPlanCommunityHost
     func testCompletedSetupRoutesActionableMissingDataToConnectionsOrAbout() async throws {
         let application = try application(), surface = ConnectionSurfaceFake(), backend = ConnectionBackendFake()
         await application.reload()
-        _ = try await application.editor.completeFirstRun(options: .init(preferences: application.editor.snapshot!.preferences),
-            action: .done, host: .standalone, expectedRevision: application.editor.snapshot!.revision)
+        try await application.editor.recordFirstRunShown()
         var panes: [String?] = [], factories = 0
         let flow = try CommunityConnectionFlow(application: application, backend: backend, canPresent: { true }, showSettings: { panes.append($0) },
             makeFirstRun: { _ in factories += 1; return surface })
@@ -167,8 +239,7 @@ import ModelPlanCommunityHost
     }
     func testCompletedOnboardingRestartRestoresCanonicalAdmissionExactlyOnceWithoutAWindow() async throws {
         let application = try application(); await application.reload()
-        _ = try await application.editor.completeFirstRun(options: .init(preferences: application.editor.snapshot!.preferences),
-            action: .done, host: .standalone, expectedRevision: application.editor.snapshot!.revision)
+        try await application.editor.recordFirstRunShown()
         let backend = ConnectionBackendFake(), base = UnwiredEntryStub(); var surfaces = 0
         backend.snapshot = try .init(consentGeneration: 7, tools: [.init(tool: .codex, authorization: .allowed)], mode: .automatic)
         let flow = try CommunityConnectionFlow(application: application, backend: backend, canPresent: { false }, showSettings: { _ in XCTFail("unexpected window") },

@@ -82,7 +82,7 @@ import ModelPlanCore
             canPresent: { true }, makeFirstRun: { _ in firstRun })
         defer { entry.flow.dispose() }
         await entry.restorePreferences()
-        let view = SettingsConnectionsView(editor: app.editor, firstRun: true)
+        let view = SettingsConnectionsView(editor: app.editor)
         let request = try XCTUnwrap(app.editor.connections.requestForget(.claude))
         await app.editor.connections.confirm(request.id)
         let counts = await wire.counts(); XCTAssertEqual(counts, [3, 1])
@@ -190,7 +190,7 @@ import ModelPlanCore
             canPresent: { true }, makeFirstRun: { _ in firstRun })
         defer { entry.flow.dispose() }
         await entry.restorePreferences()
-        let view = SettingsConnectionsView(editor: app.editor, firstRun: true)
+        let view = SettingsConnectionsView(editor: app.editor)
         XCTAssertEqual(app.editor.connections.phase, .failed(.requestFailed))
         XCTAssertNil(app.editor.connections.snapshot)
         XCTAssertEqual(app.editor.context.about.cliState, .ready, "Verified component is not successful canonical data")
@@ -281,7 +281,7 @@ import ModelPlanCore
             row.retireControls()
         }
     }
-    func testReadingModesRenderHumanBilingualLabelsInTheFirstRunSection() async throws {
+    func testReadingModesRenderHumanBilingualLabels() async throws {
         let root = try bundle(), wire = Wire(), desktop = Desktop()
         let port = CommunityApplicationFactory.makeConsentPort(bundle: root, transport: wire)
         let backend = CommunityConnectionBackend(port: port, desktop: .init(readOnly: desktop, normal: desktop))
@@ -293,7 +293,7 @@ import ModelPlanCore
             (.passive, "Passive reading", "被动读取"), (.off, "Reading disabled", "已停用读取"), (.unknown, "Not verified", "尚未核验")]
         for (mode, en, zh) in values {
             app.editor.connections.receive(try .init(consentGeneration: 1, mode: mode))
-            let view = SettingsConnectionsView(editor: app.editor, firstRun: true)
+            let view = SettingsConnectionsView(editor: app.editor)
             for language in [SettingsLanguage.english, .chinese] {
                 view.apply(language: language)
                 let expected = language == .english ? "Usage reading mode: " + en : "用量读取模式：" + zh
@@ -302,5 +302,4 @@ import ModelPlanCore
             }
         }
     }
-
 }

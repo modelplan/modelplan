@@ -69,9 +69,7 @@ private actor U8JourneyEngine:EngineClient {
         await app.prepare()
         defer { app.composition.dock.close() }
         let entry=app.scopeConsentEntry
-        let firstRun=try entry.makeFirstRunView(language:.english)
-        try require(firstRun !== entry.view,"first run must not steal the Settings view")
-        try require(firstRun.window == nil && entry.view.window == nil,"journey must remain non-windowed")
+        try require(entry.view.window == nil,"journey must remain non-windowed")
         await app.composition.start()
         try require(entry.controller.facts?.scopes.count == 4,"normal entry must share accepted consent facts")
         var settingsContext=app.settingsHost.application.editor.context
@@ -89,8 +87,6 @@ private actor U8JourneyEngine:EngineClient {
         try require(entry.controller.selectedIDs.isEmpty,"first-run facts must not pre-check standard or browser scopes")
         entry.controller.selectAll()
         try require(entry.controller.selectedIDs == ["codex.local_history","cursor.saved_login"],"select all must include only known standard paths, never browser or unknown routes")
-        try require(try entry.makeFirstRunView(language:.chinese) === firstRun,"first-run redisplay must reuse its draft")
-        try require(entry.controller.selectedIDs == ["codex.local_history","cursor.saved_login"],"language/redisplay must not reset explicit selection")
         let engine=app.composition.client as! U8JourneyEngine
         try require(await engine.recorded().isEmpty,"construction/selection must not grant")
         guard let confirmation=entry.controller.requestAllow() else { throw Failure(description:"one shared grant factory must serve first run") }
@@ -114,16 +110,11 @@ private actor U8JourneyEngine:EngineClient {
             try require(!hasCopy(view),"scope Copy diagnostics must not duplicate About")
             view.retirePresentation()
         }
-        entry.endFirstRunPresentation()
-        try require(firstRun.arrangedSubviews.isEmpty && entry.controller.facts != nil,"closing first run must retire only its view, not accepted permissions")
         await app.composition.store.consume(.clearPrivateViews(.init(revision:2,reason:.connectionLost,previous:nil,nextFloor:nil)))
         try require(entry.controller.facts == nil && entry.controller.selectedIDs.isEmpty && entry.controller.diagnosticsSummary == nil && entry.controller.diagnosticsPresentation == nil,"privacy clear must withdraw every shared consent state")
-        let restored=try entry.makeFirstRunView(language:.english)
         try await engine.restoreWithoutSavedGrant()
         try require(entry.controller.selectedIDs.isEmpty && !entry.controller.isAllowed("cursor.saved_login"),"a missing saved grant after update must ask again without assuming entitlement")
         try require(await engine.recorded().count == 1,"restore must not replay a consent mutation")
-        entry.endFirstRunPresentation()
-        try require(restored.arrangedSubviews.isEmpty,"restored first-run view must retire independently")
         await app.composition.stop()
     }
     static func menu() async throws {

@@ -1288,17 +1288,22 @@ details.te-sub-disclosure > summary { padding:0 14px; cursor:pointer }
 .te-panel[data-panel=first-run] .te-sub-manage-screen.te-first { display:flex; flex-direction:column; overflow:hidden }
 .te-first-list { flex:0 1 auto; min-height:48px; overflow:auto }
 .te-first-row-page { display:flex; align-items:center; border-bottom:1px solid #1a1a1b }
-.te-first-row-page > button[data-first-action=permissions], .te-first-row-page > button[data-first-action=retry] { flex:none; margin-inline-end:14px }
+.te-first-row-page > button[data-first-action=permissions], .te-first-row-page > button[data-first-action=retry], .te-first-row-page > button[data-first-action=update] { flex:none; margin-inline-end:14px }
 .te-first-open { flex:1; display:grid; grid-template-columns:16px minmax(0,1fr); column-gap:10px; align-items:center;
   min-width:0; padding:5px 14px; border:0; background:none; color:inherit; font:inherit; text-align:start }
 button.te-first-open { cursor:pointer }
+/* #2976: while one tool's grant is on its way, the other rows keep their words and only the filled key dims. */
+.te-panel[data-panel=first-run] button.te-first-open:disabled { opacity:1; cursor:default }
+.te-first :is(.te-sub-primary, .te-sub-outline):disabled { opacity:.4; cursor:default }
 .te-first-name { display:grid; min-width:0 }
 .te-first-name b { font:700 11px/14px var(--te-font) }
 .te-first-name > * { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+/* The cause of a failed read is one to three short sentences; it wraps, because its end can name the next step. */
+.te-first-name > .te-first-cause { white-space:normal }
 .te-first-add { display:block; width:calc(100% - 28px); height:23px; margin:2px 14px; border:1px dashed var(--te-empty); background:none; color:var(--te-muted); font:700 11px var(--te-font); text-align:left; cursor:pointer }
 .te-first-foot { flex:none; padding:10px 14px 12px }
 .te-first-foot h2, .te-first-consent h2 { margin:0 0 6px; font:700 14px/18px var(--te-font) }
-.te-first-foot p { margin:0 0 12px; white-space:normal }
+.te-first-foot h2 { margin-bottom:12px }
 .te-first-consent { overflow:auto }
 .te-first-consent h2 { padding:16px 14px 0 }
 .te-first-detail { padding:4px 14px 10px; border-bottom:1px solid var(--te-empty) }

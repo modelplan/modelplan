@@ -152,7 +152,6 @@ private enum CardMovementPlace { case right, left, floating }
             }, makeSettingsSurface: { _ in CardMovementNoWindowSurface() },
             isolatedResetNotificationLedger: profile.appendingPathComponent("reset-notifications.json"), activateSettings: {})
         app.makeFirstRunSurface = { _ in CardMovementNoWindowSurface() }
-        app.makeFirstRunSurfaceWithConsent = { _, _ in CardMovementNoWindowSurface() }
         await app.prepare()
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
         app.allowDockPresentation()

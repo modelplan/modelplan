@@ -11,7 +11,7 @@ import ModelPlanWire
 
 /// #3151: the app's real entries (status menu, app menu, widget, Glance, Deck, "manage subscriptions", About, a notice and
 /// Diagnostics) open the new Settings window on their section, with no switch set. First run's entries are in
-/// G345FirstRunChooserJourneyTests. The TE subscription manager needs a verified bundle, so it is not built here.
+/// G345SettingsToolRowsJourneyTests. The TE subscription manager needs a verified bundle, so it is not built here.
 @MainActor final class SettingsEntryJourneyTests: XCTestCase {
     private func rows() throws -> WireRowsSnapshot {
         let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()

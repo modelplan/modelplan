@@ -500,6 +500,15 @@ import ModelPlanWire
         XCTAssertEqual(routed, [], "nothing but the mark opened and closed it")
         await client.complete()
 
+        // #2976: a waiting row sends this from the page (te-glance-states.spec.mjs). It opens the Deck, which gets that
+        // tool's consent, in the official build too; the Glance does not go to Settings or the first-run page itself.
+        var settings: [String] = []
+        owner.settingsRow = { settings.append($0) }
+        content.handle(.glanceConsent("zai"))
+        XCTAssertEqual(coordinator.consentReviewRequest, "zai", "the Deck opens on this tool's consent")
+        XCTAssertEqual(routed, [.menuOpenDeck])
+        XCTAssertEqual(settings, [])
+
         // F02: a client that has not negotiated managed Subscriptions can still show a detection-only disclosure.
         // The normal coordinator assertion above covers the current managed path. This real page covers the fallback
         // bridge receipts without relying on a JavaScript-generated click (the page accepts only trusted clicks).

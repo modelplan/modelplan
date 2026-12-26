@@ -1208,8 +1208,9 @@ state('consent-first-run',
     await detect(receive);
     const waiting = screen(page).locator('[data-act^="consent-review:"]');
     await expect(waiting).toHaveCount(3);
+    const tool = (await waiting.nth(1).getAttribute('data-act')).slice('consent-review:'.length);
     await waiting.nth(1).click();
-    expect((await lastAction(page)).action).toBe('glanceConsent');
+    expect(await lastAction(page)).toMatchObject({ action: 'glanceConsent', key: tool });
   }),
   check('no numbers, no strip', async (page, locale) => {
     const { receive } = await open(page, locale, firstRun());

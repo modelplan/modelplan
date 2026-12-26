@@ -119,16 +119,15 @@ private actor LifecycleEngine: EngineClient {
 @MainActor private final class ActivationCounter { var value = 0 }
 
 @MainActor final class EngineLifecycleNormalEntryTests: XCTestCase {
-    func testFirstRunWaitsForFreshRowsAndWithdrawsOnPause() async throws {
+    func testFirstRunNeedsAnOpenGateAndComesBackAfterSleep() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("first-run-gate-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
         let fixture = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: capture))
-        var client: LifecycleEngine?
         let activations = ActivationCounter()
-        let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en"]), createsNativePanels: false, makeClient: { _, store in let value = LifecycleEngine(store: store, rows: fixture); client = value; return value }, activateSettings: { activations.value += 1 })
-        let surface = LifecycleFirstRunProbe(); app.makeFirstRunSurfaceWithConsent = { _, _ in surface }
-        await app.prepare(); let engine = try XCTUnwrap(client)
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en"]), createsNativePanels: false, makeClient: { _, store in LifecycleEngine(store: store, rows: fixture) }, activateSettings: { activations.value += 1 })
+        let surface = LifecycleFirstRunProbe(); app.makeFirstRunSurface = { _ in surface }
+        await app.prepare()
         app.setActivityPaused(true)
         let workspace = NotificationCenter()
         app.startLifecycle(workspace: workspace, local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
@@ -136,15 +135,13 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertEqual(surface.shows, 0, "A blocked gate must not present first run")
         app.setActivityPaused(false)
         for _ in 0..<1000 { if surface.shows > 0 { break }; try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertEqual(surface.shows, 1, "First run resumes only after current rows")
+        XCTAssertEqual(surface.shows, 1, "First run shows once the gate is open")
         XCTAssertEqual(activations.value, 1, "G3-37: the launch's first presentation brings the app to the front through the real entry")
         workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
         XCTAssertTrue(app.lifecyclePaused); XCTAssertGreaterThan(surface.hides, 0, "Pause withdraws an already visible first run")
         await app.restoreFirstRunIfNeeded(); XCTAssertEqual(surface.shows, 1)
         workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
-        for _ in 0..<1000 { if await engine.counts().0 >= 2 { break }; try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertEqual(surface.shows, 1, "Wake without fresh rows must not present first run")
-        try await engine.publishFresh()
+        // #2976: sleep took an open page away, so the wake brings it back; it needs no rows.
         for _ in 0..<1000 { if surface.shows >= 2 { break }; try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(surface.shows, 2)
         XCTAssertEqual(activations.value, 1, "A re-show after wake takes no focus")
@@ -356,6 +353,7 @@ private actor LifecycleEngine: EngineClient {
             allowedEnvironment: ["HOME": root.path, "TMPDIR": root.path, "PATH": "/usr/bin:/bin"])
         let app = EngineRowsEntry.make(configuration: configuration, settingsStore: settings,
             createsNativePanels: false, activateSettings: {})
+        app.firstRunConsentGate = nil // the stand-in engine keeps no permission store that could be prepared
         let release = root.appendingPathComponent("rows-release")
         addTeardownBlock { @MainActor in
             try? Data().write(to: release)
@@ -757,24 +755,17 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertNotNil(app.composition.dock.edgePresentation?.paintedFrame)
     }
 
-    /// G3-17 (c) / D-01: first run with every optional reader declined still shows the widget,
-    /// before and after Done, and leaves the switch on.
-    func testG317FirstRunWithAllReadersDeclinedShowsTheWidget() async throws {
+    /// G3-17 (c) / D-01: a first run in which no reader was allowed still shows the widget and leaves the switch on.
+    func testG317FirstRunWithNoReaderAllowedShowsTheWidget() async throws {
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
         let fixture = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: capture))
         let topology = Topology(), surface = LifecycleFirstRunProbe()
         let app = try await make(profile(), topology: topology, rows: fixture,
-                                 beforePrepare: { $0.makeFirstRunSurfaceWithConsent = { _, _ in surface } })
+                                 beforePrepare: { $0.makeFirstRunSurface = { _ in surface } })
         _ = start(app)
         try await wait({ surface.shows > 0 }, seconds: 5)
-        try await wait { app.composition.dock.edgePresentation?.state == .expanded }
         let editor = app.settingsHost.application.editor
-        let before = try XCTUnwrap(editor.snapshot)
-        XCTAssertFalse(before.preferences.onboarding.completed)
-        var declined = OnboardingOptions(preferences: before.preferences)
-        declined.readerConsent = ReaderConsent()
-        _ = try await editor.completeFirstRun(options: declined, action: .done, host: .popup, expectedRevision: before.revision)
         try await waitForSettings(editor) { editor.snapshot?.preferences.onboarding.completed == true && !editor.isSaving }
         try await wait { app.composition.dock.edgePresentation?.state == .expanded }
         XCTAssertEqual(editor.snapshot?.preferences.showDock, true)
@@ -798,14 +789,12 @@ private actor LifecycleEngine: EngineClient {
         let topology = Topology(), root = profile(), surface = LifecycleFirstRunProbe()
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.path), "Precondition: no profile at all")
         let app = try await make(root, topology: topology, rows: fixture,
-                                 beforePrepare: { $0.makeFirstRunSurfaceWithConsent = { _, _ in surface } })
+                                 beforePrepare: { $0.makeFirstRunSurface = { _ in surface } })
         _ = start(app)
         try await wait({ surface.shows > 0 }, seconds: 5)
         let editor = app.settingsHost.application.editor
         let fresh = try XCTUnwrap(editor.snapshot)
         XCTAssertTrue(fresh.preferences.showDock)
-        _ = try await editor.completeFirstRun(options: .init(preferences: fresh.preferences), action: .done,
-                                              host: .popup, expectedRevision: fresh.revision)
         try await waitForSettings(editor) { editor.snapshot?.preferences.onboarding.completed == true && !editor.isSaving }
         try await wait { app.composition.dock.edgePresentation?.state == .expanded }
 
@@ -962,7 +951,11 @@ private actor LifecycleEngine: EngineClient {
             #if MODELPLAN_DOCK_NATIVE_JOURNEY
             if native { EngineRowsEntry.nativeJourneyProfile = root }
             #endif
-            let app = try await make(root, topology: Topology(), rows: rows, native: native) { $0.motion = .on }
+            // A set-up profile: a first run saves its own mark when the engine is ready, beside the key's edit.
+            let app = try await make(root, topology: Topology(), rows: rows, native: native) {
+                $0.motion = .on
+                for _ in 0..<16 { $0.onboarding.next() }
+            }
             _ = start(app)
             try await wait { !app.lifecyclePaused }
             let view = app.composition.dock.dockView

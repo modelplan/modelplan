@@ -2118,6 +2118,19 @@ test('macrevb-1756-1: the host opens a tool\'s consent disclosure over another p
   expect((await grants()).map(({ key, sources }) => ({ key, sources }))).toEqual([{ key: 'grok', sources: ['status'] }]);
 });
 
+test('#2976 a waiting row pressed in the Glance opens that tool\'s consent on the official Deck, which leads on to it', async ({ page }) => {
+  const { receive } = await open(page);
+  // `seen` is sent by the official build: its consent is given in the app's own window, not on the Deck.
+  expect(await receive('seen', { ids: [] })).toBe(true);
+  expect(await receive('detected', { tools: ['kimi', 'grok'].map(id => (
+    { id, name: id === 'kimi' ? 'Kimi' : 'Grok', detected: true, quotaSources: ['runtime'] })) })).toBe(true);
+  expect(await receive('consentReview', { tool: 'grok' })).toBe(true);
+  await expect(page.locator('[data-role=consent-title]')).toContainText('Grok');
+  await expect(page.getByRole('button', { name: /Allow and read/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Allow in Settings' }).click();
+  expect(await page.evaluate(() => window.sent.filter(message => message.action === 'openSettingsRow').map(message => message.key))).toEqual(['grok']);
+});
+
 for (const [theme, finish, ink] of [
   ['day', 'silver', 'rgb(65, 66, 68)'],
   ['night', 'black', 'rgb(185, 187, 190)'],

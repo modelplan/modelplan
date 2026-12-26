@@ -167,7 +167,7 @@ import ModelPlanTEWindowLayout
             // Sol G1 (D695): a Deck that finishes opening late closes a Glance on its display.
             owner.bindGlance(coordinator)
             application.mountNativeGlance(reviewConsent: { [weak coordinator] in coordinator?.requestConsentReview($0) },
-                                          addSubscription: { [weak owner] in owner?.settingsSubscriptions?() })
+                                          addSubscription: { [weak application] in application?.openEmptyGlanceTarget() })
             let openedForGlance = coordinator.onOpened
             coordinator.onOpened = { [weak application] in
                 openedForGlance?()
@@ -197,8 +197,9 @@ import ModelPlanTEWindowLayout
                 owner.startPrewarm(applied: { [weak application] in application?.composition.latestSettings })
             }
         }
+        application.firstRunConsentGate = .engine(executable: configuration.executableURL, environment: configuration.allowedEnvironment)
         if owner.usesTE && makeSettingsSurface == nil {
-            application.settingsHost.makeTEWindow = { [weak owner] in
+            let window: @MainActor (TEAuxiliaryPanel.Kind) async -> TEAuxiliaryPanel? = { [weak owner] kind in
                 guard let owner else { return nil }
                 owner.prepare()
                 await owner.awaitPreparedBundle()
@@ -208,8 +209,10 @@ import ModelPlanTEWindowLayout
                     return nil
                 }
                 SettingsFramePreview.configureTypography()
-                return TEAuxiliaryPanel(bundle: bundle, surface: surface)
+                return TEAuxiliaryPanel(bundle: bundle, surface: surface, kind: kind)
             }
+            application.settingsHost.makeTEWindow = { await window(.subscriptions) }
+            application.settingsHost.makeFirstRunWindow = { await window(.firstRun) }
         }
         owner.checkTEUpdates = { [weak application] in application?.updateService?.checkNow() }
         owner.canCheckTEUpdates = { [weak application] in application?.updateService != nil }
@@ -1014,8 +1017,6 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     func bringCockpitBack() { owner.coordinator?.bringCockpitBack() }
     func ownsWindow(_ window: NSWindow?) -> Bool { CockpitWindowController.owns(window) }
     var attachmentHintAnchor: CockpitAttachmentHintAnchor? { wantsVisible ? owner.coordinator?.attachmentHintAnchor : nil }
-    var tourAnchorFrames: [String: CGRect] { wantsVisible ? owner.coordinator?.tourAnchorFrames ?? [:] : [:] }
-    func refreshTourAnchors() { if wantsVisible { owner.coordinator?.refreshTourAnchors() } }
     func show() { show(fromStatusItem: false) }
     func show(fromStatusItem: Bool) {
         // CKP-SHELL-33 (D186): an attached status-item or ignition open starts with the launch rack.

@@ -98,7 +98,6 @@ private actor D56SyntheticEngine: EngineClient {
             makeClient: { _, store in D56SyntheticEngine(store: store, rows: fixture) },
             makeSettingsSurface: { _ in surface }, activateSettings: {})
         app.makeFirstRunSurface = { _ in surface }
-        app.makeFirstRunSurfaceWithConsent = { _, _ in surface }
         if let registrar { app.shortcutRegistrar = registrar }
         // Short hold keeps the journey quick; the fade durations stay the shipped ones.
         app.spotlight.timing.hold = 0.5
@@ -290,7 +289,6 @@ private actor D56SyntheticEngine: EngineClient {
         }
     }
 
-
     /// The silhouette sampler: nothing painted and everything painted both mean "no outline to follow" (nil, so the
     /// overlay uses the padded rounded rectangle); lookups clamp at the frame's edges and survive a move.
     func testD56SilhouetteSamplerHandlesEmptyFullAndEdges() throws {
@@ -466,18 +464,13 @@ private actor D56SyntheticEngine: EngineClient {
         XCTAssertEqual(app.spotlight.lastEnd, .withdrawn, "never dims around a widget that is gone")
     }
 
-    // MARK: End of first run
+    // MARK: First run
 
     func testD56EndOfFirstRunFindsTheWidgetOnce() async throws {
         let root = profile(), surface = D56QuietSurface()
         let app = try await make(root, firstRunDone: false, surface: surface)
         try await start(app)
         try await wait { surface.shows > 0 }
-        XCTAssertEqual(app.spotlight.shownCount, 0, "no spotlight before first run ends")
-        let editor = app.settingsHost.application.editor
-        let fresh = try XCTUnwrap(editor.snapshot)
-        _ = try await editor.completeFirstRun(options: .init(preferences: fresh.preferences), action: .done,
-                                              host: .popup, expectedRevision: fresh.revision)
         try await wait { app.spotlight.phase == .shown }
         XCTAssertEqual(app.composition.dock.edgePresentation?.state, .expanded, "shows where the collapsed widget is")
         XCTAssertTrue(app.composition.dock.spotlightHold, "the first hint waits until the spotlight has ended")

@@ -405,18 +405,15 @@ extension SettingsEditor {
         }
         onHostRequest(.init(revision: snapshot.revision, intent: intent))
     }
-    @discardableResult public func completeFirstRun(options: OnboardingOptions, action: FirstRunAction,
-        host: FirstRunHost, expectedRevision: UInt64) async throws -> FirstRunCommit {
-        if action == .seeWhatsHere, !context.capabilities.helpMapAvailable { throw SettingsEditorError.actionUnavailable }
-        var capabilities = context.capabilities
-        capabilities.login = currentLogin()
-        let result = try await persist(expectedRevision: expectedRevision, operation: { [store] revision in
-            try await store.completeFirstRun(options: options, action: action, host: host,
-                                             capabilities: capabilities, expectedRevision: revision)
-        }, snapshot: { $0.snapshot })
-        onHostRequest?(.init(revision: result.snapshot.revision,
-            intent: .firstRunCompleted(effects: result.effects, loginRequest: result.login.request)))
-        return result
+    /// The first-run page is on screen. Saved at once, so a second launch does not bring it back.
+    @discardableResult public func recordFirstRunShown() async throws -> SettingsSnapshot {
+        guard let snapshot else { throw SettingsEditorError.notLoaded }
+        let login = currentLogin()
+        let saved = try await persist(expectedRevision: snapshot.revision, operation: { [store] revision in
+            try await store.recordFirstRunShown(login: login, expectedRevision: revision)
+        }, snapshot: { $0 })
+        onHostRequest?(.init(revision: saved.revision, intent: .firstRunShown))
+        return saved
     }
     private func transact(subscriptionID: String?, quotaPreviewID: String? = nil, kind: SettingsCommittedEdit.Kind = .preferences,
                           editsUnavailableZCodeVisibility: Bool = false,

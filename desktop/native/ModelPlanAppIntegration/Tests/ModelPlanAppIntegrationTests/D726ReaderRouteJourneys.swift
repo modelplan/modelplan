@@ -253,23 +253,22 @@ private actor JourneyCredentialAgent: CredentialAgent {
             try await wait(route, "consent controls", in: application) {
                 controller.canMutate && controller.firstRunTools.contains {
                     $0.tool == route.tool && (separateChoice
-                        ? $0.canRead && controller.firstRunOptIn(forTool: route.tool)?.scope == route.scope
+                        ? $0.canRead && controller.quotaConsentScope(forTool: route.tool)?.scope == route.scope
                         : $0.scopes.contains(route.scope))
                 }
             }
             if route.id == "claude-file" || route.refusedFirst {
                 XCTAssertEqual(controller.facts?.scopes.first { $0.scope == route.scope }?.state, .denied)
             }
-            _ = try application.scopeConsentEntry.makeFirstRunView(language: .english)
-            if route.tool == "claude", route.id != "claude-keychain" {
-                controller.chooseKeychainLater()
+            if route.id == "claude-keychain" {
+                await controller.allowKeychain(tool: route.tool)
+            } else if separateChoice {
+                let sent = await controller.allowQuota(forTool: route.tool)
+                XCTAssertEqual(sent, .sent, route.id + " allow on the first-run page")
+            } else if let choice = controller.requestToolChoice(route.tool, on: true) {
+                let sent = await controller.confirm(choice.id)
+                XCTAssertEqual(sent, .sent, route.id + " tool switched on")
             }
-            for tool in controller.firstRunTools {
-                controller.chooseFirstRunTool(tool.tool, chosen: tool.tool == route.tool)
-            }
-            if separateChoice { controller.chooseFirstRunOptIn(route.scope, chosen: true) }
-            let accepted = await controller.commitFirstRunChoices()
-            XCTAssertTrue(accepted, route.id + " first-run choice")
             try await wait(route, "route grant", in: application) {
                 controller.canMutate && controller.facts?.scopes.first { $0.scope == route.scope }?.state == .allowed
             }

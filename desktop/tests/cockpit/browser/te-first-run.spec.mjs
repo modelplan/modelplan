@@ -38,10 +38,9 @@ const push = async (page, state) => expect(await page.evaluate(value => window.m
 const copy = {
   en: { waiting: 'Sign-in found · waiting for consent', local: 'Claude Code local settings',
     heading: 'Found 2 sign-ins; we ask about each one before reading',
-    privacy: 'Quota only. Windows, amounts and reset times stay on this Mac. Uploads nothing.',
     review: 'See what Codex would read ⏎' },
   'zh-CN': { waiting: '找到登录 · 等你同意', local: 'Claude Code 本机设置', heading: '找到 2 个订阅的登录，读之前先逐个问你',
-    privacy: '只读额度接口；窗口、余量和重置时间只存本机。不上传。', review: '先看 Codex 要读什么 ⏎' },
+    review: '先看 Codex 要读什么 ⏎' },
 };
 
 for (const locale of ['en', 'zh-CN']) {
@@ -55,7 +54,9 @@ for (const locale of ['en', 'zh-CN']) {
     await expect(page.locator('[data-first-row=codex] .te-first-name > *')).toHaveText(['Codex · Pro', words.waiting, '~/.codex/auth.json']);
     await expect(page.locator('[data-first-row=claude] .te-first-name > *')).toHaveText(['Claude Code', words.waiting, words.local]);
     await expect(page.locator('.te-first-foot h2')).toHaveText(words.heading);
-    await expect(page.locator('.te-first-foot p')).toHaveText(words.privacy);
+    // The privacy sentence is the window's own footer line (refreshChrome in TEAuxiliaryPanel.swift), so the glass has none.
+    await expect(page.locator('.te-first')).not.toContainText(/upload|不上传/i);
+    await expect(page.locator('.te-first-foot > *')).toHaveCount(2);
     await expect(page.locator('[data-primary]')).toHaveText([words.review]);
     await expect(page.getByRole('button', { name: /allow|允许|全部/i })).toHaveCount(0);
     // Nothing leaves this 512 by 352 glass, and nothing was sent by showing it.
@@ -82,7 +83,8 @@ test('P2-44 the key opens one tool’s consent, and allowing changes that tool o
   after[0] = tool('codex', 'Codex', { plan: 'Pro', location: '~/.codex/auth.json' });
   await push(page, base('en', 'night', { subscriptionTools: after }));
   // The allowed row says so, and the primary key moves to the next waiting tool.
-  await expect(page.locator('[data-first-row=codex] .te-first-name > *').nth(1)).toHaveText('Allowed · Pro');
+  await expect(page.locator('[data-first-row=codex] .te-first-name > *').nth(1)).toHaveText('Allowed');
+  await expect(page.locator('[data-first-row=codex] .te-first-name > *').first()).toHaveText('Codex · Pro');
   await expect(page.locator('[data-primary]')).toHaveText(['See what Claude Code would read ⏎']);
   expect(await sent(page)).toHaveLength(1);
 });
@@ -113,10 +115,29 @@ test('P2-44 a row that cannot be read keeps its own way to repair it', async ({ 
   expect(await sent(page)).toEqual([{ action: 'manage', key: 'antigravity', value: 'permissions' }]);
 });
 
+for (const [locale, key] of [['en', 'Update ModelPlan'], ['zh-CN', '更新 ModelPlan']]) {
+  test(`#2953 a row whose only action is update has a key that sends it (${locale})`, async ({ page }) => {
+    const failed = actions => [tool('kiro', 'Kiro', { attached: false, status: 'failed', reason: 'schema_changed',
+      reasonLabel: 'The interface changed', quotaConsent: 'allowed', actions })];
+    await open(page, base(locale, 'night', { subscriptionTools: failed(['update']) }));
+    const row = page.locator('[data-first-row=kiro]');
+    await expect(row.getByRole('button')).toHaveText([key]);
+    // The key stands beside the words, not over them.
+    const [words, button] = await Promise.all([row.locator('.te-first-cause').boundingBox(), row.getByRole('button').boundingBox()]);
+    expect(words.x + words.width).toBeLessThanOrEqual(button.x);
+    await row.getByRole('button').click();
+    expect(await sent(page)).toEqual([{ action: 'manage', key: 'kiro', value: 'update' }]);
+    // An action the page does not know draws no key, and the row's words name it.
+    await push(page, base(locale, 'night', { subscriptionTools: failed(['reinstall']) }));
+    await expect(row.getByRole('button')).toHaveCount(0);
+    await expect(row.locator('.te-first-cause')).toHaveText('The interface changed · reinstall');
+  });
+}
+
 test('P2-44 with no tool found the page shows the approved block, and claims nothing before the list is in', async ({ page }) => {
   const none = [['codex', 'Codex'], ['kimi', 'Kimi']].map(([id, name]) => tool(id, name, { attached: false, status: 'not-found' }));
   await open(page, base('en', 'night'));
-  await expect(page.locator('.te-first')).toHaveText('Reading');
+  await expect(page.locator('.te-first')).toHaveText('Looking for sign-ins on this Mac');
   await push(page, base('en', 'night', { subscriptionTools: none }));
   expect(await page.locator('[data-role=te-no-tool]').evaluate(node => [...node.querySelectorAll('h2, p, button, code')]
     .map(line => line.textContent.replace(/\s+/g, ' ').trim()))).toEqual(['Add a tool', 'No supported tools found on this Mac',
@@ -293,3 +314,191 @@ test('P2-44 the key that has keyboard focus shows a ring, and a mouse press leav
   await push(page, base('en', 'night', { subscriptionTools: two() }));
   expect(await ring(key)).toBe('none');
 });
+
+test('#2976 the page opens once on the tool an empty Deck, Glance or widget named', async ({ page }) => {
+  const state = base('en', 'night', { subscriptionTools: two(), subscriptionFocus: 'claude' });
+  await open(page, state);
+  await expect(page.locator('[data-first-consent]')).toHaveAttribute('data-first-consent', 'claude');
+  // Opening it is not consent.
+  expect(await sent(page)).toEqual([]);
+  await page.keyboard.press('Escape');
+  // The host repeats the focus in every snapshot; the consent the user left stays closed.
+  await push(page, { ...state, contrast: true });
+  await expect(page.locator('[data-first-consent]')).toHaveCount(0);
+  await push(page, { ...state, subscriptionFocus: 'codex' });
+  await expect(page.locator('[data-first-consent]')).toHaveAttribute('data-first-consent', 'codex');
+});
+
+test('#2976 a named tool that does not wait for consent opens no consent', async ({ page }) => {
+  await open(page, base('en', 'night', { subscriptionTools: tools(), subscriptionFocus: 'codex' }));
+  await expect(page.locator('[data-first-row=codex]')).toBeVisible();
+  await expect(page.locator('[data-first-consent]')).toHaveCount(0);
+});
+
+const states = {
+  en: { waiting: 'Sign-in found · waiting for consent', reading: /Reading/, none: 'No quota to read here', byDefault: 'Already read by default · you decide',
+    looking: 'Looking for sign-ins on this Mac', failed: 'ModelPlan could not look for sign-ins', nothing: 'Nothing was read.', again: 'Try again',
+    one: 'Found 1 sign-in; we ask before reading it', two: 'Found 2 sign-ins; we ask about each one before reading',
+    twoReading: 'Found 2 sign-ins; we ask about each one', before: /before/, titleReading: 'Claude Code · Already read by default', noCount: 'No quota to show',
+    unread: 'Allowed · no reading yet', done: 'Done ⏎', doneSpoken: 'Done', allowed: 'Allowed', allowedOne: '1 sign-in allowed', allowedFour: '4 sign-ins allowed',
+    ask: /\bask/i, notSaved: 'Not saved · try again', failedRow: 'Can’t read', network: 'Can’t reach the service',
+    cause: 'Never read successfully; automatic reading is paused. Last try: the provider service is unavailable. No subscription any more?' },
+  'zh-CN': { waiting: '找到登录 · 等你同意', reading: /读取中/, none: '这里没有额度可读', byDefault: '默认已在读 · 由你决定',
+    looking: '正在这台 Mac 上找登录', failed: '没能在这台 Mac 上找登录', nothing: '什么都没读。', again: '重试',
+    one: '找到 1 个订阅的登录，读之前先问你', two: '找到 2 个订阅的登录，读之前先逐个问你',
+    twoReading: '找到 2 个订阅的登录，逐个问你', before: /读之前/, titleReading: 'Claude Code · 默认已在读', noCount: '没有额度可以显示',
+    unread: '已允许 · 还没读到', done: '完成 ⏎', doneSpoken: '完成', allowed: '已允许', allowedOne: '已允许读取 1 个订阅', allowedFour: '已允许读取 4 个订阅',
+    ask: /问/, notSaved: '没能保存 · 请再试一次', failedRow: '读不到', network: '连不上服务',
+    cause: '从未读取成功，已暂停自动读取。上次尝试：服务商暂时不可用。订阅已经停了？' },
+};
+const line = (page, id) => page.locator(`[data-first-row=${id}] .te-first-name > *`).nth(1);
+
+for (const [locale, words] of Object.entries(states)) {
+  test(`#2976 a row says what its status is, also while no grant can be sent (${locale})`, async ({ page }) => {
+    // The first grant is on its way: the host offers no `allow` for any tool.
+    const held = two().map(entry => entry.status === 'waiting' ? { ...entry, actions: [], quotaConsent: 'ask' } : entry);
+    await open(page, base(locale, 'night', { subscriptionTools: held }));
+    for (const id of ['codex', 'claude']) {
+      await expect(line(page, id)).toHaveText(words.waiting);
+      await expect(page.locator(`[data-first-row=${id}] button`)).toBeDisabled();
+      await expect(page.locator(`[data-first-row=${id}] button`)).toHaveCSS('opacity', '1');
+    }
+    await expect(page.locator('.te-first')).not.toContainText(words.reading);
+    // The key is disabled, not gone, and Enter does not press it.
+    await expect(page.locator('[data-primary]')).toBeDisabled();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('[data-first-consent]')).toHaveCount(0);
+    expect(await sent(page)).toEqual([]);
+    // Its answer is in: allowed and not read yet, then read.
+    const next = two();
+    next[0] = tool('codex', 'Codex', { quotaConsent: 'allowed' });
+    await push(page, base(locale, 'night', { subscriptionTools: next }));
+    // The host cannot tell whether a read runs, so the row claims none.
+    await expect(line(page, 'codex')).toHaveText(words.unread);
+    await expect(page.locator('.te-first')).not.toContainText(words.reading);
+    await expect(line(page, 'claude')).toHaveText(words.waiting);
+    await expect(page.locator('[data-primary]')).toBeEnabled();
+  });
+
+  test(`#2976 when nothing waits the heading asks nothing and Done finishes (${locale})`, async ({ page }) => {
+    const allowed = (id, name, extra) => tool(id, name, { quotaConsent: 'allowed', ...extra });
+    const four = [allowed('codex', 'Codex', { plan: 'Pro 100' }), allowed('zai', 'ZCode', { status: 'failed', actions: ['retry'] }),
+      allowed('antigravity', 'Antigravity'), allowed('kiro', 'Kiro', { last: '14:20' })];
+    await open(page, base(locale, 'night', { subscriptionTools: four }));
+    const heading = page.locator('.te-first-foot h2');
+    await expect(heading).toHaveText(words.allowedFour);
+    await expect(heading).not.toHaveText(words.ask);
+    // The plan stands once, in the name; only a reading that came is plainly "Allowed".
+    await expect(page.locator('[data-first-row=codex] .te-first-name > *').first()).toHaveText('Codex · Pro 100');
+    await expect(line(page, 'codex')).toHaveText(words.allowed);
+    await expect(line(page, 'kiro')).toHaveText(words.allowed);
+    await expect(line(page, 'antigravity')).toHaveText(words.unread);
+    await expect(page.locator('[data-primary]')).toHaveText([words.done]);
+    expect(await page.locator('.te-first').evaluate(node => [node.scrollWidth - node.clientWidth, node.scrollHeight - node.clientHeight])).toEqual([0, 0]);
+    await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: words.doneSpoken, exact: true }).click();
+    expect(await sent(page)).toEqual([{ action: 'close' }, { action: 'close' }]);
+    await push(page, base(locale, 'night', { subscriptionTools: four.slice(0, 1) }));
+    await expect(heading).toHaveText(words.allowedOne);
+    // One tool waits: the page asks again, and its key is that tool's consent.
+    await push(page, base(locale, 'night', { subscriptionTools: [two()[0], four[1]] }));
+    await expect(heading).toHaveText(words.two);
+    await expect(page.locator('[data-primary]')).not.toHaveText([words.done]);
+  });
+
+  test(`#2976 an allow that was not saved is said on its row (${locale})`, async ({ page }) => {
+    const refused = two();
+    refused[1] = { ...refused[1], quotaConsent: 'ask', notSaved: true };
+    await open(page, base(locale, 'night', { subscriptionTools: refused }));
+    await expect(line(page, 'claude')).toHaveText(words.notSaved);
+    await expect(line(page, 'codex')).toHaveText(words.waiting);
+    await page.locator('[data-first-row=claude] button').click();
+    await expect(page.locator('[data-first-consent=claude]')).toBeVisible();
+    await page.locator('[data-first-action=back]').click();
+    const saved = two();
+    saved[1] = tool('claude', 'Claude Code', { quotaConsent: 'allowed' });
+    await push(page, base(locale, 'night', { subscriptionTools: saved }));
+    await expect(page.locator('.te-first')).not.toContainText(words.notSaved);
+    expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value),
+      base(locale, 'night', { subscriptionTools: [{ ...refused[1], notSaved: 'yes' }] }))).toBe(false);
+  });
+
+  test(`#2976 a row that cannot be read names its cause in full (${locale})`, async ({ page }) => {
+    const failed = extra => tool('kiro', 'Kiro', { status: 'failed', quotaConsent: 'allowed', actions: ['retry'], ...extra });
+    await open(page, base(locale, 'night', { subscriptionTools: [failed({ reason: 'never_read', reasonLabel: words.cause })] }));
+    await expect(line(page, 'kiro')).toHaveText(words.cause);
+    // The longest cause the app has wraps instead of ending in dots, and stays clear of the row's key.
+    expect(await line(page, 'kiro').evaluate(node => [node.scrollWidth - node.clientWidth, node.scrollHeight - node.clientHeight])).toEqual([0, 0]);
+    const [cause, key] = await Promise.all([line(page, 'kiro').boundingBox(), page.locator('[data-first-row=kiro] button').boundingBox()]);
+    expect(cause.x + cause.width).toBeLessThanOrEqual(key.x);
+    // A cause without a sentence of its own has the words Subscriptions gives it.
+    await push(page, base(locale, 'night', { subscriptionTools: [failed({ reason: 'network', reasonLabel: '' })] }));
+    await expect(line(page, 'kiro')).toHaveText(words.network);
+    await push(page, base(locale, 'night', { subscriptionTools: [failed({})] }));
+    await expect(line(page, 'kiro')).toHaveText(words.failedRow);
+  });
+
+  test(`#2976 a tool without a quota path says so and is not counted (${locale})`, async ({ page }) => {
+    const none = tool('kiro', 'Kiro', { attached: false, status: 'waiting', quotaConsent: 'none' });
+    const refused = tool('antigravity', 'Antigravity', { attached: false, status: 'failed' });
+    const notOpen = tool('cursor', 'Cursor', { attached: false, status: 'not-open' });
+    await open(page, base(locale, 'night', { subscriptionTools: [two()[0], none, refused, notOpen] }));
+    await expect(line(page, 'kiro')).toHaveText(words.none);
+    await expect(page.locator('[data-first-row=kiro] button')).toHaveCount(0);
+    await expect(page.locator('.te-first')).not.toContainText(words.reading);
+    await expect(page.locator('.te-first-foot h2')).toHaveText(words.one);
+    const allowed = tool('zai', 'ZCode', { status: 'failed', quotaConsent: 'allowed' });
+    await push(page, base(locale, 'night', { subscriptionTools: [two()[0], none, allowed] }));
+    await expect(page.locator('.te-first-foot h2')).toHaveText(words.two);
+    await push(page, base(locale, 'night', { subscriptionTools: [none, refused] }));
+    await expect(page.locator('.te-first-foot h2')).toHaveText(words.noCount);
+    await expect(page.locator('[data-primary]')).toHaveText([words.done]);
+  });
+
+  test(`#2976 a sign-in that is read by default offers its consent and promises nothing (${locale})`, async ({ page }) => {
+    const list = two();
+    list[1] = { ...list[1], attached: true, quotaConsent: 'default' };
+    await open(page, base(locale, 'night', { subscriptionTools: list }));
+    await expect(line(page, 'claude')).toHaveText(words.byDefault);
+    await expect(page.locator('.te-first-foot h2')).toHaveText(words.twoReading);
+    await expect(page.locator('.te-first-foot h2')).not.toHaveText(words.before);
+    // Not known: the row says what is known, and the heading still promises nothing.
+    await push(page, base(locale, 'night', { subscriptionTools: [list[0], { ...list[1], quotaConsent: 'unsure' }] }));
+    await expect(line(page, 'claude')).toHaveText(words.waiting);
+    await expect(page.locator('.te-first-foot h2')).toHaveText(words.twoReading);
+    await push(page, base(locale, 'night', { subscriptionTools: list }));
+    await page.locator('[data-first-row=claude] button').click();
+    await expect(page.locator('[data-first-consent=claude] h2')).toHaveText(words.titleReading);
+    await page.locator('[data-first-action=allow]').click();
+    expect(await sent(page)).toEqual([{ action: 'manage', key: 'claude', value: 'allow' }]);
+  });
+
+  test(`#2976 waiting for the engine and its failure have their own words and one key (${locale})`, async ({ page }) => {
+    // The page was opened for one tool; its consent opens once the list is in.
+    const state = extra => base(locale, 'night', { subscriptionFocus: 'claude', ...extra });
+    await open(page, state({ firstRunEngine: 'looking', subscriptionTools: [] }));
+    await expect(page.locator('.te-first')).toHaveText(words.looking);
+    await expect(page.locator('.te-first')).not.toContainText(words.reading);
+    await push(page, state({ firstRunEngine: 'failed', subscriptionTools: [] }));
+    await expect(page.locator('.te-first h2')).toHaveText(words.failed);
+    await expect(page.locator('.te-first p')).toHaveText(words.nothing);
+    await expect(page.getByRole('button')).toHaveCount(1);
+    await page.getByRole('button', { name: words.again, exact: true }).click();
+    await page.keyboard.press('Tab');
+    await push(page, state({ firstRunEngine: 'looking', subscriptionTools: [] }));
+    await push(page, state({ firstRunEngine: 'failed', subscriptionTools: [] }));
+    await page.keyboard.press('Enter');
+    expect(await sent(page)).toEqual([{ action: 'firstRunRetry' }, { action: 'firstRunRetry' }]);
+    // An engine that stopped later has read before: nothing is claimed about that.
+    await push(page, state({ firstRunEngine: 'stopped', subscriptionTools: [] }));
+    await expect(page.locator('.te-first h2')).toHaveText(words.failed);
+    await expect(page.locator('.te-first')).not.toContainText(words.nothing);
+    expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value), state({ firstRunEngine: 'other' }))).toBe(false);
+    // The engine answered and found no tool: that is an answer, not a wait. The host names a tool only with its row.
+    await push(page, base(locale, 'night', { firstRunEngine: 'ready', subscriptionTools: [] }));
+    await expect(page.locator('[data-role=te-no-tool]')).toBeVisible();
+    await expect(page.locator('.te-first')).not.toContainText(words.looking);
+    await push(page, state({ firstRunEngine: 'ready', subscriptionTools: two() }));
+    await expect(page.locator('[data-first-consent]')).toHaveAttribute('data-first-consent', 'claude');
+  });
+}

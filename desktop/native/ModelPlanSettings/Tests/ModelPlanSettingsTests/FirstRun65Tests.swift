@@ -8,85 +8,37 @@ final class FirstRun65Tests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: dir) }; return dir.appendingPathComponent("preferences.json")
     }
-    func testFirstRunPublicRecommendationIsLocalized() throws {
-        let page = try FirstRunPage(preferences: SettingsPreferences(), context: SettingsPageContext())
-        XCTAssertEqual(page.publicRecommendation.value(.english), "Recommendations use ModelPlan's published model data; your usage never leaves this Mac.")
-        XCTAssertEqual(page.publicRecommendation.value(.chinese), "推荐用的是 ModelPlan 公开发布的模型数据，不会上传你的使用记录。")
-    }
-    func testV1ExplorationRequiresARealHelpMap() throws {
-        let preferences = SettingsPreferences()
-        var context = SettingsPageContext()
-        XCTAssertTrue(try FirstRunPage(preferences: preferences, context: context).showsExploration)
-        context.v1NormalEntry = true
-        XCTAssertFalse(try FirstRunPage(preferences: preferences, context: context).showsExploration)
-        context.capabilities.helpMapAvailable = true
-        XCTAssertTrue(try FirstRunPage(preferences: preferences, context: context).showsExploration)
-    }
-    func testCurrentFlowIsOnePageWithoutTourOrPracticeAndReaderLoginChoicesAreIndependent() throws {
+    func testCurrentFlowIsOnePageWithoutTourOrPractice() {
         XCTAssertEqual(OnboardingDefinition.task65.steps.count, 1)
         XCTAssertEqual(OnboardingDefinition.task65.steps[0].capabilities, [])
         XCTAssertEqual(OnboardingState().step, .setup)
-        for language in SettingsLanguage.allCases { for count in [0,1,6] {
-            var p = SettingsPreferences(); p.language = language
-            var c = SettingsPageContext()
-            c.subscriptions = (0..<count).map { .init(id: "s\($0)", name: .init("Sample \($0)", "样本\($0)")) }
-            c.readerObservations = [.codex: .detected, .claude: .denied]
-            let page = try FirstRunPage(preferences: p, context: c)
-            XCTAssertEqual(page.subscriptions.count, count); XCTAssertTrue(page.login.requestedEnabled)
-            XCTAssertEqual(page.login.observedState, .notRegistered)
-            XCTAssertEqual(page.loginSubtitle.value(language), language == .english ? "You can turn this off in Settings" : "可随时在设置里关闭")
-            XCTAssertEqual(page.readers.filter { $0.consent != nil }.map(\.consent), [false,false])
-            XCTAssertEqual(page.readers.first { $0.id == .claude }?.observation, .denied)
-        }}
     }
-    func testDoneAndSeeWhatsHereCommitBeforeTypedEffectsForBothHosts() async throws {
-        for host in [FirstRunHost.popup,.standalone] { for action in [FirstRunAction.done,.seeWhatsHere] {
+    /// #2976: shown is remembered across launches. The page has no login choice, so none is claimed or registered.
+    func testAShownPageIsRememberedAndClaimsNoLoginOrReaderChoice() async throws {
+        for (login, kept) in [(LoginServiceState.notRegistered, false), (.unavailable, false), (.requiresApproval, true), (.enabled, true)] {
             let url = try file(), store = try SettingsStore(url: url), initial = await store.snapshot()
-            var options = OnboardingOptions(preferences: initial.preferences); options.openAtLogin = false; options.readerConsent.gemini = true
-            var caps = SettingsCapabilities(); caps.login = .enabled
-            let result = try await store.completeFirstRun(options: options, action: action, host: host, capabilities: caps, expectedRevision: initial.revision)
-            XCTAssertTrue(result.snapshot.preferences.onboarding.completed)
-            XCTAssertEqual(result.snapshot.preferences.onboarding.step, .setup)
-            XCTAssertFalse(result.snapshot.preferences.openAtLogin); XCTAssertTrue(result.snapshot.preferences.readerConsent.gemini)
-            XCTAssertFalse(result.snapshot.preferences.readerConsent.cursor); XCTAssertFalse(result.snapshot.preferences.notifications.optedIn)
-            XCTAssertEqual(result.login.request, .setLoginEnabled(false)); XCTAssertEqual(result.login.observedState, .enabled)
-            let expected: [FirstRunEffect] = action == .done ? (host == .popup ? [.closeFirstRunPopup,.revealDock] : [.returnToSettings]) : (host == .popup ? [.closeFirstRunPopup,.openCockpit,.latchOptionHelp] : [.openCockpit,.latchOptionHelp])
-            XCTAssertEqual(result.effects, expected)
+            XCTAssertFalse(initial.preferences.onboarding.completed)
+            let saved = try await store.recordFirstRunShown(login: login, expectedRevision: initial.revision)
+            XCTAssertTrue(saved.preferences.onboarding.completed)
             let restart = try SettingsStore(url: url), restored = await restart.snapshot()
-            XCTAssertTrue(restored.preferences.onboarding.completed); XCTAssertFalse(restored.preferences.openAtLogin)
-            XCTAssertTrue(restored.preferences.readerConsent.gemini)
-            var replay = restored.preferences; replay.onboarding.replay()
-            XCTAssertFalse(replay.onboarding.completed); XCTAssertFalse(replay.openAtLogin); XCTAssertTrue(replay.readerConsent.gemini)
-        }}
+            XCTAssertTrue(restored.preferences.onboarding.completed, "a second launch does not show the invitation again")
+            XCTAssertEqual(restored.preferences.openAtLogin, kept, "\(login)")
+            XCTAssertEqual(restored.preferences.readerConsent, .init()); XCTAssertFalse(restored.preferences.notifications.optedIn)
+        }
     }
-    func testFirstRunDockHelpRevealsDockBeforeRequestingMap() async throws {
+    func testAFailedOrStaleSaveDoesNotCountAsShown() async throws {
         let store = try SettingsStore(url: file()), initial = await store.snapshot()
-        var capabilities = SettingsCapabilities(); capabilities.helpMapAvailable = true; capabilities.helpMapUsesDock = true
-        let result = try await store.completeFirstRun(options: .init(preferences: initial.preferences), action: .seeWhatsHere,
-            host: .popup, capabilities: capabilities, expectedRevision: initial.revision)
-        XCTAssertEqual(result.effects, [.closeFirstRunPopup, .revealDock, .latchOptionHelp])
-    }
-    func testSameOptionMapLatchAndReleaseDoNotRequireAnotherMapOrWindowEffects() {
-        var help = OptionHelpState(); XCTAssertFalse(help.visible)
-        help.optionChanged(true); XCTAssertTrue(help.visible)
-        help.latchFromFirstRun(); help.optionChanged(false); XCTAssertTrue(help.visible)
-        help.release(); XCTAssertFalse(help.visible); XCTAssertFalse(help.latched)
-        help.optionChanged(true); help.release(); XCTAssertFalse(help.visible)
-    }
-    func testFailedOrStalePersistenceProducesNoCompletionOrLoginEffects() async throws {
-        let url = try file(), store = try SettingsStore(url: url), initial = await store.snapshot()
-        let options = OnboardingOptions(preferences: initial.preferences)
         try await store.update { $0.openAtLogin = false }
         do {
-            _ = try await store.completeFirstRun(options: options, action: .seeWhatsHere, host: .popup, capabilities: .init(), expectedRevision: initial.revision)
-            XCTFail("Stale completion must not return effects")
+            _ = try await store.recordFirstRunShown(login: .enabled, expectedRevision: initial.revision)
+            XCTFail("a stale save must not count")
         } catch { XCTAssertEqual(error as? SettingsError, .staleRevision) }
         let snapshot = await store.snapshot(); XCTAssertFalse(snapshot.preferences.onboarding.completed); XCTAssertFalse(snapshot.preferences.openAtLogin)
         let brokenURL = try file(), broken = try SettingsStore(url: brokenURL)
         try FileManager.default.createDirectory(at: brokenURL, withIntermediateDirectories: true)
         do {
-            _ = try await broken.completeFirstRun(options: options, action: .done, host: .standalone, capabilities: .init(), expectedRevision: 0)
-            XCTFail("Failed rename must not return effects")
+            _ = try await broken.recordFirstRunShown(login: .enabled, expectedRevision: 0)
+            XCTFail("a failed save must not count")
         } catch {}
         let unchanged = await broken.snapshot(); XCTAssertFalse(unchanged.preferences.onboarding.completed); XCTAssertEqual(unchanged.revision, 0)
     }

@@ -12,20 +12,24 @@ private actor LaunchEngine: EngineClient {
     nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { true }
     let store: EngineStore, facts: WireConsentFacts, rows: WireRowsSnapshot
     let context = EngineDeliveryContext(sessionID: "fr-launch", floor: .init(storeEpoch: "fr-launch", generation: 1), revision: 1)
-    private var released = false, failStart = false, holdRows = false, stoppedWhileGated = false
+    private var released = false, stoppedWhileGated = false
     private var gate: CheckedContinuation<Void, Never>?
     private var grants: [WireConsentGrantParams] = []
-    init(store: EngineStore, facts: WireConsentFacts, rows: WireRowsSnapshot, holdRows: Bool = false, failStart: Bool = false) {
-        self.store = store; self.facts = facts; self.rows = rows; self.holdRows = holdRows; self.failStart = failStart
+    private(set) var starts = 0
+    private var failStart: Bool
+    init(store: EngineStore, facts: WireConsentFacts, rows: WireRowsSnapshot, failStart: Bool = false) {
+        self.store = store; self.facts = facts; self.rows = rows; self.failStart = failStart
     }
     /// The reader answers its handshake.
     func release() { released = true; gate?.resume(); gate = nil }
+    /// The next start is held until `release`, instead of failing.
+    func stopFailing() { failStart = false }
     func recordedGrants() -> [WireConsentGrantParams] { grants }
     func deliverRows(_ snapshot: WireRowsSnapshot? = nil) async throws {
-        holdRows = false
         await store.consume(.rowsChanged(.init(envelope: try .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch, consentGeneration: 1, data: snapshot ?? rows), delivery: context), invalidRowCount: 0))
     }
     func start() async throws -> EngineDeliveryContext {
+        starts += 1
         if failStart { throw EngineClientError.notReady }
         try await withTaskCancellationHandler {
             try Task.checkCancellation()
@@ -37,7 +41,7 @@ private actor LaunchEngine: EngineClient {
         if stoppedWhileGated { stoppedWhileGated = false; throw CancellationError() }
         await store.consume(.connection(.ready(context))); await store.consume(.context(context))
         await store.consume(.consentChanged(.init(envelope: try .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch, consentGeneration: 1, data: facts), delivery: context)))
-        if !holdRows { try await deliverRows() }
+        try await deliverRows()
         return context
     }
     func retry() async throws -> EngineDeliveryContext { try await start() }
@@ -58,23 +62,53 @@ private actor LaunchEngine: EngineClient {
     func diagnostics(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
 }
 
-/// First run v1 (owner OK 2026-11-12, D216; FR-9-09/10/11/12): the guide window comes first, the reader fills it in,
-/// Done is the one consent, and the Quota Gauges, the cockpit prewarm and the menu bar follow the setup state.
-/// Every test goes through the normal entry (`EngineRowsEntry.make`, `beginSetupAtLaunch`, the real first-run window).
+/// In place of the first-run window: what the launch shows, hides and focuses.
+@MainActor private final class FirstRunProbe: SettingsWindowSurface, FirstRunFrontRaising, FirstRunClosing, FirstRunFocusing {
+    var shows = 0, hides = 0, raises = 0, focus: String?
+    var onClosed: (@MainActor () -> Void)?
+    func prepare() async {}
+    func show(paneID: String?) { shows += 1 }
+    func hide() { hides += 1 }
+    func raiseToFront() { raises += 1 }
+}
+
+/// In place of the bundled engine's `consent` command: a store without a decision, and whether it answers.
+private actor GateProbe {
+    var fails: Bool
+    private(set) var calls: [[String]] = []
+    init(fails: Bool = false) { self.fails = fails }
+    private var held = false, waiting: [CheckedContinuation<Void, Never>] = []
+    func answer(_ value: Bool) { fails = !value }
+    /// The command does not answer until `letGo`.
+    func hold() { held = true }
+    func letGo() { held = false; waiting.forEach { $0.resume() }; waiting = [] }
+    func run(_ arguments: [String]) async throws -> Data {
+        calls.append(arguments)
+        if held { await withCheckedContinuation { waiting.append($0) } }
+        if fails { throw FirstRunConsentGate.Failure.refused }
+        return Data(arguments == ["consent", "--json"]
+            ? #"{"storeEpoch":"","mode":"automatic","scopes":[],"tools":[]}"#.utf8 : #"{"storeEpoch":"new"}"#.utf8)
+    }
+    nonisolated var gate: FirstRunConsentGate { .init { [self] in try await run($0) } }
+}
+
+/// #2976: the one-page first run at the real launch order. The permission store waits for each tool first, then the page
+/// shows once, then the engine starts; the Quota Bar, the cockpit prewarm and the menu bar follow.
+/// Every test goes through the normal entry (`EngineRowsEntry.make`, `beginSetupAtLaunch`).
 @MainActor final class FirstRunLaunchJourneyTests: XCTestCase {
     private func captures() -> URL {
         URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../../schema/app-cli/captures", isDirectory: true).standardizedFileURL
     }
-    private func facts(tools: Bool) throws -> WireConsentFacts {
+    private func facts(state: String) throws -> WireConsentFacts {
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: captures().appendingPathComponent("WireConsentFacts.json"))) as? [String: Any])
         let base = try XCTUnwrap((object["scopes"] as? [[String: Any]])?.first)
-        object["scopes"] = tools ? [("codex.local_history", "codex", "local_log")].map { id, tool, route -> [String: Any] in
+        object["scopes"] = [("codex.local_history", "codex", "local_log"), ("codex.runtime_usage", "codex", "runtime_rpc")].map { id, tool, route -> [String: Any] in
             var scope = base
-            scope["scope"] = id; scope["tool"] = tool; scope["route"] = route; scope["state"] = "unset"; scope["detected"] = true
+            scope["scope"] = id; scope["tool"] = tool; scope["route"] = route; scope["state"] = state; scope["detected"] = true
             scope["retired"] = false; scope["defaultCheck"] = true; scope["cleanupPending"] = false
             scope.removeValue(forKey: "disabledReason"); scope.removeValue(forKey: "keychain")
             return scope
-        } : [[String: Any]]()
+        }
         return try WireDecoder.decode(WireConsentFacts.self, from: JSONSerialization.data(withJSONObject: object))
     }
     /// The captured Codex row, with its account windows, on the Dock and menu surfaces; `empty` has no row at all.
@@ -86,30 +120,30 @@ private actor LaunchEngine: EngineClient {
         projection["rows"] = empty ? [[String: Any]]() : rows; root["projection"] = projection
         return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
     }
-    private struct Launch { let app: EngineDockMenuApplication; let engine: LaunchEngine; let profile: URL }
-    private func make(profile: URL? = nil, tools: Bool = true, holdRows: Bool = false, failStart: Bool = false, emptyRows: Bool = false,
-                      present: Set<String> = ["/h/.codex"], locale: String = "en-US", prepares: Bool = true,
+    private struct Launch { let app: EngineDockMenuApplication; let engine: LaunchEngine; let page: FirstRunProbe; let settings: FirstRunProbe; let profile: URL }
+    private func make(profile: URL? = nil, failStart: Bool = false, emptyRows: Bool = false,
+                      state: String = "unset", gate: GateProbe? = nil, locale: String = "en-US", prepares: Bool = true,
                       recoveryNotices: (@MainActor (SettingsRecoveryNotice.Message) -> Void)? = nil) async throws -> Launch {
         let profile = profile ?? FileManager.default.temporaryDirectory.appendingPathComponent("first-run-launch-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: [locale])
-        let consent = try facts(tools: tools), snapshot = try rows(empty: emptyRows)
+        let consent = try facts(state: state), snapshot = try rows(empty: emptyRows)
         final class Holder: @unchecked Sendable { var engine: LaunchEngine? }
-        let holder = Holder()
+        let holder = Holder(), page = FirstRunProbe(), settings = FirstRunProbe()
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]),
             settingsStore: store, createsNativePanels: false, cockpitEntryEnabled: false, dockEnvironment: normalEntryTestEnvironment,
             makeClient: { _, target in
-                let value = LaunchEngine(store: target, facts: consent, rows: snapshot, holdRows: holdRows, failStart: failStart)
+                let value = LaunchEngine(store: target, facts: consent, rows: snapshot, failStart: failStart)
                 holder.engine = value; return value
-            }, activateSettings: {})
-        app.firstRunPresence = FirstRunPresenceDetector(home: "/h", searchDirectories: []) { present.contains($0) }
+            }, makeSettingsSurface: { _ in settings }, activateSettings: {})
+        app.makeFirstRunSurface = { _ in page }
+        app.firstRunConsentGate = gate?.gate
         if let recoveryNotices { app.presentSettingsRecoveryNotice = recoveryNotices }
         if prepares { await app.prepare() }
         addTeardownBlock { @MainActor in
-            for window in self.firstRunWindows() { window.close() }
             await app.stopLifecycle(); await app.composition.stop(); app.composition.dock.close()
         }
-        return Launch(app: app, engine: try XCTUnwrap(holder.engine), profile: profile)
+        return Launch(app: app, engine: try XCTUnwrap(holder.engine), page: page, settings: settings, profile: profile)
     }
     private func startLifecycle(_ app: EngineDockMenuApplication, local: NotificationCenter = NotificationCenter(),
                                 displayIDs: @escaping @MainActor () -> Set<UInt32> = { [1] }, preparing: Bool = false) {
@@ -124,62 +158,165 @@ private actor LaunchEngine: EngineClient {
         while !predicate(), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(predicate(), "condition not reached", file: file, line: line)
     }
-    private func firstRunWindows() -> [NSWindow] {
-        NSApplication.shared.windows.filter { ["First run", "首次设置"].contains($0.title) && $0.isVisible }
+    private func saved(_ app: EngineDockMenuApplication) async -> Bool {
+        await app.foundationStore.snapshot().preferences.onboarding.completed
     }
-    private func views(_ root: NSView) -> [NSView] { [root] + root.subviews.flatMap(views) }
-    private func find<T: NSView>(_ id: String, in window: NSWindow, as type: T.Type) -> T? {
-        window.contentView.flatMap { views($0).first { $0.accessibilityIdentifier() == id } as? T }
+    private func startFailed(_ app: EngineDockMenuApplication) -> Bool {
+        if case .unavailable = app.lifecycleState?.presentation { return true }
+        return false
     }
-    private func find(_ id: String, in window: NSWindow) -> NSView? { find(id, in: window, as: NSView.self) }
     private func menuTitles(_ app: EngineDockMenuApplication) throws -> [String] {
         try XCTUnwrap(app.liveStatusMenu).items.filter { !$0.isSeparatorItem }.map(\.title)
     }
 
-    func testWindowComesBeforeTheReaderThenRowsFillInAndDoneOpensWithTheHandshake() async throws {
-        // The order of applicationDidFinishLaunching: the OS observer first, then preparation, the guide and the reader.
-        let launch = try await make(prepares: false)
+    func testThePageComesOnceBeforeTheEngineAndNeverOnTheSecondLaunch() async throws {
+        // The order of applicationDidFinishLaunching: the OS observer first, then preparation, the page and the engine.
+        let gate = GateProbe()
+        let launch = try await make(gate: gate, prepares: false)
         let app = launch.app
+        var released = 0
+        app.releaseCockpitPrewarm = { released += 1 }
         startLifecycle(app, preparing: true)
-        XCTAssertTrue(app.settingsAvailable, "the OS gate is open before the saved setup mark is read")
         await app.startEngineAlongsidePreparation()
         await app.prepare()
-        XCTAssertFalse(widgetIsPainted(app), "restoring the settings does not bring the Quota Gauges before the guide")
-        XCTAssertTrue(firstRunWindows().isEmpty)
+        XCTAssertEqual(launch.page.shows, 0)
+        XCTAssertFalse(widgetIsPainted(app), "restoring the settings does not bring the Quota Bar before the page")
+        XCTAssertEqual(released, 0, "the prewarm does not compete with the first page")
         await app.beginSetupAtLaunch()
-        XCTAssertFalse(widgetIsPainted(app), "no Quota Gauges beside the guide")
-        // The reader has not been asked anything yet, and the page is already up with the local check's row.
-        let window = try XCTUnwrap(firstRunWindows().first, "FR-9-09: the window is shown before the reader is ready")
-        XCTAssertTrue(app.setupActive)
-        XCTAssertNil(app.scopeConsentEntry.controller.facts)
-        XCTAssertNotNil(find("scope.firstRun.row.codex", in: window), "E2: the tool row is listed from the local presence check")
-        XCTAssertNil(find("scope.firstRun.row.claude", in: window), "a tool that is not here is not a row")
-        let done = try XCTUnwrap(find("firstRun.done", in: window, as: NSButton.self))
-        XCTAssertFalse(done.isEnabled, "owner 11-12 answer 3: Done waits for the reader's handshake")
-        let reason = try XCTUnwrap(find("firstRun.doneReason", in: window, as: NSTextField.self))
-        XCTAssertFalse(reason.isHidden); XCTAssertEqual(reason.stringValue, FirstRunCopy.needEngine.english)
-        // The reader starts behind the window; the window and the page stay as they are, and the widget stays away.
+        XCTAssertEqual(launch.page.shows, 1); XCTAssertEqual(launch.page.raises, 1, "it comes to the front")
+        let asked = await gate.calls
+        XCTAssertEqual(asked, [["consent", "--json"], ["consent", "reset", "confirmed", "--json"]], "every tool waits for its own consent")
+        let startsBefore = await launch.engine.starts
+        XCTAssertEqual(startsBefore, 0, "nothing was read when the page came up")
+        let isSaved = await saved(app)
+        XCTAssertTrue(isSaved, "shown is saved at once: quitting without closing does not bring it back")
+        XCTAssertFalse(app.setupActive); XCTAssertEqual(released, 1)
         startLifecycle(app)
-        XCTAssertEqual(firstRunWindows().count, 1, "the launch's own withdrawal does not hide the guide")
-        XCTAssertNil(app.composition.dock.edgePresentation?.paintedFrame, "no Quota Gauges before Done")
         await launch.engine.release()
-        try await wait { !app.lifecyclePaused && app.scopeConsentEntry.controller.facts != nil }
-        try await Task.sleep(for: .milliseconds(100))
-        XCTAssertEqual(firstRunWindows().count, 1, "the reader's arrival does not re-prepare the page")
-        XCTAssertTrue(done.isEnabled, "Done opens at the handshake")
-        XCTAssertNil(app.composition.dock.edgePresentation?.paintedFrame, "still no Quota Gauges: it waits for Done")
-        // Done saves the one consent, closes the window and brings the widget, with data.
-        done.performClick(nil)
-        try await wait { !app.setupActive }
-        try await wait { app.composition.dock.edgePresentation?.paintedFrame != nil }
-        XCTAssertNil(app.pendingFirstWidget)
+        try await wait { !app.lifecyclePaused && self.widgetIsPainted(app) }
+        XCTAssertEqual(launch.page.shows, 1); XCTAssertEqual(launch.page.hides, 0, "the engine's start does not close the page")
+        launch.page.onClosed?()
+        await app.restoreFirstRunIfNeeded()
+        XCTAssertEqual(launch.page.shows, 1, "a page that the user closed stays closed")
         let grants = await launch.engine.recordedGrants()
-        XCTAssertEqual(grants.count, 1, "Done is the one consent request")
+        XCTAssertTrue(grants.isEmpty, "showing and closing the page allows nothing")
+        await app.stopLifecycle()
+
+        let secondGate = GateProbe()
+        let next = try await make(profile: launch.profile, gate: secondGate, prepares: false)
+        startLifecycle(next.app, preparing: true)
+        await next.app.startEngineAlongsidePreparation()
+        await next.app.prepare()
+        await next.app.beginSetupAtLaunch()
+        startLifecycle(next.app); await next.engine.release()
+        try await wait { !next.app.lifecyclePaused && self.widgetIsPainted(next.app) }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(next.page.shows, 0, "a second launch shows no invitation")
+        let secondCalls = await secondGate.calls
+        XCTAssertTrue(secondCalls.isEmpty, "a profile that has seen it keeps its permission store untouched")
+        XCTAssertTrue(try menuTitles(next.app).contains("Time range"), "the normal menu (MENU-50)")
     }
 
-    /// A display change closes and reopens the OS gate. Neither one during preparation nor one beside the guide brings
-    /// the widget before Done, and a second press of Done asks for nothing more.
-    func testDisplayChangesBeforeDoneKeepTheWidgetAwayAndDoneTwiceIsOneConsent() async throws {
+    /// The gate is part of the shipped entry, not of a test's wiring.
+    func testTheRealEntryAsksItsOwnEngineForThePermissionStore() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("first-run-gate-wiring-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let engine = root.appendingPathComponent("engine")
+        try Data("""
+        #!/bin/sh
+        echo "$@" >> "$0.calls"
+        if [ "$2" = reset ]; then echo '{"storeEpoch":"new"}'; else echo '{"storeEpoch":"","mode":"automatic","scopes":[],"tools":[]}'; fi
+        """.utf8).write(to: engine)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: engine.path)
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: engine, applicationVersion: "synthetic", allowedEnvironment: [:]),
+            settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en-US"]),
+            createsNativePanels: false, cockpitEntryEnabled: false, dockEnvironment: normalEntryTestEnvironment, activateSettings: {})
+        defer { app.composition.dock.close() }
+        let passed = await app.passFirstRunConsentGate()
+        XCTAssertTrue(passed)
+        XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("engine.calls"), encoding: .utf8),
+                       "consent --json\nconsent reset confirmed --json\n")
+    }
+
+    /// No confirmed permission store: no page that promises to wait, no engine, and nothing saved. The menu says that setup
+    /// did not finish and is the way to try again; its other words stay for the time in which setup really runs.
+    func testWithoutAConfirmedStoreNoEngineStartsAndTheIconTriesAgain() async throws {
+        let words: [(String, [String], [String])] = [
+            ("en-US", ["ModelPlan is setting up\u{2026}", "Continue Setup\u{2026}", "About ModelPlan", "Quit ModelPlan"],
+             ["Setup did not finish \u{00B7} nothing was read", "Try Again\u{2026}", "About ModelPlan", "Quit ModelPlan"]),
+            ("zh-CN", ["ModelPlan 还在初次设置\u{2026}", "继续设置\u{2026}"],
+             ["设置没有完成 \u{00B7} 什么都没读", "重试\u{2026}"]),
+        ]
+        for (locale, running, failed) in words {
+            let gate = GateProbe(fails: true)
+            await gate.hold()
+            let launch = try await make(gate: gate, locale: locale)
+            let app = launch.app
+            func titles() -> [String] { Array(((try? menuTitles(app)) ?? []).prefix(running.count)) }
+            let setup = Task { await app.beginSetupAtLaunch() }
+            try await wait { app.setupActive }
+            XCTAssertEqual(titles(), running, "setup runs")
+            await gate.letGo()
+            await setup.value
+            XCTAssertEqual(titles(), failed, "the attempt is over")
+            startLifecycle(app); await launch.engine.release()
+            try await wait { self.startFailed(app) }
+            XCTAssertEqual(launch.page.shows, 0)
+            XCTAssertTrue(app.setupActive); XCTAssertFalse(widgetIsPainted(app))
+            let starts = await launch.engine.starts
+            XCTAssertEqual(starts, 0, "the engine reads by default, so it may not start")
+            let isSaved = await saved(app)
+            XCTAssertFalse(isSaved, "the next launch asks again")
+            XCTAssertEqual(titles(), failed)
+            let button = NSButton()
+            app.applyStatusContent(to: button, detail: "")
+            XCTAssertEqual(button.title, "\u{00B7}\u{00B7}\u{00B7}", "three small dots, never a number")
+            await gate.answer(true); await gate.hold()
+            let item = try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == failed[1] })
+            _ = (item.target as? NSObject)?.perform(item.action, with: item)
+            try await wait { titles() == running }
+            await gate.letGo()
+            try await wait { launch.page.shows == 1 && !app.lifecyclePaused }
+            let startsAfter = await launch.engine.starts
+            XCTAssertEqual(startsAfter, 1, "the held start follows")
+            let savedAfter = await saved(app)
+            XCTAssertTrue(savedAfter)
+        }
+    }
+
+    /// What the page is told while there is no list: the engine still looks, it failed and nothing was read, or it is
+    /// starting again after "Try again". Its words for each are in te-first-run.spec.mjs.
+    func testThePageSaysWhetherTheEngineLooksOrFailedAndTryAgainStartsIt() async throws {
+        let launch = try await make(failStart: true, emptyRows: true)
+        let app = launch.app, host = app.settingsHost
+        let page = TEManagedSubscriptions(entry: app.scopeConsentEntry, editor: host.application.editor, focus: nil, firstRun: true)
+        func engine() -> String? { host.firstRunSnapshot(page)?["firstRunEngine"] as? String }
+        func tools() -> [[String: Any]] { host.firstRunSnapshot(page)?["subscriptionTools"] as? [[String: Any]] ?? [] }
+        await app.beginSetupAtLaunch()
+        XCTAssertEqual(engine(), "looking", "the page is up before the engine")
+        startLifecycle(app)
+        try await wait { self.startFailed(app) }
+        XCTAssertEqual(engine(), "failed")
+        XCTAssertTrue(tools().isEmpty)
+        let failedStarts = await launch.engine.starts
+        await launch.engine.stopFailing()
+        try XCTUnwrap(host.onFirstRunRetry)()
+        try await wait { engine() == "looking" }
+        var starts = failedStarts
+        for _ in 0..<300 where starts == failedStarts { try await Task.sleep(for: .milliseconds(10)); starts = await launch.engine.starts }
+        XCTAssertEqual(starts, failedStarts + 1, "the key starts the engine again")
+        XCTAssertEqual(engine(), "looking", "the start is held: nothing is claimed yet")
+        XCTAssertTrue(tools().isEmpty)
+        await launch.engine.release()
+        try await wait { engine() == "ready" }
+        XCTAssertEqual(tools().compactMap { $0["tool"] as? String }, ["codex"])
+        XCTAssertEqual(tools().first?["status"] as? String, "waiting")
+    }
+
+    /// A display change closes the OS gate: during preparation it brings nothing early, beside the page it takes the page
+    /// away and brings it back.
+    func testDisplayChangesNeitherShowTheWidgetEarlyNorLoseThePage() async throws {
         let launch = try await make(prepares: false)
         let app = launch.app
         let local = NotificationCenter()
@@ -196,21 +333,14 @@ private actor LaunchEngine: EngineClient {
         await app.prepare()
         XCTAssertFalse(widgetIsPainted(app), "a gate reopened during preparation does not show the widget")
         await app.beginSetupAtLaunch()
-        startLifecycle(app)
-        await launch.engine.release()
+        XCTAssertEqual(launch.page.shows, 1)
+        startLifecycle(app); await launch.engine.release()
         try await wait { !app.lifecyclePaused }
         displays = [1, 3]
         local.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
         try await change(to: [1])
-        try await wait { !app.lifecyclePaused && self.firstRunWindows().count == 1 }
-        XCTAssertFalse(widgetIsPainted(app), "a gate reopened beside the guide does not show the widget")
-        let window = try XCTUnwrap(firstRunWindows().first)
-        let done = try XCTUnwrap(find("firstRun.done", in: window, as: NSButton.self))
-        try await wait { done.isEnabled }
-        done.performClick(nil); done.performClick(nil)
-        try await wait { !app.setupActive && self.widgetIsPainted(app) }
-        let grants = await launch.engine.recordedGrants()
-        XCTAssertEqual(grants.count, 1, "Done twice is one consent request")
+        try await wait { launch.page.shows > 1 && !app.lifecyclePaused }
+        XCTAssertGreaterThan(launch.page.hides, 0, "it was away while the gate was closed")
     }
 
     /// SWIFT-03 (invariant: an unreadable settings document never puts an existing installation back into first run).
@@ -228,166 +358,77 @@ private actor LaunchEngine: EngineClient {
         let app = launch.app
         await app.beginSetupAtLaunch()
         XCTAssertFalse(app.setupActive, "an existing profile is not set up again")
-        XCTAssertTrue(firstRunWindows().isEmpty, "no first-run guide")
+        XCTAssertEqual(launch.page.shows, 0, "no first-run page")
         XCTAssertEqual(notices.shown.count, 1, "the reset is shown once")
         let reveal = try XCTUnwrap(notices.shown.first?.reveal)
         XCTAssertEqual(reveal.deletingLastPathComponent().standardizedFileURL.path, folder.standardizedFileURL.path)
         XCTAssertEqual(try Data(contentsOf: reveal), damaged, "the notice points at the kept original")
     }
 
-    func testReaderThatNeverStartsKeepsTheWindowWithReasonAndRetry() async throws {
+    func testAnEngineThatNeverStartsKeepsThePage() async throws {
         let launch = try await make(failStart: true)
         let app = launch.app
         await app.beginSetupAtLaunch()
-        let window = try XCTUnwrap(firstRunWindows().first)
         startLifecycle(app)
-        try await wait { app.scopeConsentEntry.controller.firstRunEngine == .failed }
-        XCTAssertEqual(firstRunWindows().count, 1, "a failed start does not close the guide")
-        XCTAssertNotNil(find("scope.firstRun.engine.retry", in: window), "Try again is on the page")
-        XCTAssertFalse(try XCTUnwrap(find("firstRun.done", in: window, as: NSButton.self)).isEnabled)
-        XCTAssertEqual(app.scopeConsentEntry.controller.firstRunDoneBlock, .engineFailed)
+        try await wait { self.startFailed(app) }
+        XCTAssertEqual(launch.page.shows, 1); XCTAssertEqual(launch.page.hides, 0, "a failed start does not close the page")
+        // macrevb-881-2: ordinary Settings open while the engine is down.
+        await app.settingsHost.present(paneID: "privacy", origin: .userInitiated)
+        XCTAssertEqual(launch.settings.shows, 1)
+        XCTAssertFalse(app.applicationShouldHandleReopen(NSApplication.shared, hasVisibleWindows: false))
+        try await wait { launch.page.shows == 2 }
     }
 
-    /// macrevb-881-2: Learn more (and the setup About item) open ordinary Settings while the guide is up, also when
-    /// the reader has not started yet or has failed to start.
-    func testPrivacyInformationOpensFromTheGuideWhileTheReaderIsDownOrFailed() async throws {
-        for failStart in [false, true] {
-            let launch = try await make(holdRows: !failStart, failStart: failStart)
-            let app = launch.app
-            await app.beginSetupAtLaunch()
-            _ = try XCTUnwrap(firstRunWindows().first)
-            startLifecycle(app)
-            if failStart {
-                try await wait { app.scopeConsentEntry.controller.firstRunEngine == .failed }
-                XCTAssertTrue(app.lifecyclePaused, "a failed start leaves the lifecycle paused")
-            }
-            let before = Set(NSApp.windows.map(\.windowNumber))
-            await app.settingsHost.present(paneID: "privacy", origin: .userInitiated)
-            XCTAssertTrue(NSApp.windows.contains { $0.isVisible && !before.contains($0.windowNumber) }, "Settings opened (failStart \(failStart))")
-            XCTAssertEqual(firstRunWindows().count, 1, "the guide stays open (failStart \(failStart))")
-            // glm-881-5: windows are process-wide; close this build's guide and Settings before the next build.
-            NSApp.windows.filter { $0.isVisible && !before.contains($0.windowNumber) }.forEach { $0.close() }
-            firstRunWindows().forEach { $0.close() }
-        }
-    }
-
-    func testClosingMidScanSavesNothingAndTheGuideComesBackFromTheIconAndTheNextLaunch() async throws {
-        let launch = try await make()
-        let app = launch.app
-        var released = 0
-        app.releaseCockpitPrewarm = { released += 1 }
-        await app.beginSetupAtLaunch()
-        let window = try XCTUnwrap(firstRunWindows().first)
-        window.close()
-        XCTAssertTrue(firstRunWindows().isEmpty)
-        let saved = await app.foundationStore.snapshot()
-        XCTAssertFalse(saved.preferences.onboarding.completed, "owner 11-12 answer 1: closing is not done; nothing is saved")
-        let grants = await launch.engine.recordedGrants(); XCTAssertEqual(grants.count, 0)
-        XCTAssertTrue(app.setupActive, "the icon stays in the setting-up state")
-        XCTAssertEqual(released, 1, "the held cockpit prewarm no longer waits")
-        XCTAssertNil(app.composition.dock.edgePresentation?.paintedFrame, "no widget")
-        // The reader becoming ready later does not bring the window back by itself.
-        await app.restoreFirstRunIfNeeded()
-        XCTAssertTrue(firstRunWindows().isEmpty)
-        // The icon (and a second launch of the app) does.
-        await app.reopenSetup()
-        XCTAssertEqual(firstRunWindows().count, 1)
-        firstRunWindows().forEach { $0.close() }
-        XCTAssertFalse(app.applicationShouldHandleReopen(NSApplication.shared, hasVisibleWindows: false), "reopening returns to the guide, not the cockpit")
-        try await wait { self.firstRunWindows().count == 1 }
-        firstRunWindows().forEach { $0.close() }
-        // Next launch: the same profile still has setup unfinished, so the guide shows again.
-        let next = try await make(profile: launch.profile)
-        await next.app.beginSetupAtLaunch()
-        XCTAssertEqual(firstRunWindows().count, 1, "FR-9-09: the guide returns on the next launch")
-    }
-
-    func testMenuBarSaysSettingUpAndOffersOnlyTheWayBackAboutAndQuit() async throws {
-        let launch = try await make()
+    /// Nothing is read yet: the Quota Bar shows its empty station, and is pointed out once when the first tool is read.
+    func testTheWidgetIsPointedOutWhenTheFirstToolIsRead() async throws {
+        let launch = try await make(emptyRows: true)
         let app = launch.app
         await app.beginSetupAtLaunch()
-        XCTAssertEqual(try menuTitles(app), ["ModelPlan is setting up\u{2026}", "Continue Setup\u{2026}", "About ModelPlan", "Quit ModelPlan"])
-        let button = NSButton()
-        app.applyStatusContent(to: button, detail: "")
-        XCTAssertEqual(button.title, "\u{00B7}\u{00B7}\u{00B7}", "three small dots, never a number")
-        XCTAssertEqual(button.alphaValue, 0.5, accuracy: 0.01, "the same icon, dimmed")
-        // Continue Setup brings a closed window back.
-        firstRunWindows().forEach { $0.close() }
-        let item = try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == "Continue Setup\u{2026}" })
-        _ = (item.target as? NSObject)?.perform(item.action, with: item)
-        try await wait { self.firstRunWindows().count == 1 }
-    }
-
-    func testNoToolsMeansNoWidgetUntilTheFirstToolIsReadThenItAppears() async throws {
-        let launch = try await make(tools: false, holdRows: false, emptyRows: true, present: [])
-        let app = launch.app
-        await app.beginSetupAtLaunch()
-        let window = try XCTUnwrap(firstRunWindows().first)
-        XCTAssertNotNil(find("scope.firstRun.none", in: window), "no blank page: it says what is supported")
-        XCTAssertNotNil(find("scope.firstRun.lookAgain", in: window))
         startLifecycle(app); await launch.engine.release()
-        try await wait { !app.lifecyclePaused }
-        let done = try XCTUnwrap(find("firstRun.done", in: window, as: NSButton.self))
-        try await wait { done.isEnabled }
-        done.performClick(nil)
-        // The saved mark flips `setupActive` before the editor delivers its commit and dispatches the Done effects
-        // (`firstRunCompleted`, which sets `pendingFirstWidget`); the page closes only after that dispatch.
-        try await wait { self.firstRunWindows().isEmpty }
-        XCTAssertFalse(app.setupActive)
-        XCTAssertNotNil(app.pendingFirstWidget, "owner 11-12 answer 2: nothing is read, so the widget waits")
-        XCTAssertNil(app.composition.dock.edgePresentation?.paintedFrame)
-        XCTAssertFalse(try menuTitles(app).contains("ModelPlan is setting up\u{2026}"), "the icon is back to normal")
-        // The first tool is read: the widget appears.
+        try await wait { !app.lifecyclePaused && self.widgetIsPainted(app) }
+        XCTAssertTrue(app.pendingFirstWidget)
+        XCTAssertEqual(app.spotlight.shownCount, 0)
         try await launch.engine.deliverRows(try rows())
-        try await wait { app.pendingFirstWidget == nil }
+        try await wait { !app.pendingFirstWidget }
     }
 
-    func testCockpitPrewarmWaitsUntilEveryRowHasAnAnswer() async throws {
-        let launch = try await make(holdRows: true)
-        let app = launch.app
-        let controller = app.scopeConsentEntry.controller
-        // The row's seconds come from the scan's injectable clock. Frozen here, so a slow runner cannot turn the
-        // first snapshot into reading(1) (gui-2 merge groups pr-1015 and pr-1008); the test moves time itself.
-        var now = Date(timeIntervalSinceReferenceDate: 800_000_000)
-        controller.clock = { now }
-        var released = 0
-        app.releaseCockpitPrewarm = { released += 1 }
+    /// The Deck and Glance name the tool (`settingsRow`), the widget's empty station has none to name. Each opens the
+    /// consent page; none of them allows anything.
+    func testEveryEmptySurfaceLeadsToTheConsentPage() async throws {
+        let launch = try await make(emptyRows: true, state: "denied")
+        let app = launch.app, page = launch.page
         await app.beginSetupAtLaunch()
-        await launch.engine.release()
-        await app.composition.start()
-        try await wait { controller.facts != nil }
-        XCTAssertEqual(controller.firstRunToolStatus("codex"), .reading(0), "listed, still being read")
-        XCTAssertEqual(released, 0, "E4: the prewarm does not compete with the reader while the scan runs")
-        // The reader stays held (the engine holds its rows): the second a slow runner took, then the slow-tool mark,
-        // pass and the row is still being read, so the prewarm keeps waiting. Only an answer (or the 15 s timeout) ends it.
-        now += 1; controller.firstRunTick()
-        XCTAssertEqual(controller.firstRunToolStatus("codex"), .reading(1), "one second later the row is still being read")
-        XCTAssertFalse(controller.firstRunScanSettled)
-        XCTAssertEqual(released, 0, "E4: a row still being read holds the prewarm")
-        now += TimeInterval(ScopeConsentController.firstRunSlowTool); controller.firstRunTick()
-        XCTAssertEqual(controller.firstRunToolStatus("codex"), .slowReading(1 + ScopeConsentController.firstRunSlowTool))
-        XCTAssertFalse(controller.firstRunScanSettled)
-        XCTAssertEqual(released, 0, "E4: a slow row is not an answer either")
-        try await launch.engine.deliverRows()
-        try await wait { released == 1 }
-        XCTAssertTrue(controller.firstRunScanSettled)
+        startLifecycle(app); await launch.engine.release()
+        try await wait { !app.lifecyclePaused && app.scopeConsentEntry.controller.facts != nil }
+        page.onClosed?()
+        let shown = page.shows
+        await app.presentSettingsRow("codex")
+        XCTAssertEqual(page.shows, shown + 1); XCTAssertEqual(page.focus, "codex", "it opens on that tool")
+        page.onClosed?()
+        try XCTUnwrap(app.composition.dock.showConsent)()
+        try await wait { page.shows == shown + 2 }
+        XCTAssertNil(page.focus)
+        page.onClosed?()
+        app.openEmptyGlanceTarget()
+        try await wait { page.shows == shown + 3 }
+        XCTAssertEqual(launch.settings.shows, 0)
+        let grants = await launch.engine.recordedGrants()
+        XCTAssertTrue(grants.isEmpty)
     }
 
-    func testReturningUserSeesNoFirstRunAndNormalMenu() async throws {
-        let first = try await make()
-        let editor = first.app.settingsHost.application.editor
-        await editor.reload()
-        let fresh = try XCTUnwrap(editor.snapshot)
-        _ = try await editor.completeFirstRun(options: .init(preferences: fresh.preferences), action: .done, host: .popup, expectedRevision: fresh.revision)
-        let again = try await make(profile: first.profile, prepares: false)
-        startLifecycle(again.app, preparing: true)
-        await again.app.startEngineAlongsidePreparation()
-        await again.app.prepare()
-        await again.app.beginSetupAtLaunch()
-        startLifecycle(again.app); await again.engine.release()
-        try await wait { !again.app.lifecyclePaused && self.widgetIsPainted(again.app) }
-        XCTAssertTrue(firstRunWindows().isEmpty, "a returning user never sees first run")
-        XCTAssertFalse(again.app.setupActive)
-        XCTAssertTrue(try menuTitles(again.app).contains("Time range"), "the normal menu (MENU-50)")
+    /// An upgraded profile whose tool is already allowed: the reason for an empty widget is in Settings, not a new question.
+    func testAnAllowedToolLeadsToSettingsInsteadOfANewQuestion() async throws {
+        let launch = try await make(emptyRows: true, state: "allowed")
+        let app = launch.app
+        await app.beginSetupAtLaunch()
+        startLifecycle(app); await launch.engine.release()
+        try await wait { !app.lifecyclePaused && app.scopeConsentEntry.controller.facts != nil }
+        launch.page.onClosed?()
+        let shown = launch.page.shows
+        await app.presentSettingsRow("codex")
+        XCTAssertEqual(launch.settings.shows, 1)
+        try XCTUnwrap(app.composition.dock.showConsent)()
+        try await wait { launch.settings.shows == 2 }
+        XCTAssertEqual(launch.page.shows, shown)
     }
 }

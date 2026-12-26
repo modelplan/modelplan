@@ -194,8 +194,8 @@ private actor G1BEngine: EngineClient {
             let editor = app.settingsHost.application.editor
             let snapshot = try XCTUnwrap(editor.snapshot)
             XCTAssertEqual(snapshot.preferences.language, expected)
-            let result = try await editor.completeFirstRun(options: .init(preferences: snapshot.preferences), action: .done, host: .popup, expectedRevision: snapshot.revision)
-            XCTAssertTrue(result.snapshot.preferences.onboarding.completed)
+            let result = try await editor.recordFirstRunShown()
+            XCTAssertTrue(result.preferences.onboarding.completed)
             let saved = await app.foundationStore.snapshot()
             XCTAssertEqual(saved.preferences.language, expected)
             await app.composition.stop()

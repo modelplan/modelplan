@@ -236,7 +236,6 @@ private struct G3WaitTimedOut: Error {}
                 makeClient: { _, target in G350Engine(store: target, rows: snapshot) }, makeSettingsSurface: { _ in G350NoWindowSurface() },
                 isolatedResetNotificationLedger: profile.appendingPathComponent("reset-notifications.json"), activateSettings: {})
             app.makeFirstRunSurface = { _ in G350NoWindowSurface() }
-            app.makeFirstRunSurfaceWithConsent = { _, _ in G350NoWindowSurface() }
             await app.prepare()
             app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
             app.allowDockPresentation()
@@ -304,7 +303,6 @@ private struct G3WaitTimedOut: Error {}
             makeClient: { _, target in G350Engine(store: target, rows: snapshot) }, makeSettingsSurface: { _ in G350NoWindowSurface() },
             isolatedResetNotificationLedger: profile.appendingPathComponent("reset-notifications.json"), activateSettings: {})
         app.makeFirstRunSurface = { _ in G350NoWindowSurface() }
-        app.makeFirstRunSurfaceWithConsent = { _, _ in G350NoWindowSurface() }
         await app.prepare()
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
         app.allowDockPresentation()
@@ -358,7 +356,6 @@ private struct G3WaitTimedOut: Error {}
                 makeClient: { _, target in G350Engine(store: target, rows: snapshot) }, makeSettingsSurface: { _ in G350NoWindowSurface() },
                 isolatedResetNotificationLedger: profile.appendingPathComponent("reset-notifications.json"), activateSettings: {})
             app.makeFirstRunSurface = { _ in G350NoWindowSurface() }
-            app.makeFirstRunSurfaceWithConsent = { _, _ in G350NoWindowSurface() }
             await app.prepare()
             app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
             app.allowDockPresentation()
@@ -430,7 +427,6 @@ private struct G3WaitTimedOut: Error {}
                     makeClient: { _, target in G350Engine(store: target, rows: snapshot) }, makeSettingsSurface: { _ in G350NoWindowSurface() },
                     isolatedResetNotificationLedger: profile.appendingPathComponent("reset-notifications.json"), activateSettings: {})
                 app.makeFirstRunSurface = { _ in G350NoWindowSurface() }
-                app.makeFirstRunSurfaceWithConsent = { _, _ in G350NoWindowSurface() }
                 await app.prepare()
                 app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
                 app.allowDockPresentation()

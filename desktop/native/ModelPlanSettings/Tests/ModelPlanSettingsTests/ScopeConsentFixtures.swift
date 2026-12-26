@@ -40,7 +40,7 @@ actor ScopeConsentTestClient: EngineClient {
     nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { false }
     private var failure: EngineClientError?
     private var inspections = 0
-    func failGrant(_ error: EngineClientError) { failure = error }
+    func failGrant(_ error: EngineClientError?) { failure = error }
     func inspectionCount() -> Int { inspections }
     private var pluginHold = false
     private var pluginHeld: CheckedContinuation<Void, Never>?

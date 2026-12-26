@@ -223,55 +223,6 @@ class DragStripTests(unittest.TestCase):
             self.assertAlmostEqual((y - 120) / scale, 32)
 
 
-class TourLogTests(unittest.TestCase):
-    """D641: a walk that misses the tour invite must say which gate input was false, so the tour log is a walk artifact."""
-    def test_d641_walk_app_streams_the_tour_log_into_the_artifacts_and_stops_it(self):
-        streams = []
-
-        class Stream:
-            stopped = False
-            def terminate(self): self.stopped = True
-            def wait(self, timeout=None): return 0
-
-        class Host(FakeHost):
-            def stream_log(self, command, log):
-                streams.append((command, Stream()))
-                log.write("invite inputs: entry=true\n")
-                return streams[-1][1]
-
-        with tempfile.TemporaryDirectory() as out:
-            with mock.patch.object(w, "walk_app_logged", return_value=["ok"]):
-                self.assertEqual(w.walk_app(Host(), None, "exe", "cli", {}, Path(out)), ["ok"])
-            self.assertIn("invite inputs", (Path(out) / "tour.log").read_text(encoding="utf-8"))
-        command, stream = streams[0]
-        self.assertIn('subsystem == "org.modelplan.community" AND category == "tour"', command)
-        self.assertIn("debug", command)
-        self.assertTrue(stream.stopped)
-
-    def test_d641_a_host_that_cannot_stream_still_walks(self):
-        class Host(FakeHost):
-            def stream_log(self, command, log):
-                return None
-        with tempfile.TemporaryDirectory() as out:
-            with mock.patch.object(w, "walk_app_logged", return_value=["ok"]):
-                self.assertEqual(w.walk_app(Host(), None, "exe", "cli", {}, Path(out)), ["ok"])
-
-
-class TourInviteKeyTests(unittest.TestCase):
-    """D641: Esc is the invite's Skip tour key, so no step may press it between the first widget and the invite step."""
-    def test_d641_no_escape_key_between_first_run_done_and_the_invite_step(self):
-        steps = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
-        ids = [s["id"] for s in steps]
-        window = steps[ids.index("first-run-done") + 1:ids.index("tour-invite-skipped")]
-        self.assertIn("widget-found", [s["id"] for s in window])
-        for step in window:
-            keys = [a for a in step["actions"] if a.get("op") == "key"]
-            self.assertEqual(keys, [], step["id"])
-        invite = steps[ids.index("tour-invite-skipped")]
-        self.assertIn({"absent": "ax:tour.skipInvite"}, invite["checks"])
-        self.assertTrue(any(a.get("op") == "await" and a.get("target") == "ax:tour.skipInvite" for a in invite["actions"]))
-
-
 class FakeHost:
     def __init__(self, tree=None, windows=(), stats=None):
         self.tree, self.windows, self.calls, self.clock = tree or {}, list(windows), [], 0.0
@@ -596,8 +547,7 @@ class DogfoodSeed(unittest.TestCase):
 
                 host = TourHost()
                 journey = [step for step in d.select_steps(self.STEPS, self.SEED, language)
-                           if step["id"] == "cockpit-open" or step["id"].startswith("tour-")
-                           and step["id"] != "tour-invite-skipped"]
+                           if step["id"] == "cockpit-open" or step["id"].startswith("tour-")]
                 records = walker(host, Path(out), journey).walk_steps()
                 self.assertEqual([(r["step"], r["status"]) for r in records],
                                  [(step["id"], "pass") for step in journey], records)
@@ -967,12 +917,61 @@ class Script(unittest.TestCase):
                          "widget-collapse", "widget-reveal", "cockpit-open", "cockpit-toggle-close", "cockpit-reopen",
                          "cockpit-put-back", "cockpit-drag-title", "air-1440x900", "air-1470x956"} <= ids)
 
-    def test_first_run_done_is_pressed_by_id_while_readers_change_the_layout(self):
-        step = next(s for s in self.STEPS if s["id"] == "first-run-done")
-        done = {"op": "press", "by": "id", "value": "firstRun.done"}
-        wait = {"op": "awaitAbsent", "target": "ax:firstRun.done", "timeout": 20}
-        self.assertIn(done, step["actions"])
-        self.assertGreater(step["actions"].index(wait), step["actions"].index(done))
+    def test_the_first_run_page_opens_by_itself_and_is_only_closed(self):
+        steps = {s["id"]: s for s in self.STEPS}
+        self.assertEqual(steps["first-run-window"]["actions"][0], {"op": "await", "target": "first-run-window", "timeout": 30})
+        for step in ("first-run-window", "keychain-waits", "first-run-done"):  # the walk itself allows no tool
+            self.assertFalse({a["op"] for a in steps[step]["actions"]} & {"press", "click", "clickIn", "clickFirst"}, step)
+        step = steps["first-run-done"]
+        focus = {"op": "focusWindow", "target": "first-run-window", "at": w.FIRST_RUN_PLATE}
+        done = {"op": "key", "name": "cmd-w"}
+        wait = {"op": "awaitAbsent", "target": "first-run-window", "timeout": 20}
+        self.assertEqual(step["actions"][:3], [focus, done, wait])
+
+    def test_the_focus_click_lands_between_the_glass_and_the_footer_line(self):
+        """Every control of the page is on the glass and the footer line is text that a click could select, so the click
+        that gives the window its focus can press nothing. Both title bars: the drawn one and the system's."""
+        layout = json.loads((ROOT.parents[3] / "desktop/shared/te/layout/windows.layout.json").read_text(encoding="utf-8"))
+        surface = next(s for s in layout["surfaces"] if s["id"] == "subscriptions")
+        parts = {p["id"]: p["rect"] for p in surface["parts"]}
+        glass, bar = parts["lcd-main"], parts["titlebar"]["h"]
+        source = (ROOT.parents[2] / "native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/TEAuxiliaryPanel.swift").read_text(encoding="utf-8")
+        gap = int(re.search(r"footer\.frame = NSRect\(x: 20, y: glassRect\.maxY \+ (\d+)", source).group(1))
+        for own in (bar, 28, 32):
+            height, bottom = surface["height"] - bar + own, glass["y"] + glass["h"] - bar + own
+            self.assertGreater(w.FIRST_RUN_PLATE[1] * height, bottom + 2, own)
+            self.assertLess(w.FIRST_RUN_PLATE[1] * height, bottom + gap - 2, own)
+
+    def first_run_closed(self, focuses):
+        """Close the page on a host where another application is in front. Cmd-W reaches only the focused window."""
+        page = {"role": "AXWindow", "title": "开始使用 ModelPlan", "frame": [100, 50, 536, 448]}
+
+        class Host(FakeHost):
+            front = {"frontmostPid": 7, "focused": None}
+
+            def helper(self, *arguments):
+                if arguments[0] == "front":
+                    return self.front
+                if arguments[0] == "click" and focuses and w.inside([*arguments[1:], 0, 0], page["frame"]):
+                    self.front = {"frontmostPid": 42, "focused": {"title": page["title"]}}
+                if arguments == ("key", "cmd-w") and self.front["frontmostPid"] == 42:
+                    self.tree = {"windows": []}
+                return super().helper(*arguments)
+
+        host = Host(tree={"windows": [page]})
+        with tempfile.TemporaryDirectory() as out:
+            walk = walker(host, Path(out), [])
+            walk.close_first_run(5)
+        return host
+
+    def test_closing_the_first_run_page_gives_it_the_focus_first(self):
+        host = self.first_run_closed(focuses=True)
+        self.assertEqual(host.tree, {"windows": []})
+        self.assertEqual([c[0] for c in host.calls if c[0] in ("click", "key")], ["click", "key"])
+
+    def test_a_page_that_takes_no_focus_fails_before_the_key_is_typed(self):
+        with self.assertRaisesRegex(w.WalkthroughError, "did not give it the keyboard focus"):
+            self.first_run_closed(focuses=False)
 
     def test_every_dogfood_variant_has_the_packaged_d766_capture_states(self):
         seed = profile("dogfood")
@@ -1950,12 +1949,12 @@ class KeychainLeg(unittest.TestCase):
     def test_the_seed_holds_a_claude_sign_in_that_only_the_keychain_has(self):
         seed, plain = profile("keychain"), profile("synthetic")
         self.assertEqual(set(files(seed)) - set(files(plain)), {".claude/settings.json"})  # no .credentials.json
-        self.assertNotIn("consent", seed)  # first run grants it, with the Keychain left for later
+        self.assertNotIn("consent", seed)  # it waits for its own consent on the first-run page
         self.assertEqual({k: files(seed)[k] for k in (QUOTA, ACCOUNT)}, files(plain))
         ids = [s["id"] for s in d.select_steps(self.STEPS, seed, "en")]
         self.assertEqual(ids, seed["walk"]["only"])
-        self.assertEqual(ids[:3], ["first-run-window", "keychain-later", "first-run-done"])
-        self.assertNotIn("keychain-later", [s["id"] for s in d.select_steps(self.STEPS, plain, "en")])
+        self.assertEqual(ids[:3], ["first-run-window", "keychain-waits", "first-run-done"])
+        self.assertNotIn("keychain-waits", [s["id"] for s in d.select_steps(self.STEPS, plain, "en")])
         workflow = (ROOT.parents[3] / ".github/workflows/test-build-walkthrough.yml").read_text(encoding="utf-8")
         self.assertRegex(workflow, r"- leg: keychain\s+profile: keychain\s+language: en\s")
 
@@ -1996,7 +1995,7 @@ class KeychainLeg(unittest.TestCase):
                 host = App(tree, windows=[{"id": 7, "onScreen": True, "bounds": window["frame"]}])
                 walk = walker(host, Path(out), [])
                 walk.seed = {"walk": {"readable": expected}}
-                checks = {c["check"]: c for c in w.walk_app_logged(host, walk, "app", "cli", {}, Path(out))}
+                checks = {c["check"]: c for c in w.walk_app(host, walk, "app", "cli", {}, Path(out))}
                 for name in ("readable-tiles", "restart-readings"):
                     self.assertEqual(checks[name]["status"], status, (name, checks[name]))
                     self.assertEqual(checks[name]["detail"].get("missing") or None, missing, name)

@@ -13,8 +13,8 @@ import ModelPlanWire
         var failStatus = false
         var failStart = false
         var calls: [String] = []
-        func start(days: Int, firstRun: Bool) async throws {
-            calls.append("start \(days) \(firstRun)")
+        func start(days: Int) async throws {
+            calls.append("start \(days)")
             if failStart { throw Failure() }
         }
         func status() async throws { calls.append("status"); if failStatus { throw Failure() } }
@@ -72,7 +72,7 @@ import ModelPlanWire
         days.selectItem(withTag: 90); _ = days.sendAction(days.action, to: days.target)
         let start = try XCTUnwrap(find("settings.historyImport.start", in: row) as? NSButton)
         _ = start.sendAction(start.action, to: start.target)
-        try await settle { commands.calls.contains("start 90 false") }
+        try await settle { commands.calls.contains("start 90") }
         // the engine reports progress; the row shows the running line, the bar and Cancel
         model.receive(try status("running", done: 1, total: 2, days: 90))
         let cancel = try XCTUnwrap(find("settings.historyImport.cancel", in: row) as? NSButton)
@@ -88,23 +88,6 @@ import ModelPlanWire
         controller.selectPane("general")
         XCTAssertTrue(row.isHidden, "the row belongs to Data & Privacy only")
         controller.close()
-    }
-
-    func testFirstRunShowsOnePlainLineAndImportsAfterConsentWithoutADialog() async throws {
-        let entry = ScopeConsentEntry(client: ScopeConsentTestClient(), ready: { true }, language: .english)
-        entry.acceptedFacts(try ScopeConsentFixtures.facts())
-        let view = try entry.makeFirstRunView(language: .english)
-        let line = try XCTUnwrap(find("scope.firstRun.import", in: view) as? NSTextField)
-        XCTAssertEqual(line.stringValue, FirstRunCopy.smallPrint.english, "FR-9-11: the three small-print paragraphs are one")
-        XCTAssertFalse(line.stringValue.contains("30 days"), "an older engine supplied no first-run import disclosure")
-        XCTAssertNil(find("settings.historyImport.start", in: view), "no extra dialog or control on the consent page")
-        entry.endFirstRunPresentation()
-        let commands = Commands(); let model = HistoryImportModel(commands: commands)
-        await model.runAfterFirstRunConsent()
-        XCTAssertEqual(commands.calls, ["start 30 true"])
-        model.receive(try status("running", done: 0, total: 1))
-        await model.runAfterFirstRunConsent()
-        XCTAssertEqual(commands.calls, ["start 30 true"], "a running import is not started twice")
     }
 
     /// Audit B finding 5: opening Data & Privacy during engine startup does not use up the first

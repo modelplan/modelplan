@@ -91,6 +91,8 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         return (surface as? NativeSettingsWindowSurface)?.controller.window
     }
     var makeTEWindow: (@MainActor () async -> TEAuxiliaryPanel?)?
+    /// #2976: the window of the one-page first run; a build without the page sets none.
+    var makeFirstRunWindow: (@MainActor () async -> TEAuxiliaryPanel?)?
     var checkTEUpdates: (() -> Void)?
     private var teWindow: TEAuxiliaryPanel?
     private var framePreview: SettingsFramePreview?
@@ -100,8 +102,18 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
     private var teObserver: UUID?
     private var teConsentObserver: UUID?
     private var teSubscriptions: TEManagedSubscriptions?
+    /// #2976: the one-page first run, beside Subscriptions over the same accepted facts.
+    private var firstRunPanel: TEAuxiliaryPanel?
+    private var firstRunSubscriptions: TEManagedSubscriptions?
+    var firstRunWindow: NSWindow? { firstRunPanel?.window }
+    var onFirstRunClosed: (@MainActor () -> Void)?
+    /// Whether the page has its list, and if not, why. `ready` with an empty list means that no tool was found.
+    enum FirstRunEngine: String { case ready, looking, failed, stopped }
+    var firstRunEngine: (@MainActor () -> FirstRunEngine)?
+    /// "Try again" on the page after a failed start: starts the engine again.
+    var onFirstRunRetry: (@MainActor () -> Void)?
 
-    private func teSnapshot() -> [String: Any]? {
+    private func teSnapshot(_ subscriptions: TEManagedSubscriptions?) -> [String: Any]? {
         let editor = application.editor
         guard let snapshot = editor.snapshot else { return nil }
         let p = snapshot.preferences
@@ -117,19 +129,82 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
            build.count <= 32, build.range(of: #"^\d+(?:\.\d+){0,2}$"#, options: .regularExpression) != nil {
             result["appBuild"] = build
         }
-        if let teSubscriptions { result.merge(teSubscriptions.snapshot()) { _, value in value } }
+        if let subscriptions { result.merge(subscriptions.snapshot()) { _, value in value } }
         return result
     }
 
-    private func updateTE(_ intent: TEAuxiliaryPanel.Intent) {
-        guard canPresent() else { return }
-        switch intent {
-        case .move(let tool, let target):
-            if let window = teWindow?.window { teSubscriptions?.move(tool: tool, to: target, window: window) }
-        case .manage(let tool, let action):
-            if let window = teWindow?.window { teSubscriptions?.perform(tool: tool, action: action, window: window) }
+    /// What the first-run page is told, over the same accepted facts and engine state that the menu bar has.
+    func firstRunSnapshot(_ subscriptions: TEManagedSubscriptions?) -> [String: Any]? {
+        guard var state = teSnapshot(subscriptions) else { return nil }
+        if let engine = firstRunEngine?() { state["firstRunEngine"] = engine.rawValue }
+        return state
+    }
+
+    /// The engine's state changed: an open first-run page says so.
+    func refreshFirstRun() {
+        if let firstRunPanel, firstRunPanel.window != nil, let state = firstRunSnapshot(firstRunSubscriptions) { firstRunPanel.update(state) }
+    }
+
+    private func refreshTE() {
+        if let teWindow, let state = teSnapshot(teSubscriptions) { teWindow.update(state) }
+        refreshFirstRun()
+    }
+
+    private func observeTE(_ entry: ScopeConsentEntry) {
+        if teConsentObserver == nil {
+            teConsentObserver = entry.controller.observe { [weak self] in
+                self?.teSubscriptions?.factsChanged()
+                self?.firstRunSubscriptions?.factsChanged()
+            }
+        }
+        if teObserver == nil {
+            teObserver = application.editor.observeChanges { [weak self] in self?.refreshTE() }
         }
     }
+
+    private func updateTE(_ intent: TEAuxiliaryPanel.Intent, panel: TEAuxiliaryPanel?, subscriptions: TEManagedSubscriptions?) {
+        guard canPresent(), let window = panel?.window else { return }
+        switch intent {
+        case .move(let tool, let target): subscriptions?.move(tool: tool, to: target, window: window)
+        case .manage(let tool, let action): subscriptions?.perform(tool: tool, action: action, window: window)
+        case .subscriptions: Task { await present(paneID: "subscriptions", origin: .userInitiated) }
+        case .retryEngine: onFirstRunRetry?()
+        }
+    }
+
+    /// Makes the page's window ready before the flow checks once more whether it may be shown.
+    func prepareFirstRun() async {
+        guard firstRunPanel == nil, scopeConsentEntry != nil, let makeFirstRunWindow else { return }
+        firstRunPanel = await makeFirstRunWindow()
+    }
+
+    /// False where this build has no first-run page; the caller then opens the per-tool switches in Settings.
+    func showFirstRun(focus: String?) -> Bool {
+        guard canPresent(), let entry = scopeConsentEntry, let panel = firstRunPanel else { return false }
+        application.update(environment: environment())
+        panel.onIntent = { [weak self] in self?.updateTE($0, panel: self?.firstRunPanel, subscriptions: self?.firstRunSubscriptions) }
+        panel.onClose = { [weak self] window in
+            guard let self else { return }
+            self.firstRunSubscriptions = nil
+            self.presence.apply(closing: window)
+            self.onFirstRunClosed?()
+        }
+        let management = TEManagedSubscriptions(entry: entry, editor: application.editor, focus: focus, firstRun: true)
+        management.refresh = { [weak self] in self?.refreshTE() }
+        management.checkForUpdates = { [weak self] in self?.checkTEUpdates?() }
+        firstRunSubscriptions = management
+        observeTE(entry)
+        guard let state = firstRunSnapshot(management), panel.show(state: state), let window = panel.window else {
+            firstRunSubscriptions = nil
+            firstRunPanel = nil
+            return false
+        }
+        presence.track(window)
+        presence.apply()
+        return true
+    }
+
+    func closeFirstRun() { firstRunPanel?.close() }
 
     private var request: UInt64 = 0
     /// The native window's Plugins pane, when the native surface is in use (for checks).
@@ -195,7 +270,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
             guard current == request, canPresent() else { return }
             if let panel {
                 teWindow = panel
-                panel.onIntent = { [weak self] in self?.updateTE($0) }
+                panel.onIntent = { [weak self] in self?.updateTE($0, panel: self?.teWindow, subscriptions: self?.teSubscriptions) }
                 panel.onClose = { [weak self] window in
                     self?.teSubscriptions?.cancel()
                     self?.teSubscriptions = nil
@@ -203,9 +278,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
                 }
                 teSubscriptions?.cancel()
                 let management = TEManagedSubscriptions(entry: entry, editor: application.editor, focus: subscriptionFocus)
-                management.refresh = { [weak self] in
-                    if let self, let state = self.teSnapshot() { self.teWindow?.update(state) }
-                }
+                management.refresh = { [weak self] in self?.refreshTE() }
                 management.openOriginal = { [weak self] tool in
                     Task { await self?.present(paneID: "subscriptions", origin: .userInitiated,
                                                teSubscriptionsAllowed: false, subscriptionFocus: tool)
@@ -213,18 +286,11 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
                 }
                 management.checkForUpdates = { [weak self] in self?.checkTEUpdates?() }
                 teSubscriptions = management
-                if teConsentObserver == nil {
-                    teConsentObserver = entry.controller.observe { [weak self] in self?.teSubscriptions?.factsChanged() }
-                }
-                if teObserver == nil {
-                    teObserver = application.editor.observeChanges { [weak self] in
-                        if let self, let state = self.teSnapshot() { self.teWindow?.update(state) }
-                    }
-                }
+                observeTE(entry)
                 framePreview?.hide()
                 surface?.hide()
                 if case .userInitiated = origin { activate() }
-                if let state = teSnapshot(), panel.show(state: state), let window = panel.window {
+                if let state = teSnapshot(teSubscriptions), panel.show(state: state), let window = panel.window {
                     presence.track(window)
                     presence.apply()
                     return
