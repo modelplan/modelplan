@@ -479,10 +479,10 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
       const named = (entry: typeof ranked.models[number]) => JSON.stringify([entry.model, entry.modelDisplay]);
       const measuredPlaces = new Map<string, number>();
       const livePlaces = new Map<string, number>();
-      // A capped list (otherModels) or a dropped scope (truncated) hides who else used a model. The engine ranked with
-      // all of it, so its order stands then.
+      // A listed model proves use even in a partial scope. Only complete scopes can
+      // break ties by subscription order because a partial list may omit another user.
       const complete = !comparisons.truncated && scopes.every(own => !positions.has(own.scope) || !own.otherModels);
-      for (const own of complete ? scopes : []) {
+      for (const own of scopes) {
         const position = positions.get(own.scope);
         if (position === undefined) continue;
         for (const [places, entries] of [[measuredPlaces, own.models], [livePlaces, own.liveModels ?? []]] as const)
@@ -498,7 +498,8 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
           comparisons.ladders.find(candidate => candidate.model === model.id && candidate.current === current && candidate.efforts.includes(current)) :
           undefined;
         const key = ladder && current ? { model, current, base: current, ladder } : { ...fallbackKey(model), unlisted: !byID.has(model.id) };
-        return [{ key, tokens: entry.tokens, position: places.get(named(entry)) ?? Infinity }];
+        const position = complete ? places.get(named(entry)) ?? Infinity : Infinity;
+        return [{ key, tokens: entry.tokens, position }];
       }).sort((a, b) => b.tokens - a.tokens || star(b.key) - star(a.key) || a.position - b.position).map(entry => entry.key);
       // liveModels have no measured usage yet. They follow the ranking, so the knob has them from the first minute.
       const rankedKeys = [...ordered(ranked.models, measuredPlaces), ...ordered(ranked.liveModels ?? [], livePlaces)];
