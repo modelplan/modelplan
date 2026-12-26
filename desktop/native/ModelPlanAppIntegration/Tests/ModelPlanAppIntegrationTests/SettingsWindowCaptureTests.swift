@@ -65,6 +65,16 @@ private actor SettingsSceneEngine: EngineClient {
 /// name and path is invented. Opt-in: the design capture
 /// 3151-te-settings-window (design-capture-pilot/DesignCapture3151.swift) sets TESETTINGS_WINDOW_OUTPUT.
 @MainActor final class SettingsWindowCaptureTests: XCTestCase {
+    static func providerID(for code: String) throws -> String {
+        switch code {
+        case "schema_changed": return "kiro"
+        case "unsupported_client": return "gemini"
+        case "keychain_denied", "saved_key_refused": return "zai"
+        case "network": return "codex"
+        default: throw CocoaError(.coderInvalidValue)
+        }
+    }
+
     private struct NoticeScene { let name, permission: String; let on: Bool }
     private struct Scenes { let now: Date; let rows: WireRowsSnapshot; let tools: [String]; let notices: [NoticeScene] }
 
@@ -81,9 +91,9 @@ private actor SettingsSceneEngine: EngineClient {
     }
 
     /// The `normal` engine scene's rows in the captured snapshot's envelope, and the notification scenes.
-    private func engineScenes() throws -> Scenes {
+    private func engineScenes(wallet: Bool = false) throws -> Scenes {
         let all = try schema("surfaces/scenes.json")
-        let scene = try XCTUnwrap((all["scenes"] as? [[String: Any]])?.first { $0["name"] as? String == "normal" })
+        let scene = try XCTUnwrap((all["scenes"] as? [[String: Any]])?.first { $0["name"] as? String == (wallet ? "eight" : "normal") })
         let projected = try XCTUnwrap(scene["projection"] as? [String: Any])
         var snapshot = try schema("captures/WireRowsSnapshot.json")
         var projection = try XCTUnwrap(snapshot["projection"] as? [String: Any])
@@ -108,6 +118,9 @@ private actor SettingsSceneEngine: EngineClient {
         var scopes = tools.map { tool -> [String: Any] in
             var scope = base
             scope["scope"] = tool + ".local_history"; scope["tool"] = tool; scope["route"] = "local_log"
+            if tool == ReaderKeyProvider.deepseek.rawValue {
+                scope["scope"] = tool + ".account_usage.api_key"; scope["route"] = "api_key_api"
+            }
             scope["state"] = "allowed"; scope["detected"] = true; scope["retired"] = false
             scope["defaultCheck"] = true; scope["cleanupPending"] = false
             scope.removeValue(forKey: "disabledReason"); scope.removeValue(forKey: "keychain")
@@ -268,6 +281,24 @@ private actor SettingsSceneEngine: EngineClient {
         return ["file": file, "section": key, "windowSizePoints": ["width": Double(bounds.width), "height": Double(bounds.height)]]
     }
 
+    func drawKiroSettings(into folder: URL, dark: Bool, locale: String) async throws {
+        let finish: TEWindowFrame.Finish = dark ? .black : .silver
+        let tool = try Self.providerID(for: "schema_changed")
+        for kept in [false, true] {
+            let rows = try DesignCapture3051(selector: NSSelectorFromString("testHostedDesignCapture3051WidgetStates")).failureRows("schema_changed", kept: kept)
+            let scenes = Scenes(now: Date(), rows: rows, tools: [tool], notices: [])
+            let app = try await launch(scenes, finish: finish, english: locale == "en-US")
+            defer { app.settingsHost.suspend() }
+            let editor = app.settingsHost.application.editor
+            var context = editor.context
+            context.capabilities.updateServiceAvailable = true
+            editor.update(context: context)
+            let state = kept ? "old" : "none"
+            _ = try await picture(app, pane: "subscriptions", key: "section-subs", scenes: scenes,
+                file: "settings-subs-kiro-format-\(state)-\(finish.rawValue)-\(locale).png", into: folder)
+        }
+    }
+
     func testCaptureSettingsWindowWhenRequested() async throws {
         guard let destination = ProcessInfo.processInfo.environment["TESETTINGS_WINDOW_OUTPUT"] else {
             throw XCTSkip("Set TESETTINGS_WINDOW_OUTPUT to capture the Settings window")
@@ -278,6 +309,7 @@ private actor SettingsSceneEngine: EngineClient {
         let appearance = application.appearance
         defer { application.appearance = appearance }
         let scenes = try engineScenes()
+        let wallet = try engineScenes(wallet: true)
         var images = [[String: Any]]()
         for finish in TEWindowFrame.Finish.allCases {
             application.appearance = NSAppearance(named: finish == .black ? .darkAqua : .aqua)
@@ -285,6 +317,12 @@ private actor SettingsSceneEngine: EngineClient {
                 let suffix = "\(finish.rawValue)-\(english ? "en-US" : "zh-CN").png"
                 let app = try await launch(scenes, finish: finish, english: english)
                 for (pane, key) in Self.sections {
+                    if pane == "subscriptions" {
+                        let balance = try await launch(wallet, finish: finish, english: english)
+                        images.append(try await picture(balance, pane: pane, key: key, scenes: wallet,
+                            file: "settings-subs-wallet-\(suffix)", into: folder))
+                        balance.settingsHost.suspend()
+                    }
                     images.append(try await picture(app, pane: pane, key: key, scenes: scenes,
                         file: "settings-\(key.dropFirst("section-".count))-\(suffix)", into: folder))
                 }
