@@ -99,7 +99,8 @@ const omittedDiffs = [];
 const diff = omitGeneratedDiffs(git("diff", "--no-color", "--no-ext-diff", mergeBase, d.head), undefined, { same, report: omittedDiffs });
 const delta = mode === "delta" ? omitGeneratedDiffs(prDelta(git, { since: d.since, head: d.head, main: "refs/remotes/origin/main" }), undefined, { same }) : "";
 const stat = git("diff", "--stat=160", "--no-color", mergeBase, d.head);
-const changed = git("diff", "--name-only", "--no-renames", "--diff-filter=AMRT", "-z", mergeBase, d.head).split("\0").filter((p) => p && !same.has(p) && !diffOmitReason(p));   // the omitted files stay out of the file texts too
+const touched = git("diff", "--name-only", "--no-renames", "--diff-filter=AMRT", "-z", mergeBase, d.head).split("\0").filter(Boolean);
+const changed = touched.filter((p) => !same.has(p) && !diffOmitReason(p));   // the omitted files stay out of the file texts too
 const deleted = git("diff", "--name-only", "--no-renames", "--diff-filter=D", "-z", mergeBase, d.head).split("\0").filter(Boolean);
 
 const lane = env.LANE;
@@ -151,7 +152,7 @@ writeFileSync(join(dir, "request.md"), buildSolPrompt({ pr, d, lane, stat, diff,
 if (claude) {
   // Files the added lines name come first, then those the changed files name anywhere.
   const added = diff.split(/^(?=diff --git )/m).map((p) => ({ path: /^diff --git a\/\S+ b\/(\S+)/.exec(p)?.[1] ?? "", text: p.split("\n").filter((l) => /^\+(?!\+\+ )/.test(l)).join("\n") }));
-  const refs = referencedFiles({ sources: [...added, ...blobs], tree, exclude: new Set([...changed, ...same, ...omittedDiffs.map((o) => o.replace(/ \([^)]*\)$/, ""))]), read: (p) => gitBuf("show", `${d.head}:${p}`), room });
+  const refs = referencedFiles({ sources: [...added, ...blobs], tree, exclude: new Set([...touched, ...same]), read: (p) => gitBuf("show", `${d.head}:${p}`), room });
   const request = readFileSync(join(dir, "request.md"), "utf8") + referencedSection(refs);
   const paths = [...changed, ...deleted, ...refs.files.map((f) => f.path)];
   output("bundle", writeBundle({ dir: join(dir, "claude"), scripts: dirname(fileURLToPath(import.meta.url)), request, meta: { pr: n, head: d.head, paths } }));

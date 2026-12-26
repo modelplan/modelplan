@@ -286,6 +286,25 @@ func (m member) display(w *rows.Window) *rows.QuotaWindowDisplay {
 	return nil
 }
 
+// headline is the engine's sentence for a subscription these forms have no quota to draw of (#3206): they draw the
+// plan's and a one-time grant, so it stands only without either. The MCP count stays unnamed here (#2967). A failed
+// subscription (D943: the cause needs the user) says that it can't be read, and why (#2592).
+func (m member) headline() *rows.QuotaHeadline {
+	said := m.Headline
+	if said == nil || m.window != nil || m.State == rows.QuotaStateFailed || slices.ContainsFunc(m.account.Windows, func(w rows.Window) bool {
+		return w.ID == said.WindowID && mcpCount(w)
+	}) {
+		return nil
+	}
+	return said
+}
+
+// headlineRoom: such a subscription's reading still counts and its window with the least left is not used up.
+func (m member) headlineRoom() bool {
+	said := m.headline()
+	return said != nil && m.ReadingUsable && said.State != rows.QuotaStateUsedUp
+}
+
 // plan lists the plan's quotas that are shown with a value.
 func (m member) plan() (out []*rows.Window) {
 	for i := range m.account.Windows {

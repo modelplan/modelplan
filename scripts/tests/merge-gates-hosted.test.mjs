@@ -607,7 +607,7 @@ test("AUD-1942: a Mac job with a top-level pull request alternative is listed", 
 });
 
 test("D890: transport-linux and sequences-linux have exactly the known if:, which a pull_request always passes", () => {
-  const known = "${{ !cancelled() && !failure() && (!(github.event_name == 'pull_request' || github.event_name == 'merge_group') || needs.queue-scope.outputs.run == 'true' || inputs.queue_run == 'true') }}";
+  const known = "${{ !cancelled() && !failure() && (!(github.event_name == 'pull_request' || github.event_name == 'merge_group') || needs.queue-scope.outputs.run == 'true' || inputs.queue_run == 'true') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}";
   for (const [file, key] of [[U4B, "transport-linux"], [U6, "sequences-linux"]]) {
     const cond = String(parseWorkflowYaml(wfText(file)).doc.jobs[key].if ?? "");
     assert.equal(cond, known);

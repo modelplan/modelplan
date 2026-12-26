@@ -452,12 +452,12 @@ test('F08: Deck share counts only subscriptions with measured usage', async ({ p
   await expect(page.locator('[data-role=quota-home-usage]').nth(1).locator('small')).toHaveText(['No record']);
   await page.locator('[data-role=te-subscription]').first().press('Enter');
   const detail = page.locator('[data-role=quota-home-single-usage][data-range="7d"]');
-  await expect(detail).toContainText('100% of 1 subscription');
-  await expect(detail).not.toContainText('100% of 2 subscriptions');
+  // #3192: the only subscription with use would read 100%, so no share is drawn.
+  await expect(detail).not.toContainText('100%');
 
   other.recent7d.state = 'measured';
   expect(await receive('display', { data })).toBe(true);
-  await expect(detail).toContainText('100% of 2 subscriptions');
+  await expect(detail).toContainText('100% of all subscriptions');
 });
 
 test('Single Quota names the top model and effort of each usage row\'s own range, whatever the lever says', async ({ page }) => {
@@ -1526,7 +1526,7 @@ test('D710 N2 and N3: All emphasizes the limiting window and the run-out conclus
   await expect(values.nth(1)).toHaveCSS('color', 'rgb(240, 240, 236)');
   await expect(values).toHaveCount(2);
   const conclusion = page.locator('.te-lower h2');
-  await expect(conclusion).toContainText(/Codex weekly runs out ~\d\d:\d\d \(at current pace\)/);
+  await expect(conclusion).toContainText(/At this pace, Codex weekly runs out ~\d\d:\d\d/);
   // D756: the warning states the fact only; it never recommends another subscription.
   await expect(conclusion).not.toContainText(/ first|then |PAYG/);
   const badge = values.nth(1).locator('.te-warning');
@@ -2381,7 +2381,7 @@ test.describe('P2-58 Deck forecasts', () => {
     const { receive } = await open(page, 'day', { shell: { ...shell, range: 'today' } });
     expect(await receive('display', { data })).toBe(true);
     const conclusion = page.locator('.te-lower h2');
-    await expect(conclusion).toHaveText('Codex 5-hour runs out ~12:30 (at current pace)');
+    await expect(conclusion).toHaveText('At this pace, Codex 5-hour runs out ~12:30');
     await expect(page.locator('.te-lower .te-tape-note')).toHaveCount(0);
     await expect(conclusion.locator('.te-badge')).toHaveCount(0);
     await expect(conclusion.locator('i[aria-hidden="true"]')).toBeVisible();
@@ -2392,7 +2392,7 @@ test.describe('P2-58 Deck forecasts', () => {
         id: node.matches('.te-tape-event-name') ? 'name' : node.matches('small') ? 'basis' : 'event',
         pos: node.getBoundingClientRect().left,
       })));
-    assertChartOrder(parts, ['name', 'event', 'basis'], 'D759 run-out line');
+    assertChartOrder(parts, ['basis', 'name', 'event'], 'D759 run-out line');
     const usage = page.getByRole('row').filter({ hasText: 'Codex' }).locator('[data-role=quota-home-usage]');
     await expect(usage).toContainText('561 K tokens');
     await expect(usage).toContainText('≈$1.1 est.');
@@ -2401,11 +2401,11 @@ test.describe('P2-58 Deck forecasts', () => {
     longName.projection.rows[0].name.en = 'Codex ' + 'Workspace '.repeat(12).trim();
     expect(await receive('display', { data: longName })).toBe(true);
     await expect(conclusion.locator('[data-role=deck-run-out]')).toHaveText('runs out ~12:30');
-    await expect(conclusion.locator('small')).toHaveText('(at current pace)');
+    await expect(conclusion.locator('[data-role=pace-lead]')).toBeHidden();
 
     expect(await receive('display', { data })).toBe(true);
     expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
-    await expect(conclusion).toHaveText('Codex 5 小时额约 12:30 用完（按当前速度）');
+    await expect(conclusion).toHaveText('按当前速度，Codex 5 小时额度约 12:30 用完');
 
     if (!captureDir) return;
     for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
@@ -2807,11 +2807,14 @@ test.describe('#2086 Deck Quota layout', () => {
       runsOutAt: '2026-11-06T08:00:00Z', pace: 'tight', basis: 'recent-rate', observedAt: account.observedAt }];
     expect(await receive('display', { data })).toBe(true);
     const conclusion = glass.locator('.te-quota-conclusion');
-    await expect(conclusion).toHaveText('周额约 周五 08:00 用完（按当前速度）');
+    await expect(conclusion).toHaveText('按当前速度，每周额度约 周五 08:00 用完');
     const marker = conclusion.locator('.te-tape-event-mark');
     const copy = conclusion.locator('[data-role=deck-run-out]');
     expect((await marker.boundingBox()).x - origin.x).toBe(30);
-    expect((await copy.boundingBox()).x - origin.x).toBe(46);
+    // #3192: the pace opens the line where the sentence stood, and the sentence follows it.
+    const lead = await conclusion.locator('[data-role=pace-lead]').boundingBox();
+    expect(lead.x - origin.x).toBe(46);
+    expect(Math.abs((await copy.boundingBox()).x - (lead.x + lead.width))).toBeLessThan(1);
     await expect(conclusion.locator('small')).toHaveCSS('font-weight', '500');
 
     const selected = { ...shell, range: '7d', scope: account.subscriptionRef, scopeRevision: 1 };
@@ -3178,6 +3181,9 @@ test.describe('#2087 Deck page details', () => {
     await expect.soft(codex.locator('[data-role=quota-home-usage] small')).toHaveText([none]);
     await expect.soft(deepseek.locator('[data-role=quota-home-usage] small')).toHaveText([none, unreported]);
     expect(await whole(deepseek.locator('[data-role=quota-home-usage] small')), 'All').toEqual([0, 0]);
+    // #3192: the whole sentence names the tool; it does not fit the cell, so it is the cell's hover text.
+    await expect(deepseek.locator('[data-role=quota-home-usage] small').nth(1))
+      .toHaveAttribute('title', locale === 'en' ? 'DeepSeek does not report usage' : 'DeepSeek 不提供用量数据');
     await page.locator('[data-role=te-page-key][data-act=page1]').click();
     await expect.soft(codex.getByRole('cell').nth(1)).toHaveText(none);
     await expect(deepseek.getByRole('cell').nth(1)).toHaveText(none + unreported);

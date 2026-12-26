@@ -444,6 +444,16 @@ rounded up, in `detail`. With `at`, the instant the Deck's time strip previews,
 the widget's return times count from it (a limit the trusted forecast has run out
 by then is used up, a reset one is back) and the reply repeats `at`. While
 there is no engine to ask, the client draws `WireOfflineSurfaces`.
+A conclusion about one subscription carries it in `subject`: `sentence` ends with its
+`name` and `rest`, so the client may shorten the name and make it a control. Before
+them a run-out says what it assumes, which goes first when there is no room.
+`noteDrops` says that `note` is only the basis of a forecast and may go when there is no room;
+any other note is always written. `lanesRest` is there whenever a subscription has no
+lane; the number in it and the lanes add up to the title's. `peaks` of a lane are the
+official peak hours in the strip's range and `peakLegend` the line that names them for
+a single subscription. `tooltip` of a row or a window is the full sentence behind its
+short form, with the time of its last good read. A row without a `memberId` opens
+nothing. These fields are optional as well.
 The `label` of a widget tile is the decided word of
 `desktop/tests/shared/states/widget.json`.
 Scenes: `surfaces/scenes.json`, written by `go test ./internal/surfaces -args

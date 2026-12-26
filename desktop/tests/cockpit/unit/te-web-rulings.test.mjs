@@ -66,7 +66,7 @@ test('#1932: the All view keeps the run-out headline and the expired reading det
   const current = row('claude', 'Claude Code', [win(five, { runOut: now + HOUR, pace: 'tight' })]);
   const rows = [expired, current];
   const markup = conclusions(stub('en', rows), undefined, rows, now, false);
-  assert.match(markup, /^<h2[^>]*title="Claude Code 5-hour runs out ~13:00 \(at current pace\) · Kimi Code reading[^"]*"[^>]*>.*<small> \(at current pace\)<\/small><\/h2>/);
+  assert.match(markup, /^<h2[^>]*title="At this pace, Claude Code 5-hour runs out ~13:00 · Kimi Code reading[^"]*"[^>]*>.*<small data-role="pace-lead">At this pace, <\/small>/);
   assert.match(markup, /title="[^"]* · Kimi Code reading is out of date · Updates after the next successful read\."/);
   assert.doesNotMatch(markup, /te-tape-note/);
 });
@@ -425,9 +425,9 @@ test('spec section 5: without a time every event kind reads as the preview text 
     return [words.restore(''), words.overage(''), words.forecast(window, ''), words.forecast('', ''),
       words.reset(window, ''), words.reset('', ''), words.announced(''), words.confirmed('')];
   };
-  assert.deepEqual(texts('en'), ['back', 'back within quota (pay-as-you-go now)', 'weekly runs out (at current pace)',
-    'runs out (at current pace)', 'weekly resets', 'resets', 'announced reset (unconfirmed)', 'extra reset (confirmed)']);
-  assert.deepEqual(texts('zh-CN'), ['恢复', '恢复额度（现在按量付费）', '周额用完（按当前速度）', '用完（按当前速度）',
+  assert.deepEqual(texts('en'), ['back', 'back within quota (pay-as-you-go now)', 'weekly runs out',
+    'runs out', 'weekly resets', 'resets', 'announced reset (unconfirmed)', 'extra reset (confirmed)']);
+  assert.deepEqual(texts('zh-CN'), ['恢复', '恢复额度（现在按量付费）', '周额度用完', '用完',
     '周额度重置', '重置', '官方公告重置（待确认）', '额外重置（已确认）']);
   // #2501: the short overage line states the same two facts as the full one.
   assert.equal(teGlanceConclusion.en.overageShort('13:00'), 'back within quota 13:00 (PAYG now)');

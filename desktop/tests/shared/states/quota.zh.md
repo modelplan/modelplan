@@ -22,7 +22,7 @@
 - 操作：Window row shows the gap; usage row opens Usage
 - 不能出现：other subscriptions
 - 出处：design v5
-- 代码与设计不同处：Code differs: it writes "Below/Above even pace" in English and writes nothing within 5 points of even pace.
+- 代码与设计不同处：Code differs: it writes "Below/Above even pace" in English and writes nothing within 5 points of even pace. Chinese writes "用得比时间慢" / "用得比时间快" for the two pace notes.
 
 ## 3. conclusion-calm
 
@@ -33,7 +33,7 @@
 - 操作：Previous / next event keys
 - 不能出现：subscription name
 - 出处：design v5
-- 代码与设计不同处：Code differs: the Deck says "{range}内没有已知变化" / "No known changes in the next 7d". Prototype words stand until the owner says otherwise.
+- 代码与设计不同处：Code differs: the Deck says "{range}内没有已知变化" / "No known changes in the next 7d". Prototype words stand until the owner says otherwise. With a reset ahead the bottom line names that event instead ("Codex 周额 日 10:40 重置").
 
 ## 4. conclusion-run-out
 
@@ -44,7 +44,6 @@
 - 操作：Name opens that subscription
 - 不能出现：calm sentence
 - 出处：design v5
-- 代码与设计不同处：Code on main differs: the sentence ends with the pace instead of opening with it.
 
 ## 5. old
 
@@ -95,7 +94,6 @@
 - 操作：Handled in Subscriptions
 - 不能出现：whole row
 - 出处：decision (D943)
-- 代码与设计不同处：Code and prototype (lines 1558, 3709, 3734) still show "?" and a cause; D943 overrides them.
 
 ## 10. failed-no-information-no-action
 
@@ -127,7 +125,6 @@
 - 操作：none
 - 不能出现：whole row, "?" mark
 - 出处：decision (D943)
-- 代码与设计不同处：Code (never-read "?" mark) differs from D943.
 
 ## 13. consent-first-run
 
@@ -149,7 +146,6 @@
 - 操作：Allow in Subscriptions
 - 不能出现：whole row
 - 出处：decision (D943)
-- 代码与设计不同处：Prototype shows a "等你同意" row (lines 3707-3708) and consent page (2961-2965); read here as overridden by D943. Code still shows it.
 
 ## 15. no-permission-system
 
@@ -242,7 +238,7 @@
 - 操作：Name in line opens it
 - 不能出现：percentage, run-out warning
 - 出处：design v5
-- 代码与设计不同处：Code on main differs: English writes "Resets in 2h" for "back in 2h"; the line reads "{name} back Thu 12:42" / "{名称} 周四 12:42 恢复" (no window name).
+- 代码与设计不同处：Code on main differs: English writes "Resets in 2h" for "back in 2h"; Chinese writes "2时后恢复" for "2 小时后恢复"; the line reads "{name} back Thu 12:42" / "{名称} 四 12:42 恢复" (no window name, a one-character Chinese weekday).
 
 ## 24. used-up-unknown-return
 
@@ -253,7 +249,7 @@
 - 操作：none
 - 不能出现：countdown, time needle
 - 出处：design v5
-- 代码与设计不同处：Code writes "Time unknown" where the prototype writes "unknown".
+- 代码与设计不同处：Code writes "Time unknown" where the prototype writes "unknown". Chinese writes "时间未知" for "恢复时间未知".
 
 ## 25. paid-use-api
 
@@ -285,7 +281,7 @@
 - 操作：Row opens it
 - 不能出现：bars, reset times, spend
 - 出处：owner 2026-12-24
-- 代码与设计不同处：Code on main differs: English writes the amount as "CN¥12.50"; the opened page shows local spend, or "No record", in place of the balance.
+- 代码与设计不同处：Code on main differs: English writes the amount as "CN¥12.50"; the opened page shows local spend, or "No record", in place of the balance. The last words are "No reset" / "没有重置" ("Pay as you go · No reset" / "按量付费 · 没有重置" on the opened page).
 
 ## 28. monthly-only
 
@@ -368,7 +364,7 @@
 - 操作：Row opens it
 - 不能出现：paging
 - 出处：design v5
-- 代码与设计不同处：Code titles a single-subscription list as "额度 · {name}" rather than "额度 · 全部".
+- 代码与设计不同处：Code titles a single-subscription list as "额度 · {name}" rather than "额度 · 全部". With a reset ahead the bottom line names it ("Codex 周额 日 10:40 重置"), not "够用到下次重置".
 
 ## 36. rows-2-4
 
@@ -390,7 +386,7 @@
 - 操作：翻页 / Next key
 - 不能出现：subscriptions outside the page
 - 出处：design v5
-- 代码与设计不同处：Code differs: marker is page count "1/2". (The dense eight-row list in the prototype is the Glance, not this page.)
+- 代码与设计不同处：Code differs: marker is page count "1/2". (The dense eight-row list in the prototype is the Glance, not this page.) The English page key reads "Page", not "Next".
 
 ## 38. long-name
 
@@ -401,4 +397,3 @@
 - 操作：Row opens it
 - 不能出现：end of name; secondary grey text when no room
 - 出处：design v5
-- 代码与设计不同处：Code uses its own label cutting (label.ts); not compared pixel by pixel.

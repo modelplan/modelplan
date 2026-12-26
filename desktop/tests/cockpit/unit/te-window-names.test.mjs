@@ -48,7 +48,7 @@ test('no Chinese sentence doubles 额, whether or not the name already ends in i
 test('a numbered period name stands as it is in a Chinese sentence: 每周 2, never 每周 2额',()=>{
  const zh=words.teGlanceConclusion['zh-CN'];
  assert.equal(zh.reset('每周 2','周日 08:00'),'每周 2 周日 08:00 重置');
- assert.equal(zh.forecast('每周 2','周日 08:00'),'每周 2 约 周日 08:00 用完（按当前速度）');
+ assert.equal(zh.forecast('每周 2','周日 08:00'),'每周 2 约 周日 08:00 用完');
  assert.equal(words.teQuotaNoun('zh-CN','每周 2'),'每周 2');
  assert.equal(words.teEarlyRunOut('zh-CN','每周 2','周日 08:00').detail,'每周 2 约 周日 08:00 用完');
  assert.equal(words.teQuotaNoun('zh-CN','5 小时 2',true),'5 小时 2');

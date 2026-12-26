@@ -201,7 +201,8 @@ export const teGlanceConclusion = {
     overage: (time: string) => ['back within quota', time, '(pay-as-you-go now)'].filter(Boolean).join(' '),
     overageShort: (time: string) => ['back within quota', time, '(PAYG now)'].filter(Boolean).join(' '),
     overageTight: (time: string) => time ? `PAYG until ${time}` : 'PAYG now',
-    forecast: (window: string, time: string) => [window, 'runs out', time && `~${time}`, '(at current pace)'].filter(Boolean).join(' '),
+    // teForecastLead opens the line; it stands apart so that a full line can give it up first (D759).
+    forecast: (window: string, time: string) => [window, 'runs out', time && `~${time}`].filter(Boolean).join(' '),
     reset: (window: string, time: string) => [window, 'resets', time].filter(Boolean).join(' '),
     announced: (time: string) => ['announced reset', time, '(unconfirmed)'].filter(Boolean).join(' '),
     // The compact form of an overflowing line: the event's mark says it is only announced, the title keeps the full text.
@@ -225,7 +226,7 @@ export const teGlanceConclusion = {
     overage: (time: string) => [time, '恢复额度（现在按量付费）'].filter(Boolean).join(' '),
     overageShort: (time: string) => `${[time, '恢复额度'].filter(Boolean).join(' ')}（现在按量付费）`,
     overageTight: (time: string) => time ? `按量中，${time} 恢复` : '现在按量',
-    forecast: (window: string, time: string) => `${teZhQuota(window)}${time ? `${/\d$/.test(window) ? ' ' : ''}约 ${time} ` : ''}用完（按当前速度）`,
+    forecast: (window: string, time: string) => `${teZhQuota(window, '额度')}${time ? `${/\d$/.test(window) ? ' ' : ''}约 ${time} ` : ''}用完`,
     reset: (window: string, time: string) => `${teZhQuota(window, '额度')}${time ? `${window ? ' ' : ''}${time} ` : ''}重置`,
     announced: (time: string) => time ? `官方公告 ${time} 重置（待确认）` : '官方公告重置（待确认）',
     announcedShort: (time: string) => time ? `官方公告 ${time} 重置` : '公告重置',
@@ -237,6 +238,13 @@ export const teGlanceConclusion = {
     expiredCount: (count: number) => `${count} 个读数过期`,
   },
 } as const;
+
+/** How a forecast line opens: what it assumes comes first (#3192). */
+export const teForecastLead = { en: 'At this pace, ', 'zh-CN': '按当前速度，' } as const;
+
+/** The window a forecast names: in Chinese a week is 每周, so it reads 每周额度 and never 周额 (#3192). */
+export const teForecastWindow = (locale: 'en' | 'zh-CN', window: Parameters<typeof teWindowWord>[1]) =>
+  locale !== 'zh-CN' ? teWindowWord(locale, window) : window.role === 'weekly' && window.label.zh === '周' ? '每周' : window.label.zh;
 
 /** What a screen reader hears when the previewed moment or the range changes (D875). */
 export const teTapeSpoken = (locale: 'en' | 'zh-CN', range: string, time: string) =>
@@ -327,20 +335,21 @@ export function teEarlyRunOut(locale: keyof typeof teCopy, window: string, time:
   return { detail: `${window ? window + ' ' : ''}runs out ~${time}`, basis: ' (at current pace)' };
 }
 
+// #3192: the whole vendor sentence names the tool and does not fit the 96 px cells, so it is their hover text.
 export const teHomeQuotaWords = {
   en: {
-    noUsageSource: 'Not reported', unusedRange: 'None on this Mac', unusedRangeTitle: 'No use on this Mac in this range',
+    noUsageSource: 'Not reported', noUsageSourceTitle: '{tool} does not report usage', unusedRange: 'None on this Mac', unusedRangeTitle: 'No use on this Mac in this range',
     unassignedHistory: 'Unassigned history',
     allowInSettings: 'Allow in Settings', readEmpty: 'None in 30 days', recordsExist: 'Has records', historyNotFound: 'No history found', formatUnknown: 'Unknown format',
-    mainModel: 'Top model', shareOf: (percent: number, count: number) => `${percent}% of ${count} ${count === 1 ? 'subscription' : 'subscriptions'}`,
+    mainModel: 'Top model', shareOf: (percent: number) => `${percent}% of all subscriptions`,
     seeUsage: 'See {page}',
     reserve: 'Spare resets', reserveUnit: '×', reserveExpires: 'Expires in {when}', windows: 'Quota windows',
   },
   'zh-CN': {
-    noUsageSource: '这家不给用量', unusedRange: '本机未用', unusedRangeTitle: '本机在此范围内未用',
+    noUsageSource: '这家不给用量', noUsageSourceTitle: '{tool} 不提供用量数据', unusedRange: '本机未用', unusedRangeTitle: '本机在此范围内未用',
     unassignedHistory: '记录未归到账号',
     allowInSettings: '在设置里允许', readEmpty: '近 30 天没有记录', recordsExist: '本机有记录', historyNotFound: '没找到历史', formatUnknown: '格式不支持',
-    mainModel: '主力', shareOf: (percent: number, count: number) => `占 ${count} 家合计 ${percent}%`, seeUsage: '看「{page}」页',
+    mainModel: '主力', shareOf: (percent: number) => `占全部订阅的 ${percent}%`, seeUsage: '看「{page}」页',
     reserve: '可重置', reserveUnit: ' 次', reserveExpires: '{when}后到期', windows: '额度窗口',
   },
 } as const;

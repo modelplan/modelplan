@@ -122,10 +122,10 @@ test('#2014 a run-out predicted inside a rounding step is rounded down in the qu
   const conclusion = page.locator('.te-lower h2');
 
   // The next quarter is one minute away, and the line still says 12:00: never a later time than the forecast.
-  await expect(conclusion).toHaveText('Codex 5-hour runs out ~12:00 (at current pace)');
+  await expect(conclusion).toHaveText('At this pace, Codex 5-hour runs out ~12:00');
   forecast.runsOutAt = '2026-11-04T12:15:00Z';
   expect(await receive('display', { data })).toBe(true);
-  await expect(conclusion).toHaveText('Codex 5-hour runs out ~12:15 (at current pace)');
+  await expect(conclusion).toHaveText('At this pace, Codex 5-hour runs out ~12:15');
 });
 
 const sums = total => ({ total, input: total, output: 0, cacheRead: 0, cacheWrite: 0, complete: true });

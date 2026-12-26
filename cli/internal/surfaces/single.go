@@ -34,7 +34,7 @@ func (b *builder) shape(glance *wire.Surface, list []member) {
 			lane.Name = m.windowName(*w)
 			lanes = append(lanes, lane)
 		}
-		glance.Single = single
+		glance.Single, glance.PeakLegend = single, b.peakLegend(m, lanes)
 	default:
 		for _, m := range list {
 			if lane := b.lane(m); lane != nil {
@@ -160,14 +160,18 @@ func (b *builder) windowRow(m member, w *rows.Window) wire.SurfaceWindow {
 	out := wire.SurfaceWindow{Name: m.windowName(*w), Period: period(*w), Mark: wire.SurfaceMarkNone, Emphasis: wire.SurfaceEmphasisNone, Bar: b.bar(w)}
 	out.Value, out.Unit, out.Detail = b.reading(w)
 	out.Pace, out.PaceBasis = b.pace(m, w)
+	if _, read := b.lastOK(m); read != (rows.Text{}) {
+		out.Tooltip = &read
+	}
 	switch {
 	case w.OneTime:
 		out.Detail = b.expires(w.ExpiresAt)
 	case w.Full && *w.RemainingPercent <= 0:
-		left := unknownTime
+		left, full := unknownTime, out.Detail
 		if at := w.ResetsAt; at != nil && at.After(b.in.Now) {
 			left = wordf("%s后", "%s", b.span(at))
 		}
+		out.Tooltip = &full
 		out.Detail = wordf("超额 · %s", "Overage · %s", left)
 	}
 	if m.display(w).State == rows.QuotaStateRunsOut && !m.old() {
@@ -270,11 +274,19 @@ func (b *builder) threeLanes(list []member) ([]wire.SurfaceStripLane, *rows.Text
 	for _, m := range picked {
 		lanes = append(lanes, stripLane(m, b.lane(m)))
 	}
-	// A wallet has no quota to speak of. With no lane drawn there is no "other".
+	// The number and the lanes add up to the title's, so a wallet is one of the others.
 	rest := slices.DeleteFunc(slices.Clone(list), func(m member) bool {
-		return m.api() || slices.ContainsFunc(picked, func(p member) bool { return p.id == m.id })
+		return slices.ContainsFunc(picked, func(p member) bool { return p.id == m.id })
 	})
-	if len(picked) == 0 || len(rest) == 0 {
+	if len(picked) == 0 {
+		plans := len(slices.DeleteFunc(rest, func(m member) bool { return !m.hasQuota() }))
+		if plans == 0 {
+			return lanes, nil
+		}
+		line := wordf("%s 个都没有当前读数", "None of the %s has a current reading", same(strconv.Itoa(plans)))
+		return lanes, &line
+	}
+	if len(rest) == 0 {
 		return lanes, nil
 	}
 	more, good := 0, 0
@@ -291,13 +303,13 @@ func (b *builder) threeLanes(list []member) ([]wire.SurfaceStripLane, *rows.Text
 	switch {
 	case more > 0:
 		n, days := same(strconv.Itoa(more)), same(strconv.Itoa(int(b.reach()/(24*time.Hour))))
-		line = wordf("还有 %s 个这 %s 天里有变化，看上面的行", "%s more change in these %s days, see the rows", n, days)
+		line = wordf("另有 %s 个在这 %s 天内有变化，见上方各行", "%s more change in these %s days, see the rows", n, days)
 	case good == len(rest):
-		line = wordf("其余 %s 个都够用到恢复", "The other %s last to their reset", all)
+		line = wordf("其余 %s 个都够用到下次重置", "The other %s last to their reset", all)
 	case good > 0:
-		line = wordf("其余 %s 个里，%s 个够用到恢复", "%[2]s of the other %[1]s last to their reset", all, some)
+		line = wordf("其余 %s 个里，%s 个够用到下次重置", "%[2]s of the other %[1]s last to their reset", all, some)
 	default:
-		return lanes, nil
+		line = wordf("其余 %s 个没有已知的提前用完", "No early run-out known for the other %s", all)
 	}
 	return lanes, &line
 }

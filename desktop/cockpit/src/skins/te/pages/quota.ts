@@ -4,7 +4,7 @@ import { cardFacts } from '../../../calendar-data.js';
 import { dayOffset } from '../../../calendar-time.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
-import { teEdgeWords, teExpiryText, teGapSpan, teGlanceConclusion, teGlanceReserveText, teGlanceWords, teHomeQuotaWords, teLongColumn, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord, teWithoutHours, teQuotaNoun, teSpelledDuration } from '../../../strings/te/quota.js';
+import { teEdgeWords, teExpiryText, teForecastLead, teForecastWindow, teGapSpan, teGlanceConclusion, teGlanceReserveText, teGlanceWords, teHomeQuotaWords, teLongColumn, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord, teWithoutHours, teQuotaNoun, teSpelledDuration } from '../../../strings/te/quota.js';
 import { expiredHeading, expiredRows, expiredStatus, expiryLead, glanceCells, glanceConclusion, glanceLabels, glanceRestHTML, glanceRowHTML, glanceSingle, glanceSingleHTML, isTapeEstimate, tapeEventMark } from '../glance.js';
 import { compare } from '../overlays/comparison.js';
 import { consentLocationsHTML, consentPanel, laterConsent } from '../overlays/consent.js';
@@ -12,7 +12,7 @@ import { hasConnected, hiddenState } from '../../../members.js';
 import { unread } from '../overlays/empty.js';
 import { bar, keptAfterFailure, nothingReadable, observe, percent, rowBrand } from '../page.js';
 import type { TEPage } from '../page.js';
-import { columnRead, displayedWindow, isShort, lapsesAt, longColumn, monthlyQuota, PAGE_SIZE, planWide, quotaCells, stopsFirst } from '../quota.js';
+import { columnRead, displayedWindow, isShort, lapsesAt, longColumn, monthlyQuota, headlineOf, PAGE_SIZE, planWide, quotaCells, stopsFirst } from '../quota.js';
 import { renderHomeUsage } from '../quota-home-usage.js';
 import type { QuotaRow, QuotaWindow } from '../quota.js';
 import type { TE } from '../state.js';
@@ -260,11 +260,14 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   // #2990: kept numbers of failed reads give no run-out, reset or availability conclusion.
   const unreadable = !selected && nothingReadable(c.rows);
   const old = expiredRows(selected ? [selected] : c.rows);
-  const notice = unreadable ? undefined : selected ? old[0]?.display.availabilityNotice : c.rows.reduce<QuotaRow['display']['availabilityNotice']>((best, row) => {
+  const headline = headlineOf(selected ? [selected] : c.rows);
+  const found = unreadable ? undefined : selected ? old[0]?.display.availabilityNotice : c.rows.reduce<QuotaRow['display']['availabilityNotice']>((best, row) => {
     const candidate = row.consent ? undefined : row.display.availabilityNotice;
     return candidate && (candidate.showWithAvailable || !c.rows.some(item => item.display.available)) &&
       (!best || candidate.priority > best.priority) ? candidate : best;
   }, undefined);
+  // #3206: beside the headline only the expiry notice still counts; "availability unknown" would contradict it.
+  const notice = headline && !found?.showWithAvailable ? undefined : found;
   // #2708: one subscription's page names it; the All view names the old ones only beside a usable reading, as the engine does.
   const named = notice?.showWithAvailable &&
     (selected || c.rows.some(row => row.display.readingUsable && !old.includes(row)));
@@ -272,7 +275,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   // Keep the engine's expiry notice ahead of routine resets; a run-out or a return comes first, with the notice behind it.
   const event = c.tapeOffset ? current : unreadable ? undefined : !notice ? next : notice.showWithAvailable ? expiryLead(tapeEventList(c), now) :
     next?.kind === 'forecast' || next?.kind === 'overage' ? next : undefined;
-  const fallback = noticeHeading ?? (unreadable ? words.unreadNow :
+  const fallback = noticeHeading ?? (unreadable ? words.unreadNow : headline ? c.local(headline.text) :
     c.rows.every(row => row.display.readingUsable && !row.display.available) ? events.unavailable :
       events.none(teRangeNames[locale][c.range], c.range === 'today'));
   const eventName = event && c.local(event.row.row.name);
@@ -282,18 +285,18 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   // #2086: the Deck conclusion line writes the Chinese weekday as one character; row notes and Glance keep two.
   const when = (week = false) => c.tapeOffset ? '' : tapeEventTime(locale, event!.at, now, week, event!.dateOnly).text;
   // #3050: with one subscription selected no name leads the line, so an English event starts it with a capital.
-  const lead = (text: string) => selected && !c.tapeOffset && locale === 'en' ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+  // #3192: a forecast opens with what it assumes, so that sentence starts there and keeps its lower case.
+  const pace = event?.kind === 'forecast' ? teForecastLead[locale] : '';
+  const lead = (text: string) => selected && !pace && !c.tapeOffset && locale === 'en' ? text.charAt(0).toUpperCase() + text.slice(1) : text;
   const eventText = event && (() => {
     const time = when(event.kind === 'forecast');
-    const window = event.window ? teWindowWord(locale, event.window.wire) : '';
+    const window = event.window ? (event.kind === 'forecast' ? teForecastWindow : teWindowWord)(locale, event.window.wire) : '';
     const detail = event.kind === 'forecast' || event.kind === 'reset' ? events[event.kind](window, time) : events[event.kind](time);
     return lead(detail + pageNote);
   })();
-  const basisAt = event?.kind === 'forecast' ? eventText?.search(/ ?[（(]/) ?? -1 : -1;
-  const eventCopy = basisAt < 0 ? eventText : eventText?.slice(0, basisAt);
   // Spec section 5: the shorter form leaves out the window name, or an announced reset's "(unconfirmed)";
   // fitQuotaConclusion takes it when the line overflows.
-  const compact = event?.kind === 'forecast' ? events.forecast('', when(true)).split(/ ?[（(]/)[0] :
+  const compact = event?.kind === 'forecast' ? events.forecast('', when(true)) :
     event?.kind === 'reset' && event.window ? events.reset('', when()) + pageNote :
     event?.kind === 'overage' ? events.overageShort(when()) + pageNote :
     event?.kind === 'announced' ? events.announcedShort(when()) + pageNote : '';
@@ -303,15 +306,15 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const announced = event?.kind !== 'announced' ? '' : ' data-announced' + (c.tapeOffset ?
     ` data-unpaged="${html(events.announcedShort(''))}" data-brief="${html(events.announcedBrief)}"` : '');
   const eventHTML = event && eventText ? `<i class="te-tape-event-mark" data-mark="${tapeEventMark(event.kind)}" aria-hidden="true"></i>${
+    pace ? `<small data-role="pace-lead">${html(pace)}</small>` : ''}${
     selected ? '' : `<button type="button" class="te-tape-event-name" data-act="tape-member" data-member="${html(event.row.id)}" title="${html(eventName)}">${html(eventName)}</button> `
-  }<span${compact ? `${event.kind === 'forecast' ? ' data-role="deck-run-out"' : ''} data-compact="${html(lead(compact))}"${tight ? ` data-tight="${html(lead(tight))}"` : ''} title="${html(eventCopy)}"` : ''}${announced} data-estimate="${isTapeEstimate(event)}">${html(eventCopy)}</span>${
-    basisAt < 0 ? '' : `<small>${html(eventText.slice(basisAt))}</small>`}` : '';
+  }<span${compact ? `${event.kind === 'forecast' ? ' data-role="deck-run-out"' : ''} data-compact="${html(lead(compact))}"${tight ? ` data-tight="${html(lead(tight))}"` : ''} title="${html(eventText)}"` : ''}${announced} data-estimate="${isTapeEstimate(event)}">${html(eventText)}</span>` : '';
   const previewAt = c.tapeOffset ? new Date(now + plateOffset(c)) : null;
   // #2702: previewing a date-only announcement itself, the plate says its day without a clock.
   const stamp = !previewAt ? '' : current?.dateOnly ? tapeEventTime(locale, current.at, now, false, true).text :
     tapePlateTime(locale, previewAt.getTime(), now, c.shortTime(previewAt.getTime()));
   const preview = teCommonWords[locale].previewBadge.trimEnd();
-  const fullEvent = eventText ? [selected ? '' : eventName, eventText].filter(Boolean).join(' ') : '';
+  const fullEvent = eventText ? pace + [selected ? '' : eventName, eventText].filter(Boolean).join(' ') : '';
   const heading = previewAt ? [preview + ' ' + stamp, fullEvent].filter(Boolean).join(' · ') : fullEvent || fallback;
   // The conclusion is one line (spec section 5, D756): an announced reset's reason or a notice's detail runs on at its end,
   // and beside an event the notice stays in the line's full text. Nothing is drawn below it, across the divider.

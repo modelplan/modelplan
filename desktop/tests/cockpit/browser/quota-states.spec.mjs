@@ -34,7 +34,8 @@ const usageWord = locale => words('current-all', locale)[1].split(' / ')[2].spli
 
 /* ---------- what the page shows ---------- */
 
-const flat = text => text.replace(/\s+/g, ' ').replace(/ (?=[（；])/g, '').trim();
+// Two elements of one line are read apart; after a full-width comma the glass shows no space between them.
+const flat = text => text.replace(/\s+/g, ' ').replace(/ (?=[（；])/g, '').replace(/(?<=，) /g, '').trim();
 const escaped = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** A word of the table as the page may set it: any capitalisation, never as part of a longer English word or number. */
 const pattern = word => new RegExp((/^[a-z0-9]/i.test(word) ? '(?<![a-z0-9])' : '') + escaped(flat(word)) +
@@ -129,7 +130,6 @@ const eventKeys = async d => {
 const CHANGE = 'the change after #2501 (issue #3016)';
 const HIDDEN = 'an open question on #3007: what the window hides is still read, so "reading paused" would be untrue';
 const UNREADABLE = 'nobody yet: since #3007 the engine sends no such place, and the page shows what it is sent';
-const PACE_FIRST = '#3260';
 const both = pr => ({ en: pr, 'zh-CN': pr });
 const en = pr => ({ en: pr });
 const zh = pr => ({ 'zh-CN': pr });
@@ -216,7 +216,7 @@ const STATES = {
     check('window, estimated time and basis', async d => {
       await d.open(scene([runningOut(), sub('claude')], { forecasts: runOut }));
       await d.says(fill(words('conclusion-run-out', d.locale)[0], 'Codex'));
-    }, both(PACE_FIRST)),
+    }),
     check('"!" on the window, no calm sentence', async d => {
       await d.open(scene([runningOut(), sub('claude')], { forecasts: runOut }));
       await expect(d.page.locator('[data-reading$=":week"] .te-warning').first()).toHaveText('!');
@@ -937,8 +937,8 @@ test('rule: a total agrees with the parts under it, or says what is missing', as
   expect(usage[2]).toContain('No record');
   await d.openRow();
   // #2501: the page has a Today row and a 7 days row; the amounts compared above are the seven days'.
-  const [, share, of] = (await d.texts('[data-role=quota-home-single-usage][data-range="7d"]')).join(' ').match(/(\d+)% of (\d+) subscriptions/);
-  expect(Number(of)).toBe(tokens.length);
+  // #3192: the sentence names no count; the number is still the share of the two with a reading.
+  const [, share] = (await d.texts('[data-role=quota-home-single-usage][data-range="7d"]')).join(' ').match(/(\d+)% of all subscriptions/);
   expect(Math.abs(Number(share) - 100 * tokens[0] / (tokens[0] + tokens[1]))).toBeLessThanOrEqual(3);
 });
 

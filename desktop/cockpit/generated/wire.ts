@@ -730,6 +730,7 @@ export type WireQuotaDisplay = {
   readonly "available": boolean;
   readonly "cells": ReadonlyArray<WireQuotaCell>;
   readonly "from"?: string;
+  readonly "headline"?: WireQuotaHeadline;
   readonly "limitingWindowId"?: string;
   readonly "order": string;
   readonly "payAsYouGo": boolean;
@@ -737,6 +738,12 @@ export type WireQuotaDisplay = {
   readonly "state": "consent" | "failed" | "stale" | "used_up" | "runs_out" | "normal" | "none";
   readonly "tightestWindowId"?: string;
   readonly "windows": ReadonlyArray<WireQuotaWindowDisplay>;
+};
+
+export type WireQuotaHeadline = {
+  readonly "state": "consent" | "failed" | "stale" | "used_up" | "runs_out" | "normal" | "none";
+  readonly "text": WireText;
+  readonly "windowId": string;
 };
 
 export type WireQuotaWindowDisplay = {
@@ -4708,6 +4715,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "format": "date-time",
         "type": "string"
       },
+      "headline": {
+        "$ref": "#/$defs/QuotaHeadline"
+      },
       "limitingWindowId": {
         "type": "string"
       },
@@ -4751,6 +4761,35 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "order",
       "cells",
       "windows"
+    ],
+    "type": "object"
+  },
+  "QuotaHeadline": {
+    "additionalProperties": false,
+    "properties": {
+      "state": {
+        "enum": [
+          "consent",
+          "failed",
+          "stale",
+          "used_up",
+          "runs_out",
+          "normal",
+          "none"
+        ],
+        "type": "string"
+      },
+      "text": {
+        "$ref": "#/$defs/Text"
+      },
+      "windowId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "windowId",
+      "state",
+      "text"
     ],
     "type": "object"
   },
