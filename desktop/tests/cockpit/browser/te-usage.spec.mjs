@@ -832,6 +832,33 @@ test('D36 one unknown Today among known ones is not undercounted', async ({ page
   await expect(known).toContainText('Share 100%');
 });
 
+for (const [range, en, zh] of [['recent7d', '7 days', '7天'], ['recent30d', '30 days', '30天']]) {
+  test(`#3513 All Usage marks an unread subscription for ${en} and hides shares`, async ({ page }) => {
+    const data = usageSample();
+    data.projection.rows = data.projection.rows.slice(0, 2);
+    const [first, second] = data.history.subscriptions;
+    const zero = { state: 'measured', tokens: 0, unit: 'total' };
+    first.usage = { today: zero, recent7d: zero, recent30d: zero, [range]: { ...zero, state: 'not-reported' } };
+    second.usage = { today: zero, recent7d: zero, recent30d: zero, [range]: { ...zero, tokens: 500 } };
+    Object.assign(data.history.cost, { daily: [], hourly: [], models: { today: [], recent7d: [], recent30d: [] } });
+    const receive = await openUsage(page, data);
+    await page.getByRole('button', { name: 'Usage', exact: true }).click();
+    await page.getByRole('button', { name: en, exact: true }).click();
+    const rows = page.locator('[data-role=te-usage-rows]');
+    const heading = page.locator('[data-role=te-usage-chart] h2');
+    for (const [locale, missing, expected] of [
+      ['en', 'No record', `${en} 500 tokens · Incomplete`],
+      ['zh-CN', '没有记录', `${zh} 500 token · 不完整`],
+    ]) {
+      expect(await receive('appearance', { ...appearance, locale })).toBe(true);
+      await expect(rows.getByRole('row').filter({ hasText: 'Codex' })).toContainText(missing);
+      await expect(heading).toHaveText(expected);
+      await expect(rows.locator('.te-bar')).toHaveCount(0);
+      await expect(rows.getByText(/Share |占 /)).toHaveCount(0);
+    }
+  });
+}
+
 test('D36 Today with a waiting tool or unattributed use', async ({ page }, testInfo) => {
   const data = usageSample();
   const [codex, claude] = data.projection.rows;
