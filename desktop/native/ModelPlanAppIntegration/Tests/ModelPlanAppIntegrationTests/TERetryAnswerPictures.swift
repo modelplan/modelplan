@@ -48,7 +48,8 @@ import ModelPlanWire
     private static func officialPage() throws -> VerifiedCockpitBundle {
         var root = URL(fileURLWithPath: #filePath)
         for _ in 0..<6 { root.deleteLastPathComponent() }
-        let cockpit = root.appendingPathComponent("desktop/cockpit")
+        // A change of the page alone does not start the Mac: its look is judged by the browser pictures.
+        let cockpit = root.appendingPathComponent("desktop/cockpit/build.mjs").deletingLastPathComponent()
         func npm(_ arguments: [String]) throws {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
