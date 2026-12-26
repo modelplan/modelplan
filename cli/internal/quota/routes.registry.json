@@ -1458,6 +1458,7 @@
         "reason": "Needs a synthetic saved session with included-wallet response through native consent."
       },
       "reader": "grok",
+      "adapter": "grok",
       "scope": "grok.account_usage.saved_login",
       "status": "unmigrated",
       "upstream": [

@@ -1840,7 +1840,7 @@ export const providerCatalogue = {
     {
       "id": "grok.saved_login",
       "owner": "grok",
-      "adapter": "",
+      "adapter": "grok",
       "scope": "grok.account_usage.saved_login",
       "configSource": ""
     },
