@@ -1519,6 +1519,8 @@ func (s *nativeSnap) nativeJoin(p Paths, x Selection, e codexbarEntry, ok bool, 
 			if ok {
 				e = zaiConfigCachedEntryScope(state, now, access.LoginGeneration, zaiConfigScope(ctx))
 			}
+		case x.Blocked == "no-key":
+			ok = false
 		case ok && e.SubscriptionRef != "" && !IdentityOff():
 			if key := nativeDetectedKey(p, x); key != "" {
 				ok = lookupSubscription(p.Cache, nativeIdentityBasis(x), key) == e.SubscriptionRef
