@@ -191,6 +191,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         }
         let management = TEManagedSubscriptions(entry: entry, editor: application.editor, focus: focus, firstRun: true)
         management.refresh = { [weak self] in self?.refreshTE() }
+        management.checkForUpdates = { [weak self] in self?.checkTEUpdates?() }
         firstRunSubscriptions = management
         observeTE(entry)
         guard let state = firstRunSnapshot(management), panel.show(state: state), let window = panel.window else {

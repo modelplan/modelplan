@@ -10,6 +10,7 @@ import XCTest
     }
     func testTheFirstRunPageAllowsOneNamedToolAndNothingWider() throws {
         XCTAssertEqual(try intent(#"{"action":"manage","key":"codex","value":"allow"}"#, .firstRun), .manage(tool: "codex", action: "allow"))
+        XCTAssertEqual(try intent(#"{"action":"manage","key":"kiro","value":"update"}"#, .firstRun), .manage(tool: "kiro", action: "update"))
         XCTAssertEqual(try intent(#"{"action":"firstRunSubscriptions"}"#, .firstRun), .subscriptions)
         XCTAssertEqual(try intent(#"{"action":"firstRunRetry"}"#, .firstRun), .retryEngine)
         for refused in [#"{"action":"firstRunRetry","key":"codex"}"#, #"{"action":"manage","value":"allow"}"#, #"{"action":"allowAll"}"#, #"{"action":"manage","key":"codex","value":"remove"}"#,

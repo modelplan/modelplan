@@ -234,7 +234,7 @@ import WebKit
         switch (kind, request.action, request.key, request.value) {
         case (.firstRun, "firstRunSubscriptions", nil, nil): .subscriptions
         case (.firstRun, "firstRunRetry", nil, nil): .retryEngine
-        case (.firstRun, "manage", let tool?, let action?) where ["allow", "permissions", "retry"].contains(action):
+        case (.firstRun, "manage", let tool?, let action?) where ["allow", "permissions", "retry", "update"].contains(action):
             .manage(tool: tool, action: action)
         case (.subscriptions, "manage", let tool?, let action?): .manage(tool: tool, action: action)
         case (.subscriptions, "move", let tool?, let target?): .move(tool: tool, target: target)
