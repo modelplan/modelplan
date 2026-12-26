@@ -1992,15 +1992,17 @@ func zcodeGenerationRetryDue(p Paths, now time.Time) bool {
 // one-minute floor). The desktop planner (PlanScopeRefresh) and the CLI due check (NativeDue) use it,
 // so the read the dispatcher admits at once is also planned at once (macrevb-1413-1).
 func zcodeGenerationRetryAt(p Paths) (time.Time, bool) {
-	if p.ReaderAccess == nil || p.Cache == "" {
-		return time.Time{}, false
-	}
-	g, ok := p.ReaderAccess.Grants["zai"]
-	if !ok || g.ConfigSource == nil || (g.ConfigSource.Tool != "zcode" && g.ConfigSource.Tool != zcodeLoginTool) || g.Generation == "" {
+	g, ok := p.ReaderAccessGrant(zaiVendor)
+	if !ok || p.Cache == "" || g.ConfigSource == nil || (g.ConfigSource.Tool != zcodeFileTool && g.ConfigSource.Tool != zcodeLoginTool) || g.Generation == "" {
 		return time.Time{}, false
 	}
 	s := loadZaiConfigState(p.Cache)
-	if s.Good == nil || !zcodeGenerationMoved(p, s) {
+	if !zcodeGenerationMoved(p, s) {
+		return time.Time{}, false
+	}
+	// A paused first read has only the attempted generation. Keep ordinary failure spacing
+	// before the pause and leave a pasted key beside the file on its own schedule.
+	if s.Good == nil && (!FirstReadPaused(p, zaiVendor) || pastedGLMKeyRoute(p)) {
 		return time.Time{}, false
 	}
 	return s.lastAttempt(p.Cache).Add(zcodeGenerationRetryFloor).UTC(), true
