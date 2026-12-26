@@ -19,13 +19,15 @@ type title struct {
 	NeedsApp           bool // its reader asks the running app, so a missing runtime is an app that is not open (D943)
 }
 
+const kiroTool = "kiro"
+
 var titles = []title{
 	{"claude", "Claude Code", "Claude Code", "claude", false, false}, {"codex", "Codex", "Codex", "openai", false, false},
 	{"cursor", "Cursor", "Cursor", "cursor", false, false}, {"copilot", "GitHub Copilot", "GitHub Copilot", "copilot", false, false},
 	{"gemini", "Gemini CLI", "Gemini CLI", "", false, false}, {"grok", "Grok Build", "Grok Build", "", false, false},
 	{"kimi", "Kimi Code", "Kimi Code", "kimi", false, false}, {"zai", "ZCode / GLM", "ZCode / GLM", "glm", true, false},
 	{"qwen", "Qwen", "Qwen", "", false, false}, {"opencodego", "OpenCode Go", "OpenCode Go", "opencode", true, false},
-	{"kiro", "Kiro", "Kiro", "", false, false}, {"amp", "Amp", "Amp", "", false, false}, {"droid", "Droid", "Droid", "", false, false},
+	{kiroTool, "Kiro", "Kiro", "", false, false}, {"amp", "Amp", "Amp", "", false, false}, {"droid", "Droid", "Droid", "", false, false},
 	{"antigravity", "Antigravity", "Antigravity", "", false, true}, {"minimax", "MiniMax", "MiniMax", "", false, false},
 	{"deepseek", "DeepSeek API", "DeepSeek API", "", true, false},
 }

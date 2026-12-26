@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
+import { teCopy } from '../../strings/te/common.js';
 import { nameHTML } from './label.js';
 import { teSubscriptionWords } from '../../strings/te/subscriptions.js';
 import { brand } from './brand.js';
 import { escapeHTML as html } from './tape.js';
-import { consentScopesOf } from '../../provider-facts.js';
+import { consentScopesOf, kiroRuntimeRowID } from '../../provider-facts.js';
 
 type Locale = keyof typeof teSubscriptionWords;
 const routes = ['local', 'key'] as const;
@@ -107,6 +108,7 @@ export function subscriptionPanel(post: (message: string) => void) {
     const failure = (tool: Tool) => {
       if (tool.reason === 'file_unreadable') return words.fileUnreadable;
       if (['network', 'rpc_error', 'http_5xx', 'timeout'].includes(tool.reason ?? '')) return words.network;
+      if (tool.reason === 'schema_changed' && tool.tool === kiroRuntimeRowID) return teCopy[locale].kiroFormatChanged;
       if (['schema_changed', 'parse_error', 'update_required'].includes(tool.reason ?? '')) return words.changed;
       return tool.reasonLabel || words.failed;
     };

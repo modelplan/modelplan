@@ -36,7 +36,7 @@ public struct RowFixEntry: Equatable, Sendable {
 
 extension ReaderCauseTable {
     private static func rowIsGLM(_ tool: String?) -> Bool { ["zai", "zcode", "glm"].contains((tool ?? "").lowercased()) }
-    private static func rowIsKiro(_ tool: String?) -> Bool { (tool ?? "").lowercased() == "kiro" }
+    static func rowIsKiro(_ tool: String?) -> Bool { (tool ?? "").lowercased() == "kiro" }
     private static func rowIsDeepSeek(_ tool: String?) -> Bool { ReaderKeyProvider(rawValue: (tool ?? "").lowercased()) == .deepseek }
     static func rowIsKeyProvider(_ tool: String?) -> Bool { rowIsGLM(tool) || rowIsDeepSeek(tool) || ["opencodego", "opencode"].contains((tool ?? "").lowercased()) }
 
@@ -69,6 +69,8 @@ extension ReaderCauseTable {
             case "not_signed_in", "login_expired", "unsupported_login":
                 return .init(reason: .init("Not signed in to kiro-cli", "Kiro 命令行工具还没登录"),
                              action: .init("Sign in to kiro-cli", "登录 Kiro 命令行工具"), target: .explain)
+            case "schema_changed":
+                return .init(reason: kiroFormatChanged, action: SubscriptionCapabilities.checkUpdate, target: .checkUpdate)
             case "option_rejected":
                 // A24: this kiro-cli rejected an option the reader passes; the install page has the current kiro-cli.
                 return .init(reason: .init("This kiro-cli is too old", "Kiro 命令行工具版本太旧"),

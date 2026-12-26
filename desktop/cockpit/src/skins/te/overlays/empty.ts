@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { teFirstRunWords } from '../../../strings/te/first-run.js';
 import { DOCTOR_COMMAND, foundTools } from '../../../first-run-guide.js';
-import { keyToolNames, localToolNames } from '../../../provider-facts.js';
+import { keyToolNames, kiroRuntimeRowID, localToolNames } from '../../../provider-facts.js';
 import { teCommonWords } from '../../../strings/te/common.js';
 import { teQuotaWords } from '../../../strings/te/quota.js';
 import { teEdgeWords } from '../../../strings/te/quota.js';
@@ -24,11 +24,15 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
   const signIn = ['login_expired', 'not_signed_in', 'http_401'].includes(code);
   const savedKey = code === 'saved_key_refused';
   const linked = code === 'file_linked', denied = code === 'http_403';
-  const label = savedKey ? words.savedKeyRefused : keychain ? words.keychainAccess : keychainBusy ? words.keychainBusy : permission || privacy ? c.text('permissions') : format ? c.text('vendorFormat') :
+  const needsUpdate = code === 'schema_changed' && selected.row.id === kiroRuntimeRowID;
+  const label = needsUpdate ? c.text('kiroFormatChanged') : savedKey ? words.savedKeyRefused : keychain ? words.keychainAccess : keychainBusy ? words.keychainBusy : permission || privacy ? c.text('permissions') : format ? c.text('vendorFormat') :
     signIn ? c.text(code === 'not_signed_in' ? 'signedOut' : 'signInExpired') : linked || denied ? c.text('cannotRead') : c.text('network');
   const last = Number.isFinite(selected.observed) ? `<small>${html(words.lastOk + readAt(c, selected.observed, now))}</small>` : '';
   if (keptAfterFailure(selected)) {
-    const update = code === 'update_required' && c.appearance.teCanUpdate;
+    if (needsUpdate && !c.appearance.teCanUpdate) {
+      return `<h2>${label}${last}</h2><button type="button" data-primary data-act="subscriptions">${subscriptions}</button>`;
+    }
+    const update = (needsUpdate || code === 'update_required') && c.appearance.teCanUpdate;
     return `<h2>${label}${last}</h2><button type="button" data-primary data-act="${update ? 'update' : 'retry'}">${c.text(update ? 'checkUpdates' : 'retry')}</button>`;
   }
   const action = savedKey || keychain || privacy || linked || (format && !c.appearance.teCanUpdate) ? 'subscriptions' : permission ? 'permission' : format ? 'update' : 'retry';

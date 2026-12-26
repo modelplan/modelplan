@@ -222,7 +222,7 @@ public enum SubscriptionCapabilities {
             case .waiting where notOpen: line = cause
             case .ok, .off, .waiting, .unprovided, .unknown: break
             default:
-                if let canon, unparsable.contains(canon), !(id == "codex" && canon == "schema_changed"), !["zai", "zcode", "glm"].contains(id) {
+                if let canon, unparsable.contains(canon), existingFix?.target != .checkUpdate, !(id == "codex" && canon == "schema_changed"), !["zai", "zcode", "glm"].contains(id) {
                     // A retry cannot fix a changed format; the fix is a newer ModelPlan (D531).
                     note(.quota, state: .init("can't read", "读不到"), cause: unrecognised, code: canon,
                          button: .init(reason: unrecognised, action: checkUpdate, target: .checkUpdate))

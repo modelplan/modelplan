@@ -85,3 +85,24 @@ func TestMidSentenceLowersACauseThatOpensWithNoName(t *testing.T) {
 		}
 	}
 }
+
+func TestKiroChangedAnswerNeedsAnUpdate(t *testing.T) {
+	for _, tc := range []struct {
+		code Code
+		text Text
+		action Action
+	}{
+		{CodeSchemaChanged, Text{EN: "Answer format changed; needs a ModelPlan update", ZH: "返回格式变了，需更新 ModelPlan"}, ActionUpdateCLI},
+		{CodeParseError, Text{EN: "The reader could not parse the response", ZH: "返回的数据读不懂"}, ActionRefresh},
+	} {
+		in := failedInput("kiro", string(tc.code))
+		out := Build(in)
+		if err := Validate(in, out); err != nil {
+			t.Fatal(err)
+		}
+		row := rowByID(t, out, "kiro")
+		if row.Reason.Text != tc.text || row.NextStep.Action != tc.action || row.NextStep.Text != actionTexts[tc.action] {
+			t.Errorf("%s: %+v, %+v", tc.code, row.Reason, row.NextStep)
+		}
+	}
+}

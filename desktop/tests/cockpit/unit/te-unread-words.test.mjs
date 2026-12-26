@@ -34,9 +34,9 @@ function scene(...names){
  return {data,rows:quotaRows(data,now,true)};
 }
 const plain=html=>html.replaceAll('&#39;',"'");
-function page(seen,locale,{selected,glance=false}={}){
+function page(seen,locale,{selected,glance=false,teCanUpdate=false}={}){
  const local=value=>typeof value==='string'?value:value[locale==='zh-CN'?'zh':'en'];
- const c={model:{data:seen.data,now},appearance:{locale},glance,rows:seen.rows,range:'7d',models:[],tapeOffset:0,showUsed:false,page:0,local,
+ const c={model:{data:seen.data,now},appearance:{locale,teCanUpdate},glance,rows:seen.rows,range:'7d',models:[],tapeOffset:0,showUsed:false,page:0,local,
   text:key=>teCopy[locale][key],shortTime:clock,since:minutes=>teCountdown(locale,minutes),gap:null,note:'',preview:null,holdingDial:false,modelID:'',
   scope:selected?selected.id:'all',engineBusy:false,detected:[],managedSubscriptions:true,root:{dataset:{reduceMotion:'true'}}};
  return {upper:plain(quotaRowsHTML(c,selected,seen.rows,now,true)),lower:plain(conclusions(c,selected,seen.rows,now,false))};
@@ -133,6 +133,9 @@ test('the Subscriptions window: signed out and an ended sign-in are two texts, a
  assert.equal(status('zh-CN',signIn('not_signed_in')),'?|未登录|先去终端登录');
  assert.equal(status('en',failed('network')),'·|Can’t reach the service');
  assert.equal(status('zh-CN',failed('schema_changed')),'·|接口变了');
+ const changed = { ...failed('schema_changed'), tool: 'kiro', actions: ['update'] };
+ assert.equal(status('en', changed), '?|Answer format changed; needs a ModelPlan update');
+ assert.equal(status('zh-CN', changed), '?|返回格式变了，需更新 ModelPlan');
  assert.equal(status('en',failed('file_unreadable')),'?|No permission to read');
  assert.equal(status('en',failed('network','')),'?|Can’t reach the service');
 });
@@ -148,4 +151,21 @@ test('every cause the user must act on has its own words, never those of a lost 
   assert.doesNotMatch(lower,network[locale],code+' '+locale);
   if(own[code])assert.match(lower,own[code][locale],code+' '+locale);
  }
+});
+
+test('Kiro changed answers offer an update over the last reading', () => {
+  const seen = scene('old reading, schema_changed');
+  const row = seen.data.projection.rows[0];
+  row.id = 'kiro';
+  row.reason = { code: 'stale_reading', text: { en: 'Showing the last reading', zh: '显示的是上次读到的数' } };
+  row.nextStep = { action: 'refresh', text: { en: 'Refresh later', zh: '稍后再刷新' } };
+  seen.rows = quotaRows(seen.data, now, true);
+  for (const locale of locales) {
+    const { lower } = page(seen, locale, { selected: seen.rows[0] });
+    assert.match(lower, locale === 'en' ? /Answer format changed; needs a ModelPlan update/ : /返回格式变了，需更新 ModelPlan/);
+    assert.doesNotMatch(lower, /data-act="retry"/);
+    assert.match(lower, /data-act="subscriptions"/);
+    const updating = page(seen, locale, { selected: seen.rows[0], teCanUpdate: true });
+    assert.match(updating.lower, /data-act="update"/);
+  }
 });

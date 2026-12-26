@@ -562,6 +562,9 @@ func stepAction(tool string, outcome Outcome) Action {
 	if notOpen(tool, outcome.Code) {
 		return ActionNone
 	}
+	if tool == kiroTool && outcome.Code == CodeSchemaChanged {
+		return ActionUpdateCLI
+	}
 	return outcome.Action
 }
 
@@ -569,9 +572,12 @@ func nextStep(in Input, c *candidate, outcome Outcome) *NextStep {
 	if outcome.State == StateFresh {
 		return nil
 	}
-	step := &NextStep{Action: outcome.Action, Text: actionTexts[outcome.Action]}
+	action := outcome.Action
 	if c != nil {
-		step.Action = stepAction(c.id, outcome)
+		action = stepAction(c.id, outcome)
+	}
+	step := &NextStep{Action: action, Text: actionTexts[action]}
+	if c != nil {
 		step.Hint = toolHint(c.id, outcome.Code)
 	}
 	if outcome.Code == CodeNoReader {
@@ -585,7 +591,7 @@ func nextStep(in Input, c *candidate, outcome Outcome) *NextStep {
 	if outcome.Code == CodeNoManualReading {
 		step.Text = Text{EN: "Add a manual reading in Settings", ZH: "在设置中填写手动读数"}
 	}
-	if outcome.Action == ActionRefresh {
+	if step.Action == ActionRefresh {
 		cooling := c.busy || c.keychain == CodeReaderBusy
 		for _, p := range c.profiles {
 			// A time bound does not prove every budget/busy hold cleared.

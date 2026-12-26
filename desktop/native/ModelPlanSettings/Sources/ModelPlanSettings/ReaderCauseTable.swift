@@ -66,6 +66,8 @@ public enum ReaderCauseTable {
 
     private static func isGLM(_ tool: String?) -> Bool { ["zai", "zcode", "glm"].contains((tool ?? "").lowercased()) }
 
+    static let kiroFormatChanged = SettingsText("Answer format changed; needs a ModelPlan update", "返回格式变了，需更新 ModelPlan")
+
     public static func entry(code rawCode: String, tool: String? = nil, toolName: String? = nil) -> ReaderCauseEntry? {
         let name = toolName.flatMap { $0.isEmpty ? nil : $0 }
         if isGLM(tool), let own = zcodeEntry(canonical(rawCode)) { return own }
@@ -96,6 +98,8 @@ public enum ReaderCauseTable {
             return .init(reason: .init(name.map { "\($0)'s background service returned an error" } ?? "The tool's background service returned an error",
                                        name.map { "\($0) 后台服务出错" } ?? "工具后台服务出错"),
                          action: .init("It retries on its own; reopen the tool if it keeps failing", "会自动重试；一直失败就重新打开这个工具"), target: .guidance)
+        case "schema_changed" where rowIsKiro(tool):
+            return .init(reason: kiroFormatChanged, action: SubscriptionCapabilities.checkUpdate, target: .guidance)
         case "schema_changed" where (tool ?? "").lowercased() == "codex":
             // Owner bad case 2026-11-28: Codex could not decode the usage answer, so its CLI is older than the plan.
             return codexOutdated

@@ -117,6 +117,9 @@ func notOpen(tool string, code Code) bool {
 
 func reasonForTool(tool string, outcome Outcome) Reason {
 	text := outcome.Text
+	if tool == kiroTool && outcome.Code == CodeSchemaChanged {
+		text = Text{EN: "Answer format changed; needs a ModelPlan update", ZH: "返回格式变了，需更新 ModelPlan"}
+	}
 	if tool == "opencodego" && outcome.Code == CodeNoPlan {
 		text = Text{EN: "This key has no OpenCode Go subscription", ZH: "这个密钥没有开通 OpenCode Go 套餐"}
 	}
