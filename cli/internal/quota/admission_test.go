@@ -250,11 +250,12 @@ exec "$MODELPLAN_TEST_HELPER_INNER" "$@"
 		}
 		time.Sleep(time.Millisecond)
 	}
-	if err := consent.Change(consent.Path(), func(s *consent.State) error { return consent.Set(s, "cursor", false, "", "", time.Now()) }); err != nil {
-		t.Fatal(err)
-	}
+	// Check the overlap while the writer is held. Revocation itself now stops the process.
 	if err := ForgetTool(p, "cursor"); err == nil {
 		t.Fatal("cleanup succeeded during a helper writer")
+	}
+	if err := consent.Change(consent.Path(), func(s *consent.State) error { return consent.Set(s, "cursor", false, "", "", time.Now()) }); err != nil {
+		t.Fatal(err)
 	}
 	os.WriteFile(release, nil, 0600)
 	if err := <-done; err == nil || !strings.Contains(err.Error(), "consent changed") {
@@ -301,11 +302,12 @@ exec "$MODELPLAN_TEST_HELPER_INNER" "$@"
 		}
 		time.Sleep(time.Millisecond)
 	}
-	if err := consent.Change(consent.Path(), func(s *consent.State) error { return consent.Set(s, "codex", false, "", "", time.Now()) }); err != nil {
-		t.Fatal(err)
-	}
+	// Check the overlap while the writer is held. Revocation itself now stops the process.
 	if err := ForgetTool(p, "codex"); err == nil {
 		t.Fatal("cleanup succeeded during runtime read")
+	}
+	if err := consent.Change(consent.Path(), func(s *consent.State) error { return consent.Set(s, "codex", false, "", "", time.Now()) }); err != nil {
+		t.Fatal(err)
 	}
 	os.WriteFile(release, nil, 0600)
 	if err := <-done; err == nil || !strings.Contains(err.Error(), "consent changed") {
