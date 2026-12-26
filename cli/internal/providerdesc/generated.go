@@ -1860,14 +1860,14 @@ const catalogueJSON = `{
     {
       "id": "kimi.saved_login",
       "owner": "kimi",
-      "adapter": "",
+      "adapter": "kimi",
       "scope": "kimi.account_usage.saved_login",
       "configSource": ""
     },
     {
       "id": "kimi.api_key",
       "owner": "kimi",
-      "adapter": "",
+      "adapter": "kimi",
       "scope": "kimi.account_usage.api_key",
       "configSource": ""
     },

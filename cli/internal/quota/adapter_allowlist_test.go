@@ -15,8 +15,6 @@ var routesWithoutAdapter = map[string]string{
 	"antigravity.local_history": "host-owned local history",
 	"gemini.saved_login":        "not migrated",
 	"grok.saved_login":          "not migrated",
-	"kimi.saved_login":          "not migrated",
-	"kimi.api_key":              "not migrated",
 	"cursor.saved_login":        "not migrated",
 	"minimax.api_key":           "not migrated",
 	"deepseek.api_key":          "not migrated",
@@ -25,7 +23,7 @@ var routesWithoutAdapter = map[string]string{
 }
 
 // The length at this commit. Lower it with every migrated route; never raise it.
-const routesWithoutAdapterCount = 11
+const routesWithoutAdapterCount = 9
 
 func TestEveryRouteNamesItsAdapter(t *testing.T) {
 	if len(routesWithoutAdapter) != routesWithoutAdapterCount {
