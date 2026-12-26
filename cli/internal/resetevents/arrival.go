@@ -32,17 +32,52 @@ func Assess(records []json.RawMessage, account *quota.Account, now time.Time) ma
 	if account.Source != "codex" || len(records) == 0 {
 		return answers
 	}
+	events := announcements(records, account.Plan, now)
+	observed, baseline, restarts := evidence(account, now)
+	for _, event := range events {
+		answer := rows.ResetArrival{State: CannotTell}
+		if !observed.Before(event.post) {
+			lower := event.start.Add(-earlyAllowance)
+			// Two reads of a period already in progress cannot establish how
+			// it began. Only a baseline predating the possible restart can
+			// support a negative answer.
+			if baseline.Before(lower) {
+				answer.State = NotArrived
+			}
+			for i, at := range restarts {
+				if at.Before(lower) {
+					continue
+				}
+				answer.State, answer.ArrivedAt = Arrived, &at
+				restarts = append(restarts[:i], restarts[i+1:]...)
+				break
+			}
+		}
+		answers[event.id] = answer
+		answers[event.rawID] = answer
+	}
+	return answers
+}
+
+// The backend supplies publication records first, followed by fallback reports.
+// Resolve identity before ordering by post time so a second copy cannot claim
+// another restart or overwrite the publication's answer.
+func announcements(records []json.RawMessage, plan string, now time.Time) []announcement {
 	var events []announcement
+	seen := map[string]bool{}
 	for _, raw := range records {
 		var r record
 		if json.Unmarshal(raw, &r) != nil || r.Provider != "openai" || r.EventType != "direct_reset_announced" ||
 			(r.Status != "upstream-announced" && r.Status != "upstream-confirmed") ||
-			r.PublishedAt.IsZero() || r.PublishedAt.After(now) ||
-			(r.PlanIDs != nil && !slices.Contains(*r.PlanIDs, account.Plan)) {
+			r.PublishedAt.IsZero() || r.PublishedAt.After(now) {
 			continue
 		}
 		id, ok := eventID(r)
-		if !ok {
+		if !ok || seen[id] {
+			continue
+		}
+		seen[id] = true
+		if r.PlanIDs != nil && !slices.Contains(*r.PlanIDs, plan) {
 			continue
 		}
 		start := r.PublishedAt
@@ -57,31 +92,14 @@ func Assess(records []json.RawMessage, account *quota.Account, now time.Time) ma
 		}
 		return events[i].post.Before(events[j].post)
 	})
-	observed, restarts := evidence(account, now)
-	for _, event := range events {
-		answer := rows.ResetArrival{State: CannotTell}
-		if !observed.Before(event.post) {
-			answer.State = NotArrived
-			for i, at := range restarts {
-				if at.Before(event.start.Add(-earlyAllowance)) {
-					continue
-				}
-				answer.State, answer.ArrivedAt = Arrived, &at
-				restarts = append(restarts[:i], restarts[i+1:]...)
-				break
-			}
-		}
-		answers[event.id] = answer
-		answers[event.rawID] = answer
-	}
-	return answers
+	return events
 }
 
-// evidence requires a current observation and a matching, earlier clock.
-// Multiple windows starting together describe a single restart.
-func evidence(account *quota.Account, now time.Time) (time.Time, []time.Time) {
+// evidence returns the latest observation, the latest start among the first
+// retained periods, and the distinct early restarts seen since those periods.
+func evidence(account *quota.Account, now time.Time) (time.Time, time.Time, []time.Time) {
 	var restarts []time.Time
-	var observed time.Time
+	var observed, baseline time.Time
 	if !account.Stale {
 		for _, w := range account.Windows {
 			clock, ok := w.ResetClock()
@@ -101,12 +119,21 @@ func evidence(account *quota.Account, now time.Time) (time.Time, []time.Time) {
 			if !last.At.Equal(clock.At) || !last.Reset.Equal(clock.Reset) {
 				continue
 			}
+			first := readings[0]
+			if first.At.IsZero() || !first.Reset.After(first.At) || !first.At.Before(last.At) {
+				continue
+			}
+			duration := time.Duration(w.WindowMinutes) * time.Minute
+			// A gap in any eligible window leaves a possible restart unobserved.
+			if start := first.Reset.Add(-duration); start.After(baseline) {
+				baseline = start
+			}
 			if last.At.After(observed) {
 				observed = last.At
 			}
 			for i := 1; i < len(readings); i++ {
 				before, after := readings[i-1], readings[i]
-				began := after.Reset.Add(-time.Duration(w.WindowMinutes) * time.Minute)
+				began := after.Reset.Add(-duration)
 				// A regular rollover begins at the old deadline. Reject clock
 				// jitter, future starts and changes predating the earlier read.
 				if !before.At.IsZero() && before.Reset.After(before.At) && before.At.Before(began) && !began.After(after.At) && began.Before(before.Reset.Add(-time.Minute)) &&
@@ -118,7 +145,7 @@ func evidence(account *quota.Account, now time.Time) (time.Time, []time.Time) {
 	}
 	slices.SortFunc(restarts, time.Time.Compare)
 	restarts = slices.CompactFunc(restarts, time.Time.Equal)
-	return observed, restarts
+	return observed, baseline, restarts
 }
 
 // AttachArrivals joins only the verified subscriptions present in this projection.

@@ -38,6 +38,14 @@ func TestAccountResetArrival(t *testing.T) {
 	read := func(at, reset time.Time) quota.ResetReading {
 		return quota.ResetReading{Kind: "weekly", At: at, Reset: reset, Minutes: 10080}
 	}
+	accountFor := func(readings []quota.ResetReading) quota.Account {
+		last := readings[len(readings)-1]
+		used := 20.0
+		return quota.Account{
+			Source: "codex", Subscription: &quota.Binding{Status: "verified", Ref: ref}, ResetReadings: readings,
+			Windows: []quota.Window{{Kind: "weekly", WindowMinutes: 10080, ResetMode: "fixed", ObservedAt: last.At, ResetsAt: &last.Reset, UsedPercent: &used}},
+		}
+	}
 	old := read(now.Add(-2*time.Hour), now.Add(3*24*time.Hour))
 	landed := read(now, first.Add(week))
 	regular := read(now.Add(-2*time.Hour), first)
@@ -59,6 +67,8 @@ func TestAccountResetArrival(t *testing.T) {
 		{"regular", []json.RawMessage{a}, []quota.ResetReading{regular, landed}, nil, NotArrived, time.Time{}, ""},
 		{"one restart", []json.RawMessage{b, a}, []quota.ResetReading{old, landed}, nil, Arrived, first, NotArrived},
 		{"second early", []json.RawMessage{b, a}, []quota.ResetReading{old, middle, again}, nil, Arrived, first, Arrived},
+		{"post-reset baseline", []json.RawMessage{a}, []quota.ResetReading{middle, landed}, nil, CannotTell, time.Time{}, ""},
+		{"post-reset baseline before a later restart", []json.RawMessage{a}, []quota.ResetReading{middle, again}, nil, Arrived, second, ""},
 		{"unchanged", []json.RawMessage{a}, []quota.ResetReading{old, unchanged}, nil, NotArrived, time.Time{}, ""},
 		{"no comparison", []json.RawMessage{a}, []quota.ResetReading{landed}, nil, CannotTell, time.Time{}, ""},
 		{"missing", []json.RawMessage{a}, []quota.ResetReading{old, landed}, func(a *quota.Account) { a.Windows = nil }, CannotTell, time.Time{}, ""},
@@ -72,10 +82,7 @@ func TestAccountResetArrival(t *testing.T) {
 		{"banked", []json.RawMessage{credit, a}, []quota.ResetReading{old, landed}, nil, Arrived, first, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			last := tc.readings[len(tc.readings)-1]
-			used := 20.0
-			account := quota.Account{Source: "codex", Subscription: &quota.Binding{Status: "verified", Ref: ref}, ResetReadings: tc.readings,
-				Windows: []quota.Window{{Kind: "weekly", WindowMinutes: 10080, ResetMode: "fixed", ObservedAt: last.At, ResetsAt: &last.Reset, UsedPercent: &used}}}
+			account := accountFor(tc.readings)
 			if tc.change != nil {
 				tc.change(&account)
 			}
@@ -107,6 +114,35 @@ func TestAccountResetArrival(t *testing.T) {
 			}
 			if tc.name == "unconfirmed" && events[0].Status != "announced" {
 				t.Fatal("local arrival changed public state")
+			}
+		})
+	}
+
+	// The fallback has a later post for the same identity. The publication
+	// must win even when the fallback also contains a second reset.
+	duplicate := ann("first", now.Add(-time.Hour))
+	published, _ := Project(&digest.Digest{PublicationID: "0123456789abcdef01234567", Resets: []json.RawMessage{a}}, projection, now)
+	for _, tc := range []struct {
+		name     string
+		fallback []json.RawMessage
+		readings []quota.ResetReading
+		want     []time.Time
+	}{
+		{"fallback repeats publication", []json.RawMessage{duplicate}, []quota.ResetReading{old, landed}, []time.Time{first}},
+		{"fallback repeats first of two", []json.RawMessage{duplicate, b}, []quota.ResetReading{old, middle, again}, []time.Time{first, second}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			account := accountFor(tc.readings)
+			events := MergeFallback(published, ProjectFallback(tc.fallback, projection, now, NewMemo()), time.Time{})
+			AttachArrivals(events, append([]json.RawMessage{a}, tc.fallback...), projection, quota.Report{Accounts: []quota.Account{account}}, now)
+			if len(events) != len(tc.want) {
+				t.Fatalf("events: %+v", events)
+			}
+			for i, at := range tc.want {
+				answers := events[i].Arrivals
+				if len(answers) != 1 || answers[0].State != Arrived || answers[0].ArrivedAt == nil || !answers[0].ArrivedAt.Equal(at) {
+					t.Fatalf("event %s: %+v", events[i].ID, answers)
+				}
 			}
 		})
 	}

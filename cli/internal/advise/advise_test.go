@@ -729,3 +729,24 @@ func TestAnnouncedResetTwoPostsOneRestart(t *testing.T) {
 		}
 	}
 }
+
+func TestAnnouncedResetFirstReadingAfterRestart(t *testing.T) {
+	post := time.Date(2026, 12, 26, 20, 0, 0, 0, time.UTC)
+	now := post.Add(20 * time.Minute)
+	reset := post.Add(10*time.Minute + 7*24*time.Hour)
+	d := fixtureDigest()
+	d.Resets = []json.RawMessage{json.RawMessage(`{"id":"first","provider":"openai","eventType":"direct_reset_announced","status":"upstream-announced","publishedAt":"2026-12-26T20:00:00Z","schedule":{"precision":"deadline","through":"2026-12-27T06:00:00Z"}}`)}
+	a := quota.Account{Source: "codex", ObservedAt: now, Windows: []quota.Window{
+		{Kind: "weekly", WindowMinutes: 10080, ResetMode: "fixed", ObservedAt: now, ResetsAt: &reset, UsedPercent: f(48)},
+	}, ResetReadings: []quota.ResetReading{
+		{Kind: "weekly", Minutes: 10080, At: post.Add(15 * time.Minute), Reset: reset},
+		{Kind: "weekly", Minutes: 10080, At: now, Reset: reset},
+	}}
+	quota.Evaluate(&a, now)
+	es := Derive(Input{Report: quota.Report{Accounts: []quota.Account{a}}, Digest: d, Now: now})
+	for _, e := range es {
+		if e.Type == AnnouncedSurplus {
+			t.Fatal("spend-ahead advice without a pre-reset reading")
+		}
+	}
+}
