@@ -69,6 +69,10 @@ function previewEffort(c: TE, key: ModelKey | undefined, effort: string) {
   // The native knob gives its own haptic.
   if (!c.hardware && !c.appearance.reduceMotion && (c.appearance.teMotionOff || !c.reduced.matches)) c.actions.action('deckDetent');
   c.preview = effort === key.base ? null : effort;
+  // A wheel turn does not move browser focus. Keep Enter on the knob or its keyboard detent.
+  if (c.preview && !c.hardware && !document.activeElement?.closest('[data-role=te-detent-key]')) {
+    focusElement(c, c.get('te-dial'));
+  }
   c.alerts = false; c.more = false;
   c.refresh();
 }

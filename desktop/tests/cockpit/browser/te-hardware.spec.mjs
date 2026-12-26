@@ -1457,3 +1457,38 @@ test('local counts keep their captions in their own rows, stay out of the total 
   expect(await note.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
   await expect(page.locator('[data-role=te-where-more]')).toHaveCount(0);
 });
+
+for (const part of ['key-page-quota', 'key-sub-1', 'key-alert']) {
+  test(`#3288: Enter after leaving a preview on Usage ignores the old ${part} focus`, async ({ page }) => {
+    const { do: web } = await open(page, { native: false, name: 'knob' });
+    await page.locator('[data-act=page1]').click();
+    const oldKey = page.locator('[data-role=' + PARTS[part][0] + ']').nth(PARTS[part][1] ?? 0);
+    await oldKey.focus();
+    await expect(oldKey).toBeFocused();
+    const before = await trace(page);
+    await page.locator('[data-role=te-dial]').hover();
+    await page.mouse.wheel(0, -80);
+    await expect.poll(async () => (await trace(page)).preview).toBe('XH');
+    await web.key('Escape');
+    await expect.poll(async () => (await trace(page)).preview).toBeNull();
+    await web.key('Enter');
+    expect(await trace(page)).toEqual(before);
+  });
+}
+
+test('#3288: scrolling the native knob on Usage transfers focus before Enter', async ({ page }) => {
+  const { input, do: hardware } = await open(page, { native: true, name: 'knob' });
+  await hardware.press('key-page-usage');
+  await hardware.release();
+  await input({ kind: 'focusChanged', partId: 'key-alert' });
+  await input({ kind: 'knobScroll', partId: 'knob', tier: 'XH', source: 'wheel' });
+  const preview = await lastFrame(page);
+  expect(preview.previewTier).toBe('XH');
+  expect(preview.focus).toEqual({ kind: 'focusRequest', partId: 'knob' });
+  await input({ kind: 'focusChanged', partId: 'knob' });
+  await hardware.key('Escape');
+  expect((await lastFrame(page)).previewTier).toBeUndefined();
+  const before = await trace(page);
+  await hardware.key('Enter');
+  expect(await trace(page)).toEqual(before);
+});

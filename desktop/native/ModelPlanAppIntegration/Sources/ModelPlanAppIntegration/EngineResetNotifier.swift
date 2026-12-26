@@ -26,7 +26,12 @@ import ModelPlanSettings
     var kindDeliveryOverride:(@MainActor (NotificationKind,String) async throws -> Void)?
     /// Last read reset instant per member window. A later instant read after the earlier one
     /// passed is one "quota reset" episode; the first reading of a window never notifies.
-    private var readResets:[String:Date]=[:]
+    private struct QuotaReadings {
+        let locator: String?
+        let session = UUID()
+        var resets: [String: Date] = [:]
+    }
+    private var readings: [String: QuotaReadings] = [:]
     /// True when this notifier can actually deliver (system delivery or a host override).
     var delivers:Bool { deliverToSystem || deliveryOverride != nil || kindDeliveryOverride != nil }
     init(composition:EngineDockMenuComposition,settings:SettingsStore,cacheURL:URL,deliverToSystem:Bool) throws {
@@ -60,7 +65,9 @@ import ModelPlanSettings
     }
     func start() { guard let composition,attachment == nil else { return };attachment=composition.store.attach(self) }
     func stop() { if let attachment { composition?.store.detach(attachment) };attachment=nil }
-    func clearPrivateViews(_ invalidation:EngineInvalidation) { }
+    func clearPrivateViews(_ invalidation:EngineInvalidation) {
+        readings.removeAll()
+    }
     func apply(_ snapshot:EngineStoreSnapshot) {
         guard delivers else { return }
         applyQuotaResets(snapshot)
@@ -128,16 +135,29 @@ import ModelPlanSettings
     /// later reset instant than the one read before, after that earlier instant passed.
     private func applyQuotaResets(_ snapshot:EngineStoreSnapshot) {
         let members=EngineAccountMemberCatalogue(rows:snapshot.rows?.projection.rows ?? []).members
-        for member in members where member.account.valueState == .current {
+        // A tool and route can be reused by another login when there is no subscription ref.
+        // Forget only the missing or signed-out members, keeping other tools' baselines.
+        let live = Set(members.filter { $0.account.valueState != .none && $0.account.lastFailure?.code != .notSignedIn }.map(\.id))
+        readings = readings.filter { live.contains($0.key) }
+        for member in members where live.contains(member.id) {
+            if readings[member.id]?.locator != member.account.accountLocator {
+                readings[member.id] = nil
+            }
+            guard member.account.valueState == .current else { continue }
+            if readings[member.id] == nil {
+                readings[member.id] = QuotaReadings(locator: member.account.accountLocator)
+            }
+            guard let session = readings[member.id]?.session else { continue }
             for window in member.account.windows where window.current {
                 guard let reset=EngineResetTimestampContract.date(window.resetsAt),
                       let observed=EngineResetTimestampContract.date(window.observedAt) else { continue }
-                let key=member.id+"|"+window.id
-                let previous=readResets[key]
-                if previous == nil || reset > previous! { readResets[key]=reset }
+                let previous = readings[member.id]?.resets[window.id]
+                if previous == nil || reset > previous! {
+                    readings[member.id]?.resets[window.id] = reset
+                }
                 guard let previous,reset > previous,previous <= observed else { continue }
                 let episode="quota:"+window.id+":"+String(Int(previous.timeIntervalSince1970))
-                let pendingKey=member.id+"#"+episode
+                let pendingKey=session.uuidString+"#"+episode
                 guard pending.insert(pendingKey).inserted else { continue }
                 let notice=SettingsNotice(kind:.reset,subscriptionID:member.id,episodeID:episode,beganAt:observed,expiresAt:reset)
                 let english=member.name(english:true),chinese=member.name(english:false)
@@ -145,7 +165,8 @@ import ModelPlanSettings
                 Task { @MainActor [weak self] in
                     defer { self?.pending.remove(pendingKey) }
                     await self?.deliver(notice,identifier:"quota-reset-"+memberID+"-"+episode,stillCurrent:{ [weak self] in
-                        guard let self,let composition=self.composition else { return false }
+                        guard let self, self.readings[memberID]?.session == session,
+                              let composition=self.composition else { return false }
                         return composition.accountMembers.members.contains { $0.id == memberID && $0.account.windows.contains { $0.id == windowID } }
                     }) { isEnglish,showNames in
                         Self.quotaResetText(name:isEnglish ? english : chinese,english:isEnglish,showNames:showNames)

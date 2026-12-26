@@ -159,7 +159,10 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
 
   function turn(tier: HardwareTier | undefined) {
     // While A/B is held the pair is fixed; a level reported meanwhile is not a new choice.
-    if (tier && !c.holdingDial && available(dial)) c.act('effort:' + tiers.find(([name]) => name === tier)![1]);
+    if (!tier || c.holdingDial || !available(dial)) return;
+    const before = c.preview;
+    c.act('effort:' + tiers.find(([name]) => name === tier)![1]);
+    if (c.preview && c.preview !== before && focusPart !== KNOB) requestFocus(KNOB);
   }
 
   /** What the knob is turning. A preview the drag did not leave there means that the page moved on. */
