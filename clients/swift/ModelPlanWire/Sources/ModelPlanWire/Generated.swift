@@ -10001,6 +10001,7 @@ public struct WireSurfacesQueryParams: Codable, Sendable {
     public let `basis`: WireSurfaceBasis
     public let `timeZone`: String
     public let `glanceSlots`: Int
+    public let `glanceOpened`: Bool?
     public let `at`: WireTimestamp?
     private enum CodingKeys: String, CodingKey {
         case `order`
@@ -10010,9 +10011,10 @@ public struct WireSurfacesQueryParams: Codable, Sendable {
         case `basis`
         case `timeZone`
         case `glanceSlots`
+        case `glanceOpened`
         case `at`
     }
-    public init(`order`: [String], `hidden`: [String], `seen`: [String]? = nil, `aliases`: [WireSurfaceAlias], `basis`: WireSurfaceBasis, `timeZone`: String, `glanceSlots`: Int, `at`: WireTimestamp? = nil) throws {
+    public init(`order`: [String], `hidden`: [String], `seen`: [String]? = nil, `aliases`: [WireSurfaceAlias], `basis`: WireSurfaceBasis, `timeZone`: String, `glanceSlots`: Int, `glanceOpened`: Bool? = nil, `at`: WireTimestamp? = nil) throws {
         self.`order` = `order`
         self.`hidden` = `hidden`
         self.`seen` = `seen`
@@ -10020,6 +10022,7 @@ public struct WireSurfacesQueryParams: Codable, Sendable {
         self.`basis` = `basis`
         self.`timeZone` = `timeZone`
         self.`glanceSlots` = `glanceSlots`
+        self.`glanceOpened` = `glanceOpened`
         self.`at` = `at`
         try validate()
     }
@@ -10033,6 +10036,8 @@ public struct WireSurfacesQueryParams: Codable, Sendable {
         self.`basis` = try c.decode(WireSurfaceBasis.self, forKey: .`basis`)
         self.`timeZone` = try c.decode(String.self, forKey: .`timeZone`)
         self.`glanceSlots` = try c.decode(Int.self, forKey: .`glanceSlots`)
+        if c.contains(.`glanceOpened`), try c.decodeNil(forKey: .`glanceOpened`) { throw WireDecodeError.invalidIdentity }
+        self.`glanceOpened` = try c.decodeIfPresent(Bool.self, forKey: .`glanceOpened`)
         if c.contains(.`at`), try c.decodeNil(forKey: .`at`) { throw WireDecodeError.invalidIdentity }
         self.`at` = try c.decodeIfPresent(WireTimestamp.self, forKey: .`at`)
         try validate()
@@ -10047,6 +10052,7 @@ public struct WireSurfacesQueryParams: Codable, Sendable {
         try c.encode(`basis`, forKey: .`basis`)
         try c.encode(`timeZone`, forKey: .`timeZone`)
         try c.encode(`glanceSlots`, forKey: .`glanceSlots`)
+        try c.encodeIfPresent(`glanceOpened`, forKey: .`glanceOpened`)
         try c.encodeIfPresent(`at`, forKey: .`at`)
     }
     private func validate() throws {
