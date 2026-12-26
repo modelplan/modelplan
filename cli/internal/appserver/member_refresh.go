@@ -91,7 +91,7 @@ func (s *RefreshScheduler) RequestMember(ctx context.Context, member wire.Refres
 		}
 	}()
 	if until, busy := s.pending[key]; busy &&
-		!(unifiedReader(key) && s.deferredAutomatic(scope, key, now)) && !s.heldAutomatic(scope, key, now) {
+		!s.deferredAutomatic(scope, key, now) && !s.heldAutomatic(scope, key, now) {
 		if until.After(now) {
 			at := until.UTC()
 			return deferredMember(wire.MemberRefreshBudget, &at), stamp, nil
