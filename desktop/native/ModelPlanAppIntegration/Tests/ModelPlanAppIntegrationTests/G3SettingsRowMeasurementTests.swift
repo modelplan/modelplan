@@ -199,7 +199,7 @@ private actor G316Engine: EngineClient {
                 allOffenders.append(contentsOf: offenders.map { locale + "." + $0.1 })
             }
             controller.selectPane("dock")
-            controller.searchField.stringValue = locale == "en" ? "critical threshold" : "变红阈值"
+            controller.searchField.stringValue = locale == "en" ? "critical threshold" : "变红的剩余量"
             controller.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: controller.searchField))
             let content = try XCTUnwrap(window.contentView)
             let filtered = descendants(content).compactMap { $0 as? SettingsNativeRow }.filter { !$0.isHiddenOrHasHiddenAncestor }

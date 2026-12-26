@@ -56,11 +56,11 @@ public struct CapabilityStatus: Equatable, Sendable {
 }
 
 public enum SubscriptionCapabilities {
-    public static let retryQuota = SettingsText("Retry quota", "重试额度")
+    public static let retryQuota = SettingsText("Retry quota", "重新读取额度")
     public static let allowReading = SettingsText("Allow reading", "允许读取")
     public static let allowKeychain = SettingsText("Allow Keychain reading", "允许读取钥匙串")
     public static let checkUpdate = SettingsText("Check for updates", "检查更新")
-    public static let unrecognised = SettingsText("Unrecognised response", "返回格式无法解析")
+    public static let unrecognised = SettingsText("Unrecognised response", "返回的数据看不懂")
     public static let opensAutomatically = SettingsText("It is read automatically once it is open", "打开后会自动读取")
     public static let notProvided = SettingsText("Not provided", "不提供")
 
@@ -87,9 +87,9 @@ public enum SubscriptionCapabilities {
     static func age(_ seconds: Int) -> SettingsText {
         let minutes = max(0, seconds) / 60
         if minutes < 1 { return .init("Just now", "刚刚") }
-        if minutes < 60 { return .init("\(minutes)m ago", "\(minutes)m 前") }
-        if minutes < 48 * 60 { return .init("\(minutes / 60)h ago", "\(minutes / 60)h 前") }
-        return .init("\(minutes / 1440)d ago", "\(minutes / 1440)d 前")
+        if minutes < 60 { return .init("\(minutes)m ago", "\(minutes) 分钟前") }
+        if minutes < 48 * 60 { return .init("\(minutes / 60)h ago", "\(minutes / 60) 小时前") }
+        return .init("\(minutes / 1440)d ago", "\(minutes / 1440) 天前")
     }
 
     /// #2991: words for a local usage state that is no problem to fix. They match the cockpit's Usage page (teUsageWords).

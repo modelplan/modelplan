@@ -40,7 +40,7 @@
       "settings": {
         "reason": {
           "en": "Google ended Gemini CLI for personal, AI Pro and Ultra accounts",
-          "zh": "谷歌已停止个人账户和个人付费订阅使用 Gemini CLI"
+          "zh": "谷歌已停止个人账号和个人付费订阅使用 Gemini CLI"
         },
         "action": {
           "en": "Open Antigravity",
@@ -117,8 +117,8 @@
       },
       "settings": {
         "reason": {
-          "en": "This kiro-cli does not accept an option ModelPlan uses",
-          "zh": "这个版本的 Kiro 命令行工具不接受 ModelPlan 使用的选项"
+          "en": "This kiro-cli is too old",
+          "zh": "Kiro 命令行工具版本太旧"
         },
         "action": {
           "en": "Update kiro-cli",
@@ -195,18 +195,18 @@
       "settings": {
         "reason": {
           "en": "This sign-in type is not supported for reading",
-          "zh": "暂不支持读取此登录类型"
+          "zh": "还读不了这种登录方式"
         },
         "action": {
           "en": "Use a supported sign-in",
-          "zh": "改用受支持的登录方式"
+          "zh": "换一种支持的登录方式"
         },
         "target": "explain"
       },
       "card": {
         "action": {
           "en": "Use a supported sign-in, then refresh",
-          "zh": "改用受支持的登录方式后刷新"
+          "zh": "换一种支持的登录方式后刷新"
         },
         "target": "guidance"
       },

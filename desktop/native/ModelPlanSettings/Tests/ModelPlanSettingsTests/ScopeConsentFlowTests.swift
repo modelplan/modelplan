@@ -99,10 +99,10 @@ import ModelPlanWire
         XCTAssertFalse(controller.selectedIDs.contains(ScopeConsentFixtures.cursor))
         XCTAssertFalse(controller.selectedIDs.contains(ScopeConsentFixtures.local), "Settings does not pre-select a default path (G3-67)")
         let view = SettingsScopeConsentView(controller: controller, language: .english,buildSigning:.unsigned)
-        XCTAssertTrue(viewTexts(view).contains { $0.localizedCaseInsensitiveContains("needs a signed build") })
+        XCTAssertTrue(viewTexts(view).contains { $0.localizedCaseInsensitiveContains("needs the signed app") })
         for signing in [ScopeConsentBuildSigning.signed,.unknown] {
             let signed=SettingsScopeConsentView(controller:controller,language:.english,buildSigning:signing)
-            XCTAssertFalse(viewTexts(signed).contains{$0.localizedCaseInsensitiveContains("needs a signed build")})
+            XCTAssertFalse(viewTexts(signed).contains{$0.localizedCaseInsensitiveContains("needs the signed app")})
         }
     }
     func testGrantFactoryReadsAcceptedFactsForIntent() throws {
@@ -425,7 +425,7 @@ import ModelPlanWire
         try await activate(view, "scope.plugin.confirm")
         let sent = await engine.recordedPlugins()
         XCTAssertEqual(sent.count, 1); XCTAssertEqual(sent.first?.tool, .codex)
-        XCTAssertTrue(viewTexts(view).contains { $0.contains("installation could not be verified") })
+        XCTAssertTrue(viewTexts(view).contains { $0.contains("Could not confirm the plugin was installed") })
         XCTAssertFalse(viewTexts(view).contains { $0 == "Installed" })
         XCTAssertNil(controller.facts)
     }
@@ -567,9 +567,9 @@ import ModelPlanWire
         let result = try WirePluginInstallResult(schemaVersion: 1, tool: .codex, status: .planned,
             commands: [["codex", "one"], ["codex", "two"]], completed: 0, docs: "https://example.invalid")
         controller.receiveAcceptedPluginResult(requestID: .string("rpc-u8"), result: result)
-        XCTAssertFalse(viewTexts(view).contains { $0.contains("plan is ready") }, "The request ID is not correlated until completion")
+        XCTAssertFalse(viewTexts(view).contains { $0.contains("to finish installing") }, "The request ID is not correlated until completion")
         await engine.finishPlugin(); await task.value
-        XCTAssertTrue(viewTexts(view).contains { $0.contains("plan is ready") })
+        XCTAssertTrue(viewTexts(view).contains { $0.contains("to finish installing") })
         XCTAssertFalse(viewTexts(view).contains { $0 == "Installed" })
     }
     func testAcceptedPluginResultRejectsOtherRequestAndClearWithdrawsState() async throws {
@@ -584,14 +584,14 @@ import ModelPlanWire
             commands: [["codex", "one"], ["codex", "two"]], completed: 2, docs: "https://example.invalid")
         controller.receiveAcceptedPluginResult(requestID: .string("other-request"), result: result)
         await engine.finishPlugin(); await task.value
-        XCTAssertFalse(viewTexts(view).contains { $0.contains("reports the plugin installed") })
+        XCTAssertFalse(viewTexts(view).contains { $0.contains("The plugin is installed") })
         controller.receiveAcceptedPluginResult(requestID: .string("other-request"), result: result)
-        XCTAssertFalse(viewTexts(view).contains { $0.contains("reports the plugin installed") })
+        XCTAssertFalse(viewTexts(view).contains { $0.contains("The plugin is installed") })
         controller.receiveAcceptedPluginResult(requestID: .string("rpc-u8"), result: result)
-        XCTAssertTrue(viewTexts(view).contains { $0.contains("reports the plugin installed") })
+        XCTAssertTrue(viewTexts(view).contains { $0.contains("The plugin is installed") })
         controller.clearAcceptedPrivateState()
         controller.receiveAcceptedPluginResult(requestID: .string("rpc-u8"), result: result)
-        XCTAssertFalse(viewTexts(view).contains { $0.contains("reports the plugin installed") })
+        XCTAssertFalse(viewTexts(view).contains { $0.contains("The plugin is installed") })
     }
     func testOffscreenScopeControlRequiresConfirmationAndOnlyAcceptedFactsAuthorize() async throws {
         let engine = ScopeConsentTestClient()

@@ -17,7 +17,7 @@ public struct SettingsDockPlacementObservation: Equatable, Sendable {
 }
 public enum SettingsDockPlacementText {
     /// Said where auto-collapse is offered while the widget floats: the row and the widget menu.
-    public static let unavailableWhileFloating = SettingsText("Unavailable while floating", "自由浮动时不可用")
+    public static let unavailableWhileFloating = SettingsText("Unavailable while floating", "悬浮时不可用")
     public static func current(_ observation: SettingsDockPlacementObservation?, displays: [SettingsDisplayChoice]) -> SettingsText {
         guard let observation else {
             return .init("The Quota Bar's current position is not known yet.", "还不知道额度条的实际位置。")
@@ -34,7 +34,7 @@ public enum SettingsDockPlacementText {
         let fraction = String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), observation.alongFraction * 100) + "%"
         let place = observation.floating ? SettingsText("floating", "悬浮位置") : .init("\(edge.english) · \(fraction)", "\(edge.chinese) · \(fraction)")
         let en = "Currently \(place.english) · \(display.english)" + (observation.recovering ? " · temporary recovery" : "")
-        let zh = "当前位于\(place.chinese) · \(display.chinese)" + (observation.recovering ? " · 临时恢复位置" : "")
+        let zh = "现在在\(display.chinese)的\(place.chinese)" + (observation.recovering ? "（临时放回）" : "")
         return .init(en, zh)
     }
 }
