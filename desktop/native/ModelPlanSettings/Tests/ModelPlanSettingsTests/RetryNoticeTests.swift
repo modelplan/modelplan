@@ -183,6 +183,40 @@ import XCTest
                   expected: .init("Not read: this subscription is hidden", "没有读取：这项订阅已隐藏"))
     }
 
+    /// A held press keeps its tool's row with no permissions, readings or subscription: the row names no state, shows the
+    /// note and offers no button. A privacy clear leaves that note and takes every other one.
+    func testAHeldPressKeepsItsRowThroughAPrivacyClear() throws {
+        let controller = makeController()
+        controller.setRetryNotice(.waiting(.reader), tool: "codex")
+        controller.setRetryNotice(.unanswered, tool: "kiro")
+        controller.clearAcceptedPrivateState()
+        XCTAssertEqual(controller.heldRetryTools, ["codex"])
+        XCTAssertEqual(controller.retryNotice(tool: "codex"), RetryNotice.waiting(.reader))
+        XCTAssertNil(controller.retryNotice(tool: "kiro"))
+
+        let view = SettingsScopeConsentView(controller: controller, language: .english, compactTools: true)
+        view.setSubscriptionRows(SubscriptionRowsContext(subscriptions: [], orderedIDs: [], hiddenIDs: [], canSave: true))
+        func node(_ id: String) -> NSView? { views(view).first { $0.accessibilityIdentifier() == id } }
+        XCTAssertNotNil(node("subscriptions.row.codex"))
+        XCTAssertEqual((node("subscriptions.notice.codex") as? NSTextField)?.stringValue, RetryNotice.waiting(.reader).text.english)
+        XCTAssertNil(node("subscriptions.status.codex"))
+        XCTAssertNil(node("subscriptions.fix.codex"))
+        controller.setRetryNotice(nil, tool: "codex")
+        XCTAssertNil(node("subscriptions.row.codex"))
+    }
+
+    /// The row the facts already list is not doubled, and keeps the state they give it.
+    func testAHeldPressAddsNoSecondRow() throws {
+        let kiro = SettingsSubscription(id: "kiro#runtime_rpc", name: .init("Kiro", "Kiro"), vendor: "kiro", source: .unavailable,
+                                        causeCode: "rpc_error", tool: "kiro")
+        let model = SubscriptionRowModel.build(subscriptions: [kiro], orderedIDs: [kiro.id], hiddenIDs: [], tools: [], facts: [:],
+                                               isReading: { _ in false }, held: ["kiro", "codex"], name: { .init($0, $0) })
+        XCTAssertEqual(model.added.map(\.tool), ["kiro", "codex"])
+        XCTAssertEqual(model.added.last?.showsStatus, false)
+        XCTAssertEqual(model.added.first?.showsStatus, true)
+        XCTAssertEqual(model.added.first?.causeCode, "rpc_error")
+    }
+
     func testTheNoticeEndsWithItsTime() {
         let controller = makeController()
         var now = Date(timeIntervalSince1970: 1_000)

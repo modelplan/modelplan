@@ -11,8 +11,10 @@ public struct RetryNotice: Equatable, Sendable {
     public let until: Date?
     /// The words say that the reader asks again on its own. False on a row the engine does not read.
     public let promisesRead: Bool
-    public init(text: SettingsText, short: SettingsText, until: Date? = nil, promisesRead: Bool = false) {
-        self.text = text; self.short = short; self.until = until; self.promisesRead = promisesRead
+    /// The app holds the press and has not sent it: the tool keeps its row until it does.
+    public let isHeld: Bool
+    public init(text: SettingsText, short: SettingsText, until: Date? = nil, promisesRead: Bool = false, isHeld: Bool = false) {
+        self.text = text; self.short = short; self.until = until; self.promisesRead = promisesRead; self.isHeld = isHeld
     }
 
     /// The request failed, so nothing was asked and nothing is planned.
@@ -26,25 +28,30 @@ public struct RetryNotice: Equatable, Sendable {
 
     /// The app sends a held press once that is there, so each says what it waits for.
     public static func waiting(_ wait: Wait) -> RetryNotice {
+        let words = words(wait)
+        return .init(text: words.text, short: words.short, isHeld: true)
+    }
+
+    private static func words(_ wait: Wait) -> (text: SettingsText, short: SettingsText) {
         switch wait {
         case .readerStart:
-            return .init(text: .init("The reader is starting; Retry is sent when it is ready", "读取服务正在启动，启动好后发送这次重试"),
-                         short: .init("Sends once started", "启动后发送"))
+            return (.init("The reader is starting; Retry is sent when it is ready", "读取服务正在启动，启动好后发送这次重试"),
+                         .init("Sends once started", "启动后发送"))
         case .readings:
-            return .init(text: .init("Waiting for current readings; Retry is sent when they arrive", "正在等待读数更新，读数到了就发送这次重试"),
-                         short: .init("Sends after readings", "读数到了发送"))
+            return (.init("Waiting for current readings; Retry is sent when they arrive", "正在等待读数更新，读数到了就发送这次重试"),
+                         .init("Sends after readings", "读数到了发送"))
         case .permissionCheck:
-            return .init(text: .init("Checking reading permissions; Retry is sent when that is done", "正在确认读取权限，确认后发送这次重试"),
-                         short: .init("Sends after check", "确认权限后发送"))
+            return (.init("Checking reading permissions; Retry is sent when that is done", "正在确认读取权限，确认后发送这次重试"),
+                         .init("Sends after check", "确认权限后发送"))
         case .reader:
-            return .init(text: .init("The reader is not running; Retry is sent when it is back", "读取服务没有运行，恢复后发送这次重试"),
-                         short: .init("Not running; will send", "没运行，恢复后发送"))
+            return (.init("The reader is not running; Retry is sent when it is back", "读取服务没有运行，恢复后发送这次重试"),
+                         .init("Not running; will send", "没运行，恢复后发送"))
         case .failedPermissionCheck:
-            return .init(text: .init("Could not check reading permissions; Retry is sent once they are checked", "无法确认读取权限，确认到权限后发送这次重试"),
-                         short: .init("Sends after check", "确认权限后发送"))
+            return (.init("Could not check reading permissions; Retry is sent once they are checked", "无法确认读取权限，确认到权限后发送这次重试"),
+                         .init("Sends after check", "确认权限后发送"))
         case .failedReadings:
-            return .init(text: .init("Could not load readings; Retry is sent once they load", "无法载入读数，载入后发送这次重试"),
-                         short: .init("Sends after readings", "读数到了发送"))
+            return (.init("Could not load readings; Retry is sent once they load", "无法载入读数，载入后发送这次重试"),
+                         .init("Sends after readings", "读数到了发送"))
         }
     }
 

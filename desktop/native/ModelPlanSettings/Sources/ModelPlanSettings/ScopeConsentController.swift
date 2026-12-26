@@ -125,6 +125,8 @@ public struct FirstRunReading: Sendable, Equatable {
     private var failedWithoutAccount: [String] = []
     /// Those tools while the permissions are not checked yet: `settingsTools` is empty then, and a "Retry" still shows.
     public var uncheckedFailedTools: [String] { facts == nil ? failedWithoutAccount : [] }
+    /// #3344: the tools whose press the app still holds. Their rows stay, also with no permissions or readings.
+    public var heldRetryTools: [String] { retryNotices.filter { $0.value.isHeld }.keys.sorted() }
     private var observers: [UUID: @MainActor () -> Void] = [:]
     /// Owner 11-12 (first run v1): the scan the page shows while the reader starts and reads. The clock is
     /// injectable so tests move time without waiting.
@@ -415,7 +417,9 @@ public struct FirstRunReading: Sendable, Equatable {
         if facts != nil { factsClearedSinceAccepted = true }
         facts = nil; rowsSummary = nil; claudeRowState = nil; rowConsent = nil; selectedIDs = []; phase = .idle
         if !firstRunAnsweredWithRefusal { firstRunToolChoices = [:]; firstRunOptInChoices = [:]; keychainLater = false }
-        rowCodes = [:]; rowStates = [:]; rowLastCauses = [:]; rowReadings = [:]; rowLocalUsage = [:]; retryNotices = [:]
+        rowCodes = [:]; rowStates = [:]; rowLastCauses = [:]; rowReadings = [:]; rowLocalUsage = [:]
+        // A held note is the app's own word about a press it still has, not something read: it stays until the app drops it.
+        retryNotices = retryNotices.filter { $0.value.isHeld }
         failedWithoutAccount = []; changed()
     }
     /// D41: Claude Code's saved-login path, when it is here and usable.

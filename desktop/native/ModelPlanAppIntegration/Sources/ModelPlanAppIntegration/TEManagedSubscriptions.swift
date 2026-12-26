@@ -13,6 +13,8 @@ import ModelPlanWire
         let attached: Bool, detected: Bool, dismissed: Bool, hidden: Bool, canChangeVisibility: Bool, isDeclared: Bool, keyRefused: Bool
         let routes: [String], actions: [String], routeFacts: [String]
         let notice: String?
+        /// A held press alone keeps this row: nothing is known of the tool yet, so the panel shows its name and note.
+        let keptForPress: Bool
         var panelID: String {
             guard isDeclared else { return id }
             // A declared member can contain a percent-encoded user key. Only the
@@ -30,6 +32,7 @@ import ModelPlanWire
             if let localLocation { result["localLocation"] = localLocation }
             if keyRefused { result["keyRefused"] = true }
             if let notice { result["notice"] = notice }
+            if keptForPress { result["held"] = true }
             if detected && !attached { result["detected"] = true }
             // Only hiddenIDs stops reading. A connected row that is merely dismissed must not claim to be paused.
             if dismissed && attached && !hidden { result["hidden"] = false }
@@ -119,7 +122,9 @@ import ModelPlanWire
         let tools = controller.settingsTools
         let catalogue = Dictionary(grouping: tools, by: \.tool)
         var seen = Set<String>()
-        let toolIDs = (members.map(\.tool) + tools.map(\.tool) + (controller.facts?.scopes.filter { $0.state != .unset || $0.cleanupPending }.map(\.tool) ?? [])).filter {
+        // #3344: a held press keeps its tool listed, also with no permissions or readings.
+        let held = Set(controller.heldRetryTools)
+        let toolIDs = (members.map(\.tool) + tools.map(\.tool) + (controller.facts?.scopes.filter { $0.state != .unset || $0.cleanupPending }.map(\.tool) ?? []) + controller.heldRetryTools).filter {
             !$0.isEmpty && seen.insert($0).inserted
         }
         let dismissed = Set(editor.snapshot?.preferences.te.dismissedSubscriptions ?? [])
@@ -137,7 +142,8 @@ import ModelPlanWire
                 let rowID = found?.id ?? toolID
                 let dismissalKey = found?.isUnstable == false ? rowID : toolID
                 let reading = found.map { $0.source == .fresh || $0.source == .stale } ?? mayRead
-                let attached = found != nil || mayRead || scopes(toolID).contains { $0.state != .unset || $0.cleanupPending }
+                let attached = held.contains(toolID) || found != nil || mayRead || scopes(toolID).contains { $0.state != .unset || $0.cleanupPending }
+                let keptForPress = held.contains(toolID) && found == nil && tool == nil
                 let key = entry.readerKeys != nil && providers.contains(toolID)
                 let local = tool?.detected == true && tool?.routes.contains(where: Self.localQuotaRoutes.contains) == true
                 var routes: [String] = []
@@ -189,7 +195,7 @@ import ModelPlanWire
                 let canChangeVisibility = !declared && found?.isUnstable == false
                 let isHidden = canChangeVisibility && hidden.contains(rowID)
                 let isDismissed = !declared && (isHidden || dismissed.contains(dismissalKey))
-                if declared { actions = [] }
+                if declared || keptForPress { actions = [] }
                 else if isDismissed { actions = actions.filter { $0 == "move" || $0 == "alias" } + ["restore"] }
                 else if canChangeVisibility || ((attached || tool?.detected == true) && status != "reading") { actions.append("dismiss") }
                 let observed = found?.observedAt
@@ -201,7 +207,8 @@ import ModelPlanWire
                 let activeRoute = readRoute == .apiKeyApi ? "key" : source == nil ? nil : "local"
                 let alias = editor.snapshot?.preferences.subscriptionSettings[rowID]?.alias
                 let name = alias.flatMap { $0.isEmpty ? nil : $0 } ?? found?.name.value(language) ?? toolTitle(toolID)
-                let notice: String? = actions.contains("retry") ? controller.retryNotice(tool: toolID)?.short.value(language) : nil
+                // A held press says what it waits for, button or not.
+                let notice: String? = actions.contains("retry") || held.contains(toolID) ? controller.retryNotice(tool: toolID)?.short.value(language) : nil
                 return Row(id: rowID, tool: toolID, dismissalKey: dismissalKey, name: String(name.prefix(128)),
                            plan: String((found?.plan ?? "").prefix(128)),
                            status: status, location: declared ? text("Manual reading", "手动填写") : localSource(toolID, route: source),
@@ -210,7 +217,7 @@ import ModelPlanWire
                            reason: cause.isEmpty && tool?.block == .notSignedIn ? "not_signed_in" : cause, reasonLabel: label, activeRoute: activeRoute, localLocation: localLocation, metered: found?.payAsYouGo == true,
                            attached: attached, detected: tool?.detected == true, dismissed: isDismissed, hidden: isHidden, canChangeVisibility: canChangeVisibility,
                            isDeclared: declared, keyRefused: keyRefused, routes: routes, actions: actions, routeFacts: (controller.facts?.readerRoutes ?? []).filter { $0.scope.hasPrefix(toolID + ".") }.map { SettingsScopeConsentView.routeDiagnosticLine($0).value(language) },
-                           notice: notice)
+                           notice: notice, keptForPress: keptForPress)
             }
         }.enumerated().sorted {
             let lhs = rank[$0.element.id, default: .max]

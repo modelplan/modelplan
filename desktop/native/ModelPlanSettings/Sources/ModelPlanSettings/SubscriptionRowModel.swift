@@ -47,6 +47,8 @@ public struct SubscriptionRow: Equatable, Sendable, Identifiable {
     public var capability: CapabilityStatus? = nil
     /// #3001: on a paused row, the button of the cause the last read ended with, beside "Try again".
     public var causeFix: RowFixEntry? = nil
+    /// #3344: false on a row that only a held "Retry" keeps with no cause to name: it draws no status line.
+    public var showsStatus = true
     /// This row with that button as its one fix, so that the host performs it and not the capability line's own.
     public var withCauseFix: SubscriptionRow? {
         guard let causeFix else { return nil }
@@ -150,7 +152,7 @@ public struct SubscriptionRowModel: Equatable, Sendable {
     public static func build(subscriptions: [SettingsSubscription], orderedIDs: [String], hiddenIDs: Set<String>,
                              tools: [FirstRunTool], facts: [String: ToolRowFacts], isReading: (String) -> Bool,
                              keyEntryAvailable: Bool = false, capabilityFacts: [String: [ReaderCapability: CapabilityFacts]] = [:],
-                             unchecked: [String] = [], name: (String) -> SettingsText) -> SubscriptionRowModel {
+                             unchecked: [String] = [], held: [String] = [], name: (String) -> SettingsText) -> SubscriptionRowModel {
         let byID = Dictionary(subscriptions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let ordered = orderedIDs.filter { byID[$0] != nil }
         let addedTools = Set(ordered.compactMap { byID[$0]?.tool.lowercased() })
@@ -264,6 +266,14 @@ public struct SubscriptionRowModel: Equatable, Sendable {
                                               status: SettingsText("Not installed on this Mac", "本机未安装"),
                                               needsAttention: false, fix: nil, canAdd: false))
             }
+        }
+        // #3344: a held press keeps its tool's row, so its note has a place. With no cause to name, the row claims no
+        // state either: "Reading…" would stand against a note that says the reader is not running.
+        for tool in held where !(added + pending + detected).contains(where: { $0.tool == tool }) {
+            var row = pendingRow(tool)
+            row.showsStatus = row.causeCode != nil
+            pending.append(row)
+            absent.removeAll { $0.tool == tool }
         }
         return SubscriptionRowModel(added: added + pending, detected: detected, notInstalled: absent)
     }

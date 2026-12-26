@@ -760,3 +760,31 @@ for (const [locale, route, paused] of [['en', 'Local sign-in', 'Hidden · readin
   });
 }
 
+
+// #3344: a held Retry keeps its tool's row while the app knows nothing else of it.
+test('a row kept by a held Retry shows its name and what the press waits for, and no state or route', async ({ page }) => {
+  await page.setViewportSize({ width: 536, height: 448 });
+  await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
+  const kept = { id: 'codex', tool: 'codex', name: 'Codex', plan: '', last: '', location: '', status: 'not-found', attached: true,
+    routes: [], actions: [], held: true, notice: 'Not running; will send' };
+  expect(await page.evaluate(row => window.modelPlanTEPanel.receive({
+    version: 1, locale: 'en', theme: 'day', reduceMotion: true, appearance: 'system', motion: 'system',
+    contrast: false, channel: 'stable', canUpdate: false, keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3',
+    subscriptionTools: [row], subscriptionFocus: 'codex',
+  }), kept)).toBe(true);
+  const line = page.locator('[data-sub-row="codex"]');
+  await expect(line.locator('.te-sub-name b')).toHaveText('Codex');
+  await expect(line.locator('.te-sub-status')).toHaveText('Not running; will send');
+  await expect(line.locator('.te-sub-status i')).toHaveCount(0);
+  await expect(line).not.toContainText(/No local sign-in|No quota route/);
+  await expect(line.locator('button')).toHaveCount(0);
+  await expect(page.locator('.te-sub-disclosure')).toHaveCount(0);
+  // The note keeps to the state column of the other rows.
+  const fit = await line.locator('.te-sub-status').evaluate(column => {
+    const range = document.createRange();
+    range.selectNodeContents(column.querySelector('small'));
+    return { lines: range.getClientRects().length, over: range.getBoundingClientRect().right - column.getBoundingClientRect().right };
+  });
+  expect(fit.lines).toBe(1);
+  expect(fit.over).toBeLessThanOrEqual(0);
+});

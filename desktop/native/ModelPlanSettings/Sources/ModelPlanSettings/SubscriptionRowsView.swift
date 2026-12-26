@@ -222,7 +222,7 @@ import AppKit
         let lineText: SettingsText? = capability != nil ? capability?.line : row.status
         let entry = configuration.keyEntry(row)
         let offered = keyFieldStandsIn(for: row, entry: entry) ? nil : fix
-        if let lineText {
+        if row.showsStatus, let lineText {
             let status = NSTextField(wrappingLabelWithString: text(lineText))
             status.font = .systemFont(ofSize: SettingsGrid.statusFont); status.textColor = row.needsAttention ? UIToken.warn : (capability?.hasProblem == true ? .labelColor : .secondaryLabelColor)
             status.setAccessibilityIdentifier(prefix + "status." + row.id)

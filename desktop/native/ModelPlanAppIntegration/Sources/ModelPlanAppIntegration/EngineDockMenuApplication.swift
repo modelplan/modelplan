@@ -1335,7 +1335,7 @@ struct StatusNoticePresentation {
                 waitingRetries.removeAll()
                 refreshRetries(tools)
             } else {
-                // A restart takes the rows' notes away, and what a press waits for changes with the state.
+                // What a press waits for changes with the state.
                 holdRetries(waitingRetries, current)
             }
         }
@@ -2765,15 +2765,20 @@ struct StatusNoticePresentation {
     private func refreshRetries(_ tools: Set<String>) {
         let controller = scopeConsentEntry.controller
         let delivery = lifecycleState?.delivery, closures = gateClosures
-        Task { [weak self] in
+        // Asked right before the request leaves: the hidden list goes out first, and the app can move on meanwhile.
+        let proceed: @MainActor () -> Bool = { [weak self] in
             // A gate that closed since then dropped the press, also when it is open again by now.
-            guard let self, !self.terminating, self.gateClosures == closures else { return }
+            guard let self, !self.terminating, self.gateClosures == closures else { return false }
             // The app moved on before the request: the press waits again, or goes to the reader that is there now.
-            guard !self.lifecyclePaused, self.lifecycleState?.delivery == delivery else { return self.sendOrHoldRetries(tools) }
+            guard !self.lifecyclePaused, self.lifecycleState?.delivery == delivery else { self.sendOrHoldRetries(tools); return false }
             DiagnosticsLog.shared.info("retry", "request")
             // Sent now: nothing waits any more, and the reply brings its own words.
             for tool in tools { controller.setRetryNotice(nil, tool: tool) }
-            await self.composition.refresh(onResult: { result in
+            return true
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            await self.composition.refresh(proceed: proceed, onResult: { result in
                 guard !self.terminating, self.gateClosures == closures else { return }
                 // The reader was replaced while it had the request, so the one that is there now has not been asked.
                 guard self.lifecycleState?.delivery == delivery else { return self.sendOrHoldRetries(tools) }

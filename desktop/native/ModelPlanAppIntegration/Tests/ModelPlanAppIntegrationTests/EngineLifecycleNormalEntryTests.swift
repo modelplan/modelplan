@@ -30,6 +30,21 @@ private actor LifecycleEngine: EngineClient {
     private var startupRPCs = 0
     private var retiredSessions: [String] = []
     func failNextConsent(_ error: EngineClientError) { consentError = error }
+    /// #3344: the next start delivers no permissions until `releaseConsent`.
+    private var deferConsent = false
+    func deferNextConsent() { deferConsent = true }
+    /// #3344: the next do-not-read list can be held on its way out, ahead of the refresh that follows it.
+    private var holdExclude = false
+    private var excludeGate: CheckedContinuation<Void, Never>?
+    func holdNextExclude() { holdExclude = true }
+    func releaseExclude() { holdExclude = false; excludeGate?.resume(); excludeGate = nil }
+    func isExcludeHeld() -> Bool { excludeGate != nil }
+    private var excluded: [[String]] = []
+    func hasExcluded(_ members: [String]) -> Bool { excluded.contains(members) }
+    func exclude(_ members: [String], revision: UInt64) async {
+        excluded.append(members)
+        if holdExclude { holdExclude = false; await withCheckedContinuation { excludeGate = $0 } }
+    }
     func deferInitialRows() { deferRows = true }
     func startupRequestCount() -> Int { startupRPCs }
     func retired() -> [String] { retiredSessions }
@@ -71,6 +86,7 @@ private actor LifecycleEngine: EngineClient {
         await store.consume(.connection(.ready(value))); await store.consume(.context(value))
         if starts == 1, !deferRows { try await publish(value) }
         if let consentError { await store.consume(.featureFailure(.consent, consentError)) }
+        else if deferConsent { deferConsent = false }
         else { try await publishLifecycleConsent(store, for: value) }
         return value
     }
@@ -224,7 +240,9 @@ private actor LifecycleEngine: EngineClient {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("retry-held-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let (app, engine) = try await supervisedApp(root, rows: try rowsFixture())
-        addTeardownBlock { @MainActor in await engine.releaseStop(); await engine.releaseRefresh(); await app.stopLifecycle() }
+        addTeardownBlock { @MainActor in
+            await engine.releaseStop(); await engine.releaseRefresh(); await engine.releaseExclude(); await app.stopLifecycle()
+        }
         if !rows { await engine.deferInitialRows() }
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(),
                            displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
@@ -320,18 +338,65 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertNil(app.scopeConsentEntry.controller.retryNotice(tool: "codex"))
     }
 
+    func testAClosedGateDropsAPressHeldBehindTheHiddenList() async throws {
+        let (app, engine) = try await retryApp(rows: true)
+        app.composition.updateReadExclusions(["synthetic-hidden"])
+        // The list's own send is through before the next one, the press's, is held.
+        for _ in 0..<300 { if await engine.hasExcluded(["synthetic-hidden"]) { break }; try await Task.sleep(for: .milliseconds(10)) }
+        await engine.holdNextExclude()
+        app.retryReading("codex")
+        for _ in 0..<300 { if await engine.isExcludeHeld() { break }; try await Task.sleep(for: .milliseconds(10)) }
+        let held = await engine.isExcludeHeld()
+        XCTAssertTrue(held, "the press waits for the hidden list to go out")
+        app.setActivityPaused(true); app.setActivityPaused(false)
+        await until({ self.isWaitingForRows(app, session: "synthetic-2") }, "the reader is back without readings")
+        try await engine.publishFresh()
+        await until({ !app.lifecyclePaused }, "the readings arrive")
+        await engine.releaseExclude()
+        let sent = try await refreshRequests(engine, reach: 1)
+        XCTAssertEqual(sent, 0)
+        XCTAssertNil(app.scopeConsentEntry.controller.retryNotice(tool: "codex"))
+    }
+
+    /// What Settings draws for Codex: its row, and the words under it.
+    private func drawn(_ view: NSView) -> (row: Bool, note: String?) {
+        func all(_ node: NSView) -> [NSView] { [node] + node.subviews.flatMap(all) }
+        let nodes = all(view)
+        let note = nodes.first { $0.accessibilityIdentifier() == "subscriptions.notice.codex" } as? NSTextField
+        return (nodes.contains { $0.accessibilityIdentifier() == "subscriptions.row.codex" }, note?.stringValue)
+    }
+
+    private func assertDrawn(_ app: EngineDockMenuApplication, waits: RetryNotice.Wait, _ moment: String,
+                             file: StaticString = #filePath, line: UInt = #line) {
+        let shown = drawn(app.scopeConsentEntry.view), words = RetryNotice.waiting(waits).text
+        XCTAssertTrue(shown.row, "no row " + moment, file: file, line: line)
+        XCTAssertTrue(shown.note == words.english || shown.note == words.chinese,
+                      "\(moment): \(shown.note ?? "no note")", file: file, line: line)
+    }
+
     func testAPressWithTheReaderDownSaysSoAndGoesOutWhenItIsBack() async throws {
         let (app, engine) = try await retryApp(rows: true)
+        // The list as Settings has it with no account for the tool.
+        app.scopeConsentEntry.view.setSubscriptionRows(SubscriptionRowsContext(subscriptions: [], orderedIDs: [], hiddenIDs: [], canSave: true))
         await app.composition.store.consume(.connection(.stopped(.crashLimit)))
         XCTAssertEqual(app.lifecycleState?.reason, .engineUnavailable)
         await engine.holdNextStop()
+        await engine.deferNextConsent()
         app.retryReading("codex")
         XCTAssertEqual(app.scopeConsentEntry.controller.retryNotice(tool: "codex"), RetryNotice.waiting(.reader))
+        assertDrawn(app, waits: .reader, "with the reader down")
         let before = await engine.refreshRequests()
         XCTAssertEqual(before, 0, "nothing was asked, so nothing went unanswered")
         for _ in 0..<300 { if await engine.isStopHeld() { break }; try await Task.sleep(for: .milliseconds(10)) }
         await engine.releaseStop()
-        await until({ self.isWaitingForRows(app, session: "synthetic-2") }, "the press restarted the reader")
+        await until({
+            guard let state = app.lifecycleState, state.delivery?.sessionID == "synthetic-2", case .awaiting = state.consentReadiness else { return false }
+            return state.reason == .awaitingRows
+        }, "the press restarted the reader")
+        assertDrawn(app, waits: .readings, "after the restart, before the permissions")
+        try await engine.releaseConsent()
+        await until({ self.isWaitingForRows(app, session: "synthetic-2") }, "the permissions arrive")
+        assertDrawn(app, waits: .readings, "after the permissions, before the readings")
         XCTAssertEqual(app.scopeConsentEntry.controller.retryNotice(tool: "codex"), RetryNotice.waiting(.readings))
         try await engine.publishFresh()
         let sent = try await refreshRequests(engine, reach: 1)
