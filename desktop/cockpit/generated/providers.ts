@@ -1241,7 +1241,7 @@ export const providerCatalogue = {
     },
     {
       "sessionDisplay": false,
-      "firstRunTitle": false,
+      "firstRunTitle": true,
       "regions": [
         "global"
       ],

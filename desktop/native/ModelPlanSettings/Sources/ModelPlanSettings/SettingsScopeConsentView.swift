@@ -294,8 +294,10 @@ import ModelPlanWire
         value.isEnabled = enabled; buttons.append(value); return value
     }
     static func scopeTitleName(forTool tool: String) -> String? {
+        // The headings that are shorter than the row's name; every other tool is headed as its row is.
         ["gemini": "Gemini", "cursor": "Cursor", "codex": "Codex", "claude": "Claude Code",
          "zai": "ZCode", "opencode": "OpenCode", "minimax": "MiniMax", "kimi": "Kimi"][tool]
+            ?? GeneratedProviders.catalogue.providers.first { $0.id == tool }?.en
     }
     private func scopeTitle(_ scope: WireConsentScope) -> SettingsText {
         // b8-owner-30: the tool's own name, so ZCode's history path reads "ZCode · 本地历史", not "Z.ai" (owner 12-01: the history lives in ~/.zcode for both BigModel and Z.ai accounts).
@@ -368,13 +370,15 @@ import ModelPlanWire
         // An unsupported login is not read at all, so its row says only why (D52). A supported tool
         // that is merely signed out still says what will be read once the user signs in.
         if tool.detected, tool.block != .unsupportedLogin, !tool.scopes.isEmpty { line(Self.readLine(tool), id: prefix + "reads." + id) }
-        if !tool.detected {
+        // #3135: an API account has nothing to install, so it offers its key field also while nothing detects it.
+        let takesKeyHere = tool.detected || ReaderKeyProvider(rawValue: id)?.isAPIAccount == true
+        if !tool.detected, !(takesKeyHere && readerKeys != nil) {
             line(SettingsText("Not installed. ModelPlan reads it once it is installed on this Mac and you turn it on here.",
                               "未安装。安装到这台 Mac 后，可在这里打开，ModelPlan 才会读取。"), id: prefix + "status." + id, color: UIToken.hintNormal)
         }
         // D90: in Settings a detected key-only tool carries the optional key entry on its own row.
         let keyEntry: ReaderKeyEntryView? = {
-            guard tool.detected, let provider = ReaderKeyProvider(rawValue: id), let section = readerKeySection() else { return nil }
+            guard takesKeyHere, let provider = ReaderKeyProvider(rawValue: id), let section = readerKeySection() else { return nil }
             return section.inlineEntry(for: provider)
         }()
         var keyMissingShown = false
@@ -386,7 +390,7 @@ import ModelPlanWire
             // Only browser-session or unrecognised paths: never describe a read that will not happen.
             line(Self.unreadableLine, id: prefix + "status." + id)
         }
-        if let provider = ReaderKeyProvider(rawValue: id), tool.detected {
+        if let provider = ReaderKeyProvider(rawValue: id), takesKeyHere {
             if let keyEntry {
                 // D90 / SET-9-41: a detected key-only tool that is not being read says why and offers the one
                 // optional key entry right here; an entered key wins over a detected one (owner 2026-11-14).
@@ -537,6 +541,8 @@ import ModelPlanWire
                                 "没有找到 GLM 密钥，所以暂未读取。请在 ZCode 里登录，或在下面添加密钥。")
         case .opencodego: return .init("No OpenCode Go key found, so it is not read yet. Set OPENCODE_API_KEY, or add a key below.",
                                        "没有找到 OpenCode Go 密钥，所以暂未读取。请设置 OPENCODE_API_KEY 环境变量，或在下面添加密钥。")
+        case .deepseek: return .init("No DeepSeek API key found, so it is not read yet. Add a key below, or set DEEPSEEK_API_KEY.",
+                                     "没有找到 DeepSeek API 密钥，所以暂未读取。请在下面添加密钥，或设置 DEEPSEEK_API_KEY 环境变量。")
         }
     }
     /// A key is saved but the tool's reading is off (switched off, or the grant after Save failed).
@@ -804,7 +810,7 @@ import ModelPlanWire
     /// D90 / SET-9-41 in the rows layout (macrev2-804-1): a key-only tool's row carries its key entry once
     /// "Add key" was pressed, or while a key is saved or was found in the Keychain (so its actions stay reachable). One row per provider.
     private func rowKeyEntry(_ row: SubscriptionRow) -> NSView? {
-        guard row.section != .notInstalled, let provider = ReaderKeyProvider(rawValue: row.tool), !mountedKeyEntries.contains(provider),
+        guard let provider = ReaderKeyProvider(rawValue: row.tool), row.section != .notInstalled || provider.isAPIAccount, !mountedKeyEntries.contains(provider),
               let section = readerKeySection() else { return nil }
         let entry = section.inlineEntry(for: provider)
         guard keyEntryOpen.contains(row.tool) || entry.entry.status.hasKey else { return nil }

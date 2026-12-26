@@ -276,6 +276,6 @@
     "defaultMakers": [],
     "capabilities": {},
     "sessionDisplay": false,
-    "firstRunTitle": false
+    "firstRunTitle": true
   }
 ]

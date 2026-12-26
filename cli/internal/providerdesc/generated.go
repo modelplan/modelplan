@@ -1254,7 +1254,7 @@ const catalogueJSON = `{
     },
     {
       "sessionDisplay": false,
-      "firstRunTitle": false,
+      "firstRunTitle": true,
       "regions": [
         "global"
       ],

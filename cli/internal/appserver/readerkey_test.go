@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 )
 
@@ -275,5 +276,26 @@ func TestReaderKeyStatusNamesARefusedSavedKey(t *testing.T) {
 	}
 	if r, out, _ := callReaderKey(t, h, "readerkey/remove", `{"provider":"zai","region":"none","key":""}`); r.Refused || r.Present {
 		t.Fatalf("a removed key is not refused: %s", out)
+	}
+}
+
+// #3135: DeepSeek takes a pasted key like GLM, has no region, and its Keychain item is asked under its own scope.
+func TestReaderKeyDeepSeekSetStatusRemoveAndScope(t *testing.T) {
+	dir := t.TempDir()
+	h := ReaderKeyHandlers(ReaderKeyConfig{Dir: dir})
+	r, out, err := callReaderKey(t, h, "readerkey/set", `{"provider":"deepseek","region":"none","key":"`+readerKeyFake+`"}`)
+	if err != nil || r.Outcome != wire.ReaderKeySaved || !r.Present || r.Refused || r.Region != wire.ReaderKeyRegionNone || r.Provider != "deepseek" {
+		t.Fatalf("set = %+v %v", r, err)
+	}
+	if strings.Contains(out, readerKeyFake) {
+		t.Fatal("the result carries the key")
+	}
+	r, out, _ = callReaderKey(t, h, "readerkey/remove", `{"provider":"deepseek","region":"none","key":""}`)
+	if r.Outcome != wire.ReaderKeyRemoved || r.Present || strings.Contains(out, readerKeyFake) {
+		t.Fatalf("remove = %+v", r)
+	}
+	if !ownKeyNeed(CredentialNeed{Provider: "deepseek", Scope: consent.ScopeDeepSeekAccountUsageAPIKey}) ||
+		ownKeyNeed(CredentialNeed{Provider: "deepseek", Scope: consent.ScopeZaiAccountUsageAPIKey}) {
+		t.Fatal("the DeepSeek Keychain item is not bound to its own scope")
 	}
 }

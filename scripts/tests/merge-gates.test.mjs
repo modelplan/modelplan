@@ -5037,6 +5037,13 @@ test("#3355 Supersedes by #<issue>: accepted for the issue the PR closes or is p
     assert.notEqual(dt([removed337], `${own}\nSupersedes: D337 by #3292`).state, R.FAILURE, own);
 });
 
+test("#3388 Supersedes by #<issue>: accepted for each of several issues the PR closes or is part of", () => {
+  const own = "Closes #12\nPart of #3292, left: #3400";
+  assert.notEqual(dt([removed337], `${own}\nSupersedes: D337 by #3292`).state, R.FAILURE, "the second own issue");
+  assert.notEqual(dt([removed337], `${own}\nSupersedes: D337 by #12`).state, R.FAILURE, "the first own issue");
+  assert.equal(dt([removed337], `${own}\nSupersedes: D337 by #3400`).state, R.FAILURE, "an issue only mentioned holds nothing");
+});
+
 test("#3355 Supersedes by #<issue>: accepted for another issue named with the address of its deciding comment", () => {
   for (const body of [`Closes #12\nThe decision: ${decidedIn(3292)}\n**Supersedes:** D337 by #3292`, `Supersedes: D337 by #3292\n[decided here](${decidedIn(3292)}).`])
     assert.notEqual(dt([removed337], body).state, R.FAILURE, body);
