@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { evaluatePr, feed, parseDesignConf, PENDING, SUCCESS } from "../merge-gates/rules.mjs";
 import { finalVerdict } from "../ci-ok/final.mjs";
 
 const producers = {
@@ -127,7 +128,20 @@ test("D2357: each required result has its own context and runs with explicit nee
         assert.equal(finalVerdict(noTests, expectFor(text, event)).ok, false, `${file} ${event} missing scope`);
       }
     }
-    if (onDrafts) {
+    if (file === "u11-cockpit.yml") {
+      const draft = expectFor(text, "pull_request", {
+        "github.event.pull_request.draft": true,
+        "needs.queue-scope.outputs.run": "false",
+        "needs.queue-scope.outputs.visual": "true",
+      });
+      assert.deepEqual(draft, { "queue-scope": "success", "webkit-shard": "skipped", webkit: "skipped", visual: "success" });
+      const results = Object.fromEntries(Object.entries(draft).map(([job, result]) => [job, { result }]));
+      assert.ok(finalVerdict(results, draft).ok);
+      const ready = expectFor(text, "pull_request", {
+        "needs.queue-scope.outputs.run": "true", "needs.queue-scope.outputs.visual": "true",
+      });
+      assert.equal(finalVerdict(results, ready).ok, false);
+    } else if (onDrafts) {
       for (const value of ["true", "false"]) {
         const outs = { "needs.queue-scope.outputs.run": value, "needs.queue-scope.outputs.visual": value };
         const draft = expectFor(text, "pull_request", { ...outs, "github.event.pull_request.draft": true });
@@ -146,6 +160,34 @@ test("D2357: each required result has its own context and runs with explicit nee
     }
     assert.doesNotMatch(text, /head_result_green|scope: PR head results reused/, file);
   }
+});
+
+test("#3535: successful U11 draft evidence cannot admit a ready PR at the same head", () => {
+  const path = ".github/workflows/u11-cockpit.yml";
+  const title = /^run-name: "\$\{\{ (.*) \}\}"$/m.exec(wfText("u11-cockpit.yml"))[1];
+  const sha = "a".repeat(40);
+  const repo = { full_name: "modelplan/modelplan" };
+  const pr = {
+    number: 7, state: "open", draft: false, user: { login: "guanbear", id: 11829005 },
+    head: { sha, ref: "feature", repo }, base: { ref: "main", repo },
+  };
+  const run = (path, id, draft) => ({
+    path, id, workflow_id: path, head_sha: sha, head_repository: repo, head_branch: pr.head.ref,
+    event: "pull_request", pull_requests: [{ number: pr.number }], status: "completed", conclusion: "success",
+    display_title: path === ".github/workflows/ci.yml" ? "CI" : ghExpr(title, { "github.event_name": "pull_request", "github.event.pull_request.draft": draft }),
+  });
+  const decide = (...runs) => evaluatePr({
+    pr, files: [{ filename: path }], runs: [run(".github/workflows/ci.yml", 1, false), ...runs],
+    items: feed([{ user: pr.user, body: `VERDICT: merge @ ${sha} (macrev)`, created_at: "2026-12-26T08:00:00Z" }]),
+    statuses: [], conf: parseDesignConf(readFileSync(join(root, "scripts/merge-gates/design-paths.conf"), "utf8")),
+  });
+  const draft = run(path, 2, true);
+  const ready = run(path, 3, false);
+  const pending = decide(draft);
+  assert.equal(pending.state, PENDING);
+  assert.match(pending.why, /waiting for ready-only CI: u11-cockpit result/);
+  assert.equal(decide(draft, { ...ready, status: "queued", conclusion: null }).state, PENDING);
+  assert.equal(decide(draft, ready).state, SUCCESS);
 });
 
 test("ci result accepts draft proof only on the ready transition and requires ready-only scope", () => {

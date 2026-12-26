@@ -321,14 +321,14 @@ test('D712: Usage page one labels and counts all six subscriptions', async ({ pa
   await expect(index).toHaveText('1/2');
   await expect(rows).toHaveCount(4);
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
-  await expect(total).toHaveText('6 家合计');
+  await expect(total).toHaveText('6 个订阅合计');
   expect(await receive('display', { data })).toBe(true);
-  await expect(title).toHaveText('用量 · 全部 6 家');
-  await expect(chart.locator('h2')).toHaveText('今天 12M token 6 家合计 · ≈$12 估算 · 斜线 = 高峰');
+  await expect(title).toHaveText('用量 · 全部 6 个');
+  await expect(chart.locator('h2')).toHaveText('今天 12M token 6 个订阅合计 · ≈$12 估算 · 斜线 = 高峰');
   await page.locator('[data-role=te-next]').click();
   await expect(index).toHaveText('2/2');
   await expect(rows).toHaveCount(2);
-  await expect(chart.locator('h2')).toHaveText('今天 12M token 6 家合计 · ≈$12 估算 · 斜线 = 高峰');
+  await expect(chart.locator('h2')).toHaveText('今天 12M token 6 个订阅合计 · ≈$12 估算 · 斜线 = 高峰');
 
   await page.locator('[data-role=te-subscription]').first().click();
   await expect(title).toHaveText('用量 · antigravity');

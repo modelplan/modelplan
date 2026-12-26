@@ -167,13 +167,14 @@ func askKiroOnce(ctx context.Context, bin string, args []string, initialized *bo
 	if err != nil {
 		return nil, err
 	}
-	if err := toolcli.Start(cmd); err != nil {
+	stop, err := startRuntime(ctx, cmd, in, out)
+	if err != nil {
+		_ = stderrPipe.Close()
 		if ctx.Err() != nil {
 			return nil, codeError(transportErrorCode(ctx.Err()), "Kiro read canceled")
 		}
 		return nil, codeError("runtime_missing", "kiro-cli did not start")
 	}
-	markReadingDispatched(ctx)
 	go func() { _, _ = io.Copy(stderr, stderrPipe); close(stderrDone) }()
 	// closedError names a rejected --agent-engine flag when the CLI printed that before it went away. The CLI's
 	// stderr drains on its own goroutine, so give it a moment to finish instead of racing the closed pipe.
@@ -196,6 +197,7 @@ func askKiroOnce(ctx context.Context, bin string, args []string, initialized *bo
 	}
 	// Stop the whole process group, not only kiro-cli: nothing it started outlives the read.
 	defer func() {
+		stop()
 		_ = in.Close()
 		if err == nil || errorCode(err) != "closed" {
 			_ = toolcli.Finish(cmd)
@@ -218,9 +220,10 @@ func askKiroOnce(ctx context.Context, bin string, args []string, initialized *bo
 		err = codeError("closed", "closed:"+step+":"+strconv.Itoa(cmd.ProcessState.ExitCode()))
 	}()
 	// A write to a CLI that already closed its stdin (or exited) is the closed state, not an uncoded failure.
+	writer := runtimeWriter{ctx, in}
 	send := func(v any) error {
 		b, _ := json.Marshal(v)
-		if _, err := in.Write(append(b, '\n')); err != nil {
+		if _, err := writer.Write(append(b, '\n')); err != nil {
 			if ctx.Err() != nil {
 				return codeError("timeout", "timed out")
 			}

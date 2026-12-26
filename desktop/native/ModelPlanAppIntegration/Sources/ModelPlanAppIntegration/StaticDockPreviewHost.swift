@@ -1134,7 +1134,7 @@ struct DockHelpInteraction: Equatable {
         let rows = Dictionary(uniqueKeysWithValues: model.inputs.map { ($0.id, $0) })
         let entries = value.overflowIDs.compactMap { id -> DockOverflowEntry? in
             guard let input = rows[id], let reading = try? DockInstrumentProjection.evaluate(memberSafePreferences.applying(to: input), now: currentDate(), redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow) else { return nil }
-            let help = preferences.language == .english ? "Use Option-arrow keys to reorder this subscription." : "使用 ⌥ 方向键调整此订阅的顺序。"
+            let help = preferences.language == .english ? "Use Option-arrow keys to reorder this subscription." : "按 ⌥ 加方向键可调整顺序。"
             return DockOverflowEntry(id: id, label: reading.alias ?? reading.name, value: reading.readout, dragHelp: help)
         }
         do { try overflowTray.apply(entries) } catch { overflowPanel?.orderOut(nil); return }
@@ -3181,7 +3181,7 @@ struct DockHelpInteraction: Equatable {
             if exhausted.allSatisfy({ $0.resetsAt != nil }),
                let back = TEWidgetTime.duration(until: stopping?.resetsAt, now: at, chinese: !english) {
                 conclusion = english ? "\(opening) used up, back in \(back)" : "\(quota)已用完，\(back)后恢复"
-                reason = english ? "this one is certain" : "这是确定的"
+                reason = ""
             } else {
                 conclusion = english ? "\(opening) used up" : "\(quota)已用完"
                 reason = english ? "Reset time unknown" : "恢复时间未知"
@@ -3202,7 +3202,7 @@ struct DockHelpInteraction: Equatable {
                     && DockInstrumentProjection.admittedRemaining($0, in: shown, now: at) != nil
             }
             if lasts {
-                conclusion = english ? "\(openingName(window)) lasts to its reset" : "\(quotaName(window))够用到恢复"
+                conclusion = english ? "\(openingName(window)) lasts to its reset" : "\(quotaName(window))够用到下次重置"
                 reason = window.flatMap {
                     TEWidgetCardWords.quotaLeftAndTimeLeft(
                         remainingPercent: DockInstrumentProjection.admittedRemaining($0, in: shown, now: at),
@@ -3210,7 +3210,7 @@ struct DockHelpInteraction: Equatable {
                         chinese: !english)
                 } ?? ""
             } else {
-                conclusion = english ? "Quota available" : "当前额度可用"
+                conclusion = english ? "Quota available" : "现在有额度可用"
                 reason = quotaAndTime(window)
             }
         } else if let headline {
@@ -3225,7 +3225,7 @@ struct DockHelpInteraction: Equatable {
                 } ?? ""
             } else if let back = TEWidgetTime.duration(until: subject?.resetsAt, now: at, chinese: !english) {
                 conclusion = english ? "\(headline.text), back in \(back)" : "\(headline.text)，\(back)后恢复"
-                reason = english ? "this one is certain" : "这是确定的"
+                reason = ""
             } else {
                 conclusion = headline.text
                 reason = english ? "Reset time unknown" : "恢复时间未知"
@@ -3287,10 +3287,10 @@ struct DockHelpInteraction: Equatable {
     /// The window as the hover card's sentences name it.
     private static func teQuotaName(_ window: DockQuotaWindowInput, english: Bool) -> String {
         switch window.period {
-        case .week: return english ? "weekly" : "周额"
+        case .week: return english ? "weekly" : "周额度"
         case .fiveHour: return english ? "5-hour" : "5时额"
-        case .month: return english ? "monthly" : "月额"
-        case .day: return english ? "daily" : "日额"
+        case .month: return english ? "monthly" : "月额度"
+        case .day: return english ? "daily" : "日额度"
         case .other: return window.label
         }
     }
