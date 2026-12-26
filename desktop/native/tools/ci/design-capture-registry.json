@@ -25,7 +25,8 @@
         "3576-te-quota-status",
         "3582-te-quota-rows",
         "3515-te-reset-arrival-card",
-        "3515-te-reset-arrival-deck"
+        "3515-te-reset-arrival-deck",
+        "3691-te-no-usage-source"
       ]
     },
     {
@@ -38,7 +39,8 @@
         "te-widget-held-preview",
         "3576-te-quota-status",
         "3582-te-quota-rows",
-        "3515-te-reset-arrival-deck"
+        "3515-te-reset-arrival-deck",
+        "3691-te-no-usage-source"
       ]
     },
     {
@@ -55,7 +57,8 @@
         "te-widget-held-preview",
         "3576-te-quota-status",
         "3582-te-quota-rows",
-        "3515-te-reset-arrival-deck"
+        "3515-te-reset-arrival-deck",
+        "3691-te-no-usage-source"
       ]
     }
   ],
@@ -1906,6 +1909,30 @@
         "quota-arrived-silver-zh-CN.png",
         "quota-arrived-black-en-US.png",
         "quota-arrived-black-zh-CN.png"
+      ],
+      "verifier": null
+    },
+    "3691-te-no-usage-source": {
+      "filter": "G1SettingsJourneys/testHostedDesignCapture3691",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_TEST_ONLY_SPI"
+      ],
+      "npmBuild": true,
+      "outputs": [
+        "manifest.json",
+        "deck-no-usage-source-quota-all-silver-zh-CN.png",
+        "deck-no-usage-source-quota-single-reported-silver-zh-CN.png",
+        "deck-no-usage-source-quota-single-fallback-silver-zh-CN.png",
+        "deck-no-usage-source-usage-silver-zh-CN.png",
+        "deck-no-usage-source-quota-all-black-zh-CN.png",
+        "deck-no-usage-source-quota-single-reported-black-zh-CN.png",
+        "deck-no-usage-source-quota-single-fallback-black-zh-CN.png",
+        "deck-no-usage-source-usage-black-zh-CN.png"
       ],
       "verifier": null
     }
