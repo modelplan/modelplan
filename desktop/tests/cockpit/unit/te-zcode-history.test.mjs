@@ -362,11 +362,18 @@ test('#2590 Usage All leaves a missing row with bound observations out of its to
     assert.doesNotMatch(view.top, /Share /);
     assert.doesNotMatch(view.lower, noRecorded);
   }
-  // With no reading at all, and nothing unbound, the page has no usage to total.
-  const none = allUsage(allData([reading(0, 'not-reported'), reading(0, 'not-reported')],
-    [binding('account-0', 5000, 'source-0')]), '7d');
-  assert.equal(heading(none), '7 days');
-  assert.match(none.lower, noRecorded);
+  // #3642: a recorded session without a full-range reading cannot supply a total.
+  const partial = allData([reading(0, 'not-reported'), reading(0, 'not-reported')],
+    [binding('account-0', 5000, 'source-0')]);
+  for (const range of ['7d', '30d']) {
+    for (const [locale, message] of [['en', /History doesn’t yet cover this range/], ['zh-CN', /历史记录还未覆盖这段时间/]]) {
+      const view = allUsage(partial, range, locale);
+      assert.equal(heading(view), rangeName(range, locale));
+      assert.equal(rowSum(view), 0);
+      assert.doesNotMatch(view.top + view.lower, noRecorded);
+      assert.match(view.lower, message);
+    }
+  }
 });
 
 test('#2590 retained Usage figures carry their delivery date', () => {
