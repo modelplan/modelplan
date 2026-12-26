@@ -21,7 +21,7 @@ import (
 func refuseClaudePublish(t *testing.T, p Paths, refuse *atomic.Bool) {
 	t.Helper()
 	// The account is already known, so the refusal applies to the finished reading.
-	seedClaudeReference(t, p.Cache)
+	seedClaudeReference(t, p.Cache, claudeTestNow)
 	g := p.ReaderAccess.Grants["claude"]
 	g.Publish = func(write func() error) error {
 		if refuse.Load() {

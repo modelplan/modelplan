@@ -105,28 +105,38 @@ func subscriptionsPath(cache string) string {
 	return filepath.Join(cache, "observed", "subscriptions.json")
 }
 
-// publishSubscription fences the durable identity write itself. A later check on
-// the reading cannot undo a reference already saved in subscriptions.json.
+// publishSubscription fences all durable changes, including a known reference's
+// hourly recency update. Contention must not hide that reference from the reader.
 func (g ReaderGrant) publishSubscription(cache, basis, identity string, now time.Time) string {
-	// An existing reference is enough to check the live hidden list, even when
-	// another publication holds the consent lock or LastAt is due for a refresh.
-	if ref := lookupSubscription(cache, basis, identity); ref != "" {
-		if g.StillValid != nil && !g.StillValid() {
-			return ""
-		}
-		return ref
-	}
-	var ref string
-	if !publishReaderCache(g.Publish, func() bool {
-		if g.StillValid != nil && !g.StillValid() {
-			return false
-		}
-		ref = assignSubscription(cache, basis, identity, now)
-		return true
-	}) {
+	identity = strings.TrimSpace(identity)
+	if cache == "" || identity == "" || g.StillValid != nil && !g.StillValid() {
 		return ""
 	}
-	return ref
+	known := lookupSubscriptionItem(cache, basis, identity)
+	if known.Ref != "" && now.Sub(known.LastAt) < time.Hour {
+		return known.Ref
+	}
+	var ref string
+	write := func() error {
+		if g.StillValid != nil && !g.StillValid() {
+			return consent.ErrChanged
+		}
+		ref = writeSubscription(cache, basis, identity, now, known.Ref)
+		return nil
+	}
+	var err error
+	if g.Publish == nil {
+		err = write()
+	} else {
+		err = g.Publish(write)
+	}
+	if err == nil {
+		return ref
+	}
+	if errors.Is(err, consent.ErrBusy) && (g.StillValid == nil || g.StillValid()) {
+		return known.Ref
+	}
+	return ""
 }
 
 // assignSubscription: the reference for an identity seen by basis, made the first time. "" when
@@ -137,16 +147,17 @@ func assignSubscription(cache, basis, identity string, now time.Time) string {
 		return ""
 	}
 	// A fresh reference needs no write, so it is answered without the lock (G3-147).
-	if m, ok := readSubscriptionMap(cache); ok {
-		if key := m.installationKey(); key != nil {
-			if it, seen := m.Refs[subscriptionID(key, basis, identity)]; seen && now.Sub(it.LastAt) < time.Hour {
-				return it.Ref
-			}
-		}
+	if it := lookupSubscriptionItem(cache, basis, identity); it.Ref != "" && now.Sub(it.LastAt) < time.Hour {
+		return it.Ref
 	}
+	return writeSubscription(cache, basis, identity, now, "")
+}
+
+// A recency update must never recreate an entry removed while publication waited.
+func writeSubscription(cache, basis, identity string, now time.Time, expectedRef string) string {
 	unlock, ok := consent.TryCacheLock(filepath.Join(cache, "observed", "subscriptions.lock"))
 	if !ok {
-		return ""
+		return expectedRef
 	}
 	defer unlock()
 	m := subscriptionMap{SchemaVersion: 1, Refs: map[string]subscriptionItem{}}
@@ -173,6 +184,9 @@ func assignSubscription(cache, basis, identity string, now time.Time) string {
 	}
 	id := subscriptionID(key, basis, identity)
 	it, seen := m.Refs[id]
+	if expectedRef != "" && it.Ref != expectedRef {
+		return ""
+	}
 	if !seen {
 		r := randomBytes(8)
 		if r == nil {
@@ -196,7 +210,7 @@ func assignSubscription(cache, basis, identity string, now time.Time) string {
 	}
 	out, _ := json.MarshalIndent(m, "", "  ")
 	if os.MkdirAll(filepath.Dir(subscriptionsPath(cache)), 0o700) != nil || writeAtomic(subscriptionsPath(cache), append(out, '\n')) != nil {
-		return ""
+		return expectedRef
 	}
 	return it.Ref
 }
@@ -544,19 +558,22 @@ func claudeAccount(file string) (string, error) {
 
 // lookupSubscription checks a cached binding without creating or updating it.
 func lookupSubscription(cache, basis, identity string) string {
-	identity = strings.TrimSpace(identity)
+	return lookupSubscriptionItem(cache, basis, strings.TrimSpace(identity)).Ref
+}
+
+func lookupSubscriptionItem(cache, basis, identity string) subscriptionItem {
 	if cache == "" || identity == "" {
-		return ""
+		return subscriptionItem{}
 	}
 	m, ok := readSubscriptionMap(cache)
 	if !ok {
-		return ""
+		return subscriptionItem{}
 	}
 	key := m.installationKey()
 	if key == nil {
-		return ""
+		return subscriptionItem{}
 	}
-	return m.Refs[subscriptionID(key, basis, identity)].Ref
+	return m.Refs[subscriptionID(key, basis, identity)]
 }
 
 // lookupReaderHash uses the existing installation key without creating a key,

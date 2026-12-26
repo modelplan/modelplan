@@ -631,10 +631,10 @@ func TestClaudeProfileWithdrawnBeforeReply(t *testing.T) {
 	}
 }
 
-func seedClaudeReference(t *testing.T, cache string) string {
+func seedClaudeReference(t *testing.T, cache string, at time.Time) string {
 	t.Helper()
 	const identity = "synthetic-account-001\x00synthetic-org-001"
-	ref := assignSubscription(cache, "claude-oauth", identity, claudeTestNow.Add(-2*time.Hour))
+	ref := assignSubscription(cache, "claude-oauth", identity, at)
 	if ref == "" {
 		t.Fatal("missing prior reference")
 	}
@@ -648,7 +648,7 @@ func TestClaudeHiddenDuringProfileWithBusyConsent(t *testing.T) {
 	grant := p.ReaderAccess.Grants["claude"]
 	grant.Publish = func(write func() error) error { return consent.Publish(fence, write) }
 	p.ReaderAccess.Grants["claude"] = grant
-	ref := seedClaudeReference(t, p.Cache)
+	ref := seedClaudeReference(t, p.Cache, claudeTestNow.Add(-2*time.Hour))
 	status := 200
 	var paths []string
 	claudeTestServer(t, &status, &paths)

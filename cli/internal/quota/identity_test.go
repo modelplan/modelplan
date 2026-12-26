@@ -2,6 +2,7 @@ package quota
 
 import (
 	"context"
+	"strconv"
 	"os"
 	"path/filepath"
 	"strings"
@@ -141,7 +142,7 @@ func testdataDir(t *testing.T) string {
 	return filepath.Join(wd, "testdata")
 }
 
-func TestPublishSubscriptionLocksOnlyForNewReferences(t *testing.T) {
+func TestPublishSubscriptionKeepsKnownReferencesDuringContention(t *testing.T) {
 	cache := t.TempDir()
 	now := time.Now()
 	grant := ReaderGrant{Publish: func(func() error) error { return consent.ErrBusy }}
@@ -154,14 +155,56 @@ func TestPublishSubscriptionLocksOnlyForNewReferences(t *testing.T) {
 		t.Fatal("failed to publish a new reference")
 	}
 	grant.Publish = func(func() error) error {
-		t.Fatal("known reference required publication")
+		t.Fatal("fresh reference required publication")
 		return consent.ErrBusy
 	}
-	if got := grant.publishSubscription(cache, "basis", "account", now.Add(2*time.Hour)); got != ref {
-		t.Fatal("lost the known reference")
+	if got := grant.publishSubscription(cache, "basis", "account", now.Add(time.Minute)); got != ref {
+		t.Fatal("lost the fresh reference")
+	}
+	due := now.Add(2 * time.Hour)
+	grant.Publish = func(func() error) error { return consent.ErrBusy }
+	if got := grant.publishSubscription(cache, "basis", "account", due); got != ref {
+		t.Fatal("lost the known reference while consent was busy")
+	}
+	grant.Publish = func(func() error) error { return consent.ErrChanged }
+	if got := grant.publishSubscription(cache, "basis", "account", due); got != "" {
+		t.Fatal("returned the known reference after the consent fence changed")
+	}
+	grant.Publish = func(write func() error) error { return write() }
+	holdCacheLock(t, filepath.Join(cache, "observed", "subscriptions.lock"))
+	if got := grant.publishSubscription(cache, "basis", "account", due); got != ref {
+		t.Fatal("lost the known reference while the subscription lock was busy")
 	}
 	grant.StillValid = func() bool { return false }
 	if grant.publishSubscription(cache, "basis", "account", now) != "" {
 		t.Fatal("returned a reference after withdrawal")
+	}
+}
+
+func TestPublishSubscriptionRefreshProtectsActiveReferenceAtCap(t *testing.T) {
+	cache := t.TempDir()
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	grant := ReaderGrant{Publish: func(write func() error) error { return write() }}
+	oldest := grant.publishSubscription(cache, "basis", "active", now)
+	if oldest == "" {
+		t.Fatal("missing active reference")
+	}
+	for i := 1; i < maxSubscriptions; i++ {
+		if grant.publishSubscription(cache, "basis", strconv.Itoa(i), now.Add(time.Duration(i)*time.Minute)) == "" {
+			t.Fatalf("missing reference %d", i)
+		}
+	}
+	refresh := now.Add(time.Duration(maxSubscriptions) * time.Minute)
+	if got := grant.publishSubscription(cache, "basis", "active", refresh); got != oldest {
+		t.Fatalf("refresh changed reference %q to %q", oldest, got)
+	}
+	if grant.publishSubscription(cache, "basis", "new", refresh.Add(time.Minute)) == "" {
+		t.Fatal("missing new reference")
+	}
+	if got := lookupSubscription(cache, "basis", "active"); got != oldest {
+		t.Fatalf("active reference %q lost at cap, got %q", oldest, got)
+	}
+	if got := lookupSubscription(cache, "basis", "1"); got != "" {
+		t.Fatalf("oldest idle reference survived eviction: %q", got)
 	}
 }
