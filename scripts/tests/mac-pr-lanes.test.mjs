@@ -174,7 +174,7 @@ test("#3163: a read that does not answer is given up after 5 s", async () => {
 async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSettings/Sources/A.swift", stack }) {
   const dir = mkdtempSync(path.join(tmpdir(), "mac-lane-"));
   const asked = [];
-  let upper, parent, membership;
+  let upper, parent, membership, previous;
   const server = createServer((req, res) => {
     const send = (status, body) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     const lane = /^\/repos\/o\/r\/actions\/concurrency_groups\/(.+)$/.exec(req.url)?.[1];
@@ -183,7 +183,11 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
     if (req.url === "/repos/o/r/stacks?pull_request=3037&per_page=100")
       return stack.unreadable ? send(403, {}) : send(200, stack.undeclared ? [] : [membership]);
     if (req.url === "/repos/o/r/pulls?state=open&per_page=100") return send(200, membership?.pull_requests ?? [parent, upper]);
-    if (req.url.startsWith("/repos/o/r/actions/workflows/")) return send(200, { workflow_runs: [] });
+    if (req.url.startsWith("/repos/o/r/actions/workflows/")) return send(200, { workflow_runs: previous ? [previous] : [] });
+    if (req.url === "/repos/o/r/actions/runs/10/jobs?filter=all&per_page=100") return send(200, { jobs: [{
+      name: "mac / build", status: "completed", conclusion: "success",
+      steps: [{ name: `Mac comparison base ${previous.base}`, conclusion: "success" }],
+    }] });
     send(404, {});
   });
   const git = (...args) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
@@ -200,12 +204,21 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
       head: { ref, sha: git("rev-parse", "HEAD"), repo }, base,
     });
     if (stack) {
-      put("desktop/native/ModelPlanSettings/Sources/Parent.swift", "// parent\n");
+      if (stack.rewind) {
+        put("docs/below.md", "earlier parent");
+        git("commit", "-qm", "earlier parent");
+      }
+      if (stack.frozen) {
+        put("desktop/native/ModelPlanAppIntegration/Package.swift", "");
+        put("desktop/tests/cockpit/rocket-frozen.json", JSON.stringify({ nativeGuiCases: { [stack.frozen]: "parent only" } }));
+      }
+      put("desktop/native/ModelPlanSettings/Package.swift", "");
+      put("desktop/native/ModelPlanSettings/Tests/Parent.swift", "final class TEOuterShadowPanelTests: XCTestCase {}");
       git("commit", "-qm", "parent");
       parent = pull(3036, "parent", main);
       if (stack.diverged) git("checkout", "-q", "--detach", main.sha);
     }
-    put(file, "// head\n");
+    put(file, stack?.frozen ? "final class DockAccessibilityFrameTests: XCTestCase { func testHitTestAtAPaintedRowAnswersThatRow() {} }" : "// head\n");
     git("commit", "-qm", "head");
     upper = pull(3037, "upper", parent?.head ?? main);
     upper.labels = labels.map((name) => ({ name }));
@@ -228,8 +241,26 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
     const output = path.join(dir, "output"), summary = path.join(dir, "summary");
     const env = { PATH: process.env.PATH, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GITHUB_REPOSITORY: "o/r", GITHUB_TOKEN: "t",
       PR: "3037", SHA: sha, EVENT: "pull_request", RUN_ID: "90", RUN_ATTEMPT: "1", RUN_SHA: sha, GITHUB_RUN_NUMBER: "7", GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary };
-    await promisify(execFile)(process.execPath, [fileURLToPath(new URL("../mac-compile/pr.mjs", import.meta.url))], { cwd: dir, env, timeout: 30_000 });
-    return { output: readFileSync(output, "utf8"), summary: readFileSync(summary, "utf8"), asked };
+    const plan = async () => {
+      writeFileSync(output, "");
+      await promisify(execFile)(process.execPath, [fileURLToPath(new URL("../mac-compile/pr.mjs", import.meta.url))], { cwd: dir, env, timeout: 30_000 });
+      return readFileSync(output, "utf8");
+    };
+    const initial = await plan();
+    if (stack?.retarget || stack?.rewind) {
+      previous = { id: 10, path: ".github/workflows/mac-compile-pr.yml", head_sha: sha,
+        head_repository: repo, display_title: `mac pr #3037 @ ${sha}`, base: `parent:${parent.head.sha}` };
+      if (stack.retarget) {
+        parent.state = "closed";
+        delete upper.stack;
+        upper.base = main;
+      } else {
+        parent.head.sha = git("rev-parse", "HEAD~2");
+      }
+      env.RUN_ID = "91";
+      return { initial, output: await plan(), base: upper.base.sha };
+    }
+    return { output: initial, summary: readFileSync(summary, "utf8"), asked };
   } finally {
     server.close();
     rmSync(dir, { recursive: true, force: true });
@@ -243,6 +274,25 @@ test("#3393: only the upper layer's changes decide whether the plan asks for a M
   assert.deepEqual(docs.asked, []);
   const native = await runPlan(options);
   assert.match(native.output, /^mac=true$/m);
+});
+
+for (const change of ["retarget", "rewind"]) {
+  test(`#3393: a ${change} at the same head requires the wider plan after a successful stack build`, async () => {
+    const { initial, output, base } = await runPlan({ stack: { [change]: true }, file: "desktop/native/Package.swift", lanes: [0, 0, 0, 0] });
+    assert.match(initial, /^mac=true$/m);
+    assert.doesNotMatch(initial, /TEOuterShadowPanelTests/);
+    assert.match(output, /^mac=true$/m);
+    assert.ok(output.includes(`base=${change === "retarget" ? "main" : "parent"}:${base}\n`));
+    assert.match(output, /TEOuterShadowPanelTests/);
+  });
+}
+
+test("#3393: a parent cannot exclude a changed test before its exclusion lands on main", async () => {
+  const frozen = "app-integration:DockAccessibilityFrameTests/testHitTestAtAPaintedRowAnswersThatRow";
+  const file = "desktop/native/ModelPlanAppIntegration/Tests/DockAccessibilityFrameTests.swift";
+  const { output } = await runPlan({ stack: { frozen }, file, lanes: [0, 0, 0, 0] });
+  assert.match(output, /filter\tDockAccessibilityFrameTests\t/);
+  assert.doesNotMatch(output, /testHitTestAtAPaintedRowAnswersThatRow/);
 });
 
 test("#3393: an unproven base stops the plan even for documentation", async () => {

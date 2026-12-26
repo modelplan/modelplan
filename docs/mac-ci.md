@@ -94,7 +94,7 @@ the full GUI leg hit its limit on hosted after large merges, so the GUI classes 
 | `desktop.yml` | `runner-probe` | self-hosted | probes the owner runners themselves |
 | `mac-compile.yml` | `compile` | self-hosted | owner compile pool (D486), started by hand; pull requests compile in the one hosted Mac job (#3032) |
 | `mac-compile.yml` | `seed` | self-hosted | the build seed lives on the runner that wrote it; one leg per runner slot label |
-| `mac-compile-pr-job.yml` | `build` | hosted | one hosted Mac job per pull request head: build, tests and captures (#3032) |
+| `mac-compile-pr-job.yml` | `build` | hosted | one hosted Mac job per pull request head and comparison base: build, tests and captures (#3032) |
 | `desktop.yml` | `native-headless` | pooled | Hosted macos-latest first; an admitted run uses an idle non-GUI owner Mac only during a confirmed hosted shortage (#2430). Queue coverage and train routing stay as before. |
 | `desktop.yml` | `native-hosted` | hosted | D62 hosted GUI pool (macos-15 has a window server) |
 | `u11-native.yml` | `native` | hosted | 13 of 14 recent hosted runs passed in 18 min median (the one failure was a compile error) |
@@ -883,7 +883,7 @@ queue. The queue's full GUI leg and the nightly stay as they are.
 
 ## Pull request Mac job (#3032)
 
-A pull request head gets one hosted Mac job, `mac-compile-pr.yml` (run title `mac pr #N @ <sha>`), with one checkout
+A pull request head gets one hosted Mac job per comparison base, `mac-compile-pr.yml` (run title `mac pr #N @ <sha>`), with one checkout
 and one build. Branches of this repository only; a fork never reaches it. It runs on the `pull_request` event, so it
 runs the pull request's own definition, with no secret and no self-hosted runner. The scripts, the capture registry,
 the harness files and the verifier it runs are `main`'s.
@@ -897,15 +897,21 @@ the harness files and the verifier it runs are `main`'s.
    the list misses. Shared schemas, generators, build settings, other test fixtures and any unknown path count, and so
    does a list of 3000 or more files, which GitHub cuts off. A change of the approved target alone
    needs none either (#3052, `scripts/approved-target.mjs`); beside any other file a target counts like every file. On
-   a pull request event it also skips a head that an earlier run for this pull request already did, and it builds the
-   package plan (`scripts/mac-compile/pr.mjs`): the touched packages and their dependents, the test-only-SPI
+   a pull request event it also skips a head that an earlier run for this pull request already built against the same
+   comparison base, and it builds the package plan (`scripts/mac-compile/pr.mjs`): the touched packages and their dependents, the test-only-SPI
    configurations, and always `desktop/native` and `ModelPlanAppIntegration`, which share one scratch. A run that did
    nothing is passed over, and nothing older than a build that did not succeed is reused. When the newest build of the
-   head failed, was stopped or still runs, such a later event builds nothing and its run is red: one head, one Mac job.
+   head failed, was stopped or still runs, such a later event builds nothing and its run is red.
    Captures that were tried are not made again by an event. To turn such a red run green, re-run that run once the run
    it names has succeeded, or push: a re-run of a run that never built takes over a green build of the head (and builds
-   when there is none). A re-run of a run that built, and a hand start, build again. A pull request whose base is not
-   `main` is refused; base is not main: retarget it to main, then re-run this run (a base change starts nothing).
+   when there is none). A re-run of a run that built, and a hand start, build again.
+
+   For a pull request into `main`, the plan compares the head with its merge base with `origin/main`. For the upper
+   layer of a two-layer native stack on `main`, `readStackMembership` must identify the live direct parent and Git
+   must prove that the head contains the parent's current commit. Only the changed paths use that parent. The plan
+   reads Rocket exclusions from `origin/main` so an exclusion takes effect after merge (D709). An unreadable or
+   unproven stack stops the plan. For any other base the remedy is still “base is not main: retarget it to main, then re-run this run”.
+   A base change starts nothing, so re-run `mac pr` after a retarget or a parent rewind.
 2. **`mac / build`** (`macos-15` with the image's default Xcode, Swift 6.1, named in the run summary; only the main train, after
    the merge, judges the newest Xcode) checks again that the head is
    current and the pull request is open, and not back in draft unless the label `pictures` or a hand start asks for it.
@@ -963,7 +969,9 @@ pull request changes. A red one fails the job, and so blocks the merge. A hosted
 
 **What the gate asks for.** For a head that needs the Mac, `modelplan-gates` requires the status `mac-compile` and,
 because that status comes right after the build, the success of the newest `mac / build` job of this pull request and
-head that did something. A later run that built nothing does not replace a failed one. A `mac-compile` success that the
+head that did something. The build attempt records `main:<sha>` or `parent:<sha>` with the full comparison SHA in its
+`Mac comparison base` step. Both the planner and the gate require that step to have succeeded for the current
+comparison. A missing or different record requires a new build. A later run that built nothing does not replace a failed one. A `mac-compile` success that the
 owner compile Mac posted (`mac-compile.yml`) counts where no `mac / build` job exists for the head; it never clears a
 failed one.
 
@@ -974,8 +982,8 @@ translation, or a `(ghsol)` or `(ghclaude)` merge. The gate's status says so whi
 
 **Heads that are open when this arrives.** A `pull_request` run takes its workflow files from the merge of the head into
 `main`, so a branch without the new workflow gets it on its next push, `ready_for_review` or reopen. A label does not
-start it on a pull request that is ready. A head that already has a `mac-compile` success keeps it. A head without one
-and without a new event waits: update its branch, or put it back to draft and ready again. The hand start below needs
+start it on a pull request that is ready. A head without a current build and without a new event waits. Update its
+branch, or put it back to draft and ready again. The hand start below needs
 the workflow file on the branch itself; the owner compile Mac can also prove such a head.
 
 **Drafts.** A draft starts the job by itself only with the label `pictures` and a change under `desktop/native` or a
