@@ -81,6 +81,7 @@ func (b *SharedBackend) now() time.Time {
 }
 
 type SharedBackend struct {
+	scheduler     atomic.Pointer[RefreshScheduler]
 	quotaHolds    rows.QuotaWindowHolds
 	widgetRefills widgetRefills
 	activityMu    sync.Mutex
@@ -321,6 +322,9 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 	}
 	var report quota.Report
 	if !changed && admission.Mode() != consent.Off {
+		if scheduler := b.scheduler.Load(); scheduler != nil {
+			p.ProjectionHidden = scheduler.hiddenMember
+		}
 		quota.AppendManagedRows(&in, p)
 		report = quota.ReadPermitted(p, in.Now)
 		in.Established = report.Established

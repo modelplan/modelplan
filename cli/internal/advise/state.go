@@ -39,12 +39,13 @@ type BriefMark struct {
 
 // Armed is an advised window waiting for its reset.
 type Armed struct {
-	Key     string    `json:"key"` // the advice event key
-	Type    string    `json:"type"`
-	Source  string    `json:"source"`
-	Plan    string    `json:"plan,omitempty"`
-	Window  string    `json:"window"`
-	ResetAt time.Time `json:"resetAt"`
+	Key             string    `json:"key"` // the advice event key
+	Type            string    `json:"type"`
+	Source          string    `json:"source"`
+	Plan            string    `json:"plan,omitempty"`
+	Window          string    `json:"window"`
+	SubscriptionRef string    `json:"subscriptionRef,omitempty"`
+	ResetAt         time.Time `json:"resetAt"`
 	// Legacy fields retained for advice files shared with older versions.
 	WindowResetAt *time.Time `json:"windowResetAt,omitempty"`
 	Remaining     *float64   `json:"remaining,omitempty"`
@@ -330,11 +331,15 @@ func (s *State) arm(es []Event) {
 		if e.At == nil || (e.Type != ResetSoonSurplus && e.Type != WindowTight && e.Type != WindowExhausted && e.Type != AnnouncedSurplus) {
 			continue
 		}
+		// Without a verified subscription, a later restart cannot prove whose hint it was.
+		if e.Type == AnnouncedSurplus && e.subscriptionRef == "" {
+			continue
+		}
 		found := false
 		var from *Config
 		for _, a := range s.Armed {
 			found = found || a.Key == e.Key
-			if from == nil && a.From != nil && a.Source == e.Source && a.Plan == e.Plan && a.Window == e.Window && a.ResetAt.Equal(*e.At) {
+			if from == nil && a.SubscriptionRef == e.subscriptionRef && a.From != nil && a.Source == e.Source && a.Plan == e.Plan && a.Window == e.Window && a.ResetAt.Equal(*e.At) {
 				from = a.From
 			}
 		}
@@ -349,7 +354,7 @@ func (s *State) arm(es []Event) {
 			v := *e.RemainingPercent
 			left = &v
 		}
-		s.Armed = append(s.Armed, Armed{Key: e.Key, Type: e.Type, Source: e.Source, Plan: e.Plan, Window: e.Window, ResetAt: *e.At, WindowResetAt: e.windowReset, Remaining: left, From: from})
+		s.Armed = append(s.Armed, Armed{Key: e.Key, Type: e.Type, Source: e.Source, Plan: e.Plan, Window: e.Window, SubscriptionRef: e.subscriptionRef, ResetAt: *e.At, WindowResetAt: e.windowReset, Remaining: left, From: from})
 		s.changed = true
 	}
 }
@@ -390,6 +395,9 @@ func (s *State) switchBack(r quota.Report, d *digest.Digest, now time.Time, answ
 			continue
 		}
 		k := strings.Join([]string{a.Source, a.Plan, a.Window}, "|")
+		if a.Type == AnnouncedSurplus {
+			k += "|" + a.SubscriptionRef
+		}
 		prev, seen := latest[k]
 		switch {
 		case !seen:
@@ -477,12 +485,19 @@ func (e Event) InStatusLine(now time.Time) bool {
 func accountFor(r quota.Report, a *Armed) *quota.Account {
 	var acct *quota.Account
 	for i := range r.Accounts {
-		if r.Accounts[i].Source == a.Source && r.Accounts[i].Plan == a.Plan {
-			if acct != nil && a.Type == AnnouncedSurplus {
-				return nil // an old plan-wide key cannot distinguish two subscriptions
-			}
-			acct = &r.Accounts[i]
+		candidate := &r.Accounts[i]
+		if candidate.Source != a.Source || candidate.Plan != a.Plan {
+			continue
 		}
+		if a.Type == AnnouncedSurplus {
+			if a.SubscriptionRef == "" || verifiedSubscriptionRef(candidate) != a.SubscriptionRef {
+				continue
+			}
+			if acct != nil {
+				return nil
+			}
+		}
+		acct = candidate
 	}
 	return acct
 }

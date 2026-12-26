@@ -14,10 +14,10 @@ const provider = id => {
   return { data: scenario.mut ? scenario.mut(made.data) : made.data, load: made.load };
 };
 
-async function open(page, { data, load = {} }, { locale = 'en', form = 'deck' } = {}) {
-  await page.setViewportSize(form === 'glance' ? { width: 368, height: 424 } : { width: 580, height: 528 });
+async function open(page, { data, load = {} }, { locale = 'en' } = {}) {
+  await page.setViewportSize({ width: 580, height: 528 });
   await page.clock.setFixedTime(new Date('2026-11-04T12:00:00Z'));
-  await page.goto('/?skin=te' + (form === 'glance' ? '&form=glance' : '') + '&pageId=' + pageId);
+  await page.goto('/?skin=te&pageId=' + pageId);
   const send = commands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
   expect(await receive('load', { appearance: { ...appearance, locale, reduceMotion: true }, shell, ...load })).toBe(true);

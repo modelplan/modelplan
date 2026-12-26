@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// #2030: no subscription, on a Mac where the host's detection found no supported tool. The Glance and the Deck share one
-// empty state (P2-44), drawn in the upper glass.
+// #2030: no subscription, on a Mac where the host's detection found no supported tool. The Deck draws its empty state
+// (P2-44) in the upper glass.
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { acceptanceFixture, NOW } from '../acceptance-fixture.mjs';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
@@ -38,7 +38,7 @@ const nothingFound = { tools: absent, idle: true };
 
 const block = page => page.locator('.te-top [data-role=te-no-tool]');
 
-async function open(page, { locale = 'en', finish = 'day', form = 'deck' } = {}) {
+async function open(page, { locale = 'en', finish = 'day' } = {}) {
   const { data, load } = acceptanceFixture('empty');
   await page.setViewportSize({ width: 580, height: 528 });
   await page.clock.setFixedTime(new Date(NOW));
@@ -46,7 +46,7 @@ async function open(page, { locale = 'en', finish = 'day', form = 'deck' } = {})
     window.sent = [];
     window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
   });
-  await page.goto('/?skin=te&pageId=' + pageId + '&form=' + form);
+  await page.goto('/?skin=te&pageId=' + pageId);
   const send = commands();
   const receive = async (type, payload) => {
     const error = await page.evaluate(raw => window.modelPlanCockpit.receive(raw)
@@ -150,8 +150,8 @@ test('#2030 readers off and a busy engine stand before the block', async ({ page
   await expect(block(page)).toBeVisible();
 });
 
-test('#2030 only the quota page draws the block, in Glance and Deck, and a subscription takes it away', async ({ page }) => {
-  let { receive } = await open(page);
+test('#2030 only the quota page draws the block, and a subscription takes it away', async ({ page }) => {
+  const { receive } = await open(page);
   const height = part => page.locator(part).evaluate(node => node.getBoundingClientRect().height);
   const usual = [await height('.te-top'), await height('.te-lower')];
   await receive('detected', nothingFound);
@@ -166,17 +166,13 @@ test('#2030 only the quota page draws the block, in Glance and Deck, and a subsc
   await expect(block(page)).toHaveCount(0);
   // With a subscription the glass has the time strip's own split again.
   expect([await height('.te-top'), await height('.te-lower')]).toEqual([236, 116]);
-
-  ({ receive } = await open(page, { form: 'glance' }));
-  await receive('detected', nothingFound);
-  await expect(block(page)).toBeVisible();
 });
 
 const reading = { en: ['No quota to show', 'Subscriptions ⏎'], 'zh-CN': ['没有额度可以显示', '订阅管理 ⏎'] };
 
-for (const locale of ['en', 'zh-CN']) for (const form of ['deck', 'glance']) {
-  test(`P2-44 a list without idle means a tool reads, so it does not say there is no subscription (${form}, ${locale})`, async ({ page }) => {
-    const { receive } = await open(page, { locale, form });
+for (const locale of ['en', 'zh-CN']) {
+  test(`P2-44 a list without idle means a tool reads, so it does not say there is no subscription (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, { locale });
     const empty = page.locator('.te-top .te-empty-state');
     // With no list delivered nothing is known, and the block stays as it was.
     await expect(empty.locator('h2')).toHaveText(locale === 'en' ? 'No subscriptions yet' : '还没有订阅');
@@ -190,25 +186,23 @@ for (const locale of ['en', 'zh-CN']) for (const form of ['deck', 'glance']) {
     // The same heading when another tool is found and waits (the Mac app sends `seen`, so the block is drawn).
     await receive('seen', { ids: [] });
     await receive('detected', { tools: [{ id: 'codex', name: 'Codex', detected: true }, ...absent.slice(1)] });
-    // Both forms list it as waiting (main's #2086; consent-first-run), so neither says anything about subscriptions.
+    // The Deck lists it as waiting (main's #2086; consent-first-run), so it says nothing about subscriptions.
     await expect(page.locator('.te-top .te-first-row')).toContainText('Codex');
     await expect(empty).toHaveCount(0);
   });
 }
 
 // The two lines name every tool the catalogue has a route for, so none reads as unsupported (design review of 5c462e8b).
-for (const form of ['deck', 'glance']) {
-  test(`P2-44 the no-tool block names every tool with a local or key route, and fits the glass (${form})`, async ({ page }) => {
-    const { receive } = await open(page, { form });
-    await receive('detected', nothingFound);
-    const routes = page.locator('.te-top [data-role=te-no-tool] p');
-    await expect(routes.nth(1)).toHaveText(`On this Mac ${local('en', ', ')}`);
-    await expect(routes.nth(2)).toHaveText(`API key ${keys('en', ', ')}`);
-    for (const name of ['Cursor', 'Grok Build', 'Kimi Code', 'GitHub Copilot']) await expect(routes.nth(1)).toContainText(name);
-    const top = page.locator('.te-top');
-    expect(await top.evaluate(node => [node.scrollHeight - node.clientHeight, node.scrollWidth - node.clientWidth])).toEqual([0, 0]);
-  });
-}
+test('P2-44 the no-tool block names every tool with a local or key route, and fits the glass', async ({ page }) => {
+  const { receive } = await open(page);
+  await receive('detected', nothingFound);
+  const routes = page.locator('.te-top [data-role=te-no-tool] p');
+  await expect(routes.nth(1)).toHaveText(`On this Mac ${local('en', ', ')}`);
+  await expect(routes.nth(2)).toHaveText(`API key ${keys('en', ', ')}`);
+  for (const name of ['Cursor', 'Grok Build', 'Kimi Code', 'GitHub Copilot']) await expect(routes.nth(1)).toContainText(name);
+  const top = page.locator('.te-top');
+  expect(await top.evaluate(node => [node.scrollHeight - node.clientHeight, node.scrollWidth - node.clientWidth])).toEqual([0, 0]);
+});
 
 test('P2-44 a consent review from the Glance opens the consent on the Deck, not Settings', async ({ page }) => {
   const { receive } = await open(page);
@@ -218,23 +212,3 @@ test('P2-44 a consent review from the Glance opens the consent on the Deck, not 
   await expect(page.locator('[data-role=consent-title]')).toContainText('Codex');
   expect(await actions(page)).not.toContain('openSettingsRow');
 });
-
-for (const [locale, one, many] of [['en', '1 sign-in found; we ask first', '2 sign-ins found; we ask first'],
-  ['zh-CN', '找到 1 个订阅的登录，读之前先问你', '找到 2 个订阅的登录，读之前先逐个问你']]) {
-  test(`P2-44 the Glance list of waiting sign-ins says how many, on one line (${locale})`, async ({ page }) => {
-    const { receive } = await open(page, { locale, form: 'glance' });
-    await receive('seen', { ids: [] });
-    const found = [['codex', 'Codex'], ['claude', 'Claude Code']].map(([id, name]) => ({ id, name, detected: true, quotaSources: ['runtime'] }));
-    for (const [count, sentence] of [[1, one], [2, many]]) {
-      await receive('detected', { tools: found.slice(0, count) });
-      await expect(page.locator('.te-top .te-first-row')).toHaveCount(count);
-      const line = page.locator('.te-lower h2');
-      await expect(line).toHaveText(sentence);
-      expect(await line.evaluate(node => {
-        const range = document.createRange(); range.selectNodeContents(node);
-        return new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size;
-      })).toBe(1);
-      await expect(page.locator('.te-empty-state')).toHaveCount(0);
-    }
-  });
-}
