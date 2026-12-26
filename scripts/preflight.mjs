@@ -327,8 +327,8 @@ export function runGrouped(cmd, args, { cwd, env, timeoutMs = STEP_TIMEOUT_MS } 
     let error = null;
     let timedOut = false;
     groups.add(child.pid);
-    // A batch has no wall-clock budget. Each Node test has its own timeout, and
-    // the group watchdog still kills a blocked runner that stops reporting results.
+    // A batch has no wall-clock budget. The group watchdog still kills a blocked
+    // runner that stops reporting results.
     const timer = setTimeout(() => { timedOut = true; killGroup(child.pid); }, timeoutMs);
     const progress = args[0] === "--test" ? watchTestProgress(timer) : null;
     child.stdout.on("data", (d) => {
@@ -545,7 +545,7 @@ export async function runChecks({ root, snap, head, base, bodyFile = null, tePro
       for (const dir of ["study", "shared"]) symlinkSync(resolve(snap, c.cwd, dir), resolve(compiled, dir), "dir");
     }
     const args = c.args[0] === "--test"
-      ? ["--test", "--test-reporter=tap", `--test-timeout=${STEP_TIMEOUT_MS}`, `--test-concurrency=${NODE_TEST_CONCURRENCY}`, ...c.args.slice(1)] : c.args;
+      ? ["--test", "--test-reporter=tap", `--test-concurrency=${NODE_TEST_CONCURRENCY}`, ...c.args.slice(1)] : c.args;
     const label = `${c.name}: ${[c.cmd, ...args].join(" ")}`;
     // A timed-out Playwright server can still be shutting down when the next spec starts.
     const port = c.name === "webkit spec" ? { COCKPIT_TEST_PORT: String(await freePort()) } : {};
@@ -598,7 +598,10 @@ export async function runChecks({ root, snap, head, base, bodyFile = null, tePro
       console.log(`FAIL  ${label} (${took})`);
       const lines = `${output}${r.error ? `${r.error.message}\n` : ""}`.split("\n");
       // In a long batch the failure may be far above the summary.
-      const failures = lines.filter((line) => /^not ok |^\s*\d+\) |^--- FAIL/.test(line));
+      const failures = lines.flatMap((line, index) => {
+        if (line.startsWith("not ok ")) return lines.slice(index, index + 12);
+        return /^\s*\d+\) |^--- FAIL/.test(line) ? [line] : [];
+      });
       console.log([...failures, ...lines.slice(-40)].join("\n"));
     }
   }
