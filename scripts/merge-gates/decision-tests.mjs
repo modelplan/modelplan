@@ -21,6 +21,7 @@
 //   renamed without edits); a title that builds the ID at run time; tests in files this module does not treat as test files;
 //   a test whose title was split over several lines. Rule 2 with no patch cannot be proven and fails closed.
 // A decision number is matched whole: D49 never matches D493.
+// In modelplan-gates "too large" does not hide a test: evaluate.mjs reads a patch that GitHub left out from the commits (#3389).
 
 import { ownIssues, visible } from "../approved-target.mjs";
 

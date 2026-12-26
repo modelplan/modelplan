@@ -460,27 +460,6 @@ async function readVisual(runs, scope, pr = null) {
   }
 }
 
-// D493 rollout: the decision-test rules judge only heads that contain the commit that added decision-tests.mjs to main
-// ("newer than the merge of the PR that introduced them"), so open PRs are not failed retroactively. Any git error or an
-// unknown introduction commit means "not applied" (logged); the rules never fail a PR on a doubt about the rollout.
-let decisionTestsSince;
-function decisionTestsApply(headSha) {
-  try {
-    if (decisionTestsSince === undefined) {
-      G.git(cwd, ["fetch", "-q", "--no-tags", "--filter=blob:none", "origin", `+refs/heads/main:${MAIN}`]);
-      decisionTestsSince = G.decisionTestsIntroduction(cwd, MAIN);
-    }
-    if (decisionTestsSince && !G.ensure(cwd, headSha)) throw new Error("PR head unavailable");
-    const apply = !!decisionTestsSince && G.isAncestor(cwd, decisionTestsSince, headSha);
-    log({ decisionTests: apply, since: decisionTestsSince });
-    return apply;
-  } catch (e) { if (e instanceof RateLimitError) throw e;
-    invalidateEvidence?.();
-    log({ decisionTests: `rollout unreadable: ${String(e?.message || e).split("\n")[0]}` });
-    return false;
-  }
-}
-
 // WP4b: the official Codex review of one head (codex.mjs readCodexForLoop). A failed read is never a pass and never
 // stops this evaluation from publishing a status (macrev2-1483-4); findings that cannot be read at all hold that status pending (#2519).
 // V3-4: who may clear a Codex P0/P1 thread follows the review loop's switch (vars.CODEX_LOOP_MODE), exactly as in the request workflow.
@@ -506,9 +485,13 @@ async function filesAtPrHead(pr) {
   const { files } = await gh.get(`/compare/${range}?per_page=1`);
   if (!Array.isArray(files)) throw new Error("PR comparison returned no file list");
   if (files.length < 300) {
-    // GitHub can omit a patch for a large file. Pin changes still need the complete workflow diff. An enforced design
+    // GitHub can omit a patch for a large file. Workflow pins and protected tests need the complete diff. An enforced design
     // verdict reads the pin file's own diff; in shadow GitHub's patch serves, so that no fetch can stop an evaluation.
-    const missing = files.filter((f) => (touchesWorkflows(prPaths([f])) && typeof f.patch !== "string") || conf.pinonly.some(({ re }) => re.test(f.filename)) && (designMode === "enforce" || typeof f.patch !== "string"));
+    const missing = files.filter((f) => {
+      const omitted = typeof f.patch !== "string";
+      return (omitted && (isTestFile(f.filename) || touchesWorkflows(prPaths([f]))))
+        || ((omitted || designMode === "enforce") && conf.pinonly.some(({ re }) => re.test(f.filename)));
+    });
     for (const f of missing) f.patch = patch(prPaths([f]));
     return files;
   }
@@ -592,7 +575,7 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
     log({ pr: number, head, mirror: sync.mirror });
     if (sync.mirror.state !== SUCCESS) invalidateEvidence?.();
   }
-  let result = evaluatePr({ designMode, filesComplete: Number.isSafeInteger(pr.changed_files) && files.length === pr.changed_files, codex, claudeWait: claudeSelected(env.AUTO_REVIEW_PROVIDER) ? claudeWait(comments, head) : null, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge: (oldSha, newSha) => explicitCarry(oldSha, newSha).ok, reviews, macBuild, proveMainMerges: trackProof(proveMainMerges), conf, members, tiers, sync, glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, decisionTests: decisionTestsApply(head), portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null, admission });
+  let result = evaluatePr({ designMode, filesComplete: Number.isSafeInteger(pr.changed_files) && files.length === pr.changed_files, codex, claudeWait: claudeSelected(env.AUTO_REVIEW_PROVIDER) ? claudeWait(comments, head) : null, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge: (oldSha, newSha) => explicitCarry(oldSha, newSha).ok, reviews, macBuild, proveMainMerges: trackProof(proveMainMerges), conf, members, tiers, sync, glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null, admission });
   if (carryUnreadable) {
     invalidateEvidence?.();
     if (result.state !== FAILURE) result = { ...result, state: PENDING, why: "carry proof temporarily unavailable", carryUnreadable };
