@@ -1409,15 +1409,15 @@ async function replayNativeSmokeRetry({ stacked = false } = {}) {
     await check(R.FAILURE, /attempt limit reached/);
     desktop.conclusion = "success";
     await check(R.SUCCESS, /gates pass/);
-  }, stacked ? { firstPaths: ["scripts/merge-gates/rules.mjs"], secondPaths: ["desktop/native/Sources/PulseAppServices/Presence.swift"] } : {});
+  }, stacked ? { firstPaths: ["scripts/ci-ok/final.mjs"], secondPaths: ["desktop/native/Sources/PulseAppServices/Presence.swift"] } : {});
 }
 
 test("#2451: a confirmed native smoke acquisition miss waits for one retry", () => replayNativeSmokeRetry());
 test("#2451: a desktop change queued behind a gate producer waits for its native smoke retry", () => replayNativeSmokeRetry({ stacked: true }));
 
-test("queue entry touching only scripts/merge-gates/rules.mjs passes when all producers run", async () => {
+test("queue entry touching only scripts/ci-ok/final.mjs passes when all producers run", async () => {
   for (const shared of [false, true]) {
-    await replayProducerScope(["scripts/merge-gates/rules.mjs"], R.SUCCESS, { allRun: true, shared });
+    await replayProducerScope(["scripts/ci-ok/final.mjs"], R.SUCCESS, { allRun: true, shared });
   }
 });
 
