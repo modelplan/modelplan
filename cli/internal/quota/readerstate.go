@@ -754,8 +754,8 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		e.Account.Subscription.Ref != "" && e.Account.Subscription.Ref == previous.Account.Subscription.Ref
 	if !out.Hidden && (sameClaudeSubscription || sameGrokSubscription) && e.Account != nil && previous.Account != nil && e.Status == "ok" && !out.Invalidate &&
 		!generationChanged && captureAllowed(p, provider, previous.Admission, false) {
-		old := displayReading{windows: previous.Account.Windows, lastGoodAt: previous.Account.ObservedAt}
-		attempt := displayAttempt{ok: true, windows: e.Account.Windows, observedAt: e.Account.ObservedAt}
+		old := displayReading{plan: previous.Metadata.Plan, windows: previous.Account.Windows, lastGoodAt: previous.Account.ObservedAt}
+		attempt := displayAttempt{plan: e.Metadata.Plan, ok: true, windows: e.Account.Windows, observedAt: e.Account.ObservedAt}
 		reading := decideDisplay(old, attempt, now, displayBoundary{})
 		e.Account.Windows = reading.windows
 		if !reading.lastGoodAt.IsZero() {

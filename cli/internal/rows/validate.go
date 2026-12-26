@@ -105,7 +105,8 @@ func Validate(in Input, out Projection) error {
 				return fail("unpermitted values")
 			}
 		}
-		if err := validateOutcome(row.ID, &row.Name, row.State, row.Reason, row.NextStep, in.Now); err != nil {
+		exit := kiroExitFor(row.ID, in.Sources, row.Reason.Code, row.Reason.LastCause)
+		if err := validateOutcome(row.ID, exit, &row.Name, row.State, row.Reason, row.NextStep, in.Now); err != nil {
 			return err
 		}
 		var expiry *time.Time
@@ -136,7 +137,7 @@ func Validate(in Input, out Projection) error {
 			if row.StateAfterExpiry == nil || row.StateAfterExpiry.State == StateFresh {
 				return fail("missing/conservative latch")
 			}
-			if err := validateOutcome(row.ID, nil, row.StateAfterExpiry.State, row.StateAfterExpiry.Reason, row.StateAfterExpiry.NextStep, in.Now); err != nil {
+			if err := validateOutcome(row.ID, nil, nil, row.StateAfterExpiry.State, row.StateAfterExpiry.Reason, row.StateAfterExpiry.NextStep, in.Now); err != nil {
 				return err
 			}
 		}
@@ -167,15 +168,14 @@ func Validate(in Input, out Projection) error {
 
 // name: the row's name, whose not-signed-in sentence names the tool (G3-38); nil for the expiry
 // latch, which keeps the generic action text.
-func validateOutcome(tool string, name *Name, state State, reason Reason, step *NextStep, now time.Time) error {
+func validateOutcome(tool string, exit *KiroExit, name *Name, state State, reason Reason, step *NextStep, now time.Time) error {
 	expected, ok := outcomes[reason.Code]
-	message := reasonForTool(tool, expected)
 	if reason.Code == CodeNeverRead && reason.LastCause != "" {
 		if _, known := outcomes[reason.LastCause]; !known || reason.LastCause == CodeNeverRead || reason.LastCause == CodeOK {
 			return fmt.Errorf("invalid rows field: last cause")
 		}
-		message = neverReadReason(tool, reason.LastCause)
 	}
+	message := attemptReason(tool, expected, reason.LastCause, exit)
 	if !ok || expected.State != state || message != reason {
 		return fmt.Errorf("invalid rows field: state/reason message table")
 	}
@@ -200,6 +200,9 @@ func validateOutcome(tool string, name *Name, state State, reason Reason, step *
 	}
 	if own, ok := toolStepText(tool, reason.Code); ok {
 		text = own
+	}
+	if exit != nil {
+		text = exit.nextStep()
 	}
 	if step.Text != text {
 		return fmt.Errorf("invalid rows field: action message table")
