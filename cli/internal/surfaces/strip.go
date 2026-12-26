@@ -111,8 +111,12 @@ func (b *builder) peakLegend(m member, lanes []wire.SurfaceStripLane) *rows.Text
 		return nil
 	}
 	peaks, hours, tentative := b.peaksOf(m), []rows.Text{}, 0
+	days := map[string][]rows.Text{}
 	for _, p := range peaks {
-		if said := b.peakHours(p); !slices.Contains(hours, said) {
+		date := p.StartsAt.In(b.in.Zone).Format(time.DateOnly)
+		said := b.peakHours(p)
+		days[date] = append(days[date], said)
+		if !slices.Contains(hours, said) {
 			hours = append(hours, said)
 		}
 		if p.Status != "confirmed" {
@@ -120,9 +124,10 @@ func (b *builder) peakLegend(m member, lanes []wire.SurfaceStripLane) *rows.Text
 		}
 	}
 	said := joinTexts(hours, "、", ", ")
-	if len(hours) > 2 {
+	weekdays, differ := b.weekdayHours(days)
+	if len(hours) > 2 || differ {
 		said = text("各段时间不同", "hours differ")
-	} else if b.everyWeekday(m) {
+	} else if weekdays {
 		said = plus(text("工作日 ", "weekdays "), said)
 	}
 	tail := rows.Text{}
@@ -149,32 +154,32 @@ func (b *builder) peakHours(p wire.CockpitPeak) rows.Text {
 	return same(from.Format(layout) + "–" + until.Format(layout))
 }
 
-// everyWeekday: in the days ahead each Monday to Friday has the same peaks and the weekend has none. Today counts only
-// while a peak of it is known.
-func (b *builder) everyWeekday(m member) bool {
-	days := map[string]int{}
-	for _, p := range b.in.Peaks {
-		if local := p.StartsAt.In(b.in.Zone); p.RowID == m.row.ID {
-			if local.Weekday() == time.Saturday || local.Weekday() == time.Sunday {
-				return false
-			}
-			days[local.Format(time.DateOnly)]++
-		}
-	}
+// weekdayHours reports whether the peaks form a weekday schedule and whether its clock times differ.
+func (b *builder) weekdayHours(days map[string][]rows.Text) (weekdays, differ bool) {
 	y, month, d := b.in.Now.In(b.in.Zone).Date()
-	count := 0
-	for i := 1; i < 7; i++ {
+	var first []rows.Text
+	for i := 0; i < 7; i++ {
 		day := time.Date(y, month, d+i, 12, 0, 0, 0, b.in.Zone)
+		hours := days[day.Format(time.DateOnly)]
 		if day.Weekday() == time.Saturday || day.Weekday() == time.Sunday {
+			if len(hours) > 0 {
+				return false, false
+			}
 			continue
 		}
-		n := days[day.Format(time.DateOnly)]
-		if n == 0 || count != 0 && n != count {
-			return false
+		if i == 0 && len(hours) == 0 {
+			continue
 		}
-		count = n
+		if len(hours) == 0 {
+			return false, false
+		}
+		if first == nil {
+			first = hours
+		} else if !slices.Equal(first, hours) {
+			differ = true
+		}
 	}
-	return true
+	return true, differ
 }
 
 // hasQuota: a subscription with a quota window. A prepaid balance, ZCode's count of MCP calls alone and a tool that was

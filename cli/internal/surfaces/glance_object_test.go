@@ -219,6 +219,25 @@ func TestGlanceTableLanesRest(t *testing.T) {
 	}
 }
 
+func TestGlanceLanesRestCountsBalancesWithoutLanes(t *testing.T) {
+	old := []sub{}
+	for _, tool := range sixTools[:4] {
+		s := lasting(tool)
+		s.age = 45 * time.Minute
+		old = append(old, s)
+	}
+	for name, subs := range map[string][]sub{
+		"four old readings and a balance": append(old, wallet),
+		"balances only":                   {wallet, wallet, wallet, wallet, wallet},
+	} {
+		g := at(project(subs...), now).Glance
+		want := text("其余 5 个没有已知的提前用完", "No early run-out known for the other 5")
+		if g.Title.EN != "Quota · All 5" || len(laneNames(t, g)) != 0 || restLine(g) != want {
+			t.Errorf("%s: title %q, lanes %v, rest %+v, want %+v", name, g.Title.EN, laneNames(t, g), g.LanesRest, want)
+		}
+	}
+}
+
 func tableRow(s wire.Surface, tool string) int {
 	return slices.IndexFunc(s.Rows, func(row wire.SurfaceRow) bool { return row.RowID == tool })
 }

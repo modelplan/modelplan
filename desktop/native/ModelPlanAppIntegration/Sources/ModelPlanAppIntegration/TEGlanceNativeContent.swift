@@ -266,11 +266,12 @@ import ModelPlanWire
         guard let face else { return [] }
         if spoken.isEmpty {
             spoken = face.elements.map { element in
-                TEGlanceSpokenElement(in: self, frame: element.frame, label: element.spoken, help: element.tooltip, press: element.action.map { action in
+                let help = element.target == .conclusion && element.action == nil ? nil : element.tooltip
+                return TEGlanceSpokenElement(in: self, frame: element.frame, label: element.spoken, help: help, press: element.action.map { action in
                     { [weak self] in self?.content?.perform(action) }
                 })
             }
-            if !face.summary.isEmpty {
+            if !face.summary.isEmpty, face.alerts != nil || face.surface.subject != nil {
                 spoken.insert(TEGlanceSpokenElement(in: self, frame: TEGlanceFace.summaryFrame, label: face.summary, help: nil, press: nil),
                               at: face.elements.filter { !$0.target.isKey && !$0.target.isAlert && $0.target != .conclusion }.count)
             }

@@ -57,6 +57,11 @@ func TestPeaksStandOnTheUsablePartOfTheirLane(t *testing.T) {
 
 func TestThePeakLegendIsOneTrueLine(t *testing.T) {
 	weekdays := weekdayPeaks("codex", "confirmed")
+	alternating := slices.Clone(weekdays)
+	for i := 1; i < len(alternating); i += 2 {
+		alternating[i].StartsAt = alternating[i].StartsAt.Add(2 * hour)
+		alternating[i].EndsAt = ptr(alternating[i].EndsAt.Add(2 * hour))
+	}
 	some := slices.Clone(weekdays)
 	some[2].Status = "tentative"
 	halfPast := slices.Clone(weekdays)
@@ -76,6 +81,7 @@ func TestThePeakLegendIsOneTrueLine(t *testing.T) {
 		peaks []wire.CockpitPeak
 		want  rows.Text
 	}{
+		"alternating":    {alternating, text("斜线 = 高峰 各段时间不同", "Hatching = peak, hours differ")},
 		"weekdays":       {weekdays, text("斜线 = 高峰 工作日 10–18", "Hatching = peak, weekdays 10–18")},
 		"also Saturday":  {daily, text("斜线 = 高峰 10–18", "Hatching = peak, 10–18")},
 		"half hours":     {halfPast, text("斜线 = 高峰 工作日 10:30–18:00", "Hatching = peak, weekdays 10:30–18:00")},
