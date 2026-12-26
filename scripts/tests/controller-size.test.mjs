@@ -7,29 +7,28 @@ import test from "node:test";
 const root = new URL("../..", import.meta.url);
 const directory = "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration";
 
-// #3300: keep each ceiling equal to the file's line count. A reduction must stick.
-const ceilings = {
-  "StaticDockPreviewHost.swift": 3882,
-  "EngineDockMenuApplication.swift": 2803,
-};
+const controllers = [
+  "StaticDockPreviewHost.swift",
+  "EngineDockMenuApplication.swift",
+];
+
+function git(...args) {
+  return execFileSync("git", args, { cwd: root, encoding: "utf8" });
+}
+
+// The workflow supplies the PR or merge group base. Local runs compare with the branch point.
+const base = process.env.CONTROLLER_SIZE_BASE || git("merge-base", "origin/main", "HEAD").trim();
 
 function lineCount(text) {
   return text.split("\n").length - Number(text.endsWith("\n"));
 }
 
-for (const [file, ceiling] of Object.entries(ceilings)) {
-  test(`${file} stays within its line ceiling`, () => {
+for (const file of controllers) {
+  test(`${file} does not grow against the base`, () => {
     const path = `${directory}/${file}`;
+    const previous = lineCount(git("show", `${base}:${path}`));
     const actual = lineCount(readFileSync(new URL(path, root), "utf8"));
-    // A PR cannot make growth pass by raising the ceiling in this test.
-    const base = process.env.CONTROLLER_SIZE_BASE;
-    const previous = base
-      ? lineCount(execFileSync("git", ["show", `${base}:${path}`], { cwd: root, encoding: "utf8" }))
-      : ceiling;
-    const limit = Math.min(ceiling, previous);
-    assert.ok(actual <= limit,
-      `${file} has ${actual} lines, above its ceiling of ${limit}. Put new code in its own Swift file beside ${file}.`);
-    assert.equal(actual, ceiling,
-      `${file} has ${actual} lines. Lower its ceiling from ${ceiling} to ${actual} in controller-size.test.mjs in the same commit.`);
+    assert.ok(actual <= previous,
+      `${file} grew from ${previous} to ${actual} lines. Put new code in its own Swift file beside ${file}.`);
   });
 }
