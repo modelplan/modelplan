@@ -885,9 +885,9 @@ queue. The queue's full GUI leg and the nightly stay as they are.
 
 A pull request head gets one hosted Mac job per comparison base, `mac-compile-pr.yml` (run title `mac pr #N @ <sha>`), with one checkout
 and one build. Branches of this repository only; a fork never reaches it. It runs on the `pull_request` event, so it
-runs the pull request's own definition, with no secret and no self-hosted runner. The scripts and verifier come from
-`main`. A pull request that changes the scenes uses its own capture registry and harness. Other pull requests use
-`main`'s registry and harness.
+runs the pull request's own definition, with no secret and no self-hosted runner. The scripts come from
+`main`. A pull request that changes the capture scenes uses its own registry, harness and verifier; every other one
+uses `main`'s (docs/design-captures.md).
 
 1. **`plan`** (Linux) decides whether a Mac is needed, with the same function as the merge gate (`needsMac` in
    `scripts/merge-gates/rules.mjs`). It is not needed only when every changed file is provably unaffected
