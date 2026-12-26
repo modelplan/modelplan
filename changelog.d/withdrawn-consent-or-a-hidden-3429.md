@@ -1,0 +1,1 @@
+Withdrawing access during a quota read now stops follow-up requests and the running helper. Hiding your first Claude subscription while its profile is loading now stops the usage request for that account.

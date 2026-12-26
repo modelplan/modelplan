@@ -49,7 +49,7 @@ func TestQuotaHeadline(t *testing.T) {
 		en, zh  string
 	}{
 		{name: "safe pace", windows: two(pace("on_track", nil)),
-			window: "pro", en: "Pro lasts to its reset", zh: "Pro够用到恢复"},
+			window: "pro", en: "Pro lasts to its reset", zh: "Pro够用到下次重置"},
 		{name: "early run-out", windows: two(pace("over", q2In(70*time.Hour))),
 			window: "pro", en: "! Pro out ~2 h early", zh: "! Pro预计早用完约 2 小时"},
 		{name: "no pace", windows: two(),
@@ -59,7 +59,7 @@ func TestQuotaHeadline(t *testing.T) {
 		{name: "an overage with nothing left is used up", windows: overage(0),
 			window: "premium", en: "Premium used up", zh: "Premium已用完"},
 		{name: "an overage with quota left lasts", windows: overage(40),
-			window: "premium", en: "Premium lasts to its reset", zh: "Premium够用到恢复"},
+			window: "premium", en: "Premium lasts to its reset", zh: "Premium够用到下次重置"},
 		{name: "kept reading", windows: two(pace("on_track", nil)), change: kept,
 			window: "pro", en: "Pro was 20%", zh: "Pro上次剩 20%"},
 		{name: "a tie goes to the first row", windows: []Window{modelWindow("flash", "Flash", 20), modelWindow("pro", "Pro", 20)},

@@ -1,0 +1,107 @@
+{
+  "about": "The synthetic profile's invented readings plus one reader that needs Keychain access (#2587): a Claude Code settings file and no credential file. The walk presses Later on its first-run row. No account, credential or owner data.",
+  "files": {
+    "home/.config/modelplan/local.json": {
+      "schemaVersion": 1,
+      "plans": [
+        {
+          "planId": "synthetic-ok"
+        },
+        {
+          "planId": "synthetic-mid"
+        },
+        {
+          "planId": "synthetic-critical"
+        },
+        {
+          "planId": "synthetic-empty"
+        }
+      ],
+      "windows": [
+        {
+          "planId": "synthetic-ok",
+          "kind": "five_hour",
+          "remainingPercent": 80,
+          "resetMode": "rolling",
+          "observedAt": "{{time:-15s}}",
+          "resetAt": "{{time:+7200s}}"
+        },
+        {
+          "planId": "synthetic-mid",
+          "kind": "five_hour",
+          "remainingPercent": 50,
+          "resetMode": "rolling",
+          "observedAt": "{{time:-15s}}",
+          "resetAt": "{{time:+5700s}}"
+        },
+        {
+          "planId": "synthetic-critical",
+          "kind": "five_hour",
+          "remainingPercent": 12,
+          "resetMode": "rolling",
+          "observedAt": "{{time:-15s}}",
+          "resetAt": "{{time:+2400s}}"
+        },
+        {
+          "planId": "synthetic-empty",
+          "kind": "five_hour",
+          "remainingPercent": 0,
+          "resetMode": "rolling",
+          "observedAt": "{{time:-15s}}",
+          "resetAt": "{{time:+1500s}}"
+        }
+      ]
+    },
+    "home/Library/Caches/modelplan/observed/codex-account.json": {
+      "schemaVersion": 1,
+      "status": "ok",
+      "observedAt": "{{time:-20s}}",
+      "plan": "plus",
+      "subscriptionRef": "aaaaaaaaaaaaaaaa",
+      "windows": [
+        {
+          "kind": "five_hour",
+          "windowMinutes": 300,
+          "usedPercent": 37,
+          "observedAt": "{{time:-20s}}",
+          "resetsAt": "{{time:+7200s}}",
+          "resetMode": "rolling",
+          "limit": "main"
+        },
+        {
+          "kind": "weekly",
+          "windowMinutes": 10080,
+          "usedPercent": 59,
+          "observedAt": "{{time:-20s}}",
+          "resetsAt": "{{time:+240000s}}",
+          "resetMode": "rolling",
+          "limit": "main"
+        }
+      ]
+    },
+    "home/.claude/settings.json": {}
+  },
+  "expect": [],
+  "walkthrough": {
+    "walk": {
+      "profile": "keychain",
+      "skipFreshProfile": true,
+      "only": [
+        "first-run-window",
+        "keychain-later",
+        "first-run-done",
+        "widget-found",
+        "tour-invite-skipped",
+        "widget-rest",
+        "tile-card-map"
+      ],
+      "readable": [
+        "80%",
+        "50%",
+        "12%",
+        "0%",
+        "41%"
+      ]
+    }
+  }
+}

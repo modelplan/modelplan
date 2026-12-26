@@ -21,7 +21,7 @@ public struct HelpMapCatalog: Sendable {
     public let language: InstrumentLanguage
     public init(_ language: InstrumentLanguage) { self.language = language }
     private func copy(_ chinese: String, _ english: String) -> String { language == .chinese ? chinese : english }
-    public var menuTitle: String { copy("说明…", "Help…") }
+    public var menuTitle: String { copy("帮助…", "Help…") }
     public var title: String { copy("完整面板说明", "Deck help") }
     public var metaphor: String {
         copy("发动机 = 订阅 · 档位推杆 = 模型 · 喷口光 = 正在用", "Engine = subscription · Effort slider = model · Glow = working now")

@@ -76,13 +76,13 @@ const sentences = list => list.locator('li > span').evaluateAll(spans =>
 const expected = {
   en: {
     // 17:42 is rounded down as a forecast; the announced 20:42 is quoted as announced.
-    lines: ['Codex weekly runs out ~Fri 17:30', 'Codex: 1 reserve · expires in 23h',
+    lines: ['At this pace, Codex weekly runs out ~Fri 17:30', 'Codex: 1 spare reset · expires in 23h',
       'Claude signed out, quota unreadable', 'Antigravity announced reset Fri 20:42'],
     low: 'Codex 5-hour quota down to 8% · back in 2h', hide: 'Press Alerts again to close', banked: 'banked reset',
   },
   'zh-CN': {
-    lines: ['Codex 周额约 五 17:30 用完', 'Codex 储备 1 次 · 23时后到期',
-      'Claude 登录过期，读不到额度', 'Antigravity 官宣 五 20:42 重置'],
+    lines: ['按当前速度，Codex 每周额度约 周五 17:30 用完', 'Codex 可重置 1 次 · 23时后到期',
+      'Claude 登录过期，读不到额度', 'Antigravity 官方公告 周五 20:42 重置'],
     low: 'Codex 5时额只剩 8% · 2时后恢复', hide: '再按「提醒」收起', banked: '额外重置',
   },
 };
@@ -113,7 +113,7 @@ test('#2068: each sentence only says what is known', async ({ page }) => {
   delete data.details.resetEvents[0].schedule;
   const { list, receive } = await openList(page, data, 'en');
   await expect.poll(() => sentences(list)).toEqual(expect.arrayContaining([
-    'Codex: 2 reserves · first expires in 23h',
+    'Codex: 2 spare resets · first expires in 23h',
     'Cursor network problem, quota unreadable',
     'Antigravity official reset · time TBA',
   ]));
@@ -178,11 +178,11 @@ test('#2068: the zh-CN list never doubles 额 in a window name', async ({ page }
   week.label = { en: 'Weekly 2', zh: '每周 2' };
   const { list, receive } = await openList(page, data, 'zh-CN');
   const codex = async (...lines) => expect.poll(() => sentences(list)).toEqual(expect.arrayContaining(lines));
-  await codex('Codex 其他额度只剩 8% · 2时后恢复', 'Codex 每周 2 约 五 17:30 用完');
+  await codex('Codex 其他额度只剩 8% · 2时后恢复', '按当前速度，Codex 每周 2 约 周五 17:30 用完');
   Object.assign(session, { remainingPercent: 0, resetsAt: null });
   Object.assign(week, { remainingPercent: 0, resetsAt: null });
   expect(await receive('display', { data })).toBe(true);
-  await codex('Codex 其他额度已用完', 'Codex 每周 2已用完');
+  await codex('Codex 其他额度已用完', 'Codex 每周 2 已用完');
   expect(await wrapped(list)).toEqual([]);
 });
 
@@ -248,8 +248,8 @@ for (const [locale, cases] of Object.entries({
     ['reset_credit', 'point', 'Antigravity official banked reset · in 8h12 · announced'],
     ['reset_credit', 'roughly', 'Antigravity official banked reset · ~in 8h12 · announced'],
     ['reset_credit', 'later', 'Antigravity official banked reset · ~in 8h30 · announced']],
-  'zh-CN': [['direct_reset', 'range', 'Antigravity 官宣约 五 20:30 重置'],
-    ['direct_reset', 'approximate', 'Antigravity 官宣约 五 20:42 重置'],
+  'zh-CN': [['direct_reset', 'range', 'Antigravity 官方公告约 周五 20:30 重置'],
+    ['direct_reset', 'approximate', 'Antigravity 官方公告约 周五 20:42 重置'],
     ['direct_reset', 'exact', 'Antigravity 官方额度重置 · 20:42 · 已公告'],
     ['reset_credit', 'exact', 'Antigravity 官方额外重置 · 20:42 · 已公告'],
     ['reset_credit', 'point', 'Antigravity 官方额外重置 · 8h12后 · 已公告'],
@@ -272,7 +272,7 @@ for (const [locale, cases] of Object.entries({
 for (const [locale, want] of Object.entries({
   en: { today: 'Codex 5-hour used up · back 14:30', dated: 'Codex weekly used up · back Thu 12:42',
     unknown: 'Codex weekly used up', little: 'Codex 5-hour quota down to <1% · back in 2h' },
-  'zh-CN': { today: 'Codex 5时额已用完 · 14:30 恢复', dated: 'Codex 周额已用完 · 四 12:42 恢复',
+  'zh-CN': { today: 'Codex 5时额已用完 · 14:30 恢复', dated: 'Codex 周额已用完 · 周四 12:42 恢复',
     unknown: 'Codex 周额已用完', little: 'Codex 5时额只剩 <1% · 2时后恢复' },
 })) {
   test(`#2068: the ${locale} list words a used-up quota as used up`, async ({ page }) => {

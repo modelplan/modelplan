@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 import argparse
 import datetime
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -395,20 +396,85 @@ class Bundle(unittest.TestCase):
         self.assertTrue(w.check_bundle(self.INFO, "b" * 40))
 
 
+PROFILES = ROOT.parents[2] / "tests/shared/used-profiles/walkthrough"
+QUOTA = ".config/modelplan/local.json"
+ACCOUNT = "Library/Caches/modelplan/observed/codex-account.json"
+
+
+def profile(name):
+    return w.load_profile(PROFILES / (name + ".json"))
+
+
+def files(seed):
+    document = json.loads(seed["profile_path"].read_text(encoding="utf-8"))
+    return {path.removeprefix("home/"): value for path, value in document["files"].items()}
+
+
+def written_home(test, seed, now):
+    directory = tempfile.TemporaryDirectory()
+    test.addCleanup(directory.cleanup)
+    home = Path(directory.name)
+
+    class Recording(FakeHost):
+        def run(self, command, env=None, stdin=None, timeout=None):
+            if command[2] == "grant":
+                self.present = {path for path in files(seed) if (home / path).exists()}
+                self.allow = json.loads(stdin)["allow"]
+            return argparse.Namespace(returncode=0, stdout=json.dumps(
+                {"storeEpoch": "e", "generation": 3, "consentTextVersion": "v"}), stderr="")
+
+    host = Recording()
+    w.seed_profile(host, "cli", home, seed, now)
+    return home, host
+
+
 class Seed(unittest.TestCase):
     NOW = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
-    SEED = json.loads((ROOT / "seed.json").read_text(encoding="utf-8"))
+    SEED = profile("synthetic")
 
     def test_declared_shape(self):
-        value = w.declared_quota(self.SEED, self.NOW)
+        value = json.loads((written_home(self, self.SEED, self.NOW)[0] / QUOTA).read_text())
         self.assertEqual(len(value["plans"]), len(value["windows"]))
         self.assertTrue(all(p["planId"].startswith("synthetic-") for p in value["plans"]))
         self.assertEqual(value["windows"][0]["observedAt"], "2025-12-31T23:59:45Z")
 
     def test_codex_reading_binds_the_granted_consent(self):
-        value = w.codex_reading(self.SEED, self.NOW, {"storeEpoch": "e", "generation": 3})
+        value = json.loads((written_home(self, self.SEED, self.NOW)[0] / ACCOUNT).read_text())
         self.assertEqual(value["admission"], {"storeEpoch": "e", "generation": 3, "scope": "codex.runtime_usage"})
         self.assertEqual(value["windows"][0]["usedPercent"], 37)
+
+    def test_used_profiles_write_the_old_seed_homes(self):
+        # Captured from seed_profile at 71ee8d488 with this clock and consent response.
+        # Compare the entire tree, ignoring JSON serialization and the temporary HOME.
+        now = datetime.datetime(2026, 11, 27, 9, tzinfo=datetime.timezone.utc)
+        expected = {
+            "synthetic": "fae5ef19c47e22e1043d295f76a08adb7f061fba0f6215a583cd351ab600ab75",
+            "dogfood": "c1d769998b04ad084a30fc4029e89f363a23db0dd32dc190161f303a9b550bdf",
+            "keychain": "bc782f734a02e935986591f1b73a82076ff84b332b33fa1420c779ce2ece9c2f",
+        }
+        for name, digest in expected.items():
+            with self.subTest(profile=name):
+                home, host = written_home(self, profile(name), now)
+                self.assertEqual(host.allow, ["codex.runtime_usage"] + ([
+                    "codex.local_history", "claude.account_usage.saved_login", "kiro.runtime_usage",
+                    "antigravity.runtime_usage"] if name == "dogfood" else []))
+                entries = {}
+                for path in sorted(home.rglob("*")):
+                    relative = str(path.relative_to(home))
+                    if path.is_dir():
+                        entries[relative] = None
+                        continue
+                    text = path.read_text(encoding="utf-8").replace(str(home), "{{home}}")
+                    if path.suffix == ".jsonl":
+                        # The UUID hashes the absolute cwd. Check it before normalizing the path-dependent value.
+                        session_id = json.loads(text.splitlines()[0])["payload"]["id"]
+                        self.assertTrue(relative.endswith("-" + session_id + ".jsonl"))
+                        text = text.replace(session_id, "UUID")
+                        # Two sessions can start in the same second.
+                        relative = relative.replace(session_id, hashlib.sha256(text.encode()).hexdigest())
+                    self.assertNotIn(relative, entries)
+                    entries[relative] = [os.access(path, os.X_OK), json.loads(text) if path.suffix == ".json" else text]
+                self.assertEqual(hashlib.sha256(json.dumps(entries, sort_keys=True).encode()).hexdigest(), digest)
 
     def test_child_gets_the_synthetic_home_and_nothing_else_of_the_runner(self):
         env = w.child_environment(Path("profile"))
@@ -417,20 +483,21 @@ class Seed(unittest.TestCase):
 
 
 class DogfoodSeed(unittest.TestCase):
-    """seed-dogfood.json (owner build 6, 2026-11-27): realistic data, a step subset in zh-Hans and en."""
+    """walkthrough/dogfood.json (owner build 6, 2026-11-27): realistic data, a step subset in zh-Hans and en."""
     NOW = datetime.datetime(2026, 11, 27, 9, 0, tzinfo=datetime.timezone.utc)
-    SEED = json.loads((ROOT / "seed-dogfood.json").read_text(encoding="utf-8"))
+    SEED = profile("dogfood")
     STEPS = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
     STRINGS = ROOT.parents[2] / "cockpit/src/strings/te"
 
     def test_realistic_shape(self):
-        codex = w.codex_reading(self.SEED, self.NOW, {"storeEpoch": "e", "generation": 3})
+        home, _ = written_home(self, self.SEED, self.NOW)
+        codex = json.loads((home / ACCOUNT).read_text())
         self.assertEqual(codex["plan"], "prolite")  # Pro 100
         self.assertEqual(codex["credits"]["count"], len(codex["credits"]["items"]))
         self.assertTrue(codex["credits"]["identityObserved"] and all(re.fullmatch("[0-9a-f]{64}", i["id"]) for i in codex["credits"]["items"]))
         self.assertEqual(codex["usageCredits"]["balance"], 1865)
         self.assertEqual({x["resetMode"] for x in codex["windows"]}, {"fixed"})
-        quota = w.declared_quota(self.SEED, self.NOW)
+        quota = json.loads((home / QUOTA).read_text())
         self.assertEqual({x["kind"] for x in quota["windows"]}, {"five_hour", "weekly", "monthly"})
         self.assertEqual(quota["resetCards"][0]["expiresAt"], "2026-11-28T15:00:00Z")
         models = {s["model"] for s in self.SEED["sessions"]} | {m["model"] for m in self.SEED["history"]["models"]}
@@ -439,27 +506,15 @@ class DogfoodSeed(unittest.TestCase):
 
     def test_seed_files_exist_before_the_consent_grant(self):
         """1298-1: the grant answers unknown_tool for a scope whose tool the detector cannot find yet."""
-        home = Path(tempfile.mkdtemp())
-        seen = {}
-
-        class Recording(FakeHost):
-            def run(self, command, env=None, stdin=None, timeout=None):
-                args = command[2:]
-                if args[:1] == ["grant"]:
-                    seen["grant"] = {f["path"]: (home / f["path"]).exists() for f in self.SEED_FILES}
-                    seen["allow"] = json.loads(stdin)["allow"]
-                return argparse.Namespace(returncode=0, stdout=json.dumps(
-                    {"storeEpoch": "e", "generation": 1, "consentTextVersion": "v"}), stderr="")
-        Recording.SEED_FILES = self.SEED["files"]
-        w.seed_profile(Recording(), "cli", home, self.SEED, self.NOW)
-        self.assertTrue(seen["grant"] and all(seen["grant"].values()), seen)
-        self.assertIn("antigravity.runtime_usage", seen["allow"])
+        home, host = written_home(self, self.SEED, self.NOW)
+        self.assertEqual(host.present, set(files(self.SEED)))
+        self.assertIn("antigravity.runtime_usage", host.allow)
         self.assertTrue((home / ".gemini/antigravity").is_dir())  # the detector's Antigravity signal
 
     def test_old_seed_shape_is_unchanged(self):
-        seed = json.loads((ROOT / "seed.json").read_text(encoding="utf-8"))
-        self.assertNotIn("resetCards", w.declared_quota(seed, self.NOW))
-        self.assertNotIn("credits", w.codex_reading(seed, self.NOW, {"storeEpoch": "e", "generation": 1}))
+        seed = profile("synthetic")
+        self.assertNotIn("resetCards", files(seed)[QUOTA])
+        self.assertNotIn("credits", files(seed)[ACCOUNT])
         self.assertEqual([s["id"] for s in d.select_steps(self.STEPS, seed, "en")], [s["id"] for s in self.STEPS if not s.get("profiles")])
 
     def test_step_subset_keeps_its_requirements_and_order(self):
@@ -575,7 +630,7 @@ class DogfoodSeed(unittest.TestCase):
             self.assertEqual([c for c in english.host.calls if c[0] == "press"], [("press", 42, "title", "Quit ModelPlan")])
 
     def test_te_walk_covers_the_widget_and_tour_on_all_legs(self):
-        synthetic = json.loads((ROOT / "seed.json").read_text(encoding="utf-8"))
+        synthetic = profile("synthetic")
         for seed, language in ((synthetic, "en"), (self.SEED, "en"), (self.SEED, "zh-Hans")):
             steps = {s["id"]: s for s in d.select_steps(self.STEPS, seed, language)}
             self.assertTrue({"widget-rest", "widget-hover", "tile-card-map", "popup-card", "card-pointer-away",
@@ -749,7 +804,8 @@ class DogfoodSeed(unittest.TestCase):
             self.assertEqual(lines[0]["type"], "session_meta")
             self.assertTrue(lines[0]["payload"]["cwd"].startswith(home))
             self.assertTrue(all(re.search(r"/\.codex/sessions/\d{4}/\d\d/\d\d/rollout-.*\.jsonl$", str(p)) for p in every))
-            d.write_files(home, self.SEED["files"], self.NOW)
+        with tempfile.TemporaryDirectory() as home:
+            w.write_profile(self.SEED["profile_path"], Path(home), self.NOW)
             kiro = Path(home) / ".local/bin/kiro-cli"
             self.assertTrue(os.access(kiro, os.X_OK))
             state = json.loads((Path(home) / "Library/Caches/modelplan/observed/antigravity-v1.json").read_text())
@@ -919,19 +975,19 @@ class Script(unittest.TestCase):
         self.assertGreater(step["actions"].index(wait), step["actions"].index(done))
 
     def test_every_dogfood_variant_has_the_packaged_d766_capture_states(self):
-        seed = json.loads((ROOT / "seed-dogfood.json").read_text(encoding="utf-8"))
+        seed = profile("dogfood")
         expected = {"glance", "settings", "subscriptions", "quota-4plans", "quota-cmd-a", "quota-range-today",
                     "quota-range-7d", "quota-range-30d", "models-ladder", "knob-preview", "usage-7d", "where-all", "alerts"}
         for language in ("en", "zh-Hans"):
             captures = {s["d766State"]: s["shot"]["window"] for s in d.select_steps(self.STEPS, seed, language) if "d766State" in s}
             self.assertTrue(expected <= captures.keys(), captures)
         workflow = (ROOT.parents[3] / ".github/workflows/test-build-walkthrough.yml").read_text(encoding="utf-8")
-        variants = re.findall(r"seed: seed-dogfood\.json\s+language: (\S+)\s+finish: (\S+)", workflow)
+        variants = re.findall(r"profile: dogfood\s+language: (\S+)\s+finish: (\S+)", workflow)
         self.assertCountEqual(variants, [(language, finish) for language in ("en", "zh-Hans") for finish in ("silver", "black")])
 
     def test_the_seed_has_a_tile_at_zero(self):
-        seed = json.loads((ROOT / "seed.json").read_text(encoding="utf-8"))
-        self.assertIn(0, [p["remainingPercent"] for p in seed["declared"]])
+        seed = profile("synthetic")
+        self.assertIn(0, [p["remainingPercent"] for p in files(seed)[QUOTA]["windows"]])
 
     def test_every_check_kind_is_known(self):
         known = {"differsFrom", "matches", "exists", "opened", "absent", "checked", "on", "moved", "changed", "cardNamed",
@@ -1018,7 +1074,7 @@ class RaiseFromWidget(unittest.TestCase):
 
     def test_the_walk_detaches_the_deck_first_and_the_gating_leg_runs_the_step(self):
         steps = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
-        chosen = {s["id"]: s for s in d.select_steps(steps, json.loads((ROOT / "seed.json").read_text(encoding="utf-8")), "en")}
+        chosen = {s["id"]: s for s in d.select_steps(steps, profile("synthetic"), "en")}
         step = chosen["cockpit-widget-raise"]
         ops = [a["op"] for a in step["actions"]]
         self.assertLess(ops.index("dragStrip"), ops.index("raiseFromWidget"))
@@ -1194,8 +1250,8 @@ class RecordedPageTrees(unittest.TestCase):
         """Connector thread on 0214cd7df: the synthetic leg has no model ladder, so its knob would stay disabled. The step is
         profile-gated: the synthetic seed never selects it, every dogfood variant does (and it passed there in 49513172435)."""
         steps = list(self.STEPS.values())
-        synthetic = json.loads((ROOT / "seed.json").read_text(encoding="utf-8"))
-        dogfood = json.loads((ROOT / "seed-dogfood.json").read_text(encoding="utf-8"))
+        synthetic = profile("synthetic")
+        dogfood = profile("dogfood")
         self.assertEqual(self.STEPS["deck-knob"]["profiles"], ["dogfood"])
         for language in ("en", "zh-Hans"):
             self.assertNotIn("deck-knob", [s["id"] for s in d.select_steps(steps, synthetic, language)])
@@ -1255,7 +1311,7 @@ class RecordedPageTrees(unittest.TestCase):
     def test_zh_words_are_the_cockpit_strings(self):
         """No zh leg has run: every zh witness word must be the string table's own text."""
         strings = ROOT.parents[2] / "cockpit/src/strings/te"
-        zh = json.loads((ROOT / "seed-dogfood.json").read_text(encoding="utf-8"))["walk"]["targets"]["zh-Hans"]
+        zh = profile("dogfood")["walk"]["targets"]["zh-Hans"]
         source = {name: (strings / (name + ".ts")).read_text(encoding="utf-8") for name in ("where", "common")}
         wanted = {  # witness target: (file, English entry, zh entry, the zh text the target starts, contains or equals)
             "title^:7 days": ("common", "'7d': '7 days'", "'7d': '7天'", "7天"),
@@ -1891,20 +1947,17 @@ class KeychainLeg(unittest.TestCase):
     """#2587: the reported launch had one reader that needs Keychain access beside readable ones."""
     STEPS = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
 
-    def seed(self, name):
-        return json.loads((ROOT / name).read_text(encoding="utf-8"))
-
     def test_the_seed_holds_a_claude_sign_in_that_only_the_keychain_has(self):
-        seed, plain = self.seed("seed-keychain.json"), self.seed("seed.json")
-        self.assertEqual([f["path"] for f in seed["files"]], [".claude/settings.json"])  # no .credentials.json
+        seed, plain = profile("keychain"), profile("synthetic")
+        self.assertEqual(set(files(seed)) - set(files(plain)), {".claude/settings.json"})  # no .credentials.json
         self.assertNotIn("consent", seed)  # first run grants it, with the Keychain left for later
-        self.assertEqual((seed["declared"], seed["codex"]), (plain["declared"], plain["codex"]))
+        self.assertEqual({k: files(seed)[k] for k in (QUOTA, ACCOUNT)}, files(plain))
         ids = [s["id"] for s in d.select_steps(self.STEPS, seed, "en")]
         self.assertEqual(ids, seed["walk"]["only"])
         self.assertEqual(ids[:3], ["first-run-window", "keychain-later", "first-run-done"])
         self.assertNotIn("keychain-later", [s["id"] for s in d.select_steps(self.STEPS, plain, "en")])
         workflow = (ROOT.parents[3] / ".github/workflows/test-build-walkthrough.yml").read_text(encoding="utf-8")
-        self.assertRegex(workflow, r"- leg: keychain\s+seed: seed-keychain\.json\s+language: en\s")
+        self.assertRegex(workflow, r"- leg: keychain\s+profile: keychain\s+language: en\s")
 
     def test_a_readable_tile_missing_at_launch_or_after_restart_fails(self):
         class Process:

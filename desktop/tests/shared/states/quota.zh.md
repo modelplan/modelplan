@@ -8,11 +8,10 @@
 - 中文字样：额度 · 全部；5时 / 周 / 用量 · 7天；2 小时后
 - 英文字样：Quota · All; 5h / Week / Usage · 7 days; in 2h
 - 情形：All view; fresh readings
-- 要看到：Name, plan; 5h and long-window remaining % with bar and time to reset; usage column
+- 要看到：Name, plan; 5h and long-window remaining % with bar and time to reset; usage column; the short grey dash under each provider mark identifies the numbered key for that row. It lights up when the pointer is over the row or its key, or when either has focus.
 - 操作：Row opens that subscription
 - 不能出现：none
 - 出处：design v5
-- 代码与设计不同处：Code on main differs: Chinese writes "2时后" for "2 小时后".
 
 ## 2. current-one
 
@@ -45,7 +44,6 @@
 - 操作：Name opens that subscription
 - 不能出现：calm sentence
 - 出处：design v5
-- 代码与设计不同处：Code on main differs: Chinese writes "五 15:30" for "周五 15:30".
 
 ## 5. old
 
@@ -66,7 +64,6 @@
 - 操作：重试 ⏎ / Retry; 订阅管理 / Subscriptions
 - 不能出现：run-out warning, pace note
 - 出处：design v5; decision (D943)
-- 代码与设计不同处：Code on main differs: Chinese writes "上面是那时读到的数，已经变灰；读到新的会自动换掉".
 
 ## 7. failed-reading-no-action
 
@@ -180,7 +177,6 @@
 - 操作：Restore in Subscriptions
 - 不能出现：its row, lane, conclusion
 - 出处：decision (D831); design v5
-- 代码与设计不同处：Code on main differs: Chinese writes "隐藏 · 不读" for "已隐藏 · 已停止读取".
 
 ## 18. all-hidden
 
@@ -232,7 +228,6 @@
 - 操作：none
 - 不能出现：rows, strip
 - 出处：owner 2026-12-24
-- 代码与设计不同处：Code on main differs: the second line reads "Retries on its own if the reader restarts" / "读取服务重启时会自动重试".
 
 ## 23. used-up
 
@@ -276,7 +271,6 @@
 - 操作：none
 - 不能出现："用完"
 - 出处：owner 2026-12-24
-- 代码与设计不同处：Code on main differs: Chinese writes "超额按量 · 2时后恢复".
 
 ## 27. prepaid-balance
 
@@ -319,7 +313,6 @@
 - 操作：Previous / next event
 - 不能出现：none
 - 出处：design v5
-- 代码与设计不同处：Code on main differs: Chinese writes "官宣 五 20:42 重置（待确认）".
 
 ## 31. confirmed-reset
 
