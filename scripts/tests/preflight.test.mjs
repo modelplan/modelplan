@@ -8,7 +8,7 @@ import { delimiter, dirname, join } from "node:path";
 import { createServer, connect } from "node:net";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { readerResults, READER_TESTS, ROUTE_CAP, localRouteContracts, GO_TEST_FLAGS, WEBKIT_CAP, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, teProtoDiffMode, withSnapshot, runBodyCheck } from "../preflight.mjs";
+import { watchTestProgress, readerResults, READER_TESTS, ROUTE_CAP, localRouteContracts, GO_TEST_FLAGS, WEBKIT_CAP, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, teProtoDiffMode, withSnapshot, runBodyCheck } from "../preflight.mjs";
 import { liveStateViolations } from "../test-live-state-lint.mjs";
 import { routeContracts } from "../merge-gates/route-contracts.mjs";
 
@@ -387,19 +387,17 @@ test("a timed-out grouped run leaves no listener behind", async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-test("a progressing Node batch can outlast one timeout interval", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "preflight-progress-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const file = join(dir, "progress.test.mjs");
-  writeFileSync(file, `
-    import test from "node:test";
-    for (let i = 0; i < 4; i++) test("step " + i, () => new Promise(resolve => setTimeout(resolve, 400)));
-  `);
-  const env = { ...process.env };
-  delete env.NODE_TEST_CONTEXT;
-  const r = await runGrouped(process.execPath, ["--test", "--test-reporter=tap", file], { env, timeoutMs: 1200 });
-  assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /# pass 4/);
+test("the watchdog extends only for completed Node test results, including split TAP lines", () => {
+  let refreshes = 0;
+  const progress = watchTestProgress({ refresh: () => refreshes++ });
+  progress("TAP version 13\n# Subtest: first\no");
+  assert.equal(refreshes, 0);
+  progress("k 1 - first\n# Subtest: second\n");
+  assert.equal(refreshes, 1);
+  progress("not ok 2 - second\n");
+  assert.equal(refreshes, 2);
+  progress("# pass 1\n# fail 1\n");
+  assert.equal(refreshes, 2);
 });
 
 test("runGrouped reports status and output of a normal run", async () => {

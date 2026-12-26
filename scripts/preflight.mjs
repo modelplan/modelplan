@@ -308,6 +308,17 @@ const sweepGroups = () => { for (const pid of groups) killGroup(pid); groups.cle
 process.on("exit", sweepGroups);
 for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => { sweepGroups(); process.exit(130); });
 const STEP_TIMEOUT_MS = 600000;
+
+// TAP results can be split across stdout chunks. Only a complete result extends the watchdog.
+export function watchTestProgress(timer) {
+  let pending = "";
+  return (chunk) => {
+    const lines = (pending + chunk).split("\n");
+    pending = lines.pop();
+    if (lines.some((line) => /^(?:not )?ok \d+ /.test(line))) timer.refresh();
+  };
+}
+
 export function runGrouped(cmd, args, { cwd, env, timeoutMs = STEP_TIMEOUT_MS } = {}) {
   return new Promise((ok) => {
     const child = spawn(cmd, args, { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -319,9 +330,10 @@ export function runGrouped(cmd, args, { cwd, env, timeoutMs = STEP_TIMEOUT_MS } 
     // A batch has no wall-clock budget. Each Node test has its own timeout, and
     // the group watchdog still kills a blocked runner that stops reporting results.
     const timer = setTimeout(() => { timedOut = true; killGroup(child.pid); }, timeoutMs);
+    const progress = args[0] === "--test" ? watchTestProgress(timer) : null;
     child.stdout.on("data", (d) => {
       stdout += d;
-      if (args[0] === "--test" && /^(?:not )?ok \d+ /m.test(d.toString())) timer.refresh();
+      progress?.(d);
     });
     child.stderr.on("data", (d) => { stderr += d; });
     child.once("error", (e) => { error = e; });
