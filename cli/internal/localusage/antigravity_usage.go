@@ -1259,9 +1259,12 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 			mirror = linked[idx]
 			if mirror == nil && s.usage != nil && s.ts > 0 {
 				key := s.usage.timedCounts(s.ts)
-				if matches := unlinked[key]; len(matches) > 0 && s.usage.mirrorsGeneration(*matches[0].usage) {
-					mirror = matches[0]
-					unlinked[key] = matches[1:]
+				for j, candidate := range unlinked[key] {
+					if s.usage.mirrorsGeneration(*candidate.usage) {
+						mirror = candidate
+						unlinked[key] = slices.Delete(unlinked[key], j, j+1)
+						break
+					}
 				}
 			}
 		}

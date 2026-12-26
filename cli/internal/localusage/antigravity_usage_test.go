@@ -329,6 +329,34 @@ func TestAntigravityUnlinkedStepMirrorCountsOnce(t *testing.T) {
 	}
 }
 
+func TestAntigravityUnlinkedStepMirrorsMatchByModel(t *testing.T) {
+	a := agAccess(t)
+	path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", "models.db")
+	pro := agFix{modelID: 246, input: 10}
+	flash := agFix{modelID: 312, input: 10}
+	agWriteDB(t, path, agDB{
+		gens: map[int64][]byte{
+			1: agGenBlob("", &pro, agBase(), nil, nil),
+			2: agGenBlob("", &flash, agBase(), nil, nil),
+		},
+		steps: map[int64][]byte{
+			1: agStepBlob("", &flash, agBase()),
+			2: agStepBlob("", &pro, agBase()),
+		},
+	})
+	agTypeSteps(t, path)
+	r := agRead(t, a, path)
+	for _, model := range []string{"gemini-2.5-pro", "gemini-2.5-flash"} {
+		row := agFindRow(r, model)
+		if row == nil {
+			t.Fatalf("missing model %s", model)
+		}
+		if n64(row.Input) != 10 {
+			t.Fatalf("want 10 input for %s, got %d", model, n64(row.Input))
+		}
+	}
+}
+
 func TestAntigravityCompactionModelID(t *testing.T) {
 	a := agAccess(t)
 	for _, tc := range []struct {
