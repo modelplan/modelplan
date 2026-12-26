@@ -377,6 +377,11 @@ jobs:
       - name: "source-policy: adapter levels inventory (D540)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/adapter-levels.test.mjs
+      - name: "source-policy: controller line ceilings (#3300)"
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        env:
+          CONTROLLER_SIZE_BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+        run: node --test scripts/tests/controller-size.test.mjs
       # #3298: every test target of a Package.swift below desktop/native is run by some workflow. Head and base only.
       - name: "source-policy: every Swift test target is run (#3298)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
