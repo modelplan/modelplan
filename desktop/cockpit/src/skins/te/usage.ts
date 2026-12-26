@@ -415,7 +415,8 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const elsewhere = hasTotals && [...waiting.tools].some(tool => !visible.some(row => row.row.id === tool));
   // #2991: records that the total leaves out are named under it, and without a total they are no "No recorded usage".
   const uncounted = historyNotCounted(selected ? undefined : data, rows.filter(row => !totals.has(row.id)), locale);
-  const start = hasTotals || localEntries.length ? shortRecordStart(bindings.history, range, rangeDay) : null;
+  // The record's start qualifies the ledger's totals only: a local count has its own reach, which may be longer.
+  const start = hasTotals ? shortRecordStart(bindings.history, range, rangeDay) : null;
   const recordedSince = start && selected ? words.recordedSince.replace('{date}', start.toLocaleDateString(locale, {
     month: 'short', day: 'numeric',
   })) : '';
@@ -424,10 +425,13 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const staleLabel = price && cost?.publicationStale ? `<span data-role="te-usage-price-stale">${html(words.priceStale)}</span>` : '';
   // Local counts are in no total: the line says so, and then claims no "All {n}".
   const uncountedLocal = hasTotals && localEntries.length ? `<span data-role="te-usage-local-excluded">${html(words.localExcluded)}</span>` : '';
-  // A retained All total with a short date leaves too little room for the local-count note and the price warning.
-  const notesBelow = start && !selected && retained;
-  const foot = hasTotals ? [recordedSince, ...(notesBelow ? [uncountedLocal, staleLabel] : []),
-    elsewhere ? waiting.markup : '', uncounted.markup].filter(Boolean).join(' · ') : '';
+  // A short All total's date leaves too little room in the heading for the local-count note and the price warning.
+  const notesBelow = start && !selected;
+  const notes = notesBelow ? [uncountedLocal, staleLabel].filter(Boolean) : [];
+  const absent = hasTotals ? [elsewhere ? waiting.markup : '', uncounted.markup].filter(Boolean) : [];
+  // One line cannot hold both: what the total is missing comes first, on a line of its own.
+  const footLines = notes.length && absent.length ? [absent, notes] : [[recordedSince, ...notes, ...absent].filter(Boolean)];
+  const foot = footLines.map(line => line.join(' · ')).filter(Boolean).join('<br>');
   const nothing = !selected && historyUnread(data, rows) ? words.noFigures : undefined;
   // Time buckets describe whole sources. Require the chart to cover the displayed
   // bindings in the same unit, and require exclusive attribution for an account.
@@ -459,7 +463,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   // The chart stands on y 328 with its labels on y 344. Seven days and five weeks leave room for each column's amount above it.
   const labelled = range !== 'today';
   const chart = slots.map((slot, index) => {
-    const bar = bars[index], height = Math.round(bar.tokens * ((labelled ? 45 : 58) - (foot ? 14 : 0)) / maximum);
+    const bar = bars[index], height = Math.round(bar.tokens * ((labelled ? 45 : 58) - (foot ? 14 * footLines.length : 0)) / maximum);
     const peak = overlapsPeak(slot);
     return `<div class="te-usage-slot" data-peak="${peak}">
       <div data-role="te-usage-bar" data-current="${slot.current}" data-future="${slot.future}"
@@ -470,7 +474,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const allTotal = pagedAll ? words.allTotal.replace('{count}', String(rows.length)) : '';
   // The first line of the lower area states the page's answer; what qualifies it stands grey at the right edge.
   const own = selected && !hasTotals && localEntries.length === 1 ? localEntries[0]!.window : undefined;
-  const rangeLabel = start && !selected && hasTotals ? words.since.replace('{date}', dayKey(start).slice(5)) : teRangeNames[locale][range];
+  const rangeLabel = start && !selected ? words.since.replace('{date}', dayKey(start).slice(5)) : teRangeNames[locale][range];
   const conclusion = rangeLabel + (hasTotals ? ' ' + amount(total) + ' ' + unit +
     (incompleteToday ? ' · ' + words.incomplete : '') : own ?
     ' ' + usageNumber(own.tokens ?? 0).join('') + ' ' + (own.measure === 'output' ? words.output : words.tokens) : '');
@@ -484,7 +488,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const retainedLabel = retained && (totals.size || hasTotals || single.length || localEntries.length) ? `<span data-role="te-usage-retained" title="${
     asOf({ year: 'numeric', month: 'short', day: 'numeric' })}">${asOf({ month: 'short', day: 'numeric' })}</span>` : '';
   const peakLabel = hasPeak && hasTotals && chartScoped ? `<span class="te-usage-peak">${words.peak}</span>` : '';
-  const qualifiers = [retainedLabel, hasTotals ? '' : recordedSince, notesBelow ? '' : uncountedLocal, uncountedLocal ? '' : allTotal,
+  const qualifiers = [retainedLabel, notesBelow ? '' : uncountedLocal, uncountedLocal ? '' : allTotal,
     estimate, notesBelow ? '' : staleLabel, peakLabel];
   const notice = providerHistoryNotice(data, selected, locale);
   return {
@@ -493,7 +497,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
       <small>${hasTotals && !(bindingRows && selected) ? unit : words.tokens}</small>${lastColumnHTML(cost ? words.estimateLabel : '', selected, locale)}</div>`,
     top: `<div role="rowgroup" data-role="te-usage-rows" class="te-usage-rows">${entries.join('') ||
       (totals.size && selected ? `<p>${words.noModels}</p>` : '')}</div>`,
-    lower: `<section class="te-usage-chart" data-role="te-usage-chart" data-range="${range}"${foot ? ' data-foot' : ''}>
+    lower: `<section class="te-usage-chart" data-role="te-usage-chart" data-range="${range}"${foot ? footLines.length > 1 ? ' data-foot="2"' : ' data-foot' : ''}>
       <h2>${conclusion} <small>${qualifiers.filter(Boolean).join(' · ')}</small></h2>
       ${hasTotals ? (chartScoped ? `<div class="te-usage-bars">${chart}</div>` : `<p class="te-muted">${selected && chartBindings ? words.noAccountBreakdown : words.noTimeBreakdown}</p>`) : historySettingsOffer(notice, locale) || `<p class="te-muted">${localEntries.length ? [waiting.markup, words.localObserved, someModelsMissing ? words.someModelsMissing : ''].filter(Boolean).join(' · ') : !notice && waiting.markup || html(notice ??
         // Models listed above are recorded use; only their time breakdown is missing.

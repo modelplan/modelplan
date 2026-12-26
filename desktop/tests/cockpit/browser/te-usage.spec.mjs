@@ -68,6 +68,7 @@ test.use({ timezoneId: 'UTC' });
 
 async function recordHeading(page, dailyFrom, {
   recordingSince = null, imported = false, subscription = false, local = false, stale = false, retained = false, countsOnly = false,
+  peak = false, missing = false,
 } = {}) {
   const data = usageSample();
   const history = data.history;
@@ -84,6 +85,9 @@ async function recordHeading(page, dailyFrom, {
     history.subscriptions = [];
     delete history.cost;
   } else if (stale) history.cost.publicationStale = true;
+  if (peak) data.details.peaks = [{ rowId: 'codex', startsAt: '2026-11-04T10:00:00Z', endsAt: '2026-11-04T11:00:00Z', status: 'confirmed' }];
+  // A detected tool without a row waits; Cursor has records that the total leaves out.
+  if (missing) history.providerHistory = [{ tool: 'antigravity', availability: 'consent_required' }, { tool: 'cursor', availability: 'not_counted' }];
   const receive = await openUsage(page, data);
   await page.getByRole('button', { name: 'Usage', exact: true }).click();
   if (subscription) await page.getByRole('button', { name: '1 · Codex' }).click();
@@ -132,6 +136,10 @@ for (const [name, options] of [
   ['all-kept-stale', { stale: true, retained: true }],
   ['all-kept-local', { local: true, retained: true }],
   ['all-kept-local-stale', { local: true, retained: true, stale: true }],
+  ['all-today-local-stale', { local: true, stale: true }],
+  ['all-today-local-peak', { local: true, peak: true }],
+  ['all-today-stale-peak', { stale: true, peak: true }],
+  ['all-kept-local-stale-missing', { local: true, retained: true, stale: true, missing: true }],
 ]) {
   test(`D63 short record keeps the notes visible with ${name}`, async ({ page }, testInfo) => {
     const state = await recordHeading(page, options.subscription ? '2026-11-02' : '2026-10-26', options);
@@ -151,15 +159,39 @@ for (const [name, options] of [
       const foot = chart.locator('[data-role=te-usage-waiting]');
       await expect(foot).toBeVisible();
       await fits(foot);
-      if (options.local) {
-        // The kept All heading has no room for the note beside the price; a subscription's short heading does.
-        await expect((options.subscription ? notes : foot).locator('[data-role=te-usage-local-excluded]')).toBeVisible();
-        if (!options.subscription) await expect(notes).toContainText(locale === 'en' ? '≈$12 est.' : '≈$12 估算');
+      // The short All heading has no room for these notes beside the price; a subscription's short heading does.
+      if (options.local) await expect((options.subscription ? notes : foot).locator('[data-role=te-usage-local-excluded]')).toBeVisible();
+      if (!options.subscription) await expect(notes).toContainText(locale === 'en' ? '≈$12 est.' : '≈$12 估算');
+      if (options.peak) await expect(notes.locator('.te-usage-peak')).toBeVisible();
+      if (options.missing) {
+        const local = locale === 'en' ? 'Local counts not included · Prices may be out of date' : '不含本地计数 · 价格可能已过期';
+        const absent = locale === 'en' ? 'Allow history: antigravity · Not counted: Cursor' : '历史待授权：antigravity · 未计入：Cursor';
+        await expect.poll(() => foot.innerText()).toBe(absent + '\n' + local);
       }
+      // No line, and no hatch, reaches a column or the amount over it.
+      await expect(chart.locator('.te-usage-amount').first()).toBeVisible();
+      const clear = await chart.evaluate(node => {
+        const bottom = node.querySelector('[data-role=te-usage-waiting]').getBoundingClientRect().bottom;
+        const tops = [...node.querySelectorAll('.te-usage-amount, [data-role=te-usage-bar], .te-usage-slot > span')]
+          .map(part => part.getBoundingClientRect().top);
+        for (const slot of node.querySelectorAll('.te-usage-slot[data-peak=true]'))
+          tops.push(slot.getBoundingClientRect().top + parseFloat(getComputedStyle(slot, '::before').top));
+        return Math.min(...tops) - bottom;
+      });
+      expect(clear, `${name} ${locale}`).toBeGreaterThanOrEqual(0);
       if (options.subscription) await expect(foot).toHaveText(locale === 'en' ? 'Recorded since Nov 2' : '自 11月2日 起记录');
     });
   });
 }
+
+test('D63 a selected subscription with only a local count takes no ledger start', async ({ page }, testInfo) => {
+  const state = await recordHeading(page, '2026-11-02', { subscription: true, local: true, countsOnly: true });
+  const labels = { en: '7 days 42 tokens', 'zh-CN': '7天 42 token' };
+  await captureRecordStart(page, testInfo, state, 'local-only-subscription', labels, async locale => {
+    await expect(state.heading).toHaveText(labels[locale]);
+    await expect(state.chart).not.toContainText(locale === 'en' ? 'Recorded since' : '起记录');
+  });
+});
 
 test('D63 a record shorter than 30 days labels the 30-day total with its start', async ({ page }, testInfo) => {
   const state = await recordHeading(page, '2026-10-26');
