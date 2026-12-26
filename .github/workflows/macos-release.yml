@@ -266,7 +266,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 desktop/native/tools/distribution/fetch_credential_artifact.py --output "$RUNNER_TEMP/credential-agent-input" --github-env "$GITHUB_ENV"
+      - name: Build owner CLI archives from the accepted commit
+        if: ${{ inputs.owner_test }}
+        env:
+          SOURCE_COMMIT: ${{ needs.candidate.outputs.sha }}
+        run: python3 desktop/native/tools/distribution/source_cli.py --subject . --sha "$SOURCE_COMMIT" --out "$RUNNER_TEMP/cli-archives"
       - name: Fetch CLI archives from the reviewed native consent pin
+        if: ${{ !inputs.owner_test }}
         run: python3 desktop/native/tools/distribution/release.py fetch-cli --pin desktop/native/consent-cli-pin.json --output "$RUNNER_TEMP/cli-archives"
       - name: Build the Apple silicon release app (ad-hoc, signed later)
         env:
@@ -292,15 +298,16 @@ jobs:
           fi
       - name: Require the one-app name, identifier and official edition
         run: python3 desktop/native/tools/distribution/check_release_names.py --app "$RUNNER_TEMP/release-build/ModelPlan.app" --edition official
-      - name: Require the bundled helper to be the pinned CLI release
+      - name: Verify the bundled helper against the accepted source or release pin
         env:
+          SOURCE_COMMIT: ${{ needs.candidate.outputs.sha }}
           OWNER_TEST: ${{ inputs.owner_test }}
         run: |
           set -euo pipefail
           # The owner test parts carry the unverified consent identity (package-neutral.sh --owner-test-parts, as
           # desktop.yml's owner test build); the release package must carry the release identity.
           if [ "$OWNER_TEST" = true ]; then
-            python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/release-build/ModelPlan.app" --pin desktop/native/consent-cli-pin.json
+            python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/release-build/ModelPlan.app" --source-sha "$SOURCE_COMMIT"
           else
             python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/release-build/ModelPlan.app" --pin desktop/native/consent-cli-pin.json --require-release-identity
           fi

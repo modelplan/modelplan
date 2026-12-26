@@ -1130,6 +1130,7 @@ class WorkflowShape(unittest.TestCase):
                 self.assertEqual(len(calls), 1, (head, owner, calls))
                 call = calls[0]
                 if 'check_cli_pin_consistency' in call:
+                    self.assertEqual(f'--source-sha {SOURCE}' in call, owner == 'true', (head, owner, call))
                     self.assertEqual('--require-release-identity' in call, owner == 'false', (head, owner, call))
                 else:
                     self.assertEqual('--owner-test' in call, owner == 'true', (head, owner, call))

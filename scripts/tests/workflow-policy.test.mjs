@@ -1982,8 +1982,8 @@ test("test-build-walkthrough: the workflow token never reaches a step that runs 
   const parse = (t) => { const p = parseWorkflowYaml(t); assert.ok(p.doc, p.error ?? "no parsed document"); return p.doc; };
   const ok = walkthroughTokenProblems(parse(text));
   assert.deepEqual(ok.problems, []);
-  assert.deepEqual(ok.carriers.sort(), ["resolve/Find the subject commit and its packaged test app", "walkthrough/Fetch the artifact"]);
-  assert.equal((text.match(/\$\{\{ github\.token \}\}/g) ?? []).length, 2, "the token is named only by those two steps");
+  assert.deepEqual(ok.carriers.sort(), ["resolve/Find the subject commit"]);
+  assert.equal((text.match(/\$\{\{ github\.token \}\}/g) ?? []).length, 1, "only the resolve step names the token");
   for (const [why, bad] of [
     ["a job env token in the geometry job", text.replace("    needs: resolve\n    runs-on: macos-15\n    timeout-minutes: 30\n", "    needs: resolve\n    runs-on: macos-15\n    timeout-minutes: 30\n    env:\n      GH_TOKEN: ${{ github.token }}\n")],
     ["a job env token in the walk job", text.replace("    timeout-minutes: 45\n", "    timeout-minutes: 45\n    env:\n      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n")],
@@ -1991,7 +1991,7 @@ test("test-build-walkthrough: the workflow token never reaches a step that runs 
     ["the token on the swift test step", text.replace("          DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer\n        run: |\n          swift test", "          DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          swift test")],
     ["the token on the walk", text.replace("          LANGUAGE: ${{ matrix.language }}\n", "          LANGUAGE: ${{ matrix.language }}\n          GH_TOKEN: ${{ github.token }}\n")],
     ["the token on the packager", text.replace("          MODELPLAN_EDITION: official\n", "          MODELPLAN_EDITION: official\n          GH_TOKEN: ${{ github.token }}\n")],
-    ["a gh step that also unpacks", text.replace('-D "$RUNNER_TEMP/artifact"', '-D "$RUNNER_TEMP/artifact" && ditto -x -k a.zip b')],
+    ["a gh step that also runs code", text.replace('echo "sha=$sha"', 'python3 check.py && echo "sha=$sha"')],
     ["persisted checkout credentials", text.replace("          ref: ${{ needs.resolve.outputs.sha }}\n          persist-credentials: false", "          ref: ${{ needs.resolve.outputs.sha }}\n          persist-credentials: true")],
   ]) {
     assert.notEqual(bad, text, `mutation applies: ${why}`);
@@ -2008,6 +2008,44 @@ test("test-build-walkthrough resolves its subject once to a full sha before any 
   assert.equal((text.match(/gh api "repos\/\$GITHUB_REPOSITORY\/commits\//g) ?? []).length, 1, "resolved once");
   for (const job of ["walkthrough", "notch-geometry"]) assert.match(text.split(`\n  ${job}:\n`)[1], /^(?:    #.*\n)*(?:    name: .*\n)?    needs: resolve\n/, job);
   assert.doesNotMatch(text.split("\n  walkthrough:\n")[1], /steps\.find\.outputs/, "the jobs read the resolved outputs, not their own");
+});
+
+test("owner builds and walkthroughs verify the engine built from the selected commit (#3541)", { skip: !HAVE_YAML && "PyYAML unavailable" }, () => {
+  const pin = "actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff";
+  const read = name => {
+    const text = fs.readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), "utf8");
+    const steps = Object.values(parseWorkflowYaml(text).doc.jobs).flatMap(job => job.steps ?? []);
+    for (const step of steps.filter(s => s.uses?.startsWith("actions/setup-go@"))) assert.equal(step.uses, pin);
+    return steps;
+  };
+  for (const name of ["macos-release", "desktop"]) {
+    const steps = read(name);
+    const source = steps.find(step => step.run?.includes("source_cli.py"));
+    const release = steps.find(step => step.run?.includes("release.py fetch-cli"));
+    assert.equal(source.if, "${{ inputs.owner_test }}");
+    assert.equal(release.if, "${{ !inputs.owner_test }}");
+    const pack = steps.find(step => step.run?.includes("package-neutral.sh"));
+    const check = steps.find(step => step.run?.includes("check_cli_pin_consistency.py --app") && step.run.includes("--source-sha"));
+    assert.ok(steps.indexOf(source) < steps.indexOf(pack) && steps.indexOf(pack) < steps.indexOf(check));
+    assert.equal(check["continue-on-error"], undefined);
+    if (name === "macos-release") {
+      assert.equal(source.env.SOURCE_COMMIT, "${{ needs.candidate.outputs.sha }}");
+      assert.equal(check.env.SOURCE_COMMIT, source.env.SOURCE_COMMIT);
+      assert.match(check.run, /--source-sha "\$SOURCE_COMMIT"[\s\S]*--require-release-identity/);
+    } else {
+      assert.equal(check.if, source.if);
+      assert.match(check.run, /--source-sha "\$GITHUB_SHA"/);
+      assert.equal(steps.find(s => s.run?.includes("--pin codex/cli-pin.json") && s.run.includes("--app")).if, release.if);
+    }
+  }
+  const steps = read("test-build-walkthrough");
+  assert.ok(!steps.some(step => step.run?.includes("gh run download") || step.run?.includes("native-app-test-")));
+  const pack = steps.find(step => step.run?.includes("source_cli.py"));
+  assert.equal(pack.env.SHA, "${{ needs.resolve.outputs.sha }}");
+  assert.equal(pack["working-directory"], "subject");
+  assert.equal(pack.if, undefined);
+  assert.match(pack.run, /source_cli.py"[\s\S]*--sha "\$SHA"[\s\S]*--owner-test[\s\S]*--source-sha "\$SHA"/);
+  assert.ok(steps.findIndex(s => s.uses === pin) < steps.indexOf(pack));
 });
 
 // #3091: the daily run walks one leg at a time, so it holds two hosted Macs at most (geometry runs beside it). A

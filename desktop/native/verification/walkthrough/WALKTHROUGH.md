@@ -11,13 +11,11 @@ acceptance: real readers, real tools and device checks stay with the booked runs
 A scheduled run (daily, main's head) needs nothing: it walks the commit it was triggered at. For any other commit, dispatch:
 
 ```sh
-gh workflow run test-build-walkthrough.yml -R modelplan/modelplan -f ref=<branch or commit> [-f run_id=<desktop run>]
+gh workflow run test-build-walkthrough.yml -R modelplan/modelplan -f ref=<branch or commit>
 ```
 
-The workflow looks for the artifact `native-app-test-<sha>` from a `desktop.yml` run with
-`owner_test=true`. It checks that the run is `desktop.yml` at that commit and checks the inner zip against
-`BUILD.txt`. With no live artifact it packages the ref with `--owner-test` itself; since #1594 / D665
-`desktop.yml` no longer uploads the owner test app, so new runs always package it here.
+Each leg packages the resolved commit with `--owner-test`, builds its CLI from that checkout and
+checks the bundled helper's version, source and hashes before launching the app.
 The synthetic artifact is `walkthrough-<sha>`. The four finish and language artifacts below are the
 packaged macOS capture input for batch D766 comparisons. Artifacts are kept seven days and upload even when
 an assertion fails. To test a change to the walkthrough itself, also specify `--ref <walkthrough-branch>`.
@@ -94,7 +92,7 @@ window to be ahead of the other one, and the Deck to be the app's focused window
 
 ## Output
 
-`manifest.json` records `sourceSHA`, `artifact`, `finish`, `language`, and `host` (display, permissions and GPU).
+`manifest.json` records `sourceSHA`, `cliOrigin`, `cliVersion`, `cliSourceCommit` or `cliReleaseTag`, `finish`, `language`, and `host` (display, permissions and GPU).
 
 - `steps[]`: `step`, `title`, `expected`, `prototype`, `status` (`pass`, `fail`, `not-run`, `skipped`), `reason`,
   `seconds` (how long the step took), `measures` (numbers a step records, below), `file` (full screen), `crop`
