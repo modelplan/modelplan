@@ -4784,8 +4784,8 @@
                 "zh": "Codex"
               },
               "plan": {
-                "en": "failed 09:20",
-                "zh": "读不到 · 09:20"
+                "en": "Sign-in expired",
+                "zh": "登录过期"
               },
               "label": {
                 "en": "7d",
@@ -4807,7 +4807,7 @@
                 "en": "in 4d 3h",
                 "zh": "4天3时后"
               },
-              "mark": "none",
+              "mark": "question",
               "emphasis": "none",
               "bar": {
                 "lit": 8,
@@ -4863,8 +4863,8 @@
               },
               "peak": false,
               "spoken": {
-                "en": "Codex, weekly quota 64% left, resets in 4d 3h. can't read, last read 09:20, Return opens the Deck on it",
-                "zh": "Codex，周额度剩 64%，4天3时后重置。读不到，上次成功 09:20，按回车打开完整面板并选中"
+                "en": "Codex, weekly quota 64% left, resets in 4d 3h. can't read, last read 09:20. Sign-in expired, Return opens the Deck on it",
+                "zh": "Codex，周额度剩 64%，4天3时后重置。读不到，上次成功 09:20。登录过期，按回车打开完整面板并选中"
               },
               "lane": {
                 "bands": [
@@ -19070,8 +19070,8 @@
                 "zh": "Codex"
               },
               "plan": {
-                "en": "failed 09:20",
-                "zh": "读不到 · 09:20"
+                "en": "Sign-in expired",
+                "zh": "登录过期"
               },
               "label": {
                 "en": "7d",
@@ -19093,7 +19093,7 @@
                 "en": "in 4d 3h",
                 "zh": "4天3时后"
               },
-              "mark": "none",
+              "mark": "question",
               "emphasis": "none",
               "bar": {
                 "lit": 8,
@@ -19149,8 +19149,8 @@
               },
               "peak": false,
               "spoken": {
-                "en": "Codex, weekly quota 36% used, resets in 4d 3h. can't read, last read 09:20, Return opens the Deck on it",
-                "zh": "Codex，周额度已用 36%，4天3时后重置。读不到，上次成功 09:20，按回车打开完整面板并选中"
+                "en": "Codex, weekly quota 36% used, resets in 4d 3h. can't read, last read 09:20. Sign-in expired, Return opens the Deck on it",
+                "zh": "Codex，周额度已用 36%，4天3时后重置。读不到，上次成功 09:20。登录过期，按回车打开完整面板并选中"
               },
               "lane": {
                 "bands": [
