@@ -291,7 +291,8 @@ import ModelPlanWire
             ("reserve", [Sub(provider: "codex", windows: [week(34)], reserve: true)]),
             ("overage", [paid("codex", value: "2h", en: "2h", zh: "2时")]),
             ("prepaid", [Sub(provider: "deepseek", windows: [], balance: 18.46, currency: "USD")]),
-            ("kept-balance", [Sub(provider: ReaderKeyProvider.deepseek.rawValue, windows: [], state: "failed",
+            // A kept value makes the engine's row stale, not failed (schema/app-cli/rows-design.md).
+            ("kept-balance", [Sub(provider: ReaderKeyProvider.deepseek.rawValue, windows: [], state: "stale",
                                   value: "retained", age: 4_800, failure: "network", balance: 18.46, currency: "USD")]),
             ("monthly-only", [Sub(provider: "codex", windows: [month(60, 288)])]),
             ("long-names", [Sub(provider: "copilot", plan: "Enterprise Business Unlimited", windows: [week(34)],
@@ -405,8 +406,9 @@ import ModelPlanWire
                 let amount = String(format: "$%.2f", balance)
                 let kept = sub.value == "retained"
                 return try engineTile(Self.ref(index), kept ? .kept : .amount, vendor: vendor, plan: plan,
-                                      label: kept ? ("旧", "old") : ("余额", "Balance"),
-                                      value: (amount, amount), under: ("余额", "Balance"), spoken: (name, name))
+                                      label: kept ? ("旧", "old") : ("余额", "Balance"), value: (amount, amount),
+                                      // A kept wallet has no word under its amount (cli/internal/surfaces widgetRow).
+                                      under: kept ? ("", "") : ("余额", "Balance"), spoken: (name, name))
             }
             if window?.full == true, let back = sub.back {
                 return try engineTile(Self.ref(index), .paidUse, vendor: vendor, plan: plan, label: ("恢复", "back"),

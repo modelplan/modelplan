@@ -80,11 +80,16 @@ private actor SettingsSceneEngine: EngineClient {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any], path)
     }
 
-    /// The `normal` engine scene's rows in the captured snapshot's envelope, and the notification scenes.
-    private func engineScenes(wallet: Bool = false) throws -> Scenes {
+    /// The `normal` engine scene's rows in the captured snapshot's envelope, and the notification scenes. `wallet` reads
+    /// `eight`, which holds a US-dollar wallet; `kept` has that wallet as a failed read leaves it (#3271).
+    private func engineScenes(wallet: Bool = false, kept: Bool = false) throws -> Scenes {
         let all = try schema("surfaces/scenes.json")
-        let scene = try XCTUnwrap((all["scenes"] as? [[String: Any]])?.first { $0["name"] as? String == (wallet ? "eight" : "normal") })
-        let projected = try XCTUnwrap(scene["projection"] as? [String: Any])
+        let list = try XCTUnwrap(all["scenes"] as? [[String: Any]])
+        let scene = try XCTUnwrap(list.first { $0["name"] as? String == (wallet ? "eight" : "normal") })
+        var projected = try XCTUnwrap(scene["projection"] as? [String: Any])
+        if kept {
+            projected["rows"] = try keptWallet(try XCTUnwrap(projected["rows"] as? [[String: Any]]), like: list)
+        }
         var snapshot = try schema("captures/WireRowsSnapshot.json")
         var projection = try XCTUnwrap(snapshot["projection"] as? [String: Any])
         for key in ["rowsVersion", "rows", "rowsSummary"] { projection[key] = try XCTUnwrap(projected[key], key) }
@@ -98,6 +103,29 @@ private actor SettingsSceneEngine: EngineClient {
         let now = try XCTUnwrap(ISO8601DateFormatter().date(from: stamp))
         let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: snapshot))
         return Scenes(now: now, rows: rows, tools: tools, notices: notices)
+    }
+
+    /// The wallet after a failed read the user need not act on: its own balance, with the row and account facts the
+    /// engine gives the kept reading of the `network_kept` scene.
+    private func keptWallet(_ rows: [[String: Any]], like scenes: [[String: Any]]) throws -> [[String: Any]] {
+        let scene = try XCTUnwrap(scenes.first { $0["name"] as? String == "network_kept" })
+        let projection = try XCTUnwrap(scene["projection"] as? [String: Any])
+        let model = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first { $0["state"] as? String == "stale" })
+        let reading = try XCTUnwrap((model["accounts"] as? [[String: Any]])?.first)
+        var rows = rows
+        let index = try XCTUnwrap(rows.firstIndex { $0["id"] as? String == "deepseek" })
+        var row = rows[index]
+        for key in ["state", "reason", "nextStep", "expiresAt", "stateAfterExpiry"] { row[key] = try XCTUnwrap(model[key], key) }
+        var account = try XCTUnwrap((row["accounts"] as? [[String: Any]])?.first)
+        for key in ["valueState", "observedAt", "freshUntil", "lastFailure"] { account[key] = try XCTUnwrap(reading[key], key) }
+        var credits = try XCTUnwrap(account["credits"] as? [String: Any])
+        credits["observedAt"] = try XCTUnwrap(reading["observedAt"])
+        account["credits"] = credits
+        account.removeValue(forKey: "quotaDisplay")
+        account.removeValue(forKey: "nextChangeAt")
+        row["accounts"] = [account]
+        rows[index] = row
+        return rows
     }
 
     /// One allowed local-history scope for each tool the scene reads; with `deepSeek`, also DeepSeek's key scope,
@@ -299,6 +327,7 @@ private actor SettingsSceneEngine: EngineClient {
         defer { application.appearance = appearance }
         let scenes = try engineScenes()
         let wallet = try engineScenes(wallet: true)
+        let keptBalance = try engineScenes(wallet: true, kept: true)
         var images = [[String: Any]]()
         for finish in TEWindowFrame.Finish.allCases {
             application.appearance = NSAppearance(named: finish == .black ? .darkAqua : .aqua)
@@ -311,6 +340,15 @@ private actor SettingsSceneEngine: EngineClient {
                         images.append(try await picture(balance, pane: pane, key: key, scenes: wallet,
                             file: "settings-subs-wallet-\(suffix)", into: folder))
                         balance.settingsHost.suspend()
+                        let older = try await launch(keptBalance, finish: finish, english: english)
+                        images.append(try await picture(older, pane: pane, key: key, scenes: keptBalance, prepare: { _ in
+                            try await self.wait("the wallet row is the kept one") {
+                                older.settingsHost.application.editor.context.subscriptions.contains {
+                                    $0.tool == "deepseek" && $0.source == .stale && $0.causeCode == "network"
+                                }
+                            }
+                        }, file: "settings-subs-wallet-kept-\(suffix)", into: folder))
+                        older.settingsHost.suspend()
                     }
                     images.append(try await picture(app, pane: pane, key: key, scenes: scenes,
                         file: "settings-\(key.dropFirst("section-".count))-\(suffix)", into: folder))

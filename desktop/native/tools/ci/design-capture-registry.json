@@ -1520,7 +1520,11 @@
         "settings-subs-wallet-silver-en-US.png",
         "settings-subs-wallet-silver-zh-CN.png",
         "settings-subs-wallet-black-en-US.png",
-        "settings-subs-wallet-black-zh-CN.png"
+        "settings-subs-wallet-black-zh-CN.png",
+        "settings-subs-wallet-kept-silver-en-US.png",
+        "settings-subs-wallet-kept-silver-zh-CN.png",
+        "settings-subs-wallet-kept-black-en-US.png",
+        "settings-subs-wallet-kept-black-zh-CN.png"
       ],
       "verifier": null
     },
