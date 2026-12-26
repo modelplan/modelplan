@@ -291,7 +291,7 @@ public enum SettingsCatalogue {
         .init(.teHaptics,"Haptics","触感反馈","Play tactile feedback on supported Macs.","在支持的 Mac 上有轻微震动。"),
         .init(.teRunLamp,"Run light","运行灯","Choose how the run light appears.","选择运行灯的显示方式。"),
         .init(.teSelfTest,"Startup self-test","启动自检","Show the Deck's light check when it opens.","打开完整面板时进行灯光自检。"),
-        .init(.skin,"Deck skin","完整面板外观","Choose Rocket graphite/grey or TE following the system, silver or black. A new skin opens the next time you show the Deck.","选择火箭石墨／灰，或机械面板的跟随系统、银／黑。下次打开完整面板时应用新皮肤。"),
+        .init(.skin,"Deck skin","完整面板外观","Choose system, silver or black. The change applies the next time you open the Deck.","选择跟随系统、银或黑。下次打开完整面板时应用。"),
         .init(.showDock,"Show Quota Bar","显示额度条","Same as Show Quota Bar in the menu bar icon's menu. When off, turn it back on there.","与菜单栏图标菜单里的「显示额度条」相同；关闭后可在那里重新打开。"),
         .init(.autoHide,"Auto-collapse when the pointer leaves","鼠标离开后自动收起","Shrinks to a strip on the edge; rest the pointer there to expand it. Same as Auto-Collapse in the Quota Bar menu.","缩成贴边细条，鼠标靠近稍停即可展开；与额度条右键菜单里的「自动收起」相同。"),
         .init(.reveal,"Pause before opening","展开前停顿","Wait before revealing the edge Quota Bar.","指针在边缘停一会儿才展开。"),
@@ -414,9 +414,6 @@ public enum SettingsCatalogue {
                         subtitle = .init("Hide the Quota Bar while an app is in full screen.", "应用全屏时隐藏额度条。")
                     } else if isTE && key == .dockEdge {
                         subtitle = .init("Choose which side of the display holds the Quota Bar.", "选择额度条停靠在显示器的哪一侧。")
-                    } else if key == .skin && !c.supportsTESkin {
-                        subtitle = .init("Choose Rocket graphite or grey. The change applies the next time you open the Deck.",
-                                         "选择火箭石墨或灰色。下次打开完整面板时应用。")
                     } else if [.dockDisplay, .dockPosition, .dockEdge].contains(key) {
                         let current = SettingsDockPlacementText.current(c.dockPlacementObservation, displays: c.displays)
                         subtitle = .init(current.english + " " + d.subtitle.english, current.chinese + " " + d.subtitle.chinese)
@@ -495,9 +492,7 @@ public enum SettingsCatalogue {
         case .sliverAlert: return .toggle(p.sliverAlert)
         case .showAllModels: return .toggle(p.showAllModels)
         case .skin:
-            let available = c.supportsTESkin ? SettingsSkin.allCases : [.graphite, .grey]
-            return .choice(available.contains(p.skin) ? p.skin.rawValue : SettingsSkin.graphite.rawValue,
-                           options: available.map(\.rawValue))
+            return .choice(p.skin.rawValue, options: SettingsSkin.allCases.map(\.rawValue))
         case .showDock: return .toggle(p.showDock)
         case .autoHide: return .toggle(p.autoHide)
         case .reveal: return .choice(String(p.revealMilliseconds), options: [100,150,300].map(String.init))

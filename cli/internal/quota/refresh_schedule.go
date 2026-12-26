@@ -47,13 +47,13 @@ func PlanScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 	plan, err := planScopeRefresh(p, scope, now)
 	definition, known := consent.Definition(scope)
 	if known && plan.Admitted && definition.Class != consent.Local && FirstReadPaused(p, definition.Tool) {
-		plan.Paused = !signedInAgain(p, definition.Tool) && !zaiTakeoverDue(p, definition.Tool)
+		plan.Paused = !firstReadPauseEnded(p, definition.Tool) && !zaiTakeoverDue(p, definition.Tool)
 	}
 	return plan, err
 }
 
-// signedInAgain reports a new sign-in or grant since the last failure.
-func signedInAgain(p Paths, tool string) bool {
+// firstReadPauseEnded checks the signals that can lift the first-read pause.
+func firstReadPauseEnded(p Paths, tool string) bool {
 	if tool == zaiVendor {
 		_, moved := zcodeGenerationRetryAt(p)
 		return moved || zcodeRepeatedSignIn(p)
@@ -69,8 +69,7 @@ func signedInAgain(p Paths, tool string) bool {
 	if err != nil {
 		return false
 	}
-	_, again := state.earlyAt(p, tool, grant)
-	return again || state.signedInSince(p, tool, grant)
+	return state.pauseEnded(p, tool, grant)
 }
 
 func planScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, error) {
@@ -260,7 +259,14 @@ func (d readDeadlines) next(manual bool) time.Time {
 
 // endsWait: something happened after the attempt at last that makes its wait pointless.
 func (p Paths) endsWait(last time.Time, code string, signInChanged bool) bool {
-	return !last.IsZero() && (signInChanged || (code == "network" || code == "timeout") && p.NetworkReturnedAt.After(last))
+	if last.IsZero() {
+		return false
+	}
+	if signInChanged {
+		return true
+	}
+	// A system return or a successful network answer must follow this attempt.
+	return (code == "network" || code == "timeout") && (p.NetworkReturnedAt.After(last) || p.NetworkAnsweredAt.After(last))
 }
 
 // readAgain applies the rule to a reader that would otherwise wait until next.

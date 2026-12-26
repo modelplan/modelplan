@@ -18,8 +18,6 @@ enum SettingsWords {
         case "S": pair = ("Small", "小")
         case "M": pair = ("Medium", "中")
         case "L": pair = ("Large", "大")
-        case "graphite": pair = ("Deep graphite", "深石墨")
-        case "grey": pair = ("Original grey", "原侧框灰")
         case "teSystem": pair = ("TE · Follow system", "机械面板 · 跟随系统")
         case "teSilver": pair = ("TE · Silver", "机械面板 · 银")
         case "teBlack": pair = ("TE · Black", "机械面板 · 黑")

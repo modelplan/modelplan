@@ -58,11 +58,6 @@ enum CockpitSchemeResponse {
   }
 }
 
-/// How an open enters. CKP-SHELL-33 (D186/D188, replaces D88's grow): from the menu bar icon the launch rack's
-/// visible part extends first and the attached cockpit then comes out from under the menu bar; every other entry (the
-/// widget ignition, a shortcut, a menu item) keeps the plain fade, with the rack simply there when attached.
-public enum CockpitEntrance: Equatable, Sendable { case fade, fromIcon }
-
 /// D88: where the one-time detach / put-back hint points, in screen coordinates.
 public struct CockpitAttachmentHintAnchor: Equatable {
   public let attached: Bool

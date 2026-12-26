@@ -19,6 +19,7 @@ type copilotRecord struct {
 	Snapshot   string           `json:"snapshot,omitempty"`
 	Kind       string           `json:"kind"`
 	At         time.Time        `json:"at"`
+	StartAt    *time.Time       `json:"startAt,omitempty"`
 	Session    string           `json:"session,omitempty"`
 	Trace      string           `json:"trace,omitempty"`
 	Span       string           `json:"span,omitempty"`
@@ -139,9 +140,7 @@ func decodeCopilotEvent(data []byte, state *historyDecodeState, session string) 
 	at := historyStamp(event.At)
 	switch event.Type {
 	case "session.start":
-		if !at.IsZero() {
-			state.StartDay = at.Format("2006-01-02")
-		}
+		state.StartAt = &at
 	case "session.usage_record":
 		u := event.Data.Usage
 		if u == nil || copilotModel(u.Model) == "" || (event.ID == "" && u.Accounting.Sequence <= 0) {
@@ -170,12 +169,8 @@ func decodeCopilotEvent(data []byte, state *historyDecodeState, session string) 
 			if model == "" {
 				continue
 			}
-			r := copilotRecord{Kind: "model", At: at, Session: session, Credits: copilotNonnegative(m.Credits), Calls: copilotNonnegative(m.Requests.Count)}
+			r := copilotRecord{Kind: "model", At: at, StartAt: state.StartAt, Session: session, Credits: copilotNonnegative(m.Credits), Calls: copilotNonnegative(m.Requests.Count)}
 			d := historyDatum{ID: event.ID + "/model/" + id, At: at, Model: model, Counts: m.Tokens.counts(), Copilot: &r}
-			if at.IsZero() || state.StartDay == "" || state.StartDay != at.Format("2006-01-02") {
-				d.At = time.Time{}
-				d.Unallocated = "session_spans_unknown_or_multiple_days"
-			}
 			rows = append(rows, d)
 		}
 		return rows, nil
