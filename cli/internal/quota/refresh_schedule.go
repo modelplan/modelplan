@@ -52,8 +52,12 @@ func PlanScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 	return plan, err
 }
 
-// signedInAgain: Codex, or a managed reader, saw a new sign-in or grant since its last failure.
+// signedInAgain reports a new sign-in or grant since the last failure.
 func signedInAgain(p Paths, tool string) bool {
+	if tool == zaiVendor {
+		_, moved := zcodeGenerationRetryAt(p)
+		return moved || zcodeRepeatedSignIn(p)
+	}
 	if tool == toolid.Codex {
 		return codexSignedInAgain(p.Cache, CodexHome())
 	}
@@ -163,7 +167,7 @@ func planScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 				}
 			}
 		}
-		d, err := legacyRefreshDeadlines(p, definition.Tool, previous)
+		d, err := legacyRefreshDeadlines(p, definition.Tool, previous, now)
 		// A budget shared with another reader (Kimi) holds an explicit refresh too.
 		auto, known := readerGatesNext(p.Cache, definition.Tool, d.auto, false)
 		manual, _ := readerGatesNext(p.Cache, definition.Tool, d.manual, false)
@@ -278,7 +282,7 @@ func (p Paths) readAgain(next, last time.Time, code string, signInChanged bool, 
 }
 
 // legacyRefreshDeadlines applies the rule to a reader whose reservation is its reader-attempt file.
-func legacyRefreshDeadlines(p Paths, provider string, previous codexbarEntry) (readDeadlines, error) {
+func legacyRefreshDeadlines(p Paths, provider string, previous codexbarEntry, now time.Time) (readDeadlines, error) {
 	if provider == zaiVendor {
 		return zaiRefreshDeadlines(p, previous)
 	}
@@ -294,6 +298,8 @@ func legacyRefreshDeadlines(p Paths, provider string, previous codexbarEntry) (r
 		return readDeadlines{unrecorded: true}, nil
 	}
 	var typedAttempt time.Time
+	succeeded := previous.Status == "ok" && !previous.Withheld
+	windows := previous.Windows
 	code := previous.ErrorCode
 	switch provider {
 	case "copilot":
@@ -304,12 +310,24 @@ func legacyRefreshDeadlines(p Paths, provider string, previous codexbarEntry) (r
 			return readDeadlines{}, nil
 		}
 		s := loadAntigravityState(p.Cache)
+		succeeded = succeeded && s.Availability == "ok" && s.Failures == 0 && s.Good != nil
+		if succeeded {
+			// A cache-only projection may already have dropped a reset window.
+			windows = s.Good.Windows
+		}
 		next, typedAttempt, code = laterRefreshTime(next, s.NextAt), s.AttemptAt, s.ErrorCode
 	}
 	// A reservation of an older version has no attempt time and keeps its full hold.
 	var last time.Time
 	if budget.AttemptAt != nil {
 		last = laterRefreshTime(*budget.AttemptAt, typedAttempt)
+	}
+	// Only the reading from this attempt can replace its regular wait. A retained reading
+	// after a failure, an unfinished attempt or a longer reservation keeps its own deadline.
+	if runtimeRhythm(provider) && succeeded && !last.IsZero() && previous.ObservedAt.Equal(last) &&
+		code == "" && (next.Equal(last.Add(readerFloor)) || next.Equal(last.Add(NativeEvery))) {
+		// Older successful attempts stored the ten-minute interval in both clocks.
+		next = p.rhythmDeadline(last, now, resetPassed(windows, last, now))
 	}
 	return p.readAgain(next, last, code, pastedKeyChanged(p, provider, previous), budget.ServerUntil), nil
 }
@@ -389,10 +407,9 @@ func localReaderFailure(code string) bool {
 	return false
 }
 
-// When a saved-login reader reads again (#3166). The interval is Pulse's, from
+// When a reader on the shared rhythm reads again (#3166, #3345). The interval is Pulse's, from
 // three signals (rhythmInterval below): a local agent wrote a record, a read found a number moved, the
-// user looked. A wake
-// or a reset that has passed since the last read makes the next one due at the five-minute floor.
+// user looked. A wake or a reset that has passed since the last read makes the next one due at the five-minute floor.
 // The floor, Retry-After and the failure back-off are not the rhythm's to shorten.
 
 // RefreshSavedLogins asks the saved-login readers alone, for a refresh the user asked for: each
@@ -423,15 +440,22 @@ func (s *readerState) deadline(p Paths, now time.Time) time.Time {
 	if stored.IsZero() || s.Failures > 0 || s.KeychainRetries > 0 || !s.succeeded() {
 		return stored
 	}
-	next := s.AttemptedAt.Add(readerFloor)
-	if !p.WokeAt.After(s.AttemptedAt) && !s.resetPassed(now) {
-		next = s.AttemptedAt.Add(rhythmInterval(rhythmSignals{
-			lastAgentActivity: lastAgentActivity(p.Cache, now),
-			lastChange:        lastReadingChange(p.Cache),
-			lastLooked:        p.LookedAt,
-		}, now))
+	return laterRefreshTime(p.rhythmDeadline(s.AttemptedAt, now, s.resetPassed(now)), stored)
+}
+
+func runtimeRhythm(provider string) bool {
+	return provider == (antigravityAdapter{}).Vendor() || provider == (kiroAdapter{}).Vendor()
+}
+
+func (p Paths) rhythmDeadline(last, now time.Time, reset bool) time.Time {
+	if p.WokeAt.After(last) || reset {
+		return last.Add(readerFloor)
 	}
-	return laterRefreshTime(next, stored)
+	return last.Add(rhythmInterval(rhythmSignals{
+		lastAgentActivity: lastAgentActivity(p.Cache, now),
+		lastChange:        lastReadingChange(p.Cache),
+		lastLooked:        p.LookedAt,
+	}, now))
 }
 
 // succeeded: the newest attempt published a reading. One that did not finish keeps the floor.
@@ -444,16 +468,26 @@ func (s *readerState) succeeded() bool {
 // resetPassed: a window of the stored reading has reset since that reading was taken.
 func (s *readerState) resetPassed(now time.Time) bool {
 	return slices.ContainsFunc(s.Entries, func(e readerEntry) bool {
-		return e.Account != nil && slices.ContainsFunc(e.Account.Windows, func(w Window) bool {
-			return w.ResetsAt != nil && w.ResetsAt.After(s.AttemptedAt) && !w.ResetsAt.After(now)
-		})
+		return e.Account != nil && resetPassed(e.Account.Windows, s.AttemptedAt, now)
 	})
 }
 
-// lastReadingChange is the newest moved number of any saved-login reader: as in Pulse, one signal
-// for all of them.
+func resetPassed(windows []Window, last, now time.Time) bool {
+	return slices.ContainsFunc(windows, func(w Window) bool {
+		return w.ResetsAt != nil && w.ResetsAt.After(last) && !w.ResetsAt.After(now)
+	})
+}
+
+// lastReadingChange is the newest moved number across the readers on this rhythm.
 func lastReadingChange(cache string) time.Time {
 	var newest time.Time
+	if snap := loadNative(cache); snap != nil {
+		for _, at := range snap.RhythmChanges {
+			if at.After(newest) {
+				newest = at
+			}
+		}
+	}
 	for provider, n := range nativeReaders {
 		if n.Managed == nil {
 			continue
@@ -510,8 +544,8 @@ var activityMemo struct {
 // interval(for:isWatched:now:); the file is the same at e02c7e6, which #3166 cites.
 // Copyright (c) 2026 qunqin24. Licensed under the Apache License, Version 2.0.
 // Modified by ModelPlan (#3166): Swift to Go; the five-minute reader floor replaces Pulse's two
-// minutes; the unwatched and constrained or hidden-panel caps are left out, for the five readers that
-// use this are all watched in Pulse and no such signal reaches the engine.
+// minutes; the unwatched and constrained or hidden-panel caps are left out, as no such signal reaches
+// the engine. #3345 extends the same rule to the local runtime readers.
 
 // readerFloor is the shortest time between two reads of one provider.
 const readerFloor = 5 * time.Minute

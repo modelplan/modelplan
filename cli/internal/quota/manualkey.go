@@ -546,6 +546,17 @@ func TestManualKey(ctx context.Context, c *http.Client, provider, key, region st
 	return manualKeyOutcome(provider, fetchManualKey(ctx, &client, provider, k, now))
 }
 
+// Check under the same lock as replacement and removal, including while a change
+// is between its file write and generation bump. Never hold it across a request.
+func manualKeyGenerationCurrent(dir, provider string, generation uint64) bool {
+	unlock, err := lockManualKeys(dir)
+	if err != nil {
+		return false
+	}
+	defer unlock()
+	return manualKeyGenerations(dir)[provider] == generation
+}
+
 // TestStoredManualKey tests the key already saved for provider, in the file or in the app's Keychain item
 // (askApp, nil when no app is there). It is a use of a saved key, so the key's own scope decides: it is
 // asked live before the key is read, again after it was read, and at the dispatch.
@@ -557,7 +568,13 @@ func TestStoredManualKey(ctx context.Context, c *http.Client, dir, provider stri
 	if !allowed() {
 		return ManualKeyNotAllowed
 	}
+	unlock, err := lockManualKeys(dir)
+	if err != nil {
+		return ManualKeyFailed
+	}
 	k, ok := loadManualKey(dir, provider)
+	generation := manualKeyGenerations(dir)[provider]
+	unlock()
 	if !ok {
 		return ManualKeyNoKey
 	}
@@ -575,10 +592,17 @@ func TestStoredManualKey(ctx context.Context, c *http.Client, dir, provider stri
 	default:
 		return ManualKeyFailed
 	}
-	generation := manualKeyGenerations(dir)[provider]
-	outcome := TestManualKey(readers.WithLiveAdmission(ctx, allowed), c, provider, k.Key, k.Region, now)
+	current := func() bool {
+		return manualKeyGenerationCurrent(dir, provider, generation)
+	}
+	outcome := TestManualKey(readers.WithLiveAdmission(ctx, func() bool {
+		return current() && allowed()
+	}), c, provider, k.Key, k.Region, now)
 	if outcome != ManualKeyOK && !allowed() {
 		return ManualKeyNotAllowed
+	}
+	if !current() {
+		return ManualKeyFailed
 	}
 	if outcome == ManualKeyOK {
 		acceptStoredManualKey(dir, provider, generation)

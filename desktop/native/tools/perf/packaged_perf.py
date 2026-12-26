@@ -43,6 +43,7 @@ FAILURES_BEFORE_REFRESH = 4
 MANUAL_SPACING_SECONDS = 31  # The engine answers a manual refresh at most every 30 seconds.
 STAGE = re.compile(r"timing launch stage=(\S+) uptimeMs=(\d+)")
 FRESH = re.compile(r"^(\S+) .*\breader tool=codex state=fresh\b")
+READER = re.compile(r"\breader tool=codex (state=.*)$")
 
 
 class MeasurementError(Exception):
@@ -158,6 +159,12 @@ def fresh_at(lines: list[str]) -> float | None:
     return None
 
 
+def after_press(asked: int, lines: list[str]) -> str:
+    """What followed a press that brought no reading: it tells a press that asked nothing from a read that failed (#3344)."""
+    states = [match[1] for match in map(READER.search, lines) if match]
+    return f"{asked} readings asked after the press, row then: {', '.join(states[-3:]) or 'unchanged'}"
+
+
 def saw_fresh(lines: list[str], tool: str) -> bool:
     return any(f"reader tool={tool} state=fresh" in line for line in lines)
 
@@ -250,31 +257,18 @@ class Session:
         ui.op_park({})
 
     def open_retry(self) -> str:
-        """Open the subscription list and return the id of the failed row's Retry button.
-
-        The list is the Subscriptions pane itself in older builds and its own window behind "Manage…" in newer ones.
-        """
-        ui, manage = self.ui, "ax:settings.subscriptions.manage"
+        """Find the failed row's Retry button on the Subscriptions page in Settings."""
+        ui = self.ui
         ui.op_await({"target": "status-item", "timeout": 45})
         ui.op_click({"target": "status-item", "button": "right"})
         time.sleep(1.2)
         ui.op_press({"by": "title", "value": "Settings…"})
-        pane = {"within": "settings-window", "match": "ax:settings.pane.subscriptions"}
+        pane = {"within": "settings-window", "match": "ax:section-subs"}
         ui.op_await({"target": pane, "timeout": 30})
-        ui.op_clickAlong({"target": pane, "dx": 110})
+        ui.op_click({"target": pane})
         ui.op_park({})
-        opened, deadline = False, time.monotonic() + 45
-        while time.monotonic() < deadline:
-            tree = ui.tree()
-            button = walk.resolve(tree, "ax^:subscriptions.fix.codex")
-            if button is not None:
-                return button["id"]
-            if not opened and walk.resolve(tree, manage) is not None:
-                ui.op_click({"target": manage})
-                ui.op_park({})
-                opened = True
-            time.sleep(0.5)
-        raise MeasurementError("the failed Codex row offered no Retry button")
+        retry = {"within": "settings-window", "match": "ax^:subscriptions.fix.codex"}
+        return ui.await_target(retry, 45)["id"]
 
 
 class Rig:
@@ -382,7 +376,10 @@ def measure_manual_refresh(rig: Rig, settings: Path) -> dict:
             pressed = time.time()
             session.ui.op_press({"by": "id", "value": button})
             returned = time.time()
-            shown = session.wait_for(lambda: fresh_at(log.lines()), 60, "the refreshed Codex reading")
+            try:
+                shown = session.wait_for(lambda: fresh_at(log.lines()), 60, "the refreshed Codex reading")
+            except MeasurementError as error:
+                raise MeasurementError(f"{error}; {after_press(len(attempts()) - known, log.lines())}") from error
             asked = attempts()[known:]
             if len(asked) != 1 or asked[0] < pressed - 0.01 or shown < pressed:
                 raise MeasurementError("an automatic reading ran together with the manual refresh")

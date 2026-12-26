@@ -335,7 +335,13 @@ func collectGrok(ctx context.Context, c *http.Client, r readerContext) readerOut
 	}
 	// D99: the session-scoped model list on the same host with the same headers; best effort, 3 s.
 	reported := reportedModelsGET(ctx, c, grokHost+"/v1/models", grokHeaders(auth))
-	return readerOutcome{Entry: readerEntry{Status: "ok", Account: a, Notice: notice, ReportedModels: reported, Metadata: readerMetadata{CredentialKey: credentialKey, AccountKey: accountKey, VerifiedAt: r.Now.UTC(), Plan: a.Plan}}}
+	// The display defaults to Grok Build even when billing omits the plan flag.
+	// Only an explicit flag can establish a change of plan.
+	plan := ""
+	if billing.Config.Unified != nil {
+		plan = a.Plan
+	}
+	return readerOutcome{Entry: readerEntry{Status: "ok", Account: a, Notice: notice, ReportedModels: reported, Metadata: readerMetadata{CredentialKey: credentialKey, AccountKey: accountKey, VerifiedAt: r.Now.UTC(), Plan: plan}}}
 }
 
 // grokTeamUnsupported: the billing call refused the request itself (a 4xx other than the

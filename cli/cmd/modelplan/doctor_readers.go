@@ -68,6 +68,9 @@ func doctorReaderLine(r quota.ReaderDiagnostic) string {
 	if r.Cause != "" {
 		extra += "  cause=" + r.Cause
 	}
+	if r.KiroExit != nil {
+		extra += fmt.Sprintf("  exitCode=%d  step=%s", r.KiroExit.ExitCode, r.KiroExit.Step)
+	}
 	if r.NextRetry != "" {
 		extra += "  nextRetry=" + r.NextRetry
 	}

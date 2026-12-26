@@ -66,7 +66,7 @@ func TestRefreshReadsTheAccountWithoutIdsAndNeverConsumes(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls, _ := os.ReadFile(log)
-	if got := strings.Fields(string(calls)); strings.Join(got, ",") != "initialize,initialized,account/rateLimits/read,account/read,model/list,model/list" {
+	if got := strings.Fields(string(calls)); strings.Join(got, ",") != "initialize,initialized,account/read,account/rateLimits/read,account/read,model/list,model/list" {
 		t.Fatalf("calls = %v", got)
 	}
 	b, _ := os.ReadFile(accountPath(cache))
