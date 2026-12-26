@@ -70,6 +70,8 @@ type nativeState struct {
 	// view, is served until that read ends.
 	Staged    map[string]nativeSummary `json:"staged,omitempty"`
 	Replaying bool                     `json:"replaying,omitempty"`
+	// LostSession survives restarts because an abandoned source may be the only copy.
+	LostSession bool `json:"lostSession,omitempty"`
 	// Rejected: a record failed validation, in this batch of the read or an earlier one.
 	Rejected bool `json:"rejected,omitempty"`
 	// Refused: the record at Offset is a new session that found no room. It is read once there is.
@@ -534,7 +536,8 @@ func RefreshNative(ctx context.Context, root, cache string, a NativeAccess, now 
 				full := nativeKeep(s.Summaries, s.Staged, published)
 				// A refused record is met again, unless the source changed first.
 				lost := s.Refused && change != s.ChangeRef
-				s.Replaying, s.Staged, s.Rejected = len(s.Summaries) > 0, nil, full || lost
+				s.LostSession = s.LostSession || full || lost
+				s.Replaying, s.Staged, s.Rejected = len(s.Summaries) > 0, nil, false
 			}
 			s.Refused = false
 			target := s.Summaries
@@ -635,7 +638,7 @@ func RefreshNative(ctx context.Context, root, cache string, a NativeAccess, now 
 			s.Summaries, s.ModelValidationRevision = kept, ""
 		}
 		// Nor may what an interrupted replay recovered wait for a source that may not return.
-		s.Rejected = nativeKeep(s.Summaries, s.Staged, published) || s.Rejected
+		s.LostSession = nativeKeep(s.Summaries, s.Staged, published) || s.LostSession
 	}
 	nativeExpire(s.Summaries, now)
 	nativeExpire(s.Staged, now)
@@ -654,7 +657,7 @@ func RefreshNative(ctx context.Context, root, cache string, a NativeAccess, now 
 		gate.Next = now.Add(wait).UTC()
 	}
 	// Applied after the gate: a rejection from an earlier batch is not a failure of this one.
-	if s.Rejected && s.Availability == "ok" {
+	if (s.Rejected || s.LostSession) && s.Availability == "ok" {
 		s.Availability = "partial"
 	}
 	if !nativeSaveState(nativeCachePath(cache, a), s) {

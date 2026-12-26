@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
-// Local push preflight (D481): runs only the cheap checks that matter for the diff against origin/main, one at a time,
-// and on success writes <git-common-dir>/preflight/<HEAD sha>.ok for the push guard.
+// Local push preflight (D481): the quick look before a push. It runs only the cheap checks that matter for the diff against
+// origin/main, one at a time, and exits 0 when they passed.
 //   node scripts/preflight.mjs [--strict] [--all-webkit] [--pr-body <file>] [--te-proto-diff[=strict]]
 // Also the pr-format step (D664): the PR-body checks (check-pr-body rules, the Visual-change line) on a draft body when one exists, and
 // third-party notices (python3 scripts/third-party-notices.py) whenever its inputs change. The notices step runs with GOPROXY=off so it
 // never downloads modules; if go cannot resolve them from the local cache the step is a recorded SKIP (CI runs it), not a failure.
 // Selected by the diff alone: skill copies, GUI-map script tests, and up to 3 WebKit specs that changed or import a changed
 // module (one file at a time; "CI will run" names the other related specs; --all-webkit runs every spec). Missing WebKit skips selected specs;
-// --strict refuses the stamp. A change under desktop/, schema/ or testdata/ runs the whole cockpit unit suite. The PR-body check runs main's gate code and tables.
+// --strict makes that a failure. A change under desktop/, schema/ or testdata/ runs the whole cockpit unit suite. The PR-body check runs main's gate code and tables.
 // Every affected reader route has its registered inputs checked. Reader route contracts run locally only for routes whose own files changed (reader, fixtures, own test), up to 3; contracts
 // affected through shared files, and routes past the cap, are counted in a "CI will run" note (ci.yml runs every affected one).
 // Go runs -short tests for changed packages and vets those packages plus importers (all packages for a module change).
@@ -15,7 +15,7 @@
 // partition check (python3), the workflow policy tests (PyYAML) and the label rules. A missing tool is a recorded SKIP.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { basename, dirname, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findRouteContracts, replayPassed, routeContracts } from "./merge-gates/route-contracts.mjs";
@@ -23,7 +23,6 @@ import { portTouch, referenceGroups } from "./merge-gates/rules.mjs";
 import { parseVisualChange, visualPathsChanged } from "./merge-gates/visual.mjs";
 import { missingDeclaration } from "./design-captures-plan.mjs";
 
-export const STAMP_HEADER = "preflight v1";
 const COCKPIT_UNIT = "desktop/tests/cockpit/unit/";
 const LANGUAGE_AUDIT = `${COCKPIT_UNIT}host-strings.test.mjs`;
 const BROWSER = "desktop/tests/cockpit/browser/";
@@ -410,7 +409,7 @@ async function main() {
   const strict = process.argv.includes("--strict");
   const root = git(["rev-parse", "--show-toplevel"], process.cwd());
   if (git(["status", "--porcelain"], root)) {
-    console.error("preflight: refusing to run with uncommitted changes. Commit (or move them out) first; the stamp must describe a commit.");
+    console.error("preflight: refusing to run with uncommitted changes. Commit (or move them out) first; the checks read a commit.");
     return 2;
   }
   const head = git(["rev-parse", "HEAD"], root);
@@ -497,16 +496,9 @@ async function main() {
       }
     }
   });
-  if (failed) {
-    rmSync(resolve(common, "preflight", `${head}.ok`), { force: true });   // an earlier passing stamp for this head no longer attests
-    console.error(`preflight: ${failed} check(s) failed; no stamp written`);
-    return 1;
-  }
-  if (strict && skipped.length) { console.error(`preflight: --strict and ${skipped.length} check(s) skipped; no stamp written`); return 1; }
-  const dir = resolve(common, "preflight");
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(resolve(dir, `${head}.ok`), `${STAMP_HEADER}\n${ran.join("\n")}\n${skipped.map((n) => `skipped: ${n}`).join("\n")}${skipped.length ? "\n" : ""}`);
-  console.log(`preflight: all ${ran.length} check(s) passed; stamp ${resolve(dir, `${head}.ok`)}`);
+  if (failed) { console.error(`preflight: ${failed} check(s) failed`); return 1; }
+  if (strict && skipped.length) { console.error(`preflight: --strict and ${skipped.length} check(s) skipped`); return 1; }
+  console.log(`preflight: all ${ran.length} check(s) passed`);
   return 0;
 }
 

@@ -59,7 +59,7 @@ import ModelPlanTEShell
         history.action = #selector(openHistory)
         history.setAccessibilityLabel(t("管理 Antigravity 本机用量记录", "Manage Antigravity local usage history"))
         page.setGroups([
-            .init(id: "readers", title: t("可选读取器", "OPTIONAL READERS"), rows: [
+            .init(id: "readers", title: t("可选读取项", "OPTIONAL SOURCES"), rows: [
                 .init(id: "history", title: t("Antigravity 本机用量记录", "Antigravity local usage history"),
                       note: t("在订阅管理里单独授权读取本机历史", "Authorize local history separately in subscription management"),
                       controls: [history]),

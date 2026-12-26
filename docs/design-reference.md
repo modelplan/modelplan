@@ -71,7 +71,8 @@ One place per fact (#3052), each public standard once. The gate says what holds 
   is in the issue, too.
 - Approved pictures, state tables, ADRs and this file do not change together with product code: what ships or builds the app in `cli/`,
   `clients/` and `desktop/`. Tests, their lists and folder READMEs may travel with them. One exception for product code: a table row
-  loses its `code_differs` mark and nothing else changes. `checks` enforces this on a pull request, and again on each pull request a
+  loses its `code_differs` mark, or only names of the mark's closing `[differs: ...]` tag (the last name takes the tag with it),
+  and nothing else changes. `checks` enforces this on a pull request, and again on each pull request a
   merge group adds. It does not ask the pull requests that this repository's workflows open: the data mirror, the CodexBar pin and the
   automatic revert.
 - In the state tables a row that is right has no `code_differs` key at all: delete the key, do not set it to null.

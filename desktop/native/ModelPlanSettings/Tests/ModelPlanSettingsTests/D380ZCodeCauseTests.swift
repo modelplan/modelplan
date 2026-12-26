@@ -10,11 +10,11 @@ import XCTest
         for code in ["unsupported_login", "unknown_store_format"] {
             let card = try XCTUnwrap(ReaderCauseTable.entry(code: code, tool: "zai", toolName: "GLM"))
             XCTAssertEqual(card.reason.chinese, ownerLine)
-            XCTAssertEqual(card.action.chinese, "粘贴 key…")
+            XCTAssertEqual(card.action.chinese, "粘贴密钥…")
             XCTAssertEqual(card.target, .openSettings)
             let row = try XCTUnwrap(ReaderCauseTable.rowEntry(code: code, tool: "zai", toolName: "GLM", keyEntryAvailable: true))
             XCTAssertEqual(row.reason.chinese, ownerLine)
-            XCTAssertEqual(row.action.chinese, "粘贴 key…")
+            XCTAssertEqual(row.action.chinese, "粘贴密钥…")
             XCTAssertEqual(row.target, .addKey, "the action opens the D90 key field on the row")
             XCTAssertEqual(ReaderCauseTable.rowEntry(code: code, tool: "zai", toolName: "GLM", keyEntryAvailable: false)?.target, .openSettings)
             XCTAssertFalse(row.reason.chinese.contains("不支持"))

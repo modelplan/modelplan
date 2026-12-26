@@ -263,7 +263,10 @@ test('D791: with no known current effort the knob turns from the recommended one
   await detentKeys.nth(0).click();
   await expect(heading).toContainText('Preview L ' + shortName);
   await page.getByRole('button', { name: 'Models', exact: true }).click();
-  await expect(map).toHaveAttribute('data-view', 'ladder');
+  // #3292: 3D opens all the same. With no current level there is no pole or rocket, and every line is still named.
+  await expect(map).toHaveAttribute('data-view', 'wireframe');
+  await expect(map.locator('.te-pole')).toHaveCount(0);
+  await expect(map.locator('g.focus > .model-name')).toHaveAttribute('aria-label', 'GPT-6 Luna');
   await unmarked();
   expect(await page.evaluate(at => window.sent.slice(at).filter(message => message.type === 'action'), from)).toEqual([]);
 
@@ -520,22 +523,16 @@ test('D712 Models names each tier and shows one recommendation, one current ring
 
   alpha.efforts.find(tier => tier.effort === 'high').time = null;
   expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
-  await expect(map).toHaveAttribute('data-view', 'ladder');
-  release = await holdCurrentLevel(page);
-  await expect(map.locator('[data-role=te-recommended-point]')).toHaveText('★H');
-  await expect(map.locator('circle.current')).toHaveCount(1);
-  await expect(page.locator('.te-screen > .te-top > .te-screen-title')).toContainText('Some tiers lack published speed');
-  await expect(page.locator('.te-map-header small:first-child')).toHaveText('Some tiers lack published speed · showing flat view');
-  // The hint belongs to the compare row (D26 compare19), not to the page header.
-  await expect(page.locator('.te-compare-head small')).toHaveText('Turn to compare');
-  await expect(page.getByRole('heading', { name: 'Now M Alpha' })).toBeVisible();
-  await release();
+  await expect(map).toHaveAttribute('data-view', 'wireframe');
+  await expect(map.locator('circle.no-speed')).toHaveCount(1);
+  await expect(page.locator('.te-map-header small:first-child')).toHaveText('Floor: cost × speed · height: ability');
+  await expect(page.locator('[data-role=te-entry-note]')).toHaveText('○ no speed');
 
   for (const model of [alpha, bravo]) for (const effort of model.efforts) effort.time = null;
   expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
-  await expect(map).toHaveAttribute('data-view', 'ladder');
-  await expect(page.locator('.te-screen > .te-top > .te-screen-title')).toContainText('No published speed');
-  await expect(page.locator('.te-map-header small:first-child')).toHaveText('No published speed · showing flat view');
+  await expect(map).toHaveAttribute('data-view', 'wireframe');
+  await expect(map.locator('circle.no-speed')).toHaveCount(alpha.efforts.length + bravo.efforts.length);
+  await expect(page.locator('[data-role=te-entry-note]')).toHaveText('○ no speed');
   await expect(page.locator('[data-role=te-model-count]')).toHaveCount(0);
 });
 
@@ -1330,17 +1327,17 @@ test('b15-owner-15 (D26 map3d19): the 3D view sets a small rocket on the top of 
   // The rocket stands on the top of the pole (no ring any more: the prototype has none).
   await expect(map.locator('circle.current')).toHaveCount(0);
   const tip = await map.locator('g.focus polyline.te-pole').evaluate(node => node.getAttribute('points').split(' ').pop().split(',').map(Number));
-  const at = (await map.locator('g.focus [data-role=te-rocket]').getAttribute('transform')).match(/translate\(([-\d.]+) ([-\d.]+)\)/).slice(1).map(Number);
+  const at = (await map.locator('[data-role=te-rocket].of-focus').getAttribute('transform')).match(/translate\(([-\d.]+) ([-\d.]+)\)/).slice(1).map(Number);
   expect(Math.abs(at[0] - tip[0])).toBeLessThan(.6);
   expect(Math.abs(at[1] - (tip[1] - 9))).toBeLessThan(.6);
   // White for the selected model, grey for the others.
   const ink = locator => locator.evaluate(node => getComputedStyle(node.querySelector('path')).stroke);
-  expect(await ink(map.locator('g.focus [data-role=te-rocket]'))).toBe(await map.locator('g.focus polyline').first().evaluate(node => getComputedStyle(node).stroke));
+  expect(await ink(map.locator('[data-role=te-rocket].of-focus'))).toBe(await map.locator('g.focus polyline').first().evaluate(node => getComputedStyle(node).stroke));
 });
 
-// Review CR-1863-3d: every plotted model draws a rocket at its current tier, so a model with no speed there sends the view back to flat.
+// Review CR-1863-3d: every plotted model draws a rocket at its current tier, also with no speed there (#3292).
 for (const lacks of [false, true]) {
-  test('CR-1863-3d: 3D ' + (lacks ? 'falls back to flat when a plotted model lacks speed at its current tier' : 'keeps one rocket per plotted model'), async ({ page }) => {
+  test('CR-1863-3d: 3D keeps one rocket per plotted model' + (lacks ? ', also when one lacks speed at its current tier' : ''), async ({ page }) => {
     const { data, models } = ownerModels();
     // The second model has speed at its other tiers but, in the failing case, none at its current one (high).
     if (lacks) models[1].efforts.find(effort => effort.effort === 'high').time = null;
@@ -1349,20 +1346,16 @@ for (const lacks of [false, true]) {
     const key = page.getByRole('button', { name: 'Models', exact: true });
     const map = page.locator('[data-role=te-effort-map]');
     await key.click(); await key.click();
-    if (lacks) {
-      await expect(map).toHaveAttribute('data-view', 'ladder');
-      await expect(map.locator('[data-role=te-rocket]')).toHaveCount(0);
-    } else {
-      await expect(map).toHaveAttribute('data-view', 'wireframe');
-      const plotted = await map.locator('g.focus, g.secondary').count();
-      expect(plotted).toBeGreaterThan(1);
-      await expect(map.locator('[data-role=te-rocket]')).toHaveCount(plotted);
-    }
+    await expect(map).toHaveAttribute('data-view', 'wireframe');
+    const plotted = await map.locator('g.focus, g.secondary').count();
+    expect(plotted).toBeGreaterThan(1);
+    await expect(map.locator('[data-role=te-rocket]')).toHaveCount(plotted);
+    await expect(map.locator('circle.no-speed')).toHaveCount(lacks ? 1 : 0);
   });
 }
 
 for (const missing of ['current', 'ability', 'cost']) {
-  test(`D26 macrevd-1896-2: 3D falls back when a plotted model has no current ${missing === 'current' ? 'tier' : missing}`, async ({ page }) => {
+  test(`D26 macrevd-1896-2: 3D opens when a plotted model has no current ${missing === 'current' ? 'tier' : missing}`, async ({ page }) => {
     const { data, models } = ownerModels();
     withEffortComparisons(data);
     if (missing === 'current') {
@@ -1380,12 +1373,14 @@ for (const missing of ['current', 'ability', 'cost']) {
     await expect(used).toHaveCount(1);
     await expect(map.locator('.unused-model')).toHaveCount(2);
     await key.click();
-    await expect(map).toHaveAttribute('data-view', 'ladder');
-    await expect(map.locator('g.lit')).toHaveCount(1);
-    await expect(used).toHaveCount(1);
-    await expect(map.locator('.unused-model')).toHaveCount(2);
-    await expect(used.locator('title')).toContainText(models[1].name);
-    await expect(map.locator('.te-pole, [data-role=te-rocket]')).toHaveCount(0);
+    await expect(map).toHaveAttribute('data-view', 'wireframe');
+    await expect(map.locator('g.focus, g.secondary')).toHaveCount(2);
+    // Only the model with a current tier to stand at has a pole and a rocket; the other is named all the same.
+    await expect(map.locator('.te-pole')).toHaveCount(1);
+    await expect(map.locator('[data-role=te-rocket]')).toHaveCount(1);
+    await expect(map.locator('.model-name')).toHaveCount(2);
+    await expect(map.locator('g.secondary > .model-name')).toContainText('Sol 6.2');
+    await expect(map.locator('g.secondary > .model-name')).not.toContainText(/ (L|M|H|XH|MAX)$/);
   });
 }
 
@@ -3521,6 +3516,270 @@ test('#2855 second review 5: with the knob turned no answer stays lit, and the r
   }
 });
 
+// #3292: a missing published speed takes no view away. Three used models; Luna, which ran most, is the selected one.
+// `segments` counts the pieces of effort lines: a line goes to no point without a speed, and across none.
+const speedCases = [
+  { name: 'one-model-no-speed', open: 5, atFloor: false, segments: 8, change: ([, sol]) => { for (const level of sol.efforts) level.time = null; } },
+  { name: 'level-no-speed', open: 1, atFloor: true, segments: 10, change: ([luna]) => { luna.efforts[2].time = null; } },
+  { name: 'no-speed', open: 15, atFloor: true, segments: 0, change: used => { for (const model of used) for (const level of model.efforts) level.time = null; } },
+];
+function speedFixture(change) {
+  const { data, models, session } = ownerModels();
+  const used = models.slice(0, 3);
+  used.forEach((model, index) => model.efforts.forEach((level, rank) => { level.time = (40 + rank * 30) * [1, 1.8, .8][index]; }));
+  change(used);
+  data.details.publication.models = used;
+  data.details.publishedModels = used;
+  data.details.recentSessions = used.map((model, index) =>
+    session(model.id, index, '2026-11-04T12:20:00Z', 'high', 40_000 - index * 10_000));
+  return withEffortComparisons(data);
+}
+
+for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+  for (const locale of ['en', 'zh-CN']) {
+    for (const state of speedCases) {
+      test(`TE display visual evidence: Models 3D ${state.name} ${finish} ${locale}`, async ({ page }) => {
+        const out = process.env.COCKPIT_TE_VISUAL_OUT;
+        const receive = await openOwnerModels(page, speedFixture(state.change), theme);
+        expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
+        const key = page.locator('[data-act=page3]');
+        await key.press('Enter');
+        await key.press('Enter');
+        const chart = page.locator('[data-role=te-effort-map]');
+        await expect(chart).toHaveAttribute('data-view', 'wireframe');
+        const [word, view3D, legend] = locale === 'en' ?
+          ['no speed', '3D', 'Floor: cost × speed · height: ability'] : ['无速度', '立体', '成本 × 速度 = 地板 · 能力 = 高度'];
+        await expect(page.locator('.te-screen > .te-top > .te-screen-title')).toContainText(view3D);
+        await expect(page.locator('.te-map-header small')).toHaveText([legend]);
+        // The mark's legend stands where "not used" stands on the flat chart.
+        await expect(page.locator('[data-role=te-entry-note]')).toHaveText('○ ' + word);
+        // Every level without a speed is an open mark that says so on hover, and no other point says it.
+        const open = chart.locator('circle.no-speed');
+        await expect(open).toHaveCount(state.open);
+        expect(await open.evaluateAll(nodes => nodes.map(node => node.getAttribute('r')))).toEqual(Array(state.open).fill('3.5'));
+        const titles = await chart.locator('title').allTextContents();
+        expect(titles.filter(title => title.includes(' · ' + word))).toHaveLength(state.open);
+        await expect(chart.locator('g:has(> circle.no-speed) > title')).toHaveCount(state.open);
+        // Every model keeps its pole and its name. Without a speed the selected one stands on the floor of the speed axis.
+        await expect(chart.locator('polyline.te-pole')).toHaveCount(3);
+        await expect(chart.locator('[data-role=te-rocket]')).toHaveCount(3);
+        await expect(chart.locator('.model-name')).toHaveCount(3);
+        const foot = await chart.locator('g.focus polyline.te-pole').evaluate(node => Number(node.getAttribute('points').split(' ')[0].split(',')[1]));
+        if (state.atFloor) expect(foot).toBe(166);
+        else expect(foot).toBeLessThan(166);
+        const drawn = await chart.evaluate(svg => ({
+          lines: [...svg.querySelectorAll(':is(g.focus, g.secondary) > polyline:not(.te-pole, .te-label-leader)')]
+            .map(line => line.getAttribute('points').split(' ')),
+          open: [...svg.querySelectorAll('circle.no-speed')].map(node =>
+            Number(node.getAttribute('cx')).toFixed(1) + ',' + Number(node.getAttribute('cy')).toFixed(1)),
+        }));
+        expect(drawn.lines.reduce((count, line) => count + line.length - 1, 0)).toBe(state.segments);
+        expect(drawn.lines.flat().filter(vertex => drawn.open.includes(vertex))).toEqual([]);
+        if (out) {
+          await mkdir(out, { recursive: true });
+          await page.mouse.move(0, 0);
+          await page.evaluate(() => document.fonts.ready);
+          await page.locator('[data-role=te-deck]').screenshot({
+            path: join(out, `models-3d-${state.name}-${finish}-${locale}-1x.png`), scale: 'device', animations: 'disabled' });
+        }
+      });
+    }
+  }
+}
+
+// #3292 design review: states one step from the three above. Luna is the selected model, Sol the second; both were used at High.
+const speedDetails = [
+  { name: 'knob-no-speed', knob: 'xhigh', dots: 0, change: ([luna]) => { luna.efforts[3].time = null; } },
+  { name: 'no-pole', dots: 1, change: ([, sol]) => { sol.efforts = [sol.efforts[1]]; } },
+  { name: 'between-no-speed', dots: 1, change: ([, sol]) => { sol.efforts[0].time = null; sol.efforts[2].time = null; } },
+];
+
+/** The chart's points and rockets as painted: whether each centre pixel is its line colour or the screen. */
+async function paintedPoints(page) {
+  const chart = page.locator('[data-role=te-effort-map]');
+  await still(page);
+  await page.mouse.move(0, 0);
+  const circles = await chart.evaluate(svg => {
+    const rgb = value => value.match(/[\d.]+/g).slice(0, 3).map(Number);
+    const screen = rgb(getComputedStyle(svg.querySelector('[data-role=te-rocket]')).fill);
+    return [...svg.querySelectorAll('circle')].map(node => {
+      let alpha = 1;
+      for (let at = node; at !== svg; at = at.parentElement) alpha *= Number(getComputedStyle(at).opacity);
+      const box = node.getBoundingClientRect();
+      const line = rgb(getComputedStyle(node).color).map((value, index) => value * alpha + screen[index] * (1 - alpha));
+      return { x: Math.floor(box.x + box.width / 2), y: Math.floor(box.y + box.height / 2), line, screen,
+        open: node.classList.contains('no-speed'), title: node.parentElement.querySelector('title').textContent };
+    });
+  });
+  const image = decodePng(await page.screenshot({ scale: 'css' }));
+  return circles.map(circle => {
+    const pixel = [...image.data.subarray((circle.y * image.width + circle.x) * image.channels).subarray(0, 3)];
+    const is = colour => pixel.every((value, index) => Math.abs(value - colour[index]) <= 6);
+    return { title: circle.title, open: circle.open, solid: is(circle.line), hollow: is(circle.screen), pixel };
+  });
+}
+
+for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+  test(`#3292 3D fills every level with a speed and leaves only a level without one hollow, ${finish}`, async ({ page }) => {
+    for (const state of speedCases.filter(state => state.name !== 'no-speed')) {
+      await openOwnerModels(page, speedFixture(state.change), theme);
+      const key = page.locator('[data-act=page3]');
+      await key.press('Enter');
+      await key.press('Enter');
+      await expect(page.locator('[data-role=te-effort-map]')).toHaveAttribute('data-view', 'wireframe');
+      for (const knob of [null, 'low']) {
+        // Turned, the knob rings a level that has a speed.
+        if (knob) {
+          await detentKey(page, knob).click();
+          await expect(page.locator('[data-role=te-effort-map] circle.preview:not(.no-speed)')).toHaveCount(1);
+        }
+        const points = await paintedPoints(page);
+        const withSpeed = points.filter(point => !point.open);
+        expect(withSpeed.length).toBeGreaterThan(0);
+        expect(withSpeed.filter(point => !point.solid)).toEqual([]);
+        expect(points.filter(point => point.open && !point.hollow)).toEqual([]);
+      }
+    }
+  });
+}
+
+test('#3292 the 3D ring of an unused reference level has a solid centre when that level has a speed', async ({ page }) => {
+  // Model 4 was not used and has no recommended or starred level, so its ring marks a reference level.
+  const data = comparisonFixture(2);
+  const unused = data.details.publishedModels[3];
+  unused.recommended = '';
+  unused.efforts.forEach(level => { level.star = false; });
+  await openOwnerModels(page, data);
+  const key = page.locator('[data-act=page3]');
+  await key.press('Enter');
+  await chooseModel(page, 3);
+  await key.press('Enter');
+  const chart = page.locator('[data-role=te-effort-map]');
+  await expect(chart).toHaveAttribute('data-view', 'wireframe');
+  await expect(chart.locator('g.focus circle.unused')).toHaveCount(1);
+  const points = await paintedPoints(page);
+  expect(points.filter(point => !point.solid)).toEqual([]);
+});
+
+test('#3292 no 3D dot of a level with a speed is painted before a rocket whose box contains it', async ({ page }) => {
+  // Sol's current level stands just below Luna's M, so Sol's rocket reaches over the selected model's dot.
+  const otherRocket = { name: 'other-rocket', change: ([luna, sol]) => Object.assign(sol.efforts[2],
+    { cost: luna.efforts[1].cost, time: luna.efforts[1].time, ability: luna.efforts[1].ability - 4 }) };
+  for (const state of [...speedCases, ...speedDetails, otherRocket]) {
+    await openOwnerModels(page, speedFixture(state.change), 'night');
+    const key = page.locator('[data-act=page3]');
+    await key.press('Enter');
+    await key.press('Enter');
+    const chart = page.locator('[data-role=te-effort-map]');
+    await expect(chart).toHaveAttribute('data-view', 'wireframe');
+    expect(await chart.evaluate(svg => [...svg.querySelectorAll('circle:not(.no-speed)')].flatMap(dot => {
+      const at = dot.getBoundingClientRect(), x = at.x + at.width / 2, y = at.y + at.height / 2;
+      return [...svg.querySelectorAll('[data-role=te-rocket]')].filter(rocket => {
+        const box = rocket.getBoundingClientRect();
+        return dot.compareDocumentPosition(rocket) & Node.DOCUMENT_POSITION_FOLLOWING &&
+          x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+      }).map(() => dot.parentElement.querySelector('title').textContent);
+    })), state.name).toEqual([]);
+  }
+});
+
+test('#3292 a 3D model with one published level, used at another, keeps a dot at its name and has no pole', async ({ page }) => {
+  await openOwnerModels(page, speedFixture(used => { used[1].efforts = [used[1].efforts[1]]; used.length = 2; }));
+  const key = page.locator('[data-act=page3]');
+  await key.press('Enter');
+  await key.press('Enter');
+  const chart = page.locator('[data-role=te-effort-map]');
+  await expect(chart).toHaveAttribute('data-view', 'wireframe');
+  const single = chart.locator('g.secondary');
+  await expect(single.locator('.model-name')).toHaveCount(1);
+  await expect(single.locator('circle')).toHaveCount(1);
+  await expect(single.locator('polyline.te-pole')).toHaveCount(0);
+  // No name stands in empty space: each has a dot, a line or a pole in its group.
+  expect(await chart.locator('.model-name').evaluateAll(names => names.filter(name =>
+    !name.parentElement.querySelector('circle, polyline:not(.te-label-leader)')).map(name => name.textContent))).toEqual([]);
+});
+
+for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+  for (const locale of ['en', 'zh-CN']) {
+    for (const state of speedDetails) {
+      test(`TE display visual evidence: Models 3D ${state.name} ${finish} ${locale}`, async ({ page }) => {
+        const out = process.env.COCKPIT_TE_VISUAL_OUT;
+        const receive = await openOwnerModels(page, speedFixture(state.change), theme);
+        expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
+        const key = page.locator('[data-act=page3]');
+        await key.press('Enter');
+        await key.press('Enter');
+        const chart = page.locator('[data-role=te-effort-map]');
+        await expect(chart).toHaveAttribute('data-view', 'wireframe');
+        if (state.knob) {
+          await detentKey(page, state.knob).click();
+          await expect(chart.locator('circle.preview.no-speed')).toHaveCount(1);
+        }
+        await expect(chart.locator('polyline.te-pole')).toHaveCount(state.name === 'no-pole' ? 2 : 3);
+        // Sol's one level with a speed that no line reaches is a solid dot.
+        await expect(chart.locator('g.secondary circle.solid')).toHaveCount(state.dots);
+        await expect(chart.locator('.model-name')).toHaveCount(3);
+        await still(page);
+        if (out) {
+          await mkdir(out, { recursive: true });
+          await page.mouse.move(0, 0);
+          await page.evaluate(() => document.fonts.ready);
+          await page.locator('[data-role=te-deck]').screenshot({
+            path: join(out, `models-3d-${state.name}-${finish}-${locale}-1x.png`), scale: 'device', animations: 'disabled' });
+        }
+      });
+    }
+  }
+}
+
+// #3292: the note on open marks and a count of models without a score leave the 3D title whole.
+for (const [name, unscored] of [['one-unscored', 1], ['ten-unscored', 10]]) {
+  for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+    for (const locale of ['en', 'zh-CN']) {
+      test(`TE display visual evidence: Models 3D count ${name} ${finish} ${locale}`, async ({ page }) => {
+        const out = process.env.COCKPIT_TE_VISUAL_OUT;
+        // Eight used models are scored and one of their levels has no speed; the used models after them have no score.
+        const data = comparisonFixture(8 + unscored);
+        for (const model of data.details.publishedModels.slice(8, 8 + unscored)) Object.assign(model, { efforts: [], recommended: '' });
+        data.details.publishedModels[0].efforts[0].time = null;
+        data.details.recentSessions.forEach((session, index) => { session.sessionRef = index.toString(16).padStart(16, '0'); });
+        const receive = await openOwnerModels(page, data, theme);
+        expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
+        const key = page.locator('[data-act=page3]');
+        await key.press('Enter');
+        await key.press('Enter');
+        await expect(page.locator('[data-role=te-effort-map]')).toHaveAttribute('data-view', 'wireframe');
+        const header = page.locator('.te-screen > .te-top > .te-screen-title');
+        const parts = [header.locator('b'), header.locator('[data-role=te-entry-note]'),
+          header.locator('.te-map-header small').first(), header.locator('[data-role=te-model-count]')];
+        const texts = locale === 'en' ?
+          ['Models · 3D', '○ no speed', 'Floor: cost × speed · height: ability', `${unscored} not scored`] :
+          ['模型 · 立体', '○ 无速度', '成本 × 速度 = 地板 · 能力 = 高度', `${unscored} 个没评分`];
+        for (const [index, part] of parts.entries()) await expect(part).toHaveText(texts[index]);
+        await still(page);
+        // Each part is whole, and they stand one after another inside the row.
+        const boxes = [];
+        for (const part of parts) {
+          await expect(part).toBeVisible();
+          expect(await part.evaluate(node => node.scrollWidth - node.clientWidth), await part.textContent()).toBeLessThanOrEqual(0);
+          boxes.push(await part.boundingBox());
+        }
+        const row = await header.boundingBox();
+        for (const [index, box] of boxes.entries()) {
+          expect(box.x + box.width).toBeLessThanOrEqual(index + 1 < boxes.length ? boxes[index + 1].x : row.x + row.width);
+        }
+        if (out) {
+          await mkdir(out, { recursive: true });
+          await page.mouse.move(0, 0);
+          await page.evaluate(() => document.fonts.ready);
+          await page.locator('[data-role=te-deck]').screenshot({
+            path: join(out, `models-3d-count-${name}-${finish}-${locale}-1x.png`), scale: 'device', animations: 'disabled' });
+        }
+      });
+    }
+  }
+}
+
 // Pictures for the second design review: the states one action past rest, and those it had no picture of.
 for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
   for (const locale of ['en', 'zh-CN']) {
@@ -3686,7 +3945,7 @@ test('#2855 third review R2: the hint offers 3D if and only if a press on Models
   const noSpeed = () => publishedFive(models => { for (const model of models) for (const level of model.efforts) level.time = null; });
   for (const locale of ['en', 'zh-CN']) {
     for (const [state, name, data, choose, gives] of [['all-subscriptions', 'all-subscriptions', undefined, undefined, true],
-      ['no-speed', 'all-subscriptions', noSpeed, undefined, false], ['quota-only', 'quota-only', undefined, undefined, false],
+      ['no-speed', 'all-subscriptions', noSpeed, undefined, true], ['quota-only', 'quota-only', undefined, undefined, false],
       ['quota-only-chosen', 'quota-only', undefined, 7, true]]) {
       const open = async () => {
         await openEntry(page, entryNamed(name), locale, data?.());
@@ -3700,7 +3959,7 @@ test('#2855 third review R2: the hint offers 3D if and only if a press on Models
       await page.locator('[data-act=page3]').press('Enter');
       await still(page);
       expect(await chart.getAttribute('data-view') === 'wireframe', `${locale} ${state} draws`).toBe(gives);
-      // The flat view that stands in for 3D does not offer it again.
+      // With nothing to plot in 3D, nothing offers it after the press either.
       if (!gives) expect(await page.locator('.te-lower').textContent(), `${locale} ${state} after`).not.toMatch(threeD);
       // The knob's own hint follows the same rule.
       if (name === 'all-subscriptions') {

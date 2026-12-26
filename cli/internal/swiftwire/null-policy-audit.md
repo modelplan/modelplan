@@ -196,7 +196,10 @@ containers and failure ID retain their required-key checks.
 | SurfaceRow.Short | forbidden | Same producer, `cell` (#2967): absent when the subscription has no quota of a day or less, when the row shows no quota, and on the widget. |
 | SurfaceRow.Long | forbidden | Same producer, `cell` (#2967): absent when the subscription has no weekly, monthly or other longer quota, when the row shows no quota, and on the widget. |
 | SurfaceCell.Bar | forbidden | Same producer, `cell` (#2967): always sent with a quota; the client accepts its absence. |
-| SurfaceRow.SecondBar | forbidden | Same producer, `widgetRow`: absent on the Glance and when the plan has one window. |
+| SurfaceRow.Tile | forbidden | [widget.go](../surfaces/widget.go), `tile` (#3272): present on every widget row; absent on the Glance and from an engine before it. |
+| SurfaceRow.Reset | forbidden | Same producer, `widgetRow`: absent on the Glance, without a known reset and on tiles that name no reset. |
+| SurfaceRow.NeedsUser | forbidden | Same producer, `mustAct`: omission means the user has nothing to do. |
+| SurfaceRow.SpokenPlain | forbidden | Same producer, `widgetRow`: absent on the Glance and on a tile without a number. |
 | SurfaceRow.RunningUntil | forbidden | Same producer, `running`: present only for verified activity of a fresh account. |
 | SurfaceRow.Lane | forbidden | [strip.go](../surfaces/strip.go), `lane`: present on every Glance row with a member; absent on the widget, "+N", "add" and a tool without a member. |
 | SurfaceBand.Until | forbidden | Same producer: absent on the last band, which runs to the right edge. |

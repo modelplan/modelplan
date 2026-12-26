@@ -13,7 +13,16 @@ final class FirstRunFoundationConsentTests: XCTestCase {
             }
         }
         XCTAssertTrue(FirstRunSaveError.message(SettingsError.staleRevision, language: .english).contains("try again"))
-        XCTAssertTrue(FirstRunSaveError.message(FoundationPreferenceError.engineOwnedConsent, language: .english).contains("engine"))
+        XCTAssertEqual(FirstRunSaveError.message(FoundationPreferenceError.engineOwnedConsent, language: .english), "Change reading permissions on the Subscriptions page.")
+    }
+
+    func testFirstRunFailureCopySaysWhatIsKeptAndWhatDidNotStart() {
+        let error = FoundationPreferenceError.durabilityUncertain
+        XCTAssertEqual(FirstRunSaveError.message(error, language: .english), "Could not save. Your choices are kept here.")
+        XCTAssertEqual(FirstRunSaveError.message(error, language: .chinese), "没保存成功，你的选择还在这里。")
+        XCTAssertEqual(FirstRunCopy.engineFailed.english,
+                       "ModelPlan could not start reading, so quota can\u{2019}t be read and your choices can\u{2019}t be saved yet.")
+        XCTAssertEqual(FirstRunCopy.engineFailed.chinese, "读取没能启动，暂时读不了额度，选择也保存不了。")
     }
 
     func testCheckedReaderDoesNotBlockFoundationFirstRunOrCreateConsent() async throws {

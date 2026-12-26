@@ -21,7 +21,7 @@ public enum SettingsFeedbackIssue {
         "点击“打开表单”后，浏览器会打开一个新的公开问题表单，只填入下面这些内容，不含其他信息。页面打开时，这些内容就会发送到该网站；是否发布问题，由你另行决定。点击“取消”则不发送任何内容。")
     public static let openForm = SettingsText("Open Form", "打开表单")
     public static let cancel = SettingsText("Cancel", "取消")
-    public static let quitNote = SettingsText("ModelPlan quit unexpectedly last time.", "上次 ModelPlan 意外退出。")
+    public static let quitNote = SettingsText("ModelPlan quit unexpectedly last time.", "ModelPlan 上次意外退出。")
     public static let feedbackTitle = SettingsText("Feedback", "反馈")
     public static let quitTitle = SettingsText("Unexpected quit", "意外退出")
 
