@@ -55,19 +55,52 @@ export function testClasses(source) {
   return [...source.matchAll(CLASS_RE)].map((m) => m[1]);
 }
 
-// A listed case can share a class with ordinary tests. Check the whole package, including extensions
-// in untouched files, and keep a class in the filter unless we find at least one case and all are listed.
+// Track the owner at each opening brace. A nested type or method body ends at its own
+// closing brace, so the next method belongs to the enclosing class again.
+function testCases(source) {
+  // Ignore braces in comments and strings. Leave unsupported syntax in the filter
+  // when it could change which declarations the scanner sees.
+  if (source.includes('"""') || source.includes('#"')) return null;
+  const code = source.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\n])*"/g, (text) => {
+    if (text.startsWith("/*") && text.includes("/*", 2)) return text;
+    return " ";
+  });
+  if (/["\x60]|\/\*|\*\/|#(?:if|else|elseif|endif)\b/.test(code)) return null;
+  const scopes = [];
+  const cases = [];
+  const tokens = /\b(?:class|extension)\s+(\w+)\s*(?::[\w., \t]+)?\{|\bfunc\s+(test\w*)|[{}]/g;
+  for (const [token, owner, method] of code.matchAll(tokens)) {
+    if (owner || token === "{") scopes.push(owner);
+    else if (token === "}") {
+      if (!scopes.length) return null;
+      scopes.pop();
+    } else if (method) {
+      // Only a direct member of a known class or extension proves a case can be left out.
+      if (scopes.length !== 1 || !scopes[0]) return null;
+      cases.push([scopes[0], method]);
+    }
+  }
+  return scopes.length ? null : cases;
+}
+
+// Check the whole package, including extensions in untouched files. Keep a class unless
+// we find at least one case and all are listed.
 function optInClasses(classes, sources, skips) {
   const candidates = new Set(Object.keys(skips).map((id) => id.split("/")[0]).filter((c) => classes.has(c)));
   if (!candidates.size) return [];
   const seen = new Set();
   for (const source of sources) {
-    let name;
-    for (const [, declaration, method] of source.matchAll(/\b(?:class|extension)\s+(\w+)\s*[:{]|\bfunc\s+(test\w*)\s*\(/g)) {
-      if (declaration) name = declaration;
-      if (!method || !candidates.has(name)) continue;
+    const mentioned = [...candidates].filter((c) => source.includes(c));
+    if (!mentioned.length) continue;
+    const cases = testCases(source);
+    if (!cases) {
+      for (const c of mentioned) candidates.delete(c);
+      continue;
+    }
+    for (const [name, method] of cases) {
+      if (!candidates.has(name)) continue;
       seen.add(name);
-      if (!Object.hasOwn(skips, `${name}/${method}`)) candidates.delete(name);
+      if (!Object.hasOwn(skips, name + "/" + method)) candidates.delete(name);
     }
   }
   return [...candidates].filter((c) => seen.has(c));

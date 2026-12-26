@@ -78,14 +78,35 @@ const aiFiles = {
 };
 const aiRead = (f) => aiFiles[f];
 
-test("#3386: changing only SettingsWindowCaptureTests builds tests in both pools", () => {
-  const file = `${AI}/Tests/ModelPlanAppIntegrationTests/SettingsWindowCaptureTests.swift`;
+function planSingleChange(name) {
+  const file = `${AI}/Tests/ModelPlanAppIntegrationTests/${name}.swift`;
   const source = readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
   const inputs = { ...aiFiles, [file]: source };
   const rows = plan([file], Object.keys(inputs), (f) => inputs[f]);
-  for (const [row] of [rows, forHosted(rows)]) {
+  return [rows[0], forHosted(rows)[0]];
+}
+
+test("#3386: changing only SettingsWindowCaptureTests builds tests in both pools", () => {
+  for (const row of planSingleChange("SettingsWindowCaptureTests")) {
     assert.deepEqual([row.mode, row.filter], ["build-tests", ""]);
   }
+});
+
+test("#3386: G1SettingsJourneys keeps its ordinary tests after the nested Acknowledgments class", () => {
+  for (const row of planSingleChange("G1SettingsJourneys")) {
+    assert.deepEqual([row.mode, row.filter], ["filter", "G1SettingsJourneys"]);
+  }
+});
+
+test("#3386: ambiguous ownership keeps the class in the filter", () => {
+  const file = `${AI}/Tests/Capture.swift`;
+  const inputs = {
+    [`${AI}/Package.swift`]: "",
+    [file]: "final class Capture: XCTestCase { func testListed() {} }",
+    [`${AI}/Tests/More.swift`]: "extension Capture where Self: Protocol { func testOrdinary() {} }",
+  };
+  const [row] = plan([file], Object.keys(inputs), (f) => inputs[f], {}, undefined, { "Capture/testListed": "opt-in" });
+  assert.deepEqual([row.mode, row.filter], ["filter", "Capture"]);
 });
 
 test("#3386: only classes with at least one case and no ordinary cases leave the filter", () => {
