@@ -38,13 +38,14 @@ import XCTest
 
             init(from decoder: Decoder) throws {
                 let fields = try decoder.container(keyedBy: CodingKeys.self)
-                id = try fields.decode(String.self, forKey: .id)
+                let row = try fields.decode(String.self, forKey: .id)
+                id = row
                 // The capture takes one picture per row. Go checks every listed scene.
                 if let name = try? fields.decode(String.self, forKey: .scene) {
                     scene = name
                 } else {
                     let names = try fields.decode([String].self, forKey: .scene)
-                    scene = try XCTUnwrap(names.first, id)
+                    scene = try XCTUnwrap(names.first, row)
                 }
             }
         }
