@@ -830,7 +830,9 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			e.ErrorCode = ""
 		} else {
 			e.ErrorCode = ReaderErrorCode(e.ErrorCode)
-			e.Error = e.ErrorCode
+			if e.kiroExit(x.Provider) == nil {
+				e.Error = e.ErrorCode
+			}
 		}
 		// D506: a transient failure keeps the last good reading and its time; only a definite state (signed
 		// out, expired, consent, runtime missing, ...) clears it (Token Monitor 0afcf6fe: grouped refresh keeps
@@ -1325,6 +1327,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 		case e.Status != "ok":
 			st.ErrorCode = ReaderErrorCode(e.ErrorCode)
 			st.Status, st.Reason = "unavailable", st.ErrorCode
+			st.kiroExit = e.kiroExit(x.Provider)
 			if (x.Provider == "zai" || readingSurvivesFailure(e.ErrorCode) || e.ErrorCode == "runtime_missing" && stabilityReader(x.Provider)) &&
 				(len(e.Windows) > 0 || bal != nil) && retainedReadingShown(p, x, e) {
 				// D506: the last good reading stays, marked retained (stale), until a read succeeds or a definite state clears it.
