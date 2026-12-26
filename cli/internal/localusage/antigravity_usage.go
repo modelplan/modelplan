@@ -299,18 +299,6 @@ type agUsage struct {
 	messageID, responseID, providerMessageID           string
 }
 
-type agTimedUsage struct {
-	ts    int64
-	usage agUsage
-}
-
-// counts drops the model and the ids: a mirror is known by its counters.
-func (u agUsage) counts() agUsage {
-	u.modelID = 0
-	u.messageID, u.responseID, u.providerMessageID = "", "", ""
-	return u
-}
-
 func (u agUsage) tokenBearing() bool {
 	return u.input > 0 || u.totalOut > 0 || u.cacheCreate > 0 || u.cacheRead > 0 || u.reasoning > 0 || u.visibleOut > 0
 }
@@ -368,9 +356,6 @@ type agGeneration struct {
 	ts      int64
 	stepIdx []int64
 }
-
-// A link from a generation without usage of its own covers nothing.
-func (g *agGeneration) hasUsage() bool { return g.usage != nil && g.usage.tokenBearing() }
 
 type agStep struct {
 	model   string
@@ -919,9 +904,6 @@ func agAppend(events *[]agEvent, idTS map[string]agStamp, u agUsage, c agContext
 	case c.compactionModels != nil:
 		// Each attempt has its own enum. Never inherit the last answer's model.
 		model = c.compactionModels[u.modelID]
-		if model == "" && idModel != "" && agResolution(idModel) == 2 {
-			model = idModel
-		}
 		if model == "" {
 			model = agDefaultModel
 		}
@@ -1232,65 +1214,33 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 			seed(g.ts, agGenerationIdentities(session, genRows[i].idx, g.stepIdx), allUsages(g.usage, g.retries))
 		}
 	}
-	// A generation with usage covers the steps it links. Some typed answers omit
-	// step indices: match those by timestamp and counters once each, so a second
-	// step with the same usage can still count.
-	linked := make(map[int64]*agGeneration)
-	unlinked := make(map[agTimedUsage][]*agGeneration)
-	if typed {
-		for i := range gens {
-			g := &gens[i]
-			for _, idx := range g.stepIdx {
-				if old := linked[idx]; old == nil || !old.hasUsage() {
-					linked[idx] = g
-				}
-			}
-			if len(g.stepIdx) == 0 && g.ts > 0 && g.hasUsage() {
-				key := agTimedUsage{g.ts, g.usage.counts()}
-				unlinked[key] = append(unlinked[key], g)
-			}
-		}
-	}
 	for i, s := range steps {
-		idx := stepRows[i].idx
-		var mirror *agGeneration
-		if typed && !stepRows[i].compaction {
-			mirror = linked[idx]
-			// A covered step stays out whole: no record, counters or model.
-			if mirror != nil && mirror.hasUsage() {
-				continue
-			}
-			if mirror == nil && s.usage != nil && s.ts > 0 {
-				key := agTimedUsage{s.ts, s.usage.counts()}
-				if same := unlinked[key]; len(same) > 0 {
-					mirror, unlinked[key] = same[0], same[1:]
-				}
-			}
+		// Typed ordinary steps mirror generations. Their timestamps still
+		// seed the generation lookup above (Tokei c5ec554, usage.30s.py:7810).
+		// With no generation record at all there is nothing to mirror (#3589).
+		if typed && len(gens) > 0 && !stepRows[i].compaction {
+			continue
 		}
 		c := agContext{labels: labels, modelID: s.modelID, trajectoryTS: trajectoryTS, session: session}
 		if stepRows[i].compaction {
 			c.compactionModels = compactionModels
 		} else {
 			c.model = agRowModel(s.model, s.modelID, labels)
-			// A recovered typed step never takes another answer's model.
-			if c.model == "" && !typed {
+			if c.model == "" {
 				c.model = generationModel
 			}
 		}
 		if s.ts > 0 {
 			c.ts, c.hasTS = agStamp{s.ts, 3}, true
 		}
-		if s.usage != nil && (mirror == nil || !mirror.hasUsage()) {
-			c.fallback = []string{"step:" + session + ":" + strconv.FormatInt(idx, 10)}
+		if s.usage != nil {
+			c.fallback = []string{"step:" + session + ":" + strconv.FormatInt(stepRows[i].idx, 10)}
 			if agAppend(&events, idTS, *s.usage, c) {
 				dropped++
 			}
 		}
 		for n, r := range s.retries {
-			if mirror != nil && n < len(mirror.retries) && r.counts() == mirror.retries[n].counts() {
-				continue
-			}
-			c.fallback = agRetryIdentity("step", session, idx, n)
+			c.fallback = agRetryIdentity("step", session, stepRows[i].idx, n)
 			if agAppend(&events, idTS, r, c) {
 				dropped++
 			}

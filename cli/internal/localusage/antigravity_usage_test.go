@@ -315,132 +315,55 @@ func TestAntigravityRetryMirrorDroppedDistinctRetryKept(t *testing.T) {
 	}
 }
 
-func TestAntigravityMixedStepUsage(t *testing.T) {
+func TestAntigravityStepsStayOutBesideGenerations(t *testing.T) {
 	a := agAccess(t)
-	path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", "mixed.db")
-	answer := agFix{input: 100, totalOut: 20}
-	retry := agFix{input: 3}
-	agWriteDB(t, path, agDB{
-		gens: map[int64][]byte{
-			1: agGenBlob("Gemini 3 Pro", &answer, agBase(), []agFix{retry}, []uint64{7}),
-			2: agGenBlob("", nil, agBase()+1, nil, []uint64{8}),
-		},
-		steps: map[int64][]byte{
-			7: agPutBytes(agStepBlob("", &answer, agBase()), 28, agRetry(retry)),
-			8: agStepBlob("", &agFix{input: 10}, agBase()+1),
-			9: agStepBlob("", &agFix{input: 5}, agBase()+2),
-		},
-	})
-	agTypeSteps(t, path)
-	r := agRead(t, a, path)
-	row, own := agFindRow(r, "gemini-3-pro"), agFindRow(r, agDefaultModel)
-	if r.FilesRead != 1 || len(r.Rows) != 2 || row == nil || n64(row.Input) != 103 || n64(row.Output) != 20 ||
-		own == nil || n64(own.Input) != 15 || own.RecordedCostUSD != nil {
-		t.Fatalf("want 103 input and 20 output for the answer and 15 unpriced input, got %+v", r.Rows)
-	}
-}
-
-func TestAntigravityUnlinkedStepMirrorCountsOnce(t *testing.T) {
-	a := agAccess(t)
-	path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", "unlinked.db")
-	answer := agFix{input: 10, message: "answer"}
-	step := agStepBlob("", &agFix{input: 10}, agBase())
-	agWriteDB(t, path, agDB{
-		gens: map[int64][]byte{1: agGenBlob("Gemini 3 Pro", &answer, agBase(), nil, nil)},
-		steps: map[int64][]byte{
-			1: agPutBytes(step, 28, agRetry(agFix{input: 3})),
-			2: step,
-		},
-	})
-	agTypeSteps(t, path)
-	r := agRead(t, a, path)
-	row, own := agFindRow(r, "gemini-3-pro"), agFindRow(r, agDefaultModel)
-	if row == nil || n64(row.Input) != 10 || own == nil || n64(own.Input) != 13 {
-		t.Fatalf("want one answer, one independent step and one retry, got %+v", r.Rows)
-	}
-}
-
-func TestAntigravityUnlinkedStepMirrorsIgnoreModel(t *testing.T) {
-	a := agAccess(t)
-	pro := agFix{modelID: 246, input: 10}
-	flash := agFix{modelID: 312, input: 10}
+	answer := agFix{input: 100}
 	for _, tc := range []struct {
-		name  string
-		steps map[int64][]byte
+		name string
+		db   agDB
+		want int64
 	}{
-		{"one step", map[int64][]byte{1: agStepBlob("", &flash, agBase())}},
-		{"two steps", map[int64][]byte{1: agStepBlob("", &flash, agBase()), 2: agStepBlob("", &pro, agBase())}},
+		// The step repeats only the second of the answer's two retries.
+		{"retry subset", agDB{
+			gens:  map[int64][]byte{1: agGenBlob("Gemini 3 Pro", &answer, agBase(), []agFix{{input: 3}, {input: 5}}, nil)},
+			steps: map[int64][]byte{7: agPutBytes(agStepBlob("", &answer, agBase()), 28, agRetry(agFix{input: 5}))},
+		}, 108},
+		{"generation without usage", agDB{
+			gens:  map[int64][]byte{1: agGenBlob("Gemini 3 Pro", nil, agBase(), nil, nil)},
+			steps: map[int64][]byte{7: agStepBlob("Gemini 3 Pro", &answer, agBase())},
+		}, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", tc.name+".db")
-			agWriteDB(t, path, agDB{
-				gens: map[int64][]byte{
-					1: agGenBlob("", &pro, agBase(), nil, nil),
-					2: agGenBlob("", &flash, agBase(), nil, nil),
-				},
-				steps: tc.steps,
-			})
+			agWriteDB(t, path, tc.db)
 			agTypeSteps(t, path)
 			r := agRead(t, a, path)
-			for _, model := range []string{"gemini-2.5-pro", "gemini-2.5-flash"} {
-				row := agFindRow(r, model)
-				if row == nil || n64(row.Input) != 10 || len(r.Rows) != 2 {
-					t.Fatalf("want 10 input for %s of two rows, got %+v", model, r.Rows)
-				}
+			var got int64
+			for _, row := range r.Rows {
+				got += n64(row.Input)
+			}
+			if r.FilesRead != 1 || got != tc.want {
+				t.Fatalf("want %d input, got %d in %+v", tc.want, got, r.Rows)
 			}
 		})
 	}
 }
 
-func TestAntigravityNamedGenerationCoversStepWithEnum(t *testing.T) {
+func TestAntigravityCompactionConflictingNamesStayUnpriced(t *testing.T) {
 	a := agAccess(t)
-	path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", "enum.db")
-	// The generation and its retry carry no enum; the mirroring step does.
-	agWriteDB(t, path, agDB{
-		gens: map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &agFix{input: 100}, agBase(), []agFix{{input: 3}}, nil)},
-		steps: map[int64][]byte{
-			7: agPutBytes(agStepBlob("", &agFix{modelID: 246, input: 100}, agBase()), 28, agRetry(agFix{modelID: 246, input: 3})),
-			8: agStepBlob("", &agFix{modelID: 312, input: 40}, agBase()),
-		},
-	})
-	agTypeSteps(t, path)
+	path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", "conflicting.db")
+	gens := map[int64][]byte{}
+	for i, name := range []string{"Gemini 2.5 Pro", "Gemini 3 Pro", ""} {
+		gens[int64(i)] = agGenBlob(name, &agFix{modelID: 246, input: 4}, agBase()+uint64(i), nil, nil)
+	}
+	agWriteDB(t, path, agDB{gens: gens, steps: map[int64][]byte{
+		7: agStepBlob("", &agFix{modelID: 246, input: 40}, agBase()+5),
+	}})
+	agTypeSteps(t, path, 7)
 	r := agRead(t, a, path)
-	pro, own := agFindRow(r, "gemini-2.5-pro"), agFindRow(r, "gemini-2.5-flash")
-	if len(r.Rows) != 2 || pro == nil || n64(pro.Input) != 103 || own == nil || n64(own.Input) != 40 {
-		t.Fatalf("want the answer once and the step with other counters, got %+v", r.Rows)
-	}
-}
-
-func TestAntigravityCompactionModelID(t *testing.T) {
-	a := agAccess(t)
-	for _, tc := range []struct {
-		name  string
-		names []string
-		model string
-	}{
-		{"unnamed", []string{""}, "gemini-2.5-pro"},
-		{"conflicting", []string{"Gemini 2.5 Pro", "Gemini 3 Pro", ""}, agDefaultModel},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", tc.name+".db")
-			gens := map[int64][]byte{}
-			for i, name := range tc.names {
-				gens[int64(i)] = agGenBlob(name, &agFix{modelID: 246, input: 4}, agBase()+uint64(i), nil, nil)
-			}
-			agWriteDB(t, path, agDB{gens: gens, steps: map[int64][]byte{
-				7: agStepBlob("", &agFix{modelID: 246, input: 40}, agBase()+5),
-			}})
-			agTypeSteps(t, path, 7)
-			r := agRead(t, a, path)
-			row := agFindRow(r, tc.model)
-			want := int64(40)
-			if tc.model != agDefaultModel {
-				want += 4
-			}
-			if row == nil || n64(row.Input) != want || (tc.model == agDefaultModel && row.RecordedCostUSD != nil) {
-				t.Fatalf("want %d input for %s, got %+v", want, tc.model, r.Rows)
-			}
-		})
+	row := agFindRow(r, agDefaultModel)
+	if row == nil || n64(row.Input) != 40 || row.RecordedCostUSD != nil {
+		t.Fatalf("want 40 unpriced input, got %+v", r.Rows)
 	}
 }
 

@@ -1,1 +1,1 @@
-Antigravity usage now includes steps and retries that no generation record covers; those with no model name or known model ID of their own count without a price. Context compactions with a known model ID can use that model’s price when the name is missing.
+Antigravity usage now includes the steps and retries of conversations that have no generation records; a step with no known model counts without a price.
