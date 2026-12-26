@@ -15,6 +15,8 @@ Dependencies between issues are GitHub issue dependencies ("blocked by"), with s
 
 Every pull request names its issue or issues, from the first draft push: `Closes #<n>` when it finishes one, `Part of #<n>, left: ...` when it does not; an issue it only mentions with `Refs #<n>`. Each named issue is open, sits in an open milestone other than "Later", has a "Done when" with text and no open blocker. `checks` asks this on every pull request event and again in the merge queue. Before you start, ask it yourself: `GITHUB_TOKEN=... node scripts/approved-target.mjs --issue <n>` (#3052).
 
+When GitHub does not answer an eligibility read, the merge group warns and passes that read, and a check on main repeats it after the merge.
+
 ## Source, data, visual and license changes
 
 PR-body rules (Reference:, Ported from:, Deviations:, Decisions:/Supersedes:, Scenarios:) have one source, the code the merge gate runs. Write the PR body to `.pr-body.md` (gitignored) or set `PR_BODY_FILE`, then `node scripts/check-pr-body.mjs --body-file <file> [--base origin/main]` prints each problem with the exact fix.

@@ -10,6 +10,7 @@
 // question off, so a fault in main's rule cannot refuse its own repair. The workflow step reads it too, for a copy of this
 // file that does not load.
 //   node approved-target.mjs                in the checks job (reads the event)
+//   node approved-target.mjs --audit        on a push to main, for skipped merge-group reads (#3403)
 //   node approved-target.mjs --issue <n>    at the start of work, before a pull request exists
 // It stands alone (Node built-ins only), because the workflow takes this one file from the base.
 import { execFileSync } from "node:child_process";
@@ -204,8 +205,8 @@ async function ask(query, variables, env, budget) {
   }
 }
 
-const PULL = "number state body headRefName isCrossRepository author{__typename login}";
-const ISSUE = "number state body milestone{title state} issueDependenciesSummary{blockedBy} blockedBy(first:50){nodes{number state repository{nameWithOwner}}}";
+const PULL = "number state mergedAt body headRefName isCrossRepository author{__typename login}";
+const ISSUE = "number state closedAt body milestone{title state} issueDependenciesSummary{blockedBy} blockedBy(first:50){nodes{number state repository{nameWithOwner}}}";
 
 // One request for any number of pull requests and issues: {pulls: Map number -> node, issues: Map number -> node, null or
 // the ReadError of that issue alone}. Every other answer that is not complete throws a ReadError.
@@ -243,7 +244,7 @@ export async function readBatch({ pulls = [], issues = [] }, env, budget = newBu
 // with the current bodies. Only bodies that name an issue which none of them gave cost a second one.
 // Returns Map number -> {problems, error} (of every issue the body names; error: one could not be read) or {skip} (nothing
 // to ask), with {pull}, the node read.
-export async function judgeIssues(members, { env, group }) {
+export async function judgeIssues(members, { env, group, audit = false }) {
   const repo = env.GITHUB_REPOSITORY || "modelplan/modelplan", budget = newBudget();
   const pulls = members.map(({ number }) => number);
   const readable = (n) => n > 0 && n < 2 ** 31; // GraphQL takes no other number
@@ -253,7 +254,8 @@ export async function judgeIssues(members, { env, group }) {
   for (const n of pulls) {
     const pull = read.pulls.get(n), list = ownIssues(pull.body, repo);
     // A pull request that has landed was judged before it did, and its issue may be closed since. Of a closed one nothing is asked.
-    if (group ? pull.state === "MERGED" : pull.state !== "OPEN") verdicts.set(n, { pull, skip: "no longer open" });
+    const askPull = audit ? pull.state === "MERGED" : group ? pull.state !== "MERGED" : pull.state === "OPEN";
+    if (!askPull) verdicts.set(n, { pull, skip: "no longer open" });
     else if (isExempt(headOf(pull))) verdicts.set(n, { pull, skip: "opened by a workflow of this repository" });
     else if (!list.length) verdicts.set(n, { pull, problems: ['The body names no issue this pull request belongs to. Write "Closes #<n>" when it finishes the issue, or "Part of #<n>, left: ..." when it does not. "Refs #<n>" only mentions one.'] });
     else waiting.set(n, { pull, issues: list });
@@ -272,7 +274,11 @@ export async function judgeIssues(members, { env, group }) {
     for (const issue of issues) {
       const found = read.issues.get(issue);
       if (found instanceof ReadError) error = found;
-      else problems.push(...issueProblems(issue, found, repo));
+      else {
+        // A closing keyword can close an eligible issue on landing. Only an earlier closure counts against the PR.
+        const closedOnLanding = audit && found?.state === "CLOSED" && Date.parse(found.closedAt) >= Date.parse(pull.mergedAt);
+        problems.push(...issueProblems(issue, closedOnLanding ? { ...found, state: "OPEN" } : found, repo));
+      }
     }
     verdicts.set(n, { pull, problems, error });
   }
@@ -304,10 +310,10 @@ const annotate = (title, text) => {
   process.exitCode = 1;
 };
 const ISSUE_TITLE = "issue of a pull request";
-function unreadable(error, group = false) {
+function unreadable(error, group = false, number) {
   const what = `The issue could not be read from GitHub (${error.message})`;
   // The pull request was green with the same question before it was queued, and a red group throws it out of the queue.
-  if (group) console.log(`::warning title=${ISSUE_TITLE} (#3052)::${data(`${what}, so this merge group is not asked about it.`)}`);
+  if (group) console.log(`::warning title=${ISSUE_TITLE} (#3052)::${data(`${what}, so this merge group is not asked about it. Skipped eligibility read for #${number}.`)}`);
   else annotate(ISSUE_TITLE, `${what}, so nothing shows that this work may go on. Re-run the failed job; the pull request needs no change.`);
 }
 
@@ -346,10 +352,10 @@ async function judgeEvent(env, repo) {
     const pull = verdicts.get(member.number)?.pull;
     judgeTarget(pull ? { ...member, pr: headOf(pull) } : member);
   }
-  if (failure) unreadable(failure, group);
+  if (failure) for (const { number } of members) unreadable(failure, group, number);
   let red = false;
   for (const [number, { skip, error, problems = [] }] of verdicts) {
-    if (error) unreadable(error, group);
+    if (error) unreadable(error, group, number);
     else if (!problems.length) console.log(`Issue of #${number}: ${skip ? `not asked, ${skip}` : "open, in an open milestone, with a done-when and no open blocker"}.`);
     for (const problem of problems) annotate(ISSUE_TITLE, `Pull request #${number}: ${problem}`);
     red ||= problems.length > 0;
@@ -357,9 +363,60 @@ async function judgeEvent(env, repo) {
   if (red) console.log("A changed issue starts no check: re-run this job after the repair. A changed pull request body starts it by itself.");
 }
 
+// The warning annotation belongs to the checked commit. Look at every landed merge in the push, including lower
+// entries of a stack. A warning on an abandoned group or a PR outside this push cannot select a PR here.
+async function audit(env, repo) {
+  if (env.ISSUE_CHECK === "off") return;
+  const { before } = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
+  const commits = execFileSync("git", ["log", "--first-parent", "--merges", "--format=%H %s", `${before}..HEAD`], { encoding: "utf8" });
+  const landed = new Set(), skipped = new Set();
+  async function pages(path, key, query = "") {
+    const items = [];
+    for (let page = 1; ; page++) {
+      const response = await fetch(`${env.GITHUB_API_URL}/repos/${repo}${path}?per_page=100&page=${page}${query}`, {
+        headers: { authorization: `Bearer ${env.GITHUB_TOKEN}`, accept: "application/vnd.github+json" },
+        signal: AbortSignal.timeout(TRY),
+      });
+      if (!response.ok) throw new Error(`GitHub answered HTTP ${response.status} for ${path}`);
+      const result = await response.json(), list = key ? result[key] : result;
+      if (!Array.isArray(list)) throw new Error(`Incomplete answer for ${path}`);
+      items.push(...list);
+      if (list.length < 100) return items;
+    }
+  }
+  for (const line of commits.split("\n")) {
+    const merge = /^([a-f0-9]{40}) Merge pull request #(\d+) from /.exec(line);
+    if (!merge) continue;
+    landed.add(Number(merge[2]));
+    const runs = await pages(`/commits/${merge[1]}/check-runs`, "check_runs", "&filter=all&check_name=repo-checks%20%2F%20checks");
+    for (const run of runs) {
+      if (run.app?.slug !== "github-actions" || run.name !== "repo-checks / checks" || !run.output?.annotations_count) continue;
+      for (const note of await pages(`/check-runs/${run.id}/annotations`)) {
+        const match = /Skipped eligibility read for #(\d+)\./.exec(note.message);
+        if (note.annotation_level === "warning" && match) skipped.add(Number(match[1]));
+      }
+    }
+  }
+  const members = [...skipped].filter((number) => landed.has(number)).map((number) => ({ number, named: [] }));
+  if (!members.length) return;
+  let verdicts;
+  try { verdicts = await judgeIssues(members, { env, audit: true }); }
+  catch (error) {
+    if (!(error instanceof ReadError)) throw error;
+    console.log(`::warning::${data(`Could not repeat the eligibility reads for ${members.map(({ number }) => "#" + number).join(", ")} (${error.message}).`)}`);
+    return;
+  }
+  for (const [number, { error, problems = [] }] of verdicts) {
+    for (const problem of problems) console.log(`::warning title=Eligibility after merge (#3403)::${data(`Pull request #${number} should have been refused. ${problem}`)}`);
+    if (error) console.log(`::warning::${data(`Could not repeat the eligibility read for #${number} (${error.message}).`)}`);
+    else if (!problems.length) console.log(`Repeated the eligibility read for #${number} without a refusal.`);
+  }
+}
+
 async function main(argv, env) {
   const repo = env.GITHUB_REPOSITORY || "modelplan/modelplan";
   if (!argv.length) return judgeEvent(env, repo);
+  if (argv.length === 1 && argv[0] === "--audit") return audit(env, repo);
   try { await startOfWork(argv, env, repo); } catch (error) { if (!(error instanceof ReadError)) throw error; unreadable(error); }
 }
 

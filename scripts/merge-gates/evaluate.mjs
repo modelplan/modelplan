@@ -504,7 +504,9 @@ async function comparisonAtPrHead(pr) {
     return { base, files };
   }
   // GitHub caps compare's file list at 300. Read the complete comparison from the same commits.
-  const fields = G.git(cwd, ["diff", "--name-status", "-z", "--find-renames", range]).split("\0");
+  let fields;
+  try { fields = G.git(cwd, ["diff", "--name-status", "-z", "--find-renames", range]).split("\0"); }
+  catch (e) { throw new UnreadPatch("the comparison for rename detection", e); }
   const complete = [];
   while (fields.length > 1) {
     const paths = fields.splice(0, fields[0].startsWith("R") ? 3 : 2).slice(1);
@@ -554,7 +556,10 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
   if (unread) {
     invalidateEvidence?.();
     log({ pr: number, head, unreadPatch: unread.message, git: String(unread.cause?.stderr || unread.cause).slice(0, 200) });
-    return { pr, result: { state: PENDING, why: `${unread.message}; a later run reads it again`, head, unreadPatch: true, previousGate: gateStatus(combined.statuses) } };
+    const why = `${unread.message}; a later run reads it again`;
+    // A batch can visit only the head, and a group wake only one of its groups. Withdraw all approvals at discovery.
+    await voidHeadAndGroups(pr, why, gateStatus(combined.statuses));
+    return { pr, result: { state: PENDING, why, head, unreadPatch: true } };
   }
   const { files, base: macBase } = comparison;
   const { comments, reviews } = reviewEvidence;
@@ -670,6 +675,7 @@ async function evaluatePrAndPost(number, expectedHead, reserveAfterInvalidation 
     verdict = { ...verdict, state: PENDING, why };
     break;
   }
+  if (verdict.unreadPatch) return { head: verdict.head, state: PENDING, unchanged: false };
   const published = await post(verdict.head, { pr: number, ...verdict });
   return { head: verdict.head, ...published, release: verdict.release, autoCarried: verdict.autoCarried };
 }

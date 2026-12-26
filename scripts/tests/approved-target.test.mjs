@@ -59,7 +59,13 @@ const { createServer } = require("node:http"), fs = require("node:fs"), [, state
 createServer((req, res) => {
   let body = "";
   req.on("data", (part) => { body += part; }).on("end", () => {
-    const { query } = JSON.parse(body), world = JSON.parse(fs.readFileSync(state, "utf8"));
+    const world = JSON.parse(fs.readFileSync(state, "utf8"));
+    if (req.method === "GET") {
+      const path = req.url.split("?")[0];
+      const answer = path.endsWith("/check-runs") ? { check_runs: world.runs[path.split("/").at(-2)] ?? [] } : world.annotations;
+      return res.end(JSON.stringify(answer));
+    }
+    const { query } = JSON.parse(body);
     const nth = fs.readFileSync(log, "utf8").split("\\n").length - 1, status = world.statuses?.[nth] ?? world.status ?? 200;
     fs.appendFileSync(log, JSON.stringify({ query, token: req.headers.authorization }) + "\\n");
     const repository = {}, errors = [...(world.errors ?? [])];
@@ -138,9 +144,10 @@ function fixture(t, { files = {}, rule = RULE } = {}) {
   const step = (event, env = {}) => {
     const path = join(temp, "event.json");
     writeFileSync(path, JSON.stringify(event));
-    const run = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", stepRun], { cwd: dir, encoding: "utf8", env: {
+    const audit = event.before && /^        run: (node scripts\/approved-target.mjs --audit)$/m.exec(workflow)[1];
+    const run = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", audit || stepRun], { cwd: dir, encoding: "utf8", env: {
       PATH: process.env.PATH, HOME: temp, RUNNER_TEMP: temp, GITHUB_EVENT_NAME: event.merge_group ? "merge_group" : "pull_request", GITHUB_EVENT_PATH: path,
-      GITHUB_REPOSITORY: REPO, GITHUB_TOKEN: "t", GITHUB_GRAPHQL_URL: `http://127.0.0.1:${github.port}/graphql`, ...env } });
+      GITHUB_REPOSITORY: REPO, GITHUB_TOKEN: "t", GITHUB_API_URL: `http://127.0.0.1:${github.port}`, GITHUB_GRAPHQL_URL: `http://127.0.0.1:${github.port}/graphql`, ...env } });
     return { status: run.status, log: `${run.stdout}${run.stderr}` };
   };
   const judge = (changes, renames) => {
@@ -668,6 +675,28 @@ test("#3052: a merge group judges base_sha..HEAD, not the entries before it", (t
   assert.doesNotMatch(log, /#7/);
   assert.ok(requests().every(({ query }) => !query.includes("p7:")), "the entry before it is not read");
   assert.equal(f.run(bad, f.main).status, 1, "in one group with it, it is judged");
+});
+
+test("#3403: on main only the skipped read is repeated and an ineligible merged PR is reported", (t) => {
+  const f = queued(t);
+  const skipped = f.run(pair({ errors: [{ type: "FORBIDDEN", path: ["repository", "i5", "body"] }] }));
+  assert.equal(skipped.status, 0, skipped.log);
+  const warnings = skipped.log.split("\n").filter((line) => line.startsWith("::warning "));
+  assert.equal(warnings.length, 1);
+  const annotations = warnings.map((line) => ({ annotation_level: "warning", message: line.split("::").at(-1) }));
+  const runs = { [f.git("rev-parse", "HEAD")]: [{ id: 1, name: "repo-checks / checks", app: { slug: "github-actions" }, output: { annotations_count: 1 } }] };
+  const mergedAt = "2026-12-26T12:00:00Z";
+  const audit = (closedAt) => {
+    serve(pair({ runs, annotations, issues: [{ ...issue(5, { state: "CLOSED" }), closedAt }, issue(6)],
+      pulls: [{ ...pull(7, "Closes #5", "MERGED"), mergedAt }, pull(8, "Closes #6", "MERGED")] }));
+    const result = f.step({ before: f.main }, { GITHUB_EVENT_NAME: "push" });
+    assert.equal(result.status, 0, result.log);
+    assert.match(requests()[0].query, /p7:pullRequest/);
+    assert.doesNotMatch(requests()[0].query, /p8:pullRequest/);
+    return result.log;
+  };
+  assert.match(audit("2026-12-25T12:00:00Z"), /::warning .*Pull request #7 should have been refused.*Issue #5 is closed/);
+  assert.doesNotMatch(audit(mergedAt), /should have been refused/, "the merge itself closed the issue");
 });
 
 test("#3052: a lasting outage lets a merge group pass with a warning, and only a failed read does", (t) => {

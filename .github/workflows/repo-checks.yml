@@ -484,6 +484,29 @@ jobs:
   # D547 (owner 2026-12-03): in a queue window only the last entry runs the macOS notices leg (it has no path scope in the
   # queue); an earlier one waits for that run (scripts/merge-gates/mac-tail.mjs, rules.mjs macCoverState re-verifies it).
   # Keep the job id "mac-tail".
+  eligibility-after-merge:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ISSUE_CHECK != 'off'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      contents: read
+      checks: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Repeat skipped eligibility reads (#3403)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/approved-target.mjs --audit
+
   mac-tail:
     if: ${{ github.event_name == 'merge_group' && vars.QUEUE_MAC_MODE != 'train' }}
     permissions:
