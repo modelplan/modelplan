@@ -143,11 +143,11 @@ private actor CountingEngine: EngineClient {
             for _ in 0..<300 where controller.retryNotice(tool: "kiro") == nil { try await Task.sleep(for: .milliseconds(10)) }
             XCTAssertTrue(controller.retryNotice(tool: "kiro")?.text.english.hasPrefix("Asked too recently; it will retry on its own at ") == true, name)
 
-            // A read that starts needs no words.
+            // The engine has admitted the read but has sent no new rows yet.
             await engine.answer([try .init(scope: "kiro.runtime_usage", at: .init("2026-12-02T00:00:00Z"))])
             press()
-            try await settle()
-            XCTAssertNil(controller.retryNotice(tool: "kiro"), name)
+            for _ in 0..<300 where controller.retryNotice(tool: "kiro") == nil { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(controller.retryNotice(tool: "kiro")?.text, .init("Reading…", "正在读取…"), name)
 
             await engine.answer(nil)
             press()

@@ -2,7 +2,7 @@
 import Foundation
 import ModelPlanWire
 
-/// #3344: what a press of "Retry" says when it started no read: why not, and when the reader asks again on its own.
+/// The answer to a press of "Retry" on a quota row.
 public struct RetryNotice: Equatable, Sendable {
     public let text: SettingsText
     /// The same answer for the subscription manager, whose state column is 132 points wide.
@@ -11,19 +11,34 @@ public struct RetryNotice: Equatable, Sendable {
     public let until: Date?
     /// The words say that the reader asks again on its own. False on a row the engine does not read.
     public let promisesRead: Bool
+    /// The engine's admission time, used to distinguish this attempt from the reading already on the row.
+    let readingSince: Date?
     public init(text: SettingsText, short: SettingsText, until: Date? = nil, promisesRead: Bool = false) {
         self.text = text; self.short = short; self.until = until; self.promisesRead = promisesRead
+        self.readingSince = nil
+    }
+
+    private init(readingSince: Date) {
+        let words = SettingsText("Reading…", "正在读取…")
+        self.text = words
+        self.short = words
+        self.until = nil
+        self.promisesRead = false
+        self.readingSince = readingSince
     }
 
     /// The request failed, so nothing was asked and nothing is planned.
     public static let unanswered = RetryNotice(text: .init("Not read: the reader did not answer. Try again", "没有读取：读取服务没有回应，请再试一次"),
                                                short: .init("No reply; try again", "没回应，请重试"))
 
-    /// The engine's reply for `tool`. Nil when a read of its quota started: the row then shows the result itself.
+    /// The engine's reply for `tool`.
     public static func reply(_ scheduled: [WireRefreshScheduled], tool: String, timeZone: TimeZone = .current) -> RetryNotice? {
         // A press asks for every source. The tool's local records say nothing about its quota.
         let own = scheduled.filter { $0.scope.hasPrefix(tool + ".") && !$0.scope.hasSuffix(".local_history") }
-        guard !own.contains(where: { $0.disabledReason == nil }) else { return nil }
+        let admitted = own.filter { $0.disabledReason == nil }
+        if let started = admitted.compactMap({ date($0.at) }).min() {
+            return RetryNotice(readingSince: started)
+        }
         let waiting = own.filter { $0.disabledReason == .cooldown }
         if !waiting.isEmpty {
             guard let next = waiting.compactMap({ date($0.at) }).min() else {
@@ -48,7 +63,7 @@ public struct RetryNotice: Equatable, Sendable {
         return .init(text: .init("Not read: reading is not allowed right now", "没有读取：现在不允许读取"), short: .init("Not allowed now", "现在不允许读取"))
     }
 
-    private static func date(_ stamp: WireTimestamp) -> Date? {
+    static func date(_ stamp: WireTimestamp) -> Date? {
         let fractional = ISO8601DateFormatter(); fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return fractional.date(from: stamp.rawValue) ?? ISO8601DateFormatter().date(from: stamp.rawValue)
     }
