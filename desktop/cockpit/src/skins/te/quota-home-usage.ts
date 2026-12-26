@@ -44,7 +44,7 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
     const unassigned = bindings?.some(binding => binding.subscriptionRef === null && sessionTool(binding.source) === row.row.id &&
       (binding.sessions || binding.tokens.total || binding.tokens.output));
     if (used && !unassigned) return '';
-    const [title, text] = unassigned ? [teWhereWords[locale].unboundHistory, words.unassignedHistory] : [words.unusedRangeTitle, words.unusedRange];
+    const [title, text] = unassigned ? [teWhereWords[locale].quotaUnboundHistory, words.unassignedHistory] : [words.unusedRangeTitle, words.unusedRange];
     return '<small class="te-home-line-two" title="' + html(title) + '">' + html(text) + '</small>';
   }
 

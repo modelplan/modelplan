@@ -214,6 +214,9 @@ export function refresh(c: TE, deliveredAt: number) {
     for (const column of c.lower.querySelectorAll<HTMLElement>('[data-role=te-usage-bar]')) {
       column.parentElement!.style.setProperty('--te-bar-height', column.dataset.height! + 'px');
     }
+    for (const column of c.lower.querySelectorAll<HTMLElement>('[data-role=te-usage-unconfirmed]')) {
+      column.parentElement!.style.setProperty('--te-grey-height', column.dataset.height! + 'px');
+    }
     c.lower.dataset.html = shownLower;
     fitQuotaConclusion(c);
     if (tapeRange && tape && tapeRange !== tape.dataset.range) c.refreshTapeLegend?.();

@@ -69,7 +69,7 @@ test('#2095 session-ranked models take precedence and live-only models remain av
 
 test('#2095 Destination explains imported and unbound ZCode history without listing it under an account', () => {
   const data = fixture(), usage = data.history.usage.recent30d;
-  assert.match(where(data).top, /ZCode history can’t be linked to an account/);
+  assert.match(where(data).top, /Sessions without an account/);
   assert.doesNotMatch(where(data).top, /No sessions recorded/);
   usage.sessions.push({ source: 'zcode', subscriptionRef: null, tokens: { total: 8 } });
   usage.sessions.push({ source: 'codex', subscriptionRef: null, tokens: { total: 8 } });
@@ -78,10 +78,10 @@ test('#2095 Destination explains imported and unbound ZCode history without list
   usage.otherSessions.count = 1;
   assert.match(where(data).top, /At least 1 sessions without an account/);
   usage.subscriptionProjects.push({ subscriptionRef: row.id, sessionCount: 1 });
-  assert.doesNotMatch(where(data).top, /ZCode history/, 'a known bound session may have been capped');
+  assert.doesNotMatch(where(data).top, /Sessions without an account/, 'a known bound session may have been capped');
   usage.subscriptionProjects.pop();
   data.history.subscriptions[0].sources = [];
-  assert.doesNotMatch(where(data).top, /ZCode history/);
+  assert.doesNotMatch(where(data).top, /Sessions without an account/);
 });
 
 test('#2095 Destination preserves the session cap notice for older snapshots', () => {
@@ -90,7 +90,7 @@ test('#2095 Destination preserves the session cap notice for older snapshots', (
   usage.otherSessions.count = 1;
   const { top } = where(data);
   assert.match(top, /More not listed/);
-  assert.doesNotMatch(top, /ZCode history can’t be linked to an account/);
+  assert.doesNotMatch(top, /Sessions without an account/);
 });
 
 test('#2095 Destination does not count zero unassigned sessions for imported history', () => {
@@ -99,13 +99,13 @@ test('#2095 Destination does not count zero unassigned sessions for imported his
   data.history.usage.recent30d.bindings = [binding('imported_without_session', 0)];
   for (const selected of [row, null]) {
     const { top } = where(data, selected);
-    assert.match(top, /ZCode history can’t be linked to an account · Imported without session identity/);
-    assert.doesNotMatch(top, /without an account/);
+    assert.match(top, /Sessions without an account[\s\S]*The import lacks a session ID/);
+    assert.doesNotMatch(top, /[0-9]+ sessions? without an account/);
   }
   data.history.usage.recent30d.bindings.push(binding('signed_out_at_read', 1));
-  assert.match(where(data).top, /account · 1 session without an account · Imported/);
+  assert.match(where(data).top, /1 session without an account/);
   data.history.usage.recent30d.bindings.push(binding('before_cutoff', 1));
-  assert.match(where(data).top, /account · 2 sessions without an account · Imported/);
+  assert.match(where(data).top, /2 sessions without an account/);
 });
 
 const unboundEntry = (source, over = {}) => ({ source, subscriptionRef: null, state: 'unbound', reason: 'before_cutoff',
@@ -156,8 +156,8 @@ test('#2610 Destination counts only the selected account’s unassigned history,
   data.subscriptions.push({ subscriptionRef: claude.id });
   const page = (selected, locale) => whereHTML(data, rows, rows, selected, '30d', { locale }, now, now, () => '').top;
   for (const [locale, zcode, plain, one, two, reason] of [
-    ['en', /ZCode history can’t be linked to an account/, /History can’t be linked to an account/, /1 session without an account/, /3 sessions without an account/, /Used under two accounts/],
-    ['zh-CN', /分不清 ZCode 历史属于哪个账号/, /分不清历史属于哪个账号/, /1 个会话没对上账号/, /3 个会话没对上账号/, /使用过两个账号/],
+    ['en', /sessions? without an account/i, /sessions? without an account/i, /1 session without an account/, /3 sessions without an account/, /Used under two accounts/],
+    ['zh-CN', /没对上账号/, /没对上账号/, /1 个会话/, /没对上账号 · 3 个会话/, /使用过两个账号/],
   ]) {
     usage.bindings = [unboundEntry('zcode', { sessions: 2, reason: 'two_accounts' })];
     assert.doesNotMatch(page(claude, locale), zcode, 'ZCode history is not a Claude account’s');
@@ -169,7 +169,7 @@ test('#2610 Destination counts only the selected account’s unassigned history,
     const scoped = page(claude, locale);
     assert.match(scoped, plain);
     assert.match(scoped, one);
-    assert.doesNotMatch(scoped, zcode);
+    assert.doesNotMatch(scoped, /ZCode/);
     assert.doesNotMatch(scoped, reason);
     assert.match(page(undefined, locale), two);
   }

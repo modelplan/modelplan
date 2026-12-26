@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { readFileSync } from 'node:fs';
+import { PROVIDER_SCENARIOS } from '../fidelity/fixtures.mjs';
 import { assertChartOrder } from '../chart-order.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 import { withEffortComparisons } from '../te-comparison-fixture.mjs';
@@ -953,5 +954,41 @@ for (const peak of [false, true]) {
       const [own, grey] = await Promise.all([date.boundingBox(), page.locator('[data-role=te-usage-chart] h2 small').boundingBox()]);
       expect(own.x + own.width).toBeLessThanOrEqual(grey.x + grey.width + 0.5);
     }
+  });
+}
+
+for (const locale of ['en', 'zh-CN']) for (const mixed of [false, true]) {
+  test(`#3293 Codex ${mixed ? 'mixed' : 'unconfirmed only'} ${locale}`, async ({ page }, info) => {
+    const data = structuredClone(PROVIDER_SCENARIOS['provider-codex-unbound'].mut(sampleWithDetails()));
+    const window = data.history.usage.recent30d;
+    window.bindings[0].slots = [300, 2000, 1000, 3000, 3000];
+    if (mixed) {
+      const bound = PROVIDER_SCENARIOS['provider-codex-bound'].mut(sampleWithDetails()).history;
+      const own = structuredClone(bound.usage.recent30d);
+      own.bindings[0].slots = [0, 1000, 5000, 0, 3300];
+      window.bindings.push(...own.bindings);
+      window.sessions.push(...own.sessions);
+      window.subscriptionProjects = own.subscriptionProjects;
+      window.sessionCount++;
+      window.tokens.total += own.tokens.total;
+      data.history.subscriptions = bound.subscriptions;
+    }
+    const receive = await openUsage(page, data);
+    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+    await page.locator('[data-role=te-subscription]').first().click();
+    await page.locator('[data-role=te-range-key]').nth(2).click();
+    await page.locator('[data-role=te-page-key]').nth(1).click();
+    const heading = locale === 'en' ? 'Sessions without an account' : '没对上账号';
+    await expect(page.locator('[data-role=te-usage-unbound]')).toContainText(heading);
+    await expect(page.locator('[data-role=te-usage-unconfirmed]')).toHaveCount(5);
+    await expect(page.locator('[data-role=te-usage-bar]')).toHaveCount(mixed ? 3 : 0);
+    await page.screenshot({ path: info.outputPath('usage.png'), animations: 'disabled' });
+    await page.locator('[data-role=te-page-key]').nth(2).click();
+    await expect(page.locator('.te-where-unconfirmed')).toContainText(locale === 'en' ? '1 session without an account' : '没对上账号 · 1 个会话');
+    await expect(page.locator('[data-reading-owner=unbound]')).toHaveCount(1);
+    await expect(page.locator('.te-where-session')).toHaveCount(mixed ? 2 : 1);
+    await expect(page.locator('.te-where-projects h2')).toContainText(locale === 'en' ?
+      (mixed ? '1 session' : '0 confirmed sessions') : (mixed ? '1 个会话' : '0 个已确认会话'));
+    await page.screenshot({ path: info.outputPath('where.png'), animations: 'disabled' });
   });
 }

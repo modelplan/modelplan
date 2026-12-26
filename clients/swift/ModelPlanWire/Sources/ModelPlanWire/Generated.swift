@@ -5364,6 +5364,7 @@ public struct WireCockpitUsage: Codable, Sendable {
 }
 
 public struct WireCockpitUsageBinding: Codable, Sendable {
+    public let `slots`: [Int64]?
     public let `source`: String
     public let `subscriptionRef`: String?
     public let `state`: WireCockpitBindingState
@@ -5374,6 +5375,7 @@ public struct WireCockpitUsageBinding: Codable, Sendable {
     public let `pricedTokens`: Int64
     public let `approximate`: Bool?
     private enum CodingKeys: String, CodingKey {
+        case `slots`
         case `source`
         case `subscriptionRef`
         case `state`
@@ -5384,7 +5386,8 @@ public struct WireCockpitUsageBinding: Codable, Sendable {
         case `pricedTokens`
         case `approximate`
     }
-    public init(`source`: String, `subscriptionRef`: String? = nil, `state`: WireCockpitBindingState, `reason`: WireCockpitBindingReason? = nil, `sessions`: Int, `tokens`: WireCockpitUsageTokens, `costUsd`: Double? = nil, `pricedTokens`: Int64, `approximate`: Bool? = nil) throws {
+    public init(`slots`: [Int64]? = nil, `source`: String, `subscriptionRef`: String? = nil, `state`: WireCockpitBindingState, `reason`: WireCockpitBindingReason? = nil, `sessions`: Int, `tokens`: WireCockpitUsageTokens, `costUsd`: Double? = nil, `pricedTokens`: Int64, `approximate`: Bool? = nil) throws {
+        self.`slots` = `slots`
         self.`source` = `source`
         self.`subscriptionRef` = `subscriptionRef`
         self.`state` = `state`
@@ -5398,6 +5401,8 @@ public struct WireCockpitUsageBinding: Codable, Sendable {
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        if c.contains(.`slots`), try c.decodeNil(forKey: .`slots`) { throw WireDecodeError.invalidIdentity }
+        self.`slots` = try c.decodeIfPresent([Int64].self, forKey: .`slots`)
         self.`source` = try c.decode(String.self, forKey: .`source`)
         self.`subscriptionRef` = try c.decodeIfPresent(String.self, forKey: .`subscriptionRef`)
         self.`state` = try c.decode(WireCockpitBindingState.self, forKey: .`state`)
@@ -5414,6 +5419,7 @@ public struct WireCockpitUsageBinding: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         try validate()
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(`slots`, forKey: .`slots`)
         try c.encode(`source`, forKey: .`source`)
         try c.encode(`subscriptionRef`, forKey: .`subscriptionRef`)
         try c.encode(`state`, forKey: .`state`)

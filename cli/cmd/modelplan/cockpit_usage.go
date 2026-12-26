@@ -48,6 +48,22 @@ func cockpitUsage(perf speed.PerfView, allowed map[string]bool, groups map[strin
 		bindings := make([]wire.CockpitUsageBinding, 0, len(w.Bindings))
 		for _, b := range w.Bindings {
 			entry := wire.CockpitUsageBinding{Source: b.Source, State: wire.CockpitBindingState(speed.BindingOutcome(b.SubscriptionRef, b.Reason).State), Reason: wire.CockpitBindingReason(b.Reason), Sessions: b.Sessions, Tokens: usageTokens(b.Tokens), CostUsd: b.Cost.USD, PricedTokens: b.Cost.PricedTokens(), Approximate: b.Cost.Approximate()}
+			var sum int64
+			for _, slot := range b.Slots {
+				value := slot.Total
+				if !b.Tokens.Complete {
+					value = slot.Output
+				}
+				entry.Slots = append(entry.Slots, value)
+				sum += value
+			}
+			expected := b.Tokens.Total
+			if !b.Tokens.Complete {
+				expected = b.Tokens.Output
+			}
+			if sum != expected {
+				entry.Slots = nil
+			}
 			if b.SubscriptionRef != "" {
 				ref := b.SubscriptionRef
 				entry.SubscriptionRef = &ref

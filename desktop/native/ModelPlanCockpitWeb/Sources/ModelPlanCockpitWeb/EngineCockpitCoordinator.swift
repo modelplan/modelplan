@@ -342,8 +342,14 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     let data: WireCockpitData
     let trace: DeliveryTrace.QueryMark?
   }
+  /// Only accepted replies reach Settings. Clearing the reply clears the counts with it.
+  public var onHistoryBindings: (([WireCockpitUsageBinding]) -> Void)?
   private var lastReply: ReadingReply? {
-    didSet { cachedReplyBytes = nil; if lastReply == nil { openingReply = nil; openingFreshPending = false; openingShown = false } }
+    didSet {
+      cachedReplyBytes = nil
+      if lastReply == nil { openingReply = nil; openingFreshPending = false; openingShown = false }
+      onHistoryBindings?(lastReply?.data.history?.usage?.recent30d.bindings ?? [])
+    }
   }
   /// b9-owner-97: the most a reply kept across a close (or for a hidden page) may weigh as JSON; a larger one is dropped
   /// and the next open waits for its fresh reply.

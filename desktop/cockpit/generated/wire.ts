@@ -527,6 +527,7 @@ export type WireCockpitUsageBinding = {
   readonly "pricedTokens": number;
   readonly "reason"?: "signed_out_at_read" | "two_accounts" | "before_cutoff" | "imported_without_session";
   readonly "sessions": number;
+  readonly "slots"?: ReadonlyArray<number>;
   readonly "source": string;
   readonly "state": "bound" | "unbound" | "ambiguous";
   readonly "subscriptionRef": string | null;
@@ -3577,6 +3578,13 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "sessions": {
         "minimum": 0,
         "type": "integer"
+      },
+      "slots": {
+        "items": {
+          "type": "integer"
+        },
+        "maxItems": 24,
+        "type": "array"
       },
       "source": {
         "type": "string"

@@ -264,6 +264,9 @@ type CockpitUsageWindow struct {
 }
 
 type CockpitUsageBinding struct {
+	// Oldest first. Today has 24 local hours, 7d has seven days and 30d has five groups of up to seven days.
+	// Omitted when the time evidence cannot account for the full binding. Uses output for incomplete totals.
+	Slots           []int64              `json:"slots,omitempty" schema:"maxItems=24" null:"forbidden"`
 	Source          string               `json:"source"`
 	SubscriptionRef *string              `json:"subscriptionRef" null:"coalesced" schema:"pattern=^[a-f0-9]{16}$,maxLength=16"`
 	State           CockpitBindingState  `json:"state"`

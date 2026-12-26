@@ -353,7 +353,7 @@ for (const [scenario, fixture, variant, model] of [
     const explicitImport = variant === 'imported' && !!data.history.usage.recent30d.bindings;
     if (explicitImport) {
       assert.doesNotMatch(renderedUsage, /data-reading-value="9300"/);
-      assert.match(renderedUsage, /can’t be linked to an account/);
+      assert.match(renderedUsage, /Sessions without an account/);
       const allKeys = modelKeys(data, rows, '30d', now, true);
       const allUsage = usageHTML(data, rows, rows, undefined, allKeys, now, now, '30d', 'en', blank, blank, blank).top;
       assert.match(allUsage, /usage:30d:unbound:zcode/);
@@ -362,7 +362,7 @@ for (const [scenario, fixture, variant, model] of [
     } else if (!renderedUsage.includes('usage:30d:' + selected.id + ':' + model) || !renderedUsage.includes('data-reading-value="9300"')) finding(1, 'Historic Usage model and tokens');
     const where = whereHTML(data, rows, rows, selected, '30d', appearance, now, now, blank).top;
     assert.ok(!where.includes('data-reading-owner="' + selected.id + '"'), 'history is not attributed to the verified account');
-    if (variant === 'imported' && !/unattributed|can.t be linked to an account/i.test(where)) finding(2, 'Imported Destination attribution notice');
+    if (variant === 'imported' && !/unattributed|sessions? without an account/i.test(where)) finding(2, 'Imported Destination attribution notice');
     if (keys.some(key => key.model.id === model) === explicitImport) finding(3, 'Historic Model keys');
     const originalDocument = globalThis.document;
     globalThis.document = { createElement: () => ({ getContext: () => null }) };
@@ -409,7 +409,7 @@ for (const [scenario, spec] of Object.entries(SCENARIOS).filter(([, spec]) => sp
     const usage = usageHTML(data, rows, rows, selected, keys, now, now, '30d', 'en', blank, blank, blank).top;
     if (!usage.includes('data-reading-value="9300"')) finding('deck', 1, 'Local-count Usage model and tokens');
     const where = whereHTML(data, rows, rows, selected, '30d', { locale: 'en', showProjectNames: true }, now, now, blank).top;
-    if (!/unattributed|can.t be linked to an account/i.test(where)) finding('deck', 2, 'Local-count Destination attribution notice');
+    if (!/unattributed|sessions? without an account/i.test(where)) finding('deck', 2, 'Local-count Destination attribution notice');
     if (!keys.some(key => key.model.id === spec.provider.model)) finding('deck', 3, 'Local-count Model keys');
     if (rows.length) {
       const originalDocument = globalThis.document;
@@ -559,8 +559,8 @@ test('mixed ZCode reader sessions retain usage without attributing the unbound s
     assert.ok(allUsage.includes('data-reading-value="9300"'));
     const destination = whereHTML(data, rows, rows, selected, range, { locale: 'en', showProjectNames: true }, now, now, blank).top;
     assert.ok(destination.includes(`where:${range}:1234567890abcdef`));
-    assert.ok(!destination.includes('1234567890abcdee'));
-    assert.equal((destination.match(/data-reading-owner=/g) ?? []).length, 1);
+    assert.match(destination, /1234567890abcdee" data-reading-owner="unbound"/);
+    assert.equal((destination.match(/data-reading-owner=/g) ?? []).length, 2);
   }
 });
 

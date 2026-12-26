@@ -15,11 +15,11 @@ const fixture = bindings => ({
 });
 const page = (data, selected, locale) =>
   usageHTML(data, rows, rows, selected, [], now, now, '30d', locale, () => '', () => '', () => '').top;
-const notice = html => /<p class="te-muted" data-role="te-usage-unbound">([^<]*)<\/p>/.exec(html)?.[1] ?? null;
+const notice = html => /<p class="te-muted" data-role="te-usage-unbound">(.*?)<\/p>/.exec(html)?.[1].replace(/<b class="te-usage-grey-key">/, "").replace(/ · 8 (?:tokens|token)<\/b><br>/, " · ") ?? null;
 
 for (const [locale, line, twoAccounts, beforeCutoff] of [
-  ['en', 'History can’t be linked to an account', 'Used under two accounts', 'Before account verification'],
-  ['zh-CN', '分不清历史属于哪个账号', '使用过两个账号', '账号验证前'],
+  ['en', 'Sessions without an account', 'Two accounts used the same session.', 'The records predate account verification.'],
+  ['zh-CN', '没对上账号', '同一会话使用过两个账号。', '记录早于账号验证。'],
 ]) {
   test(`#2668 Usage: the unassigned-history line follows the selected subscription's tool (${locale})`, () => {
     const data = fixture([unbound('zcode', 'two_accounts')]);
@@ -32,7 +32,7 @@ for (const [locale, line, twoAccounts, beforeCutoff] of [
     data.history.usage.recent30d.bindings.push(unbound('claude-code', 'before_cutoff'));
     assert.equal(notice(page(data, claude, locale)), `${line} · ${beforeCutoff}`);
     assert.equal(notice(page(data, zcode, locale)), `${line} · ${twoAccounts}`);
-    assert.equal(notice(page(data, undefined, locale)), `${line} · ${twoAccounts} · ${beforeCutoff}`);
+    assert.equal(notice(page(data, undefined, locale)), `${line} · ${locale === "en" ? "The records lack a single verified account." : "无法确认记录属于同一个已验证的账号。"}`);
     assert.match(page(data, undefined, locale), /data-reading="usage:30d:unbound:claude-code"/);
   });
 }

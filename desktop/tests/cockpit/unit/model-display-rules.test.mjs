@@ -84,10 +84,10 @@ test('provider fixtures respect explicit unbound history and retain the legacy U
     assert.deepEqual(keysWithBindings, []);
     assert.ok(modelKeys(data, rows, '30d', now, true).some(key => key.model.id === spec.provider.model));
     const explicitWhere = whereHTML(data, rows, rows, selected, '30d', { locale: 'en' }, now, now, blank);
-    assert.match(explicitWhere.top, /history can’t be linked to an account/i);
-    assert.doesNotMatch(explicitWhere.top, /data-reading-owner=/);
+    assert.match(explicitWhere.top, /1 session without an account/);
+    assert.match(explicitWhere.top, /data-reading-owner="unbound"/);
     const explicitUsage = usageHTML(data, rows, rows, selected, keysWithBindings, now, now, '30d', 'en', blank, blank, blank);
-    assert.match(explicitUsage.top, /can’t be linked to an account/);
+    assert.match(explicitUsage.top, /Sessions without an account/);
     assert.doesNotMatch(explicitUsage.top, /data-reading-value=/);
 
     // Older engines supply verified source totals without session binding facts.
@@ -95,7 +95,7 @@ test('provider fixtures respect explicit unbound history and retain the legacy U
     const keys = modelKeys(data, rows, '30d', now, false);
     assert.equal(keys[0]?.model.id, spec.provider.model);
     const where = whereHTML(data, rows, rows, selected, '30d', { locale: 'en' }, now, now, blank);
-    assert.match(where.top, id === 'provider-zcode-unbound' ? /ZCode history can’t be linked to an account/ : /Sessions can’t be linked to an account/);
+    assert.match(where.top, id === 'provider-zcode-unbound' ? /Sessions without an account/ : /No session details recorded/);
     assert.doesNotMatch(where.top, /data-reading-owner=/);
 
     data.history.cost.models.recent30d.push({

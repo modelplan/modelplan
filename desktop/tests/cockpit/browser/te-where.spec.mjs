@@ -1179,10 +1179,10 @@ for (const range of ['7d', '30d']) {
 
 // #2501 design round 2: the account sentences have the full line under the projects, whole, in both languages.
 const accountWords = {
-  en: { plain: 'History can’t be linked to an account · 3 sessions without an account', zcode: 'ZCode history can’t be linked to an account · 3 sessions without an account',
-    reason: 'Used under two accounts', may: 'May not be all', more: 'More not listed' },
-  'zh-CN': { plain: '分不清历史属于哪个账号 · 3 个会话没对上账号', zcode: '分不清 ZCode 历史属于哪个账号 · 3 个会话没对上账号',
-    reason: '使用过两个账号', may: '可能还有会话没列出', more: '还有会话未列出' },
+  en: { plain: '3 sessions without an account', zcode: '3 sessions without an account',
+    reason: 'Two accounts used the same session', may: 'May not be all', more: 'More not listed' },
+  'zh-CN': { plain: '没对上账号 · 3 个会话', zcode: '没对上账号 · 3 个会话',
+    reason: '同一会话使用过两个账号', may: '可能还有会话没列出', more: '还有会话未列出' },
 };
 /** The line is whole, has no ellipsis to use, stands in the glass under the projects and covers none of them. */
 async function expectWholeLine(page, line) {
@@ -1208,7 +1208,7 @@ for (const [locale, words] of Object.entries(accountWords)) {
       await expect(page.locator('[data-role=te-where-more]')).toHaveCount(0);
       const line = page.locator('[data-role=te-where-account]');
       await expect(line).toHaveText(source === 'zcode' ? words.zcode : words.plain);
-      await expect(line).toHaveAttribute('title', new RegExp(words.reason));
+      await expect(line).toHaveAttribute('title', /single verified account|同一个已验证的账号/);
       await expectWholeLine(page, line);
       // With more sessions than the history lists, the box says only that and the sentence keeps its line.
       data.history.usage.today.otherSessions = { ...other, count: 3, tokens: tokens(12_000) };

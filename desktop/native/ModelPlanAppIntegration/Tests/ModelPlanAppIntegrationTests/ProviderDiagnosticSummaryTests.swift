@@ -4,6 +4,22 @@ import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
 final class ProviderDiagnosticSummaryTests: XCTestCase {
+    @MainActor func testUnconfirmedSessionCountsUseOnlyRegisteredToolsAndKnownReasons() throws {
+        let decoder = JSONDecoder()
+        let binding = try decoder.decode(WireCockpitUsageBinding.self, from: Data("""
+        {"source":"codex","state":"unbound","sessions":3,"reason":"before_cutoff",
+         "tokens":{"input":0,"output":1,"total":1,"cacheRead":0,"cacheWrite":0,"complete":true},"pricedTokens":0}
+        """.utf8))
+        let signedOut = try WireCockpitUsageBinding(source: binding.source, state: .unbound,
+                                                     reason: .signedOutAtRead, sessions: 2, tokens: binding.tokens, pricedTokens: 0)
+        let verified = try WireCockpitUsageBinding(source: binding.source, subscriptionRef: "1234567890abcdef",
+                                                    state: .bound, sessions: 10, tokens: binding.tokens, pricedTokens: 0)
+        let unknown = try WireCockpitUsageBinding(source: "unknown", state: .unbound, sessions: 4,
+                                                   tokens: binding.tokens, pricedTokens: 0)
+        let counts = TEDiagnosticsSection.sessionCounts([binding, signedOut, verified, unknown, binding])
+        XCTAssertEqual(counts, ["Codex": ["before_cutoff": 6, "signed_out_at_read": 2]])
+    }
+
     private func rows() throws -> [String: RowsRow] {
         let captures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures", isDirectory: true).standardizedFileURL

@@ -856,7 +856,7 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       data.history.usage.today = { ...today, sessions: [], sessionCount: 0, projects: [], projectCount: 0 };
       expect(await receive('display', { data })).toBe(true);
       await page.locator('[data-act=page2]').click();
-      await expect(page.locator('.te-where-empty')).toHaveText(locale === 'en' ? 'Sessions can’t be linked to an account' : '分不清会话属于哪个账号');
+      await expect(page.locator('.te-where-empty')).toHaveText(locale === 'en' ? 'No session details recorded' : '没有会话明细');
       await capture('where-unlinked');
 
       // #2044: more rows than the four in view, then the longest notice over three linked and three unassigned rows.

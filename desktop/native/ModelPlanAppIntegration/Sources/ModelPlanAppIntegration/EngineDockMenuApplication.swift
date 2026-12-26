@@ -749,6 +749,14 @@ struct StatusNoticePresentation {
     }
     var currentSettingsContext: SettingsPageContext { settings.editor.context }
     /// Checks drive the app's own Settings coordinator (the one the Dock catalogue reports to).
+    func updateHistoryDiagnostics(_ bindings: [WireCockpitUsageBinding]) {
+        let counts = TEDiagnosticsSection.sessionCounts(bindings)
+        var context = settings.editor.context
+        guard context.unconfirmedSessions != counts else { return }
+        context.unconfirmedSessions = counts
+        settings.update(context: context)
+    }
+
     var settingsCoordinatorForChecks: SettingsApplicationCoordinator { settings }
     private var pendingDesktopNotice: (WireDesktopNoticeForm, String)?
 

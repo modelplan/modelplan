@@ -42,7 +42,7 @@ const render = (input, { selected, range = '30d', locale = 'en', delivered = now
 const reading = (range, tokens) => new RegExp(`data-reading="usage:${range}:${ref}"\\s+data-reading-value="${tokens}"`);
 // The sentences come from the string table, so a change of wording there is not a failure here.
 const words = Object.fromEntries(Object.entries(teUsageWords).map(([locale, table]) => [locale,
-  { none: table.empty, noRecord: table.noRecord, noTime: table.noTimeBreakdown, noAccount: table.noAccountBreakdown }]));
+  { none: table.empty, noRecord: table.noRecord, noTime: table.noTimeBreakdown }]));
 
 for (const [locale, word] of Object.entries(words)) {
   test('CKP-04: a measured zero total is a reading, not a missing record, with or without session bindings: ' + locale, () => {
@@ -54,7 +54,7 @@ for (const [locale, word] of Object.entries(words)) {
       for (const view of [all, render(input, { range, locale, selected: row })]) {
         assert.match(view.lower, /<h2>[^<]* 0 tokens? <small>/);
         assert.ok(view.lower.includes('te-usage-bars'), view.lower);
-        assert.ok(!view.lower.includes(word.noTime) && !view.lower.includes(word.noAccount), view.lower);
+        assert.ok(!view.lower.includes(word.noTime), view.lower);
         // No hour or day that has passed says "no record" under a measured zero.
         assert.doesNotMatch(view.lower, new RegExp(`data-future="false"\\s+data-height="0" title="[^"]*${word.none}`));
         assert.ok(!view.lower.includes(`<p class="te-muted">${word.none}</p>`), view.lower);
@@ -96,7 +96,7 @@ for (const [locale, word] of Object.entries(words)) {
     for (const range of ['today', '7d', '30d']) for (const selected of [undefined, row]) {
       const view = render(input, { range, locale, selected });
       assert.ok(view.lower.includes('te-usage-bars'), view.lower);
-      assert.ok(!view.lower.includes(word.noTime) && !view.lower.includes(word.noAccount), view.lower);
+      assert.ok(!view.lower.includes(word.noTime), view.lower);
       if (!selected) assert.ok(view.top.includes('te-usage-trend'), 'a complete breakdown keeps the row chart: ' + range);
     }
   });
@@ -107,7 +107,7 @@ for (const [locale, word] of Object.entries(words)) {
     const one = render(input, { locale, selected: row });
     assert.match(one.top, /model-a/);
     assert.ok(!one.lower.includes(word.none), one.lower);
-    assert.ok(one.lower.includes(word.noAccount), one.lower);
+    assert.ok(one.lower.includes(word.noTime), one.lower);
   });
 
   test('CKP-04: a zero beside unlinked use of the account’s own source is an unknown share, not a reading: ' + locale, () => {

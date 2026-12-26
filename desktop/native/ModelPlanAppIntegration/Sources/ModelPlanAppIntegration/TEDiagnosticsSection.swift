@@ -29,6 +29,26 @@ import ModelPlanWire
         }
     }
 
+    /// Only fixed labels and counts cross into Settings. Imports without a session count as zero.
+    static func sessionCounts(_ bindings: [WireCockpitUsageBinding]) -> [String: [String: Int]] {
+        let providers = GeneratedProviders.catalogue.providers
+        var result: [String: [String: Int]] = [:]
+        for binding in bindings where binding.subscriptionRef == nil {
+            guard let provider = providers.first(where: { $0.historySources.contains(binding.source) }) else { continue }
+            let tool = provider.en
+            let reason: String
+            switch binding.reason {
+            case .signedOutAtRead: reason = "signed_out_at_read"
+            case .beforeCutoff: reason = "before_cutoff"
+            case .twoAccounts: reason = "two_accounts"
+            case .importedWithoutSession: reason = "imported_without_session"
+            default: reason = "other"
+            }
+            result[tool, default: [:]][reason, default: 0] += binding.sessions
+        }
+        return result
+    }
+
     /// The name already has a column. Use short labels only in this table, keeping shared help copy intact.
     static func shortReason(_ code: String, tool: String, text t: TESettingsText) -> String? {
         switch ReaderCauseTable.canonical(code) {
@@ -156,7 +176,20 @@ import ModelPlanWire
                     Self.state(sub, hidden: hidden, language: p.language), last, sub.vendor, sub.tool]
         }
         let attempts = Array((c.refreshHistory ?? []).compactMap { Self.safeAttempt($0, language: p.language) }.suffix(12).reversed())
-        let key = [[p.language.rawValue, summary]] + values + attempts
+        let reasons = [
+            ("signed_out_at_read", t("读取时未验证", "Unverified at read")),
+            ("before_cutoff", t("验证前", "Before verification")),
+            ("two_accounts", t("两个账号", "Two accounts")),
+            ("imported_without_session", t("无会话编号", "Missing session ID")),
+            ("other", t("其他", "Other")),
+        ]
+        let counts = c.unconfirmedSessions.keys.sorted().flatMap { tool in
+            reasons.compactMap { reason, label -> [String]? in
+                guard let number = c.unconfirmedSessions[tool]?[reason] else { return nil }
+                return [tool, label, String(number)]
+            }
+        }
+        let key = [[p.language.rawValue, summary]] + values + attempts + counts
         guard key != structure else { return }
         structure = key
         let zai = Bundle.main.object(forInfoDictionaryKey: "zaiMarkEnabled") as? Bool ?? false
@@ -184,6 +217,12 @@ import ModelPlanWire
             .init(id: "readers", title: t("订阅读取", "READINGS"),
                   content: TEWindowTable(heading: readerHeading, detail: summary, rows: readerRows, history: false, finish: finish)),
         ]
+        if !counts.isEmpty {
+            let rows = counts.map { TEWindowTable.Row(name: $0[0], status: $0[1], time: $0[2]) }
+            groups.append(.init(id: "unconfirmed", title: t("没对上账号", "SESSIONS WITHOUT AN ACCOUNT"),
+                                content: TEWindowTable(heading: t("近 30 天会话数", "Sessions in the last 30 days"),
+                                                       rows: rows, history: true, finish: finish)))
+        }
         if !history.isEmpty {
             groups.append(.init(id: "history", title: t("最近刷新", "RECENT REFRESHES"),
                                 content: TEWindowTable(heading: historyHeading, rows: history, history: true, finish: finish)))

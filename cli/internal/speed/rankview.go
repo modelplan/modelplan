@@ -158,6 +158,8 @@ type BackgroundReview struct {
 
 // UsageWindow: the ranked sessions and projects of one window.
 type UsageBinding struct {
+	// Slots follow the same evidence as Tokens, before the session list is capped.
+	Slots           []TokenSums
 	Source          string
 	SubscriptionRef string
 	Reason          BindingReason
@@ -282,6 +284,43 @@ func (v PerfView) UsageCappedWithProjectScopes(p Pricer, limit int, admitted fun
 	return out
 }
 
+// usageSlots indexes local days by calendar date, including across clock changes.
+// Today uses response hours only. A day aggregate has no known hour.
+type usageSlots struct {
+	days map[string]int
+	size int
+}
+
+func (slots usageSlots) add(series *[]TokenSums, date string, hour int, tokens TokenSums) {
+	index := hour
+	if slots.size != 24 {
+		index = slots.days[date]
+	}
+	if index < 0 {
+		return
+	}
+	if *series == nil {
+		*series = make([]TokenSums, slots.size)
+	}
+	(*series)[index].merge(tokens)
+}
+
+func mergeSlots(dest *[]TokenSums, source []TokenSums) {
+	if *dest == nil {
+		*dest = source
+		return
+	}
+	for i, value := range source {
+		(*dest)[i].merge(value)
+	}
+}
+
+func (slots usageSlots) response(series *[]TokenSums, r SessionResponse) {
+	var tokens TokenSums
+	tokens.addResponse(r.Buckets)
+	slots.add(series, day(r.At), r.At.Local().Hour(), tokens)
+}
+
 func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, limit int, admitted func(string) bool) UsageWindow {
 	w := UsageWindow{SessionRows: []UsageRow{}, ProjectRows: []UsageRow{}}
 	w.Total.Complete = true
@@ -298,6 +337,25 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 	retained := map[responseKey]time.Time{}
 	accounted := v.accountedSources()
 	through := day(v.Now)
+	slots := usageSlots{size: 24}
+	if from != through {
+		slots.days = map[string]int{}
+		slots.size = 7
+		if from == windowFrom(v.Now, 30) {
+			slots.size = 5
+		}
+		for age := 0; age < 30; age++ {
+			date := day(v.Now.Local().AddDate(0, 0, -age))
+			index := 6 - age
+			if slots.size == 5 {
+				index = 4 - age/7
+			}
+			slots.days[date] = index
+			if date == from {
+				break
+			}
+		}
+	}
 	for _, s := range v.Ledger.Sessions {
 		responseEnd := v.Now
 		if accounted[s.Source] && s.SubscriptionRef != "" {
@@ -346,9 +404,10 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 			}
 		}
 		var responseTokens TokenSums
+		var series []TokenSums
 		var hasResponses bool
 		if accounted[s.Source] || !row.Tokens.Complete {
-			responseTokens, hasResponses = v.responseTokens(s, from, responseEnd)
+			responseTokens, hasResponses = v.responseTokens(s, from, responseEnd, slots, &series)
 		}
 		if admitted != nil {
 			if s.SubscriptionRef == "" {
@@ -391,6 +450,18 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 		binding := &w.Bindings[i]
 		binding.Sessions++
 		binding.Tokens.merge(row.Tokens)
+		if hasResponses {
+			mergeSlots(&binding.Slots, series)
+		} else if slots.size != 24 {
+			for _, d := range s.Days {
+				if d.Day < from || d.Day > through {
+					continue
+				}
+				var tokens TokenSums
+				tokens.addDay(d)
+				slots.add(&binding.Slots, d.Day, -1, tokens)
+			}
+		}
 		binding.Cost.merge(row.Cost)
 		sessions = append(sessions, row)
 	}
@@ -447,6 +518,9 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 		}
 		d := SessionDay{Day: r.Day, Model: r.Model, Kinds: &r.TokenKinds, ObservedRequests: r.ObservedRequests, ObservedOutputTokens: r.ObservedOutputTokens}
 		w.Bindings[i].Tokens.addDay(d)
+		var tokens TokenSums
+		tokens.addDay(d)
+		slots.add(&w.Bindings[i].Slots, d.Day, -1, tokens)
 		unattributed.Tokens.addDay(d)
 		if p != nil {
 			cost := bindingRemainderCost(p, r, observed, endpoints)
@@ -473,6 +547,7 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 			b := ordinary[r.Source]
 			b.Source, b.Tokens.Complete = r.Source, true
 			b.Tokens.addResponse(r.Buckets)
+			slots.response(&b.Slots, r)
 			var usd float64
 			var priced bool
 			if p != nil {
@@ -489,18 +564,21 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 		unattributed.Tokens.merge(b.Tokens)
 		unattributed.Cost.merge(b.Cost)
 	}
-	w.Review = v.reviewRuns(from, p)
+	var reviewSlots []TokenSums
+	w.Review = v.reviewRuns(from, p, slots, &reviewSlots)
 	if w.Review.Tokens.Total > 0 {
 		// Background reviews contribute usage without an attributable session.
 		b := ordinary["codex"]
 		b.Source, b.Tokens.Complete = "codex", true
 		b.Tokens.merge(w.Review.Tokens)
+		mergeSlots(&b.Slots, reviewSlots)
 		b.Cost.merge(w.Review.Cost)
 		ordinary["codex"] = b
 	}
 	for _, b := range ordinary {
 		if i, ok := bindings[[3]string{b.Source, "", ""}]; ok {
 			w.Bindings[i].Tokens.merge(b.Tokens)
+			mergeSlots(&w.Bindings[i].Slots, b.Slots)
 			w.Bindings[i].Cost.merge(b.Cost)
 		} else {
 			w.Bindings = append(w.Bindings, b)
@@ -893,7 +971,7 @@ func projectRows(sessions []UsageRow, share func(int64) float64) (int, []UsageRo
 // each as the Pricer prices a single request; a session without them is priced by its days' totals.
 // responseTokens sums the responses covered by the cutoff. Its bool reports
 // whether the session has accounting evidence anywhere in the window.
-func (v PerfView) responseTokens(s PerfSession, from string, end time.Time) (TokenSums, bool) {
+func (v PerfView) responseTokens(s PerfSession, from string, end time.Time, slots usageSlots, series *[]TokenSums) (TokenSums, bool) {
 	t := TokenSums{Complete: true}
 	found := false
 	for _, r := range v.Ledger.UsageSessions[s.Key] {
@@ -904,6 +982,7 @@ func (v PerfView) responseTokens(s PerfSession, from string, end time.Time) (Tok
 		found = true
 		if !r.At.After(end) {
 			t.addResponse(r.Buckets)
+			slots.response(series, r)
 		}
 	}
 	return t, found
@@ -1010,7 +1089,7 @@ func (v PerfView) exactLegacySessionSlots(session PerfRow, tokens tokenacct.Buck
 }
 
 // reviewRuns folds the window's Codex background review responses into one row, priced as the dated fallback.
-func (v PerfView) reviewRuns(from string, p Pricer) BackgroundReview {
+func (v PerfView) reviewRuns(from string, p Pricer, slots usageSlots, series *[]TokenSums) BackgroundReview {
 	b := BackgroundReview{}
 	b.Tokens.Complete = true
 	runs := map[string]bool{}
@@ -1027,6 +1106,7 @@ func (v PerfView) reviewRuns(from string, p Pricer) BackgroundReview {
 				continue
 			}
 			runs[key] = true
+			slots.response(series, r)
 			n := r.Buckets.Sum()
 			b.Tokens.Total, b.Tokens.Output = sat(b.Tokens.Total, n), sat(b.Tokens.Output, r.Buckets.Output+r.Buckets.Reasoning)
 			b.Tokens.Input, b.Tokens.CacheRead, b.Tokens.CacheWrite = sat(b.Tokens.Input, r.Buckets.Input), sat(b.Tokens.CacheRead, r.Buckets.CacheRead), sat(b.Tokens.CacheWrite, r.Buckets.CacheWrite)

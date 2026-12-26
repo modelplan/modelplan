@@ -1554,6 +1554,32 @@
           "today": {
             "bindings": [
               {
+                "slots": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  9300,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
                 "source": "claude-code",
                 "subscriptionRef": "0123456789abcdef",
                 "state": "bound",
@@ -1698,6 +1724,15 @@
           "recent7d": {
             "bindings": [
               {
+                "slots": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  9300
+                ],
                 "source": "claude-code",
                 "subscriptionRef": "0123456789abcdef",
                 "state": "bound",
@@ -1842,6 +1877,13 @@
           "recent30d": {
             "bindings": [
               {
+                "slots": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  9300
+                ],
                 "source": "claude-code",
                 "subscriptionRef": "0123456789abcdef",
                 "state": "bound",
@@ -3374,6 +3416,32 @@
           "today": {
             "bindings": [
               {
+                "slots": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  9300,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
                 "source": "codex",
                 "subscriptionRef": "0123456789abcdef",
                 "state": "bound",
@@ -3518,6 +3586,15 @@
           "recent7d": {
             "bindings": [
               {
+                "slots": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  9300
+                ],
                 "source": "codex",
                 "subscriptionRef": "0123456789abcdef",
                 "state": "bound",
@@ -3662,6 +3739,13 @@
           "recent30d": {
             "bindings": [
               {
+                "slots": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  9300
+                ],
                 "source": "codex",
                 "subscriptionRef": "0123456789abcdef",
                 "state": "bound",
@@ -4826,6 +4910,32 @@
           "today": {
             "bindings": [
               {
+                "slots": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  9300,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
                 "source": "codex",
                 "subscriptionRef": "0123456789abcdef",
                 "state": "bound",
@@ -4970,6 +5080,15 @@
           "recent7d": {
             "bindings": [
               {
+                "slots": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  9300
+                ],
                 "source": "codex",
                 "subscriptionRef": "0123456789abcdef",
                 "state": "bound",
@@ -5114,6 +5233,13 @@
           "recent30d": {
             "bindings": [
               {
+                "slots": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  9300
+                ],
                 "source": "codex",
                 "subscriptionRef": "0123456789abcdef",
                 "state": "bound",
@@ -9380,6 +9506,32 @@
           "today": {
             "bindings": [
               {
+                "slots": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  9300,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
                 "source": "codex",
                 "subscriptionRef": "0123456789abcdef",
                 "state": "bound",
@@ -9524,6 +9676,15 @@
           "recent7d": {
             "bindings": [
               {
+                "slots": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  9300
+                ],
                 "source": "codex",
                 "subscriptionRef": "0123456789abcdef",
                 "state": "bound",
@@ -9668,6 +9829,13 @@
           "recent30d": {
             "bindings": [
               {
+                "slots": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  9300
+                ],
                 "source": "codex",
                 "subscriptionRef": "0123456789abcdef",
                 "state": "bound",
@@ -10781,6 +10949,32 @@
           "today": {
             "bindings": [
               {
+                "slots": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  9300,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
                 "source": "codex",
                 "subscriptionRef": null,
                 "state": "unbound",
@@ -10910,6 +11104,15 @@
           "recent7d": {
             "bindings": [
               {
+                "slots": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  9300
+                ],
                 "source": "codex",
                 "subscriptionRef": null,
                 "state": "unbound",
@@ -11039,6 +11242,13 @@
           "recent30d": {
             "bindings": [
               {
+                "slots": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  9300
+                ],
                 "source": "codex",
                 "subscriptionRef": null,
                 "state": "unbound",
@@ -18210,6 +18420,15 @@
           "recent7d": {
             "bindings": [
               {
+                "slots": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  9300
+                ],
                 "source": "opencode",
                 "subscriptionRef": "0123456789abcdef",
                 "state": "bound",
@@ -18354,6 +18573,13 @@
           "recent30d": {
             "bindings": [
               {
+                "slots": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  9300
+                ],
                 "source": "opencode",
                 "subscriptionRef": "0123456789abcdef",
                 "state": "bound",
@@ -20170,6 +20396,15 @@
           "recent7d": {
             "bindings": [
               {
+                "slots": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  9300
+                ],
                 "source": "zcode",
                 "subscriptionRef": "0123456789abcdef",
                 "state": "bound",
@@ -20314,6 +20549,13 @@
           "recent30d": {
             "bindings": [
               {
+                "slots": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  9300
+                ],
                 "source": "zcode",
                 "subscriptionRef": "0123456789abcdef",
                 "state": "bound",
@@ -21290,6 +21532,13 @@
           "recent30d": {
             "bindings": [
               {
+                "slots": [
+                  0,
+                  0,
+                  0,
+                  9300,
+                  0
+                ],
                 "source": "zcode",
                 "subscriptionRef": null,
                 "state": "unbound",
@@ -22469,6 +22718,15 @@
           "recent7d": {
             "bindings": [
               {
+                "slots": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  9300
+                ],
                 "source": "zcode",
                 "subscriptionRef": null,
                 "state": "unbound",
@@ -22486,6 +22744,15 @@
                 "pricedTokens": 0
               },
               {
+                "slots": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  9300
+                ],
                 "source": "zcode",
                 "subscriptionRef": "0123456789abcdef",
                 "state": "bound",
@@ -22665,6 +22932,13 @@
           "recent30d": {
             "bindings": [
               {
+                "slots": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  9300
+                ],
                 "source": "zcode",
                 "subscriptionRef": null,
                 "state": "unbound",
@@ -22682,6 +22956,13 @@
                 "pricedTokens": 0
               },
               {
+                "slots": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  9300
+                ],
                 "source": "zcode",
                 "subscriptionRef": "0123456789abcdef",
                 "state": "bound",
@@ -24240,6 +24521,15 @@
           "recent7d": {
             "bindings": [
               {
+                "slots": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  9300
+                ],
                 "source": "zcode",
                 "subscriptionRef": null,
                 "state": "unbound",
@@ -24369,6 +24659,13 @@
           "recent30d": {
             "bindings": [
               {
+                "slots": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  9300
+                ],
                 "source": "zcode",
                 "subscriptionRef": null,
                 "state": "unbound",
