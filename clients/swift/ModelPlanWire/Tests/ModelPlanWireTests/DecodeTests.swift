@@ -642,7 +642,9 @@ extension DecodeTests {
                                                "no_information", "nothing_to_show", "some_unread", "used_up_unknown", "all_used_up_unknown", "overage", "announced",
                                                "confirmed_reset", "twins", "one_hidden", "all_hidden", "hidden_and_nothing", "readers_off", "consent_later", "peak",
                                                // The Glance's own drawing states (#2972): peak hours and names that need room in the conclusion.
-                                               "announced_claude", "run_out_long_name", "peak_one", "peak_tentative", "peak_unavailable"])
+                                               "announced_claude", "run_out_long_name", "peak_one", "peak_tentative", "peak_unavailable",
+                                               // The widget's own drawing states (#3272): kept numbers that count what is used, today's spend, a peak over a third.
+                                               "kept_used", "spent_today", "peak_third"])
         for scene in scenes {
             for (surface, isGlance) in [(scene.surfaces.glance, true), (scene.surfaces.widget, false)] {
                 XCTAssertTrue(surface.state.isKnown, scene.name)
