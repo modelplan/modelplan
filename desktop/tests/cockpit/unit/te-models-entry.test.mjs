@@ -7,7 +7,7 @@ import { linkCompiledStudy } from '../compiled-study-link.mjs';
 linkCompiledStudy();
 const src = '../../../cockpit/.tmp/compiled/src/';
 const { modelUsage, comparisonOf, entryLower, historyRead, unreadUnknown, unscoredCount } = await import(src + 'skins/te/models-entry.js');
-const { modelKeys, selectedModelID } = await import(src + 'skins/te/quota.js');
+const { modelKeys, selectedModelID, quotaRows } = await import(src + 'skins/te/quota.js');
 const { createModelsPage } = await import(src + 'skins/te/pages/models.js');
 const { setHiddenMembers } = await import(src + 'members.js');
 const { allowsAction } = await import(src + 'skins/te/input.js');
@@ -106,6 +106,67 @@ test('D391 a scored model outside the listed set gets no usage-only row; an unsc
       models: [record('plain'), record('unknown', 'New name')] }],
   } } };
   assert.deepEqual(modelKeys(feed, rows, '30d', now, true).map(key => key.model.id), ['plain', 'unlisted:New name']);
+});
+
+// The codex comparison feed beside an unrelated subscription without the Dock surface: the engine's All ranking then
+// needs evidence, and the visible subscription's own scope is that evidence.
+async function besideUnticked(entry, inOwnScope = true) {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const feed = engineProviders()['codex-comparison'].display;
+  const instant = Date.parse('2026-11-04T12:00:00Z');
+  const ref = feed.subscriptions[0].subscriptionRef;
+  const other = structuredClone(feed.projection.rows[0]);
+  other.id = 'zai';
+  other.surfaces = ['menu', 'settings'];
+  other.accounts[0].subscriptionRef = 'fedcba9876543210';
+  feed.projection.rows.push(other);
+  feed.subscriptions.push({ subscriptionRef: 'fedcba9876543210', accounts: [{ tool: other.id, account: other.accounts[0] }] });
+  const comparisons = feed.details.effortComparisons;
+  const recorded = { tokens: 100, ...entry, current: { effort: 'medium', observedAt: '2026-11-04T11:59:00Z' } };
+  const own = comparisons.recent30d.find(scope => scope.scope === ref);
+  comparisons.recent30d.find(scope => scope.scope === 'all').models.push(recorded);
+  if (inOwnScope) own.models.push(recorded);
+  const rows = quotaRows(feed, instant);
+  const read = () => {
+    const keys = modelKeys(feed, rows, '30d', instant, true);
+    return { keys: keys.map(key => key.model.id), selected: selectedModelID('', keys, feed, rows, true, instant),
+      lastUsedAt: modelUsage(feed, rows, false, '30d', instant).lastUsedAt.get(entry.model) };
+  };
+  return { feed, comparisons, own, ref, recorded, read, at: Date.parse(recorded.current.observedAt) };
+}
+
+test('D391 a capped visible scope keeps its unlisted historical model listed and selectable', async () => {
+  const { own, read } = await besideUnticked({ model: 'unknown', modelDisplay: 'Codex history' });
+  own.otherModels = 1;
+  const { keys, selected } = read();
+  assert.ok(keys.includes('unlisted:Codex history'));
+  assert.equal(selected, 'unlisted:Codex history');
+});
+
+function retire(feed) {
+  feed.details.publishedModels = [...feed.details.publishedModels ?? [], { id: 'gpt-retired', name: 'Retired',
+    developerId: 'zhipuai', recommended: 'medium', efforts: [level('medium', 20, 1)] }];
+}
+
+test('D391 an unrelated unticked subscription leaves a retired model its key, selection and last use', async () => {
+  const { feed, read, at } = await besideUnticked({ model: 'gpt-retired' });
+  retire(feed);
+  const { keys, selected, lastUsedAt } = read();
+  assert.ok(keys.includes('gpt-retired'));
+  assert.equal(selected, 'gpt-retired');
+  assert.equal(lastUsedAt, at);
+});
+
+test('D391 a dropped visible scope leaves the history record of that subscription as evidence', async () => {
+  const { feed, comparisons, ref, recorded, read } = await besideUnticked({ model: 'gpt-retired' }, false);
+  retire(feed);
+  comparisons.truncated = true;
+  comparisons.recent30d = comparisons.recent30d.filter(scope => scope.scope !== ref);
+  assert.ok(!read().keys.includes('gpt-retired'), 'the All ranking alone is no evidence');
+  feed.history = { coverage: 'local-history', usage: { measure: 'total-tokens', recent30d: { sessions: [], subscriptionProjects: [
+    { subscriptionRef: ref, models: [{ model: recorded.model, tokens: 100, effort: 'medium', lastObservedAt: recorded.current.observedAt }] },
+  ] } } };
+  assert.ok(read().keys.includes('gpt-retired'));
 });
 
 const level = (effort, ability, cost, more = {}) => ({ effort, label: effort, ability, cost, time: 30, star: effort === 'medium', ...more });

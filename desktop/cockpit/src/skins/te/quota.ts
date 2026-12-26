@@ -267,7 +267,7 @@ export interface ModelKey {
   unlisted?: boolean;
 }
 
-// D391: a session can name its own tool. An aggregate without a source needs evidence
+// D391: a session can name its own tool. A model without a subscription of its own needs evidence
 // from a visible subscription, even when the engine has already ranked it under All.
 export function modelAdmission(data: WireCockpitData, rows: readonly QuotaRow[], all: boolean) {
   const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
@@ -295,24 +295,35 @@ export function modelAdmission(data: WireCockpitData, rows: readonly QuotaRow[],
   const carriesModel = (carrier: typeof carriers[number], model: WireCockpitPublicationModel) =>
     carrier.models ? carrier.models.has(model.id) : (carrier.makerIDs as readonly string[]).includes(model.developerId);
   const carried = (model: WireCockpitPublicationModel) => carriers.some(carrier => carriesModel(carrier, model));
-  const observed = observations.filter(entry => session(entry) && !('modelApprox' in entry && entry.modelApprox));
+  // Positive evidence: what was seen in an admitted session, and what a visible subscription's own scope or history
+  // lists. A listed model counts also when that list is cut or another subscription has no scope.
+  const comparisons = data.details?.effortComparisons;
+  const evidence: readonly { model: string | null; modelDisplay?: string }[] = [
+    ...observations.filter(entry => session(entry) && !('modelApprox' in entry && entry.modelApprox)),
+    ...[comparisons?.today, comparisons?.recent7d, comparisons?.recent30d].flatMap(scopes => scopes ?? [])
+      .filter(scope => refs.has(scope.scope)).flatMap(scope => [...scope.models, ...scope.liveModels ?? []]),
+    ...windows.flatMap(window => window?.subscriptionProjects ?? [])
+      .filter(scope => refs.has(scope.subscriptionRef)).flatMap(scope => scope.models ?? []),
+  ];
   const allTicked = !all || !data.projection || data.projection.rows.every(row => !row.accounts.length ||
     row.surfaces.includes('dock') && row.accounts.every(account => members.some(member => member.account === account)));
-  const aggregate = (entry: { model: string; modelDisplay?: string }) => {
+  // hidesExactly checks the Dock's hidden members. A subscription outside the Dock
+  // has no such entry, so the engine's All ranking still needs the admission check.
+  const completeDock = !all || !data.projection || data.projection.rows.every(row => !row.accounts.length || row.surfaces.includes('dock'));
+  /** Whether a model without a subscription of its own may be shown; `ranked` marks an entry of the engine's ranking. */
+  const shown = (entry: { model: string; modelDisplay?: string }, ranked = false) => {
+    if (ranked && completeDock) return true;
     if (!all || !members.length) return false;
     const model = byID.get(entry.model);
     if (model && carried(model)) return true;
     // An imported count may have a source binding but no session or matching developer id.
     if (allTicked && windows.some(window => window?.unboundModels?.some(item => item.model === entry.model) &&
       window.bindings?.some(binding => binding.subscriptionRef === null && session(binding)))) return true;
-    if (observed.some(item => item.model === entry.model && (model || item.modelDisplay === entry.modelDisplay))) return true;
+    if (evidence.some(item => item.model === entry.model && (model || item.modelDisplay === entry.modelDisplay))) return true;
     // With every tool ticked, an unlisted or unscored name may survive only in the aggregate.
     return !model?.efforts.length && allTicked;
   };
-  // hidesExactly checks the Dock's hidden members. A subscription outside the Dock
-  // has no such entry, so the engine's All ranking still needs the admission check.
-  const completeDock = !all || !data.projection || data.projection.rows.every(row => !row.accounts.length || row.surfaces.includes('dock'));
-  return { refs, session, aggregate, byID, carriers, carriesModel, carried, completeDock, thread };
+  return { refs, session, shown, byID, carriers, carriesModel, carried, thread };
 }
 
 /** Keep the current selection while it is listed; otherwise prefer live activity, then the most recent use. */
@@ -320,7 +331,7 @@ export function selectedModelID(previous: string, keys: readonly ModelKey[], dat
   rows: readonly QuotaRow[], all: boolean, now: number): string {
   if (keys.some(key => key.model.id === previous)) return previous;
   const listed = new Set(keys.map(key => key.model.id));
-  const { refs, session: admitted, aggregate, completeDock } = modelAdmission(data, rows, all);
+  const { refs, session: admitted, shown } = modelAdmission(data, rows, all);
   let latest = '', latestAt = -Infinity, running = '', runningAt = -Infinity;
   const observe = (model: string | null, display: string | undefined, timestamp: string, live = false) => {
     const name = observedModelName(null, display);
@@ -348,16 +359,14 @@ export function selectedModelID(previous: string, keys: readonly ModelKey[], dat
     if (refs.has(scope.subscriptionRef)) for (const model of scope.models ?? []) observe(model.model, model.modelDisplay, model.lastObservedAt);
   }
   for (const model of history?.unboundModels ?? []) {
-    if (aggregate(model)) observe(model.model, model.modelDisplay, model.lastObservedAt);
+    if (shown(model)) observe(model.model, model.modelDisplay, model.lastObservedAt);
   }
   // As in modelKeys, Go's "all" scope counts only when it left out exactly the subscriptions hidden here.
   const scope = all && hidesExactly(data, data.details?.effortComparisons?.hiddenSubscriptions ?? []) ? 'all' :
     !all && refs.size === 1 ? rows[0]?.id : undefined;
   const ranked = data.details?.effortComparisons?.recent30d.find(entry => entry.scope === scope);
   for (const model of [...ranked?.models ?? [], ...ranked?.liveModels ?? []]) {
-    if (model.current && (completeDock || aggregate(model))) {
-      observe(model.model, model.modelDisplay, model.current.observedAt);
-    }
+    if (model.current && shown(model, true)) observe(model.model, model.modelDisplay, model.current.observedAt);
   }
   return running || latest || keys[0]?.model.id || '';
 }
@@ -376,7 +385,7 @@ export function publishedModelLookup(details: WireCockpitData['details']) {
 
 export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number, all: boolean, currentDay = true, includeUnused = false, showAllModels = false, compareAll = false): ModelKey[] {
   const hasSubscription = rows.some(row => !row.consent && row.account);
-  const { session: admitted, aggregate, byID, carriers, carriesModel, carried, completeDock, thread } = modelAdmission(data, rows, all);
+  const { session: admitted, shown, byID, carriers, carriesModel, carried, thread } = modelAdmission(data, rows, all);
   // A reader without a quota route can report counts alongside another tool's subscription (#1863).
   const localCounts = currentDay && (all || rows[0]) ?
     localCountWindows(data, rows, all ? undefined : rows[0], range).filter(({ source }) => {
@@ -479,8 +488,8 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
       const named = (entry: typeof ranked.models[number]) => JSON.stringify([entry.model, entry.modelDisplay]);
       const measuredPlaces = new Map<string, number>();
       const livePlaces = new Map<string, number>();
-      // A listed model proves use even in a partial scope. Only complete scopes can
-      // break ties by subscription order because a partial list may omit another user.
+      // A capped list (otherModels) or a dropped scope (truncated) hides who else used a model. The engine ranked with
+      // all of it, so its order stands then.
       const complete = !comparisons.truncated && scopes.every(own => !positions.has(own.scope) || !own.otherModels);
       for (const own of scopes) {
         const position = positions.get(own.scope);
@@ -490,7 +499,7 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
       }
       const star = (key: ModelKey) => Number(key.current !== null && key.current === key.model.recommended);
       const ordered = (entries: typeof ranked.models, places: Map<string, number>) => entries.flatMap(entry => {
-        if (!completeDock && !places.has(named(entry)) && !aggregate(entry)) return [];
+        if (!shown(entry, true)) return [];
         const model = byID.get(entry.model) ?? (entry.model === 'unknown' ? unlistedModel(entry.modelDisplay) : undefined);
         if (!model) return [];
         const current = entry.current?.effort;
@@ -542,7 +551,7 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     }
     scopedPositions.add(position);
   };
-  if (all && usage?.unboundModels) addScope(Infinity, usage.unboundModels.filter(aggregate));
+  if (all && usage?.unboundModels) addScope(Infinity, usage.unboundModels.filter(model => shown(model)));
   for (const scope of usage?.subscriptionProjects ?? []) {
     const position = positions.get(scope.subscriptionRef);
     if (position !== undefined && scope.models) addScope(position, scope.models);

@@ -77,7 +77,7 @@ export function modelUsage(data: WireCockpitData | undefined, rows: readonly Quo
   const usedEfforts = new Map<string, Set<string>>();
   if (!data) return { lastUsedAt, usedEfforts };
   const hidden = !selected && hasHiddenMembers(data);
-  const { refs, session: admitted, aggregate, completeDock } = modelAdmission(data, rows, !selected);
+  const { refs, session: admitted, shown } = modelAdmission(data, rows, !selected);
   const today = new Date(now);
   const daysBack = range === 'today' ? 0 : range === '7d' ? 6 : 29;
   const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - daysBack).getTime();
@@ -100,7 +100,7 @@ export function modelUsage(data: WireCockpitData | undefined, rows: readonly Quo
       if (refs.has(scope.subscriptionRef)) for (const model of scope.models ?? []) note(model.model, model.effort, model.lastObservedAt);
     }
     if (!hidden) for (const model of window?.unboundModels ?? []) {
-      if (aggregate(model)) note(model.model, model.effort, model.lastObservedAt);
+      if (shown(model)) note(model.model, model.effort, model.lastObservedAt);
     }
   }
   const comparisons = data.details?.effortComparisons;
@@ -108,7 +108,7 @@ export function modelUsage(data: WireCockpitData | undefined, rows: readonly Quo
   for (const window of comparisons ? [comparisons.today, comparisons.recent7d, comparisons.recent30d] : []) {
     const ranked = window.find(entry => entry.scope === scope);
     for (const entry of [...ranked?.models ?? [], ...ranked?.liveModels ?? []]) {
-      if (entry.current && (completeDock || aggregate(entry))) note(entry.model, entry.current.effort, entry.current.observedAt);
+      if (entry.current && shown(entry, true)) note(entry.model, entry.current.effort, entry.current.observedAt);
     }
   }
   return { lastUsedAt, usedEfforts };
