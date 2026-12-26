@@ -104,7 +104,9 @@ test('the Models comparison keeps the permission offer, and in All says nothing 
   const ring = { model: { id: 'alpha', name: 'Alpha', efforts: [tier], recommended: 'max' }, current: null, base: null, unused: true };
   const render = (waiting, selected) => {
     const data = reply(waiting);
-    data.history = { ...data.history, coverage: 'local-history', subscriptions: [{ subscriptionRef: 'codex-account', sources: [] }] };
+    // Both tools' history was read: without it a tool's models are of unknown use, waiting or not (#3217).
+    data.history = { ...data.history, coverage: 'local-history',
+      subscriptions: rows.map(row => ({ subscriptionRef: row.id, sources: [] })) };
     const c = { screenPage: 3, detected: [], range: '30d', showAllModels: false, local: name => name.en, text: word => word,
       appearance: { locale: 'en' }, preview: null };
     const page = createModelsPage().render(c, { model: { data }, appearance: { locale: 'en' }, rows, selected,

@@ -30,7 +30,7 @@
               "code": "no_manual_reading",
               "text": {
                 "en": "No manual reading has been entered",
-                "zh": "尚未填写手动读数"
+                "zh": "还没填手动读数"
               }
             },
             "nextStep": {
@@ -50,13 +50,13 @@
           "reason": {
             "code": "no_dock_rows",
             "text": {
-              "en": "No Dock reading or available action yet",
-              "zh": "尚无 Dock 读数或可用操作"
+              "en": "No quota to show yet",
+              "zh": "还没有可显示的额度"
             }
           },
           "text": {
-            "en": "No Dock reading or available action yet",
-            "zh": "尚无 Dock 读数或可用操作"
+            "en": "No quota to show yet",
+            "zh": "还没有可显示的额度"
           },
           "nextStep": {
             "action": "open_settings_consent",

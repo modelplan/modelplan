@@ -120,7 +120,9 @@
         "TEDetentGateTests",
         "TEEngineSurfacesTests",
         "TEEntryRouterTests",
+        "TEGlanceAlertsTests",
         "TEGlanceGeometryTests",
+        "TEGlanceInteractionTests",
         "TEWidgetLayoutTests",
         "TEWidgetRefillTests",
         "U8ConsentJourneyTests",
@@ -178,6 +180,14 @@
           "reason": "requires a display with more than 700 points of usable height for the full cockpit"
         },
         "CockpitShutterMotionTests/testG3_108ReduceMotionTogglesAtOnce": {
+          "leg": "gui",
+          "reason": "requires a display with more than 700 points of usable height for the full cockpit"
+        },
+        "CockpitShutterMotionTests/testG3_108ShutterMotionCheckRefusesAnImmediateToggle": {
+          "leg": "gui",
+          "reason": "requires a display with more than 700 points of usable height for the full cockpit"
+        },
+        "CockpitShutterMotionTests/testG3_108ShutterMotionCheckMeasuresAgainAfterAHeldTry": {
           "leg": "gui",
           "reason": "requires a display with more than 700 points of usable height for the full cockpit"
         },

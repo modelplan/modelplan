@@ -248,10 +248,10 @@ lacks or shares with the GUI Mac's session.
 
 ## Main train (D587 WP2)
 
-The protected-main `train-cadence.yml` dispatches `train.yml` if main has moved since the last train request. A
-successful `ci` run of a push to main starts it, and so does 17 minutes past every third UTC hour, because GitHub
-schedule delivery is unreliable (#2481, #2804). It can also be started manually. Every start reads main's current head.
-The train runs every leg on one commit at a time. Only main's protected ref joins the serialized train group.
+The protected-main `train-cadence.yml` dispatches `train.yml` if main has moved since the last train request. The
+`ci` run of a push to main starts it (that run skips every job while the train is on, #3336), and so does 17 minutes
+past every third UTC hour, because GitHub schedule delivery is unreliable (#2481, #2804). It can also be started
+manually. Every start reads main's current head. The train runs every leg on one commit at a time. Only main's protected ref joins the serialized train group.
 
 One admission rule (`recentTrain` in `scripts/train/cadence.mjs`) holds for every trigger and for a candidate
 reservation: no new train within three hours of the last one. A waiting request counts from when it was made, and a
@@ -300,6 +300,13 @@ only the macOS legs still assigned to it. The `universal-helper` workflow always
 supplies the pinned credential helper from a wholly green run. `post-merge-hosted.yml` reads the finished trains (with the
 train off: the push runs) and keeps one `post-merge-red` issue for these legs, plus `native-headless`, `transport` and
 `sequences`. A leg that ran on an owner Mac after hosted misses (D857, below) is read from that job.
+
+A merge group tests exactly the commit that lands, so a push to main starts no second test run (#3336). The Linux jobs
+of the workflows the merge group runs follow the same switch as the macOS legs: while the train is on, a push runs none
+of them. `repo-checks` is still to be decided in #3336. `u11-cockpit`, `official-visuals`, `transport-fuzz`,
+`u11a-aggregate` and `u14-harness` have no push trigger at all. `queue-parity.test.mjs` lists each push trigger that
+stays, with its reason. A commit that reaches main without the queue is seen in GitHub's activity list of `main`
+(`activity_type`), watched by the coordinator.
 
 The pinned `trusted-mac.yml` admits only `train.yml@refs/heads/main` on a protected
 ref for this (`TRAIN_MAC_CLAUSE` in `scripts/workflow-policy.mjs`), and each train leg's first step compares caller and
@@ -669,8 +676,9 @@ trusted `VISUAL-ACCEPT @ <head sha>` comment accepts that head.
 
 ### Every entry's own legs gate the head (gate-hole-1203)
 
-The ruleset's HEADGREEN grouping merges the whole batch as soon as the head commit's required `modelplan-gates` status is
-green; it never looks at the statuses of the entries below it. Each later entry's queue run is scoped against the previous
+The ruleset's grouping is ALLGREEN: the required `modelplan-gates` status must be green on every entry's queue commit.
+The rule below was written under HEADGREEN, which merged the whole batch on the head's status alone, and it stays: the
+head's status does not rest on the grouping setting. Each later entry's queue run is scoped against the previous
 entry (`merge_group.base_sha`), so the head's own runs only cover its own PR. On 2026-12-02 modelplan/modelplan#1394 sat
 below #1414 and #1430 with `cockpit-spi-tests` and `gui-defer` failed and `native-headless` cancelled, the head was green,
 and the batch merged. `evaluateGroup` now also judges every earlier entry's queue commit (`members`: its runs, jobs and GUI
@@ -685,9 +693,9 @@ Invariant: no merge with a failed or cancelled required leg.
 
 ### GUI leg for the group tail only (D488)
 
-The queue builds up to four groups at once (HEADGREEN), and each group commit contains every
+The queue builds up to four groups at once (ALLGREEN), and each group commit contains every
 group before it. Every group used to start its own GUI leg on the one GUI Mac, so the tail,
-whose result is the one that merges the batch, waited about 20 minutes behind each earlier
+whose run covers the whole batch, waited about 20 minutes behind each earlier
 entry. On 2026-11-28 one batch at 09:32Z took five GUI runs when one was needed.
 
 In a `merge_group` run that needs the GUI share, `desktop.yml`'s `gui-defer` job
@@ -916,13 +924,28 @@ pull request changes. A red one fails the job, and so blocks the merge. A hosted
 
 - **Selection.** `gui_test_selection.py types` reads the diff against the merge base. A type counts when a changed or removed line
   lies in its top-level declaration; a changed private declaration, or an extension of a type from outside the repository, stands
-  for every visible type of its file. The classes of a changed test file run too. Resources, workflows and documents
+  for every visible type of its file. The classes of a changed test file run too. A changed row of a state table
+  (`desktop/tests/shared/states/`, `glance-scenes.json`), or a changed scene that shows a row, picks the classes that read
+  the table and those that name the row. Other resources, web sources, workflows and documents
   declare no type and pick nothing; the main train still runs every class.
+- **Build inputs.** Before the build the job makes both cockpit editions and their admission pins, with the commands of
+  `cockpit-spi-tests`, and the two CLIs that some tests start (the public one, and the one with the reader fixtures for
+  `D726ReaderRouteJourneys`). On a hosted Mac the editions took 20 s, Go with the public CLI 45 s (train 51830642057), so there is no
+  separate Linux job.
+- **Skips.** A skipped test is not a passed one, here and in the headless leg of this job: it is red and named with the reason it printed, unless
+  `desktop/native/tools/ci/gui-left-out.json` names it. That list holds what the machine lacks and tests that are opt-in or deferred, never
+  a missing build input.
 - **No selection possible.** An unreadable merge base or diff, an empty diff or more than 300 changed Swift files asks for the whole
   hosted GUI share, up to the time cap. It never becomes "nothing to run".
 - **What must have run.** Exactly the selected classes, checked by `native_test_partition.py verify` as on the hosted GUI leg. A
-  selected class that is missing from the built suite is an error. The two `ownerGui` classes cannot run on a hosted Mac; the
-  result names them when they were selected.
+  selected class that is missing from the built suite is an error. A selected class, or a single test of it, that did not run is
+  refused, unless `main` gives a reason: it is in an `ownerGui` class, in the Rocket report, in `preexistingSkip`, or behind a build flag that
+  `gui-left-out.json` names. The result line names up to five per reason, the log all of them, and a refused one always by name. A class that did not fit into the time cap is a warning.
+- **Branches from before this rule.** The workflow comes from the merge with `main`, the scripts from the head. When the head's
+  `native_test_partition.py` has no `--left-out-ref`, the job runs as it did before, without the pins and the CLIs, and says
+  "merge main to get the rule of #3053".
+- **A new reason lands first.** The job reads these lists from `main`, so a pull request cannot excuse its own class or test. A new opt-in
+  test, owner class or build flag gets its entry in a pull request of its own before the test arrives.
 - **Time cap.** The step ends within 5 minutes (`GUI_SECONDS`, 280, plus the clean-up). The closest classes run first: the changed test
   classes, then those that name a type few others name. A class that did not finish is named in the result line, does not
   fail the job and stays in the train. A failure seen before the cap is red, also in a class that did not finish. So is a run without

@@ -116,6 +116,17 @@
     ],
     "announced": [
       "2026-10-29T12:00:00Z"
+    ],
+    "peaks": [
+      {
+        "from": "2026-10-29T12:00:00Z",
+        "until": "2026-10-29T12:00:00Z",
+        "tentative": true
+      }
     ]
+  },
+  "tooltip": {
+    "en": "Weekly",
+    "zh": "周"
   }
 }

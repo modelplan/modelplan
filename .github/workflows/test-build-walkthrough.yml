@@ -85,19 +85,19 @@ jobs:
           fi
           { echo "sha=$sha"; echo "artifact=$name"; echo "run=$run"; } >> "$GITHUB_OUTPUT"
   walkthrough:
-    # Keep the default synthetic gate. The four dogfood variants provide the packaged D766 evidence for both
-    # finishes and languages. Capture failures stay visible in their manifest and as non-blocking leg failures.
+    # Every leg decides the result of the run (#3362): a leg that may fail unseen stays red for days. The four dogfood
+    # variants provide the packaged D766 evidence for both finishes and languages.
     name: walkthrough (${{ matrix.leg }})
     needs: resolve
     if: ${{ needs.resolve.outputs.busy != 'true' && github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.ref == 'refs/heads/main')) }}
     runs-on: macos-15
     timeout-minutes: 45
-    continue-on-error: ${{ matrix.leg != 'synthetic' }}
     strategy:
-      fail-fast: false
-      # #3091: nobody waits for the daily run, so it walks one leg at a time. A dispatch is release evidence somebody
-      # waits for: 256 is the most legs a matrix can have, so it is never limited.
-      max-parallel: ${{ github.event_name == 'schedule' && 1 || 256 }}
+      fail-fast: false  # one red leg does not stop the others from reporting
+      # #3091: nobody waits for the daily run, so it walks one leg at a time. A dispatch on main is release evidence
+      # somebody waits for: 256 is the most legs a matrix can have, so it is never limited. A dispatch from another
+      # branch walks two legs at a time and leaves hosted Macs to approved changes (#3163).
+      max-parallel: ${{ github.event_name == 'schedule' && 1 || github.ref == 'refs/heads/main' && 256 || 2 }}
       matrix:
         include:
           - leg: synthetic

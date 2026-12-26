@@ -21,6 +21,8 @@ import { resolveCitations } from "./merge-gates/port-refs.mjs";
 const REF_FORM = "Reference: <app>@<commit-or-tag> <path>[, <path>][; <app>@<ref> <path>]   e.g. Reference: CodexBar@0827f30 Sources/CodexBar/Providers/Codex/CodexUsage.swift";
 const PORTED_FORM = "Ported from:\n- <app>@<sha> <their path>:<function> -> <our path>:<function>   e.g. - CodexBar@0827f30 Sources/CodexBar/Providers/Codex/CodexUsage.swift:fetch -> cli/internal/quota/codex.go:fetch";
 
+const ISSUE_FORM = "'Supersedes: D<n> by #<issue>' is the whole line. '#<issue>' counts when it is the issue this PR closes or is part of, or when the body also gives, on another line, the address of the comment that holds the decision: https://github.com/<owner>/<repo>/issues/<issue>#issuecomment-<id>";
+
 // [pattern on the gate's message, exact fix]. First match wins; the gate's message stays the headline.
 export const FIXES = [
   [/no Reference: line/, `Add one line to the body: ${REF_FORM}. Or, if no reference app covers it: Reference: none (<reason of 20+ characters>); in a reader PR that also needs the coordinator's reference-none-ok label.`],
@@ -41,7 +43,7 @@ export const FIXES = [
   [/mac-pin-allowed/, "Ask the coordinator to admit each new ref to the Mac runner group, post a comment starting with MAC-PIN-ALLOWED: <full workflow SHA> for each new ref, and apply the mac-pin-allowed label."],
   [/reference citations not verified/, "The gate could not resolve the citations (GitHub unreachable?). Re-run with --online and a GITHUB_TOKEN."],
   [/Scenarios line must be/, "Write 'Scenarios: none' or spec scenario IDs such as 'Scenarios: G3-12, S1-04' (letters, a dash, two or three digits); a free-text note goes in brackets after an ID."],
-  [/D493: .* test removed\/retitled/, "Add 'Supersedes: D<n> by D<m>' to the body for the removed decision test, or put the test title back."],
+  [/D493: .* test removed\/retitled/, `Add 'Supersedes: D<n> by D<m>' (a numbered decision) or 'Supersedes: D<n> by #<issue>' (the issue that holds the new decision) to the body for the removed decision test, or put the test title back. ${ISSUE_FORM}`],
   [/D493: Decisions claims/, "Add a test whose title names the decision (D<n> as a delimited token), or mark it 'D<n> (no-build)' on the Decisions: line."],
 ];
 export const fixFor = (problem) => FIXES.find(([re]) => re.test(problem))?.[1] ?? "See docs/readers/integration-standard.md section 3 and .github/PULL_REQUEST_TEMPLATE.md.";

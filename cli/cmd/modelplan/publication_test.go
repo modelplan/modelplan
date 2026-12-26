@@ -44,10 +44,18 @@ const publicationClientFixture = `{
   }
 }`
 
+// publicationSupplement is a schema 2 rules or calendar component; extraBytes overstates its size.
+type publicationSupplement struct {
+	name       string
+	body       []byte
+	extraBytes int
+}
+
 type publicationFixture struct {
 	id, objectHash    string
 	pointer, manifest []byte
 	object            []byte
+	supplements       map[string][]byte // rules and calendar objects by hash, when the fixture has them
 	data              map[string]json.RawMessage
 }
 
@@ -62,7 +70,7 @@ func publicationJSON(t *testing.T, v any) []byte {
 	return b
 }
 
-func newPublicationFixture(t *testing.T, change func(map[string]json.RawMessage)) publicationFixture {
+func newPublicationFixture(t *testing.T, change func(map[string]json.RawMessage), supplements ...publicationSupplement) publicationFixture {
 	t.Helper()
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(strings.ReplaceAll(publicationClientFixture, "HASH", strings.Repeat("a", 64))), &doc); err != nil {
@@ -86,6 +94,11 @@ func newPublicationFixture(t *testing.T, change func(map[string]json.RawMessage)
 		refs[name] = reference{1, strings.Repeat("a", 64), 2}
 	}
 	refs["client"] = reference{1, f.objectHash, len(f.object)}
+	f.supplements = map[string][]byte{}
+	for _, s := range supplements {
+		hash := publicationHash(s.body)
+		refs[s.name], f.supplements[hash] = reference{2, hash, len(s.body) + s.extraBytes}, s.body
+	}
 	core := struct {
 		SchemaVersion     int                  `json:"schemaVersion"`
 		ComparisonVersion string               `json:"comparisonVersion"`
@@ -115,6 +128,10 @@ func publicationServer(t *testing.T, f *publicationFixture) (*httptest.Server, *
 		case "/publications/objects/" + f.objectHash + ".json":
 			_, _ = w.Write(f.object)
 		default:
+			if body, ok := f.supplements[strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/publications/objects/"), ".json")]; ok {
+				_, _ = w.Write(body)
+				return
+			}
 			t.Errorf("unexpected request %s", r.URL.Path)
 			http.NotFound(w, r)
 		}

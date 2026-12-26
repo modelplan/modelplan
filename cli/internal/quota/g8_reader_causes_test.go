@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -112,8 +111,9 @@ func TestKiroRejectedEngineFlagReachesTheRow(t *testing.T) {
 			if code != rows.CodeOptionRejected {
 				t.Fatalf("kiro row cause = %s (row reason %+v), want option_rejected", code, row.Reason)
 			}
-			// The row says to update the tool, never to retry.
-			if out := rows.Describe(code); out.Action == rows.ActionRefresh || !strings.Contains(out.Text.EN, "update the tool") {
+			// The row says to update the tool, never to retry, in the ruled words of both languages (#3192).
+			update := rows.Text{EN: "This tool version is too old; update it", ZH: "这个工具版本太旧，请更新"}
+			if out := rows.Describe(code); out.Action == rows.ActionRefresh || out.Text != update {
 				t.Fatalf("the row does not point to an update: %+v", out)
 			}
 		})

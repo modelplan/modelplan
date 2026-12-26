@@ -14,7 +14,7 @@ func TestPastedKeyKeychainRowTexts(t *testing.T) {
 	}{
 		{"zai", needed, paste},
 		{"opencodego", needed, paste},
-		{"minimax", Text{EN: "The Keychain item was not found", ZH: "未找到钥匙串项目"}, actionTexts[ActionOpenSettingsKeychain]},
+		{"minimax", Text{EN: "The Keychain item was not found", ZH: "钥匙串里没找到需要的项目"}, actionTexts[ActionOpenSettingsKeychain]},
 	} {
 		t.Run(c.tool, func(t *testing.T) {
 			in := sampleInput()

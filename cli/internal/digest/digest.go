@@ -147,6 +147,7 @@ type Digest struct {
 	CalendarIntervals []MultiplierWindow `json:"-"`
 	CalendarFrom      time.Time          `json:"-"`
 	CalendarTo        time.Time          `json:"-"`
+	CalendarRefusal   string             `json:"-"` // why the publication's calendar was refused
 	Catalogue         *detect.Catalogue  `json:"-"`
 	// Dropped names each malformed optional field Parse removed (client-v1.6: "models[opus].price"), for diagnostics.
 	Dropped           []string `json:"-"`

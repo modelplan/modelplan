@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // #3052: the one check of a pull request's standing. It asks two things:
 //   1. the approved target does not change together with the product code that is measured against it;
-//   2. the pull request belongs to one open issue in an open milestone, with a done-when and without an open blocker.
+//   2. the pull request names its issues, and each of them is open, in an open milestone, with a done-when and without an
+//      open blocker.
 // The `checks` job of repo-checks.yml runs main's copy (a pull request: the base branch's) on every pull request event, from
 // the first draft push, and again on a merge group for each pull request it adds to its base. Issues change while a head
 // does not, so nothing about them is kept from an earlier run. The repository variable ISSUE_CHECK=off switches the second
@@ -88,12 +89,12 @@ export function isExempt({ ref, own, bot }) {
   return own === true && (/^train-revert\/pr-/.test(ref) || (bot === true && /^(data\/sync-|deps\/codexbar-v)/.test(ref)));
 }
 
-// ---- the issue a pull request belongs to ----
+// ---- the issues a pull request belongs to ----
 
 const CANDIDATES = 100;
 const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // Without comments and fenced blocks; one that is never closed reaches to the end, as on GitHub.
-const visible = (text) => String(text ?? "").replace(/\r/g, "").replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/^ {0,3}(```|~~~)[\s\S]*?(?:^ {0,3}\1.*|(?![\s\S]))/gm, " ");
+export const visible = (text) => String(text ?? "").replace(/\r/g, "").replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/^ {0,3}(```|~~~)[\s\S]*?(?:^ {0,3}\1.*|(?![\s\S]))/gm, " ");
 
 // The issues a body says the pull request belongs to: GitHub's closing keywords, or "Part of #<n>" at the start of a line or
 // sentence. "Refs #<n>", "left: #<n>" and a number in passing only mention an issue.
@@ -224,12 +225,14 @@ export async function readBatch({ pulls = [], issues = [] }, env, budget = newBu
 }
 
 // members: [{number, named}], `named` the numbers the event or the commits already give. They go into the one batched read
-// with the current bodies. Only a body that names an issue which none of them gave costs a second one.
-// Returns Map number -> {problems}, {error} (its issue could not be read) or {skip} (nothing to ask), with {pull}, the node read.
+// with the current bodies. Only bodies that name an issue which none of them gave cost a second one.
+// Returns Map number -> {problems, error} (of every issue the body names; error: one could not be read) or {skip} (nothing
+// to ask), with {pull}, the node read.
 export async function judgeIssues(members, { env, group }) {
   const repo = env.GITHUB_REPOSITORY || "modelplan/modelplan", budget = newBudget();
   const pulls = members.map(({ number }) => number);
-  const named = [...new Set(members.flatMap((member) => member.named))].filter((n) => n > 0 && n < 2 ** 31 && !pulls.includes(n)).slice(0, CANDIDATES);
+  const readable = (n) => n > 0 && n < 2 ** 31; // GraphQL takes no other number
+  const named = [...new Set(members.flatMap((member) => member.named))].filter((n) => readable(n) && !pulls.includes(n)).slice(0, CANDIDATES);
   const read = await readBatch({ pulls, issues: named }, env, budget);
   const verdicts = new Map(), waiting = new Map();
   for (const n of pulls) {
@@ -238,17 +241,25 @@ export async function judgeIssues(members, { env, group }) {
     if (group ? pull.state === "MERGED" : pull.state !== "OPEN") verdicts.set(n, { pull, skip: "no longer open" });
     else if (isExempt(headOf(pull))) verdicts.set(n, { pull, skip: "opened by a workflow of this repository" });
     else if (!list.length) verdicts.set(n, { pull, problems: ['The body names no issue this pull request belongs to. Write "Closes #<n>" when it finishes the issue, or "Part of #<n>, left: ..." when it does not. "Refs #<n>" only mentions one.'] });
-    else if (list.length > 1) verdicts.set(n, { pull, problems: [`The body names ${list.length} issues (${list.map((i) => `#${i}`).join(", ")}). Keep "Closes" or "Part of" for the one it belongs to and mention the others with "Refs #<n>".`] });
-    else waiting.set(n, { pull, issue: list[0] });
+    else waiting.set(n, { pull, issues: list });
   }
-  const unread = [...new Set([...waiting.values()].map(({ issue }) => issue))].filter((n) => !read.issues.has(n));
+  const own = [...new Set([...waiting.values()].flatMap(({ issues }) => issues))];
+  // A number GitHub cannot be asked for is no issue. In the read it would fail it for every other issue.
+  for (const n of own) if (!readable(n)) read.issues.set(n, null);
+  const unread = own.filter((n) => !read.issues.has(n));
   if (unread.length) {
     try { for (const [n, issue] of (await readBatch({ issues: unread }, env, budget)).issues) read.issues.set(n, issue); }
     catch (failure) { if (!(failure instanceof ReadError)) throw failure; for (const n of unread) read.issues.set(n, failure); }
   }
-  for (const [n, { pull, issue }] of waiting) {
-    const found = read.issues.get(issue);
-    verdicts.set(n, found instanceof ReadError ? { pull, error: found } : { pull, problems: issueProblems(issue, found, repo) });
+  for (const [n, { pull, issues }] of waiting) {
+    const problems = [];
+    let error;
+    for (const issue of issues) {
+      const found = read.issues.get(issue);
+      if (found instanceof ReadError) error = found;
+      else problems.push(...issueProblems(issue, found, repo));
+    }
+    verdicts.set(n, { pull, problems, error });
   }
   return verdicts;
 }

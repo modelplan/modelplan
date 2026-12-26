@@ -6,15 +6,19 @@ import Foundation
 /// other build in the engine's 0600 file; the engine sends it only to the official host of the chosen region. The app holds the typed key only
 /// while the field is on screen and never keeps, logs or echoes it.
 public enum ReaderKeyProvider: String, CaseIterable, Sendable {
-    case zai, opencodego
+    case zai, opencodego, deepseek
 
     public var title: SettingsText {
         switch self {
         case .zai: return .init("GLM Coding Plan (z.ai)", "GLM 编程套餐（z.ai）")
         case .opencodego: return .init("OpenCode Go", "OpenCode Go")
+        case .deepseek: return .init("DeepSeek API", "DeepSeek API")
         }
     }
     public var hasRegion: Bool { self == .zai }
+    /// #3135: a prepaid API account. There is nothing to install and no plan, only a balance, so the key itself is what
+    /// finds it: its row takes the key also when nothing on this Mac detects it.
+    public var isAPIAccount: Bool { self == .deepseek }
     /// The one line of help under the field.
     public var help: SettingsText {
         switch self {
@@ -22,6 +26,8 @@ public enum ReaderKeyProvider: String, CaseIterable, Sendable {
                                 "保存在本机，只发送到智谱的官方站点用于读取套餐用量")
         case .opencodego: return .init("Stored on this Mac and sent only to opencode.ai to read plan usage",
                                        "保存在本机，只发送到 opencode.ai 用于读取套餐用量")
+        case .deepseek: return .init("Stored on this Mac and sent only to api.deepseek.com to read the account balance",
+                                     "保存在本机，只发送到 api.deepseek.com 用于读取账户余额")
         }
     }
 }
@@ -61,6 +67,17 @@ public enum ReaderKeyOutcome: Equatable, Sendable {
         case "keychain_unavailable": self = .keychainUnavailable
         default: self = .failed
         }
+    }
+    /// What a passed test means for a prepaid account, which has a balance and no plan.
+    public static let balanceReadable = SettingsText("The key works. The balance can be read.", "密钥可用，可以读取余额。")
+    /// The sentence under one provider's field. Only a provider with a site picker can be told to check the chosen site;
+    /// the others are named as their row is.
+    @MainActor public func message(for provider: ReaderKeyProvider) -> SettingsText {
+        if self == .ok && provider.isAPIAccount { return Self.balanceReadable }
+        guard self == .keyRefused && !provider.hasRegion else { return message }
+        let name = SettingsScopeConsentView.toolName(provider.rawValue)
+        return .init("The provider did not accept this key. Check that it is a \(name.english) key, not a relay or third-party key.",
+                     "服务商不接受这个密钥。请确认它是 \(name.chinese) 的密钥，而不是中转或第三方服务的密钥。")
     }
     public var message: SettingsText {
         switch self {
@@ -242,6 +259,8 @@ public extension ReaderKeyBackend {
 
     private func begin() { isBusy = true; message = nil; onChange?() }
     private func finish(_ reply: ReaderKeyReply) {
-        isBusy = false; status = reply.status; message = reply.outcome.message; onChange?()
+        isBusy = false; status = reply.status
+        message = reply.outcome.message(for: provider)
+        onChange?()
     }
 }

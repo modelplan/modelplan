@@ -560,7 +560,7 @@ export async function publish({ gh, app = null, git, dryRun = false, say = () =>
 }
 
 // #2552: a scheduled walkthrough ends green without walking the app while a main train waits. The run's own job records must
-// show that both required Mac jobs ran and passed. The other walkthrough legs are reports and may fail.
+// show that both required Mac jobs ran and passed. The other legs decide through the run's conclusion, which must be success (#3362).
 // A rerun of the failed jobs lists only those in its attempt, so each job is judged by its newest record across attempts;
 // two records at that attempt, or records that cannot be ordered, are ambiguous.
 export const WALKTHROUGH_JOBS = Object.freeze(["walkthrough (synthetic)", "notch-geometry"]);

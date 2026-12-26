@@ -2,7 +2,7 @@
 // #3032: what the one pull request Mac job builds and when it starts (scripts/mac-compile/pr.mjs, macAffected).
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path, { posix } from "node:path";
 import { test } from "node:test";
@@ -288,6 +288,58 @@ test("#3053: the GUI classes run in the one Mac job and block; the result line s
   assert.equal(step["continue-on-error"], undefined, "a red GUI class blocks");
   assert.ok(steps.indexOf(step) < steps.findIndex((s) => s.id === "captures"));
   assert.equal(called.jobs.build.outputs.gui, "${{ steps.gui.outputs.line }}");
+  // The app compiles the pins in, and the tests start this CLI: both are made before the build, and none may fail quietly.
+  const at = (name) => steps.findIndex((s) => s.name === name);
+  const pins = steps[at("Build the canonical cockpit editions and admission pins for Glance")], cli = steps[at("Build the actual public CLI")];
+  assert.ok(at(pins.name) < at("Build") && at(cli.name) < at("Build"));
+  const known = "${{ env.LEFT_OUT_RULE == 'true' }}";
+  for (const s of [pins, cli]) assert.ok(s["continue-on-error"] === undefined && s.if === known);
+  const train = parseWorkflowYaml(read(".github/workflows/desktop.yml")).doc.jobs["cockpit-spi-tests"].steps.find((s) => s.name === pins.name);
+  assert.equal(pins.run, train.run, "the same step, no second generator");
+  const made = cli.run.match(/-o "([^"]+)"/)[1];
+  assert.ok(step.run.includes(`MODELPLAN_U11_TEST_CLI="${made}"`));
+  // #3351: the headless leg gets both CLIs too, and its skips are judged by the same list.
+  const journey = steps[at("Build the fixture-enabled reader journey engine")];
+  const headless = steps.find((s) => s.name?.startsWith("App integration tests, headless leg"));
+  assert.ok(at(journey.name) < at("Build") && journey["continue-on-error"] === undefined && journey.if === known);
+  assert.match(journey.run, /-tags modelplan_reader_journey /);
+  const go = steps.find((s) => s.uses?.startsWith("actions/setup-go@"));
+  assert.equal(go.if, known);
+  for (const s of steps.filter((s) => s.uses && steps.indexOf(s) < at("Build")))
+    assert.match(s.uses, /^actions\/[a-z-]+@[0-9a-f]{40}$/, "what runs before the build is pinned by commit");
+
+  // A head from before the rule: its own script lacks the option, and the job runs it as before. Both steps really run.
+  const old = mkdtempSync(path.join(tmpdir(), "old-head-"));
+  try {
+    const ci = path.join(old, "desktop/native/tools/ci"), script = read("desktop/native/tools/ci/native_test_partition.py");
+    mkdirSync(ci, { recursive: true });
+    const option = /^ *p\.add_argument\("--left-out-ref".*\n/m;
+    assert.match(script, option);
+    writeFileSync(path.join(old, "swift"), `#!/bin/bash\necho "swift CLI=$MODELPLAN_U11_TEST_CLI JOURNEY=$MODELPLAN_READER_JOURNEY_CLI"\n`, { mode: 0o755 });
+    const sh = (run, env) => {
+      const r = spawnSync("/bin/bash", ["-eo", "pipefail", "-c", run], { cwd: old, encoding: "utf8",
+        env: { PATH: `${old}:${process.env.PATH}`, RUNNER_TEMP: old, GITHUB_WORKSPACE: old, HEADLESS_SCRATCH: "s", GITHUB_ENV: path.join(old, "env"), CALLS: path.join(old, "calls"), ...env } });
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      return r.stdout;
+    };
+    for (const [text, rule] of [[script, "true"], [script.replace(option, ""), "false"]]) {
+      writeFileSync(path.join(ci, "native_test_partition.py"), text);
+      writeFileSync(path.join(old, "env"), "");
+      const said = sh(steps[at("Does this head know the rule of 3053")].run, {});
+      assert.equal(readFileSync(path.join(old, "env"), "utf8"), `LEFT_OUT_RULE=${rule}\n`);
+      assert.equal(said.includes("::notice title=mac pr::merge main to get the rule of #3053"), rule === "false");
+      // The headless step with a recorder in place of the script: what it hands to verify and to the tests.
+      writeFileSync(path.join(ci, "native_test_partition.py"), `import os, sys\nopen(os.environ["CALLS"], "a").write(" ".join(sys.argv[1:]) + "\\n")\nif "--args" in sys.argv: open(sys.argv[sys.argv.index("--args") + 1], "w").write("--filter\\nx\\n")\n`);
+      writeFileSync(path.join(old, "calls"), "");
+      const ran = sh(headless.run, { LEFT_OUT_RULE: rule });
+      const verify = readFileSync(path.join(old, "calls"), "utf8").trim().split("\n").at(-1);
+      assert.equal(verify.startsWith("verify --left-out-ref origin/main --static "), rule === "true", verify);
+      assert.equal(verify.startsWith("verify --static "), rule === "false", verify);
+      assert.match(ran, rule === "true" ? new RegExp(`CLI=${old}/u11-cli JOURNEY=${old}/modelplan-reader-journey`) : /CLI= JOURNEY=$/m);
+      const gui = step.run.split("\n").find((line) => line.includes("MODELPLAN_U11_TEST_CLI"));
+      assert.equal(sh(`${gui}\necho "$MODELPLAN_U11_TEST_CLI"`, { LEFT_OUT_RULE: rule }).trim(), rule === "true" ? `${old}/u11-cli` : "");
+    }
+  } finally { rmSync(old, { recursive: true, force: true }); }
 
   // The merge base: a commit that is read and fetched, or nothing at all (the script then runs the whole share).
   const dir = mkdtempSync(path.join(tmpdir(), "gui-step-"));

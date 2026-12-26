@@ -62,7 +62,7 @@ struct StatusNoticePresentation {
         }
     }
     private var syncingTEGlance = false
-    /// F01 (D695): the page in the Glance panel's content host (the community factory's `TEGlancePageContent`).
+    /// F01 (D695): what stands in the Glance panel's content host (the community factory's `TEGlanceNativeContent`).
     var teGlanceContent: TEGlanceContent? {
         didSet {
             if let oldValue, oldValue !== teGlanceContent { oldValue.enabled = false }

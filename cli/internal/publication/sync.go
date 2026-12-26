@@ -740,7 +740,7 @@ func (c *Client) getLimit(ctx context.Context, path, etag string, budget int64) 
 		return nil, "", 0, classifyRequest(err) // a dropped transfer is a network failure; the cause is not kept
 	}
 	if int64(len(b)) > budget {
-		return nil, "", 0, fmt.Errorf("GET %s: response too large", path)
+		return nil, "", 0, fmt.Errorf("GET %s: %w", path, errResponseTooLarge)
 	}
 	if strings.HasPrefix(path, "/publications/objects/") {
 		b, err = decodeStorageLimit(b, budget)
@@ -750,6 +750,11 @@ func (c *Client) getLimit(ctx context.Context, path, etag string, budget int64) 
 	}
 	return b, resp.Header.Get("ETag"), resp.StatusCode, nil
 }
+
+var (
+	errResponseTooLarge = errors.New("response too large")
+	errStorageBudget    = errors.New("client: storage size budget")
+)
 
 func sum(b []byte) string {
 	h := sha256.Sum256(b)
@@ -829,7 +834,7 @@ func decodeStorageLimit(b []byte, budget int64) ([]byte, error) {
 	}
 	length := int(binary.BigEndian.Uint32(b[6:10]))
 	if length < 4096 || int64(length) > budget {
-		return nil, errors.New("client: storage size budget")
+		return nil, errStorageBudget
 	}
 	r, err := gzip.NewReader(bytes.NewReader(b[10:]))
 	if err != nil {

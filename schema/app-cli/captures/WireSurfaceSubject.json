@@ -1,0 +1,16 @@
+{
+  "memberId": "0123456789abcdef",
+  "name": {
+    "en": "Weekly",
+    "zh": "周"
+  },
+  "rest": {
+    "en": "Weekly",
+    "zh": "周"
+  },
+  "mark": "warning",
+  "spoken": {
+    "en": "Weekly",
+    "zh": "周"
+  }
+}
