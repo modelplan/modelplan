@@ -400,6 +400,9 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 		if w.RemainingPercent != nil && finite(w.RemainingPercent, 0, 100) == nil {
 			return fail("percentage")
 		}
+		if w.MCPRemaining != nil && (w.LimitKey != "mcp" || w.RemainingPercent == nil || *w.MCPRemaining < 0) {
+			return fail("MCP remaining")
+		}
 		for _, at := range []*time.Time{w.ResetsAt, w.ExpiresAt, w.ObservedAt, w.ValidUntil, w.DisplayUntil, w.NextChangeAt} {
 			if at != nil && !validTime(at) {
 				return fail("window time")

@@ -24,6 +24,10 @@ export const teEdgeWords = {
     busy: '正在读取额度…', busyNote: 'ModelPlan 会自动重试' },
 } as const;
 
+export function teMCPRemaining(locale: keyof typeof teCopy, count: number): string {
+  return locale === 'zh-CN' ? `MCP 剩 ${count} 次` : `MCP: ${count} left`;
+}
+
 export function teWindowPeriod(locale: keyof typeof teCopy, seconds: number | null, label?: string): string {
   if (seconds === 18_000 && label === (locale === 'zh-CN' ? '5 小时' : '5 hours')) return '';
   if (!seconds || seconds < 0) return '';

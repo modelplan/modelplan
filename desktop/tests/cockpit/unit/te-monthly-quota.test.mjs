@@ -6,6 +6,7 @@ import { quotaTimeline } from '../quota-display-fixture.mjs';
 
 linkCompiledStudy();
 const { displayedWindow, longColumn, monthlyOnly, monthlyQuota, quotaCells, quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+const { windowRow } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
 const { glanceConclusion, quotaEvents } = await import('../../../cockpit/.tmp/compiled/src/skins/te/glance.js');
 const { teBackIn, teLongColumn } = await import('../../../cockpit/.tmp/compiled/src/strings/te/quota.js');
 
@@ -212,4 +213,19 @@ test('a one-time grant does not take the column of a used-up month that runs ove
   const [row] = rowsOf(kiro);
   assert.equal(quotaCells(row).fields[1].wire.id, 'monthly');
   assert.equal(longColumn([row]), 'month');
+});
+
+test('the Deck shows the MCP calls left in both languages and keeps the percentage for old readings', () => {
+  for (const [locale, wording] of [['en', 'MCP: 3 left'], ['zh-CN', 'MCP 剩 3 次']]) {
+    const render = extra => {
+      const rows = rowsOf(member('zai', [win('mcp', 30, DAY, extra)]));
+      const c = { ...glance(rows, locale), glance: false };
+      return windowRow(c, rows[0].windows[0], rows[0], now);
+    };
+    assert.ok(render({ mcpRemaining: 3 }).includes(wording));
+    assert.ok(render({ mcpRemaining: 0 }).includes(wording.replace('3', '0')));
+    const old = render({});
+    assert.match(old, /30<sup>%<\/sup>/);
+    assert.doesNotMatch(old, /MCP:|MCP 剩/);
+  }
 });

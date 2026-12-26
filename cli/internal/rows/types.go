@@ -212,6 +212,7 @@ type Window struct {
 	LimitKey         string        `json:"limitKey"`
 	PoolKey          string        `json:"poolKey"`
 	ResetMode        ResetMode     `json:"resetMode"`
+	MCPRemaining     *int64        `json:"mcpRemaining,omitempty" null:"coalesced" schema:"minimum=0"`
 	RemainingPercent *float64      `json:"remainingPercent" null:"coalesced"`
 	ResetsAt         *time.Time    `json:"resetsAt" null:"coalesced"`
 	// ExpiresAt (windowExpiryV1) is when a one-time grant lapses with what is left of it. It is not a reset:

@@ -4,7 +4,7 @@ import { cardFacts } from '../../../calendar-data.js';
 import { dayOffset } from '../../../calendar-time.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
-import { teEdgeWords, teExpiryText, teForecastLead, teForecastWindow, teGapSpan, teGlanceConclusion, teGlanceReserveText, teGlanceWords, teHomeQuotaWords, teLongColumn, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord, teWithoutHours, teQuotaNoun, teSpelledDuration } from '../../../strings/te/quota.js';
+import { teEdgeWords, teExpiryText, teForecastLead, teForecastWindow, teGapSpan, teGlanceConclusion, teGlanceReserveText, teGlanceWords, teHomeQuotaWords, teLongColumn, teMCPRemaining, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord, teWithoutHours, teQuotaNoun, teSpelledDuration } from '../../../strings/te/quota.js';
 import { expiredHeading, expiredRows, expiredStatus, expiryLead, glanceCells, glanceConclusion, glanceLabels, glanceRestHTML, glanceRowHTML, glanceSingle, glanceSingleHTML, isTapeEstimate, tapeEventMark } from '../glance.js';
 import { compare } from '../overlays/comparison.js';
 import { consentLocationsHTML, consentPanel, laterConsent } from '../overlays/consent.js';
@@ -27,6 +27,15 @@ function labelReset(c: TE, label: string, time: string, reset: string, depleted:
   return `<small class="te-label-reset" title="${html(full)}"><span class="te-label-name">${html(label)}</span><span class="te-label-time"> · ${html(time)}</span></small>`;
 }
 
+function windowLabel(c: TE, window: QuotaWindow, now: number): string {
+  const { limitKey, mcpRemaining } = window.wire;
+  if (limitKey === 'mcp' && mcpRemaining != null && window.remaining !== null &&
+      (!Number.isFinite(window.reset) || now + readingOffset(c, now) < window.reset)) {
+    return teMCPRemaining(c.appearance.locale, mcpRemaining);
+  }
+  return c.local(window.wire.label);
+}
+
 export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now: number, showLabel: boolean | string, emphasized: boolean, compactWindow = '', narrow = false): string {
   if (!window || window.remaining === null) return '<span class="te-missing"></span>';
   // A one-time grant ends at its expiry and never resets: a scrubbed moment past it shows no quota.
@@ -45,7 +54,7 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
   // A window that has reset by the preview's instant has no countdown, whatever time the plate shows.
   const left = window.reset - now - countdownOffset(c, now);
   const waiting = !failedDetail && !keptWindow && until > 0 && left > 0 ? c.since(left / 60_000) : '';
-  const label = typeof showLabel === 'string' ? showLabel : showLabel ? c.local(window.wire.label) : '';
+  const label = typeof showLabel === 'string' ? showLabel : showLabel ? windowLabel(c, window, now) : '';
   // After the month's prefix the line runs on: no capital, and the short word for a time nobody knows.
   const monthPrefix = label === teLongColumn[c.appearance.locale].prefix;
   // The longer units do not fit after that prefix, nor in a billed line that shares its row with another reading.
@@ -129,7 +138,7 @@ export function windowRow(c: TE, window: QuotaWindow, row: QuotaRow, now: number
   const period = teWindowPeriod(c.appearance.locale, window.wire.durationSeconds, c.local(window.wire.label));
   const pace = windowNote(c, window, row, now);
   return `<div class="te-window-row" role="row"><span class="te-window-label" role="rowheader">
-      <b>${html(c.local(window.wire.label))}</b>${period ? `<small>${html(period)}</small>` : ''}</span>
+      <b>${html(windowLabel(c, window, now))}</b>${period ? `<small>${html(period)}</small>` : ''}</span>
       <span role="cell">${value(c, window, row, now, false, true)}</span>
       <span class="te-muted" role="cell">${html(pace)}</span></div>`;
 }
@@ -358,7 +367,7 @@ function singleWindows(c: TE, row: QuotaRow, now: number, reserve: Reserve) {
     planWide(window) && window.wire.role === 'weekly' ? 1 : 2;
   const rows = [...row.windows].sort((a, b) => rank(a) - rank(b)).map(window => {
     const period = teWindowPeriod(c.appearance.locale, window.wire.durationSeconds, c.local(window.wire.label));
-    const label = c.local(window.wire.label);
+    const label = windowLabel(c, window, now);
     // A run-out is a fact on the first line; what it assumes stands under it.
     const [note, basis = ''] = windowNote(c, window, row, now).split(/ ?[（(]/);
     return `<div class="te-home-window-row te-window-row" role="row"><span class="te-home-window-label" role="rowheader">
