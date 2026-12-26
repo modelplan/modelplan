@@ -1413,6 +1413,7 @@
         "reason": "Needs synthetic Google credentials and budget metadata through the separate native refresh opt-in."
       },
       "reader": "gemini",
+      "adapter": "gemini",
       "scope": "gemini.account_usage.saved_login",
       "status": "unmigrated",
       "upstream": [
