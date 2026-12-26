@@ -2086,6 +2086,36 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       const first = deck.locator('[data-role=te-subscription]').first();
       await expect(screen.locator('[data-role=quota-value]').first()).toBeVisible();
       await capture('deck-quota-overview');
+
+      const twins = teEdgeFixture('deck');
+      const [row] = twins.projection.rows;
+      const plans = [{ en: 'Pro', zh: '专业' }, { en: 'Max', zh: '旗舰' }];
+      row.accounts = plans.map((name, index) => ({
+        ...structuredClone(row.accounts[0]), subscriptionRef: 'c' + String(index).padStart(15, '0'),
+        accountLocator: null, plan: { id: name.en.toLowerCase(), name },
+      }));
+      twins.projection.rows = [row];
+      twins.subscriptions = row.accounts.map(account => ({ subscriptionRef: account.subscriptionRef,
+        accounts: [{ tool: row.id, account }] }));
+      expect(await receive('display', { data: twins })).toBe(true);
+      const labels = screen.locator('[data-role=tape-lane] > span');
+      const key = locale === 'en' ? 'en' : 'zh';
+      await expect(labels).toHaveText(plans.map(plan => row.name[key] + ' ' + plan[key]));
+      await capture('deck-quota-twins');
+      row.name = { en: 'Example Long Provider Name', zh: '示例长名称使用服务' };
+      expect(await receive('display', { data: twins })).toBe(true);
+      await expect(labels).toHaveText(plans.map(plan => row.name[key] + ' ' + plan[key]));
+      for (const label of await labels.all()) {
+        const [providerClipped, planFits] = await label.evaluate(node => {
+          const [provider, plan] = node.children;
+          return [provider.scrollWidth > provider.clientWidth,
+            plan.getBoundingClientRect().right <= node.getBoundingClientRect().right];
+        });
+        expect(providerClipped).toBe(true);
+        expect(planFits).toBe(true);
+      }
+      expect(await receive('display', { data: teEdgeFixture('deck') })).toBe(true);
+
       await deck.locator('[data-role=te-subscription]').nth(1).click();
       await expect(screen.locator('.te-screen-title')).toContainText(deckTools.second);
       await capture('deck-quota-single');

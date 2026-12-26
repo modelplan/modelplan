@@ -227,7 +227,9 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
   const html = lanes.map(({ row, name, short, windows: laneWindows }, index) => {
     // #2988: one pool's two periods share its name in the rows; their strips say the period too.
     const plain = laneNames[index]!, seconds = selected && selectedWindows ? laneWindows[0]?.wire.durationSeconds : null;
-    const label = seconds && laneNames.filter(other => other === plain).length > 1 ? plain + ' ' + teShortWindow(locale, seconds) : plain;
+    const plan = !selected && !compactName && row.account?.plan.name &&
+      rows.some(other => other !== row && other.account && other.row.id === row.row.id) ? local(row.account.plan.name) : '';
+    const label = plan ? plain + ' ' + plan : seconds && laneNames.filter(other => other === plain).length > 1 ? plain + ' ' + teShortWindow(locale, seconds) : plain;
     const windows = laneWindows.filter(window => !window.stale);
     const usable = !row.failed && !row.consent && windows.some(window => window.remaining !== null);
     const rules = (data.details?.peaks ?? []).filter(peak => peak.rowId === row.row.id);
@@ -335,7 +337,10 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     const track = unread ? `<span class="te-tape-unread" data-tip="${escapeHTML(label + ' · ')}${cannotRead}${escapeHTML(unknown)}">${cannotRead}</span>` :
       retained ? item('retained', label + ' · ' + review('tapeNoReading') + unknown, now, end) + peaks + retainedResets + (compactName || failedRead ? marks : '') :
       monthBands + bands + peaks + gapBand + resets + marks + backText;
-    return `<div class="te-tape-lane" data-role="tape-lane" role="group" aria-label="${spoken}"${missingRules ? ` title="${spoken}" data-tip="${spoken}"` : ''}>${nameHTML(label)}
+    const laneName = plan
+      ? `<span class="te-name" data-tape-plan title="${escapeHTML(label)}">${nameHTML(plain)}<span> ${escapeHTML(plan)}</span></span>`
+      : nameHTML(label);
+    return `<div class="te-tape-lane" data-role="tape-lane" role="group" aria-label="${spoken}"${missingRules ? ` title="${spoken}" data-tip="${spoken}"` : ''}>${laneName}
       <div class="te-tape-track">${track}</div></div>`;
   }).join('');
   if (!html) return '';

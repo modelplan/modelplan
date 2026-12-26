@@ -46,6 +46,27 @@ function lanes(data,selected=false){
 }
 const left=reset=>+((reset-now)/(7*86_400_000)*100).toFixed(3);
 
+test('#3030 Deck lanes name each plan only when its provider has multiple lanes', () => {
+  const data = reading(-5);
+  const [base] = quotaRows(withQuotaDisplay(data), now);
+  const provider = { id: 'example', name: { en: 'Example', zh: '示例' } };
+  const member = (id, en, zh) => ({
+    ...base, id, row: provider,
+    account: { ...base.account, subscriptionRef: id, plan: { id, name: { en, zh } } },
+  });
+  const twins = [member('plus', 'Plus', '进阶'), member('pro', 'Pro', '专业')];
+  for (const [locale, key, names] of [['en', 'en', ['Example Plus', 'Example Pro']], ['zh-CN', 'zh', ['示例 进阶', '示例 专业']]]) {
+    const labels = rows => {
+      const html = tapeHTML(data, rows, undefined, now, '7d', locale, name => name[key]);
+      return html.split('data-role="tape-lane"').slice(1).map(lane =>
+        lane.split('<div class="te-tape-track"')[0].replace(/^[^>]*>|<[^>]+>/g, '').trim());
+    };
+    assert.deepEqual(labels(twins), names);
+    assert.deepEqual(labels([twins[0]]), [provider.name[key]]);
+    assert.deepEqual(labels([...twins, base]), [...names, base.row.name[key]]);
+  }
+});
+
 test('TS-15 a stale reading keeps its Glance lane and reset markers, none of them current',()=>{
  const data=reading(-25);
  const [lane,...rest]=lanes(data);
