@@ -35,23 +35,23 @@ public struct RetryNotice: Equatable, Sendable {
     private static func words(_ wait: Wait) -> (text: SettingsText, short: SettingsText) {
         switch wait {
         case .readerStart:
-            return (.init("The reader is starting; Retry is sent when it is ready", "读取服务正在启动，启动好后发送这次重试"),
-                         .init("Sends once started", "启动后发送"))
+            return (text: .init("The reader is starting; Retry is sent when it is ready", "读取服务正在启动，启动好后发送这次重试"),
+                    short: .init("Sends once started", "启动后发送"))
         case .readings:
-            return (.init("Waiting for current readings; Retry is sent when they arrive", "正在等待读数更新，读数到了就发送这次重试"),
-                         .init("Sends after readings", "读数到了发送"))
+            return (text: .init("Waiting for current readings; Retry is sent when they arrive", "正在等待读数更新，读数到了就发送这次重试"),
+                    short: .init("Sends after readings", "读数到了发送"))
         case .permissionCheck:
-            return (.init("Checking reading permissions; Retry is sent when that is done", "正在确认读取权限，确认后发送这次重试"),
-                         .init("Sends after check", "确认权限后发送"))
+            return (text: .init("Checking reading permissions; Retry is sent when that is done", "正在确认读取权限，确认后发送这次重试"),
+                    short: .init("Sends after check", "确认权限后发送"))
         case .reader:
-            return (.init("The reader is not running; Retry is sent when it is back", "读取服务没有运行，恢复后发送这次重试"),
-                         .init("Not running; will send", "没运行，恢复后发送"))
+            return (text: .init("The reader is not running; Retry is sent when it is back", "读取服务没有运行，恢复后发送这次重试"),
+                    short: .init("Not running; will send", "没运行，恢复后发送"))
         case .failedPermissionCheck:
-            return (.init("Could not check reading permissions; Retry is sent once they are checked", "无法确认读取权限，确认到权限后发送这次重试"),
-                         .init("Sends after check", "确认权限后发送"))
+            return (text: .init("Could not check reading permissions; Retry is sent once they are checked", "无法确认读取权限，确认到权限后发送这次重试"),
+                    short: .init("Sends after check", "确认权限后发送"))
         case .failedReadings:
-            return (.init("Could not load readings; Retry is sent once they load", "无法载入读数，载入后发送这次重试"),
-                         .init("Sends after readings", "读数到了发送"))
+            return (text: .init("Could not load readings; Retry is sent once they load", "无法载入读数，载入后发送这次重试"),
+                    short: .init("Sends after readings", "读数到了发送"))
         }
     }
 

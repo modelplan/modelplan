@@ -480,7 +480,7 @@
       "verifier": null
     },
     "3344-te-retry-waiting": {
-      "filter": "EngineLifecycleNormalEntryTests/testHostedDesignCapture3344RetryWaiting",
+      "filter": "DesignCapture3344/testHostedDesignCapture3344RetryWaiting",
       "harnessFiles": [
         "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3344.swift"
       ],

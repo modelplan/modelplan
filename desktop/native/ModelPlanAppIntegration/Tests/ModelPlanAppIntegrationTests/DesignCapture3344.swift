@@ -58,7 +58,7 @@ private actor RetryPictureEngine: EngineClient {
     func diagnostics(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
 }
 
-extension EngineLifecycleNormalEntryTests {
+@MainActor final class DesignCapture3344: XCTestCase {
     func testHostedDesignCapture3344RetryWaiting() async throws {
         let kept = ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_OUT"]
         let out = URL(fileURLWithPath: kept ?? NSTemporaryDirectory() + "retry-pictures-" + UUID().uuidString, isDirectory: true)
