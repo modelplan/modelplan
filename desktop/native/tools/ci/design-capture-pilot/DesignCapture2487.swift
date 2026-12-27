@@ -6,6 +6,9 @@ import ModelPlanEngineClient
 import ModelPlanEngineStore
 import ModelPlanWire
 import ModelPlanSettings
+#if MODELPLAN_CAUSE_HELPERS
+import ModelPlanTEWindowLayout
+#endif
 @testable import ModelPlanTEShell
 import WebKit
 import XCTest
