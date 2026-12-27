@@ -433,15 +433,21 @@ test("macrevb-579-3 regressions: every matrix/runs-on expression form is recogni
 product.test("v1 install guide matches the supported package and update policy", async () => {
   const { readFile } = await import("node:fs/promises");
   const guide = await readFile(new URL("../../docs/install-beta.md", import.meta.url), "utf8");
-  const obsolete = /\buniversal\b|\bmacOS\s*14\b|\bSparkle\b|\bappcast\b/i;
-  for (const stale of ["universal", "macOS 14", "Sparkle", "appcast"]) {
+  const obsolete = /\buniversal\b|\bmacOS\s*14\b|\bSparkle\b|\bappcast\b|unnotarized|ad-hoc|Open Anyway|no automatic updates|no update feed/i;
+  for (const stale of ["universal", "macOS 14", "Sparkle", "appcast", "unnotarized", "ad-hoc",
+    "Open Anyway", "no automatic updates", "no update feed"]) {
     assert.match(stale, obsolete);
   }
   assert.doesNotMatch(guide, obsolete);
   assert.match(guide, /Apple silicon only/i);
   assert.match(guide, /macOS 15 or later/i);
-  assert.match(guide, /no automatic updates/i);
-  assert.match(guide, /no update feed/i);
+  assert.match(guide, /^# Install the notarized ModelPlan Mac beta$/m);
+  assert.match(guide, /signed with a Developer ID Application certificate and notarized by Apple/i);
+  assert.match(guide, /notarization ticket is stapled to the app/i);
+  assert.match(guide, /double-click \*\*ModelPlan\.app\*\*/i);
+  assert.match(guide, /checks the beta update feed automatically and offers available updates/i);
+  assert.match(guide, /You choose whether to install each update/i);
+  assert.doesNotMatch(guide, /installs? updates automatically|automatically installs? updates/i);
 });
 
 test("U11 may use the ordinary owner Macs, never the GUI Mac, with the same owner gate and a hosted macos-15 fallback (D62)", () => {
