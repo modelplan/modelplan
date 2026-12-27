@@ -14,7 +14,6 @@
 - 放不下时：Key 76 x 24 px: mark + word centred; 4 px gap in English (design), mark never dropped.
 - 出处：decision (D935)
 - 引擎场景：normal
-- 代码与设计不同处：Main writes 展开 / "Expand" (D908, superseded in wording by D935 of 2026-12-22); design v5 shows Full panel.
 
 ## 2. top-key-alerts
 
