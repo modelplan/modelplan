@@ -657,6 +657,26 @@ const STATES = {
         expect(bounds.right).toBeLessThan((await link.boundingBox()).x);
       }
     }),
+    check('the spend notes leave room for the share and Usage link', async d => {
+      await d.page.setViewportSize({ width: 580, height: 528 });
+      await d.open(scene([sub('gemini', wallet), sub('codex'), sub('claude')], { scope: 'gemini', history: true }));
+      const rows = '[data-role=quota-home-single-usage]';
+      await d.count(rows, 2);
+      for (const row of await d.page.locator(rows).all()) {
+        const detail = row.locator('.te-home-usage-detail small').filter({ has: d.page.locator('button[data-act=page1]') });
+        await expect(detail).toContainText('%');
+        const note = row.locator('.te-home-usage-value small');
+        const label = row.locator('.te-home-window-label small');
+        const labelEnd = await label.evaluate(node => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          return range.getBoundingClientRect().right;
+        });
+        const bounds = await note.boundingBox();
+        expect(bounds.x).toBeGreaterThan(labelEnd);
+        expect(bounds.x + bounds.width).toBeLessThan((await detail.boundingBox()).x);
+      }
+    }),
   ],
   'monthly-only': [
     check('the month column alone, over 30 days', async d => {

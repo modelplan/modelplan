@@ -1071,6 +1071,8 @@ details.te-sub-disclosure > summary { padding:0 14px; cursor:pointer }
 .te-deck .te-home-single-usage > .te-home-usage-value:last-child:has(> b.te-muted) { grid-column:2 / 4 }
 /* The spend note and the Usage link share the second line across all three reading columns. */
 .te-deck .te-home-single-usage .te-home-spend-note { right:auto; width:max-content }
+/* With a share, let the note extend toward the Usage label so the share has both trailing columns. */
+.te-deck .te-home-single-usage:has([data-share]) .te-home-spend-note { left:auto; right:0 }
 .te-deck .te-home-single-usage .te-home-usage-value:has(> .te-home-spend-note) + .te-home-usage-detail .te-home-line-two { left:auto; width:max-content }
 /* #2501: an overage reset or a kept window has no note beside it, so its small line runs on, as on All. */
 .te-deck .te-home-window-row > span:has(+ .te-home-window-note > small:empty) .te-value > small { right:auto; width:184px }

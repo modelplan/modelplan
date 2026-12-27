@@ -496,6 +496,7 @@ test("the review scenarios require every finish, language and widget size (#3660
       "deck-unread-retired", "deck-unread-retired-kept", "deck-unread-keychain", "deck-unread-network"],
     "3576-te-quota-status": ["quota-all-named-countdown", "quota-all-failed", "quota-all-spare-resets"],
     "3582-te-quota-rows": ["rows-top", "rows-end", "rows-long-plan", "rows-old", "rows-failed", "rows-reading"],
+    "te-quota-payg-spend": ["deck-quota-payg-alone", "deck-quota-payg-shared"],
     "te-widget-held-preview": ["before", "refreshed", "dropped", "dropped-display"].map((state) => "widget-held-preview-" + state),
   };
   for (const [id, names] of Object.entries(states)) {
@@ -507,7 +508,7 @@ test("the review scenarios require every finish, language and widget size (#3660
     assert.ok(harness.includes("func " + scenario.filter.split("/")[1] + "()"));
     const sizes = id === "te-widget-held-preview" ? ["-small", "-medium", "-large"] : [""];
     const expected = ["manifest.json"];
-    if (id === "3576-te-quota-status" || id === "3582-te-quota-rows") {
+    if (id === "3576-te-quota-status" || id === "3582-te-quota-rows" || id === "te-quota-payg-spend") {
       assert.equal(scenario.verifier, "desktop/native/tools/ci/design-capture-pilot/verify2487.py");
       expected.push("contact-sheet.html");
     }
@@ -533,6 +534,29 @@ test("the review fixtures carry the engine readings that the Deck needs (#3660)"
   const noon = "2026-12-24T12:00:00Z";
   const scene = (name) => reviewScene(teEdgeFixture, name, noon, "zai", { en: "ZCode", zh: "ZCode" });
   const accounts = (name) => scene(name).projection.rows.map((row) => row.accounts[0]);
+  for (const variant of ["alone", "shared"]) {
+    const data = scene("quota-payg-" + variant);
+    const rows = data.projection.rows;
+    assert.equal(rows.length, variant === "alone" ? 1 : 4);
+    assert.equal(data.history.coverage, "local-history");
+    assert.equal(data.history.subscriptions.length, rows.length);
+    const key = rows.find(row => row.id === "gemini").accounts[0];
+    assert.equal(key.kind, "api");
+    assert.equal(key.quotaDisplay[0].payAsYouGo, true);
+    assert.equal(key.quotaDisplay[0].balance.amount.en, "¥12.50");
+    for (const row of rows) {
+      const account = row.accounts[0];
+      const member = data.subscriptions.find(item => item.subscriptionRef === account.subscriptionRef);
+      assert.deepEqual(member.accounts[0].account, account);
+      const { usage } = data.history.subscriptions.find(item => item.subscriptionRef === account.subscriptionRef);
+      for (const range of ["today", "recent7d"]) {
+        assert.equal(usage[range].state, "measured");
+        assert.equal(usage[range].unit, "total");
+        assert.ok(usage[range].tokens > 0);
+        if (account === key) assert.ok(usage[range].estimatedUsd > 0);
+      }
+    }
+  }
   const countdowns = accounts("quota-all-named-countdown").map((account) => account.windows[2]);
   assert.deepEqual(countdowns.map((window) => [window.remainingPercent, (Date.parse(window.resetsAt) - Date.parse(noon)) / 3600000]), [[0, 2], [0, 92]]);
   assert.equal(countdowns[1].limitKey, "mcp");

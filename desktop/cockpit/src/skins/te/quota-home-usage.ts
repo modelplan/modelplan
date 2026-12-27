@@ -119,7 +119,8 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
       (model ? '<small class="te-home-line-one' + (marker ? ' te-home-unlisted' : '') + '" title="' + html(full) + '" aria-label="' + html(words.mainModel + ' ' + full + ' ' + effort) + '">' +
         (marker ? '<span class="te-name">' + words.mainModel + ' ' + html(short) + '</span>' + unlistedHTML(marker, effort) :
           words.mainModel + ' ' + html(short) + ' ' + star + html(effort)) + '</small>' : '') +
-      '<small class="te-home-line-two">' + (share ? html(share) + ' · ' : '') + '<button type="button" data-act="page1">' + html(words.seeUsage.replace('{page}', page)) +
+      '<small class="te-home-line-two"' + (share ? ' data-share' : '') + '>' + (share ? html(share) + ' · ' : '') +
+      '<button type="button" data-act="page1">' + html(words.seeUsage.replace('{page}', page)) +
       '</button></small></span>';
   }
 
