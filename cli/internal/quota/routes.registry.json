@@ -1717,6 +1717,7 @@
             ] }
         ]
       },
+      "adapter": "minimax",
       "reader": "minimax",
       "scope": "minimax.account_usage.api_key",
       "status": "unmigrated",
@@ -1762,6 +1763,7 @@
       "journey": {
         "reason": "The reader reports balance without quota windows. A journey needs a balance-card assertion."
       },
+      "adapter": "deepseek",
       "reader": "deepseek",
       "scope": "deepseek.account_usage.api_key",
       "status": "unmigrated",
