@@ -291,6 +291,10 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 	return map[string][]glanceFact{
 		// The key and its word are the face's own.
 		"top-key-full-panel": {fact("an open Glance", func(s scene) bool { return len(listed(s)) > 0 })},
+		"glance-counted-used": {
+			fact("percentages count what is used", func(s scene) bool { return s.Basis == wire.SurfaceBasisUsed }),
+			glanceCellFact("a percentage with a bar", func(c wire.SurfaceCell) bool { return c.Unit.EN == "%" && c.Bar != nil }),
+		},
 		"top-key-alerts": {fact("the alerts and their count", func(s scene) bool {
 			return slices.ContainsFunc(glanceTexts(glance(s)), func(got rows.Text) bool {
 				for _, w := range words("top-key-alerts", "") {
