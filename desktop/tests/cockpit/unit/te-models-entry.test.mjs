@@ -478,6 +478,14 @@ test('#3217: reselecting Models with quota only keeps the flat chart and its ver
   assert.equal(second.lower, first.lower);
 });
 
+test('#3217: a lit model of an unread tool opens 3D when the used models have no tiers', () => {
+  const from = mixed();
+  from.data.details.publication.models.find(model => model.id === 'CodexUsed').efforts = [];
+  const first = rendered('', { from, lit: 'ClaudeBetter' });
+  assert.match(first.top, /<svg.*data-view="ladder"/);
+  assert.match(rendered('', { from, lit: 'ClaudeBetter', reselect: true }).top, /<svg.*data-view="wireframe"/);
+});
+
 test('#3217: the header says nothing is unused when the only other models are of a tool whose history is not read', () => {
   assert.doesNotMatch(rendered('').header, /not used/);
 });

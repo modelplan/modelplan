@@ -37,8 +37,9 @@ export function createModelsPage(): ModelsPage {
       // With nothing to draw, say why: the selected tool's history, or in All the tools still waiting for permission.
       const waiting = historyWaiting(v.selected ? undefined : v.model?.data, v.rows, v.appearance.locale, v.selected ? [] : c.detected);
       const keys = [...unreadUnknown(v.chartModels ?? v.models, v.model?.data, scoped, waiting.tools)];
-      // Keep the flat comparison when the 3D view would have no points.
-      if (wireframe && !canShowWireframe(keys, v.modelKey)) wireframe = false;
+      // Keep the flat comparison when the 3D view would have no points. The lit model is asked for by id: a model of
+      // unknown use stands in this list as a copy.
+      if (wireframe && !canShowWireframe(keys, keys.find(entry => entry.model.id === v.modelKey?.model.id))) wireframe = false;
       const notice = v.models.length ? undefined : providerHistoryNotice(v.model?.data, v.selected, v.appearance.locale) ??
         (keys.length ? undefined : waiting.notice || undefined);
       // The offer to allow history stands in the chart's place; a plain sentence gives way to the chart of what is offered.
