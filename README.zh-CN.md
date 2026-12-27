@@ -46,7 +46,7 @@ ModelPlan Mac App（测试版）把编程工具的额度、模型和档位放在
 
 **[下载 Mac 测试版](https://modelplan.ai/download)** · [安装指南](docs/mac-beta-install.zh-CN.md) · [桌面端源码](desktop/)
 
-适用于 Apple 芯片、macOS 15 或更高版本。当前测试构建采用 ad-hoc 签名，未公证，按安装指南下载、校验并手动更新。
+适用于 Apple 芯片、macOS 15 或更高版本。Mac 测试版采用 Developer ID 签名，已通过 Apple 公证。ModelPlan 默认自动检查更新，安装前会征求你的同意。
 
 ## 网站
 
@@ -191,7 +191,7 @@ OpenAI、Anthropic、Google、xAI、智谱、Kimi、小米、MiniMax、Meta、�
 
 | | 目录 | 说明 |
 | --- | --- | --- |
-| 桌面版（预览） | [`desktop/`](desktop/) | macOS 原生额度面板，包含额度小组件、档位对比、官方版发射场、日历和本机会话记录。测试构建采用 ad-hoc 签名，未公证 |
+| 桌面版（预览） | [`desktop/`](desktop/) | macOS 原生额度面板，包含额度小组件、档位对比、官方版发射场、日历和本机会话记录。采用 Developer ID 签名，已通过 Apple 公证 |
 | **ModelPlan Skill** | [`skills/model-plan/`](skills/model-plan/) | 适用任何支持 Skill 的 Agent：选模型和档位、每升一档的倍数、按剩余额度和重置时间规划 |
 | Claude Code 插件 | [`claude-code/`](claude-code/) | Skill、`/modelplan:*` 命令、状态栏，以及一个 prompt hook：新提示只显示给你，Claude 每个会话只收一份简短的任务开始简报，额度偏低时收一行事实（压缩后补发） |
 | Codex 插件 | [`codex/`](codex/) | 模型和推理档位建议、额度查询和自动提醒 |
@@ -199,7 +199,7 @@ OpenAI、Anthropic、Google、xAI、智谱、Kimi、小米、MiniMax、Meta、�
 | 开放数据 | [`data/`](data/) | 网站背后经过审核的数据：套餐档位、价格、额度计量、日历、模型身份和档位策略。每次变化从 modelplan.ai 同步过来，一次一个 PR |
 | 方法与来源 | [`METHODOLOGY.zh-CN.md`](METHODOLOGY.zh-CN.md) | 能力、成本、耗时和 ★ 推荐档怎么算，以及数据源 |
 
-Mac 测试版安装（ad-hoc 签名，未公证）：[简体中文](docs/mac-beta-install.zh-CN.md) · [English](docs/install-beta.md)。
+Mac 测试版安装：[简体中文](docs/mac-beta-install.zh-CN.md) · [English](docs/install-beta.md)。
 
 ## 参与贡献
 
