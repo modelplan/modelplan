@@ -277,9 +277,9 @@ import ModelPlanWire
         console.requestClose()
         app.performShortcut(.openCockpit)
         XCTAssertEqual(openedOn.last ?? nil, b.frame, "the shortcut stays on the widget's display")
-        // The status menu's attach item puts a panel grown from Glance back.
+        // Putting a panel grown from Glance back uses the same placement as the Deck key.
         console.grown = true
-        app.toggleCockpitAttachment()
+        console.setAttached(console.isAwayFromMark)
         XCTAssertEqual(console.attachRequests, [true])
     }
 

@@ -34,10 +34,11 @@ import ModelPlanEngineClient
         try invoke("Show Quota Bar", on: app)
         let feedback = "Could not change Show Quota Bar. Check Settings and try again."
         for _ in 0..<250 {
-            if app.liveStatusMenu?.items.contains(where: { $0.title == feedback }) == true { break }
+            if app.showFeedbackText(.english) == feedback { break }
             try await Task.sleep(for: .milliseconds(20))
         }
-        XCTAssertTrue(app.liveStatusMenu?.items.contains(where: { $0.title == feedback }) == true)
+        XCTAssertEqual(app.showFeedbackText(.english), feedback)
+        XCTAssertFalse(app.liveStatusMenu?.items.contains(where: { $0.title == feedback }) == true)
         let button = NSButton(), icon = NSImage(size: .init(width: 16, height: 16))
         button.image = icon
         app.applyStatusContent(to: button, detail: feedback)
@@ -168,10 +169,12 @@ import ModelPlanEngineClient
             succeeds = false
             try invoke(title, on: app)
             XCTAssertEqual(requests, 2)
-            XCTAssertTrue(app.liveStatusMenu?.items.contains(where: { $0.title == failure }) == true)
+            XCTAssertTrue(app.helpMapUnavailable)
+            XCTAssertFalse(app.liveStatusMenu?.items.contains(where: { $0.title == failure }) == true)
             succeeds = true
             try invoke(title, on: app)
             XCTAssertEqual(requests, 3)
+            XCTAssertFalse(app.helpMapUnavailable)
             XCTAssertFalse(app.liveStatusMenu?.items.contains(where: { $0.title == failure }) == true)
         }
     }

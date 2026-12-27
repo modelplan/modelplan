@@ -388,6 +388,6 @@ private actor LaunchEngine: EngineClient {
         try await wait { !again.app.lifecyclePaused && self.widgetIsPainted(again.app) }
         XCTAssertTrue(firstRunWindows().isEmpty, "a returning user never sees first run")
         XCTAssertFalse(again.app.setupActive)
-        XCTAssertTrue(try menuTitles(again.app).contains("Time range"), "the normal menu (MENU-50)")
+        XCTAssertTrue(try menuTitles(again.app).contains("Open Deck"), "the normal menu")
     }
 }

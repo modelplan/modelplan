@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: MIT
+import AppKit
+import ModelPlanDock
+import ModelPlanSettings
+
+enum SurfaceMenu {
+    case deck(moved: Bool)
+    case widget
+    case status(hasUpdate: Bool)
+
+    enum Key {
+        case update, openDeck, openGlance, putBack, close, size, autoCollapse, hideQuotaBar
+        case showQuotaBar, settings, about, help, feedback, quit, separator
+
+        var text: SettingsText? {
+            switch self {
+            case .update, .separator: return nil
+            case .openDeck: return EngineRowsText.openCockpit
+            case .openGlance: return EngineRowsText.openGlance
+            case .putBack: return EngineRowsText.putBack
+            case .close: return EngineRowsText.contextClose
+            case .size: return EngineRowsText.size
+            case .autoCollapse: return EngineRowsText.autoCollapse
+            case .hideQuotaBar: return EngineRowsText.hideQuotaWidget
+            case .showQuotaBar: return EngineRowsText.showQuotaWidget
+            case .settings: return EngineRowsText.settings
+            case .about: return EngineRowsText.about
+            case .help: return EngineRowsText.help
+            case .feedback: return FeedbackCopy.menuItem
+            case .quit: return EngineRowsText.quit
+            }
+        }
+    }
+
+    var keys: [Key] {
+        switch self {
+        case .deck(let moved):
+            return [.openGlance] + (moved ? [.putBack] : []) + [.close, .separator, .settings, .help]
+        case .widget:
+            return [.size, .autoCollapse, .hideQuotaBar, .separator, .settings, .help]
+        case .status(let hasUpdate):
+            return (hasUpdate ? [.update, .separator] : []) + [
+                .openDeck, .openGlance, .showQuotaBar, .separator, .settings, .about, .help, .feedback, .separator, .quit
+            ]
+        }
+    }
+
+    @MainActor func items(language: SettingsLanguage, actions: [Key: () -> Void],
+                          checked: [Key: Bool] = [:], sizeMenu: NSMenu? = nil,
+                          update: DockMenuPresentationItem? = nil) -> [DockMenuPresentationItem] {
+        keys.map { key in
+            if key == .update, let update { return update }
+            let title = key.text?.value(language)
+            var id: String?
+            var shortcut = ""
+            switch self {
+            case .deck: break
+            case .widget: id = "dock.menu.\(key)"
+            case .status:
+                switch key {
+                case .openDeck: id = "status.openDeck"
+                case .openGlance: id = "status.openGlance"; shortcut = "\r"
+                case .showQuotaBar: id = "status.showQuotaWidget"
+                case .settings: shortcut = ","
+                case .help: id = "status.help"
+                case .feedback: id = "status.sendFeedback"
+                case .quit:
+                    return .init(title: title, keyEquivalent: "q", target: NSApplication.shared,
+                                 selector: #selector(NSApplication.terminate(_:)))
+                default: break
+                }
+            }
+            return .init(title: title, accessibilityID: id, keyEquivalent: shortcut, checked: checked[key],
+                         submenu: key == .size ? sizeMenu : nil, action: actions[key])
+        }
+    }
+}

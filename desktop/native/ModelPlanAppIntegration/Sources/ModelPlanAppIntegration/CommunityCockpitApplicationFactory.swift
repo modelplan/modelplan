@@ -304,9 +304,7 @@ import ModelPlanTEWindowLayout
         owner.retryReadings = { [weak application] in application?.refreshRows() }
         owner.feedback = { [weak application, weak owner] in application?.openFeedback(from: owner?.currentPage?.window) }
         owner.refreshMember = { [weak application] key in application?.refreshFromCockpit(key) }
-        owner.currentSize = { [weak application] in application?.composition.latestSettings?.snapshot.preferences.size }
-        owner.setSize = { [weak application] size in Task { await application?.setWidgetSize(size) } }
-        application.resetCockpitPosition = { [weak owner] in owner?.currentPage?.resetPosition() }
+        owner.openGlance = { [weak application] in application?.openGlanceFromDeck() }
         // macrevb-1096-9 (D324/D327): only the installed app samples this Mac. It asks for the resource plugin
         // (`installsResourcePlugin`, ModelPlanCommunityApp); every test or fixture app, with or without the SPI flag and
         // with or without native panels, leaves it out (no SystemResourceReader, no ring in the Dock), unless an SPI test
@@ -426,25 +424,32 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var feedback: (() -> Void)?
     var deckTape: ((Date?) -> Void)?
     /// Right-click menu hooks, set by the factory beside `settings`.
-    var setSize: ((SettingsSize) -> Void)?
-    var currentSize: (() -> SettingsSize?)?
+    var openGlance: (() -> Void)?
     weak var currentPage: CockpitWindowController?
-    private var contextMenu: CockpitContextMenu?
     /// Spec item 2: the app's single system-signal source, read when a page is made (nil keeps the page's own).
     var systemSignals: (() -> CockpitSystemSignalSource?)?
     /// Spec item 4: the app's one Dock/Cmd-Tab presence, shared with Settings.
     weak var presence: PulseDockPresence?
     /// The presence tracks windows weakly; the owner keeps the current page's adapter alive.
     private var presenceWindow: DetachedCockpitPresence?
-    /// The cockpit's own right-click menu: Settings…, Reset Position, Quota Gauges Size, Help.
-    func makeContextMenu(page: CockpitWindowController?) -> NSMenu {
-        let menu = CockpitContextMenu(language: appearance.locale == .en ? .english : .chinese, size: currentSize?(),
-            actions: .init(settings: { [weak self, weak page] in if page?.deckInputOwned != true { self?.settings?() } },
-                           resetPosition: { [weak page] in page?.resetPosition() },
-                           help: { [weak page] in page?.showHelpMap() },
-                           setSize: { [weak self, weak page] in if page?.deckInputOwned != true { self?.setSize?($0) } }))
-        contextMenu = menu
-        return menu.menu
+    func makeContextMenu(page: CockpitWindowController?) -> NSMenu? {
+        guard let page else { return nil }
+        let component = DockSliverMenu(labels: [:], handlers: [:])
+        let menu = component.menu
+        component.retainWithMenu()
+        let surface = SurfaceMenu.deck(moved: page.isAwayFromMark)
+        component.replace(with: surface.items(language: appearance.locale == .en ? .english : .chinese, actions: [
+            .openGlance: { [weak self, weak page] in
+                if page?.deckInputOwned == false { self?.openGlance?() }
+            },
+            .putBack: { [weak page] in page?.resetPosition() },
+            .close: { [weak page] in page?.requestClose() },
+            .settings: { [weak self, weak page] in
+                if page?.deckInputOwned == false { self?.settings?() }
+            },
+            .help: { [weak page] in page?.showHelpMap() }
+        ]))
+        return menu
     }
     /// The one way a cockpit website link leaves the app; tests read the URL instead of a browser.
     var openWebsite: @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) }

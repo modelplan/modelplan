@@ -1415,11 +1415,10 @@ actor EntrySyntheticClient: EngineClient {
         let editor = app.settingsHost.application.editor
 
         func items() throws -> [NSMenuItem] {
-            // MENU-50: the range's total line appears only with cockpit figures; these checks are about the other rows.
-            try XCTUnwrap(app.liveStatusMenu).items.filter { !$0.isSeparatorItem && $0.accessibilityIdentifier() != "status.rangeTotal" }
+            try XCTUnwrap(app.liveStatusMenu).items.filter { !$0.isSeparatorItem }
         }
-        let english = ["Time range", "Open Deck", "Bring Deck Back", "Center", "Show Quota Bar", "Find Quota Bar", "Reset Position", "Settings…", "Help…", "Send Feedback…", "Quit ModelPlan"]
-        let chinese = ["时间段", "打开完整面板", "找回完整面板", "居中", "显示额度条", "找到额度条", "重置位置", "设置…", "帮助…", "发送反馈…", "退出 ModelPlan"]
+        let english = ["Open Deck", "Open Glance", "Show Quota Bar", "Settings…", "About ModelPlan", "Help…", "Send Feedback…", "Quit ModelPlan"]
+        let chinese = ["打开完整面板", "打开速览", "显示额度条", "设置…", "关于 ModelPlan", "帮助…", "发送反馈…", "退出 ModelPlan"]
         XCTAssertEqual(try items().map(\.title), english)
         _ = try await editor.commit(SettingsB21Edit.language(.chinese))
         XCTAssertEqual(try items().map(\.title), chinese)
@@ -1428,15 +1427,10 @@ actor EntrySyntheticClient: EngineClient {
         let reply = try EngineReply(envelope: .init(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
             consentGeneration: 1, data: failed), delivery: delivery)
         await app.composition.store.consume(.rowsChanged(reply, invalidRowCount: failed.projection.invalidRowCount))
-        let zhProblem = "合成账户：读取失败 · 查看…"
-        XCTAssertEqual(try items().filter { $0.title == zhProblem }.count, 1)
-        XCTAssertEqual(try items().filter { $0.title != zhProblem }.map(\.title), chinese)
+        XCTAssertEqual(try items().map(\.title), chinese)
         _ = try await editor.commit(SettingsB21Edit.language(.english))
-        let enProblem = "Synthetic account: Couldn't read · Details…"
-        XCTAssertEqual(try items().filter { $0.title == enProblem }.count, 1)
-        XCTAssertEqual(try items().filter { $0.title != enProblem }.map(\.title), english)
-        let problem = try XCTUnwrap(try items().first { $0.title == enProblem })
-        _ = try XCTUnwrap(problem.target as? NSObject).perform(try XCTUnwrap(problem.action), with: problem)
+        XCTAssertEqual(try items().map(\.title), english)
+        await app.presentSettings(paneID: "subscriptions")
         await surface.waitForShow()
         XCTAssertEqual(surface.pane, "subscriptions", "master spec S2: the health line opens Settings › 订阅")
     }
@@ -1540,9 +1534,8 @@ actor EntrySyntheticClient: EngineClient {
             activateSettings: {})
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let problems = try XCTUnwrap(app.liveStatusMenu).items.filter { $0.title == "Synthetic account: Reading stale · Details…" }
-        XCTAssertEqual(problems.count, 1, "Multiple members from one provider produce one diagnostic line")
-        let problem = try XCTUnwrap(problems.first)
-        _ = try XCTUnwrap(problem.target as? NSObject).perform(try XCTUnwrap(problem.action), with: problem)
+        XCTAssertTrue(problems.isEmpty)
+        await app.presentSettings(paneID: "subscriptions")
         await surface.waitForShow()
         XCTAssertEqual(surface.pane, "subscriptions", "master spec S2: the health line opens Settings › 订阅")
         let id = "aaaaaaaaaaaaaaaa"

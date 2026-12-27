@@ -33,14 +33,33 @@ test('a changed Deck click fixture reaches the browser spec through its hash', (
   }
 });
 
-test('no native Deck or Glance source asks for a hand pointer (#3302)', () => {
-  // The desktop widget (ModelPlanDock) joins with #3303.
+test('no native Deck, Glance or widget source asks for a hand pointer (#3302, #3303)', () => {
   const root = new URL('../../../native/', import.meta.url);
-  for (const folder of ['ModelPlanCockpitWeb/Sources/', 'ModelPlanTEShell/Sources/', 'ModelPlanAppIntegration/Sources/']) {
+  for (const folder of ['ModelPlanCockpitWeb/Sources/', 'ModelPlanTEShell/Sources/', 'ModelPlanAppIntegration/Sources/', 'ModelPlanDock/Native/']) {
     const files = readdirSync(new URL(folder, root), { recursive: true }).filter(name => name.endsWith('.swift'));
     assert.ok(files.length > 5, folder);
     for (const name of files) assert.doesNotMatch(native(folder + name), /\b(?:openHand|closedHand|pointingHand)\b/, folder + name);
   }
+});
+
+test('the three surfaces use one menu definition and the former lists and labels are gone (#3303)', () => {
+  const app = 'ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/';
+  const web = 'ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/';
+  const root = new URL('../../../native/', import.meta.url);
+  for (const folder of [app, web]) {
+    for (const file of readdirSync(new URL(folder, root)).filter(name => name.endsWith('.swift'))) {
+      const source = native(folder + file);
+      assert.doesNotMatch(source, /\b(?:CockpitContextMenu|CockpitMenuTarget|StatusMenuRangeSelector|MenuRangeSummary|teStatusMenu|cockpitPlacementMenuItems|rangeTotalLine)\b/, file);
+      assert.doesNotMatch(source, /Attach to menu bar|Float as window|Reset Position|Quota Bar Size|Find Quota Bar|Bring Deck Back|"(?:贴在菜单栏|独立窗口|重置位置|额度条大小|找回完整面板)"/, file);
+      assert.doesNotMatch(source, /SettingsText\("Find Quota Bar"|EngineRowsText\.(?:findQuotaWidget|attachToMenuBar|resetPosition|widgetSize|rangeSelector|cockpitMenu)/, file);
+      assert.doesNotMatch(source, /status\.(?:range|attachToMenuBar|findQuotaWidget|resetPosition)|deck\.menu\.size|dock\.menu\.quit/, file);
+    }
+  }
+  assert.match(native(app + 'CommunityCockpitApplicationFactory.swift'), /SurfaceMenu\.deck\(moved: page\.isAwayFromMark\)/);
+  assert.match(native(app + 'StaticDockPreviewHost.swift'), /SurfaceMenu\.widget\.items/);
+  assert.match(native(app + 'EngineDockMenuApplication.swift'), /SurfaceMenu\.status\(hasUpdate: update != nil\)/);
+  assert.doesNotMatch(native(app + 'TEEntryRouter.swift'), /\bmenuClose\b/);
+  assert.doesNotMatch(native(app + 'SurfaceMenu.swift'), /SettingsText\(/);
 });
 
 test('a changed acceptance seed reaches the browser specs through its hash', () => {

@@ -28,7 +28,7 @@ import ModelPlanSettings
     /// D641: the first-run tour's cockpit targets on screen; refreshed on request, empty when not shown.
     var tourAnchorFrames: [String: CGRect] { get }
     func refreshTourAnchors()
-    /// The menu bar menu's "Attach to menu bar": the same switch as the detach / put-back key (true = attached).
+    /// The Deck's detach / put-back key (true = attached).
     func setAttached(_ attached: Bool)
     /// D635: Center and Move to <display> (that display's frame; nil = where the cockpit is), attached or detached.
     func centerCockpit(onDisplay displayFrame: CGRect?)

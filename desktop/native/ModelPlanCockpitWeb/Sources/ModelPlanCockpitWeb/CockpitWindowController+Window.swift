@@ -242,7 +242,6 @@ extension CockpitWindowController {
       guard let self else { answer(false); return }
       self.pluginKeyAt(point, answer)
     }
-    menuTarget.fire = { [weak self] in self?.toggleAttachment() }
     // Owner review 11-08 / CKP-SHELL-25: only the hull and canopy are drawn; the web view paints no backing of its
     // own, so the clear panel shows the desktop around the transparent page. `CockpitWebView.isOpaque` being false is
     // not enough: WKWebView on macOS still paints its opaque backing unless `drawsBackground` is false (hosted

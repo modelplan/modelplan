@@ -105,17 +105,16 @@ import XCTest
             app.composition.store.snapshot.rows?.projection.rows.first { $0.id == "codex" }
         }
         func items() throws -> [NSMenuItem] {
-            // MENU-50: the range's total line appears only with cockpit figures; these checks are about the other rows.
-            try XCTUnwrap(app.liveStatusMenu).items.filter { !$0.isSeparatorItem && $0.accessibilityIdentifier() != "status.rangeTotal" }
+            try XCTUnwrap(app.liveStatusMenu).items.filter { !$0.isSeparatorItem }
         }
         XCTAssertEqual(row()?.state, .fresh)
         XCTAssertEqual(row()?.accounts.first?.windows.first?.remainingPercent, 75)
         let editor = app.settingsHost.application.editor
         let english = try items().map(\.title)
-        XCTAssertEqual(english, ["Time range", "Open Deck", "Bring Deck Back", "Center", "Show Quota Bar", "Find Quota Bar", "Reset Position", "Settings…", "Help…", "Send Feedback…", "Quit ModelPlan"])
+        XCTAssertEqual(english, ["Open Deck", "Open Glance", "Show Quota Bar", "Settings…", "About ModelPlan", "Help…", "Send Feedback…", "Quit ModelPlan"])
         _ = try await editor.commit(SettingsB21Edit.language(.chinese))
         let chinese = try items().map(\.title)
-        XCTAssertEqual(chinese, ["时间段", "打开完整面板", "找回完整面板", "居中", "显示额度条", "找到额度条", "重置位置", "设置…", "帮助…", "发送反馈…", "退出 ModelPlan"])
+        XCTAssertEqual(chinese, ["打开完整面板", "打开速览", "显示额度条", "设置…", "关于 ModelPlan", "帮助…", "发送反馈…", "退出 ModelPlan"])
 
         // Backdate the synthetic fixture and reservation to exercise a second
         // real reader call without changing the production refresh interval.
@@ -139,18 +138,12 @@ import XCTest
         XCTAssertEqual(failedRow.state, .failed, "Producer result: " + String(describing: failedRow.reason.code))
         XCTAssertTrue(failedRow.accounts.isEmpty, "The real failed provider need not retain an account")
         XCTAssertEqual(app.composition.store.snapshot.delivery, delivery)
-        let zhProblem = failedRow.name.zh + "：读取失败 · 查看…"
-        XCTAssertEqual(try items().filter { $0.title == zhProblem }.count, 1)
-        XCTAssertEqual(try items().filter { $0.title != zhProblem }.map(\.title), chinese)
+        XCTAssertEqual(try items().map(\.title), chinese)
         _ = try await editor.commit(SettingsB21Edit.language(.english))
-        let enProblem = failedRow.name.en + ": Couldn't read · Details…"
-        XCTAssertEqual(try items().filter { $0.title == enProblem }.count, 1)
-        XCTAssertEqual(try items().filter { $0.title != enProblem }.map(\.title), english)
-        let menu = try XCTUnwrap(app.liveStatusMenu)
-        let index = try XCTUnwrap(menu.items.firstIndex { $0.title == enProblem })
+        XCTAssertEqual(try items().map(\.title), english)
         let shown = expectation(description: "The problem opens Settings › Subscriptions")
         surface.onShow = { shown.fulfill() }
-        menu.performActionForItem(at: index)
+        await app.presentSettings(paneID: "subscriptions")
         await fulfillment(of: [shown], timeout: 2)
         XCTAssertEqual(surface.shown, ["subscriptions"])
 

@@ -2,6 +2,7 @@
 import AppKit
 import XCTest
 import ModelPlanSettings
+import ModelPlanDock
 @testable import ModelPlanAppIntegration
 
 /// The cockpit, widget and status menus: items, language and actions. No window or page is created.
@@ -9,40 +10,60 @@ import ModelPlanSettings
     /// performActionForItem sends the action through NSApp: without NSApplication.shared the items do nothing, which is
     /// what happened when this class ran alone (the CI selects the changed test classes; the full suite always had it).
     override func setUp() { super.setUp(); _ = NSApplication.shared }
-    private func menu(_ language: SettingsLanguage, size: SettingsSize? = .medium, log: @escaping (String) -> Void) -> CockpitContextMenu {
-        CockpitContextMenu(language: language, size: size, actions: .init(
-            settings: { log("settings") }, resetPosition: { log("reset") }, help: { log("help") }, setSize: { log("size:" + $0.rawValue) }))
-    }
     private func titles(_ menu: NSMenu) -> [String] { menu.items.map { $0.isSeparatorItem ? "—" : $0.title } }
 
     func testCockpitMenuItemsFollowTheAppLanguage() throws {
-        let english = menu(.english) { _ in }.menu, chinese = menu(.chinese) { _ in }.menu
-        XCTAssertEqual(titles(english), ["Settings…", "Reset Position", "Quota Bar Size", "—", "Help…"])
-        XCTAssertEqual(titles(chinese), ["设置…", "重置位置", "额度条大小", "—", "帮助…"])
-        XCTAssertEqual(try XCTUnwrap(english.items[2].submenu).items.map(\.title), ["Small", "Medium", "Large"])
-        XCTAssertEqual(try XCTUnwrap(chinese.items[2].submenu).items.map(\.title), ["小", "中", "大"])
-        XCTAssertTrue(english.items.allSatisfy { $0.keyEquivalent.isEmpty })
-        for item in english.items + chinese.items where !item.isSeparatorItem { XCTAssertFalse(item.title.contains("Reload")) }
+        let rows: [(SurfaceMenu, [String], [String])] = [
+            (.deck(moved: false), ["Open Glance", "Close", "—", "Settings…", "Help…"],
+             ["打开速览", "关闭", "—", "设置…", "帮助…"]),
+            (.deck(moved: true), ["Open Glance", "Put back under the menu bar", "Close", "—", "Settings…", "Help…"],
+             ["打开速览", "放回菜单栏下方", "关闭", "—", "设置…", "帮助…"]),
+            (.widget, ["Size", "Auto-collapse", "Hide Quota Bar", "—", "Settings…", "Help…"],
+             ["大小", "自动收起", "隐藏额度条", "—", "设置…", "帮助…"]),
+            (.status(hasUpdate: false),
+             ["Open Deck", "Open Glance", "Show Quota Bar", "—", "Settings…", "About ModelPlan", "Help…", "Send Feedback…", "—", "Quit ModelPlan"],
+             ["打开完整面板", "打开速览", "显示额度条", "—", "设置…", "关于 ModelPlan", "帮助…", "发送反馈…", "—", "退出 ModelPlan"]),
+            (.status(hasUpdate: true),
+             ["New Version 1.0 Available…", "—", "Open Deck", "Open Glance", "Show Quota Bar", "—", "Settings…", "About ModelPlan", "Help…", "Send Feedback…", "—", "Quit ModelPlan"],
+             ["新版本 1.0 可安装…", "—", "打开完整面板", "打开速览", "显示额度条", "—", "设置…", "关于 ModelPlan", "帮助…", "发送反馈…", "—", "退出 ModelPlan"])
+        ]
+        for (surface, english, chinese) in rows {
+            for (language, expected) in [(SettingsLanguage.english, english), (.chinese, chinese)] {
+                let component = DockSliverMenu(labels: [:], handlers: [:])
+                let update = DockMenuPresentationItem(title: expected.first)
+                component.replace(with: surface.items(language: language, actions: [:], update: update))
+                XCTAssertEqual(titles(component.menu), expected)
+                if case .status = surface { continue }
+                XCTAssertTrue(component.menu.items.allSatisfy { $0.keyEquivalent.isEmpty })
+            }
+        }
     }
 
     func testSizeMenuItemsCarryStableAccessibilityIdentifiers() throws {
-        let value = menu(.english) { _ in }.menu
-        XCTAssertEqual(value.items[2].accessibilityIdentifier(), "deck.menu.size")
-        XCTAssertEqual(try XCTUnwrap(value.items[2].submenu).items.map { $0.accessibilityIdentifier() },
-                       ["deck.menu.size.small", "deck.menu.size.medium", "deck.menu.size.large"])
+        let host = StaticDockPreviewHost(purpose: .selfTest)
+        defer { host.close() }
+        host.setPresentationAllowed(true)
+        let value = host.menu()
+        XCTAssertEqual(value.items[0].accessibilityIdentifier(), "dock.menu.size")
+        XCTAssertEqual(try XCTUnwrap(value.items[0].submenu).items.map { $0.accessibilityIdentifier() },
+                       ["dock.menu.size.small", "dock.menu.size.medium", "dock.menu.size.large"])
     }
 
     func testCockpitMenuActionsAndCurrentSizeCheckmark() throws {
         var log: [String] = []
-        let value = menu(.english, size: .large) { log.append($0) }
-        value.menu.performActionForItem(at: 0)
-        value.menu.performActionForItem(at: 1)
-        value.menu.performActionForItem(at: 4)
-        let sizes = try XCTUnwrap(value.menu.items[2].submenu)
-        XCTAssertEqual(sizes.items.map(\.state), [.off, .off, .on], "the stored size is the checked one")
+        let host = StaticDockPreviewHost(purpose: .selfTest)
+        defer { host.close() }
+        host.setPresentationAllowed(true)
+        host.requestSize = { log.append("size:" + $0.rawValue) }
+        host.requestHide = { log.append("hide") }
+        host.requestHelp = { log.append("help") }
+        let value = host.menu()
+        value.performActionForItem(at: 2)
+        value.performActionForItem(at: 5)
+        let sizes = try XCTUnwrap(value.items[0].submenu)
+        XCTAssertEqual(sizes.items.filter { $0.state == .on }.count, 1)
         sizes.performActionForItem(at: 0)
         sizes.performActionForItem(at: 2)
-        XCTAssertEqual(log, ["settings", "reset", "help", "size:S", "size:L"])
-        XCTAssertEqual(menu(.english, size: nil) { _ in }.menu.items[2].submenu?.items.map(\.state), [.off, .off, .off])
+        XCTAssertEqual(log, ["hide", "help", "size:S", "size:L"])
     }
 }

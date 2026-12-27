@@ -82,7 +82,6 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   var dragStart: (point: CGPoint, frame: CGRect, detached: Bool)?
   var dragRegion: CockpitWindowDragArea?
   let animation = CockpitWindowAnimation()
-  let menuTarget = CockpitMenuTarget()
   public let bridge: CockpitBridgeState
   public var makeNativeDeck: ((CockpitAppearance) -> (any CockpitDeckMount)?)?
   var deck: (any CockpitDeckMount)?

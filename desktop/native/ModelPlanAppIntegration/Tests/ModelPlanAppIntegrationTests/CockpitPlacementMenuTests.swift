@@ -42,7 +42,6 @@ import ModelPlanSettings
         app.windowCommandTargetProvider = { nil }
         return app
     }
-    private func titleList(_ items: [DockMenuPresentationItem]) -> [String] { items.map { (item: DockMenuPresentationItem) -> String in item.title ?? "" } }
 
     func testTheAppMenuBarHasTheStandardWindowMenu() async throws {
         _ = NSApplication.shared
@@ -95,24 +94,19 @@ import ModelPlanSettings
     func testTheIconMenuOffersTheCockpitPlacementItemsAttachedAndDetached() async throws {
         _ = NSApplication.shared
         let app = try await makeApp()
-        // Closed: Bring Cockpit Back opens it; Center and Move to wait for an open cockpit.
-        var items = app.cockpitPlacementMenuItems(english: true, available: true)
-        XCTAssertEqual(titleList(items), ["Bring Deck Back", "Center", "Move to Built-in Display", "Move to Studio Display"])
-        XCTAssertNotNil(items[0].action); XCTAssertNil(items[1].action); XCTAssertNil(items[2].action)
-        items[0].action?()
+        app.renderMenu()
+        let menu = try XCTUnwrap(app.liveStatusMenu)
+        let titles = menu.items.map(\.title)
+        XCTAssertEqual(titles.first, "Open Deck")
+        XCTAssertFalse(titles.contains("Center"))
+        XCTAssertFalse(titles.contains { $0.hasPrefix("Move to ") })
+        menu.performActionForItem(at: 0)
         let console = try XCTUnwrap(console)
         XCTAssertTrue(console.isShowing, "a closed cockpit opens")
         for detached in [false, true] {
-            console.detached = detached; console.centered = []; console.broughtBack = 0
-            items = app.cockpitPlacementMenuItems(english: true, available: true)
-            XCTAssertTrue(items.allSatisfy { $0.action != nil }, "detached \(detached): every item is live")
-            items[0].action?(); items[1].action?(); items[3].action?()
-            XCTAssertEqual(console.broughtBack, 1, "detached \(detached)")
-            XCTAssertEqual(console.centered.count, 2)
-            let centeredNow: CGRect? = console.centered[0] ?? nil, movedTo: CGRect? = console.centered[1] ?? nil
-            XCTAssertNil(centeredNow); XCTAssertEqual(movedTo, Optional(right))
+            console.detached = detached
+            app.renderMenu()
+            XCTAssertEqual(menu.items.map(\.title), titles)
         }
-        XCTAssertEqual(titleList(app.cockpitPlacementMenuItems(english: false, available: true)), ["找回完整面板", "居中", "移到 Built-in Display", "移到 Studio Display"])
-        XCTAssertTrue(app.cockpitPlacementMenuItems(english: true, available: false).allSatisfy { $0.action == nil }, "paused: nothing acts")
     }
 }

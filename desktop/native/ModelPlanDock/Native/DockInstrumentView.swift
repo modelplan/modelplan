@@ -1365,9 +1365,7 @@ enum DockGripInk {
         edgeTracking=next;addTrackingArea(next);super.updateTrackingAreas()
     }
     public override func cursorUpdate(with event:NSEvent){
-        if backgroundDragDelegate?.isBackgroundMoving == true{NSCursor.closedHand.set()}
-        else if backgroundDragDelegate?.backgroundCanDrag(local:convert(event.locationInWindow,from:nil)) == true{NSCursor.openHand.set()}
-        else{NSCursor.arrow.set()}
+        NSCursor.arrow.set()
     }
     public override func mouseMoved(with event:NSEvent){
         let p=convert(event.locationInWindow,from:nil)
@@ -1400,7 +1398,7 @@ enum DockGripInk {
                 ringPress=nil
                 if nozzleEventDelegate?.hasCapture == true{nozzleEventDelegate?.cancelNozzle()}
                 if handler.beginCarry(global:press.global){handler.updateBackgroundMove(global:global)}
-                if handler.isBackgroundMoving{NSCursor.closedHand.set()}
+                NSCursor.arrow.set()
                 return
             }
             if nozzleEventDelegate?.hasCapture == true{nozzleEventDelegate?.moveNozzle(local:local)}
@@ -1409,7 +1407,7 @@ enum DockGripInk {
         if nozzleEventDelegate?.hasCapture == true{nozzleEventDelegate?.moveNozzle(local:local);return}
         guard let global,let handler=backgroundDragDelegate else{return}
         handler.updateBackgroundMove(global:global)
-        if handler.isBackgroundMoving{NSCursor.closedHand.set()}
+        NSCursor.arrow.set()
     }
     public override func mouseUp(with event:NSEvent){
         if let window{pointerUp(local:convert(event.locationInWindow,from:nil),global:window.convertPoint(toScreen:event.locationInWindow));return}

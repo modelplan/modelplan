@@ -1216,14 +1216,15 @@ class LcdPageWitness(unittest.TestCase):
 
     def test_size_menu_items_are_pressed_by_id(self):
         tree = {"windows": [{"role": "AXWindow", "title": "ModelPlan", "frame": [0, 0, 580, 528], "children": [
-            {"role": "AXMenuItem", "id": "deck.menu.size", "frame": [5, 5, 50, 20]},
-            {"role": "AXMenuItem", "id": "deck.menu.size.small", "frame": [5, 30, 50, 20]},
+            {"role": "AXButton", "id": "dock.ignition", "frame": [5, 5, 48, 48]},
+            {"role": "AXMenuItem", "id": "dock.menu.size", "frame": [5, 5, 50, 20]},
+            {"role": "AXMenuItem", "id": "dock.menu.size.small", "frame": [5, 30, 50, 20]},
             {"role": "AXButton", "id": "dock.subscription.a", "frame": [0, 0, 48, 48]}]}]}
         host = FakeHost(tree=tree)
         walk = walker(host, Path(tempfile.mkdtemp()), [])
-        walk.op_chooseWidgetSize({"deck": "window:ModelPlan", "menu": "ax:deck.menu.size", "item": "ax:deck.menu.size.small", "size": [48, 48]})
+        walk.op_chooseWidgetSize({"widget": "ax:dock.ignition", "menu": "ax:dock.menu.size", "item": "ax:dock.menu.size.small", "size": [48, 48]})
         presses = [c for c in host.calls if c[0] == "press"]
-        self.assertEqual(presses[-1][2:4], ("id", "deck.menu.size.small"))
+        self.assertEqual(presses[-1][2:4], ("id", "dock.menu.size.small"))
 
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "walk1841"

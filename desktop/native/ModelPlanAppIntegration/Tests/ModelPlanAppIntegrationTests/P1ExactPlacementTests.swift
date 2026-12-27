@@ -475,13 +475,13 @@ private actor P1SyntheticEngine: EngineClient {
         // Owner decision 11-06: one checkable Show Quota Gauges item; its checkmark is the saved switch.
         let showDock = try XCTUnwrap(entry.liveStatusMenu?.items.first { $0.title == "Show Quota Bar" }, "The status menu must offer the switch")
         XCTAssertTrue(showDock.isEnabled); XCTAssertEqual(showDock.state, .on)
-        XCTAssertFalse(entry.composition.dock.menu().items.contains { $0.title == "Hide Quota Gauges" })
-        XCTAssertTrue(entry.composition.dock.menu().items.contains { $0.title == "Auto-Collapse" && $0.state == .off })
+        XCTAssertTrue(entry.composition.dock.menu().items.contains { $0.title == "Hide Quota Bar" })
+        XCTAssertTrue(entry.composition.dock.menu().items.contains { $0.title == "Auto-collapse" && $0.state == .off })
         let editor = entry.settingsHost.application.editor
         _ = try await editor.commit(SettingsB21Edit.autoHide(true))
         for _ in 0..<300 { if entry.composition.dock.edgePresentation?.state == .sliver { break }; try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(entry.composition.dock.edgePresentation?.state, .sliver, "Auto-hide is an explicit saved option")
-        XCTAssertTrue(entry.composition.dock.menu().items.contains { $0.title == "Auto-Collapse" && $0.state == .on }, "the widget menu follows Settings")
+        XCTAssertTrue(entry.composition.dock.menu().items.contains { $0.title == "Auto-collapse" && $0.state == .on }, "the widget menu follows Settings")
         var accessibility = SettingsEnvironment(); accessibility.reduceMotion = false
         entry.updateSystemAccessibility(accessibility)
         XCTAssertFalse(try XCTUnwrap(entry.composition.latestSettings).effective.reduceMotion)
@@ -519,7 +519,7 @@ private actor P1SyntheticEngine: EngineClient {
         _ = try await editor.commit(SettingsB21Edit.language(.chinese))
         XCTAssertNotNil(entry.liveStatusMenu?.items.first { $0.title == "显示额度条" && $0.isEnabled && $0.state == .on })
         XCTAssertTrue(entry.composition.dock.menu().items.contains { $0.title == "自动收起" && $0.state == .on })
-        XCTAssertFalse(entry.composition.dock.menu().items.contains { $0.title.contains("隐藏") })
+        XCTAssertTrue(entry.composition.dock.menu().items.contains { $0.title == "隐藏额度条" })
         _ = try await editor.commit(SettingsB21Edit.language(.english))
         _ = try await editor.commit(SettingsB21Edit.autoHide(false))
         _ = try await editor.commit(SettingsB21Edit.dockEdge(.left))

@@ -219,7 +219,7 @@ extension CommunityCockpitEntryTests {
 
             startClear()
             try openFromMenu(try XCTUnwrap(entry.statusMenuForTesting))
-            try openFromMenu(entry.composition.dock.menu())
+            try openFromMenu(try XCTUnwrap(entry.statusMenuForTesting))
             try pressStatusIcon()
             XCTAssertTrue(page.isClosing)
             try await waitUntil("the status icon canceled the reopen") { !page.isClearingAfterClose }
@@ -229,7 +229,7 @@ extension CommunityCockpitEntryTests {
             try await waitUntil("the shortcut opens the same Deck") { window.isVisible }
             XCTAssertTrue(entry.currentCockpitPage?() === page)
             startClear()
-            try openFromMenu(entry.composition.dock.menu())
+            try openFromMenu(try XCTUnwrap(entry.statusMenuForTesting))
             try pressStatusIcon()
             XCTAssertTrue(page.isClosing)
             entry.performShortcut(.openCockpit)
@@ -310,8 +310,8 @@ extension CommunityCockpitEntryTests {
         try await withComposedCockpit { entry, page, settings in
             let window = try XCTUnwrap(page.window)
             let menu = try XCTUnwrap(page.contextMenuProvider?(), "the composed cockpit supplies its own right-click menu")
-            XCTAssertEqual(titles(menu), ["Settings…", "Reset Position", "Quota Bar Size", "—", "Help…"])
-            let sizes = try XCTUnwrap(menu.items[2].submenu)
+            XCTAssertEqual(titles(menu), ["Open Glance", "Close", "—", "Settings…", "Help…"])
+            let sizes = try XCTUnwrap(entry.composition.dock.menu().items[0].submenu)
             XCTAssertEqual(sizes.items.map(\.title), ["Small", "Medium", "Large"])
             XCTAssertEqual(sizes.items.map(\.state), [.off, .on, .off], "the stored size (Medium by default) is checked")
             sizes.performActionForItem(at: 2)
@@ -331,35 +331,30 @@ extension CommunityCockpitEntryTests {
             XCTAssertTrue(delivered, "Help sends the Option key to the page")
             // Settings opens the Settings window (the app becomes a regular app while it is open).
             let before = Set(NSApp.windows.map(\.windowNumber))
-            menu.performActionForItem(at: 0)
+            menu.performActionForItem(at: 3)
             try await waitUntil("Settings opens") { !self.newVisibleWindows(since: before, except: window).isEmpty }
             newVisibleWindows(since: before, except: window).forEach { $0.close() }
             _ = entry
         }
     }
 
-    /// CKP-SHELL-29: Reset Position in the cockpit, widget and status menus returns the cockpit to its anchor.
-    /// With the packaged TE Deck (D24, D695) the status menu is the TE entry menu, which has no Reset Position yet. The
-    /// owner-approved window family (D831, todo parity2-N-10) adds Show Quota Gauges, Reset Position, Help and Send Feedback
-    /// to it; re-enable the status-menu reset step below when that lands. Until then the test checks that the TE menu is
-    /// shown and resets from the cockpit and widget menus.
+    /// Only the moved Deck offers Put back.
     @MainActor func testShell29ResetPositionInAllThreeMenusReturnsTheCockpitToItsAnchor() async throws {
         try await withComposedCockpit { entry, page, _ in
             let window = try XCTUnwrap(page.window)
             let home = window.frame.origin
-            let cockpitMenu = try XCTUnwrap(page.contextMenuProvider?())
-            let status = try XCTUnwrap(entry.liveStatusMenu)
-            let widget = entry.composition.dock.menu()
-            let menus: [(String, NSMenu)] = [("cockpit", cockpitMenu), ("status", status), ("widget", widget)]
-            for (name, menu) in menus {
-                try dragAway(window)
-                XCTAssertGreaterThan(hypot(window.frame.origin.x - home.x, window.frame.origin.y - home.y), 20, "\(name): the cockpit was dragged away")
-                let index = try XCTUnwrap(menu.items.firstIndex { $0.title == "Reset Position" }, "\(name) menu has Reset Position")
-                menu.performActionForItem(at: index)
-                try await waitUntil("\(name): the cockpit returns to its anchor") {
-                    abs(window.frame.origin.x - home.x) < 1.5 && abs(window.frame.origin.y - home.y) < 1.5
-                }
+            let title = "Put back under the menu bar"
+            XCTAssertFalse(titles(try XCTUnwrap(page.contextMenuProvider?())).contains(title))
+            try dragAway(window)
+            XCTAssertGreaterThan(hypot(window.frame.origin.x - home.x, window.frame.origin.y - home.y), 20)
+            let menu = try XCTUnwrap(page.contextMenuProvider?())
+            XCTAssertFalse(titles(try XCTUnwrap(entry.liveStatusMenu)).contains(title))
+            XCTAssertFalse(titles(entry.composition.dock.menu()).contains(title))
+            menu.performActionForItem(at: try XCTUnwrap(menu.items.firstIndex { $0.title == title }))
+            try await waitUntil("the cockpit returns to its anchor") {
+                abs(window.frame.origin.x - home.x) < 1.5 && abs(window.frame.origin.y - home.y) < 1.5
             }
+            XCTAssertFalse(titles(try XCTUnwrap(page.contextMenuProvider?())).contains(title))
         }
     }
 

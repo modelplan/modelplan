@@ -400,7 +400,7 @@ private actor LifecycleEngine: EngineClient {
         func assertStated(_ reason: String, file: StaticString = #filePath, line: UInt = #line) throws {
             XCTAssertTrue(dock.presentationSuspendedForChecks, "on screen and held", file: file, line: line)
             let titles = dock.menu().items.map(\.title)
-            XCTAssertTrue(titles.contains(reason), "menu: \(titles)", file: file, line: line)
+            XCTAssertFalse(titles.contains(reason), "menu: \(titles)", file: file, line: line)
             XCTAssertFalse(titles.contains("Readings paused"), file: file, line: line)
             let card = try XCTUnwrap(try dock.emptyCardContent(), file: file, line: line)
             XCTAssertEqual(card.rows.map(\.value), [reason], file: file, line: line)
@@ -548,10 +548,10 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertFalse(app.lifecyclePaused)
         XCTAssertEqual(app.composition.provider.dockContent.dockRows.map(\.id), ["codex"])
         // MENU-50 (WP-09): the status menu has no Refresh item; any live row shows the scrub.
-        let oldStatus = try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == "Find Quota Bar" })
+        let oldStatus = try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == "Show Quota Bar" })
         // A second normal presentation can retire the item before sleep gets to scrub the current menu.
         app.renderMenu()
-        let currentStatus = try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == "Find Quota Bar" })
+        let currentStatus = try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == "Show Quota Bar" })
         XCTAssertFalse(currentStatus === oldStatus)
         let oldDock = app.composition.dock.menu()
         let retainedDockItems = oldDock.items
@@ -583,8 +583,7 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertTrue(app.lifecyclePaused, "A new process without fresh rows must not reveal stale content")
         try await engine.publishOld()
         XCTAssertTrue(app.lifecyclePaused, "Late rows from the old session cannot reopen the Dock")
-        // MENU-50: the paused state is the menu's one problem line, under the range selector.
-        XCTAssertEqual(app.liveStatusMenu?.items.first { !$0.isHidden && !$0.isSeparatorItem && $0.view == nil }?.title, "Waiting for current readings. Refresh to retry.")
+        XCTAssertFalse(app.liveStatusMenu?.items.contains { $0.title == "Waiting for current readings. Refresh to retry." } ?? true)
         XCTAssertFalse(app.composition.dock.menu().items.contains { $0.title.contains("synthetic") }, "A paused Dock menu must not reconstruct the stale row")
         try await engine.publishFresh()
         for _ in 0..<100 where app.lifecyclePaused { try await Task.sleep(for: .milliseconds(10)) }
@@ -597,17 +596,14 @@ private actor LifecycleEngine: EngineClient {
         lockEvents.post(name: Notification.Name("com.apple.screenIsUnlocked"), object: nil)
         try await Task.sleep(for: .milliseconds(30))
         XCTAssertTrue(app.lifecyclePaused, "Unlock must not clear the no-display reason")
-        let blockedRefresh = try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == "Readings paused" })
-        XCTAssertFalse(blockedRefresh.isEnabled, "An OS pause must not offer a no-op refresh")
+        XCTAssertFalse(app.liveStatusMenu?.items.contains { $0.title == "Readings paused" } ?? true)
         let whileNoDisplay = await engine.counts()
         XCTAssertEqual(whileNoDisplay.0, 2)
         displayIDs = [1]
         local.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
         for _ in 0..<100 { if await engine.counts().0 >= 3 { break }; try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(app.lifecyclePaused, "A restored display still waits for current rows")
-        let retry = try XCTUnwrap(app.liveStatusMenu?.items.first { $0.title == "Waiting for current readings. Refresh to retry." })
-        XCTAssertTrue(retry.isEnabled, "A foreground retry must be available while waiting for fresh data")
-        _ = (try XCTUnwrap(retry.target as? NSObject)).perform(try XCTUnwrap(retry.action), with: retry)
+        app.refreshRows()
         for _ in 0..<100 { if await engine.counts().0 >= 4 { break }; try await Task.sleep(for: .milliseconds(10)) }
         let afterRetry = await engine.counts()
         XCTAssertEqual(afterRetry.0, 4)
@@ -830,7 +826,7 @@ private actor LifecycleEngine: EngineClient {
         // In session: uncheck Show Quota Gauges in the status menu, the hint ledger saves,
         // then check it again (owner decision 11-06: no Hide item in the widget menu).
         try await ledgerWrite(app, .init(seen: [.ringRefresh]))
-        XCTAssertFalse(app.composition.dock.menu().items.contains { $0.title == "Hide Quota Gauges" || $0.title == "隐藏额度条" })
+        XCTAssertTrue(app.composition.dock.menu().items.contains { $0.title == "Hide Quota Bar" && $0.isEnabled })
         try await chooseShowQuotaWidget(app, checked: true)
         XCTAssertEqual(try showDockRow(app), .toggle(false))
         try await ledgerWrite(app, .init(seen: [.ringRefresh, .findWidget]))
