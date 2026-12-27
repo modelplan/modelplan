@@ -403,7 +403,7 @@
 
 ## 33. tight-announced-reset
 
-- 中文字样：{名称} 官方预告 周三 06:30 前重置（如果包含你的账号）
+- 中文字样：{名称} 官方公告 周三 06:30 前重置（如果包含你的账号）
 - 英文字样：{name} announced reset by Wed 06:30 (if it covers your account)
 - 情形：Tight quota with an announced reset within 24 hours, before its own reset and not yet arrived on this account
 - 要看到：Name, announced deadline and conditional coverage
