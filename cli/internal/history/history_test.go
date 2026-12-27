@@ -1,12 +1,17 @@
 package history
 
 import (
+	"encoding/json"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
 
 var now = time.Date(2026, 10, 14, 10, 0, 0, 0, time.UTC)
@@ -52,6 +57,162 @@ func TestRisesGoToTheConfigurationThatSawThem(t *testing.T) {
 	l = Load(cache)
 	if len(l.Cycles) != 2 || !l.Cycles[0].Done(reset.Add(time.Hour)) || !l.Cycles[1].HitLimit {
 		t.Fatalf("after reset = %+v", l.Cycles)
+	}
+}
+
+func TestHistoryAccountContinuity(t *testing.T) {
+	for _, scenario := range []string{"restart", "old file"} {
+		t.Run(scenario, func(t *testing.T) {
+			cache, reset := t.TempDir(), now.Add(time.Hour)
+			if scenario == "old file" {
+				if err := os.MkdirAll(filepath.Dir(Path(cache)), 0700); err != nil {
+					t.Fatal(err)
+				}
+				legacy := `{"schemaVersion":1,"cycles":[{"source":"codex","plan":"pro","kind":"five_hour","windowMinutes":300,
+					"resetsAt":"2026-10-14T11:00:00Z","firstAt":"2026-10-14T09:00:00Z","firstUsed":5,"lastAt":"2026-10-14T09:00:00Z","lastUsed":5}]}`
+				if err := write(Path(cache), []byte(legacy)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for i, used := range []float64{10, 15} {
+				at := now.Add(time.Duration(i) * time.Minute)
+				report := fiveHour("codex", "high", used, at, reset)
+				report.Accounts[0].Subscription = &quota.Binding{Ref: "account-a", Status: "verified"}
+				if err := Observe(cache, report, at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cycles := Load(cache).Cycles
+			if scenario == "old file" {
+				if len(cycles) != 2 || cycles[0].LastUsed != 5 || len(cycles[0].Spent) != 0 {
+					t.Fatalf("legacy cycle changed: %+v", cycles)
+				}
+				cycles = cycles[1:]
+			}
+			if len(cycles) != 1 || cycles[0].FirstUsed != 10 || cycles[0].LastUsed != 15 ||
+				len(cycles[0].Spent) != 1 || cycles[0].Spent[0].Points != 5 {
+				t.Fatalf("account cycles: %+v", cycles)
+			}
+			b, err := json.Marshal(cycles)
+			if err != nil || strings.Contains(string(b), "account-a") || strings.Contains(string(b), "subscriptionRef") {
+				t.Fatalf("history JSON = %s, error = %v", b, err)
+			}
+		})
+	}
+}
+
+func TestUnchangedSavedLoginSwitchKeepsHistoryProvenance(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		delayed bool
+		saved   bool
+	}{
+		{"switch back through saved login", false, true},
+		{"delayed competing reading after saved login", true, true},
+		{"delayed competing reading after runtime", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkUnchangedObservation(t, tc.delayed, tc.saved)
+		})
+	}
+}
+
+func checkUnchangedObservation(t *testing.T, delayed, savedLogin bool) {
+	t.Helper()
+	testenv.IsolateHome(t)
+	t.Setenv("MODELPLAN_HISTORY", "")
+	paths := quota.Paths{Cache: t.TempDir(), CodexHome: os.Getenv("CODEX_HOME")}
+	state, err := consent.EnsureStore(consent.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const saved = consent.ScopeCodexAccountUsageSavedLogin
+	hooks := consent.GrantHooks{Admit: func(consent.ScopeDefinition) (consent.Record, error) {
+		return consent.Record{ReaderID: "native:codex", Backend: "native"}, nil
+	}}
+	for _, scope := range []string{consent.ScopeCodexRuntimeUsage, saved} {
+		grant := consent.Grant{RequestID: scope, ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation,
+			ConsentTextVersion: consent.TextVersion, Allow: []string{scope}}
+		if _, err := consent.ApplyGrant(consent.Path(), grant, hooks); err != nil {
+			t.Fatal(err)
+		}
+		state = consent.Capture().State()
+	}
+	// Read the cached snapshots through the quota reader so it stamps the actual feed.
+	observe := func(ref, route, scope, feed string, used float64, at time.Time) {
+		t.Helper()
+		w := fiveHour("codex", "high", used, at, now.Add(4*time.Hour)).Accounts[0].Windows[0]
+		snap, err := json.Marshal(map[string]any{
+			"schemaVersion": 1, "status": "ok", "plan": "pro", "subscriptionRef": ref,
+			"loginGeneration": quota.CodexLoginGeneration(paths.CodexHome),
+			"observedAt":      at, "route": route, "admission": state.CaptureStamp(scope), "windows": []quota.Window{w},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(paths.Cache, "observed", "codex-account.json"), snap, 0600); err != nil {
+			t.Fatal(err)
+		}
+		report := quota.Read(paths, at)
+		if len(report.Accounts) != 1 || len(report.Accounts[0].Windows) != 1 || report.Accounts[0].Windows[0].Provenance() != feed {
+			t.Fatalf("expected %s reading: %+v", feed, report.Accounts)
+		}
+		if err := Observe(paths.Cache, report, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(Path(paths.Cache)), 0700); err != nil {
+		t.Fatal(err)
+	}
+	observe("account-a", "app-server", consent.ScopeCodexRuntimeUsage, quota.ProvenanceCodexRuntime, 60, now)
+	other := func() {
+		observe("account-b", "app-server", consent.ScopeCodexRuntimeUsage, quota.ProvenanceCodexRuntime, 40, now.Add(time.Minute))
+	}
+	if !delayed {
+		other()
+	}
+	back := now.Add(2 * time.Minute)
+	want := []string{quota.ProvenanceCodexRuntime}
+	if savedLogin {
+		observe("account-a", "oauth", saved, quota.ProvenanceSavedLogin, 60, back)
+		want = append(want, quota.ProvenanceSavedLogin)
+	} else {
+		observe("account-a", "app-server", consent.ScopeCodexRuntimeUsage, quota.ProvenanceCodexRuntime, 60, back)
+	}
+	if delayed {
+		other()
+	}
+
+	ledger, err := load(paths.Cache)
+	if err != nil || len(ledger.Cycles) != 2 {
+		t.Fatalf("history: %+v, %v", ledger, err)
+	}
+	a := ledger.Cycles[0]
+	if !a.ObservedAt().Equal(back) || !a.ObservedAt().After(ledger.Cycles[1].ObservedAt()) ||
+		!a.LastAt.Equal(now) || a.LastUsed != 60 || len(a.Spent) != 0 || !slices.Equal(a.Feeds, want) {
+		t.Errorf("switch changed spending or lost provenance: %+v", a)
+	}
+	feeds, ok := loadFeeds(Path(paths.Cache))
+	if !ok || len(feeds) != 2 || !slices.Equal(feeds[0].Feeds, want) || !feeds[0].Last.Equal(now) {
+		t.Errorf("history sidecar: %+v", feeds)
+	}
+	if !savedLogin {
+		return
+	}
+	deny := consent.Grant{RequestID: "withdraw", ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation,
+		ConsentTextVersion: consent.TextVersion, Deny: []string{saved}}
+	if _, err := consent.ApplyGrant(consent.Path(), deny, hooks); err != nil {
+		t.Fatal(err)
+	}
+	if cycles := Load(paths.Cache).Cycles; len(cycles) != 1 || cycles[0].LastUsed != 40 {
+		t.Errorf("after withdrawal: %+v", cycles)
+	}
+	if err := quota.EraseScope(paths, saved, true); err != nil {
+		t.Fatal(err)
+	}
+	ledger, err = load(paths.Cache)
+	if err != nil || len(ledger.Cycles) != 1 || ledger.Cycles[0].LastUsed != 40 {
+		t.Errorf("after Forget: %+v, %v", ledger, err)
 	}
 }
 

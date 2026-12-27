@@ -29,6 +29,22 @@ const acctResponse = `{"ordinaryUsageAllowed":true,"accountId":"acct-secret","ra
 
 // fakeCodex answers initialize and account/rateLimits/read like `codex app-server` and records
 // every method it was asked for.
+func TestIssue3906CodexDuplicateReset(t *testing.T) {
+	credits := codexResetCredits([]byte(`{"available_count":2,"credits":[
+		{"id":"a","status":"available","expires_at":"2027-01-01T00:00:00Z"},
+		{"id":"a","status":"available","expires_at":"2027-01-01T00:00:00Z"},
+		{"id":"b","status":"available","expires_at":"2027-01-01T00:00:00Z"}
+	]}`))
+	s := snapFrom(&rlResponse{RateLimitResetCredit: credits}, acctNow)
+	if s.Credits == nil {
+		t.Fatal("missing reset credits")
+	}
+	cards := creditCards(s.Credits.Count, s.Credits.Expiries)
+	if len(cards) != 1 || cards[0].ExpiresAt == nil || cards[0].Count == nil || *cards[0].Count != 2 {
+		t.Fatalf("want two resets on one date, got %+v", cards)
+	}
+}
+
 func fakeCodex(t *testing.T, result string) (bin, log string) {
 	dir := t.TempDir()
 	bin, log = filepath.Join(dir, "codex"), filepath.Join(dir, "calls")
