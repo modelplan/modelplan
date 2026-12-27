@@ -270,13 +270,14 @@ function paintModelKeys(c: TE) {
       let label = short;
       if ((versioned || last) && !fitsKey(short)) {
         const fitsLines = (parts: RegExpMatchArray) => fitsKey(parts[1]) && fitsKey(parts[2], room);
-        if (versioned && fitsLines(versioned)) {
+        // A final version has only one split. Keep the full family in the legend and let the key clip its paint.
+        if (versioned && (!last || fitsLines(versioned))) {
           label = versioned[1].trimEnd() + '\n' + versioned[2];
         } else if (last && (!versioned || fitsLines(last))) {
           label = last[1].trimEnd() + '\n' + last[2];
-        } else if (versioned) {
+        } else if (versioned && last) {
           // Neither split fits. Keep the version on the line with enough room for it.
-          const parts = last && !fitsKey(versioned[2], room) ? last : versioned;
+          const parts = fitsKey(versioned[2], room) ? versioned : last;
           label = fitName(parts[1].trimEnd(), '', fitsKey) + '\n' + parts[2];
         }
       }
