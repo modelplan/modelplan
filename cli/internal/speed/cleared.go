@@ -79,7 +79,7 @@ func MarkCleared(cache, tool string, now time.Time) error {
 // cached cursor. The clear itself uses only the keys to identify database tools.
 var clearedDBs = map[string]string{
 	toolid.Zai:        `SELECT COALESCE(MAX(rowid), ?) FROM model_usage WHERE rowid > ? AND CAST(COALESCE(started_at, 0) AS INTEGER) < ?`,
-	toolid.OpenCodeGo: `SELECT COALESCE(MAX(rowid), ?) FROM session_message WHERE rowid > ? AND CAST(COALESCE(json_extract(data, '$.time.created'), 0) AS INTEGER) < ?`,
+	toolid.OpenCodeGo: `SELECT COALESCE(MAX(rowid), ?) FROM session_message WHERE rowid > ? AND ` + openCodeCounted + ` AND CAST(COALESCE(json_extract(data, '$.time.created'), 0) AS INTEGER) < ?`,
 }
 
 // MarkClearedDB records only cached progress before the caller removes the cursors under lock.
