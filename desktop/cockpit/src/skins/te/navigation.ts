@@ -62,8 +62,21 @@ export function rowKey(c: TE, event: TEKey, target: Element) {
   }
   if (target.closest('[data-role=te-dial],[data-role=te-detent-key], [data-role=te-model-point]')) return false;
   const list = rows(c).filter(row => !c.alerts || c.lower.contains(row));
-  const current = list.findIndex(row => row === target || rowID(row) === c.navigation?.row);
-  if (event.key === 'Enter' && !(target instanceof HTMLButtonElement) && current >= 0 && c.screen.contains(target)) {
+  // The tape follows the last row, but is not itself a row. End still lands on the last reading.
+  const tape = c.lower.querySelector<HTMLElement>('[data-role=quota-tape]:not([data-empty], [data-read-only])');
+  const onTape = tape?.contains(target);
+  const current = onTape ? list.length : list.findIndex(row => row === target || rowID(row) === c.navigation?.row);
+  if (tape && event.key === 'ArrowDown' && current === list.length - 1) {
+    c.root.dataset.kbdNav = '';
+    focusElement(c, tape);
+    return true;
+  }
+  if (onTape && event.key === 'ArrowDown') return true;
+  if (onTape && event.key === 'ArrowUp' && !list.length) {
+    focusElement(c, c.screen);
+    return true;
+  }
+  if (event.key === 'Enter' && !(target instanceof HTMLButtonElement) && current >= 0 && current < list.length && c.screen.contains(target)) {
     if (!event.repeat && list[current].dataset.lead) open(c, list[current]);
     return true;
   }

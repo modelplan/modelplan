@@ -1249,7 +1249,7 @@ button.te-first-open { cursor:pointer }
 .te-deck .te-screen [data-lead]:hover { --te-home-hover:rgb(255 255 255 / 7.5%) }
 .te-deck .te-screen [data-lead][data-pressed] { --te-home-hover:rgb(255 255 255 / 17%) }
 .te-deck [data-lead]:is(:hover,[data-pressed]) .te-lead-mark { color:white }
-#cockpit.te-deck[data-kbd-nav] :is([data-lead],.te-where-session):focus { outline:1px solid var(--te-focus-light); outline-offset:-1px }
+#cockpit.te-deck[data-kbd-nav] :is([data-lead],.te-where-session,.te-time):focus { outline:1px solid var(--te-focus-light); outline-offset:-1px }
 .te-deck .te-screen-title [data-back] {
   position:absolute; left:0; top:0; width:24px; height:40px; padding:0; border:0;
   background:none; color:var(--te-ink); font:700 19px/1 var(--te-font)

@@ -845,6 +845,46 @@ test('Signed Deck redesign: row ticks mirror the numbered key and arrow focus st
   await expect(page.getByRole('table')).toHaveAccessibleName('Quota · Claude Code');
 });
 
+for (const locale of ['en', 'zh-CN']) {
+  test(`#3295 keyboard reaches the quota timeline and returns to the rows in ${locale}`, async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
+    expect(await receive('display', { data: readings() })).toBe(true);
+    const screen = page.locator('.te-screen');
+    const tape = screen.locator('[data-role=quota-tape]');
+    const plate = screen.locator('.te-tape-preview .te-tape-plate');
+    const conclusion = screen.locator('.te-quota-conclusion');
+    await expect(screen.locator('[tabindex="0"]')).toHaveCount(0);
+    await page.keyboard.press('End');
+    await expect(conclusion).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(tape).toBeFocused();
+    await expect(tape).toHaveCSS('outline', 'rgb(255, 241, 222) solid 1px');
+    await page.keyboard.press('ArrowRight');
+    await expect(plate).toHaveText('13:00');
+    await expect(tape).toBeFocused();
+    await page.keyboard.press('Shift+ArrowRight');
+    await expect(plate).toHaveText('16:00');
+    await expect(tape).toBeFocused();
+    await page.keyboard.press('Shift+ArrowLeft');
+    await expect(plate).toHaveText('13:00');
+    await page.keyboard.press('Shift+ArrowRight');
+    await expect(plate).toHaveText('16:00');
+    await page.keyboard.press('ArrowLeft');
+    await expect(plate).toHaveText('13:00');
+    await page.keyboard.press('ArrowLeft');
+    await expect(plate).toHaveCount(0);
+    await page.keyboard.press('ArrowUp');
+    await expect(conclusion).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(screen.locator('[data-back]')).toBeVisible();
+    await page.keyboard.press('ArrowDown');
+    await expect(tape).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await expect(plate).toHaveText('13:00');
+    await expect(tape).toBeFocused();
+  });
+}
+
 for (const [theme, locale, back] of [['day', 'en', 'Back'], ['night', 'zh-CN', '返回']]) {
   test(`#3295 Quota row, cancellation, keyboard and return in ${locale}`, async ({ page }, info) => {
     const { receive } = await open(page, theme, { appearance: { ...appearance, theme, locale, reduceMotion: true } });
