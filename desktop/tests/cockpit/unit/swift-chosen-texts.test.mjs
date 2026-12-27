@@ -152,6 +152,13 @@ test('only a whole line declares, and an unreadable or repeated line is red (#33
   assert.deepEqual(declared('Write:\n\n    Swift-texts: +<n> <surface>, <reason>'), { allowed: new Map(), unreadable: [] });
 });
 
+test('#3613: a triple-backtick inline span leaves the following Swift-texts declaration visible', () => {
+  for (const span of ['```example```', '- ```example```']) {
+    const body = `${span}\nSwift-texts: +1 menus, why`;
+    assert.deepEqual(declared(body), { allowed: new Map([['menus', 1]]), unreadable: [] }, span);
+  }
+});
+
 test('#3613: list examples grant no Swift-texts allowance and prose after the list still counts', () => {
   for (const [prefix, fence] of [['- ', '```'], ['* ', '~~~'], ['+ ', '````'], ['1. ', '```'], ['2) ', '~~~']]) {
     const indent = ' '.repeat(prefix.length);

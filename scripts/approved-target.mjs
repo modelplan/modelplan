@@ -158,9 +158,15 @@ export function visible(text) {
     if (list) indent = list[0].length;
     const content = line.slice(indent);
     const marker = /^ {0,3}(`{3,}|~{3,})/.exec(content);
-    if (!fence && !marker) shown.push(line);
-    else if (!fence) fence = marker[1];
-    else if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !content.slice(marker[0].length).trim()) {
+    if (!fence) {
+      // A backtick in the info string rules out a backtick fence.
+      if (marker && (marker[1][0] === "~" || !content.includes("`", marker[0].length))) {
+        fence = marker[1];
+      } else {
+        shown.push(line);
+        indent = 0;
+      }
+    } else if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !content.slice(marker[0].length).trim()) {
       fence = undefined;
       indent = 0;
     }
