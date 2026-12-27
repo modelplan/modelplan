@@ -903,6 +903,45 @@ test('#2044: four Where sessions show no count, and an unlisted-session notice s
   expect(await sessions.evaluate(node => node.scrollHeight - node.clientHeight)).toBe(0);
 });
 
+function withUnassignedSessions(data, sources) {
+  const today = data.history.usage.today;
+  const entries = today.sessions.slice(-sources.length);
+  today.bindings = sources.map((source, index) => {
+    const session = entries[index];
+    Object.assign(session, { source, subscriptionRef: null });
+    return { source, state: 'unbound', subscriptionRef: null, sessions: 1,
+      reason: 'signed_out_at_read', pricedTokens: 0, tokens: session.tokens, costUsd: null };
+  });
+  return data;
+}
+
+test('Where names unassigned tools in both languages', async ({ page }) => {
+  const data = manySessions(4);
+  const [claude, codex] = usageData().history.usage.today.sessions;
+  withUnassignedSessions(data, [codex.source, claude.source, 'claude-code', 'Unknown CLI']);
+  const { receive, sessions } = await openWhere(page, data);
+  for (const locale of ['en', 'zh-CN']) {
+    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+    await expect(sessions.locator('.te-where-tool')).toHaveText(['Codex', 'Claude Code', 'Claude Code', 'Unknown CLI']);
+  }
+});
+
+test('Where aligns rows without a vendor mark', async ({ page }) => {
+  const data = manySessions(2);
+  withUnassignedSessions(data, [data.history.usage.today.sessions[1].source]);
+  const { receive, sessions } = await openWhere(page, data);
+  const headers = sessions.getByRole('rowheader');
+  for (const theme of ['day', 'night']) {
+    expect(await receive('appearance', { ...appearance, theme, reduceMotion: true })).toBe(true);
+    await expect(headers.first().locator('.te-vendor')).toHaveCount(1);
+    await expect(headers.last().locator('.te-vendor')).toHaveCount(0);
+    const edges = await headers.evaluateAll(nodes => nodes.map(header =>
+      Array.from(header.querySelectorAll('.te-name'), text => text.getBoundingClientRect().left)));
+    expect(edges[0]).toHaveLength(2);
+    expect(edges[1]).toEqual(edges[0]);
+  }
+});
+
 test('#2044: unassigned sessions count towards the visible range and can be reached', async ({ page }) => {
   const data = manySessions(6);
   const today = data.history.usage.today;
