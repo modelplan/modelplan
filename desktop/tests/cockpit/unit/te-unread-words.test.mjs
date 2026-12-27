@@ -95,12 +95,13 @@ for(const locale of locales)test('Alerts lists a retained reading after a tempor
  row.reason.code=row.accounts[0].lastFailure.code='keychain_temporarily_unavailable';
  const key={dataset:{},setAttribute(){}};
  const c={model:{data:seen.data},rows:quotaRows(seen.data,now,true),managedSubscriptions:true,redBelow:15,
-  appearance:{locale},text:name=>teCopy[locale][name],shortTime:clock,legends:new Map(),get:()=>key};
+  appearance:{locale},text:name=>teCopy[locale][name],local:value=>value[locale==='en'?'en':'zh'],shortTime:clock,legends:new Map(),get:()=>key};
  const list=remindersHTML(c,paintReminderKey(c,now),now,[]);
  assert.match(list,/<li /);
  const line=locale==='en'?row.name.en+': The Keychain is temporarily unavailable; it will retry on its own':
   row.name.zh+'：钥匙串暂时不可用，稍后自动重试';
- assert.ok(list.includes('<span>'+line+'<small>'),list);
+ assert.match(list,/data-lead=/);
+ assert.ok(list.replace('<span class="te-lead-mark" aria-hidden="true"></span>','').includes('<span>'+line+'<small>'),list);
  assert.match(list,/data-act="reminder-retry"/);
  assert.doesNotMatch(list,/access needed|permission|访问权限|reminder-settings/i);
 });
