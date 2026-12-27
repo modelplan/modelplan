@@ -115,22 +115,38 @@ func OpenCodeCredentialTable(db *sql.DB) OpenCodeStoreState {
 	return OpenCodeStoreUsable
 }
 
-// OpenCodeGoStorePresent checks entry existence only. A modern store takes precedence over auth.json.
+// OpenCodeGoStorePresent checks for an active entry, or just a possible store
+// file when the caller is limited to filesystem metadata.
 func (e Env) OpenCodeGoStorePresent() bool {
 	if e.OpenCodeStoreEvidence != nil {
 		return *e.OpenCodeStoreEvidence
 	}
 	db, state := e.OpenCodeGoDatabase()
+	if state == OpenCodeStoreUnknown {
+		return false
+	}
+	auth := filepath.Join(e.OpenCodeDataDir(), "auth.json")
+	if e.OpenCodeStoreFilesOnly {
+		if state == OpenCodeStoreUsable {
+			return true
+		}
+		info, err := os.Lstat(auth)
+		return err == nil && info.Mode().IsRegular()
+	}
+	if OpenCodeStoreProbeHook != nil {
+		OpenCodeStoreProbeHook()
+	}
 	if state == OpenCodeStoreUsable {
 		found, result := openCodeDBHasGoEntry(db)
 		if result != OpenCodeStoreAbsent {
 			return found
 		}
-	} else if state != OpenCodeStoreAbsent {
-		return false
 	}
-	return authFileHasKey(filepath.Join(e.OpenCodeDataDir(), "auth.json"), "opencode-go")
+	return authFileHasKey(auth, "opencode-go")
 }
+
+// OpenCodeStoreProbeHook counts entry probes that can open a credential store in tests.
+var OpenCodeStoreProbeHook func()
 
 // OpenCodeDBCopyHook, when set (tests only), runs after the database file is copied and before its sidecars are.
 var OpenCodeDBCopyHook func()

@@ -156,7 +156,13 @@ func plainOpenCodeKey(key string) string {
 
 // openCodeGoStorePresent: OpenCode's store has an opencode-go entry (existence only, as detection checks it).
 func openCodeGoStorePresent() bool {
-	return openCodeGoStoreEnv().OpenCodeGoStorePresent()
+	return Paths{}.openCodeGoStorePresent()
+}
+
+func (p Paths) openCodeGoStorePresent() bool {
+	env := openCodeGoStoreEnv()
+	env.OpenCodeStoreFilesOnly = p.diagnosticsOnly
+	return env.OpenCodeGoStorePresent()
 }
 
 // A hidden account keeps its cached route until it is shown. Even a presence probe
@@ -213,7 +219,10 @@ const (
 // Granting only the store scope never sends the entered key or the environment's key.
 func openCodeGoSource(p Paths, keyEnv string) string {
 	admission := admissionFor(p)
-	state, mode := admission.State(), admission.Mode()
+	state, mode := consent.Current()
+	if state.Fence() != admission.Fence() {
+		return ""
+	}
 	keyAllowed := openCodeGoKeyScopeAllowed(state, mode)
 	if e := hiddenOpenCodeGoProjection(p); e != nil {
 		if e.Admission != nil && e.Admission.Scope == consent.ScopeOpenCodeGoAccountUsageOpenCodeStore {
@@ -227,7 +236,8 @@ func openCodeGoSource(p Paths, keyEnv string) string {
 	}
 	// Route diagnostics also call this before consent. The refresh checks the
 	// actual file for errors and loads the key at the credential stage.
-	if ManualKeyPresent(p.Cache, "opencodego") {
+	saved := ManualKeyPresence(p.Cache, toolid.OpenCodeGo)
+	if openCodeGoManualPresence(p.Cache, admission, saved) != "" {
 		if keyAllowed {
 			return openCodeGoFromManual
 		}
@@ -345,10 +355,26 @@ func openCodeGoCacheMatches(p Paths, x Selection, e codexbarEntry, check *native
 	var key, basis string
 	switch openCodeGoSource(p, x.KeyEnv) {
 	case openCodeGoFromManual:
-		return pastedKeyReading(p.Cache, x.Provider, e)
+		if e.ManualKeyGeneration != 0 {
+			return pastedKeyReading(p.Cache, x.Provider, e)
+		}
+		// A key saved before generation counters has to match the actual
+		// request key. A later save or removal invalidates this reading.
+		if manualKeyGenerations(p.Cache)[x.Provider] != 0 {
+			return false
+		}
+		manual, ok, err := p.pastedKey(x.Provider)
+		if err != nil || !ok || manual.Keychain {
+			return false
+		}
+		key, basis = manual.Key, nativeIdentityBasis(x)
 	case openCodeGoFromEnv:
 		key, basis = nativeDetectedKey(p, x), nativeIdentityBasis(x)
 	case openCodeGoFromStore:
+		if p.diagnosticsOnly {
+			// Selection checked file presence and the join checked the capture stamp.
+			return x.KeySet
+		}
 		live := openCodeGoStoreLive(admissionFor(p).Fence())
 		if !live() {
 			return false
