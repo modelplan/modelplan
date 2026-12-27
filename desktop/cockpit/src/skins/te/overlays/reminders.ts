@@ -81,7 +81,10 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
     const unread = item.unreadID !== undefined;
     const forecast = item.quota?.runOutMinutes != null && item.quota.remaining > 0;
     let sentence = item.text[lang].replace(/。$/, '');
-    if (item.failure && unreadableCauseKey(item.failure.code, item.failure.tool)) {
+    const keychainBusy = item.failure?.code === 'keychain_temporarily_unavailable' ? item.failure : null;
+    if (keychainBusy) {
+      sentence = words.keychainBusy.replace('{name}', keychainBusy.name[lang]).replace('{cause}', teQuotaWords[locale].keychainBusy);
+    } else if (item.failure && unreadableCauseKey(item.failure.code, item.failure.tool)) {
       const { code, tool } = item.failure;
       // Only an expired login is called one: "not signed in" and the other causes keep their own words.
       const template = code === 'login_expired' || code === 'http_401' ? words.signedOut : words.unreadable;
@@ -140,9 +143,10 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
       if (item.peak.tentative) sentence += words.tentative;
     }
     const failure = item.readFailure;
-    const retry = failure?.cause === 'causeNetwork' || failure?.cause === 'causeSignIn';
-    const last = failure && Number.isFinite(failure.lastSuccessfulAt) ?
-      `<small>${html(teQuotaWords[locale].lastSuccessful + readAt(c, failure.lastSuccessfulAt, now))}</small>` : '';
+    const retry = keychainBusy || failure?.cause === 'causeNetwork' || failure?.cause === 'causeSignIn';
+    const lastSuccessfulAt = keychainBusy?.lastSuccessfulAt ?? failure?.lastSuccessfulAt;
+    const last = lastSuccessfulAt !== undefined && Number.isFinite(lastSuccessfulAt) ?
+      `<small>${html(teQuotaWords[locale].lastSuccessful + readAt(c, lastSuccessfulAt, now))}</small>` : '';
     // A quota row does not repeat the banked-reset count (item.detail): an expiring reserve has its own row.
     const followup = item.settings ? reminderAction(c, retry ? 'reminder-retry' : 'reminder-settings') : '';
     const tip = item.tip ? ` title="${html(c.local(item.tip))}"` : '';

@@ -129,7 +129,10 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
    const at=account.observedAt?Date.parse(account.observedAt):NaN,age=Number.isFinite(at)?span((now-at)/60000):null;
    // #2068: a real failure keeps the row listed, with or without a short cause. The row then reports that failed read, so it
    // takes the failure's time, and the last good reading is named apart.
-   const code=account.lastFailure?.code,real=code&&isUnreadable(code)?code:null,short=real&&unreadableCauseKey(real,row.id);
+   // The engine withholds a temporary Keychain failure while it is retrying.
+   const code=account.lastFailure?.code;
+   const real=code&&(isUnreadable(code)||code==='keychain_temporarily_unavailable')?code:null;
+   const short=real&&unreadableCauseKey(real,row.id);
    const failed=real?{at:Date.parse(account.lastFailure!.at),failure:{name:subscription(row),code:real,tool:row.id,lastSuccessfulAt:at},...(short?{readFailure:{cause:short,lastSuccessfulAt:at}}:{})}:{};
    grey.push({id:JSON.stringify(['stale',key]),stable:JSON.stringify(['stale',key]),level:'grey',topic:'read',kind:'stale',member:key,who:subscription(row),at,settings:true,detail:openSettingsAction(),text:age?both('host.alStaleAge',lang=>({s:nameOf(row,lang),age})):both('host.alStale',lang=>({s:nameOf(row,lang)})),...failed});
    continue;

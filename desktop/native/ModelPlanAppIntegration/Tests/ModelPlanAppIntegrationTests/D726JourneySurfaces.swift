@@ -117,6 +117,8 @@ struct JourneyFigures {
     private let web: WKWebView
     private let appearance = CockpitAppearance(theme: .night, locale: .en, profile: .full, reduceMotion: true, skin: .teBlack)
     private var scope = "all"
+    // The bridge accepts only the latest display's rendered receipt and installs its member keys then.
+    private var rendered = false
     private var opened = false
     private var outbox: [Message] = []
     private var sending = false
@@ -148,7 +150,9 @@ struct JourneyFigures {
         struct Reply: Decodable { let figures: [JourneyDrawing.Figure]; let lost: Int }
         guard !ended, bridge.ready, !bridge.blocked else { return nil }
         let script = try String(contentsOf: Self.repository.appendingPathComponent("desktop/tests/shared/deck-quota-figures.js"), encoding: .utf8)
-        guard let raw = try await web.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page) as? String else { return nil }
+        let ready = rendered && !sending && outbox.isEmpty
+        guard let raw = try await web.callAsyncJavaScript(script, arguments: ["rendered": ready], in: nil, contentWorld: .page) as? String,
+              rendered, !sending, outbox.isEmpty else { return nil }
         let reply = try JSONDecoder().decode(Reply.self, from: Data(raw.utf8))
         return JourneyDrawing(figures: reply.figures, spoken: nil, lost: reply.lost)
     }
@@ -159,11 +163,16 @@ struct JourneyFigures {
         web.load(URLRequest(url: URL(string: "modelplan-cockpit://bundle/index.html?pageId=\(bridge.pageID.uuidString)&skin=te&form=deck")!))
     }
 
-    func display(_ data: WireCockpitData, ticket: CockpitQueryTicket) { send(try? bridge.display(data, ticket: ticket)) }
+    func display(_ data: WireCockpitData, ticket: CockpitQueryTicket) {
+        guard let raw = try? bridge.display(data, ticket: ticket) else { return }
+        rendered = false
+        send(raw)
+    }
 
     func updateScope(_ key: String) {
         scope = key
-        guard bridge.ready, !bridge.blocked else { return }
+        // The coordinator already knows the new keys. Hold its choice until the bridge can send it.
+        guard rendered, bridge.ready, !bridge.blocked else { return }
         send(try? bridge.setShell(shell))
     }
 
@@ -171,6 +180,7 @@ struct JourneyFigures {
         guard !ended else { return }
         // A page that has not loaded yet holds nothing; the journey opens the next one.
         guard bridge.ready, let raw = try? bridge.clear(adopting: context) else { discard(); return }
+        rendered = false
         await withCheckedContinuation { continuation in
             clearWaiters.append(continuation)
             send(raw, call: "clear")
@@ -237,6 +247,9 @@ struct JourneyFigures {
               let receipt = try? bridge.accept(raw, source: .init(mainFrame: true, origin: "modelplan-cockpit://bundle")) else { return }
         switch receipt {
         case .ready: present()
+        case .rendered:
+            rendered = true
+            updateScope(scope)
         case .cleared:
             let waiters = clearWaiters
             clearWaiters.removeAll()

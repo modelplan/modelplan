@@ -417,11 +417,28 @@ struct StatusNoticePresentation {
         if usesTEMenuBar { renderMenu() }
     }
 
+    private func recordRefresh(_ result: SettingsText) {
+        guard !terminating else { return }
+        var context = settings.editor.context
+        // The page formats the time and result in its current language.
+        let attempt = SettingsRefreshAttempt(at: composition.currentDate(), result: result)
+        context.refreshHistory = Array(((context.refreshHistory ?? []) + [attempt]).suffix(20))
+        settings.update(context: context)
+    }
+
+    private static func startedRefreshes(_ count: Int) -> SettingsText {
+        .init("Refresh started: \(count)", "开始刷新 \(count) 项")
+    }
+
     static func refreshResult(_ scheduled: [WireRefreshScheduled]) -> SettingsText {
         guard !scheduled.isEmpty else { return .init("Nothing to refresh", "没有可刷新的项目") }
         var english: [String] = [], chinese: [String] = []
         let started = scheduled.filter { $0.disabledReason == nil }.count
-        if started > 0 { english.append("Refresh started: \(started)"); chinese.append("开始刷新 \(started) 项") }
+        if started > 0 {
+            let result = startedRefreshes(started)
+            english.append(result.english)
+            chinese.append(result.chinese)
+        }
         let skipped = Dictionary(grouping: scheduled.compactMap(\.disabledReason), by: \.rawValue)
         for key in skipped.keys.sorted() {
             guard let reasons = skipped[key], let reason = reasons.first else { continue }
@@ -483,12 +500,7 @@ struct StatusNoticePresentation {
             self.renderMenu()
         }
         _ = composition.store.observeRefreshReplies { [weak self] _, scheduled in
-            guard let self, !self.terminating else { return }
-            var context = self.settings.editor.context
-            // The time and both wordings are stored, so the page formats them in its current language.
-            let attempt = SettingsRefreshAttempt(at: deadlineNow(), result: Self.refreshResult(scheduled))
-            context.refreshHistory = Array(((context.refreshHistory ?? []) + [attempt]).suffix(20))
-            self.settings.update(context: context)
+            self?.recordRefresh(Self.refreshResult(scheduled))
         }
         CommunityPlacementBinding.install(on: composition.dock, application: settings)
         // MENU-52: a range chosen anywhere (menu, title bar, big-screen key, T) shows in the next menu. An open menu is
@@ -587,6 +599,7 @@ struct StatusNoticePresentation {
             guard !self.terminating, self.composition.client.isCurrent(delivery), self.memberRefreshAdapter == nil else { return }
             guard supported else { return }
             let adapter = AppServerMemberRefreshAdapter(client: self.composition.client, store: self.composition.store)
+            adapter.onStarted = { [weak self] in self?.recordRefresh(Self.startedRefreshes(1)) }
             adapter.isHidden = { [weak self] id in self?.composition.isHidden(id) ?? true }
             self.memberRefreshAdapter = adapter
         }
@@ -689,11 +702,19 @@ struct StatusNoticePresentation {
         settings.update(context: context)
         composition.traceProjectionInstalled(.settings)
     }
+    /// One Deck press owns its count, even if a second press overlaps it.
+    private final class MemberRefreshBatch {
+        var pending = 0
+        var started = 0
+    }
     /// Owner D277 (CKP-ENG-27): the cockpit's Refresh is the widget ring's per-member re-read; `all` asks for every
     /// stable member. Unknown keys and unstable members change nothing (activateMember guards both).
     func refreshFromCockpit(_ key: String) {
-        let ids = key == "all" ? composition.accountMembers.members.filter(\.isStable).map(\.id) : [key]
-        for id in ids { activateMember(id) }
+        guard key == "all" else { activateMember(key); return }
+        let batch = MemberRefreshBatch()
+        for member in composition.accountMembers.members where member.isStable {
+            activateMember(member.id, batch: batch)
+        }
     }
     private func isVisibleForRefresh(_ id: String) -> Bool {
         // The admitted engine snapshot retains hidden members. Visibility belongs to Settings.
@@ -703,7 +724,7 @@ struct StatusNoticePresentation {
             .presentedSubscriptionIDs(snapshot.inputs.map(\.id))
         return visible?.contains(id) == true
     }
-    private func activateMember(_ id: String) {
+    private func activateMember(_ id: String, batch: MemberRefreshBatch? = nil) {
         guard !terminating, !lifecyclePaused,
               isVisibleForRefresh(id) else { return }
         guard !memberRefreshInFlight.contains(id) else { return }
@@ -723,6 +744,7 @@ struct StatusNoticePresentation {
         memberRefreshInFlight.insert(id)
         currentCockpitPage?()?.updateMemberRefreshInFlight(true)
         handedOff = true
+        batch?.pending += 1
         Task { @MainActor [weak self, weak adapter] in
             guard let self else { return }
             var landed = true
@@ -730,6 +752,13 @@ struct StatusNoticePresentation {
                 self.memberRefreshInFlight.remove(id)
                 self.currentCockpitPage?()?.updateMemberRefreshInFlight(!self.memberRefreshInFlight.isEmpty)
                 if !landed { self.composition.dock.resolveRefreshReadout(id) }
+                if let batch {
+                    batch.pending -= 1
+                    if batch.pending == 0, batch.started > 0, self.composition.store.snapshot.delivery == delivery,
+                       self.composition.client.isCurrent(delivery) {
+                        self.recordRefresh(Self.startedRefreshes(batch.started))
+                    }
+                }
             }
             guard let adapter, !self.terminating, !self.lifecyclePaused,
                   self.composition.client.isCurrent(delivery),
@@ -739,7 +768,13 @@ struct StatusNoticePresentation {
                       $0.account.subscriptionRef == member.account.subscriptionRef && $0.account.accountLocator == member.account.accountLocator
                   }),
                   adapter.admission(for: member, delivery: delivery, now: Date()) == .ready else { landed = false; return }
-            do { try await adapter.request(member: member, delivery: delivery) }
+            do {
+                if let batch, let adapter = adapter as? AppServerMemberRefreshAdapter {
+                    try await adapter.request(member: member, delivery: delivery) { batch.started += 1 }
+                } else {
+                    try await adapter.request(member: member, delivery: delivery)
+                }
+            }
             catch {
                 landed = false
                 guard !self.terminating, self.composition.client.isCurrent(delivery),
