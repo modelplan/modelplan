@@ -549,10 +549,11 @@ func parseKiro(raw json.RawMessage, now time.Time) codexbarEntry {
 			continue
 		}
 		// A pool's usage counts overage too; the plan window shows the plan alone, the overage its own window.
-		var overage float64
-		if o := b.CurrentOverages.v; o != nil && finiteF(*o) && *o > 0 && *o <= used {
-			overage = *o
-			used -= overage
+		overage := b.CurrentOverages.v
+		if overage != nil && finiteF(*overage) && *overage >= 0 && *overage <= used {
+			used -= *overage
+		} else {
+			overage = nil
 		}
 		appendWindow := func(w Window) {
 			seen[w.Limit]++
@@ -566,8 +567,8 @@ func parseKiro(raw json.RawMessage, now time.Time) codexbarEntry {
 			appendWindow(Window{Kind: "monthly", Limit: name, UsedPercent: &pct, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()})
 		}
 		add(kiroPoolName(b), used, limit, poolReset(b))
-		if c := b.OverageCap.v; c != nil && finiteF(*c) && *c > 0 && !kiroOverageOff(payload) {
-			add("Overage", overage, *c, poolReset(b))
+		if c := b.OverageCap.v; overage != nil && c != nil && finiteF(*c) && *c > 0 && !kiroOverageOff(payload) {
+			add("Overage", *overage, *c, poolReset(b))
 		}
 		for _, g := range b.Bonuses {
 			if w, ok := g.window(now); ok {
