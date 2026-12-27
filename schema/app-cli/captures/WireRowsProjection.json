@@ -274,6 +274,20 @@
                   "en": "! Opus out ~2 h early",
                   "zh": "! Opus预计早用完约 2 小时"
                 }
+              },
+              "balance": {
+                "label": {
+                  "en": "Wallet balance",
+                  "zh": "钱包余额"
+                },
+                "amount": {
+                  "en": "¥12.50",
+                  "zh": "¥12.50"
+                },
+                "read": {
+                  "en": "last read 12:00",
+                  "zh": "上次成功 12:00"
+                }
               }
             }
           ],
@@ -344,6 +358,20 @@
             "text": {
               "en": "! Opus out ~2 h early",
               "zh": "! Opus预计早用完约 2 小时"
+            }
+          },
+          "balance": {
+            "label": {
+              "en": "Wallet balance",
+              "zh": "钱包余额"
+            },
+            "amount": {
+              "en": "¥12.50",
+              "zh": "¥12.50"
+            },
+            "read": {
+              "en": "last read 12:00",
+              "zh": "上次成功 12:00"
             }
           }
         }

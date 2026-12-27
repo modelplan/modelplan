@@ -285,6 +285,53 @@ func TestInFlightRuntimeDenyKeepsPendingCleanup(t *testing.T) {
 	}
 }
 
+func TestStopHistoryRetriesQuotaCleanupBeforeRegrant(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "consent.json")
+	state, err := EnsureStore(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	history := ScopeClaudeLocalHistory
+	stop := Grant{RequestID: "remove", ExpectStoreEpoch: state.StoreEpoch, StopHistory: []string{history}}
+	receipt, err := ApplyGrant(file, stop, GrantHooks{})
+	if err != nil || !slices.Equal(receipt.CleanupPending, []string{history}) {
+		t.Fatal(receipt, err)
+	}
+	scopes := []string{history, ScopeClaudeAccountUsageSavedLogin}
+	allow := Grant{RequestID: "reconnect", ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: 1,
+		ConsentTextVersion: TextVersion, Allow: scopes}
+	hooks := GrantHooks{Admit: func(ScopeDefinition) (Record, error) { return Record{}, nil }}
+	if _, err := ApplyGrant(file, allow, hooks); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want bool) {
+		t.Helper()
+		current, err := Load(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		admission := NewAdmission(current, Automatic)
+		for _, id := range scopes {
+			if current.AllowsScope(id, Automatic) != want || admission.State().AllowsScope(id, Automatic) != want {
+				t.Fatalf("%s: expected admission %v", id, want)
+			}
+		}
+		if current.Revoked[history] != 0 {
+			t.Fatal("quota cleanup invalidated usage")
+		}
+	}
+	check(false)
+	if err := RetryCleanup(file, func(scope string, forget bool, guard EraseGuard) error {
+		if scope != history+QuotaOnlySuffix || forget {
+			t.Fatalf("unexpected cleanup: %s, forget=%v", scope, forget)
+		}
+		return guard.Check()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+}
+
 func TestCleanupRetryPreservesGenerationAndOriginalReceipt(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "consent.json")
 	s, err := EnsureStore(file)

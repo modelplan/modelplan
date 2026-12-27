@@ -273,10 +273,17 @@ func managedDue(p Paths, provider string, now time.Time) bool {
 	}
 	g, _ := readerAllowed(p, provider)
 	early := s.retryEarly(p, provider, g, now)
-	if !early && firstReadPaused(p.Cache, provider) && !s.signedInSince(p, provider, g) {
+	if firstReadPaused(p.Cache, provider) && !s.pauseEnded(p, provider, g) {
 		return false
 	}
 	return (early || !now.Before(s.deadline(p, now)) && readerAttemptDue(p.Cache, provider, now)) && nativeReaders[provider].budgetDue(p.Cache, now) && xSubscriptionDue(p.Cache, provider, now)
+}
+
+// An answer from another request ends a back-off (#3584) but cannot lift the pause (#3669).
+func (s *readerState) pauseEnded(p Paths, provider string, g ReaderGrant) bool {
+	p.NetworkAnsweredAt = time.Time{}
+	_, early := s.earlyAt(p, provider, g)
+	return early || s.signedInSince(p, provider, g)
 }
 
 // retryEarly (G3-103): after failed reads the back-off grows to an hour, and a user who signs in
@@ -573,9 +580,9 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	origState := cloneReaderState(s)
 	due := !now.Before(s.deadline(p, now)) && readerAttemptDue(p.Cache, provider, now)
 	early := !due && !localBackoffSpent && s.retryEarly(p, provider, g, now)
-	// #3001: paused automatic reading still runs for the user and for a new sign-in or grant.
+	// #3001: the user can still request a read while automatic reading is paused.
 	keepPastReading(p.Cache, provider)
-	if !askedByUser(ctx) && !localBackoffSpent && firstReadPaused(p.Cache, provider) && !s.retryEarly(p, provider, g, now) && !s.signedInSince(p, provider, g) {
+	if !askedByUser(ctx) && !localBackoffSpent && firstReadPaused(p.Cache, provider) && !s.pauseEnded(p, provider, g) {
 		due, early = false, false
 	}
 	if s.unlockedSince(p) {
