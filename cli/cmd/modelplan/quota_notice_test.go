@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/advise"
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/render"
@@ -561,6 +562,60 @@ func TestHookAgentSurplusBeforeWeeklyReset(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestCodexHookSkipsOldAndRetainedSurplus(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		age    time.Duration
+		failed bool
+	}{
+		{"old", 90 * time.Minute, false},
+		{"old after failure", 90 * time.Minute, true},
+		{"recent after failure", time.Minute, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newQuotaHookTest(t, "codex", "en")
+			t.Setenv("MODELPLAN_CODEX_ACCOUNT", "")
+			t.Setenv("MODELPLAN_READERS", "")
+			grantHistoryScopes(t, h.st.Dir, []string{consent.ScopeCodexRuntimeUsage}, nil)
+			stamp := consent.Capture().State().CaptureStamp(consent.ScopeCodexRuntimeUsage)
+			now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+			observed := now.Add(-tc.age)
+			w := hookWindow("five_hour", 80, now.Add(time.Hour))
+			w.WindowMinutes, w.ObservedAt = 300, observed
+			snap := map[string]any{"schemaVersion": 1, "status": "ok", "observedAt": observed,
+				"admission": stamp, "subscriptionRef": "account-a", "windows": []quota.Window{w}}
+			if tc.failed {
+				snap = map[string]any{"schemaVersion": 1, "status": "error", "observedAt": now, "admission": stamp, "good": snap}
+			}
+			p := filepath.Join(h.st.Dir, "observed", "codex-account.json")
+			if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, publicationJSON(t, snap), 0600); err != nil {
+				t.Fatal(err)
+			}
+			report := quota.ReadPermitted(quota.ProductionPaths(h.st.Dir, version), now)
+			if len(report.Accounts) != 1 || !report.Accounts[0].Stale || !report.Accounts[0].ObservedAt.Equal(observed) {
+				t.Fatalf("expected dated stale reading: %+v", report.Accounts)
+			}
+			var out bytes.Buffer
+			if code := adviseHookAt(strings.NewReader(`{"session_id":"thread"}`), &out, h.style, h.st, nil, common{offline: true}, "codex", "user-only", "", now); code != 0 {
+				t.Fatalf("hook exit %d", code)
+			}
+			var result struct {
+				System string `json:"systemMessage"`
+			}
+			if err := json.Unmarshal(out.Bytes(), &result); err != nil || result.System != "user-only" {
+				t.Fatalf("hook output: %s", out.String())
+			}
+			s := advise.Load(h.st.Dir)
+			if len(s.Armed) != 0 || len(s.Seen) != 0 || len(s.Quotas["thread"].Surpluses) != 0 {
+				t.Fatalf("remembered surplus: %+v", s)
+			}
+		})
 	}
 }
 

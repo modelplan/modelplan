@@ -206,6 +206,8 @@ type scene struct {
 	// Hidden and ResetEvents are what else the scene was asked with.
 	Hidden      []string          `json:"hidden,omitempty"`
 	ResetEvents []rows.ResetEvent `json:"resetEvents,omitempty"`
+	// The native card reads its forecast from the snapshot alongside the projection.
+	Forecasts []wire.CockpitForecast `json:"forecasts,omitempty"`
 	// Aliases are the user's own names the scene was asked with.
 	Aliases    []wire.SurfaceAlias `json:"aliases,omitempty"`
 	Surfaces   wire.Surfaces       `json:"surfaces"`

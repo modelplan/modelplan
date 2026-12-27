@@ -34,6 +34,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
         let id: String
         let tool: String
         let scope: String
+        var usesOpenCodeStore: Bool { scope == "opencodego.account_usage.opencode_store" }
         let quota: Quota
         let steps: [Step]
         /// #3099: the reading comes from what is already on the computer, so a step sends no request.
@@ -175,6 +176,10 @@ private actor JourneyCredentialAgent: CredentialAgent {
 
         let routes = fixtureRoutes(in: registry)
         XCTAssertEqual(Set(routes.map(\.id)).count, routes.count, "Fixture names must be unique")
+        for id in ["kimi-saved-login", "kimi-api-key"] {
+            let route = try XCTUnwrap(routes.first { $0.id == id })
+            XCTAssertTrue(route.steps.contains { $0.withheldOnStart == true }, id + " must exercise an automatic read")
+        }
         for route in routes {
             XCTAssertTrue(route.scope.hasPrefix(route.tool + "."), route.id)
             XCTAssertTrue(route.quota.isValid, route.id)
@@ -253,10 +258,11 @@ private actor JourneyCredentialAgent: CredentialAgent {
         let credentialRequestsBefore: Int?
         do {
             var controller = application.scopeConsentEntry.controller
-            // ZCode's sign-in is a choice of its own beside the tool's row, not one of the row's scopes.
+            // OpenCode's stored key has its own Settings confirmation. First run can offer ZCode's sign-in.
             let separateChoice = ScopeConsentController.separateOptInScopes.contains(route.scope)
             try await wait(route, "consent controls", in: application) {
-                controller.canMutate && controller.firstRunTools.contains {
+                if route.usesOpenCodeStore { return controller.openCodeStoredKeyOffer(forTool: route.tool)?.scope == route.scope }
+                return controller.canMutate && controller.firstRunTools.contains {
                     $0.tool == route.tool && (separateChoice
                         ? $0.canRead && controller.quotaConsentScope(forTool: route.tool)?.scope == route.scope
                         : $0.scopes.contains(route.scope))
@@ -267,6 +273,11 @@ private actor JourneyCredentialAgent: CredentialAgent {
             }
             if route.id == "claude-keychain" {
                 await controller.allowKeychain(tool: route.tool)
+            } else if route.usesOpenCodeStore {
+                let choice = try XCTUnwrap(controller.requestOpenCodeStoredKey(forTool: route.tool, allow: true))
+                XCTAssertEqual(choice.intent.allowIDs, [route.scope])
+                let sent = await controller.confirm(choice.id)
+                XCTAssertEqual(sent, .sent, route.id + " stored key confirmed")
             } else if separateChoice {
                 let sent = await controller.allowQuota(forTool: route.tool)
                 XCTAssertEqual(sent, .sent, route.id + " allow on the first-run page")
@@ -494,7 +505,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
             // OpenCode's stored-key permission sits beside the tool's key permission, and the engine files its own
             // next read under the key one. A request that names only the stored-key permission is refused while that
             // read waits; the app's Refresh names none.
-            let scopes: [String]? = route.scope == "opencodego.account_usage.opencode_store" ? nil : [route.scope]
+            let scopes: [String]? = route.usesOpenCodeStore ? nil : [route.scope]
             _ = try await application.composition.client.refresh(.init(scopes: scopes), timeout: nil)
         }
         if step.showsNoNumber {

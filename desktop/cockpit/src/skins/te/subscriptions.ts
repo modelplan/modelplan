@@ -11,7 +11,7 @@ const confirmations = { history: 'confirmHistory', revoke: 'confirmRevoke',
   'key-consent': 'confirmKeyConsent', 'store-consent': 'confirmStoreConsent', 'store-decline': 'confirmStoreDecline' } as const;
 const confirmAction = (action: keyof typeof confirmations) => action === 'revoke' ? 'confirm' : 'confirm-' + action;
 const actions = ['allow', 'key', 'retry', 'permissions', 'update', 'history', 'revoke', 'remove', 'paths', 'dismiss', 'restore', 'key-consent', 'store-consent', 'store-decline', 'move', 'alias'] as const;
-const states = ['reading', 'waiting', 'failed', 'signed-out', 'not-found', 'not-open'] as const;
+const states = ['reading', 'stopped', 'waiting', 'failed', 'signed-out', 'not-found', 'not-open'] as const;
 /** #2976, first-run page only: what the tool's own quota consent stands at. `default`: read without a decision; `unsure`: maybe; `none`: no path. */
 const quotaConsents = ['ask', 'allowed', 'default', 'unsure', 'none'] as const;
 const firstRunEngines = ['ready', 'looking', 'failed', 'stopped'] as const;
@@ -25,6 +25,7 @@ type Tool = {
   tool?: string; dismissed?: boolean; keyRefused?: boolean; detected?: boolean;
   /** #2976, first-run page only: the last press on "Allow reading" for this tool was not saved. */
   notSaved?: boolean;
+  permissionNotice?: boolean;
   /** False on a dismissed row whose reading is not paused. */
   hidden?: boolean;
 };
@@ -85,6 +86,7 @@ export function validSubscriptions(value: Record<string, unknown>, open = false)
       (tool.quotaConsent === undefined || oneOf(tool.quotaConsent, quotaConsents)) &&
       (tool.reason === undefined || bounded(tool.reason, 64)) && (tool.reasonLabel === undefined || bounded(tool.reasonLabel, 180)) &&
       (tool.notice === undefined || bounded(tool.notice, 180)) &&
+      (tool.permissionNotice === undefined || typeof tool.permissionNotice === 'boolean') &&
       (tool.age === undefined || bounded(tool.age, 64)) && (tool.metered === undefined || typeof tool.metered === 'boolean') &&
       Array.isArray(tool.routes) && tool.routes.length <= routes.length && tool.routes.every((route: unknown) => oneOf(route, routes)) &&
       Array.isArray(tool.actions) && tool.actions.length <= actions.length && tool.actions.every((action: unknown) => oneOf(action, actions) ||
@@ -124,7 +126,7 @@ export function subscriptionPanel(post: (message: string) => void) {
     // below; the hidden ones of those move to their own closed list.
     const attached = tools.filter(entry => entry.attached);
     const detected = tools.filter(entry => !entry.attached && !entry.dismissed &&
-      (entry.actions.includes('allow') || entry.detected && entry.actions.includes('key')));
+      (entry.permissionNotice || entry.actions.includes('allow') || entry.detected && entry.actions.includes('key')));
     const dismissed = tools.filter(entry => !entry.attached && entry.dismissed);
     const available = tools.filter(entry => !entry.dismissed && !isDeclared(entry));
     const routeName = (route: Route) => route === 'key' ? words.keyName : words.localName;
@@ -147,6 +149,8 @@ export function subscriptionPanel(post: (message: string) => void) {
       return tool.actions.find(action => action === 'allow' || action === 'key');
     };
     const stateWord = (tool: Tool) => tool.status === 'signed-out' && tool.reason === 'not_signed_in' ? words.signedOut : words[tool.status];
+    const permission = (tool: Tool) => tool.permissionNotice && tool.notice
+      ? `<small role="status">${html(tool.notice)}</small>` : '';
     const empty = (message: string, tip = '') => `<div class="te-sub-empty"><b>${message}</b><small>${tip}</small></div>`;
     const choice = tool && adding ? heading(words.connect.replace('{name}', () => tool.name), words.chooseRoute) + `
       <div class="te-sub-route">${tool.routes.map(mode => `<button type="button" class="${mode === route ? 'te-sub-primary' : 'te-sub-outline'}"
@@ -196,7 +200,10 @@ export function subscriptionPanel(post: (message: string) => void) {
           tool.status === 'failed' ? failure(tool) : tool.status === 'not-open' ? tool.reasonLabel || words['not-open'] :
             tool.status !== 'reading' ? stateWord(tool) :
             [words.reading, tool.metered ? words.metered : tool.age].filter(Boolean).join(' · ');
-        const plate = hidden || tool.status === 'reading' ? '' : `<i aria-hidden="true">${tool.status === 'waiting' || tool.status === 'not-open' || nothingToDo(tool) ? '·' : '?'}</i>`;
+        const plate = hidden || tool.status === 'reading' || tool.status === 'stopped' ? '' : `<i aria-hidden="true">${tool.status === 'waiting' || tool.status === 'not-open' || nothingToDo(tool) ? '·' : '?'}</i>`;
+        // A Retry answer shares the state column with the old reading. Keep its time visible.
+        const lastRead = !hidden && tool.notice && !tool.permissionNotice && tool.last && tool.status === 'failed'
+          ? `<small>${html(words.last)} ${html(tool.last)}</small>` : '';
         const currentRoute = tool.activeRoute ?? tool.routes[0];
         const routeLabel = declared ? tool.location : currentRoute ? routeName(currentRoute) : words.noRoute;
         // Prototype row: grip, display checkbox, brand mark and name on one line.
@@ -213,10 +220,10 @@ export function subscriptionPanel(post: (message: string) => void) {
         return `<div class="te-sub-manage-row" data-expanded="${selected}" data-hidden="${hidden}" data-sub-row="${html(tool.id)}">
           ${handle}${visible}${summary}
           <span class="te-sub-status" data-state="${tool.status}">${plate}<span>${html(status)}
-            ${signIn ? `<small>${words.relogin}</small>` : ''}${tool.notice && !hidden ? `<small role="status">${html(tool.notice)}</small>` : ''}</span></span>
+            ${signIn ? `<small>${words.relogin}</small>` : ''}${lastRead}${tool.notice && !hidden && !tool.permissionNotice ? `<small role="status">${html(tool.notice)}</small>` : ''}</span></span>
           <div class="te-sub-row-action">${hidden ? button(words.show, 'restore', tool.id, 'te-sub-outline', words.showRow.replace('{name}', () => tool.name)) : primary ? button(signIn ? words.retryLogin : primary === 'key' && replaces ? words.replaceKey : shortActions[primary],
             primary === 'allow' || primary === 'key' && !replaces ? 'pick' : primary, tool.id, 'te-sub-primary',
-            signIn ? words.retryLogin : primary === 'key' && replaces ? words.replaceKey : words[primary]) : ''}</div></div>${selected ? opened(tool, currentRoute, primary) : ''}`;
+            signIn ? words.retryLogin : primary === 'key' && replaces ? words.replaceKey : words[primary]) : ''}</div>${permission(tool)}</div>${selected ? opened(tool, currentRoute, primary) : ''}`;
       }).join('') : detected.length ? '' : empty(words.empty, words.emptyHint)) +
       (detected.length ? heading(words.detected, '') + detected.map(tool => {
         const selected = expanded === tool.id || pending?.id === tool.id;
@@ -224,7 +231,7 @@ export function subscriptionPanel(post: (message: string) => void) {
           <button type="button" class="te-sub-summary" data-sub-action="expand" data-sub-id="${html(tool.id)}"
             aria-expanded="${selected}"${selected ? ` aria-controls="te-sub-${html(tool.id)}"` : ''}>${foundName(tool)}</button>
           <span class="te-sub-status" data-state="${tool.status}">${html(stateWord(tool))}</span>
-          <div class="te-sub-row-action">${button(words.add, 'pick', tool.id, 'te-sub-outline', words.connect.replace('{name}', () => tool.name))}</div></div>${
+          <div class="te-sub-row-action">${actionFor(tool) ? button(words.add, 'pick', tool.id, 'te-sub-outline', words.connect.replace('{name}', () => tool.name)) : ''}</div>${permission(tool)}</div>${
           selected ? opened(tool, tool.routes[0], actionFor(tool)) : ''}`;
       }).join('') : '') +
       (dismissed.length ? `<details class="te-sub-disclosure"><summary>${words.dismissed}</summary>

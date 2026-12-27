@@ -343,6 +343,41 @@ import ModelPlanEngineStore
         XCTAssertEqual(seen, [first + "|Codex limit reset confirmed"])
     }
 
+    func testArrivalDuringDeliveryIsRecheckedWithoutAnotherSnapshot() async throws {
+        let app = try await launch(rows([]))
+        let members = app.composition.accountMembers.members
+        let nameA = try XCTUnwrap(members.first { $0.subscriptionRef == a }).name(english: true)
+        let nameB = try XCTUnwrap(members.first { $0.subscriptionRef == b }).name(english: true)
+        var bodies: [String] = []
+        app.composition.resetNotifier?.bodyObserver = { bodies.append($0) }
+        var held: CheckedContinuation<Void, Never>?
+        app.composition.setResetNotificationDelivery { [weak self] episode, title in
+            guard let self else { return }
+            self.sent.append(episode + "|" + title)
+            if self.sent.count == 1 {
+                await withCheckedContinuation { held = $0 }
+            }
+        }
+        let onlyB = event(first, "announced", published: -3_600, through: 3_600,
+                          arrivals: [answer(a, "not_arrived"), arrived(b, at: -600)])
+        let both = event(first, "announced", published: -3_600, through: 3_600,
+                         arrivals: [arrived(a, at: -120), arrived(b, at: -600)])
+        try await read(app, rows([onlyB]))
+        for _ in 0..<200 where held == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let release = try XCTUnwrap(held)
+        defer { held?.resume() }
+        try await read(app, rows([both]))
+        XCTAssertEqual(sent, [first + "|Quota reset"])
+        release.resume()
+        held = nil
+
+        let seen = try await notifications(2)
+        XCTAssertEqual(seen, [first + "|Quota reset", first + "|Quota reset"])
+        XCTAssertEqual(bodies.count, 2)
+        XCTAssertTrue(bodies.first?.hasPrefix(nameB + ": ") == true)
+        XCTAssertTrue(bodies.last?.hasPrefix(nameA + ": ") == true)
+    }
+
     /// Two accounts have arrived and the first delivery is awaited. What is withdrawn in the meantime holds for the second.
     func testEachSendAfterAnAwaitedOneChecksTheAccountAgain() async throws {
         let waiting = event(first, "announced", published: -3_600, through: 3_600,

@@ -15,6 +15,22 @@ import (
 	"time"
 )
 
+func TestAmpBinOutsidePath(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("MODELPLAN_AMP", "")
+	t.Setenv("PATH", "")
+	bin := filepath.Join(os.Getenv("HOME"), ".amp", "bin", "amp")
+	if err := os.MkdirAll(filepath.Dir(bin), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got := ampBin(); got != bin {
+		t.Fatalf("ampBin() = %q, want %q", got, bin)
+	}
+}
+
 func TestAmpMoneyPools(t *testing.T) {
 	isolateHome(t)
 	raw := []byte("signed in: private-email-canary\n\x1b[32mAmp Free: **$17.59/$20.00** remaining (+$0.83/hour)\x1b[0m\nIndividual: $10.01 remaining\n")
