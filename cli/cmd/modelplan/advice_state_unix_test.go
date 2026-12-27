@@ -37,6 +37,43 @@ func holdAdviceLock(t *testing.T, cache string) *os.File {
 	return f
 }
 
+func TestJSONAdviceSaveWithConsentLockHeld(t *testing.T) {
+	isolateHome(t)
+	cache := t.TempDir()
+	store, err := consent.EnsureStore(consent.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := os.OpenFile(consent.Path()+".lock", os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+
+	state := advise.Load(cache)
+	record := filepath.Join(cache, "observed", "advice-save-error.json")
+	start := time.Now()
+	saveJSONAdviceState(state, cache, start, store.Fence())
+	if elapsed := time.Since(start); elapsed >= time.Second {
+		t.Errorf("unchanged state waited for consent: %s", elapsed)
+	}
+	if _, err := os.Stat(record); !os.IsNotExist(err) {
+		t.Errorf("unchanged state recorded a save failure: %v", err)
+	}
+
+	state.Once("synthetic", start)
+	saveJSONAdviceState(state, cache, start, store.Fence())
+	if data, err := os.ReadFile(record); err != nil || string(data) != "{\"code\":\""+adviceStateSaveFailed+"\"}\n" {
+		t.Errorf("changed state did not report the busy consent lock: %s %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(cache, "observed", "advice.json")); !os.IsNotExist(err) {
+		t.Errorf("changed state saved under a held consent lock: %v", err)
+	}
+}
+
 func TestHookAdviceSaveRetriesBusyLock(t *testing.T) {
 	h := newQuotaHookTest(t, "claude-code", "en")
 	now := time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)

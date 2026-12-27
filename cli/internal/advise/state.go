@@ -92,6 +92,11 @@ const stateLockWait = time.Second
 // ErrStateBusy means another process held the advice-state lock for the full wait.
 var ErrStateBusy = errors.New("advice state busy")
 
+// NeedsSave reports whether this state has changes to persist.
+func (s *State) NeedsSave() bool {
+	return s.changed
+}
+
 // Save writes only when something changed, merging with what another process (the status
 // line and the hook run side by side) wrote in the meantime. The read, merge and rename hold
 // the state lock, so two writers keep each other's marks.
@@ -123,7 +128,7 @@ func (s *State) WaitForSave(cache string) error {
 
 // A nil unlock and nil error mean there is nothing to save.
 func (s *State) lockForSave(cache string, wait time.Duration) (func(), error) {
-	if !s.changed {
+	if !s.NeedsSave() {
 		return nil, nil
 	}
 	if wait < 0 {
