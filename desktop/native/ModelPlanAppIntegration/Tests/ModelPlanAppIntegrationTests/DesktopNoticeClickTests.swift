@@ -17,9 +17,12 @@ private actor NoticeClickEngine: EngineClient {
     func start() async throws -> EngineDeliveryContext {
         await store.consume(.connection(.ready(context))); await store.consume(.context(context))
         try await publishLifecycleConsent(store, for: context)
+        try await replaceRows(rows)
+        return context
+    }
+    func replaceRows(_ rows: WireRowsSnapshot) async throws {
         await store.consume(.rowsChanged(.init(envelope: try .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,
             consentGeneration: 1, data: rows), delivery: context), invalidRowCount: 0))
-        return context
     }
     func stop() async {}
     func retry() async throws -> EngineDeliveryContext { try await start() }
@@ -101,7 +104,7 @@ private let shownSubscription = "aaaaaaaaaaaaaaaa"
     private func makeNotifier(_ opened: @escaping @MainActor (WireDesktopNoticeForm, String) -> Void) throws -> EngineDesktopNotifier {
         let store = EngineStore()
         return EngineDesktopNotifier(client: NoticeClickEngine(store: store, rows: try HostPairedProjectionTests.rows(weekly: 75)),
-                                     live: false, now: { Date() }, open: opened)
+                                     live: false, now: { Date() }, open: { form, ref, _ in opened(form, ref) })
     }
 
     func testADefaultClickRoutesEachDeliveredFormWithItsSubscription() async throws {
@@ -137,11 +140,17 @@ private let shownSubscription = "aaaaaaaaaaaaaaaa"
     }
 
     /// The official edition with its TE surfaces: the one that has a Glance.
-    private func startedApp() async throws -> Running {
+    private func startedApp(rows initial: WireRowsSnapshot? = nil) async throws -> Running {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("notice-click-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let store = try await completedOnboarding(expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"]))
-        let rows = try HostPairedProjectionTests.rows(weekly: 75)
+        let rows = try initial ?? HostPairedProjectionTests.rows(weekly: 75)
+        if initial != nil {
+            _ = try await store.update {
+                $0.notifications.optedIn = true
+                $0.notifications.kinds = [.reset, .official]
+            }
+        }
         let wall = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z"))
         let deck = NoticeClickDeck(), glance = NoticeClickGlance(), settings = NoticeClickSettings()
         let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
@@ -174,6 +183,82 @@ private let shownSubscription = "aaaaaaaaaaaaaaaa"
         XCTAssertEqual(running.settings.panes, panes, "Settings " + message, file: file, line: line)
     }
 
+    private func resetContent(_ running: Running, after rows: WireRowsSnapshot) async throws -> UNNotificationContent {
+        let composition = running.app.composition
+        let notifier = try XCTUnwrap(composition.resetNotifier)
+        var delivered: UNNotificationContent?
+        notifier.contentObserver = { delivered = $0 }
+        composition.setResetNotificationDelivery { _ in }
+        let client = try XCTUnwrap(composition.client as? NoticeClickEngine)
+        try await client.replaceRows(rows)
+        for _ in 0..<200 where delivered == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let content = try XCTUnwrap(delivered)
+        XCTAssertEqual(EngineDesktopNotifier.presentationOptions(for: content), [.banner, .list])
+        return content
+    }
+
+    private var scene: D3494Scene { .init(now: ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z")!) }
+
+    func testQuotaResetOpensItsSubscriptionThenOverviewAfterAccountChange() async throws {
+        let other = "fedcba9876543210"
+        let running = try await startedApp(rows: scene.rows([], week: (-120, -180), without: other))
+        let content = try await resetContent(running, after: scene.rows([], without: other))
+        let member = try XCTUnwrap(running.app.composition.accountMembers.members.first)
+        try await running.click(content.userInfo)
+        assertOpened(running, deck: 1)
+        XCTAssertEqual(running.scopes(), [.subscription(member.id)])
+
+        let client = try XCTUnwrap(running.app.composition.client as? NoticeClickEngine)
+        // The login changes under the same subscription.
+        var data = try scene.reply([], without: other)
+        var projection = try XCTUnwrap(data["projection"] as? [String: Any])
+        var rows = try XCTUnwrap(projection["rows"] as? [[String: Any]])
+        var accounts = try XCTUnwrap(rows[0]["accounts"] as? [[String: Any]])
+        accounts[0]["accountLocator"] = other
+        rows[0]["accounts"] = accounts
+        projection["rows"] = rows
+        data["projection"] = projection
+        try await client.replaceRows(WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: data)))
+        XCTAssertEqual(running.app.composition.accountMembers.members.first?.account.accountLocator, other)
+        try await running.click(content.userInfo)
+        XCTAssertEqual(running.scopes().last, .all)
+    }
+
+    func testOfficialResetForAllOpensOverview() async throws {
+        let running = try await startedApp(rows: scene.rows([]))
+        let event = scene.event("synthetic-confirmation", "confirmed", published: -60)
+        let content = try await resetContent(running, after: scene.rows([event]))
+        try await running.click(content.userInfo)
+        assertOpened(running, deck: 1)
+        XCTAssertEqual(running.scopes(), [.all])
+    }
+
+    func testOfficialArrivalOpensItsSubscriptionThenOverviewAfterWithdrawal() async throws {
+        let running = try await startedApp(rows: scene.rows([]))
+        let ref = "0123456789abcdef"
+        let event = scene.event("synthetic-arrival", "announced", published: -600, through: 600,
+                                arrivals: [scene.arrived(ref, at: -120)])
+        let content = try await resetContent(running, after: scene.rows([event]))
+        try await running.click(content.userInfo)
+        XCTAssertEqual(running.scopes(), [.subscription(ref)])
+        // The row still names the account, but the reader's permission has been withdrawn.
+        var data = try scene.reply([])
+        var projection = try XCTUnwrap(data["projection"] as? [String: Any])
+        var rows = try XCTUnwrap(projection["rows"] as? [[String: Any]])
+        rows[0]["consent"] = "denied"
+        rows[0]["state"] = "needs_consent"
+        rows[0]["expiresAt"] = NSNull()
+        rows[0]["stateAfterExpiry"] = NSNull()
+        rows[0]["reason"] = ["code": "consent_denied", "text": ["en": "Denied", "zh": "已拒绝"]]
+        projection["rows"] = rows
+        data["projection"] = projection
+        let client = try XCTUnwrap(running.app.composition.client as? NoticeClickEngine)
+        try await client.replaceRows(WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: data)))
+        XCTAssertTrue(running.app.composition.accountMembers.members.contains { $0.id == ref })
+        try await running.click(content.userInfo)
+        XCTAssertEqual(running.scopes().last, .all)
+    }
+
     func testADeckNoticeOpensTheFullPanelOnItsSubscription() async throws {
         let running = try await startedApp()
         let member = try XCTUnwrap(running.app.composition.accountMembers.members.first { $0.subscriptionRef == shownSubscription })
@@ -194,16 +279,16 @@ private let shownSubscription = "aaaaaaaaaaaaaaaa"
         assertOpened(running, panes: ["diagnostics"])
     }
 
-    func testOtherResponsesAndAnUnlistedSubscriptionOpenNothingInTheApp() async throws {
+    func testOtherResponsesOpenNothingAndAnUnlistedSubscriptionOpensOverview() async throws {
         let running = try await startedApp()
         for response in try ignoredResponses() {
             try await running.click(response.info, action: response.action)
             assertOpened(running, response.name)
         }
         try await running.click(try delivered("deck", subscription: "bbbbbbbbbbbbbbbb"))
-        assertOpened(running, "a subscription the rows do not show")
-        // The same app does open on a click, so the silence above is not a dead harness.
-        try await running.click(try delivered("deck"))
         assertOpened(running, deck: 1)
+        XCTAssertEqual(running.scopes(), [.all])
+        try await running.click(try delivered("deck"))
+        XCTAssertEqual(running.scopes().last, .subscription(shownSubscription))
     }
 }

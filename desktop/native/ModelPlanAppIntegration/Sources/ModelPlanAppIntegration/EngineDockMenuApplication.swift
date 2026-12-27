@@ -780,23 +780,36 @@ struct StatusNoticePresentation {
     var currentSettingsContext: SettingsPageContext { settings.editor.context }
     /// Checks drive the app's own Settings coordinator (the one the Dock catalogue reports to).
     var settingsCoordinatorForChecks: SettingsApplicationCoordinator { settings }
-    private var pendingDesktopNotice: (WireDesktopNoticeForm, String)?
+    private var pendingDesktopNotice: (WireDesktopNoticeForm, String, String?)?
 
-    func openDesktopNotice(_ form: WireDesktopNoticeForm, subscription: String) {
-        pendingDesktopNotice = (form, subscription)
+    func openDesktopNotice(_ form: WireDesktopNoticeForm, subscription: String, locator: String? = nil) {
+        pendingDesktopNotice = (form, subscription, locator)
         revealDesktopNoticeIfReady()
     }
 
+    private func noticeScope(subscription: String, locator: String?) -> TEDeckScope {
+        let snapshot = composition.store.snapshot
+        guard let delivery = snapshot.delivery, snapshot.acceptedRows?.delivery == delivery,
+              composition.client.isCurrent(delivery),
+              let member = composition.accountMembers.members.first(where: { $0.id == subscription }),
+              member.isStable, member.subscriptionRef != nil || locator != nil,
+              locator == nil || (member.account.accountLocator ?? "") == locator,
+              member.account.lastFailure?.code != .notSignedIn,
+              !composition.isHidden(member.id), !composition.isHidden(member.rowID),
+              !member.row.invalid, member.row.state != .needsConsent, member.row.state != .needsKeychain,
+              member.row.consent == .allowed || member.row.consent == .implicit || member.row.consent == .notRequired
+        else { return .all }
+        return .subscription(member.id)
+    }
+
     private func revealDesktopNoticeIfReady() {
-        guard let (form, subscription) = pendingDesktopNotice, !terminating, !setupActive,
+        guard let (form, subscription, locator) = pendingDesktopNotice, !terminating, !setupActive,
               lifecycleCoordinator != nil, settingsAvailable, form == .diagnostics || !lifecyclePaused else { return }
-        if form == .deck, composition.store.snapshot.rows == nil { return }
         pendingDesktopNotice = nil
         switch form {
         case .deck:
-            guard let member = composition.accountMembers.members.first(where: { $0.subscriptionRef == subscription }),
-                  composition.latestSettings?.snapshot.preferences.subscriptions.hiddenIDs.contains(member.id) != true else { return }
-            teEntry.handle(.widgetTile(member.id), display: teStatusDisplay)
+            let scope = noticeScope(subscription: subscription, locator: locator)
+            teEntry.handle(.noticeDeck(scope), display: teStatusDisplay)
         case .glance:
             teEntry.handle(.menuOpenGlance, display: teStatusDisplay)
         case .diagnostics:

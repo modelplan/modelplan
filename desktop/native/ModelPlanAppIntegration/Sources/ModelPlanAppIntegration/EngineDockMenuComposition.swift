@@ -460,7 +460,7 @@ public struct EngineMenuRefreshResult {
         Dictionary(uniqueKeysWithValues: presentedContent.snapshot.subscriptions.map { ($0.id, $0.isUnstable) })
     }
     func installResetEvents(settings: SettingsStore, live: Bool, isolatedLedger: URL? = nil,
-                            openNotice: @escaping @MainActor (WireDesktopNoticeForm, String) -> Void) {
+                            openNotice: @escaping @MainActor (WireDesktopNoticeForm, String, String?) -> Void) {
         let base: URL
         if let isolatedLedger {
             base = isolatedLedger.deletingLastPathComponent()
