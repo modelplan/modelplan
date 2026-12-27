@@ -4,7 +4,7 @@ import { cardFacts } from '../../../calendar-data.js';
 import { dayOffset } from '../../../calendar-time.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
-import { teEdgeWords, teExpiryText, teForecastLead, teForecastWindow, teGapSpan, teGlanceConclusion, teGlanceWords, teHomeQuotaWords, teLongColumn, teMCPRemaining, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord, teQuotaNoun, teSpelledDuration } from '../../../strings/te/quota.js';
+import { teEdgeWords, teExpiryText, teForecastLead, teForecastWindow, teGapSpan, teGlanceConclusion, teGlanceWords, teHomeQuotaWords, teLongColumn, teMCPRemaining, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teShortReserveText, teTapeWords, teWindowPeriod, teWindowWord, teQuotaNoun, teSpelledDuration } from '../../../strings/te/quota.js';
 import { expiredHeading, expiredRows, expiredStatus, expiryLead, isTapeEstimate, tapeEventMark } from '../quota-events.js';
 import { compare } from '../overlays/comparison.js';
 import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
@@ -22,9 +22,11 @@ import { canPush } from '../tape-push.js';
 import { countedDay, sameLocalDay } from '../usage.js';
 
 /** A labelled window's line (#1849): the time is always written whole and only the label is cut; the title carries the full sentence. */
-function labelReset(c: TE, label: string, time: string, reset: string, depleted: boolean) {
+function labelReset(c: TE, label: string, time: string, reset: string, waiting: string, depleted: boolean) {
   const full = label + ' · ' + teResetText(c.appearance.locale, reset, depleted);
-  return `<small class="te-label-reset" title="${html(full)}"><span class="te-label-name">${html(label)}</span><span class="te-label-time"> · ${html(time)}</span></small>`;
+  const forms = reset === waiting ? '' :
+    ` data-spelled="${html(time)}" data-compact="${html(teResetText(c.appearance.locale, waiting, false))}"`;
+  return `<small class="te-label-reset" title="${html(full)}"><span class="te-label-name">${html(label)}</span><span class="te-label-time"${forms}> · ${html(time)}</span></small>`;
 }
 
 /** ZCode's MCP calls left (#3028), only while the reading beside them is the observed one: after the reset, or in a preview
@@ -66,8 +68,8 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
   const label = typeof showLabel === 'string' ? showLabel : showLabel ? c.local(window.wire.label) : '';
   // After the month's prefix the line runs on: no capital, and the short word for a time nobody knows.
   const monthPrefix = label === teLongColumn[c.appearance.locale].prefix;
-  // The longer units do not fit after that prefix, nor in a billed line that shares its row with another reading.
-  const reset = monthPrefix || narrow && window.full && remaining <= 0 ? waiting : teSpelledDuration(waiting);
+  // The month prefix and narrow billed lines keep the short units. Other named lines are measured after rendering.
+  const reset = monthPrefix || (narrow && window.full && remaining <= 0) ? waiting : teSpelledDuration(waiting);
   const seconds = window.wire.durationSeconds;
   const needle = reset && seconds ? Math.round(percent(until / (seconds * 10)) / 100 * 11) : undefined;
   // Design review #1716 r3 (AUD-07): at the limit but able to run over reads 0%, with "超额按量 · …后恢复" below.
@@ -114,7 +116,7 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
         expiry < Infinity ? `<small>${label ? html(label) + ' · ' : ''}<span>${html(teExpiryText(c.appearance.locale, c.since((lapsesAt(window) - now - countdownOffset(c, now)) / 60_000)))}</span></small>` :
         unknownReset ? (label ? `<small class="te-label-reset" title="${html(joined(label, besideLabel))}"><span class="te-label-name">${html(label)}</span><span class="te-label-time"> · <span>${besideLabel}</span></span></small>` :
           `<small${whole(joined(label, unknownWords))}>${label ? html(label) + ' · ' : ''}<span>${unknownWords}</span></small>`) :
-        label && description && !overage ? labelReset(c, label, description, reset, remaining === 0) :
+        label && description && !overage ? labelReset(c, label, description, reset, waiting, remaining === 0) :
         label || description ? `<small${overage ? ` class="te-overage-reset"${!narrow ? '' : ` title="${html(teOverageReset(c.appearance.locale, reset))}"`}` : ''}>${html(joined(label, description))}</small>` : ''}</span>`;
 }
 
@@ -427,10 +429,19 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     const name = c.local(row.row.name);
     const plan = row.account?.plan.name ? c.local(row.account.plan.name) : '';
     const reserve = c.model && row.account ? cardFacts(c.model.data, { key: row.id, row: row.row, account: row.account, unstable: false }, now) : null;
-    const status = !selected && expiredStatus(c, row, now) || observe(c, row, now, !selected) || [plan, reserve?.count ? teReserveText(c.appearance.locale, reserve.count) : ''].filter(Boolean).join(' · ');
+    const spare = reserve?.count ? teReserveText(c.appearance.locale, reserve.count) : '';
+    const expired = !selected && expiredStatus(c, row, now);
+    const reading = expired || observe(c, row, now);
+    const status = reading || [plan, spare].filter(Boolean).join(' · ');
+    const failed = !expired && (row.failed || keptAfterFailure(row));
+    const shortReserve = !reading && plan && reserve?.count ? teShortReserveText(c.appearance.locale, reserve.count) : '';
+    const compact = failed ? observe(c, row, now, true) : shortReserve && `${plan} · ${shortReserve}`;
+    const fallback = shortReserve ? ` data-spare="${html(spare)}"` : '';
+    const statusHTML = !selected && compact ?
+      `<small class="te-name" title="${html(status)}" data-compact="${html(compact)}"${fallback}>${html(status)}</small>` : nameHTML(status, 'small');
     const summary = `<strong>${rowBrand(c, row)}<span>
         ${leadName(nameHTML(name, 'span', 'te-reading-name'), !selected && !row.consent)}
-        ${nameHTML(status, 'small')}</span></strong>`;
+        ${statusHTML}</span></strong>`;
     const readingClass = 'te-reading' + (row.stale ? ' stale' : '');
     if (selected && lostReading(row)) return `<div class="te-reading" role="row">${summary}</div>`;
     if (selected && !row.consent) {
