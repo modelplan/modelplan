@@ -391,7 +391,7 @@ import ModelPlanWire
             }
             if !tag.isEmpty {
                 end += ink.text(tag, x: end, baseline: base, width: tagRoom + 0.1, size: 11,
-                                color: old ? TEQuotaInk.muted : TEQuotaInk.light, cut: .middle)
+                                color: old || row.planIsAge == true ? TEQuotaInk.muted : TEQuotaInk.light, cut: .middle)
             }
         }
         // The name takes the arrow's room first; the whole row opens the Deck either way.

@@ -200,6 +200,7 @@ import XCTest
             ("used-up", try shows("used-up").0),
             ("nine", try shows("rows-9-plus").0),
             ("dense-kept", try shows("kept-dense-old").0),
+            ("dense-kept-week", try glance("dense_kept_week").0),
             ("no-reading", try shows("failed-cause-texts").0),
             ("causes", try glance("causes").0),
             ("long-name", try edited(shows("long-name").0) { rows in
@@ -551,22 +552,39 @@ import XCTest
     }
 
     func testDenseRowShowsKeptWeekAgeBesideCurrentFiveHours() throws {
-        let (scene, now) = try Self.glance("calm_six")
-        let index = try XCTUnwrap(scene.rows.firstIndex { $0.short != nil && $0.long != nil })
-        let surface = try Self.edited(scene) { rows in
-            rows[index]["plan"] = Self.text("old 09:20", "旧 09:20")
-            rows[index]["planIsAge"] = true
-        }
+        let (surface, now) = try Self.glance("dense_kept_week")
+        XCTAssertEqual(surface.rows.count, 6)
+        let index = try XCTUnwrap(surface.rows.firstIndex { $0.rowId == "antigravity" })
+        let oldIndex = try XCTUnwrap(surface.rows.firstIndex { $0.rowId == "claude" })
         let row = surface.rows[index]
         XCTAssertEqual(row.emphasis, .value)
         XCTAssertEqual(row.short?.emphasis, .value)
         XCTAssertEqual(row.long?.emphasis, WireSurfaceEmphasis.none)
-        for chinese in [false, true] {
-            let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "dense-kept-week")
-            let age = chinese ? "旧 09:20" : "old 09:20"
-            let tag = try XCTUnwrap(drawn.lines.first { $0.text == age }, age)
-            XCTAssertFalse(tag.cut, age)
-            XCTAssertEqual(tag.frame.minY + 0.8 * tag.size, 58.5 + CGFloat(index) * 32, accuracy: 0.01)
+        XCTAssertEqual(surface.rows[oldIndex].emphasis, .none)
+        XCTAssertEqual(surface.rows[oldIndex].short?.emphasis, WireSurfaceEmphasis.none)
+        for dark in [false, true] {
+            for chinese in [false, true] {
+                let drawn = try Self.picture(surface, now: now, chinese: chinese, dark: dark, file: "dense-kept-week")
+                let age = chinese ? "旧 09:20" : "old 09:20"
+                for position in [index, oldIndex] {
+                    let subscription = surface.rows[position]
+                    let text = chinese ? subscription.name.zh : subscription.name.en
+                    let baseline = 58.5 + CGFloat(position) * 32
+                    let own = drawn.lines.filter { abs($0.frame.minY + 0.8 * $0.size - baseline) < 0.01 }
+                    let name = try XCTUnwrap(own.first { $0.text == text }, text)
+                    let tag = try XCTUnwrap(own.first { $0.text == age }, text)
+                    let short = try XCTUnwrap(subscription.short)
+                    let number = try XCTUnwrap(own.first { $0.text == (chinese ? short.value.zh : short.value.en) }, text)
+                    XCTAssertFalse(tag.cut, text)
+                    XCTAssertFalse(tag.white, text)
+                    XCTAssertEqual(tag.frame.minY + 0.8 * tag.size, baseline, accuracy: 0.01)
+                    let four = TEQuotaInk().width(String(text.prefix(4)) + "…", size: 14, bold: true)
+                    XCTAssertTrue(!name.cut || name.frame.width >= four - 0.5, text)
+                    XCTAssertLessThan(name.frame.maxX, tag.frame.minX, text)
+                    XCTAssertLessThan(tag.frame.maxX, number.frame.minX, text)
+                    XCTAssertEqual(number.white, position == index, text)
+                }
+            }
         }
     }
 
