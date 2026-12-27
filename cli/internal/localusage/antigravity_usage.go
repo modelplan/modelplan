@@ -528,7 +528,7 @@ func (m agMirrors) takeCounts(key agMirrorKey, u agUsage) *agGeneration {
 // shares an identity with a generation's is not marked: agDedupe merges the two and keeps the
 // larger of each counter and the better model name (ccusage deduplicate_events). ambiguous counts
 // the usage left out because no timestamp tells whether a generation counts it.
-func agStepCopies(s agStep, linked []*agGeneration, named map[string]*agGeneration, mirrors agMirrors) (primary bool, retries []bool, ambiguous int) {
+func agStepCopies(s agStep, linked []*agGeneration, named map[string]*agGeneration, mirrors agMirrors, labels map[string]string) (primary bool, retries []bool, ambiguous int) {
 	retries = make([]bool, len(s.retries))
 	shared := func(u agUsage) bool {
 		return slices.ContainsFunc(u.identityKeys(), func(id string) bool { return named[id] != nil })
@@ -578,6 +578,13 @@ func agStepCopies(s agStep, linked []*agGeneration, named map[string]*agGenerati
 			}
 			if g != nil {
 				primary = true
+				// Suppressing the step would otherwise discard its model.
+				if g.model == "" && g.modelID == 0 && (g.usage == nil || g.usage.modelID == 0) {
+					g.model = agModelFromID(s.usage.modelID, labels)
+					if g.model == "" {
+						g.model = agNormalizePublishedModel(agRowModel(s.model, s.modelID, labels), labels)
+					}
+				}
 				// It may have matched a retry: record every attempt and use up the match.
 				cover(g, false)
 				recorded.take(*s.usage)
@@ -1496,7 +1503,7 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 		copies := make([]bool, len(s.retries))
 		if !stepRows[i].compaction {
 			var ambiguous int
-			copied, copies, ambiguous = agStepCopies(s, links[stepRows[i].idx], named, mirrors)
+			copied, copies, ambiguous = agStepCopies(s, links[stepRows[i].idx], named, mirrors, labels)
 			dropped += ambiguous
 		}
 		c := agContext{labels: labels, modelID: s.modelID, trajectoryTS: trajectoryTS, session: session}

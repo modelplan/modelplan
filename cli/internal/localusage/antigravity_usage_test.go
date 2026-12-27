@@ -456,6 +456,19 @@ func TestAntigravityIdentityMatchKeepsTheModel(t *testing.T) {
 	}
 }
 
+func TestAntigravityCounterMatchKeepsLegacyStepModel(t *testing.T) {
+	a := agAccess(t)
+	path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", "legacy.db")
+	agWriteDB(t, path, agDB{
+		gens:  map[int64][]byte{1: agGenBlob("", &agFix{input: 100}, agBase(), nil, nil)},
+		steps: map[int64][]byte{7: agStepBlob("", &agFix{modelID: 246, input: 100}, agBase())},
+	})
+	r := agRead(t, a, path)
+	if row := agFindRow(r, "gemini-2.5-pro"); r.Availability != "ok" || len(r.Rows) != 1 || row == nil || n64(row.Input) != 100 {
+		t.Fatalf("want one 100-input Gemini 2.5 Pro call, got %+v", r.Rows)
+	}
+}
+
 func TestAntigravityUnlinkedMirrorWithoutTimestampIsPartial(t *testing.T) {
 	a := agAccess(t)
 	path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", "undated.db")
