@@ -8917,6 +8917,20 @@ test("#3594: only the last line outside a code fence of a review of this full he
   };
   assert.deepEqual(gate(of(merge, "Review incomplete.")), [R.PENDING, R.FAILURE]);
   assert.deepEqual(gate(of("```", block, "```", merge)), [R.SUCCESS, R.SUCCESS]);
+  // #3973: the second fence starts on a continuation of the numbered item.
+  for (const indent of ["    ", "   "]) {
+    const review = [
+      "1. ```text", "   input", "   ```",
+      "2. Actual output:", indent + "```text", "    pending", "   ```",
+      "", "Expected output:", "```", merge, "```", "", "Review incomplete.",
+    ];
+    assert.equal(said(of(...review)), null, JSON.stringify(indent));
+    assert.deepEqual(gate(of(...review)), [R.PENDING, R.FAILURE]);
+    assert.equal(said(of(...review, "", merge)), "merge");
+    assert.deepEqual(gate(of(...review, "", merge)), [R.SUCCESS, R.SUCCESS]);
+    assert.equal(said(of(...review, "", block)), "block");
+    assert.deepEqual(gate(of(...review, "", block)), [R.FAILURE, R.FAILURE]);
+  }
   // #3973: the second review blocks the same head after a fenced list item.
   const example = ["- ```text", "  example", "  ```"];
   assert.deepEqual(gate(of(merge), of(...example, "", block)), [R.FAILURE, R.FAILURE]);

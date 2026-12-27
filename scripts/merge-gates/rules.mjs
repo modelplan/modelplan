@@ -488,8 +488,7 @@ export function needsIndependentReview(pr, files, complete = true) {
   return prPaths(files).some((p) => REVIEWED_ALWAYS.test(p) || !p.endsWith(".md") && (REVIEWED_SHIPS.test(p) && !REVIEWED_EXEMPT.test(p) || auditGatePath(p)));
 }
 // List markers become indentation on continuation lines. Quotes keep their marker.
-function openingFence(line) {
-  const containers = [];
+function openingFence(line, containers) {
   for (;;) {
     const prefix = /^ {0,3}(> ?|(?:[-+*]|\d{1,9}[.)]) {1,4})/.exec(line);
     if (!prefix) break;
@@ -522,6 +521,7 @@ function blocksHead(line, head) {
 // Only a matching close proves that a block was an example. An unfinished fence cannot hide a refusal.
 function lastUnfencedLine(body, head) {
   let fence = null, last = "", possibleBlock = "";
+  let containers = [];
   for (const l of lines(body)) {
     if (fence) {
       const content = insideContainers(l, fence.containers);
@@ -535,7 +535,10 @@ function lastUnfencedLine(body, head) {
       // The container ended. Read this line again as part of the review.
       if (possibleBlock) return possibleBlock;
     }
-    fence = openingFence(l);
+    // An item can introduce its fence on a later line, indented relative to the item text.
+    const continuation = insideContainers(l, containers);
+    if (continuation === null && l.trim()) containers = [];
+    fence = openingFence(continuation ?? l, containers);
     if (!fence && l.trim()) last = l.trimEnd();
   }
   return possibleBlock || last;
