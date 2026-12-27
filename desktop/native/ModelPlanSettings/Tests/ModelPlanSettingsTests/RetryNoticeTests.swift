@@ -14,11 +14,19 @@ import XCTest
         RetryNotice.reply(scheduled, tool: "kiro", timeZone: try XCTUnwrap(TimeZone(identifier: "UTC")))
     }
 
-    func testAStartedReadNeedsNoWords() throws {
-        XCTAssertNil(try reply([entry("kiro.runtime_usage"), entry("codex.runtime_usage", .cooldown)]))
+    func testAStartedQuotaReadShowsReadingInBothLanguages() throws {
+        let notice = try XCTUnwrap(reply([entry("kiro.runtime_usage"), entry("codex.runtime_usage", .cooldown)]))
+        XCTAssertEqual(notice.text, .init("Reading…", "正在读取…"))
+        XCTAssertEqual(notice.short, .init("Reading…", "正在读取…"))
+        XCTAssertTrue(notice.promisesRead)
+        XCTAssertNil(notice.until)
     }
     func testAWaitingReadNamesItsTime() throws {
-        // Another tool's read and this tool's local records started: neither reads the quota that was asked for.
+        // Neither another tool nor local records can answer the quota request.
+        for scope in ["codex.runtime_usage", "kiro.local_history"] {
+            let waiting = try XCTUnwrap(reply([entry(scope), entry("kiro.runtime_usage", .cooldown)]))
+            XCTAssertEqual(waiting.short, .init("Retries at 14:06", "14:06 自动重试"))
+        }
         let notice = try XCTUnwrap(reply([entry("codex.runtime_usage"), entry("kiro.local_history"), entry("kiro.runtime_usage", .cooldown)]))
         XCTAssertEqual(notice.text, .init("Asked too recently; it will retry on its own at 14:06", "刚问过，14:06 会自动重试"))
         XCTAssertEqual(notice.short, .init("Retries at 14:06", "14:06 自动重试"))
@@ -140,6 +148,118 @@ import XCTest
         try press(controller, [kiro], tool: "kiro", id: kiro.id, hidden: [kiro.id], expected: nil)
         try press(controller, [kiro], tool: "kiro", id: kiro.id, reason: .withheld, hidden: [kiro.id],
                   expected: .init("Not read: this subscription is hidden", "没有读取：这项订阅已隐藏"))
+    }
+
+    private func rowWithoutAccounts(_ state: RowsState, sequence: UInt64) throws -> WireRowsSnapshot {
+        let text = try RowsText(en: "Quota", zh: "额度")
+        let reason = try RowsReason(code: state == .failed ? .timeout : .keychainUnset, text: text)
+        let row = try RowsRow(id: "kiro", kind: .tool, order: 0, name: .init(en: "Kiro", zh: "Kiro"),
+                              surfaces: [.settings], consent: .allowed, state: state, reason: reason, accounts: [])
+        return try WireRowsSnapshot(sequence: sequence, projection: .init(
+            rowsVersion: WireProtocol.rowsVersion, rows: [row], rowsSummary: .init(state: .ok, reason: reason, text: text)))
+    }
+
+    func testReadingExpiresFromReplyEvenWithoutAnAccountOrAnotherSnapshot() throws {
+        let controller = makeController()
+        var now = Date(timeIntervalSince1970: 1_000)
+        controller.clock = { now }
+        let started = try XCTUnwrap(reply([entry("kiro.runtime_usage")]))
+        controller.receiveAcceptedRows(try rowWithoutAccounts(.failed, sequence: 1))
+        controller.setRetryNotice(started, tool: "kiro")
+        XCTAssertEqual(controller.retryNotice(tool: "kiro"), started)
+        controller.receiveAcceptedRows(try rowWithoutAccounts(.failed, sequence: 2))
+        now = now.addingTimeInterval(29)
+        XCTAssertEqual(controller.retryNotice(tool: "kiro"), started)
+        now = now.addingTimeInterval(2)
+        XCTAssertNil(controller.retryNotice(tool: "kiro"))
+        XCTAssertEqual(controller.toolRowFacts["kiro"]?.state, .failed)
+
+        controller.setRetryNotice(started, tool: "kiro")
+        XCTAssertEqual(controller.retryNotice(tool: "kiro"), started)
+        now = now.addingTimeInterval(31)
+        XCTAssertNil(controller.retryNotice(tool: "kiro"))
+    }
+
+    func testReadingEndsWhenTheRowNeedsKeychainAccess() throws {
+        let controller = makeController()
+        controller.receiveAcceptedRows(try rowWithoutAccounts(.failed, sequence: 1))
+        controller.setRetryNotice(try reply([entry("kiro.runtime_usage")]), tool: "kiro")
+        XCTAssertNotNil(controller.retryNotice(tool: "kiro"))
+        controller.receiveAcceptedRows(try rowWithoutAccounts(.needsKeychain, sequence: 2))
+        XCTAssertNil(controller.retryNotice(tool: "kiro"))
+    }
+
+    func testReadingNoticeEndsWithTheAttempt() throws {
+        let controller = makeController()
+        let started = try XCTUnwrap(reply([entry("kiro.runtime_usage")]))
+        let old = "2026-12-25T13:00:00Z"
+        let finished = "2026-12-25T14:05:09Z"
+        func rows(_ sequence: UInt64, observed: String, failed: String? = nil) throws -> WireRowsSnapshot {
+            let current = failed == nil
+            let text = try RowsText(en: "Quota", zh: "额度")
+            let reason = try RowsReason(code: current ? .ok : .staleReading, text: text)
+            let failure = try failed.map { try RowsFailure(code: .timeout, at: .init($0)) }
+            let account = try RowsAccount(route: .runtimeRpc, plan: .init(id: "kiro"), beta: false,
+                                          valueState: current ? .current : .retained, observedAt: .init(observed),
+                                          lastFailure: failure, windows: [])
+            let row = try RowsRow(id: "kiro", kind: .tool, order: 0, name: .init(en: "Kiro", zh: "Kiro"),
+                                  surfaces: [.settings], consent: .allowed, state: current ? .fresh : .stale,
+                                  reason: reason, accounts: [account])
+            return try WireRowsSnapshot(sequence: sequence, projection: .init(
+                rowsVersion: WireProtocol.rowsVersion, rows: [row], rowsSummary: .init(state: .ok, reason: reason, text: text)))
+        }
+
+        controller.receiveAcceptedRows(try rows(1, observed: old, failed: old))
+        controller.setRetryNotice(started, tool: "kiro")
+        controller.receiveAcceptedRows(try rows(2, observed: old, failed: old))
+        XCTAssertEqual(controller.retryNotice(tool: "kiro"), started, "the old failure is still on the row")
+        let repeated = try XCTUnwrap(reply([entry("kiro.runtime_usage", at: "2026-12-25T14:05:10Z")]))
+        let running = controller.beginRetry(tool: "kiro")
+        controller.setRetryNotice(repeated, tool: "kiro", continuing: running)
+        XCTAssertEqual(controller.retryNotice(tool: "kiro"), started, "the second press joined the first read")
+        let pending = controller.beginRetry(tool: "kiro")
+        controller.receiveAcceptedRows(try rows(3, observed: old, failed: finished))
+        XCTAssertNil(controller.retryNotice(tool: "kiro"), "the new failure kept the old value")
+        controller.setRetryNotice(repeated, tool: "kiro", continuing: pending)
+        XCTAssertNil(controller.retryNotice(tool: "kiro"), "the read finished before the second reply arrived")
+        controller.setRetryNotice(started, tool: "kiro")
+        XCTAssertNil(controller.retryNotice(tool: "kiro"), "a late reply cannot revive a finished read")
+
+        let next = try XCTUnwrap(reply([entry("kiro.runtime_usage", at: "2026-12-25T14:05:10Z")]))
+        controller.setRetryNotice(next, tool: "kiro")
+        XCTAssertEqual(controller.retryNotice(tool: "kiro"), next)
+        controller.receiveAcceptedRows(try rows(4, observed: "2026-12-25T14:05:11Z"))
+        XCTAssertNil(controller.retryNotice(tool: "kiro"))
+    }
+
+    func testReadingDisappearsWhenTheRowIsHiddenOrSwitchedOff() throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            let controller = makeController()
+            controller.receiveAcceptedFacts(try ScopeConsentFixtures.facts(cursorDefault: true))
+            let view = SettingsScopeConsentView(controller: controller, language: language, compactTools: true)
+            let sub = SettingsSubscription(id: "cursor", name: .init("Cursor", "Cursor"), source: .unavailable,
+                                           causeCode: "never_read", tool: "cursor", lastCauseCode: "not_signed_in")
+            let answer = try XCTUnwrap(RetryNotice.reply([entry("cursor.account_usage")], tool: sub.tool))
+            view.rowActions.retry = { controller.setRetryNotice(answer, tool: $0) }
+            func show(hidden: Set<String>) {
+                view.setSubscriptionRows(.init(subscriptions: [sub], orderedIDs: [sub.id], hiddenIDs: hidden, canSave: true))
+            }
+            func notice() -> NSTextField? {
+                views(view).first { $0.accessibilityIdentifier() == "subscriptions.notice." + sub.id } as? NSTextField
+            }
+            show(hidden: [])
+            let button = try XCTUnwrap(views(view).first { $0.accessibilityIdentifier() == "subscriptions.fix." + sub.id } as? ConnectionButton)
+            try XCTUnwrap(button.invoke)()
+            XCTAssertEqual(notice()?.stringValue, answer.text.value(language))
+            show(hidden: [sub.id])
+            XCTAssertNil(notice())
+            show(hidden: [])
+            let second = try XCTUnwrap(views(view).first { $0.accessibilityIdentifier() == "subscriptions.fix." + sub.id } as? ConnectionButton)
+            try XCTUnwrap(second.invoke)()
+            XCTAssertEqual(notice()?.stringValue, answer.text.value(language))
+            controller.receiveAcceptedFacts(try ScopeConsentFixtures.facts(cursorDefault: false))
+            XCTAssertNil(notice())
+        }
     }
 
     func testTheNoticeEndsWithItsTime() {

@@ -64,7 +64,7 @@ type outbound struct {
 }
 
 // commit, when set, runs its write under the authoritative consent fence. A private frame
-// is written whole (body and newline) inside it when the consumer keeps up: the fence is
+// is written whole inside it when the consumer keeps up: the fence is
 // checked and every byte is written while the publication lock is held, so a consent change
 // that lands after admission makes the frame stale before its first byte; it is dropped
 // through m.stale and the session continues (sampling 11-25, #1217 P2).
@@ -72,7 +72,7 @@ type outbound struct {
 // commitTimeout bounds how long a private frame's write may hold the consent lock. A consent
 // change must never wait behind a stalled consumer (#1262 macrevb-1262-1): if the body has not
 // been taken within this bound, the lock is released and the body finishes outside it under
-// the normal write timeout. Its newline is then written only through a second commit, so a
+// the normal write timeout. The last JSON byte and newline require a second commit, so a
 // revoke committed meanwhile can never let that frame complete (review 11-24 #1): the session
 // ends and the client drops the partial line. That fallback is reached only by a consumer that
 // stalls past this bound mid-frame.
@@ -233,7 +233,7 @@ func (o *outbound) run(done chan<- struct{}) {
 // WritePrivateLine publishes one prepared JSON line using the session's consent fence.
 // On error, started reports whether any bytes may have reached the writer.
 func (b *SharedBackend) WritePrivateLine(ctx context.Context, stamp Stamp, w io.Writer, line []byte) (bool, error) {
-	if len(line) == 0 || line[len(line)-1] != '\n' {
+	if len(line) < 2 || line[len(line)-1] != '\n' {
 		return false, errFrame
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -257,7 +257,7 @@ var errUnfinished = errors.New("private frame body still being written")
 
 // writeFenced writes one private frame. It reports false when the session has ended.
 func (o *outbound) writeFenced(m message) bool {
-	newline := m.bytes[len(m.bytes)-1:]
+	var ending []byte
 	deadline := time.Now().Add(o.timeout)
 	started := false
 	err := o.commit(m.stamp, func() error {
@@ -268,12 +268,14 @@ func (o *outbound) writeFenced(m message) bool {
 		if err := m.dropExpiredUnread(time.Now()); err != nil {
 			return err
 		}
-		body := m.bytes[:len(m.bytes)-1]
+		// Keep the last JSON byte with the newline so a stalled body cannot form a complete document.
+		split := len(m.bytes) - 2
+		ending = m.bytes[split:]
 		lockBound := time.Now().Add(commitTimeout)
 		if lockBound.After(deadline) {
 			lockBound = deadline
 		}
-		o.chunks <- body
+		o.chunks <- m.bytes[:split]
 		finished, ok := o.await(lockBound)
 		if !finished {
 			return errUnfinished
@@ -281,7 +283,7 @@ func (o *outbound) writeFenced(m message) bool {
 		if !ok {
 			return errFrame
 		}
-		o.chunks <- newline
+		o.chunks <- ending
 		if finished, ok := o.await(lockBound); !finished || !ok {
 			o.cut()
 			return errFrame
@@ -312,7 +314,7 @@ func (o *outbound) writeFenced(m message) bool {
 		if m.valid != nil && !m.valid() {
 			return errDesktopNoticeSuperseded
 		}
-		o.chunks <- newline
+		o.chunks <- ending
 		if finished, ok := o.await(time.Now().Add(commitTimeout)); !finished || !ok {
 			o.cut()
 			return errFrame
@@ -359,7 +361,7 @@ func (o *outbound) await(deadline time.Time) (finished, ok bool) {
 func (o *outbound) end() { o.stop(); o.cut() }
 
 // cut closes our pipe without stopping the session. Inside o.commit it interrupts a stalled
-// newline so the frame can never complete outside its fence; the caller ends the session once
+// final write so the frame cannot complete outside its fence; the caller ends the session once
 // the lock is released.
 func (o *outbound) cut() {
 	if closer, ok := o.writer.(io.Closer); ok {

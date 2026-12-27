@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// #3344: the Deck's subscription manager after a press of Retry that started no read, with two signed-out rows and a row
-// that reads below them. It is the app's own panel: the native frame, the page of the official web build, and the rows
+// #3344 and #3410: two signed-out rows and a retry in progress after a timed-out reading.
+// It is the app's own panel: the native frame, the page of the official web build, and the rows
 // that TEManagedSubscriptions makes of the real answers. Silver and black, English and Chinese, 2x.
 import AppKit
 import WebKit
@@ -14,6 +14,16 @@ import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
 @MainActor enum TERetryAnswerPictures {
+    /// Both lists take the same subscription. Its last successful read predates the admitted retry.
+    static func reading() throws -> (subscription: SettingsSubscription, notice: RetryNotice) {
+        let observed = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-25T13:05:07Z"))
+        let subscription = SettingsSubscription(id: "codex", name: .init("Codex", "Codex"), vendor: "openai",
+                                                source: .stale, causeCode: "timeout", tool: "codex",
+                                                readRoute: .runtimeRpc, observedAt: observed)
+        let admitted = try WireRefreshScheduled(scope: "codex.runtime_usage", at: .init("2026-12-25T14:05:07Z"))
+        return (subscription, try XCTUnwrap(RetryNotice.reply([admitted], tool: subscription.tool)))
+    }
+
     static func write(to out: URL) async throws {
         let bundle = try officialPage()
         let layout = try XCTUnwrap(TEWindowLayoutResource.url)
@@ -33,13 +43,17 @@ import ModelPlanWire
                 XCTAssertTrue(panel.show(state: state))
                 let window = try XCTUnwrap(panel.window)
                 let web = try XCTUnwrap(page(in: try XCTUnwrap(window.contentView)))
-                let expected = language == .english
+                var expected = language == .english
                     ? ["Sign in from Terminal first", "Retries at 14:06", "Sign in from Terminal first", "No reply; try again"]
                     : ["先去终端登录", "14:06 自动重试", "先去终端登录", "没回应，请重试"]
+                let reading = try Self.reading()
+                let time = TEDiagnosticsSection.readTime(try XCTUnwrap(reading.subscription.observedAt))
+                expected.append((language == .english ? "Last read " : "上次读到 ") + time)
+                expected.append(reading.notice.short.value(language))
                 try await wait(for: expected, in: web)
                 let drawn = try await snapshot(web)
                 try picture(of: window, web: web, page: drawn)
-                    .write(to: out.appendingPathComponent("subscriptions-manager-retry-\(suffix)-\(finish).png"))
+                    .write(to: out.appendingPathComponent("subscriptions-manager-retry-\(finish)-\(suffix).png"))
             }
         }
     }
@@ -68,7 +82,7 @@ import ModelPlanWire
         return try VerifiedCockpitBundle(root: built, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
     }
 
-    /// The panel's rows as the app sends them: Kiro waits for a time, Cursor's press got no reply, Codex reads.
+    /// Kiro waits for a time, Cursor's press got no reply, Codex is retrying after a timeout.
     private static func answeredRows(_ language: SettingsLanguage) async throws -> [String: Any] {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("te-retry-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -77,9 +91,8 @@ import ModelPlanWire
             SettingsSubscription(id: tool, name: .init(name, name), vendor: tool, source: .unavailable, causeCode: "not_signed_in", tool: tool)
         }
         var context = SettingsPageContext()
-        context.subscriptions = [signedOut("kiro", "Kiro"), signedOut("cursor", "Cursor"),
-                                 SettingsSubscription(id: "codex", name: .init("Codex", "Codex"), vendor: "openai", source: .fresh,
-                                                      tool: "codex", readRoute: .runtimeRpc, observedAt: Date())]
+        let reading = try Self.reading()
+        context.subscriptions = [signedOut("kiro", "Kiro"), signedOut("cursor", "Cursor"), reading.subscription]
         let editor = SettingsEditor(store: try SettingsStore(url: directory.appendingPathComponent("preferences.json")), context: context)
         try await editor.store.update { $0.language = language }
         await editor.reload()
@@ -94,6 +107,7 @@ import ModelPlanWire
         entry.controller.clock = { pressed }
         entry.controller.setRetryNotice(answer, tool: "kiro")
         entry.controller.setRetryNotice(RetryNotice.unanswered, tool: "cursor")
+        entry.controller.setRetryNotice(reading.notice, tool: reading.subscription.tool)
         return TEManagedSubscriptions(entry: entry, editor: editor, focus: nil).snapshot()
     }
 

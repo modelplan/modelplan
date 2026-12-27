@@ -97,8 +97,10 @@ func TestCodexFastGoesOffAfterTheResetAndFirstWhenTight(t *testing.T) {
 		t.Fatalf("surplus = %+v", es)
 	}
 	// The user turned Fast on for the surplus; with Fast on there is no "or turn on Fast".
-	if es := derive(t, nil, d, codexAt("medium", "fast", 25, reset, now)); es[0].Speed != nil || es[0].Fast == nil {
-		t.Fatalf("surplus with fast = %+v", es[0])
+	for _, tier := range []string{"fast", "priority"} {
+		if es := derive(t, nil, d, codexAt("medium", tier, 25, reset, now)); es[0].Speed != nil || es[0].Fast == nil {
+			t.Fatalf("surplus with %s = %+v", tier, es[0])
+		}
 	}
 	later := now.Add(70 * time.Minute)
 	es = after(s, d, later, codexAt("medium", "fast", 2, later.Add(280*time.Minute), later))
