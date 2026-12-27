@@ -3230,6 +3230,7 @@ test('#3217: Tab reaches the chart levels and Enter and Space preview them like 
     await expect(target).toBeFocused();
     await page.keyboard.press(key);
     expect(await levelState(page)).toEqual(expected);
+    await expect(page.locator('[data-role=te-dial]')).toBeFocused();
     await endPreview(page);
   }
   for (const level of await levels.all()) {
@@ -3356,7 +3357,7 @@ test('#2887: a level the knob cannot choose is not pressed, and without a knob n
   await expect(page.locator('[data-role=te-effort-map] [data-level]')).toHaveCount(0);
 });
 
-test('#2887: in the native shell a press on a chart level moves the knob to it', async ({ page }) => {
+async function openNativeLevels(page, data, theme = 'day', locale = 'en') {
   await page.setViewportSize({ width: 580, height: 528 });
   await page.clock.setFixedTime(now);
   await page.goto('/');
@@ -3375,10 +3376,10 @@ test('#2887: in the native shell a press on a chart level moves the knob to it',
   }, pageId);
   const send = commands();
   const receive = (type, payload) => page.evaluate(raw => window.receive(raw), send(type, payload));
-  expect(await receive('load', { appearance: { ...appearance, theme: 'day', reduceMotion: true }, shell: { ...shell, range: '30d' } })).toBe(true);
+  expect(await receive('load', { appearance: { ...appearance, theme, locale, reduceMotion: true }, shell: { ...shell, range: '30d' } })).toBe(true);
   await page.evaluate(() => window.hardware.view('deck-1', 3));
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
-  expect(await receive('display', { data: entryCases().find(entry => entry.name === 'subscription-one').data() })).toBe(true);
+  expect(await receive('display', { data })).toBe(true);
   // The keys are native: the page is chosen as the shell does, and the chart stays in the web view.
   for (const [pointerGen, partId] of [[1, 'key-page-models'], [2, 'key-sub-1']]) {
     await page.evaluate(message => window.hardware.receive(message),
@@ -3386,6 +3387,10 @@ test('#2887: in the native shell a press on a chart level moves the knob to it',
   }
   await still(page);
   await expect(chartLevel(page, 'low')).toHaveCount(1);
+}
+
+test('#2887: in the native shell a press on a chart level moves the knob to it', async ({ page }) => {
+  await openNativeLevels(page, entryNamed('subscription-one').data());
   const tier = () => page.evaluate(() => window.frames.at(-1).previewTier ?? null);
   expect(await tier()).toBeNull();
   await press(page, 'low');
@@ -3393,6 +3398,53 @@ test('#2887: in the native shell a press on a chart level moves the knob to it',
   await press(page, 'medium');
   await expect.poll(tier).toBeNull();
 });
+
+for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+  test(`#3217: the chart shows keyboard focus and keeps it through a native redraw (${finish})`, async ({ page }) => {
+    await openNativeLevels(page, teEdgeFixture('models-level-focus'), theme);
+    const levels = page.locator('svg.te-effort-map [data-level]');
+    await expect(levels).toHaveCount(3);
+    await expect(chartLevel(page, 'medium')).toHaveClass(/lit/);
+    const next = await levels.nth(1).evaluate(node => node.classList.contains('lit') ? 2 : 1);
+    await levels.nth(next - 1).focus();
+    await page.keyboard.press('Tab');
+    await expect(levels.nth(next)).toBeFocused();
+    await expect(levels.nth(next).locator('circle')).toHaveCSS('outline-width', '1px');
+    for (const [level, key, tier] of [['low', 'Enter', 'L'], ['high', 'Space', 'H']]) {
+      const target = chartLevel(page, level);
+      await target.focus();
+      await expect(target).toBeFocused();
+      const point = target.locator('circle');
+      await expect(point).toHaveCSS('outline-width', '1px');
+      await expect(point).toHaveCSS('outline-style', 'solid');
+      await expect(point).toHaveCSS('outline-color', 'rgb(240, 240, 236)');
+      const box = await point.boundingBox();
+      const image = decodePng(await page.screenshot({ scale: 'css' }));
+      const y = Math.round(box.y + box.height / 2);
+      const left = Math.floor(box.x);
+      const right = Math.ceil(box.x + box.width);
+      const light = x => image.data[(y * image.width + x) * image.channels] > 128;
+      expect([left - 2, left - 1].some(light)).toBe(true);
+      expect([right, right + 1].some(light)).toBe(true);
+      const overlaps = await point.evaluate(node => {
+        const box = node.getBoundingClientRect();
+        const style = getComputedStyle(node);
+        const edge = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth);
+        return [...node.closest('svg').querySelectorAll('text')].some(text => {
+          const label = text.getBoundingClientRect();
+          return box.left - edge < label.right && box.right + edge > label.left &&
+            box.top - edge < label.bottom && box.bottom + edge > label.top;
+        });
+      });
+      expect(overlaps).toBe(false);
+      await page.keyboard.press(key);
+      await expect.poll(() => page.evaluate(() => window.frames.at(-1).previewTier)).toBe(tier);
+      await expect(target).toBeFocused();
+      await expect(point).toHaveCSS('outline-width', '1px');
+      await expect(point).toHaveClass(/preview/);
+    }
+  });
+}
 
 // #2855, design review of 83490105: the six required changes of the entry view.
 const entryNamed = name => entryCases().find(entry => entry.name === name);
@@ -4262,14 +4314,12 @@ const longNames = data => {
   return data;
 };
 
-test('#3217: the knob hint uses the heading when the long name hides the entry hint', async ({ page }) => {
-  const entry = entryNamed('subscription-two');
-  await openEntry(page, entry, 'en', longNames(entry.data()));
+async function expectKnobHint(page, locale) {
   const heading = page.locator('.te-lower .te-compare-head');
   await expect(heading.locator('[data-role=te-entry-hint]')).toHaveAttribute('hidden', '');
   await page.locator('[data-role=te-dial]').hover();
   const hint = heading.locator('[data-role=te-knob-hint]');
-  await expect(hint).toContainText('Turn the edge');
+  await expect(hint).toContainText(locale === 'en' ? 'Turn the edge' : '沿旋钮边缘转');
   const box = await hint.boundingBox();
   const head = await heading.boundingBox();
   const glass = await page.locator('.te-lower').boundingBox();
@@ -4277,7 +4327,35 @@ test('#3217: the knob hint uses the heading when the long name hides the entry h
   expect(box.width).toBeCloseTo(head.width);
   expect(box.y).toBeGreaterThanOrEqual(glass.y);
   expect(box.y + box.height).toBeLessThanOrEqual(glass.y + glass.height);
+  expect(await hint.evaluate(node => {
+    const text = document.createRange();
+    text.selectNodeContents(node);
+    return text.getClientRects().length === 1 && node.scrollWidth <= node.clientWidth &&
+      !node.textContent.includes('…');
+  })).toBe(true);
+  for (const part of ['te-base', 'te-verdict']) {
+    await expect(heading.locator(`[data-role=${part}]`)).toHaveCSS('opacity', '0');
+  }
+}
+
+test('#3217: the knob hint uses the heading when the long name hides the entry hint', async ({ page }) => {
+  const entry = entryNamed('subscription-two');
+  await openEntry(page, entry, 'en', longNames(entry.data()));
+  await expectKnobHint(page, 'en');
 });
+
+for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+  for (const locale of ['en', 'zh-CN']) {
+    test(`#3217: the knob hint fits the long-name capture (${finish}, ${locale})`, async ({ page }) => {
+      const receive = await openOwnerModels(page, teEdgeFixture('models-knob-hint'), theme);
+      expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
+      await page.locator('[data-act=page3]').press('Enter');
+      await page.locator('[data-act="0"]').press('Enter');
+      await still(page);
+      await expectKnobHint(page, locale);
+    });
+  }
+}
 
 // #2855, the coordinator ruling on the design check at 2213b9b3: its four required changes.
 // Nothing of the head leaves the glass, is cut, or reaches the column titles under it.

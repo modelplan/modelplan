@@ -394,6 +394,10 @@
       "outputs": [
         "manifest.json",
         "contact-sheet.html",
+        "deck-models-knob-hint-long-name-silver-en-US.png",
+        "deck-models-knob-hint-long-name-silver-zh-CN.png",
+        "deck-models-knob-hint-long-name-black-en-US.png",
+        "deck-models-knob-hint-long-name-black-zh-CN.png",
         "deck-models-nine-used-silver-en-US.png",
         "deck-models-nine-used-silver-zh-CN.png",
         "deck-models-nine-used-black-en-US.png",
@@ -501,7 +505,15 @@
         "deck-models-below-low-tier-preview-silver-en-US.png",
         "deck-models-below-low-tier-preview-silver-zh-CN.png",
         "deck-models-below-low-tier-preview-black-en-US.png",
-        "deck-models-below-low-tier-preview-black-zh-CN.png"
+        "deck-models-below-low-tier-preview-black-zh-CN.png",
+        "deck-models-level-focus-silver-en-US.png",
+        "deck-models-level-focus-silver-zh-CN.png",
+        "deck-models-level-focus-black-en-US.png",
+        "deck-models-level-focus-black-zh-CN.png",
+        "deck-models-level-after-enter-silver-en-US.png",
+        "deck-models-level-after-enter-silver-zh-CN.png",
+        "deck-models-level-after-enter-black-en-US.png",
+        "deck-models-level-after-enter-black-zh-CN.png"
       ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
     },

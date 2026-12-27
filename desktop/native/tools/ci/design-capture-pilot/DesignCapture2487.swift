@@ -6,6 +6,7 @@ import ModelPlanEngineClient
 import ModelPlanEngineStore
 import ModelPlanWire
 import ModelPlanSettings
+import ModelPlanTEWindowLayout
 @testable import ModelPlanTEShell
 import WebKit
 import XCTest
@@ -133,6 +134,9 @@ extension G1SettingsJourneys {
                     images += try await manualSettings(capture, suffix: suffix, locale: locale, dark: dark)
                 } else {
                     images += try await edgeDeck(capture, area: area, suffix: suffix, locale: locale, dark: dark)
+                }
+                if area == "models-nine" {
+                    images += try await edgeDeck(capture, area: "models-knob-hint", suffix: suffix, locale: locale, dark: dark)
                 }
                 // #3293: each state of records that match no account has its own app, so that the Deck's keys match its rows.
                 let unconfirmed = ["usage": ["usage-unconfirmed-mixed", "usage-unconfirmed-only", "usage-unconfirmed-all"],
@@ -535,6 +539,8 @@ extension G1SettingsJourneys {
         let coordinator = EngineCockpitCoordinator { [weak owner] context in
             guard let owner else { throw CockpitBridgeError.unavailable }
             let page = owner.makePage(context: context, verified: bundle)
+            // The web Deck borrows the comparison heading. The native knob has a separate help panel.
+            if area == "models-knob-hint" { page.makeNativeDeck = nil }
             page.verificationIgnoreDesktopOcclusion = true
             page.verificationApplicationActive = { true }
             return page
@@ -565,8 +571,17 @@ extension G1SettingsJourneys {
         window.makeKeyAndOrderFront(nil)
         NSApplication.shared.activate(ignoringOtherApps: true)
         try await g1Wait("official Deck render", seconds: 30) { coordinator.presentedPageRendered }
-        let mount = try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first)
+        func key(_ characters: String, code: UInt16) throws {
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                let event = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+                if type == .keyDown { web.keyDown(with: event) } else { web.keyUp(with: event) }
+            }
+        }
+        let nativeMount = window.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first
         func press(_ id: String) async throws {
+            let mount = try XCTUnwrap(nativeMount)
             let part = try XCTUnwrap(mount.input.parts[id])
             try await g1Wait("\(id) ready") { mount.input.canUse(part) && !deck.engineBusy }
             XCTAssertTrue(part.accessibilityPerformPress())
@@ -579,7 +594,9 @@ extension G1SettingsJourneys {
         func image(_ name: String, hullCovered: Bool = false, scale: CGFloat = 1) async throws -> [String: Any] {
             try await waitDOM("document.querySelector('[data-role=te-deck]')?.dataset.finish === '\(dark ? "black" : "silver")'")
             _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
-            try await edgeLampsSettled(window, mount, web, scenario: "\(name)-\(suffix)", hullCovered: hullCovered)
+            if let mount = nativeMount {
+                try await edgeLampsSettled(window, mount, web, scenario: "\(name)-\(suffix)", hullCovered: hullCovered)
+            }
             var result = try await capture.capture(window, scenario: "\(name)-\(suffix)", locale: locale,
                                                    scale: area == "no-usage-source" ? 2 : scale)
             let renderedFinish = try await web.evaluateJavaScript("document.querySelector('[data-role=te-deck]').dataset.finish") as? String
@@ -589,6 +606,33 @@ extension G1SettingsJourneys {
         /// Waits for one state of the count-only fixtures (`edgeCountsShown`).
         func waitCounts(_ state: String) async throws { try await edgeWaitCounts(state, in: web) }
         var images: [[String: Any]] = []
+        if area == "models-knob-hint" {
+            XCTAssertNil(nativeMount)
+            window.makeFirstResponder(web)
+            for action in ["page3", "0"] {
+                let button = "document.querySelector('[data-act=\"\(action)\"]')"
+                try await waitDOM("\(button)?.disabled === false")
+                _ = try await web.evaluateJavaScript("\(button).focus()")
+                try key("\r", code: 36)
+            }
+            try await waitDOM("document.querySelector('[data-role=te-entry-hint]')?.hidden === true")
+            let center = try await web.evaluateJavaScript("""
+                (() => { const box = document.querySelector('[data-role=te-dial]').getBoundingClientRect()
+                  return [box.x + box.width / 2, box.y + box.height / 2] })()
+                """)
+            let point = try XCTUnwrap(center as? [Double])
+            let y = web.isFlipped ? CGFloat(point[1]) : web.bounds.height - CGFloat(point[1])
+            let location = web.convert(NSPoint(x: CGFloat(point[0]), y: y), to: nil)
+            let move = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: location, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 0, pressure: 0))
+            web.mouseMoved(with: move)
+            let hint = "document.querySelector('[data-role=te-knob-hint]')"
+            try await waitDOM("!!\(hint) && \(hint).scrollWidth <= \(hint).clientWidth && getComputedStyle(\(hint).parentElement.querySelector('[data-role=te-base]')).opacity === '0'")
+            images.append(try await image("deck-models-knob-hint-long-name"))
+            return images
+        }
+        let mount = try XCTUnwrap(nativeMount)
         switch area {
         case "no-usage-source":
             let prefix = "deck-no-usage-source-"
@@ -754,12 +798,7 @@ extension G1SettingsJourneys {
             // The More list lives in WebKit, so send Return to its focused ninth model.
             window.makeFirstResponder(web)
             try await js("document.querySelector('[data-act=\"extra:5\"]').focus()")
-            for type in [NSEvent.EventType.keyDown, .keyUp] {
-                let event = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
-                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                    characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
-                if type == .keyDown { web.keyDown(with: event) } else { web.keyUp(with: event) }
-            }
+            try key("\r", code: 36)
             try await waitDOM("\(chart)?.querySelector(\(entry) ? 'g.lit .model-name' : 'g.focus .model-name')?.textContent.includes('Model 9')")
             images.append(try await image("deck-models-ninth-selected"))
             // Supply the display-only appearance flag to the synthetic page, without editing Settings.
@@ -907,6 +946,27 @@ extension G1SettingsJourneys {
                     images.append(try await image("deck-models-below-low-tier-preview"))
                 }
             }
+            fixture = try edgeData("models-level-focus", clock: clock)
+            coordinator.refresh()
+            try await waitDOM("!!document.querySelector('[data-act=\"0\"]:enabled') && \(usedCount) === 1")
+            try await press("key-sub-1")
+            let levels = "document.querySelectorAll('svg.te-effort-map [data-level][role=button]')"
+            try await waitDOM("\(levels).length === 3 && !!\(chart)?.querySelector('g.lit[data-level=medium]')")
+            window.makeFirstResponder(web)
+            // Start one stop before an unlit level and let the native page handle Tab.
+            let next = try await web.evaluateJavaScript("\(levels)[1].classList.contains('lit') ? 2 : 1")
+            let index = try XCTUnwrap(next as? Int)
+            let level = try await web.evaluateJavaScript("\(levels)[\(index)].dataset.level")
+            let effort = try XCTUnwrap(level as? String)
+            XCTAssertNotEqual(effort, "medium")
+            try await js("\(levels)[\(index - 1)].focus()")
+            try key("\t", code: 48)
+            let focused = "document.activeElement?.matches('[data-level=\(effort)]:focus-visible') && getComputedStyle(document.activeElement.querySelector('circle')).outlineWidth === '1px'"
+            try await waitDOM(focused)
+            images.append(try await image("deck-models-level-focus"))
+            try key("\r", code: 36)
+            try await waitDOM("\(focused) && !!document.activeElement.querySelector('circle.preview')")
+            images.append(try await image("deck-models-level-after-enter"))
         case "deck-waiting":
             // The Deck of the app always manages its subscriptions. Its keys open a disclosure there only since #2416.
             let tools = try JSONDecoder().decode(EdgeDeckTools.self, from: edgeOutput(["deck-tools"]))

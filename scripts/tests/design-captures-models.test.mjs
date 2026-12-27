@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { teEdgeFixture } from '../../desktop/tests/cockpit/te-edge-fixture.mjs';
 import { plan } from '../design-captures-plan.mjs';
@@ -8,13 +8,21 @@ import { plan } from '../design-captures-plan.mjs';
 const root = new URL('../../', import.meta.url);
 const registry = JSON.parse(readFileSync(new URL('desktop/native/tools/ci/design-capture-registry.json', root), 'utf8'));
 const states = [
+  'knob-hint-long-name',
   'nine-used', 'overflow', 'ninth-selected', 'show-all', 'five-used-rings',
   'preview-max', 'compare-hover-preview', 'preview-restored', 'compare-hover',
   'compare-ring-focus', 'ring-selected', '3d', 'capped', 'compare-close',
   'long-name', 'unlisted', 'unlisted-more', 'provisional', 'recommended', 'empty-range', 'unscored-range', 'no-chart',
   'mixed-history',
   'outside-tier-entry', 'outside-tier-preview', 'outside-tier-3d', 'below-low-tier-preview',
+  'level-focus', 'level-after-enter',
 ];
+
+test('#3217: the release note limits the flat comparison to quota only with no lit key', () => {
+  const fragment = new URL('changelog.d/te-models-all-scope-one-read-3217.md', root);
+  const note = readFileSync(existsSync(fragment) ? fragment : new URL('CHANGELOG.md', root), 'utf8');
+  assert.match(note, /keeps the comparison chart and verdict when only quota data is available and no model key is lit\./);
+});
 
 test('Models capture registration covers each state exactly once for both finishes and locales', () => {
   const result = plan('Design-captures: 2525-te-models, 2487-te-deck-waiting', registry);
