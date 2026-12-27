@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,6 +20,69 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/store"
 )
+
+func TestHistoryJSONCodexScopeForget(t *testing.T) {
+	binary := buildAppBinary(t)
+	for _, tc := range []struct{ scope, gone string }{
+		{consent.ScopeCodexLocalHistory, "local_history"},
+		{consent.ScopeCodexRuntimeUsage, quota.ProvenanceCodexRuntime},
+		{consent.ScopeCodexAccountUsageSavedLogin, quota.ProvenanceSavedLogin},
+	} {
+		t.Run(tc.scope, func(t *testing.T) {
+			consentFixtureHome(t)
+			t.Setenv("MODELPLAN_HISTORY", "")
+			st, err := store.Locate()
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().UTC()
+			var ledger history.Ledger
+			ledger.SchemaVersion = 1
+			for _, feed := range []string{"local_history", quota.ProvenanceCodexRuntime, quota.ProvenanceSavedLogin, quota.ProvenanceUnknown} {
+				ledger.Cycles = append(ledger.Cycles, history.Cycle{Source: "codex", Kind: "weekly", Plan: feed,
+					FirstAt: now, LastAt: now, ResetsAt: now.Add(time.Hour), Feeds: []string{feed}})
+			}
+			writeFixture(t, history.Path(st.Dir), publicationJSON(t, ledger))
+			if err := consent.Change(consent.Path(), func(s *consent.State) error {
+				s.Scopes[tc.scope] = consent.Record{ConsentTextVersion: consent.TextVersion}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			check := func() {
+				t.Helper()
+				out, err := exec.Command(binary, "history", "--json", "--offline").Output()
+				if err != nil {
+					t.Fatal(err)
+				}
+				var doc history.Ledger
+				if err := json.Unmarshal(out, &doc); err != nil {
+					t.Fatal(err)
+				}
+				var plans []string
+				for _, c := range doc.Cycles {
+					plans = append(plans, c.Plan)
+				}
+				want := []string{"local_history", quota.ProvenanceCodexRuntime, quota.ProvenanceSavedLogin}
+				want = slices.DeleteFunc(want, func(plan string) bool { return plan == tc.gone })
+				if tc.scope == consent.ScopeCodexRuntimeUsage {
+					// The saved-login extension also requires the runtime grant.
+					want = []string{"local_history"}
+				}
+				slices.Sort(want)
+				slices.Sort(plans)
+				if !slices.Equal(plans, want) {
+					t.Errorf("history plans = %v, want %v", plans, want)
+				}
+			}
+			check()
+			if err := quota.EraseScope(quota.Paths{Cache: st.Dir}, tc.scope, true); err != nil {
+				t.Fatal(err)
+			}
+			check()
+		})
+	}
+}
 
 // A committed Forget hides the revoked rows at once, also while its erase is still owed.
 func TestHistoryJSONHidesForgottenClaudeCyclesWhileCleanupPending(t *testing.T) {

@@ -15,6 +15,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite" // pure Go, read-only use
+
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // Agents that keep their history in SQLite rather than in log files: ZCode (zcode.go) and
@@ -264,18 +266,32 @@ func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now 
 			DeferredLinks: c.DeferredLinks, DeferredLinkEpoch: c.DeferredLinkEpoch,
 		}, false
 	}
-	if !had {
-		// The tool's history was cleared through row N of its database: read on past it, so the
-		// rows from before the clear are not read again. When this database's row N is missing
-		// or is post-clear, it is not the database that was cleared (replaced since): it is read
-		// from the start, and the clear time keeps its earlier requests out.
-		if n := l.cleared.dbRows(source); n > 0 {
-			if at, err := anchorOf(db, anchor, n); err == nil && at != "" {
-				if pre, err := preClear(db, postClear, n, cleared); err == nil && pre {
-					c.RowID, atClear = n, true
-				}
+	if !had && cleared > 0 {
+		// Only the admitted scan can settle the gap between the cached cursor and the clear.
+		// Find the last old row in this file, including after a replacement. The bounded
+		// scan below it still selects every eligible row, even when timestamps run backwards.
+		n := l.cleared.dbRows(source)
+		if n > 0 {
+			at, err := anchorOf(db, anchor, n)
+			if err != nil {
+				return false
+			}
+			pre, err := preClear(db, postClear, n, cleared)
+			if err != nil {
+				return false
+			}
+			if at == "" || !pre {
+				n = 0
 			}
 		}
+		query := `SELECT COALESCE(MAX(rowid), ?) FROM model_usage WHERE rowid > ? AND CAST(COALESCE(started_at, 0) AS INTEGER) < ?`
+		if source == toolid.OpenCodeSource {
+			query = `SELECT COALESCE(MAX(rowid), ?) FROM session_message WHERE rowid > ? AND CAST(COALESCE(json_extract(data, '$.time.created'), 0) AS INTEGER) < ?`
+		}
+		if err := db.QueryRow(query, n, n, cleared).Scan(&n); err != nil {
+			return false
+		}
+		c.RowID, atClear = n, n > 0
 	} else if c.RowID > 0 {
 		// A database recreated (or emptied, or renumbered) at the same path numbers its rows from 1
 		// again: past the old watermark its first rows would never be read. When the row at the
