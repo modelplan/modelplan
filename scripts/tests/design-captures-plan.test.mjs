@@ -690,6 +690,10 @@ test("the Deck tour captures step 4 in both finishes and languages, with Next fo
   const [scenario] = p.scenarios;
   const harness = scenario.harnessFiles.map(file => fs.readFileSync(new URL("../../" + file, import.meta.url), "utf8")).join("\n");
   assert.ok(harness.includes(`func ${scenario.filter.split("/")[1]}() async throws { try await edgeCaptures("tour-step4") }`));
+  const tour = harness.split('case "tour-step4":')[1].split('case "deck":')[0];
+  const afterTab = tour.slice(tour.lastIndexOf('try tourKey(48, "\\t")'));
+  assert.match(afterTab, /\[data-tour=next\]:focus[\s\S]*requestAnimationFrame\(\(\) => requestAnimationFrame\(resolve\)\)[\s\S]*image\("tour-step4-next-focus"/);
+  assert.match(afterTab, /XCTAssertNotEqual\(unfocusedHash, focusedHash/);
   const pictures = ["silver", "black"].flatMap(finish => [
     `tour-step4-${finish}-en-US.png`, `tour-step4-${finish}-zh-CN.png`, `tour-step4-next-focus-${finish}-zh-CN.png`,
   ]);

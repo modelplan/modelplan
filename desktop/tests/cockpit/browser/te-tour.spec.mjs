@@ -127,9 +127,9 @@ test('D712: tour copy belongs to the lower display and the dial demonstration re
   await expect(page.getByText(/^点菜单栏图标打开速览/)).toBeVisible();
 });
 
-async function openTour(page, locale = 'en', theme = 'day') {
+async function openTour(page, locale = 'en', theme = 'day', native = false) {
   await page.setViewportSize({ width: 580, height: 528 });
-  await page.goto('/?skin=te&pageId=' + pageId);
+  await page.goto('/?skin=te&pageId=' + pageId + (native ? '&hardware=native' : ''));
   const send = commands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
   expect(await receive('load', { appearance: { ...appearance, locale, theme, reduceMotion: true }, shell })).toBe(true);
@@ -263,8 +263,8 @@ test('P2-60: the keyboard focus line of a tour control stays clear of its letter
 test.describe('at 2x', () => {
   test.use({ deviceScaleFactor: 2 });
 
-  async function stepFour(page, locale, theme) {
-    const guide = await openTour(page, locale, theme);
+  async function stepFour(page, locale, theme, native = false) {
+    const guide = await openTour(page, locale, theme, native);
     await expect(page.locator('.te-deck')).toHaveAttribute('data-finish', theme === 'day' ? 'silver' : 'black');
     for (let step = 1; step < 4; step++) await page.keyboard.press('ArrowRight');
     await expect(guide).toHaveAttribute('data-step', '4');
@@ -340,6 +340,37 @@ test.describe('at 2x', () => {
           expect.soft(line.bottom, where).toBeLessThan(tapeTop);
           expect.soft(line.bottom, where).toBeLessThan(labels.top);
         }
+      }
+    }
+  });
+
+  test('Tour step 4 paints the Chinese Next outline on the native Deck glass', async ({ page }) => {
+    for (const theme of ['day', 'night']) {
+      const guide = await stepFour(page, 'zh-CN', theme, true);
+      await expect(page.locator('.te-deck')).toHaveAttribute('data-hardware', 'native');
+      const next = guide.locator('[data-tour=next]');
+      await expect(guide.getByRole('heading')).toBeFocused();
+      const before = decodePng(await page.screenshot());
+      await page.keyboard.press('Tab');
+      await expect(page.locator('[data-role=quota-tape]')).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(next).toBeFocused();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await expect(next).toHaveCSS('outline-width', '1px');
+      await expect(next).toHaveCSS('outline-style', 'solid');
+      const after = decodePng(await page.screenshot());
+      const box = await next.boundingBox();
+      const x = Math.round((box.x + box.width / 2) * 2);
+      const y = Math.round((box.y + box.height / 2) * 2);
+      // At 2x the 1 pt outline is two pixels wide, one point outside the button.
+      const edges = [
+        [x, Math.round(box.y * 2) - 4], [x, Math.round((box.y + box.height) * 2) + 2],
+        [Math.round(box.x * 2) - 4, y], [Math.round((box.x + box.width) * 2) + 2, y],
+      ];
+      for (const [left, top] of edges) {
+        const pixel = image => image.data[(top * image.width + left) * image.channels + 1];
+        expect(pixel(before), theme).toBeLessThan(60);
+        expect(pixel(after), theme).toBeGreaterThan(200);
       }
     }
   });

@@ -695,12 +695,13 @@ extension G1SettingsJourneys {
                 (try? await web.callAsyncJavaScript("return " + expression, arguments: [:], in: nil, contentWorld: .page)) as? Bool == true
             }
         }
-        func image(_ name: String, hullCovered: Bool = false, scale: CGFloat = 1) async throws -> [String: Any] {
+        func image(_ name: String, hullCovered: Bool = false, scale: CGFloat = 1, activate: Bool = true) async throws -> [String: Any] {
             try await waitDOM("document.querySelector('[data-role=te-deck]')?.dataset.finish === '\(dark ? "black" : "silver")'")
             _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
             try await edgeLampsSettled(window, mount, web, scenario: "\(name)-\(suffix)", hullCovered: hullCovered)
             let captureScale: CGFloat = area == "no-usage-source" ? 2 : scale
-            var result = try await capture.capture(window, scenario: "\(name)-\(suffix)", locale: locale, scale: captureScale)
+            var result = try await capture.capture(window, scenario: "\(name)-\(suffix)", locale: locale,
+                                                   scale: captureScale, activate: activate)
             let renderedFinish = try await web.evaluateJavaScript("document.querySelector('[data-role=te-deck]').dataset.finish") as? String
             result["teFinish"] = try XCTUnwrap(renderedFinish)
             return result
@@ -856,14 +857,30 @@ extension G1SettingsJourneys {
             }
             try await g1Wait("step 4 on the native Deck") { mount.lastFrame?.tour?.step == 4 }
             try await waitDOM("!!document.querySelector('.te-tour-controls') && !document.querySelector('.te-tour-controls :focus') && !!document.querySelector('[data-role=quota-tape]')")
-            images.append(try await image("tour-step4", hullCovered: true, scale: 2))
+            let unfocused = try await image("tour-step4", hullCovered: true, scale: 2)
+            images.append(unfocused)
             if locale == "zh-CN" {
                 // Tab reaches the tape first, then Next. Let the tour handle keyboard modality.
+                window.makeFirstResponder(web)
+                try await waitDOM("document.hasFocus()")
                 try tourKey(48, "\t")
                 try await waitDOM("document.activeElement.matches('[data-role=quota-tape]')")
                 try tourKey(48, "\t")
-                try await waitDOM("document.activeElement.matches('[data-kbd-nav] .te-tour [data-tour=next]')")
-                images.append(try await image("tour-step4-next-focus", hullCovered: true, scale: 2))
+                try await waitDOM("!!document.querySelector('[data-kbd-nav] .te-tour [data-tour=next]:focus')")
+                let painted = try await web.callAsyncJavaScript("""
+                    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                    const next = document.querySelector('[data-kbd-nav] .te-tour [data-tour=next]:focus');
+                    if (!document.hasFocus() || !next) return false;
+                    const style = getComputedStyle(next);
+                    return style.outlineStyle === 'solid' && style.outlineWidth === '1px';
+                    """, arguments: [:], in: nil, contentWorld: .page)
+                XCTAssertEqual(painted as? Bool, true, "Next lost keyboard focus or its outline in \(suffix)")
+                // A window focus event clears keyboard navigation. Keep the already active window as it is.
+                let focused = try await image("tour-step4-next-focus", hullCovered: true, scale: 2, activate: false)
+                let unfocusedHash = try XCTUnwrap((unfocused["sha256"] as? [String: String])?["tour-step4-\(suffix).png"])
+                let focusedHash = try XCTUnwrap((focused["sha256"] as? [String: String])?["tour-step4-next-focus-\(suffix).png"])
+                XCTAssertNotEqual(unfocusedHash, focusedHash, "Next focus did not change the picture in \(suffix)")
+                images.append(focused)
             }
         case "deck":
             let tools = try JSONDecoder().decode(EdgeDeckTools.self, from: edgeOutput(["deck-tools"]))
