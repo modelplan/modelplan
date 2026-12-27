@@ -43,8 +43,8 @@ successful capture, these are missing:
 
 ## Choosing scenarios
 
-A change of a surface that no scenario shows brings its own scenario in the same pull request and declares it. When a
-pull request changes the registry or a harness file, the job takes both from its head; otherwise from `main`.
+A change of a surface that no scenario shows brings its own scenario in the same pull request and declares it.
+The job always takes the registry, harness and verifiers from the pull request's head.
 
 Add one line to the PR body:
 
@@ -104,8 +104,8 @@ verifier's last line, or the missing output. Scenarios after the failed one do n
 before it are uploaded as `design-captures-partial-pr-<pr>-<sha>`, which is not a complete capture. A job that never got a hosted
 runner has no such line; GitHub's own annotation says so, and a re-run is enough.
 
-A compile error in a harness file means the harness and the PR's code disagree: merge `main` into the PR, or fix the
-harness in the PR, which is then captured with its own.
+The job checks the declaration before the build. If a named scene exists on `main` and is missing at the head, the
+capture plan reports `merge main: scene <name> came after this branch`. The compile and test verdict is independent.
 
 `lamps not settled after 10.0 s` comes from a `2487-*`, `2525-*` or `2400-*` Deck scenario. Before each image the harness compares the
 lamps of the page, of the native frame and of the hull on screen, and it saves no image while they differ. The message
@@ -120,9 +120,8 @@ it did, the app lost or did not present its last hull drawing: that is a fault t
 - The declaration is read from the pull request through the API when the job runs, not from the PR's checkout. A new
   body takes effect on the next run (re-run the failed jobs, or dispatch the workflow with `pr` and `sha`).
 - The parser (`scripts/design-captures-plan.mjs`) is taken from `main` and checks every value of the registry; no shell text
-  comes from it. The registry, the harness `.swift` files and the verifier are `main`'s too, unless the pull request changes
-  them: then they are its own, like the tests this job runs from it anyway, and the run says so. The design reviewer reads
-  that harness change with the pictures.
+  comes from it. The parser consults the registry on `main` only to diagnose a missing scene. The design reviewer reads
+  the head's harness with the pictures. The harness SHA recorded with the pictures is the head SHA.
 - The subject is the verified full head SHA of the PR (the job fails if it is no longer the head when it starts). Each scenario writes
   to `design-captures/<id>/` in the artifact.
 

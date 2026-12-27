@@ -1662,8 +1662,7 @@
         "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SettingsWindowCaptureTests.swift"
       ],
       "swiftFlags": [
-        "-DMODELPLAN_TEST_ONLY_SPI",
-        "-DMODELPLAN_CAUSE_HELPERS"
+        "-DMODELPLAN_TEST_ONLY_SPI"
       ],
       "npmBuild": true,
       "outputs": [
@@ -1753,8 +1752,7 @@
         "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SettingsWindowCaptureTests.swift"
       ],
       "swiftFlags": [
-        "-DMODELPLAN_TEST_ONLY_SPI",
-        "-DMODELPLAN_CAUSE_HELPERS"
+        "-DMODELPLAN_TEST_ONLY_SPI"
       ],
       "npmBuild": true,
       "outputs": [
