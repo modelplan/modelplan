@@ -1151,16 +1151,18 @@ import ModelPlanWire
                         surface: surface, device: device, panes: panes)
     }
 
-    /// #3344: the same rows after a press of Retry that started no read: one names the full minute of the next read (its
-    /// time has seconds), one says that the reader did not answer.
+    /// #3344 and #3410: a scheduled read, no reply, and a retry in progress on a stale subscription.
     private func captureRetryAnswers(to out: URL, surface: TELayout.Surface, device: MTLDevice,
                                      panes: [String: String]) throws {
-        let subscriptions = [("kiro", "Kiro"), ("cursor", "Cursor")].map { item in
+        var subscriptions = [("kiro", "Kiro"), ("cursor", "Cursor")].map { item in
             SettingsSubscription(id: item.0, name: .init(item.1, item.1), vendor: item.0, source: .unavailable, causeCode: "rpc_error", tool: item.0)
         }
         let waiting = try WireRefreshScheduled(scope: "kiro.runtime_usage", at: .init("2026-12-25T14:05:07Z"), disabledReason: .cooldown)
         let answer = try XCTUnwrap(RetryNotice.reply([waiting], tool: "kiro", timeZone: try XCTUnwrap(TimeZone(identifier: "UTC"))))
-        try captureRows(subscriptions, notices: ["kiro": answer.text, "cursor": RetryNotice.unanswered.text], name: "subscriptions-retry",
+        let reading = try TERetryAnswerPictures.reading()
+        subscriptions.append(reading.subscription)
+        try captureRows(subscriptions, notices: ["kiro": answer.text, "cursor": RetryNotice.unanswered.text,
+                                                 reading.subscription.id: reading.notice.text], name: "subscriptions-retry",
                         to: out, surface: surface, device: device, panes: panes)
         // #3344: the six notes of a press the app still holds, one on a row each.
         let tools = [("kiro", "Kiro"), ("cursor", "Cursor"), ("copilot", "GitHub Copilot"), ("codex", "Codex"), ("claude", "Claude"),
@@ -1218,6 +1220,11 @@ import ModelPlanWire
                 let label = try XCTUnwrap(all(view).first { ids.contains($0.accessibilityIdentifier()) } as? NSTextField, item.id)
                 XCTAssertEqual(label.stringValue, item.name.value(language))
                 XCTAssertLessThanOrEqual(label.intrinsicContentSize.width, label.bounds.width + 1, "cut off: \(item.id)")
+                if let notice = notices[item.id] {
+                    let field = try XCTUnwrap(all(view).first { $0.accessibilityIdentifier() == "subscriptions.notice." + item.id } as? NSTextField)
+                    XCTAssertEqual(field.stringValue, notice.value(language))
+                    XCTAssertNotNil(all(view).first { $0.accessibilityIdentifier() == "subscriptions.fix." + item.id })
+                }
             }
             // #3344: a note shows whole, inside its row and clear of the row's buttons and switch.
             for (id, note) in notices {
@@ -1242,7 +1249,8 @@ import ModelPlanWire
                 colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
             bitmap.size = bounds.size
             chrome.cacheDisplay(in: bounds, to: bitmap)
-            let suffix = (language == .english ? "en-" : "zh-") + finish.rawValue
+            let locale = language == .english ? "en" : "zh"
+            let suffix = notices.isEmpty ? "\(locale)-\(finish.rawValue)" : "\(finish.rawValue)-\(locale)"
             try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
                 .write(to: out.appendingPathComponent("\(name)-\(suffix).png"))
         }

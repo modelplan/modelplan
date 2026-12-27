@@ -2,19 +2,31 @@
 import Foundation
 import ModelPlanWire
 
-/// #3344: what a press of "Retry" says when it started no read: why not, or what it still waits for before it is sent.
+/// The answer to a press of "Retry" on a quota row.
 public struct RetryNotice: Equatable, Sendable {
     public let text: SettingsText
     /// The same answer for the subscription manager, whose state column is 132 points wide.
     public let short: SettingsText
     /// The engine reads the tool then without another press. Nil when it named no time.
     public let until: Date?
-    /// The words say that the reader asks again on its own. False on a row the engine does not read.
+    /// The reader is working or will try again on its own. Both answers require a visible, enabled row.
     public let promisesRead: Bool
     /// The app holds the press and has not sent it: the tool keeps its row until it does.
     public let isHeld: Bool
+    /// The engine's admission time, used to distinguish this attempt from the reading already on the row.
+    let readingSince: Date?
     public init(text: SettingsText, short: SettingsText, until: Date? = nil, promisesRead: Bool = false, isHeld: Bool = false) {
         self.text = text; self.short = short; self.until = until; self.promisesRead = promisesRead; self.isHeld = isHeld
+        self.readingSince = nil
+    }
+
+    private init(text: SettingsText, short: SettingsText, readingSince: Date) {
+        self.text = text
+        self.short = short
+        self.until = nil
+        self.promisesRead = true
+        self.isHeld = false
+        self.readingSince = readingSince
     }
 
     /// The request failed, so nothing was asked and nothing is planned.
@@ -59,11 +71,15 @@ public struct RetryNotice: Equatable, Sendable {
     static let retriesOnItsOwn = RetryNotice(text: .init("Asked too recently; it will retry on its own", "刚问过，稍后自动重试"),
                                              short: .init("Retries on its own", "稍后自动重试"), promisesRead: true)
 
-    /// The engine's reply for `tool`. Nil when a read of its quota started: the row then shows the result itself.
+    /// The engine's reply for `tool`.
     public static func reply(_ scheduled: [WireRefreshScheduled], tool: String, timeZone: TimeZone = .current) -> RetryNotice? {
         // A press asks for every source. The tool's local records say nothing about its quota.
         let own = scheduled.filter { $0.scope.hasPrefix(tool + ".") && !$0.scope.hasSuffix(".local_history") }
-        guard !own.contains(where: { $0.disabledReason == nil }) else { return nil }
+        let admitted = own.filter { $0.disabledReason == nil }
+        if let started = admitted.compactMap({ date($0.at) }).min() {
+            return RetryNotice(text: .init("Reading…", "正在读取…"), short: .init("Reading…", "正在读取…"),
+                               readingSince: started)
+        }
         let waiting = own.filter { $0.disabledReason == .cooldown }
         if !waiting.isEmpty {
             guard let next = waiting.compactMap({ date($0.at) }).min() else { return retriesOnItsOwn }
@@ -85,7 +101,7 @@ public struct RetryNotice: Equatable, Sendable {
         return .init(text: .init("Not read: reading is not allowed right now", "没有读取：现在不允许读取"), short: .init("Not allowed now", "现在不允许读取"))
     }
 
-    private static func date(_ stamp: WireTimestamp) -> Date? {
+    static func date(_ stamp: WireTimestamp) -> Date? {
         let fractional = ISO8601DateFormatter(); fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return fractional.date(from: stamp.rawValue) ?? ISO8601DateFormatter().date(from: stamp.rawValue)
     }

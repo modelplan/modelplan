@@ -2774,8 +2774,6 @@ struct StatusNoticePresentation {
     func retryReading(_ tool: String) {
         let reason = lifecycleState?.reason.rawValue ?? "unmanaged"
         DiagnosticsLog.shared.info("retry", "pressed reason=\(reason)")
-        // The last press's answer goes, so a press never shows as if nothing had happened.
-        scopeConsentEntry.controller.setRetryNotice(nil, tool: tool)
         sendOrHoldRetries([tool])
         // No reader, or nothing from it: start it again. The held press goes out when it is back.
         if let state = lifecycleState, state.osGateOpen, case .unavailable = state.presentation { lifecycleCoordinator?.retryPending() }
@@ -2808,6 +2806,8 @@ struct StatusNoticePresentation {
     private func refreshRetries(_ tools: Set<String>) {
         let controller = scopeConsentEntry.controller
         let delivery = lifecycleState?.delivery, closures = gateClosures
+        var running: [String: RetryNotice] = [:]
+        for tool in tools { running[tool] = controller.beginRetry(tool: tool) }
         // Asked right before the request leaves: the hidden list goes out first, and the app can move on meanwhile.
         let proceed: @MainActor () -> Bool = { [weak self] in
             // A gate that closed since then dropped the press, also when it is open again by now.
@@ -2815,8 +2815,6 @@ struct StatusNoticePresentation {
             // The app moved on before the request: the press waits again, or goes to the reader that is there now.
             guard !self.lifecyclePaused, self.lifecycleState?.delivery == delivery else { self.sendOrHoldRetries(tools); return false }
             DiagnosticsLog.shared.info("retry", "request")
-            // Sent now: nothing waits any more, and the reply brings its own words.
-            for tool in tools { controller.setRetryNotice(nil, tool: tool) }
             return true
         }
         Task { [weak self] in
@@ -2828,7 +2826,7 @@ struct StatusNoticePresentation {
                 switch result {
                 case .success(let reply):
                     DiagnosticsLog.shared.info("retry", "reply")
-                    for tool in tools { controller.setRetryNotice(RetryNotice.reply(reply.scheduled, tool: tool), tool: tool) }
+                    for tool in tools { controller.setRetryNotice(RetryNotice.reply(reply.scheduled, tool: tool), tool: tool, continuing: running[tool]) }
                 case .failure:
                     DiagnosticsLog.shared.info("retry", "failed")
                     // The reader went down with the request: the press waits for it, and no row says it did not answer.

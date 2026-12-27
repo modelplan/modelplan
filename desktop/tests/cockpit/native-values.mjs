@@ -63,6 +63,7 @@ export const retryAnswers = [
   ['Sends after check', '确认权限后发送'],
   ['Sends after readings', '读数到了发送'],
   ['Retries on its own', '稍后自动重试'],
+  ['Reading…', '正在读取…'],
   ['Retries at {at}', '{at} 自动重试'],
   ['Hidden', '已隐藏'],
   ['Offline', '离线'],

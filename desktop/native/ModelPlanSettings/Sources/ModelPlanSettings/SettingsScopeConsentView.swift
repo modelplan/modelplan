@@ -656,6 +656,10 @@ import ModelPlanWire
                 line(Self.firstRunKeyLine, id: prefix + "keylater." + id)
             }
         }
+        if settings, !takesKeyHere, let provider = ReaderKeyProvider(rawValue: id),
+           let note = keySection?.removalNote(for: provider) {
+            column.addArrangedSubview(note)
+        }
         if settings, tool.detected, controller.openCodeAPIKeyOffer(forTool: id) != nil {
             let allow = synchronousButton(.init("Allow API key reading…", "允许读取 API 密钥…"),
                 id: prefix + "apiKey.allow." + id, enabled: controller.canMutate) { [weak self] in
@@ -839,6 +843,8 @@ import ModelPlanWire
     public static let zcodeKeychainLine = SettingsText(
         "ZCode may keep its sign-in key in the Keychain. Allow ModelPlan to read it in Settings; when macOS asks, choose Always Allow.",
         "ZCode 的登录密钥可能保存在钥匙串中。请在设置中允许 ModelPlan 读取；macOS 询问时请选择“始终允许”。")
+    public static let cleanupPendingLine = SettingsText(
+        "Permission cleanup is pending. Check current permissions to follow progress.", "权限清理尚未完成，可检查当前权限查看进度。")
     private func keychainAllowButton() -> ScopeConsentButton {
         button(.init("Allow reading", "允许读取"), id: "scope.keychain.allow", enabled: controller.canMutate) { [weak self] in await self?.controller.allowKeychain() }
     }
@@ -889,7 +895,7 @@ import ModelPlanWire
         case .requestFailed: label(.init("The request could not finish. Check the engine connection and current permissions.", "请求未能完成，请检查引擎连接和当前权限。"))
         case .checking: label(.init("Checking current permissions…", "正在检查当前权限…"))
         case .waitingForFacts: label(.init("Waiting for current permission facts. No change has been assumed.", "等待当前权限信息；尚未假定变更成功。"))
-        case .cleanupPending: label(.init("Permission cleanup is pending. Check current permissions to follow progress.", "权限清理尚未完成，可检查当前权限查看进度。"))
+        case .cleanupPending: label(Self.cleanupPendingLine)
         }
         let inspect = button(.init("Check current permissions", "检查当前权限"), id: "scope.inspect", enabled: controller.canInspect) { [weak self] in await self?.controller.inspectConsent() }
         if firstRun { line([inspect]) }
@@ -1087,7 +1093,7 @@ import ModelPlanWire
         let section = keySection ?? ReaderKeySection(backend: backend, language: language)
         section.look = look
         section.onPresenceChange = { [weak self] in self?.render() }
-        // #3404: the entry stays on the row after Remove, so that "Key removed." is read where it was pressed.
+        // #3404: keep the field open where allowed and follow the row if it moves.
         section.onKeyRemoved = { [weak self] provider in
             self?.keyEntryOpen.insert(provider.rawValue); self?.removedKeyTools.insert(provider.rawValue)
         }
@@ -1096,13 +1102,16 @@ import ModelPlanWire
     }
     /// D90 / SET-9-41 in the rows layout (macrev2-804-1): a key-only tool's row carries its key entry once
     /// "Add key" was pressed, or while a key is saved or was found in the Keychain (so its actions stay reachable). One row per provider.
-    private func rowKeyEntry(_ row: SubscriptionRow) -> NSView? {
-        guard let provider = ReaderKeyProvider(rawValue: row.tool), row.section != .notInstalled || provider.isAPIAccount, !mountedKeyEntries.contains(provider),
-              let section = readerKeySection() else { return nil }
+    private func rowKeyEntry(_ row: SubscriptionRow) -> (entry: NSView?, removalNote: NSView?) {
+        guard let provider = ReaderKeyProvider(rawValue: row.tool), !mountedKeyEntries.contains(provider) else { return (nil, nil) }
+        guard row.section != .notInstalled || provider.isAPIAccount else {
+            return (nil, keySection?.removalNote(for: provider))
+        }
+        guard let section = readerKeySection() else { return (nil, nil) }
         let entry = section.inlineEntry(for: provider)
-        guard keyEntryOpen.contains(row.tool) || entry.entry.status.hasKey else { return nil }
+        guard keyEntryOpen.contains(row.tool) || entry.entry.status.hasKey else { return (nil, nil) }
         mountedKeyEntries.insert(provider)
-        return entry
+        return (entry, nil)
     }
     /// D87 slice 6/7: build the row model from the host's context and the controller's accepted facts, and show it.
     private func renderSubscriptionRows(_ context: SubscriptionRowsContext) {
@@ -1152,7 +1161,7 @@ import ModelPlanWire
             fixAvailable: { [weak self] row in self?.canPerformFix(row.withCapabilityFix) ?? false },
             notInstalledExpanded: notInstalledExpanded, notices: notices, handlers: handlers, highlightedID: highlightedRowID,
             expandedDetails: expandedDetails,
-            keyEntry: { [weak self] row in self?.rowKeyEntry(row) },
+            keyEntry: { [weak self] row in self?.rowKeyEntry(row) ?? (nil, nil) },
             aliasField: { [weak self] row in self?.rowActions.aliasField?(row.id) },
             look: look, keyViewsChanged: { [weak self] in self?.rowActions.keyViewsChanged?() },
             mayRead: { [controller] tool in

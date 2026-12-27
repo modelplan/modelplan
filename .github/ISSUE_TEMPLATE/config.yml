@@ -1,5 +1,11 @@
-blank_issues_enabled: true
+blank_issues_enabled: false
 contact_links:
+  - name: Questions / 提问
+    url: https://github.com/modelplan/modelplan/discussions/categories/q-a
+    about: Ask how to use ModelPlan in Discussions Q&A. 使用 ModelPlan 时有疑问，请到讨论区问答板块提问。
+  - name: Security vulnerabilities / 安全漏洞
+    url: https://github.com/modelplan/modelplan/security/policy
+    about: Follow the security policy to report a vulnerability privately. 请按安全政策私下报告漏洞。
   - name: Methodology / 方法与来源
     url: https://modelplan.ai/methodology
     about: How ability, cost, time and the recommended effort are worked out. 能力、成本、耗时和推荐档怎么算。

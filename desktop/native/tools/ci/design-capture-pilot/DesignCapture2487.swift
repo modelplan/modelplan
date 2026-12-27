@@ -90,6 +90,7 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture3028() async throws { try await edgeCaptures("mcp") }
     func testHostedDesignCapture3313() async throws { try await edgeCaptures("cause-words") }
     func testHostedDesignCaptureModels2525() async throws { try await edgeCaptures("models-nine") }
+    func testHostedDesignCaptureModels3987() async throws { try await edgeCaptures("models-off-dock") }
 
     private func edgeCaptures(_ area: String) async throws {
         let capture = try XCTUnwrap(try HostedDesignCapture())
@@ -289,7 +290,8 @@ extension G1SettingsJourneys {
         Object.assign(row, { state: 'fresh', reason: { code: 'ok', text: { en: 'Reading available', zh: '已有读数' } },
           nextStep: null, expiresAt: null, stateAfterExpiry: null });
         delete row.refreshNotBefore;
-        for (const key of ['activity', 'today', 'credits', 'widgetRefill', 'refreshNotBefore', 'resetCards']) delete account[key];
+        for (const key of ['activity', 'today', 'widgetRefill', 'refreshNotBefore', 'resetCards']) delete account[key];
+        account.credits = null;
         account.plan = { id: 'plan-' + index, name: { en: plan, zh: plan } };
         const failed = scene === 'rows-failed' || scene === 'quota-all-failed' && index < 3;
         const kept = failed || scene === 'rows-old';
@@ -323,7 +325,8 @@ extension G1SettingsJourneys {
         const limiting = windows.at(-1).id;
         const display = account.quotaDisplay[0];
         Object.assign(display, { state: kept ? 'stale' : single || windows.length === 2 ? 'normal' : 'used_up',
-          limitingWindowId: limiting, tightestWindowId: limiting, cells: windows.slice(0, 2).map(w => ({ windowId: w.id })),
+          limitingWindowId: limiting, tightestWindowId: limiting, cells:
+            [0, 1].map(position => windows[position] ? { windowId: windows[position].id } : {}),
           windows: windows.map(w => ({ id: w.id, state: kept ? 'stale' : w.remainingPercent === 0 ? 'used_up' : 'normal' })) });
         account.quotaDisplay = [display];
         if (reserve) {
@@ -577,10 +580,12 @@ extension G1SettingsJourneys {
                 (try? await web.callAsyncJavaScript("return " + expression, arguments: [:], in: nil, contentWorld: .page)) as? Bool == true
             }
         }
-        func image(_ name: String, hullCovered: Bool = false, scale: CGFloat = 1) async throws -> [String: Any] {
+        func image(_ name: String, hullCovered: Bool = false, scale: CGFloat = 1,
+                   holdingComparison: Bool = false) async throws -> [String: Any] {
             try await waitDOM("document.querySelector('[data-role=te-deck]')?.dataset.finish === '\(dark ? "black" : "silver")'")
             _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
-            try await edgeLampsSettled(window, mount, web, scenario: "\(name)-\(suffix)", hullCovered: hullCovered)
+            try await edgeLampsSettled(window, mount, web, scenario: "\(name)-\(suffix)", hullCovered: hullCovered,
+                                       holdingComparison: holdingComparison)
             var result = try await capture.capture(window, scenario: "\(name)-\(suffix)", locale: locale,
                                                    scale: area == "no-usage-source" ? 2 : scale)
             let renderedFinish = try await web.evaluateJavaScript("document.querySelector('[data-role=te-deck]').dataset.finish") as? String
@@ -855,12 +860,12 @@ extension G1SettingsJourneys {
             images.append(try await image("deck-models-recommended"))
             fixture = try edgeData("models-empty-range", clock: clock)
             coordinator.refresh()
-            let empty = locale == "en-US" ? "No models used in this range" : "范围内没有型号记录"
+            let empty = locale == "en-US" ? "No models used in this range" : "这段时间没有型号记录"
             try await waitDOM("\(chart)?.textContent === '\(empty)'")
             images.append(try await image("deck-models-empty-range"))
             fixture = try edgeData("models-unscored-range", clock: clock)
             coordinator.refresh()
-            let unscored = locale == "en-US" ? "No published tiers for models used in this range" : "这个范围内用过的型号没有已发布的档位"
+            let unscored = locale == "en-US" ? "No published tiers for models used in this range" : "这段时间用过的型号没有公开的档位数据"
             try await waitDOM("\(chart)?.textContent === '\(unscored)'")
             images.append(try await image("deck-models-unscored-range"))
             fixture = try edgeData("models-no-chart", clock: clock)
@@ -880,7 +885,15 @@ extension G1SettingsJourneys {
                 try await press("key-model-1")
                 coordinator.refresh()
                 let mark = below ? "NONE" : "EXTR"
-                try await waitDOM("document.querySelector('[data-role=te-base]')?.textContent.includes('Model 1') && !document.querySelector('[data-role=te-preview-point]') && document.querySelector('[data-model-id=comparison-0]')?.dataset.cost === '3'")
+                // The lit point is read-only. Its High tier costs 3, like Model 3, whose selectable point
+                // carries the absolute cost. Both must show the same multiplier against the lit tier.
+                let lit = "document.querySelector('[data-role=te-lit-model]')"
+                let equalCost = "document.querySelector('[data-model-id=comparison-2]')"
+                try await waitDOM("""
+                    \(plate) === '\(vs)Model 1 ★H' && !document.querySelector('[data-role=te-preview-point]') &&
+                    \(lit)?.getAttribute('aria-label')?.includes('×1.0') &&
+                    \(equalCost)?.dataset.cost === '3' && \(equalCost)?.getAttribute('aria-label')?.includes('×1.0')
+                    """)
                 XCTAssertEqual(fixture.details?.effortComparisons?.ladders.first?.current, below ? "none" : "extreme")
                 if !below { images.append(try await image("deck-models-outside-tier-entry")) }
                 // An outside tier has no physical detent. Start from the native knob's actual
@@ -908,6 +921,59 @@ extension G1SettingsJourneys {
                     images.append(try await image("deck-models-below-low-tier-preview"))
                 }
             }
+        case "models-off-dock":
+            try await press("key-page-models")
+            let knob = try XCTUnwrap(mount.input.parts["knob"])
+            let dot = "document.querySelector('[data-role=te-dot]')"
+            let selected = "document.querySelector('[data-role=te-model-key][aria-pressed=true]')"
+            let recommended = locale == "en-US" ? "Recommended" : "推荐"
+            try await waitDOM("""
+                Array.from(document.querySelectorAll('[data-role=te-model-key]'), key => key.title).slice(0, 3)
+                    .join(',') === 'Model A,Model B,Model C' &&
+                document.querySelector('[data-act=model3]').textContent.endsWith('+1') &&
+                \(selected)?.title === 'Model A' && \(dot)?.getAttribute('aria-label')?.endsWith(' M') &&
+                document.querySelector('[data-role=te-lit-model] .model-name')?.getAttribute('aria-label') === 'Model A'
+                """)
+            try await g1Wait("the recommended tier on the knob and the first model key") {
+                mount.lastFrame?.currentTier == nil && mount.lastFrame?.recommendedTier?.rawValue == "M" &&
+                mount.lastFrame?.legends?.first { $0.partId == "key-model-1" }?.recommended == true
+            }
+            images.append(try await image("deck-models-off-dock-order"))
+
+            // Turning unfolds the levels. Holding Space returns to the baseline without folding the bars away.
+            func space(_ type: NSEvent.EventType) throws {
+                let event = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49))
+                XCTAssertTrue(mount.routeKey(event))
+            }
+            func holdComparison(_ name: String, tier: String) async throws {
+                try await g1Wait("knob ready for \(name)") { mount.input.canUse(knob) && !deck.engineBusy }
+                XCTAssertTrue(knob.accessibilityPerformIncrement())
+                try await g1Wait("preview for \(name)") { mount.lastFrame?.previewTier != nil }
+                XCTAssertTrue(window.makeFirstResponder(knob))
+                try space(.keyDown)
+                try await waitDOM("""
+                    document.querySelector('.te-compare-name')?.textContent === '\(name)' &&
+                    document.querySelector('.te-compare-head .te-badge')?.textContent === '★M' &&
+                    \(selected)?.title === '\(name)' && \(dot)?.getAttribute('aria-label')?.endsWith(' \(tier)') &&
+                    document.querySelector('[data-level=high] circle')?.classList.contains('current') === ('\(tier)' === 'H') &&
+                    Array.from(document.querySelectorAll('[data-role=comparison-now]'), mark => mark.textContent)
+                        .filter(text => text === '\(recommended) ★M').length === 3
+                    """)
+            }
+            try await holdComparison("Model A", tier: "M")
+            images.append(try await image("deck-models-off-dock-history-level", holdingComparison: true))
+            try space(.keyUp)
+            try await g1Wait("the preview returns after the hold") { mount.lastFrame?.previewTier != nil }
+            try await press("key-model-2")
+            try await g1Wait("the session's High on the knob and the second model key") {
+                mount.lastFrame?.currentTier?.rawValue == "H" && mount.lastFrame?.recommendedTier?.rawValue == "M" &&
+                mount.lastFrame?.legends?.first { $0.partId == "key-model-2" }?.detail == "H"
+            }
+            try await holdComparison("Model B", tier: "H")
+            images.append(try await image("deck-models-off-dock-session-level", holdingComparison: true))
+            try space(.keyUp)
         case "deck-waiting":
             // The Deck of the app always manages its subscriptions. Its keys open a disclosure there only since #2416.
             let tools = try JSONDecoder().decode(EdgeDeckTools.self, from: edgeOutput(["deck-tools"]))
@@ -1023,7 +1089,8 @@ extension G1SettingsJourneys {
     /// it can keep an older drawing after the page and the native frame moved on, and no DOM wait sees that.
     /// `hullCovered`: a page dialog lies over some lamps, so only the page and the native frame are compared.
     private func edgeLampsSettled(_ window: NSWindow, _ mount: NativeDeckMount, _ web: WKWebView, scenario: String,
-                                  hullCovered: Bool = false, seconds: Double = 10) async throws {
+                                  hullCovered: Bool = false, holdingComparison: Bool = false,
+                                  seconds: Double = 10) async throws {
         /// What differs now; nil when all lamps agree.
         func difference() async -> String? {
             let page = (try? await web.callAsyncJavaScript(edgePageLamps, arguments: [:], in: nil, contentWorld: .page)) as? [String: String]
@@ -1034,7 +1101,15 @@ extension G1SettingsJourneys {
                     .map { "\($0) \(seen[$0] ?? "absent"), not \(wanted[$0] ?? "absent")" }.joined(separator: "; ")
             }
             if native != page { return "native frame has " + list(native, page) }
-            if !mount.input.pressed.isEmpty { return "a key is still pressed" }
+            // Space keeps the cap down throughout A/B. Wait for the needle to settle at A and require
+            // the held cap alone. Releasing it here would restore the preview before the picture.
+            if holdingComparison {
+                let knob = mount.input.knob
+                guard knob.holdingSpace, knob.comparing, knob.shown == knob.real, knob.nextDeadlineMs == nil,
+                      frame.previewTier == nil, mount.input.pressed == ["knob": .knob] else {
+                    return "the knob alone must be held at the comparison tier"
+                }
+            } else if !mount.input.pressed.isEmpty { return "a key is still pressed" }
             if hullCovered { return nil }
             guard let image = try? await captureSingleWindow(window, scale: 1) else { return "no window image yet" }
             // A disabled key dims its lamp, so its colour is not compared.

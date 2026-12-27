@@ -112,7 +112,13 @@ export function swiftTestRuns(text) {
       const named = values("--package-path")[0]?.replace(/^\$\{?(\w+)\}?$/, (all, variable) => variables[variable] ?? all);
       if (!named) continue;
       const array = words.some((w) => /^\$\{\w+\[@\]\}$/.test(w));
-      runs.push({ dir: posix.normalize(named).replace(/\/$/, ""), filtered: values("--filter").length > 0, skip: values("--skip"), array });
+      const swiftFlags = values("-Xswiftc");
+      const defines = swiftFlags.flatMap((flag, i) => {
+        if (flag === "-D") return [swiftFlags[i + 1]];
+        return flag.startsWith("-D") ? [flag.slice(2)] : [];
+      });
+      if ((values("--configuration")[0] ?? values("-c")[0] ?? "debug") === "debug") defines.push("DEBUG");
+      runs.push({ dir: posix.normalize(named).replace(/\/$/, ""), filtered: values("--filter").length > 0, skip: values("--skip"), array, defines });
     }
   }
   return runs;
@@ -141,18 +147,46 @@ export function automaticFiles(files) {
   return reached;
 }
 
+// Only branches known to be active on the Mac for this run can prove coverage.
+function activeSwift(source, defines) {
+  const code = source.replace(SWIFT_COMMENTS, " ");
+  const branches = [];
+  let active = true;
+  return code.split("\n").filter((line) => {
+    const directive = /^\s*#(if|elseif|else|endif)\b(.*)/.exec(line);
+    if (!directive) return active;
+    const [, kind, condition] = directive;
+    if (kind === "if") branches.push({ parent: active, taken: false });
+    const branch = branches.at(-1);
+    if (kind === "endif") {
+      active = branches.pop().parent;
+    } else {
+      const flag = condition.trim();
+      const matches = kind === "else" || defines.has(flag);
+      active = branch.parent && !branch.taken && matches;
+      // Only a missing named flag proves that the next branch is eligible.
+      branch.taken ||= matches || !/^\w+$/.test(flag);
+    }
+    return false;
+  }).join("\n");
+}
+
 // Collect direct members of each class and its extensions, including extensions in other files.
 function testMethods(sources) {
   const methods = new Map();
-  for (const [, source] of sources) {
-    const code = source.replace(SWIFT_COMMENTS, " ");
+  for (const code of sources) {
     const scopes = [];
-    const tokens = /\b(?:class|extension)\s+(\w+)\s*(?::[\w., \t]+)?\s*\{|\bfunc\s+(test\w*)\s*\(\s*\)|[{}]/g;
-    for (const [token, owner, method] of code.matchAll(tokens)) {
+    const tokens = /\b(?:class|extension)\s+(\w+)\s*(?::[\w., \t]+)?\s*\{|((?:\b(?:private|fileprivate|static|class|final|override|nonisolated|public|internal|open)\s+)*)\bfunc\s+(test\w*)\s*\(\s*\)|[{}]/g;
+    const signature = /\s*(?:async\s*)?(?:throws\s*)?(?:->\s*(?:Void|\(\s*\))\s*)?\{/y;
+    for (const match of code.matchAll(tokens)) {
+      const [token, owner, modifiers, method] = match;
       if (token === "}") scopes.pop();
       else if (method) {
         const name = scopes.at(-1);
         if (!name) continue;
+        if (/\b(?:private|fileprivate|static|class)\b/.test(modifiers)) continue;
+        signature.lastIndex = match.index + token.length;
+        if (!signature.test(code)) continue;
         if (!methods.has(name)) methods.set(name, []);
         methods.get(name).push(method);
       } else scopes.push(owner);
@@ -174,8 +208,8 @@ export function checkSwiftTestTargets(files, optIn = OPT_IN, frozen = FROZEN) {
   }
   for (const target of targets) {
     const inside = [...files].filter(([file]) => file.startsWith(`${target.sources}/`) && file.endsWith(".swift"));
-    target.classes = inside.flatMap(([, text]) => testClasses(text));
-    target.methods = testMethods(inside);
+    target.inside = inside.map(([, text]) => text);
+    target.classes = target.inside.flatMap(testClasses);
   }
   const partition = files.has(PARTITION) ? JSON.parse(files.get(PARTITION)).packages : {};
   const preexisting = new Map(Object.values(partition).map((p) => [p.packagePath, p.preexistingSkip ?? []]));
@@ -187,16 +221,14 @@ export function checkSwiftTestTargets(files, optIn = OPT_IN, frozen = FROZEN) {
       if (run.filtered) continue;
       // Both lists are regular expressions that swift test matches against <module>.<class>/<test>.
       const skips = [...run.skip, ...(run.array ? preexisting.get(run.dir) ?? [] : [])].map((pattern) => new RegExp(pattern));
+      const defines = new Set(run.defines);
       for (const target of targets) {
         if (target.dir !== run.dir) continue;
-        const included = target.classes.some((c) => {
+        const sources = target.inside.map((source) => activeSwift(source, defines));
+        const methods = testMethods(sources);
+        const included = sources.flatMap(testClasses).some((c) => {
           const prefix = `${target.name}.${c}/`;
-          const methods = target.methods.get(c);
-          if (!methods) {
-            // A class without discovered methods cannot prove coverage under a method filter.
-            return !skips.some((skip) => skip.source.includes("/") || skip.test(prefix));
-          }
-          return methods.some((method) => !skips.some((skip) => skip.test(prefix + method)));
+          return methods.get(c)?.some((method) => !skips.some((skip) => skip.test(prefix + method)));
         });
         if (!included) continue;
         if (!runners.has(target.sources)) runners.set(target.sources, new Set());

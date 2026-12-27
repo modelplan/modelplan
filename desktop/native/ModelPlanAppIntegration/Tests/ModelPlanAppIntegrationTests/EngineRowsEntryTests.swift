@@ -541,7 +541,7 @@ private actor RowsEntryClient: EngineClient {
         try files.copyItem(at: saved, to: profile)
         let restored = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: profile.appendingPathComponent(snapshot)))
         let (app, client) = try normalEntry(restored, profile: profile)
-        let fresh = try HostPairedProjectionTests.rows(weekly: 75, sequence: 5)
+        let fresh = try HostPairedProjectionTests.rows(weekly: 75, sequence: 5, weeklyObservedAt: "2026-12-25T17:55:32Z")
         await client.recoverOnRefresh(fresh)
         addTeardownBlock { @MainActor in
             app.settingsHost.suspend()

@@ -264,10 +264,10 @@ private actor LifecycleEngine: EngineClient {
         return state.reason == .awaitingRows
     }
 
-    private func untilNoNote(_ app: EngineDockMenuApplication) async throws {
+    private func untilReading(_ app: EngineDockMenuApplication) async throws {
         let controller = app.scopeConsentEntry.controller
-        for _ in 0..<300 where controller.retryNotice(tool: "codex") != nil { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertNil(controller.retryNotice(tool: "codex"))
+        for _ in 0..<300 where controller.retryNotice(tool: "codex")?.text.english != "Reading…" { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(controller.retryNotice(tool: "codex")?.text, .init("Reading…", "正在读取…"))
     }
 
     func testAHeldRetryGoesOutOnceAfterTheReaderIsReplaced() async throws {
@@ -277,7 +277,7 @@ private actor LifecycleEngine: EngineClient {
         try await engine.supervisorRestart()
         let sent = try await refreshRequests(engine, reach: 1)
         XCTAssertEqual(sent, 1)
-        try await untilNoNote(app)
+        try await untilReading(app)
     }
 
     func testAClosedGateDropsAHeldRetryAndItsNote() async throws {
@@ -306,7 +306,7 @@ private actor LifecycleEngine: EngineClient {
         await engine.releaseRefresh()
         let sent = try await refreshRequests(engine, reach: 2)
         XCTAssertEqual(sent, 2, "exactly one request follows the one the old reader had")
-        try await untilNoNote(app)
+        try await untilReading(app)
     }
 
     func testAClosedGateDropsAPressThatWasNotSentYet() async throws {
@@ -401,7 +401,7 @@ private actor LifecycleEngine: EngineClient {
         try await engine.publishFresh()
         let sent = try await refreshRequests(engine, reach: 1)
         XCTAssertEqual(sent, 1)
-        try await untilNoNote(app)
+        try await untilReading(app)
     }
 
     func testARequestThatFailsAsTheReaderGoesDownWaitsForIt() async throws {

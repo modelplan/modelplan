@@ -135,13 +135,11 @@ func TestUpgradeReadsStateOfTheLastRelease(t *testing.T) {
 	}
 }
 
-// The first readings recorded after the upgrade add to the release's history and change no setting.
-func TestUpgradeKeepsStateOfTheLastReleaseWhenWriting(t *testing.T) {
-	// History has a retention period, so the fixture's dates move to today as a whole.
-	written := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
-	days := int(time.Since(written).Hours() / 24)
-	date := regexp.MustCompile(`\b2026-12-\d\d\b`)
-	config, cache := releasedState(t, func(s string) string {
+func shiftReleaseDates(t *testing.T, days int) func(string) string {
+	t.Helper()
+	// A word boundary after the day would miss the T in timestamps and window keys.
+	date := regexp.MustCompile(`\b2026-12-\d\d`)
+	return func(s string) string {
 		return date.ReplaceAllStringFunc(s, func(d string) string {
 			v, err := time.Parse(time.DateOnly, d)
 			if err != nil {
@@ -149,7 +147,23 @@ func TestUpgradeKeepsStateOfTheLastReleaseWhenWriting(t *testing.T) {
 			}
 			return v.AddDate(0, 0, days).Format(time.DateOnly)
 		})
-	})
+	}
+}
+
+func TestUpgradeShiftsDatesAndWindowKeysTogether(t *testing.T) {
+	const state = `{"day":"2026-12-25","resetAt":"2026-12-31T21:34:35Z","key":"window_tight|claude-code||weekly||2026-12-31T21:34:35Z"}`
+	const want = `{"day":"2027-02-23","resetAt":"2027-03-01T21:34:35Z","key":"window_tight|claude-code||weekly||2027-03-01T21:34:35Z"}`
+	if got := shiftReleaseDates(t, 60)(state); got != want {
+		t.Fatalf("shifted state: %s, want %s", got, want)
+	}
+}
+
+// The first readings recorded after the upgrade add to the release's history and change no setting.
+func TestUpgradeKeepsStateOfTheLastReleaseWhenWriting(t *testing.T) {
+	// History has a retention period, so the fixture's dates move to today as a whole.
+	written := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
+	days := int(time.Since(written).Hours() / 24)
+	config, cache := releasedState(t, shiftReleaseDates(t, days))
 	reset := time.Now().Add(100 * time.Hour).Unix()
 	reading := fmt.Sprintf(`{"session_id":"after-upgrade","model":{"id":"claude-opus-5-5"},"effort":{"level":"high"},"rate_limits":{"seven_day":{"used_percentage":5,"resets_at":%d}}}`, reset+400000)
 	started := startDetached
