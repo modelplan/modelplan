@@ -283,7 +283,7 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 				x.KeySet = envSource && os.Getenv(x.KeyEnv) != "" || saved[x.Provider] != ""
 				if x.Provider == "opencodego" && !x.KeySet && policy.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode) {
 					// D529: OpenCode's store has an opencode-go entry (existence only; the key is read at fetch).
-					x.KeySet = openCodeGoStorePresent()
+					x.KeySet = p.openCodeGoStorePresent()
 				}
 			}
 			switch {

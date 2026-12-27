@@ -9,6 +9,15 @@ import { acceptanceSeedHash, deckClickFixtureHashes, edgeCountsShown, edgePageLa
 
 const native = path => readFileSync(new URL('../../../native/' + path, import.meta.url), 'utf8');
 
+test('the replacement handshake preserves located reset readings only at the disconnected floor (#3950)', () => {
+  const notifier = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineResetNotifier.swift');
+  const clear = notifier.slice(notifier.indexOf('func clearPrivateViews'), notifier.indexOf('func apply('));
+  assert.match(clear, /invalidation.reason == .connectionLost/);
+  assert.match(clear, /disconnectedFloor = invalidation.previous\?\.floor/);
+  assert.match(clear, /invalidation.reason == \.generationAdvanced, let disconnectedFloor,\s*invalidation.nextFloor == disconnectedFloor/);
+  assert.match(clear, /readings = readings.filter \{ \$0.value.locator != nil \}/);
+});
+
 test('the copied design-capture lamp script matches the Swift source (#2487)', () => {
   const harness = native('tools/ci/design-capture-pilot/DesignCapture2487.swift');
   assert.equal(/edgePageLamps = """\n([\s\S]*?)\n"""/.exec(harness)?.[1], edgePageLamps);
