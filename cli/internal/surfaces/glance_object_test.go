@@ -229,13 +229,13 @@ func TestGlanceTableLanesRest(t *testing.T) {
 		!lanes[2].Lane.Bands[0].Until.Equal(now.Add(70*hour)) {
 		t.Errorf("the earliest first: %v", laneNames(t, changing))
 	}
-	// None of the rest is judged, or nothing is current: the lines of the code beside the table's (its code_differs).
+	// The line for an unjudged rest is in code_differs.
 	none := six(func(i int, s *sub) { s.windows = []rows.WindowInput{week(71, 4*day)} })
 	stale := six(func(i int, s *sub) { s.age = 45 * time.Minute })
 	if got, want := restLine(none), text("其余 3 个没有已知的提前用完", "No early run-out known for the other 3"); got != want {
 		t.Errorf("none judged: %+v, want %+v", got, want)
 	}
-	if got, want := restLine(stale), text("6 个都没有当前读数", "None of the 6 has a current reading"); got != want || stale.Lanes == nil {
+	if got, want := restLine(stale), facts(6, 0)[3]; got != want || stale.Lanes == nil {
 		t.Errorf("nothing current: %+v, want %+v", got, want)
 	}
 	if len(*stale.Lanes) != 0 {
@@ -262,13 +262,13 @@ func TestGlanceLanesRestCountsBalancesWithoutLanes(t *testing.T) {
 		old = append(old, s)
 	}
 	mixed := at(project(append(old, wallet)...), now).Glance
-	want := text("4 个都没有当前读数", "None of the 4 has a current reading")
+	want := tableFacts(t, "lanes-rest", "", "{n}", "5")[3]
 	if mixed.Title.EN != "Quota · All 5" || len(laneNames(t, mixed)) != 0 || restLine(mixed) != want {
 		t.Errorf("four old readings and a balance: title %q, lanes %v, rest %+v, want %+v", mixed.Title.EN, laneNames(t, mixed), mixed.LanesRest, want)
 	}
 	balances := at(project(wallet, wallet, wallet, wallet, wallet), now).Glance
-	if balances.Title.EN != "Quota · All 5" || len(laneNames(t, balances)) != 0 || balances.LanesRest != nil {
-		t.Errorf("balances only: title %q, lanes %v, rest %+v", balances.Title.EN, laneNames(t, balances), balances.LanesRest)
+	if balances.Title.EN != "Quota · All 5" || len(laneNames(t, balances)) != 0 || restLine(balances) != want {
+		t.Errorf("balances only: title %q, lanes %v, rest %+v, want %+v", balances.Title.EN, laneNames(t, balances), balances.LanesRest, want)
 	}
 }
 
