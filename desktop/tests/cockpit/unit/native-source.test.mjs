@@ -5,9 +5,51 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
+import { linkCompiledStudy } from '../compiled-study-link.mjs';
+import { edgeClock, teEdgeFixture } from '../te-edge-fixture.mjs';
 import { acceptanceSeedHash, deckClickFixtureHashes, edgeCountsShown, edgePageLamps, retryAnswers } from '../native-values.mjs';
 
 const native = path => readFileSync(new URL('../../../native/' + path, import.meta.url), 'utf8');
+
+test('the outside-tier capture waits for the lit High point and its equal-cost peer in both languages', async t => {
+  linkCompiledStudy();
+  const src = '../../../cockpit/.tmp/compiled/src/';
+  const { modelMap } = await import(src + 'skins/te/models.js');
+  const { modelKeys, quotaRows } = await import(src + 'skins/te/quota.js');
+  const harness = native('tools/ci/design-capture-pilot/DesignCapture2487.swift');
+  const script = harness.split('private static let reviewScenes = """')[1].split('"""')[0];
+  const reviewScene = Function(script + '\nreturn reviewScene')();
+  const wait = harness.split('let mark = below ? "NONE" : "EXTR"')[1].split('XCTAssertEqual')[0];
+  assert.ok(wait.includes('[data-role=te-lit-model]'));
+  assert.ok(wait.includes('[data-model-id=comparison-2]'));
+  assert.doesNotMatch(wait, /data-model-id=comparison-0/);
+  assert.match(wait, /Model 1 ★H.*!document\.querySelector\('\[data-role=te-preview-point\]'\)/);
+  assert.match(wait, /equalCost\)\?\.dataset\.cost === '3'/);
+  const now = Date.parse(edgeClock);
+  globalThis.document = { createElement: () => ({ getContext: () => null }) };
+  t.after(() => { delete globalThis.document; });
+  for (const tier of ['extreme', 'none']) {
+    const data = reviewScene(teEdgeFixture, tier, edgeClock);
+    const keys = modelKeys(data, quotaRows(data, now), '7d', now, true, true, true);
+    assert.equal(keys[0].current, tier);
+    assert.equal(keys[0].model.efforts.find(level => level.effort === 'high').cost, 3);
+    for (const locale of ['en', 'zh-CN']) {
+      const chart = modelMap(keys, keys[0], null, false, locale).html;
+      assert.match(chart, /data-role="te-lit-model"[^>]*aria-label="Model 1 · [^"]*×1\.0/);
+      assert.match(chart, /data-model-id="comparison-2"[^>]*data-cost="3"[^>]*aria-label="Model 3 · [^"]*×1\.0/);
+      assert.doesNotMatch(chart, /data-role="te-preview-point"/);
+    }
+  }
+});
+
+test('the Models capture waits for the page’s empty and unscored messages in both languages', async () => {
+  const { teModelWords } = await import('../../../cockpit/.tmp/compiled/src/strings/te/models.js');
+  const harness = native('tools/ci/design-capture-pilot/DesignCapture2487.swift');
+  for (const [variable, key] of [['empty', 'noModels'], ['unscored', 'empty']]) {
+    const line = harness.split('let ' + variable + ' = locale == "en-US" ? ')[1].split('\n')[0];
+    assert.equal(line, '"' + teModelWords.en[key] + '" : "' + teModelWords['zh-CN'][key] + '"');
+  }
+});
 
 test('the copied design-capture lamp script matches the Swift source (#2487)', () => {
   const harness = native('tools/ci/design-capture-pilot/DesignCapture2487.swift');
