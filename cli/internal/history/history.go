@@ -315,19 +315,14 @@ func (l *Ledger) add(a *quota.Account, w quota.Window) bool {
 		return false
 	}
 	if used == c.LastUsed {
-		// A switch records the new observation and its feed without moving the spending baseline.
+		// A competing reading can arrive later with an older timestamp.
+		// Keep the observation and its feed without moving the spending baseline.
 		if c.Kind != "five_hour" {
 			return false
 		}
-		for i := range l.Cycles {
-			other := &l.Cycles[i]
-			if other != c && other.Source == c.Source && other.Kind == c.Kind && !other.ObservedAt().Before(c.ObservedAt()) {
-				c.Feeds = addFeed(c.Feeds, w.Provenance())
-				c.lastObservedAt = w.ObservedAt.UTC()
-				return true
-			}
-		}
-		return false
+		c.Feeds = addFeed(c.Feeds, w.Provenance())
+		c.lastObservedAt = w.ObservedAt.UTC()
+		return true
 	}
 	c.Feeds = addFeed(c.Feeds, w.Provenance())
 	c.spend(config(a), used-c.LastUsed)

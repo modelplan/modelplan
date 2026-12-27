@@ -102,6 +102,23 @@ func TestHistoryAccountContinuity(t *testing.T) {
 }
 
 func TestUnchangedSavedLoginSwitchKeepsHistoryProvenance(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		delayed bool
+		saved   bool
+	}{
+		{"switch back through saved login", false, true},
+		{"delayed competing reading after saved login", true, true},
+		{"delayed competing reading after runtime", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkUnchangedObservation(t, tc.delayed, tc.saved)
+		})
+	}
+}
+
+func checkUnchangedObservation(t *testing.T, delayed, savedLogin bool) {
+	t.Helper()
 	testenv.IsolateHome(t)
 	t.Setenv("MODELPLAN_HISTORY", "")
 	paths := quota.Paths{Cache: t.TempDir(), CodexHome: os.Getenv("CODEX_HOME")}
@@ -147,23 +164,40 @@ func TestUnchangedSavedLoginSwitchKeepsHistoryProvenance(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(Path(paths.Cache)), 0700); err != nil {
 		t.Fatal(err)
 	}
-	observe("account-a", "app-server", consent.ScopeCodexRuntimeUsage, quota.ProvenanceCodexRuntime, 12, now)
-	observe("account-b", "app-server", consent.ScopeCodexRuntimeUsage, quota.ProvenanceCodexRuntime, 40, now.Add(time.Minute))
+	observe("account-a", "app-server", consent.ScopeCodexRuntimeUsage, quota.ProvenanceCodexRuntime, 60, now)
+	other := func() {
+		observe("account-b", "app-server", consent.ScopeCodexRuntimeUsage, quota.ProvenanceCodexRuntime, 40, now.Add(time.Minute))
+	}
+	if !delayed {
+		other()
+	}
 	back := now.Add(2 * time.Minute)
-	observe("account-a", "oauth", saved, quota.ProvenanceSavedLogin, 12, back)
+	want := []string{quota.ProvenanceCodexRuntime}
+	if savedLogin {
+		observe("account-a", "oauth", saved, quota.ProvenanceSavedLogin, 60, back)
+		want = append(want, quota.ProvenanceSavedLogin)
+	} else {
+		observe("account-a", "app-server", consent.ScopeCodexRuntimeUsage, quota.ProvenanceCodexRuntime, 60, back)
+	}
+	if delayed {
+		other()
+	}
 
-	want := []string{quota.ProvenanceCodexRuntime, quota.ProvenanceSavedLogin}
 	ledger, err := load(paths.Cache)
 	if err != nil || len(ledger.Cycles) != 2 {
 		t.Fatalf("history: %+v, %v", ledger, err)
 	}
 	a := ledger.Cycles[0]
-	if !a.ObservedAt().Equal(back) || !a.LastAt.Equal(now) || a.LastUsed != 12 || len(a.Spent) != 0 || !slices.Equal(a.Feeds, want) {
+	if !a.ObservedAt().Equal(back) || !a.ObservedAt().After(ledger.Cycles[1].ObservedAt()) ||
+		!a.LastAt.Equal(now) || a.LastUsed != 60 || len(a.Spent) != 0 || !slices.Equal(a.Feeds, want) {
 		t.Errorf("switch changed spending or lost provenance: %+v", a)
 	}
 	feeds, ok := loadFeeds(Path(paths.Cache))
 	if !ok || len(feeds) != 2 || !slices.Equal(feeds[0].Feeds, want) || !feeds[0].Last.Equal(now) {
 		t.Errorf("history sidecar: %+v", feeds)
+	}
+	if !savedLogin {
+		return
 	}
 	deny := consent.Grant{RequestID: "withdraw", ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation,
 		ConsentTextVersion: consent.TextVersion, Deny: []string{saved}}
