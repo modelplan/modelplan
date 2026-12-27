@@ -3187,7 +3187,7 @@ test.describe('#2087 Deck page details', () => {
     });
   }
 
-  for (const [locale, none, unreported] of [['zh-CN', '没有记录', '这家不给用量'], ['en', 'No record', 'Not reported']]) test(`no history distinguishes a vendor without usage from a supported subscription (${locale})`, async ({ page }) => {
+  for (const [locale, none, unreported] of [['zh-CN', '没有记录', '不提供用量'], ['en', 'No record', 'Not reported']]) test(`no history distinguishes a vendor without usage from a supported subscription (${locale})`, async ({ page }) => {
     const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
     const name = row => row.name[locale === 'en' ? 'en' : 'zh'];
     // #2501: both sentences are whole where they stand.

@@ -26,7 +26,8 @@
         "3576-te-quota-status",
         "3582-te-quota-rows",
         "3515-te-reset-arrival-card",
-        "3515-te-reset-arrival-deck"
+        "3515-te-reset-arrival-deck",
+        "3691-te-no-usage-source"
       ]
     },
     {
@@ -40,7 +41,8 @@
         "3229-te-deck-counted-used",
         "3576-te-quota-status",
         "3582-te-quota-rows",
-        "3515-te-reset-arrival-deck"
+        "3515-te-reset-arrival-deck",
+        "3691-te-no-usage-source"
       ]
     },
     {
@@ -58,7 +60,8 @@
         "3229-te-deck-counted-used",
         "3576-te-quota-status",
         "3582-te-quota-rows",
-        "3515-te-reset-arrival-deck"
+        "3515-te-reset-arrival-deck",
+        "3691-te-no-usage-source"
       ]
     }
   ],
@@ -819,10 +822,18 @@
         "glance-face-all-kept-silver-zh.png",
         "glance-face-all-kept-black-en.png",
         "glance-face-all-kept-black-zh.png",
+        "glance-face-all-kept-tooltip-silver-en.png",
+        "glance-face-all-kept-tooltip-silver-zh.png",
+        "glance-face-all-kept-tooltip-black-en.png",
+        "glance-face-all-kept-tooltip-black-zh.png",
         "glance-face-peak-one-silver-en.png",
         "glance-face-peak-one-silver-zh.png",
         "glance-face-peak-one-black-en.png",
         "glance-face-peak-one-black-zh.png",
+        "glance-face-peak-one-tooltip-silver-en.png",
+        "glance-face-peak-one-tooltip-silver-zh.png",
+        "glance-face-peak-one-tooltip-black-en.png",
+        "glance-face-peak-one-tooltip-black-zh.png",
         "glance-face-peak-many-silver-en.png",
         "glance-face-peak-many-silver-zh.png",
         "glance-face-peak-many-black-en.png",
@@ -839,6 +850,10 @@
         "glance-face-empty-silver-zh.png",
         "glance-face-empty-black-en.png",
         "glance-face-empty-black-zh.png",
+        "glance-face-empty-tooltip-silver-en.png",
+        "glance-face-empty-tooltip-silver-zh.png",
+        "glance-face-empty-tooltip-black-en.png",
+        "glance-face-empty-tooltip-black-zh.png",
         "glance-face-reading-silver-en.png",
         "glance-face-reading-silver-zh.png",
         "glance-face-reading-black-en.png",
@@ -1973,6 +1988,30 @@
         "quota-arrived-silver-zh-CN.png",
         "quota-arrived-black-en-US.png",
         "quota-arrived-black-zh-CN.png"
+      ],
+      "verifier": null
+    },
+    "3691-te-no-usage-source": {
+      "filter": "G1SettingsJourneys/testHostedDesignCapture3691",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_TEST_ONLY_SPI"
+      ],
+      "npmBuild": true,
+      "outputs": [
+        "manifest.json",
+        "deck-no-usage-source-quota-all-silver-zh-CN.png",
+        "deck-no-usage-source-quota-single-reported-silver-zh-CN.png",
+        "deck-no-usage-source-quota-single-fallback-silver-zh-CN.png",
+        "deck-no-usage-source-usage-silver-zh-CN.png",
+        "deck-no-usage-source-quota-all-black-zh-CN.png",
+        "deck-no-usage-source-quota-single-reported-black-zh-CN.png",
+        "deck-no-usage-source-quota-single-fallback-black-zh-CN.png",
+        "deck-no-usage-source-usage-black-zh-CN.png"
       ],
       "verifier": null
     }
