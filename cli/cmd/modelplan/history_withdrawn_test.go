@@ -413,8 +413,9 @@ func TestHistoryPrintsUnderTheConsentReadLast(t *testing.T) {
 						if want := change.fn == nil && f.name != "json"; notice != want {
 							t.Errorf("Claude suggestion printed = %v, want %v:\n%s", notice, want, text)
 						}
-						if !strings.Contains(text, f.codex) {
-							t.Errorf("Codex's own history is missing:\n%s", text)
+						// If consent never settles the final read uses Off for all scoped history.
+						if shown := strings.Contains(text, f.codex); shown != (moment != "after-every-reading") {
+							t.Errorf("Codex history printed = %v:\n%s", shown, text)
 						}
 						// Measured rows have no scope-free form, so a view that never settles withholds them.
 						if measured := strings.Contains(text, "codex-measured"); measured != (moment != "after-every-reading") {
