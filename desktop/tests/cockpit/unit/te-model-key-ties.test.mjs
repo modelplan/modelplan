@@ -2,8 +2,10 @@
 // subscription order. A fallback key has no current effort, so none shows ★ and subscription order decides.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { withEffortComparisons } from '../te-comparison-fixture.mjs';
 
 const { modelKeys, quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+const { renderHomeUsage } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-home-usage.js');
 
 const now = Date.parse('2026-12-13T12:00:00Z');
 const at = '2026-12-13T10:00:00Z';
@@ -60,6 +62,30 @@ const compared = (entries, live = false) => {
   };
 };
 const ids = value => keys(value).map(key => key.model.id);
+
+test('#3815 after High earlier in the week, only Today shows the switch to Medium', () => {
+  const subscriptionRef = 'sub1';
+  const row = { id: subscriptionRef, account: { subscriptionRef }, row: { id: 'codex' } };
+  const session = { source: 'codex', subscriptionRef, model: 'A' };
+  const earlier = { ...session, effort: 'high', lastObservedAt: '2026-12-09T10:00:00Z', totalTokens: 900 };
+  const today = { ...session, effort: 'medium', lastObservedAt: at, totalTokens: 100 };
+  const measured = tokens => ({ state: 'measured', tokens, unit: 'total' });
+  const feed = {
+    projection: { rows: [] }, subscriptions: [{ subscriptionRef }],
+    details: { publication: { publicationId: 'p', models: [] },
+      publishedModels: [{ ...model('A', 'medium'), efforts: [{ effort: 'medium' }, { effort: 'high' }] }] },
+    history: { coverage: 'local-history', daily: [], hourly: [], subscriptions: [{ subscriptionRef, sources: [],
+      usage: { today: measured(100), recent7d: measured(1000) } }] },
+  };
+  const daily = withEffortComparisons(feed, [today]).details.effortComparisons.today;
+  const weekly = withEffortComparisons(feed, [earlier, today]).details.effortComparisons;
+  weekly.today = daily;
+  const home = renderHomeUsage({ appearance: { locale: 'en' }, range: '7d', rows: [row], models: [],
+    model: { data: feed }, text: key => key }, true, now);
+  const [day, week] = home.detailRows(row);
+  assert.match(day, /Top model A <i>★<\/i>M<\/small>/);
+  assert.match(week, /aria-label="Top model A">Top model A<\/small>/);
+});
 
 test('#2031 equal use follows the subscription order on screen', () => {
   assert.deepEqual(ids(compared([['B', 100, 'high', 'sub2'], ['A', 100, 'low', 'sub1']])), ['A', 'B']);
