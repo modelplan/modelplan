@@ -815,6 +815,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
       action = "disarm";
       await withdrawAutoMerge(gh, fresh);
       acted.push({ number: pr.number, action: "disarm", head: fresh.headRefOid, why: next.why });
+      return true;
     } catch (e) {
       failures.record(pr.number, action, e, pr.headRefOid);
     }
@@ -825,6 +826,10 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
   async function landStack(unit, entries) {
     const { stack, numbers } = unit;
     if (only !== null && !numbers.includes(only)) return;
+    if (only !== null && !entries.some(({ pr }) => pr.number === only)) {
+      out(`#${only}: none (${evidence.get(only)?.why ?? "not looked at in this run"})`);
+      return;
+    }
     const visible = entries.filter(({ pr }) => inScope(sw, pr.number));
     if (!visible.length) return;
     for (const { pr, decision, held } of visible) {
@@ -837,11 +842,17 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
       && (only === null || pr.number === only));
     for (const entry of withdrawals) await withdrawMember(entry);
     if (entries.some(({ decision }) => decision.action === "disarm")) return;
+    // A blocked suffix cannot land, but its open members can still have requests.
+    for (const member of stack.blocked ?? []) {
+      const pr = cheap.get(member.number);
+      if (!member.live || !pr?.autoMergeRequest || !inScope(stacks, pr.number) || only !== null) continue;
+      if (pr.headRefOid !== member.live || !await withdrawMember({ pr, unit })) return;
+    }
     // A dispatch submits exactly the prefix that ends at the requested member: never a member above it, and never a
     // shorter prefix in its place.
     if (unit.top < 0 || unit.pending) return;
     const top = only === null ? unit.top : entries.findIndex(({ pr }) => pr.number === only);
-    if (top > unit.top || top < 0) {
+    if (top > unit.top) {
       out(`#${only}: stack #${stack.number} submission dropped (a dispatch submits only the prefix ending at #${only})`);
       return;
     }

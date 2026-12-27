@@ -851,6 +851,24 @@ test("#3949 a held, failed, moved or closed middle layer stops exactly the suffi
   }
 });
 
+test("#3949 a dispatch with only the child in scope names its blocking parent once", async () => {
+  for (const [bottom, why] of [[parent({ labels: ["priority:P1", "hold"] }), "label hold"],
+    [parent({ contexts: [gate("FAILURE")] }), "modelplan-gates is failure"]]) {
+    const { gh, lines } = await lander([bottom, child()], "canary:21", stacked({ PR: "21" }));
+    assert.deepEqual(writes(gh), []);
+    assert.deepEqual(lines.filter(line => line.startsWith("#")), [`#21: none (#20 below it: ${why})`]);
+  }
+});
+
+test("#3949 a closed middle layer leaves the bottom eligible and the top's request withdrawable", async () => {
+  const prs = layers(3, { 101: { state: "CLOSED" }, 102: { ...armed, labels: ["priority:P1", "hold"] } });
+  const stacks = [{ id: 1, number: 1, open: true, base: { ref: "main" }, pull_requests: prs.map(p => restPull(p, prs)) }];
+  const { gh, result } = await lander(prs, "on", stacked(), { stacks });
+  assert.deepEqual(disarms(gh), ["PR_102"]);
+  assert.deepEqual(submissions(gh), [["/pulls/100/merge-async", sha(100)]]);
+  assert.deepEqual(result.acted.find(a => a.action === "submitted").members, [100]);
+});
+
 test("#3949 a dispatch only submits the requested prefix when it fits the evaluation budget", async () => {
   const held = layers(8, { 100: { labels: ["priority:P1", "hold"] } });
   const blocked = await lander(held, "on", stacked({ PR: "107" }));
@@ -863,7 +881,7 @@ test("#3949 a dispatch only submits the requested prefix when it fits the evalua
       assert.deepEqual(submissions(gh), [[`/pulls/${prs.at(-1).number}/merge-async`, prs.at(-1).headRefOid]]);
     } else {
       assert.deepEqual(writes(gh), []);
-      assert.ok(lines.some(line => line.includes("submission dropped")));
+      assert.deepEqual(lines.filter(line => line.startsWith("#")), ["#120: none (not looked at in this run)"]);
     }
   }
 });
