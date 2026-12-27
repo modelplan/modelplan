@@ -124,7 +124,7 @@ func (s QuotaSource) check() error {
 	if s.KeyEnv != "" && !envName.MatchString(s.KeyEnv) {
 		return fmt.Errorf("connections.json: %s: keyEnv is not an environment variable name", s.Provider)
 	}
-	if n := nativeReaders[s.Provider]; s.Backend == BackendNative && n != nil && s.Region != "" && !contains(n.Regions, s.Region) {
+	if n := nativeFor(s.Provider); s.Backend == BackendNative && n != nil && s.Region != "" && !contains(n.Regions, s.Region) {
 		return fmt.Errorf("connections.json: %s: region must be one of %s", s.Provider, strings.Join(n.Regions, ", "))
 	}
 	return nil
@@ -231,7 +231,7 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 				x.Hosts = []string{"none from modelplan; Copilot runtime: api.github.com (enterprise host follows runtime configuration)"}
 				x.SecretPolicy = "Credentials are never printed or stored by modelplan; only sanitized quota is cached. No identity is collected."
 			}
-			n := nativeReaders[x.Provider]
+			n := nativeFor(x.Provider)
 			if n == nil {
 				x.Blocked = "no-native-reader"
 				break
@@ -298,7 +298,7 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 			class = consent.Bridge
 		} else if x.Provider == "copilot" || x.Provider == "kiro" {
 			class = consent.Runtime
-		} else if n := nativeReaders[x.Provider]; n != nil && n.KeyEnv != "" {
+		} else if n := nativeFor(x.Provider); n != nil && n.KeyEnv != "" {
 			class = consent.ExplicitKey
 		}
 		allowed := policy.Allows(x.Provider, class, mode)
@@ -339,7 +339,7 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 				}
 			}
 		}
-		if n := nativeReaders[x.Provider]; p.ReaderAccess != nil && x.Backend == BackendNative && n != nil && n.Managed == nil && n.KeyEnv == "" {
+		if n := nativeFor(x.Provider); p.ReaderAccess != nil && x.Backend == BackendNative && n != nil && n.Managed == nil && n.KeyEnv == "" {
 			if _, admitted := p.ReaderAccessGrant(x.Provider); !admitted {
 				x.Blocked = "reader-consent-or-privacy"
 			}
@@ -559,7 +559,7 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 	defer unlockKeys()
 	// Take the provider and identity writers' locks ahead of the erase, including data
 	// needed to identify the subscription references owned by this scope.
-	native := nativeReaders[tool]
+	native := nativeFor(tool)
 	readerFile := readerPath(p.Cache, tool)
 	removeReader := false
 	if (native == nil || native.Managed != nil) && scopeClass != consent.ExplicitKey && scopeClass != consent.Bridge {
@@ -1069,7 +1069,7 @@ func nativeOff() bool {
 }
 
 func ProviderName(provider string) string {
-	if n := nativeReaders[provider]; n != nil && n.Name != "" {
+	if n := nativeFor(provider); n != nil && n.Name != "" {
 		return n.Name
 	}
 	return CodexBarProviders[provider].Name

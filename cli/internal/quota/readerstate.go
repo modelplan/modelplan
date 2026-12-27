@@ -276,7 +276,7 @@ func managedDue(p Paths, provider string, now time.Time) bool {
 	if firstReadPaused(p.Cache, provider) && !s.pauseEnded(p, provider, g) {
 		return false
 	}
-	return (early || !now.Before(s.deadline(p, now)) && readerAttemptDue(p.Cache, provider, now)) && nativeReaders[provider].budgetDue(p.Cache, now) && xSubscriptionDue(p.Cache, provider, now)
+	return (early || !now.Before(s.deadline(p, now)) && readerAttemptDue(p.Cache, provider, now)) && nativeFor(provider).budgetDue(p.Cache, now) && xSubscriptionDue(p.Cache, provider, now)
 }
 
 // An answer from another request ends a back-off (#3584) but cannot lift the pause (#3669).
@@ -440,7 +440,7 @@ func (s *readerState) signInChanged(p Paths, provider string, g ReaderGrant, cou
 	}
 	profiles := g.Profiles
 	if len(profiles) == 0 {
-		if n := nativeReaders[provider]; n != nil && n.Profiles != nil {
+		if n := nativeFor(provider); n != nil && n.Profiles != nil {
 			profiles = n.Profiles()
 		}
 	}
@@ -462,7 +462,7 @@ func (s *readerState) signInChanged(p Paths, provider string, g ReaderGrant, cou
 // it a good one or any failure (#3219). Claude Code's account file and Cursor's database change with
 // every use, so they count only for a failure at the sign-in (signInChanged).
 func (s *readerState) signedInAfter(p Paths, provider string, g ReaderGrant) bool {
-	n := nativeReaders[provider]
+	n := nativeFor(provider)
 	if n == nil || provider == toolid.Cursor {
 		return false
 	}
@@ -508,7 +508,7 @@ func loginStamp(provider string, profile ReaderProfile) string {
 	if profile.AccountFile != "" {
 		files = append(files, profile.AccountFile)
 	}
-	if n := nativeReaders[provider]; n != nil && n.LoginFiles != nil {
+	if n := nativeFor(provider); n != nil && n.LoginFiles != nil {
 		files = append(files, n.LoginFiles(profile)...)
 	}
 	stamps := make([]string, 0, len(files))
@@ -597,7 +597,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		round.Cache("unchanged", "")
 		return nil
 	}
-	n := nativeReaders[provider]
+	n := nativeFor(provider)
 	if !n.budgetDue(p.Cache, now) || !xSubscriptionDue(p.Cache, provider, now) {
 		return nil
 	}
@@ -1011,7 +1011,7 @@ func AppendManagedRows(in *rows.Input, p Paths) {
 			in.Sources = append(in.Sources, rows.SourceState{ToolID: provider, Source: "native:" + provider, Status: "unavailable", ErrorCode: "policy_pending"})
 			continue
 		}
-		if n := nativeReaders[provider]; n != nil && n.Managed != nil && g.SavedLogin && g.Generation != "" {
+		if n := nativeFor(provider); n != nil && n.Managed != nil && g.SavedLogin && g.Generation != "" {
 			providers = append(providers, provider)
 		}
 	}
@@ -1261,7 +1261,7 @@ func visibleReaderEntries(p Paths, provider string, state *readerState) []reader
 	}
 	profiles := g.Profiles
 	if len(profiles) == 0 && slices.ContainsFunc(entries, func(e readerEntry) bool { return e.Account != nil }) {
-		if n := nativeReaders[provider]; n != nil && n.Profiles != nil && (g.StillValid == nil || g.StillValid()) {
+		if n := nativeFor(provider); n != nil && n.Profiles != nil && (g.StillValid == nil || g.StillValid()) {
 			profiles = n.Profiles()
 		}
 	}
@@ -1352,7 +1352,7 @@ func sameSavedLogin(cache, provider string, profile ReaderProfile, grant ReaderG
 		return err == nil && match("cursor:credential", session.token) &&
 			lookupReaderHash(cache, "cursor:account", session.user) == meta.AccountKey
 	case toolid.Gemini, toolid.Kimi:
-		b, status := readBounded(nativeReaders[provider].LoginFiles(profile)[0], 64<<10)
+		b, status := readBounded(nativeFor(provider).LoginFiles(profile)[0], 64<<10)
 		defer clear(b)
 		var login struct {
 			Access string `json:"access_token"`

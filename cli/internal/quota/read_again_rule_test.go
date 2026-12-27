@@ -99,7 +99,7 @@ func newReadAgainKeyRoute(t *testing.T, scope, provider, good string) *readAgain
 	if ManualKeyProvider(provider) {
 		r.save("synthetic-key-a")
 	} else {
-		t.Setenv(nativeReaders[provider].KeyEnv, "synthetic-key-a")
+		t.Setenv(nativeFor(provider).KeyEnv, "synthetic-key-a")
 	}
 	if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: provider, Backend: BackendNative, Enabled: true}); err != nil {
 		t.Fatal(err)

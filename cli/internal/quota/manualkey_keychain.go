@@ -36,7 +36,7 @@ func ManualKeyNeedsApp(p Paths, provider string) bool {
 // ManualKeyNeedsAppText says so in one sentence, with the environment variable as the alternative.
 func ManualKeyNeedsAppText(provider, lang string) string {
 	name, env := ProviderName(provider), ""
-	if n := nativeReaders[provider]; n != nil {
+	if n := nativeFor(provider); n != nil {
 		env = n.KeyEnv
 	}
 	if lang == "zh" {
