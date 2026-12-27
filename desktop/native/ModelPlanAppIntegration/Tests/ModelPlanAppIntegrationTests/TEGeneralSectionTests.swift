@@ -447,10 +447,41 @@ import ModelPlanWire
         XCTAssertEqual(Row.make(state: .unavailable, version: nil, automatic: true, serviceAvailable: true), .unavailable)
         XCTAssertEqual(Row.make(state: .current, version: nil, automatic: true, serviceAvailable: true), .latest)
         XCTAssertEqual(Row.make(state: .checking, version: nil, automatic: true, serviceAvailable: true), .checking)
-        XCTAssertEqual(Row.make(state: .current, version: nil, automatic: false, serviceAvailable: true), .off)
+        XCTAssertEqual(Row.make(state: .notChecked, version: nil, automatic: false, serviceAvailable: true), .off)
+        XCTAssertEqual(Row.make(state: .current, version: nil, automatic: false, serviceAvailable: true), .latest)
+        XCTAssertEqual(Row.make(state: .failed, version: nil, automatic: false, serviceAvailable: true), .failed)
         XCTAssertEqual(Row.make(state: .available, version: "1.0.5", automatic: true, serviceAvailable: true), .available("1.0.5"))
         XCTAssertEqual(Row.make(state: .failed, version: nil, automatic: true, serviceAvailable: true), .failed)
         XCTAssertEqual(Row.make(state: .available, version: "1.0.5", automatic: true, serviceAvailable: false), .unavailable)
+    }
+
+    func testAboutDatesAFailedManualCheckWhenAutomaticChecksAreOff() async throws {
+        let editor = try await editor()
+        try await editor.commit(SettingsB21Edit.automaticUpdates(false))
+        var context = editor.context
+        context.capabilities.updateServiceAvailable = true
+        context.updateState = .failed
+        let today = try XCTUnwrap(Calendar.current.date(bySettingHour: 10, minute: 12, second: 0, of: Date()))
+        let older = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -6, to: today))
+        let sameYear = Calendar.current.isDate(older, equalTo: today, toGranularity: .year)
+        for language in [SettingsLanguage.english, .chinese] {
+            try await speak(editor, language)
+            let english = language == .english
+            let day = DateFormatter()
+            day.locale = Locale(identifier: english ? "en_US_POSIX" : "zh_CN")
+            day.dateFormat = english ? (sameYear ? "MMM d" : "MMM d, yyyy") : (sameYear ? "M月d日" : "yyyy年M月d日")
+            let failed = english ? "Could not check for updates" : "没能检查更新"
+            // The updater's date is the attempt's: a failed line never says that the check happened.
+            for (date, words) in [(today, english ? "Tried today at 10:12" : "今天 10:12 试过"),
+                                  (older, (english ? "Last tried " : "上次尝试 ") + day.string(from: older))] {
+                context.lastUpdateCheckDate = date
+                editor.update(context: context)
+                let notes = shown(TEAboutSection(editor: editor, finish: .silver))
+                XCTAssertTrue(notes.contains(failed + " · " + words), "\(notes)")
+                XCTAssertFalse(notes.contains { $0.hasPrefix(failed) && ($0.contains("Checked") || $0.contains("检查过")) },
+                               "\(notes)")
+            }
+        }
     }
 
     func testAboutNotCheckedShowsTheKnownCheckDate() async throws {
