@@ -469,12 +469,16 @@ test("canary: one reviewed revert PR; repeated completions find and record it, n
     assert.match(x.w.prs[0].body, /^Reverts #12 /);
     const st = parseState(x.w.issues[plan.incident].body);
     assert.equal(st.revertPr, x.w.prs[0].number);
+    const head = spawnSync("git", ["rev-parse", REVERT_BRANCH(12, x.plan.sha)], { cwd: x.remote, encoding: "utf8" }).stdout.trim();
+    assert.match(head, /^[0-9a-f]{40}$/);
+    assert.equal(st.revertHead, head);
     // A duplicate completion: the incident records the PR, so the reducer plans nothing and the writer would skip.
     assert.equal(await withIncident(x).catch(() => null), null);
     assert.deepEqual(await write(x, plan), { skipped: "incident" });
     // Lost record (the incident patch failed): the writer finds the PR by its branch and records it.
     x.w.issues[plan.incident].body = renderIncident({ ...st, revertPr: null }, "modelplan/modelplan");
     assert.deepEqual(await write(x, plan), { recorded: x.w.prs[0].number });
+    assert.equal(parseState(x.w.issues[plan.incident].body).revertHead, null, "a pre-existing branch is not proof of authorship");
     assert.equal(x.w.prs.length, 1);
     assert.equal(posts(x.w, /^\/pulls$/).length, 1);
   } finally { x.done(); }

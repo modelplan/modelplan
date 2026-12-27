@@ -978,6 +978,66 @@ test('Where aligns rows without a vendor mark', async ({ page }) => {
   }
 });
 
+// #3293: the unconfirmed heading takes a row's height, so three sessions and the heading fill the list.
+for (const locale of ['en', 'zh-CN']) {
+  test(`#3293: a list filled by the unconfirmed heading keeps the unlisted notice in view (${locale})`, async ({ page }) => {
+    const data = manySessions(3);
+    // Two unconfirmed sessions the history does not list; two reasons give the longest reason sentence.
+    data.history.usage.today.bindings = ['signed_out_at_read', 'two_accounts'].map(reason => ({ source: 'codex',
+      state: 'unbound', subscriptionRef: null, sessions: 1, reason, pricedTokens: 0, tokens: tokens(4_000), costUsd: null }));
+    const { receive, sessions } = await openWhere(page, data);
+    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+    await page.getByRole('button', { name: '1 · Codex' }).click();
+    await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations().map(a => a.finished)));
+    await page.evaluate(() => document.fonts.ready.then(() => 0));
+    await expect(sessions.getByRole('row')).toHaveCount(3);
+    const heading = sessions.locator('.te-where-unconfirmed'), more = page.locator('[data-role=te-where-more]');
+    await expect(more).toHaveText(locale === 'en' ? 'More not listed' : '还有会话未列出');
+    await expect(more).toBeInViewport();
+    expect(await sessions.evaluate(node => node.scrollHeight - node.clientHeight)).toBe(0);
+    // The floating notice covers none of the heading's text.
+    const notice = await box(more);
+    const lines = await heading.evaluate(node => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return [...range.getClientRects()].map(({ left, right, top, bottom }) => ({ left, right, top, bottom }));
+    });
+    expect(lines.filter(line => line.left < notice.x + notice.width && line.right > notice.x &&
+      line.top < notice.y + notice.height && line.bottom > notice.y)).toEqual([]);
+  });
+}
+
+// #3293: the unconfirmed group's heading takes a row's place, so the counter names the session rows really in view.
+for (const [own, unconfirmed, top, bottom] of [[0, 5, '1–3 / 5', '2–5 / 5'], [2, 2, '1–3 / 4', '2–4 / 4'], [0, 4, '1–3 / 4', '1–4 / 4']]) {
+  test(`#3293: ${own} confirmed and ${unconfirmed} unconfirmed sessions are counted as they are in view`, async ({ page }) => {
+    const data = manySessions(own + unconfirmed);
+    data.history.usage.today.sessions.slice(own).forEach(session => { session.subscriptionRef = null; });
+    data.history.usage.today.bindings = [{ source: 'codex', state: 'unbound', subscriptionRef: null, sessions: unconfirmed,
+      reason: 'signed_out_at_read', pricedTokens: 0, tokens: tokens(4_000), costUsd: null }];
+    const { sessions } = await openWhere(page, data);
+    await page.getByRole('button', { name: '1 · Codex' }).click();
+    await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations().map(a => a.finished)));
+    await expect(sessions.getByRole('row')).toHaveCount(own + unconfirmed);
+    const position = page.locator('[data-role=te-where-position]');
+    // The session rows drawn whole inside the list's box, by their place in the list.
+    const inView = () => sessions.evaluate(list => {
+      const view = list.getBoundingClientRect();
+      const places = [...list.querySelectorAll('.te-where-session')].flatMap((row, index) => {
+        const { top, bottom } = row.getBoundingClientRect();
+        return top >= view.top - 1 && bottom <= view.bottom + 1 ? [index + 1] : [];
+      });
+      return `${places[0]}–${places.at(-1)} / ${list.querySelectorAll('.te-where-session').length}`;
+    });
+    await expect(position).toHaveText(top);
+    expect(await inView()).toBe(top);
+    await sessions.evaluate(list => { list.scrollTop = list.scrollHeight; });
+    await expect(position).toHaveText(bottom);
+    expect(await inView()).toBe(bottom);
+    await sessions.evaluate(list => { list.scrollTop = 0; });
+    await expect(position).toHaveText(top);
+  });
+}
+
 test('#2044: unassigned sessions count towards the visible range and can be reached', async ({ page }) => {
   const data = manySessions(6);
   const today = data.history.usage.today;
@@ -1269,10 +1329,10 @@ for (const range of ['7d', '30d']) {
 
 // #2501 design round 2: the account sentences have the full line under the projects, whole, in both languages.
 const accountWords = {
-  en: { plain: 'History can’t be linked to an account · 3 sessions without an account', zcode: 'ZCode history can’t be linked to an account · 3 sessions without an account',
-    reason: 'Used under two accounts', may: 'May not be all', more: 'More not listed' },
-  'zh-CN': { plain: '分不清历史属于哪个账号 · 3 个会话没对上账号', zcode: '分不清 ZCode 历史属于哪个账号 · 3 个会话没对上账号',
-    reason: '使用过两个账号', may: '可能还有会话没列出', more: '还有会话未列出' },
+  en: { plain: '3 sessions without an account', zcode: '3 sessions without an account',
+    reason: 'Two accounts used the same session', may: 'May not be all', more: 'More not listed' },
+  'zh-CN': { plain: '没对上账号 · 3 个会话', zcode: '没对上账号 · 3 个会话',
+    reason: '同一会话使用过两个账号', may: '可能还有会话没列出', more: '还有会话未列出' },
 };
 /** The line is whole, has no ellipsis to use, stands in the glass under the projects and covers none of them. */
 async function expectWholeLine(page, line) {
@@ -1298,7 +1358,7 @@ for (const [locale, words] of Object.entries(accountWords)) {
       await expect(page.locator('[data-role=te-where-more]')).toHaveCount(0);
       const line = page.locator('[data-role=te-where-account]');
       await expect(line).toHaveText(source === 'zcode' ? words.zcode : words.plain);
-      await expect(line).toHaveAttribute('title', new RegExp(words.reason));
+      await expect(line).toHaveAttribute('title', /single verified account|同一个已验证的账号/);
       await expectWholeLine(page, line);
       // With more sessions than the history lists, the box says only that and the sentence keeps its line.
       data.history.usage.today.otherSessions = { ...other, count: 3, tokens: tokens(12_000) };

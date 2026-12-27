@@ -693,7 +693,9 @@ struct DeckTierTarget {
     func scroll(_ event: NSEvent) {
         deck.dismissKnobHint()
         guard let view = parts["knob"], canUse(view) else { return }
-        hideFocusRing()
+        // The preview moves the keyboard responder to the knob. Keep its ring visible
+        // for keyboard navigation, even when the preview starts with a wheel or trackpad.
+        if focusMode != .keyboard { hideFocusRing() }
         if event.hasPreciseScrollingDeltas {
             let phase: TEScrollPhase = !event.momentumPhase.isEmpty ? .momentum :
                 event.phase.contains(.began) ? .began : event.phase.contains(.ended) ? .ended :
