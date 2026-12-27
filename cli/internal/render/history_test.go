@@ -67,6 +67,31 @@ func TestHistoryShowsLatestFiveHourAccount(t *testing.T) {
 	check(start.Add(5*time.Minute), "used 35%")
 }
 
+func TestHistoryShowsSimultaneousLimitsOfOneAccount(t *testing.T) {
+	t.Setenv("MODELPLAN_HISTORY", "")
+	cache := t.TempDir()
+	at := time.Date(2026, 10, 14, 10, 0, 0, 0, time.UTC)
+	reset := at.Add(4 * time.Hour)
+	main, extra := 15.0, 25.0
+	account := quota.Account{Source: "codex", Plan: "pro", Subscription: &quota.Binding{Ref: "account-a", Status: "verified"},
+		Windows: []quota.Window{
+			{Kind: "five_hour", Limit: "main", WindowMinutes: 300, ObservedAt: at, ResetsAt: &reset, UsedPercent: &main},
+			{Kind: "five_hour", Limit: "extra", WindowMinutes: 300, ObservedAt: at, ResetsAt: &reset, UsedPercent: &extra},
+		}}
+	if err := history.Observe(cache, quota.Report{Accounts: []quota.Account{account}}, at); err != nil {
+		t.Fatal(err)
+	}
+	ledger := history.Load(cache)
+	if len(ledger.Cycles) != 2 {
+		t.Fatalf("expected two limit buckets: %+v", ledger.Cycles)
+	}
+	var b bytes.Buffer
+	Style{T: EN}.History(&b, ledger, nil, history.Path(cache), at)
+	if strings.Count(b.String(), "running,") != 1 || !strings.Contains(b.String(), "used 15%") {
+		t.Fatalf("expected one running line for the first bucket:\n%s", b.String())
+	}
+}
+
 func TestHistoryListsWeeksAndSummarisesFiveHourCycles(t *testing.T) {
 	now := time.Date(2026, 10, 14, 10, 0, 0, 0, time.UTC)
 	f := func(v float64) *float64 { return &v }

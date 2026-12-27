@@ -79,7 +79,7 @@ func (s Style) History(w io.Writer, l history.Ledger, d *digest.Digest, file str
 				if c.ObservedAt().After(latest.ObservedAt()) {
 					latest = c
 					tied = false
-				} else if i > 0 && c.ObservedAt().Equal(latest.ObservedAt()) {
+				} else if i > 0 && c.ObservedAt().Equal(latest.ObservedAt()) && !c.SameAccount(latest) {
 					// Simultaneous readings do not identify a single current account.
 					tied = true
 				}

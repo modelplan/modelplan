@@ -81,6 +81,11 @@ type Share struct {
 // Done: the cycle's reset has passed, so LastUsed is its final use.
 func (c Cycle) Done(now time.Time) bool { return !c.ResetsAt.After(now) }
 
+// SameAccount compares the identity used to match cycles without exposing the reference.
+func (c Cycle) SameAccount(other Cycle) bool {
+	return c.Source == other.Source && c.subscriptionRef == other.subscriptionRef
+}
+
 // ObservedAt includes a switch back to an unchanged meter. Older files only
 // record the last reading that moved it.
 func (c Cycle) ObservedAt() time.Time {
@@ -305,13 +310,14 @@ func (l *Ledger) add(a *quota.Account, w quota.Window) bool {
 		return false
 	}
 	if used == c.LastUsed {
-		// Only a switch needs a write. Preserve the spending baseline and its provenance.
+		// A switch records the new observation and its feed without moving the spending baseline.
 		if c.Kind != "five_hour" {
 			return false
 		}
 		for i := range l.Cycles {
 			other := &l.Cycles[i]
 			if other != c && other.Source == c.Source && other.Kind == c.Kind && !other.ObservedAt().Before(c.ObservedAt()) {
+				c.Feeds = addFeed(c.Feeds, w.Provenance())
 				c.lastObservedAt = w.ObservedAt.UTC()
 				return true
 			}
