@@ -1920,14 +1920,14 @@ public enum GeneratedProviders {
     {
       "id": "minimax.api_key",
       "owner": "minimax",
-      "adapter": "",
+      "adapter": "minimax",
       "scope": "minimax.account_usage.api_key",
       "configSource": ""
     },
     {
       "id": "deepseek.api_key",
       "owner": "deepseek",
-      "adapter": "",
+      "adapter": "deepseek",
       "scope": "deepseek.account_usage.api_key",
       "configSource": ""
     },
