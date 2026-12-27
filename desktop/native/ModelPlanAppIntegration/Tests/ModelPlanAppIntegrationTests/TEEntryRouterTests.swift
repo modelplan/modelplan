@@ -121,6 +121,16 @@ import XCTest
             }
         }
     }
+    func testSystemWidgetLinkOpensOrRaisesTheSubscriptionWithoutToggling() {
+        let entry = TEEntry.systemWidgetMember("a")
+        XCTAssertEqual(TESurfaceRule.effects(entry, open: Self.state()), [.openDeck(scope: Self.a)])
+        XCTAssertEqual(TESurfaceRule.effects(entry, open: Self.state(glance: true)), [.closeGlance, .openDeck(scope: Self.a)])
+        XCTAssertEqual(TESurfaceRule.effects(entry, open: Self.state(.onAnotherDisplay, Self.b)), [.moveDeck(scope: Self.a)])
+        for content in [Self.a, Self.b] {
+            XCTAssertEqual(TESurfaceRule.effects(entry, open: Self.state(.here(covered: false), content)), [.raiseDeck(scope: Self.a)])
+        }
+    }
+
     /// The entries the table leaves to its two rules: a menu, the shortcut and opening the app again only open.
     func testTheEntriesThatOnlyOpenNeverCloseTheDeck() {
         let state = Self.state
@@ -173,7 +183,8 @@ import XCTest
         XCTAssertTrue(router.opensCard("b"))
     }
     private static let entries: [TEEntry] = [.pointAtCell("a"), .widgetTile("a"), .widgetTile("b"), .widgetTopKey, .markClick, .menuOpenDeck,
-        .menuOpenGlance, .menuClose, .glanceToDeck, .glanceOpenMember("a"), .glanceTearOff, .glanceDismiss, .glanceEscape, .deckClose]
+        .systemWidgetMember("a"), .menuOpenGlance, .menuClose, .glanceToDeck, .glanceOpenMember("a"),
+        .glanceTearOff, .glanceDismiss, .glanceEscape, .deckClose]
     /// Over every entry in every state: the Glance never comes up where the Deck stands, and a Deck on another display is
     /// closed only by an entry that closes everything.
     func testNoEntryShowsTheGlanceBesideTheDeckOrClosesAFarDeck() {

@@ -496,6 +496,9 @@ struct StatusNoticePresentation {
             self?.recordRefresh(Self.refreshResult(scheduled))
         }
         CommunityPlacementBinding.install(on: composition.dock, application: settings)
+        if SystemWidgetStore.enabled {
+            composition.teSurfaces.systemWidgetDidChange = { [weak self] in self?.revealSystemWidgetIfReady() }
+        }
         // MENU-52: a range chosen anywhere (menu, title bar, big-screen key, T) shows in the next menu. An open menu is
         // never rebuilt (G3-122); its selector already shows the choice and the total line follows in place.
         cockpitRange.observe { [weak self] value in
@@ -788,6 +791,28 @@ struct StatusNoticePresentation {
     }
 
     var settingsCoordinatorForChecks: SettingsApplicationCoordinator { settings }
+    private var pendingSystemWidgetURL: URL?
+
+    public func application(_ application: NSApplication, open urls: [URL]) {
+        guard SystemWidgetStore.enabled, !terminating, let url = urls.last(where: { SystemWidgetLink.isValid($0) }) else { return }
+        pendingSystemWidgetURL = url
+        revealSystemWidgetIfReady()
+    }
+
+    /// Launch Services can deliver a click before the engine has supplied any rows.
+    /// Only the current visible projection can provide a Deck member ID.
+    private func revealSystemWidgetIfReady() {
+        guard let url = pendingSystemWidgetURL, usesTEMenuBar, cockpitEntryEnabled,
+              lifecycleCoordinator != nil, settingsAvailable, !lifecyclePaused, !setupActive,
+              composition.teSurfaces.systemWidgetReady else { return }
+        pendingSystemWidgetURL = nil
+        let rows = composition.teSurfaces.systemWidgetRows
+        guard let index = SystemWidgetLink.index(for: url, rows: rows.map({ $0.row })) else { return }
+        let id = rows[index].memberID
+        guard isVisibleForRefresh(id) else { return }
+        teEntry.handle(.systemWidgetMember(id), display: teDisplay(at: NSEvent.mouseLocation))
+    }
+
     private var pendingDesktopNotice: (WireDesktopNoticeForm, String)?
 
     func openDesktopNotice(_ form: WireDesktopNoticeForm, subscription: String) {
@@ -1378,6 +1403,7 @@ struct StatusNoticePresentation {
             revealPendingWidgetIfReadable()
             renderMenu()
             revealDesktopNoticeIfReady()
+            revealSystemWidgetIfReady()
             if let open = launchOpen {
                 launchOpen = nil
                 let kept = launchActed; launchActed = nil
@@ -1428,6 +1454,7 @@ struct StatusNoticePresentation {
         if !composition.holdsReading { composition.dock.pauseForLifecycle() }
         // Store sinks clear cockpit data at the delivery barrier. Keep the window through engine recovery.
         if !dockPresentationGateOpen {
+            pendingSystemWidgetURL = nil
             console?.hide()
             settingsHost.suspend()
             firstRunFlow?.suspend()
@@ -1675,6 +1702,7 @@ struct StatusNoticePresentation {
             await beginSetupAtLaunch()
             guard !terminating else { return }
             startLifecycle(); renderMenu(); revealDesktopNoticeIfReady()
+            revealSystemWidgetIfReady()
             LaunchTimingLog.shared.mark("lifecycle-started")
         }
     }

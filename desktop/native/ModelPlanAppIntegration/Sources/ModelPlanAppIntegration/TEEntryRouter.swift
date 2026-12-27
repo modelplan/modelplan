@@ -9,6 +9,8 @@ enum TEEntry: Equatable {
     case pointAtCell(String)
     /// A widget cell, or the card that belongs to it, was pressed.
     case widgetTile(String)
+    /// A WidgetKit link always opens, even when this subscription is already in front.
+    case systemWidgetMember(String)
     /// The mark on top of the widget.
     case widgetTopKey
     /// The menu bar mark, left click.
@@ -46,7 +48,7 @@ enum TEEntry: Equatable {
     /// The widget is not the Glance's own place, so its entries never grow the Deck out of an open Glance.
     fileprivate var isWidget: Bool {
         switch self {
-        case .widgetTile, .widgetTopKey: return true
+        case .widgetTile, .widgetTopKey, .systemWidgetMember: return true
         default: return false
         }
     }
@@ -148,6 +150,7 @@ enum TESurfaceRule {
             if covered { return raise(scope) }
             return open.content == scope ? .nothing : deck(scope, .unmoved)
         case .menuOpenDeck: return opening(nil, open)
+        case .systemWidgetMember(let id): return opening(.subscription(id), open)
         case .glanceToDeck: return open.glance ? opening(.all, open) : nil
         case .glanceOpenMember(let id): return open.glance ? opening(.subscription(id), open) : nil
         case .glanceTearOff: return open.glance ? deck(nil, .whereReleased) : nil
