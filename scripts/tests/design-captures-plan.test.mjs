@@ -494,7 +494,8 @@ test("the review scenarios require every finish, language and widget size (#3660
     "3313-te-cause-words": ["card-long-kept-retired", "card-long-kept-keychain", "card-long-kept-network",
       "card-long-failed-retired", "card-long-failed-keychain", "empty-long-cause-retired", "empty-long-cause-keychain",
       "deck-unread-retired", "deck-unread-retired-kept", "deck-unread-keychain", "deck-unread-network"],
-    "3229-te-deck-counted-used": ["quota-counted-used-all", "quota-counted-used-single"],
+    "3229-te-deck-counted-used": ["quota-counted-used-all", "quota-counted-used-single",
+      "quota-counted-used-glance-four", "quota-counted-used-glance-eight"],
     "3576-te-quota-status": ["quota-all-named-countdown", "quota-all-failed", "quota-all-spare-resets"],
     "3582-te-quota-rows": ["rows-top", "rows-end", "rows-long-plan", "rows-old", "rows-failed", "rows-reading"],
     "te-widget-held-preview": ["before", "refreshed", "dropped", "dropped-display"].map((state) => "widget-held-preview-" + state),
@@ -522,6 +523,23 @@ test("the review scenarios require every finish, language and widget size (#3660
     assert.deepEqual(scenario.outputs, expected, id);
     for (const surface of registry.surfaces) {
       assert.equal(surface.scenarios.includes(id), !surface.path.includes("ModelPlanSettings/") || id === "3593-te-kiro-format");
+    }
+  }
+});
+
+test("both counted-used Glance captures use the engine's warning, spent and kept readings (#3229)", () => {
+  const scenes = JSON.parse(fs.readFileSync(new URL("../../schema/app-cli/surfaces/scenes.json", import.meta.url), "utf8")).scenes;
+  for (const [size, count] of [["four", 4], ["eight", 8]]) {
+    const scene = scenes.find(s => s.name === "glance_used_" + size);
+    assert.equal(scene.basis, "used");
+    const rows = scene.surfaces.glance.rows;
+    assert.equal(rows.length, count);
+    const cells = rows.flatMap(row => [row.short, row.long].filter(Boolean));
+    assert.ok(cells.some(cell => cell.mark === "warning" && cell.emphasis === "value"));
+    assert.ok(cells.some(cell => cell.value.en === "100" && cell.bar.lit === 0));
+    assert.ok(rows.some(row => row.emphasis === "none" && row.short?.bar.lit > 0));
+    for (const cell of cells) {
+      assert.equal(cell.bar.lit, Math.ceil((100 - Number(cell.value.en)) * 12 / 100));
     }
   }
 });

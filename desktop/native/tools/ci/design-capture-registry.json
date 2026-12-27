@@ -1867,7 +1867,15 @@
         "quota-counted-used-single-silver-en-US.png",
         "quota-counted-used-single-silver-zh-CN.png",
         "quota-counted-used-single-black-en-US.png",
-        "quota-counted-used-single-black-zh-CN.png"
+        "quota-counted-used-single-black-zh-CN.png",
+        "quota-counted-used-glance-four-silver-en-US.png",
+        "quota-counted-used-glance-four-silver-zh-CN.png",
+        "quota-counted-used-glance-four-black-en-US.png",
+        "quota-counted-used-glance-four-black-zh-CN.png",
+        "quota-counted-used-glance-eight-silver-en-US.png",
+        "quota-counted-used-glance-eight-silver-zh-CN.png",
+        "quota-counted-used-glance-eight-black-en-US.png",
+        "quota-counted-used-glance-eight-black-zh-CN.png"
       ],
       "verifier": null
     },

@@ -144,6 +144,19 @@ extension G1SettingsJourneys {
                     images += try await manualSettings(capture, suffix: suffix, locale: locale, dark: dark, native: true)
                 } else {
                     images += try await edgeDeck(capture, area: area, suffix: suffix, locale: locale, dark: dark)
+                    if area == "quota-counted-used" {
+                        for size in ["four", "eight"] {
+                            let name = "quota-counted-used-glance-\(size)-\(suffix)"
+                            let png = try TEGlanceFaceTests.countedUsedPNG(size, chinese: locale == "zh-CN", dark: dark)
+                            let file = name + ".png"
+                            try png.write(to: capture.output.appendingPathComponent(file), options: .atomic)
+                            images.append([
+                                "scenarioID": name, "headSHA": capture.headSHA, "locale": locale,
+                                "teFinish": finish, "displayScale": 2, "runAttempt": capture.attempt,
+                                "sha256": [file: SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()]
+                            ])
+                        }
+                    }
                 }
             }
         }

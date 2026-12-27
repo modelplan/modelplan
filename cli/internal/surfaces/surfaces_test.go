@@ -239,6 +239,9 @@ func scenes() []scene {
 	for i := range 8 {
 		out[len(out)-1].Order = append(out[len(out)-1].Order, fmt.Sprintf("%016x", i+1))
 	}
+	oldClaude := claudeOK
+	oldClaude.age = 12 * time.Minute
+	monthly := sub{tool: "cursor", plan: "pro", windows: []rows.WindowInput{month(70, 2*day)}}
 	out = append(out,
 		scene{Name: "months", input: []sub{cursorLow, {tool: "grok", plan: "supergrok", windows: []rows.WindowInput{month(0, 12*day)}}}},
 		scene{Name: "week_and_month", input: []sub{claudeOK, kimiMonth, cursorLow}},
@@ -247,8 +250,11 @@ func scenes() []scene {
 		// The same widget with percentages counted as used: the numbers turn, the bar and the tick do not.
 		// One of them works, so that its lamp stands beside the counted word.
 		scene{Name: "counted_used", Basis: wire.SurfaceBasisUsed, input: []sub{func() sub { s := claudeOK; s.running = true; return s }(), zcodeRisk, gravity, codexOut}},
+		// #3229: both Glance layouts show an early run-out, an exhausted week and a kept reading.
+		scene{Name: "glance_used_four", Basis: wire.SurfaceBasisUsed, input: []sub{codexOut, zcodeRisk, gravity, oldClaude}},
+		scene{Name: "glance_used_eight", Basis: wire.SurfaceBasisUsed, input: []sub{codexOut, zcodeRisk, gravity, oldClaude, gemini, kimi, minimax, monthly}},
 		// Kept readings count what is used too: one asks the user, the other is only old.
-		scene{Name: "kept_used", Basis: wire.SurfaceBasisUsed, input: []sub{failed(codexOK, "login_expired", 70*time.Minute), func() sub { s := claudeOK; s.age = 12 * time.Minute; return s }()}},
+		scene{Name: "kept_used", Basis: wire.SurfaceBasisUsed, input: []sub{failed(codexOK, "login_expired", 70*time.Minute), oldClaude}},
 		scene{Name: "spent_today", weekSpent: map[string]float64{"0000000000000001": 21}, spent: map[string]float64{"0000000000000001": 3.4}, input: []sub{{tool: "deepseek", key: true}, wallet, claudeOK}},
 		// #3272: the lit cells under a peak stay solid, and a third is no whole number of them.
 		scene{Name: "peak_third", peaks: []wire.CockpitPeak{{RowID: "kimi", StartsAt: now.Add(-time.Hour), EndsAt: in(3 * hour), Status: "confirmed"}},
