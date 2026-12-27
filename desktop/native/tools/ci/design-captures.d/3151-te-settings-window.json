@@ -72,7 +72,11 @@
     "settings-subs-wallet-silver-en-US.png",
     "settings-subs-wallet-silver-zh-CN.png",
     "settings-subs-wallet-black-en-US.png",
-    "settings-subs-wallet-black-zh-CN.png"
+    "settings-subs-wallet-black-zh-CN.png",
+    "settings-diag-unconfirmed-silver-en-US.png",
+    "settings-diag-unconfirmed-silver-zh-CN.png",
+    "settings-diag-unconfirmed-black-en-US.png",
+    "settings-diag-unconfirmed-black-zh-CN.png"
   ],
   "verifier": null
 }

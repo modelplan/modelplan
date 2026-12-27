@@ -28,8 +28,10 @@ manual_results = ("about-automatic-off-current-", "about-automatic-off-failed-",
 for item in captures:
     name = item["scenarioID"] + ".png"
     locale = "zh-CN" if name.endswith("zh-CN.png") else "en-US"
-    # The new manual results and refresh counts are at 2x. Keep the original edge cases at 1x.
-    scale = 2 if name.startswith(manual_results + ("diagnostics-deck-refresh-all-", "diagnostics-single-refresh-")) else 1
+    # The new manual results, refresh counts and records without an account (#3293) are at 2x.
+    # Keep the original edge cases at 1x.
+    doubled = manual_results + ("diagnostics-deck-refresh-all-", "diagnostics-single-refresh-")
+    scale = 2 if name.startswith(doubled) or "-unconfirmed-" in name else 1
     if (item["headSHA"], item["runAttempt"], item["locale"], item["displayScale"]) != (head, attempt, locale, scale):
         raise SystemExit(f"{name}: capture metadata does not match the scenario")
     if name.startswith(("where-", "usage-", "alerts-", "deck-")):

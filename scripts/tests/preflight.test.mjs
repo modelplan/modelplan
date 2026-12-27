@@ -291,6 +291,10 @@ test("#2872: native test sources and the partition manifest run the partition ch
   skipped(name, "desktop/native/tools/ci/native-test-partition.json", { pythonAvailable: false }, /needs python3/);
 });
 
+test("#3670: changing only the beta install guide runs the workflow policy tests", () => {
+  selectsOnly("workflow policy tests", ["docs/install-beta.md"], ["docs/install-beta.md.bak"]);
+});
+
 test("#2872: workflow and policy changes run the workflow policy tests; without PyYAML they are a recorded skip", () => {
   const name = "workflow policy tests";
   selectsOnly(name, [".github/workflows/ci.yml", ".github/actions/train-mac/x/action.yml", "scripts/workflow-policy.mjs", "scripts/step-timeout-baseline.json", "scripts/train/train.mjs"],

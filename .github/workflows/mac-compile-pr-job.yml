@@ -81,22 +81,43 @@ jobs:
         with:
           ref: ${{ inputs.sha }}
           persist-credentials: false
-      - name: Take the scripts and the capture harness from main
+      - name: Take the scripts from main
         # The same checkout: main is fetched as data (the partition reads its exclusions through origin/main).
         run: |
           [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "::error::checked out $(git rev-parse HEAD), expected $SHA"; exit 1; }
           git fetch -q --no-tags --depth=1 origin main
           trusted="$RUNNER_TEMP/trusted"
           mkdir -p "$trusted"
-          git archive origin/main -- scripts desktop/native/tools/ci desktop/native/ModelPlanAppIntegration/Tests | tar -x -C "$trusted"
+          git archive origin/main -- scripts desktop/native/tools/ci/design-captures.d | tar -x -C "$trusted"
           # Bootstrap only: until the change that adds this job is on main, the scripts come from the head.
           [ -f "$trusted/scripts/mac-compile/pr.mjs" ] || git archive HEAD -- scripts | tar -x -C "$trusted"
           { echo "TRUSTED=$trusted"
-            echo "HEADLESS_SCRATCH=$RUNNER_TEMP/mac-pr/headless"
-            echo "MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA=$(git rev-parse origin/main)"; } >> "$GITHUB_ENV"
+            echo "HEADLESS_SCRATCH=$RUNNER_TEMP/mac-pr/headless"; } >> "$GITHUB_ENV"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
+      # Plan before building. The parser is main's, and only the head supplies scenes and their code.
+      - name: Read the Design-captures declaration
+        id: captures
+        if: ${{ inputs.captures == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The body is read from the API at run time, never from the PR's checkout.
+          PR_BODY=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.body // ""')
+          export PR_BODY
+          # Changed names are used only to check for a missing declaration.
+          export CHANGED_FILES="$RUNNER_TEMP/design-capture-files.txt"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)' > "$CHANGED_FILES"
+          SCENES="$RUNNER_TEMP/own-scenes"
+          mkdir -p "$SCENES"
+          git archive HEAD -- desktop/native/tools/ci desktop/native/ModelPlanAppIntegration/Tests | tar -x -C "$SCENES"
+          echo "SCENES=$SCENES" >> "$GITHUB_ENV"
+          echo "MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA=$SHA" >> "$GITHUB_ENV"
+          list=desktop/native/tools/ci/design-captures.d
+          node "$TRUSTED/scripts/design-captures-plan.mjs" "$SCENES/$list" "$TRUSTED/$list"
       - name: Record OS and selected toolchain
         run: |
           export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
@@ -226,42 +247,10 @@ jobs:
           PACKAGE_MINUTES: "45"
         run: bash "$TRUSTED/scripts/mac-compile/run.sh" "$RUNNER_TEMP/mac-pr-plan.tsv" "$RUNNER_TEMP/mac-pr" "$SHA"
 
-      # Design captures (docs/design-captures.md): the parser is main's; so are the registry, the harness
-      # files and the verifier, unless the pull request changes scenes.
-      # They are a report: none of these steps fails the job, and each has its own time limit.
-      - name: Read the Design-captures declaration
-        id: captures
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.captures == 'true' }}
-        continue-on-error: true
-        timeout-minutes: 3
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # Captures start only within the 90 minutes of compile and tests, so their own 35 fit into the job's limit.
-          [ $(($(date +%s) - STARTED)) -le 5400 ] || { echo "::error::no time left for captures"; exit 1; }
-          # The body is read from the API at run time, never from the PR's checkout.
-          PR_BODY=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.body // ""')
-          export PR_BODY
-          # The changed files show whether a declaration is missing. Only their names are read.
-          export CHANGED_FILES="$RUNNER_TEMP/design-capture-files.txt"
-          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)' > "$CHANGED_FILES"
-          # A pull request that brings scenes is captured with its own: this job runs its tests anyway and holds no secret.
-          SCENES="$TRUSTED"
-          list=desktop/native/tools/ci/design-captures.d
-          planner="$TRUSTED/scripts/design-captures-plan.mjs"
-          node "$planner" "$TRUSTED/$list" --files > "$RUNNER_TEMP/scene-files.txt"
-          if grep -q '^desktop/native/tools/ci/design-captures\.d/' "$CHANGED_FILES" || grep -qxFf "$RUNNER_TEMP/scene-files.txt" "$CHANGED_FILES"; then
-            SCENES="$RUNNER_TEMP/own-scenes"
-            mkdir -p "$SCENES"
-            git archive HEAD -- desktop/native/tools/ci desktop/native/ModelPlanAppIntegration/Tests | tar -x -C "$SCENES"
-            echo "MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA=$SHA" >> "$GITHUB_ENV"
-            echo "::notice::The scenes and their harness are this pull request's own"
-          fi
-          echo "SCENES=$SCENES" >> "$GITHUB_ENV"
-          node "$planner" "$SCENES/$list"
+      # Design captures are a report with their own time limits (docs/design-captures.md).
       - name: Capture the declared scenarios
         id: capture
-        if: ${{ !cancelled() && steps.captures.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.captures.outcome == 'success' }}
         continue-on-error: true
         timeout-minutes: 23
         env:
@@ -269,6 +258,8 @@ jobs:
           MODELPLAN_DESIGN_CAPTURE_SHA: ${{ inputs.sha }}
           MODELPLAN_DESIGN_CAPTURE_PR: ${{ inputs.pr }}
         run: |
+          # Start within the 90 minutes of compile and tests so captures fit the job's limit.
+          [ $(($(date +%s) - STARTED)) -le 5400 ] || { echo "::error::no time left for captures"; exit 1; }
           # Every failure is one error annotation that names the scenario and the first cause in the command's output.
           fail() {
             local reason="${1//\%/%25}"

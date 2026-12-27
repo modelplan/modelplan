@@ -19,7 +19,19 @@
     "usage-unpublished-silver-en-US.png",
     "usage-unpublished-silver-zh-CN.png",
     "usage-unpublished-black-en-US.png",
-    "usage-unpublished-black-zh-CN.png"
+    "usage-unpublished-black-zh-CN.png",
+    "usage-unconfirmed-mixed-silver-en-US.png",
+    "usage-unconfirmed-mixed-silver-zh-CN.png",
+    "usage-unconfirmed-mixed-black-en-US.png",
+    "usage-unconfirmed-mixed-black-zh-CN.png",
+    "usage-unconfirmed-only-silver-en-US.png",
+    "usage-unconfirmed-only-silver-zh-CN.png",
+    "usage-unconfirmed-only-black-en-US.png",
+    "usage-unconfirmed-only-black-zh-CN.png",
+    "usage-unconfirmed-all-silver-en-US.png",
+    "usage-unconfirmed-all-silver-zh-CN.png",
+    "usage-unconfirmed-all-black-en-US.png",
+    "usage-unconfirmed-all-black-zh-CN.png"
   ],
   "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
 }
