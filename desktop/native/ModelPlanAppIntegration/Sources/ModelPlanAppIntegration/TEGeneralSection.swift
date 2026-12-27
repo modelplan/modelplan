@@ -205,7 +205,7 @@ import ModelPlanTEShell
             record.target = self
             record.action = action == .openCockpit ? #selector(recordOpen) : #selector(recordFind)
             record.setAccessibilityElement(true)
-            record.setAccessibilityLabel(title)
+            record.setAccessibilityLabel(t("录制\(title)的快捷键", "Record shortcut for \(title)"))
             recordKeys[action] = record
             controls.append(record)
         } else {

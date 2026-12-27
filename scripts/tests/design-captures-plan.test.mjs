@@ -469,8 +469,10 @@ test("the Settings window scenario runs the pull request's capture from a truste
     ...notices.map((name) => `notify-${name}`)];
   const pictures = names.flatMap((name) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `settings-${name}-${finish}-${locale}.png`)));
-  const system = ["silver", "black"].flatMap((finish) =>
-    ["en-US", "zh-CN"].map((locale) => `system-general-shortcut-focus-${finish}-${locale}.png`));
+  const system = ["silver", "black"].flatMap((finish) => [
+    `system-general-${finish}-en-US.png`,
+    ...["en-US", "zh-CN"].map((locale) => `system-general-shortcut-focus-${finish}-${locale}.png`),
+  ]);
   assert.deepEqual([...scenario.outputs].sort(), [...pictures, ...system, "manifest.json"].sort());
 });
 

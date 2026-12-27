@@ -143,7 +143,7 @@ import ModelPlanWire
         try XCTUnwrap(window.contentView).addSubview(section.page)
         section.page.layoutSubtreeIfNeeded()
         let record = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSButton }.first {
-            ["打开完整面板", "Open the Deck"].contains($0.accessibilityLabel() ?? "")
+            ["录制打开完整面板的快捷键", "Record shortcut for Open the Deck"].contains($0.accessibilityLabel() ?? "")
         })
         _ = record.sendAction(record.action, to: record.target)
         XCTAssertEqual(section.recording, .openCockpit)
@@ -222,7 +222,8 @@ import ModelPlanWire
             window.sendEvent(space)
             try await waitUntil { editor.snapshot?.preferences.openShortcut == .unassigned }
             XCTAssertEqual(editor.snapshot?.preferences.dockShortcut, dock)
-            let record = try XCTUnwrap(try keyView(english ? "Open the Deck" : "打开完整面板") as? NSButton)
+            let recordLabel = english ? "Record shortcut for Open the Deck" : "录制打开完整面板的快捷键"
+            let record = try XCTUnwrap(try keyView(recordLabel) as? NSButton)
             XCTAssertTrue(window.firstResponder === record)
             record.performClick(nil)
             XCTAssertEqual(section.recording, .openCockpit)
@@ -237,7 +238,7 @@ import ModelPlanWire
                 window.sendEvent(space)
             }
             try await waitUntil { editor.snapshot?.preferences.dockShortcut == .unassigned }
-            let recordDock = try keyView(english ? "Find the Quota Bar" : "找到额度条")
+            let recordDock = try keyView(english ? "Record shortcut for Find the Quota Bar" : "录制找到额度条的快捷键")
             XCTAssertTrue(window.firstResponder === recordDock)
             XCTAssertEqual(editor.snapshot?.preferences.openShortcut, replacement)
         }
