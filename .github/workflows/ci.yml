@@ -366,7 +366,8 @@ jobs:
   checks:
     needs: [shared-queue-scope, queue-reuse]
     if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.shared-queue-scope.outputs.ci-run == 'true') && !(github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on' || startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@')) }}
-    runs-on: ubuntu-latest
+    # #3603: setup-python publishes Python 3.9 for Ubuntu 24.04 x64.
+    runs-on: ubuntu-24.04
     outputs:
       mac: ${{ steps.scope.outputs.run }}
     steps:

@@ -526,7 +526,7 @@ function verificationChecks({ workflows }, step) {
   const linux = workflows.get("ci.yml");
   if (!("pull_request" in linux.on) || !suite.length) return false;
   return Object.values(linux.jobs).some((job) => {
-    if (!job["runs-on"]?.startsWith("ubuntu-") || job.if?.includes("&& github.event_name != 'pull_request'")) return false;
+    if (job["runs-on"] !== "ubuntu-24.04" || job.if?.includes("&& github.event_name != 'pull_request'")) return false;
     const index = job.steps.findIndex((s) => s.run && !s["continue-on-error"] && s.if !== "${{ false }}" &&
       suite.every((line) => workload(s).includes(line)));
     if (index < 0) return false;
@@ -555,7 +555,7 @@ function macCoverage(inputs, exceptions = macExceptions) {
     const lines = step.run ? workload(step) : [];
     if (lines.some((line) => line.startsWith("python -m unittest discover -s desktop/native/verification ")) &&
         !verificationChecks(inputs, step)) {
-      problems.push(leg + ": missing Linux discovery with Python 3.9 and Go");
+      problems.push(leg + ": missing Ubuntu 24.04 discovery with Python 3.9 and Go");
       continue;
     }
     if (step.run?.includes("AppIntegration") && step.run.includes("--leg") && step.run.includes("gui") && !gui) {
@@ -600,9 +600,15 @@ test("#3603: losing one Linux discovery breaks verification coverage", () => {
   const verification = steps.find((step) => step.run?.includes("desktop/native/verification/tests"));
   verification.run = verification.run.split("\n").filter((line) => !line.includes("desktop/native/verification/tests")).join("\n");
   assert.deepEqual(macCoverage(inputs), [
-    "native: missing Linux discovery with Python 3.9 and Go",
+    "native: missing Ubuntu 24.04 discovery with Python 3.9 and Go",
     "u11-native:native: Public numerical receipt privacy",
   ]);
+});
+
+test("#3603: a floating runner image cannot guarantee the Python 3.9 build", () => {
+  const inputs = macCoverageInputs();
+  inputs.workflows.get("ci.yml").jobs.checks["runs-on"] = "ubuntu-latest";
+  assert.deepEqual(macCoverage(inputs), ["native: missing Ubuntu 24.04 discovery with Python 3.9 and Go"]);
 });
 
 test("#3603: an exception for an absent step is refused", () => {
