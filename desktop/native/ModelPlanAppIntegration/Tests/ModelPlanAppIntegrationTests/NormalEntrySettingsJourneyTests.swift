@@ -18,8 +18,14 @@ actor SettingsJourneyClient: EngineClient {
     func grantCount() -> Int { grantCalls }
     let context = EngineDeliveryContext(sessionID: "synthetic-entry", floor: .init(storeEpoch: "synthetic-entry", generation: 1), revision: 1)
     private let grantError: EngineClientError?
-    init(store: EngineStore, rows: WireRowsSnapshot, grantError: EngineClientError? = nil) {
+    private let checkError: EngineClientError?
+    private let inspection = AsyncStream<Void>.makeStream()
+    nonisolated func finishInspection() { inspection.continuation.finish() }
+    private(set) var checks = 0
+    init(store: EngineStore, rows: WireRowsSnapshot, grantError: EngineClientError? = nil,
+         checkError: EngineClientError? = .unsupportedCapability) {
         self.store = store; self.rows = rows; self.grantError = grantError
+        self.checkError = checkError
     }
     func start() async throws -> EngineDeliveryContext {
         await store.consume(.connection(.ready(context)))
@@ -30,7 +36,13 @@ actor SettingsJourneyClient: EngineClient {
     func stop() async {}
     func retry() async throws -> EngineDeliveryContext { try await start() }
     func subscribeRows(timeout: Duration?) async throws -> EngineRequestCompletion { .init(requestID: .string("synthetic-rows")) }
-    func consent(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func consent(timeout: Duration?) async throws -> EngineRequestCompletion {
+        checks += 1
+        if let checkError { throw checkError }
+        // Hold the read open until the test supplies its accepted facts.
+        for await _ in inspection.stream {}
+        return .init(requestID: .string("synthetic-check"))
+    }
     func grant(_ request: WireConsentGrantParams, userAction: EngineUserAction?, timeout: Duration?) async throws -> EngineRequestCompletion {
         grantCalls += 1
         if let grantError { throw grantError }

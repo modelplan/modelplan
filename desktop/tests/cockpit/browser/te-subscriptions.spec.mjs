@@ -84,22 +84,41 @@ for (const [locale, language] of [['en', 'en'], ['zh-CN', 'zh']]) {
       channel: 'stable', canUpdate: false, keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3', subscriptionTools,
     });
     for (const theme of ['day', 'night']) {
-      for (const state of permissions.filter(row => row.id !== 'removed')) {
+      const neighbor = { ...account, id: 'cursor', name: 'Cursor', status: 'waiting', actions: ['allow'], attached: false };
+      for (const state of permissions.filter(row => !['stopped', 'removed'].includes(row.id))) {
         const attached = !state.id.startsWith('allow-');
-        const actions = state.id.endsWith('unknown') ? [] : attached ? ['revoke', 'remove'] : ['allow'];
+        const actions = /unknown|unchecked/.test(state.id) ? [] : attached ? ['revoke', 'remove'] : ['allow'];
         expect(await receive(theme, [{ ...account, attached, status: attached ? 'reading' : 'waiting',
-          actions, notice: state[language], permissionNotice: true }])).toBe(true);
+          actions, notice: state[language], permissionNotice: true }, neighbor])).toBe(true);
         const notice = page.getByRole('status');
         await expect(notice).toHaveText(state[language]);
         await page.evaluate(() => document.fonts.ready);
         expect(await notice.evaluate(line => {
           const row = line.closest('.te-sub-manage-row').getBoundingClientRect();
           const box = line.getBoundingClientRect();
-          return box.bottom <= row.bottom && box.right <= row.right && line.scrollWidth <= line.clientWidth;
+          const next = line.closest('.te-sub-manage-row').nextElementSibling.getBoundingClientRect();
+          const button = line.parentElement.querySelector('.te-sub-row-action button');
+          return box.bottom <= row.bottom && box.right <= row.right && line.scrollWidth <= line.clientWidth &&
+            row.bottom <= next.top && (!button || box.top >= button.getBoundingClientRect().bottom);
         })).toBe(true);
-        if (state.id === 'stop-refused' || state.id === 'stop-unknown') {
+        if (state.id.startsWith('allow-')) {
+          await expect(page.locator('[data-sub-row=codex] .te-sub-row-action button')).toHaveCount(actions.length);
+        }
+        if (['stop-refused', 'stop-unknown', 'allow-failed', 'allow-unknown'].includes(state.id)) {
           await page.screenshot({ path: info.outputPath(`${state.id}-${language}-${theme}.png`) });
         }
+      }
+      for (const state of ['stopped', 'removed']) {
+        const attached = state === 'stopped';
+        expect(await receive(theme, [{ ...account, attached, status: attached ? 'stopped' : 'waiting',
+          actions: attached ? ['allow', 'remove'] : ['allow'] }, neighbor])).toBe(true);
+        const first = page.locator('[data-sub-row=codex]');
+        await expect(first.locator('.te-sub-row-action button')).toBeVisible();
+        await expect(page.locator('.te-sub-heading h2').first()).toHaveText(locale === 'en'
+          ? (attached ? '1 subscription' : '0 subscriptions') : (attached ? '1 个订阅' : '0 个订阅'));
+        if (attached) await expect(first.locator('.te-sub-status')).toHaveText(permissions.find(row => row.id === state)[language]);
+        await page.evaluate(() => document.fonts.ready);
+        await page.screenshot({ path: info.outputPath(`${state}-${language}-${theme}.png`) });
       }
     }
     expect(await receive('day', [{ ...account, attached: false, status: 'waiting', actions: ['allow'] }])).toBe(true);

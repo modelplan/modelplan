@@ -14,41 +14,57 @@ final class TEManagedSubscriptionsTests: XCTestCase {
     }
 
     @MainActor static func manager(_ state: WireConsentState, error: EngineClientError? = nil,
-                                    language: SettingsLanguage = .english) async throws
+                                    language: SettingsLanguage = .english, directory: URL? = nil,
+                                    ready: @escaping @MainActor () -> Bool = { true },
+                                    checkError: EngineClientError? = nil) async throws
         -> (TEManagedSubscriptions, ScopeConsentEntry, SettingsJourneyClient) {
         _ = NSApplication.shared
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let root = directory ?? FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { if directory == nil { try? FileManager.default.removeItem(at: root) } }
         var context = SettingsPageContext()
-        context.subscriptions = [.init(id: "0000000000000011", name: .init("Codex", "Codex"),
-                                       source: state == .denied ? .denied : .fresh, tool: "codex", readRoute: .runtimeRpc)]
-        let editor = SettingsEditor(store: try SettingsStore(url: directory.appendingPathComponent("preferences.json")), context: context)
+        if state != .unset {
+            context.subscriptions = [.init(id: "0000000000000011", name: .init("Codex", "Codex"),
+                                           source: state == .denied ? .denied : .fresh, tool: "codex", readRoute: .runtimeRpc)]
+        }
+        let editor = SettingsEditor(store: try SettingsStore(url: root.appendingPathComponent("preferences.json")), context: context)
         try await editor.store.update { $0.language = language }
         await editor.reload()
         let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
         let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: fixture))
-        let client = SettingsJourneyClient(store: EngineStore(), rows: rows, grantError: error)
-        let entry = ScopeConsentEntry(client: client, ready: { true }, makeGrant: { intent in
+        let client = SettingsJourneyClient(store: EngineStore(), rows: rows, grantError: error, checkError: checkError)
+        let entry = ScopeConsentEntry(client: client, ready: ready, makeGrant: { intent in
             try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic", expectGeneration: 1,
                       consentTextVersion: 17, allow: intent.allowIDs, deny: intent.denyIDs,
                       stopHistory: intent.stopHistoryIDs, forget: intent.forgetIDs)
         })
-        let runtime = try WireConsentScope(scope: "codex.runtime_usage", tool: "codex", route: .runtimeRpc,
+        let tool = state == .unset ? "kiro" : "codex"
+        let runtime = try WireConsentScope(scope: tool + ".runtime_usage", tool: tool, route: .runtimeRpc,
             detected: true, retired: false, state: state, defaultCheck: false, cleanupPending: false)
         let login = try WireConsentScope(scope: "codex.account_usage.saved_login", tool: "codex", route: .savedLoginApi,
             detected: true, retired: false, state: .denied, defaultCheck: true, cleanupPending: false)
-        entry.acceptedFacts(try WireConsentFacts(consentTextVersion: 17, scopes: [runtime, login]))
+        entry.acceptedFacts(try WireConsentFacts(consentTextVersion: 17, scopes: state == .unset ? [runtime] : [runtime, login]))
         let panel = TEManagedSubscriptions(entry: entry, editor: editor, focus: nil)
         entry.controller.observe { [weak panel] in panel?.factsChanged() }
         return (panel, entry, client)
+    }
+
+    @MainActor static func window() -> NSWindow {
+        let window = KeyWindow(contentRect: .zero, styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        return window
+    }
+
+    @MainActor static func row(_ panel: TEManagedSubscriptions) throws -> [String: Any] {
+        try XCTUnwrap((panel.snapshot()["subscriptionTools"] as? [[String: Any]])?.first)
     }
 
     @MainActor func testStopOutcomesStayOnTheirRowAndAreSpokenOnce() async throws {
         let refused = try EngineClientError.rpc(code: -32021, context: WireErrorContext(sessionId: "synthetic"))
         for (error, unknown) in [(refused, false), (.interrupted(.notSent), false), (.interrupted(.outcomeUnknown), true)] {
             let (panel, entry, client) = try await Self.manager(.allowed, error: error)
+            defer { client.finishInspection() }
             let window = KeyWindow(contentRect: .zero, styleMask: .titled, backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             defer { window.close() }
@@ -72,7 +88,10 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             XCTAssertEqual(calls, 1)
             entry.acceptedFacts(facts)
             let after = try XCTUnwrap((panel.snapshot()["subscriptionTools"] as? [[String: Any]])?.first)
-            XCTAssertEqual(after["notice"] as? String, unknown ? nil : expected)
+            let failure = "Reading was not stopped. Try again."
+            XCTAssertEqual(after["notice"] as? String, failure)
+            entry.acceptedFacts(facts)
+            XCTAssertEqual(spoken, unknown ? ["Codex. " + expected, "Codex. " + failure] : ["Codex. " + failure])
             panel.perform(tool: id, action: "revoke", window: window)
             let next = try XCTUnwrap((panel.snapshot()["subscriptionTools"] as? [[String: Any]])?.first)
             XCTAssertNil(next["notice"])
@@ -80,17 +99,25 @@ final class TEManagedSubscriptionsTests: XCTestCase {
     }
 
     @MainActor func testRemovedAccountAfterRestartCanAskAgainWithoutLiftingDenial() async throws {
-        let (original, before, removing) = try await Self.manager(.allowed)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (original, before, removing) = try await Self.manager(.allowed, directory: directory)
+        let window = Self.window()
+        defer { window.close() }
         let removal = try XCTUnwrap(before.controller.requestRemoval(forTool: "codex"))
         XCTAssertTrue(removal.intent.forgetIDs.contains("codex.runtime_usage"))
-        let result = await before.controller.confirm(removal.id)
-        XCTAssertEqual(result, .sent)
+        await original.confirm(removal.id, rowID: "0000000000000011", window: window)
         let removals = await removing.grantCount()
         XCTAssertEqual(removals, 1)
-        let (panel, entry, client) = try await Self.manager(.denied)
-        before.acceptedFacts(try XCTUnwrap(entry.controller.facts))
+        let (_, denied, _) = try await Self.manager(.denied)
+        before.acceptedFacts(try XCTUnwrap(denied.controller.facts))
+        for _ in 0..<100 {
+            if try Self.row(original)["attached"] as? Bool == false { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
         let removed = try XCTUnwrap((original.snapshot()["subscriptionTools"] as? [[String: Any]])?.first)
         XCTAssertEqual(removed["attached"] as? Bool, false)
+        let (panel, entry, client) = try await Self.manager(.denied, directory: directory)
         let row = try XCTUnwrap((panel.snapshot()["subscriptionTools"] as? [[String: Any]])?.first)
         XCTAssertEqual(row["attached"] as? Bool, false)
         XCTAssertTrue(try XCTUnwrap(row["actions"] as? [String]).contains("allow"))
@@ -106,6 +133,137 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         let grants = await client.grantCount()
         XCTAssertEqual(grants, 1)
         XCTAssertFalse(entry.controller.isReading("codex.account_usage.saved_login"))
+    }
+
+    @MainActor func testLostReplyResolvesFromFactsForEveryAction() async throws {
+        let window = Self.window()
+        defer { window.close() }
+        for action in ["revoke", "allow", "remove"] {
+            for applied in [false, true] {
+                let initial: WireConsentState = action == "allow" ? .unset : .allowed
+                let (panel, entry, client) = try await Self.manager(initial, error: .interrupted(.outcomeUnknown))
+                defer { client.finishInspection() }
+                let controller = entry.controller
+                let before = try XCTUnwrap(controller.facts)
+                let id = try XCTUnwrap(Self.row(panel)["id"] as? String)
+                var spoken: [String] = []
+                panel.announce = { _, message in spoken.append(message) }
+                let prompt: ScopeConsentConfirmation?
+                switch action {
+                case "allow": prompt = controller.requestDeckQuota(forTool: "kiro", disclosedSources: ["runtime"])
+                case "remove": prompt = controller.requestRemoval(forTool: "codex")
+                default: prompt = controller.requestToolRevoke("codex")
+                }
+                await panel.confirm(try XCTUnwrap(prompt).id, rowID: id, window: window)
+                let checking = try XCTUnwrap(Self.row(panel)["notice"] as? String)
+                XCTAssertTrue(checking.hasSuffix("Checking."))
+                entry.clearPrivateViews()
+                XCTAssertEqual(try Self.row(panel)["notice"] as? String, checking)
+                let changed: WireConsentState = action == "allow" ? .allowed : .denied
+                let paths = try before.scopes.map { scope in
+                    try WireConsentScope(scope: scope.scope, tool: scope.tool, route: scope.route,
+                        detected: true, retired: false, state: scope.route == .runtimeRpc ? changed : .denied,
+                        defaultCheck: scope.defaultCheck, cleanupPending: false)
+                }
+                let facts = applied ? try WireConsentFacts(consentTextVersion: 17, scopes: paths) : before
+                entry.acceptedFacts(facts)
+                entry.acceptedFacts(facts)
+                let failure = action == "allow" ? "Reading was not allowed. Try again."
+                    : action == "remove" ? "Subscription was not removed. Try again." : "Reading was not stopped. Try again."
+                XCTAssertEqual(try Self.row(panel)["notice"] as? String, applied ? nil : failure)
+                let name = action == "allow" ? "Kiro. " : "Codex. "
+                XCTAssertEqual(spoken, applied ? [name + checking] : [name + checking, name + failure])
+                let grants = await client.grantCount()
+                XCTAssertEqual(grants, 1)
+            }
+        }
+    }
+
+    @MainActor func testCheckFailureAndUnavailableEngineRecoverWithoutRepeatingStop() async throws {
+        let window = Self.window()
+        defer { window.close() }
+        for available in [true, false] {
+            var ready = true
+            let (panel, entry, client) = try await Self.manager(.allowed, error: .interrupted(.outcomeUnknown),
+                ready: { ready }, checkError: .interrupted(.connectionLost))
+            let facts = try XCTUnwrap(entry.controller.facts)
+            let prompt = try XCTUnwrap(entry.controller.requestToolRevoke("codex"))
+            var first = true
+            entry.controller.observe {
+                if first, case .outcomeUnknown = entry.controller.notice {
+                    ready = available
+                    first = false
+                }
+            }
+            await panel.confirm(prompt.id, rowID: "0000000000000011", window: window)
+            for _ in 0..<100 {
+                if try Self.row(panel)["notice"] as? String == "Could not check whether reading stopped." { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(try Self.row(panel)["notice"] as? String, "Could not check whether reading stopped.")
+            let checks = await client.checks
+            XCTAssertEqual(checks, available ? 1 : 0)
+            ready = false
+            entry.controller.refreshAvailability()
+            ready = true
+            entry.controller.refreshAvailability()
+            for _ in 0..<100 {
+                if await client.checks > checks { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let retried = await client.checks
+            XCTAssertEqual(retried, checks + 1)
+            entry.acceptedFacts(facts)
+            XCTAssertEqual(try Self.row(panel)["notice"] as? String, "Reading was not stopped. Try again.")
+            let grants = await client.grantCount()
+            XCTAssertEqual(grants, 1)
+        }
+    }
+
+    @MainActor func testStoppedSubscriptionStaysAttachedWithBothActions() async throws {
+        let (panel, entry, _) = try await Self.manager(.allowed)
+        let window = Self.window()
+        defer { window.close() }
+        let prompt = try XCTUnwrap(entry.controller.requestToolRevoke("codex"))
+        await panel.confirm(prompt.id, rowID: "0000000000000011", window: window)
+        let (restarted, stopped, _) = try await Self.manager(.denied)
+        entry.acceptedFacts(try XCTUnwrap(stopped.controller.facts))
+        for manager in [panel, restarted] {
+            let row = try Self.row(manager)
+            XCTAssertEqual(row["status"] as? String, "stopped")
+            XCTAssertEqual(row["attached"] as? Bool, true)
+            let actions = try XCTUnwrap(row["actions"] as? [String])
+            XCTAssertTrue(actions.contains("allow") && actions.contains("remove"))
+        }
+    }
+
+    @MainActor func testDecliningAnUnreadStoreKeyReportsTheChoice() async throws {
+        let window = Self.window()
+        defer { window.close() }
+        let refused = try EngineClientError.rpc(code: -32021, context: WireErrorContext(sessionId: "synthetic"))
+        for (error, expected) in [(refused, "Your choice was not saved. Try again."),
+                                  (.interrupted(.outcomeUnknown), "Not sure yet whether your choice was saved. Checking.")] {
+            let (panel, entry, client) = try await Self.manager(.unset, error: error)
+            defer { client.finishInspection() }
+            let key = "opencodego.account_usage.opencode_store"
+            let route = try WireReaderRouteFact(route: "stored-key", scope: key, consent: "unset",
+                presence: "present", admitted: false, reason: "consent_required")
+            let scope = try WireConsentScope(scope: key, tool: "opencodego", route: .savedLoginApi,
+                detected: true, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
+            let history = try WireConsentScope(scope: "opencodego.local_history", tool: "opencodego", route: .localLog,
+                detected: true, retired: false, state: .allowed, defaultCheck: false, cleanupPending: false)
+            entry.acceptedFacts(try WireConsentFacts(readerRoutes: [route], consentTextVersion: 17, scopes: [history, scope]))
+            var spoken: [String] = []
+            panel.announce = { _, message in spoken.append(message) }
+            panel.perform(tool: "opencodego", action: "store-decline", window: window)
+            panel.perform(tool: "opencodego", action: "confirm-store-decline", window: window)
+            for _ in 0..<100 where spoken.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(try Self.row(panel)["notice"] as? String, expected)
+            XCTAssertEqual(spoken, ["OpenCode Go. " + expected])
+            XCTAssertTrue(entry.controller.isReading(history.scope))
+            let grants = await client.grantCount()
+            XCTAssertEqual(grants, 1)
+        }
     }
 
     @MainActor func testD831RemoveAlertHasNoDefaultKey() {

@@ -93,7 +93,12 @@ test("the 2404 scenarios run both opt-in captures from the head's harness and re
   }
   const states = ["general", "appearance", "quotabar", "models", "privacy", "general-en", "pressed-language", "pressed-rocker",
     "other-detent", "pressed-key", "focus-language", "focus-rocker", "focus-key", "disabled"];
-  assert.deepEqual(pages.outputs, ["silver", "black"].flatMap((finish) => states.map((state) => `${state}-${finish}.png`)));
+  const permissionPictures = ["stopped", "allow-failed", "allow-unknown", "removed"].flatMap(state =>
+    ["en", "zh"].flatMap(language => ["silver", "black"].map(finish => `subscriptions-${state}-${language}-${finish}.png`)));
+  assert.deepEqual(pages.outputs, [
+    ...["silver", "black"].flatMap((finish) => states.map((state) => `${state}-${finish}.png`)),
+    ...permissionPictures,
+  ]);
   assert.deepEqual(frames.outputs, ["silver-light", "silver-dark", "black-light", "black-dark", "pressed", "keyboard-focus", "disabled"]
     .map((name) => `${name}.png`));
 });

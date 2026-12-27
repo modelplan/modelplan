@@ -11,7 +11,7 @@ const confirmations = { history: 'confirmHistory', revoke: 'confirmRevoke',
   'key-consent': 'confirmKeyConsent', 'store-consent': 'confirmStoreConsent', 'store-decline': 'confirmStoreDecline' } as const;
 const confirmAction = (action: keyof typeof confirmations) => action === 'revoke' ? 'confirm' : 'confirm-' + action;
 const actions = ['allow', 'key', 'retry', 'permissions', 'update', 'history', 'revoke', 'remove', 'paths', 'dismiss', 'restore', 'key-consent', 'store-consent', 'store-decline', 'move', 'alias'] as const;
-const states = ['reading', 'waiting', 'failed', 'signed-out', 'not-found', 'not-open'] as const;
+const states = ['reading', 'stopped', 'waiting', 'failed', 'signed-out', 'not-found', 'not-open'] as const;
 type Route = typeof routes[number];
 type Action = typeof actions[number];
 type Tool = {
@@ -173,7 +173,7 @@ export function subscriptionPanel(post: (message: string) => void) {
           tool.status === 'failed' ? failure(tool) : tool.status === 'not-open' ? tool.reasonLabel || words['not-open'] :
             tool.status !== 'reading' ? stateWord(tool) :
             [words.reading, tool.metered ? words.metered : tool.age].filter(Boolean).join(' · ');
-        const plate = hidden || tool.status === 'reading' ? '' : `<i aria-hidden="true">${tool.status === 'waiting' || tool.status === 'not-open' || nothingToDo(tool) ? '·' : '?'}</i>`;
+        const plate = hidden || tool.status === 'reading' || tool.status === 'stopped' ? '' : `<i aria-hidden="true">${tool.status === 'waiting' || tool.status === 'not-open' || nothingToDo(tool) ? '·' : '?'}</i>`;
         const currentRoute = tool.activeRoute ?? tool.routes[0];
         const routeLabel = declared ? tool.location : currentRoute ? routeName(currentRoute) : words.noRoute;
         // Prototype row: grip, display checkbox, brand mark and name on one line.

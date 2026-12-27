@@ -29,7 +29,7 @@ test('the copied short answers to Retry match the Swift source (#3344)', () => {
 test('#3831: the subscription permission cases use the manager’s exact bilingual notices', () => {
   const swift = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEManagedSubscriptions.swift');
   const cases = JSON.parse(readFileSync(new URL('../subscription-permission-cases.json', import.meta.url), 'utf8'));
-  for (const row of cases.filter(row => row.id !== 'removed')) {
+  for (const row of cases.filter(row => !['removed', 'stopped'].includes(row.id))) {
     assert.ok(swift.includes(`.init("${row.en}", "${row.zh}")`), row.id);
   }
 });

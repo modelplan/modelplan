@@ -45,25 +45,59 @@ import ModelPlanWire
     private let editor: SettingsEditor
     private let focus: String?
     private var pending: Pending?
-    private struct PermissionNotice {
+    private final class PermissionNotice {
+        enum State { case committed, checking, unchecked, failed }
         let intent: ScopeConsentIntent
-        let unknown: Bool
+        let tool: String
+        let name: String
+        let alreadyDenied: Bool
+        weak var window: NSWindow?
+        var state: State
+        var retryWhenReady = false
 
-        var message: SettingsText {
+        init(intent: ScopeConsentIntent, row: Row, window: NSWindow, state: State, alreadyDenied: Bool) {
+            self.intent = intent
+            self.tool = row.tool
+            self.name = row.name
+            self.alreadyDenied = alreadyDenied
+            self.window = window
+            self.state = state
+        }
+
+        func applied(to facts: WireConsentFacts) -> Bool {
+            // An already stopped tool's denial cannot prove that a lost Remove erased its records.
+            if case .remove = intent.mutation, alreadyDenied, state != .committed { return false }
+            let allowed = intent.allowIDs
+            let denied = intent.denyIDs + intent.forgetIDs + intent.stopHistoryIDs
+            return allowed.allSatisfy { id in facts.scopes.contains { $0.scope == id && $0.state == .allowed } }
+                && denied.allSatisfy { id in facts.scopes.contains { $0.scope == id && $0.state == .denied } }
+        }
+
+        var message: SettingsText? {
+            if state == .committed { return nil }
+            let unknown = state == .checking
             switch intent.mutation {
             case .remove:
+                if state == .unchecked { return .init("Could not check whether the subscription was removed.", "无法核对是否已移除") }
                 return unknown ? .init("Not sure yet whether the subscription was removed. Checking.", "还不确定是否已移除，正在核对")
                     : .init("Subscription was not removed. Try again.", "没有移除，请再试一次")
             case .allow:
+                if state == .unchecked { return .init("Could not check whether reading was allowed.", "无法核对是否已允许读取") }
                 return unknown ? .init("Not sure yet whether reading was allowed. Checking.", "还不确定是否已允许读取，正在核对")
                     : .init("Reading was not allowed. Try again.", "没有允许读取，请再试一次")
+            case .choose(let allow, _, _) where allow.isEmpty:
+                if state == .unchecked { return .init("Could not check whether your choice was saved.", "无法核对选择是否已保存") }
+                return unknown ? .init("Not sure yet whether your choice was saved. Checking.", "还不确定选择是否已保存，正在核对")
+                    : .init("Your choice was not saved. Try again.", "选择没有保存，请再试一次")
             default:
+                if state == .unchecked { return .init("Could not check whether reading stopped.", "无法核对是否已停止") }
                 return unknown ? .init("Not sure yet whether reading stopped. Checking.", "还不确定是否已停止，正在核对")
                     : .init("Reading was not stopped. Try again.", "没有停止读取，请再试一次")
             }
         }
     }
     private var notices: [String: PermissionNotice] = [:]
+    private var acceptedFacts: UUID
     var announce: (NSWindow, String) -> Void = { window, message in
         NSAccessibility.post(element: window, notification: .announcementRequested,
                              userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
@@ -76,6 +110,8 @@ import ModelPlanWire
         self.entry = entry
         self.editor = editor
         self.focus = focus
+        self.acceptedFacts = entry.controller.acceptedFactsCallbackToken
+        if let facts = entry.controller.facts { clearReconnectedTools(facts) }
     }
 
     private var language: SettingsLanguage { editor.snapshot?.preferences.language ?? .fallback }
@@ -149,7 +185,8 @@ import ModelPlanWire
         let tools = controller.settingsTools
         let catalogue = Dictionary(grouping: tools, by: \.tool)
         var seen = Set<String>()
-        let toolIDs = (members.map(\.tool) + tools.map(\.tool) + (controller.facts?.scopes.filter { $0.state != .unset || $0.cleanupPending }.map(\.tool) ?? [])).filter {
+        let decided = controller.facts?.scopes.filter { $0.state != .unset || $0.cleanupPending }.map(\.tool) ?? []
+        let toolIDs = (members.map(\.tool) + tools.map(\.tool) + decided + notices.values.map(\.tool)).filter {
             !$0.isEmpty && seen.insert($0).inserted
         }
         let dismissed = Set(editor.snapshot?.preferences.te.dismissedSubscriptions ?? [])
@@ -163,13 +200,14 @@ import ModelPlanWire
             let mayRead = controller.isToolReading(toolID) || !admitted.isEmpty
             let permissions = scopes(toolID)
             let denied = controller.allPathsDenied(forTool: toolID)
+            let removed = denied && editor.snapshot?.preferences.te.removedSubscriptions?.contains(toolID) == true
             let eligible = controller.deckQuotaSources(forTool: toolID)
             let localLocation = eligible.isEmpty ? nil : eligible.map { quotaSourceLabel($0, for: toolID) }.joined(separator: " · ")
             return candidates.map { found in
                 let rowID = found?.id ?? toolID
                 let dismissalKey = found?.isUnstable == false ? rowID : toolID
                 let reading = !denied && (found.map { $0.source == .fresh || $0.source == .stale } ?? mayRead)
-                let attached = mayRead || (!denied && (found != nil || permissions.contains { $0.state != .unset || $0.cleanupPending }))
+                let attached = !removed && (mayRead || found != nil || permissions.contains { $0.state != .unset || $0.cleanupPending })
                 let key = entry.readerKeys != nil && providers.contains(toolID)
                 let local = tool?.detected == true && tool?.routes.contains(where: Self.localQuotaRoutes.contains) == true
                 var routes: [String] = []
@@ -182,7 +220,7 @@ import ModelPlanWire
                 let readRoute = found?.readRoute
                 let source = readRoute.flatMap { Self.localQuotaRoutes.contains($0) ? $0 : nil } ??
                     tool?.routes.first(where: Self.localQuotaRoutes.contains)
-                if denied && local { status = "waiting" }
+                if denied { status = removed ? "waiting" : "stopped" }
                 else if tool?.block == .notSignedIn || ["login_expired", "not_signed_in", "http_401"].contains(fixCause) { status = "signed-out" }
                 // A paused row keeps its "failed" state, and with it "Try again" (#3001), whatever its last try said.
                 else if AlertSentence.notOpen(cause, tool: toolID) { status = "not-open" }
@@ -197,7 +235,7 @@ import ModelPlanWire
                 var actions: [String] = []
                 if found?.isUnstable == false && !declared { actions += ["move", "alias"] }
                 if controller.canMutate {
-                    if status == "waiting" && !mayRead && local { actions.append("allow") }
+                    if (status == "waiting" || status == "stopped") && !mayRead && local { actions.append("allow") }
                     let foundKey = ReaderKeyProvider(rawValue: toolID).map { entry.readerKeys?.offersFoundKey($0) == true } ?? false
                     if key && (foundKey || !admitted.contains(where: { $0.route == .apiKeyApi }) || fixCause == "key_missing" || fixCause == "file_linked" || keyRefused) {
                         actions.append("key")
@@ -234,8 +272,8 @@ import ModelPlanWire
                 let activeRoute = readRoute == .apiKeyApi ? "key" : source == nil ? nil : "local"
                 let alias = editor.snapshot?.preferences.subscriptionSettings[rowID]?.alias
                 let name = alias.flatMap { $0.isEmpty ? nil : $0 } ?? found?.name.value(language) ?? toolTitle(toolID)
-                let permission = notices[rowID]
-                let notice = permission?.message.value(language) ??
+                let permission = notices[rowID]?.message ?? (accounts.isEmpty ? notices.values.first { $0.tool == toolID }?.message : nil)
+                let notice = permission?.value(language) ??
                     (actions.contains("retry") ? controller.retryNotice(tool: toolID)?.short.value(language) : nil)
                 return Row(id: rowID, tool: toolID, dismissalKey: dismissalKey, name: String(name.prefix(128)),
                            plan: String((found?.plan ?? "").prefix(128)),
@@ -328,14 +366,22 @@ import ModelPlanWire
 
     func factsChanged() {
         let controller = entry.controller
-        let facts = controller.facts?.scopes ?? []
-        notices = notices.filter { _, notice in
-            if notice.unknown, case .idle = controller.phase { return false }
-            let intent = notice.intent
-            let stopped = intent.denyIDs + intent.forgetIDs + intent.stopHistoryIDs
-            return facts.contains { scope in
-                (intent.allowIDs.contains(scope.scope) && scope.state != .allowed) ||
-                    (stopped.contains(scope.scope) && scope.state != .denied)
+        if let facts = controller.facts, acceptedFacts != controller.acceptedFactsCallbackToken {
+            acceptedFacts = controller.acceptedFactsCallbackToken
+            for (id, notice) in notices { resolve(id, notice, facts: facts) }
+            clearReconnectedTools(facts)
+        }
+        if !controller.isMutationServiceReady {
+            for notice in notices.values where notice.state == .checking {
+                notice.state = .unchecked
+                speak(notice)
+            }
+        }
+        for notice in notices.values where notice.state == .unchecked {
+            if !controller.isMutationServiceReady { notice.retryWhenReady = true }
+            else if notice.retryWhenReady && controller.canInspect {
+                notice.retryWhenReady = false
+                check(notice)
             }
         }
         if let pending {
@@ -344,24 +390,86 @@ import ModelPlanWire
         refresh?()
     }
 
-    private func confirm(_ id: UUID, row: Row, window: NSWindow, canSend: Bool = true) async {
+    private func clearReconnectedTools(_ facts: WireConsentFacts) {
+        let allowed = Set(facts.scopes.filter { $0.state == .allowed }.map(\.tool))
+        for tool in editor.snapshot?.preferences.te.removedSubscriptions ?? [] where allowed.contains(tool) {
+            recordRemoval(tool, removed: false)
+        }
+    }
+
+    private func recordRemoval(_ tool: String, removed: Bool) {
+        guard (editor.snapshot?.preferences.te.removedSubscriptions?.contains(tool) == true) != removed else { return }
+        Task { [editor] in
+            do {
+                try await editor.commit(TESurfaceEdit.removedSubscription(tool, removed))
+            } catch {
+                await editor.reload()
+            }
+            self.refresh?()
+        }
+    }
+
+    private func speak(_ notice: PermissionNotice) {
+        guard let window = notice.window, let message = notice.message else { return }
+        announce(window, notice.name + text(". ", "。") + message.value(language))
+    }
+
+    private func resolve(_ id: String, _ notice: PermissionNotice, facts: WireConsentFacts) {
+        if notice.applied(to: facts) {
+            if case .remove = notice.intent.mutation, notice.state != .failed {
+                recordRemoval(notice.tool, removed: true)
+            }
+            notices[id] = nil
+        } else if notice.state != .failed {
+            notice.state = .failed
+            speak(notice)
+        }
+    }
+
+    private func check(_ notice: PermissionNotice) {
         let controller = entry.controller
-        guard case .confirmation(let confirmation) = controller.phase, confirmation.id == id else { return }
+        guard controller.canInspect else {
+            notice.state = .unchecked
+            notice.retryWhenReady = !controller.isMutationServiceReady
+            speak(notice)
+            return
+        }
+        notice.state = .checking
+        speak(notice)
+        Task { [weak self] in
+            await controller.inspectConsent()
+            guard let self, notice.state == .checking, self.notices.values.contains(where: { $0 === notice }) else { return }
+            // A completed request without an accepted readback cannot settle the permission.
+            notice.state = .unchecked
+            notice.retryWhenReady = !controller.isMutationServiceReady
+            self.speak(notice)
+            self.refresh?()
+        }
+    }
+
+    func confirm(_ id: UUID, rowID: String, window: NSWindow, canSend: Bool = true) async {
+        let controller = entry.controller
+        guard let row = rows().first(where: { $0.id == rowID }),
+              case .confirmation(let confirmation) = controller.phase, confirmation.id == id else { return }
+        let before = controller.acceptedFactsCallbackToken
+        let alreadyDenied = controller.allPathsDenied(forTool: row.tool)
         let attempt: ScopeConsentAttempt
         if canSend { attempt = await controller.confirm(id) }
         else { attempt = .notSent }
         controller.cancelConfirmation(id: id)
-        let unknown: Bool
-        if case .outcomeUnknown = controller.notice, attempt == .sent { unknown = true }
-        else if attempt != .sent { unknown = false }
-        else { refresh?(); return }
-        let notice = PermissionNotice(intent: confirmation.intent, unknown: unknown)
+        let state: PermissionNotice.State
+        if attempt != .sent { state = .failed }
+        else if case .outcomeUnknown = controller.notice { state = .checking }
+        else if controller.facts == nil { state = .checking }
+        else { state = .committed }
+        let notice = PermissionNotice(intent: confirmation.intent, row: row, window: window,
+                                      state: state, alreadyDenied: alreadyDenied)
         notices[row.id] = notice
-        factsChanged()
-        if notices[row.id] != nil {
-            announce(window, row.name + text(". ", "。") + notice.message.value(language))
-        }
-        if unknown, notices[row.id] != nil { await controller.inspectConsent() }
+        if let facts = controller.facts, before != controller.acceptedFactsCallbackToken {
+            resolve(row.id, notice, facts: facts)
+        } else if state == .checking { check(notice) }
+        else { speak(notice) }
+        refresh?()
     }
 
     func perform(tool id: String, action: String, window: NSWindow) {
@@ -375,7 +483,7 @@ import ModelPlanWire
             self.pending = nil
             Task { [weak window] in
                 guard let window else { controller.cancelConfirmation(id: pending.confirmation); return }
-                await self.confirm(pending.confirmation, row: row, window: window, canSend: window.isKeyWindow)
+                await self.confirm(pending.confirmation, rowID: row.id, window: window, canSend: window.isKeyWindow)
             }
             return
         }
@@ -417,7 +525,7 @@ import ModelPlanWire
                 Task { @MainActor in
                     defer { controller.cancelConfirmation(id: confirmation.id) }
                     guard reply == .alertFirstButtonReturn, let self, let window, window.isVisible else { return }
-                    await self.confirm(confirmation.id, row: row, window: window)
+                    await self.confirm(confirmation.id, rowID: row.id, window: window)
                 }
             }
         case "key-consent":
@@ -448,7 +556,7 @@ import ModelPlanWire
                     defer { controller.cancelConfirmation(id: confirmation.id) }
                     guard let self, let window, window.isVisible else { return }
                     if reply == .alertFirstButtonReturn {
-                        await self.confirm(confirmation.id, row: row, window: window)
+                        await self.confirm(confirmation.id, rowID: row.id, window: window)
                     } else if reply == .alertSecondButtonReturn {
                         self.setVisibility(false, row: row, window: window)
                     }

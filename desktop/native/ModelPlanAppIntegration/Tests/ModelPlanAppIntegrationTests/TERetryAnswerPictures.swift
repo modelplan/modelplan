@@ -44,7 +44,8 @@ import ModelPlanWire
                 // #3831: use the same host and page with the manager's answer to a confirmed stop.
                 let refused = try EngineClientError.rpc(code: -32021, context: WireErrorContext(sessionId: "synthetic"))
                 for (result, error) in [("refused", refused), ("unknown", .interrupted(.outcomeUnknown))] {
-                    let (manager, _, _) = try await TEManagedSubscriptionsTests.manager(.allowed, error: error, language: language)
+                    let (manager, _, client) = try await TEManagedSubscriptionsTests.manager(.allowed, error: error, language: language)
+                    defer { client.finishInspection() }
                     let key = TEManagedSubscriptionsTests.KeyWindow(contentRect: .zero, styleMask: .titled, backing: .buffered, defer: false)
                     key.isReleasedWhenClosed = false
                     defer { key.close() }
@@ -62,8 +63,89 @@ import ModelPlanWire
                     try picture(of: window, web: web, page: page)
                         .write(to: out.appendingPathComponent("subscriptions-stop-\(result)-\(suffix)-\(finish).png"))
                 }
+                for scenario in ["stopped", "allow-failed", "allow-unknown", "removed"] {
+                    let rows = try await permissionRows(scenario, language: language, refused: refused)
+                    state["subscriptionTools"] = rows
+                    panel.update(state)
+                    try await waitForPermissionRow(scenario, rows: rows, in: web)
+                    let page = try await snapshot(web)
+                    try picture(of: window, web: web, page: page)
+                        .write(to: out.appendingPathComponent("subscriptions-\(scenario)-\(suffix)-\(finish).png"))
+                }
             }
         }
+    }
+
+    private static func permissionRows(_ scenario: String, language: SettingsLanguage, refused: EngineClientError) async throws -> [[String: Any]] {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let allowing = scenario.hasPrefix("allow-")
+        let error: EngineClientError? = allowing ? (scenario == "allow-failed" ? refused : .interrupted(.outcomeUnknown)) : nil
+        let (manager, entry, client) = try await TEManagedSubscriptionsTests.manager(
+            allowing ? .unset : .allowed, error: error, language: language, directory: root)
+        defer { client.finishInspection() }
+        let window = TEManagedSubscriptionsTests.window()
+        defer { window.close() }
+        manager.announce = { _, _ in }
+        let id = try XCTUnwrap(TEManagedSubscriptionsTests.row(manager)["id"] as? String)
+        let controller = entry.controller
+        let confirmation: ScopeConsentConfirmation?
+        switch scenario {
+        case "stopped": confirmation = controller.requestToolRevoke("codex")
+        case "removed": confirmation = controller.requestRemoval(forTool: "codex")
+        default: confirmation = controller.requestDeckQuota(forTool: "kiro", disclosedSources: ["runtime"])
+        }
+        await manager.confirm(try XCTUnwrap(confirmation).id, rowID: id, window: window)
+        if !allowing {
+            let (_, stopped, _) = try await TEManagedSubscriptionsTests.manager(.denied)
+            entry.acceptedFacts(try XCTUnwrap(stopped.controller.facts))
+            if scenario == "removed" {
+                for _ in 0..<100 {
+                    if try TEManagedSubscriptionsTests.row(manager)["attached"] as? Bool == false { break }
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+            }
+        }
+        let first = try TEManagedSubscriptionsTests.row(manager)
+        XCTAssertEqual(first["attached"] as? Bool, scenario == "stopped")
+        let actions = try XCTUnwrap(first["actions"] as? [String])
+        XCTAssertEqual(actions.contains("allow"), scenario != "allow-unknown")
+        XCTAssertEqual(actions.contains("remove"), scenario == "stopped")
+        let following = try WireConsentScope(scope: "cursor.status", tool: "cursor", route: .statusLine,
+            detected: true, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
+        // The second row is independent of this request. Do not feed it back as a consent readback.
+        let (neighbor, neighborEntry, _) = try await TEManagedSubscriptionsTests.manager(.unset, language: language)
+        neighborEntry.acceptedFacts(try WireConsentFacts(consentTextVersion: 17, scopes: [following]))
+        return [first, try TEManagedSubscriptionsTests.row(neighbor)]
+    }
+
+    private static func waitForPermissionRow(_ scenario: String, rows: [[String: Any]], in web: WKWebView) async throws {
+        let id = try XCTUnwrap(rows.first?["id"] as? String)
+        let notice = rows.first?["notice"] as? String ?? ""
+        let code = """
+        const row = document.querySelector('[data-sub-row="' + id + '"]');
+        if (!row || !row.nextElementSibling?.matches('.te-sub-manage-row, .te-sub-heading')) return false;
+        const line = row.querySelector('small[role=status]');
+        const button = row.querySelector('.te-sub-row-action button');
+        if ((line?.textContent ?? '') !== notice || !!button !== (scenario !== 'allow-unknown')) return false;
+        if (row.querySelector('.te-sub-status').dataset.state !== (scenario === 'stopped' ? 'stopped' : 'waiting')) return false;
+        await document.fonts.ready;
+        const box = row.getBoundingClientRect();
+        const next = row.nextElementSibling.getBoundingClientRect();
+        if (box.bottom > next.top) return false;
+        if (!line) return true;
+        const text = line.getBoundingClientRect();
+        return line.scrollWidth <= line.clientWidth && text.bottom <= box.bottom &&
+          (!button || text.top >= button.getBoundingClientRect().bottom);
+        """
+        for _ in 0..<600 {
+            let drawn = try await web.callAsyncJavaScript(code, arguments: ["id": id, "notice": notice, "scenario": scenario],
+                                                          in: nil, contentWorld: .page)
+            if drawn as? Bool == true { return }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTFail("Missing or overlapping permission row for \(scenario)")
+        throw CocoaError(.fileReadUnknown)
     }
 
     /// The job that runs this capture does not build the web page, so the capture builds it from this checkout.

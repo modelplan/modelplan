@@ -85,7 +85,8 @@ public struct FirstRunReading: Sendable, Equatable {
     // A UI request token only; never a protocol session, epoch or generation fence.
     private var lastIntentRequestID: String?
     private var activeRequestToken: UUID?
-    private var acceptedFactsCallbackToken = UUID()
+    /// Changes only for an accepted consent readback, including one with identical permissions.
+    public private(set) var acceptedFactsCallbackToken = UUID()
     private var visibleDraftBasisToken = UUID()
     private var firstRunExplicitSelection=false
     /// G3-45: the user's own first-run changes; untouched tools follow their default.
