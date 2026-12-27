@@ -23,7 +23,6 @@ RESERVED_SOURCES = (
     ('assets/art/rockets/', 'runtime/field-scene/rockets/'),
     ('assets/te/', 'te/'),
 )
-THIRD_PARTY = ('assets/brands/', 'assets/SOURCES.md')
 
 
 def is_appledouble(path):
@@ -84,7 +83,7 @@ def check_register(repo, edition, files, reserved_prefix, listed):
                 raise ValueError('Community edition ships a reserved visual: ' + relative)
         return
     for relative, data in files.items():
-        if relative.startswith(THIRD_PARTY):
+        if relative.startswith('assets/brands/') or relative == 'assets/SOURCES.md':
             continue
         for prefix, source in RESERVED_SOURCES:
             if not relative.startswith(prefix):
@@ -96,6 +95,10 @@ def check_register(repo, edition, files, reserved_prefix, listed):
             if not is_text(data) and listed.get(origin) != sha256(data):
                 raise ValueError('Reserved binary is not in the register: ' + origin)
             break
+        else:
+            # Removing a visual mapping must not let stale artwork bypass the source check.
+            if relative.startswith('assets/'):
+                raise ValueError('Official asset has no reserved source: ' + relative)
 
 
 def validate(repo):
