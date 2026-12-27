@@ -648,7 +648,9 @@ extension DecodeTests {
                                                // The scenes the state tables' rows name beside those (#3141).
                                                "friday_risk", "thursday_return", "system_permission", "refill", "unread_alerts", "strip_marks", "spoken",
                                                "login_kept", "login_lost", "network_kept", "old_week", "monthly_only", "wallet_only", "one_week", "quiet",
-                                               "card_peak"])
+                                               "card_peak",
+                                               // The engine's words for a refused saved key, with a kept reading and without one (#3313).
+                                               "saved_key_kept", "saved_key_lost"])
         for scene in scenes {
             for (surface, isGlance) in [(scene.surfaces.glance, true), (scene.surfaces.widget, false)] {
                 XCTAssertTrue(surface.state.isKnown, scene.name)
