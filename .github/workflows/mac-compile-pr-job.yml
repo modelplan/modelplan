@@ -315,16 +315,18 @@ jobs:
                 [ ! -f "$file" ] || rm -f "$file"
               fi
             done < <(jq -r '.outputs[]' <<< "$s")
-            if [ -n "$missing_picture" ]; then
-              # A verifier can reject the incomplete inventory before we check the output names.
+            if [ -n "$missing_picture" ] || [ -n "$verifier_error" ]; then
+              # Some verifiers check pictures that the registry does not list.
               for picture in "$MODELPLAN_DESIGN_CAPTURE_OUT"/*.png; do
                 [ -f "$picture" ] && [ -s "$picture" ] || continue
                 mkdir -p "$RUNNER_TEMP/design-captures-passed/$id"
                 cp "$picture" "$RUNNER_TEMP/design-captures-passed/$id/"
               done
-              fail "missing or empty output $missing_picture${verifier_error:+, $verifier_error}"
+              if [ -n "$missing_picture" ]; then
+                fail "missing or empty output $missing_picture${verifier_error:+, $verifier_error}"
+              fi
+              fail "$verifier_error"
             fi
-            [ -z "$verifier_error" ] || fail "$verifier_error"
             # Kept apart so that a later scenario's failure does not lose them.
             mkdir -p "$RUNNER_TEMP/design-captures-passed"
             cp -R "$MODELPLAN_DESIGN_CAPTURE_OUT" "$RUNNER_TEMP/design-captures-passed/"
@@ -354,7 +356,7 @@ jobs:
           [ "$MADE" != true ] || result=made
           echo "captures=$result" >> "$GITHUB_OUTPUT"
           echo "Design captures: $result (a report; compile and tests do not depend on it)." >> "$GITHUB_STEP_SUMMARY"
-      # Passed scenarios and finished pictures from an incomplete inventory share the partial artifact.
+      # Keep passed scenarios and finished pictures from scenes that failed verification or output checks.
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && steps.capture.outcome == 'failure' }}
         continue-on-error: true

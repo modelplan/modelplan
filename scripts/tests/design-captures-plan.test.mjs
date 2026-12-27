@@ -283,7 +283,7 @@ const jobSteps = () => parseWorkflowYaml(fs.readFileSync(new URL("../../.github/
 const stepEnv = (dir) => ({ TRUSTED: path.join(dir, "trusted"), SCENES: path.join(dir, "own-scenes"), GITHUB_ENV: path.join(dir, "env"),
   HEADLESS_SCRATCH: path.join(dir, "headless"), STARTED: String(Math.floor(Date.now() / 1000)) });
 
-function stagedRun(t) {
+function stagedRun(t, { realVerifier = false } = {}) {
     const step = jobSteps().find((item) => item.name === "Capture the declared scenarios");
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "design-captures-step-"));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -311,7 +311,14 @@ function stagedRun(t) {
 d=${tests}
 { echo "ARGS $*"; for f in $(ls $d); do echo "FILE $f=$(cat $d/$f)"; done; } >> "$LOG"
 for f in settings-general.png manifest.json contact-sheet.html; do echo x > "$MODELPLAN_DESIGN_CAPTURE_OUT/$f"; done`.replace("${tests}", tests));
-    stub("python3", 'echo "VERIFY $* PR=$MODELPLAN_DESIGN_CAPTURE_PR" >> "$LOG"');
+    if (realVerifier) {
+      const ci = "desktop/native/tools/ci";
+      for (const file of ["design-capture-registry.json", "design-capture-pilot/verify.py", "design-capture-pilot/verify2487.py"]) {
+        fs.copyFileSync(new URL(`../../${ci}/${file}`, import.meta.url), path.join(stepEnv(dir).SCENES, ci, file));
+      }
+    } else {
+      stub("python3", 'echo "VERIFY $* PR=$MODELPLAN_DESIGN_CAPTURE_PR" >> "$LOG"');
+    }
     const head = spawnSync("git", ["-C", path.join(dir, "capture-subject"), "rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim();
     return { dir, head, bin, tests, step, stub };
 }
@@ -343,14 +350,15 @@ for (const order of [["2417-settings-alerts", "settings-general"], ["settings-ge
   });
 }
 
-function runStep(t, ids, override = {}) {
-  const { dir, head, bin, step, stub } = stagedRun(t);
+function runStep(t, ids, override = {}, options = {}) {
+  const { dir, head, bin, step, stub } = stagedRun(t, options);
   for (const [name, body] of Object.entries(override)) stub(name, body);
   const log = path.join(dir, "log");
   const result = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step.run], {
     cwd: path.join(dir, "capture-subject"), encoding: "utf8",
     env: { PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_WORKSPACE: path.join(dir, "capture-subject"), LOG: log, PLAN: JSON.stringify(plan(`Design-captures: ${ids}`, registry)), ...stepEnv(dir),
-      MODELPLAN_DESIGN_CAPTURE_SHA: head, MODELPLAN_DESIGN_CAPTURE_PR: "4242" },
+      MODELPLAN_DESIGN_CAPTURE_SHA: head, MODELPLAN_DESIGN_CAPTURE_PR: "4242",
+      MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA: head, GITHUB_RUN_ATTEMPT: "1" },
   });
   return { dir, result, out: result.stdout + result.stderr, log: fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "" };
 }
@@ -434,6 +442,49 @@ test("a verifier rejecting an incomplete inventory still leaves the finished pic
   assert.ok(out.includes(`missing or empty output ${missing}`), out);
   assert.match(out, /verifier: incomplete inventory/);
   assert.deepEqual(fs.readdirSync(path.join(dir, "design-captures-passed", id)), [made]);
+});
+
+function assertVerifierFailure(t, id, swift, reason, pictures) {
+  const { result, out, dir } = runStep(t, id, { swift }, { realVerifier: true });
+  assert.equal(result.status, 1, out);
+  assert.ok(out.includes(`::error title=Design capture ${id}::${id}: verifier: ${reason}`), out);
+  const steps = jobSteps();
+  assert.equal(steps.find((step) => step.id === "keep").if, "${{ !cancelled() && steps.capture.outcome == 'success' }}");
+  const partial = steps.at(-1);
+  assert.equal(partial.if, "${{ !cancelled() && steps.capture.outcome == 'failure' }}");
+  const scene = path.join(partial.with.path.replace("${{ runner.temp }}", dir), id);
+  assert.ok(fs.existsSync(scene), `No partial upload for ${id}`);
+  assert.deepEqual(fs.readdirSync(scene).sort(), [...pictures].sort());
+  for (const name of pictures) assert.equal(fs.readFileSync(path.join(scene, name), "utf8"), name);
+}
+
+for (const empty of [false, true]) {
+  test(`the models verifier rejects ${empty ? "an empty" : "a missing"} manifest and all pictures reach the partial upload`, { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+    const id = "2525-te-models";
+    const pictures = registry.scenarios[id].outputs.filter((name) => name.endsWith(".png"));
+    assert.equal(pictures.length, 108);
+    const swift = `cd "$MODELPLAN_DESIGN_CAPTURE_OUT"
+      for name in ${pictures.join(" ")}; do printf %s "$name" > "$name"; done
+      touch empty.png
+      ${empty ? "touch manifest.json" : ""}`;
+    assertVerifierFailure(t, id, swift, empty ? "json.decoder.JSONDecodeError:" : "FileNotFoundError:", pictures);
+  });
+}
+
+test("the pilot verifier rejects an incomplete inventory and keeps the unregistered pictures", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+  const id = "2417-settings-alerts";
+  assert.ok(registry.scenarios[id].outputs.every((name) => !name.endsWith(".png")));
+  const scenes = ["about-current", "about-checking", "about-available", "about-automatic-off", "about-updater-unavailable",
+    "about-after-read", "diagnostics", "menubar-unread", "menubar-read", "te-deck-closed-unread", "te-deck-alerts-unread",
+    "te-deck-closed-read", "te-deck-alerts-read"];
+  const ids = scenes.flatMap((scene) => ["silver", "black"].flatMap((finish) =>
+    ["en-US", "zh-CN"].map((locale) => `${scene}-${finish}-${locale}`)));
+  const pictures = ids.slice(1).map((name) => `${name}.png`);
+  const swift = `cd "$MODELPLAN_DESIGN_CAPTURE_OUT"
+    for name in ${pictures.join(" ")}; do printf %s "$name" > "$name"; done
+    jq -n --arg head "$MODELPLAN_DESIGN_CAPTURE_SHA" --argjson captures '${JSON.stringify(ids.map((scenarioID) => ({ scenarioID })))}' \
+      '{subjectPR: 4242, headSHA: $head, harnessSHA: $head, runAttempt: 1, captures: $captures}' > manifest.json`;
+  assertVerifierFailure(t, id, swift, "Capture directory does not match the pilot inventory", pictures);
 });
 
 test("a scene that made nothing fails without staging an upload", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
