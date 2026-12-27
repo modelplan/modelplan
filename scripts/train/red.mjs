@@ -200,6 +200,9 @@ export function renderIncident(input, repo) {
     "",
     next,
     "",
+    "## Done when",
+    "The repair is on main and the next train is green in the failed leg.",
+    "",
     "<!-- train-red-state " + JSON.stringify(s).replaceAll("-->", "--" + BS + "u003e") + " -->",
   ].join("\n");
 }
