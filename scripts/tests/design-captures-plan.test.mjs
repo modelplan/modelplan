@@ -95,10 +95,10 @@ test("the 2404 scenarios run both opt-in captures from the head's harness and re
     "other-detent", "pressed-key", "focus-language", "focus-rocker", "focus-key", "disabled"];
   const permissionPictures = ["stopped", "allow-failed", "allow-unknown", "removed"].flatMap(state =>
     ["en", "zh"].flatMap(language => ["silver", "black"].map(finish => `subscriptions-${state}-${language}-${finish}.png`)));
-  assert.deepEqual(pages.outputs, [
-    ...["silver", "black"].flatMap((finish) => states.map((state) => `${state}-${finish}.png`)),
-    ...permissionPictures,
-  ]);
+  const settings = ["silver", "black"].flatMap((finish) => states.map((state) => `${state}-${finish}.png`));
+  const retry = ["subscriptions-retry", "subscriptions-manager-retry"].flatMap((surface) =>
+    ["silver", "black"].flatMap((finish) => ["en", "zh"].map((language) => `${surface}-${finish}-${language}.png`)));
+  assert.deepEqual(pages.outputs, [...settings, ...permissionPictures, ...retry]);
   assert.deepEqual(frames.outputs, ["silver-light", "silver-dark", "black-light", "black-dark", "pressed", "keyboard-focus", "disabled"]
     .map((name) => `${name}.png`));
 });
@@ -514,7 +514,10 @@ test("the Settings window scenario runs the pull request's capture from its harn
   const file = "desktop/native/tools/ci/design-capture-pilot/DesignCapture3151.swift";
   const drawing = "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SettingsWindowCaptureTests.swift";
   assert.deepEqual(scenario.harnessFiles, [file, drawing]);
-  assert.ok(fs.readFileSync(new URL("../../" + drawing, import.meta.url), "utf8").includes("settings-subs-wallet-"));
+  const source = fs.readFileSync(new URL("../../" + drawing, import.meta.url), "utf8");
+  assert.ok(source.includes("settings-subs-wallet-"));
+  assert.ok(source.includes("settings-subs-deepseek-removed-"));
+  assert.ok(source.includes("settings-subs-zai-removed-"));
   const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
   assert.ok(harness.includes(`func ${scenario.filter.split("/")[1]}()`));
   // One picture for each section, finish and language; the notifications section once per engine scene.
@@ -523,9 +526,13 @@ test("the Settings window scenario runs the pull request's capture from its harn
   const scenes = JSON.parse(fs.readFileSync(new URL("../../schema/app-cli/surfaces/scenes.json", import.meta.url), "utf8"));
   if (scenes.noticeScenes) assert.deepEqual(scenes.noticeScenes.map((s) => s.name), notices);
   const names = ["general", "appearance", "widget", "subs", "subs-wallet", "models", "privacy", "diag", "diag-unconfirmed", "about",
+    "subs-deepseek-key", "subs-deepseek-paths", "subs-deepseek-removed", "subs-zai-removed",
     ...notices.map((name) => `notify-${name}`)];
   const pictures = names.flatMap((name) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `settings-${name}-${finish}-${locale}.png`)));
+  pictures.push("settings-subs-nine-silver-en-US.png");
+  const sections = ["general", "appearance", "widget", "subs", "models", "privacy", "diag", "about", "notify"];
+  pictures.push(...sections.flatMap((name) => ["silver", "black"].map((finish) => `system-${name}-${finish}-en-US.png`)));
   assert.deepEqual([...scenario.outputs].sort(), [...pictures, "manifest.json"].sort());
 });
 

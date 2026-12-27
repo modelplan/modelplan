@@ -9,6 +9,12 @@
 
 ## Data
 
+### Local history
+
+The separate local history grant covers the legacy CLI and Kimi Code session logs. The reader uses an absolute `KIMI_CODE_HOME` for the Code store when configured. The existing `KIMI_DATA_DIR` list takes precedence over both default stores. Migrated copies pair one for one by second and token counts, preferring the copy with a model. [Pulse store discovery](https://github.com/qunqin24/Pulse/blob/bdbd4ca0/Sources/Pulse/Usage/SpendAgent.swift#L448-L452) and [request pairing](https://github.com/qunqin24/Pulse/blob/bdbd4ca0/Sources/Pulse/Usage/KimiCLIStore.swift#L66-L70)
+
+Missing additive counters contribute zero. Invalid counts discard the turn. Overflow in a turn or the combined history marks coverage partial and the reader continues with later turns. A recorded legacy total can leave output unknown. The Pulse fixtures exercise both stores, invalid counts and overflow in `kimi_reference_test.go`. [Pulse validation](https://github.com/qunqin24/Pulse/blob/0a220151/Sources/Pulse/Usage/KimiCLIStore.swift#L160-L197)
+
 Supported legacy usage/limit counters and explicit five-hour, seven-day, monthly and other duration/ratio windows. Preserve provided reset times, native counts and duration labels; do not invent request units, a model, MCP quota, cash balance or unlimited entitlement.
 
 - [CodexBar@ee890b5f](https://github.com/steipete/CodexBar/blob/ee890b5f392e70d6e20162d3e95cf9f1be265b60/Sources/CodexBarCore/Providers/Kimi/KimiUsageFetcher.swift): Supports key, saved-login/device and optional web paths. Usage/schema and credential layout are compared; custom-host/web/session/refresh behaviors are not adopted.

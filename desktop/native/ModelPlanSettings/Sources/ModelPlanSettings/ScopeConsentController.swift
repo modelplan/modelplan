@@ -120,8 +120,14 @@ public struct FirstRunReading: Sendable, Equatable {
     private var rowReadings: [String: [FirstRunReading]] = [:]
     /// #2991: the engine's local usage state per tool; no entry for a tool whose figures come from the history ledgers.
     private var rowLocalUsage: [String: String] = [:]
-    /// #3344: per tool, why the last press of "Retry" started no read.
-    private var retryNotices: [String: RetryNotice] = [:]
+    /// A result can arrive before the refresh reply reaches the row.
+    private var lastQuotaAttempt: [String: Date] = [:]
+    /// The display limit is local to the reply. A scheduled retry names its own deadline instead.
+    private struct RetryAnswer: Equatable {
+        let notice: RetryNotice
+        let expires: Date?
+    }
+    private var retryNotices: [String: RetryAnswer] = [:]
     private var observers: [UUID: @MainActor () -> Void] = [:]
     /// Owner 11-12 (first run v1): the scan the page shows while the reader starts and reads. The clock is
     /// injectable so tests move time without waiting.
@@ -358,12 +364,18 @@ public struct FirstRunReading: Sendable, Equatable {
         var consents: [String: RowsConsent] = [:]
         for row in value.projection.rows where row.kind == .tool { consents[row.id] = row.consent }
         rowConsent = consents
+        let previousCodes = rowCodes
         rowCodes = Dictionary(value.projection.rows.map { ($0.id, $0.reason.code) }, uniquingKeysWith: { first, _ in first })
+        let previousStates = rowStates
         rowStates = Dictionary(value.projection.rows.map { ($0.id, $0.state) }, uniquingKeysWith: { first, _ in first })
         rowLastCauses = Dictionary(value.projection.rows.compactMap { row in row.reason.lastCause.map { (row.id, $0) } }, uniquingKeysWith: { first, _ in first })
         rowLocalUsage = Dictionary(value.projection.rows.compactMap { row in row.localUsage.map { (row.id.lowercased(), $0) } }, uniquingKeysWith: { first, _ in first })
         var readings: [String: [FirstRunReading]] = [:]
+        lastQuotaAttempt.removeAll()
         for row in value.projection.rows where row.kind == .tool {
+            // A failed read can leave the observation and the row state unchanged.
+            lastQuotaAttempt[row.id] = row.accounts.flatMap { [$0.observedAt, $0.lastFailure?.at] }
+                .compactMap { $0.flatMap(RetryNotice.date) }.max()
             // The plan-wide windows the engine currently reads; the tightest one per period.
             var fiveHour: Double?, weekly: Double?
             for account in row.accounts where account.valueState == .current {
@@ -382,26 +394,52 @@ public struct FirstRunReading: Sendable, Equatable {
             if !list.isEmpty { readings[row.id] = list }
         }
         rowReadings = readings
-        // A current reading answers the press.
-        retryNotices = retryNotices.filter { rowStates[$0.key] != .fresh }
+        retryNotices = retryNotices.filter { tool, answer in
+            guard rowStates[tool] != .fresh else { return false }
+            guard let started = answer.notice.readingSince else { return true }
+            // A settled row may carry only a reason, with no account or attempt time.
+            if rowStates[tool] != .pending &&
+                (rowStates[tool] != previousStates[tool] || rowCodes[tool] != previousCodes[tool]) { return false }
+            return (lastQuotaAttempt[tool] ?? .distantPast) < started
+        }
         changed()
     }
+    /// A second press may join a running read. Keep its original admission time across the round trip.
+    public func beginRetry(tool: String) -> RetryNotice? {
+        if let active = retryNotice(tool: tool), active.readingSince != nil { return active }
+        setRetryNotice(nil, tool: tool)
+        return nil
+    }
+
     /// #3344: the answer to a press of "Retry" for this tool; nil takes the last one away.
-    public func setRetryNotice(_ notice: RetryNotice?, tool: String) {
-        guard retryNotices[tool] != notice else { return }
-        retryNotices[tool] = notice; changed()
-        guard let notice, let until = notice.until else { return }
-        let wait = max(0, until.timeIntervalSince(clock()))
+    public func setRetryNotice(_ reply: RetryNotice?, tool: String, continuing: RetryNotice? = nil) {
+        var notice = reply
+        if reply?.readingSince != nil, let active = continuing ?? retryNotice(tool: tool), active.readingSince != nil {
+            // A result can arrive between the second press and its acknowledgement.
+            guard retryNotice(tool: tool) == active else { return }
+            notice = active
+        }
+        if let started = notice?.readingSince, (lastQuotaAttempt[tool] ?? .distantPast) >= started { return }
+        let now = clock()
+        let answer = notice.map { notice in
+            // The engine gives a provider read 30 seconds. Bound the feedback even if it sends no rows.
+            RetryAnswer(notice: notice, expires: notice.readingSince == nil ? notice.until : now.addingTimeInterval(30))
+        }
+        guard retryNotices[tool] != answer else { return }
+        retryNotices[tool] = answer; changed()
+        guard let answer, let expires = answer.expires else { return }
+        let wait = max(0, expires.timeIntervalSince(now))
         Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(wait + 1))
-            // The engine reads now; a newer press has its own answer.
-            guard let self, self.retryNotices[tool] == notice else { return }
+            try? await Task.sleep(for: .seconds(wait))
+            // A newer press has its own answer and deadline.
+            guard let self, self.retryNotices[tool] == answer else { return }
             self.setRetryNotice(nil, tool: tool)
         }
     }
-    /// What the row says under its reason until the time it names has come.
+    /// What the row says under its reason while the answer still applies.
     public func retryNotice(tool: String) -> RetryNotice? {
-        guard let notice = retryNotices[tool], notice.until.map({ $0 > clock() }) ?? true else { return nil }
+        guard let answer = retryNotices[tool], answer.expires.map({ $0 > clock() }) ?? true else { return nil }
+        let notice = answer.notice
         return notice.promisesRead && isSwitchedOff(tool) ? nil : notice
     }
     /// Every quota source of the tool is known and none of them may be read, so the engine drops a read that was planned.
@@ -416,7 +454,7 @@ public struct FirstRunReading: Sendable, Equatable {
         if facts != nil { factsClearedSinceAccepted = true }
         facts = nil; rowsSummary = nil; claudeRowState = nil; rowConsent = nil; selectedIDs = []; phase = .idle
         if !firstRunAnsweredWithRefusal { firstRunToolChoices = [:]; firstRunOptInChoices = [:]; keychainLater = false }
-        rowCodes = [:]; rowStates = [:]; rowLastCauses = [:]; rowReadings = [:]; rowLocalUsage = [:]; retryNotices = [:]; changed()
+        rowCodes = [:]; rowStates = [:]; rowLastCauses = [:]; rowReadings = [:]; rowLocalUsage = [:]; lastQuotaAttempt = [:]; retryNotices = [:]; changed()
     }
     /// D41: Claude Code's saved-login path, when it is here and usable.
     private var claudeSavedLogin: WireConsentScope? {

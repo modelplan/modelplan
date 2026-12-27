@@ -381,6 +381,59 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         }
     }
 
+    @MainActor func testReadingNoticeFollowsVisibilityAndConsentInBothLanguages() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("te-retry-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures")
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: fixture.appendingPathComponent("WireRowsSnapshot.json")))
+        let data = try Data(contentsOf: fixture.appendingPathComponent("WireConsentFacts.json"))
+        var facts = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        var scopes = try XCTUnwrap(facts["scopes"] as? [[String: Any]])
+        scopes[0]["detected"] = true
+        scopes[0].removeValue(forKey: "disabledReason")
+        facts["scopes"] = scopes
+        let on = try WireDecoder.decode(WireConsentFacts.self, from: JSONSerialization.data(withJSONObject: facts))
+        scopes[0]["state"] = "denied"
+        facts["scopes"] = scopes
+        let off = try WireDecoder.decode(WireConsentFacts.self, from: JSONSerialization.data(withJSONObject: facts))
+        let scope = try XCTUnwrap(off.scopes.first)
+        let tool = scope.tool
+        let scheduled = try WireRefreshScheduled(scope: scope.scope, at: .init("2026-12-25T14:05:07Z"))
+        let answer = try XCTUnwrap(RetryNotice.reply([scheduled], tool: tool))
+        var context = SettingsPageContext()
+        context.subscriptions = [.init(id: tool, name: .init("Test", "Test"), source: .stale,
+                                       causeCode: "timeout", tool: tool, observedAt: Date().addingTimeInterval(-3600))]
+        let editor = SettingsEditor(store: try SettingsStore(url: directory.appendingPathComponent("preferences.json")), context: context)
+        let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: rows), ready: { true })
+        entry.controller.onRetryTool = { [weak controller = entry.controller] in controller?.setRetryNotice(answer, tool: $0) }
+        let panel = TEManagedSubscriptions(entry: entry, editor: editor, focus: nil)
+        func row() throws -> [String: Any] {
+            let tools = try XCTUnwrap(panel.snapshot()["subscriptionTools"] as? [[String: Any]])
+            return try XCTUnwrap(tools.first { $0["id"] as? String == tool })
+        }
+        for language in [SettingsLanguage.english, .chinese] {
+            try await editor.store.update { $0.language = language; $0.subscriptions.hiddenIDs = [] }
+            await editor.reload()
+            entry.controller.receiveAcceptedFacts(on)
+            entry.controller.onRetryTool?(tool)
+            XCTAssertEqual(try row()["notice"] as? String, answer.short.value(language))
+            XCTAssertFalse(try XCTUnwrap(row()["last"] as? String).isEmpty)
+            try await editor.store.update { $0.subscriptions.hiddenIDs = [tool] }
+            await editor.reload()
+            XCTAssertNil(try row()["notice"])
+            try await editor.store.update { $0.subscriptions.hiddenIDs = [] }
+            await editor.reload()
+            entry.controller.onRetryTool?(tool)
+            XCTAssertEqual(try row()["notice"] as? String, answer.short.value(language))
+            entry.controller.receiveAcceptedFacts(off)
+            XCTAssertFalse(entry.controller.isToolReading(tool))
+            XCTAssertNil(try row()["notice"])
+            entry.controller.clearAcceptedPrivateState()
+        }
+    }
+
     @MainActor func testRemoveAlertNamesTheRealAddKeyAndSaysHidingPausesReading() {
         for (language, chinese, page, pauses) in [(SettingsLanguage.english, false, "Subscriptions", "pauses reading"),
                                                   (.chinese, true, "订阅", "暂停读取")] {
