@@ -1,0 +1,1 @@
+Quota readings now resolve conflicting Copilot and GLM usage figures, count each Codex reset credit once, exclude expired ZCode grants, honor Claude and Codex spending limits on live windows, and show Kiro overage percentages only when measured.
