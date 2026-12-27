@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- 由 widget.json 和 movements.json 生成，请勿手改。重新生成：node desktop/tests/shared/states/glance-widget-view.mjs -->
 
-# 小组件、悬停卡和自动隐藏条状态表（63 个状态）
+# 小组件、悬停卡和自动隐藏条状态表（62 个状态）
 
 ## 1. tile-current-s-m
 
@@ -351,7 +351,6 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…". Card header: name up to 120 pt, "运行中" keeps its place at the right, the plan gets the rest and is cut first.
 - 出处：design v5
 - 引擎场景：normal
-- 代码与设计不同处：main: "周额够用到恢复" (without that judgement "当前额度可用"), "时间剩 61%", a 7-day availability band, a "主力型号" row and an open-Deck footer. [differs: native]
 
 ## 30. card-all-windows
 
@@ -364,7 +363,6 @@
 - 放不下时：Card window row (212 pt): label 34 pt, value 34 pt, bar 62 pt, reset right-aligned; drawn in that order. Every window is listed; the card grows 18 pt per row.
 - 出处：design v5
 - 引擎场景：one
-- 代码与设计不同处：main labels windows "5时 / 周" and "5h / Wk". [differs: native]
 
 ## 31. card-reserve
 
@@ -392,14 +390,14 @@
 
 ## 33. card-run-out
 
-- 中文字样：! 周额度预计早用完约 2 天；周额度剩 30%，本周期时间还剩 61%
-- 英文字样：! Weekly out ~2 days early; Week: 30% left, 61% of the time left
+- 中文字样：! 周额度预计早用完约 2 天；4天7时后恢复；额度剩 30%；本周期时间剩 61%
+- 英文字样：! Weekly out ~2 days early; Back in 4d 7h; quota left 30%; time left 61%
 - 情形：Fresh window runs out early
-- 要看到："!" and the window's own name; how much earlier than the reset; quota left and time left
+- 要看到："!" and the window's own name; how much earlier than the reset; return time; quota left and time left in the legend
 - 操作：Click: Deck on it
 - 不能出现："够用到恢复"
-- 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…". The en second line is the longest; cut at the end, so the reset time goes first.
-- 出处：ruling on items 5 and 8 of #2088, recorded in PR #2864 (2026-12-24 14:42 UTC)
+- 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
+- 出处：ruling on items 5 and 8 of #2088, recorded in PR #2864 (2026-12-24 14:42 UTC); return time ruling in #3779
 - 引擎场景：normal
 
 ## 34. card-used-up
@@ -449,7 +447,7 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24) for line 3; line 2 design v5
 - 引擎场景：network_kept
-- 代码与设计不同处：v5: "读不到新的 · 读不到 · 上次成功"; main shows the error reason and "读不到 · 时间". It has no "周额上次剩 34%" sentence. [differs: native]
+- 代码与设计不同处：#3820: last successful date needs an observation on the failed account. [differs: native]
 
 ## 38. card-failed-must-act-kept
 
@@ -462,7 +460,6 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24); second line design v5
 - 引擎场景：login_kept
-- 代码与设计不同处：v5 shows "周额上次剩" for a kept failure and no "?"; main: "读不到 · 时间" plus reason · next step and a "重新读取" action. [differs: native]
 
 ## 39. card-failed-must-act-no-reading
 
@@ -475,7 +472,7 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24); layout design v5
 - 引擎场景：login_lost
-- 代码与设计不同处：main appends engine reason and next step. [differs: native]
+- 代码与设计不同处：#3779: last successful date needs an observation on the failed account. [differs: native]
 
 ## 40. card-permission-system
 
@@ -512,7 +509,6 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：design v5
 - 引擎场景：spent_today
-- 代码与设计不同处：main has no spend card; it shows "还没有额度读数".
 
 ## 43. card-overage
 
@@ -525,7 +521,6 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24)
 - 引擎场景：overage
-- 代码与设计不同处：main adds "现在能用：X（按量）", which is advice the design excludes. [differs: native]
 
 ## 44. card-prepaid
 
@@ -538,7 +533,6 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24)
 - 引擎场景：wallet_only
-- 代码与设计不同处：main shows a "余额 / Balance" row with the amount under the plan line "API · 按量付费 / API · Pay as you go"; it writes no "钱包余额 / Wallet balance" and no "没有重置 / No reset". [differs: native]
 
 ## 45. card-monthly-only
 
@@ -551,7 +545,6 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：design v5
 - 引擎场景：monthly_only
-- 代码与设计不同处：main writes "月额够用到恢复". [differs: native]
 
 ## 46. card-announced-reset
 
@@ -579,19 +572,7 @@
 - 引擎场景：confirmed_reset
 - 代码与设计不同处：main only.
 
-## 48. card-reset-on-account
-
-- 中文字样：本账号 {time} 起已重置
-- 英文字样：Reset on this account since {time}
-- 情形：The account's own reading shows that an official limit reset has arrived, with or without public confirmation
-- 要看到：The reset row gives the time the reset reached this account
-- 操作：none
-- 不能出现：The wait for confirmation on this account
-- 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
-- 出处：coordinator 2026-12-26 (#3553)
-- 引擎场景：reset-on-account
-
-## 49. card-long-names
+## 48. card-long-names
 
 - 中文字样：{名称前段}…
 - 英文字样：{start of name}…
@@ -602,9 +583,8 @@
 - 放不下时：Card header: name up to 120 pt, "运行中" keeps its place at the right, the plan gets the rest and is cut first. Card grows downward and is kept inside the screen.
 - 出处：design v5
 - 引擎场景：run_out_long_name
-- 代码与设计不同处：main uses its own card layout; not compared pixel by pixel.
 
-## 50. card-suppressed
+## 49. card-suppressed
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -615,9 +595,9 @@
 - 放不下时：None.
 - 出处：design v5
 - 引擎场景：empty
-- 代码与设计不同处：main shows a reason card on the empty ring. [differs: native]
+- 代码与设计不同处：#2645: main shows a reason card on the empty ring. [differs: native]
 
-## 51. strip-rest
+## 50. strip-rest
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -630,7 +610,7 @@
 - 引擎场景：normal
 - 代码与设计不同处：main: 4 pt, without the approved motion and keyboard rules (#2848).
 
-## 52. strip-hover
+## 51. strip-hover
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -643,7 +623,7 @@
 - 引擎场景：normal
 - 代码与设计不同处：main uses its general dock visibility policy.
 
-## 53. strip-keyboard-focus
+## 52. strip-keyboard-focus
 
 - 中文字样：挂件（已收起）
 - 英文字样：Widget (tucked away)
@@ -656,7 +636,7 @@
 - 引擎场景：normal
 - 代码与设计不同处：main strip is not focusable as a key (keyboard rules unused, #2848). [differs: native]
 
-## 54. strip-run-out
+## 53. strip-run-out
 
 - 中文字样：会提前用完
 - 英文字样：runs out early
@@ -669,7 +649,7 @@
 - 引擎场景：normal
 - 代码与设计不同处：main draws coloured warning / critical segments at 0.4 opacity and notice dots instead.
 
-## 55. strip-used-up
+## 54. strip-used-up
 
 - 中文字样：已用完
 - 英文字样：used up
@@ -682,7 +662,7 @@
 - 引擎场景：used_up
 - 代码与设计不同处：main: coloured segment.
 
-## 56. strip-failed
+## 55. strip-failed
 
 - 中文字样：读不到
 - 英文字样：unreadable
@@ -695,7 +675,7 @@
 - 引擎场景：unreadable
 - 代码与设计不同处：v5 and main tucked sentence mark every failed read, also network failures.
 
-## 57. strip-old
+## 56. strip-old
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -707,7 +687,7 @@
 - 出处：design v5
 - 引擎场景：old
 
-## 58. strip-unread
+## 57. strip-unread
 
 - 中文字样：2 条未读
 - 英文字样：2 unread
@@ -720,7 +700,7 @@
 - 引擎场景：unread_alerts
 - 代码与设计不同处：main: no unread mark on the strip. [differs: native]
 
-## 59. strip-refill
+## 58. strip-refill
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -733,7 +713,7 @@
 - 引擎场景：refill
 - 代码与设计不同处：main: notice pulse.
 
-## 60. strip-label
+## 59. strip-label
 
 - 中文字样：挂件（已收起）：2 条未读；Codex 会提前用完；Claude 已用完
 - 英文字样：Widget (tucked away): 2 unread; Codex runs out early; Claude used up
@@ -746,7 +726,7 @@
 - 引擎场景：strip_marks
 - 代码与设计不同处：main: fixed "show quota widget" label; the engine sentence exists (surfaces tucked) but is not mounted, and says "有 2 条未读提醒". [differs: native]
 
-## 61. a11y-cell
+## 60. a11y-cell
 
 - 中文字样：Codex，周额度剩 34%，4天14时后重置，运行中
 - 英文字样：Codex, weekly quota 34% left, resets in 4d 14h, running
@@ -758,7 +738,7 @@
 - 出处：design v5
 - 引擎场景：spoken
 
-## 62. a11y-cell-states
+## 61. a11y-cell-states
 
 - 中文字样：预计 1天2时后用完；周额度用完，1天2时后恢复；读不到 · 上次成功 09:20；读不到额度。重新登录 Gemini 后再读；按量付费，今天 $3.40
 - 英文字样：runs out in 1d 2h; weekly quota used up, back in 1d 2h; can't read · last ok 09:20; quota can't be read. Sign in to Gemini again; pay as you go, today $3.40
@@ -771,7 +751,7 @@
 - 引擎场景：strip_marks,network_kept,login_lost,spent_today
 - 代码与设计不同处：main uses "额度用完" and "旧读数 / Stale reading". [differs: native]
 
-## 63. a11y-key-and-add
+## 62. a11y-key-and-add
 
 - 中文字样：打开完整面板；收起完整面板；接入订阅
 - 英文字样：Open the Deck; Close the Deck; Add a subscription
