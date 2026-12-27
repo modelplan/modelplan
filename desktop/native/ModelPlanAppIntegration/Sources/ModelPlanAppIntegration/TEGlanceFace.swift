@@ -511,6 +511,8 @@ import ModelPlanWire
     /// Where the parts of the conclusion stand.
     @MainActor private struct Conclusion {
         var size: CGFloat = 14
+        // Keep the subscription distinct from the 11-point strip labels even when the sentence needs that size.
+        var nameSize: CGFloat { max(12, size) }
         var baseline: CGFloat = lower + 19.75
         /// What a forecast assumes, where the line has room for it, and where it stands.
         var lead = ""
@@ -548,7 +550,7 @@ import ModelPlanWire
         for size: CGFloat in [14, 13, 12, 11] {
             out.size = size
             if let subject = surface.subject {
-                most = min(Self.longestName, ink.width(local(subject.name), size: size, bold: true) + 0.1)
+                most = min(Self.longestName, ink.width(local(subject.name), size: out.nameSize, bold: true) + 0.1)
                 least = min(most, Self.shortestName)
                 fixed = start - Self.left + arrow + ink.width(rest(subject), size: size, bold: true)
             } else {
@@ -594,7 +596,7 @@ import ModelPlanWire
                      color: TEQuotaInk.light, bold: true)
             // A shortened name is a little narrower than its room; what follows it moves up.
             let slack = line.name - ink.text(local(subject.name), x: line.chevron - 4 - line.name, baseline: line.baseline, width: line.name,
-                                             size: line.size, color: TEQuotaInk.light, bold: true)
+                                             size: line.nameSize, color: TEQuotaInk.light, bold: true)
             ink.chevron(x: line.chevron - slack, baseline: line.baseline, lit: isLit(.conclusion))
             ink.text(rest(subject), x: line.rest - slack, baseline: line.baseline, width: Self.right - line.rest + 0.1, size: line.size,
                      color: TEQuotaInk.light, bold: true)
