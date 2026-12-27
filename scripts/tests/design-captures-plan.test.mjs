@@ -526,6 +526,13 @@ test("the review scenarios require every finish, language and widget size (#3660
   }
 });
 
+test("the Kiro manager sends a Settings language and keeps the capture locale for the picture (#3593)", () => {
+  const harness = fs.readFileSync(new URL("../../desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift", import.meta.url), "utf8");
+  const manager = harness.slice(harness.indexOf("private func captureManager("), harness.indexOf("private func edgeLampsSettled("));
+  assert.match(manager, /"locale": SettingsLanguage\.resolve\(preferredLanguages: \[locale\]\)\.rawValue/);
+  assert.match(manager, /scenario: "subscriptions-manager-kiro-format-" \+ suffix, locale: locale/);
+});
+
 test("the review fixtures carry the engine readings that the Deck needs (#3660)", async () => {
   const { teEdgeFixture } = await import("../../desktop/tests/cockpit/te-edge-fixture.mjs");
   const harness = fs.readFileSync(new URL("../../desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift", import.meta.url), "utf8");

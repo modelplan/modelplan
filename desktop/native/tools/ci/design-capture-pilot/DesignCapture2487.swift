@@ -1175,15 +1175,29 @@ extension G1SettingsJourneys {
         let panel = try XCTUnwrap(TEAuxiliaryPanel(bundle: bundle, surface: surface))
         defer { panel.close() }
         let editor = app.settingsHost.application.editor
+        try await g1Wait("the kept rows reach the app") { app.composition.store.snapshot.rows != nil }
+        // The capture runs without native Dock panels. Project the delivered accounts through the host
+        // so the manager gets the member ID, provider and retained failure even before a Dock refresh.
+        let provider = EngineDockContentProvider(source: app.composition.provider)
+        let content = provider.makeContent(.init(snapshot: nil, diagnostics: .init(), now: Date()))
         var context = editor.context
+        context.subscriptions = content.snapshot.subscriptions
         context.capabilities.updateServiceAvailable = true
         editor.update(context: context)
-        try await g1Wait("the kept rows reach the app") { app.composition.store.snapshot.rows != nil }
         await editor.reload()
         let tool = try DesignCapture3051.providerID(for: "schema_changed")
         let manager = TEManagedSubscriptions(entry: app.scopeConsentEntry, editor: editor, focus: tool)
         var state = manager.snapshot()
-        state.merge(["version": 1, "locale": locale, "theme": dark ? "night" : "day", "appearance": dark ? "night" : "day",
+        let tools = try XCTUnwrap(state["subscriptionTools"] as? [[String: Any]])
+        let row = try XCTUnwrap(tools.first { $0["tool"] as? String == tool })
+        let member = try XCTUnwrap(row["id"] as? String)
+        XCTAssertEqual(state["subscriptionFocus"] as? String, member)
+        XCTAssertEqual(row["status"] as? String, "failed")
+        XCTAssertEqual(row["reason"] as? String, "schema_changed")
+        XCTAssertTrue((row["actions"] as? [String])?.contains("update") == true)
+        // The picture uses en-US, but the panel takes the same language code as SettingsWindowHost.
+        state.merge(["version": 1, "locale": SettingsLanguage.resolve(preferredLanguages: [locale]).rawValue,
+                     "theme": dark ? "night" : "day", "appearance": dark ? "night" : "day",
                      "reduceMotion": true, "motion": "on", "contrast": false, "channel": "stable", "canUpdate": true,
                      "keySounds": false, "haptics": false, "selfTest": false, "appVersion": "1.0.0"]) { _, new in new }
         XCTAssertTrue(panel.show(state: state))
