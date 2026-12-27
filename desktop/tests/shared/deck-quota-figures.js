@@ -3,6 +3,9 @@
 // journey (D726ReaderRouteJourneys.swift) runs it in the app's own page and te-audit-fast.spec.mjs in a browser, so both
 // read the same places. It answers with JSON: the figures the user can see, each under the role of its window, and how
 // many subscriptions stand as lost readings.
+// The host has to admit this display's rendered receipt and deliver its scope first. An empty All page in the
+// meantime is not a drawing of the requested subscription, even if a previous display was already drawn.
+if (!rendered) return null;
 const deck = document.querySelector('[data-role=te-deck]');
 if (!deck) return null;
 // The Deck fades in when it opens. The native journey's page is in no window, where animations stand still, so the fade
