@@ -53,60 +53,108 @@ export function classifyOutcome({ run, verdict, jobs, notes, newer }) {
   return { run: run.id, attempt: run.run_attempt, sha: run.head_sha, day: run.created_at.slice(0, 10), outcome, deferred: passed && !!verdict.deferred?.length, failures };
 }
 
-export function dailyRates(records) {
-  const days = new Map();
+function emptyCounts() {
+  return { total: 0, deferredSuccesses: 0, withAcquisitionMiss: 0, counts: Object.fromEntries(OUTCOMES.map((o) => [o, 0])) };
+}
+
+function count(totals, record) {
+  totals.total++;
+  totals.counts[record.outcome]++;
+  if (record.outcome === "success" && record.deferred) totals.deferredSuccesses++;
+  if (record.failures.some((f) => f.outcome === "acquisition miss")) totals.withAcquisitionMiss++;
+}
+
+export function dailyRates(records, dates = []) {
+  const days = new Map(dates.map((day) => [day, { day, ...emptyCounts() }]));
   for (const record of records) {
-    if (!days.has(record.day)) days.set(record.day, { day: record.day, total: 0, deferredSuccesses: 0, withAcquisitionMiss: 0, counts: Object.fromEntries(OUTCOMES.map((o) => [o, 0])) });
-    const day = days.get(record.day);
-    day.total++;
-    day.counts[record.outcome]++;
-    if (record.outcome === "success" && record.deferred) day.deferredSuccesses++;
-    if (record.failures.some((f) => f.outcome === "acquisition miss")) day.withAcquisitionMiss++;
+    if (!days.has(record.day)) days.set(record.day, { day: record.day, ...emptyCounts() });
+    count(days.get(record.day), record);
   }
   return [...days.values()].sort((a, b) => a.day.localeCompare(b.day));
 }
 
-export async function readOutcomes(gh, day) {
-  const end = new Date(Date.parse(day) + 86400000).toISOString().slice(0, 10);
+const utcDay = (time) => new Date(time).toISOString().slice(0, 10);
+const DAY = 86400000;
+
+export async function readOutcomes(gh, day, end = utcDay(Date.parse(day) + DAY)) {
   const path = `/actions/workflows/train.yml/runs?branch=main&created=${day}..${end}`;
   const listing = await gh.pages(path, "workflow_runs", 1000);
-  if (!listing.complete) throw new Error("incomplete daily train listing");
-  const runs = trainRuns(listing.items);
-  const records = [];
-  for (const run of runs.filter((r) => r.status === "completed" && r.created_at.startsWith(day))) {
-    const page = await gh.pages(`/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`, "jobs", 1000);
+  if (!listing.complete) throw new Error("incomplete train run listing");
+  // Select the latest attempt before filtering by status, even if pages overlap.
+  const latest = new Map();
+  for (const run of trainRuns(listing.items)) {
+    if (!latest.has(run.id) || run.run_attempt > latest.get(run.id).run_attempt) latest.set(run.id, run);
+  }
+  const runs = [...latest.values()];
+  // earlierAttemptJobs uses all(), which normally discards the pagination flag.
+  const completeJobs = async (path, key, max) => {
+    const page = await gh.pages(path, key, max);
     if (!page.complete) throw new Error("incomplete train job listing");
-    const jobs = page.items;
+    return page.items;
+  };
+  const records = [];
+  for (const run of runs) {
+    if (run.status !== "completed" || run.created_at < day || run.created_at >= end) continue;
+    const jobs = await completeJobs(`/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`, "jobs", 1000);
     const notes = new Map();
     // A job cancelled after a failed step still holds that step's test annotations (#2282).
     for (const job of jobs.filter((j) => j.conclusion === "failure" || failingStep(j) || unstarted(j))) {
       notes.set(job.id, await readJobAnnotations(gh, job.id));
     }
-    const verdict = await judgeTrain(gh, { run, jobs, sha: run.head_sha, policy: POLICY, carried: await earlierAttemptJobs(gh, run) });
+    const carried = await earlierAttemptJobs({ all: completeJobs }, run);
+    // Capacity checks also read annotations, including those of earlier jobs.
+    const evidence = {
+      pages: gh.pages,
+      get: async (path) => {
+        const id = Number(path.split("/")[2]);
+        return notes.get(id) ?? readJobAnnotations(gh, id);
+      },
+    };
+    const verdict = await judgeTrain(evidence, { run, jobs, sha: run.head_sha, policy: POLICY, carried });
     records.push(classifyOutcome({ run, verdict, jobs, notes, newer: runs.some((r) => r.id > run.id && r.head_sha !== run.head_sha) }));
   }
   return records;
 }
 
-if (import.meta.url === "file://" + process.argv[1]) {
-  const gh = client({ token: process.env.GITHUB_TOKEN, repo: process.env.GITHUB_REPOSITORY });
-  const day = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
-  const records = await readOutcomes(gh, day);
-  const report = dailyRates(records)[0] ?? { day, total: 0, deferredSuccesses: 0, withAcquisitionMiss: 0, counts: Object.fromEntries(OUTCOMES.map((o) => [o, 0])) };
-  const summary = [
+export async function weeklyReport(gh, now = new Date()) {
+  const dates = Array.from({ length: 7 }, (_, i) => utcDay(now.getTime() - (7 - i) * DAY));
+  const records = await readOutcomes(gh, dates[0], utcDay(now));
+  return summarizeWeek(records, dates);
+}
+
+export function summarizeWeek(records, dates) {
+  const week = emptyCounts();
+  for (const record of records) count(week, record);
+  return { records, days: dailyRates(records, dates), week };
+}
+
+export function formatReport({ records, days, week }) {
+  const report = days.at(-1);
+  const { day } = report;
+  const red = week.total - week.counts.success - week.counts.superseded;
+  return [
     `## Main train outcomes — ${day} UTC`, "",
     `Completed runs created that day, latest attempt as of this report: ${report.total}.`, "",
     `The success total includes ${report.deferredSuccesses} runs with deferred owner evidence.`, "",
     `Runs with any confirmed acquisition miss (including mixed failures): ${report.withAcquisitionMiss}.`, "",
-    "| Outcome | Runs | Rate |", "|---|---:|---:|",
-    ...OUTCOMES.map((o) => `| ${o} | ${report.counts[o]} | ${report.total ? (100 * report.counts[o] / report.total).toFixed(1) + "%" : "—"} |`),
+    `Seven complete UTC days (${days[0].day} through ${day}) had ${red} red runs among ${week.total} completed runs. The weekly success count includes ${week.deferredSuccesses} with deferred owner evidence.`, "",
+    "| Outcome | Daily runs | Daily rate | Weekly runs |", "|---|---:|---:|---:|",
+    ...OUTCOMES.map((o) => {
+      const rate = report.total ? (100 * report.counts[o] / report.total).toFixed(1) + "%" : "—";
+      return `| ${o} | ${report.counts[o]} | ${rate} | ${week.counts[o]} |`;
+    }),
     "",
-    ...records.map((r) => {
+    ...records.filter((r) => r.day === day).map((r) => {
       const owed = r.deferred ? " (owner evidence deferred)" : "";
       const failures = r.failures.map((f) => `; ${f.key}: ${f.stage ?? "unknown stage"} (${f.tests.join(", ") || "unknown test"})`).join("");
       return `- ${r.sha.slice(0, 12)} run ${r.run}, attempt ${r.attempt}: ${r.outcome}${owed}${failures}`;
     }),
   ].join("\n");
+}
+
+if (import.meta.url === "file://" + process.argv[1]) {
+  const gh = client({ token: process.env.GITHUB_TOKEN, repo: process.env.GITHUB_REPOSITORY });
+  const summary = formatReport(await weeklyReport(gh));
   console.log(summary);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + "\n");
 }

@@ -158,6 +158,12 @@ const STATES = {
       await d.count(`${ROWS} [data-role=quota-home-usage]`, 2);
       await d.count(STATUS, 2);
     }),
+    check('the usage caption for a tool without usage data', async d => {
+      const tool = sub('kiro', { name: 'Kiro', ref: '0000000000000036' });
+      await d.open(scene([sub('codex'), tool]));
+      const cell = d.page.locator(ROWS).filter({ hasText: tool.name }).locator('[data-role=quota-home-usage]');
+      await expect(cell.locator('.te-home-line-two')).toHaveText(words('current-all', d.locale)[3]);
+    }),
     check('a row opens its subscription', async d => { await d.open(two()); await d.openRow(); }),
   ],
   'current-one': [

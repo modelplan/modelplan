@@ -120,18 +120,9 @@ final class CommunityCockpitEntryTests:XCTestCase {
             page.open()
             defer { page.discard() }
             try await assertFinish("silver", page: page)
+            try await assertPackagedDeck(page)
             let layout = try XCTUnwrap(page.verificationLayout)
-            XCTAssertEqual(layout.pageSize, CGSize(width: 580, height: 528))
             let web = try XCTUnwrap(page.verificationWebView)
-            let fits = try await web.evaluateJavaScript("""
-                (() => {
-                    const deck = document.querySelector('#cockpit[data-role=te-deck]');
-                    return deck.offsetWidth === 580 && deck.offsetHeight === 528 &&
-                        deck.offsetWidth <= innerWidth + 1 && deck.offsetHeight <= innerHeight + 1 &&
-                        !deck.querySelector('[data-shutter]');
-                })()
-                """) as? Bool
-            XCTAssertEqual(fits, true, "the Deck fits the viewport and has no shutter")
             let drag = try XCTUnwrap(page.verificationDragRegion).frame
             if page.hasNativeDeck {
                 XCTAssertEqual(drag, layout.webFrame)
@@ -144,9 +135,10 @@ final class CommunityCockpitEntryTests:XCTestCase {
                     """) as? [Double]
                 let box = try XCTUnwrap(brand)
                 guard box.count == 4 else { XCTFail("Missing Deck brand geometry"); return }
-                let rect = CGRect(x: box[0], y: 528 - box[1] - box[3], width: box[2], height: box[3])
+                let rect = CGRect(x: box[0], y: layout.pageSize.height - box[1] - box[3], width: box[2], height: box[3])
                 XCTAssertFalse(rect.isEmpty)
-                XCTAssertTrue(drag.contains(layout.windowRect(page: rect)), "the drag area covers the brand")
+                let brandFrame = layout.windowRect(page: rect)
+                XCTAssertTrue(drag.contains(brandFrame), "Drag area \(drag) must cover brand \(brandFrame)")
             }
             app.appearance = NSAppearance(named: .darkAqua)
             try await assertFinish("black", page: page)
@@ -187,7 +179,62 @@ final class CommunityCockpitEntryTests:XCTestCase {
             page.open()
             defer { page.discard() }
             try await assertFinish("silver", page: page)
-            XCTAssertEqual(page.verificationLayout?.pageSize, CGSize(width: 580, height: 528))
+            try await assertPackagedDeck(page)
+        }
+    }
+
+    @MainActor private func assertPackagedDeck(_ page: CockpitWindowController) async throws {
+        let layout = try XCTUnwrap(page.verificationLayout)
+        XCTAssertEqual(layout.pageSize, CGSize(width: 580, height: 528))
+        let web = try XCTUnwrap(page.verificationWebView)
+        XCTAssertEqual(web.pageZoom, layout.scale, accuracy: 0.0001)
+
+        // The native shell clips the translated Deck to the union of its LCDs.
+        // Only the web fallback displays the whole page in the viewport.
+        let viewport: CGSize
+        if page.hasNativeDeck {
+            let lcd = try XCTUnwrap(web.superview as? LCDHostView)
+            viewport = lcd.envelope.size
+            XCTAssertEqual(web.frame, lcd.bounds)
+            XCTAssertEqual(lcd.frame, lcd.envelope.applying(.init(scaleX: layout.scale, y: layout.scale)))
+        } else {
+            viewport = layout.pageSize
+            XCTAssertEqual(web.frame, layout.webFrame)
+        }
+
+        // WebKit can publish the finish before it reports the resized viewport.
+        let expectedWidth = Double(viewport.width)
+        let expectedHeight = Double(viewport.height)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while true {
+            let result = try await web.evaluateJavaScript("""
+                (() => {
+                    const deck = document.querySelector('#cockpit[data-role=te-deck]');
+                    return { width: deck.offsetWidth, height: deck.offsetHeight,
+                             innerWidth, innerHeight, shutters: deck.querySelectorAll('[data-shutter]').length };
+                })()
+                """)
+            let values = try XCTUnwrap(result as? [String: Double])
+            let innerWidth = try XCTUnwrap(values["innerWidth"])
+            let innerHeight = try XCTUnwrap(values["innerHeight"])
+            let settled = abs(innerWidth - expectedWidth) <= 1 && abs(innerHeight - expectedHeight) <= 1
+            if !settled && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(30))
+                continue
+            }
+
+            let width = try XCTUnwrap(values["width"])
+            let height = try XCTUnwrap(values["height"])
+            XCTAssertEqual(width, 580, "Deck offsetWidth")
+            XCTAssertEqual(height, 528, "Deck offsetHeight")
+            XCTAssertEqual(innerWidth, expectedWidth, accuracy: 1, "innerWidth")
+            XCTAssertEqual(innerHeight, expectedHeight, accuracy: 1, "innerHeight")
+            XCTAssertEqual(values["shutters"], 0, "Deck shutter count")
+            if !page.hasNativeDeck {
+                XCTAssertLessThanOrEqual(width, innerWidth + 1, "Deck width fits innerWidth \(innerWidth)")
+                XCTAssertLessThanOrEqual(height, innerHeight + 1, "Deck height fits innerHeight \(innerHeight)")
+            }
+            return
         }
     }
 
