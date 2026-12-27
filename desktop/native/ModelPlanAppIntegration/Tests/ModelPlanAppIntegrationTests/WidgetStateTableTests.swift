@@ -50,6 +50,7 @@ import ModelPlanWire
         "tile-running": "lamp only",
         "tile-orange-line": "pixels only, with the Deck open",
         "key-unread": "lamp colour only",
+        "key-held-preview": "the time varies with the local clock; testD678TapePreviewChangesTilesAndRestoresLiveReadings checks the held instant and both readings",
         "card-peak": "peak facts come from a publication this fixture does not load",
         "card-permission-system": "the sentence is the engine's reason text; a fixture would feed the words it checks",
         "card-permission-keychain": "the sentence is the engine's reason text; a fixture would feed the words it checks",
