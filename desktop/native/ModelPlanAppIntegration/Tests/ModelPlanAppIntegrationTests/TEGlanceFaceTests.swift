@@ -79,6 +79,23 @@ import XCTest
         return try JSONDecoder().decode(WireSurface.self, from: JSONSerialization.data(withJSONObject: object))
     }
 
+    /// The table's used scene and the eight-row picture with its whole percentages counted up.
+    private static func countedUsed() throws -> [(String, WireSurface)] {
+        let four = try shows("glance-counted-used").0
+        let eight = try edited(glance("eight").0) { rows in
+            for index in rows.indices {
+                for key in ["short", "long"] {
+                    guard var cell = rows[index][key] as? [String: Any] else { continue }
+                    let value = try XCTUnwrap(cell["value"] as? [String: String])
+                    let used = String(100 - (try XCTUnwrap(Int(value["en"] ?? ""))))
+                    cell["value"] = text(used, used)
+                    rows[index][key] = cell
+                }
+            }
+        }
+        return [("counted-used-four", four), ("counted-used-eight", eight)]
+    }
+
     /// A scene with rows changed as another state of the engine would have them.
     private static func edited(_ surface: WireSurface, _ edit: (inout [[String: Any]]) throws -> Void) throws -> WireSurface {
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(surface)) as? [String: Any])
@@ -235,6 +252,9 @@ import XCTest
         var pictures: [(String, WireSurface, CGPoint, (inout TEGlanceFace) -> Void)] = []
         let home = try deckPlace()
         for (state, surface) in states { pictures.append((state, surface, home, { _ in })) }
+        for (state, surface) in try countedUsed() {
+            pictures.append((state, surface, home, { $0.countsUsed = true }))
+        }
         for (state, surface, change) in touched { pictures.append((state, surface, home, change)) }
         // The block in the key's small screen, for a Deck last dragged into each corner of the display.
         for (state, corner) in [("deck-top-right", CGPoint(x: 1, y: 0)), ("deck-bottom-right", CGPoint(x: 1, y: 1)),
@@ -370,6 +390,49 @@ import XCTest
             guard surface.single == nil else { continue }
             XCTAssertEqual(face.elements.filter { !$0.target.isKey }.map(\.spoken),
                            surface.rows.map(\.spoken.en) + [surface.subject?.spoken.en].compactMap { $0 }, scene.name)
+        }
+    }
+
+    func testCountedUsedLabelsTheHeaderOnceAndKeepsTheColumnsWhole() throws {
+        let now = try Self.fixture().now
+        for (name, surface) in try Self.countedUsed() {
+            XCTAssertEqual(surface.rows.count, name.hasSuffix("four") ? 4 : 8)
+            for chinese in [false, true] {
+                for dark in [false, true] {
+                    let label = chinese ? "已用比例" : "% used"
+                    let drawn = try Self.picture(surface, now: now, chinese: chinese, dark: dark, file: name) {
+                        $0.countsUsed = true
+                    }
+                    let labels = drawn.lines.filter { $0.text == label }
+                    XCTAssertEqual(labels.count, 1, name)
+                    let heading = try XCTUnwrap(labels.first)
+                    XCTAssertFalse(heading.cut)
+                    XCTAssertGreaterThanOrEqual(heading.frame.minX, 131.95)
+                    XCTAssertEqual(heading.frame.maxX, 184, accuracy: 0.05)
+                    XCTAssertLessThan(heading.frame.maxY, TEGlanceFace.screen.minY)
+                    let columns = try XCTUnwrap(surface.columns)
+                    for word in [columns.short, columns.long] {
+                        let title = chinese ? word.zh : word.en
+                        XCTAssertTrue(drawn.lines.contains { $0.text == title && !$0.cut && $0.frame.maxY < 40 }, title)
+                    }
+                    let pitch: CGFloat = surface.rows.count == 4 ? 48 : 24
+                    for (index, row) in surface.rows.enumerated() {
+                        let top = 40 + CGFloat(index) * pitch
+                        for (cell, x) in [(row.short, CGFloat(150)), (row.long, CGFloat(246))] {
+                            guard let cell else { continue }
+                            let lines = drawn.lines.filter { $0.frame.minY >= top && $0.frame.maxY <= top + pitch &&
+                                $0.frame.minX >= x && $0.frame.minX < x + 80 }
+                            let value = chinese ? cell.value.zh : cell.value.en
+                            XCTAssertEqual(Array(lines.prefix(2).map(\.text)), [value, "%"], name)
+                            if cell.mark == .warning { XCTAssertEqual(lines.dropFirst(2).first?.text, "!") }
+                            XCTAssertTrue(lines.allSatisfy { !$0.cut && $0.frame.maxX <= x + 84 }, name)
+                        }
+                    }
+                    let left = try Self.picture(surface, now: now, chinese: chinese, dark: dark, file: "left-\(name)")
+                    XCTAssertFalse(texts(left).contains(label))
+                    XCTAssertEqual(Array(drawn.lines.dropFirst(4)), Array(left.lines.dropFirst(3)))
+                }
+            }
         }
     }
 

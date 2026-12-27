@@ -9,7 +9,10 @@ extension EngineDockMenuApplication {
                            deckPlace: @escaping @MainActor (CGRect) -> CGPoint? = { _ in nil }) {
         let surfaces = composition.teSurfaces
         let content = TEGlanceNativeContent(environment: .init(
-            surface: { surfaces.display.surfaces.glance },
+            display: {
+                let display = surfaces.display
+                return (display.surfaces.glance, display.countsUsed)
+            },
             want: { surfaces.setGlance(on: $0) },
             alerts: { [weak self] names, now, chinese in
                 self?.teGlanceAlerts(names: names, now: now, chinese: chinese) ?? TEGlanceAlerts(rows: [], ids: [], update: nil, chinese: chinese)

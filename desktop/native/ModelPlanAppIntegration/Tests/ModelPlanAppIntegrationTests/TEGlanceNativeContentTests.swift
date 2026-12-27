@@ -38,7 +38,7 @@ import XCTest
 
     private func content(chinese: Bool = false) -> TEGlanceNativeContent {
         let content = TEGlanceNativeContent(environment: .init(
-            surface: { [unowned self] in surface },
+            display: { [unowned self] in (surface, false) },
             want: { [unowned self] in wanted.append($0 != nil) },
             alerts: { [unowned self] _, _, chinese in
                 TEGlanceAlerts(rows: unread.map { .init(id: $0, memberID: $0, name: $0, message: "", time: "") }, ids: unread, update: nil, chinese: chinese)

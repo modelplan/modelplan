@@ -8,7 +8,7 @@ import ModelPlanWire
 @MainActor final class TEGlanceNativeContent: TEGlanceContent {
     struct Environment {
         /// The rows as they may be shown now (`TEEngineSurfaces.display`).
-        var surface: @MainActor () -> WireSurface
+        var display: @MainActor () -> (surface: WireSurface, countsUsed: Bool)
         /// The usable area of the display the Glance stands on; nil once it is closed.
         var want: @MainActor (CGRect?) -> Void
         /// The unread alerts. The names are those of the rows, by subscription.
@@ -92,7 +92,8 @@ import ModelPlanWire
     }
 
     @discardableResult private func redraw() -> WireSurface {
-        let surface = environment.surface()
+        let display = environment.display()
+        let surface = display.surface
         guard shown else { return surface }
         let chinese = environment.chinese(), now = environment.now()
         var names: [String: String] = [:]
@@ -100,7 +101,7 @@ import ModelPlanWire
         let alerts = environment.alerts(names, now, chinese)
         var next = TEGlanceFace(surface: surface, now: now, chinese: chinese, dark: environment.dark(),
                                 zaiMarkEnabled: environment.zaiMarkEnabled, panelWord: Self.panelWord(chinese: chinese),
-                                unread: alerts.count > 0, alerts: opened == nil ? nil : alerts)
+                                countsUsed: display.countsUsed, unread: alerts.count > 0, alerts: opened == nil ? nil : alerts)
         interaction.show(next.elements.compactMap { element in
             element.action.map { TEGlanceInteraction.Control(target: element.target, action: $0) }
         })
