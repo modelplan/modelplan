@@ -116,8 +116,7 @@ protocol ReaderKeyItems: Sendable {
                 guard Self.replace(account, with: key, for: provider, in: items) else { return nil }
                 return Kept(before: before, written: Self.other(account, of: provider))
             case .unreadable:
-                guard replacesUnreadable, Self.replace(account, with: key, for: provider, in: items) else { return nil }
-                // The old item is gone and cannot be put back, so `restore` leaves the new one: it is the only checked copy.
+                guard replacesUnreadable, Self.replace(account, with: key, for: provider, in: items, pasting: true) else { return nil }
                 return Kept(before: before, written: Self.other(account, of: provider))
             case .absent:
                 if items.write(key, for: account) == errSecSuccess, items.read(account) == .key(key) {
@@ -132,26 +131,32 @@ protocol ReaderKeyItems: Sendable {
     private nonisolated static let consentLimit = Duration.seconds(5)
     /// The new item is written and read back under the free name; only then is the old one deleted. An item in
     /// use is never written over: on any failure it is still there, and the new one is taken back.
-    private nonisolated static func replace(_ old: String, with key: String, for provider: String, in items: any ReaderKeyItems) -> Bool {
+    private nonisolated static func replace(_ old: String, with key: String, for provider: String, in items: any ReaderKeyItems,
+                                            pasting: Bool = false) -> Bool {
         let free = other(old, of: provider)
         switch items.read(free) {
         case .absent: break
         case .key, .unreadable:
-            // Left by a replacement that never finished. It is cleared only while the item in use can be read.
-            guard case .key = items.read(old), gone(items.delete(free)) else { return false }
+            // A paste can clear an unfinished replacement by presence alone, keeping the first item until read-back.
+            if !pasting {
+                guard case .key = items.read(old) else { return false }
+            }
+            guard gone(items.delete(free)) else { return false }
         }
         if items.write(key, for: free) == errSecSuccess, items.read(free) == .key(key), gone(items.delete(old)) { return true }
         _ = items.delete(free)
         return false
     }
     /// Undoes a save the engine refused. No item is read but the one written here.
-    nonisolated func restore(_ kept: Kept, for provider: String) async {
+    nonisolated func restore(_ kept: Kept, for provider: String, hasRecord: Bool) async {
         guard let written = kept.written else { return }
         await run { items in
             switch kept.before {
             case .key(let key): _ = Self.replace(written, with: key, for: provider, in: OwnReaderKeyItems(items: items, mayReadEarlier: { false }))
             case .absent: _ = items.delete(written)
-            case .unreadable: break
+            case .unreadable:
+                // The earlier key cannot be restored. Only an unrecorded item can safely stay for the user to adopt.
+                if hasRecord { _ = items.delete(written) }
             }
         }
     }

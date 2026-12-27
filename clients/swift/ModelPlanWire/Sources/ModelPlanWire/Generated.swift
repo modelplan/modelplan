@@ -8065,7 +8065,7 @@ public enum WireReaderKeyOutcome: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
     public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
 }
-public struct WireReaderKeyParams: Codable, Sendable {
+public struct WireReaderKeyParams: Codable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
     public let `provider`: WireReaderKeyProvider
     public let `region`: WireReaderKeyRegion
     public let `key`: String
@@ -8096,6 +8096,8 @@ public struct WireReaderKeyParams: Codable, Sendable {
     }
     private func validate() throws {
     }
+    public var description: String { "WireReaderKeyParams([redacted])" }
+    public var debugDescription: String { description }
 }
 
 public enum WireReaderKeyProvider: Codable, Sendable, Equatable {

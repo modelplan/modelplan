@@ -113,7 +113,9 @@ import ModelPlanWire
         guard let result = await call(.kept, provider, key: "", region: region) else {
             return .init(outcome: .failed, status: await current(provider))
         }
-        if outcome(result.outcome) != .saved { await vault.restore(kept, for: wire(provider).rawValue) }
+        if outcome(result.outcome) != .saved {
+            await vault.restore(kept, for: wire(provider).rawValue, hasRecord: result.present)
+        }
         return .init(outcome: outcome(result.outcome), status: await compared(provider, result))
     }
     /// Whether a save may read the key it replaces: only while the engine's live consent allows the key's own scope.

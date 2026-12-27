@@ -414,7 +414,7 @@ private actor VaultEngine: EngineClient {
         // The vault itself refuses, whatever its caller does.
         let forgotten = await s.vault.forget("zai"), direct = await s.vault.read("zai")
         let kept = await s.vault.keep(keyB, for: "zai", replacesUnreadable: true), holds = await s.vault.holdsItem("zai")
-        await s.vault.restore(.init(before: .absent, written: "zai"), for: "zai")
+        await s.vault.restore(.init(before: .absent, written: "zai"), for: "zai", hasRecord: false)
         XCTAssertFalse(forgotten); XCTAssertEqual(direct, .unreadable(.interactionRequired)); XCTAssertNil(kept); XCTAssertFalse(holds)
         XCTAssertEqual(s.journal.take(), [])
         XCTAssertEqual(s.items.key("zai"), keyA)
@@ -656,8 +656,8 @@ private actor VaultEngine: EngineClient {
         let checked = await silent.vault.read("zai")
         XCTAssertEqual(checked, .key(keyA))
     }
-    /// The old item could not be read and is gone, so the new one is the only checked copy: a refused record leaves it.
-    func testARefusedRecordKeepsTheKeyThatReplacedAnUnreadableItem() async {
+    /// A refused replacement must never be used with the region of an earlier record.
+    func testARefusedReplacementOfAnUnreadableItemStaysOnlyWithoutARecord() async {
         for recorded in [false, true] {
             let s = setup(item: keyB, inKeychain: recorded)
             s.items.block(.denied)
@@ -665,7 +665,7 @@ private actor VaultEngine: EngineClient {
             let reply = await s.backend.set(.zai, key: keyA, region: .global)
             XCTAssertEqual(reply.outcome, .failed)
             let held = await s.vault.read("zai")
-            XCTAssertEqual(held, .key(keyA))
+            XCTAssertEqual(held, recorded ? .absent : .key(keyA))
             XCTAssertEqual(reply.status.present, recorded)
             XCTAssertEqual(reply.status.foundInKeychain, !recorded, "without a record it is offered")
         }
@@ -685,7 +685,7 @@ private actor VaultEngine: EngineClient {
             }
         }
     }
-    /// The same when the engine refuses the record: the new key stays, as after any earlier key that cannot be read.
+    /// The engine refuses the record: the new key must not be used with the old region.
     func testARefusedPasteReadsNoEarlierKeyWhileItsScopeIsDenied() async {
         let s = setup(item: keyB, inKeychain: true)
         await s.engine.setConsent(.denied)
@@ -693,7 +693,7 @@ private actor VaultEngine: EngineClient {
         let reply = await s.backend.set(.zai, key: keyA, region: .global)
         XCTAssertEqual(reply.outcome, .failed)
         XCTAssertFalse(s.items.readAccounts.contains("zai"))
-        XCTAssertEqual(s.items.key(spare), keyA)
+        XCTAssertNil(s.items.key(spare))
     }
     /// Consent is withdrawn while the save waits in the item queue, after it was found allowed.
     func testConsentWithdrawnWhileAPasteIsQueuedReadsNoEarlierKey() async throws {
@@ -798,6 +798,16 @@ private actor VaultEngine: EngineClient {
         let held = await s.vault.read("zai")
         XCTAssertEqual(held, .key(keyA))
         XCTAssertNil(s.items.key("zai"))
+    }
+    func testAPasteWithBothNamesOccupiedAndScopeDeniedReadsOnlyTheNewKey() async {
+        let s = setup(item: keyB, inKeychain: true)
+        _ = s.items.write("fake-leftover", for: spare)
+        await s.engine.setConsent(.denied)
+        let reply = await s.backend.set(.zai, key: keyA, region: .global)
+        XCTAssertEqual(reply.outcome, .saved)
+        XCTAssertEqual(s.items.readAccounts, [spare])
+        XCTAssertNil(s.items.key("zai"))
+        XCTAssertEqual(s.items.key(spare), keyA)
     }
     func testAReplacementThatFailsItsReadBackLeavesTheUnreadableItem() async {
         let s = setup(item: keyB)
@@ -995,6 +1005,9 @@ private actor VaultEngine: EngineClient {
         XCTAssertFalse(ReaderKeySigning.isStable([team: "SYNTHTEAM1"]), "unknown flags")
     }
     func testPrintedValuesCarryNoKey() throws {
+        let params = try WireReaderKeyParams(provider: .zai, region: .global, key: keyA)
+        XCTAssertFalse(String(describing: params).contains(keyA))
+        XCTAssertFalse(String(reflecting: params).contains(keyA))
         let handoff = try WireReaderKeyHandoff(schemaVersion: 1, provider: .zai, region: .global, key: keyA)
         XCTAssertFalse(String(describing: handoff).contains(keyA))
         XCTAssertFalse(String(reflecting: handoff).contains(keyA))

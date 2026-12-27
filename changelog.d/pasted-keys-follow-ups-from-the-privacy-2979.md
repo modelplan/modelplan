@@ -1,0 +1,1 @@
+On macOS, pasting a reader key can clear an unfinished replacement with reading turned off. If the engine rejects a replacement for an unreadable key, the app discards the new key when an earlier record still names a region. Swift descriptions of reader key requests now hide the key.
