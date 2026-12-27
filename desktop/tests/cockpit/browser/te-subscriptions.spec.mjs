@@ -611,6 +611,41 @@ async function openReview(page, locale, tools) {
 const reviewTool = (id, extra = {}) => ({ id, name: id, plan: '', status: 'reading', attached: true, routes: ['local'],
   location: '', last: '', actions: [], ...extra });
 
+test('#3846: Space toggles the same checkbox in both directions after host updates', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: { tePanel: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+  });
+  const shown = reviewTool('codex', { actions: ['dismiss'] });
+  const hidden = { ...shown, dismissed: true, actions: ['restore'] };
+  await openReview(page, 'en', [shown]);
+  const check = page.getByRole('checkbox');
+  await page.keyboard.press('Tab');
+  for (const [action, next] of [['dismiss', hidden], ['restore', shown], ['dismiss', hidden]]) {
+    await expect(check).toBeFocused();
+    await page.keyboard.press('Space');
+    expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: shown.id, value: action });
+    expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value), reviewState('en', [next]))).toBe(true);
+    await expect(check).toHaveAttribute('aria-checked', String(!next.dismissed));
+    await expect(check).toBeFocused();
+    await expect(check).not.toHaveCSS('outline-style', 'none');
+  }
+});
+
+test('#3846: Add and a grid tile focus the selected route before consent', async ({ page }) => {
+  const found = reviewTool('gemini', { attached: false, status: 'waiting', actions: ['allow'], routes: ['local', 'key'] });
+  await openReview(page, 'en', [found]);
+  const route = page.locator('button[data-sub-action=route][aria-pressed=true]');
+  await page.getByRole('button', { name: 'Add gemini' }).press('Enter');
+  await expect(route).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(route).toBeFocused();
+  await page.evaluate(() => window.modelPlanTEPanel.setAdding(false));
+  await page.evaluate(() => window.modelPlanTEPanel.setAdding(true));
+  await page.locator('.te-sub-grid button').press('Enter');
+  await expect(route).toBeFocused();
+});
+
 for (const [key, outcome] of [['Enter', 'confirm'], ['Space', 'cancel']]) {
   test(`#3846: the fifth subscription keeps keyboard focus through ${key}, host updates and ${outcome}`, async ({ page }) => {
     await page.addInitScript(() => {
@@ -629,6 +664,7 @@ for (const [key, outcome] of [['Enter', 'confirm'], ['Space', 'cancel']]) {
     await page.keyboard.press(key);
     await expect(row).toHaveAttribute('aria-expanded', 'true');
     await expect(row).toBeFocused();
+    await expect(row).not.toHaveCSS('outline-style', 'none');
     await receive();
     await expect(row).toBeFocused();
 
@@ -642,6 +678,8 @@ for (const [key, outcome] of [['Enter', 'confirm'], ['Space', 'cancel']]) {
     const pending = { id: 'zai', action: 'revoke' };
     await receive(pending);
     await expect(row).toBeFocused();
+    await expect(row).toBeInViewport({ ratio: 1 });
+    await expect(row).not.toHaveCSS('outline-style', 'none');
     await page.keyboard.press('Tab');
     const confirm = page.locator('button[data-sub-action=confirm]');
     await expect(confirm).toBeFocused();
@@ -753,9 +791,13 @@ for (const [locale, hide, title, show] of [['en', 'Hide', 'Hidden subscriptions'
 
     const receive = tool => page.evaluate(value => window.modelPlanTEPanel.receive(value),
       reviewState(locale, [reviewTool('codex', { actions: ['dismiss'] }), tool]));
-    expect(await receive({ ...found, dismissed: true, actions: ['restore'] })).toBe(true);
+    const dismissed = { ...found, dismissed: true, actions: ['restore'] };
+    expect(await receive(dismissed)).toBe(true);
     const hidden = page.locator('details');
     await expect(hidden.locator('summary')).toHaveText(title);
+    await expect(hidden.locator('summary')).toBeFocused();
+    expect(await receive(dismissed)).toBe(true);
+    await expect(hidden.locator('summary')).toBeFocused();
     await expect(hidden.locator('[data-sub-row=gemini]')).toHaveCount(1);
     await expect(row).toBeHidden();
     await hidden.locator('summary').click();

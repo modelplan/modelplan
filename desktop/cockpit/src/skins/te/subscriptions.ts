@@ -200,7 +200,7 @@ export function subscriptionPanel(post: (message: string) => void) {
           <div class="te-sub-row-action">${button(words.add, 'pick', tool.id, 'te-sub-outline', words.connect.replace('{name}', () => tool.name))}</div></div>${
           selected ? opened(tool, tool.routes[0], actionFor(tool)) : ''}`;
       }).join('') : '') +
-      (dismissed.length ? `<details class="te-sub-disclosure"><summary>${words.dismissed}</summary>
+      (dismissed.length ? `<details class="te-sub-disclosure"><summary tabindex="0">${words.dismissed}</summary>
         ${dismissed.map(tool => `<div class="te-sub-manage-row" data-hidden="true" data-sub-row="${html(tool.id)}"><span></span><span></span>
           <span class="te-sub-summary">${foundName(tool)}</span>
           <span class="te-sub-status" data-state="${tool.status}">${html(words.hiddenNotRead)}</span>

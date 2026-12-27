@@ -1,1 +1,1 @@
-The Subscriptions window keeps keyboard focus on the same button when a row opens or new information arrives. If the action disappears, focus returns to that subscription’s row.
+The Subscriptions window keeps keyboard focus on the same control when a row opens or new information arrives, including when a checkbox changes. If an action disappears, focus returns to the row, the selected sign-in route or the Hidden subscriptions heading.

@@ -58,7 +58,9 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
       ${choices[key].map((value, index) => `<button type="button" data-setting="${key}" data-choice="${value}"
         aria-pressed="${String(state?.[key]) === value}">${labels[index]}</button>`).join('')}</div></div>`;
     const toggle = (key: Setting) => row(key, [words.off, words.on]);
-    const held = document.activeElement instanceof HTMLButtonElement && root.contains(document.activeElement) ? document.activeElement : null;
+    const active = document.activeElement;
+    const held = active instanceof HTMLButtonElement && root.contains(active) ? active : null;
+    const heldHiddenHeader = root.querySelector('details.te-sub-disclosure > summary') === active;
     const focused = held?.dataset;
     const dismissedOpen = root.querySelector<HTMLDetailsElement>('details.te-sub-disclosure')?.open ?? false;
     const scrollTop = root.querySelector<HTMLElement>('.te-sub-manage-screen')?.scrollTop ?? 0;
@@ -110,14 +112,25 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
     if (dismissed) dismissed.open = dismissedOpen;
     const screen = root.querySelector<HTMLElement>('.te-sub-manage-screen');
     if (screen) screen.scrollTop = scrollTop;
-    if (focused?.subMove) root.querySelector<HTMLButtonElement>(`[data-sub-move="${CSS.escape(focused.subMove)}"]`)?.focus({ preventScroll: true });
-    else if (held && focused?.subAction && focused.subId) {
+    const hiddenHeader = dismissed?.querySelector<HTMLElement>('summary');
+    if (heldHiddenHeader) hiddenHeader?.focus({ preventScroll: true });
+    else if (focused?.subMove) root.querySelector<HTMLButtonElement>(`[data-sub-move="${CSS.escape(focused.subMove)}"]`)?.focus({ preventScroll: true });
+    else if (held && focused?.subAction && focused.subId !== undefined) {
       const buttons = [...root.querySelectorAll<HTMLButtonElement>('button[data-sub-action]:enabled')]
         .filter(button => button.dataset.subId === focused.subId);
       const same = buttons.filter(button => button.dataset.subAction === focused.subAction);
-      const summary = buttons.find(button => button.dataset.subAction === 'expand');
-      (same.find(button => button.className === held.className) ?? same[0] ?? summary)?.focus({ preventScroll: true });
+      const checkbox = held.classList.contains('te-sub-check') && buttons.find(button => button.classList.contains('te-sub-check'));
+      const match = checkbox || same.find(button => button.className === held.className) || same[0];
+      if (match) match.focus({ preventScroll: true });
+      else {
+        const row = buttons.find(button => button.dataset.subAction === 'expand');
+        const route = root.querySelector<HTMLButtonElement>('button[data-sub-action=route][aria-pressed=true]');
+        const fallback = row ?? route ?? (buttons.some(button => dismissed?.contains(button)) ? hiddenHeader : null);
+        fallback?.focus({ preventScroll: true });
+        fallback?.scrollIntoView({ block: 'nearest' });
+      }
     }
+    else if (subscriptions && focused?.action === 'close') root.querySelector<HTMLButtonElement>('button[data-action=close]')?.focus();
     else if (focused?.setting && focused.choice) {
       root.querySelector<HTMLButtonElement>(`[data-setting="${CSS.escape(focused.setting)}"][data-choice="${CSS.escape(focused.choice)}"]`)?.focus();
     }
@@ -127,6 +140,8 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
   // D24 subs25: primary mouse presses navigate. Native operations still require a button click.
   if (subscriptions) {
     root.addEventListener('keydown', event => {
+      if (event.isTrusted && ['Tab', 'Enter', ' ', 'ArrowUp', 'ArrowDown'].includes(event.key)) root.dataset.kbdNav = '';
+      if (event.isTrusted && event.repeat && event.key === 'Enter') event.preventDefault();
       const handle = event.target instanceof HTMLElement ? event.target.dataset.subMove : undefined;
       if (!event.isTrusted || !handle || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
       event.preventDefault();
@@ -149,6 +164,7 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
     });
     const navigation = new Set(['add', 'back', 'expand', 'pick', 'route']);
     root.addEventListener('pointerdown', event => {
+      delete root.dataset.kbdNav;
       if (!event.isTrusted || !event.isPrimary || event.button !== 0) return;
       pointerNavigated = false;
       if (event.pointerType !== 'mouse' || !(event.target instanceof Element) || !current) return;
