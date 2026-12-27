@@ -311,14 +311,19 @@ func (l *Ledger) add(a *quota.Account, w quota.Window) bool {
 			Feeds: []string{w.Provenance()}})
 		return true
 	}
+	// Persist the first verified account even when the meter adds no spending.
+	claimed := c.subscriptionRef == "" && ref != ""
+	if claimed {
+		c.subscriptionRef = ref
+	}
 	if !w.ObservedAt.After(c.ObservedAt()) || used < c.LastUsed {
-		return false
+		return claimed
 	}
 	if used == c.LastUsed {
 		// A competing reading can arrive later with an older timestamp.
 		// Keep the observation and its feed without moving the spending baseline.
 		if c.Kind != "five_hour" {
-			return false
+			return claimed
 		}
 		c.Feeds = addFeed(c.Feeds, w.Provenance())
 		c.lastObservedAt = w.ObservedAt.UTC()
@@ -332,16 +337,24 @@ func (l *Ledger) add(a *quota.Account, w quota.Window) bool {
 	return true
 }
 
-// find matches the account and window, allowing for jitter in the computed reset.
+// Prefer an exact account match over a legacy cycle for the same window.
 func (l *Ledger) find(a *quota.Account, w quota.Window, ref string) *Cycle {
+	var unmarked *Cycle
 	for i := range l.Cycles {
 		c := &l.Cycles[i]
 		d := c.ResetsAt.Sub(*w.ResetsAt)
-		if c.subscriptionRef == ref && c.Source == a.Source && c.Plan == a.Plan && c.Limit == w.Limit && c.Kind == w.Kind && c.WindowMinutes == w.WindowMinutes && d < 2*time.Minute && d > -2*time.Minute {
+		if c.Source != a.Source || c.Plan != a.Plan || c.Limit != w.Limit || c.Kind != w.Kind ||
+			c.WindowMinutes != w.WindowMinutes || d >= 2*time.Minute || d <= -2*time.Minute {
+			continue
+		}
+		if c.subscriptionRef == ref {
 			return c
 		}
+		if c.subscriptionRef == "" && unmarked == nil {
+			unmarked = c
+		}
 	}
-	return nil
+	return unmarked
 }
 
 // addFeed records one more reading's provenance. A cycle begun before provenance was kept stays

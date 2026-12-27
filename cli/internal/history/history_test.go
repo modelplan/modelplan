@@ -81,16 +81,17 @@ func TestHistoryAccountContinuity(t *testing.T) {
 				if err := Observe(cache, report, at); err != nil {
 					t.Fatal(err)
 				}
+				if cycles := Load(cache).Cycles; i == 0 && len(cycles) != 1 {
+					t.Fatalf("first verified reading split the cycle: %+v", cycles)
+				}
+			}
+			firstUsed := 10.0
+			if scenario == "old file" {
+				firstUsed = 5
 			}
 			cycles := Load(cache).Cycles
-			if scenario == "old file" {
-				if len(cycles) != 2 || cycles[0].LastUsed != 5 || len(cycles[0].Spent) != 0 {
-					t.Fatalf("legacy cycle changed: %+v", cycles)
-				}
-				cycles = cycles[1:]
-			}
-			if len(cycles) != 1 || cycles[0].FirstUsed != 10 || cycles[0].LastUsed != 15 ||
-				len(cycles[0].Spent) != 1 || cycles[0].Spent[0].Points != 5 {
+			if len(cycles) != 1 || cycles[0].FirstUsed != firstUsed || cycles[0].LastUsed != 15 ||
+				len(cycles[0].Spent) != 1 || cycles[0].Spent[0].Points != 15-firstUsed {
 				t.Fatalf("account cycles: %+v", cycles)
 			}
 			b, err := json.Marshal(cycles)
@@ -98,6 +99,34 @@ func TestHistoryAccountContinuity(t *testing.T) {
 				t.Fatalf("history JSON = %s, error = %v", b, err)
 			}
 		})
+	}
+}
+
+func TestUnchangedReadingClaimsWeeklyCycle(t *testing.T) {
+	cache, reset := t.TempDir(), now.Add(24*time.Hour)
+	observe := func(ref string, used float64, minute int) {
+		t.Helper()
+		at := now.Add(time.Duration(minute) * time.Minute)
+		report := reading("codex", "m", "high", "", used, at, reset)
+		if ref != "" {
+			report.Accounts[0].Subscription = &quota.Binding{Ref: ref, Status: "verified"}
+		}
+		if err := Observe(cache, report, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	observe("", 10, 0)
+	observe("account-a", 10, 1)
+	if cycles := Load(cache).Cycles; len(cycles) != 1 || cycles[0].subscriptionRef != "account-a" || len(cycles[0].Spent) != 0 {
+		t.Fatalf("unchanged reading: %+v", cycles)
+	}
+	observe("account-b", 90, 2)
+	observe("account-a", 15, 3)
+	cycles := Load(cache).Cycles
+	if len(cycles) != 2 || cycles[0].subscriptionRef != "account-a" || cycles[0].FirstUsed != 10 ||
+		cycles[0].LastUsed != 15 || len(cycles[0].Spent) != 1 || cycles[0].Spent[0].Points != 5 ||
+		cycles[1].subscriptionRef != "account-b" || cycles[1].FirstUsed != 90 || cycles[1].LastUsed != 90 || len(cycles[1].Spent) != 0 {
+		t.Fatalf("account cycles: %+v", cycles)
 	}
 }
 
