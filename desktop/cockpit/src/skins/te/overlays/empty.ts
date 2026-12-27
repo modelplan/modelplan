@@ -27,10 +27,12 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
   const needsUpdate = code === 'schema_changed' && selected.row.id === kiroRuntimeRowID;
   const label = needsUpdate ? c.text('kiroFormatChanged') : savedKey ? words.savedKeyRefused : keychain ? words.keychainAccess : keychainBusy ? words.keychainBusy : permission || privacy ? c.text('permissions') : format ? c.text('vendorFormat') :
     signIn ? c.text(code === 'not_signed_in' ? 'signedOut' : 'signInExpired') : linked || denied ? c.text('cannotRead') : c.text('network');
+  // This sentence leaves a later day no room beside it, so the time of the last good read may take its own line.
+  const heading = needsUpdate ? '<h2 class="te-update-cause">' : '<h2>';
   const last = Number.isFinite(selected.observed) ? `<small>${html(words.lastOk + readAt(c, selected.observed, now))}</small>` : '';
   if (keptAfterFailure(selected)) {
     const update = code === 'update_required' && c.appearance.teCanUpdate;
-    return `<h2>${label}${last}</h2><button type="button" data-primary data-act="${update ? 'update' : 'retry'}">${c.text(update ? 'checkUpdates' : 'retry')}</button>`;
+    return `${heading}${label}${last}</h2><button type="button" data-primary data-act="${update ? 'update' : 'retry'}">${c.text(update ? 'checkUpdates' : 'retry')}</button>`;
   }
   const action = savedKey || keychain || privacy || linked || (format && !c.appearance.teCanUpdate) ? 'subscriptions' : permission ? 'permission' : format ? 'update' : 'retry';
   const hint = savedKey ? words.savedKeyHint : keychain ? words.keychainHint : privacy ? words.subscriptionPermissionsHint : linked ? words.linkedFile : denied ? words.providerDenied : permission ? words.permissionHint :
@@ -38,7 +40,7 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
   // #2592: only where the page draws kept numbers; a wallet has no window, and its balance is not on this page.
   const kept = selected.windows.some(window => window.remaining !== null);
   const note = kept ? words.greyedUntilRead : signIn ? words.expiredUntilSignIn : '';
-  return `<h2><span class="te-badge">?</span> ${label}${last}</h2>
+  return `${heading}<span class="te-badge">?</span> ${label}${last}</h2>
       ${note ? `<p class="te-muted">${note}</p>` : ''}
       ${hint ? `<p>${hint}</p>` : ''}<button type="button" data-primary data-act="${action}">${action === 'subscriptions' ? subscriptions :
       (permission ? words.openSystemSettings : format ? c.text('checkUpdates') : words.retry) + ' ⏎'}</button>

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { expect, test } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
-import { openDeck, scene, SEEN_0920, sub, win } from '../quota-states-fixture.mjs';
+import { after, openDeck, openSubscriptions, panelTool, scene, SEEN_0920, sub, win } from '../quota-states-fixture.mjs';
 
 async function expectGrey(readings) {
   for (const reading of await readings.all()) {
@@ -182,5 +182,41 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) for 
     } finally {
       await page.close();
     }
+  });
+}
+
+// #2883: Kiro's update cause is the longest heading a kept reading can have, so the time moves under it.
+for (const locale of ['en', 'zh-CN']) {
+  test('#2883 Kiro kept reading from yesterday shows the whole cause, time and button, ' + locale, async ({ page }) => {
+    const failed = sub('kiro', { name: 'Kiro', ref: '0000000000000036', failure: 'schema_changed', observed: after(-1440) });
+    await page.setViewportSize({ width: 580, height: 528 });
+    await openDeck(page, scene([failed, sub('claude')]), locale, { expect });
+    const deck = page.locator('[data-role=te-deck]');
+    await deck.locator('.te-quota-home-row').filter({ hasText: 'Kiro' }).click();
+    const lower = deck.locator('.te-lower');
+    await expect(lower.locator('h2')).toContainText(locale === 'en'
+      ? 'Answer format changed; needs a ModelPlan update' : '返回格式变了，需更新 ModelPlan');
+    await expect(lower.locator('h2 small')).toContainText(locale === 'en' ? 'last ok yesterday' : '上次成功 昨天');
+    await page.evaluate(() => document.fonts.ready);
+    expect(await lower.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return [...node.querySelectorAll('h2, h2 small, button')].every(part => {
+        const own = part.getBoundingClientRect();
+        return own.right <= box.right && own.bottom <= box.bottom;
+      }) && node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight;
+    })).toBe(true);
+  });
+
+  test('#2883 Kiro in Subscriptions says the short status and the sentence in the opened row, ' + locale, async ({ page }) => {
+    const kiro = panelTool('codex', { id: 'kiro', tool: 'kiro', name: 'Kiro', status: 'failed',
+      reason: 'schema_changed', last: '09:20', actions: ['update', 'dismiss'] });
+    await openSubscriptions(page, [kiro], locale, { expect });
+    const status = page.locator('.te-sub-status');
+    await expect(status).toContainText(locale === 'en' ? 'Needs update' : '需更新');
+    expect(await status.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await page.getByRole('button', { name: /Kiro/ }).first().click();
+    await expect(page.locator('.te-sub-cause')).toHaveText(locale === 'en'
+      ? 'Answer format changed; needs a ModelPlan update' : '返回格式变了，需更新 ModelPlan');
+    await expect(page.locator('.te-sub-cause')).toBeInViewport({ ratio: 1 });
   });
 }

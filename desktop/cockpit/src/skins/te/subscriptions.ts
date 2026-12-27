@@ -105,16 +105,18 @@ export function subscriptionPanel(post: (message: string) => void) {
     const host = state.systemWindowControls === true;
     const heading = (title: string, tip: string) => `<div class="te-sub-heading"><h2>${html(title)}</h2><small>${html(tip)}</small></div>`;
     const definition = (term: string, value: string) => `<div><dt>${term}</dt><dd>${html(value)}</dd></div>`;
+    // Its sentence is wider than the status column, which never wraps: the column says the short word, the opened row the sentence.
+    const needsUpdate = (tool: Tool) => tool.reason === 'schema_changed' && tool.tool === kiroRuntimeRowID;
     const failure = (tool: Tool) => {
       if (tool.reason === 'file_unreadable') return words.fileUnreadable;
       if (['network', 'rpc_error', 'http_5xx', 'timeout'].includes(tool.reason ?? '')) return words.network;
-      if (tool.reason === 'schema_changed' && tool.tool === kiroRuntimeRowID) return teCopy[locale].kiroFormatChanged;
+      if (needsUpdate(tool)) return words.needsUpdate;
       if (['schema_changed', 'parse_error', 'update_required'].includes(tool.reason ?? '')) return words.changed;
       return tool.reasonLabel || words.failed;
     };
     // D943: "?" asks for something. After a failure the user can do nothing about, a subscription that was read before has none.
     const nothingToDo = (tool: Tool) => tool.status === 'failed' && !!tool.last &&
-      [words.network, words.changed, teCopy[locale].kiroFormatChanged].some(text => text === failure(tool));
+      [words.network, words.changed, words.needsUpdate].some(text => text === failure(tool));
     const actionFor = (tool: Tool) => {
       if (tool.status === 'signed-out') return tool.actions.includes('retry') ? 'retry' : undefined;
       if (tool.reason === 'saved_key_refused') return tool.actions.includes('key') ? 'key' : undefined;
@@ -140,7 +142,8 @@ export function subscriptionPanel(post: (message: string) => void) {
     const shortActions = { allow: words.shortAllow, permissions: words.shortPermissions, update: words.shortUpdate,
       retry: words.shortRetry, key: words.key };
     // The opened row, shared by connected and found rows.
-    const opened = (tool: Tool, currentRoute: Route | undefined, primary: Action | undefined) => `<div class="te-sub-disclosure" id="te-sub-${html(tool.id)}"><dl>
+    const opened = (tool: Tool, currentRoute: Route | undefined, primary: Action | undefined) => `<div class="te-sub-disclosure" id="te-sub-${html(tool.id)}">${
+      tool.status === 'failed' && !tool.dismissed && needsUpdate(tool) ? `<p class="te-sub-cause">${teCopy[locale].kiroFormatChanged}</p>` : ''}<dl>
       ${definition(words.reads, routeDetails(tool, currentRoute))}${definition(words.keeps, words.storage)}
       ${tool.keyRefused ? definition(words.keyName, words.keyRefused) : ''}
       ${definition(words.last, tool.last || words.dash)}

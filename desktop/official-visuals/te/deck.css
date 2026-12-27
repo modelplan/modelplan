@@ -375,6 +375,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-lower,.te-snapshot-lower) h2 { display:flex; align-items:center; gap:5px; font:700 14px/1.15 var(--te-font); margin:2px 0 4px }
 .te-deck :is(.te-lower,.te-snapshot-lower) h2[data-available] { display:block; white-space:nowrap; overflow:hidden }
 .te-deck :is(.te-lower,.te-snapshot-lower) h2 small { margin-left:auto; color:var(--te-muted); font-size:11px; font-weight:500 }
+/* #2883: Kiro's update cause fills the line. The time of the last good read moves under it instead of past the glass. */
+.te-deck :is(.te-lower,.te-snapshot-lower) h2.te-update-cause { flex-wrap:wrap }
 .te-deck :is(.te-lower,.te-snapshot-lower) .te-quota-conclusion { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .te-deck .te-gap-caption > span { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .te-deck .te-gap-caption > small { flex:none; white-space:nowrap }
@@ -957,6 +959,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 details.te-sub-disclosure { padding:8px 0 }
 details.te-sub-disclosure > summary { padding:0 14px; cursor:pointer }
 .te-sub-disclosure dl { margin:0 }
+.te-sub-disclosure .te-sub-cause { margin:0 0 6px }
 .te-sub-disclosure dl > div { display:grid; grid-template-columns:64px minmax(0,1fr); margin-bottom:6px }
 .te-sub-disclosure dt { color:var(--te-muted) }
 .te-sub-disclosure dd { margin:0; overflow-wrap:anywhere }

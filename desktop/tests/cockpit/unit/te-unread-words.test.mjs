@@ -133,9 +133,14 @@ test('the Subscriptions window: signed out and an ended sign-in are two texts, a
  assert.equal(status('zh-CN',signIn('not_signed_in')),'?|未登录|先去终端登录');
  assert.equal(status('en',failed('network')),'·|Can’t reach the service');
  assert.equal(status('zh-CN',failed('schema_changed')),'·|接口变了');
- const changed = { ...failed('schema_changed'), tool: 'kiro', actions: ['update'] };
- assert.equal(status('en', changed), '·|Answer format changed; needs a ModelPlan update');
- assert.equal(status('zh-CN', changed), '·|返回格式变了，需更新 ModelPlan');
+ // The sentence is wider than the status column: the column says the short word, the opened row the sentence.
+ const changed = { ...failed('schema_changed'), id: 'kiro', tool: 'kiro', actions: ['update'] };
+ assert.equal(status('en', changed), '·|Needs update');
+ assert.equal(status('zh-CN', changed), '·|需更新');
+ const opened = (locale, tool) => subscriptionPanel(()=>{}).render({subscriptionFocus:tool.id,subscriptionTools:[{name:'A',plan:'',location:'',attached:true,routes:['local'],...tool}]},locale).body;
+ assert.ok(plain(opened('en', changed)).includes('<p class="te-sub-cause">Answer format changed; needs a ModelPlan update</p>'));
+ assert.ok(plain(opened('zh-CN', changed)).includes('<p class="te-sub-cause">返回格式变了，需更新 ModelPlan</p>'));
+ assert.doesNotMatch(opened('en', { ...changed, tool: 'codex' }), /te-sub-cause/);
  assert.equal(status('en',failed('file_unreadable')),'?|No permission to read');
  assert.equal(status('en',failed('network','')),'?|Can’t reach the service');
 });
