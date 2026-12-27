@@ -106,11 +106,12 @@ for (const provider of ['zcode', 'codex']) for (const variant of ['bound', 'unbo
       assert.match(allWhere.top, /data-reading-value="9300"/);
       if (variant === 'unbound') {
         assert.match(allUsage.top, /data-role="te-usage-unbound"/);
-        assert.match(accountUsage.top, /can’t be linked to an account/);
+        assert.match(accountUsage.top, /Records without an account/);
         assert.doesNotMatch(accountUsage.top, /data-reading-value="9300"/);
         assert.match(allWhere.top, /data-reading-owner="unbound"/);
-        assert.match(accountWhere.top, /can’t be linked to an account/);
-        assert.doesNotMatch(accountWhere.top, /No sessions recorded|data-reading-value="9300"/);
+        assert.match(accountWhere.top, /1 session without an account/);
+        assert.match(accountWhere.top, /data-reading-owner="unbound"/);
+        assert.match(accountWhere.top, /data-reading-value="9300"/);
       } else {
         assert.match(accountUsage.top, /data-reading-value="9300"/);
         assert.match(accountWhere.top, /data-reading-value="9300"/);
@@ -139,6 +140,32 @@ test('incomplete session bindings use output tokens throughout the Usage range t
   assert.match(all.lower, /130 output tokens/);
 });
 
+// One scale holds one unit: the two series would read as 30 against 100 although one counts output and one total tokens.
+test('account history in another unit than the unconfirmed records draws no second bar and names both units', () => {
+  const scenario = PROVIDER_SCENARIOS['provider-zcode-unbound'];
+  const wire = scenario.mut(scenes[scenario.scene]().data);
+  const instant = Date.parse('2026-11-04T12:00:00Z');
+  const rows = quotaRows(wire, instant);
+  const window = wire.history.usage.today;
+  const [unbound] = window.bindings;
+  const slots = value => Array.from({ length: 24 }, (_, hour) => hour === 12 ? value : 0);
+  window.bindings = [
+    { ...unbound, tokens: { ...unbound.tokens, total: 100, output: 20, complete: true }, slots: slots(100) },
+    { ...unbound, subscriptionRef: rows[0].id, state: 'bound', reason: undefined,
+      tokens: { ...unbound.tokens, total: 0, output: 30, complete: false }, slots: slots(30) },
+  ];
+  const render = selected => usageHTML(wire, rows, rows, selected, [], instant, instant, 'today', 'en', () => '', () => '', () => '');
+  const account = render(rows[0]);
+  assert.match(account.lower, /Today 30 output tokens/);
+  assert.doesNotMatch(account.lower, /te-usage-unconfirmed|data-split|te-usage-grey-key|te-usage-own-key/);
+  assert.match(account.lower, /data-role="te-usage-bar"[^>]*30 output tokens/);
+  assert.match(account.lower, /data-role="te-usage-key">Records without an account · 100 total tokens · not in total</);
+  assert.match(account.top, /<b>Records without an account · 100 total tokens<\/b>/);
+  const all = render(undefined);
+  assert.match(all.lower, /Today 50 output tokens/);
+  assert.match(all.top, /data-reading-value="20" data-reading-unit="output"/);
+});
+
 // Source-wide time buckets cannot describe an account when another session is unbound.
 test('mixed session attribution hides account chart bars across all ranges', () => {
   const scenario = PROVIDER_SCENARIOS['provider-zcode-unbound'];
@@ -159,8 +186,23 @@ test('mixed session attribution hides account chart bars across all ranges', () 
     assert.match(all.lower, /9\.3K tokens/);
     assert.match(all.lower, /data-role="te-usage-bar"/);
     assert.match(account.lower, /100 tokens/);
-    assert.match(account.lower, /No account-scoped time breakdown/);
+    assert.match(account.lower, /No time breakdown/);
     assert.doesNotMatch(account.lower, /data-role="te-usage-bar"/);
+    const width = range === 'today' ? 24 : range === '7d' ? 7 : 5;
+    for (const binding of window.bindings) {
+      binding.slots = Array(width).fill(0);
+      binding.slots[width - 1] = binding.tokens.total;
+    }
+    const mixed = usageHTML(wire, rows, rows, row, [], instant, instant, range, 'en', () => '', () => '', () => '');
+    assert.match(mixed.lower, /100 tokens/);
+    assert.match(mixed.lower, /data-role="te-usage-unconfirmed"[^>]*Records without an account · 9.2K tokens/);
+    assert.match(mixed.lower, /data-role="te-usage-bar"[^>]*100 tokens/);
+    assert.doesNotMatch(mixed.lower, /9.3K tokens/);
+    window.bindings.pop();
+    const only = usageHTML(wire, rows, rows, row, [], instant, instant, range, 'zh-CN', () => '', () => '', () => '');
+    assert.match(only.top, /没对上账号/);
+    assert.match(only.lower, /data-role="te-usage-unconfirmed"/);
+    assert.doesNotMatch(only.lower, /<h2>[^<]*9.2K/);
   }
 });
 

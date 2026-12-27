@@ -49,12 +49,12 @@ async function one(n, triggerSha = "") {
   const head = String(pr?.head?.sha ?? "");
   if (triggerSha && triggerSha !== head) return say(`#${n}: the trigger was for ${triggerSha.slice(0, 8)}, head is ${head.slice(0, 8)}`);
   const [files, comments, reviews] = await Promise.all([gh.all(`/pulls/${n}/files`), gh.all(`/issues/${n}/comments`), gh.all(`/pulls/${n}/reviews`)]);
-  const connectorScope = connectorReviewScope(localScope, files);
   const highRisk = autoReview && highRiskLabel(pr.labels);
+  const syncCandidate = highRisk && dataSyncRunId(pr);
+  const connectorScope = !syncCandidate && connectorReviewScope(localScope, files);
   const items = feed(comments, reviews);
   // #3183: the merge gate decides a data mirror by comparing it with the published release; a review could not open it.
   if (connectorScope && dataSyncRunId(pr)) return say(`#${n}: a data mirror, judged by the gate's byte comparison; no review is asked`);
-  const syncCandidate = highRisk && dataSyncRunId(pr);
   // A bot-opened, labelled PR is eligible only through the same admission proof as the merge gate.
   const admittedDataSync = !!syncCandidate &&
     !dataSyncProblem({ pr, files, items, sync: await readDataSyncEvidence(gh, pr), requireVerdict: true });

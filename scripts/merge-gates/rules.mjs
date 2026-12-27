@@ -1538,8 +1538,10 @@ export function prPolicyRuns(runs, paths, { dataSync = false, base = "main", str
 
 export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex, admission = null, designMode = "shadow", filesComplete = true, claudeWait = null, reviews = [], macBuild = null, macBase }) {
   const head = pr.head.sha;
-  const connectorScope = connectorReviewScope(localScope, files);
-  const highRisk = !connectorScope && codexAutoReview && highRiskLabel(pr.labels);
+  const labelled = codexAutoReview && highRiskLabel(pr.labels);
+  // A labelled mirror needs both reviews even where the connector would decide alone.
+  const connectorScope = connectorReviewScope(localScope, files) && !(labelled && dataSyncRunId(pr));
+  const highRisk = labelled && !connectorScope;
   const gpt = gptLabelled(pr);
   if (gpt) glmTiers = [];
   const stack = admission?.state === SUCCESS ? admission.stack : null;
