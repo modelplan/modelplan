@@ -209,6 +209,30 @@ class CheckUpload(unittest.TestCase):
         self.assertEqual([step['key'] for step in plan], ['macos/ModelPlan-1.0.25-25-arm64.zip', 'macos/appcast.xml'])
         self.assertEqual((self.offered(FEED), self.offered(BETA_FEED)), (['25'], ['30']))
 
+    def test_3832_withdrawing_the_only_build_keeps_both_publication_checks(self):
+        original = self.draft(30, 'beta')
+        self.publish(*original, first=('appcast-beta.xml',))
+        self.host[BETA_FEED] = feed_module.withdraw(self.host[BETA_FEED], feed=BETA_FEED, version='30')
+        self.assertEqual(self.offered(BETA_FEED), [])
+        for build in (29, 30):
+            draft = original if build == 30 else self.draft(build, 'beta')
+            with self.subTest(build=build, check='check-build'), self.assertRaisesRegex(publish.PublishError, '30'):
+                publish.check_build(build, 'beta', self.host.get, feed=FEED)
+            with self.subTest(build=build, check='check-upload'), self.assertRaisesRegex(publish.PublishError, '30'):
+                self.check(*draft)
+        self.assertEqual(publish.check_build(31, 'beta', self.host.get, feed=FEED), '30')
+        self.publish(*self.draft(31, 'beta'))
+        self.assertEqual(self.offered(BETA_FEED), ['31'])
+
+    def test_3832_stable_respects_the_withdrawn_beta_build(self):
+        self.publish(*self.draft(10, 'stable'), first=('appcast.xml', 'appcast-beta.xml'))
+        self.publish(*self.draft(30, 'beta'))
+        self.host[BETA_FEED] = feed_module.withdraw(self.host[BETA_FEED], feed=BETA_FEED, version='30')
+        self.publish(*self.draft(29, 'stable'))
+        self.assertEqual((self.offered(FEED), self.offered(BETA_FEED)), (['29'], []))
+        self.publish(*self.draft(31, 'stable'))
+        self.assertEqual((self.offered(FEED), self.offered(BETA_FEED)), (['31'], ['31']))
+
     def test_an_unreadable_live_feed_is_not_taken_for_a_first_publication(self):
         out, approved = self.draft(10, 'beta')
         with self.assertRaisesRegex(publish.PublishError, 'first-publication'):
