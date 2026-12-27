@@ -38,7 +38,47 @@ function withoutLedger(data) {
   data.history.cost.hourly = data.history.cost.daily = [];
 }
 
+/**
+ * #3621: Codex and Claude Code both had local history and Claude Code was removed, as the engine then publishes it
+ * (TestRemoveSubscriptionKeepsLocalUsage): its row waits in Settings with no account and no usage section holds
+ * anything of it. Every total is the sum of the kept tool's two sessions.
+ */
+function afterRemove(clock) {
+  const data = teEdgeFixture('deck', clock);
+  const [kept, removed] = data.projection.rows;
+  const { subscriptionRef } = kept.accounts[0];
+  data.projection.rows = [kept, { id: removed.id, kind: removed.kind, order: removed.order, name: removed.name,
+    vendorKey: removed.vendorKey, surfaces: ['settings'], consent: 'denied', state: 'needs_consent',
+    reason: { code: 'consent_denied', text: { en: 'Reader consent is denied', zh: '读取授权已拒绝' } },
+    nextStep: { action: 'open_settings_consent', text: { en: 'Open reading settings', zh: '打开读取设置' } },
+    expiresAt: null, stateAfterExpiry: null, accounts: [] }];
+  data.subscriptions = data.subscriptions.filter(member => member.subscriptionRef === subscriptionRef);
+  const { history } = data;
+  const { today } = history.usage;
+  const [first] = today.sessions;
+  const used = [['model-a', 8000], ['model-b', 4000]];
+  const total = used.reduce((sum, [, count]) => sum + count, 0);
+  today.sessions = used.map(([model, count], index) => ({ ...first, title: `Session ${index + 1}`,
+    sessionRef: (100 + index).toString(16).padStart(16, '0'), model, tokens: tokens(count), share: count / total }));
+  Object.assign(today, { sessionCount: used.length, tokens: tokens(total) });
+  today.projects = [{ ...today.projects[0], tokens: tokens(total), sessions: used.length, sources: [kept.id],
+    subscriptionRefs: [subscriptionRef] }];
+  const priced = (model, count) => ({ model, source: kept.id, pricedTokens: count, unpricedTokens: 0, estimatedUsd: count / 1e6 });
+  const models = used.map(([model, count]) => priced(model, count));
+  history.cost.models = { today: models, recent7d: models, recent30d: models };
+  const { model, ...sum } = priced(null, total);
+  history.cost.hourly = [{ at: new Date(Date.parse(clock) - 30 * 60_000).toISOString(), ...sum }];
+  history.cost.daily = [{ at: data.calculatedOn, ...sum }];
+  history.sources = [kept.id];
+  const measured = { state: 'measured', tokens: total, unit: 'total' };
+  history.subscriptions = history.subscriptions.filter(entry => entry.subscriptionRef === subscriptionRef)
+    .map(entry => ({ ...entry, usage: { today: measured, recent7d: measured, recent30d: measured } }));
+  data.details.recentSessions = data.details.recentSessions.map((session, index) => ({ ...session, totalTokens: used[index][1] }));
+  return data;
+}
+
 export function teEdgeFixture(scenario, clock = edgeClock) {
+  if (scenario === 'after-remove') return afterRemove(clock);
   const data = mutators.rich(scenes['edge-base']().data);
   const now = Date.parse(clock);
   const at = minutes => new Date(now + minutes * 60_000).toISOString();
@@ -64,7 +104,27 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
   data.details.recentSessions = [];
   data.details.sessions = [];
   data.projection.unread = { records: [] };
-  if (['where-eight', 'where-notices', 'where-other-sessions'].includes(scenario)) {
+  if (scenario === 'alerts-keychain-busy') {
+    const code = 'keychain_temporarily_unavailable';
+    const account = row.accounts[0];
+    const observedAt = at(-1440);
+    Object.assign(row, {
+      name: { en: 'Aurora Frontier Research Preview Extended', zh: '极光前沿研究预览扩展版订阅' },
+      state: 'stale', reason: { ...row.reason, code, lastCause: code }, expiresAt: null, stateAfterExpiry: null,
+    });
+    Object.assign(account, {
+      valueState: 'retained', observedAt, freshUntil: null, lastFailure: { code, at: at(-2) },
+      activity: [], credits: null, resetCards: { state: 'unknown', count: null, truncated: false, sources: [] },
+    });
+    account.windows = account.windows.filter(window => window.role === 'weekly');
+    for (const window of account.windows) Object.assign(window, { observedAt, current: false });
+    data.projection.rows = [row];
+    data.subscriptions = [{ subscriptionRef: ref, accounts: [{ tool: row.id, account: structuredClone(account) }] }];
+    data.details.subscriptions = [];
+    data.details.resetEvents = [];
+    data.details.alerts = [];
+    withoutLedger(data);
+  } else if (['where-eight', 'where-notices', 'where-other-sessions'].includes(scenario)) {
     const notices = scenario === 'where-notices';
     const capped = scenario === 'where-other-sessions';
     today.sessions = Array.from({ length: notices || capped ? 6 : 8 }, (_, index) => makeSession(index, notices && index >= 3 ? null : ref));

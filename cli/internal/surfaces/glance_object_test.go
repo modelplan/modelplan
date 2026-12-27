@@ -243,6 +243,35 @@ func TestGlanceTableLanesRest(t *testing.T) {
 	}
 }
 
+func TestGlanceNoLanesRestWhileWaitingForConsent(t *testing.T) {
+	var waiting []sub
+	for _, tool := range sixTools {
+		waiting = append(waiting, sub{tool: tool, consent: rows.ConsentUnset})
+	}
+	g := at(project(waiting...), now).Glance
+	if len(g.Rows) != 6 || len(laneNames(t, g)) != 0 || g.LanesRest != nil {
+		t.Errorf("waiting for consent: %d rows, lanes %v, rest %+v", len(g.Rows), laneNames(t, g), g.LanesRest)
+	}
+}
+
+func TestGlanceLanesRestCountsBalancesWithoutLanes(t *testing.T) {
+	old := []sub{}
+	for _, tool := range sixTools[:4] {
+		s := lasting(tool)
+		s.age = 45 * time.Minute
+		old = append(old, s)
+	}
+	mixed := at(project(append(old, wallet)...), now).Glance
+	want := text("4 个都没有当前读数", "None of the 4 has a current reading")
+	if mixed.Title.EN != "Quota · All 5" || len(laneNames(t, mixed)) != 0 || restLine(mixed) != want {
+		t.Errorf("four old readings and a balance: title %q, lanes %v, rest %+v, want %+v", mixed.Title.EN, laneNames(t, mixed), mixed.LanesRest, want)
+	}
+	balances := at(project(wallet, wallet, wallet, wallet, wallet), now).Glance
+	if balances.Title.EN != "Quota · All 5" || len(laneNames(t, balances)) != 0 || balances.LanesRest != nil {
+		t.Errorf("balances only: title %q, lanes %v, rest %+v", balances.Title.EN, laneNames(t, balances), balances.LanesRest)
+	}
+}
+
 func tableRow(s wire.Surface, tool string) int {
 	return slices.IndexFunc(s.Rows, func(row wire.SurfaceRow) bool { return row.RowID == tool })
 }
