@@ -1037,7 +1037,11 @@ async function voidReleasedApprovals(pr, release) {
 
 async function voidApproval(pr, groups) {
   invalidateEvidence?.();
-  if (pr.merged_at) refreshMain(); // Groups built on its merge are not about it any more.
+  if (pr.merged_at) {
+    // The merge can move the boundary of every group seen in the bulk scan.
+    refreshMain();
+    groups = undefined;
+  }
   try {
     await voidHeadAndGroups(pr, `#${pr.number} is draft, held, overlapping or closed`, undefined, groups);
   } finally {
@@ -1491,12 +1495,16 @@ async function withdrawalState(snapshot) {
     const idle = ({ number, head: { sha } }) => {
       const pull = byNumber.get(number);
       const commit = pull?.commits?.nodes?.[0]?.commit;
-      if (pull?.headRefOid !== sha || commit?.oid !== sha || pull.autoMergeRequest !== null || groups.has(sha)) return false;
+      if (pull?.headRefOid !== sha || commit?.oid !== sha || pull.autoMergeRequest !== null
+          || pull.isInMergeQueue !== false || groups.has(sha)) return false;
       const gate = pulls.gates.get(sha);
       if (gate === "NONE") return commit.status === null || commit.status?.context === null;
       return ["PENDING", "FAILURE", "ERROR"].includes(gate);
     };
-    return { groups, idle };
+    // A queued PR can briefly have no visible refs. Read them again when withdrawing it.
+    const groupsFor = ({ number, head: { sha } }) => groups.get(sha)
+      ?? (byNumber.get(number)?.isInMergeQueue === false ? [] : undefined);
+    return { groupsFor, idle };
   } catch (e) {
     log({ warning: "withdrawal state unreadable", why: String(e).slice(0, 160) });
   }
@@ -1584,7 +1592,7 @@ async function evaluatePrHeads(record, { pr: number, head: prHead, lifecycle, op
         gh = client({ ...githubOptions, observe: evidence.observe });
         invalidateEvidence = evidence.invalidate;
       }
-      const groups = withdrawals && !ready(pr) ? withdrawals.groups.get(head) ?? [] : undefined;
+      const groups = !ready(pr) ? withdrawals?.groupsFor(pr) : undefined;
       const result = await evaluatePrAndPost(pr.number, head, Boolean(lifecycle), groups);
       if (result && result.state !== SUCCESS) await refreshGreenGroups(head);
       if (lifecycle && ready(pr)) await refreshGroupsForPrHead(head);

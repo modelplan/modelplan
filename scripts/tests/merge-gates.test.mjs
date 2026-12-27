@@ -2587,6 +2587,61 @@ test("#4002: withdraw before ready PRs, including a stacked member and an unread
   });
 });
 
+test("#4002: a queued hold withdraws groups that return after the bulk scan", async () => {
+  for (const state of [R.PENDING, R.SUCCESS]) {
+    await gateReplay(async ({ replay, posts, statuses, pulls, setRefs, refs, first, other, group, descendant, setPulls, intercept }) => {
+      setRefs([]);
+      pulls[0].labels = [{ name: "hold" }];
+      pulls[2].draft = true;
+      pulls.splice(1, 1);
+      statuses.set(first, { context: R.CONTEXT, state });
+      for (const sha of [other, group, descendant]) statuses.set(sha, { context: R.CONTEXT, state: R.SUCCESS });
+      setPulls((data) => {
+        data.repository.pullRequests.nodes.find((p) => p.number === 7).isInMergeQueue = true;
+        return data;
+      });
+      intercept((path) => {
+        // The newer draft is withdrawn first, after the empty ref listing.
+        if (path === "/pulls/9") setRefs(refs.slice(0, 2));
+        if (path.endsWith("/status")) return { statuses: [statuses.get(path.split("/")[2])].filter(Boolean) };
+      });
+      const result = await replay(undefined, "schedule", undefined, undefined, { GATE_SCHEDULE_MODE: "pr" });
+      assert.equal(result.code, 0, result.out);
+      assert.equal(posts.get(other), R.PENDING);
+      assert.equal(posts.get(first), R.PENDING);
+      for (const sha of [group, descendant]) assert.equal(posts.get(sha), R.PENDING, state);
+    });
+  }
+});
+
+test("#4002: a merge after the bulk scan preserves main and the remaining queued descendant", async () => {
+  await gateReplay(async ({ replay, posts, statuses, pulls, setRefs, refs, first, other, group, descendant, git, intercept }) => {
+    setRefs([]);
+    pulls[0].labels = [{ name: "hold" }];
+    pulls[2].draft = true;
+    pulls.splice(1, 1);
+    for (const sha of [first, other, group, descendant]) statuses.set(sha, { context: R.CONTEXT, state: R.SUCCESS });
+    intercept((path) => {
+      // The groups appear after head serving and are still live at the bulk scan.
+      if (path === "/pulls") setRefs(refs.slice(0, 2));
+      if (path === "/pulls/9" && !pulls[0].merged_at) {
+        git("update-ref", "refs/heads/main", group);
+        Object.assign(pulls[0], { state: "closed", merged_at: "2026-12-27T16:45:00Z", merge_commit_sha: group });
+        setRefs([refs[1]]);
+      }
+      if (path.endsWith("/status")) return { statuses: [statuses.get(path.split("/")[2])].filter(Boolean) };
+    });
+    const result = await replay(undefined, "schedule", undefined, undefined, { GATE_SCHEDULE_MODE: "pr" });
+    assert.equal(result.code, 0, result.out);
+    assert.equal(posts.get(other), R.PENDING);
+    assert.equal(posts.get(first), R.PENDING);
+    for (const sha of [group, descendant]) {
+      assert.equal(posts.has(sha), false);
+      assert.equal(statuses.get(sha).state, R.SUCCESS);
+    }
+  });
+});
+
 test("gate batch voids drafts and held PRs until ready or unheld", async () => {
   await gateReplay(async ({ replay, posts, statuses, requests, pulls, headRun, setRefs, base, first, second, other }) => {
     setRefs([]);
