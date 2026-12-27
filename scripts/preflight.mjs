@@ -46,7 +46,7 @@ const OWN_STEP_TESTS = [WORKFLOW_TEST, LABEL_TEST]; // the script-test selection
 // What the scan and cli/cmd/provider-inventory read, the baselines, and the workflow the test takes its base ref from.
 const PROVIDER_LITERAL_INPUTS = /^desktop\/cockpit\/src\/|^desktop\/native\/.*\.swift$|^cli\/(internal\/(?!.*testdata\/)|cmd\/provider-inventory\/|go\.(mod|sum)$)|^desktop\/tests\/cockpit\/unit\/provider-(id|literal)-|^\.github\/workflows\/repo-checks\.yml$/;
 const PARTITION_INPUTS = /^desktop\/native\/(.*\.swift$|tools\/ci\/(native-test-partition\.json|native_test_partition\.py)$)|^desktop\/tests\/cockpit\/rocket-frozen\.json$/;
-const WORKFLOW_INPUTS = /^\.github\/(workflows|actions)\/|^scripts\/(workflow-policy\.mjs|step-timeout-baseline\.json|tests\/workflow-policy\.test\.mjs|mac-compile\/|train\/|pr-review\/sol\.mjs)/;
+const WORKFLOW_INPUTS = /^docs\/install-beta\.md$|^\.github\/(workflows|actions)\/|^scripts\/(workflow-policy\.mjs|step-timeout-baseline\.json|tests\/workflow-policy\.test\.mjs|mac-compile\/|train\/|pr-review\/sol\.mjs)/;
 const LABEL_INPUTS = /^desktop\/native\/.*\.swift$|^desktop\/cockpit\/src\/.*\.ts$|^scripts\/tests\/lbl-coverage\.test\.mjs$/;
 const SWIFT_TEXTS_INPUTS = /^desktop\/native\/.*\.swift$|^scripts\/swift-texts\.mjs$|^\.github\/workflows\/repo-checks\.yml$/;
 const stem = (p) => basename(p).replace(/\.(test\.)?[^.]+$/, "");

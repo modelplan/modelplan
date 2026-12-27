@@ -2,7 +2,7 @@ name: data-sync
 # Hourly: mirror ModelPlan's open data (https://modelplan.ai/open-data.json) into data/.
 # Each change becomes a pull request listing what changed. The lander submits it after green checks
 # and the merge gate's own proof that data/ is byte for byte the published release the branch names (scripts/merge-gates/open-data.mjs);
-# it asks for no model review. It needs a priority label.
+# A high-risk label still requires both reviews. The mirror needs a priority label.
 # A newer release replaces the open pull request of an older one (#3322).
 # GitHub holds the pull_request runs of these pull requests; the coordinator machine starts them after the origin check and raises an event if that fails (#3183)
 on:
@@ -41,6 +41,12 @@ jobs:
           if [ -n "$held" ]; then
             echo "#$held already holds ModelPlan $version"
             url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$held"
+            head=$(gh pr view "$held" --json headRefName,headRefOid --jq '[.headRefName, .headRefOid] | @tsv')
+            read -r branch sha <<< "$head"
+            for workflow in ci.yml repo-checks.yml; do
+              runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$sha&event=workflow_dispatch" --jq .total_count)
+              if [ "$runs" = 0 ]; then gh workflow run "$workflow" --ref "$branch"; fi
+            done
           else
             branch="data/sync-$version-$GITHUB_RUN_ID"
             git config user.name "modelplan-data-sync"

@@ -21,6 +21,7 @@ import ModelPlanWire
     private let cacheURL:URL
     private let deliverToSystem:Bool
     private var pending=Set<String>()
+    private var deliveryGeneration = UUID()
     private var attachment:UUID?
     var deliveryOverride:(@MainActor (String,String) async throws -> Void)?
     /// Test seam with the Settings kind; set by a non-windowed host. Either override suppresses the OS.
@@ -29,7 +30,12 @@ import ModelPlanWire
     var bodyObserver:(@MainActor (String) -> Void)?
     /// Last read reset instant per member window. A later instant read after the earlier one
     /// passed is one "quota reset" episode; the first reading of a window never notifies.
-    private var readResets:[String:Date]=[:]
+    private struct QuotaReadings {
+        let locator: String?
+        let session = UUID()
+        var resets: [String: Date] = [:]
+    }
+    private var readings: [String: QuotaReadings] = [:]
     /// True when this notifier can actually deliver (system delivery or a host override).
     var delivers:Bool { deliverToSystem || deliveryOverride != nil || kindDeliveryOverride != nil }
     init(composition:EngineDockMenuComposition,settings:SettingsStore,cacheURL:URL,deliverToSystem:Bool) throws {
@@ -63,7 +69,17 @@ import ModelPlanWire
     }
     func start() { guard let composition,attachment == nil else { return };attachment=composition.store.attach(self) }
     func stop() { if let attachment { composition?.store.detach(attachment) };attachment=nil }
-    func clearPrivateViews(_ invalidation:EngineInvalidation) { }
+    func clearPrivateViews(_ invalidation:EngineInvalidation) {
+        // Queued work can resume after a new snapshot has arrived for the same key.
+        deliveryGeneration = UUID()
+        pending.removeAll()
+        guard invalidation.reason == .connectionLost || invalidation.reason == .protocolFault else {
+            readings.removeAll()
+            return
+        }
+        // A reconnect can span a reset. Only a locator lets us match the next reading.
+        readings = readings.filter { $0.value.locator != nil }
+    }
     func apply(_ snapshot:EngineStoreSnapshot) {
         guard delivers else { return }
         applyQuotaResets(snapshot)
@@ -72,7 +88,8 @@ import ModelPlanWire
         for event in events where event.status == "confirmed" || event.hasArrival {
             let key = event.rowID + "#" + event.id
             guard pending.insert(key).inserted else { continue }
-            Task { @MainActor [weak self] in await self?.sendIfAllowed(event, key: key) }
+            let generation = deliveryGeneration
+            Task { @MainActor [weak self] in await self?.sendIfAllowed(event, key: key, generation: generation) }
         }
     }
 
@@ -107,13 +124,14 @@ import ModelPlanWire
         return named.isEmpty ? members : named
     }
 
-    private func sendIfAllowed(_ observed: EngineResetEvent, key: String) async {
-        defer { pending.remove(key) }
-        guard let composition, attachment != nil, await authorizeDelivery() else { return }
+    private func sendIfAllowed(_ observed: EngineResetEvent, key: String, generation: UUID) async {
+        defer { if deliveryGeneration == generation { pending.remove(key) } }
+        guard let composition, attachment != nil, deliveryGeneration == generation, await authorizeDelivery() else { return }
         let snapshot = await settings.snapshot()
         // Confirmation keeps the announcement's event ID on the wire. Read the current
         // status after suspension so a confirmation can replace an in-flight announcement.
-        guard attachment != nil, let event = currentEvent(matching: observed, in: composition) else { return }
+        guard attachment != nil, deliveryGeneration == generation,
+              let event = currentEvent(matching: observed, in: composition) else { return }
         let now = composition.currentDate()
         guard event.publishedAt <= now, now < event.expiresAt else { return }
         // A later confirmation can carry the same event ID beyond the announcement's expiry.
@@ -144,7 +162,8 @@ import ModelPlanWire
             // The delivery before this one was awaited: consent, the accounts, the engine's answer and the notification
             // choices are read again, and nothing is awaited between these reads and the send.
             let snapshot = await settings.snapshot()
-            guard attachment != nil, let event = currentEvent(matching: observed, in: composition),
+            guard attachment != nil, deliveryGeneration == generation,
+                  let event = currentEvent(matching: observed, in: composition),
                   let member = Self.audience(of: event, in: composition).first(where: { $0.id == candidate.id }),
                   let since = event.arrivedAt(for: member.account) else { continue }
             let now = composition.currentDate()
@@ -174,29 +193,43 @@ import ModelPlanWire
     /// "Quota reset" (Settings kind `.reset`): a current reading of a member window reports a
     /// later reset instant than the one read before, after that earlier instant passed.
     private func applyQuotaResets(_ snapshot:EngineStoreSnapshot) {
-        let members=EngineAccountMemberCatalogue(rows:snapshot.rows?.projection.rows ?? []).members
+        // An empty store during reconnect says nothing about which accounts signed out.
+        guard let rows = snapshot.rows, !rows.projection.rows.isEmpty else { return }
+        let members = EngineAccountMemberCatalogue(rows: rows.projection.rows).members
         var events:[EngineResetEvent]=[]
         if case .available(let decoded)=EngineRowsEventDecoder.decode(snapshot.rows) { events=decoded }
         let now=composition?.currentDate() ?? Date()
-        for member in members where member.account.valueState == .current {
+        // A tool and route can be reused by another login when there is no subscription ref.
+        // Forget only the missing or signed-out members. Any other failed reading keeps the baseline,
+        // and the login is compared on a current reading only (MATCH CodexBar@a26ca57b UsageStore+Refresh.swift).
+        let signedIn = Set(members.filter { $0.account.lastFailure?.code != .notSignedIn }.map(\.id))
+        readings = readings.filter { signedIn.contains($0.key) }
+        for member in members where signedIn.contains(member.id) && member.account.valueState == .current {
+            if readings[member.id] == nil || readings[member.id]?.locator != member.account.accountLocator {
+                readings[member.id] = QuotaReadings(locator: member.account.accountLocator)
+            }
+            guard let session = readings[member.id]?.session else { continue }
             for window in member.account.windows where window.current {
                 guard let reset=EngineResetTimestampContract.date(window.resetsAt),
                       let observed=EngineResetTimestampContract.date(window.observedAt) else { continue }
-                let key=member.id+"|"+window.id
-                let previous=readResets[key]
-                if previous == nil || reset > previous! { readResets[key]=reset }
+                let previous = readings[member.id]?.resets[window.id]
+                if previous == nil || reset > previous! {
+                    readings[member.id]?.resets[window.id] = reset
+                }
                 guard let previous,reset > previous,previous <= observed,
                       !Self.arrivalStarted(window,reset:reset,of:member,events:events,at:now) else { continue }
                 let episode="quota:"+window.id+":"+String(Int(previous.timeIntervalSince1970))
-                let pendingKey=member.id+"#"+episode
+                let pendingKey=session.uuidString+"#"+episode
                 guard pending.insert(pendingKey).inserted else { continue }
                 let notice=SettingsNotice(kind:.reset,subscriptionID:member.id,episodeID:episode,beganAt:observed,expiresAt:reset)
                 let english=member.name(english:true),chinese=member.name(english:false)
                 let memberID=member.id,windowID=window.id
+                let generation = deliveryGeneration
                 Task { @MainActor [weak self] in
-                    defer { self?.pending.remove(pendingKey) }
+                    defer { if self?.deliveryGeneration == generation { self?.pending.remove(pendingKey) } }
                     await self?.deliver(notice,identifier:"quota-reset-"+memberID+"-"+episode,stillCurrent:{ [weak self] in
-                        guard let self,let composition=self.composition else { return false }
+                        guard let self, self.deliveryGeneration == generation, self.readings[memberID]?.session == session,
+                              let composition=self.composition else { return false }
                         return composition.accountMembers.members.contains { $0.id == memberID && $0.account.windows.contains { $0.id == windowID } }
                     }) { isEnglish,showNames in
                         Self.quotaResetText(name:isEnglish ? english : chinese,english:isEnglish,showNames:showNames)
