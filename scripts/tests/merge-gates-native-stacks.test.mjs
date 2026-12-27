@@ -184,34 +184,23 @@ test("verified native stack passes per-head admission and joint queue landing wi
   assert.deepEqual(states(await f.evaluate("--group", f.upperGroup)), ["success"], "GitHub enforces the predecessor separately");
 });
 
-test("#3949 the queue accepts ten off-main layers and rejects eleven", async (t) => {
-  const f = await fixture(t, 11);
-  const ten = await f.evaluate("--group", f.chain[9]);
-  assert.deepEqual(states(ten), ["success"]);
-  assert.match(ten[0].description, /group of 10: gates pass/);
-  const eleven = await f.evaluate("--group", f.chain[10]);
-  assert.deepEqual(states(eleven), ["failure"]);
-  assert.equal(eleven[0].description, "group does not start on main within 10 PRs");
-  assert.equal(f.git("rev-parse", "origin/main"), f.main);
-});
-
 test("#3949 a red head or missing independent review stops its queue layer and the suffix", async (t) => {
-  const f = await fixture(t, 10);
-  const target = f.stacks[8];
+  const f = await fixture(t, 3);
+  const target = f.stacks[1];
   const check = async reason => {
-    assert.deepEqual(states(await f.evaluate("--group", f.chain[7])), ["success"]);
-    for (const sha of f.chain.slice(8)) {
+    assert.deepEqual(states(await f.evaluate("--group", f.chain[0])), ["success"]);
+    for (const sha of f.chain.slice(1)) {
       const posts = await f.evaluate("--group", sha);
       assert.deepEqual(states(posts), ["failure"]);
       assert.match(posts[0].description, reason);
     }
   };
   f.failed.add(target.head.sha);
-  await check(/#18:.*ci/);
+  await check(/#11:.*ci/);
   f.failed.clear();
   target.body = "Process change: yes";
   f.state.files.set(target.head.sha, [{ filename: "AGENTS.md", status: "modified", patch: "+instruction" }]);
-  await check(/#18:.*independent review/);
+  await check(/#11:.*independent review/);
   f.state.comments.set(target.number, [{ user: TRUSTED, body: `Independent review of ${target.head.sha}\n\nVERDICT: merge` }]);
   assert.deepEqual(states(await f.evaluate("--group", f.chain.at(-1))), ["success"]);
 });
