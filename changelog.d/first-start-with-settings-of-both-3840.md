@@ -1,1 +1,1 @@
-On first launch with settings from both editions, ModelPlan now imports the settings of the edition you opened.
+The first launch that creates shared settings now prefers the edition you opened when both editions have saved settings. If an earlier launch imported the other edition’s choices, the shared settings still take precedence. To restore your preferences, choose your language in General, your theme in Appearance and your widget position in Quota Bar.

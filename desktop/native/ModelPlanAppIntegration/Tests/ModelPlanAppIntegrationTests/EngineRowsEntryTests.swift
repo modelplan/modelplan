@@ -211,33 +211,45 @@ private actor RowsEntryClient: EngineClient {
         XCTAssertTrue(entry.controller.canInspect, "An online engine must allow consent recovery after clear")
     }
     private func checkLegacySettings(edition: ProductionEdition, official: Data?, community: Data?,
-                                     expected: SettingsDockEdge) async throws {
+                                     expected: SettingsDockEdge, theme: SettingsTheme, language: SettingsLanguage) async throws {
         let support = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: support) }
-        let officialFile = support.appendingPathComponent("ModelPlan/Beta07/settings-v1.json")
-        let communityFile = support.appendingPathComponent("ModelPlan/Native/settings-v1.json")
-        for (file, data) in [(officialFile, official), (communityFile, community)] {
-            guard let data else { continue }
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: file)
-        }
+        try FirstStartFiles.seed(support, official: official, community: community)
 
         let first = try EngineRowsEntry.makeSettingsStore(applicationSupport: support, edition: edition)
         let initial = await first.snapshot()
         XCTAssertEqual(initial.preferences.dockEdge, expected)
-        let restarted = try EngineRowsEntry.makeSettingsStore(applicationSupport: support, edition: edition)
+        XCTAssertEqual(initial.preferences.theme, theme)
+        XCTAssertEqual(initial.preferences.te.appearance, theme)
+        XCTAssertEqual(initial.preferences.language, language)
+        let initialCore = await first.coreSnapshot()
+        XCTAssertEqual(initialCore?.favouriteModelIDs, ["community-model"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: support.appendingPathComponent("ModelPlan/settings.json").path))
+
+        // With both files present, a second import would select the opposite values.
+        let restarted = try EngineRowsEntry.makeSettingsStore(applicationSupport: support,
+                                                              edition: edition == .official ? .neutral : .official)
         let after = await restarted.snapshot()
         XCTAssertEqual(after.preferences.dockEdge, expected)
+        XCTAssertEqual(after.preferences.theme, theme)
+        XCTAssertEqual(after.preferences.te.appearance, theme)
+        XCTAssertEqual(after.preferences.language, language)
+        let restartedCore = await restarted.coreSnapshot()
+        XCTAssertEqual(restartedCore?.favouriteModelIDs, ["community-model"])
     }
     func testNormalEntryPrefersItsEditionOnFirstStartAndKeepsTheSharedEdge() async throws {
-        let left = Data(#"{"schemaVersion":1,"preferences":{"dockEdge":"left"}}"#.utf8)
-        let right = Data(#"{"schemaVersion":1,"preferences":{"dockEdge":"right"}}"#.utf8)
-        try await checkLegacySettings(edition: .official, official: left, community: right, expected: .left)
-        try await checkLegacySettings(edition: .neutral, official: left, community: right, expected: .right)
+        let left = try FirstStartFiles.official()
+        let right = try FirstStartFiles.community()
+        try await checkLegacySettings(edition: .official, official: left, community: right,
+                                      expected: .left, theme: .night, language: .chinese)
+        try await checkLegacySettings(edition: .neutral, official: left, community: right,
+                                      expected: .right, theme: .day, language: .english)
 
         for missingOrDamaged in [nil, Data("invalid".utf8)] {
-            try await checkLegacySettings(edition: .official, official: missingOrDamaged, community: right, expected: .right)
-            try await checkLegacySettings(edition: .neutral, official: left, community: missingOrDamaged, expected: .left)
+            try await checkLegacySettings(edition: .official, official: missingOrDamaged, community: right,
+                                          expected: .right, theme: .day, language: .english)
+            try await checkLegacySettings(edition: .neutral, official: left, community: missingOrDamaged,
+                                          expected: .left, theme: .night, language: .chinese)
         }
     }
     func testNormalEntryStoreReadsMigratedSettingsAndCoreAfterRestart() async throws {

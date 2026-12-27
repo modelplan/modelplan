@@ -2053,6 +2053,22 @@
       ],
       "verifier": null
     },
+    "3864-te-first-start-editions": {
+      "filter": "DesignCapture3864/testHostedDesignCapture3864FirstStart",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3864.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SettingsWindowCaptureTests.swift"
+      ],
+      "swiftFlags": [],
+      "npmBuild": false,
+      "outputs": [
+        "first-start-official-display.png",
+        "first-start-official-general.png",
+        "first-start-community-display.png",
+        "first-start-community-general.png"
+      ],
+      "verifier": null
+    },
     "settings-about-native": {
       "filter": "G1SettingsJourneys/testHostedDesignCaptureSettingsAboutNative",
       "harnessFiles": [

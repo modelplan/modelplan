@@ -60,6 +60,7 @@ registered ids. An empty line fails too.
 
 | id | runs | verifier |
 | --- | --- | --- |
+| `3864-te-first-start-editions` | `DesignCapture3864/testHostedDesignCapture3864FirstStart` opens two fresh synthetic profiles, each with both legacy settings files. The official first start shows a left widget and black Chinese Settings in `first-start-official-display.png` and `first-start-official-general.png`. The community first start shows a right widget and silver English Settings in `first-start-community-display.png` and `first-start-community-general.png`. Each pair shows the full simulated display at 1x and the General window at 2x. | none |
 | `settings-general` | `G1SettingsJourneys/testHostedDesignCaptureSettingsGeneral` from the PR itself | none |
 | `2417-settings-alerts` | `G1SettingsJourneys/testHostedDesignCapture2417` (TE Settings About/Diagnostics, Alerts and menu-bar item; silver and black, en and zh-CN) | `design-capture-pilot/verify.py` |
 | `2487-te-where`, `2487-te-usage`, `2487-te-settings`, `2487-te-alerts` | `G1SettingsJourneys/testHostedDesignCapture2487*` (TE edge cases; silver and black, en and zh-CN, 1x) | `design-capture-pilot/verify2487.py` |

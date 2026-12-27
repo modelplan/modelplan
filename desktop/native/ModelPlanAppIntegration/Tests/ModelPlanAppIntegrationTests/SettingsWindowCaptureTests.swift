@@ -245,6 +245,11 @@ private actor SettingsSceneEngine: EngineClient {
         // A page that measures itself in the background (the privacy cache) resizes the window once it has the number.
         try await Task.sleep(for: .milliseconds(500))
         try await prepare?(frame)
+        return try await Self.captureWindow(window, frame: frame, key: key, file: file, into: folder)
+    }
+
+    static func captureWindow(_ window: NSWindow, frame: TEWindowFrame, key: String,
+                              file: String, into folder: URL) async throws -> [String: Any] {
         // The whole page in one picture, whatever the size of the display that draws it.
         frame.maximumContentHeight = 4000
         frame.layoutSubtreeIfNeeded()

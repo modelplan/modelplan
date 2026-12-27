@@ -119,6 +119,7 @@
           "CommunityPlacementSaveTests",
           "D65ZeroQuotaTests",
           "DesignCapture3048",
+          "DesignCapture3864",
           "DockBehaviourTests",
           "DockCarryKeepsWidgetTests",
           "DockHelpAnchorSearchTests",
@@ -153,6 +154,7 @@
       "classes": {
         "app-integration": [
           "CommunityCockpitEntryTests",
+          "DesignCapture3864",
           "DockWidgetStripJourneyTests",
           "EngineRowsEntryTests",
           "FindQuotaWidgetWindowTests",
@@ -206,6 +208,7 @@
           "D377StatusAutoDisplayTests",
           "D41KeychainJourneyTests",
           "D65ZeroQuotaTests",
+          "DesignCapture3864",
           "DialogSheetTests",
           "DockCardDismissalJourneyTests",
           "DockCarryKeepsWidgetTests",
@@ -287,6 +290,7 @@
           "D41KeychainJourneyTests",
           "D65ZeroQuotaTests",
           "DesignCapture3048",
+          "DesignCapture3864",
           "DialogSheetTests",
           "DockCardDismissalJourneyTests",
           "DockCarryKeepsWidgetTests",
@@ -585,6 +589,7 @@
       "classes": {
         "app-integration": [
           "CockpitPluginBridgeTests",
+          "DesignCapture3864",
           "DiagnosticsBundleTests",
           "DialogSheetTests",
           "FirstRunLaunchJourneyTests",
@@ -622,6 +627,7 @@
       ],
       "classes": {
         "app-integration": [
+          "DesignCapture3864",
           "TEGlanceCloseFocusTests",
           "TEGlanceFaceTests",
           "TEGlanceFinishTests",
