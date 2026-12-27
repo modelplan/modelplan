@@ -458,6 +458,7 @@ const REQUIRED_CHECK_PATHS = new Set([
   "scripts/design-captures-plan.mjs", // decides which captures the required Mac job makes.
   "desktop/native/tools/check-fixture-manifests.py", // a step of the required Mac job.
   "scripts/changelog.mjs", // repo-checks runs its validation mode.
+  "scripts/desktop-surface-copy.mjs", // selects the copy test in repo-checks.
   // repo-checks runs the checker from the merge checkout and its tests from the detached PR-head checkout.
   "desktop/native/tools/distribution/check_cli_pin_consistency.py",
   "desktop/native/tools/distribution/test_cli_pin_consistency.py",
