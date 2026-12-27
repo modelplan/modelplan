@@ -194,7 +194,7 @@ import ModelPlanWire
             let mayRead = controller.mayReadTool(toolID) || !admitted.isEmpty
             let permissions = scopes(toolID)
             let denied = controller.allPathsDenied(forTool: toolID)
-            let removed = !mayRead && editor.snapshot?.preferences.te.removedSubscriptions?.contains(toolID) == true
+            let removed = !mayRead && markedRemoved(toolID)
             let eligible = controller.deckQuotaSources(forTool: toolID)
             let localLocation = eligible.isEmpty ? nil : eligible.map { quotaSourceLabel($0, for: toolID) }.joined(separator: " · ")
             return candidates.map { found in
@@ -390,6 +390,8 @@ import ModelPlanWire
     }
 
     private func resolve(_ id: String, _ notice: PermissionNotice, facts: WireConsentFacts) {
+        // An already stopped tool has denied facts even when Forget failed.
+        if case .remove = notice.intent.mutation, notice.state == .failed, !markedRemoved(notice.tool) { return }
         if notice.applied(to: facts) {
             notices[id] = nil
         } else if notice.state != .failed {
@@ -419,18 +421,26 @@ import ModelPlanWire
         }
     }
 
+    private func markedRemoved(_ tool: String) -> Bool {
+        editor.snapshot?.preferences.te.removedSubscriptions?.contains(tool) == true
+    }
+
     private func submit(_ confirmation: ScopeConsentConfirmation, tool: String) async -> ScopeConsentAttempt? {
         let controller = entry.controller
+        let wasRemoved = markedRemoved(tool)
         // Save the user's choice before dispatch. Only engine facts determine permission.
         do {
             if case .remove = confirmation.intent.mutation {
                 try await editor.commit(TESurfaceEdit.removedSubscription(tool, true))
-            } else if !confirmation.intent.allowIDs.isEmpty,
-                      editor.snapshot?.preferences.te.removedSubscriptions?.contains(tool) == true {
+            } else if wasRemoved {
                 try await editor.commit(TESurfaceEdit.removedSubscription(tool, false))
             }
         } catch { return .notSent }
-        return await controller.confirm(confirmation.id)
+        let attempt = await controller.confirm(confirmation.id)
+        if case .remove = confirmation.intent.mutation, !wasRemoved, attempt == .notSent || attempt == .rejected {
+            _ = try? await editor.commit(TESurfaceEdit.removedSubscription(tool, false))
+        }
+        return attempt
     }
 
     func confirm(_ id: UUID, rowID: String, window: NSWindow, canSend: Bool = true) async {

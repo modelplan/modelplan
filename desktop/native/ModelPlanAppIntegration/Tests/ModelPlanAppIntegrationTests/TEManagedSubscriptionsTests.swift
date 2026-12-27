@@ -300,6 +300,89 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         XCTAssertEqual(try Self.row(removed)["attached"] as? Bool, false)
     }
 
+    @MainActor func testStoppedRemovalCanRetryOnlyAfterKnownFailure() async throws {
+        let window = Self.window()
+        defer { window.close() }
+        let refused = try EngineClientError.rpc(code: -32021, context: WireErrorContext(sessionId: "synthetic"))
+        // Lose readiness after opening the confirmation to exercise .notSent before dispatch.
+        let cases: [(EngineClientError?, Bool)] = [(refused, false), (nil, false), (.interrupted(.outcomeUnknown), true)]
+        for (error, unknown) in cases {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            var ready = true
+            let (panel, entry, client) = try await Self.manager(.denied, error: error, directory: root, ready: { ready })
+            defer { client.finishInspection() }
+            let removal = try XCTUnwrap(entry.controller.requestRemoval(forTool: "codex"))
+            ready = error != nil
+            await panel.confirm(removal.id, rowID: "0000000000000011", window: window)
+            ready = true
+            let calls = await client.grantCount()
+            XCTAssertEqual(calls, error == nil ? 0 : 1)
+            entry.acceptedFacts(try XCTUnwrap(entry.controller.facts))
+            if !unknown {
+                XCTAssertEqual(try Self.row(panel)["notice"] as? String, "Subscription was not removed. Try again.")
+            }
+            let (restarted, next, retrying) = try await Self.manager(.denied, directory: root)
+            for manager in [panel, restarted] {
+                let row = try Self.row(manager)
+                XCTAssertEqual(manager.editor.snapshot?.preferences.te.removedSubscriptions, unknown ? ["codex"] : nil)
+                XCTAssertEqual(row["attached"] as? Bool, !unknown)
+                XCTAssertEqual(try XCTUnwrap(row["actions"] as? [String]).contains("remove"), !unknown)
+            }
+            if unknown { continue }
+            let retry = try XCTUnwrap(next.controller.requestRemoval(forTool: "codex"))
+            await restarted.confirm(retry.id, rowID: "0000000000000011", window: window)
+            let requests = await retrying.grantRequests
+            XCTAssertEqual(requests.count, 1)
+            XCTAssertEqual(try XCTUnwrap(requests.first).forget, removal.intent.forgetIDs)
+        }
+    }
+
+    @MainActor func testStopAfterKeyReconnectionKeepsSubscriptionAcrossRestart() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (panel, entry, client) = try await Self.manager(.unset, directory: root)
+        let window = Self.window()
+        defer { window.close() }
+        let api = "zai.account_usage.api_key"
+        func facts(_ state: WireConsentState) throws -> WireConsentFacts {
+            let scope = try WireConsentScope(scope: api, tool: "zai", route: .apiKeyApi,
+                detected: true, retired: false, state: state, defaultCheck: false, cleanupPending: false)
+            return try WireConsentFacts(consentTextVersion: 17, scopes: [scope])
+        }
+        let allowed = try facts(.allowed), denied = try facts(.denied)
+        let keys = AppServerReaderKeyBackend(client: client, store: EngineStore()) { [weak entry] scope in
+            XCTAssertEqual(scope, api)
+            entry?.acceptedFacts(allowed)
+            return true
+        }
+        entry.readerKeys = keys
+        entry.acceptedFacts(allowed)
+        let removal = try XCTUnwrap(entry.controller.requestRemoval(forTool: "zai"))
+        await panel.confirm(removal.id, rowID: "zai", window: window)
+        entry.acceptedFacts(denied)
+        XCTAssertEqual(try Self.row(panel)["attached"] as? Bool, false)
+
+        // Adding a key grants its scope without going through the panel's confirmation.
+        _ = await keys.allowReading(.zai)
+        XCTAssertEqual(try Self.row(panel)["attached"] as? Bool, true)
+        let stop = try XCTUnwrap(entry.controller.requestToolRevoke("zai"))
+        await panel.confirm(stop.id, rowID: "zai", window: window)
+        let requests = await client.grantRequests
+        XCTAssertEqual(requests.last?.deny, [api])
+        entry.acceptedFacts(denied)
+        let (restarted, next, _) = try await Self.manager(.unset, directory: root)
+        next.readerKeys = keys
+        next.acceptedFacts(denied)
+        for manager in [panel, restarted] {
+            let row = try Self.row(manager)
+            XCTAssertEqual(row["status"] as? String, "stopped")
+            XCTAssertEqual(row["attached"] as? Bool, true)
+            let actions = try XCTUnwrap(row["actions"] as? [String])
+            XCTAssertTrue(actions.contains("key") && actions.contains("remove"))
+        }
+    }
+
     #if DEBUG
     @MainActor func testBusyEditorPreventsRemovalUntilRetry() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
