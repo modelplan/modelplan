@@ -226,6 +226,10 @@ func parseZai(r zaiResponse, now time.Time) codexbarEntry {
 		}
 		// Token Monitor derives usage from the counters before considering the percentage.
 		var used *float64
+		var mcpRemaining *int64
+		if l.Type == "TIME_LIMIT" && l.Remaining != nil && *l.Remaining >= 0 {
+			mcpRemaining = l.Remaining
+		}
 		if l.Percentage != nil {
 			percentage := float64(*l.Percentage)
 			used = &percentage
@@ -243,9 +247,18 @@ func parseZai(r zaiResponse, now time.Time) codexbarEntry {
 				spent = l.CurrentValue
 			}
 			if spent != nil {
-				percentage := float64(max(0, min(*l.Usage, *spent))) / float64(*l.Usage) * 100
+				consumed := max(0, min(*l.Usage, *spent))
+				percentage := float64(consumed) / float64(*l.Usage) * 100
+				if l.Type == "TIME_LIMIT" {
+					left := *l.Usage - consumed
+					mcpRemaining = &left
+				}
 				used = &percentage
 			}
+		}
+		if mcpRemaining != nil && *mcpRemaining == 0 {
+			full := 100.0
+			used = &full
 		}
 		if used == nil {
 			e.Error = "unsupported quota entry"
@@ -259,6 +272,7 @@ func parseZai(r zaiResponse, now time.Time) codexbarEntry {
 		w := Window{Kind: "unknown", UsedPercent: used, ResetMode: "fixed", ObservedAt: now.UTC()}
 		if l.Type == "TIME_LIMIT" {
 			w.Limit = "MCP"
+			w.MCPRemaining = mcpRemaining
 			if *l.Unit == 5 && *l.Number == 1 {
 				minutes = 30 * 24 * 60 // upstream: this marker is the monthly MCP allowance
 			}

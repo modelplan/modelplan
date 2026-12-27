@@ -185,10 +185,7 @@ func (l *PaceLedger) add(a *quota.Account, w quota.Window) bool {
 		return false
 	}
 	used, at := *w.UsedPercent, w.ObservedAt.UTC().Truncate(time.Second)
-	ref := ""
-	if a.Subscription != nil && a.Subscription.Status == "verified" {
-		ref = a.Subscription.Ref
-	}
+	ref := verifiedSubscriptionRef(a)
 	c := l.find(a, w, ref)
 	if c == nil {
 		l.Cycles = append(l.Cycles, PaceCycle{SubscriptionRef: ref, Source: a.Source, Plan: a.Plan, Limit: w.Limit, Kind: w.Kind, WindowMinutes: w.WindowMinutes,
@@ -230,6 +227,13 @@ func (l *PaceLedger) add(a *quota.Account, w quota.Window) bool {
 	c.LastObservedAt, c.LastUsed = at, used
 	c.Readings++
 	return true
+}
+
+func verifiedSubscriptionRef(a *quota.Account) string {
+	if a.Subscription != nil && a.Subscription.Status == "verified" {
+		return a.Subscription.Ref
+	}
+	return ""
 }
 
 func (l *PaceLedger) find(a *quota.Account, w quota.Window, ref string) *PaceCycle {

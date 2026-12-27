@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -16,6 +17,51 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/store"
 	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
+
+func TestOfflineRejectsLiveCommands(t *testing.T) {
+	for _, tc := range []struct {
+		args   []string
+		action string
+	}{
+		{[]string{"quota", "--offline", "--refresh-account"}, "quota --refresh-account"},
+		{[]string{"quota", "--refresh-account", "--quiet", "--scheduled", "--offline"}, "quota --refresh-account"},
+		{[]string{"sync", "--offline"}, "sync"},
+		{[]string{"sync", "--offline", "--background"}, "sync --background"},
+		{[]string{"codexbar", "fetch", "--offline"}, "codexbar fetch"},
+		{[]string{"codexbar", "--offline", "fetch", "--quiet"}, "codexbar fetch"},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			home := nativeRefreshHome(t)
+			grantConsentAPI(t, apiRequest(t, 1, 0, []string{"codex"}, nil, nil))
+			bin := filepath.Join(home, "runtime")
+			if err := os.WriteFile(bin, []byte("#!/bin/sh\necho started >> \"$HOME/starts\"\nexit 1\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("MODELPLAN_CODEX", bin)
+			t.Setenv("MODELPLAN_CODEXBAR", bin)
+			transport := &countingTransport{}
+			old := http.DefaultTransport
+			t.Cleanup(func() { http.DefaultTransport = old })
+			http.DefaultTransport = transport
+			starts := 0
+			startDetached = func(...string) error { starts++; return nil }
+			startNativeDetached = func(string, ...string) error { starts++; return nil }
+
+			code, out, stderr := commandRun(tc.args...)
+			if code != exitUsage || out != "" || stderr != tc.action+" cannot be used with --offline.\n" {
+				t.Errorf("exit %d, stdout %q, stderr %q", code, out, stderr)
+			}
+			if b, err := os.ReadFile(filepath.Join(home, "starts")); err == nil {
+				starts += bytes.Count(b, []byte("\n"))
+			} else if !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			if requests := transport.calls.Load(); requests != 0 || starts != 0 {
+				t.Errorf("requests %d, processes %d", requests, starts)
+			}
+		})
+	}
+}
 
 func TestRuntimeErrorsStayOutOfCLIJSONAndLogs(t *testing.T) {
 	canaries := []string{"sk-SYNTHETIC-CLI-ERROR-f91d", "Authorization: Bearer SYNTHETIC-CLI-BEARER-c5ab", "/Users/SYNTHETIC-CLI-PATH/private.json", "SYNTHETIC-CLI-EMAIL@example.invalid"}
@@ -87,7 +133,7 @@ func TestRuntimeErrorsStayOutOfCLIJSONAndLogs(t *testing.T) {
 					t.Fatal(err)
 				}
 				var out bytes.Buffer
-				args := []string{"quota", "--refresh-account", "--json", "--offline"}
+				args := []string{"quota", "--refresh-account", "--json"}
 				if provider == "kiro" {
 					args = []string{"connections", "refresh", "--json"}
 				}
