@@ -8,15 +8,17 @@
 import {test,expect} from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import {appearance,commands,pageId,shell,excludePortholeFlicker} from '../fixture.mjs';
 import {visualFixture} from '../visual-fixture.mjs';
+import {join} from 'node:path';
 
 test.beforeEach(async({page})=>excludePortholeFlicker(page));
 const NOW=Date.parse('2026-11-27T12:00:00Z'),iso=minutes=>new Date(NOW+minutes*60000).toISOString();
-async function open(page,data,locale='zh-CN',before=[]){
+async function open(page,data,locale='zh-CN',before=[],finish){
  await page.addInitScript(()=>{window.sent=[];window.webkit={messageHandlers:{cockpit:{postMessage(raw){window.sent.push(JSON.parse(raw));}}}};});
  await page.clock.setFixedTime(new Date(NOW));
  await page.goto('/?pageId='+pageId);await page.waitForFunction(()=>!!window.modelPlanCockpit);
  const send=commands(),receive=raw=>page.evaluate(raw=>window.modelPlanCockpit.receive(raw),raw);
- expect(await receive(send('load',{appearance:{...appearance,locale},shell,redBelow:25}))).toBe(true);
+ const settings=finish?{skin:finish==='silver'?'grey':'graphite',shell:{...shell,range:'today'}}:{shell};
+ expect(await receive(send('load',{appearance:{...appearance,locale,theme:finish==='silver'?'day':'night'},...settings,redBelow:25}))).toBe(true);
  for(const [type,fields] of before)expect(await receive(send(type,fields))).toBe(true);
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('display',{data}))).toBe(true);
@@ -149,6 +151,54 @@ test('macrevb-1290-7 a direct reset retires on the engine answer for the account
  await expect(dot).toHaveCount(0);
  await expect(page.locator('.pg-overview .mfd-alerts li.al-blue')).toHaveCount(0);
 });
+
+for(const finish of ['silver','black'])for(const locale of ['en','zh-CN'])
+ for(const state of ['not-arrived','cannot-tell','arrived','two-accounts'])
+ test(`#3956 ${state}, ${finish}, ${locale}`,async({page})=>{
+  const two=state==='two-accounts',arrived=state==='arrived';
+  const {data,account}=fixture(two?2:1);
+  const row=data.projection.rows[0],first=account(0);
+  row.name={en:'Codex',zh:'Codex'};
+  if(two){
+   const peer=account(1);
+   first.plan.name={en:'Alpha',zh:'甲'};
+   peer.plan.name={en:'Beta',zh:'乙'};
+   row.accounts.push(peer);
+   data.projection.rows.pop();
+  }
+  data.subscriptions=row.accounts.map(a=>({subscriptionRef:a.subscriptionRef,accounts:[{tool:row.id,account:structuredClone(a)}]}));
+  data.details.subscriptions=[];
+  const answer=(a,state)=>({subscriptionRef:a.subscriptionRef,state,...(state==='arrived'?{arrivedAt:iso(-10)}:{})});
+  data.details.resetEvents=[{version:1,id:'reset-capture',rowId:row.id,provider:'openai',kind:'direct_reset',
+   status:arrived?'announced':'confirmed',publishedAt:iso(-30),...(arrived?{}:{confirmedAt:iso(-20)}),expiresAt:iso(1440),
+   arrivals:[answer(first,arrived||two?'arrived':state==='cannot-tell'?'cannot_tell':'not_arrived'),...(two?[answer(row.accounts[1],'not_arrived')]:[])],
+   source:{kind:'publication',publicationId:'0123456789abcdef01234567'}}];
+  await open(page,data,locale,[],finish);
+  const dots=page.locator('.eng-keys .ek-news'),alerts=page.locator('.pg-overview .mfd-alerts li.al-blue');
+  await expect(dots).toHaveCount(arrived?0:1);
+  await expect(alerts).toHaveCount(arrived?0:1);
+  if(two)await expect(alerts).toContainText(locale==='en'?'Beta':'乙');
+  const directory=process.env.MODELPLAN_ROCKET_RESET_CAPTURE_OUT;
+  const suffix=finish+'-'+(locale==='en'?'en-US':locale)+'.png';
+  if(directory&&(state==='not-arrived'||arrived))await page.screenshot({path:join(directory,'3956-rocket-reset-news','band-'+state+'-'+suffix)});
+  await page.locator('.mfd-pk [data-mfd="page:calendar"]').click();
+  const calendar=page.locator('.pg-calendar .cal-page');
+  await expect(calendar).toHaveAttribute('data-view','today');
+  const chips=calendar.locator('.ag-chip.official'),news=calendar.locator('.cal-news');
+  await expect(chips).toHaveCount(two?2:1);
+  await expect(news).toHaveCount(arrived?0:1);
+  if(arrived||two)await expect(chips.filter({hasText:locale==='en'?'Reset':'已重置'})).toHaveClass(/past/);
+  if(!arrived){
+   await expect(news).toContainText(locale==='en'?(state==='cannot-tell'?'Reset status unknown':'Reset not seen yet'):(state==='cannot-tell'?'本账号重置情况未知':'本账号尚未见重置'));
+   const fit=await news.locator('span').evaluate(e=>{
+    const row=e.parentElement.getBoundingClientRect(),text=e.getBoundingClientRect();
+    return {width:text.width,available:row.right-text.left,height:text.height,lineHeight:parseFloat(getComputedStyle(e).lineHeight)};
+   });
+   expect(fit.width,JSON.stringify(fit)).toBeLessThanOrEqual(fit.available+.5);
+   expect(fit.height,JSON.stringify(fit)).toBeLessThanOrEqual(fit.lineHeight+1);
+  }
+  if(directory)await page.screenshot({path:join(directory,'3956-rocket-reset-news','calendar-today-'+state+'-'+suffix)});
+ });
 
 // D504: weekly window resetting within 12 h with 25 % or more left and no run-out forecast: line 2 is the teal hint, on that
 // window only (the 5h cell keeps its own line); a forecast before the reset or under 25 % left brings the old lines back.

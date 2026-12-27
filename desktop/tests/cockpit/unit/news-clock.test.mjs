@@ -193,6 +193,16 @@ test('#3956 arrival for one subscription leaves the other subscription’s news 
  assert.equal(newsLive(e,data,now,b),true);
  assert.deepEqual(drawnNews(data,now),[e]);
  assert.equal(cautionItems(data,now,25).find(x=>x.topic==='news').member,b.key);
+ e.status='announced';
+ e.schedule={from:iso(now+H),through:iso(now+H),precision:'deadline'};
+ assert.equal(newsLive(e,data,now,a),false,'an arrived announcement has no key dot');
+ assert.equal(newsLive(e,data,now,b),true,'the other account still has news');
+ assert.deepEqual(cautionItems(data,now,25).filter(x=>x.topic==='news').map(x=>x.member),[b.key]);
+ e.arrivals.pop();
+ assert.equal(newsLive(e,data,now,b),true,'a missing answer keeps the announcement');
+ row.accounts.pop();
+ assert.deepEqual(drawnNews(data,now),[]);
+ assert.equal(cautionItems(data,now,25).some(x=>x.topic==='news'),false);
 });
 
 // b8-owner-65 (2026-12-02): AIhot's post of 12:44 +08:00 announced a Codex reset "before 12-03 16:00 +08:00". The owner

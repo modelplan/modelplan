@@ -7,8 +7,8 @@
 import type {WireResetArrival,WireResetEvent} from '../generated/wire.js';
 
 export type ResetStage='announced'|'due'|'awaiting'|'confirmed'|'observed'|'expired';
-/** What the confirmed message may say about this account. null before a confirmation: nothing is claimed yet. */
-export type AccountNote='weeklyNotSeen'|'weeklyObserved'|'weeklyUnknown'|'creditNotSeen'|'creditObserved'|'readingStale'|'readingUnreadable';
+/** An arrival can precede public confirmation. */
+export type AccountNote='weeklyNotSeen'|'accountReset'|'weeklyUnknown'|'creditNotSeen'|'creditObserved'|'readingStale'|'readingUnreadable';
 
 /** Only the engine can identify a direct reset for this subscription. Older replies may omit arrivals. */
 export function resetArrival(e:WireResetEvent,ref:string|null):WireResetArrival['state'] {
@@ -59,20 +59,21 @@ export function pendingBound(e:Pick<WireResetEvent,'publishedAt'|'schedule'>):nu
  return undated(e)?(published===null?Infinity:published+PENDING_UNDATED_MS):end===null?Infinity:(s!.precision==='date'?end+86_400_000:end)+PENDING_AFTER_WINDOW_MS;
 }
 
-/** Does this Mac's reading show the change the confirmation announced? Only fresh, matching evidence counts. */
+/** A direct arrival is independent of quota freshness. A banked reset needs a fresh reserve count. */
 export function observed(e:WireResetEvent,local:LocalEvidence):boolean {
+ if(e.kind!=='reset_credit')return local.arrival==='arrived';
  if(e.status!=='confirmed'||!local.readable||!local.fresh)return false;
- if(e.kind==='reset_credit')return local.reserveCount!==null&&local.reserveBaseline!==null&&local.reserveCount>local.reserveBaseline;
- return local.arrival==='arrived';
+ return local.reserveCount!==null&&local.reserveBaseline!==null&&local.reserveCount>local.reserveBaseline;
 }
 
 export interface ResetState {readonly stage:ResetStage;readonly note:AccountNote|null}
-/** The current stage of one event and, once confirmed, what it means for this account. Confirmed events are never pushed back by an older announcement. */
+/** The current stage of one event and what it means for this account. */
 export function resetState(e:WireResetEvent,now:number,local:LocalEvidence=NO_EVIDENCE):ResetState {
  const credit=e.kind==='reset_credit';
+ const expires=ms(e.expiresAt);
+ if(expires!==null&&expires<=now)return {stage:'expired',note:null};
+ if(observed(e,local))return {stage:'observed',note:credit?'creditObserved':'accountReset'};
  if(e.status==='confirmed'){
-  const expires=ms(e.expiresAt);if(expires!==null&&expires<=now)return {stage:'expired',note:null};
-  if(observed(e,local))return {stage:'observed',note:credit?'creditObserved':'weeklyObserved'};
   if(!local.readable)return {stage:'confirmed',note:'readingUnreadable'};
   if(!local.fresh)return {stage:'confirmed',note:'readingStale'};
   if(credit)return {stage:'confirmed',note:'creditNotSeen'};

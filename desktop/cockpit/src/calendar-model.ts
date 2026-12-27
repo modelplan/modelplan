@@ -11,7 +11,8 @@ import {UI_TOKEN} from './ui-tokens.js';
 import {cockpitMembers} from './members.js';
 import {calendarFromCockpit,cardFacts} from './calendar-data.js';
 import {currentWindow} from './prototype-data-adapter.js';
-import {newsLive,newsMark,newsMember,pendingRetired} from './news-clock.js';
+import {matchesReset,newsLive,newsMark,pendingRetired} from './news-clock.js';
+import {subscriptionName} from './account-line.js';
 import {addDays,startOfDay} from './calendar-time.js';
 import {withoutConfirmedAnnouncements} from './reset-events.js';
 import {stateOf} from './reset-evidence.js';
@@ -43,6 +44,7 @@ export interface CalItem {
  /** 12-03 design: where the message is now (announced, due, awaiting, confirmed, observed) and what it means for this account. */
  readonly stage:ResetStage|null;
  readonly note:AccountNote|null;
+ readonly arrivedAt?:number|null;
  /** An announcement with no schedule at all: "time to be set"; its words say the time is to be set (the item still sits on its publication day, as an all-day line). */
  readonly undated:boolean;
 }
@@ -55,7 +57,11 @@ const item=(x:Partial<CalItem>&Pick<CalItem,'sub'|'kind'|'at'>):CalItem=>({end:n
 export function calendarModel(data:WireCockpitData,now:number,horizon=31):CalModel {
  // No transport cap here: the fixed page reads every admitted subscription (macrev2-1291-7).
  const members=cockpitMembers(data),shaped=calendarFromCockpit(data,now,false,startOfDay(now)),end=addDays(startOfDay(now),horizon);
- const subs:CalSub[]=members.map((m,i)=>({key:m.key,name:shaped.subs[i]?.name??m.row.name,colour:shaped.subs[i]?.colour??UI_TOKEN.ink2,rules:m.row.id===planWidePeakRowID||m.row.id.startsWith('declared:')}));
+ const subs:CalSub[]=members.map((m,i)=>{
+  const name=shaped.subs[i]?.name??m.row.name;
+  const label=(locale:'en'|'zh-CN',text:string)=>subscriptionName(members,m,locale,text.split(' / ')[0]!);
+  return {key:m.key,name:{en:label('en',name.en),zh:label('zh-CN',name.zh)},colour:shaped.subs[i]?.colour??UI_TOKEN.ink2,rules:m.row.id===planWidePeakRowID||m.row.id.startsWith('declared:')};
+ });
  const items:CalItem[]=[];
  for(const p of shaped.peaks)if(p.from<end)items.push(item({sub:p.sub,kind:'peak',at:p.from,end:p.to,tentative:p.tentative}));
  for(const r of shaped.resets){
@@ -81,22 +87,25 @@ export function calendarModel(data:WireCockpitData,now:number,horizon=31):CalMod
  // event: one all-day item on the day it was issued (its stated day, else when it was confirmed or published).
  // One event, one place: an announcement that a confirmation names (`confirms`) is not drawn beside it (b8-owner-73).
  for(const e of withoutConfirmedAnnouncements(data.details?.resetEvents??[])){
-  const member=newsMember(e,members);
-  const published=ms(e.publishedAt),expires=ms(e.expiresAt);if(!member||published===null||expires===null||expires<=now||pendingRetired(e,now))continue;
-  const sub=members.indexOf(member),state=stateOf(data,member,e,now);if(state.stage==='expired')continue;
-  const news=newsLive(e,data,now,member);
+  const published=ms(e.publishedAt),expires=ms(e.expiresAt);if(published===null||expires===null||expires<=now)continue;
   const from=e.schedule?ms(e.schedule.from):null,through=e.schedule?ms(e.schedule.through):null;
   const dated=e.schedule?.precision==='date'&&from!==null?startOfDay(from):null;
-  if(e.kind==='reset_credit'){
-   const issued=dated??(from!==null?startOfDay(from):null)??(e.status==='confirmed'?ms(e.confirmedAt)??published:published);
-   if(issued>=end)continue;
-   items.push(item({sub,kind:'credit',at:issued,allDay:true,status:e.status,news,mark:newsMark(e),stage:state.stage,note:state.note,undated:undated(e)&&e.status==='announced'}));continue;
+  for(const [sub,member] of members.entries()){
+   if(!matchesReset(e,member))continue;
+   const state=stateOf(data,member,e,now);if(state.stage==='expired')continue;
+   const common={sub,status:e.status,news:newsLive(e,data,now,member),mark:newsMark(e),stage:state.stage,note:state.note};
+   if(e.kind==='reset_credit'){
+    const issued=dated??(from!==null?startOfDay(from):null)??(e.status==='confirmed'?ms(e.confirmedAt)??published:published);
+    if(issued>=end)continue;
+    items.push(item({...common,kind:'credit',at:issued,allDay:true,undated:undated(e)&&e.status==='announced'}));continue;
+   }
+   const arrivedAt=state.stage==='observed'?ms(e.arrivals?.find(a=>a.subscriptionRef===member.account.subscriptionRef)?.arrivedAt):null;
+   const timed=state.stage!=='observed'&&e.schedule&&e.schedule.precision!=='date'?from:null;
+   const day=dated??(e.status==='confirmed'?ms(e.confirmedAt)??published:from??published);
+   const at=arrivedAt??timed??day;if(at>=end)continue;
+   const last=state.stage!=='observed'&&through!==null&&through>at&&startOfDay(through)>startOfDay(at)?through:null;
+   items.push(item({...common,kind:'official',at,arrivedAt,allDay:timed===null,until:last,undated:state.stage!=='observed'&&undated(e)&&e.status==='announced'}));
   }
-  const timed=e.schedule&&e.schedule.precision!=='date'?from:null;
-  const day=dated??(e.status==='confirmed'?ms(e.confirmedAt)??published:from??published);
-  const at=timed??day;if(at>=end)continue;
-  const last=through!==null&&through>at&&startOfDay(through)>startOfDay(at)?through:null;
-  items.push(item({sub,kind:'official',at,allDay:timed===null,status:e.status,news,mark:newsMark(e),until:last,stage:state.stage,note:state.note,undated:undated(e)&&e.status==='announced'}));
  }
  // The reserve's expiry: one all-day item per known expiry day (never a bar from now to it). A partial inventory states
  // only its own earliest expiry, so no later date is invented.

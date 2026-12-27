@@ -19,11 +19,10 @@ const el=<K extends keyof HTMLElementTagNameMap>(tag:K,className?:string,text?:s
 const pct=(v:number)=>`${(Math.max(0,Math.min(1,v))*100).toFixed(3)}%`;
 const nameOf=(model:CalModel,sub:number,locale:Locale)=>{const s=model.subs[sub];return s?(locale==='en'?s.name.en:s.name.zh).split(' / ')[0]!:'';};
 /** D466/D519: an announcement chip says its state in one whole short word (never a cut "官方重"); the dot beside it is hollow (announced) or solid (confirmed). */
-const officialWord=(x:CalItem)=>t(x.stage==='awaiting'?'cal.offAwaitChip':x.status==='confirmed'?'cal.offConfChip':'cal.offAnnChip');
-/** The account sentence of a confirmed message (what changed for THIS account), or '' before a confirmation. */
-const NOTE:Record<string,string>={weeklyNotSeen:'cal.noteWeeklyNotSeen',weeklyObserved:'cal.noteWeeklyObserved',weeklyUnknown:'cal.noteWeeklyUnknown',creditNotSeen:'cal.noteCreditNotSeen',creditObserved:'cal.noteCreditObserved',readingStale:'cal.noteReadingStale',readingUnreadable:'cal.noteReadingUnreadable'};
-export const noteWords=(x:CalItem):string=>x.note?t(NOTE[x.note]!):'';
-const stateClass=(x:CalItem)=>x.kind==='official'||x.kind==='credit'?(x.status==='confirmed'?' conf':' ann'):'';
+const officialWord=(x:CalItem)=>t(x.stage==='observed'?'cal.offResetChip':x.stage==='awaiting'?'cal.offAwaitChip':x.status==='confirmed'?'cal.offConfChip':'cal.offAnnChip');
+const NOTE:Record<string,string>={weeklyNotSeen:'cal.noteWeeklyNotSeen',accountReset:'cal.noteAccountReset',weeklyUnknown:'cal.noteWeeklyUnknown',creditNotSeen:'cal.noteCreditNotSeen',creditObserved:'cal.noteCreditObserved',readingStale:'cal.noteReadingStale',readingUnreadable:'cal.noteReadingUnreadable'};
+export const noteWords=(x:CalItem):string=>x.note==='accountReset'&&x.arrivedAt!=null?t('cal.noteAccountResetAt',{t:hhmm(x.arrivedAt)}):x.note?t(NOTE[x.note]!):'';
+const stateClass=(x:CalItem)=>x.kind==='official'&&x.stage==='observed'?'':x.kind==='official'||x.kind==='credit'?(x.status==='confirmed'?' conf':' ann'):'';
 const weekday=(at:number)=>t('plugin.calWd'+new Date(at).getDay());
 
 /** What an item says, without its time and subscription. */
@@ -34,7 +33,7 @@ export function itemWords(x:CalItem,locale:Locale):string {
   case 'resetMonth':return t('cal.resetMonth',{w:x.label?(locale==='en'?x.label.en:x.label.zh):t('cal.monthly')});
   case 'peak':return t(x.tentative?'cal.peakTentative':'cal.peakSpan');
   case 'runout':return t('cal.runOut');
-  case 'official':return t(x.stage==='awaiting'?'cal.officialAwait':x.status==='confirmed'?'cal.officialConf':'cal.officialAnn')+(x.until!==null?` · ${t('cal.until',{d:monthDay(x.until)})}`:'')+(x.undated?` · ${t('cal.timeTbd')}`:'')+(x.note?` · ${noteWords(x)}`:'');
+  case 'official':return x.stage==='observed'?noteWords(x):t(x.stage==='awaiting'?'cal.officialAwait':x.status==='confirmed'?'cal.officialConf':'cal.officialAnn')+(x.until!==null?` · ${t('cal.until',{d:monthDay(x.until)})}`:'')+(x.undated?` · ${t('cal.timeTbd')}`:'')+(x.note?` · ${noteWords(x)}`:'');
   case 'credit':return t(x.stage==='awaiting'?'cal.creditAwait':x.stage==='observed'?'cal.creditObs':x.status==='confirmed'?'cal.creditConf':'cal.creditAnn')+(x.undated?` · ${t('cal.timeTbd')}`:'')+(x.note&&x.stage!=='observed'?` · ${noteWords(x)}`:'');
   case 'reserve':return t('cal.reserveLine');
  }
@@ -240,7 +239,10 @@ export function paintCalendarPage(page:HTMLElement,model:CalModel,o:CalendarPage
 }
 function newsLine(ctx:Ctx){
  const {model,o,box}=ctx,news=model.items.filter(x=>x.news);if(!news.length)return;
- const x=news[news.length-1]!,line=el('p','cal-news');marked(line,x);line.append(el('i','al-dot '+(x.status==='confirmed'?'solid':'hollow')),el('span','',nameOf(model,x.sub,o.locale)+' '+itemWords(x,o.locale)+' · '+(x.allDay?monthDay(x.at):hhmm(x.at))));
+ const x=news[news.length-1]!,line=el('p','cal-news'),name=nameOf(model,x.sub,o.locale);
+ const note=x.note==='weeklyNotSeen'?t('cal.newsNotSeen'):x.note==='weeklyUnknown'?t('cal.newsUnknown'):null;
+ const words=note?name+' · '+t('cal.newsConfirmed')+' · '+note:name+' '+itemWords(x,o.locale);
+ marked(line,x);line.append(el('i','al-dot '+(x.status==='confirmed'?'solid':'hollow')),el('span','',words+' · '+(x.allDay?monthDay(x.at):hhmm(x.at))));
  box.append(line);
 }
 /** Rows placed at their time never overlap: one that would sit on the one above moves down, and the last ones move up to stay inside. */
@@ -263,7 +265,8 @@ function agenda(ctx:Ctx){
  // The all-day lane.
  const ad=el('div','ag-ad');ad.append(el('span','ag-adl',t('cal.allDay')));
  for(const x of within(model.items,today,tomorrow).filter(x=>x.allDay)){
-  const chip=marked(el('span','ag-chip '+allDayClass(x),allDayText(x,L)),x);chip.style.setProperty('--c',model.subs[x.sub]!.colour);withPop(ctx,chip,itemPop(model,x,L));ad.append(chip);
+  const label=x.kind==='official'?nameOf(model,x.sub,L)+' · '+allDayText(x,L)+(x.arrivedAt!=null?' '+hhmm(x.arrivedAt):''):allDayText(x,L);
+  const chip=marked(el('span','ag-chip '+allDayClass(x),label),x);chip.style.setProperty('--c',model.subs[x.sub]!.colour);withPop(ctx,chip,itemPop(model,x,L));ad.append(chip);
  }
  const scroller=el('div','ag-body'),area=el('div','ag-in'),lane=el('div','ag-lane');scroller.append(area);
  hourLines(area,'ag-g','ag-h',0);

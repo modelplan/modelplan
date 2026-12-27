@@ -3,7 +3,7 @@
 // escaped once before the prototype's trusted HTML renderer; its fmt wrapper
 // does not escape again. All non-text substitutions use closed vocabularies.
 import {ht} from '../../host-text.js';
-import {accountLabel,updatedCopy,accountState} from '../../account-line.js';
+import {accountLabel,subscriptionName,updatedCopy,accountState} from '../../account-line.js';
 import {effectiveRedBelow,effectiveYellowBelow} from '../../threshold.js';
 import type {WireCockpitData,WireWindow,WireAccount} from '../../../generated/wire.js';
 import type {Appearance} from '../../bridge.js';
@@ -128,7 +128,10 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
  const shortOf=(row:typeof members[number]['row'])=>{const name=locale==='en'?row.name.en:row.name.zh;return name.split(' / ')[0]!.trim()||name;};
  const shortCount=new Map<string,number>();for(const m of members)shortCount.set(shortOf(m.row),(shortCount.get(shortOf(m.row))??0)+1);
  const keyNames=new Map<string,string>();
- for(const m of members){const s=shortOf(m.row);keyNames.set(m.key,(shortCount.get(s)??0)>1?accountLabel(s,m.account,locale):s);}
+ for(const m of members){
+  const s=shortOf(m.row),shared=m.row.accounts.length>1;
+  keyNames.set(m.key,shared?subscriptionName(members,m,locale,s):(shortCount.get(s)??0)>1?accountLabel(s,m.account,locale):s);
+ }
  const accounts=members.map(member=>{const {key,row,account}=member;
   const file=engineMarkFile(row.vendorKey||row.id),brand=file?{colour:colours.get(key)!,logo:file}:null;
   const name=locale==='en'?row.name.en:row.name.zh,label=accountLabel(name,account,locale);

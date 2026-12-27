@@ -162,12 +162,12 @@ export function pendingRetired(e:Pick<WireResetEvent,'status'|'publishedAt'|'sch
  return e.status==='announced'&&now>=pendingBound(e);
 }
 type Member=ReturnType<typeof cockpitMembers>[number];
-const matches=(e:WireResetEvent,m:Member)=>m.row.id===e.rowId&&(!e.planIds?.length||e.planIds.includes(m.account.plan.id));
-const arrived=(e:WireResetEvent,m:Member)=>e.status==='confirmed'&&resetArrival(e,m.account.subscriptionRef)==='arrived';
+export const matchesReset=(e:WireResetEvent,m:Member)=>m.row.id===e.rowId&&(!e.planIds?.length||e.planIds.includes(m.account.plan.id));
+const arrived=(e:WireResetEvent,m:Member)=>resetArrival(e,m.account.subscriptionRef)==='arrived';
 
-/** One list or calendar entry per event. Prefer a matching subscription that still has news. */
+/** The alert list shows one entry per event. Prefer a matching subscription that still has news. */
 export function newsMember(e:WireResetEvent,members:readonly Member[]):Member|undefined {
- const matching=members.filter(m=>matches(e,m));
+ const matching=members.filter(m=>matchesReset(e,m));
  return matching.find(m=>!arrived(e,m))??matching[0];
 }
 
@@ -179,7 +179,7 @@ export function newsRetired(e:WireResetEvent,data:WireCockpitData,now:number,mem
 /** Whether a reset event is news on the cockpit now: the shared clock, minus the retirements above. Every surface (key
  *  dot, reserve "+1", alert list, calendar news line) asks this. */
 export const newsLive=(e:WireResetEvent,data:WireCockpitData,now:number,member?:Member):boolean=>
- (!member||matches(e,member))&&!newsRetired(e,data,now,member)&&newsClock.isNews(e,now);
+ (!member||matchesReset(e,member))&&!newsRetired(e,data,now,member)&&newsClock.isNews(e,now);
 /** D466 (macrevb-1290-1): the announcements the cockpit can draw: those of a shown subscription (its row, and its plan
  *  when the announcement names plans). One hidden in Settings, or of a tool the user does not have, is drawn nowhere, so
  *  the clock never records a look at it; its clock starts when the subscription is shown. */

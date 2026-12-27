@@ -665,6 +665,9 @@ test("the reset arrival scenarios run the pull request's captures from a harness
         "card-confirmed-cannot-tell"]],
     ["3515-te-reset-arrival-deck", "testCaptureTheResetArrivalDeck", "TEARRIVAL_DECK_OUTPUT",
       ["alerts-arrived", "quota-arrived"]],
+    ["3956-rocket-reset-news", "testCaptureTheResetArrivalCalendar", "ROCKETARRIVAL_CALENDAR_OUTPUT",
+      ["band-not-arrived", "band-arrived", "calendar-today-not-arrived", "calendar-today-cannot-tell",
+        "calendar-today-arrived", "calendar-today-two-accounts"]],
   ]) {
     const p = plan("Design-captures: " + id, registry);
     assert.equal(p.error, undefined);

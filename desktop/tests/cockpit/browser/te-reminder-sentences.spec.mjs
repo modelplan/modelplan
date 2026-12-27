@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // #2068: the TE Alerts list reads as the signed design does, one line per sentence, in both languages.
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
+import { join } from 'node:path';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 
 test.use({ timezoneId: 'UTC' });
@@ -41,13 +42,13 @@ function listFixture() {
   return data;
 }
 
-async function openList(page, data, locale) {
+async function openList(page, data, locale, theme = appearance.theme) {
   await page.setViewportSize({ width: 580, height: 528 });
   await page.clock.setFixedTime(now);
   await page.goto('/?skin=te&pageId=' + pageId);
   const send = commands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
-  expect(await receive('load', { appearance: { ...appearance, locale }, shell, redBelow: 15 })).toBe(true);
+  expect(await receive('load', { appearance: { ...appearance, locale, theme }, shell, redBelow: 15 })).toBe(true);
   expect(await receive('display', { data })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations().map(a => a.finished)));
@@ -72,6 +73,38 @@ const wrapped = list => list.evaluate(root => {
 
 const sentences = list => list.locator('li > span').evaluateAll(spans =>
   spans.map(span => span.firstChild.textContent.trim()));
+
+// WebKit counterpart of D3515ResetArrivalCaptureTests.testCaptureTheResetArrivalDeck.
+for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
+  test(`#3956 the TE alert names only the waiting account (${theme}, ${locale})`, async ({ page }) => {
+    const data = listFixture();
+    const row = data.projection.rows[0], first = row.accounts[0], second = structuredClone(first);
+    second.subscriptionRef = 'fedcba9876543210';
+    second.accountLocator = second.subscriptionRef;
+    first.plan.name = second.plan.name = { en: 'Pro', zh: 'Pro' };
+    for (const account of [first, second]) for (const window of account.windows) window.remainingPercent = 80;
+    row.accounts = [first, second];
+    data.projection.rows = [row];
+    data.subscriptions = row.accounts.map(account => ({ subscriptionRef: account.subscriptionRef,
+      accounts: [{ tool: row.id, account: structuredClone(account) }] }));
+    data.details.subscriptions = [];
+    data.details.forecasts = [];
+    data.details.resetEvents = [{ version: 1, id: 'reset', rowId: row.id, provider: 'openai', kind: 'direct_reset',
+      status: 'announced', publishedAt: later(-1), expiresAt: later(24),
+      schedule: { from: later(-1), through: later(1), precision: 'window' },
+      arrivals: [{ subscriptionRef: first.subscriptionRef, state: 'arrived', arrivedAt: later(-1/6) },
+        { subscriptionRef: second.subscriptionRef, state: 'not_arrived' }],
+      source: { kind: 'publication', publicationId: '0123456789abcdef01234567' } }];
+    const { list } = await openList(page, data, locale, theme);
+    const alert = list.locator('[data-news]');
+    await expect(alert).toHaveCount(1);
+    await expect(alert).toContainText('Pro 2');
+    expect(await wrapped(list)).toEqual([]);
+    const directory = process.env.MODELPLAN_ROCKET_RESET_CAPTURE_OUT;
+    const suffix = (theme === 'day' ? 'silver' : 'black') + '-' + (locale === 'en' ? 'en-US' : locale);
+    if (directory) await page.screenshot({ path: join(directory, '3515-te-reset-arrival-deck', 'alerts-arrived-' + suffix + '.png') });
+  });
+}
 
 const expected = {
   en: {

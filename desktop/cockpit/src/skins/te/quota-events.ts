@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { effectiveAt } from '../../calendar-data.js';
 import { withoutConfirmedAnnouncements } from '../../reset-events.js';
+import { resetArrival } from '../../reset-lifecycle.js';
 import type { WireResetEvent } from '../../../generated/wire.js';
 import { teGlanceConclusion, teGlanceWords } from '../../strings/te/quota.js';
 import { readAt } from './page.js';
@@ -32,7 +33,8 @@ export const isTapeEstimate = (event: QuotaEvent) => eventPriority(event) !== 0;
 
 function appliesReset(event: WireResetEvent, row: QuotaRow, now: number) {
   return event.kind !== 'reset_credit' && event.rowId === row.row.id && Date.parse(event.expiresAt) > now &&
-    !!row.account && (!event.planIds?.length || event.planIds.includes(row.account.plan.id));
+    !!row.account && resetArrival(event, row.account.subscriptionRef) !== 'arrived' &&
+    (!event.planIds?.length || event.planIds.includes(row.account.plan.id));
 }
 
 export function quotaEvents(c: TE, scope: readonly QuotaRow[], now: number) {

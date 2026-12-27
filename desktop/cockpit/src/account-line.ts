@@ -11,6 +11,15 @@ export function accountLabel(name:string,account:Pick<WireAccount,'plan'>,locale
  const plan=(account.plan.name?(locale==='en'?account.plan.name.en:account.plan.name.zh):'')?.trim()??'';
  return plan&&!saysWord(name,plan)?`${name} ${plan}`:name;
 }
+
+/** A shared tool name needs the key's plan label. Identical plans use the visible subscription order. */
+export function subscriptionName<T extends {row:WireRow;account:WireAccount}>(members:readonly T[],member:T,locale:'en'|'zh-CN',name=locale==='en'?member.row.name.en:member.row.name.zh):string {
+ const peers=members.filter(m=>m.row.id===member.row.id);
+ if(peers.length===1)return name;
+ const label=accountLabel(name,member.account,locale);
+ const duplicates=peers.filter(m=>accountLabel(name,m.account,locale)===label);
+ return duplicates.length>1?label+' '+(duplicates.indexOf(member)+1):label;
+}
 // The name already says the plan only when the plan stands in it as whole words ("Claude Max", not "MaxCompute").
 // A letter or digit on either side means another word; CJK has no spaces, so there plain containment stands.
 function saysWord(name:string,plan:string):boolean {
