@@ -51,6 +51,7 @@
         "2487-te-usage",
         "2487-te-where",
         "2525-te-models",
+        "3987-te-models-off-dock",
         "2487-te-alerts",
         "3593-te-kiro-format",
         "3028-te-mcp-allowance",
@@ -503,6 +504,35 @@
         "deck-models-below-low-tier-preview-silver-zh-CN.png",
         "deck-models-below-low-tier-preview-black-en-US.png",
         "deck-models-below-low-tier-preview-black-zh-CN.png"
+      ],
+      "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+    },
+    "3987-te-models-off-dock": {
+      "filter": "G1SettingsJourneys/testHostedDesignCaptureModels3987",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_TEST_ONLY_SPI"
+      ],
+      "npmBuild": true,
+      "outputs": [
+        "manifest.json",
+        "contact-sheet.html",
+        "deck-models-off-dock-order-silver-en-US.png",
+        "deck-models-off-dock-order-silver-zh-CN.png",
+        "deck-models-off-dock-order-black-en-US.png",
+        "deck-models-off-dock-order-black-zh-CN.png",
+        "deck-models-off-dock-history-level-silver-en-US.png",
+        "deck-models-off-dock-history-level-silver-zh-CN.png",
+        "deck-models-off-dock-history-level-black-en-US.png",
+        "deck-models-off-dock-history-level-black-zh-CN.png",
+        "deck-models-off-dock-session-level-silver-en-US.png",
+        "deck-models-off-dock-session-level-silver-zh-CN.png",
+        "deck-models-off-dock-session-level-black-en-US.png",
+        "deck-models-off-dock-session-level-black-zh-CN.png"
       ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
     },
