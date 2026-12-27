@@ -3,6 +3,7 @@
 # Writes the upgrade fixture: runs a RELEASED modelplan binary against a synthetic home, offline, and keeps
 # the config and cache it wrote. Every input below is made up; nothing on this machine is read.
 #   sh generate.sh <path to the released modelplan binary> <empty output directory>
+# Verify the Linux archive against claude-code/cli-pin.json before extracting the binary.
 # The output directory gets config/ (~/.config/modelplan) and cache/ (the store folder).
 set -eu
 bin=$1 out=$2

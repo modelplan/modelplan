@@ -58,19 +58,18 @@ extension CockpitWindowController {
     guard let key = windowLayout.recordKey(placed: frame) else { return }
     shellSession.forget(key)
   }
+  /// Read the same placement as an open, without consuming the entry or changing the session's records.
+  public func deckPlace(fromGlance frame: CGRect) -> CGPoint? {
+    windowLayout.deckPlace(fromGlance: frame)
+  }
+
   /// P2-50: decides where a closed panel opens, or an open one goes on another display (CockpitDeckPlacement), and sets the
   /// session to match: a record on the display of the press puts it there detached, a pulled Glance where it was let go,
   /// no record attached under the mark or grown from Glance. Runs once, before the layout.
   func prepareOpenPlacement() {
     let glance = shellSession.nextGlance
     shellSession.nextGlance = nil; shellSession.glanceGrown = nil; shellSession.openingDisplay = nil; shellSession.placed = nil
-    let displays = screens(), entry = glance ?? .open
-    guard windowLayout.placementOverride() == nil, let home = attachedFit(),
-          let click = CockpitDeckPlacement.display(of: entry, displays: displays, clickDisplay: windowLayout.clickDisplay()?.frame) else { return }
-    let records = shellSession.records(on: displays)
-    guard let decided = CockpitDeckPlacement.resolve(
-      entry: entry, displays: displays, clickDisplay: click.frame, mark: anchor(), records: records,
-      size: home.fit.frame.size, handle: home.fit.scaledTitleDragFrame, underMark: { _, _ in home.fit.frame }) else { return }
+    guard let (click, decided) = windowLayout.openPlacement(glance ?? .open) else { return }
     switch decided.source {
     case .record, .pulledBack:
       shellSession.detached = true; shellSession.openingDisplay = click.frame

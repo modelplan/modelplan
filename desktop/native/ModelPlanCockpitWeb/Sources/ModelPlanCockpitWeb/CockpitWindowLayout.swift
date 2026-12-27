@@ -27,6 +27,27 @@ import ModelPlanShellInterface
   let windowFrame: () -> CGRect?
   let placementOverride: () -> (usable: CGRect, anchor: CGRect)?
 
+  /// One decision for the Glance key and the open. Only the open applies it to the session.
+  func openPlacement(_ entry: CockpitDeckPlacement.Entry) -> (CockpitScreen, CockpitDeckPlacement.Result)? {
+    let displays = screens()
+    guard placementOverride() == nil, let home = attachedFit(),
+          let click = CockpitDeckPlacement.display(of: entry, displays: displays, clickDisplay: clickDisplay()?.frame),
+          let decided = CockpitDeckPlacement.resolve(
+            entry: entry, displays: displays, clickDisplay: click.frame, mark: anchor(), records: shellSession.records(on: displays),
+            size: home.fit.frame.size, handle: home.fit.scaledTitleDragFrame, underMark: { _, _ in home.fit.frame }) else { return nil }
+    return (click, decided)
+  }
+
+  /// Where the Deck will stand in the room it can move in on its display, for the small screen on the key: 0 to 1 from
+  /// the left and from the top, so a Deck at a corner is at that corner; the middle where there is no room.
+  func deckPlace(fromGlance frame: CGRect) -> CGPoint? {
+    guard let (click, result) = openPlacement(.glanceExpand(frame)) else { return nil }
+    let visible = (screens().first { $0.frame == result.display } ?? click).visibleFrame
+    func share(_ from: CGFloat, of room: CGFloat) -> CGFloat { room > 0 ? min(1, max(0, from / room)) : 0.5 }
+    return CGPoint(x: share(result.frame.minX - visible.minX, of: visible.width - result.frame.width),
+                   y: share(visible.maxY - result.frame.maxY, of: visible.height - result.frame.height))
+  }
+
   /// P2-50: the display an entry was made on (D627): the app's target, else the display of the click point, else the
   /// menu bar icon's. Rules 1 and 2 are decided on it.
   func clickDisplay() -> CockpitScreen? {
