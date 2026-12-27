@@ -1131,12 +1131,14 @@ extension G1SettingsJourneys {
             images.append(try await image("deck-unsubscribed-counts-only-where"))
 
             fixture = try edgeData("unsubscribed-unassigned", clock: clock)
+            let tool = try XCTUnwrap(fixture.projection.rows.first?.name)
+            let toolName = locale == "en-US" ? tool.en : tool.zh
             coordinator.refresh()
             try await press("key-page-usage")
-            try await waitDOM("\(count)?.textContent === '12K' && document.querySelector('.te-usage-name')?.textContent === 'Qwen' && document.querySelector('.te-usage-chart h2')?.textContent.includes('12K')")
+            try await waitDOM("\(count)?.textContent === '12K' && document.querySelector('.te-usage-name')?.textContent === '\(toolName)' && document.querySelector('.te-usage-chart h2')?.textContent.includes('12K')")
             images.append(try await image("deck-unsubscribed-unassigned-usage-7d"))
             try await press("key-page-where")
-            try await waitDOM("document.querySelectorAll('.te-where-session [data-reading-owner=unbound]').length === 2 && document.querySelector('.te-where-tool')?.textContent === 'Qwen'")
+            try await waitDOM("document.querySelectorAll('.te-where-session [data-reading-owner=unbound]').length === 2 && document.querySelector('.te-where-tool')?.textContent === '\(toolName)'")
             images.append(try await image("deck-unsubscribed-unassigned-where-7d"))
         default:
             app.usesPackagedTEDeck = true
