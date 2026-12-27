@@ -127,10 +127,10 @@ test('macrevb-1290-6 a privacy clear drops the seen set before the next display'
  await expect(page.locator('[data-role=subscription-column][data-col]')).toHaveCount(3);
 });
 
-// macrevb-1290-7, through the page: a confirmed direct reset stays news while the weekly cycle began before the
-// confirmation (four minutes earlier); once the reading shows a cycle that began after it, the key dot and the list row
-// retire together.
-test('macrevb-1290-7 a direct reset retires only when the window restarted after the confirmation',async({page})=>{
+// macrevb-1290-7 and #3493, through the page: a confirmed direct reset stays news until the engine answers that it reached
+// this subscription (resetArrivalsV1). A weekly window that restarted after the confirmation, no answer, not_arrived,
+// cannot_tell and another subscription's arrival all keep the key dot and the list row; arrived retires them together.
+test('macrevb-1290-7 a direct reset retires only when the engine says it reached this subscription',async({page})=>{
  const {data,account,sync}=fixture(2);
  const row=data.projection.rows[0],week=account(0).windows[1];
  const confirmedAt=NOW-10*60000,cycle=start=>{Object.assign(week,{durationSeconds:604800,resetsAt:new Date(start+7*864e5).toISOString()});sync();};
@@ -138,12 +138,26 @@ test('macrevb-1290-7 a direct reset retires only when the window restarted after
  cycle(confirmedAt-4*60000);
  const {send,receive}=await open(page,data,'en');
  const dot=page.locator('.eng-keys [data-role=scope-key][data-sub]').first().locator('.ek-news');
+ const line=page.locator('.pg-overview .mfd-alerts li.al-blue');
  await expect(dot).toHaveCount(1);
- await expect(page.locator('.pg-overview .mfd-alerts li.al-blue')).toHaveCount(1);
+ await expect(line).toHaveCount(1);
+ // Each display also changes the weekly number, so the counts below are read from the page painted with that answer.
+ const display=async(remaining,arrivals)=>{
+  if(arrivals)data.details.resetEvents[0].arrivals=arrivals;
+  week.remainingPercent=remaining;sync();
+  expect(await receive(send('display',{data}))).toBe(true);
+  await expect(cell(page,0,'second').locator('.qvalue')).toHaveText(String(remaining));
+ };
+ const answer=(subscription,state)=>({subscriptionRef:account(subscription).subscriptionRef,state,...(state==='arrived'?{arrivedAt:iso(-1)}:{})});
  cycle(confirmedAt+60000);
- expect(await receive(send('display',{data}))).toBe(true);
+ for(const [remaining,arrivals] of [[52,null],[51,[answer(0,'not_arrived')]],[50,[answer(0,'cannot_tell')]],[49,[answer(1,'arrived')]]]){
+  await display(remaining,arrivals);
+  await expect(dot).toHaveCount(1);
+  await expect(line).toHaveCount(1);
+ }
+ await display(48,[answer(0,'arrived')]);
  await expect(dot).toHaveCount(0);
- await expect(page.locator('.pg-overview .mfd-alerts li.al-blue')).toHaveCount(0);
+ await expect(line).toHaveCount(0);
 });
 
 // D504: weekly window resetting within 12 h with 25 % or more left and no run-out forecast: line 2 is the teal hint, on that
