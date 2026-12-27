@@ -1,10 +1,6 @@
 {
  "desktop/cockpit/src/plan-models.ts": 1,
- "desktop/cockpit/src/skins/rocket/porthole-plates.ts": 2,
- "desktop/cockpit/src/skins/rocket/prototype-deck.ts": 2,
- "desktop/cockpit/src/skins/rocket/prototype-engine.ts": 2,
  "desktop/cockpit/src/skins/te/input.ts": 2,
- "desktop/cockpit/src/speed-tiers.ts": 3,
  "desktop/native/ContractChecks/AdditionalChecks.swift": 9,
  "desktop/native/ContractChecks/Checks.swift": 2,
  "desktop/native/ContractV1Checks/main.swift": 1,

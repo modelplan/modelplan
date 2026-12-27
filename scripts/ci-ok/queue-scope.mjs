@@ -79,9 +79,7 @@ function main(env) {
   if (![GROUP_SHA, BASE].every((sha) => SHA.test(sha ?? ""))) throw new Error("the event names no exact group commit and base");
   if (GROUP_SHA !== GITHUB_SHA || git("rev-parse", "HEAD").trim() !== GROUP_SHA) throw new Error("the checkout is not the event's group commit");
   const out = queueScope({ base: BASE, mode: env.QUEUE_MAC_MODE });
-  // All cockpit shards use the same trusted main commit even if main advances while jobs are starting.
-  const frozen = git("rev-parse", "--verify", "refs/remotes/origin/main^{commit}").trim();
-  const lines = [...Object.entries(out).map(([key, value]) => `${key}=${value}`), `u11-cockpit-rocket_frozen_base=${frozen}`];
+  const lines = Object.entries(out).map(([key, value]) => `${key}=${value}`);
   console.log(lines.join("\n"));
   appendFileSync(env.GITHUB_OUTPUT, lines.join("\n") + "\n");
 }

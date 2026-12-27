@@ -13,7 +13,7 @@ const forbidden = [
 
 const roots = [
   'desktop/cockpit/src', 'desktop/cockpit/web', 'desktop/cockpit/shared/runtime/strings',
-  'desktop/cockpit/study/rocket-r1/strings', 'desktop/native',
+  'desktop/native',
   'cli/internal/surfaces', 'cli/internal/rows', 'desktop/tests/shared/states',
 ];
 
@@ -60,7 +60,7 @@ function checkCopy(file, source) {
 test('#3497 the same rule rejects retired wording on every surface and accepts the correction', () => {
   const cases = [
     ['desktop/cockpit/shared/runtime/strings/host.js', 'const label = "今日"; // 今日'],
-    ['desktop/cockpit/study/rocket-r1/strings/engine.js', 'const label = "今日";'],
+    ['desktop/cockpit/shared/runtime/strings/mfd.js', 'const label = "今日";'],
     ['desktop/cockpit/src/strings/te/usage.ts', 'const label = "今日";'],
     ['desktop/cockpit/web/index.html', '<span>今日</span><!-- 今日 -->'],
     ['desktop/native/Labels.swift', 'let label = "今日" // 今日'],

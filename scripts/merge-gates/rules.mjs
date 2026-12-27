@@ -209,7 +209,6 @@ export const MAC_UNAFFECTED = Object.freeze([
 // scripts/tests/mac-compile-pr.test.mjs finds the reads and fails when this list differs from them.
 export const MAC_READS = Object.freeze([
   "desktop/cockpit/build.mjs",
-  "desktop/cockpit/prototype/prototype-theme.css",
   "desktop/cockpit/tools/te-proto-diff-scenes.mjs",
   "desktop/tests/cockpit/acceptance-fixture.mjs",
   "desktop/tests/cockpit/deck-click-fixture.mjs",
