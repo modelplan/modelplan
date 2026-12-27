@@ -832,6 +832,14 @@ test("#3052: an error on an issue that is only mentioned costs no other issue it
   g.green("the event's old issue", world({ issues: [issue(5), issue(9)], errors: [refused(9)] }), "Closes #9");
 });
 
+test("#3613: an incomplete issue does not hide a closed issue in the same merge group read", (t) => {
+  const f = queued(t);
+  const result = f.run(pair({ issues: [{ ...issue(5), blockedBy: null }, issue(6, { state: "CLOSED" })] }));
+  assert.match(result.log, /::warning [^\n]*an incomplete answer for #5/);
+  assert.match(result.log, /::error [^\n]*Pull request #8: Issue #6 is closed/);
+  assert.equal(result.status, 1, result.log);
+});
+
 test("#3052: an error on the issue a body names is a failed read of that issue", (t) => {
   const f = queued(t);
   const passed = f.run(pair({ errors: [refused(5)] }));
