@@ -71,7 +71,11 @@ export const isHostedFallback = (leg, job) => !!leg?.hostedFallback && job?.name
 export function ownerRecord(leg, { jobs, sha, runAttempt, refused = () => false }) {
   const at = (x) => x.run_attempt ?? runAttempt;
   const results = (jobs ?? []).filter((x) => x.name === leg.job && x.head_sha === sha && x.runner_name).sort((a, b) => at(b) - at(a));
-  const newest = results.find((x) => x.conclusion === "failure" && !refused(x) && (!Array.isArray(x.steps) || x.steps.some((s) => s.conclusion === "failure")));
+  const newest = results.find((x) => {
+    if (!["failure", "timed_out", "cancelled"].includes(x.conclusion) || refused(x)) return false;
+    if (!Array.isArray(x.steps)) return x.conclusion === "failure";
+    return x.steps.some((s) => s.conclusion === "failure");
+  });
   const passes = results.filter((x) => x.conclusion === "success" && runnerOk(x, leg.runner));
   const cleared = !!newest && passes.some((x) => at(x) > at(newest));
   return { passed: passes.length > 0, failure: cleared ? null : newest ?? null };

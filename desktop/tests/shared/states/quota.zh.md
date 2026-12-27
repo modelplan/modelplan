@@ -5,13 +5,13 @@
 
 ## 1. current-all
 
-- 中文字样：额度 · 全部；5时 / 周 / 用量 · 7天；2 小时后
-- 英文字样：Quota · All; 5h / Week / Usage · 7 days; in 2h
+- 中文字样：额度 · 全部；5时 / 周 / 用量 · 7天；2 小时后；不提供用量
+- 英文字样：Quota · All; 5h / Week / Usage · 7 days; in 2h; Not reported
 - 情形：All view; fresh readings
-- 要看到：Name, plan; 5h and long-window remaining % with bar and time to reset; usage column; there is no dash under the provider mark at rest. When the pointer is over the row or its key, or when either has focus, a short dash lights up under the mark to identify the numbered key for that row.
+- 要看到：Name, plan; 5h and long-window remaining % with bar and time to reset; usage column with a caption for a tool that does not report usage; there is no dash under the provider mark at rest. When the pointer is over the row or its key, or when either has focus, a short dash lights up under the mark to identify the numbered key for that row.
 - 操作：Row opens that subscription
 - 不能出现：none
-- 出处：design v5
+- 出处：design v5; usage caption #3688
 
 ## 2. current-one
 

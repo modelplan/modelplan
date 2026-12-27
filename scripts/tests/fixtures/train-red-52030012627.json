@@ -1,0 +1,21 @@
+{
+  "run": 52030012627,
+  "sha": "c64cedbde14ea212e17e1e7a41e4cb008a0ae6e8",
+  "name": "hosted-u11-native / native / u11-native (macos-15)",
+  "step": "Compile actual product and guard its Dock/menu cockpit action (no windows)",
+  "source": "Jobs API for both attempts. XCTest lines reconstructed from #3764.",
+  "attempts": [
+    {
+      "id": 160874425856,
+      "started_at": "2026-12-27T01:02:18Z",
+      "completed_at": "2026-12-27T01:12:11Z",
+      "log": "Test Case '-[ModelPlanAppIntegrationTests.CommunityCockpitEntryTests testD709OwnerPackageOpensTEWithoutASkinPreference]' failed"
+    },
+    {
+      "id": 160896584060,
+      "started_at": "2026-12-27T01:30:03Z",
+      "completed_at": "2026-12-27T01:39:25Z",
+      "log": "Test Case '-[ModelPlanAppIntegrationTests.CommunityCockpitEntryTests testD709OwnerPackageOpensTEWithoutASkinPreference]' failed"
+    }
+  ]
+}
