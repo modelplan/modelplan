@@ -594,6 +594,15 @@ test("the review fixtures carry the engine readings that the Deck needs (#3660)"
   const noon = "2026-12-24T12:00:00Z";
   const scene = (name) => reviewScene(teEdgeFixture, name, noon, "zai", { en: "ZCode", zh: "ZCode" });
   const accounts = (name) => scene(name).projection.rows.map((row) => row.accounts[0]);
+  // The page refuses a display that breaks its schema, and the capture then waits for a picture until it times out.
+  const { conforms } = await import("../../desktop/cockpit/src/schema.ts");
+  const { definitions } = await import("../../desktop/cockpit/generated/wire.ts");
+  const names = [...new Set(harness.match(/"(quota-all|rows)-[a-z-]+"/g).map((name) => name.slice(1, -1))), "held-preview", "extreme", "none"];
+  assert.ok(names.length >= 11, names.join());
+  for (const name of names) {
+    const page = JSON.parse(JSON.stringify(scene(name)));
+    assert.ok(conforms(page, { $ref: "#/$defs/CockpitData" }, definitions), `${name}: the page refuses this data`);
+  }
   const countdowns = accounts("quota-all-named-countdown").map((account) => account.windows[2]);
   assert.deepEqual(countdowns.map((window) => [window.remainingPercent, (Date.parse(window.resetsAt) - Date.parse(noon)) / 3600000]), [[0, 2], [0, 92]]);
   assert.equal(countdowns[1].limitKey, "mcp");
