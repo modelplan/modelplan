@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { assertChartOrder } from '../chart-order.mjs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
+import { edgeClock, teEdgeFixture } from '../te-edge-fixture.mjs';
 
 const now = new Date('2026-11-04T12:30:00Z');
 const start = '2026-11-04T10:01:00Z', last = '2026-11-04T12:25:00Z';
@@ -923,6 +924,41 @@ test('Where names unassigned tools in both languages', async ({ page }) => {
   for (const locale of ['en', 'zh-CN']) {
     expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
     await expect(sessions.locator('.te-where-tool')).toHaveText(['Codex', 'Claude Code', 'Claude Code', 'Unknown CLI']);
+  }
+});
+
+test('Where capture keeps all four tool names whole and clear of the status column', async ({ page }) => {
+  const { receive, sessions } = await openWhere(page, teEdgeFixture('where-unassigned'), new Date(edgeClock));
+  const rows = sessions.getByRole('row');
+  for (const theme of ['day', 'night']) {
+    for (const locale of ['en', 'zh-CN']) {
+      expect(await receive('appearance', { ...appearance, theme, locale, reduceMotion: true })).toBe(true);
+      await expect(rows.locator('.te-where-tool')).toHaveText(['Codex', 'Claude Code', 'GitHub Copilot', 'local-cli']);
+      await page.evaluate(() => document.fonts.ready.then(() => true));
+      const measurements = await rows.evaluateAll(nodes => nodes.map(row => {
+        const title = row.querySelector('b');
+        const tool = row.querySelector('.te-where-tool');
+        const text = document.createRange();
+        text.selectNodeContents(tool.querySelector('.te-name'));
+        const bounds = text.getBoundingClientRect();
+        return {
+          mark: !!row.querySelector('.te-vendor'),
+          titleLeft: title.getBoundingClientRect().left,
+          toolLeft: bounds.left,
+          lines: text.getClientRects().length,
+          fits: bounds.right <= tool.getBoundingClientRect().right && tool.scrollWidth <= tool.clientWidth,
+          clear: bounds.right < row.querySelector('.te-where-status').getBoundingClientRect().left,
+        };
+      }));
+      expect(measurements.map(row => row.mark)).toEqual([true, false, false, false]);
+      for (const row of measurements) {
+        expect(row.titleLeft).toBe(measurements[0].titleLeft);
+        expect(row.toolLeft).toBe(row.titleLeft);
+        expect(row.lines).toBe(1);
+        expect(row.fits).toBe(true);
+        expect(row.clear).toBe(true);
+      }
+    }
   }
 });
 
