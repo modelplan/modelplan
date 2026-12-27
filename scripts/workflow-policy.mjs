@@ -1197,7 +1197,7 @@ export function macosReleaseProblems(text, path = "") {
 // accepted and the train run and attempt that proved it. Every other job checks out exactly that commit, once, and names no
 // other. An absent ref would check out the head. A job with an environment may have waited for its approval, so the step
 // right before its first secret compares the accepted train with the newest one, and no secret step runs after a failure.
-// That step's script is RELEASE_RECHECK_RUN to the letter in every such job: a changed one might succeed whatever it reads.
+// Signing also checks the accepted walkthrough attempt for owner tests. Pin both scripts to the letter.
 export const RELEASE_COMMIT = "${{ needs.candidate.outputs.sha }}";
 export const RELEASE_TRAIN = "${{ needs.candidate.outputs.train }}";
 export const RELEASE_RECHECK_RUN = String.raw`set -euo pipefail
@@ -1208,6 +1208,12 @@ newest=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/train.yml/runs?branc
   | max_by(.id) // empty | "\(.id)/\(.run_attempt) \(.status)"')
 [ "$newest" = "$ACCEPTED_TRAIN completed" ] || { echo "::error::the train proof of $SOURCE_COMMIT changed after it was accepted: run/attempt $ACCEPTED_TRAIN was accepted, the newest is now ${"${newest:-none}"}; nothing was signed; dispatch the release again with the newest proven commit"; exit 1; }
 `;
+const SIGN_RECHECK_RUN = RELEASE_RECHECK_RUN + String.raw`if [ "$OWNER_TEST" = true ]; then
+  [[ "$ACCEPTED_WALKTHROUGH" =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]] || { echo "::error::missing or invalid accepted walkthrough proof"; exit 1; }
+  current=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${"${ACCEPTED_WALKTHROUGH%/*}"}" --jq '"\(.id)/\(.run_attempt) \(.status) \(.conclusion)"')
+  [ "$current" = "$ACCEPTED_WALKTHROUGH completed success" ] || { echo "::error::walkthrough proof changed after approval was requested; nothing was signed"; exit 1; }
+fi
+`;
 const checkoutSteps = (job) => stepList(job).filter((s) => typeof s.uses === "string" && /^actions\/checkout@/i.test(s.uses));
 function releaseCommitProblems(jobs) {
   const problems = [];
@@ -1215,7 +1221,8 @@ function releaseCommitProblems(jobs) {
   const say = (id, why) => problems.push(`macos-release.yml: job ${id} ${why} (#3059)`);
   if (!candidate || candidate.environment != null || secretUses(candidate).length) say("candidate", "must exist without an environment or a secret");
   const accept = stepList(candidate).at(-1);
-  if (JSON.stringify(candidate?.outputs) !== JSON.stringify({ sha: "${{ steps.accept.outputs.sha }}", train: "${{ steps.proof.outputs.train }}" }) || accept?.id !== "accept") say("candidate", "must output only the commit its last step accepted and the train that proved it");
+  const outputs = { sha: "${{ steps.accept.outputs.sha }}", train: "${{ steps.proof.outputs.train }}", walkthrough: "${{ steps.proof.outputs.walkthrough }}" };
+  if (JSON.stringify(candidate?.outputs) !== JSON.stringify(outputs) || accept?.id !== "accept") say("candidate", "must output only the commit its last step accepted and the train that proved it, plus the accepted owner-test walkthrough");
   if (!stepList(candidate).some((s) => s.id === "proof" && /scripts\/train\/train\.mjs verify --sha "\$EXPECTED_SHA"/.test(s.run ?? ""))) say("candidate", "must take the accepted train from the step that verifies it");
   const own = checkoutSteps(candidate);
   if (own.length !== 1 || own[0].with?.ref !== "${{ github.sha }}" || own[0].with?.repository != null) say("candidate", "must check out github.sha, once");
@@ -1229,8 +1236,11 @@ function releaseCommitProblems(jobs) {
     if (job?.environment != null) {
       const steps = stepList(job), secret = (s) => secretUses(s).length > 0;
       const again = steps[steps.findIndex(secret) - 1];
-      if (again?.env?.ACCEPTED_TRAIN !== RELEASE_TRAIN || again.env.SOURCE_COMMIT !== RELEASE_COMMIT || again.if != null || again["continue-on-error"] != null || again.run !== RELEASE_RECHECK_RUN)
+      const recheck = id === "sign" ? SIGN_RECHECK_RUN : RELEASE_RECHECK_RUN;
+      if (again?.env?.ACCEPTED_TRAIN !== RELEASE_TRAIN || again.env.SOURCE_COMMIT !== RELEASE_COMMIT || again.if != null || again["continue-on-error"] != null || again.run !== recheck)
         say(id, "must check the train proof again right before its first secret");
+      if (id === "sign" && (again?.env?.OWNER_TEST !== "${{ inputs.owner_test }}" || again?.env?.ACCEPTED_WALKTHROUGH !== "${{ needs.candidate.outputs.walkthrough }}"))
+        say(id, "must recheck the accepted walkthrough for owner tests before its first secret");
       if (steps.some((s) => secret(s) && /\b(?:always|failure|cancelled)\s*\(/i.test(String(s.if ?? "")))) say(id, "may read no secret after a failed step");
     }
     if (/\bgithub\s*(?:\.\s*(?:workflow_)?sha\b|\[)|\bGITHUB_(?:WORKFLOW_)?SHA\b|\bexpected_sha\b/i.test(JSON.stringify(job))) say(id, "may name no commit but the accepted one");
