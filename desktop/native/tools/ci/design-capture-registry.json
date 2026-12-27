@@ -2074,7 +2074,6 @@
       "npmBuild": true,
       "outputs": [
         "manifest.json",
-        "contact-sheet.html",
         "deck-30d-overage-paid-silver-en-US.png",
         "deck-30d-overage-paid-silver-zh-CN.png",
         "deck-30d-overage-paid-black-en-US.png",
