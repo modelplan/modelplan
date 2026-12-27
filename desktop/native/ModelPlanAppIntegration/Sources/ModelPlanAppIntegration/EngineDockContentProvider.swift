@@ -234,18 +234,26 @@ public enum EngineDeadlineFacts {
         }
     }
 
-    static func resetReading(account: RowsAccount, rowFresh: Bool, rose: Bool, now: Date) -> EngineResetEventWording.Reading {
+    /// How this Mac's reading stands, and what it shows: the engine's arrival for a direct reset, the reserve count
+    /// (`rose`) for a banked one.
+    static func resetReading(account: RowsAccount, rowFresh: Bool, arrival: EngineResetArrival, rose: Bool, credit: Bool, now: Date) -> EngineResetEventWording.Reading {
         guard account.valueState == .current || account.valueState == .retained else { return .unreadable }
         let expired = EngineResetTimestampContract.date(account.freshUntil).map { now >= $0 } ?? false
         if account.valueState == .retained || !rowFresh || expired { return .stale }
-        return rose ? .observed : .notSeen
+        if credit { return rose ? .observed : .notSeen }
+        switch arrival {
+        case .arrived: return .observed
+        case .notArrived: return .notSeen
+        case .cannotTell: return .cannotTell
+        }
     }
 
     static func newsEvent(_ events: [EngineResetEvent], account: RowsAccount, clock: DockNewsClockStore, at now: Date) -> EngineResetEvent? {
         let confirmedIDs = Set(events.filter { $0.status == "confirmed" }.compactMap(\.confirms))
         return events.filter { event in
             guard event.status != "announced" || !confirmedIDs.contains(event.id) else { return false }
-            if event.status == "confirmed", !event.isResetCredit, event.restartedReading(in: account, at: now) { return false }
+            // #3494: the reset has reached this account, so there is no dot left to show; the card keeps saying it.
+            if event.arrivedAt(for: account) != nil { return false }
             // D537: an announcement's dot ends at its scheduled time, whatever its publication lead; the card then says it awaits confirmation.
             if event.status == "announced", let through = event.scheduledThrough, now >= through { return false }
             // b8-owner-65: an announcement in its due phase (its scheduled time within 24 h) has a fresh clock entry.
@@ -256,20 +264,26 @@ public enum EngineDeadlineFacts {
     /// Reset lifecycle (design-audit-1202): the event the card keeps saying after its dot has gone out. The dot and the
     /// news clock only say "there is something new"; the card also answers "what became of this announcement" until the
     /// record is settled: an announcement stays (awaiting confirmation once its window has passed) until the pending cap,
-    /// a confirmed banked reset until it expires, a confirmed direct reset until this Mac's own reading shows the new
-    /// period (that is the "caught up" end). A second Mac that never saw the dot (or whose clock ran out) still shows it.
-    static func cardEvent(_ events: [EngineResetEvent], account: RowsAccount, at now: Date) -> EngineResetEvent? {
+    /// a confirmation until it expires. An event that has arrived on this account (#3494) gives way to an announcement
+    /// that is still ahead, not to one whose window has ended. A second Mac that never saw the dot (or whose clock ran out) still shows it.
+    static func cardEvent(_ events: [EngineResetEvent], account: RowsAccount, news: EngineResetEvent? = nil, at now: Date) -> EngineResetEvent? {
         let confirmedIDs = Set(events.filter { $0.status == "confirmed" }.compactMap(\.confirms))
-        return events.filter { event in
+        let shown = events.filter { event in
             guard event.status != "announced" || !confirmedIDs.contains(event.id) else { return false }
-            if event.status == "confirmed", !event.isResetCredit, event.restartedReading(in: account, at: now) { return false }
             return !event.pendingRetired(at: now)
-        }.max { $0.publishedAt < $1.publishedAt }
+        }
+        // The event with the dot also takes the card, unless a reset published after it has arrived here (#3494).
+        if let news, !shown.contains(where: { $0.publishedAt > news.publishedAt && $0.arrivedAt(for: account) != nil }) { return news }
+        let newest = shown.max { $0.publishedAt < $1.publishedAt }
+        guard newest?.arrivedAt(for: account) != nil else { return newest }
+        return shown.filter { event in
+            event.status == "announced" && event.arrivedAt(for: account) == nil && (event.scheduledThrough.map { now < $0 } ?? true)
+        }.max { $0.publishedAt < $1.publishedAt } ?? newest
     }
     /// The announced official resets the card's Next block lists: those with a scheduled time, minus announcements a confirmation
-    /// took over and the one the card already says in its own notice (after its dot).
-    static func nextOfficialResets(_ events: [EngineResetEvent], excluding confirmedIDs: Set<String>, cardOnly: String?) -> [DockNextFact] {
-        events.filter { !confirmedIDs.contains($0.id) && $0.id != cardOnly }.compactMap(\.scheduledResetFact)
+    /// took over or that have arrived on this account, and the one the card already says in its own notice (after its dot).
+    static func nextOfficialResets(_ events: [EngineResetEvent], excluding settledIDs: Set<String>, cardOnly: String?) -> [DockNextFact] {
+        events.filter { !settledIDs.contains($0.id) && $0.id != cardOnly }.compactMap(\.scheduledResetFact)
     }
     /// The one question every surface asks (the cockpit's alert list and key dot ask it too): is this event still news?
     public func isNews(eventID: String, status: String, anchor: Date, at now: Date) -> Bool {
@@ -393,8 +407,7 @@ public enum EngineDeadlineFacts {
             // was confirmed (published, for an announcement). A retired event is not news on any surface.
             // macrev2-1289-2: retired items are filtered out before the newest is chosen, so a still-live older event
             // takes the slot once its newer neighbour retires.
-            // macrev2-1289-4 (DOCK-3.7-03, C19): a confirmed direct reset whose window reading has restarted is no longer
-            // news, on the dot and the card alike (the cockpit's news-clock.ts does the same); a banked reset never is.
+            // #3494: a reset that has arrived on this account, as the engine says, shows no dot; the card says since when.
             var cardOnlyEventID: String?
             var cardShownEvent: EngineResetEvent?
             let preferred=Self.newsEvent(memberEvents, account: member.account, clock: newsClock, at: context.now)
@@ -404,9 +417,6 @@ public enum EngineDeadlineFacts {
                     let confirmedAt=event.confirmedAt ?? event.publishedAt
                     var reset=DockResetSignal(id:event.id,status:.confirmed,confirmedAt:confirmedAt,expiresAt:event.expiresAt)
                     reset.kind=event.isResetCredit ? .resetCredit : .directReset
-                    // A local reading that restarted after the confirmation is an observation, not proof of the
-                    // public event (same predicate as the notification).
-                    reset.restartedReading = event.restartedReading(in: member.account, at: context.now)
                     // The clock, not the 3 h default, bounds the dot (D466); 24 h stays the hard cap.
                     reset.confirmedDotUntil = confirmedAt.addingTimeInterval(DockResetSignal.confirmedDotHardCap)
                     signal.reset=reset
@@ -419,20 +429,25 @@ public enum EngineDeadlineFacts {
             }
             passSignals.append(signal)
             // The card keeps the message after the dot is out (neutral state word, no dot glyph).
-            if let event = preferred ?? Self.cardEvent(memberEvents, account: member.account, at: context.now) {
-                let isNews = preferred != nil
+            if let event = Self.cardEvent(memberEvents, account: member.account, news: preferred, at: context.now) {
+                let isNews = event.id == preferred?.id && event.status == preferred?.status
                 cardShownEvent = event
                 let wording = EngineResetEventWording(english: english)
-                let pending = event.status == "announced" && (event.scheduledThrough.map { context.now >= $0 } ?? false)
+                let arrivedAt = event.arrivedAt(for: member.account)
+                let pending = event.status == "announced" && arrivedAt == nil && (event.scheduledThrough.map { context.now >= $0 } ?? false)
                 // One place per event: after its dot is out, an announcement still ahead lives in the Next block only.
                 // macrev2-1586-3: after its dot, an announcement is ONE card item (this notice, with deadline, countdown and sources);
                 // Next does not list it again, so a 24 h Next horizon can never make it vanish.
                 if !isNews && event.status == "announced" { cardOnlyEventID = event.id }
                 // A confirmed banked reset says only what the public message says until this Mac's inventory shows it.
                 // macrev2-1586-4: the same wording during and after the dot; the count is unverified until local evidence.
-                        reserve.append(.init(id: "reset-event:" + event.id + ":" + event.status, kind: .notice,
-                    label: wording.label(event), value: wording.title(event, now: context.now),
-                    detail: wording.detail(event, reading: Self.resetReading(account: account, rowFresh: row.state == .fresh, rose: signal.reset?.readingRetiresDot == true || (event.isResetCredit && event.status == "confirmed" && Self.reserveRose(reserveReadings[member.id] ?? [], confirmedAt: event.confirmedAt ?? event.publishedAt)), now: context.now), now: context.now),
+                let reading = Self.resetReading(account: account, rowFresh: row.state == .fresh,
+                    arrival: event.arrival(for: member.account),
+                    rose: event.isResetCredit && event.status == "confirmed" && Self.reserveRose(reserveReadings[member.id] ?? [], confirmedAt: event.confirmedAt ?? event.publishedAt),
+                    credit: event.isResetCredit, now: context.now)
+                reserve.append(.init(id: "reset-event:" + event.id + ":" + event.status, kind: .notice,
+                    label: wording.label(event), value: wording.title(event, arrivedAt: arrivedAt, now: context.now),
+                    detail: arrivedAt != nil && reading != .observed ? "" : wording.detail(event, reading: reading, now: context.now),
                     // D466: the state is a dot and a word: hollow = announced, solid = confirmed (one rule on every surface).
                     pill: event.status == "confirmed" ? (english ? (isNews ? "● Confirmed" : "Confirmed") : (isNews ? "● 已确认" : "已确认"))
                         : pending ? (english ? "Pending" : "待确认")
@@ -559,7 +574,7 @@ public enum EngineDeadlineFacts {
             // D544: an API account's plan line says how it is paid ("API · 按量付费"), never a subscription plan.
             let planName: String = account.kind == .api ? APIBalanceRing.planLine(english: english) : account.plan.name.map { text($0) } ?? ""
             // The kept card item carries the same sources as the news item did (original, official, AIHot).
-            let linkList = (preferred ?? cardShownEvent).map(resetEventLinks) ?? []
+            let linkList = cardShownEvent.map(resetEventLinks) ?? []
             var presentation = DockContentRow(input: input, reason: reasonText, nextStep: nextStepText,
                 originalObservedAt: date(account.observedAt), plan: planName,
                 sourceName: Self.sourceName(account, tool: row.id, english: english), resetTimes: resets, windowDescriptions: descriptions,
@@ -583,7 +598,8 @@ public enum EngineDeadlineFacts {
             // b8-owner-65: every announced official reset of this member with a scheduled time, news or not (one post can
             // carry a done reset and the next one; the done one never hides the next).
             let confirmedIDs = Set(memberEvents.filter { $0.status == "confirmed" }.compactMap(\.confirms))
-            presentation.officialResets = Self.nextOfficialResets(memberEvents, excluding: confirmedIDs, cardOnly: cardOnlyEventID)
+            let arrivedIDs = Set(memberEvents.filter { $0.arrivedAt(for: member.account) != nil }.map(\.id))
+            presentation.officialResets = Self.nextOfficialResets(memberEvents, excluding: confirmedIDs.union(arrivedIDs), cardOnly: cardOnlyEventID)
             presentation.hasPeakRules = memberPeaks.hasRules
             reasons[member.id] = presentation
             if needsKeychain { reasons[member.id]?.actionLabel = english ? "Allow reading" : "允许读取" }

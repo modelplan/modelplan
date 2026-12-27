@@ -62,6 +62,54 @@ func TestAgentQuotaPreservesEngineFacts(t *testing.T) {
 	}
 }
 
+func TestAgentQuotaZCodeAccountSwitchLeavesStateUnchanged(t *testing.T) {
+	home, cache, put := b11RouteHome(t, "zcode.signin", "global", time.Now().UTC())
+	if _, err := os.Stat(consent.Path() + ".lock"); err != nil {
+		t.Fatal(err)
+	}
+	stamp := filepath.Join(cache, "observed", "zcode-login.json")
+	if _, err := os.Stat(stamp); err != nil {
+		t.Fatal(err)
+	}
+	// Switch accounts after the writable projection saved the first stamp.
+	secret := os.Getenv("ZCODE_CREDENTIAL_SECRET")
+	store, err := json.Marshal(map[string]string{
+		"oauth:zai:user_info": b11Seal(t, `{"user_id":"second-user"}`, secret),
+		"account-provider:coding-plan:account:zai-individual-coding-plan:account:second-user:api-key": b11Seal(t, "synthetic-canary", secret),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(filepath.Join(quota.ZCodeLoginDir(home), "credentials.json"), string(store))
+	before := tree(t, home)
+	code, out, _ := consentRun([]string{"agent-quota", "--json"}, "")
+	var summary agentQuotaSummary
+	if code != 0 || json.Unmarshal([]byte(out), &summary) != nil || summary.Status != "ok" {
+		t.Fatalf("summary unavailable: %s", out)
+	}
+	after := tree(t, home)
+	if before[stamp] != after[stamp] {
+		t.Error("agent-quota changed observed/zcode-login.json")
+	}
+	if !reflect.DeepEqual(before, after) {
+		t.Error("agent-quota changed the state tree")
+	}
+	for _, row := range summary.Rows {
+		if row.ID == "zai" {
+			for _, account := range row.Accounts {
+				if len(account.Windows) != 0 {
+					t.Error("agent-quota returned the previous account's quota")
+				}
+			}
+		}
+	}
+	// The next writable projection must still notice and persist the account change.
+	quota.ProductionPathsWithAdmission(cache, version, consent.Capture())
+	if tree(t, home)[stamp] == before[stamp] {
+		t.Error("writable projection did not save the new stamp")
+	}
+}
+
 func TestAgentQuotaCommandUsesAdmittedEngine(t *testing.T) {
 	isolateHome(t)
 	t.Setenv("MODELPLAN_CODEX_ACCOUNT", "off")

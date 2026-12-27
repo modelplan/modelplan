@@ -17,6 +17,16 @@ final class DeclaredCapabilityTests: XCTestCase {
         XCTAssertTrue(ProcessEngineClient.declaredCapabilities(withCredentials: true).contains("unreadRecordsV1"))
     }
 
+    /// Issue #3494: `projection.resetEvents[].arrivals` reaches only a client that declares it beside `resetEvents`; the
+    /// app's reset card and notification, and the cockpit page the app hosts, read the answer.
+    func testHandshakeDeclaresResetArrivalsV1() {
+        for withCredentials in [false, true] {
+            let declared = ProcessEngineClient.declaredCapabilities(withCredentials: withCredentials)
+            XCTAssertTrue(declared.contains("resetEvents"))
+            XCTAssertTrue(declared.contains("resetArrivalsV1"))
+        }
+    }
+
     func testCredentialsAreDeclaredOnlyWithACredentialAgent() {
         XCTAssertFalse(ProcessEngineClient.declaredCapabilities(withCredentials: false).contains("credentials"))
         XCTAssertTrue(ProcessEngineClient.declaredCapabilities(withCredentials: true).contains("credentials"))

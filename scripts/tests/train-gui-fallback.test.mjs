@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import { waitForIdle, WAIT_MS } from "../ci-pool/inventory.mjs";
 import { decide, main as selectPool } from "../ci-pool/select.mjs";
-import { candidateShas, covers, HOLD_MS, LABEL, MAX_JUDGED, runOwnerEvidence, tellReports } from "../train/owner-evidence.mjs";
+import { candidateShas, covers, HOLD_MS, LABEL, MAX_JUDGED, REPORT_LABEL, runOwnerEvidence, tellReports } from "../train/owner-evidence.mjs";
 import { admissionRefused, retryTrainAcquisition } from "../merge-gates/hosted-retry.mjs";
 import { classifyOutcome, dailyRates } from "../train/outcomes.mjs";
 import { runRed } from "../train/red.mjs";
@@ -214,7 +214,10 @@ function github({ trains, jobs, green = G, issues = [], candidates = [], head = 
     all: async (path) => {
       if (path.startsWith("/actions/workflows/train.yml/runs")) { if (!at(path)) { lists++; return onList(lists) ?? trains; } return trains.filter((r) => r.head_sha === at(path)); }
       if (path.startsWith("/actions/workflows/train-ok.yml/runs")) return candidates;
-      if (path.startsWith("/issues?")) { assert.ok(path.includes("labels=" + LABEL)); return issues; }
+      if (path.startsWith("/issues?")) {
+        if (path.includes("labels=" + REPORT_LABEL)) return [];
+        assert.ok(path.includes("labels=" + LABEL)); return issues;
+      }
       const m = /^\/actions\/runs\/(\d+)\//.exec(path);
       if (m) return jobs[m[1]];
       throw new Error("unexpected " + path);
@@ -886,6 +889,20 @@ test("#2751: a refused headless leg is retried as well", async () => {
   assert.equal(judge({ ...t.run, run_attempt: 2 }, [hosted], t.jobs[0]).state, "pass", "this leg accepts a hosted Mac as full proof, as without a refusal");
 });
 
+test("#3646: a failed owner step survives interruption and a proven hosted retry until an owner pass", () => {
+  for (const conclusion of ["timed_out", "cancelled"]) {
+    const t = firstAttempt({ native: { ...TESTED, conclusion } });
+    const second = { ...t.run, run_attempt: 2 };
+    const hosted = [hostedRun(t, NATIVE, { steps: [PROOF] }), hostedRun(t, PERF)];
+    const verdict = judge(second, hosted, t.jobs[0]);
+    assert.deepEqual(verdict.failed.map((f) => [f.key, f.cls]), [["native", "product"]], conclusion);
+    const interrupted = jobsOf(t.run, "owner", { native: { conclusion, steps: [] } });
+    assert.deepEqual(judge(second, hosted, interrupted).failed, [], "no failed step");
+    const third = { ...t.run, run_attempt: 3 };
+    assert.equal(judge(third, jobsOf(third, "owner"), [...t.jobs[0], ...hosted]).state, "pass");
+  }
+});
+
 test("#2751: a test that failed on the owner Mac is never moved, alone or beside a refusal", async () => {
   assert.deepEqual(await retryAfter(firstAttempt({ native: TESTED })), []);
   const t = firstAttempt({ native: TESTED, perf: REFUSED });
@@ -984,11 +1001,19 @@ test("#3250: the refusal of a public release names owner_gui; a passing owner tr
   assert.equal((await check("owner")).ok, true);
 });
 
+test("#3646: a newer passing train at the same commit leaves the earlier failed measurement reportable", async () => {
+  const failed = trainRun(A, { conclusion: "failure" });
+  const passed = trainRun(A);
+  const out = await sweep([[passed, "owner"], [failed, "owner", { perf: FAILED_TEST }]]);
+  assert.deepEqual(out.writes, ["/labels", "/issues"]);
+  assert.match(out.bodies[1].body, new RegExp("train-report-failed run=" + failed.id + " attempt=1"));
+});
+
 test("#3250: a failed measurement opens one issue, updates it for a newer failure and leaves a closed one closed", async () => {
   const tell = async (issues, { run = trainRun(A), perf = FAILED_TEST } = {}) => {
     const writes = [];
     const gh = { all: async () => issues, post: async (path, body) => { writes.push(["post", path, body]); }, patch: async (path, body) => { writes.push(["patch", path, body]); } };
-    await tellReports({ gh, order: [A], runs: new Map([[A, run]]), judge: async () => ({ train: judge(run, jobsOf(run, "owner", { perf })) }), repo: "o/r" });
+    await tellReports({ gh, order: [A], trains: [run], judge: async () => ({ train: judge(run, jobsOf(run, "owner", { perf })) }), repo: "o/r" });
     return writes;
   };
   const run = trainRun(A), created = await tell([], { run });

@@ -30,6 +30,7 @@ export type HostMessage = Header & (
   {readonly type:'ignition'; readonly on:boolean} |
   {readonly type:'select'; readonly model:string|null} |
   {readonly type:'fieldClosed'} |
+  {readonly type:'endFailedPreview'; readonly atUnixMs:string} |
   /** #1756 (TE Deck): open the consent disclosure of this detected tool (a surface outside the Deck handed it over). No receipt. */
   {readonly type:'consentReview'; readonly tool:string} |
   {readonly type:'display'; readonly data:WireCockpitData} |
@@ -71,6 +72,7 @@ export interface CockpitView {
   selectModel?(id:string|null):void;
   /** Owner 11-19 (#1062): the enlarged field just closed (any close path); the porthole ignores its bounce. */
   fieldClosed?():void;
+  endFailedPreview?(at:number):void;
   /** P2-22: present only while the native shell draws the machine (te-hardware v1, skins/te/hardware.ts). */
   readonly hardware?:{view(context:string,viewRevision:number):void;receive(input:HardwareInput):boolean}|undefined;
   /** #1756 (TE Deck): show the consent disclosure of this tool, replacing the current page or subscription. */
@@ -167,6 +169,7 @@ function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:
     case 'appearance': if(!validSkin(m.skin)||!keys(['theme','locale','reduceMotion','reduceTransparency','showProjectNames'],['skin','redBelow','yellowBelow','showUsedPercent','showAllModels','memberOrder','hiddenMembers',...tePresentationKeys])||!validTEAppearance(m)||(m.hiddenMembers!==undefined&&!validHidden(m.hiddenMembers))||(m.memberOrder!==undefined&&!validOrder(m.memberOrder))||(m.showUsedPercent!==undefined&&typeof m.showUsedPercent!=='boolean')||(m.showAllModels!==undefined&&typeof m.showAllModels!=='boolean')||typeof m.showProjectNames!=='boolean'||!['day','night'].includes(m.theme as string)||!['en','zh-CN'].includes(m.locale as string)||typeof m.reduceMotion!=='boolean'||typeof m.reduceTransparency!=='boolean') return no('appearance.fields'); break;
     case 'shell': if(!keys(shellFields,optionalShellFields)||!validShell(Object.fromEntries([...shellFields,...optionalShellFields].filter(key=>Object.hasOwn(m,key)).map(key=>[key,m[key]])))) return no('shell.fields'); break;
     case 'ignition': if(!keys(['on'])||typeof m.on!=='boolean') return no('ignition.fields'); break;
+    case 'endFailedPreview': if(!keys(['atUnixMs'])||!timestamp(m.atUnixMs)) return no('endFailedPreview.fields'); break;
     case 'fieldClosed': if(!keys()) return no('fieldClosed.keys'); break;
     case 'consentReview': if(!keys(['tool'])||!identity(m.tool)) return no('consentReview.fields'); break;
     case 'select': if(!keys(['model'])||(m.model!==null&&!identity(m.model))) return no('select.fields'); break;
@@ -319,6 +322,9 @@ export class CockpitBridge {
       }
       case 'ignition':
         try {this.view.ignite?.(m.on);} catch {this.unload();return this.no('ignition.view');}
+        this.sequence=BigInt(m.sequence);return true;
+      case 'endFailedPreview':
+        try {this.view.endFailedPreview?.(Number(m.atUnixMs));} catch {return this.no('endFailedPreview.view');}
         this.sequence=BigInt(m.sequence);return true;
       case 'fieldClosed':
         try {this.view.fieldClosed?.();} catch {return this.no('fieldClosed.view');}
