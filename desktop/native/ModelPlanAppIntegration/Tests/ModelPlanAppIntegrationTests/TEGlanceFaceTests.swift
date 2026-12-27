@@ -998,7 +998,7 @@ import XCTest
         }
         let normal = try Self.glance("normal").0
         XCTAssertEqual(try actions("normal"), normal.rows.map { .route(.glanceOpenMember($0.memberId)) })
-        XCTAssertEqual(try actions("nine").last, .route(.glanceToDeck), "the others are on the Deck")
+        XCTAssertEqual(try actions("nine").last, .route(.glanceMore(7)), "the others are on the Deck")
         XCTAssertEqual(try actions("empty"), [.addSubscription])
         XCTAssertEqual(try actions("waiting"), try Self.glance("waiting").0.rows.map { .reviewConsent(tool: $0.rowId) })
         XCTAssertEqual(try actions("loading"), [])

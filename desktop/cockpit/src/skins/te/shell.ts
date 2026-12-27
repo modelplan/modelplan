@@ -143,6 +143,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
     shell(value: ShellState) {
       const nextRange = value.range ?? INITIAL_RANGE;
       const revision = value.scopeRevision ?? 0;
+      if (revision !== c.hostScopeRevision) c.glanceOffset = value.glanceOffset;
       const reviewsConsent = c.scope.startsWith('consent:');
       const nextScope = (!reviewsConsent || value.scope !== c.hostScope || revision !== c.hostScopeRevision) ? value.scope : c.scope;
       if (c.root.dataset.tourStep === undefined) {
@@ -239,6 +240,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
       resetHeldInput();
       c.numbers.clear(); c.noteTimer?.cancel(); c.screenMotion?.cancel(); c.note = null;
       c.openedAlertIDs = null;
+      c.glanceOffset = undefined;
       c.model = null; c.detected = []; c.detectedIdle = false; c.detectedReading = false; c.page = 0; c.screenPage = 0; c.pages.models.clear(); c.scope = 'all'; c.gap = null; c.preview = null; c.alerts = false; c.more = false; c.modelID = ''; c.clearModelComparison?.();
       c.refresh();
     },
