@@ -65,7 +65,12 @@ var ampBin = func() string {
 		return p
 	}
 	home, _ := os.UserHomeDir()
-	return toolcli.Find(home, "amp")
+	const name = "amp"
+	var extra []string
+	if filepath.IsAbs(home) {
+		extra = append(extra, filepath.Join(home, ".amp", "bin", name))
+	}
+	return toolcli.Find(home, name, extra...)
 }
 var ampCommand = runAmpUsage
 var ampArtifact = ampVerifiedArtifact
