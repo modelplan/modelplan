@@ -288,10 +288,10 @@ private actor SettingsSceneEngine: EngineClient {
         }
     }
 
-    /// #3293: invented 30-day counts of sessions without an account, every reason for two tools, one of them zero.
+    /// #3293: invented 30-day counts of sessions without an account for two tools.
     private static let unconfirmedSessions: [String: [String: Int]] = [
-        "Claude Code": ["signed_out_at_read": 12, "before_cutoff": 4, "two_accounts": 1, "imported_without_session": 0, "other": 2],
-        "Codex": ["signed_out_at_read": 128, "before_cutoff": 36, "two_accounts": 7, "imported_without_session": 0, "other": 3],
+        "Claude Code": ["signed_out_at_read": 12, "before_cutoff": 4, "two_accounts": 1, "other": 2],
+        "Codex": ["signed_out_at_read": 128, "before_cutoff": 36, "two_accounts": 7, "other": 3],
     ]
 
     /// Diagnostics with those counts, and a check that the page lists every one of them.
@@ -312,6 +312,7 @@ private actor SettingsSceneEngine: EngineClient {
             }
             // A row of the table reads "tool, reason, count"; the counts of one tool differ from one another.
             for (tool, counts) in invented {
+                XCTAssertFalse(labels.contains { $0.hasPrefix(tool + ", ") && $0.hasSuffix(", 0") }, file)
                 for number in counts.values {
                     XCTAssertTrue(labels.contains { $0.hasPrefix(tool + ", ") && $0.hasSuffix(", \(number)") },
                                   "\(file): \(tool) \(number)")

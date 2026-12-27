@@ -230,11 +230,11 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     <b>${html(unboundLabel(unconfirmedCount))}</b><br>
     ${html(unconfirmedReason(appearance.locale, unbound))}</div>${unconfirmed.map(renderSession).join('')}` : '';
   if (group && unconfirmedCount > unconfirmed.length) sessionNotice = words.moreSessions;
-  if (!group && unbound.length) {
+  if (unbound.length) {
     const line = unboundLabel(unconfirmedCount);
     const notice = [line, unconfirmedReason(appearance.locale, unbound)].join(' · ');
     accountNotice = { line, full: notice };
-    sessionNotice = [sessionNotice, notice].filter(Boolean).join(' · ');
+    if (!group) sessionNotice = [sessionNotice, notice].filter(Boolean).join(' · ');
   } else if (!usage?.bindings && dated && !legacyCapped && !sessions && sessionCount === 0) {
     const bindings = usageSourceBindings(data, rows);
     const zcodeOwner = zcodeHistorySource ? bindings.owner(zcodeHistorySource) : null;

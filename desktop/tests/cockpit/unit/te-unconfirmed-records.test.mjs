@@ -54,6 +54,24 @@ for (const [locale, words] of languages) {
     assert.ok(page.lower.includes(`${words.records} · ${words.notInTotal}`), 'the chart names its only series');
   });
 
+  for (const sessions of [0, 2]) {
+    test(`#3293 a full Where list names unconfirmed ${sessions ? 'sessions' : 'records'} below the projects (${locale})`, () => {
+      const own = Array.from({ length: 4 }, (_, index) => session('own' + index, account));
+      const other = Array.from({ length: sessions }, (_, index) => session('other' + index, null));
+      const data = fixture({ sessions: [...own, ...other], bindings: [
+        binding({ subscriptionRef: account, state: 'bound', reason: undefined, sessions: own.length }),
+        binding({ sessions, reason: sessions ? 'before_cutoff' : 'imported_without_session' }),
+      ] });
+      data.history.usage.recent30d.subscriptionProjects = [{ subscriptionRef: account, sessionCount: 4, projects: [], otherProjects: 0 }];
+      const page = where(data, codex, locale);
+      assert.ok(page.top.includes('te-where-unconfirmed'));
+      const line = /data-role="te-where-account"[^>]*>([^<]+)/.exec(page.lower)?.[1];
+      const expected = sessions ? (locale === 'en' ? '2 sessions without an account' : '没对上账号 · 2 个会话') : words.records;
+      assert.equal(line, expected);
+      assert.ok(page.lower.includes(locale === 'en' ? '4 sessions' : '4 个会话'));
+    });
+  }
+
   test(`#3293 unconfirmed sessions only: Where does not say that no project was recorded (${locale})`, () => {
     const data = fixture({ bindings: [binding()], sessions: [session('u1', null, { projectKind: 'named', projectRef: 'p', projectLabel: 'demo' })] });
     const page = where(data, codex, locale);

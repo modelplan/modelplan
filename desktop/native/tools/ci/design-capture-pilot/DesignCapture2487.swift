@@ -150,7 +150,8 @@ extension G1SettingsJourneys {
                 }
                 // #3293: each state of records that match no account has its own app, so that the Deck's keys match its rows.
                 let unconfirmed = ["usage": ["usage-unconfirmed-mixed", "usage-unconfirmed-only", "usage-unconfirmed-all"],
-                                   "where": ["where-unconfirmed-only", "where-unconfirmed-mixed"]]
+                                   "where": ["where-unconfirmed-only", "where-unconfirmed-mixed",
+                                             "where-unconfirmed-full-sessions", "where-unconfirmed-full-records"]]
                 for variant in unconfirmed[area] ?? [] {
                     images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                 }

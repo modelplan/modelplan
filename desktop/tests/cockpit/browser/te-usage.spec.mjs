@@ -1243,7 +1243,7 @@ for (const [lever, range] of [[2, '30d'], [1, '7d']]) {
       if (!await amount.count() || !await grey.count()) continue;
       const [text, own, other] = await Promise.all([amount.boundingBox(), slot.locator('[data-role=te-usage-bar]').boundingBox(),
         grey.boundingBox()]);
-      expect(text.x + text.width, 'the number ends short of the unconfirmed bar').toBeLessThanOrEqual(other.x);
+      expect(other.x - (text.x + text.width), 'the number clears the unconfirmed bar by at least 6 pt').toBeGreaterThanOrEqual(6);
       expect(text.x + text.width).toBeGreaterThan(own.x + own.width / 2);
       expect(Math.abs(own.y - (text.y + text.height))).toBeLessThanOrEqual(2);
       expect(text.x, 'and is not cut at the glass').toBeGreaterThanOrEqual(left);
@@ -1312,15 +1312,46 @@ for (const locale of ['en', 'zh-CN']) for (const mixed of [false, true]) {
 
 // #3293: the states the native capture pictures. On a Mac its harness presses these keys and waits for these words.
 for (const [scene, { keys, shown }] of Object.entries(unconfirmedScenes)) for (const locale of ['en', 'zh-CN']) {
-  test(`#3293: the capture state ${scene} shows what its harness waits for, ${locale}`, async ({ page }, info) => {
+  const themes = scene === 'usage-unconfirmed-mixed' || scene.startsWith('where-unconfirmed-full-') ? ['day', 'night'] : ['night'];
+  for (const theme of themes) test(`#3293: the capture state ${scene} shows what its harness waits for, ${locale}, ${theme}`, async ({ page }, info) => {
     const receive = await openUsage(page, teEdgeFixture(scene, now.toISOString()));
-    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+    expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
     await page.locator('[data-role=te-range-key]').nth(1).click();
     const key = { 'key-sub-1': page.locator('[data-role=te-subscription]').first(),
       'key-page-usage': page.locator('[data-role=te-page-key]').nth(1), 'key-page-where': page.locator('[data-role=te-page-key]').nth(2) };
     for (const id of keys) await key[id].click();
     await expect.poll(() => page.evaluate(shown)).toBe(true);
     await expect(page.locator('.te-ghost')).toHaveCount(0);
+    await page.evaluate(() => document.fonts.ready.then(() => 0));
+    if (scene === 'usage-unconfirmed-mixed') {
+      const amounts = page.locator('.te-usage-amount');
+      await expect(amounts).toHaveCount(6);
+      const outlines = await page.locator('[data-role=te-usage-unconfirmed]').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()));
+      for (const amount of await amounts.all()) {
+        const text = await amount.boundingBox();
+        const own = await amount.locator('..').locator('[data-role=te-usage-bar]').boundingBox();
+        expect(text.x).toBeLessThanOrEqual(own.x + own.width / 2);
+        expect(text.x + text.width).toBeGreaterThan(own.x + own.width / 2);
+        expect(own.y - (text.y + text.height)).toBeGreaterThanOrEqual(0);
+        expect(own.y - (text.y + text.height)).toBeLessThanOrEqual(2);
+        for (const other of outlines) {
+          const gap = Math.max(other.x - text.x - text.width, text.x - other.x - other.width);
+          expect(gap, `${locale} ${theme} ${await amount.textContent()} clearance`).toBeGreaterThanOrEqual(6);
+        }
+      }
+    }
+    if (scene.startsWith('where-unconfirmed-full-')) {
+      const line = page.locator('[data-role=te-where-account]');
+      const list = page.locator('[data-role=te-where-sessions]');
+      await expect(line).toContainText(locale === 'en' ? 'without an account' : '没对上账号');
+      expect(await list.evaluate(node => node.scrollTop)).toBe(0);
+      const [notice, glass, sessions, projects] = await Promise.all([line.boundingBox(), page.locator('.te-screen').boundingBox(),
+        list.boundingBox(), page.locator('.te-where-projects li').last().boundingBox()]);
+      expect(notice.y).toBeGreaterThanOrEqual(sessions.y + sessions.height);
+      expect(notice.y).toBeGreaterThanOrEqual(projects.y + projects.height);
+      expect(notice.y + notice.height).toBeLessThanOrEqual(glass.y + glass.height);
+      expect(await line.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+    }
     await page.screenshot({ path: info.outputPath(scene + '.png'), animations: 'disabled' });
   });
 }

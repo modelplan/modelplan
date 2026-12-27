@@ -4,6 +4,20 @@ import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
 final class ProviderDiagnosticSummaryTests: XCTestCase {
+    @MainActor func testUnconfirmedCountsExcludeRecordsWithoutSessions() throws {
+        let imported = try JSONDecoder().decode(WireCockpitUsageBinding.self, from: Data("""
+        {"source":"codex","state":"unbound","sessions":0,"reason":"imported_without_session",
+         "tokens":{"input":0,"output":1,"total":1,"cacheRead":0,"cacheWrite":0,"complete":true},"pricedTokens":0}
+        """.utf8))
+        let review = try WireCockpitUsageBinding(source: imported.source, state: .unbound, sessions: 0,
+                                                  tokens: imported.tokens, pricedTokens: 0)
+        XCTAssertTrue(TEDiagnosticsSection.sessionCounts([imported]).isEmpty)
+        XCTAssertTrue(TEDiagnosticsSection.sessionCounts([review]).isEmpty)
+        let session = try WireCockpitUsageBinding(source: imported.source, state: .unbound, reason: .beforeCutoff,
+                                                   sessions: 1, tokens: imported.tokens, pricedTokens: 0)
+        XCTAssertEqual(TEDiagnosticsSection.sessionCounts([imported, session, review]), ["Codex": ["before_cutoff": 1]])
+    }
+
     @MainActor func testUnconfirmedSessionCountsUseOnlyRegisteredToolsAndKnownReasons() throws {
         let decoder = JSONDecoder()
         let binding = try decoder.decode(WireCockpitUsageBinding.self, from: Data("""

@@ -36,6 +36,10 @@ export const unconfirmedScenes = {
   'where-unconfirmed-only': { keys: ['key-sub-1', 'key-page-where'], shown: shownRows(3, 0) },
   'where-unconfirmed-mixed': { keys: ['key-sub-1', 'key-page-where'],
     shown: `${shownRows(2, 2)} && document.querySelector('[data-role=te-where-position]')?.textContent === '1–3 / 4'` },
+  'where-unconfirmed-full-sessions': { keys: ['key-sub-1', 'key-page-where'],
+    shown: `${shownRows(2, 4)} && ${all('[data-role=te-where-account]')} === 1` },
+  'where-unconfirmed-full-records': { keys: ['key-sub-1', 'key-page-where'],
+    shown: `${shownRows(0, 4)} && ${all('[data-role=te-where-account]')} === 1` },
 };
 
 /** Codex and Claude Code over the seven days the Deck opens on. A record's `days` are thousands of tokens, today last. */
@@ -56,6 +60,8 @@ function unconfirmedRecords(data, scenario, at, seed) {
       unbound(codex, 0, [400, 0, 300, 0, 500, 0, 200]), unbound(claude, 0, [2000, 1500, 0, 0, 1000, 0, 0], 'imported_without_session')],
     'where-unconfirmed-only': [unbound(codex, 3, onToday(900), 'signed_out_at_read')],
     'where-unconfirmed-mixed': [bound(codex, 2, onToday(700)), unbound(codex, 2, onToday(500), 'signed_out_at_read')],
+    'where-unconfirmed-full-sessions': [bound(codex, 4, onToday(1000)), unbound(codex, 2, onToday(500), 'signed_out_at_read')],
+    'where-unconfirmed-full-records': [bound(codex, 4, onToday(1000)), unbound(codex, 0, onToday(500), 'imported_without_session')],
   }[scenario];
   const sum = list => list.reduce((total, count) => total + count, 0);
   const used = record => sum(record.days) * 1000;
@@ -67,6 +73,10 @@ function unconfirmedRecords(data, scenario, at, seed) {
   const listed = !scenario.startsWith('where-') ? [] : scenario === 'where-unconfirmed-only' ?
     [[null, 'Workshop', 500, true], [null, 'Field notes', 300], [null, 'Atlas', 100]] :
     [[codex.ref, 'Workshop', 450], [codex.ref, 'Field notes', 250], [null, 'Atlas', 350, true], [null, 'Orchard', 150]];
+  if (scenario.startsWith('where-unconfirmed-full-')) {
+    listed.splice(2, scenario === 'where-unconfirmed-full-records' ? 2 : 0,
+      [codex.ref, 'Studio', 200], [codex.ref, 'Library', 100]);
+  }
   const sessions = listed.map(([ref, project, thousands, running = false], index) => ({ ...seed, title: null,
     sessionRef: (400 + index).toString(16).padStart(16, '0'), subscriptionRef: ref, source: codex.source,
     projectRef: 'p' + (index + 1), projectLabel: project, running, firstObservedAt: at(-90 - index),

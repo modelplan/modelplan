@@ -427,7 +427,9 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-usage-slot,.te-snapshot-usage-slot)[data-split] :is([data-role=te-usage-bar],[data-snapshot-role=te-usage-bar]) { width:45%; left:0 }
 .te-deck :is(.te-usage-slot,.te-snapshot-usage-slot) :is([data-role=te-usage-unconfirmed],[data-snapshot-role=te-usage-unconfirmed]) {
   position:absolute; bottom:24px; right:0; width:45%; height:max(3px,var(--te-grey-height)); box-sizing:border-box; border:1px solid var(--te-muted) }
-/* The amount is the account's: it ends at the right edge of the account's own bar, short of the unconfirmed one. */
+/* On labelled columns keep the amount over the solid bar and leave at least 6 pt before the outline. */
+.te-deck :is(.te-usage-slot,.te-snapshot-usage-slot)[data-split]:has(> small) :is([data-role=te-usage-unconfirmed],[data-snapshot-role=te-usage-unconfirmed]) {
+  right:-4px }
 .te-deck :is(.te-usage-chart,.te-snapshot-usage-chart) :is(.te-usage-slot,.te-snapshot-usage-slot)[data-split] > small { left:auto; right:55%; min-width:0; margin:0 }
 .te-deck[data-contrast=true] :is(.te-usage-slot,.te-snapshot-usage-slot) :is([data-role=te-usage-bar],[data-snapshot-role=te-usage-bar]):not([data-future=true]):not([data-current=true]) { background:var(--te-muted) }
 .te-deck :is(.te-usage-slot,.te-snapshot-usage-slot) [data-current=true] { background:var(--te-ink) }

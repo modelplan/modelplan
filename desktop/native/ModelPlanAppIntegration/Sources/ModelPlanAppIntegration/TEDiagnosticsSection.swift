@@ -33,11 +33,11 @@ import ModelPlanWire
 
     func shown() { onShown() }
 
-    /// Only fixed labels and counts cross into Settings. Imports without a session count as zero.
+    /// Only fixed labels and counts cross into Settings. Records without sessions contribute no row.
     static func sessionCounts(_ bindings: [WireCockpitUsageBinding]) -> [String: [String: Int]] {
         let providers = GeneratedProviders.catalogue.providers
         var result: [String: [String: Int]] = [:]
-        for binding in bindings where binding.subscriptionRef == nil {
+        for binding in bindings where binding.subscriptionRef == nil && binding.sessions > 0 {
             guard let provider = providers.first(where: { $0.historySources.contains(binding.source) }) else { continue }
             let tool = provider.en
             let reason: String
