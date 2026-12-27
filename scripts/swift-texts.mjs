@@ -33,6 +33,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { ownNumbers } from './repair-marks.mjs';
+import { visible } from './approved-target.mjs';
 
 const NATIVE_ROOT = 'desktop/native/';
 const APP = 'ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/';
@@ -152,10 +153,9 @@ function renames(root, base, head) {
 
 // The `Swift-texts:` lines of a body: the number each surface may grow by, and the lines that are not readable.
 export function declared(body) {
-  const prose = String(body ?? '').replace(/<!--[\s\S]*?-->/g, ' ').replace(/(```|~~~)[\s\S]*?\1/g, ' ');
   const allowed = new Map(), unreadable = [];
   const form = new RegExp(`^ {0,3}Swift-texts:\\s*\\+([1-9]\\d*)\\s+(${Object.keys(SURFACES).join('|')})\\s*,\\s*\\S.*$`);
-  for (const line of prose.split(/\r?\n/)) {
+  for (const line of visible(body).split('\n')) {
     if (!/^ {0,3}Swift-texts\s*:/i.test(line)) continue; // indented further is a Markdown code block
     const found = form.exec(line);
     if (found && !allowed.has(found[2])) allowed.set(found[2], Number(found[1]));

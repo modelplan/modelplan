@@ -152,6 +152,13 @@ test('only a whole line declares, and an unreadable or repeated line is red (#33
   assert.deepEqual(declared('Write:\n\n    Swift-texts: +<n> <surface>, <reason>'), { allowed: new Map(), unreadable: [] });
 });
 
+for (const opener of ['<!--', '```swift', '~~~']) {
+  test(`#3613: an unclosed ${opener} hides the Swift-texts allowance`, () => {
+    const body = `${opener}\nSwift-texts: +1 menus, why\n`;
+    assert.deepEqual(declared(body), { allowed: new Map(), unreadable: [] });
+  });
+}
+
 /** Runs the script as the workflow does, in `root`. `bodies` is what the fake GitHub holds, by pull request number. */
 async function run(root, { event, env = {}, bodies = {}, failures = 0, fault = 502 } = {}) {
   const requests = [];

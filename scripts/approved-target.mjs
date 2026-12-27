@@ -119,7 +119,20 @@ export function isExempt({ ref, own, bot }) {
 const CANDIDATES = 100;
 const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // Without comments and fenced blocks; one that is never closed reaches to the end, as on GitHub.
-export const visible = (text) => String(text ?? "").replace(/\r/g, "").replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/^ {0,3}(```|~~~)[\s\S]*?(?:^ {0,3}\1.*|(?![\s\S]))/gm, " ");
+export function visible(text) {
+  const prose = String(text ?? "").replace(/\r/g, "").replace(/<!--[\s\S]*?(?:-->|$)/g, " ");
+  const shown = [];
+  let fence;
+  for (const line of prose.split("\n")) {
+    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (!fence && !marker) shown.push(line);
+    else if (!fence) fence = marker[1];
+    else if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !line.slice(marker[0].length).trim()) {
+      fence = undefined;
+    }
+  }
+  return shown.join("\n");
+}
 
 // The issues a body says the pull request belongs to: GitHub's closing keywords, or "Part of #<n>" at the start of a line or
 // sentence. "Refs #<n>", "left: #<n>" and a number in passing only mention an issue.
@@ -244,7 +257,12 @@ export async function readBatch({ pulls = [], issues = [] }, env, budget = newBu
     issues: new Map(issues.map((n) => {
       if (failed.has(n)) return [n, failed.get(n)];
       if (read[`i${n}`] === null && missing.has(n)) return [n, null];
-      return complete(n, read[`i${n}`], (node) => node.milestone !== undefined && Array.isArray(node.blockedBy?.nodes) && Number.isInteger(node.issueDependenciesSummary?.blockedBy));
+      try {
+        return complete(n, read[`i${n}`], (node) => node.milestone !== undefined && Array.isArray(node.blockedBy?.nodes) && Number.isInteger(node.issueDependenciesSummary?.blockedBy));
+      } catch (error) {
+        if (!(error instanceof ReadError)) throw error;
+        return [n, error];
+      }
     })),
   };
 }
