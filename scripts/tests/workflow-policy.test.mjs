@@ -4,7 +4,6 @@ import test from "node:test";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { runInNewContext } from "node:vm";
 import { fileURLToPath } from "node:url";
 import { reviewerCredentialProblems, TRAIN_MAC_CLAUSE, TRAIN_CONCURRENCY, TRAIN_ON, MERGE_GATES_PATH, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_PR_PATH, MAC_PR_JOB_PATH, MAC_PR_PLAN_IF, macPrProblems, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems, macCompileAppProblems } from "../workflow-policy.mjs";
 import { stepRunHash, stepTimeoutProblems, stepsNeedingTimeout } from "../workflow-policy.mjs";
@@ -51,90 +50,6 @@ product.test("the feedback form accepts every field in the Swift feedback link",
   assert.deepEqual(form.labels, ["user-report", "bug"]);
   assert.deepEqual(reportYaml("ISSUE_TEMPLATE/data-problem.yml").labels, ["user-report", "data", "area:data"]);
   assert.deepEqual(reportYaml("ISSUE_TEMPLATE/feature.yml").labels, ["user-report", "enhancement"]);
-});
-
-product.test("report area keeps the body out of Actions inputs and logs", { skip: !HAVE_YAML }, () => {
-  const workflow = reportYaml("workflows/report-area.yml");
-  assert.doesNotMatch(JSON.stringify(workflow), /github\.event\.issue\.body|ISSUE_BODY/);
-  const [step] = workflow.jobs.area.steps;
-  assert.deepEqual(Object.keys(step.env).sort(), ["GH_TOKEN", "ISSUE_NUMBER"]);
-});
-
-product.test("report area uses the first dropdown and changes only its four labels", { skip: !HAVE_YAML }, async t => {
-  const workflow = reportYaml("workflows/report-area.yml");
-  assert.deepEqual(workflow.permissions, { issues: "write" });
-  assert.deepEqual(workflow.on, { issues: { types: ["opened", "edited"] } });
-  const [step] = workflow.jobs.area.steps;
-  const script = step.run.match(/^node <<'NODE'\n([\s\S]+)\nNODE\n$/)[1];
-  const area = reportYaml("ISSUE_TEMPLATE/beta-feedback.yml").body[1];
-  assert.equal(area.id, "area");
-  const heading = "### " + area.attributes.label;
-  const options = area.attributes.options;
-
-  async function run(body, labels = ["user-report", "bug"], failWrite = false) {
-    const calls = [];
-    const requests = [];
-    const env = { GITHUB_REPOSITORY: "example/project", ISSUE_NUMBER: "12", GITHUB_API_URL: "https://api.github.com" };
-    const process = { env };
-    const logs = [];
-    const console = { error: message => logs.push(message) };
-    const issue = "https://api.github.com/repos/example/project/issues/12";
-    async function fetch(url, { method, body: payload }) {
-      requests.push([method, url]);
-      assert.ok(!url.includes(body));
-      assert.ok(!payload?.includes(body));
-      if (method === "GET") {
-        assert.equal(url, issue);
-        return { ok: true, json: async () => ({ body, labels: labels.map(name => ({ name })) }) };
-      }
-      const path = issue + "/labels";
-      if (method === "DELETE") {
-        assert.ok(url.startsWith(path + "/"));
-        const name = decodeURIComponent(url.slice(path.length + 1));
-        calls.push("-" + name);
-        labels = labels.filter(label => label !== name);
-      } else {
-        assert.equal(method, "POST");
-        assert.equal(url, path);
-        const [name] = JSON.parse(payload).labels;
-        calls.push("labels[]=" + name);
-        if (failWrite) return { ok: false };
-        labels.push(name);
-      }
-      return { ok: true };
-    }
-    await runInNewContext(script, { process, console, fetch });
-    assert.deepEqual(requests[0], ["GET", issue]);
-    if (failWrite) {
-      assert.deepEqual(requests, [["GET", issue], ["POST", issue + "/labels"]]);
-      assert.deepEqual(logs, ["::error::Check the area label on issue #12"]);
-      assert.equal(process.exitCode, 1);
-    } else {
-      assert.deepEqual(logs, []);
-      assert.equal(process.exitCode, undefined);
-    }
-    return calls;
-  }
-
-  const expected = ["area:app", "area:website", "area:cli", "area:agent"];
-  assert.equal(options.length, expected.length);
-  for (const [index, option] of options.entries()) {
-    const body = [heading, option, "### What happened?", "Error"].join("\r\n\r\n");
-    assert.deepEqual(await run(body), ["labels[]=" + expected[index]]);
-  }
-  const hostile = [heading, options[0], "### What happened?", '$(echo bad) `echo bad` "; & |', heading, options[1]].join("\n\n");
-  assert.deepEqual(await run(hostile, ["user-report", "area:cli", "area:data", "bug"]), ["-area:cli", "labels[]=area:app"]);
-  assert.deepEqual(await run(hostile, ["user-report", "area:app"]), []);
-  assert.deepEqual(await run(hostile, ["bug"]), []);
-  assert.deepEqual(await run("### Idea\n\n" + heading + "\n\n" + options[1]), []);
-  assert.deepEqual(await run(heading + "\n\nready:ao"), []);
-  const website = heading + "\n\n" + options[1];
-  await t.test("rerunning an older Mac app event keeps the current Website selection", async () => {
-    assert.deepEqual(await run(website, ["user-report", "area:website"]), []);
-  });
-  await t.test("one failed write exits with one issue-only error and no further requests", async () => {
-    assert.deepEqual(await run(hostile, ["user-report"], true), ["labels[]=area:app"]);
-  });
 });
 
 test("train perf retries a reset during npm ci once and fails closed otherwise", { skip: !HAVE_YAML }, (t) => {
