@@ -1,5 +1,5 @@
 {
-  "rule": "DOCK-3.7-03 / C19 (D474, macrev2-1289-4): a confirmed direct reset retires on a current reading only when a current window longer than 5 h (18000 s), whose reset is still ahead, began at or after the confirmation, within 60 s of clock skew, and not after now (a computed start in the future never counts). A 5-hour window never proves it. A banked reset (reset_credit) never retires this way. The widget (EngineResetEvent.restartedReading) and the cockpit (news-clock.ts newsRetired) read this same file.",
+  "rule": "DOCK-3.7-03 / C19 (D474, macrev2-1289-4): a confirmed direct reset retires on a current reading only when a current window longer than 5 h (18000 s), whose reset is still ahead, began at or after the confirmation, within 60 s of clock skew, and not after now (a computed start in the future never counts). A 5-hour window never proves it. A banked reset (reset_credit) never retires this way. The cockpit (news-clock.ts newsRetired) reads this file; the native app reads the engine's arrival answer instead (#3494).",
   "confirmedAt": "2026-11-27T00:29:00Z",
   "now": "2026-11-27T00:49:00Z",
   "cases": [

@@ -97,6 +97,13 @@ export function resetTape(c: TE, glide = false) {
   if (x) glideFrom(c, x, GLIDE);
 }
 
+/** A late failure must leave a newer preview alone. The widget asks for whole minutes. */
+export function endFailedPreview(c: TE, at: number) {
+  if (c.widgetTapeMinute !== at) return;
+  resetTape(c, true);
+  c.refresh();
+}
+
 function fadePlate(c: TE) {
   if (still(c)) return;
   const screen = c.screen.getBoundingClientRect(), scale = screen.width / c.screen.offsetWidth;

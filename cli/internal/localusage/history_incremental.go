@@ -86,6 +86,7 @@ type historyStored struct {
 	ScopeRef      string    `json:"scopeRef,omitempty"`
 	File          string    `json:"fileRef"`
 	QwenCopies    []string  `json:"qwenCopies,omitempty"`
+	QwenCopyIDs   []byte    `json:"qwenCopyIDs,omitempty"`
 	CapturedAt    time.Time `json:"capturedAt"`
 	At            time.Time `json:"at"`
 	Model         string    `json:"model,omitempty"`
@@ -113,6 +114,7 @@ type historyCursor struct {
 	Align         bool `json:"align,omitempty"`
 }
 type historyState struct {
+	QwenCopyFiles           []string                 `json:"qwenCopyFiles,omitempty"`
 	AmpDecoder              int                      `json:"ampDecoder,omitempty"`  // 0 before event-ledger and total support
 	QwenDecoder             int                      `json:"qwenDecoder,omitempty"` // 1 added unkeyed usage, 2 shares record IDs across files
 	Admission               *consent.CaptureStamp    `json:"admission,omitempty"`
@@ -272,6 +274,60 @@ func historySave(path string, v any) bool {
 	closeErr := f.Close()
 	return err == nil && closeErr == nil && os.Rename(f.Name(), path) == nil
 }
+
+// Store shared file hashes once. A byte covers the 256 files in a refresh.
+// Retained history can also refer to older files, so keep the original
+// representation for single copies and references beyond the table.
+func (s *historyState) compactQwenCopies() {
+	ids := map[string]byte{}
+	for id, entry := range s.Entries {
+		if len(entry.QwenCopies) < 2 {
+			continue
+		}
+		entry.QwenCopyIDs = make([]byte, 0, min(len(entry.QwenCopies), 256))
+		for _, file := range entry.QwenCopies {
+			index, ok := ids[file]
+			if !ok {
+				if len(ids) == 256 {
+					break
+				}
+				index = byte(len(ids))
+				ids[file] = index
+				s.QwenCopyFiles = append(s.QwenCopyFiles, file)
+			}
+			entry.QwenCopyIDs = append(entry.QwenCopyIDs, index)
+		}
+		entry.QwenCopies = entry.QwenCopies[len(entry.QwenCopyIDs):]
+		s.Entries[id] = entry
+	}
+}
+
+func (s *historyState) expandQwenCopies() bool {
+	if len(s.QwenCopyFiles) > 256 {
+		return false
+	}
+	for id, entry := range s.Entries {
+		if len(entry.QwenCopyIDs) == 0 {
+			continue
+		}
+		if len(entry.QwenCopyIDs) > len(s.QwenCopyFiles) {
+			return false
+		}
+		copies := make([]string, 0, len(entry.QwenCopyIDs)+len(entry.QwenCopies))
+		for _, index := range entry.QwenCopyIDs {
+			if int(index) >= len(s.QwenCopyFiles) {
+				return false
+			}
+			copies = append(copies, s.QwenCopyFiles[index])
+		}
+		entry.QwenCopies = append(copies, entry.QwenCopies...)
+		entry.QwenCopyIDs = nil
+		s.Entries[id] = entry
+	}
+	s.QwenCopyFiles = nil
+	return true
+}
+
 func historyReadState(cache, tool string, a HistoryAccess) historyState {
 	s := historyReadProfile(cache, tool, a)
 	if tool == "kimi" && len(a.kimiProfiles) > 0 {
@@ -286,6 +342,9 @@ func historyReadProfile(cache, tool string, a HistoryAccess) historyState {
 		s = historyState{SchemaVersion: 1}
 	}
 	if !historyCaptureAllowed(tool, a, s.Admission) {
+		s = historyState{SchemaVersion: 1}
+	}
+	if tool == toolid.Qwen && !s.expandQwenCopies() {
 		s = historyState{SchemaVersion: 1}
 	}
 	if s.Files == nil {
@@ -1452,6 +1511,9 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 	}
 	save := func() error {
 		s.Admission = admission
+		if tool == toolid.Qwen {
+			s.compactQwenCopies()
+		}
 		if len(s.Entries) > 20000 || !historySave(historyPath(cache, tool, a), s) {
 			return errors.New("history cache unavailable")
 		}

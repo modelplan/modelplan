@@ -360,7 +360,7 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 		row.Plan = text("等你同意 · 在完整面板里看要读什么", "waiting for consent · open the Deck to see what is read")
 		row.Value, row.Emphasis = text("还没读", "not read yet"), wire.SurfaceEmphasisPlan
 	case m.api() && m.balance():
-		row.Value, row.Detail = same(money(*m.account.Credits, false)), text("余额", "balance")
+		row.Value, row.Detail = same(rows.Money(*m.account.Credits, false)), text("余额", "balance")
 	case spend != (rows.Text{}):
 		row.Value, row.Detail = spend, text("今天", "today")
 		row.Spoken = plus(m.name, wordf("，按量付费，今天 %s", ", pay as you go, today %s", row.Value), opensDeck)
@@ -393,10 +393,12 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 		row.Plan, _ = b.readAt(m)
 		row.Emphasis = wire.SurfaceEmphasisNone
 	}
-	// From five rows there is no plan line: a kept reading says "old" and when it was read, behind the name (D946).
-	if b.dense && row.Mark != wire.SurfaceMarkQuestion {
+	// From five rows there is no plan line: a kept reading says "old" and when it was read, behind the name (D946). The
+	// name needs the room, so an earlier day is its date alone and the tooltip keeps its time (#3320). Kept numbers behind
+	// "?" keep that time too (D943); a "?" row without numbers has none.
+	if b.dense && (row.Mark != wire.SurfaceMarkQuestion || m.left != nil) {
 		if at := b.keptAt(m); at != nil {
-			row.Plan = wordf("旧 %s", "old %s", b.clock(*at))
+			row.Plan = wordf("旧 %s", "old %s", b.timeOrDate(*at))
 		}
 	}
 	row.Tooltip = b.tooltip(m, row)
@@ -444,11 +446,20 @@ func (b *builder) lastOK(m member) (short, long rows.Text) {
 		return rows.Text{}, rows.Text{}
 	}
 	local := at.In(b.in.Zone)
-	day, when := same(local.Format("15:04")), same(local.Format("15:04"))
+	when := same(local.Format("15:04"))
 	if b.daysSince(*at) > 0 {
-		day, when = same(local.Format("1/2")), same(local.Format("1/2 15:04"))
+		when = same(local.Format("1/2 15:04"))
 	}
-	return wordf("上次成功 %s", "last ok %s", day), wordf("上次成功 %s", "last ok %s", when)
+	return wordf("上次成功 %s", "last ok %s", b.timeOrDate(*at)), wordf("上次成功 %s", "last ok %s", when)
+}
+
+// timeOrDate is a past instant where there is room for one of the two: today its time, else its date.
+func (b *builder) timeOrDate(at time.Time) rows.Text {
+	layout := "15:04"
+	if b.daysSince(at) > 0 {
+		layout = "1/2"
+	}
+	return same(at.In(b.in.Zone).Format(layout))
 }
 
 // keptAfterFailure: the verdict keeps the reading as old although the last read failed (#2592).
@@ -636,7 +647,7 @@ func (b *builder) spoken(m member) rows.Text {
 	case m.api() && b.plain:
 		out = plus(out, text("，按量付费", ", pay as you go"), running)
 	case m.api() && m.account.Credits != nil && m.account.Credits.Balance != nil:
-		out = plus(out, wordf("，按量付费，余额 %s", ", pay as you go, balance %s", same(money(*m.account.Credits, false))), running)
+		out = plus(out, wordf("，按量付费，余额 %s", ", pay as you go, balance %s", same(rows.Money(*m.account.Credits, false))), running)
 	case m.left == nil && m.AvailabilityNotice != nil && m.AvailabilityNotice.ShowWithAvailable:
 		// The engine withdrew a reading that is out of date (#2708).
 		return plus(out, text("，读数已过期", ", reading is out of date"), running)

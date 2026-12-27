@@ -240,18 +240,17 @@ import ModelPlanWire
   /// Finding 3 (P2): an animated put back from a taller display moved only the window frame; the page kept the tall
   /// display's profile, zoom and drag strip inside the short display's frame.
   func testAnAnimatedPutBackLaysOutForTheIconsDisplay() async throws {
-    let short = CockpitScreen(frame: CGRect(x: 0, y: 0, width: 1280, height: 720), visibleFrame: CGRect(x: 0, y: 0, width: 1280, height: 695))
+    let short = CockpitScreen(frame: CGRect(x: 0, y: 0, width: 1280, height: 500), visibleFrame: CGRect(x: 0, y: 0, width: 1280, height: 475))
     let tall = CockpitScreen(frame: CGRect(x: 1280, y: 0, width: 2560, height: 1440), visibleFrame: CGRect(x: 1280, y: 0, width: 2560, height: 1415))
-    let icon = CGRect(x: 1100, y: 695, width: 28, height: 24)
+    let icon = CGRect(x: 1100, y: 475, width: 28, height: 24)
     let page = try page(try bundle(), reduceMotion: false, icon: icon)
     let displays = [short, tall]
     page.screens = { displays }
     page.prewarm(); detachSyntheticLoad(page) // the headless synthetic load fails (javascriptFailed) and discards the window otherwise
     defer { page.discard() }
     let window = try XCTUnwrap(page.window)
-    let home = try XCTUnwrap(CockpitShellLayout.fit(usable: short.visibleFrame, anchor: icon, shutterClosed: false, screenWidth: short.frame.width))
-    let away = try XCTUnwrap(CockpitShellLayout.fit(usable: tall.visibleFrame, anchor: CockpitShellLayout.hiddenIconAnchor(usable: tall.visibleFrame),
-                                                   shutterClosed: false, screenWidth: tall.frame.width))
+    let home = try XCTUnwrap(CockpitShellLayout.fit(usable: short.visibleFrame, anchor: icon, screenWidth: short.frame.width))
+    let away = try XCTUnwrap(CockpitShellLayout.fit(usable: tall.visibleFrame, anchor: CockpitShellLayout.hiddenIconAnchor(usable: tall.visibleFrame), screenWidth: tall.frame.width))
     XCTAssertNotEqual(home.frame.size, away.frame.size, "each display alone would get a different layout")
     let from = CGPoint(x: window.frame.minX + 60, y: window.frame.maxY - 30)
     page.titleDrag(.began, point: from)
@@ -261,20 +260,18 @@ import ModelPlanWire
     XCTAssertFalse(page.isAttached)
     // G3-132 (owner, 11-18): one size on every display, the smallest's; the drop on the tall display keeps it.
     XCTAssertEqual(page.verificationLayout?.frame.size, home.frame.size, "dropped on the tall display, still the short display's size")
-    XCTAssertEqual(page.verificationLayout?.profile, home.profile)
     XCTAssertTrue(tall.visibleFrame.contains(window.frame), "inside the tall display")
-    let settled = expectation(description: "The rack flight completed and the cockpit latched")
+    let settled = expectation(description: "The cockpit returned to the mark")
     page.verificationLayoutAnimationCompleted = { settled.fulfill() }
-    page.setAttached(true) // the put-back key starts the rack flight
-    XCTAssertEqual(page.verificationLayout?.profile, home.profile, "the icon's display's profile, committed at the press")
+    page.setAttached(true) // the put-back key starts the move
     // G3-132: the drop kept the common size, so the press has no new layout to commit; the attached place (the layout's
     // origin) comes with the latch, below (macrevb-1038-4).
     XCTAssertEqual(page.verificationLayout?.frame.size, home.frame.size)
     XCTAssertEqual(page.verificationWebView?.pageZoom ?? 0, home.scale, accuracy: 0.0001, "and its zoom")
     XCTAssertEqual(page.verificationDragRegion?.frame, home.scaledTitleDragFrame, "and its drag strip")
-    // Wait for the actual flight and rack latch; a fixed delay can observe an intermediate frame on a busy Mac.
+    // Wait for the completed move; a fixed delay can observe an intermediate frame on a busy Mac.
     await fulfillment(of: [settled], timeout: 5)
-    XCTAssertTrue(page.isAttached, "caught by the rack and latched")
+    XCTAssertTrue(page.isAttached, "attached again")
     XCTAssertEqual(window.frame, home.frame, "the window settles under the icon")
     XCTAssertEqual(page.verificationLayout?.frame, home.frame, "and the layout is the attached one")
     XCTAssertEqual(window.contentView?.bounds.size, home.frame.size, "with the page canvas of that layout")

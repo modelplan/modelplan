@@ -12,7 +12,7 @@ import { createPages } from './pages/registry.js';
 import { quotaDeadline } from './quota.js';
 import { moveForm, refresh } from './screen.js';
 import { after, createTE, focusElement } from './state.js';
-import { keepTape, pickRange, resetTape, restoreTapeReading, wireTape } from './tape-input.js';
+import { endFailedPreview, keepTape, pickRange, resetTape, restoreTapeReading, wireTape } from './tape-input.js';
 import { mountTETour } from './tour.js';
 import { pendingTools } from './overlays/consent.js';
 import { countedDay, nextUsageDeadline } from './usage.js';
@@ -211,6 +211,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
         ...c.pages.list.map(page => page.nextDeadline?.(c) ?? Infinity));
       return Number.isFinite(next) ? next : null;
     },
+    endFailedPreview(at) { endFailedPreview(c, at); },
     // #1756: a consent disclosure the host hands to the Deck opens this tool's disclosure here, over whatever page or subscription was shown.
     consentReview(tool: string) {
       const currentOwner = inputOwner(c);

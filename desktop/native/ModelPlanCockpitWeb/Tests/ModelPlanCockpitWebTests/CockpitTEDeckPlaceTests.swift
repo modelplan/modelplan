@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 import Foundation
+import QuartzCore
 import XCTest
 
 @testable import ModelPlanCockpitWeb
@@ -30,7 +31,8 @@ import XCTest
     var target: CGRect
     init(_ displays: [CockpitScreen], target: CockpitScreen) { self.displays = displays; self.target = target.frame }
   }
-  private func deck(_ desk: Desk, _ session: CockpitShellSession, signals: CockpitSystemSignalSource? = nil) throws -> CockpitWindowController {
+  private func deck(_ desk: Desk, _ session: CockpitShellSession, reduceMotion: Bool = true,
+                    signals: CockpitSystemSignalSource? = nil) throws -> CockpitWindowController {
     _ = NSApplication.shared
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-deck-place-" + UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -44,7 +46,7 @@ import XCTest
     let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
     let mark = self.mark
     let page = CockpitWindowController(bundle: bundle, context: try .init(sessionID: UUID(), storeEpoch: "synthetic", generation: 1),
-      appearance: .init(theme: .night, locale: .en, profile: .full, reduceMotion: true, skin: .teBlack), shellSession: session,
+      appearance: .init(theme: .night, locale: .en, profile: .full, reduceMotion: reduceMotion, skin: .teBlack), shellSession: session,
       anchor: { mark }, statusScreen: { desk.target }, openPoint: { nil }, systemSignals: signals)
     page.screens = { desk.displays }
     page.onDisplayTaken = { desk.target = $0 }
@@ -59,8 +61,8 @@ import XCTest
   /// The place of a Deck that was never dragged on `screen`.
   private func underMark(_ screen: CockpitScreen, connected: [CockpitScreen]? = nil) throws -> CGRect {
     let anchor = screen.frame.intersects(mark) ? mark : CockpitShellLayout.menuBarEdgeAnchor(screen: screen)
-    return try XCTUnwrap(CockpitShellLayout.fit(usable: screen.visibleFrame, anchor: anchor, shutterClosed: false,
-                                                basis: CockpitSizeBasis(screens: connected ?? [a, b]), usesTE: true)).frame
+    return try XCTUnwrap(CockpitShellLayout.fit(usable: screen.visibleFrame, anchor: anchor,
+                                                basis: CockpitSizeBasis(screens: connected ?? [a, b]))).frame
   }
   /// Drags the title strip until the Deck's top-left corner is at that of `frame`, and lets go.
   private func drag(_ page: CockpitWindowController, to frame: CGRect) throws {
@@ -359,6 +361,37 @@ import XCTest
     XCTAssertEqual(try XCTUnwrap(page.window).frame, centred)
     XCTAssertEqual(try XCTUnwrap(page.placement()).frame, centred, "a relayout keeps it there too")
     XCTAssertFalse(page.isAttached)
+  }
+
+  /// A click on the title strip while an attached Deck still flies to its new place ends the flight: the Deck stands where
+  /// it stopped, and a later layout does not take it on to the landing. The detach key flies with motion on, Center also
+  /// under Reduce Motion.
+  func testAClickDuringADetachKeepsTheDeckWhereItStopped() throws {
+    for detachKey in [true, false] {
+      let state = detachKey ? "the detach key" : "Center"
+      let desk = Desk([a, b], target: a), session = CockpitShellSession()
+      let page = try deck(desk, session, reduceMotion: !detachKey)
+      defer { page.discard() }
+      page.open()
+      let window = try XCTUnwrap(page.window), home = window.frame
+      if detachKey { page.setAttached(false) } else { page.centerCockpit() }
+      XCTAssertTrue(page.animation.isMoving, "fixture: in flight, \(state)")
+      let landing = try XCTUnwrap(page.placement()).frame
+      _ = page.animation.stepMotion(at: CACurrentMediaTime() + 0.3) // half of the 0.6 s flight
+      let stopped = window.frame
+      XCTAssertNotEqual(stopped.origin, home.origin, "fixture: it has left, \(state)")
+      XCTAssertNotEqual(stopped.origin, landing.origin, "fixture: it has not landed, \(state)")
+      let press = CGPoint(x: stopped.minX + 60, y: stopped.maxY - 30)
+      page.titleDrag(.began, point: press)
+      page.titleDrag(.ended, point: press)
+      XCTAssertFalse(page.animation.isMoving, state)
+      XCTAssertEqual(window.frame, stopped, state)
+      XCTAssertEqual(try XCTUnwrap(page.placement()).frame, stopped, "a layout keeps it there, \(state)")
+      page.applyLayout()
+      XCTAssertEqual(window.frame, stopped, state)
+      XCTAssertFalse(page.isAttached, state)
+      XCTAssertFalse(session.hasRecords, "nothing is written, \(state)")
+    }
   }
 
   /// A place that is mostly off screen is shown pulled into view, and stays what the user made it.

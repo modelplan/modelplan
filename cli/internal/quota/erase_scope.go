@@ -73,6 +73,9 @@ func EraseScopeGuarded(p Paths, scope string, forget bool, guard consent.EraseGu
 	if !ok || !consent.ValidScope(scope) {
 		return errors.New("invalid scope")
 	}
+	if path == "local_history"+consent.QuotaOnlySuffix {
+		return forgetTool(p, tool, false, false, consent.Local, scope)
+	}
 	if path == "local_history" {
 		return forgetLocalHistory(p, tool)
 	}

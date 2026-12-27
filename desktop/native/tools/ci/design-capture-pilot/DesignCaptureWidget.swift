@@ -141,7 +141,7 @@ import ModelPlanWire
         for finish in Self.finishes {
             let desk = Desk(), clock = StripClock()
             try await withRows(rows, count: Tile.marked.count, wall: wall, appearance: finish.appearance, autoHide: true,
-                               clock: clock, finished: { try self.finished(Tile.marked, rows, back: "1.2") }, desk: desk) { dock in
+                               clock: clock, finished: { try self.finished(Tile.marked, rows, back: "1.2") }, desk: desk) { dock, _ in
                 XCTAssertEqual(dock.edgePresentation?.state, .sliver)
                 let frame = try XCTUnwrap(dock.edgePresentation?.paintedFrame)
                 let strip = try dock.prepareSliver(size: frame.size)
@@ -183,7 +183,7 @@ import ModelPlanWire
                     for (locale, language) in Self.locales {
                         try await withRows(rows, count: tiles.count, wall: wall, appearance: finish.appearance, size: size,
                                            language: language, finished: { try self.finished(tiles, rows, back: "1.2") },
-                                           desk: Desk()) { dock in
+                                           desk: Desk()) { dock, _ in
                             // The pictures are evidence only when the widget holds the states they are taken for.
                             let readings = dock.dockView.presentedReadingsForChecks.values
                             if tiles.contains(.runsOut) {
@@ -203,7 +203,7 @@ import ModelPlanWire
             for (locale, language) in Self.locales {
                 try await withRows(rows, count: Tile.three.count, wall: wall, appearance: .night, size: size,
                                    language: language, finished: { try self.finished(Tile.three, rows, back: "5.9") },
-                                   previewed: { try self.finished(Tile.three, rows, back: "5.8") }, desk: Desk()) { dock in
+                                   previewed: { try self.finished(Tile.three, rows, back: "5.8") }, desk: Desk()) { dock, _ in
                     // The app asks the engine after the rows arrive.
                     let time = language == .chinese ? "5.9天" : "5.9d"
                     for _ in 0..<500 where !words(ref, dock).contains(time) { try await Task.sleep(for: .milliseconds(10)) }
@@ -217,6 +217,130 @@ import ModelPlanWire
                     XCTAssertTrue(words(ref, dock).contains(later), "The preview never showed the time from its instant")
                     try write(try draw(dock.dockView, scale: 2),
                               to: out.appendingPathComponent("widget-face-preview-black-\(sizeName)-\(locale).png"))
+                }
+            }
+        }
+    }
+
+    private actor FeedTimer {
+        private var pending: CheckedContinuation<Void, Never>?
+        private(set) var delay: Duration?
+        func wait(_ duration: Duration) async {
+            delay = duration
+            await withCheckedContinuation { pending = $0 }
+        }
+        func fire() {
+            pending?.resume()
+            pending = nil
+        }
+    }
+
+    private final class PreviewClock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: Date
+        init(_ start: Date) { value = start }
+        var now: Date { lock.withLock { value } }
+        func advance(to date: Date) { lock.withLock { value = date } }
+    }
+
+    /// Keep the real Deck strip at the same instant while the engine answers the widget's clock deadline.
+    func heldPreview(suffix: String, dark: Bool, locale: String, out: URL, noon: Date,
+                     hold: @MainActor (StaticDockPreviewHost, TEEngineSurfaces) async throws -> Void,
+                     display: @MainActor (CGImage) async throws -> CGImage) async throws {
+        let ref = String(format: "%016x", 1)
+        let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
+        let deadline = noon.addingTimeInterval(600)
+        let instant = noon.addingTimeInterval(3600)
+        let formatter = ISO8601DateFormatter()
+        let stamp = try WireTimestamp(formatter.string(from: deadline))
+        let later = try WireTimestamp(formatter.string(from: instant))
+        let rows = try syntheticRows([.normal], base: noon, heldPreview: true)
+        let initial = try engineWidget([engineTile(ref, .normal, label: ("周", "wk"), value: ("60", "60"),
+            unit: ("%", "%"), reset: ("4天后", "in 4d"), lit: 8, spoken: ("now", "now"))])
+        let fresh = try WireSurfaces(glance: initial.glance, widget: initial.widget, nextChangeAt: stamp)
+        let preview = try engineWidget([engineTile(ref, .normal, label: ("周", "wk"), value: ("40", "40"),
+            unit: ("%", "%"), reset: ("4天后", "in 4d"), lit: 5, spoken: ("later", "later"))], at: later)
+        let old = try engineWidget([engineTile(ref, .kept, label: ("旧", "old"), value: ("60", "60"),
+            unit: ("%", "%"), lit: 8, spoken: ("old", "old"))])
+        for (sizeName, size) in Self.sizes {
+            for fail in [false, true] {
+                let clock = PreviewClock(noon)
+                let timer = FeedTimer()
+                let answer: @Sendable (WireSurfacesQueryParams) throws -> WireSurfaces = { _ in
+                    clock.now >= deadline ? old : fresh
+                }
+                let previewed: @Sendable (WireTimestamp) throws -> WireSurfaces = { at in
+                    guard at == later else { throw EngineClientError.protocolViolation }
+                    if clock.now < deadline { return preview }
+                    if fail { throw EngineClientError.notReady }
+                    return try WireSurfaces(glance: old.glance, widget: old.widget, at: at)
+                }
+                try await withRows(rows, count: 1, wall: noon, appearance: dark ? .night : .day, size: size,
+                                   language: language, finished: { fresh }, desk: Desk(), answer: answer,
+                                   previewAnswer: previewed, clockNow: { clock.now }) { dock, app in
+                    let composition = app.composition
+                    let engine = try XCTUnwrap(composition.client as? WP15Engine)
+                    let preferences = try XCTUnwrap(composition.latestSettings?.snapshot.preferences)
+                    composition.teSurfaces.stop()
+                    let feed = TEEngineSurfaces(store: composition.store, client: engine, seen: { [ref] },
+                                               now: { clock.now }, sleep: { await timer.wait($0) })
+                    defer { feed.stop() }
+                    feed.onChange = { [weak dock] in dock?.refreshDockContent() }
+                    dock.teSurface = { at in
+                        feed.preview(at: at)
+                        return feed.widget
+                    }
+                    #if DEBUG
+                    dock.teStatedRowsForChecks = nil
+                    #endif
+                    feed.configure(preferences)
+                    feed.setWidget(wanted: true)
+                    feed.apply(composition.store.snapshot)
+                    try await g1Wait("the 12:10 deadline is armed") { await timer.delay == .seconds(600) }
+                    let view = dock.dockView
+                    try await hold(dock, feed)
+                    try await g1Wait("the 13:00 projection") { view.teTilesForChecks.first?.spoken == "later" }
+                    XCTAssertEqual(view.teTapeTimeForChecks, instant)
+                    let held = await engine.previewedAt
+                    XCTAssertEqual(held, [later])
+                    XCTAssertNotNil(view.presentedReadingsForChecks[ref])
+                    XCTAssertEqual(feed.widget.rows.first?.bar?.lit, 5)
+                    XCTAssertEqual(view.teTilesForChecks.first?.cells, 5)
+                    XCTAssertTrue(words(ref, dock).contains("40%"))
+                    @MainActor func save(_ name: String, _ image: CGImage) throws {
+                        let file = "widget-held-preview-\(name)-\(suffix)-\(sizeName).png"
+                        try write(image, to: out.appendingPathComponent(file))
+                    }
+                    clock.advance(to: deadline.addingTimeInterval(-1))
+                    if !fail { try save("before", draw(view, scale: 2)) }
+                    let requests = await engine.asked.count
+                    clock.advance(to: deadline)
+                    await timer.fire()
+                    try await g1Wait("the current reading was requested again") { await engine.asked.count > requests }
+                    // On main the deadline only asks for now. Replay the same held instant through
+                    // the feed if the tree has left the first projection in place.
+                    if await engine.previewedAt.count == 1 && feed.widget.rows.first?.spoken.en == "later" {
+                        feed.preview(at: nil)
+                        feed.preview(at: instant)
+                        dock.refreshDockContent()
+                    }
+                    try await g1Wait("the old 60% reading and the second preview request") {
+                        let previews = await engine.previewedAt
+                        return previews.count == 2 && view.teTilesForChecks.first?.spoken == "old"
+                    }
+                    XCTAssertNotNil(view.presentedReadingsForChecks[ref])
+                    XCTAssertEqual(feed.widget.rows.first?.bar?.lit, 8)
+                    XCTAssertTrue(words(ref, dock).contains("60%"))
+                    XCTAssertTrue(words(ref, dock).contains(language == .chinese ? "旧" : "old"))
+                    if !fail { XCTAssertEqual(view.teTapeTimeForChecks, instant) }
+                    // The failed answer can arrive after the current rows do.
+                    else { try await g1Wait("the failed preview has ended") { view.teTapeTimeForChecks == nil } }
+                    let image = try draw(view, scale: 2)
+                    try save(fail ? "dropped" : "refreshed", image)
+                    if fail {
+                        let combined = try await display(image)
+                        try save("dropped-display", combined)
+                    }
                 }
             }
         }
@@ -308,7 +432,10 @@ import ModelPlanWire
                           size: SettingsSize = .medium, language: SettingsLanguage = .english, autoHide: Bool = false,
                           clock: StripClock? = nil, finished: (() throws -> WireSurfaces)? = nil,
                           previewed: (() throws -> WireSurfaces)? = nil, desk: Desk,
-                          _ body: @MainActor (StaticDockPreviewHost) async throws -> Void) async throws {
+                          answer: (@Sendable (WireSurfacesQueryParams) throws -> WireSurfaces)? = nil,
+                          previewAnswer: (@Sendable (WireTimestamp) throws -> WireSurfaces)? = nil,
+                          clockNow: (@MainActor () -> Date)? = nil,
+                          _ body: @MainActor (StaticDockPreviewHost, EngineDockMenuApplication) async throws -> Void) async throws {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("design-widget-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: profile) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
@@ -322,13 +449,14 @@ import ModelPlanWire
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
             dockEnvironment: { desk.environment }, deadlineNow: { wall },
             makeClient: { _, store in
-                WP15Engine(store: store, rows: rows, finished: tiles, previewed: later.map { later in { _ in later } })
+                WP15Engine(store: store, rows: rows, finished: tiles, previewed: previewAnswer ?? later.map { later in { _ in later } }, answer: answer)
             }, activateSettings: {})
         #if DEBUG
         if let clock {
             EngineRowsEntry.installDockVisibilityTimingForChecks(on: app, clock: { clock.now }, scheduler: clock)
         }
         #endif
+        if let clockNow { app.composition.currentDate = clockNow }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let dock = app.composition.dock
         for _ in 0..<1000 where dock.dockView.presentedReadingsForChecks.count != count {
@@ -346,7 +474,7 @@ import ModelPlanWire
         if shown != count {
             XCTFail("The widget drew \(shown) of \(count) subscriptions")
         } else {
-            do { try await body(dock) } catch { failure = error }
+            do { try await body(dock, app) } catch { failure = error }
         }
         dock.close()
         await app.composition.stop()
@@ -363,7 +491,7 @@ import ModelPlanWire
     /// Synthetic engine rows: one row per provider of the public fixture, except that `secondPlan` is a second account
     /// of the row before it. `unreadable` and `signedOut` use the one kind of subscription the widget keeps without any
     /// reading, so only one of them fits in a set.
-    private func syntheticRows(_ tiles: [Tile], base: Date, usedUpHours: Double = 26.5) throws -> WireRowsSnapshot {
+    private func syntheticRows(_ tiles: [Tile], base: Date, usedUpHours: Double = 26.5, heldPreview: Bool = false) throws -> WireRowsSnapshot {
         let descriptors = try XCTUnwrap(object("schema/app-cli/provider-descriptors.json") as? [String: Any])
         let scopes = try XCTUnwrap(descriptors["scopes"] as? [[String: Any]])
         let placeholder = try XCTUnwrap(scopes.first { $0["id"] as? String == "zai.account_usage.api_key" }?["owner"] as? String)
@@ -416,7 +544,9 @@ import ModelPlanWire
                 window(role, remaining: remaining, hours: hours, observed: observed, current: tile != .stale)
             }
             switch tile {
-            case .normal: account["windows"] = [read("session", 71, 3.5), read("weekly", 58, 100)]
+            case .normal:
+                account["windows"] = heldPreview ? [read("weekly", 60, 100)] : [read("session", 71, 3.5), read("weekly", 58, 100)]
+                if heldPreview { account["freshUntil"] = stamp(base.addingTimeInterval(600)) }
             case .secondPlan: account["windows"] = [read("weekly", 82, 130)]
             case .runsOut: account["windows"] = [read("weekly", 34, 100)]
             case .usedUp: account["windows"] = [read("weekly", 0, usedUpHours)]
@@ -465,6 +595,11 @@ import ModelPlanWire
                                   "runsOutAt": stamp(base.addingTimeInterval(86_400)), "pace": "tight",
                                   "basis": "recent-rate", "observedAt": stamp(observed)])
             default: break
+            }
+            if heldPreview {
+                forecasts.append(["source": id, "subscriptionRef": ref, "windowId": "weekly:604800:main:main",
+                                  "runsOutAt": stamp(base.addingTimeInterval(3 * 3600)), "pace": "tight",
+                                  "basis": "recent-rate", "observedAt": stamp(observed)])
             }
             row["accounts"] = [account]
             rows.append(row)

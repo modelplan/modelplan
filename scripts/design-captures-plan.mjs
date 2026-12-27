@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Turns the "Design-captures:" line of a PR body into the list of registered capture scenarios to run.
-// The workflow runs this from the trusted main checkout, with the registry from that checkout and the PR body
-// read from the API; nothing from the PR's own files is executed or trusted.
+// The workflow runs this from the trusted main checkout, with the PR body read from the API and the registry of main, or
+// of the pull request when it changes scenes: registryProblems checks every value that reaches the job.
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -89,7 +89,7 @@ export function plan(body, registry, paths = []) {
   if (parsed.error) return parsed;
   const missing = missingDeclaration(body, paths, registry);
   if (missing) return { error: missing };
-  return { scenarios: parsed.ids.map((id) => ({ id, ...registry.scenarios[id] })), npm: parsed.ids.some((id) => registry.scenarios[id].npmBuild) };
+  return { scenarios: parsed.ids.map((id) => ({ ...registry.scenarios[id], id })), npm: parsed.ids.some((id) => registry.scenarios[id].npmBuild) };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

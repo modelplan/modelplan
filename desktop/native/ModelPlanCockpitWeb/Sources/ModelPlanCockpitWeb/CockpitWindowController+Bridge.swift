@@ -69,8 +69,6 @@ extension CockpitWindowController {
         switch intent {
         case .detach: setAttached(false)
         case .putBack: setAttached(true)
-        case .shutterToggle:
-          toggleShutter()
         // F05: a dismissal from the blocked page can close a shown window or cancel its queued reopen.
         case .close: if shown || reopenAfterFreeze || !bridge.blocked, !closedThroughEntry() { closeAnimated() }
         case .pluginsEdit(let state):
@@ -394,6 +392,10 @@ extension CockpitWindowController {
       delivery.send(try bridge.setShell(shell), coalesce: "shell", dropped: { [weak self] in self?.delivery.backlog.appearance = true })
       visibilityChanged()
     } catch { degrade("appearance", error: error) }
+  }
+  public func endFailedPreview(at: Date) {
+    guard usesTE, web != nil, !ending, let raw = try? bridge.endFailedPreview(at: at) else { return }
+    delivery.send(raw, onRejected: { true })
   }
   /// #1756: open this tool's consent disclosure on the TE Deck (Glance's "Allow in the Deck").
   public func reviewConsent(_ tool: String) -> Bool {
