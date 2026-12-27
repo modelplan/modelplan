@@ -487,73 +487,23 @@ export function needsIndependentReview(pr, files, complete = true) {
   if (!complete || !files.length || files.length >= FILE_LIST_LIMIT || files.some((f) => (f.status === "renamed" || f.status === "copied") && !f.previous_filename)) return true;
   return prPaths(files).some((p) => REVIEWED_ALWAYS.test(p) || !p.endsWith(".md") && (REVIEWED_SHIPS.test(p) && !REVIEWED_EXEMPT.test(p) || auditGatePath(p)));
 }
-// List markers become indentation on continuation lines. Quotes keep their marker.
-function openingFence(line, containers) {
-  for (;;) {
-    const prefix = /^ {0,3}(> ?|(?:[-+*]|\d{1,9}[.)]) {1,4})/.exec(line);
-    if (!prefix) break;
-    containers.push(prefix[1].startsWith(">") ? ">" : prefix[0].length);
-    line = line.slice(prefix[0].length);
-  }
-  const mark = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/.exec(line);
-  return mark && { mark: mark[1], containers };
-}
-
-function insideContainers(line, containers) {
-  for (const container of containers) {
-    const prefix = container === ">" ? /^ {0,3}> ?/.exec(line)?.[0] : " ".repeat(container);
-    if (!prefix || !line.startsWith(prefix)) return null;
-    line = line.slice(prefix.length);
-  }
-  return line;
-}
-
-function closesFence(line, fence) {
-  const mark = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(line);
-  return mark && mark[1][0] === fence.mark[0] && mark[1].length >= fence.mark.length;
-}
-
-function blocksHead(line, head) {
-  const at = /^VERDICT: \w+ at\b\W*(\w*)/i.exec(line);
-  return /^VERDICT: block\b/i.test(line) && (!at || at[1] === head);
-}
-
-// Only a matching close proves that a block was an example. An unfinished fence cannot hide a refusal.
-function lastUnfencedLine(body, head) {
-  let fence = null, last = "", possibleBlock = "";
-  let containers = [];
-  for (const l of lines(body)) {
-    if (fence) {
-      const content = insideContainers(l, fence.containers);
-      if (content !== null && closesFence(content, fence)) {
-        fence = null;
-        possibleBlock = "";
-        continue;
-      }
-      if (blocksHead(l, head)) possibleBlock = l;
-      if (content !== null || !l.trim()) continue;
-      // The container ended. Read this line again as part of the review.
-      if (possibleBlock) return possibleBlock;
-    }
-    // An item can introduce its fence on a later line, indented relative to the item text.
-    const continuation = insideContainers(l, containers);
-    if (continuation === null && l.trim()) containers = [];
-    fence = openingFence(continuation ?? l, containers);
-    if (!fence && l.trim()) last = l.trimEnd();
-  }
-  return possibleBlock || last;
-}
-// What the independent review of exactly this head says: "block", "merge" or null. A trusted comment whose first line starts
-// is "Independent review of <full head>" and nothing more; only its last line outside a code fence is the verdict, and a
-// head named there is this one too. Anything else is no verdict. A block wins.
+// #3973: a block anywhere holds the head, even in an example. Only a final bare merge
+// with an even number of fence lines can approve.
 export function independentVerdict(items, head) {
   let said = null;
   for (const x of items) {
     if (x.kind !== "comment" || !isTrusted(x.user)) continue;
-    if (lines(x.body)[0].trimEnd() !== `Independent review of ${head}`) continue;
-    const verdict = lastUnfencedLine(x.body, head);
-    if (blocksHead(verdict, head)) return "block";
-    if (verdict === "VERDICT: merge" || verdict === `VERDICT: merge at ${head}`) said = "merge";
+    const review = lines(x.body);
+    if (review[0] !== `Independent review of ${head}`) continue;
+    let fences = 0, last = "";
+    for (const line of review) {
+      if (line.trim()) last = line.trimEnd();
+      const plain = line.replace(/^(?:[\s>*_+-]|\d+\.|`(?!``))+/, "");
+      if (/^(?:`{3,}|~{3,})/.test(plain)) fences++;
+      const block = /^VERDICT: block\b(?: at\b\W*(\w*))?/i.exec(plain);
+      if (block && (block[1] === undefined || block[1] === head)) return "block";
+    }
+    if (fences % 2 === 0 && (last === "VERDICT: merge" || last === `VERDICT: merge at ${head}`)) said = "merge";
   }
   return said;
 }
