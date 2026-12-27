@@ -461,6 +461,7 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 			}),
 			said("the full label", words("prepaid-balance", "tooltip")[0]),
 		},
+		"tight-announced-reset": {conclusion(words("tight-announced-reset", "", "{名称}", "{name}")[0])},
 		"announced-reset": {
 			fact("a mark on the lane", func(s scene) bool {
 				return slices.ContainsFunc(listed(s), func(r wire.SurfaceRow) bool { return r.Lane != nil && len(r.Lane.Announced) > 0 }) &&

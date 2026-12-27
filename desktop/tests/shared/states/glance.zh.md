@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- 由 glance.json 和 movements.json 生成，请勿手改。重新生成：node desktop/tests/shared/states/glance-widget-view.mjs -->
 
-# Glance 状态表（48 个状态）
+# Glance 状态表（49 个状态）
 
 ## 1. top-key-full-panel
 
@@ -375,7 +375,19 @@
 - 出处：decision (owner 2026-12-24, quota table); coordinator 2026-12-24 (D946)
 - 引擎场景：eight
 
-## 31. announced-reset
+## 31. tight-announced-reset
+
+- 中文字样：{名称} 官方预告 周三 06:30 前重置（如果包含你的账号）
+- 英文字样：{name} announced reset by Wed 06:30 (if it covers your account)
+- 情形：Tight quota with an announced reset within 24 hours, before its own reset and not yet arrived on this account
+- 要看到：Name, announced deadline and conditional coverage
+- 操作：Name opens the Deck on it
+- 不能出现：ordinary run-out conclusion
+- 放不下时：One 300 px line. Name max 140 px (ellipsis). The time is never cut.
+- 出处：#3793
+- 引擎场景：tight_announced
+
+## 32. announced-reset
 
 - 中文字样：官方公告 周五 20:42 重置（待确认）
 - 英文字样：announced reset Fri 20:42 (unconfirmed)
@@ -387,7 +399,7 @@
 - 出处：design v5
 - 引擎场景：announced
 
-## 32. confirmed-reset
+## 33. confirmed-reset
 
 - 中文字样：{时间} 额外重置（已确认）
 - 英文字样：extra reset {time} (confirmed)
@@ -399,7 +411,7 @@
 - 出处：decision (owner 2026-12-24, quota table)
 - 引擎场景：confirmed_reset
 
-## 33. strip
+## 34. strip
 
 - 中文字样：今
 - 英文字样：now
@@ -411,7 +423,7 @@
 - 出处：design v5
 - 引擎场景：normal
 
-## 34. peak-known-one
+## 35. peak-known-one
 
 - 中文字样：斜线 = 高峰 工作日 10–18
 - 英文字样：Hatching = peak, weekdays 10–18
@@ -423,7 +435,7 @@
 - 出处：design v5
 - 引擎场景：peak_one
 
-## 35. peak-known-many
+## 36. peak-known-many
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -435,7 +447,7 @@
 - 出处：design v5
 - 引擎场景：peak
 
-## 36. peak-unavailable
+## 37. peak-unavailable
 
 - 中文字样：读不到高峰规则
 - 英文字样：Peak rules unavailable
@@ -447,7 +459,7 @@
 - 出处：decision (owner 2026-12-24, quota table); coordinator 2026-12-24 (D946)
 - 引擎场景：peak_unavailable
 
-## 37. peak-tentative
+## 38. peak-tentative
 
 - 中文字样：斜线 = 高峰 {时段}（暂定）
 - 英文字样：Hatching = peak, {hours} (tentative)
@@ -459,7 +471,7 @@
 - 出处：decision (owner 2026-12-24, quota table)
 - 引擎场景：peak_tentative
 
-## 38. long-name
+## 39. long-name
 
 - 中文字样：{名称前段}…
 - 英文字样：{start of name}…
@@ -472,7 +484,7 @@
 - 引擎场景：twins
 - 代码与设计不同处：Code gives the row arrow's room to the text first (name max 118 px, not 112).
 
-## 39. running
+## 40. running
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -484,7 +496,7 @@
 - 出处：decision (D905)
 - 引擎场景：normal
 
-## 40. hidden-one
+## 41. hidden-one
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -496,7 +508,7 @@
 - 出处：decision (owner 2026-12-24, quota table)
 - 引擎场景：one_hidden
 
-## 41. all-hidden
+## 42. all-hidden
 
 - 中文字样：订阅已全部隐藏；在订阅管理里恢复显示
 - 英文字样：All subscriptions are hidden; Restore one in Subscriptions
@@ -508,7 +520,7 @@
 - 出处：decision (owner 2026-12-24, quota table); coordinator 2026-12-24 (D946)
 - 引擎场景：all_hidden
 
-## 42. some-hidden-rest-empty
+## 43. some-hidden-rest-empty
 
 - 中文字样：没有额度可以显示；有订阅已隐藏，到订阅管理里查看
 - 英文字样：No quota to show; Some are hidden. Check Subscriptions
@@ -520,7 +532,7 @@
 - 出处：decision (owner 2026-12-24, quota table); coordinator 2026-12-24 (D946)
 - 引擎场景：hidden_and_nothing
 
-## 43. nothing-readable-none-has-information
+## 44. nothing-readable-none-has-information
 
 - 中文字样：没有额度可以显示
 - 英文字样：No quota to show
@@ -532,7 +544,7 @@
 - 出处：design v5; coordinator 2026-12-24 (D946)
 - 引擎场景：nothing_to_show
 
-## 44. no-tool
+## 45. no-tool
 
 - 中文字样：接入一个工具；这台 Mac 上没有找到能读的工具
 - 英文字样：Add a tool; No tool that can be read was found on this Mac
@@ -544,7 +556,7 @@
 - 出处：design v5
 - 引擎场景：empty
 
-## 45. readers-off
+## 46. readers-off
 
 - 中文字样：去设置里打开；工具读取已关闭；没有读取任何数据
 - 英文字样：Turn on in Settings; Tool readers are off; Nothing is being read
@@ -556,7 +568,7 @@
 - 出处：design v5
 - 引擎场景：readers_off
 
-## 46. reading
+## 47. reading
 
 - 中文字样：正在读取额度…；ModelPlan 会自动重试
 - 英文字样：Reading quotas…; ModelPlan retries on its own
@@ -568,7 +580,7 @@
 - 出处：decision (owner 2026-12-24, quota table)
 - 引擎场景：loading
 
-## 47. consent-first-run
+## 48. consent-first-run
 
 - 中文字样：找到 3 个订阅的登录，读之前先逐个问你
 - 英文字样：3 sign-ins found; we ask first
@@ -580,7 +592,7 @@
 - 出处：decision (owner 2026-12-24, quota table); coordinator 2026-12-24 (D946)
 - 引擎场景：waiting
 
-## 48. consent-later
+## 49. consent-later
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）

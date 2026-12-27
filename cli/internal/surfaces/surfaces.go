@@ -754,6 +754,23 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 	}
 	long := func(m *member, w *rows.Window) rows.Text { _, words := m.words(*w); return words }
 	told, news := b.nextAnnouncement(list)
+	// Keep the usual subject priority. A nearer conditional reset belongs
+	// to the same subscription as the projected run-out or return.
+	first := runOut
+	if first == nil {
+		first = back
+	}
+	var priority *member
+	var deadline time.Time
+	for i := range list {
+		m := &list[i]
+		if first != nil && first != m {
+			continue
+		}
+		if t := b.tightDeadline(m); !t.IsZero() && (deadline.IsZero() || t.Before(deadline)) {
+			priority, deadline = m, t
+		}
+	}
 	confirmed := b.confirmedReset(list)
 	metered := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return !m.api() || !m.Available })
 	room := slices.ContainsFunc(list, func(m member) bool { return !m.api() && m.Available })
@@ -765,6 +782,12 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 		return wordf("最早恢复的是 %s：%s", "%s is back first, in %s", farBack.name, text(b.after(farBack.returnsAt).ZH, b.span(farBack.returnsAt).EN))
 	}
 	switch {
+	case !deadline.IsZero():
+		rest := wordf(" 官方预告 %s 前重置", " announced reset by %s", b.glanceTime(deadline, false))
+		if back != nil {
+			rest = plus(b.backAt(back), wordf("，官方预告 %s 前重置", ", announced reset by %s", b.glanceTime(deadline, false)))
+		}
+		return about(priority, wire.SurfaceMarkNone, rest, text("（如果包含你的账号）", "(if it covers your account)"))
 	case runOut != nil:
 		sentence, note, subject = about(runOut, wire.SurfaceMarkWarning, wordf(" %s约 %s 用完", " %s runs out ~%s", forecastQuota(long(runOut, runOut.forecast)), b.glanceTime(*runOut.runsOutAt, true)), rows.Text{})
 		return plus(paceLead, sentence), note, subject
