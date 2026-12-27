@@ -27,9 +27,9 @@ const onSubjectHeads = `
   SettingsJourneyClient SettingsJourneyClient.cockpit SettingsJourneyClient.context SettingsJourneyClient.refresh
   SettingsJourneyClient.stop SettingsJourneyClient.store
   TEGlanceFaceTests TEGlanceFaceTests.drawCaptureScenes TEWidgetTileFaceTests TEWidgetTileFaceTests.drawCaptureScenes
-  WP15Engine WP15Engine.asked WP15Engine.context WP15Engine.previewedAt WP15Engine.rows WP15Engine.start
-  WP15Engine.stop WP15Engine.store WP15Rows WP15Rows.Member WP15Rows.snapshot Member.name Member.ref Member.tight
-  engineTile engineWidget expandedWidgetSettingsStore g1Wait normalEntryTestEnvironment presentSyntheticHostCard
+  WP15Engine WP15Engine.context WP15Engine.rows WP15Engine.start
+  WP15Engine.stop WP15Rows WP15Rows.Member WP15Rows.snapshot Member.name Member.ref Member.tight
+  engineTile engineWidget expandedWidgetSettingsStore normalEntryTestEnvironment presentSyntheticHostCard
   publishLifecycleConsent teWidgetScene
 `.trim().split(/\s+/);
 
