@@ -3,8 +3,8 @@
 // writes one line for each assertion that passed: the journey, the answer (0 is the first reading) and the surface. The step
 // that runs the journeys calls this with its log:
 //   node scripts/train/journey-surfaces.mjs <log>     exit 0 only when no proof is missing
-// A required route needs every surface after every answer. An optional route needs only the surfaces it has: those that showed
-// its first reading, after every later answer too. The others are printed.
+// A required route needs every surface after every answer. An optional route needs the surfaces its case names and
+// those that showed its first reading, after every later answer too. The others are printed.
 import { readFileSync } from "node:fs";
 
 export const REGISTRY = "cli/internal/quota/routes.registry.json";
@@ -18,12 +18,11 @@ export function surfaceProof(registry, log) {
   const journeys = [...registry.routes.flatMap((r) => (r.journey?.cases ?? []).map((c) => [r.id, c, optionalReason(r.candidate)])),
     ...(registry.supplementaryJourneys ?? []).map((c) => ["supplementary", c, false])];
   if (!journeys.length) missing.push("the registry has no journey");
-  for (const [id, { fixture, steps = [] }, optional] of journeys) {
+  for (const [id, { fixture, steps = [], surfaces = [] }, optional] of journeys) {
     for (const surface of SURFACES) {
       const answers = ["first reading", ...steps.map((s) => s.answer)].filter((_, i) => !lines.has(provenLine(fixture, i, surface)));
       if (!answers.length) continue;
-      // An optional route has no such surface when not one of its answers was asserted there.
-      const absent = optional && answers.length === steps.length + 1;
+      const absent = optional && !surfaces.includes(surface) && answers.length === steps.length + 1;
       (absent ? unproven : missing).push(`${id}: the journey ${fixture} did not prove its figure on the ${surface} (${answers.join(", ")})`);
     }
   }

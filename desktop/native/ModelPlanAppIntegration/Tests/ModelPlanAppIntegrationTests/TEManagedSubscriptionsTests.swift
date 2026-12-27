@@ -10,11 +10,11 @@ import ModelPlanWire
 
 final class TEManagedSubscriptionsTests: XCTestCase {
     @MainActor func testD831RemoveAlertHasNoDefaultKey() {
-        let alert = TEManagedSubscriptions.removalAlert(name: "Codex", language: .english)
+        let alert = TEManagedSubscriptions.removalAlert(name: "Codex", language: .english, hasLocalHistory: true)
         XCTAssertEqual(alert.buttons.map(\.title), ["Remove", "Hide Instead", "Cancel"])
         XCTAssertEqual(alert.buttons[0].keyEquivalent, "", "Return never confirms the removal")
         XCTAssertEqual(alert.buttons[1].keyEquivalent, "")
-        XCTAssertFalse(TEManagedSubscriptions.removalAlert(name: "Codex", language: .english, canHide: false).buttons[1].isEnabled)
+        XCTAssertFalse(TEManagedSubscriptions.removalAlert(name: "Codex", language: .english, hasLocalHistory: true, canHide: false).buttons[1].isEnabled)
         XCTAssertEqual(alert.buttons.last?.keyEquivalent, "\u{1b}")
         XCTAssertNil(alert.window.defaultButtonCell)
     }
@@ -50,9 +50,48 @@ final class TEManagedSubscriptionsTests: XCTestCase {
     @MainActor func testRemoveAlertNamesTheRealAddKeyAndSaysHidingPausesReading() {
         for (language, chinese, page, pauses) in [(SettingsLanguage.english, false, "Subscriptions", "pauses reading"),
                                                   (.chinese, true, "订阅", "暂停读取")] {
-            let body = TEManagedSubscriptions.removalAlert(name: "Codex", language: language).informativeText
-            XCTAssertTrue(body.contains(page + " › " + TEAuxiliaryPanel.addKeyTitle(chinese: chinese)), body)
-            XCTAssertTrue(body.contains(pauses), body)
+            for history in [true, false] {
+                let body = TEManagedSubscriptions.removalAlert(name: "Codex", language: language, hasLocalHistory: history).informativeText
+                XCTAssertTrue(body.contains(page + " › " + TEAuxiliaryPanel.addKeyTitle(chinese: chinese)), body)
+                XCTAssertTrue(body.contains(pauses), body)
+            }
         }
+    }
+
+    /// #3621: the sheet says local usage history is kept only where the tool has some.
+    @MainActor func testRemoveAlertSaysUsageHistoryIsKeptOnlyWhereThereIsSome() {
+        for (language, deletes, keeps) in [(SettingsLanguage.english, "quota records on this Mac", "local usage history"),
+                                           (.chinese, "额度记录", "保留本地用量历史")] {
+            let with = TEManagedSubscriptions.removalAlert(name: "Codex", language: language, hasLocalHistory: true).informativeText
+            let without = TEManagedSubscriptions.removalAlert(name: "Codex", language: language, hasLocalHistory: false).informativeText
+            XCTAssertTrue(with.contains(deletes) && with.contains(keeps), with)
+            XCTAssertTrue(without.contains(deletes), without)
+            XCTAssertFalse(without.contains(keeps), without)
+        }
+        XCTAssertTrue(TEManagedSubscriptions.removalAlert(name: "Codex", language: .english, hasLocalHistory: false).informativeText
+            .hasPrefix("This stops all reading and deletes its quota records on this Mac. You can reconnect it from"))
+        XCTAssertTrue(TEManagedSubscriptions.removalAlert(name: "Codex", language: .chinese, hasLocalHistory: false).informativeText
+            .hasPrefix("停止所有读取，删除它在这台 Mac 上的额度记录。以后可以在"))
+    }
+
+    /// #3621: history is there when a history path is read now, or was stopped with its saved usage kept.
+    @MainActor func testLocalHistoryIsReadNowOrKeptFromAStop() throws {
+        func scope(_ id: String, _ state: WireConsentState, kept: Bool? = nil) throws -> WireConsentScope {
+            try WireConsentScope(scope: id, tool: "codex", route: .localLog, detected: true, retired: false, state: state,
+                                 defaultCheck: false, cleanupPending: false, historyKept: kept)
+        }
+        let allowed = try scope("codex.local_history", .allowed)
+        let neverAllowed = try scope("codex.local_history", .unset)
+        let erased = try scope("codex.local_history", .denied)
+        let kept = try scope("codex.local_history", .denied, kept: true)
+        let quota = try scope("codex.runtime_usage", .allowed)
+        let has = { (scopes: [WireConsentScope]) in
+            TEManagedSubscriptions.hasLocalHistory(scopes) { id in scopes.contains { $0.scope == id && $0.state == .allowed } }
+        }
+        XCTAssertTrue(has([quota, allowed]))
+        XCTAssertTrue(has([quota, kept]))
+        XCTAssertFalse(has([quota, neverAllowed]))
+        XCTAssertFalse(has([quota, erased]))
+        XCTAssertFalse(has([quota]), "a key account has no local history path")
     }
 }

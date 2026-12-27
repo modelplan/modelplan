@@ -211,8 +211,9 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 		}
 	}
 	// D90: a pasted key makes the provider a selection too. Consent still decides below whether it is read.
+	saved := savedManualKeyProviders(p.Cache)
 	for _, provider := range []string{"zai", "opencodego", deepseekVendor} {
-		if _, configured := by[provider]; !configured && ManualKeyPresent(p.Cache, provider) {
+		if _, configured := by[provider]; !configured && saved[provider] != "" {
 			by[provider] = Selection{Provider: provider, Backend: BackendNative, Origin: "manual-key"}
 		}
 	}
@@ -267,16 +268,19 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 				x.EndpointNotice = DeepSeekEndpointNotice
 				x.Read = "env:" + x.KeyEnv
 				x.SecretPolicy = "Key is never printed, stored or copied; no credential files, browser sessions or other hosts. Only the sanitized balance (money, no key or account id) is cached."
-				if ManualKeyPresent(p.Cache, x.Provider) {
+				if saved[x.Provider] != "" {
 					x.Read = "the API key entered in ModelPlan"
 					x.SecretPolicy = "The entered key is kept on this Mac and never printed, logged or copied into a cache; no credential files, browser sessions or other hosts. Only the sanitized balance (money, no key or account id) is cached."
 				}
+			}
+			if saved[x.Provider] == ManualKeyMigrationNeeded {
+				x.Read = "saved key migration needed"
 			}
 			if x.KeyEnv != "" {
 				// Only whether a source is there; the value stays where it is.
 				// PRIV-05a: OpenCode Go's key variable is looked at only under the key scope (D529).
 				envSource := x.Provider != "opencodego" || openCodeGoKeyScopeAllowed(policy, mode)
-				x.KeySet = envSource && os.Getenv(x.KeyEnv) != "" || ManualKeyPresent(p.Cache, x.Provider)
+				x.KeySet = envSource && os.Getenv(x.KeyEnv) != "" || saved[x.Provider] != ""
 				if x.Provider == "opencodego" && !x.KeySet && policy.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode) {
 					// D529: OpenCode's store has an opencode-go entry (existence only; the key is read at fetch).
 					x.KeySet = openCodeGoStorePresent()
@@ -643,7 +647,8 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 		}
 	}
 	files := []string{}
-	if tool == "claude" && history {
+	quotaOnly := strings.HasSuffix(scope, ".local_history"+consent.QuotaOnlySuffix)
+	if tool == "claude" && (history || quotaOnly) {
 		files = append(files, "claude-code.json")
 	}
 	if tool == "codex" && scopeClass != consent.Bridge {
@@ -658,6 +663,18 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 		}
 	}
 	names := []string{"native.json", "codexbar.json"}
+	if quotaOnly {
+		// Quota cycles include unprefixed status-line and runtime readings.
+		// Filter their provenance sidecars with them under the same locks.
+		if err := filterQuotaHistoryLedgers(observed, func(row map[string]json.RawMessage, _ string, _ []string, _ bool) bool {
+			var source string
+			_ = json.Unmarshal(row["source"], &source)
+			source = strings.TrimPrefix(strings.TrimPrefix(source, "native:"), "codexbar:")
+			return source == tool || toolid.LedgerTool(source) == tool
+		}); err != nil {
+			return err
+		}
+	}
 	if history || identity {
 		// A01: the quota-history ledgers' provenance sidecars name the tool's cycles too.
 		names = append(names, "cycles.json", "cycles-feeds.json", "pace.json", "pace-feeds.json", "speed.json", "perf.json", "daily-long.json", "imported.json")
@@ -772,6 +789,9 @@ func forgetScopedNative(cache, tool, scope string) error {
 	if len(kept) == len(entries) {
 		return nil
 	}
+	if tool == toolid.OpenCodeGo {
+		delete(doc, "openCodeKeyCheck")
+	}
 	doc["providers"], _ = json.Marshal(kept)
 	out, err := json.Marshal(doc)
 	if err != nil {
@@ -804,6 +824,9 @@ func filterCachedSourceWithWriter(path, name, tool string, history bool, legacy 
 	if json.Unmarshal(b, &doc) != nil {
 		return errors.New("cached readings invalid")
 	}
+	if name == "native.json" && tool == toolid.OpenCodeGo {
+		delete(doc, "openCodeKeyCheck")
+	}
 	if name == "native.json" && tool == "zai" {
 		delete(doc, zaiMembershipKey)
 	}
@@ -834,6 +857,7 @@ func filterCachedSourceWithWriter(path, name, tool string, history bool, legacy 
 	if name == "perf.json" {
 		keys = []string{"rows", "shed", "sessions", "hourly", "live"}
 	}
+	removed := false
 	for _, key := range keys {
 		if doc[key] == nil || string(doc[key]) == "null" {
 			continue
@@ -862,7 +886,13 @@ func filterCachedSourceWithWriter(path, name, tool string, history bool, legacy 
 				kept = append(kept, row)
 			}
 		}
+		removed = removed || len(kept) != len(rows)
 		doc[key], _ = json.Marshal(kept)
+	}
+	// Quota cleanup can remove provider readings from these mixed ledgers.
+	// Leave the usage files alone when no such readings were present.
+	if !history && !removed && (name == "speed.json" || name == "perf.json" || name == "daily-long.json" || name == "imported.json") {
+		return nil
 	}
 	if history && (name == "speed.json" || name == "perf.json") {
 		if err := dropToolLedgerState(doc, tool, legacy); err != nil {
