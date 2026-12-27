@@ -72,6 +72,8 @@ import XCTest
             XCTFail("Synthetic CLI failed: \(arguments.joined(separator: " "))")
             throw CocoaError(.fileReadUnknown)
         }
+        // --quiet, as the app itself asks: the account is read, nothing is printed and no later read is started.
+        if arguments.contains("--quiet") { return [:] }
         return try decode(output.fileHandleForReading.readDataToEndOfFile())
     }
 
@@ -110,7 +112,7 @@ import XCTest
             "consentTextVersion": try XCTUnwrap(before["consentTextVersion"] as? Int), "allow": [scope], "deny": [String]()
         ])
         try response(used: 80)
-        _ = try await command(["quota", "--refresh-account", "--json", "--offline"], helper: helper, environment: environment)
+        _ = try await command(["quota", "--refresh-account", "--quiet"], helper: helper, environment: environment)
         // Age only the disposable fixture, keeping the producer-generated binding and admission stamp.
         let readingURL = cache.appendingPathComponent("codex-account.json")
         var seed = try decode(Data(contentsOf: readingURL))
