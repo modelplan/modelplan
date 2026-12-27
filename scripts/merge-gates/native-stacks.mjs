@@ -7,7 +7,6 @@ import * as G from "./git.mjs";
 
 const SHA = /^[0-9a-f]{40}$/;
 const OPEN_PULLS = "/pulls?state=open";
-export const MAX_STACK_LAYERS = 2;
 export const MAIN_REF = "refs/remotes/origin/main";
 
 // pending: the reads failed, are incomplete or contradict each other, so they establish nothing. failure: consistent reads
@@ -66,17 +65,25 @@ function resolve(pr, repo, stacks, pulls) {
   if (firstOpen < 0) return pending("GitHub stack has no open members");
   const active = entries.slice(firstOpen);
   const historical = entries.slice(0, firstOpen);
-  if (!active.some((p) => p.number === pr.number) || active.some((p) => p.state !== "open" || p.merged_at !== null)
+  if (!active.some((p) => p.number === pr.number) || active.some((p) => !["open", "closed"].includes(p.state) || p.merged_at !== null)
     || historical.some((p) => p.state !== "closed" || !p.merged_at || live.has(p.number))) {
     return pending("GitHub stack has an unresolved member");
   }
-  if (active.some((p) => !live.has(p.number))) return pending("GitHub stack and open PR list disagree");
+  if (active.some((p) => live.has(p.number) !== (p.state === "open"))) return pending("GitHub stack and open PR list disagree");
   // The stack snapshot can be older than the open PR list: every member must match its live PR before a policy verdict.
   // GitHub lists a stacked PR with its stack number and omits the field on any other PR, so a missing number means it left.
   const members = [];
-  for (const e of active) {
+  let blocked = null;
+  for (const [i, e] of active.entries()) {
     const p = live.get(e.number);
     const parent = members.at(-1);
+    // A closed middle layer or a moved head with an open successor blocks the suffix. Keep the
+    // entire snapshot for revalidation, and admit only the independently verified lower prefix.
+    if (parent && active.slice(i + 1).some(next => next.state === "open") &&
+        (!p || (p.stack?.number === stack.number && p.head.ref === e.head.ref && p.head.sha !== e.head.sha))) {
+      blocked = active.slice(i).map(next => ({ number: next.number, sha: next.head.sha, live: live.get(next.number)?.head.sha }));
+      break;
+    }
     if (!p || p.head.ref !== e.head.ref || p.head.sha !== e.head.sha || p.head.repo?.full_name !== repo
       || p.base?.repo?.full_name !== repo || p.base.ref !== (parent?.ref ?? stack.base.ref)
       || p.stack?.number !== stack.number
@@ -87,9 +94,9 @@ function resolve(pr, repo, stacks, pulls) {
     members.push({ number: p.number, ref: p.head.ref, sha: p.head.sha, base: p.base.ref, baseSha: p.base.sha });
   }
   if (stack.base.ref !== "main") return fail("native stack must target main");
-  if (members.length > MAX_STACK_LAYERS) return fail(`native stack exceeds ${MAX_STACK_LAYERS} open layers`);
+  if (!members.some(m => m.number === pr.number)) return pending(`#${blocked[0].number} blocks the rest of the stack`);
   const landed = historical.map((p) => ({ number: p.number, sha: p.head.sha }));
-  return known({ id: stack.id, number: stack.number, trunk: stack.base.ref, members, landed });
+  return known({ id: stack.id, number: stack.number, trunk: stack.base.ref, members, landed, ...(blocked && { blocked }) });
 }
 
 // Which head owns the commits two heads share (#3342). A merge's first parent is the branch that merged, so the owner has
@@ -187,13 +194,17 @@ export async function readStackAdmission({ gh, repo, pr, pulls = () => openPulls
     if (unproven) return pending(`merged stack predecessor #${unproven.number} is not proven on main`);
     // The child's allowed prefix must itself have no undeclared open dependency.
     const members = admission.stack?.members ?? [];
-    const parent = members[1]?.number === pr.number ? open.find((p) => p.number === members[0].number) : null;
-    const below = parent && dependencies(parent, admission.stack, open, readCommits);
-    if (below && !below.waits) return below;
-    const above = dependencies(pr, admission.stack, open, readCommits);
-    if (above?.state === "failure" && !above.waits) return above;
-    // A waiting parent does not hide anything else that is wrong with the child.
-    return below ? { ...below, waits: !above || above.waits === true } : above || admission;
+    const index = members.findIndex(m => m.number === pr.number);
+    let waiting = null;
+    for (const member of members.slice(0, index)) {
+      const below = dependencies(open.find(p => p.number === member.number), admission.stack, open, readCommits);
+      if (below && !below.waits) return below;
+      waiting ??= below;
+    }
+    const own = dependencies(pr, admission.stack, open, readCommits);
+    if (own?.state === "failure" && !own.waits) return own;
+    // A waiting predecessor does not hide anything else that is wrong with the child.
+    return waiting ? { ...waiting, waits: !own || own.waits === true } : own || admission;
   } catch (e) {
     if (e instanceof RateLimitError) throw e;
     return pending("stack membership or open PR ancestry could not be established");

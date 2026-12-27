@@ -7,7 +7,7 @@ import { admission, admittedMirrorHead, GATE_CREATOR, queueEvidence } from "./ad
 import { all } from "./queue-removals.mjs";
 import { EVIDENCE_TTL, fixedHold, gateMark, readinessMark, requiredEvidence, stackMark } from "./evidence.mjs";
 import { lastRelease, releaseUrl } from "../merge-gates/release.mjs";
-import { MAX_STACK_LAYERS, openPulls, readStackMembership, sameStack } from "../merge-gates/native-stacks.mjs";
+import { openPulls, readStackMembership, sameStack } from "../merge-gates/native-stacks.mjs";
 
 const OUTCOME_FIELDS = `updatedAt stack { id } stackEntry { id }
   outcomes: timelineItems(last: 1, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT, CLOSED_EVENT, MERGED_EVENT, REOPENED_EVENT]) {
@@ -160,7 +160,7 @@ function asyncDecision(pr, ctx) {
 // deferred; everything else is taken priority-first, and a priority tier that does not fit starts one position further
 // with every five-minute reconciliation, so a candidate in a tier of n waits at most n sweeps. A PR that an earlier sweep
 // found not ready, with an unchanged readiness mark (evidence.mjs), gives way to PRs without such evidence, so n
-// persistent higher-priority PRs or stack members hold a lower tier for at most n / EVALUATION_BUDGET sweeps per evidence lifetime.
+// persistent higher-priority PRs give way as their evidence accumulates.
 export const EVALUATION_BUDGET = 20;
 // Higher priorities that changed since they were evaluated are evaluated again right before a submission. That has its
 // own bound per run, so a sweep that spent its evaluation budget can still confirm a submission.
@@ -329,7 +329,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
   // request stops a second submission but does not make a ready PR less ready, so judge ignores it and judges the same
   // evidence again under priority pressure; statuses: the commit statuses at the head (null when no evidence was read);
   // full: the PR as judged, with every check page when evidence was read.
-  async function assess(pr, extra = {}) {
+  async function assess(pr, extra = {}, reserved = false) {
     const scoped = { ...ctx, ...extra, force: force && pr.number === only, trialEligible: await trialEligibility(gh, pr) };
     const trial = revoked.has(pr.number) ? { action: "none", why: "trial withdrawal already attempted" } : trialDecision(pr, scoped);
     if (trial) return { decision: trial, ready: false, judge: null, statuses: null, full: pr };
@@ -339,7 +339,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     const unverifiedStack = !scoped.stackMember && (pr.stack !== null || pr.stackEntry !== null);
     if (releaseFreeze || pr.state !== "OPEN" || cheapNone(pr) || unverifiedStack || !SHA.test(pr.headRefOid))
       return { decision: asyncDecision(pr, scoped), ready: false, judge: null, statuses: null, full: pr };
-    evaluations++;
+    if (!reserved) evaluations++;
     scoped.mirrorHead = await admittedMirrorHead(gh, pr);
     pr = await complete(pr);
     const { pr: current, failures } = scoped.force ? { pr, failures: [] } : await queueEvidence(gh, pr, repo);
@@ -430,7 +430,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
       } catch { return false; }
     }));
   }
-  async function collectStack(first) {
+  async function collectStack(first, remaining) {
     // unread: the reads failed, are incomplete or contradict each other, so the stack may be ready and still presses at the
     // priority of its bottom member. Only an established policy violation presses nobody.
     const refuse = (why, unread) => {
@@ -443,6 +443,15 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     if (admission.state !== "success") return refuse(admission.why, admission.state !== "failure");
     if (!admission.stack) return refuse("GitHub stack membership reads disagree", true);
     const { stack } = admission;
+    // Reserve the whole open stack before reading any member's evidence. A blocked suffix
+    // still costs a slot per open PR, and a merged predecessor costs nothing.
+    const cost = stack.members.length + (stack.blocked?.filter(m => m.live).length ?? 0);
+    if (cost > remaining) {
+      if (cost > EVALUATION_BUDGET)
+        out(`::warning::stack #${stack.number} needs ${cost} evaluations, exceeding the entire budget of ${EVALUATION_BUDGET}`);
+      return false;
+    }
+    evaluations += cost;
     const unit = { key: `stack:${stack.number}`, stack, numbers: stack.members.map(m => m.number) };
     const entries = [];
     let rank = -Infinity;
@@ -453,7 +462,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
       if (pr?.number !== m.number || pr.state !== "OPEN" || pr.headRefOid !== m.sha || pr.baseRefName !== m.base || !pr.stack)
         return refuse(`stack member #${m.number} changed during the membership read`, true);
       rank = Math.max(rank, priority(pr));
-      entries.push({ pr, unit, rank, ...await failures.withPr(m.number, () => assess(asMember(pr, stack), { stackMember: true })) });
+      entries.push({ pr, unit, rank, ...await failures.withPr(m.number, () => assess(asMember(pr, stack), { stackMember: true }, true)) });
     }
     for (const [i, entry] of entries.entries()) {
       const up = entries[i - 1]?.pr;
@@ -469,19 +478,21 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     for (const number of unit.numbers) collected.add(number);
     candidates.push(...entries);
   }
-  async function collect(number, listedRank = -Infinity) {
+  async function collect(number, listedRank = -Infinity, remaining = EVALUATION_BUDGET - evaluations) {
     if (collected.has(number)) return;
     collected.add(number);
     const from = candidates.length;
     let pr;
     try {
-      await failures.withPr(number, async () => {
+      const result = await failures.withPr(number, async () => {
         pr = (await gh.graphql(CANDIDATE, { owner, name, number })).repository.pullRequest;
         if (pr?.number !== number) throw new Error("candidate PR unavailable");
         if (pr.state !== "OPEN") { if (inScope(sw, number)) record(pr); return; }
-        if (pr.stack && stackable(number)) return collectStack(pr);
+        if (pr.stack && stackable(number)) return collectStack(pr, remaining);
+        if (remaining < 1) return false;
         candidates.push({ pr, unit: unitOf(number), rank: priority(pr), ...await assess(pr) });
       });
+      if (result === false) return false;
       remember(candidates.slice(from));
     } catch (e) {
       evidence.delete(number);
@@ -491,17 +502,16 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     }
   }
 
-  // Evaluation budget: a stacked PR reserves one evaluation per possible member.
-  const costOf = pr => pr.stack && stackable(pr.number) ? MAX_STACK_LAYERS : 1;
-  const affordable = pr => evaluations + costOf(pr) <= EVALUATION_BUDGET;
-  const total = prs => prs.reduce((n, pr) => n + costOf(pr), 0);
+  // A partial scope can omit members. Only the live membership read can size a stack.
+  const mayOverflow = (prs, reserved = 0) => evaluations + reserved + prs.length > EVALUATION_BUDGET
+    || prs.some(pr => pr.stack && stackable(pr.number));
   const skipped = [];
   const deferred = [];
   let overBudget = false;
   // When not everything fits, PRs with evidence that still holds step aside and only use what the others leave.
   const carried = [];
   async function setAside(prs, reserved = 0) {
-    if (evaluations + reserved + total(prs) <= EVALUATION_BUDGET) return prs;
+    if (!mayOverflow(prs, reserved)) return prs;
     const known = await settled(prs);
     carried.push(...prs.filter((_, i) => known[i]).map(pr => ({ pr, ...evidence.get(pr.number) })));
     return prs.filter((_, i) => !known[i]);
@@ -517,24 +527,24 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
   // A dispatch always evaluates the PR it names, and a pending request is always examined for withdrawal.
   const sweep = only === null;
   const examined = wanted.filter(pr => !sweep || pr.autoMergeRequest);
-  const rest = await setAside(wanted.filter(pr => !examined.includes(pr)), total(examined));
+  const rest = await setAside(wanted.filter(pr => !examined.includes(pr)), examined.length);
   for (const pr of wanted.filter(pr => examined.includes(pr) || rest.includes(pr)))
     tiers.set(priority(pr), [...tiers.get(priority(pr)) ?? [], pr]);
   const turn = Math.floor(now / RECONCILE_MS);
   for (const rank of [...tiers.keys()].sort((a, b) => a - b)) {
     const tier = tiers.get(rank);
-    const start = deferred.length || evaluations + total(tier) > EVALUATION_BUDGET
+    const start = deferred.length || mayOverflow(tier)
       ? turn % tier.length : 0;
     for (const pr of [...tier.slice(start), ...tier.slice(0, start)]) {
       if (collected.has(pr.number)) continue;
       // Withdrawing an earlier auto-merge request is never deferred. A deferred entry counts as an unreadable rank.
-      if (!pr.autoMergeRequest && (deferred.length || !affordable(pr))) {
+      const remaining = pr.autoMergeRequest ? Infinity : EVALUATION_BUDGET - evaluations;
+      if ((!pr.autoMergeRequest && (deferred.length || remaining < 1)) || await collect(pr.number, rank, remaining) === false) {
         deferred.push(pr.number);
         unreadableRank = Math.min(unreadableRank, rank);
         out(`#${pr.number}: deferred to a later run (evaluation budget ${EVALUATION_BUDGET})`);
         continue;
       }
-      await collect(pr.number, rank);
     }
   }
   const pressing = () => candidates.filter(c => c.ready && c.included !== false);
@@ -560,8 +570,10 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
       for (const pr of await setAside(higher)) {
         if (collected.has(pr.number)) continue;
         // Out of budget, a higher rank that cannot be read holds lower candidates like an unreadable one.
-        if (!affordable(pr)) { overBudget = true; unreadableRank = Math.min(unreadableRank, priority(pr)); continue; }
-        await collect(pr.number, priority(pr));
+        if (evaluations >= EVALUATION_BUDGET || await collect(pr.number, priority(pr)) === false) {
+          overBudget = true;
+          unreadableRank = Math.min(unreadableRank, priority(pr));
+        }
       }
     } catch (e) {
       // An unreadable global priority list cannot establish that any arm is safe.
@@ -572,7 +584,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
   // A sweep renews the oldest evidence with the evaluations that are left.
   for (const { pr, why } of carried.sort((a, b) => a.at - b.at)) {
     if (collected.has(pr.number)) continue;
-    if (sweep && affordable(pr)) { await collect(pr.number, priority(pr)); continue; }
+    if (sweep && evaluations < EVALUATION_BUDGET && await collect(pr.number, priority(pr)) !== false) continue;
     overBudget = true;
     out(`#${pr.number}: none (${clean(why)}; unchanged since an earlier run)`);
   }
@@ -635,10 +647,13 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     const higher = (await higherAmong(open, limit)).filter(pr => !unit.numbers.includes(pr.number));
     const known = await settled(higher);
     for (const pr of higher.filter((_, i) => !known[i])) {
-      if (costOf(pr) > refreshLeft) { unreadableRank = Math.min(unreadableRank, priority(pr)); break; }
+      if (refreshLeft < 1) { unreadableRank = Math.min(unreadableRank, priority(pr)); break; }
       const before = evaluations;
       collected.delete(pr.number);
-      await collect(pr.number, priority(pr));
+      if (await collect(pr.number, priority(pr), refreshLeft) === false) {
+        unreadableRank = Math.min(unreadableRank, priority(pr));
+        break;
+      }
       refreshLeft -= evaluations - before;
     }
     pressure = pressureFrom(pressing());
@@ -654,12 +669,12 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     const limit = limitOf(rank);
     const pressers = () => pressing().filter(c => c.unit.key !== unit.key && c.rank <= limit);
     for (const c of new Map(pressers().map(c => [c.unit.key, c])).values()) {
-      if (costOf(c.pr) > refreshLeft) return false;
+      if (refreshLeft < 1) return false;
       const stale = candidates.filter(x => x.unit.key === c.unit.key);
       for (const x of stale) collected.delete(x.pr.number);
       const before = evaluations;
       const from = candidates.length;
-      await collect(c.pr.number, c.rank);
+      if (await collect(c.pr.number, c.rank, refreshLeft) === false) return false;
       refreshLeft -= evaluations - before;
       // Only what this read returned counts: another presser may still be an entry from the collection.
       const fresh = new Set(candidates.slice(from));

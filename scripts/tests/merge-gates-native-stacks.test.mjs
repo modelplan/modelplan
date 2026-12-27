@@ -484,7 +484,7 @@ test("an otherwise native child cannot also contain a second open branch", async
   assert.match(posts[0].description, /undeclared dependency #12/);
 });
 
-test("a parent branch alone grants no admission, and three native layers exceed the limit", async (t) => {
+test("a parent branch alone grants no admission, and a third declared layer passes", async (t) => {
   const f = await fixture(t);
   f.stacks.length = 0;
   const unregistered = await f.evaluate("--pr", 11);
@@ -494,13 +494,37 @@ test("a parent branch alone grants no admission, and three native layers exceed 
   const third = pull(12, ref("third", f.commit("third native layer")), f.child.head);
   f.stacks.push(f.parent, f.child, third);
   f.prs.push(third);
-  const tooDeep = await f.evaluate("--pr", 12);
-  assert.deepEqual(states(tooDeep), ["failure"]);
-  assert.match(tooDeep[0].description, /exceeds 2 open layers/);
+  const { stdout } = await run(process.execPath, [script("native-stacks"), "12", third.head.sha], { cwd: f.cwd, env: f.env });
+  assert.equal(stdout, "");
   // The third PR leaves with the same head and base while the stack read is older: contradictory, not a violation.
   f.state.departed.add(12);
   const departed = await f.evaluate("--pr", 11);
   assert.deepEqual(states(departed), ["pending"]);
+});
+
+test("#3949 repo checks admit each of seven layers and still prove the current parent", async (t) => {
+  const f = await unstacked(t);
+  f.stacks.push(f.parent);
+  assert.equal(await f.verdict(f.parent), "pass");
+  f.child.base = f.parent.head;
+  f.stacks.push(f.child);
+  for (let number = 12; number <= 16; number++) {
+    const base = f.stacks.at(-1).head;
+    const name = `layer-${number}`;
+    f.branch(name, base.sha);
+    const layer = pull(number, ref(name, f.commit(name)), base);
+    f.prs.push(layer);
+    f.stacks.push(layer);
+  }
+  for (const layer of f.stacks) assert.equal(await f.verdict(layer), "pass", String(layer.number));
+  const middle = f.stacks[3];
+  f.advance(middle);
+  f.stacks[4].base = middle.head;
+  assert.equal(await f.verdict(f.stacks[2]), "pass");
+  assert.match(await f.verdict(f.stacks[6]), /#14 does not contain current parent #13/);
+  middle.state = "closed";
+  assert.equal(await f.verdict(f.stacks[2]), "pass");
+  assert.match(await f.verdict(f.stacks[6]), /#13 blocks the rest of the stack/);
 });
 
 test("native stack design evidence stays bound to its own head across a verified code-review carry", () => {
