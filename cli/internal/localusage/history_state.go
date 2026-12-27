@@ -44,8 +44,18 @@ func SavedUsage(cache string, admission consent.Admission) map[string]bool {
 			(!state.HistoryStopped(scope) && !state.AllowsScope(scope, admission.Mode())) {
 			continue
 		}
+		path := filepath.Join(dir, file.Name())
+		if tool == antigravityTool {
+			profile, ok := loadAntigravityCache(path)
+			if ok && state.CaptureAllowed(profile.Admission, scope) {
+				saved[scope] = slices.ContainsFunc(profile.Rows, func(row HistoryRow) bool {
+					return row.HistoryCounts.valid().known()
+				})
+			}
+			continue
+		}
 		var profile historyState
-		if !historyLoad(filepath.Join(dir, file.Name()), &profile, 8<<20) || profile.SchemaVersion != 1 ||
+		if !historyLoad(path, &profile, 8<<20) || profile.SchemaVersion != 1 ||
 			!state.CaptureAllowed(profile.Admission, scope) {
 			continue
 		}
