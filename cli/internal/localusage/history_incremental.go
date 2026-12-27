@@ -12,6 +12,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -138,8 +139,8 @@ type historyState struct {
 	CopilotStartTimes    bool     `json:"copilotStartTimes,omitempty"`
 }
 
-// Version 3 retains legacy recorded totals, including across migrated copies.
-const kimiDecoderVersion = 3
+// Version 4 replays files that could have stopped at an invalid count.
+const kimiDecoderVersion = 4
 
 // Version 2 already stored one row per file and relied on read-time pairing, so
 // a cache-only read of a version 2 snapshot must pair too; the version 3 replay
@@ -466,7 +467,11 @@ func readHistoryCacheInLocation(cache, tool string, a HistoryAccess, now time.Ti
 	} else {
 		entries := s.Entries
 		if tool == "kimi" && s.KimiDecoder >= kimiPairedReadVersion {
-			entries = kimiUnpairedEntries(entries, cutoff, now)
+			var partial bool
+			entries, partial = kimiLedger(entries, cutoff, now)
+			if partial && r.Availability == "ok" {
+				r.Availability = "partial"
+			}
 		}
 		for _, entry := range entries {
 			emit(entry)
@@ -514,7 +519,7 @@ func historyEntryInWindow(entry historyStored, cutoff, now time.Time) bool {
 // the record offset when the wire format has no message ID.
 func kimiTurnID(row historyDatum, counts HistoryCounts, sequence int64) string {
 	id := row.ID
-	if id == "" {
+	if id == "" || len(id) > 512 {
 		id = fmt.Sprintf("offset:%d", sequence)
 	} else {
 		id = "message:" + id
@@ -522,7 +527,38 @@ func kimiTurnID(row historyDatum, counts HistoryCounts, sequence int64) string {
 	return fmt.Sprintf("%t:%s:%s:%s", row.KimiCode, kimiSignature(row.At.UnixMilli(), counts), row.Model, id)
 }
 
-// Pulse@8f56b6fc Sources/Pulse/Usage/KimiCLIStore.swift matches migrated
+// Pulse@0a220151 KimiCLIStore.ledger checks the sum after migration pairing.
+// Use a stable order for cache reads and keep checking after a rejected turn.
+func kimiLedger(stored map[string]historyStored, cutoff, now time.Time) (map[string]historyStored, bool) {
+	entries := kimiUnpairedEntries(stored, cutoff, now)
+	ids := make([]string, 0, len(entries))
+	for id := range entries {
+		ids = append(ids, id)
+	}
+	slices.SortFunc(ids, func(a, b string) int {
+		if order := entries[a].At.Compare(entries[b].At); order != 0 {
+			return order
+		}
+		return strings.Compare(a, b)
+	})
+	var sum int64
+	partial := false
+	for _, id := range ids {
+		entry := entries[id]
+		n, ok := kimiTally(entry.HistoryCounts)
+		if !ok || n > math.MaxInt64-sum {
+			delete(entries, id)
+			partial = true
+			continue
+		}
+		sum += n
+		entry.HistoryCounts = kimiAdditiveCounts(entry.HistoryCounts)
+		entries[id] = entry
+	}
+	return entries, partial
+}
+
+// Pulse@bdbd4ca0 Sources/Pulse/Usage/KimiCLIStore.swift matches migrated
 // copies by second and counts. Pair one legacy turn per Kimi Code turn.
 func kimiUnpairedEntries(entries map[string]historyStored, cutoff, now time.Time) map[string]historyStored {
 	result := make(map[string]historyStored, len(entries))
@@ -568,9 +604,23 @@ func kimiUnpairedEntries(entries map[string]historyStored, cutoff, now time.Time
 	return result
 }
 
+// Missing additive counters mean zero. A legacy total may include unclassified
+// tokens, so leave its missing components unknown.
+func kimiAdditiveCounts(c HistoryCounts) HistoryCounts {
+	if c.Total == nil {
+		for _, p := range []**int64{&c.Input, &c.Output, &c.CacheRead, &c.CacheWrite} {
+			if *p == nil {
+				*p = new(int64)
+			}
+		}
+	}
+	return c
+}
+
 // A legacy remainder can identify a fully classified copy when every input
 // component was recorded. Use it for matching only; it never becomes output.
 func kimiPairSignature(timestamp int64, c HistoryCounts) string {
+	c = kimiAdditiveCounts(c)
 	if c.Output == nil && c.Total != nil && c.Input != nil && c.CacheRead != nil && c.CacheWrite != nil {
 		known := *c.Input + *c.CacheRead + *c.CacheWrite
 		if *c.Total >= known {
@@ -582,49 +632,108 @@ func kimiPairSignature(timestamp int64, c HistoryCounts) string {
 }
 
 type kimiReplay struct {
-	Entries map[string]historyStored `json:"entries"`
+	Entries     map[string]historyStored `json:"entries"`
+	Rejected    map[string]bool          `json:"rejected,omitempty"`
+	PreviousIDs map[string]string        `json:"previousIds,omitempty"`
+}
+
+func kimiHadOversizedBucket(c HistoryCounts) bool {
+	for _, n := range []*int64{c.Input, c.Output, c.CacheRead, c.CacheWrite} {
+		if n != nil && *n > maxHistoryCount {
+			return true
+		}
+	}
+	return false
+}
+
+// Version 3 hashed the counts after dropping oversized buckets. Keep the old
+// keyed identity across bounded reads, without persisting offsets or message IDs.
+func (pending *kimiReplay) rememberPreviousID(a HistoryAccess, fileKey, id string, row historyDatum, sequence int64) {
+	old := kimiTurnID(row, row.Counts.valid(), sequence)
+	previous := historyHash(a.Key, "history/entry/"+a.ProfileRef+"/kimi", fileKey+"\x00"+old)
+	if pending.PreviousIDs == nil {
+		pending.PreviousIDs = map[string]string{}
+	}
+	pending.PreviousIDs[id] = previous
 }
 
 // Publish a completed replay together with its cursor. Rows whose original
 // records are gone survive under their old keys until normal retention expires.
-func finishKimiReplay(entries, replay map[string]historyStored, previous []string) bool {
-	byTurn := map[string][]string{}
-	sort.Strings(previous)
-	for _, id := range previous {
-		if _, seen := replay[id]; !seen {
-			entry := entries[id]
-			key := kimiSignature(entry.At.UnixMilli(), entry.HistoryCounts)
-			byTurn[key] = append(byTurn[key], id)
-		}
-	}
+func finishKimiReplay(entries map[string]historyStored, pending *kimiReplay, previous []string) bool {
+	replay := pending.Entries
 	ids := make([]string, 0, len(replay))
 	for id := range replay {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	var replaced []string
+	// Reserve exact matches before using signatures, so a restored turn
+	// cannot consume a distinct turn with the same partial counts.
+	matches := map[string]string{}
+	replaced := map[string]bool{}
 	for _, id := range ids {
-		entry := replay[id]
-		oldID := id
-		if _, seen := entries[id]; !seen {
+		if _, found := entries[id]; found {
+			matches[id] = id
+			replaced[id] = true
+		}
+	}
+	for _, id := range ids {
+		oldID := pending.PreviousIDs[id]
+		if _, found := entries[oldID]; found && !replaced[oldID] && matches[id] == "" {
+			matches[id] = oldID
+			replaced[oldID] = true
+		}
+	}
+	for id := range pending.Rejected {
+		if _, found := entries[id]; found {
+			replaced[id] = true
+		}
+	}
+	byTurn := map[string][]string{}
+	sort.Strings(previous)
+	for _, id := range previous {
+		if !replaced[id] {
+			entry := entries[id]
 			key := kimiSignature(entry.At.UnixMilli(), entry.HistoryCounts)
+			byTurn[key] = append(byTurn[key], id)
+		}
+	}
+	// Imported profiles and older caches may have different keys. Match
+	// complete signatures first, then the version-three form, one for one.
+	for _, sanitized := range []bool{false, true} {
+		for _, id := range ids {
+			if matches[id] != "" {
+				continue
+			}
+			entry := replay[id]
+			counts := entry.HistoryCounts
+			if sanitized {
+				if !kimiHadOversizedBucket(counts) {
+					continue
+				}
+				counts = counts.valid()
+			}
+			key := kimiSignature(entry.At.UnixMilli(), counts)
 			copies := byTurn[key]
 			if len(copies) == 0 {
 				continue
 			}
-			oldID = copies[len(copies)-1]
+			oldID := copies[len(copies)-1]
 			byTurn[key] = copies[:len(copies)-1]
+			matches[id] = oldID
+			replaced[oldID] = true
 		}
+	}
+	for id, oldID := range matches {
+		entry := replay[id]
 		if entry.Model == "" {
 			entry.Model = entries[oldID].Model
 			replay[id] = entry
 		}
-		replaced = append(replaced, oldID)
 	}
 	if len(entries)-len(replaced)+len(replay) > 20000 {
 		return false
 	}
-	for _, id := range replaced {
+	for id := range replaced {
 		delete(entries, id)
 	}
 	for id, entry := range replay {
@@ -1186,6 +1295,19 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 				}
 				return false
 			}
+			rejected := cursor.Decode.kimiRejected
+			cursor.Decode.kimiRejected = nil
+			if rejected != nil && cursor.KimiReplay != nil {
+				// Retire only a matching old partial turn on completed replay.
+				old := kimiTurnID(*rejected, rejected.Counts.valid(), sequence)
+				id := historyHash(a.Key, "history/entry/"+a.ProfileRef+"/kimi", fileKey+"\x00"+old)
+				if _, found := s.Entries[id]; found {
+					if cursor.KimiReplay.Rejected == nil {
+						cursor.KimiReplay.Rejected = map[string]bool{}
+					}
+					cursor.KimiReplay.Rejected[id] = true
+				}
+			}
 			if tool == "grok" && filepath.Base(rel) == "summary.json" && cursor.Decode.GrokScope == "excluded" {
 				for id, entry := range s.Entries {
 					if entry.ScopeRef == fileKey {
@@ -1212,7 +1334,10 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 				}
 			}
 			for _, row := range rows {
-				c := row.Counts.valid()
+				c := row.Counts
+				if tool != toolid.Kimi {
+					c = c.valid()
+				}
 				// A cost-only row (a Grok turn cost no model can claim) is kept: its recorded cost is the only copy.
 				if !c.known() && row.Copilot == nil && row.CostUSD == nil {
 					continue
@@ -1229,10 +1354,10 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 				}
 				var id string
 				if tool == "kimi" {
-					if len(row.ID) > 512 {
-						row.ID = ""
-					}
 					id = historyHash(a.Key, "history/entry/"+a.ProfileRef+"/kimi", fileKey+"\x00"+kimiTurnID(row, c, sequence))
+					if cursor.KimiReplay != nil && kimiHadOversizedBucket(c) {
+						cursor.KimiReplay.rememberPreviousID(a, fileKey, id, row, sequence)
+					}
 				} else if row.Copilot != nil {
 					// Every OTel copy is kept until its cross-file metadata
 					// has been reconciled. Anonymous calls are distinct.
@@ -1422,12 +1547,15 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			}
 		}
 		if cursor.KimiReplay != nil && fileStatus == "ok" && cursor.Offset == info.Size() {
-			if finishKimiReplay(s.Entries, cursor.KimiReplay.Entries, kimiFiles[fileKey]) {
+			if finishKimiReplay(s.Entries, cursor.KimiReplay, kimiFiles[fileKey]) {
 				cursor.KimiReplay = nil
 			} else {
 				markFile("partial")
 				retrySource = true
 			}
+		}
+		if cursor.Decode.KimiOverflow && fileStatus == "ok" {
+			markFile("partial")
 		}
 		f.Close()
 		// Incomplete unchanged suffixes wait for source changes. Transient I/O
@@ -1481,7 +1609,11 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 	if s.Availability == "ok" && (!checking || tool == toolid.Grok) {
 		entries := s.Entries
 		if tool == "kimi" {
-			entries = kimiUnpairedEntries(entries, cutoff, now)
+			var partial bool
+			entries, partial = kimiLedger(entries, cutoff, now)
+			if partial {
+				s.Availability = "partial"
+			}
 		}
 		for _, e := range entries {
 			if e.Copilot != nil && (e.Copilot.Kind == "shutdown" || e.Copilot.Kind == "checkpoint" || e.Copilot.Kind == "trace" || e.Copilot.Kind == "otel") {
