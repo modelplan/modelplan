@@ -19,7 +19,7 @@ struct JourneyDrawing: Equatable {
     struct Figure: Equatable, Decodable { let role: String?; let text: String }
 
     var figures: [Figure] = []
-    /// The sentence the surface says for the subscription; nil when it has no row for it. The Deck has none.
+    /// The sentence on the subscription's row, or the Deck's consent text when the signed-out row leaves.
     var spoken: String?
     /// The subscriptions the Deck draws as a lost reading.
     var lost = 0
@@ -54,11 +54,18 @@ struct JourneyFigures {
 
     /// What is wrong with the surface, or nil.
     func problem(on surface: JourneySurface, with drawing: JourneyDrawing) -> String? {
-        let none = reading == .lost || reading == .gone
         if surface == .deck {
             let lost = reading == .lost ? 1 : 0
             if drawing.lost != lost { return "draws \(drawing.lost) lost readings, expected \(lost)" }
-            return none ? nothingDrawn(drawing) : allDrawn(drawing)
+            if reading == .gone {
+                if let problem = nothingDrawn(drawing) { return problem }
+                guard let text = drawing.spoken, text == "We ask before reading" ||
+                    text.hasPrefix("Waiting for consent · select the key to review") else {
+                    return "missing the consent text on Quota All after sign-out"
+                }
+                return nil
+            }
+            return reading == .lost ? nothingDrawn(drawing) : allDrawn(drawing)
         }
         guard let spoken = drawing.spoken else { return reading == .gone ? nothingDrawn(drawing) : "has no row for the subscription" }
         if reading == .gone { return "still has a row: " + spoken }
@@ -117,6 +124,9 @@ struct JourneyFigures {
     private let web: WKWebView
     private let appearance = CockpitAppearance(theme: .night, locale: .en, profile: .full, reduceMotion: true, skin: .teBlack)
     private var scope = "all"
+    // The bridge accepts only the latest display's rendered receipt and installs its member keys then.
+    private var rendered = false
+    private var signedOutNames: [String: String] = [:]
     private var opened = false
     private var outbox: [Message] = []
     private var sending = false
@@ -144,13 +154,17 @@ struct JourneyFigures {
         .appendingPathComponent("../../../../..").standardizedFileURL
 
     /// What the page draws, read by the script that the browser check of the same journeys uses.
-    func drawing() async throws -> JourneyDrawing? {
-        struct Reply: Decodable { let figures: [JourneyDrawing.Figure]; let lost: Int }
+    func drawing(tool: String) async throws -> JourneyDrawing? {
+        struct Reply: Decodable { let figures: [JourneyDrawing.Figure]; let lost: Int; let spoken: String? }
         guard !ended, bridge.ready, !bridge.blocked else { return nil }
         let script = try String(contentsOf: Self.repository.appendingPathComponent("desktop/tests/shared/deck-quota-figures.js"), encoding: .utf8)
-        guard let raw = try await web.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page) as? String else { return nil }
+        let ready = rendered && !sending && outbox.isEmpty
+        let name = signedOutNames[tool] ?? ""
+        let arguments: [String: Any] = ["rendered": ready, "signedOutName": name]
+        guard let raw = try await web.callAsyncJavaScript(script, arguments: arguments, in: nil, contentWorld: .page) as? String,
+              rendered, !sending, outbox.isEmpty else { return nil }
         let reply = try JSONDecoder().decode(Reply.self, from: Data(raw.utf8))
-        return JourneyDrawing(figures: reply.figures, spoken: nil, lost: reply.lost)
+        return JourneyDrawing(figures: reply.figures, spoken: reply.spoken, lost: reply.lost)
     }
 
     func open() {
@@ -159,11 +173,20 @@ struct JourneyFigures {
         web.load(URLRequest(url: URL(string: "modelplan-cockpit://bundle/index.html?pageId=\(bridge.pageID.uuidString)&skin=te&form=deck")!))
     }
 
-    func display(_ data: WireCockpitData, ticket: CockpitQueryTicket) { send(try? bridge.display(data, ticket: ticket)) }
+    func display(_ data: WireCockpitData, ticket: CockpitQueryTicket) {
+        guard let raw = try? bridge.display(data, ticket: ticket) else { return }
+        rendered = false
+        signedOutNames.removeAll()
+        for row in data.projection.rows where row.reason.code.rawValue == "not_signed_in" && row.reason.text.en == "Not signed in" {
+            if row.surfaces.contains(.settings) && !row.surfaces.contains(.dock) { signedOutNames[row.id] = row.name.en }
+        }
+        send(raw)
+    }
 
     func updateScope(_ key: String) {
         scope = key
-        guard bridge.ready, !bridge.blocked else { return }
+        // The coordinator already knows the new keys. Hold its choice until the bridge can send it.
+        guard rendered, bridge.ready, !bridge.blocked else { return }
         send(try? bridge.setShell(shell))
     }
 
@@ -171,6 +194,8 @@ struct JourneyFigures {
         guard !ended else { return }
         // A page that has not loaded yet holds nothing; the journey opens the next one.
         guard bridge.ready, let raw = try? bridge.clear(adopting: context) else { discard(); return }
+        rendered = false
+        signedOutNames.removeAll()
         await withCheckedContinuation { continuation in
             clearWaiters.append(continuation)
             send(raw, call: "clear")
@@ -186,6 +211,7 @@ struct JourneyFigures {
     func discard() {
         guard !ended else { return }
         ended = true
+        signedOutNames.removeAll()
         outbox.removeAll()
         bridge.dispose()
         web.configuration.userContentController.removeScriptMessageHandler(forName: "cockpit")
@@ -237,6 +263,9 @@ struct JourneyFigures {
               let receipt = try? bridge.accept(raw, source: .init(mainFrame: true, origin: "modelplan-cockpit://bundle")) else { return }
         switch receipt {
         case .ready: present()
+        case .rendered:
+            rendered = true
+            updateScope(scope)
         case .cleared:
             let waiters = clearWaiters
             clearWaiters.removeAll()
@@ -314,7 +343,7 @@ struct JourneyFigures {
         let scope = member?.id ?? "all"
         if coordinator.selectedScope != scope { coordinator.selectScope(scope) }
         guard coordinator.selectedScope == scope else { return nil }
-        return try await page.drawing()
+        return try await page.drawing(tool: tool)
     }
 
     private func glance(_ tool: String, _ application: EngineDockMenuApplication) throws -> JourneyDrawing? {

@@ -55,7 +55,12 @@ test('TE audit rejects a provider dropped from Usage after a valid bridge delive
 // expected figures are the ones in the route registry; there is no second set.
 const repo = path => fileURLToPath(new URL('../../../../' + path, import.meta.url));
 const registry = JSON.parse(readFileSync(repo('cli/internal/quota/routes.registry.json'), 'utf8'));
-const deckFigures = `(() => {${readFileSync(repo('desktop/tests/shared/deck-quota-figures.js'), 'utf8')}})()`;
+const figureScript = readFileSync(repo('desktop/tests/shared/deck-quota-figures.js'), 'utf8');
+const deckFigures = `(() => {
+  const rendered = window.requestedDisplay && window.drawnDisplay === window.requestedDisplay;
+  const signedOutName = window.signedOutName;
+  ${figureScript}
+})()`;
 // A required journey needs the Deck; one of an optional route is checked here only when its `surfaces` name the Deck.
 const deckJourneys = ({ routes, supplementaryJourneys }) => [
   ...routes.flatMap(route => (route.journey.cases ?? []).filter(entry => !optionalReason(route.candidate) || entry.surfaces?.includes('deck'))
@@ -75,12 +80,19 @@ test('an optional reader journey is checked on the Deck only when it names the D
   expect(journeys.map(entry => entry.fixture)).toEqual(expect.arrayContaining(required));
 });
 
+const signedOutText = /^(We ask before reading$|Waiting for consent · select the key to review)/;
+
 /** What is wrong with the drawn figures, or null. A case with one figure names no window; a case with several names each one's. */
-function wrongFigures({ remaining, remainingPercent, state }, { figures, lost }) {
+function wrongFigures({ remaining, remainingPercent, state }, drawing) {
+  if (!drawing) return 'has drawn nothing';
+  const { figures, lost } = drawing;
   const drawn = figures.map(({ role, text }) => (remaining ? role + ' ' : '') + (text || 'nothing')).sort();
   const wanted = remaining ? Object.entries(remaining).map(([role, percent]) => role + ' ' + percent + '%').sort()
     : remainingPercent === undefined ? [] : [remainingPercent + '%'];
   if (drawn.join() !== wanted.join()) return 'draws [' + drawn.join(', ') + '], the provider answered [' + wanted.join(', ') + ']';
+  if (state === 'failed-no-information-no-action' && !signedOutText.test(drawing.spoken)) {
+    return 'missing the consent text on Quota All after sign-out';
+  }
   const wantedLost = state === 'failed-no-valid-reading-must-act' ? 1 : 0;
   return lost === wantedLost ? null : lost + ' lost readings stand on the Deck, expected ' + wantedLost;
 }
@@ -101,20 +113,46 @@ test.describe('reader journeys on the Deck', () => {
     expect(saved).toMatchObject({ fixture: journey.fixture, answer: journey.steps[number - 1]?.answer ?? '' });
     return saved.data;
   };
-  /** Opens the Deck on the subscription, as its widget tile does, or on all of them when the reader has none left. */
-  async function draw(page, baseURL, reader, data) {
+  /** Open a ready page with the same display receipts as the native host. */
+  async function openDeck(page, baseURL, reader) {
     const send = rawCommands();
     const deliver = async (type, body) => {
-      const accepted = await page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, body));
+      const accepted = await page.evaluate(({ raw, reader }) => {
+        const message = JSON.parse(raw);
+        if (message.type === 'display') {
+          window.requestedDisplay = message.requestId;
+          const row = message.data.projection.rows.find(row => row.id === reader);
+          window.signedOutName = row?.reason.code === 'not_signed_in' && row.reason.text.en === 'Not signed in' &&
+            row.surfaces.includes('settings') && !row.surfaces.includes('dock') ? row.name.en : '';
+        }
+        return window.modelPlanCockpit.receive(raw);
+      }, { raw: send(type, body), reader });
       expect(accepted, type).toBe(true);
     };
-    const account = data.projection.rows.find(row => row.id === reader)?.accounts.find(entry => entry.windows.length);
-    const scope = account ? account.subscriptionRef ?? reader + '#' + account.route : 'all';
     await page.goto(baseURL + '/?skin=te&pageId=' + pageId + '&form=deck');
+    await page.evaluate(() => {
+      window.webkit = { messageHandlers: { cockpit: { postMessage(raw) {
+        const message = JSON.parse(raw);
+        if (message.type === 'rendered') window.drawnDisplay = message.requestId;
+      } } } };
+    });
     await deliver('load', { appearance: { ...appearance, reduceMotion: true }, shell });
     await deliver('visibility', { visible: true, occluded: false, key: true });
+    return deliver;
+  }
+
+  /** Select the subscription as its widget tile does, or All when the reader has none left. */
+  async function showAnswer(deliver, reader, data) {
+    const account = data.projection.rows.find(row => row.id === reader)?.accounts.find(entry => entry.windows.length);
+    const scope = account ? account.subscriptionRef ?? reader + '#' + account.route : 'all';
     await deliver('display', { data });
     await deliver('shell', { ...shell, scope });
+  }
+
+  async function draw(page, baseURL, reader, data) {
+    const deliver = await openDeck(page, baseURL, reader);
+    await showAnswer(deliver, reader, data);
+    return deliver;
   }
   /** What is wrong on the Deck once its figures have faded in, for an expectation. */
   const onDeck = (page, expected, message) => expect.poll(async () => wrongFigures(expected, JSON.parse(await page.evaluate(deckFigures))), { message });
@@ -128,6 +166,64 @@ test.describe('reader journeys on the Deck', () => {
       }
     });
   }
+
+  async function holdRendered(page) {
+    await page.evaluate(() => {
+      const host = window.webkit.messageHandlers.cockpit;
+      const accept = host.postMessage;
+      host.postMessage = raw => {
+        if (JSON.parse(raw).type === 'rendered') window.admit = () => accept(raw);
+      };
+    });
+  }
+
+  test('#3782: a second sign-in needs its own rendered receipt before the Deck can show its subscription', async ({ page, baseURL }) => {
+    const journey = journeys.find(entry => entry.fixture === 'kiro-acp');
+    const signedOut = journey.steps.findIndex(step => step.answer === 'signed-out');
+    const current = journey.steps[signedOut + 1];
+    const data = answerOf(journey, signedOut + 2);
+    const account = data.projection.rows.find(row => row.id === journey.reader).accounts[0];
+    expect(account.subscriptionRef).toBeNull();
+    const scope = journey.reader + '#' + account.route;
+    await page.setViewportSize({ width: 580, height: 528 });
+    const deliver = await draw(page, baseURL, journey.reader, answerOf(journey, signedOut + 1));
+    expect(JSON.parse(await page.evaluate(deckFigures))).toEqual({
+      figures: [], lost: 0, spoken: expect.stringMatching(signedOutText),
+    });
+    // Hold back the new receipt. The host still knows only All, so it cannot send the new scope yet.
+    await holdRendered(page);
+    await deliver('display', { data });
+    expect(await page.evaluate(deckFigures)).toBeNull();
+    await page.evaluate(() => window.admit());
+    await deliver('shell', { ...shell, scope });
+    expect(wrongFigures(current, JSON.parse(await page.evaluate(deckFigures)))).toBeNull();
+  });
+
+  test('#3833: a ready Deck cannot prove sign-out before the answer is drawn', async ({ page, baseURL }) => {
+    const journey = journeys.find(entry => entry.fixture === 'kiro-acp');
+    const index = journey.steps.findIndex(step => step.answer === 'signed-out');
+    const signedOut = journey.steps[index];
+    const deliver = await openDeck(page, baseURL, journey.reader);
+    const check = async () => wrongFigures(signedOut, JSON.parse(await page.evaluate(deckFigures)));
+    expect(await page.evaluate(deckFigures)).toBeNull();
+    expect(await check()).not.toBeNull();
+    await holdRendered(page);
+    await showAnswer(deliver, journey.reader, answerOf(journey, index));
+    expect(await page.evaluate(deckFigures)).toBeNull();
+    expect(await check()).not.toBeNull();
+    await page.evaluate(() => window.admit());
+    expect(await check()).toContain('55%');
+    await showAnswer(deliver, journey.reader, answerOf(journey, index + 1));
+    expect(await page.evaluate(deckFigures)).toBeNull();
+    expect(await check()).not.toBeNull();
+    await page.evaluate(() => window.admit());
+    expect(await check()).toBeNull();
+    // The signed-out tool leaves the Deck. The other subscriptions still draw their consent text.
+    await page.locator('[data-role=te-deck] :is(.te-consent-link, .te-lower h2)').evaluateAll(links => {
+      for (const link of links) link.style.visibility = 'hidden';
+    });
+    expect(await check()).not.toBeNull();
+  });
 
   test('a changed and a missing figure on the Deck make a route fail', async ({ page, baseURL }) => {
     const journey = journeys.find(entry => entry.fixture === 'claude-file');

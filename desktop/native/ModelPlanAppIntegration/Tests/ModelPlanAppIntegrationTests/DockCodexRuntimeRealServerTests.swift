@@ -72,7 +72,24 @@ import XCTest
             XCTFail("Synthetic CLI failed: \(arguments.joined(separator: " "))")
             throw CocoaError(.fileReadUnknown)
         }
+        // --quiet, as the app itself asks: the account is read, nothing is printed and no later read is started.
+        if arguments.contains("--quiet") { return [:] }
         return try decode(output.fileHandleForReading.readDataToEndOfFile())
+    }
+
+    /// The three journeys below need the real CLI; this one keeps the way they ask for a read honest without it.
+    func testAQuietRefreshIsAcceptedWithoutOutput() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("codex-quiet-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try FileManager.default.removeItem(at: root) }
+        let environment = ["HOME": root.path, "PATH": "/usr/bin:/bin"]
+        // Like the CLI: --quiet prints nothing; any other way of asking fails the test.
+        let helper = try script("app-cli", in: root, """
+            #!/bin/sh
+            [ "$*" = "quota --refresh-account --quiet" ] || exit 2
+            """)
+        let silent = try await command(["quota", "--refresh-account", "--quiet"], helper: helper, environment: environment)
+        XCTAssertTrue(silent.isEmpty)
     }
 
     func testSameRuntimeMemberUpdatesTheOpenCard() async throws {
@@ -110,7 +127,7 @@ import XCTest
             "consentTextVersion": try XCTUnwrap(before["consentTextVersion"] as? Int), "allow": [scope], "deny": [String]()
         ])
         try response(used: 80)
-        _ = try await command(["quota", "--refresh-account", "--json", "--offline"], helper: helper, environment: environment)
+        _ = try await command(["quota", "--refresh-account", "--quiet"], helper: helper, environment: environment)
         // Age only the disposable fixture, keeping the producer-generated binding and admission stamp.
         let readingURL = cache.appendingPathComponent("codex-account.json")
         var seed = try decode(Data(contentsOf: readingURL))

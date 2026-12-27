@@ -70,7 +70,7 @@ func TestDeepSeekBaselineBasis(t *testing.T) {
 		t.Fatal(m)
 	}
 	t1 := t0.Add(time.Hour)
-	if m2 := AdvanceDeepSeekMark(&m, 60, t1); m2 != m {
+	if m2 := AdvanceDeepSeekMark(&m, 60, t1); m2.Peak != m.Peak || m2.SetAt != m.SetAt || *m2.Last != 60 {
 		t.Fatal("a fall must keep the mark", m2)
 	}
 	if m3 := AdvanceDeepSeekMark(&m, 150, t1); m3.Peak != 150 || !m3.SetAt.Equal(t1) {
@@ -84,6 +84,43 @@ func TestDeepSeekBaselineBasis(t *testing.T) {
 	}
 	if DefaultBalanceBasis != BasisSinceTopUp {
 		t.Fatal("default basis")
+	}
+}
+
+func TestDeepSeekSmallTopUp(t *testing.T) {
+	var marks *balanceMarks
+	read := func(currency string, balance float64, hour int) *Credits {
+		c := &Credits{Currency: currency, Balance: &balance, Unit: "money"}
+		marks = advanceBalanceMarks(marks, "ref-a", c, deepseekNow.Add(time.Duration(hour)*time.Hour))
+		return c
+	}
+	read("USD", 100, 0)
+	read("USD", 70, 1)
+	read("CNY", 200, 2)
+	data, err := json.Marshal(marks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marks = nil
+	if err := json.Unmarshal(data, &marks); err != nil {
+		t.Fatal(err)
+	}
+	c := read("USD", 80, 3)
+	if *c.Peak != 80 || !c.PeakSince.Equal(deepseekNow.Add(3*time.Hour)) {
+		t.Fatalf("100 → 70 → 80: peak %g since %v", *c.Peak, c.PeakSince)
+	}
+	if c := read("CNY", 150, 4); *c.Peak != 200 {
+		t.Fatalf("CNY peak %g", *c.Peak)
+	}
+	_, other := parseDS(t, `{"balance_infos":[{"currency":"CNY","total_balance":"150"},{"currency":"USD","total_balance":"60"}]}`)
+	marks = advanceBalanceMarks(marks, "ref-a", other, deepseekNow.Add(5*time.Hour))
+	if *marks.Marks["USD"].Last != 60 {
+		t.Fatal("secondary wallet reading was lost")
+	}
+	legacy := DeepSeekMark{Peak: 100, SetAt: deepseekNow}
+	fall := AdvanceDeepSeekMark(&legacy, 70, deepseekNow.Add(time.Hour))
+	if fall.Peak != 100 || AdvanceDeepSeekMark(&fall, 80, deepseekNow.Add(2*time.Hour)).Peak != 80 {
+		t.Fatal("legacy mark did not retain its peak until the first observed rise")
 	}
 }
 

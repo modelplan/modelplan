@@ -759,6 +759,13 @@ func parseZCodeBilling(r zcodeBillingResponse, now time.Time) codexbarEntry {
 	groups := map[string]*bucket{}
 	var order []string
 	for i, b := range r.Data.Balances {
+		at := zcodeSeconds(b.ExpiresAt)
+		if at == nil {
+			at = zcodeSeconds(b.PeriodEnd)
+		}
+		if at != nil && !at.After(now) {
+			continue
+		}
 		total, used, remaining := b.Total, b.Used, b.Remaining
 		if total == nil && used == nil && remaining == nil {
 			continue
@@ -810,10 +817,6 @@ func parseZCodeBilling(r zcodeBillingResponse, now time.Time) codexbarEntry {
 			}
 		}
 		g.periods[p] = true
-		at := zcodeSeconds(b.ExpiresAt)
-		if at == nil {
-			at = zcodeSeconds(b.PeriodEnd)
-		}
 		if at != nil {
 			g.resets[at.Unix()] = true
 			if g.earliest == nil || at.Before(*g.earliest) {
@@ -839,7 +842,7 @@ func parseZCodeBilling(r zcodeBillingResponse, now time.Time) codexbarEntry {
 		if len(g.periods) == 1 && g.periods["daily"] && len(g.resets) <= 1 {
 			w.WindowMinutes = 24 * 60
 		}
-		if g.earliest != nil && g.earliest.After(now) {
+		if g.earliest != nil {
 			at := *g.earliest
 			w.ResetsAt = &at
 		}
