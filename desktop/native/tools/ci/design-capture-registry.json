@@ -9,7 +9,8 @@
         "2417-settings-alerts",
         "3151-te-settings-window",
         "3593-te-kiro-format",
-        "3621-te-remove-subscription"
+        "3621-te-remove-subscription",
+        "settings-about-native"
       ]
     },
     {
@@ -181,7 +182,23 @@
         "diagnostics-silver-en-US.png",
         "diagnostics-silver-zh-CN.png",
         "diagnostics-black-en-US.png",
-        "diagnostics-black-zh-CN.png"
+        "diagnostics-black-zh-CN.png",
+        "about-automatic-off-current-silver-en-US.png",
+        "about-automatic-off-current-silver-zh-CN.png",
+        "about-automatic-off-current-black-en-US.png",
+        "about-automatic-off-current-black-zh-CN.png",
+        "about-automatic-off-failed-silver-en-US.png",
+        "about-automatic-off-failed-silver-zh-CN.png",
+        "about-automatic-off-failed-black-en-US.png",
+        "about-automatic-off-failed-black-zh-CN.png",
+        "diagnostics-deck-refresh-all-silver-en-US.png",
+        "diagnostics-deck-refresh-all-silver-zh-CN.png",
+        "diagnostics-deck-refresh-all-black-en-US.png",
+        "diagnostics-deck-refresh-all-black-zh-CN.png",
+        "diagnostics-single-refresh-silver-en-US.png",
+        "diagnostics-single-refresh-silver-zh-CN.png",
+        "diagnostics-single-refresh-black-en-US.png",
+        "diagnostics-single-refresh-black-zh-CN.png"
       ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
     },
@@ -2042,6 +2059,35 @@
         "deck-no-usage-source-usage-black-zh-CN.png"
       ],
       "verifier": null
+    },
+    "settings-about-native": {
+      "filter": "G1SettingsJourneys/testHostedDesignCaptureSettingsAboutNative",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_TEST_ONLY_SPI"
+      ],
+      "npmBuild": false,
+      "outputs": [
+        "manifest.json",
+        "contact-sheet.html",
+        "about-automatic-off-current-silver-en-US.png",
+        "about-automatic-off-current-silver-zh-CN.png",
+        "about-automatic-off-current-black-en-US.png",
+        "about-automatic-off-current-black-zh-CN.png",
+        "about-automatic-off-failed-silver-en-US.png",
+        "about-automatic-off-failed-silver-zh-CN.png",
+        "about-automatic-off-failed-black-en-US.png",
+        "about-automatic-off-failed-black-zh-CN.png",
+        "about-automatic-off-available-silver-en-US.png",
+        "about-automatic-off-available-silver-zh-CN.png",
+        "about-automatic-off-available-black-en-US.png",
+        "about-automatic-off-available-black-zh-CN.png"
+      ],
+      "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
     }
   }
 }
