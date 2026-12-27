@@ -17,7 +17,7 @@ import ModelPlanWire
     /// The word on the second key, from what mounts the face (`TEGlanceNativeContent.panelWord`). The approved one is
     /// `top-key-full-panel` in desktop/tests/shared/states/glance.json (D935).
     let panelWord: String
-    /// The centre of the Deck on its display, in top-left fractions.
+    /// Where the Deck will stand in the room it can move in on its display: 0 to 1 from the left and from the top.
     var deckPlace: CGPoint?
     var unread = false
     /// The alerts while their key is on. They take the place of the conclusion and the strip.

@@ -146,13 +146,15 @@ public struct CockpitShellLayout: Equatable, Sendable {
     public var hasRecords: Bool { !origins.isEmpty }
     /// P2-50: Put back clears the record of the display the panel was on.
     public func forget(_ key: String) { origins.removeAll { $0.key == key } }
-    /// Before the first page is ready, the owner already has the display records and the Deck size.
-    public func deckPlace(fromGlance frame: CGRect, size: CockpitSize, anchor: CGRect?) -> CGPoint? {
+    /// Before the first page is ready, the owner already has the display records and the Deck size. `screens` are the
+    /// connected displays; a test and the design capture give their own.
+    public func deckPlace(fromGlance frame: CGRect, size: CockpitSize, anchor: CGRect?,
+                          screens: @escaping @MainActor () -> [CockpitScreen] = { CockpitScreenSelection.system() }) -> CGPoint? {
         let layout = CockpitWindowLayout(
-            shellSession: self, screens: { CockpitScreenSelection.system() }, anchor: { anchor },
+            shellSession: self, screens: screens, anchor: { anchor },
             statusScreen: { nil }, openPoint: { CGPoint(x: frame.midX, y: frame.midY) },
             size: { size }, usesTE: { true }, currentLayout: { nil }, windowFrame: { nil },
-            shutterScale: { nil }, placementOverride: { nil })
+            placementOverride: { nil })
         return layout.deckPlace(fromGlance: frame)
     }
 

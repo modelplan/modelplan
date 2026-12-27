@@ -38,14 +38,14 @@ import ModelPlanShellInterface
     return (click, decided)
   }
 
-  /// The Deck's centre on its display, in top-left screen fractions for the small screen on the key.
+  /// Where the Deck will stand in the room it can move in on its display, for the small screen on the key: 0 to 1 from
+  /// the left and from the top, so a Deck at a corner is at that corner; the middle where there is no room.
   func deckPlace(fromGlance frame: CGRect) -> CGPoint? {
     guard let (click, result) = openPlacement(.glanceExpand(frame)) else { return nil }
-    let display = screens().first { $0.frame == result.display } ?? click
-    let visible = display.visibleFrame
-    guard visible.width > 0, visible.height > 0 else { return nil }
-    return CGPoint(x: (result.frame.midX - visible.minX) / visible.width,
-                   y: (visible.maxY - result.frame.midY) / visible.height)
+    let visible = (screens().first { $0.frame == result.display } ?? click).visibleFrame
+    func share(_ from: CGFloat, of room: CGFloat) -> CGFloat { room > 0 ? min(1, max(0, from / room)) : 0.5 }
+    return CGPoint(x: share(result.frame.minX - visible.minX, of: visible.width - result.frame.width),
+                   y: share(visible.maxY - result.frame.maxY, of: visible.height - result.frame.height))
   }
 
   /// P2-50: the display an entry was made on (D627): the app's target, else the display of the click point, else the

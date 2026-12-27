@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanCockpitWeb
 import ModelPlanTEShell
 import ModelPlanWire
 import XCTest
@@ -156,6 +157,25 @@ import XCTest
                                     message: TEGlanceAlerts.unreadable(chinese: chinese), time: "")], ids: ["a"], update: nil, chinese: chinese)
     }
 
+    /// Where the small screen on the second key has its block in a picture: the app's own placement on a display with
+    /// 1440 x 875 pt of usable room. The Deck was last dragged to `corner` (0 or 1 across, 0 or 1 down), or never.
+    private static func deckPlace(rememberedAt corner: CGPoint? = nil) throws -> CGPoint {
+        let display = CockpitScreen(frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+                                    visibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 875))
+        let mark = CGRect(x: 1200, y: 875, width: 28, height: 24)
+        let session = CockpitShellSession()
+        if let corner {
+            let deck = try XCTUnwrap(CockpitShellLayout.fit(usable: display.visibleFrame, anchor: mark,
+                                                            basis: CockpitSizeBasis(screens: [display]))).frame.size
+            session.remember(CGPoint(x: corner.x * (display.visibleFrame.width - deck.width),
+                                     y: (1 - corner.y) * (display.visibleFrame.height - deck.height)),
+                             arrangement: CockpitDeckPlacement.key(for: display), on: display.frame)
+        }
+        // The Glance as it hangs under the mark.
+        return try XCTUnwrap(session.deckPlace(fromGlance: CGRect(x: 1030, y: 445, width: 368, height: 424), size: .automatic,
+                                               anchor: mark, screens: { [display] }))
+    }
+
     /// The pictures of the design capture scenario `glance-face`
     /// (desktop/native/tools/ci/design-capture-registry.json), from the scenes the state table names.
     static func drawCaptureScenes(into folder: URL) throws {
@@ -212,11 +232,21 @@ import XCTest
             ("key-pressed", four, { $0.pressed = .panelKey }),
             ("key-focus", four, { $0.focused = .panelKey }),
         ]
-        for (state, surface, change) in states.map({ ($0.0, $0.1, { _ in }) }) + touched {
+        var pictures: [(String, WireSurface, CGPoint, (inout TEGlanceFace) -> Void)] = []
+        let home = try deckPlace()
+        for (state, surface) in states { pictures.append((state, surface, home, { _ in })) }
+        for (state, surface, change) in touched { pictures.append((state, surface, home, change)) }
+        // The block in the key's small screen, for a Deck last dragged into each corner of the display.
+        for (state, corner) in [("deck-top-right", CGPoint(x: 1, y: 0)), ("deck-bottom-right", CGPoint(x: 1, y: 1)),
+                                ("deck-top-left", CGPoint(x: 0, y: 0)), ("deck-bottom-left", CGPoint(x: 0, y: 1))] {
+            let place = try deckPlace(rememberedAt: corner)
+            pictures.append((state, four, place, { _ in }))
+        }
+        for (state, surface, place, change) in pictures {
             for dark in [false, true] {
                 for chinese in [false, true] {
                     _ = try picture(surface, now: now, chinese: chinese, dark: dark, file: "glance-face-\(state)", into: folder) {
-                        $0.deckPlace = state == "five" ? CGPoint(x: 0.1, y: 0.9) : CGPoint(x: 0.9, y: 0.3)
+                        $0.deckPlace = place
                         change(&$0)
                     }
                 }
