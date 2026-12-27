@@ -4,6 +4,7 @@ import { test, expect } from '../../../cockpit/node_modules/@playwright/test/ind
 import { assertChartOrder } from '../chart-order.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 import { withEffortComparisons } from '../te-comparison-fixture.mjs';
+import { cutLines } from '../text-fit.mjs';
 
 test.use({ timezoneId: 'UTC' });
 
@@ -793,17 +794,18 @@ for (const locale of ['en', 'zh-CN']) for (const count of [1, 2]) {
     const line = page.locator('.te-quota-home-row').first().locator('strong small');
     await expect(line).toHaveAttribute('title', 'Pro 200 · ' + spare);
     await page.evaluate(() => document.fonts.ready);
-    const { scrollWidth, clientWidth } = await line.evaluate(node => ({ scrollWidth: node.scrollWidth, clientWidth: node.clientWidth }));
-    expect(clientWidth).toBeGreaterThan(0);
-    expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+    expect(await line.evaluate(node => node.clientWidth)).toBeGreaterThan(0);
+    expect(await cutLines(line)).toEqual([]);
     await expect(line).toHaveText('Pro 200 · ' + (locale === 'en' ? brief : spare));
     account.plan.name = { en: 'Pro', zh: 'Pro' };
     expect(await receive('display', { data })).toBe(true);
     await expect(line).toHaveText('Pro · ' + spare);
+    expect(await cutLines(line)).toEqual([]);
     account.plan.name = { en: 'Extended subscription plan', zh: 'Extended subscription plan' };
     expect(await receive('display', { data })).toBe(true);
     await expect(line).toHaveText(spare);
     await expect(line).toHaveAttribute('title', 'Extended subscription plan · ' + spare);
+    expect(await cutLines(line)).toEqual([]);
   });
 }
 
@@ -2242,15 +2244,15 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
         const label = node.querySelector('.te-label-name');
         const next = node.closest('.te-home-quota-cell').nextElementSibling;
         return {
-          labelCut: label.scrollWidth > label.clientWidth && getComputedStyle(label).textOverflow === 'ellipsis',
-          timeCut: time.scrollWidth > time.clientWidth,
+          labelEllipsis: getComputedStyle(label).textOverflow,
           right: time.getBoundingClientRect().right,
           lineRight: node.getBoundingClientRect().right,
           nextLeft: next.getBoundingClientRect().left,
         };
       });
-      expect(box.labelCut).toBe(true);
-      expect(box.timeCut).toBe(false);
+      expect(box.labelEllipsis).toBe('ellipsis');
+      expect(await cutLines(line.locator('.te-label-name'))).toHaveLength(1);
+      expect(await cutLines(line.locator('.te-label-time'))).toEqual([]);
       expect(box.right).toBeLessThanOrEqual(box.lineRight + 0.5);
       expect(box.right + 8).toBeLessThanOrEqual(box.nextLeft + 0.5);
     }
@@ -2881,7 +2883,8 @@ test.describe('#2086 Deck Quota layout', () => {
     await expect(codex.locator('.te-home-quota-cell').first().locator('small')).toHaveText('2 小时后');
     await expect(line).toHaveText('专项型号 · 2 小时后');
     await expect(line.locator('.te-label-name')).toHaveText('专项型号');
-    expect(await line.evaluate(node => [node, ...node.children].every(part => part.scrollWidth <= part.clientWidth))).toBe(true);
+    expect(await cutLines(line)).toEqual([]);
+    expect(await cutLines(line.locator(':scope > span'))).toEqual([]);
   });
 
   test('fourth overview column replaces usage only for the strictly most used extra window or an exhausted extra', async ({ page }) => {
@@ -2909,16 +2912,13 @@ test.describe('#2086 Deck Quota layout', () => {
     const mcp = fourth('ZCode').locator('.te-label-name');
     await expect(mcp).toHaveText('MCP');
     await page.evaluate(() => document.fonts.ready);
-    const { scrollWidth, clientWidth } = await mcp.evaluate(node => ({ scrollWidth: node.scrollWidth, clientWidth: node.clientWidth }));
-    expect(clientWidth).toBeGreaterThan(0);
-    expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+    expect(await mcp.evaluate(node => node.clientWidth)).toBeGreaterThan(0);
+    expect(await cutLines(mcp)).toEqual([]);
     await expect(fourth('ZCode')).toContainText('MCP · 3天20时后');
     const line = fourth('ZCode').locator('.te-label-reset');
     await expect(line).toHaveAttribute('title', 'MCP · 3 天 20 小时后恢复');
-    expect(await line.evaluate(node => {
-      const time = node.querySelector('.te-label-time');
-      return time.scrollWidth <= time.clientWidth && time.getBoundingClientRect().right <= node.getBoundingClientRect().right;
-    })).toBe(true);
+    expect(await cutLines(line.locator('.te-label-time'))).toEqual([]);
+    expect(await line.evaluate(node => node.querySelector('.te-label-time').getBoundingClientRect().right <= node.getBoundingClientRect().right)).toBe(true);
     await expect(fourth('Codex')).toHaveAttribute('data-role', 'quota-home-usage');
     const extra = zcode.accounts[0].windows[2];
     extra.remainingPercent = main.remainingPercent;

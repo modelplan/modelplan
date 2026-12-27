@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { after, FRI_1530, FRI_2042, HOURS_2, openDeck, openSubscriptions, panelTool, resetEvent, scene, screenText,
   SEEN_0920, SEEN_1218, sub, THU_1242, weekdayPeaks, win } from '../quota-states-fixture.mjs';
+import { cutLines } from '../text-fit.mjs';
 
 test.use({ timezoneId: 'UTC' });
 
@@ -735,7 +736,7 @@ const STATES = {
       const name = d.page.locator(NAMES).first();
       expect(await name.evaluate(e => getComputedStyle(e).textOverflow)).toBe('ellipsis');
       expect(await name.evaluate(e => e.scrollWidth > e.clientWidth)).toBe(true);
-      expect(await d.page.locator(RESETS).evaluateAll(all => all.filter(e => e.scrollWidth > e.clientWidth).length)).toBe(0);
+      expect(await cutLines(d.page.locator(RESETS))).toEqual([]);
       await d.openRow(LONG_NAME);
     }),
   ],

@@ -242,18 +242,28 @@ export function refresh(c: TE, deliveredAt: number) {
   if (repaintTop) c.modelChartRepainted?.(focusedChartModel);
 }
 
+/** Whether a line's text is wider than its box. scrollWidth and clientWidth are whole pixels: less than a pixel of overflow
+ *  passes them and is still drawn with an ellipsis. Both widths are read in fractions and as drawn, so a scaled Deck compares
+ *  like with like. The measured lines have no padding or border: the box is the room for the text. */
+function cut(line: Element) {
+  const text = document.createRange();
+  text.selectNodeContents(line);
+  // A thousandth of a pixel is arithmetic noise; a line exactly as wide as its box fits.
+  return text.getBoundingClientRect().width - line.getBoundingClientRect().width > 0.001;
+}
+
 function fitQuotaLines(top: HTMLElement) {
   // The time has a fixed place. Shorten it only if the name would be cut, including after the fonts load.
   for (const time of top.querySelectorAll<HTMLElement>('.te-label-time[data-spelled]')) {
     const name = time.previousElementSibling!;
     time.textContent = ' · ' + time.dataset.spelled;
-    if (name.scrollWidth > name.clientWidth) time.textContent = ' · ' + time.dataset.compact;
+    if (cut(name)) time.textContent = ' · ' + time.dataset.compact;
   }
   // Keep the date beside a failure. Shorten the reserve wording before giving up the plan name.
   for (const status of top.querySelectorAll<HTMLElement>('.te-reading strong small[data-compact]')) {
     status.textContent = status.title;
-    if (status.scrollWidth > status.clientWidth) status.textContent = status.dataset.compact!;
-    if (status.dataset.spare && status.scrollWidth > status.clientWidth) status.textContent = status.dataset.spare;
+    if (cut(status)) status.textContent = status.dataset.compact!;
+    if (status.dataset.spare && cut(status)) status.textContent = status.dataset.spare;
   }
 }
 

@@ -2,6 +2,7 @@
 import { expect, test } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 import { openDeck, scene, SEEN_0920, sub, win } from '../quota-states-fixture.mjs';
+import { cutLines } from '../text-fit.mjs';
 
 async function expectGrey(readings) {
   for (const reading of await readings.all()) {
@@ -31,7 +32,7 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
     const status = row.locator('strong small');
     await expect(status).toHaveAttribute('title', locale === 'en' ? "Can't read · last read 09:20" : '读不到 · 上次成功 09:20');
     await expect(status).toContainText('09:20');
-    expect(await status.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    expect(await cutLines(status)).toEqual([]);
     await row.click();
     const top = deck.locator('.te-top[data-single=true]');
     const cause = deck.locator('.te-lower h2');
@@ -136,6 +137,73 @@ test('PA-10 keeps the last successful reading dated and never forecasts a failed
   }
 });
 
+// #3543: less than a pixel too wide is cut too. The letters are spaced so that the long words are that much wider than the
+// column, or exactly as wide, whatever font the machine draws; the scale stands for a Deck drawn smaller or larger.
+for (const scale of [1, 0.85, 1.25]) {
+  test(`#3543 a failed line under a pixel too wide takes the short dated words (zh-CN, scale ${scale})`, async ({ page }) => {
+    const long = '读不到 · 上次成功 10/29', short = '读不到 · 10/29';
+    await page.clock.setFixedTime(new Date(instant));
+    await page.goto('/?skin=te&pageId=' + pageId);
+    const send = commands();
+    const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+    expect(await receive('load', { appearance: { ...appearance, locale: 'zh-CN', reduceMotion: true }, shell })).toBe(true);
+    expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+    const failedAt = observedAt => {
+      const data = failedDisplay();
+      const account = data.projection.rows[0].accounts[0];
+      data.projection.rows[0].state = 'failed';
+      Object.assign(account, { observedAt, valueState: 'retained', lastFailure: { code: 'network', at: '2026-11-04T12:29:00Z' } });
+      for (const window of account.windows) Object.assign(window, { current: false, displayUntil: '2026-11-05T00:00:00Z' });
+      return data;
+    };
+    const status = page.locator('.te-quota-home-row').filter({ hasText: 'Codex' }).locator('strong small');
+    expect(await receive('display', { data: failedAt('2026-11-03T09:20:00Z') })).toBe(true);
+    await page.evaluate(() => document.fonts.ready);
+    // The long words as this machine draws them, and the column, both in the line's own pixels.
+    const [drawn, column] = await status.evaluate((node, words) => {
+      const probe = node.cloneNode();
+      probe.textContent = words;
+      node.after(probe);
+      const text = document.createRange();
+      text.selectNodeContents(probe);
+      const widths = [text.getBoundingClientRect().width, probe.getBoundingClientRect().width];
+      probe.remove();
+      return widths;
+    }, long);
+    await page.evaluate(() => {
+      const sheet = new CSSStyleSheet();
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+      window.fitSheet = sheet;
+    });
+    const space = over => page.evaluate(([spacing, scale]) => window.fitSheet.replaceSync(
+      `.te-quota-home-row strong small { letter-spacing: ${spacing}px } [data-role=te-deck] { transform: scale(${scale}); transform-origin: 0 0 }`),
+      [(column + over - drawn) / [...long].length, scale]);
+
+    await space(0.4);
+    expect(await receive('display', { data: failedAt('2026-10-29T09:20:00Z') })).toBe(true);
+    await expect(status).toHaveAttribute('title', long);
+    // The premise: whole pixels call the long words whole in this column.
+    expect(await status.evaluate((node, words) => {
+      const probe = node.cloneNode();
+      probe.textContent = words;
+      node.after(probe);
+      const whole = probe.scrollWidth <= probe.clientWidth;
+      probe.remove();
+      return whole;
+    }, long)).toBe(true);
+    expect(await cutLines(status, long)).toEqual([long]);
+    await expect(status).toHaveText(short);
+    expect(await cutLines(status)).toEqual([]);
+
+    // Exactly as wide as the column fits. Another day in between, so the line is drawn and measured again.
+    await space(0);
+    expect(await receive('display', { data: failedAt('2026-11-03T09:20:00Z') })).toBe(true);
+    expect(await receive('display', { data: failedAt('2026-10-29T09:20:00Z') })).toBe(true);
+    await expect(status).toHaveText(long);
+    expect(await cutLines(status)).toEqual([]);
+  });
+}
+
 // #2512 CKP-08: the All rows are narrow. Quota keeps the date visible and the full wording in the title.
 const failedDays = [
   { name: 'earlier today', observedAt: '2026-11-04T09:20:00Z', en: ["Can't read · 09:20", "Can't read · last read 09:20", '09:20'],
@@ -169,26 +237,17 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) for 
       await page.evaluate(() => document.fonts.ready);
       const uncut = async statuses => {
         await expect(statuses).toHaveText([short, short]);
-        for (const [scroll, client] of await statuses.evaluateAll(nodes => nodes.map(node => [node.scrollWidth, node.clientWidth]))) {
-          expect(client).toBeGreaterThan(0);
-          expect(scroll).toBeLessThanOrEqual(client);
-        }
+        for (const client of await statuses.evaluateAll(nodes => nodes.map(node => node.clientWidth))) expect(client).toBeGreaterThan(0);
+        expect(await cutLines(statuses)).toEqual([]);
       };
       const names = /Codex|Claude Code/;
       const quota = page.locator('.te-quota-home-row').filter({ hasText: names }).locator('small.te-name');
       await expect(quota).toHaveCount(2);
       for (const status of await quota.all()) {
         await expect(status).toHaveAttribute('title', long);
-        const fits = await status.evaluate(node => {
-          const probe = node.cloneNode();
-          probe.textContent = node.title;
-          node.after(probe);
-          const fits = probe.scrollWidth <= probe.clientWidth;
-          probe.remove();
-          return fits;
-        });
+        const fits = !(await cutLines(status, long)).length;
         await expect(status).toHaveText(fits ? long : short);
-        expect(await status.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+        expect(await cutLines(status)).toEqual([]);
       }
       await page.getByRole('button', { name: locale === 'en' ? 'Usage' : '用量', exact: true }).click();
       const usageRows = page.locator('[data-role=te-usage-rows]');
