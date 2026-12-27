@@ -42,6 +42,11 @@ body:
       label: CLI version / 命令行版本
       description: Use `modelplan version` or the `cli` value in Copy diagnostics. 请填写 `modelplan version` 的输出或诊断信息中的 `cli` 值。
   - type: input
+    id: agent
+    attributes:
+      label: Plugin or Skill and version / 插件或 Skill 名称及版本
+      description: Which plugin or Skill is affected, and what version are you using? 请填写出错的插件或 Skill 名称及所用版本。
+  - type: input
     id: macos
     attributes:
       label: macOS version / macOS 版本
