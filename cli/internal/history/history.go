@@ -311,10 +311,11 @@ func (l *Ledger) add(a *quota.Account, w quota.Window) bool {
 			Feeds: []string{w.Provenance()}})
 		return true
 	}
-	// Persist the first verified account even when the meter adds no spending.
+	// The account claim depends on this feed even when the meter adds no spending.
 	claimed := c.subscriptionRef == "" && ref != ""
 	if claimed {
 		c.subscriptionRef = ref
+		c.Feeds = addFeed(c.Feeds, w.Provenance())
 	}
 	if !w.ObservedAt.After(c.ObservedAt()) || used < c.LastUsed {
 		return claimed

@@ -146,7 +146,7 @@ func TestUnchangedSavedLoginSwitchKeepsHistoryProvenance(t *testing.T) {
 	}
 }
 
-func checkUnchangedObservation(t *testing.T, delayed, savedLogin bool) {
+func historySnapshotReader(t *testing.T) (quota.Paths, func(string, string, string, string, quota.Window)) {
 	t.Helper()
 	testenv.IsolateHome(t)
 	t.Setenv("MODELPLAN_HISTORY", "")
@@ -159,7 +159,7 @@ func checkUnchangedObservation(t *testing.T, delayed, savedLogin bool) {
 	hooks := consent.GrantHooks{Admit: func(consent.ScopeDefinition) (consent.Record, error) {
 		return consent.Record{ReaderID: "native:codex", Backend: "native"}, nil
 	}}
-	for _, scope := range []string{consent.ScopeCodexRuntimeUsage, saved} {
+	for _, scope := range []string{consent.ScopeCodexLocalHistory, consent.ScopeCodexRuntimeUsage, saved} {
 		grant := consent.Grant{RequestID: scope, ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation,
 			ConsentTextVersion: consent.TextVersion, Allow: []string{scope}}
 		if _, err := consent.ApplyGrant(consent.Path(), grant, hooks); err != nil {
@@ -168,9 +168,9 @@ func checkUnchangedObservation(t *testing.T, delayed, savedLogin bool) {
 		state = consent.Capture().State()
 	}
 	// Read the cached snapshots through the quota reader so it stamps the actual feed.
-	observe := func(ref, route, scope, feed string, used float64, at time.Time) {
+	observe := func(ref, route, scope, feed string, w quota.Window) {
 		t.Helper()
-		w := fiveHour("codex", "high", used, at, now.Add(4*time.Hour)).Accounts[0].Windows[0]
+		at := w.ObservedAt
 		snap, err := json.Marshal(map[string]any{
 			"schemaVersion": 1, "status": "ok", "plan": "pro", "subscriptionRef": ref,
 			"loginGeneration": quota.CodexLoginGeneration(paths.CodexHome),
@@ -192,6 +192,18 @@ func checkUnchangedObservation(t *testing.T, delayed, savedLogin bool) {
 	}
 	if err := os.MkdirAll(filepath.Dir(Path(paths.Cache)), 0700); err != nil {
 		t.Fatal(err)
+	}
+	return paths, observe
+}
+
+func checkUnchangedObservation(t *testing.T, delayed, savedLogin bool) {
+	t.Helper()
+	paths, snapshot := historySnapshotReader(t)
+	const saved = consent.ScopeCodexAccountUsageSavedLogin
+	observe := func(ref, route, scope, feed string, used float64, at time.Time) {
+		t.Helper()
+		w := fiveHour("codex", "high", used, at, now.Add(4*time.Hour)).Accounts[0].Windows[0]
+		snapshot(ref, route, scope, feed, w)
 	}
 	observe("account-a", "app-server", consent.ScopeCodexRuntimeUsage, quota.ProvenanceCodexRuntime, 60, now)
 	other := func() {
@@ -228,11 +240,7 @@ func checkUnchangedObservation(t *testing.T, delayed, savedLogin bool) {
 	if !savedLogin {
 		return
 	}
-	deny := consent.Grant{RequestID: "withdraw", ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation,
-		ConsentTextVersion: consent.TextVersion, Deny: []string{saved}}
-	if _, err := consent.ApplyGrant(consent.Path(), deny, hooks); err != nil {
-		t.Fatal(err)
-	}
+	withdrawSavedLogin(t)
 	if cycles := Load(paths.Cache).Cycles; len(cycles) != 1 || cycles[0].LastUsed != 40 {
 		t.Errorf("after withdrawal: %+v", cycles)
 	}
@@ -242,6 +250,67 @@ func checkUnchangedObservation(t *testing.T, delayed, savedLogin bool) {
 	ledger, err = load(paths.Cache)
 	if err != nil || len(ledger.Cycles) != 1 || ledger.Cycles[0].LastUsed != 40 {
 		t.Errorf("after Forget: %+v, %v", ledger, err)
+	}
+}
+
+func withdrawSavedLogin(t *testing.T) {
+	t.Helper()
+	state := consent.Capture().State()
+	deny := consent.Grant{RequestID: "withdraw", ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation,
+		ConsentTextVersion: consent.TextVersion, Deny: []string{consent.ScopeCodexAccountUsageSavedLogin}}
+	if _, err := consent.ApplyGrant(consent.Path(), deny, consent.GrantHooks{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSavedLoginClaimKeepsWeeklyProvenance(t *testing.T) {
+	const saved = consent.ScopeCodexAccountUsageSavedLogin
+	for _, tc := range []struct {
+		name string
+		at   time.Time
+		used float64
+	}{
+		{"unchanged", now.Add(time.Minute), 60},
+		{"stale", now.Add(-time.Minute), 70},
+		{"decreasing", now.Add(time.Minute), 50},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			paths, snapshot := historySnapshotReader(t)
+			reset := now.Add(24 * time.Hour)
+			local := reading("codex", "m", "high", "", 60, now, reset)
+			local.Accounts[0].Plan = "pro"
+			local.Accounts[0].Windows[0].Origin = "local_history"
+			if err := Observe(paths.Cache, local, now); err != nil {
+				t.Fatal(err)
+			}
+			w := reading("codex", "m", "high", "", tc.used, tc.at, reset).Accounts[0].Windows[0]
+			snapshot("account-a", "oauth", saved, quota.ProvenanceSavedLogin, w)
+
+			want := []string{"local_history", quota.ProvenanceSavedLogin}
+			cycles := Load(paths.Cache).Cycles
+			if len(cycles) != 1 || cycles[0].subscriptionRef != "account-a" || cycles[0].LastUsed != 60 ||
+				!cycles[0].LastAt.Equal(now) || len(cycles[0].Spent) != 0 || !slices.Equal(cycles[0].Feeds, want) {
+				t.Errorf("claimed cycle: %+v", cycles)
+			}
+			feeds, ok := loadFeeds(Path(paths.Cache))
+			if !ok || len(feeds) != 1 || !slices.Equal(feeds[0].Feeds, want) {
+				t.Errorf("history sidecar: %+v", feeds)
+			}
+			withdrawSavedLogin(t)
+			if cycles := Load(paths.Cache).Cycles; len(cycles) != 0 {
+				t.Errorf("after withdrawal: %+v", cycles)
+			}
+			if err := quota.EraseScope(paths, saved, true); err != nil {
+				t.Fatal(err)
+			}
+			ledger, err := load(paths.Cache)
+			if err != nil || len(ledger.Cycles) != 0 {
+				t.Errorf("after Forget: %+v, %v", ledger, err)
+			}
+			if feeds, ok := loadFeeds(Path(paths.Cache)); !ok || len(feeds) != 0 {
+				t.Errorf("sidecar after Forget: %+v", feeds)
+			}
+		})
 	}
 }
 
