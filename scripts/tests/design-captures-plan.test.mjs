@@ -296,7 +296,7 @@ function stagedRun(t) {
       fs.writeFileSync(path.join(root, tests, "PRTest.swift"), tag);
       if (repo === "capture-subject") {
         fs.mkdirSync(path.join(root, "desktop/native/tools/ci/design-capture-pilot"), { recursive: true });
-        for (const name of ["DesignCapture2417.swift", "DesignCapture2487.swift"]) fs.writeFileSync(path.join(root, "desktop/native/tools/ci/design-capture-pilot", name), tag);
+        for (const name of ["DesignCapture2417.swift", "DesignCapture2487.swift", "DesignCapture3561.swift"]) fs.writeFileSync(path.join(root, "desktop/native/tools/ci/design-capture-pilot", name), tag);
         fs.cpSync(path.join(root, "desktop"), path.join(stepEnv(dir).SCENES, "desktop"), { recursive: true });
       }
       git(root, "init", "-q");
@@ -378,6 +378,71 @@ for (const [why, swift, reason] of [
     assert.ok(error?.includes(reason), out);
   });
 }
+
+for (const empty of [false, true]) {
+  const state = empty ? "an empty" : "a missing";
+  test(`${state} side file warns and keeps the pictures in the complete upload`, { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+    const swift = 'echo picture > "$MODELPLAN_DESIGN_CAPTURE_OUT/settings-general.png"\n'
+      + (empty ? 'touch "$MODELPLAN_DESIGN_CAPTURE_OUT/manifest.json"' : "");
+    const { result, out, dir } = runStep(t, "settings-general", { swift });
+    assert.equal(result.status, 0, out);
+    assert.match(out, /::warning title=Design capture settings-general::.*missing or empty output manifest.json/);
+    const upload = jobSteps().find((step) => step.id === "keep");
+    assert.equal(upload.if, "${{ !cancelled() && steps.capture.outcome == 'success' }}");
+    const scene = path.join(upload.with.path.replace("${{ runner.temp }}", dir), "settings-general");
+    assert.deepEqual(fs.readdirSync(scene), ["settings-general.png"]);
+    assert.equal(fs.readFileSync(path.join(scene, "settings-general.png"), "utf8"), "picture\n");
+  });
+
+  test(`${state} picture fails the capture and keeps every other picture in the partial upload`, { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+    const id = "3561-te-knob-focus";
+    const [missing, ...pictures] = registry.scenarios[id].outputs.filter((name) => name.endsWith(".png"));
+    const swift = `cd "$MODELPLAN_DESIGN_CAPTURE_OUT"
+      echo x > manifest.json
+      for file in ${pictures.join(" ")}; do echo picture > "$file"; done
+      ${empty ? `touch "${missing}"` : ""}`;
+    const { result, out, dir } = runStep(t, id, { swift });
+    assert.equal(result.status, 1, out);
+    assert.ok(out.includes(`::error title=Design capture ${id}::${id}: missing or empty output ${missing}`), out);
+    const upload = jobSteps().at(-1);
+    const scene = path.join(upload.with.path.replace("${{ runner.temp }}", dir), id);
+    assert.deepEqual(fs.readdirSync(scene).sort(), pictures.sort());
+  });
+}
+
+test("a missing side file before the registered pictures keeps the full set", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+  const id = "2487-te-deck";
+  const outputs = registry.scenarios[id].outputs;
+  const side = outputs.find((name) => name.endsWith(".html"));
+  const made = outputs.filter((name) => name !== side);
+  const swift = `cd "$MODELPLAN_DESIGN_CAPTURE_OUT"
+    for file in ${made.join(" ")}; do echo x > "$file"; done`;
+  const { result, out, dir } = runStep(t, id, { swift });
+  assert.equal(result.status, 0, out);
+  assert.ok(out.includes(`missing or empty output ${side}`), out);
+  assert.deepEqual(fs.readdirSync(path.join(dir, "design-captures", id)).sort(), made.sort());
+});
+
+test("a verifier rejecting an incomplete inventory still leaves the finished picture for upload", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+  const id = "2487-te-deck";
+  const [made, missing] = registry.scenarios[id].outputs.filter((name) => name.endsWith(".png"));
+  const { result, out, dir } = runStep(t, id, {
+    swift: `echo picture > "$MODELPLAN_DESIGN_CAPTURE_OUT/${made}"`,
+    python3: "echo incomplete inventory; exit 1",
+  });
+  assert.equal(result.status, 1, out);
+  assert.ok(out.includes(`missing or empty output ${missing}`), out);
+  assert.match(out, /verifier: incomplete inventory/);
+  assert.deepEqual(fs.readdirSync(path.join(dir, "design-captures-passed", id)), [made]);
+});
+
+test("a scene that made nothing fails without staging an upload", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+  const { result, out, dir } = runStep(t, "settings-general", { swift: "true" });
+  assert.equal(result.status, 1, out);
+  assert.match(out, /missing or empty output settings-general.png/);
+  assert.equal(fs.existsSync(path.join(dir, "design-captures-passed")), false);
+  assert.equal(jobSteps().at(-1).with["if-no-files-found"], "ignore");
+});
 
 test("a failed verifier names the scenario and what it said", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
   const { result, out } = runStep(t, "2417-settings-alerts", { python3: 'echo "Capture directory does not match the registered inventory" >&2; exit 1' });
