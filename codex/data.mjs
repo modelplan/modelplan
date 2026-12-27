@@ -1,5 +1,5 @@
 import { ClientDataReader,verifyClientDigest } from './lib/client-reader.mjs';
-import { diskCache } from './disk-cache.mjs';
+import { diskCache,sameRevision } from './disk-cache.mjs';
 export const DEFAULT_BASE='https://modelplan.ai';
 export const recommendation=m=>m.configurations.find(c=>c.effort===m.recommended);
 
@@ -15,37 +15,51 @@ export function projectClient({manifest,component}){
     windows:d.windows.filter(w=>w.provider==='openai'),sourceUrl:DEFAULT_BASE+'/v1/client'};
 }
 export function createReader({base=process.env.MODELPLAN_BASE||DEFAULT_BASE,cacheDir,fetcher=fetch,now=Date.now,ttlMs=600000}={}){
-  let cache,etag;
-  const reader=new ClientDataReader({baseUrl:base,fetcher:async(...args)=>{const r=await fetcher(...args);if(new URL(args[0]).pathname.endsWith('/current.json')&&r.ok)etag=r.headers.get('etag');return r;},
-    cache:{load:()=>cache.load(),save:v=>cache.save(v)}});
+  let cache,revision,pending,memo;
+  const reader=new ClientDataReader({baseUrl:base,fetcher,
+    cache:{load:async()=>await loadCached(await cache.state())?reader.current:null,
+      save:async v=>{revision=await cache.save(v);}}});
   base=reader.baseUrl.href.replace(/\/$/,'');cache=diskCache({dir:cacheDir,base,now});
-  let pending,memo;
-  async function loadCached(){
-    try{const v=await cache.load();if(v){await verifyClientDigest(v);reader.current=v;}}catch{/* The shared verifier rejects an invalid cache. */}
+  async function loadCached(s){
+    if(!sameRevision(revision,s)){
+      try{
+        const v=await cache.load(s);
+        if(!v)return false;
+        await verifyClientDigest(v);
+        reader.current=v;
+      }catch{return false;}
+    }
+    revision=s;
+    return true;
   }
   function response(v,s,errorCode=null){
-    if(memo?.publicationId!==v.manifest.publicationId)memo=projectClient(v);
-    return {...memo,sourceUrl:base+'/v1/client',verifiedAt:s.verifiedAt??null,checkedAt:s.checkedAt??null,
-      stale:!!errorCode||now()-Date.parse(s.checkedAt)>48*3600000,status:errorCode?'last-good':'published',error:errorCode};
+    if(memo?.digest!==v)memo={digest:v,data:projectClient(v)};
+    const age=now()-Date.parse(s.checkedAt);
+    return {...memo.data,sourceUrl:base+'/v1/client',verifiedAt:s.verifiedAt??null,checkedAt:s.checkedAt??null,
+      stale:!!errorCode||age<0||age>48*3600000,status:errorCode?'last-good':'published',error:errorCode};
   }
   async function read(refresh){
-    if(!reader.current)await loadCached();
     const s=await cache.state(),last=Math.max(Date.parse(s.checkedAt)||0,Date.parse(s.lastAttemptAt)||0);
-    if(!refresh&&reader.current&&now()-last<ttlMs)return response(reader.current,s,s.lastError||null);
+    const age=now()-last;
+    if(await loadCached(s)&&!refresh&&age>=0&&age<ttlMs)return response(reader.current,s,s.lastError||null);
     let unlock;
     try{
       unlock=await cache.lock();
       // Another compatible client may have committed a complete digest since our last call.
-      await loadCached();
-      const r=await reader.refresh();await cache.note({errorCode:r.errorCode,etag});
+      const current=await cache.state();
+      const matched=await loadCached(current);
+      reader.etag=matched&&current.etagManifestHash===current.manifestHash?current.etag:null;
+      const r=await reader.refresh();
+      // A confirmed in-memory digest can repair a missing or damaged disk copy.
+      if(r.state==='current'&&(!sameRevision(revision,current)||!(await cache.load(revision).catch(()=>null)))){
+        revision=await cache.save(r.digest);
+      }
+      const state=await cache.note({errorCode:r.errorCode,etag:reader.etag,revision});
+      if(sameRevision(revision,state))revision=state;
       if(!r.digest)throw Error(r.errorCode||'publication_client_unavailable');
-      // An unchanged publication is not downloaded again, so a shared cache file changed on disk since it was
-      // verified would stay unreadable (to the CLI too): rewrite it from the verified digest held in memory.
-      if(r.state==='current'){const s=await cache.state();
-        if(s.base===base&&s.publicationId===r.digest.manifest.publicationId&&!(await cache.load().catch(()=>null)))await cache.save(r.digest);}
       await cache.prune().catch(()=>{});
-      return response(r.digest,await cache.state(),r.errorCode);
-    }catch(e){if(reader.current)return response(reader.current,await cache.state(),e.message);throw e;}
+      return response(r.digest,revision,r.errorCode);
+    }catch(e){if(reader.current&&revision)return response(reader.current,revision,e.message);throw e;}
     finally{if(unlock)await unlock();}
   }
   return ({refresh=false}={})=>{if(!pending)pending=read(refresh).finally(()=>{pending=null;});return pending;};

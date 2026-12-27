@@ -331,6 +331,39 @@ private actor SettingsSceneEngine: EngineClient {
         }
     }
 
+    /// #3293: invented 30-day counts of sessions without an account for two tools.
+    private static let unconfirmedSessions: [String: [String: Int]] = [
+        "Claude Code": ["signed_out_at_read": 12, "before_cutoff": 4, "two_accounts": 1, "other": 2],
+        "Codex": ["signed_out_at_read": 128, "before_cutoff": 36, "two_accounts": 7, "other": 3],
+    ]
+
+    /// Diagnostics with those counts, and a check that the page lists every one of them.
+    private func unconfirmedPicture(_ app: EngineDockMenuApplication, scenes: Scenes, file: String,
+                                    into folder: URL) async throws -> [String: Any] {
+        let invented = Self.unconfirmedSessions
+        return try await picture(app, pane: "diagnostics", key: "section-diag", scenes: scenes, prepare: { frame in
+            let editor = app.settingsHost.application.editor
+            var context = editor.context
+            context.unconfirmedSessions = invented
+            editor.update(context: context)
+            try await Task.sleep(for: .milliseconds(100))
+            frame.layoutSubtreeIfNeeded()
+            var views: [NSView] = [frame], labels: [String] = []
+            while let view = views.popLast() {
+                if let label = view.accessibilityLabel() { labels.append(label) }
+                views.append(contentsOf: view.subviews)
+            }
+            // A row of the table reads "tool, reason, count"; the counts of one tool differ from one another.
+            for (tool, counts) in invented {
+                XCTAssertFalse(labels.contains { $0.hasPrefix(tool + ", ") && $0.hasSuffix(", 0") }, file)
+                for number in counts.values {
+                    XCTAssertTrue(labels.contains { $0.hasPrefix(tool + ", ") && $0.hasSuffix(", \(number)") },
+                                  "\(file): \(tool) \(number)")
+                }
+            }
+        }, file: file, into: folder)
+    }
+
     func testCaptureSettingsWindowWhenRequested() async throws {
         guard let destination = ProcessInfo.processInfo.environment["TESETTINGS_WINDOW_OUTPUT"] else {
             throw XCTSkip("Set TESETTINGS_WINDOW_OUTPUT to capture the Settings window")
@@ -373,6 +406,11 @@ private actor SettingsSceneEngine: EngineClient {
                 images.append(try await picture(broken, pane: "subscriptions", key: "section-subs", scenes: causes,
                     file: "settings-subs-causes-\(suffix)", into: folder))
                 broken.settingsHost.suspend()
+                // Its own launch, so the other Diagnostics picture keeps the page without the table.
+                let unmatched = try await launch(scenes, finish: finish, english: english)
+                images.append(try await unconfirmedPicture(unmatched, scenes: scenes,
+                    file: "settings-diag-unconfirmed-\(suffix)", into: folder))
+                unmatched.settingsHost.suspend()
                 // Its own launches, so no other picture gains a DeepSeek row.
                 let keyed = try await launch(scenes, finish: finish, english: english, deepSeek: true)
                 keyed.scopeConsentEntry.readerKeys = SceneKeys()

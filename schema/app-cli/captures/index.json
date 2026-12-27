@@ -2501,6 +2501,14 @@
       "type": "WireCockpitUsageBinding",
       "optional": [
         {
+          "field": "slots",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "subscriptionRef",
           "omission": true,
           "null": true,
