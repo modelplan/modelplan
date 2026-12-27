@@ -114,6 +114,16 @@ export function duration(min,q) {
   if(min<48*60)return min%60?`${Math.floor(min/60)}${q.h}${min%60}${q.m}`:`${min/60}${q.h}`;
   const d=Math.floor(min/1440),h=Math.floor((min%1440)/60);return h?`${d}${q.d}${h}${q.h}`:`${d}${q.d}`;
 }
+function renderAgentWindow(account, window, lang, q) {
+  const verdict = account.quotaDisplay?.[0]?.windows?.find(entry => entry.id === window.id);
+  const remaining = typeof window.remainingPercent === 'number'
+    ? `${window.remainingPercent}% ${lang === 'zh' ? '剩余' : 'remaining'}` : '—';
+  const observed = window.observedAt ? q.observed.replace('%s', window.observedAt) : null;
+  const reset = window.resetsAt ? `${q.resets} ${window.resetsAt}` : null;
+  return '    ' + [`${window.label?.[lang] ?? window.role} ${remaining}`, verdict?.state, observed, reset]
+    .filter(Boolean).join(' · ');
+}
+
 export function renderQuota(quota,lang="zh",advice=null,setup=null) {
   const q=quotaWords[lang],a=quota?.account,status=s=>setup?setupStatusLines(setup,q):hintStatus(advice,q);
   if(quota?.summary){
@@ -122,8 +132,10 @@ export function renderQuota(quota,lang="zh",advice=null,setup=null) {
       `${row.name?.[lang]??row.id} · ${row.state}${row.reason?.text?.[lang]?` · ${row.reason.text[lang]}`:""}`,
       ...row.accounts.flatMap(account=>[
         `  ${account.plan?.name?.[lang]??account.plan?.id??""} · ${account.route} · ${account.valueState}${account.quotaDisplay?.[0]?.state?` · ${account.quotaDisplay[0].state}`:""}`,
-        ...account.windows.map(window=>`    ${window.label?.[lang]??window.role} ${typeof window.remainingPercent==="number"?`${window.remainingPercent}% ${lang==="zh"?"剩余":"remaining"}`:"—"} · ${window.current?lang==="zh"?"当前":"current":lang==="zh"?"非当前":"not current"}${window.observedAt?` · ${q.observed.replace("%s", window.observedAt)}`:""}${window.resetsAt?` · ${q.resets} ${window.resetsAt}`:""}`),
-        ...(account.credits?.balance!=null?[`    ${q.usage.replace("%b",account.credits.balance)}`]:[]),
+        ...account.windows.map(window => renderAgentWindow(account, window, lang, q)),
+        ...(account.credits?.balance != null
+          ? ['    ' + [account.credits.unit, account.credits.currency, account.credits.balance].filter(v => v != null).join(' ')]
+          : []),
         ...(account.resetCards?.count!=null?[`    ${q.credits.replace("%n",account.resetCards.count).replace("%e","")}`]:[]),
       ]),
     ]);

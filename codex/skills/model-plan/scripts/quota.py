@@ -890,23 +890,46 @@ def legacy_main(argv=None):
     sys.stdout.write("\n")
 
 
+def find_cli(pin):
+    """Mirror the plugin's pinned copy, search order and minimum version."""
+    import subprocess
+    home = Path.home()
+    cache = home / ".cache" / "modelplan-cli"
+    pinned = cache / pin / "modelplan"
+    if os.name != "nt" and pinned.is_file() and os.access(pinned, os.X_OK):
+        return pinned
+    exe = "modelplan.exe" if os.name == "nt" else "modelplan"
+    search = (os.environ.get("PATH") or os.environ.get("Path") or "").split(os.pathsep)
+    search.extend([os.environ.get("MODELPLAN_BIN") or home / ".local" / "bin",
+                   cache, "/opt/homebrew/bin", "/usr/local/bin"])
+    minimum = tuple(map(int, pin.split(".")))
+    first = None
+    for directory in filter(None, search):
+        candidate = Path(directory) / exe
+        if not candidate.is_file() or not os.access(candidate, os.X_OK):
+            continue
+        if first is None:
+            first = candidate
+        try:
+            result = subprocess.run([candidate, "version"], capture_output=True, text=True,
+                                    timeout=3, check=True)
+            version = re.search(r"\d+\.\d+\.\d+", result.stdout)
+            if version and tuple(map(int, version.group().split("."))) >= minimum:
+                return candidate
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue
+    return first
+
+
 def main(argv=None):
     """Read the engine's agent summary, with no independent reader fallback."""
-    import shutil
     import subprocess
     ap = argparse.ArgumentParser(description=main.__doc__)
     ap.parse_args(argv)
     unavailable = {"schemaVersion": 1, "status": "unavailable", "reason": "engine_unavailable", "rows": []}
     # Use the installed CLI or the plugin's pinned copy, without installing anything.
     pin = json.loads((Path(__file__).resolve().parent.parent / "cli-pin.json").read_text())["version"]
-    home = Path.home()
-    pinned = home / ".cache" / "modelplan-cli" / pin / "modelplan"
-    cli = str(pinned) if os.access(pinned, os.X_OK) else shutil.which("modelplan")
-    if cli is None:
-        for candidate in (home / ".local" / "bin" / "modelplan", Path("/opt/homebrew/bin/modelplan"), Path("/usr/local/bin/modelplan")):
-            if os.access(candidate, os.X_OK):
-                cli = str(candidate)
-                break
+    cli = find_cli(pin)
     out = unavailable
     if cli:
         try:

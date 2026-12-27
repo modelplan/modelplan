@@ -6,6 +6,30 @@ import { renderQuota, renderMeasured } from '../render.mjs';
 
 const expected = JSON.parse(await readFile(new URL('../../cli/internal/quota/testdata/expected.json', import.meta.url), 'utf8'));
 
+for (const currency of ['USD', 'CNY']) {
+  test(`the engine balance retains its unit and ${currency} currency`, () => {
+    const account = { route: 'api', valueState: 'current', windows: [],
+      credits: { unit: 'money', currency, balance: 12.345 } };
+    const summary = { status: 'ok', rows: [{ id: 'wallet', state: 'fresh', accounts: [account] }] };
+    const text = renderQuota({ summary }, 'en');
+    assert.match(text, new RegExp(`money ${currency} 12\\.345`));
+    assert.doesNotMatch(text, /credits 12/);
+  });
+}
+
+test('a fresh account shows the engine verdict for each window by ID', () => {
+  const account = { route: 'local', valueState: 'current', windows: [
+    { id: 'short', role: 'session', remainingPercent: 28, current: true },
+    { id: 'long', role: 'weekly', remainingPercent: 12, current: true },
+  ], quotaDisplay: [{ state: 'normal', windows: [
+    { id: 'long', state: 'stale' }, { id: 'short', state: 'normal' },
+  ] }] };
+  const summary = { status: 'ok', rows: [{ id: 'codex', state: 'fresh', accounts: [account] }] };
+  const text = renderQuota({ summary }, 'en');
+  assert.match(text, /session 28% remaining · normal/);
+  assert.match(text, /weekly 12% remaining · stale/);
+});
+
 test('uses the engine summary with no local re-reading', async () => {
   const calls = [];
   const report = { schemaVersion: 1, status: 'ok', rows: [{ id: 'codex', state: 'fresh', accounts: [] }] };
