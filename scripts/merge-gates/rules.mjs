@@ -1508,8 +1508,8 @@ export const highRiskLabel = (labels = []) =>
 // the data-sync dispatch contract, and default-branch judging on changes to workflows
 // (which also contain scope decisions) or the executable that judges their results.
 const touchesCiPolicy = (paths) => touchesWorkflows(paths) || paths.includes("scripts/ci-ok/final.mjs");
-// #2422: a draft result verifies only declared skips. Require a subsequent
-// successful ready run on the same head before accepting a deferred family.
+// #2422, #4022: a draft result verifies only declared skips. A deferred
+// family needs a successful latest ready run on the same head, regardless of draft run IDs.
 // This uses the existing workflow run listing and does not read extra job lists.
 export const DRAFT_DEFERRED_TITLE = "Ready-only CI deferred: draft PR (no ready proof)";
 export const READY_PROOF_TITLE = "Ready-only CI: ready PR";
@@ -1518,9 +1518,11 @@ function readyOnlyPending(runs, pr) {
   const candidates = runs.filter((run) => run.event === "pull_request" && scope(run)
     && Object.hasOwn(resultNames, run.path) && ![ANCHOR_WORKFLOW, DATA_SYNC.repoChecks].includes(run.path));
   const routed = new Set(candidates.filter((run) => [DRAFT_DEFERRED_TITLE, READY_PROOF_TITLE].includes(run.display_title)).map((run) => run.path));
+  const ready = latestRuns(candidates, (run) => run.display_title === READY_PROOF_TITLE, { keepCancelled: true });
   const latest = latestRuns(candidates, () => true, { keepCancelled: true });
-  return latest.filter((run) => routed.has(run.path)
-    && (run.display_title !== READY_PROOF_TITLE || run.status !== "completed" || run.conclusion !== "success"));
+  return latest.filter((run) => routed.has(run.path))
+    .map((run) => ready.find((proof) => proof.path === run.path) ?? run)
+    .filter((run) => run.display_title !== READY_PROOF_TITLE || run.status !== "completed" || run.conclusion !== "success");
 }
 
 export function prPolicyRuns(runs, paths, { dataSync = false, base = "main", strictVisual = false } = {}) {
