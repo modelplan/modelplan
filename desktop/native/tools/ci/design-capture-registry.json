@@ -25,7 +25,8 @@
         "3576-te-quota-status",
         "3582-te-quota-rows",
         "3515-te-reset-arrival-card",
-        "3515-te-reset-arrival-deck"
+        "3515-te-reset-arrival-deck",
+        "3664-te-alerts-keychain-busy"
       ]
     },
     {
@@ -38,7 +39,8 @@
         "te-widget-held-preview",
         "3576-te-quota-status",
         "3582-te-quota-rows",
-        "3515-te-reset-arrival-deck"
+        "3515-te-reset-arrival-deck",
+        "3664-te-alerts-keychain-busy"
       ]
     },
     {
@@ -55,7 +57,8 @@
         "te-widget-held-preview",
         "3576-te-quota-status",
         "3582-te-quota-rows",
-        "3515-te-reset-arrival-deck"
+        "3515-te-reset-arrival-deck",
+        "3664-te-alerts-keychain-busy"
       ]
     }
   ],
@@ -179,6 +182,27 @@
         "diagnostics-silver-zh-CN.png",
         "diagnostics-black-en-US.png",
         "diagnostics-black-zh-CN.png"
+      ],
+      "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+    },
+    "3664-te-alerts-keychain-busy": {
+      "filter": "G1SettingsJourneys/testHostedDesignCapture3664Alerts",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture3664.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_TEST_ONLY_SPI"
+      ],
+      "npmBuild": true,
+      "outputs": [
+        "manifest.json",
+        "contact-sheet.html",
+        "alerts-keychain-busy-silver-en-US.png",
+        "alerts-keychain-busy-silver-zh-CN.png",
+        "alerts-keychain-busy-black-en-US.png",
+        "alerts-keychain-busy-black-zh-CN.png"
       ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
     },

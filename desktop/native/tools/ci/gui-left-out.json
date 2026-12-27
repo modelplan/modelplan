@@ -17,6 +17,7 @@
     "G1SettingsJourneys/testG1_SET_9_27_SettingsPersistAcrossRestart": "G1 partial journey; deferred: one actual edit per pane, relaunch and all downstream consumers remain unverified",
     "G1SettingsJourneys/testG1_SET_9_28_SignedBuildNoticeApplicability": "G1 partial journey; deferred: signed/unsigned packaged build comparison requires separately authorized signed artifacts",
     "G1SettingsJourneys/testHostedDesignCaptureSettingsGeneral": "requires the output directory and head metadata set by the hosted design-captures workflow",
+    "G1SettingsJourneys/testHostedDesignCapture3664Alerts": "requires the output directory and head metadata set by the hosted design-captures workflow",
     "NativeDeckDefaultTests/testD695DeckPageDefaultsToNativeRegardlessOfObsoleteShellSettings": "requires a Metal device to mount the native Deck; skips only on runners without one",
     "NativeDeckDefaultTests/testNativeDeckUsesTheCustomShadowForBothFinishes": "requires a Metal device to mount the native Deck in both finishes; skips only on runners without one",
     "NativeDeckMountTests/testMountedOfficialPage": "opt-in native window proof: runs only with TE_DECK_PROOF naming a proof directory, which no CI leg supplies",

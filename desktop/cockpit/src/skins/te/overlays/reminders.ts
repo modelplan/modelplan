@@ -83,7 +83,7 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
     let sentence = item.text[lang].replace(/。$/, '');
     const keychainBusy = item.failure?.code === 'keychain_temporarily_unavailable' ? item.failure : null;
     if (keychainBusy) {
-      sentence = keychainBusy.name[lang] + words.separator + teQuotaWords[locale].keychainBusy;
+      sentence = words.keychainBusy.replace('{name}', keychainBusy.name[lang]).replace('{cause}', teQuotaWords[locale].keychainBusy);
     } else if (item.failure && unreadableCauseKey(item.failure.code, item.failure.tool)) {
       const { code, tool } = item.failure;
       // Only an expired login is called one: "not signed in" and the other causes keep their own words.

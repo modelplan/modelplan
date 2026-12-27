@@ -98,8 +98,9 @@ for(const locale of locales)test('Alerts lists a retained reading after a tempor
   appearance:{locale},text:name=>teCopy[locale][name],shortTime:clock,legends:new Map(),get:()=>key};
  const list=remindersHTML(c,paintReminderKey(c,now),now,[]);
  assert.match(list,/<li /);
- assert.ok(list.includes(row.name[locale==='en'?'en':'zh']),list);
- assert.match(list,locale==='en'?/The Keychain is temporarily unavailable; it will retry on its own/:/钥匙串暂时不可用，稍后自动重试/);
+ const line=locale==='en'?row.name.en+': The Keychain is temporarily unavailable; it will retry on its own':
+  row.name.zh+'：钥匙串暂时不可用，稍后自动重试';
+ assert.ok(list.includes('<span>'+line+'<small>'),list);
  assert.match(list,/data-act="reminder-retry"/);
  assert.doesNotMatch(list,/access needed|permission|访问权限|reminder-settings/i);
 });
