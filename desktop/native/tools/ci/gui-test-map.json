@@ -621,6 +621,7 @@
       ],
       "classes": {
         "app-integration": [
+          "SettingsEntryJourneyTests",
           "TEGlanceCloseFocusTests",
           "TEGlanceFaceTests",
           "TEGlanceFinishTests",

@@ -886,8 +886,7 @@ queue. The queue's full GUI leg and the nightly stay as they are.
 A pull request head gets one hosted Mac job per comparison base, `mac-compile-pr.yml` (run title `mac pr #N @ <sha>`), with one checkout
 and one build. Branches of this repository only; a fork never reaches it. It runs on the `pull_request` event, so it
 runs the pull request's own definition, with no secret and no self-hosted runner. The scripts come from
-`main`. A pull request that changes the capture scenes uses its own registry, harness and verifier; every other one
-uses `main`'s (docs/design-captures.md).
+`main`. The capture registry, harness and verifier always come from the pull request's head (docs/design-captures.md).
 
 1. **`plan`** (Linux) decides whether a Mac is needed, with the same function as the merge gate (`needsMac` in
    `scripts/merge-gates/rules.mjs`). It is not needed only when every changed file is provably unaffected
@@ -907,8 +906,8 @@ uses `main`'s (docs/design-captures.md).
    it names has succeeded, or push: a re-run of a run that never built takes over a green build of the head (and builds
    when there is none). A re-run of a run that built, and a hand start, build again.
 
-   For a pull request into `main`, the plan compares the head with its merge base with `origin/main`. For the upper
-   layer of a two-layer native stack on `main`, `readStackMembership` must identify the live direct parent and Git
+   For a pull request into `main`, the plan compares the head with its merge base with `origin/main`. For each
+   layer above the bottom of a native stack on `main`, `readStackMembership` must identify the live direct parent and Git
    must prove that the head contains the parent's current commit. Only the changed paths use that parent. The plan
    reads Rocket exclusions from `origin/main` so an exclusion takes effect after merge (D709). An unreadable or
    unproven stack stops the plan. For any other base the remedy is still “base is not main: retarget it to main, then re-run this run”.
@@ -916,7 +915,7 @@ uses `main`'s (docs/design-captures.md).
 2. **`mac / build`** (`macos-15` with the image's default Xcode, Swift 6.1, named in the run summary; only the main train, after
    the merge, judges the newest Xcode) checks again that the head is
    current and the pull request is open, and not back in draft unless the label `pictures` or a hand start asks for it.
-   It builds once, runs the headless leg, the GUI classes that name a changed type (below) and the `desktop/native` checks
+   It plans requested captures before the build. It builds once, runs the headless leg, the GUI classes that name a changed type (below) and the `desktop/native` checks
    and the tests of the touched packages, and then
    makes the [design captures](design-captures.md) when the pull request needs them. Compile, contract checks and tests
    block. Captures are a report: none of their steps fails this job, and they have 35 minutes of their own on top of the

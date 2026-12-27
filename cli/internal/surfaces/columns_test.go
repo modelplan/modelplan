@@ -179,6 +179,38 @@ func TestMCPCountBesideAWeekIsNeverTheMainNumber(t *testing.T) {
 	}
 }
 
+// #3028: the MCP calls left stand on a subscription's own Deck page. The Glance and the widget write none, with one
+// subscription or several, also beside windows with nothing read.
+func TestMCPCallsLeftAreOnNeitherSurface(t *testing.T) {
+	calls, count := int64(3), mcp(30, 9*day)
+	count.MCPRemaining = &calls
+	unread := func(w rows.WindowInput) rows.WindowInput { w.RemainingPercent = nil; return w }
+	for name, windows := range map[string][]rows.WindowInput{
+		"with token readings":           {five(80, 3*hour), week(40, 3*day), count},
+		"token windows without a value": {unread(five(80, 3*hour)), unread(week(40, 3*day)), count},
+		"the count alone":               {count},
+	} {
+		zai := plan("zai", windows...)
+		others := []sub{plan("codex", week(60, 3*day)), plan("claude", week(60, 3*day)), plan("cursor", month(60, 20*day)), plan("grok", month(60, 20*day))}
+		for _, subs := range [][]sub{{zai}, {zai, others[0]}, append([]sub{zai}, others...)} {
+			p := project(subs...)
+			if !slices.ContainsFunc(p.Rows, func(r rows.Row) bool {
+				return slices.ContainsFunc(r.Accounts[0].Windows, func(w rows.Window) bool { return w.MCPRemaining != nil })
+			}) {
+				t.Fatalf("%s: the projection should carry the calls left", name)
+			}
+			s := at(p, now)
+			for _, words := range append(glanceTexts(s.Glance), glanceTexts(s.Widget)...) {
+				for _, said := range []string{"MCP", "3 left", "剩 3 次"} {
+					if strings.Contains(words.ZH+words.EN, said) {
+						t.Errorf("%s, %d subscriptions: %+v", name, len(subs), words)
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestExpiredMCPCountAloneWarnsOnBothSurfaces(t *testing.T) {
 	count := plan("zai", mcp(40, 9*day))
 	count.age = hour + time.Minute
