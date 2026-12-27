@@ -2622,6 +2622,34 @@ test("#4002: a queued hold withdraws groups that return after the bulk scan", as
   }
 });
 
+test("#4002: a queued hold withdraws a group missing only from the withdrawal listing", async () => {
+  for (const state of [R.PENDING, R.SUCCESS]) {
+    await gateReplay(async ({ replay, posts, statuses, requests, pulls, setRefs, refs, first, group, descendant, setPulls, intercept }) => {
+      setRefs([]);
+      pulls.splice(1);
+      pulls[0].labels = [{ name: "hold" }];
+      statuses.set(first, { context: R.CONTEXT, state });
+      for (const sha of [group, descendant]) statuses.set(sha, { context: R.CONTEXT, state: R.SUCCESS });
+      setPulls((data) => {
+        data.repository.pullRequests.nodes[0].isInMergeQueue = true;
+        return data;
+      });
+      intercept((path) => {
+        // Both refs appear after head serving. Only the descendant remains visible at withdrawal.
+        if (path === "/pulls") setRefs(refs.slice(0, 2));
+        if (path === "/pulls/7") setRefs([refs[1]]);
+        if (path.endsWith("/status")) return { statuses: [statuses.get(path.split("/")[2])].filter(Boolean) };
+      });
+      const result = await replay(undefined, "schedule", undefined, undefined, { GATE_SCHEDULE_MODE: "pr" });
+      assert.equal(result.code, 0, result.out);
+      for (const sha of [group, descendant]) {
+        assert.equal(posts.get(sha), R.PENDING, state);
+        assert.equal(requests.filter((path) => path === `/statuses/${sha}`).length, 1);
+      }
+    });
+  }
+});
+
 test("#4002: a merge after the bulk scan preserves main and the remaining queued descendant", async () => {
   await gateReplay(async ({ replay, posts, statuses, pulls, setRefs, refs, first, other, group, descendant, git, intercept }) => {
     setRefs([]);

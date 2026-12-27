@@ -644,10 +644,10 @@ async function evaluateOnce(number, expectedHead) {
 }
 
 const EVALUATIONS = 3;
-async function evaluatePrAndPost(number, expectedHead, reserveAfterInvalidation = false) {
+async function evaluatePrAndPost(number, expectedHead, reserveAfterInvalidation = false, bulkGroups) {
   const current = await gh.get(`/pulls/${number}`);
   if (!ready(current)) {
-    await voidApproval(current);
+    await voidApproval(current, bulkGroups?.get(current.head.sha));
     return { head: current.head.sha, state: PENDING, unchanged: false };
   }
   let verdict;
@@ -659,7 +659,7 @@ async function evaluatePrAndPost(number, expectedHead, reserveAfterInvalidation 
     verdict = await evaluateOnce(number, expectedHead);
     if (!verdict) {
       const latest = await gh.get(`/pulls/${number}`);
-      if (!ready(latest)) await voidApproval(latest);
+      if (!ready(latest)) await voidApproval(latest, bulkGroups?.get(latest.head.sha));
       return;
     }
     if (verdict.state !== SUCCESS) { verdict = { ...verdict, release }; break; }
@@ -992,12 +992,19 @@ async function refreshGreenGroups(head) {
   if (green.length) await evaluateStack(green);
 }
 
-async function voidHeadAndGroups(pr, why, previousGate) {
+async function voidHeadAndGroups(pr, why, previousGate, scanned = []) {
   // Use the current head and every live queue commit that merged it.
   let failure;
   try { await post(pr.head.sha, { state: PENDING, why, previousGate }); }
   catch (e) { failure = e; }
-  for (const sha of await groupsForPrHead(pr.head.sha)) {
+  const groups = new Set(await groupsForPrHead(pr.head.sha));
+  // A live ref can disappear between the full pass's scan and this withdrawal.
+  const missing = scanned.filter((sha) => !groups.has(sha));
+  if (missing.length) refreshMain();
+  for (const sha of missing) {
+    if (!G.isAncestor(cwd, sha, MAIN)) groups.add(sha);
+  }
+  for (const sha of groups) {
     refreshed.delete(sha);
     try { await post(sha, { state: PENDING, why }); }
     catch (e) { failure ??= e; }
@@ -1035,11 +1042,11 @@ async function voidReleasedApprovals(pr, release) {
   if (failure) throw failure;
 }
 
-async function voidApproval(pr) {
+async function voidApproval(pr, scanned) {
   invalidateEvidence?.();
   if (pr.merged_at) refreshMain(); // Groups built on its merge are not about it any more.
   try {
-    await voidHeadAndGroups(pr, `#${pr.number} is draft, held, overlapping or closed`);
+    await voidHeadAndGroups(pr, `#${pr.number} is draft, held, overlapping or closed`, undefined, pr.merged_at ? undefined : scanned);
   } finally {
     if (!dryRun) {
       const current = await batchGh.get(`/pulls/${pr.number}`);
@@ -1480,15 +1487,15 @@ async function voidClosedHead(sha) {
   requireGroupRecovery();
 }
 
-// The bulk scan can rule out a withdrawal. A withdrawal itself always reads live groups again.
-async function idlePredicate(snapshot) {
+// The bulk scan can rule out a withdrawal. Keep its positive matches across a gap in the live refs.
+async function withdrawalState(snapshot) {
   try {
     const pulls = snapshot === undefined ? await readPulls(batchGh, repo, []) : snapshot;
     if (!pulls?.complete) return;
     const groups = await groupsByHead();
-    if (unknownGroups.size) return;
     const byNumber = new Map(pulls.open.map((pull) => [pull.number, pull]));
-    return ({ number, head: { sha } }) => {
+    const idle = ({ number, head: { sha } }) => {
+      if (unknownGroups.size) return false;
       const pull = byNumber.get(number);
       const commit = pull?.commits?.nodes?.[0]?.commit;
       if (pull?.headRefOid !== sha || commit?.oid !== sha || pull.autoMergeRequest !== null
@@ -1497,6 +1504,7 @@ async function idlePredicate(snapshot) {
       if (gate === "NONE") return commit.status === null || commit.status?.context === null;
       return ["PENDING", "FAILURE", "ERROR"].includes(gate);
     };
+    return { idle, groups };
   } catch (e) {
     log({ warning: "withdrawal state unreadable", why: String(e).slice(0, 160) });
   }
@@ -1526,7 +1534,7 @@ async function evaluatePrHeads(record, { pr: number, head: prHead, lifecycle, op
     ? JSON.stringify([repo, revision, env.GATE_TOKEN_SOURCE, env.CODEX_AUTO_REVIEW, env.CODEX_REVIEW_MODE,
       env.LOCAL_REVIEW_SCOPE, env.CODEX_LOOP_MODE, env.REVIEW_GLM_TIERS, env.AUTO_REVIEW_PROVIDER, designMode]) : null;
   const candidates = [];
-  const idle = !number && !prHead && pulls.some((pr) => !ready(pr)) ? await idlePredicate(snapshot) : undefined;
+  const withdrawals = !number && !prHead && pulls.some((pr) => !ready(pr)) ? await withdrawalState(snapshot) : undefined;
   let invalidated = false;
   const last = {};
   const current = {};
@@ -1549,7 +1557,7 @@ async function evaluatePrHeads(record, { pr: number, head: prHead, lifecycle, op
         current[sha] = { number, at };
         invalidated = true;
       }
-      if (!idle?.(pr)) candidates.unshift(pr);
+      if (!withdrawals?.idle(pr)) candidates.unshift(pr);
       continue;
     }
     candidates.push(pr);
@@ -1584,7 +1592,7 @@ async function evaluatePrHeads(record, { pr: number, head: prHead, lifecycle, op
         gh = client({ ...githubOptions, observe: evidence.observe });
         invalidateEvidence = evidence.invalidate;
       }
-      const result = await evaluatePrAndPost(pr.number, head, Boolean(lifecycle));
+      const result = await evaluatePrAndPost(pr.number, head, Boolean(lifecycle), withdrawals?.groups);
       if (result && result.state !== SUCCESS) await refreshGreenGroups(head);
       if (lifecycle && ready(pr)) await refreshGroupsForPrHead(head);
       seen.add(key);
