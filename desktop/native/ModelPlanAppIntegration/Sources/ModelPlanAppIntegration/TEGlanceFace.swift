@@ -100,6 +100,17 @@ import ModelPlanWire
     }
     static let summaryFrame = CGRect(x: screen.minX + left, y: screen.minY + lower, width: right - left, height: 32)
 
+    /// Under the resting pointer on a conclusion that names no subscription: its sentence and the grey note beside it.
+    /// What else `summary` holds stands below the strip and is for VoiceOver only. Nil without such a conclusion.
+    var conclusionTip: String? {
+        guard alerts == nil, surface.subject == nil else { return nil }
+        let sentence = local(surface.sentence), note = local(surface.note)
+        // A Chinese note in brackets follows without a space, as the state table writes it.
+        let gap = note.hasPrefix("（") ? "" : " "
+        let said = [sentence, note].filter { !$0.isEmpty }.joined(separator: gap)
+        return said.isEmpty ? nil : said
+    }
+
     private func alertFrame(_ index: Int) -> CGRect {
         CGRect(x: 4, y: Self.alertTop + CGFloat(index) * 20, width: Self.screen.width - 8, height: 20)
             .offsetBy(dx: Self.screen.minX, dy: Self.screen.minY)
