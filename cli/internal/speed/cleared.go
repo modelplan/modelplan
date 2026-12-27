@@ -75,9 +75,16 @@ func MarkCleared(cache, tool string, now time.Time) error {
 	return write(ClearedPath(cache), append(b, '\n'))
 }
 
+// The first admitted scan uses these queries to find the last old row past a verified
+// cached cursor. The clear itself uses only the keys to identify database tools.
+var clearedDBs = map[string]string{
+	toolid.Zai:        `SELECT COALESCE(MAX(rowid), ?) FROM model_usage WHERE rowid > ? AND CAST(COALESCE(started_at, 0) AS INTEGER) < ?`,
+	toolid.OpenCodeGo: `SELECT COALESCE(MAX(rowid), ?) FROM session_message WHERE rowid > ? AND CAST(COALESCE(json_extract(data, '$.time.created'), 0) AS INTEGER) < ?`,
+}
+
 // MarkClearedDB records only cached progress before the caller removes the cursors under lock.
 func MarkClearedDB(cache, tool string) error {
-	if tool != toolid.Zai && tool != toolid.OpenCodeGo {
+	if _, ok := clearedDBs[tool]; !ok {
 		return nil
 	}
 	var rows int64
@@ -125,8 +132,8 @@ func (c Cleared) floor(source string) time.Time { return c.Tools[sourceTool(sour
 func (c Cleared) tool(source string) time.Time { return c.Tools[sourceTool(source)] }
 
 // LegacyCursorSources attributes source-less log cursors from cached evidence: the accounting
-// file, the source of the same key's
-// cursor in the other ledger, of a perf session or live record kept under it, a Claude counted
+// file, the source of the same key's cursor in the other ledger, a perf session or live record
+// kept under it, a Claude counted
 // request read from it (claude-code), or a Codex-only field (a cumulative total, a background
 // thread's skip mark: codex). A key with no evidence, or with conflicting ledger evidence, is left
 // out. A clear removes such a cursor with the cleared tool's: it may be that tool's history. The

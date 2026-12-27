@@ -15,8 +15,6 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite" // pure Go, read-only use
-
-	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // Agents that keep their history in SQLite rather than in log files: ZCode (zcode.go) and
@@ -284,10 +282,7 @@ func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now 
 				n = 0
 			}
 		}
-		query := `SELECT COALESCE(MAX(rowid), ?) FROM model_usage WHERE rowid > ? AND CAST(COALESCE(started_at, 0) AS INTEGER) < ?`
-		if source == toolid.OpenCodeSource {
-			query = `SELECT COALESCE(MAX(rowid), ?) FROM session_message WHERE rowid > ? AND CAST(COALESCE(json_extract(data, '$.time.created'), 0) AS INTEGER) < ?`
-		}
+		query := clearedDBs[sourceTool(source)]
 		if err := db.QueryRow(query, n, n, cleared).Scan(&n); err != nil {
 			return false
 		}

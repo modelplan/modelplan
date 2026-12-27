@@ -51,7 +51,6 @@
  "cli/internal/quota/deepseek.go": 1,
  "cli/internal/quota/doctor_readers.go": 32,
  "cli/internal/quota/erase_claude_quota_history.go": 1,
- "cli/internal/quota/erase_quota_history.go": 1,
  "cli/internal/quota/erase_scope.go": 4,
  "cli/internal/quota/forget_identity.go": 10,
  "cli/internal/quota/gemini.go": 3,

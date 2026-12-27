@@ -44,10 +44,23 @@ func TestHistoryJSONCodexScopeForget(t *testing.T) {
 			}
 			writeFixture(t, history.Path(st.Dir), publicationJSON(t, ledger))
 			if err := consent.Change(consent.Path(), func(s *consent.State) error {
-				s.Scopes[tc.scope] = consent.Record{ConsentTextVersion: consent.TextVersion}
+				for _, scope := range []string{consent.ScopeCodexLocalHistory, consent.ScopeCodexRuntimeUsage, consent.ScopeCodexAccountUsageSavedLogin} {
+					s.Scopes[scope] = consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion}
+				}
 				return nil
 			}); err != nil {
 				t.Fatal(err)
+			}
+			state, err := consent.EnsureStore(consent.Path())
+			if err != nil {
+				t.Fatal(err)
+			}
+			receipt, err := consent.ApplyGrant(consent.Path(), consent.Grant{RequestID: "forget-codex-feed",
+				ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation,
+				ConsentTextVersion: consent.TextVersion, Forget: []string{tc.scope}},
+				consent.GrantHooks{Cleanup: func(string, bool) error { return consent.ErrBusy }})
+			if err != nil || len(receipt.CleanupPending) != 1 {
+				t.Fatalf("expected pending cleanup: %+v %v", receipt, err)
 			}
 			check := func() {
 				t.Helper()
@@ -76,7 +89,9 @@ func TestHistoryJSONCodexScopeForget(t *testing.T) {
 				}
 			}
 			check()
-			if err := quota.EraseScope(quota.Paths{Cache: st.Dir}, tc.scope, true); err != nil {
+			if err := consent.RetryCleanup(consent.Path(), func(scope string, forget bool, guard consent.EraseGuard) error {
+				return quota.EraseScopeGuarded(quota.Paths{Cache: st.Dir}, scope, forget, guard)
+			}); err != nil {
 				t.Fatal(err)
 			}
 			check()
