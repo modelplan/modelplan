@@ -28,7 +28,7 @@ const states = {
     not_counted: ['Not counted', 'Has records'], not_offered: ['Not provided', 'Not reported'],
     partial: ['Incomplete'], off: ['Off'], privacy_blocked: ['Off'], denied: ["Can't read"] },
   'zh-CN': { consent_required: ['还没允许', '在设置里允许'], empty: ['没有记录', '近 30 天没有记录'],
-    not_counted: ['未计入', '本机有记录'], not_offered: ['不提供', '这家不给用量'],
+    not_counted: ['未计入', '本机有记录'], not_offered: ['不提供', '不提供用量'],
     partial: ['不完整'], off: ['已关闭'], privacy_blocked: ['已关闭'], denied: ['读不到'] },
 };
 for (const [locale, table] of Object.entries(states)) {
@@ -55,7 +55,7 @@ test('midnight keeps the state, and a tool without a state names the gap only', 
 });
 
 test('the Usage row shows the vendor caption only for a tool without a source, by the engine\'s state first', () => {
-  for (const [locale, caption] of [['en', 'Not reported'], ['zh-CN', '这家不给用量']]) {
+  for (const [locale, caption] of [['en', 'Not reported'], ['zh-CN', '不提供用量']]) {
     const captioned = (state, id = 'grok') => {
       const member = { ...row, row: { ...row.row, id } }, reply = data(state);
       for (const entry of reply.history.providerHistory) entry.tool = id;

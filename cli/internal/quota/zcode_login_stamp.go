@@ -407,8 +407,16 @@ func loadZCodeStampFile(cache string) zcodeStampFile {
 }
 
 func saveZCodeStampFile(cache string, f zcodeStampFile) error {
+	// Publication can hold a shared lock in read-only mode. Both stamp and seal
+	// writes also need a writable cache lock, which read-only processes cannot take.
+	path := zcodeStampPath(cache)
+	unlock, ok := consent.TryCacheLock(path + ".lock")
+	if !ok {
+		return consent.ErrBusy
+	}
+	defer unlock()
 	b, _ := json.Marshal(f)
-	return writeAtomic(zcodeStampPath(cache), append(b, '\n'))
+	return writeAtomic(path, append(b, '\n'))
 }
 
 func zcodeSealStamp(cache, seal string) string {

@@ -523,6 +523,10 @@ import ModelPlanWire
         XCTAssertEqual(TEDiagnosticsSection.state(hidden, hidden: true, language: .english), "Hidden · reading paused")
         XCTAssertEqual(TEDiagnosticsSection.state(hidden, hidden: false, language: .chinese), "正常")
         XCTAssertEqual(TEDiagnosticsSection.state(hidden, hidden: false, language: .english), "OK")
+        let signedOut = SettingsSubscription(id: "kimi", name: .init("Kimi", "Kimi"), vendor: "kimi",
+                                             source: .unavailable, causeCode: "not_signed_in", tool: "kimi")
+        XCTAssertEqual(TEDiagnosticsSection.state(signedOut, hidden: false, language: .chinese), "读不到 · 未登录")
+        XCTAssertEqual(TEDiagnosticsSection.state(signedOut, hidden: false, language: .english), "Can't read · Signed out")
         let original = TEWindowFrame.latinFont
         defer { TEWindowFrame.latinFont = original }
         SettingsFramePreview.configureTypography()
@@ -609,6 +613,21 @@ import ModelPlanWire
                                                   readRoute: route)
                 fits(TEDiagnosticsSection.how(reader, language: language), design.routeWidth)
             }
+        }
+    }
+
+    func testDiagnosticsHelpUsesTheSignedOutStateInBothLanguages() async throws {
+        let editor = try await editor()
+        for (language, expected) in [(SettingsLanguage.english, "Signed out"), (.chinese, "未登录")] {
+            try await speak(editor, language)
+            let text = TESettingsText(english: language == .english)
+            let title = try XCTUnwrap(TEDiagnosticsSection.shortReason("not_signed_in", tool: "", text: text))
+            XCTAssertEqual(title, expected)
+            let section = TEDiagnosticsSection(editor: editor, finish: .silver)
+            let labels = shown(section)
+            XCTAssertTrue(labels.contains(title), "\(labels)")
+            XCTAssertTrue(section.page.controls.compactMap { $0 as? TEWindowLink }
+                .contains { $0.accessibilityLabel() == title })
         }
     }
 

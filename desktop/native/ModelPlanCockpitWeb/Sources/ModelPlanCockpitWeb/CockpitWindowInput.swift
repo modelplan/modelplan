@@ -155,7 +155,8 @@ import ModelPlanTEShell
   var buttonHeld: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
   private(set) var isDragging = false
   private var bySystem = false
-  /// Where a system drag that was taken back started: the window server follows the pointer until the button is up.
+  /// The frame to hold after a system drag is cancelled, initially its starting frame.
+  /// A new placement replaces it while the window server still follows the pointer.
   private(set) var putBack: CGRect?
   private var release: Task<Void, Never>?
 
@@ -198,6 +199,8 @@ import ModelPlanTEShell
     isDragging = false
     if bySystem { putBack = frame }
   }
+
+  func movePutBack(to frame: CGRect) { if putBack != nil { putBack = frame } }
 
   /// The window server need not send the release of its own drag, so the button is watched until it is up.
   private func followSystemDrag() {

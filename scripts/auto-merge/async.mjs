@@ -21,7 +21,7 @@ const CANDIDATE = ASYNC_ONE.replace("query(", "query Candidate(");
 // The live inputs of a readiness mark (evidence.mjs), without the queue-removal history and commit statuses.
 const READINESS = `query Readiness($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) {
-    number state baseRefName headRefOid isDraft isInMergeQueue mergeable mergeStateStatus reviewDecision
+    number state baseRefName headRefOid isDraft isInMergeQueue mergeable reviewDecision
     labels(first: 50) { nodes { name } } stack { id } stackEntry { id } ${HEAD_ROLLUP} } }
 }`;
 // The cheap listing also carries what lets an entry be skipped or ordered before any evidence read: draft, queue and

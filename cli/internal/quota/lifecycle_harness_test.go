@@ -70,10 +70,8 @@ type lcCase struct {
 	tool, shape string
 	faults      []lcFault
 	setup       func(t *testing.T) lcDriver
-	// knownFail names the open change that fixes this case's lifecycle on main, knownPeriod the one
-	// that fixes its period labels. A listed case that fails is reported as a known failure; one that
-	// passes is logged so the entry can be dropped.
-	knownFail, knownPeriod string
+	// G3-21 hides the old figure until a rewritten provider file is checked.
+	verifyAfterRewrite bool
 }
 
 func lcPaths(cache string) Paths {
@@ -348,8 +346,8 @@ var lcCases = []lcCase{
 	{tool: "kimi", shape: "saved login", faults: []lcFault{lcTimeout, lcHTTP5xx}, setup: lcManaged("kimi")},
 	{tool: "zai", shape: "API key (Z_AI_API_KEY)", faults: []lcFault{lcTimeout, lcHTTP5xx}, setup: lcLegacyHTTP("zai")},
 	{tool: "zai", shape: "ZCode sign-in, no provider file", faults: []lcFault{lcTimeout, lcHTTP5xx}, setup: lcZCode(true, "")},
-	{tool: "zai", shape: "ZCode sign-in, keyless provider file (G3-158)", faults: []lcFault{lcTimeout, lcHTTP5xx}, setup: lcZCode(true, zcodeStaleProviderFiles["no_selection"]), knownFail: "#1348 (b8-owner-6)"},
-	{tool: "zai", shape: "ZCode provider file with a Coding Plan key", faults: []lcFault{lcTimeout, lcHTTP5xx}, setup: lcZCode(false, zcodeTemplateProvider), knownFail: "never on its own: G3-21 keeps the numbers hidden from a provider-file rewrite until the read due at once settles the key; the ring and its reason stay (b8-owner-61, b8_owner_61_zcode_vanish_test.go)"},
+	{tool: "zai", shape: "ZCode sign-in, keyless provider file (G3-158)", faults: []lcFault{lcTimeout, lcHTTP5xx}, setup: lcZCode(true, zcodeStaleProviderFiles["no_selection"])},
+	{tool: "zai", shape: "ZCode provider file with a Coding Plan key", faults: []lcFault{lcTimeout, lcHTTP5xx}, setup: lcZCode(false, zcodeTemplateProvider), verifyAfterRewrite: true},
 	{tool: "minimax", shape: "API key", faults: []lcFault{lcTimeout, lcHTTP5xx}, setup: lcLegacyHTTP("minimax")},
 	{tool: "opencodego", shape: "API key", faults: []lcFault{lcTimeout, lcHTTP5xx}, setup: lcLegacyHTTP("opencodego")},
 	{tool: "antigravity", shape: "language server flags, GetUserStatus", faults: []lcFault{lcHTTP5xx, lcNetwork}, setup: lcAntigravityFlags("")},
@@ -616,8 +614,11 @@ func lcRun(t *testing.T, c lcCase, fault lcFault) []string {
 	t.Cleanup(func() { lcCaches.Delete(t.Name()) })
 	t.Cleanup(lcRestart)
 	var out []string
+	observe := func(minutes int) lcObserve {
+		return lcObserveAt(lcPaths(cache), c.tool, d.source, d.at.Add(time.Duration(minutes)*time.Minute))
+	}
 	step := func(name string, minutes int, wantStale bool) {
-		for _, v := range lcCheck(lcObserveAt(lcPaths(cache), c.tool, d.source, d.at.Add(time.Duration(minutes)*time.Minute)), wantStale) {
+		for _, v := range lcCheck(observe(minutes), wantStale) {
 			out = append(out, name+": "+v)
 		}
 	}
@@ -635,9 +636,27 @@ func lcRun(t *testing.T, c lcCase, fault lcFault) []string {
 	}
 	step("first read", 1, false)
 	lcRewrite(t, lcPaths(cache))
-	step("files rewritten", 2, false)
+	beforeVerification := func(name string, minutes int) {
+		if !c.verifyAfterRewrite {
+			step(name, minutes, false)
+			return
+		}
+		o := observe(minutes)
+		if o.rowsErr != nil || o.account != nil || o.row == nil || o.row.State != rows.StateFailed ||
+			o.row.Reason.Code != "other" || len(o.sources) != 1 || o.sources[0].Status != "missing" ||
+			!strings.HasPrefix(o.sources[0].Reason, "reading lost:") {
+			out = append(out, fmt.Sprintf("%s: expected a withheld reading with its reason: %+v", name, o))
+			return
+		}
+		for _, account := range o.row.Accounts {
+			if len(account.Windows) != 0 {
+				out = append(out, name+": visible quota before verifying the key")
+			}
+		}
+	}
+	beforeVerification("files rewritten", 2)
 	lcRestart()
-	step("engine restarted", 3, false)
+	beforeVerification("engine restarted", 3)
 	refresh("read after restart", 10)
 	step("read after restart", 11, false)
 	d.fault(fault)
@@ -651,35 +670,14 @@ func lcRun(t *testing.T, c lcCase, fault lcFault) []string {
 	return out
 }
 
-const lcPeriodMark = "labelled by period alone"
-
-func lcVerdict(t *testing.T, kind, known string, violations []string) {
-	t.Helper()
-	switch {
-	case known != "" && len(violations) > 0:
-		t.Logf("known %s failure until %s lands:\n  %s", kind, known, strings.Join(violations, "\n  "))
-	case known != "":
-		t.Logf("%s passes now: drop %q from lcCases and regenerate the coverage table", kind, known)
-	case len(violations) > 0:
-		t.Errorf("%s violations:\n  %s", kind, strings.Join(violations, "\n  "))
-	}
-}
-
 func TestLifecycleEveryReader(t *testing.T) {
 	for _, c := range lcCases {
 		for _, fault := range c.faults {
 			c, fault := c, fault
 			t.Run(c.tool+"/"+c.shape+"/"+string(fault), func(t *testing.T) {
-				var lifecycle, period []string
-				for _, v := range lcRun(t, c, fault) {
-					if strings.Contains(v, lcPeriodMark) {
-						period = append(period, v)
-					} else {
-						lifecycle = append(lifecycle, v)
-					}
+				if violations := lcRun(t, c, fault); len(violations) != 0 {
+					t.Errorf("lifecycle violations:\n  %s", strings.Join(violations, "\n  "))
 				}
-				lcVerdict(t, "lifecycle", c.knownFail, lifecycle)
-				lcVerdict(t, "period label", c.knownPeriod, period)
 			})
 		}
 	}
@@ -719,16 +717,9 @@ func TestLifecycleCoverageTable(t *testing.T) {
 		for i, f := range c.faults {
 			faults[i] = string(f)
 		}
-		var known []string
-		if c.knownFail != "" {
-			known = append(known, "lifecycle until "+c.knownFail)
-		}
-		if c.knownPeriod != "" {
-			known = append(known, "period labels until "+c.knownPeriod)
-		}
 		status := "covered"
-		if len(known) > 0 {
-			status = "known failure: " + strings.Join(known, "; ")
+		if c.verifyAfterRewrite {
+			status = "covered (G3-21: hidden after rewrite and restart until key verification)"
 		}
 		fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", c.tool, c.shape, strings.Join(faults, ", "), status)
 	}
