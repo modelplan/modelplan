@@ -24,14 +24,17 @@ if {path.name for path in output.glob("*.png")} != expected:
 for item in captures:
     name = item["scenarioID"] + ".png"
     locale = "zh-CN" if name.endswith("zh-CN.png") else "en-US"
-    if (item["headSHA"], item["runAttempt"], item["locale"], item["displayScale"]) != (head, attempt, locale, 1):
+    # The new manual results and refresh counts are at 2x. Keep the original edge cases at 1x.
+    scale = 2 if name.startswith(("about-automatic-off-current-", "about-automatic-off-failed-",
+                                  "diagnostics-deck-refresh-all-", "diagnostics-single-refresh-")) else 1
+    if (item["headSHA"], item["runAttempt"], item["locale"], item["displayScale"]) != (head, attempt, locale, scale):
         raise SystemExit(f"{name}: capture metadata does not match the scenario")
     if name.startswith(("where-", "usage-", "alerts-", "deck-")):
         finish = "black" if "-black-" in name else "silver"
         if item.get("teFinish") != finish:
             raise SystemExit(f"{name}: rendered TE finish does not match its scenario")
-    if item["imageSizePixels"] != {key: int(value) for key, value in item["windowSizePoints"].items()}:
-        raise SystemExit(f"{name}: capture is not 1x")
+    if item["imageSizePixels"] != {key: int(value * scale) for key, value in item["windowSizePoints"].items()}:
+        raise SystemExit(f"{name}: capture is not {scale}x")
     if item["sha256"] != {name: hashlib.sha256((output / name).read_bytes()).hexdigest()}:
         raise SystemExit(f"{name}: PNG digest does not match its manifest")
 

@@ -447,10 +447,27 @@ import ModelPlanWire
         XCTAssertEqual(Row.make(state: .unavailable, version: nil, automatic: true, serviceAvailable: true), .unavailable)
         XCTAssertEqual(Row.make(state: .current, version: nil, automatic: true, serviceAvailable: true), .latest)
         XCTAssertEqual(Row.make(state: .checking, version: nil, automatic: true, serviceAvailable: true), .checking)
-        XCTAssertEqual(Row.make(state: .current, version: nil, automatic: false, serviceAvailable: true), .off)
+        XCTAssertEqual(Row.make(state: .notChecked, version: nil, automatic: false, serviceAvailable: true), .off)
+        XCTAssertEqual(Row.make(state: .current, version: nil, automatic: false, serviceAvailable: true), .latest)
+        XCTAssertEqual(Row.make(state: .failed, version: nil, automatic: false, serviceAvailable: true), .failed)
         XCTAssertEqual(Row.make(state: .available, version: "1.0.5", automatic: true, serviceAvailable: true), .available("1.0.5"))
         XCTAssertEqual(Row.make(state: .failed, version: nil, automatic: true, serviceAvailable: true), .failed)
         XCTAssertEqual(Row.make(state: .available, version: "1.0.5", automatic: true, serviceAvailable: false), .unavailable)
+    }
+
+    func testAboutDatesAFailedManualCheckWhenAutomaticChecksAreOff() async throws {
+        let editor = try await editor()
+        try await editor.commit(SettingsB21Edit.automaticUpdates(false))
+        var context = editor.context
+        context.capabilities.updateServiceAvailable = true
+        context.updateState = .failed
+        context.lastUpdateCheckDate = try XCTUnwrap(Calendar.current.date(bySettingHour: 10, minute: 12, second: 0, of: Date()))
+        editor.update(context: context)
+        for (language, note) in [(SettingsLanguage.english, "Could not check for updates · Checked today at 10:12"),
+                                 (.chinese, "没能检查更新 · 今天 10:12 检查过")] {
+            try await speak(editor, language)
+            XCTAssertTrue(shown(TEAboutSection(editor: editor, finish: .silver)).contains(note))
+        }
     }
 
     func testAboutNotCheckedShowsTheKnownCheckDate() async throws {

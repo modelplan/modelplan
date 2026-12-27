@@ -78,6 +78,15 @@ import XCTest
         context.availableUpdateVersion = nil
         editor.update(context: context)
         try verify("Automatic checks off", enabled: true, picture: "about-automatic-checks-off")
+        for (state, result) in [(SettingsUpdateState.current, "Up to date"), (.failed, "Could not check for updates")] {
+            context.updateState = .checking
+            editor.update(context: context)
+            context.updateState = state
+            editor.update(context: context)
+            let displayed = labels(try XCTUnwrap(controller.window?.contentView))
+            XCTAssertTrue(displayed.contains(result))
+            XCTAssertFalse(displayed.contains("Automatic checks off"))
+        }
         context.capabilities.updateServiceAvailable = false
         editor.update(context: context)
         try verify("Cannot check for updates", enabled: false, picture: "about-service-unavailable")
@@ -86,6 +95,48 @@ import XCTest
         XCTAssertNil(controller.actionControl(key: .exportDiagnostics))
         XCTAssertTrue(labels(try XCTUnwrap(controller.window?.contentView)).contains("About › Export diagnostics…"))
         controller.close()
+    }
+
+    func testAboutDatesManualResultsWhenAutomaticChecksAreOff() async throws {
+        let editor = try await makeEditor()
+        try await editor.commit(SettingsB21Edit.automaticUpdates(false))
+        var context = editor.context
+        context.capabilities.updateServiceAvailable = true
+        context.availableUpdateVersion = nil
+        editor.update(context: context)
+        let controller = SettingsWindowController(editor: editor, environmentProvider: { .init() })
+        controller.usesTESettingsContent = true
+        await controller.prepare()
+        defer { controller.close() }
+        controller.selectPane("about")
+
+        let calendar = Calendar.current
+        let today = try XCTUnwrap(calendar.date(bySettingHour: 10, minute: 12, second: 0, of: Date()))
+        let older = try XCTUnwrap(calendar.date(byAdding: .day, value: -6, to: today))
+        let sameYear = calendar.isDate(older, equalTo: today, toGranularity: .year)
+        for language in [SettingsLanguage.english, .chinese] {
+            try await editor.commit(SettingsB21Edit.language(language))
+            let english = language == .english
+            let day = DateFormatter()
+            day.locale = Locale(identifier: english ? "en_US_POSIX" : "zh_CN")
+            day.calendar = calendar
+            day.dateFormat = english ? (sameYear ? "MMM d" : "MMM d, yyyy") : (sameYear ? "M月d日" : "yyyy年M月d日")
+            let todayNote = english ? "Checked today at 10:12" : "今天 10:12 检查过"
+            let olderNote = (english ? "Last checked " : "上次检查 ") + day.string(from: older)
+            let results: [(SettingsUpdateState, String)] = [
+                (.current, english ? "Up to date" : "已是最新版本"),
+                (.failed, english ? "Could not check for updates" : "无法检查更新")
+            ]
+            for (state, result) in results {
+                context.updateState = state
+                for (date, note) in [(today, todayNote), (older, olderNote)] {
+                    context.lastUpdateCheckDate = date
+                    editor.update(context: context)
+                    let displayed = labels(try XCTUnwrap(controller.window?.contentView))
+                    XCTAssertTrue(displayed.contains(result + " · " + note), "\(displayed)")
+                }
+            }
+        }
     }
 
     func testGeneralChoicesKeepObservedLoginSeparateAndGateNativeOnlyActions() async throws {

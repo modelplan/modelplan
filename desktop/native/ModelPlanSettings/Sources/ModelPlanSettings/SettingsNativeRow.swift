@@ -7,6 +7,29 @@ public enum SettingsLoginGuidance {
                                            "把 ModelPlan 拖到“应用程序”文件夹，然后从那里重新打开。")
 }
 
+public extension SettingsPageContext {
+    /// Both About views use the updater's date and the same local calendar.
+    func updateCheckDateText(language: SettingsLanguage, automatic: Bool) -> String {
+        guard let date = lastUpdateCheckDate else { return "" }
+        let calendar = Calendar.current
+        let today = calendar.isDateInToday(date)
+        let english = language == .english
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: english ? "en_US_POSIX" : "zh_CN")
+        formatter.calendar = calendar
+        if today {
+            formatter.dateFormat = "HH:mm"
+        } else {
+            let sameYear = calendar.isDate(date, equalTo: Date(), toGranularity: .year)
+            formatter.dateFormat = english ? (sameYear ? "MMM d" : "MMM d, yyyy") : (sameYear ? "M月d日" : "yyyy年M月d日")
+        }
+        let value = formatter.string(from: date)
+        if english { return today ? "Checked today at \(value)" : "Last checked \(value)" }
+        if today { return "今天 \(value) 检查过" }
+        return automatic ? "\(value) 检查过" : "上次检查 \(value)"
+    }
+}
+
 @MainActor final class SettingsNativeRow: NSStackView {
     let key: SettingKey
     let titleLabel = NSTextField(labelWithString: "")
@@ -225,10 +248,14 @@ public enum SettingsLoginGuidance {
                 }
                 if !context.capabilities.updateServiceAvailable {
                     subtitle.stringValue = SettingsWords.text("Cannot check for updates", "暂时无法检查更新", language)
-                } else if !p.automaticUpdates && context.availableUpdateVersion == nil && context.updateState != .checking {
+                } else if !p.automaticUpdates && context.availableUpdateVersion == nil && context.updateState == .notChecked {
                     subtitle.stringValue = SettingsWords.text("Automatic checks off", "自动检查已关闭", language)
                 } else {
                     subtitle.stringValue = SettingsWords.text(words.0, words.1, language)
+                    if !p.automaticUpdates && [.current, .failed, .available].contains(context.updateState) {
+                        let checked = context.updateCheckDateText(language: language, automatic: false)
+                        if !checked.isEmpty { subtitle.stringValue += " · " + checked }
+                    }
                 }
                 if context.availableUpdateVersion != nil && context.updateState != .checking {
                     surfaceAction?.title = SettingsWords.text("Install update", "安装更新", language)

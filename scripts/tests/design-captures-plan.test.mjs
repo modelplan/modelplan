@@ -619,6 +619,25 @@ test("the reset arrival scenarios run the pull request's captures from a harness
   }
 });
 
+test("manual update results and refresh counts cover both finishes and languages (#3687)", () => {
+  const about = ["about-automatic-off-current", "about-automatic-off-failed"];
+  const pictures = (names) => names.flatMap((name) => ["silver", "black"].flatMap((finish) =>
+    ["en-US", "zh-CN"].map((locale) => `${name}-${finish}-${locale}.png`)));
+  const native = registry.scenarios["settings-about-native"];
+  const te = registry.scenarios["2487-te-settings"];
+  assert.deepEqual(native.outputs, ["manifest.json", "contact-sheet.html", ...pictures(about)]);
+  assert.deepEqual(te.outputs.slice(-16), pictures([...about, "diagnostics-deck-refresh-all", "diagnostics-single-refresh"]));
+  assert.ok(registry.surfaces.find((s) => s.path === "desktop/native/ModelPlanSettings/Sources/")
+    .scenarios.includes("settings-about-native"));
+  for (const scenario of [native, te]) {
+    const harness = scenario.harnessFiles.find((file) => file.endsWith("/DesignCapture2487.swift"));
+    assert.ok(harness);
+    const source = fs.readFileSync(new URL("../../" + harness, import.meta.url), "utf8");
+    assert.ok(source.includes("func " + scenario.filter.split("/")[1] + "()"));
+    assert.equal(scenario.verifier, "desktop/native/tools/ci/design-capture-pilot/verify2487.py");
+  }
+});
+
 test("the three later scenarios are offered for the registered directories they show (#3621, #3515)", () => {
   const offered = (id) => registry.surfaces.filter((s) => s.scenarios.includes(id)).map((s) => s.path.split("/")[2]);
   assert.deepEqual(offered("3621-te-remove-subscription"), ["ModelPlanSettings"]);
