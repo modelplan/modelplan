@@ -763,11 +763,10 @@ func OpenCodeGoRouteDiagnostics(p Paths) []ReaderRouteDiagnostic {
 		keyPresent = keyPresent || detect.Local().OpenCodeKeySet
 	}
 	key := routeDiagnostic(admission, "api-key", keyScope, keyPresent)
-	if saved == ManualKeyMigrationNeeded {
-		key.Presence = ManualKeyMigrationNeeded
-		if key.Admitted {
-			key.Admitted, key.Reason = false, ManualKeyMigrationNeeded
-		}
+	// A possible saved key is enough to offer consent. After a grant, the
+	// legacy counters alone cannot establish that the key is still present.
+	if saved == ManualKeyMigrationNeeded && key.Admitted {
+		key.Presence, key.Admitted, key.Reason = "unknown", false, "not_admitted"
 	} else if !keyPresent && !openCodeGoKeyScopeAllowed(state, mode) {
 		key.Presence = "unknown"
 	}
