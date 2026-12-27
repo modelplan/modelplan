@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: MIT
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { linkCompiledStudy } from '../compiled-study-link.mjs';
+linkCompiledStudy();
+const { displayPages } = await import('../../../cockpit/.tmp/compiled/src/display/pages.js');
+const { remainingCurveHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/remaining-curve.js');
+
+const now = Date.parse('2026-12-27T12:00Z');
+const reset = now + 3600000;
+const ref = '0123456789abcdef';
+const keys = { subscriptionRef: ref, source: 'reader', windowId: 'short' };
+const observedAt = new Date(now).toISOString();
+const window = { wire: { id: 'short', observedAt, durationSeconds: 18000, label: { en: '5 hours', zh: '5 小时' } }, reset, remaining: 58 };
+const row = { id: ref, row: { id: 'reader' }, account: { subscriptionRef: ref, valueState: 'current' },
+  windows: [window], display: { state: 'normal' } };
+const point = (minutes, remaining, breakBefore) => ({ at: now / 1000 - minutes * 60, remaining, breakBefore });
+const series = { ...keys, resetsAt: new Date(reset).toISOString(), points: [point(40, 70), point(0, 58)] };
+const data = { history: { remainingCurves: [series] }, details: { forecasts: [{ ...keys, observedAt, projectedRemainingPercent: 30 }] } };
+
+test('remaining curve joins only close readings from the same stretch, with real time on a fixed axis', () => {
+  for (const [name, before, move, unknown] of [
+    ['twenty minutes', point(20, 70), false, 0], ['gap', point(21, 70), true, 12],
+    ['rest rose', point(5, 50), true, 0], ['early reset', point(3, 71), true, 0],
+  ]) {
+    const points = [before, point(0, 58, name === 'early reset')];
+    const curve = displayPages({ history: { remainingCurves: [{ ...series, points }] } }).remainingCurve(row, now);
+    assert.equal(curve.samples[1].move, move, name);
+    assert.equal(curve.unknown, unknown, name);
+    assert.equal(curve.samples[1].x, 80);
+    assert.equal(curve.end, undefined);
+  }
+});
+
+test('other cycles, sources, subscriptions and kept readings never fill the selected window', () => {
+  for (const mismatch of [{ source: 'other' }, { subscriptionRef: 'other' }, { resetsAt: new Date(reset - 3600000).toISOString() },
+    { windowId: 'week' }, { points: [point(241, 80)] }]) {
+    assert.equal(displayPages({ history: { remainingCurves: [{ ...series, ...mismatch }] } }).remainingCurve(row, now), undefined);
+  }
+  for (const change of [{ consent: true }, { stale: true }, { account: {} }, { windows: [{ ...window, stale: true }] }]) {
+    assert.equal(displayPages(data).remainingCurve({ ...row, ...change }, now), undefined);
+  }
+  assert.equal(displayPages(data).remainingCurve(row, reset), undefined);
+  const older = { ...keys, projectedRemainingPercent: 80, observedAt: new Date(now - 1000).toISOString() };
+  assert.equal(displayPages({ ...data, details: { forecasts: [older] } }).remainingCurve(row, now).end, undefined);
+});
+
+test('the selected window uses only its own forecast and has a spoken alternative in both languages', () => {
+  const week = { ...window, runOut: now + 1800000, wire: { id: 'week', durationSeconds: 604800, label: { en: 'Week', zh: '周' } } };
+  const selected = { ...row, windows: [window, week] };
+  const model = displayPages({ ...data, history: { remainingCurves: [series, { ...series, windowId: 'week' }] } });
+  for (const locale of ['en', 'zh-CN']) {
+    const c = { model, appearance: { locale }, local: label => label[locale === 'en' ? 'en' : 'zh'] };
+    const html = remainingCurveHTML(c, selected, now);
+    assert.match(html, /role="img" aria-label="[^"]*70%[^"]*58%[^"]*12[^"]*30%/);
+    assert.match(html, locale === 'en' ? /12 points used between readings/ : /用了 12 个百分点/);
+    const next = remainingCurveHTML({ ...c, curveWindow: { row: ref, id: 'week' } }, selected, now);
+    assert.match(next, locale === 'en' ? /Runs out/ : /用完/);
+    assert.doesNotMatch(next, /30%/);
+    assert.equal(remainingCurveHTML({ ...c, tapeOffset: 60000 }, selected, now), '');
+  }
+});

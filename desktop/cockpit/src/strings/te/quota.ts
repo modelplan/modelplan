@@ -1,6 +1,23 @@
 // SPDX-License-Identifier: MIT
 import { teCopy } from './common.js';
 
+export const teCurveWords = {
+  en: {
+    title: 'Remaining', start: 'Start', now: 'Now', reset: 'Reset',
+    missed: 'No readings during the gap.',
+    projected: (n: number) => `About ${n}% will be left at reset.`,
+    gap: (n: number) => `${n} ${n === 1 ? 'point' : 'points'} used between readings. When is unknown.`,
+    read: (n: number, at: string) => `${n}% left at ${at}`,
+  },
+  'zh-CN': {
+    title: '剩余额度', start: '开始', now: '现在', reset: '重置',
+    missed: '空白时段没有读数。',
+    projected: (n: number) => `到重置时预计还剩 ${n}%。`,
+    gap: (n: number) => `两次读数之间用了 ${n} 个百分点，具体时间不明。`,
+    read: (n: number, at: string) => `${at} 剩余 ${n}%`,
+  },
+} as const;
+
 export const teEdgeWords = {
   en: { freshness: 'Latest quota needs a fresh reading', noSubscriptions: 'No subscriptions yet', empty: 'Add one in Subscriptions',
     allHidden: 'All subscriptions are hidden', allHiddenNote: 'Restore one in Subscriptions',

@@ -13,6 +13,15 @@ const waiting = [
 
 /** What the host sends for one state: `data` in the display message, `detected` in the detected message. */
 export function deckClickFixture(state, clock = edgeClock) {
+  if (state === 'curve') {
+    const fixture = deckClickFixture('ready', clock);
+    const row = fixture.data.projection.rows[0], [account] = row.accounts;
+    fixture.data.history.remainingCurves = account.windows.slice(0, 2).map(w => ({
+      source: row.id, subscriptionRef: account.subscriptionRef, windowId: w.id, resetsAt: w.resetsAt,
+      points: [{ at: Math.floor(Date.parse(clock) / 1000) - 60, remaining: w.remainingPercent }],
+    }));
+    return fixture;
+  }
   if (state === 'empty') return { data: teEdgeFixture('deck-waiting', clock), detected: [] };
   if (state === 'waiting') return { data: teEdgeFixture('deck-waiting', clock), detected: waiting };
   if (!['ready', 'stale', 'failed', 'format'].includes(state)) throw new Error('Unknown Deck click state: ' + state);

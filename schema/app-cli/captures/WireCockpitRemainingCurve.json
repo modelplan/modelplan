@@ -1,0 +1,12 @@
+{
+  "source": "synthetic",
+  "subscriptionRef": "0123456789abcdef",
+  "windowId": "synthetic",
+  "resetsAt": "2026-10-29T12:00:00.123456789Z",
+  "points": [
+    {
+      "at": 1,
+      "remaining": 1
+    }
+  ]
+}

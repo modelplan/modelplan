@@ -14,6 +14,7 @@ import { historyWaiting, providerHistoryNotice } from './usage-data.js';
 import { projectWhere } from './where.js';
 import { projectHomeUsage } from './home-usage.js';
 import { summaryText } from './messages.js';
+import { remainingCurve } from './remaining-curve.js';
 
 export interface DisplayContext {
   readonly now: number;
@@ -35,6 +36,7 @@ export function displayPages(data?: WireCockpitData) {
   const deliveredAt = countedDay(data?.calculatedOn);
   return {
     deliveredAt,
+    remainingCurve: (row: QuotaRow, now: number, choice?: string) => remainingCurve(data, row, now, choice),
     tape: tapeInputs(data ?? {}),
     summary: data?.projection?.rowsSummary && { state: data.projection.rowsSummary.state, text: summaryText(data) },
     localHistory: data?.history?.coverage === 'local-history',

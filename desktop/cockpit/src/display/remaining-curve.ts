@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: MIT
+import type { WireCockpitData } from '../../generated/wire.js';
+import { readingCurrent, type QuotaRow } from './quota.js';
+
+const gap = 20 * 60_000;
+
+/** Only the selected subscription's live verdict can name a curve. Never carry a choice
+ * or a forecast across a reset, or match an unverified reading by its plan label. */
+export function remainingCurve(data: WireCockpitData | undefined, row: QuotaRow, now: number, choice?: string) {
+  const ref = row.account?.subscriptionRef;
+  if (!ref || ref !== row.id || !readingCurrent(row)) return;
+  const matches = (item: { source: string; subscriptionRef: string }) =>
+    item.source === row.row.id && item.subscriptionRef === ref;
+  const curves = data?.history?.remainingCurves?.filter(matches) ?? [];
+  const choices = row.windows.flatMap(window => {
+    const { reset, wire } = window;
+    const start = reset - (wire.durationSeconds ?? 0) * 1000;
+    if (window.remaining === null || window.stale || !(start <= now && now < reset)) return [];
+    const series = curves.find(c => c.windowId === wire.id && Date.parse(c.resetsAt) === reset);
+    const points = series?.points.filter(p => start <= p.at * 1000 && p.at * 1000 <= now);
+    return points?.length ? [{ window, start, points }] : [];
+  });
+  const selected = choices.find(c => c.window.wire.id === choice) ??
+    choices.find(c => c.window.wire.id === row.display.limitingWindowId) ?? choices[0];
+  if (!selected) return;
+  const { window, start, points } = selected;
+  const { wire, reset, runOut } = window;
+  const forecast = data?.details?.forecasts?.find(f => matches(f) && f.windowId === wire.id &&
+    wire.observedAt && f.observedAt === wire.observedAt);
+  const rest = runOut || forecast?.runsOutAt ? undefined : forecast?.projectedRemainingPercent;
+  const x = (at: number) => Math.round(10000 * (at - start) / (reset - start)) / 100;
+  let unknown = 0;
+  let hasGap = false;
+  const samples = points.map(({ at, remaining, breakBefore }, i) => {
+    const prev = points[i - 1];
+    const interrupted = !prev || breakBefore || remaining > prev.remaining;
+    const missed = !interrupted && (at - prev.at) * 1000 > gap;
+    if (missed) {
+      hasGap = true;
+      unknown += prev.remaining - remaining;
+    }
+    return { x: x(at * 1000), remaining, at: at * 1000, move: interrupted || missed };
+  });
+  const end = runOut && now < runOut && runOut < reset ? { x: x(runOut), remaining: 0 } :
+    rest != null ? { x: 100, remaining: Math.round(rest) } : undefined;
+  return {
+    windows: choices.map(({ window: { wire } }) => ({ id: wire.id, label: wire.label })),
+    id: wire.id, label: wire.label, now: x(now), samples, unknown, hasGap, rest, runOut, end,
+    joinForecast: !!end && now - samples.at(-1)!.at <= gap,
+  };
+}

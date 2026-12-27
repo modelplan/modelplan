@@ -1,0 +1,1 @@
+Select a subscription in the Deck’s Quota page to see how much was left over time. Gaps mark missing readings. When a forecast is available, the chart shows when the window will run out or how much should remain at reset.

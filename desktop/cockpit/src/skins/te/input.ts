@@ -44,6 +44,7 @@ export function select(c: TE, index: number) {
   const row = c.rows[position];
   if (!row) return;
   if (row.consent) { c.act('consent-review:' + row.row.id); return; }
+  if (c.scope !== row.id) c.curveWindow = undefined;
   c.scope = row.id;
   if (c.root.dataset.tourStep === undefined) c.actions.action('scopeSelect', c.scope);
   c.preview = null; c.more = false; c.alerts = false; resetTape(c);
@@ -212,6 +213,14 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     return;
   }
   else if (action === 'tape-previous' || action === 'tape-next') { moveToEvent(c, action === 'tape-next'); return; }
+  else if (action === 'quota-curve' && selected && button) {
+    const id = button.dataset.window;
+    if (!id || c.screenPage !== 0 || !selected.windows.some(w => w.wire.id === id)) return;
+    c.curveWindow = { row: selected.id, id };
+    c.refresh();
+    focusElement(c, c.top.querySelector<HTMLButtonElement>('[data-act=quota-curve][aria-pressed=true]'));
+    return;
+  }
   else if (action === 'quota-gap' && button) {
     const row = c.rows.find(item => item.id === button.dataset.gapRow);
     const window = row?.windows.find(item => item.wire.id === button.dataset.gapWindow);

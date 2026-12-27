@@ -16,6 +16,7 @@ import { columnCells, columnRead, displayedWindow, lapsesAt, longColumn, monthly
 import { availableAt, detailWindows, gapCoverage, gapStart, meteredAt, overviewSlots } from '../../../display/quota-preview.js';
 export { gapStart } from '../../../display/quota-preview.js';
 import { renderHomeUsage } from '../quota-home-usage.js';
+import { remainingCurveHTML } from '../remaining-curve.js';
 import type { QuotaRow, QuotaWindow } from '../quota.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html, projectedRemaining, tapeEventTime, tapeHTML, tapeNoteText, tapePlateTime } from '../tape.js';
@@ -360,13 +361,14 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     const readingClass = 'te-reading' + (row.stale ? ' stale' : '');
     if (selected && lostReading(row)) return `<div class="te-reading" role="row">${summary}</div>`;
     if (selected && !row.consent) {
+      const curve = remainingCurveHTML(c, row, now);
       if (!usage) return `<div class="${readingClass} te-window-list" role="rowgroup">
-        <div role="row">${summary}</div>${row.windows.map(window => windowRow(c, window, row, now)).join('')}</div>`;
+        <div role="row">${summary}</div>${row.windows.map(window => windowRow(c, window, row, now)).join('')}${curve}</div>`;
       const windows = singleWindows(c, row, now, reserve);
       const usageRows = usage.detailRows(row);
       return `<div class="te-home-single te-home-window-scroll${row.stale ? ' stale' : ''}" role="rowgroup"
         data-role="quota-home-window-scroll" data-scope="${html(row.id)}" aria-label="${html(teHomeQuotaWords[c.appearance.locale].windows)}"
-        ${windows.length + usageRows.length > 4 ? ' tabindex="0"' : ''}>${windows.join('')}${usageRows.join('')}</div>`;
+        ${curve || windows.length + usageRows.length > 4 ? ' tabindex="0"' : ''}>${windows.join('')}${curve}${usageRows.join('')}</div>`;
     }
     const api = row.account?.kind === 'api' && !!row.account.credits;
     const payg = api ? [paygValue(moneyText(row.account?.credits ?? null, c.appearance.locale), c.text('walletBalance')),

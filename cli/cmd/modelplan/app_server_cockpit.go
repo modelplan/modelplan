@@ -16,6 +16,7 @@ import (
 type sharedCockpit struct {
 	backend appserver.Backend
 	cache   string
+	hidden  func(string) bool
 }
 
 func (s sharedCockpit) AdmitCockpit(ctx context.Context, stamp appserver.Stamp) (queries.CockpitAdmission, error) {

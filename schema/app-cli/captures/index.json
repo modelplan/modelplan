@@ -1610,6 +1610,14 @@
           "nullPolicy": "coalesced"
         },
         {
+          "field": "remainingCurves",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "cost",
           "omission": true,
           "null": false,
@@ -2168,6 +2176,36 @@
         "source",
         "model",
         "lastObservedAt"
+      ]
+    },
+    {
+      "file": "WireCockpitRemainingCurve.json",
+      "type": "WireCockpitRemainingCurve",
+      "optional": [],
+      "required": [
+        "source",
+        "subscriptionRef",
+        "windowId",
+        "resetsAt",
+        "points"
+      ]
+    },
+    {
+      "file": "WireCockpitRemainingPoint.json",
+      "type": "WireCockpitRemainingPoint",
+      "optional": [
+        {
+          "field": "breakBefore",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "at",
+        "remaining"
       ]
     },
     {

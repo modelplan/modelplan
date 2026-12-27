@@ -237,6 +237,7 @@ export type WireCockpitHistory = {
   readonly "projects": WireCockpitProjectRanking;
   readonly "providerHistory"?: ReadonlyArray<WireCockpitProviderHistory>;
   readonly "recordingSince": string | null;
+  readonly "remainingCurves"?: ReadonlyArray<WireCockpitRemainingCurve>;
   readonly "sources": ReadonlyArray<string>;
   readonly "subscriptions": ReadonlyArray<WireCockpitSubscriptionHistory>;
   readonly "tools": WireCockpitEntityRanking;
@@ -403,6 +404,20 @@ export type WireCockpitRecentSession = {
   readonly "subscriptionRef": string | null;
   readonly "title"?: string;
   readonly "totalTokens"?: number;
+};
+
+export type WireCockpitRemainingCurve = {
+  readonly "points": ReadonlyArray<WireCockpitRemainingPoint>;
+  readonly "resetsAt": string;
+  readonly "source": string;
+  readonly "subscriptionRef": string;
+  readonly "windowId": string;
+};
+
+export type WireCockpitRemainingPoint = {
+  readonly "at": number;
+  readonly "breakBefore"?: boolean;
+  readonly "remaining": number;
 };
 
 export type WireCockpitResetCount = {
@@ -2226,6 +2241,13 @@ export const definitions: Readonly<Record<string, Schema>> = {
           }
         ]
       },
+      "remainingCurves": {
+        "items": {
+          "$ref": "#/$defs/CockpitRemainingCurve"
+        },
+        "maxItems": 64,
+        "type": "array"
+      },
       "sources": {
         "items": {
           "type": "string"
@@ -3063,6 +3085,63 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "effort",
       "projectLabel",
       "lastObservedAt"
+    ],
+    "type": "object"
+  },
+  "CockpitRemainingCurve": {
+    "additionalProperties": false,
+    "properties": {
+      "points": {
+        "items": {
+          "$ref": "#/$defs/CockpitRemainingPoint"
+        },
+        "maxItems": 10000,
+        "type": "array"
+      },
+      "resetsAt": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "source": {
+        "type": "string"
+      },
+      "subscriptionRef": {
+        "maxLength": 16,
+        "pattern": "^[a-f0-9]{16}$",
+        "type": "string"
+      },
+      "windowId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "source",
+      "subscriptionRef",
+      "windowId",
+      "resetsAt",
+      "points"
+    ],
+    "type": "object"
+  },
+  "CockpitRemainingPoint": {
+    "additionalProperties": false,
+    "properties": {
+      "at": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "breakBefore": {
+        "type": "boolean"
+      },
+      "remaining": {
+        "maximum": 100,
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "at",
+      "remaining"
     ],
     "type": "object"
   },

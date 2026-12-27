@@ -200,7 +200,7 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 			return nil, func() {}, err
 		}
 		handlers["history/query"] = history
-		local := sharedCockpit{backend: shared, cache: st.Dir}
+		local := sharedCockpit{backend: shared, cache: st.Dir, hidden: func(ref string) bool { return scheduler.HiddenMember(ref) }}
 		var cockpitSource queries.CockpitSource = local
 		cockpit, err := queries.CockpitHandler(queries.CockpitConfig{State: shared, Source: cockpitSource})
 		if err != nil {

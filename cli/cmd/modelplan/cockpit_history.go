@@ -55,6 +55,10 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 	out := wire.CockpitHistory{Version: 1, Sources: []string{}, Coverage: section.Coverage, RecordingSince: section.RecordingSince,
 		Subscriptions: []wire.CockpitSubscriptionHistory{}, Models: emptyCockpitEntityRanking(), Tools: emptyCockpitEntityRanking(), Daily: []wire.CockpitSourceBucket{}, Hourly: []wire.CockpitSourceBucket{}, Projects: emptyCockpitProjects(), Cycles: []wire.CockpitCycleGroup{}}
 	out.ProviderHistory = cockpitProviderHistory(s.cache, view.Projection.Rows, admission.Scopes, current, now)
+	if s.cache != "" && len(groups) != 0 {
+		out.RemainingCurves = remainingCurves(history.LoadPercent(s.cache, now, s.hidden), view.QuotaReport,
+			groups, current, admission.Scopes, now)
+	}
 	if section.Coverage == "local-history" {
 		out.Sources = append(out.Sources, "local-history")
 		if perf != nil {

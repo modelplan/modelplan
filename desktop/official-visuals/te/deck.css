@@ -1073,6 +1073,15 @@ details.te-sub-disclosure > summary { padding:0 14px; cursor:pointer }
 /* The compact rows scroll as a group when they exceed four slots; one point more shows the fourth row's rule. */
 .te-deck .te-home-window-scroll { max-height:193px; overflow-y:auto }
 .te-deck .te-home-window-scroll:focus-visible { outline:1px solid var(--te-ink); outline-offset:-1px }
+.te-deck .te-curve { width:412px; padding:3px 0; font:500 11px/14px var(--te-font); border-bottom:1px solid var(--te-empty) }
+.te-deck .te-curve svg { display:block; width:100% }
+.te-deck .te-curve-choice { display:flex; align-items:center; gap:6px }
+.te-deck .te-curve-choice b { margin-right:auto }
+.te-deck .te-curve-choice button {
+  background:transparent; color:var(--te-muted); border:0; padding:2px 4px; font:inherit;
+  white-space:nowrap; min-width:0; overflow:hidden; text-overflow:ellipsis; cursor:pointer }
+.te-deck .te-curve-choice button[aria-pressed=true] { color:var(--te-ink); font-weight:700; text-decoration:underline }
+.te-deck .te-curve-choice button:focus-visible { outline:1px solid var(--te-ink); outline-offset:-1px }
 .te-deck .te-home-window-row > :is(span,small), .te-deck .te-home-usage-value { min-width:0; position:relative }
 .te-deck :is(.te-home-window-note,.te-home-usage-detail) { grid-column:3 / 5; color:var(--te-muted) }
 /* A zero has no detail beside it, so its line (#2609 "Unassigned history") may run past the 96 pt column instead of being cut. */

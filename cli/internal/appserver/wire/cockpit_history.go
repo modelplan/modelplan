@@ -26,6 +26,8 @@ type CockpitHistory struct {
 	// Cycles holds up to ten newest closed cycles per window, oldest first, under a subscription only through the
 	// source's one current binding. Points are observed on this device and unattributed.
 	Cycles []CockpitCycleGroup `json:"cycles" schema:"maxItems=64"`
+	// Only observed readings of the current, verified window. Forecasts stay in CockpitForecast.
+	RemainingCurves []CockpitRemainingCurve `json:"remainingCurves,omitempty" null:"forbidden" schema:"maxItems=64"`
 	// Cost is ≈cost at public API list prices (WP-06), present only when the verified
 	// publication carries prices (client-v1.6). See CockpitCost.
 	Cost *CockpitCost `json:"cost,omitempty" null:"forbidden"`
@@ -37,6 +39,20 @@ type CockpitHistory struct {
 	// LocalCounts contains device-wide observations from count readers. The optional
 	// subscription reference is a current source-wide display binding, never session ownership.
 	LocalCounts []CockpitLocalCountSource `json:"localCounts,omitempty" null:"forbidden" schema:"maxItems=16"`
+}
+
+type CockpitRemainingCurve struct {
+	Source          string                  `json:"source"`
+	SubscriptionRef string                  `json:"subscriptionRef" schema:"pattern=^[a-f0-9]{16}$,maxLength=16"`
+	WindowID        string                  `json:"windowId"`
+	ResetsAt        time.Time               `json:"resetsAt"`
+	Points          []CockpitRemainingPoint `json:"points" schema:"maxItems=10000"`
+}
+
+type CockpitRemainingPoint struct {
+	At          int64 `json:"at" schema:"minimum=0"` // Unix seconds
+	Remaining   int   `json:"remaining" schema:"minimum=0,maximum=100"`
+	BreakBefore bool  `json:"breakBefore,omitempty" null:"forbidden"`
 }
 
 // CockpitLocalCountSource keeps count-native observations outside the performance ledger.

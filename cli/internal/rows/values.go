@@ -262,6 +262,15 @@ func measured(raw []WindowInput) []WindowInput {
 	return result
 }
 
+// MatchesMeter binds a reading to the same limit that buildWindows projected.
+// The provider's raw limit name stays private even for unnamed limits.
+func (w Window) MatchesMeter(kind, limit, pool string, minutes int, observed, reset time.Time) bool {
+	r, _ := role(kind)
+	return !w.OneTime && w.Role == r && w.limitName == limit && w.PoolKey == poolKey(pool) &&
+		w.DurationSeconds != nil && *w.DurationSeconds == int64(minutes)*60 &&
+		w.ObservedAt != nil && w.ObservedAt.Equal(observed) && w.ResetsAt != nil && w.ResetsAt.Equal(reset)
+}
+
 func buildWindows(raw []WindowInput, account Account, now time.Time) []Window {
 	result := []Window{}
 	others, other := otherModelCount(raw), 0
