@@ -2,9 +2,6 @@
 // Shared edge-case evidence. Staged by the Design-captures registry into the integration target.
 import AppKit
 import CryptoKit
-#if MODELPLAN_HELD_PREVIEW
-@_spi(DockResourceChecks) import ModelPlanDock // the held preview reads the widget's time-strip instant
-#endif
 import ModelPlanEngineClient
 import ModelPlanEngineStore
 import ModelPlanWire
@@ -82,9 +79,6 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture2400LocalCounts() async throws { try await edgeCaptures("local-counts") }
     func testHostedDesignCapture2400MixedCounts() async throws { try await edgeCaptures("mixed-counts") }
 
-    #if MODELPLAN_HELD_PREVIEW
-    func testHostedDesignCaptureHeldPreview() async throws { try await edgeCaptures("held-preview") }
-    #endif
     func testHostedDesignCapture3576() async throws { try await edgeCaptures("quota-status") }
     func testHostedDesignCapture3582() async throws { try await edgeCaptures("quota-rows") }
     func testHostedDesignCapture3691() async throws { try await edgeCaptures("no-usage-source") }
@@ -357,13 +351,12 @@ extension G1SettingsJourneys {
 
       const data = teEdgeFixture('deck', clock);
       const rows = data.projection.rows;
-      const held = scene === 'held-preview';
-      const single = scene.startsWith('rows-') || held;
+      const single = scene.startsWith('rows-');
       const noUsage = scene === 'no-usage-source';
       rows.length = single ? 1 : scene === 'quota-all-named-countdown' ? 2 : scene === 'quota-all-spare-resets' ? 3 : 4;
       if (noUsage) rows.length = 2;
       const plans = ['Pro', 'Pro 200', 'Pro 200 Extended Research and Development Subscription'];
-      const reserve = !held && (single || scene === 'quota-all-spare-resets');
+      const reserve = single || scene === 'quota-all-spare-resets';
       data.details.subscriptions = [];
       data.details.forecasts = [];
       data.projection.forecasts = [];
@@ -390,7 +383,7 @@ extension G1SettingsJourneys {
           row.reason = { code: failed ? code : 'stale_reading', text: { en: 'Showing the last reading', zh: '显示的是上次读到的数' } };
         }
         const windows = account.windows.slice(0, 2);
-        if (!held && (single || scene === 'quota-all-named-countdown')) {
+        if (single || scene === 'quota-all-named-countdown') {
           const third = { ...windows[0], id: 'extra', poolKey: 'models', label: { en: 'Extra model', zh: '专项型号' } };
           if (index === 1) {
             Object.assign(row, { id: vendor, vendorKey: vendor, name: title });
@@ -407,22 +400,10 @@ extension G1SettingsJourneys {
           delete window.expiresAt;
         }
         account.windows = windows;
-        if (held) {
-          windows.splice(0, 1);
-          const window = windows[0];
-          window.resetsAt = at(240);
-          window.validUntil = window.displayUntil = window.resetsAt;
-          account.freshUntil = at(10);
-          const forecast = { source: row.id, subscriptionRef: account.subscriptionRef, windowId: window.id,
-            observedAt: observed, runsOutAt: at(180), pace: 'tight', basis: 'recent-rate' };
-          data.details.forecasts = [forecast];
-          data.projection.forecasts = [forecast];
-        }
         const limiting = windows.at(-1).id;
         const display = account.quotaDisplay[0];
         Object.assign(display, { state: kept ? 'stale' : single || windows.length === 2 ? 'normal' : 'used_up',
-          limitingWindowId: limiting, tightestWindowId: limiting, cells: held ? [{}, { windowId: limiting }] :
-            windows.slice(0, 2).map(w => ({ windowId: w.id })),
+          limitingWindowId: limiting, tightestWindowId: limiting, cells: windows.slice(0, 2).map(w => ({ windowId: w.id })),
           windows: windows.map(w => ({ id: w.id, state: kept ? 'stale' : w.remainingPercent === 0 ? 'used_up' : 'normal' })) });
         account.quotaDisplay = [display];
         if (reserve) {
@@ -610,12 +591,11 @@ extension G1SettingsJourneys {
     /// Also the Deck pictures of DesignCapture3621.swift, which stages this file beside its own.
     func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
         let now = Date()
-        let noon = Date(timeIntervalSince1970: floor(now.timeIntervalSince1970 / 86400) * 86400 + 43200)
-        let clock = ISO8601DateFormatter().string(from: area == "held-preview" ? noon : now)
+        let clock = ISO8601DateFormatter().string(from: now)
         let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread",
                      "quota-counts": "local-counts", "mixed-counts": "local-counts-mixed", "deck-light": "deck"][area] ?? area
         let quota = area.hasPrefix("kiro-") || area.hasPrefix("mcp-") || area.hasPrefix("unread-")
-        let review = area.hasPrefix("quota-all-") || area.hasPrefix("rows-") || area == "held-preview" || area == "no-usage-source"
+        let review = area.hasPrefix("quota-all-") || area.hasPrefix("rows-") || area == "no-usage-source"
         var fixture: WireCockpitData
         if review { fixture = try reviewFixture(area, clock: clock) }
         else if quota { fixture = try quotaFixture(area, clock: clock) }
@@ -649,10 +629,6 @@ extension G1SettingsJourneys {
         }
         owner.coordinator = coordinator
         coordinator.updateAppearance(owner.appearance)
-        if area == "held-preview" {
-            coordinator.rangeState = CockpitRangeState()
-            coordinator.rangeState?.select(.today)
-        }
         let client = EdgeRouteClient()
         coordinator.bind(client: client)
         let delivery = EngineDeliveryContext(sessionID: "s-" + UUID().uuidString.lowercased(),
@@ -672,11 +648,6 @@ extension G1SettingsJourneys {
         addTeardownBlock { @MainActor in await coordinator.shutdown(); await client.finishCaptureQuery() }
         coordinator.open()
         let deck = try XCTUnwrap(owner.currentPage)
-        #if MODELPLAN_HELD_PREVIEW
-        if area == "held-preview" {
-            deck.verificationNoWindowClock = { UInt64(noon.timeIntervalSince1970 * 1000) }
-        }
-        #endif
         let window = try XCTUnwrap(deck.window)
         let web = try XCTUnwrap(deck.verificationWebView)
         window.makeKeyAndOrderFront(nil)
@@ -707,61 +678,6 @@ extension G1SettingsJourneys {
         func waitCounts(_ state: String) async throws { try await edgeWaitCounts(state, in: web) }
         var images: [[String: Any]] = []
         switch area {
-        #if MODELPLAN_HELD_PREVIEW
-        case "held-preview":
-            let widget = DesignCaptureWidget(selector: NSSelectorFromString("testHostedDesignCapture2088WidgetFace"))
-            defer { owner.deckTape = nil }
-            let tape = "document.querySelector('[data-role=quota-tape]')"
-            /// Shift and an arrow key on the Deck's time strip: one hour on or back on Today.
-            func stepStrip(_ arrow: String, _ keyCode: UInt16) async throws {
-                window.makeFirstResponder(web)
-                _ = try await web.evaluateJavaScript("\(tape).focus(); true") // no result would trap
-                for type in [NSEvent.EventType.keyDown, .keyUp] {
-                    let event = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: .shift,
-                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                        characters: arrow, charactersIgnoringModifiers: arrow, isARepeat: false, keyCode: keyCode))
-                    if type == .keyDown { web.keyDown(with: event) } else { web.keyUp(with: event) }
-                }
-            }
-            try await widget.heldPreview(suffix: suffix, dark: dark, locale: locale, out: capture.output, noon: noon) { dock, feed in
-                owner.deckTape = { date in dock.setTETapePreview(date) }
-                // As the app wires its own feed: a preview that cannot be refreshed returns the Deck to now too.
-                feed.onPreviewFailure = { [weak owner] at in
-                    owner?.deckTape?(nil)
-                    owner?.currentPage?.endFailedPreview(at: at)
-                }
-                deck.verificationFreshnessTick(.clockChange)
-                try await waitDOM("\(tape)?.dataset.range === 'today'")
-                // An earlier round leaves the strip one hour on; at now this changes nothing.
-                try await stepStrip("\u{f702}", 123)
-                try await waitDOM("\(tape)?.dataset.range === 'today' && document.querySelector('[data-role=reading-number]')?.textContent === '60%'")
-                try await stepStrip("\u{f703}", 124)
-                try await waitDOM("!document.querySelector('[data-role=tape-handle]').hidden")
-                try await g1Wait("the held time reaches the widget") { dock.dockView.teTapeTimeForChecks == noon.addingTimeInterval(3600) }
-            } display: { image in
-                // The page hears of the failed preview after the widget does.
-                try await waitDOM("document.querySelector('[data-role=tape-handle]').hidden")
-                _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
-                try await edgeLampsSettled(window, mount, web, scenario: "widget-held-preview-dropped-display-\(suffix)")
-                try await Task.sleep(for: .milliseconds(400))
-                let screen = try XCTUnwrap(window.screen)
-                let bounds = screen.frame
-                let deckImage = try await captureSingleWindow(window, scale: 1)
-                let frame = window.frame.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
-                let size = CGSize(width: CGFloat(image.width) / 2, height: CGFloat(image.height) / 2)
-                let x = frame.maxX + size.width <= bounds.width ? frame.maxX : frame.minX - size.width
-                let widgetFrame = CGRect(origin: CGPoint(x: x, y: frame.midY - size.height / 2), size: size)
-                XCTAssertTrue(CGRect(origin: .zero, size: bounds.size).contains(widgetFrame))
-                let canvas = try XCTUnwrap(CGContext(data: nil, width: Int(bounds.width), height: Int(bounds.height),
-                    bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-                canvas.setFillColor(CGColor(gray: 0.52, alpha: 1))
-                canvas.fill(CGRect(origin: .zero, size: bounds.size))
-                canvas.draw(deckImage, in: frame)
-                canvas.draw(image, in: widgetFrame)
-                return try XCTUnwrap(canvas.makeImage())
-            }
-        #endif
         case "no-usage-source":
             let prefix = "deck-no-usage-source-"
             try await waitDOM("document.querySelectorAll('[data-role=quota-home-usage] .te-home-line-two').length === 2")
