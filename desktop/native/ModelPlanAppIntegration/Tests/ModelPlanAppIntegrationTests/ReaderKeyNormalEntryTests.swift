@@ -122,7 +122,8 @@ private actor KeyEngine: EngineClient {
         ])
     }
 
-    private func teSubscriptions(facts: WireConsentFacts, root: URL, context: SettingsPageContext = SettingsPageContext()) throws -> (TEManagedSubscriptions, ScopeConsentEntry, KeyEngine) {
+    private func teSubscriptions(facts: WireConsentFacts, root: URL, context: SettingsPageContext = SettingsPageContext(),
+                                 vault: ReaderKeyVault? = nil) throws -> (TEManagedSubscriptions, ScopeConsentEntry, KeyEngine) {
         _ = NSApplication.shared
         let captures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures").standardizedFileURL
@@ -133,7 +134,7 @@ private actor KeyEngine: EngineClient {
             try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic-key", expectGeneration: 1,
                       consentTextVersion: facts.consentTextVersion, allow: intent.allowIDs, deny: intent.denyIDs, forget: intent.forgetIDs)
         })
-        entry.readerKeys = AppServerReaderKeyBackend(client: client, store: store, allow: { _ in false })
+        entry.readerKeys = AppServerReaderKeyBackend(client: client, store: store, vault: vault, allow: { _ in false })
         entry.acceptedFacts(facts)
         let editor = SettingsEditor(store: try SettingsStore(url: root.appendingPathComponent("settings.json")), context: context)
         return (TEManagedSubscriptions(entry: entry, editor: editor, focus: "zai"), entry, client)
@@ -213,6 +214,19 @@ private actor KeyEngine: EngineClient {
         XCTAssertFalse(actions.contains("revoke"))
         XCTAssertTrue(actions.contains("paths"))
         XCTAssertNotNil(entry.controller.requestForget(zaiScope), "retired permission stays forgettable")
+    }
+
+    func testTESubscriptionsReportsWhereTheBackendSavesPastedKeys() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-storage-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let facts = try zcodeFacts(key: .unset, history: .allowed)
+        let (file, _, _) = try teSubscriptions(facts: facts, root: root)
+        XCTAssertEqual(file.snapshot()["savesInKeychain"] as? Bool, false)
+        for keepsKeys in [false, true] {
+            let vault = ReaderKeyVault(items: SystemReaderKeyItems(), keepsKeys: keepsKeys)
+            let (manager, _, _) = try teSubscriptions(facts: facts, root: root, vault: vault)
+            XCTAssertEqual(manager.snapshot()["savesInKeychain"] as? Bool, keepsKeys)
+        }
     }
 
     func testTESubscriptionsOffersSecureKeyEntryWithLocalHistoryAlreadyReading() async throws {

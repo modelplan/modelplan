@@ -14,6 +14,7 @@ import ModelPlanWire
     private let client: any EngineClient
     private let allow: @MainActor (String) async -> Bool
     private let vault: ReaderKeyVault?
+    var savesInKeychain: Bool { vault?.keepsKeys == true }
     private var replies: [String: (WireReaderKeyResult, EngineDeliveryContext)] = [:]
     /// Providers whose Keychain item the engine has no record of, as of the last comparison.
     private var found: Set<ReaderKeyProvider> = []
@@ -92,7 +93,7 @@ import ModelPlanWire
     func leavesKeyToSignedApp(_ provider: ReaderKeyProvider) -> Bool { signedAppKeys.contains(provider) }
     func savedKeyRefused(_ provider: ReaderKeyProvider) -> Bool { refused.contains(provider) }
     func set(_ provider: ReaderKeyProvider, key: String, region: ReaderKeyRegion?) async -> ReaderKeyReply {
-        guard let vault, vault.keepsKeys else {
+        guard let vault, savesInKeychain else {
             let result = await call(.set, provider, key: key, region: region)
             if result?.inKeychain == false { signedAppKeys.remove(provider) } // this build's own file key is in use now
             return reply(result)

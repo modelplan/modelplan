@@ -285,6 +285,7 @@ import ModelPlanWire
     func snapshot() -> [String: Any] {
         let entries = rows()
         var result: [String: Any] = ["subscriptionTools": entries.map(\.wire)]
+        if let keys = entry.readerKeys { result["savesInKeychain"] = keys.savesInKeychain }
         if let focus, let row = entries.first(where: { $0.id == focus || $0.tool == focus }) { result["subscriptionFocus"] = row.panelID }
         if let pending { result["subscriptionPending"] = ["id": pending.id, "action": pending.action] }
         return result

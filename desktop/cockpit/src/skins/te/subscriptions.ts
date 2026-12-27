@@ -25,6 +25,7 @@ type Tool = {
 };
 export type TESubscriptionSnapshot = {
   subscriptionTools?: Tool[];
+  savesInKeychain?: boolean;
   subscriptionFocus?: string;
   subscriptionPending?: { id: string; action: keyof typeof confirmations };
   /** The host draws the window chrome (title, Add key, plate and footer): the page is the inside of the black glass only. */
@@ -67,6 +68,7 @@ export function validSubscriptions(value: Record<string, unknown>) {
     if (new Set(tools.map(tool => tool.id)).size !== tools.length) return false;
   }
   if (value.subscriptionFocus !== undefined && !bounded(value.subscriptionFocus, 128)) return false;
+  if (value.savesInKeychain !== undefined && typeof value.savesInKeychain !== 'boolean') return false;
   const pending = value.subscriptionPending;
   return pending === undefined || !!pending && typeof pending === 'object' &&
     'id' in pending && bounded(pending.id, 128) && 'action' in pending && oneOf(pending.action, Object.keys(confirmations));
@@ -99,8 +101,9 @@ export function subscriptionPanel(post: (message: string) => void) {
     const dismissed = tools.filter(entry => !entry.attached && entry.dismissed);
     const available = tools.filter(entry => !entry.dismissed && !isDeclared(entry));
     const routeName = (route: Route) => route === 'key' ? words.keyName : words.localName;
+    const keyDetails = state.savesInKeychain ? words.secureKeychain : words.secure;
     const routeDetails = (tool: Tool, mode: Route | undefined) =>
-      mode === 'key' ? words.secure : tool.location || words.signIn;
+      mode === 'key' ? keyDetails : tool.location || words.signIn;
     const host = state.systemWindowControls === true;
     const heading = (title: string, tip: string) => `<div class="te-sub-heading"><h2>${html(title)}</h2><small>${html(tip)}</small></div>`;
     const definition = (term: string, value: string) => `<div><dt>${term}</dt><dd>${html(value)}</dd></div>`;
