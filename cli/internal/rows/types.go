@@ -289,6 +289,16 @@ type QuotaDisplay struct {
 	// Headline is what a card says when it shows no five-hour, weekly or monthly window of the whole plan. Absent on any
 	// other card, and on one without a value to show.
 	Headline *QuotaHeadline `json:"headline,omitempty" null:"forbidden"`
+	// Balance is the wallet of a pay-as-you-go account in finished words. Absent on any other account, and on one without
+	// a money balance to show.
+	Balance *QuotaBalance `json:"balance,omitempty" null:"forbidden"`
+}
+
+// QuotaBalance is a wallet, current or kept (#3289): its name, the amount with its currency and when it was read.
+type QuotaBalance struct {
+	Label  Text `json:"label"`
+	Amount Text `json:"amount"`
+	Read   Text `json:"read"`
 }
 
 // QuotaHeadline is the sentence of such a card (#3206): the window with the least share left, in the words a plan window

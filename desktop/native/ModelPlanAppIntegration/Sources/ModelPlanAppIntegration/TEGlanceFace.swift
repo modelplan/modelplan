@@ -100,6 +100,17 @@ import ModelPlanWire
     }
     static let summaryFrame = CGRect(x: screen.minX + left, y: screen.minY + lower, width: right - left, height: 32)
 
+    /// Under the resting pointer on a conclusion that names no subscription: its sentence and the grey note beside it.
+    /// What else `summary` holds stands below the strip and is for VoiceOver only. Nil without such a conclusion.
+    var conclusionTip: String? {
+        guard alerts == nil, surface.subject == nil else { return nil }
+        let sentence = local(surface.sentence), note = local(surface.note)
+        // A Chinese note in brackets follows without a space, as the state table writes it.
+        let gap = note.hasPrefix("（") ? "" : " "
+        let said = [sentence, note].filter { !$0.isEmpty }.joined(separator: gap)
+        return said.isEmpty ? nil : said
+    }
+
     private func alertFrame(_ index: Int) -> CGRect {
         CGRect(x: 4, y: Self.alertTop + CGFloat(index) * 20, width: Self.screen.width - 8, height: 20)
             .offsetBy(dx: Self.screen.minX, dy: Self.screen.minY)
@@ -343,14 +354,15 @@ import ModelPlanWire
         // From five rows there is no second line: the age of an old value, or the plan that tells twins apart, stands
         // behind the name. The name gives way first, and the time at the end of the age is never cut.
         let old = row.kind == .subscription && row.emphasis == .none
-        // The user must act, but the old numbers stay in the columns: "?" stands before the cause. From five rows "?" stands
-        // behind the whole name, and the cause is in the row's tooltip.
+        // With kept numbers, "?" precedes the cause on the second line. In dense rows it sits between the name
+        // and the read time, with the cause in the tooltip.
         let asks = row.mark == .question && hasNumbers(row)
         let badge: CGFloat = asks ? 15 : 0
-        let tag = dense && !asks && (old || isTwin(row)) ? plan : ""
-        let tagRoom = asks ? 10 : min(ink.width(tag, size: 11), 76)
-        let besideName = dense && asks || !tag.isEmpty
-        let nameRoom = besideName ? room - tagRoom - 5 : room
+        let tag = dense && (old || isTwin(row)) ? plan : ""
+        let tagRoom = min(ink.width(tag, size: 11), 76)
+        let markRoom = dense && asks ? (tag.isEmpty ? 10 : badge) : 0
+        let besideName = markRoom > 0 || !tag.isEmpty
+        let nameRoom = besideName ? room - markRoom - tagRoom - 5 : room
         // Old twins have no plan to tell them apart: the number the engine puts behind the second name stays whole, and
         // a name of the user's own keeps its end.
         let oldTwin = besideName && (old || asks) && isTwin(row)
@@ -370,22 +382,30 @@ import ModelPlanWire
             end += 5
             if asks {
                 ink.badge("?", x: end, baseline: base)
-                end += tagRoom
-            } else {
+                end += markRoom
+            }
+            if !tag.isEmpty {
                 end += ink.text(tag, x: end, baseline: base, width: tagRoom + 0.1, size: 11,
                                 color: old ? TEQuotaInk.muted : TEQuotaInk.light, cut: .middle)
             }
         }
         // The name takes the arrow's room first; the whole row opens the Deck either way.
         if !row.memberId.isEmpty || row.kind == .add, end + 10 <= Self.left + room { ink.chevron(x: end + 4, baseline: base, lit: lit) }
+        // A long cause leaves 12 pt before the short cell's column. The wider of the two languages decides for both.
+        let longCause = !dense && asks
+            && max(ink.width(row.plan.en, size: 11), ink.width(row.plan.zh, size: 11)) > room - badge - 12
+        // It takes that cell's reset line where the line only counts down to the 5-hour reset; the number and bar stay above
+        // it. A return time, paid use and the name of another window stay, and the cause ends before them with an ellipsis.
+        let wideCause = longCause && Self.isBareCountdown(row.short)
         if !dense {
             // The wallet's label stands on this line in the second column; every other row without numbers leaves it free.
-            let width: CGFloat = hasNumbers(row) || !local(row.detail).isEmpty ? 118 : Self.right - Self.left
+            let planWidth: CGFloat = hasNumbers(row) || !local(row.detail).isEmpty ? 118 : Self.right - Self.left
+            let width = wideCause ? Self.long - Self.left : longCause ? planWidth - 12 : planWidth
             if asks { ink.badge("?", x: Self.left, baseline: y + 42.25) }
             ink.text(plan, x: Self.left + badge, baseline: y + 42.25, width: width - badge, size: 11,
                      color: row.emphasis == .plan ? TEQuotaInk.light : TEQuotaInk.muted, cut: old && !asks ? .middle : .end)
         }
-        if row.kind != .add { drawReading(row, at: y, alone: alone, ink) }
+        if row.kind != .add { drawReading(row, at: y, alone: alone, hideShortTime: wideCause, ink) }
     }
 
     /// Two subscriptions of one tool.
@@ -395,7 +415,14 @@ import ModelPlanWire
 
     private func hasNumbers(_ row: WireSurfaceRow) -> Bool { row.short != nil || row.long != nil || row.bar != nil }
 
-    private func drawReading(_ row: WireSurfaceRow, at y: CGFloat, alone: Bool, _ ink: TEQuotaInk) {
+    /// No cell, no small text, or "in …" / "…后" alone. A window's own name before it, "back in", "Overage" and "expires
+    /// in" all say more. The engine's forms are pinned by TestOnlyABareCountdownReadsAsOne (cli/internal/surfaces).
+    private static func isBareCountdown(_ cell: WireSurfaceCell?) -> Bool {
+        guard let detail = cell?.detail else { return true }
+        return detail.en.isEmpty || detail.en.hasPrefix("in ") && detail.zh.hasSuffix("后")
+    }
+
+    private func drawReading(_ row: WireSurfaceRow, at y: CGFloat, alone: Bool, hideShortTime: Bool, _ ink: TEQuotaInk) {
         let base = y + firstLine, value = local(row.value), detail = local(row.detail)
         if row.kind == .reading {
             for index in 0..<3 {
@@ -407,7 +434,8 @@ import ModelPlanWire
         if row.short != nil || row.long != nil {
             for (cell, x) in [(row.short, Self.short), (row.long, Self.long)] {
                 guard let cell else { continue }
-                draw(Cell(value: local(cell.value), unit: local(cell.unit), details: [local(cell.detail), local(cell.detailShort)],
+                let details = hideShortTime && x == Self.short ? [] : [local(cell.detail), local(cell.detailShort)]
+                draw(Cell(value: local(cell.value), unit: local(cell.unit), details: details,
                           warning: cell.mark == .warning, emphasis: cell.emphasis, bar: cell.bar), x: x, y: y, ink)
             }
             return

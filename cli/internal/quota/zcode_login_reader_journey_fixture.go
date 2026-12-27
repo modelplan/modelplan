@@ -54,7 +54,7 @@ func init() {
 		panic("unknown ZCode journey answer")
 	}
 	writeZCodeJourneyLogin(reply.account)
-	nativeClient = &http.Client{Transport: journeyZCodeTransport{reply}, Timeout: nativeTimeout}
+	nativeClient = &http.Client{Transport: journeyZCodeTransport{reply, "Bearer " + zcodeJourneyToken(reply.account)}, Timeout: nativeTimeout}
 }
 
 func writeZCodeJourneyLogin(account string) {
@@ -109,14 +109,17 @@ func sealZCodeJourney(plain string, key []byte) string {
 	return zcodeV2OSPrefix + zcodeKeyFingerprint(key) + ":" + enc(iv) + "." + enc(sealed[cut:]) + "." + enc(sealed[:cut])
 }
 
-type journeyZCodeTransport struct{ reply zcodeJourneyReply }
+type journeyZCodeTransport struct {
+	reply         zcodeJourneyReply
+	authorization string
+}
 
 func (journeyZCodeTransport) ReaderSingleAttempt() {}
 
 func (t journeyZCodeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	testenv.RecordJourneyRequest()
 	if r.Method != http.MethodGet || r.URL.Scheme != "https" || r.URL.Host != "api.z.ai" || r.URL.Path != "/api/monitor/usage/quota/limit" ||
-		r.Header.Get("Authorization") != "Bearer "+zcodeJourneyToken(t.reply.account) {
+		r.Header.Get("Authorization") != t.authorization {
 		return nil, errors.New("unexpected fixture request")
 	}
 	body := `{}`

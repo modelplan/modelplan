@@ -3467,6 +3467,12 @@
         },
         "requestId": {
           "type": "string"
+        },
+        "stopHistory": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -3604,6 +3610,9 @@
               "type": "null"
             }
           ]
+        },
+        "historyKept": {
+          "type": "boolean"
         },
         "keychain": {
           "anyOf": [
@@ -5494,6 +5503,26 @@
       ],
       "type": "object"
     },
+    "QuotaBalance": {
+      "additionalProperties": false,
+      "properties": {
+        "amount": {
+          "$ref": "#/$defs/Text"
+        },
+        "label": {
+          "$ref": "#/$defs/Text"
+        },
+        "read": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "required": [
+        "label",
+        "amount",
+        "read"
+      ],
+      "type": "object"
+    },
     "QuotaCell": {
       "additionalProperties": false,
       "properties": {
@@ -5515,6 +5544,9 @@
         },
         "available": {
           "type": "boolean"
+        },
+        "balance": {
+          "$ref": "#/$defs/QuotaBalance"
         },
         "cells": {
           "items": {
@@ -8541,6 +8573,9 @@
             "used"
           ],
           "type": "string"
+        },
+        "glanceOpened": {
+          "type": "boolean"
         },
         "glanceSlots": {
           "maximum": 8,

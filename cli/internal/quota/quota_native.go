@@ -59,6 +59,9 @@ type nativeReader struct {
 	Managed    func(context.Context, *http.Client, readerContext) readerOutcome
 	Profiles   func() []ReaderProfile
 	BudgetPath func(string) string
+	// AttemptRecorded: a failed read keeps the earlier reading with its time, so only the attempt
+	// record says that a call read. Without it the first automatic failure is not withheld (D202).
+	AttemptRecorded bool
 	// LoginFiles: the profile's sign-in files besides its AccountFile, stamped (never opened) so
 	// a new sign-in can end a failure back-off (G3-103). They are not part of the profile key.
 	LoginFiles func(ReaderProfile) []string
@@ -615,7 +618,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		var e codexbarEntry
 		n := nativeReaders[x.Provider]
 		named, stampScope, hidden, storeKey := hiddenNative(ctx, p, x, state.Fence())
-		if hidden {
+		keepHidden := func(named codexbarEntry) error {
 			if stampScope == "" {
 				stampScope = captureScope(p, x.Provider, false)
 			}
@@ -635,6 +638,12 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			delete(s.BalanceMarks, x.Provider)
 			delete(s.RhythmChanges, x.Provider)
 			s.Providers = append(s.Providers, named)
+			return nil
+		}
+		if hidden {
+			if err := keepHidden(named); err != nil {
+				return err
+			}
 			continue
 		}
 		roundCtx, bb := ctx, (*blackbox.Round)(nil)
@@ -799,6 +808,17 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				// D230: without the OpenCode store scope (D529) only OPENCODE_API_KEY is a detected key for
 				// OpenCode Go; OpenCode's own store is then checked for existence by detection only.
 				e = n.Fetch(keyCtx, nativeClient, x.Region, key, now)
+			}
+			if x.Provider == (kiroAdapter{}).Vendor() && e.Withheld {
+				// Only the handshake ran. Restore the prior wait and publish the hidden
+				// placeholder without counting a usage read.
+				lease.release(true)
+				if err := keepHidden(e); err != nil {
+					return err
+				}
+				bb.Skip("hidden")
+				pendingRounds = pend(pendingRounds, x.Provider, bb)
+				continue
 			}
 			reading.received(attemptCtx, e, now, stopped.Load())
 			reading.end.unsent = stopped.Load() && !sent.Load()
@@ -1340,8 +1360,12 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			st.Status, st.Reason = toolcli.RuntimeMissing, toolcli.RuntimeNextStep
 			st.ErrorCode = "runtime_missing"
 		case e.Status != "ok":
-			st.ErrorCode = ReaderErrorCode(e.ErrorCode)
-			st.Status, st.Reason = "unavailable", st.ErrorCode
+			if x.Provider == zaiVendor && e.Status == "stale" {
+				st.Status, st.Reason = "stale", "waiting for the next reading"
+			} else {
+				st.ErrorCode = ReaderErrorCode(e.ErrorCode)
+				st.Status, st.Reason = "unavailable", st.ErrorCode
+			}
 			st.kiroExit = e.kiroExit(x.Provider)
 			if (x.Provider == "zai" || readingSurvivesFailure(e.ErrorCode) || e.ErrorCode == "runtime_missing" && stabilityReader(x.Provider)) &&
 				(len(e.Windows) > 0 || bal != nil) && retainedReadingShown(p, x, e) {
@@ -1492,6 +1516,11 @@ func (s *nativeSnap) nativeJoin(p Paths, x Selection, e codexbarEntry, ok bool, 
 		case login:
 			ctx := productionReaderContext(context.Background(), p, x.Provider)
 			access, blocked := zaiConfigAdmission(ctx)
+			// ZCode reports its own rejection as login_expired. A key's HTTP refusal
+			// cannot name the cause even for a held sign-in reading.
+			if ok && zaiKeyRefusal(e.ErrorCode) {
+				e, ok = codexbarEntry{}, false
+			}
 			reading := ok && (e.Status == "ok" || len(e.Windows) != 0)
 			if reading {
 				// Saved-login results become visible only after the aggregate write.
@@ -1509,6 +1538,11 @@ func (s *nativeSnap) nativeJoin(p Paths, x Selection, e codexbarEntry, ok bool, 
 			}
 		case err != nil || pasted:
 			ok = err == nil && ok && glmEntryOfPastedKey(p.Cache, e)
+			if ok && zaiKeyRefusal(e.ErrorCode) && !loadZaiRefusedKeys(p.Cache).matchesPastedRefusal(e) {
+				// A successful Settings test supersedes the refusal without refreshing quota.
+				e.Status, e.ErrorCode, e.Error = "stale", "", ""
+				ok = len(e.Windows) != 0
+			}
 		case granted && g.ConfigSource != nil && g.ConfigSource.Tool == "zcode":
 			// The typed cache carries the exact credential generation. An aggregate
 			// capture can lag behind a provider-file change or a concurrent refresh.
