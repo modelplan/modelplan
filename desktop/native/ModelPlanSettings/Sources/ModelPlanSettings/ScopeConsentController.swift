@@ -521,6 +521,13 @@ public struct FirstRunReading: Sendable, Equatable {
     }
     /// Only paths the Deck can describe precisely. Credential, Keychain, history and
     /// separate opt-in choices keep their existing Settings confirmations.
+    /// Removal denies every path, including history kept on disk. A partial refusal still stands
+    /// when the user adds a different route.
+    public func allPathsDenied(forTool tool: String) -> Bool {
+        let paths = facts?.scopes.filter { $0.tool == tool } ?? []
+        return !paths.isEmpty && paths.allSatisfy { $0.state == .denied && !$0.cleanupPending }
+    }
+
     private func deckQuotaScopes(forTool tool: String) -> [WireConsentScope] {
         guard tool != "all", let facts else { return [] }
         // D564: granting Codex runtime can also enable its default saved-login read.
@@ -528,8 +535,9 @@ public struct FirstRunReading: Sendable, Equatable {
         if tool == "codex", !facts.scopes.contains(where: { $0.scope == CodexSavedLogin.scope && $0.state == .denied }) {
             return []
         }
+        let reconnecting = allPathsDenied(forTool: tool)
         return facts.scopes.filter { scope in
-            scope.tool == tool && canChoose(scope.scope) && scope.state == .unset &&
+            scope.tool == tool && canChoose(scope.scope) && (scope.state == .unset || reconnecting) &&
             (scope.route == .runtimeRpc || scope.route == .statusLine) &&
             scope.keychain == nil && !Self.separateOptInScopes.contains(scope.scope)
         }

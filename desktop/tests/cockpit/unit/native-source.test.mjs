@@ -26,6 +26,14 @@ test('the copied short answers to Retry match the Swift source (#3344)', () => {
   assert.deepEqual(answers, retryAnswers, 'copy the words to native-values.mjs, so that te-subscriptions.spec.mjs measures them');
 });
 
+test('#3831: the subscription permission cases use the manager’s exact bilingual notices', () => {
+  const swift = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEManagedSubscriptions.swift');
+  const cases = JSON.parse(readFileSync(new URL('../subscription-permission-cases.json', import.meta.url), 'utf8'));
+  for (const row of cases.filter(row => row.id !== 'removed')) {
+    assert.ok(swift.includes(`.init("${row.en}", "${row.zh}")`), row.id);
+  }
+});
+
 test('a changed Deck click fixture reaches the browser spec through its hash', () => {
   for (const [name, hash] of Object.entries(deckClickFixtureHashes)) {
     const text = native('ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/Fixtures/' + name);

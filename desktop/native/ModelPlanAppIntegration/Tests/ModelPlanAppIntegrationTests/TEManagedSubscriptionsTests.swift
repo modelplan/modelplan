@@ -9,6 +9,105 @@ import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
 final class TEManagedSubscriptionsTests: XCTestCase {
+    final class KeyWindow: NSWindow {
+        override var isKeyWindow: Bool { true }
+    }
+
+    @MainActor static func manager(_ state: WireConsentState, error: EngineClientError? = nil,
+                                    language: SettingsLanguage = .english) async throws
+        -> (TEManagedSubscriptions, ScopeConsentEntry, SettingsJourneyClient) {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var context = SettingsPageContext()
+        context.subscriptions = [.init(id: "0000000000000011", name: .init("Codex", "Codex"),
+                                       source: state == .denied ? .denied : .fresh, tool: "codex", readRoute: .runtimeRpc)]
+        let editor = SettingsEditor(store: try SettingsStore(url: directory.appendingPathComponent("preferences.json")), context: context)
+        try await editor.store.update { $0.language = language }
+        await editor.reload()
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: fixture))
+        let client = SettingsJourneyClient(store: EngineStore(), rows: rows, grantError: error)
+        let entry = ScopeConsentEntry(client: client, ready: { true }, makeGrant: { intent in
+            try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic", expectGeneration: 1,
+                      consentTextVersion: 17, allow: intent.allowIDs, deny: intent.denyIDs,
+                      stopHistory: intent.stopHistoryIDs, forget: intent.forgetIDs)
+        })
+        let runtime = try WireConsentScope(scope: "codex.runtime_usage", tool: "codex", route: .runtimeRpc,
+            detected: true, retired: false, state: state, defaultCheck: false, cleanupPending: false)
+        let login = try WireConsentScope(scope: "codex.account_usage.saved_login", tool: "codex", route: .savedLoginApi,
+            detected: true, retired: false, state: .denied, defaultCheck: true, cleanupPending: false)
+        entry.acceptedFacts(try WireConsentFacts(consentTextVersion: 17, scopes: [runtime, login]))
+        let panel = TEManagedSubscriptions(entry: entry, editor: editor, focus: nil)
+        entry.controller.observe { [weak panel] in panel?.factsChanged() }
+        return (panel, entry, client)
+    }
+
+    @MainActor func testStopOutcomesStayOnTheirRowAndAreSpokenOnce() async throws {
+        let refused = try EngineClientError.rpc(code: -32021, context: WireErrorContext(sessionId: "synthetic"))
+        for (error, unknown) in [(refused, false), (.interrupted(.notSent), false), (.interrupted(.outcomeUnknown), true)] {
+            let (panel, entry, client) = try await Self.manager(.allowed, error: error)
+            let window = KeyWindow(contentRect: .zero, styleMask: .titled, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            var spoken: [String] = []
+            panel.announce = { _, message in spoken.append(message) }
+            let id = "0000000000000011"
+            panel.perform(tool: id, action: "revoke", window: window)
+            XCTAssertNotNil(panel.snapshot()["subscriptionPending"])
+            panel.perform(tool: id, action: "confirm", window: window)
+            for _ in 0..<100 where spoken.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+            let expected = unknown ? "Not sure yet whether reading stopped. Checking." : "Reading was not stopped. Try again."
+            XCTAssertEqual(spoken, ["Codex. " + expected])
+            XCTAssertTrue(entry.controller.isAllowed("codex.runtime_usage"))
+            XCTAssertNil(panel.snapshot()["subscriptionPending"])
+            let facts = try XCTUnwrap(entry.controller.facts)
+            panel.factsChanged()
+            let row = try XCTUnwrap((panel.snapshot()["subscriptionTools"] as? [[String: Any]])?.first)
+            XCTAssertEqual(row["notice"] as? String, expected)
+            panel.perform(tool: id, action: "confirm", window: window)
+            let calls = await client.grantCount()
+            XCTAssertEqual(calls, 1)
+            entry.acceptedFacts(facts)
+            let after = try XCTUnwrap((panel.snapshot()["subscriptionTools"] as? [[String: Any]])?.first)
+            XCTAssertEqual(after["notice"] as? String, unknown ? nil : expected)
+            panel.perform(tool: id, action: "revoke", window: window)
+            let next = try XCTUnwrap((panel.snapshot()["subscriptionTools"] as? [[String: Any]])?.first)
+            XCTAssertNil(next["notice"])
+        }
+    }
+
+    @MainActor func testRemovedAccountAfterRestartCanAskAgainWithoutLiftingDenial() async throws {
+        let (original, before, removing) = try await Self.manager(.allowed)
+        let removal = try XCTUnwrap(before.controller.requestRemoval(forTool: "codex"))
+        XCTAssertTrue(removal.intent.forgetIDs.contains("codex.runtime_usage"))
+        let result = await before.controller.confirm(removal.id)
+        XCTAssertEqual(result, .sent)
+        let removals = await removing.grantCount()
+        XCTAssertEqual(removals, 1)
+        let (panel, entry, client) = try await Self.manager(.denied)
+        before.acceptedFacts(try XCTUnwrap(entry.controller.facts))
+        let removed = try XCTUnwrap((original.snapshot()["subscriptionTools"] as? [[String: Any]])?.first)
+        XCTAssertEqual(removed["attached"] as? Bool, false)
+        let row = try XCTUnwrap((panel.snapshot()["subscriptionTools"] as? [[String: Any]])?.first)
+        XCTAssertEqual(row["attached"] as? Bool, false)
+        XCTAssertTrue(try XCTUnwrap(row["actions"] as? [String]).contains("allow"))
+        let prompt = try XCTUnwrap(entry.controller.requestDeckQuota(forTool: "codex", disclosedSources: ["runtime"]))
+        XCTAssertEqual(prompt.intent.allowIDs, ["codex.runtime_usage"])
+        entry.controller.cancelConfirmation(id: prompt.id)
+        XCTAssertFalse(entry.controller.isReading("codex.runtime_usage"))
+        let calls = await client.grantCount()
+        XCTAssertEqual(calls, 0)
+        let accepted = try XCTUnwrap(entry.controller.requestDeckQuota(forTool: "codex", disclosedSources: ["runtime"]))
+        let sent = await entry.controller.confirm(accepted.id)
+        XCTAssertEqual(sent, .sent)
+        let grants = await client.grantCount()
+        XCTAssertEqual(grants, 1)
+        XCTAssertFalse(entry.controller.isReading("codex.account_usage.saved_login"))
+    }
+
     @MainActor func testD831RemoveAlertHasNoDefaultKey() {
         let alert = TEManagedSubscriptions.removalAlert(name: "Codex", language: .english, hasLocalHistory: true)
         XCTAssertEqual(alert.buttons.map(\.title), ["Remove", "Hide Instead", "Cancel"])

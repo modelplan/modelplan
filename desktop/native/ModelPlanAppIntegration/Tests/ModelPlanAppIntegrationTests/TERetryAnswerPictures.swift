@@ -5,6 +5,7 @@
 import AppKit
 import WebKit
 import XCTest
+import ModelPlanEngineClient
 import ModelPlanEngineStore
 @testable import ModelPlanSettings
 import ModelPlanTEShell
@@ -40,6 +41,27 @@ import ModelPlanWire
                 let drawn = try await snapshot(web)
                 try picture(of: window, web: web, page: drawn)
                     .write(to: out.appendingPathComponent("subscriptions-manager-retry-\(suffix)-\(finish).png"))
+                // #3831: use the same host and page with the manager's answer to a confirmed stop.
+                let refused = try EngineClientError.rpc(code: -32021, context: WireErrorContext(sessionId: "synthetic"))
+                for (result, error) in [("refused", refused), ("unknown", .interrupted(.outcomeUnknown))] {
+                    let (manager, _, _) = try await TEManagedSubscriptionsTests.manager(.allowed, error: error, language: language)
+                    let key = TEManagedSubscriptionsTests.KeyWindow(contentRect: .zero, styleMask: .titled, backing: .buffered, defer: false)
+                    key.isReleasedWhenClosed = false
+                    defer { key.close() }
+                    var answer: String?
+                    manager.announce = { _, message in answer = message }
+                    manager.perform(tool: "0000000000000011", action: "revoke", window: key)
+                    manager.perform(tool: "0000000000000011", action: "confirm", window: key)
+                    for _ in 0..<100 where answer == nil { try await Task.sleep(for: .milliseconds(10)) }
+                    let rows = try XCTUnwrap(manager.snapshot()["subscriptionTools"] as? [[String: Any]])
+                    let notice = try XCTUnwrap(rows.first?["notice"] as? String)
+                    state["subscriptionTools"] = rows
+                    panel.update(state)
+                    try await wait(for: [notice], in: web)
+                    let page = try await snapshot(web)
+                    try picture(of: window, web: web, page: page)
+                        .write(to: out.appendingPathComponent("subscriptions-stop-\(result)-\(suffix)-\(finish).png"))
+                }
             }
         }
     }
@@ -105,7 +127,7 @@ import ModelPlanWire
 
     /// The page has drawn these lines, and its fonts are there.
     private static func wait(for lines: [String], in web: WKWebView) async throws {
-        let read = "return [...document.querySelectorAll('.te-sub-status small')].map(line => line.textContent).join('\\n')"
+        let read = "return [...document.querySelectorAll('.te-sub-status small, .te-sub-manage-row > small[role=status]')].map(line => line.textContent).join('\\n')"
         var seen: String?
         for _ in 0..<600 {
             seen = (try? await web.callAsyncJavaScript(read, arguments: [:], in: nil, contentWorld: .page)) as? String
