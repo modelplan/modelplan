@@ -8911,10 +8911,27 @@ test("#3594: only the last line outside a code fence of a review of this full he
   assert.equal(said(of(block), of(merge)), "block");
   assert.equal(said(of("```", block, "```", "Review incomplete."), of(merge)), "merge");
   // The two replayed outcomes, through both gates.
-  const gate = (body) => {
-    const prResult = evalPr({ p: pr({ labels: [{ name: "process" }] }), files: [file("scripts/merge-gates/rules.mjs")], comments: [comment(v("merge", H, "macrev2")), comment(body)] });
+  const gate = (...bodies) => {
+    const prResult = evalPr({ p: pr({ labels: [{ name: "process" }] }), files: [file("scripts/merge-gates/rules.mjs")], comments: [comment(v("merge", H, "macrev2")), ...bodies.map((body) => comment(body))] });
     return [prResult.state, R.evaluateGroup({ steps: [{ pr: 7, prResult, mergeProof: { ok: true } }], queueRuns: greenQueue }).state];
   };
   assert.deepEqual(gate(of(merge, "Review incomplete.")), [R.PENDING, R.FAILURE]);
   assert.deepEqual(gate(of("```", block, "```", merge)), [R.SUCCESS, R.SUCCESS]);
+  // #3973: the second review blocks the same head after a fenced list item.
+  const example = ["- ```text", "  example", "  ```"];
+  assert.deepEqual(gate(of(merge), of(...example, "", block)), [R.FAILURE, R.FAILURE]);
+  for (const [open, close] of [
+    ["- ```text", "  ```"], ["10. ~~~", "    ~~~"], ["> ```", "> ```"], ["> - ~~~", ">   ~~~"],
+  ]) {
+    assert.equal(said(of(open, close.slice(0, -3) + block, close)), null);
+    assert.equal(said(of(open, close.slice(0, -3) + merge, close, block)), "block");
+    assert.equal(said(of(merge), of(open, block, "more text")), "block");
+  }
+  assert.equal(said(of("```", block, "more text")), "block");
+  assert.equal(said(of("- ```", block, "  ```", merge)), "block");
+  assert.equal(said(of("> ```", block, "> ```", merge)), "block");
+  assert.equal(said(of("- ```", "  example", "```", block, "```", merge)), "merge");
+  assert.equal(said(of("```", block, "> ```", merge)), "block");
+  assert.equal(said(of("- ```", block, "```", merge)), "block");
+  assert.equal(said(of("```", `VERDICT: block at ${OLD}`)), null);
 });

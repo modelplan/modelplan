@@ -487,18 +487,58 @@ export function needsIndependentReview(pr, files, complete = true) {
   if (!complete || !files.length || files.length >= FILE_LIST_LIMIT || files.some((f) => (f.status === "renamed" || f.status === "copied") && !f.previous_filename)) return true;
   return prPaths(files).some((p) => REVIEWED_ALWAYS.test(p) || !p.endsWith(".md") && (REVIEWED_SHIPS.test(p) && !REVIEWED_EXEMPT.test(p) || auditGatePath(p)));
 }
-// The last non-empty line outside a code fence. A fence closes only on its own character, at least as long and with nothing
-// behind it (CommonMark), so an example that shows a fence cannot end the one around it.
-function lastUnfencedLine(body) {
-  let fence = null, last = "";
-  for (const l of lines(body)) {
-    const mark = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)$/.exec(l);
-    if (fence) {
-      if (mark && mark[1][0] === fence[0] && mark[1].length >= fence.length && !mark[2].trim()) fence = null;
-    } else if (mark) fence = mark[1];
-    else if (l.trim()) last = l.trimEnd();
+// List markers become indentation on continuation lines. Quotes keep their marker.
+function openingFence(line) {
+  const containers = [];
+  for (;;) {
+    const prefix = /^ {0,3}(> ?|(?:[-+*]|\d{1,9}[.)]) {1,4})/.exec(line);
+    if (!prefix) break;
+    containers.push(prefix[1].startsWith(">") ? ">" : prefix[0].length);
+    line = line.slice(prefix[0].length);
   }
-  return last;
+  const mark = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/.exec(line);
+  return mark && { mark: mark[1], containers };
+}
+
+function insideContainers(line, containers) {
+  for (const container of containers) {
+    const prefix = container === ">" ? /^ {0,3}> ?/.exec(line)?.[0] : " ".repeat(container);
+    if (!prefix || !line.startsWith(prefix)) return null;
+    line = line.slice(prefix.length);
+  }
+  return line;
+}
+
+function closesFence(line, fence) {
+  const mark = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(line);
+  return mark && mark[1][0] === fence.mark[0] && mark[1].length >= fence.mark.length;
+}
+
+function blocksHead(line, head) {
+  const at = /^VERDICT: \w+ at\b\W*(\w*)/i.exec(line);
+  return /^VERDICT: block\b/i.test(line) && (!at || at[1] === head);
+}
+
+// Only a matching close proves that a block was an example. An unfinished fence cannot hide a refusal.
+function lastUnfencedLine(body, head) {
+  let fence = null, last = "", possibleBlock = "";
+  for (const l of lines(body)) {
+    if (fence) {
+      const content = insideContainers(l, fence.containers);
+      if (content !== null && closesFence(content, fence)) {
+        fence = null;
+        possibleBlock = "";
+        continue;
+      }
+      if (blocksHead(l, head)) possibleBlock = l;
+      if (content !== null || !l.trim()) continue;
+      // The container ended. Read this line again as part of the review.
+      if (possibleBlock) return possibleBlock;
+    }
+    fence = openingFence(l);
+    if (!fence && l.trim()) last = l.trimEnd();
+  }
+  return possibleBlock || last;
 }
 // What the independent review of exactly this head says: "block", "merge" or null. A trusted comment whose first line starts
 // is "Independent review of <full head>" and nothing more; only its last line outside a code fence is the verdict, and a
@@ -508,9 +548,8 @@ export function independentVerdict(items, head) {
   for (const x of items) {
     if (x.kind !== "comment" || !isTrusted(x.user)) continue;
     if (lines(x.body)[0].trimEnd() !== `Independent review of ${head}`) continue;
-    const verdict = lastUnfencedLine(x.body), at = /^VERDICT: \w+ at\b\W*(\w*)/i.exec(verdict);
-    if (at && at[1] !== head) continue;
-    if (/^VERDICT: block\b/i.test(verdict)) return "block";
+    const verdict = lastUnfencedLine(x.body, head);
+    if (blocksHead(verdict, head)) return "block";
     if (verdict === "VERDICT: merge" || verdict === `VERDICT: merge at ${head}`) said = "merge";
   }
   return said;
