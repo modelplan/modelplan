@@ -83,6 +83,22 @@ func TestEveryCauseHasOneClassAndOneSentenceEverywhere(t *testing.T) {
 					t.Errorf("%s: the Glance says %+v, want %+v", where, list[i].Value, word.Text)
 				}
 			}
+			// One step in both languages: the widget's card says what the account and the row carry, with a kept reading and
+			// without one. The hover card draws those two (CauseWordsTests.swift).
+			if word.Class == rows.ClassUserMustAct {
+				if step := bare.Rows[0].NextStep; step == nil || step.Text != word.NextStep {
+					t.Errorf("%s: the row's step %+v, its account's %+v", where, step, word.NextStep)
+				}
+				for reading, p := range map[string]rows.Projection{"a kept reading": kept, "no reading": bare} {
+					list := at(p, now, func(in *Input) { in.Params.Seen, in.Params.Order = &[]string{}, []string{placeRef} }).Widget.Rows
+					i := slices.IndexFunc(list, func(row wire.SurfaceRow) bool { return row.RowID == tool })
+					if i < 0 || list[i].Card == nil {
+						t.Errorf("%s: no widget card with %s", where, reading)
+					} else if list[i].Card.NextStep != word.NextStep {
+						t.Errorf("%s: the card with %s says %+v, the engine %+v", where, reading, list[i].Card.NextStep, word.NextStep)
+					}
+				}
+			}
 			if word.Class == rows.ClassUserMustAct && (utf8.RuneCountInString(word.Text.EN) > 30 || utf8.RuneCountInString(word.Text.ZH) > 12) {
 				t.Errorf("%s: %+v does not fit the cells of a Glance row", where, word.Text)
 			}

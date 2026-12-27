@@ -72,20 +72,27 @@ var glmCauses = causeWords{
 	CodeUnsupportedLogin: {Text{EN: "Can't read the ZCode sign-in automatically", ZH: "无法自动读取 ZCode 登录"}, ZCodeUnreadableText},
 }
 
+// The steps of the approved widget cards (desktop/tests/shared/states/widget.json), so that the widget, the hover card and
+// every other surface say the same.
+var (
+	signInStep   = Text{EN: "Sign in to {tool} again", ZH: "重新登录 {tool} 后再读"}
+	keychainStep = Text{EN: "Review this tool’s Keychain access in Subscriptions.", ZH: "在订阅管理中查看该工具的钥匙串访问权限"}
+)
+
 // causeSteps are the next steps that say more than the action of the outcomes table does.
 var causeSteps = map[Code]Text{
-	CodeLoginExpired:                   {EN: "Open {tool} and sign in again", ZH: "打开 {tool} 并重新登录"},
-	CodeHTTP401:                        {EN: "Open {tool} and sign in again", ZH: "打开 {tool} 并重新登录"},
+	CodeLoginExpired:                   signInStep,
+	CodeHTTP401:                        signInStep,
 	CodeHTTP403:                        {EN: "The provider denied the request; check the account's access there", ZH: "服务商拒绝了请求，请到服务商处确认账号权限"},
-	CodeFileUnreadable:                 {EN: "Allow ModelPlan under System Settings › Privacy & Security › Full Disk Access", ZH: "在“系统设置 › 隐私与安全性 › 完全磁盘访问”中打开 ModelPlan"},
+	CodeFileUnreadable:                 {EN: "System Settings › Privacy & Security › Full Disk Access › ModelPlan", ZH: "系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan"},
 	CodeFileLinked:                     {EN: "The sign-in file is behind a link; not read, for safety", ZH: "登录文件的位置是链接，出于安全没有读取"},
 	CodeSavedKeyRefused:                {EN: "Replace or remove the key in Settings", ZH: "在设置中更换或移除密钥"},
-	CodeKeychainUnset:                  {EN: "Allow Keychain reading in Settings", ZH: "在设置允许读取钥匙串"},
-	CodeKeychainUnavailable:            {EN: "Allow Keychain reading in Settings", ZH: "在设置允许读取钥匙串"},
-	CodeKeychainNotFound:               {EN: "Allow Keychain reading in Settings", ZH: "在设置允许读取钥匙串"},
-	CodeKeychainCanceled:               {EN: "Allow Keychain reading in Settings", ZH: "在设置允许读取钥匙串"},
-	CodeKeychainConfirmationNeeded:     {EN: "Allow Keychain reading in Settings", ZH: "在设置允许读取钥匙串"},
-	CodeKeychainDenied:                 {EN: "Allow it again in Settings", ZH: "在设置重新允许"},
+	CodeKeychainUnset:                  keychainStep,
+	CodeKeychainUnavailable:            keychainStep,
+	CodeKeychainNotFound:               keychainStep,
+	CodeKeychainCanceled:               keychainStep,
+	CodeKeychainConfirmationNeeded:     keychainStep,
+	CodeKeychainDenied:                 keychainStep,
 	CodeKeychainTemporarilyUnavailable: {EN: "No action needed; it retries on its own", ZH: "会自动重试，不用处理"},
 	CodeTimeout:                        {EN: "No action needed; it retries on its own", ZH: "会自动重试，不用处理"},
 	CodeNetwork:                        {EN: "Check the connection; it retries on its own", ZH: "请检查网络，会自动重试"},
@@ -139,6 +146,9 @@ func causeStep(tool string, code Code) Text {
 		return NotSignedInText(name.EN, name.ZH) // the row's own step (G3-38)
 	}
 	if step, ok := causeSteps[code]; ok {
+		if step == signInStep { // one signs in to Gemini, not to its command line
+			name = Name{EN: strings.TrimSuffix(name.EN, " CLI"), ZH: strings.TrimSuffix(name.ZH, " CLI")}
+		}
 		return naming(step, name)
 	}
 	return actionTexts[Describe(code).Action]

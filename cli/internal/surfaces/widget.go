@@ -343,15 +343,7 @@ func (b *builder) card(m member) *wire.SurfaceCard {
 	if m.State == rows.QuotaStateFailed || m.keptAfterFailure() {
 		last := failure(m)
 		c.Cause = *last.Text
-		signIn := (last.Code == rows.CodeLoginExpired || last.Code == rows.CodeHTTP401) && c.Cause == rows.Describe(last.Code).Text
-		switch code := last.Code; {
-		case signIn: // a tool with a sentence of its own, such as a refused GLM key, has its own step too
-			c.NextStep = wordf("重新登录 %s 后再读", "Sign in to %s again", text(strings.TrimSuffix(m.row.Name.ZH, " CLI"), strings.TrimSuffix(m.row.Name.EN, " CLI")))
-		case code == rows.CodeFileUnreadable:
-			c.NextStep = text("系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan", "System Settings › Privacy & Security › Full Disk Access › ModelPlan")
-		case rows.Describe(code).State == rows.StateNeedsKeychain:
-			c.NextStep = text("在订阅管理中查看该工具的钥匙串访问权限", "Review this tool’s Keychain access in Subscriptions.")
-		case last.Class == rows.ClassUserMustAct && last.NextStep != nil:
+		if last.Class == rows.ClassUserMustAct && last.NextStep != nil {
 			c.NextStep = *last.NextStep
 		}
 	}

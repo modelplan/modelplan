@@ -10,7 +10,7 @@ final class ReaderCauseTests: XCTestCase {
 
     func testAnAccountsFailureBringsItsOwnClassWordsAndStep() throws {
         let row = ReaderCause(code: "stale_reading", kind: .reading, reason: .init("generic", "通用"), nextStep: .init("wait", "等"))
-        let full: RowsFailure = try decode(#"{"at":"2026-11-16T00:00:00Z","code":"login_expired","class":"user_must_act","text":{"en":"Sign-in expired","zh":"登录过期"},"nextStep":{"en":"Open Codex and sign in again","zh":"打开 Codex 并重新登录"}}"#)
+        let full: RowsFailure = try decode(#"{"at":"2026-11-16T00:00:00Z","code":"login_expired","class":"user_must_act","text":{"en":"Sign-in expired","zh":"登录过期"},"nextStep":{"en":"Sign in to Codex again","zh":"重新登录 Codex 后再读"}}"#)
         XCTAssertEqual(ReaderCause(full, row: row), .words("login_expired"))
         // An older engine names only the code: the row's words stand, never words of the app.
         let bare: RowsFailure = try decode(#"{"at":"2026-11-16T00:00:00Z","code":"login_expired"}"#)

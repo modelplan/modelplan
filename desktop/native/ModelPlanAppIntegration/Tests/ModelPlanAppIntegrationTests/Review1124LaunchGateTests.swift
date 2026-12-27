@@ -91,7 +91,7 @@ private actor CountingEngine: EngineClient {
         return app
     }
     /// The same subscription, read before, now without a reading until the user allows the Keychain.
-    private static func waitingForTheKeychain(_ rows: WireRowsSnapshot) throws -> WireRowsSnapshot {
+    static func waitingForTheKeychain(_ rows: WireRowsSnapshot) throws -> WireRowsSnapshot {
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(rows)) as? [String: Any])
         var projection = try XCTUnwrap(root["projection"] as? [String: Any])
         var row = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
@@ -99,6 +99,9 @@ private actor CountingEngine: EngineClient {
         let text = ["en": "Keychain access needed", "zh": "需要钥匙串访问权限"]
         row["state"] = "needs_keychain"; row["reason"] = ["code": "keychain_denied", "class": "user_must_act", "text": text]
         row["expiresAt"] = NSNull(); row["stateAfterExpiry"] = NSNull()
+        // The engine's place for it (rows `placeholder`): no route, no reading and no earlier verdict. The app keeps the
+        // place of a subscription it never saw a reading of only in this shape.
+        account["route"] = "unknown"; account.removeValue(forKey: "quotaDisplay")
         account["valueState"] = "none"; account["windows"] = [[String: Any]](); account["freshUntil"] = NSNull()
         account["lastFailure"] = ["code": "keychain_denied", "at": "2026-12-01T01:00:00Z", "class": "user_must_act", "text": text]
         row["accounts"] = [account]; projection["rows"] = [row]; root["projection"] = projection

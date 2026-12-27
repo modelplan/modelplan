@@ -89,7 +89,7 @@ import ModelPlanEngineStore
         let timeout = try XCTUnwrap(CauseWords.entries.first { $0.code == "timeout" && $0.tools.contains("claude") })
         let (rows, refs) = try Self.rows(timeout, state: "needs_keychain",
             reason: ["code": "keychain_unset", "text": ["en": "Keychain access needed", "zh": "需要钥匙串访问权限"]],
-            nextStep: ["action": "open_settings_keychain", "text": ["en": "Allow Keychain reading in Settings", "zh": "在设置允许读取钥匙串"]])
+            nextStep: ["action": "open_settings_keychain", "text": ["en": "Review this tool’s Keychain access in Subscriptions.", "zh": "在订阅管理中查看该工具的钥匙串访问权限"]])
         for (language, words) in [(SettingsLanguage.english, "Keychain access needed"), (.chinese, "需要钥匙串访问权限")] {
             let content = try await content(rows, language: language)
             let menu = (content.menuStatusLines ?? []).joined(separator: "\n"), old = timeout.text.text.value(language)

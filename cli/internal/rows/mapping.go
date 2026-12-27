@@ -66,7 +66,7 @@ var outcomes = map[Code]Outcome{
 	CodeFileLinked:                     {State: StateNeedsAction, Class: ClassUserMustAct, Code: CodeFileLinked, Action: ActionOpenSettingsConsent, Text: Text{EN: "No permission to read", ZH: "没有读取权限"}},
 	CodeParseError:                     {State: StateFailed, Class: ClassNothingToDo, Code: CodeParseError, Action: ActionRefresh, Text: Text{EN: "The vendor changed its format", ZH: "这家的接口变了"}},
 	CodeSchemaChanged:                  {State: StateFailed, Class: ClassNothingToDo, Code: CodeSchemaChanged, Action: ActionRefresh, Text: Text{EN: "The vendor changed its format", ZH: "这家的接口变了"}},
-	CodeSavedKeyRefused:                {State: StateNeedsAction, Class: ClassUserMustAct, Code: CodeSavedKeyRefused, Action: ActionOpenSettingsConsent, Text: Text{EN: "The saved key no longer works", ZH: "保存的密钥已失效"}},
+	CodeSavedKeyRefused:                {State: StateNeedsAction, Class: ClassUserMustAct, Code: CodeSavedKeyRefused, Action: ActionOpenSettingsConsent, Text: Text{EN: "Key no longer works", ZH: "密钥已失效"}},
 	CodeHTTP403:                        {State: StateFailed, Class: ClassUserMustAct, Code: CodeHTTP403, Action: ActionRefresh, Text: Text{EN: "No permission to read", ZH: "没有读取权限"}},
 	CodeHTTP429:                        {State: StateFailed, Class: ClassNothingToDo, Code: CodeHTTP429, Action: ActionRefresh, Text: Text{EN: "The provider is limiting requests", ZH: "服务商正在限制请求"}},
 	CodeHTTP5xx:                        {State: StateFailed, Class: ClassNothingToDo, Code: CodeHTTP5xx, Action: ActionRefresh, Text: Text{EN: "The provider is temporarily unavailable", ZH: "服务商暂时不可用"}},

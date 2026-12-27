@@ -229,8 +229,8 @@
       },
       "settings": {
         "reason": {
-          "en": "The saved key no longer works",
-          "zh": "保存的密钥已失效"
+          "en": "Key no longer works",
+          "zh": "密钥已失效"
         },
         "action": {
           "en": "Replace key",
@@ -261,8 +261,8 @@
       },
       "settings": {
         "reason": {
-          "en": "The saved key no longer works",
-          "zh": "保存的密钥已失效"
+          "en": "Key no longer works",
+          "zh": "密钥已失效"
         },
         "action": {
           "en": "Replace key",

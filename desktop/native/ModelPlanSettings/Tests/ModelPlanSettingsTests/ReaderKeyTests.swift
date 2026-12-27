@@ -68,8 +68,8 @@ private let fakeKey = "fake-test-key-0001"
     }
     /// #2986: a refused saved key says so once and offers Replace and Remove; a key saved in its place clears it.
     func testRefusedSavedKeyOffersReplaceAndRemove() async {
-        for (language, line, replace, remove) in [(SettingsLanguage.english, "The saved key no longer works", "Replace", "Remove"),
-                                                  (.chinese, "保存的密钥已失效", "更换", "移除")] {
+        for (language, line, replace, remove) in [(SettingsLanguage.english, "Key no longer works", "Replace", "Remove"),
+                                                  (.chinese, "密钥已失效", "更换", "移除")] {
             let backend = FakeKeyBackend(stored: .init(present: true, region: .global, otherKeyFound: true, refused: true))
             let view = made(.zai, backend, language: language)
             await view.entry.load()

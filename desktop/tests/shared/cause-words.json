@@ -228,8 +228,8 @@
     "zh": "没有读取权限"
    },
    "nextStep": {
-    "en": "Allow ModelPlan under System Settings › Privacy \u0026 Security › Full Disk Access",
-    "zh": "在“系统设置 › 隐私与安全性 › 完全磁盘访问”中打开 ModelPlan"
+    "en": "System Settings › Privacy \u0026 Security › Full Disk Access › ModelPlan",
+    "zh": "系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: no permission to read.",
@@ -247,8 +247,8 @@
     "zh": "登录过期"
    },
    "nextStep": {
-    "en": "Open Claude Code and sign in again",
-    "zh": "打开 Claude Code 并重新登录"
+    "en": "Sign in to Claude Code again",
+    "zh": "重新登录 Claude Code 后再读"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
@@ -382,8 +382,8 @@
     "zh": "需要钥匙串访问权限"
    },
    "nextStep": {
-    "en": "Allow Keychain reading in Settings",
-    "zh": "在设置允许读取钥匙串"
+    "en": "Review this tool’s Keychain access in Subscriptions.",
+    "zh": "在订阅管理中查看该工具的钥匙串访问权限"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: Keychain access needed.",
@@ -415,8 +415,8 @@
     "zh": "需要钥匙串访问权限"
    },
    "nextStep": {
-    "en": "Allow Keychain reading in Settings",
-    "zh": "在设置允许读取钥匙串"
+    "en": "Review this tool’s Keychain access in Subscriptions.",
+    "zh": "在订阅管理中查看该工具的钥匙串访问权限"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: Keychain access needed.",
@@ -448,8 +448,8 @@
     "zh": "需要钥匙串访问权限"
    },
    "nextStep": {
-    "en": "Allow it again in Settings",
-    "zh": "在设置重新允许"
+    "en": "Review this tool’s Keychain access in Subscriptions.",
+    "zh": "在订阅管理中查看该工具的钥匙串访问权限"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: Keychain access needed.",
@@ -479,8 +479,8 @@
     "zh": "需要钥匙串访问权限"
    },
    "nextStep": {
-    "en": "Allow Keychain reading in Settings",
-    "zh": "在设置允许读取钥匙串"
+    "en": "Review this tool’s Keychain access in Subscriptions.",
+    "zh": "在订阅管理中查看该工具的钥匙串访问权限"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: Keychain access needed.",
@@ -546,8 +546,8 @@
     "zh": "需要钥匙串访问权限"
    },
    "nextStep": {
-    "en": "Allow Keychain reading in Settings",
-    "zh": "在设置允许读取钥匙串"
+    "en": "Review this tool’s Keychain access in Subscriptions.",
+    "zh": "在订阅管理中查看该工具的钥匙串访问权限"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: Keychain access needed.",
@@ -579,8 +579,8 @@
     "zh": "需要钥匙串访问权限"
    },
    "nextStep": {
-    "en": "Allow Keychain reading in Settings",
-    "zh": "在设置允许读取钥匙串"
+    "en": "Review this tool’s Keychain access in Subscriptions.",
+    "zh": "在订阅管理中查看该工具的钥匙串访问权限"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: Keychain access needed.",
@@ -598,8 +598,8 @@
     "zh": "登录过期"
    },
    "nextStep": {
-    "en": "Open Claude Code and sign in again",
-    "zh": "打开 Claude Code 并重新登录"
+    "en": "Sign in to Claude Code again",
+    "zh": "重新登录 Claude Code 后再读"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
@@ -1015,16 +1015,16 @@
    "code": "saved_key_refused",
    "class": "user_must_act",
    "text": {
-    "en": "The saved key no longer works",
-    "zh": "保存的密钥已失效"
+    "en": "Key no longer works",
+    "zh": "密钥已失效"
    },
    "nextStep": {
     "en": "Replace or remove the key in Settings",
     "zh": "在设置中更换或移除密钥"
    },
    "paused": {
-    "en": "The saved key no longer works",
-    "zh": "保存的密钥已失效"
+    "en": "Key no longer works",
+    "zh": "密钥已失效"
    }
   },
   {
@@ -1202,8 +1202,8 @@
     "zh": "登录过期"
    },
    "nextStep": {
-    "en": "Open Codex and sign in again",
-    "zh": "打开 Codex 并重新登录"
+    "en": "Sign in to Codex again",
+    "zh": "重新登录 Codex 后再读"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
@@ -1221,8 +1221,8 @@
     "zh": "登录过期"
    },
    "nextStep": {
-    "en": "Open Codex and sign in again",
-    "zh": "打开 Codex 并重新登录"
+    "en": "Sign in to Codex again",
+    "zh": "重新登录 Codex 后再读"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
@@ -1278,8 +1278,8 @@
     "zh": "登录过期"
    },
    "nextStep": {
-    "en": "Open Cursor and sign in again",
-    "zh": "打开 Cursor 并重新登录"
+    "en": "Sign in to Cursor again",
+    "zh": "重新登录 Cursor 后再读"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
@@ -1297,8 +1297,8 @@
     "zh": "登录过期"
    },
    "nextStep": {
-    "en": "Open Cursor and sign in again",
-    "zh": "打开 Cursor 并重新登录"
+    "en": "Sign in to Cursor again",
+    "zh": "重新登录 Cursor 后再读"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
@@ -1354,8 +1354,8 @@
     "zh": "登录过期"
    },
    "nextStep": {
-    "en": "Open GitHub Copilot and sign in again",
-    "zh": "打开 GitHub Copilot 并重新登录"
+    "en": "Sign in to GitHub Copilot again",
+    "zh": "重新登录 GitHub Copilot 后再读"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
@@ -1373,8 +1373,8 @@
     "zh": "登录过期"
    },
    "nextStep": {
-    "en": "Open GitHub Copilot and sign in again",
-    "zh": "打开 GitHub Copilot 并重新登录"
+    "en": "Sign in to GitHub Copilot again",
+    "zh": "重新登录 GitHub Copilot 后再读"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
@@ -1430,8 +1430,8 @@
     "zh": "登录过期"
    },
    "nextStep": {
-    "en": "Open Gemini CLI and sign in again",
-    "zh": "打开 Gemini CLI 并重新登录"
+    "en": "Sign in to Gemini again",
+    "zh": "重新登录 Gemini 后再读"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
@@ -1449,8 +1449,8 @@
     "zh": "登录过期"
    },
    "nextStep": {
-    "en": "Open Gemini CLI and sign in again",
-    "zh": "打开 Gemini CLI 并重新登录"
+    "en": "Sign in to Gemini again",
+    "zh": "重新登录 Gemini 后再读"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
@@ -1506,8 +1506,8 @@
     "zh": "登录过期"
    },
    "nextStep": {
-    "en": "Open Grok Build and sign in again",
-    "zh": "打开 Grok Build 并重新登录"
+    "en": "Sign in to Grok Build again",
+    "zh": "重新登录 Grok Build 后再读"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
@@ -1525,8 +1525,8 @@
     "zh": "登录过期"
    },
    "nextStep": {
-    "en": "Open Grok Build and sign in again",
-    "zh": "打开 Grok Build 并重新登录"
+    "en": "Sign in to Grok Build again",
+    "zh": "重新登录 Grok Build 后再读"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
@@ -1563,8 +1563,8 @@
     "zh": "登录过期"
    },
    "nextStep": {
-    "en": "Open Kimi Code and sign in again",
-    "zh": "打开 Kimi Code 并重新登录"
+    "en": "Sign in to Kimi Code again",
+    "zh": "重新登录 Kimi Code 后再读"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
@@ -1582,8 +1582,8 @@
     "zh": "登录过期"
    },
    "nextStep": {
-    "en": "Open Kimi Code and sign in again",
-    "zh": "打开 Kimi Code 并重新登录"
+    "en": "Sign in to Kimi Code again",
+    "zh": "重新登录 Kimi Code 后再读"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
@@ -1888,8 +1888,8 @@
     "zh": "登录过期"
    },
    "nextStep": {
-    "en": "Open Qwen and sign in again",
-    "zh": "打开 Qwen 并重新登录"
+    "en": "Sign in to Qwen again",
+    "zh": "重新登录 Qwen 后再读"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
@@ -1907,8 +1907,8 @@
     "zh": "登录过期"
    },
    "nextStep": {
-    "en": "Open Qwen and sign in again",
-    "zh": "打开 Qwen 并重新登录"
+    "en": "Sign in to Qwen again",
+    "zh": "重新登录 Qwen 后再读"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
@@ -1945,8 +1945,8 @@
     "zh": "登录过期"
    },
    "nextStep": {
-    "en": "Open OpenCode Go and sign in again",
-    "zh": "打开 OpenCode Go 并重新登录"
+    "en": "Sign in to OpenCode Go again",
+    "zh": "重新登录 OpenCode Go 后再读"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
@@ -1964,8 +1964,8 @@
     "zh": "登录过期"
    },
    "nextStep": {
-    "en": "Open OpenCode Go and sign in again",
-    "zh": "打开 OpenCode Go 并重新登录"
+    "en": "Sign in to OpenCode Go again",
+    "zh": "重新登录 OpenCode Go 后再读"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
@@ -2021,8 +2021,8 @@
     "zh": "登录过期"
    },
    "nextStep": {
-    "en": "Open Kiro and sign in again",
-    "zh": "打开 Kiro 并重新登录"
+    "en": "Sign in to Kiro again",
+    "zh": "重新登录 Kiro 后再读"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
@@ -2040,8 +2040,8 @@
     "zh": "登录过期"
    },
    "nextStep": {
-    "en": "Open Kiro and sign in again",
-    "zh": "打开 Kiro 并重新登录"
+    "en": "Sign in to Kiro again",
+    "zh": "重新登录 Kiro 后再读"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
@@ -2116,8 +2116,8 @@
     "zh": "登录过期"
    },
    "nextStep": {
-    "en": "Open Amp and sign in again",
-    "zh": "打开 Amp 并重新登录"
+    "en": "Sign in to Amp again",
+    "zh": "重新登录 Amp 后再读"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
@@ -2135,8 +2135,8 @@
     "zh": "登录过期"
    },
    "nextStep": {
-    "en": "Open Amp and sign in again",
-    "zh": "打开 Amp 并重新登录"
+    "en": "Sign in to Amp again",
+    "zh": "重新登录 Amp 后再读"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
@@ -2173,8 +2173,8 @@
     "zh": "登录过期"
    },
    "nextStep": {
-    "en": "Open Droid and sign in again",
-    "zh": "打开 Droid 并重新登录"
+    "en": "Sign in to Droid again",
+    "zh": "重新登录 Droid 后再读"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
@@ -2192,8 +2192,8 @@
     "zh": "登录过期"
    },
    "nextStep": {
-    "en": "Open Droid and sign in again",
-    "zh": "打开 Droid 并重新登录"
+    "en": "Sign in to Droid again",
+    "zh": "重新登录 Droid 后再读"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
@@ -2230,8 +2230,8 @@
     "zh": "登录过期"
    },
    "nextStep": {
-    "en": "Open Antigravity and sign in again",
-    "zh": "打开 Antigravity 并重新登录"
+    "en": "Sign in to Antigravity again",
+    "zh": "重新登录 Antigravity 后再读"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
@@ -2249,8 +2249,8 @@
     "zh": "登录过期"
    },
    "nextStep": {
-    "en": "Open Antigravity and sign in again",
-    "zh": "打开 Antigravity 并重新登录"
+    "en": "Sign in to Antigravity again",
+    "zh": "重新登录 Antigravity 后再读"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
@@ -2325,8 +2325,8 @@
     "zh": "登录过期"
    },
    "nextStep": {
-    "en": "Open MiniMax and sign in again",
-    "zh": "打开 MiniMax 并重新登录"
+    "en": "Sign in to MiniMax again",
+    "zh": "重新登录 MiniMax 后再读"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
@@ -2344,8 +2344,8 @@
     "zh": "登录过期"
    },
    "nextStep": {
-    "en": "Open MiniMax and sign in again",
-    "zh": "打开 MiniMax 并重新登录"
+    "en": "Sign in to MiniMax again",
+    "zh": "重新登录 MiniMax 后再读"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
@@ -2382,8 +2382,8 @@
     "zh": "登录过期"
    },
    "nextStep": {
-    "en": "Open DeepSeek API and sign in again",
-    "zh": "打开 DeepSeek API 并重新登录"
+    "en": "Sign in to DeepSeek API again",
+    "zh": "重新登录 DeepSeek API 后再读"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
@@ -2401,8 +2401,8 @@
     "zh": "登录过期"
    },
    "nextStep": {
-    "en": "Open DeepSeek API and sign in again",
-    "zh": "打开 DeepSeek API 并重新登录"
+    "en": "Sign in to DeepSeek API again",
+    "zh": "重新登录 DeepSeek API 后再读"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: sign-in expired.",
