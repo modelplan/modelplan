@@ -27,6 +27,8 @@ public struct DockCardRow:Equatable,Sendable {
     public var showsNoticeInk = false
     /// A proven reset's position in the quota window, from now to one full cycle.
     public var timeLeftFraction: Double?
+    /// Compact TE wording for a dated public reset, separate from the account's local evidence.
+    public var teNotice: String?
     public init(id:String,kind:Kind,label:String,value:String,detail:String="",remainingFraction:Double?=nil,fillFraction:Double?? = nil,tone:DockQuotaStatus = .unknown,emphasised:Bool=false,pill:String="",hint:String=""){
         self.hint=hint;self.id=id;self.kind=kind;self.label=label;self.value=value;self.detail=detail;self.remainingFraction=remainingFraction;self.fillFraction=fillFraction ?? remainingFraction;self.tone=tone;self.emphasised=emphasised;self.pill=pill
     }
@@ -63,8 +65,12 @@ public struct DockCardContent:Equatable,Sendable {
     public let cockpitLabel:String,cockpitTarget:String
     /// Master spec header (D474): the age ("2 小时前更新") is ink-3 once the reading is over an hour old.
     public var sourceAndAgeDimmed=false
-    /// #2088: the plan text carries an old reading's age, so the name gives way to it, not the other way round.
-    public var planKeepsWidth=false
+    /// The TE headline's window is drawn once, above the divider. The row still carries the
+    /// admitted quota and reset for accessibility and the other card consumers.
+    public var teMainRowID: String?
+    public var teLegend: TEWidgetCardWords.Legend?
+    public var teDimmed = false
+    public var teWrapBasis = false
     public init(subscriptionID:String,revision:UInt64=0,name:String,plan:String="",sourceAndAge:String="",stateLabel:String="",rows:[DockCardRow],links:[DockCardLink]=[],enterLabel:String="Open",dismissLabel:String="✕",actionLabel:String="",cockpitLabel:String="",cockpitTarget:String=""){
         self.cockpitLabel=cockpitLabel;self.cockpitTarget=cockpitTarget
         self.subscriptionID=subscriptionID;self.revision=revision;self.name=name;self.plan=plan;self.sourceAndAge=sourceAndAge;self.stateLabel=stateLabel

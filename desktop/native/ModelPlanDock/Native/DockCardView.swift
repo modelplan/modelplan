@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import CoreText
 import CryptoKit
 
 @MainActor private final class DockCardButton:NSButton {
@@ -72,6 +73,7 @@ import CryptoKit
     /// D504: the "resets soon, plenty left" line, the cockpit teal (--st-ok #5ad9ba); never red, amber or blue.
     public var plenty:NSColor = NSColor(srgbRed:0x5a/255,green:0xd9/255,blue:0xba/255,alpha:1)
     public var teFont: (@MainActor (CGFloat, NSFont.Weight) -> NSFont)?
+    public var teHeadlineBaseline: CGFloat = 48
     public init(){}
 }
 @MainActor private final class DockCardBar:NSView {
@@ -81,6 +83,7 @@ import CryptoKit
     var size=CGSize(width:96,height:10){didSet{invalidateIntrinsicContentSize();needsDisplay=true}}
     var gap:CGFloat=2{didSet{needsDisplay=true}}
     var segments = 10
+    var timeMarker: CGFloat?
     init(row:DockCardRow,on:NSColor,track:NSColor){self.fraction=row.fillFraction;self.on=on;self.track=track;super.init(frame:CGRect(x:0,y:0,width:96,height:10));setAccessibilityElement(true);setAccessibilityRole(.levelIndicator);setAccessibilityValue(row.fillFraction.map{NSNumber(value:$0*100)});setAccessibilityMinValue(0);setAccessibilityMaxValue(100);setAccessibilityLabel(row.label);setAccessibilityHelp([row.value,row.detail].filter{!$0.isEmpty}.joined(separator:" · "));setAccessibilityIdentifier("dock.card.quota."+row.id)}
     required init?(coder:NSCoder){fatalError()}
     override var intrinsicContentSize:NSSize{size}
@@ -102,7 +105,17 @@ import CryptoKit
             let lit = ceil((fraction ?? 0) * 12)
             for i in 0..<12 {
                 (Double(i) < lit ? on : track).setFill()
-                CGRect(x: CGFloat(i) * (width + gap), y: 0, width: width, height: bounds.height).fill()
+                let start = CGFloat(i) * (width + gap)
+                let end = start + width
+                if let marker = timeMarker {
+                    let clearance: CGFloat = bounds.height == 7 ? 3 : 1.75
+                    let before = max(0, min(end, marker - clearance) - start)
+                    let after = min(end, max(start, marker + clearance))
+                    CGRect(x: start, y: 0, width: before, height: bounds.height).fill()
+                    CGRect(x: after, y: 0, width: end - after, height: bounds.height).fill()
+                } else {
+                    CGRect(x: start, y: 0, width: width, height: bounds.height).fill()
+                }
             }
             return
         }
@@ -252,7 +265,7 @@ import CryptoKit
         }catch{clear();throw error}
         self.style=style;content=value;let token=generation
         if let font = style.teFont {
-            layoutTECard(value, brandImage: brandImage, font: font, style: style, token: token)
+            layoutTECard(value, font: font, style: style, token: token)
             return
         }
         var usedLabels=Set<String>(),usedButtons=Set<String>(),usedBars=Set<String>(),usedRows=Set<String>()
@@ -583,163 +596,200 @@ import CryptoKit
         setAccessibilityElement(true);needsDisplay=true
     }
 
-    private func layoutTECard(_ value: DockCardContent, brandImage: NSImage?, font: @MainActor (CGFloat, NSFont.Weight) -> NSFont,
+    public func setTEDeckOverlap(_ overlaps: Bool) {
+        guard style.teFont != nil, overlaps != (style.seam != nil) else { return }
+        style.seam = overlaps ? NSColor(srgbRed: 106/255, green: 106/255, blue: 102/255, alpha: 1) : nil
+        needsDisplay = true
+    }
+
+    private func layoutTECard(_ value: DockCardContent, font: @MainActor (CGFloat, NSFont.Weight) -> NSFont,
                               style: DockCardStyle, token: UInt64) {
         clear()
         content = value
-        let left: CGFloat = 26, right = style.width - left
-        let accent = NSColor(srgbRed: 0.875, green: 0.376, blue: 0.298, alpha: 1)
-        func field(_ id: String, _ text: String, x: CGFloat, y: CGFloat, width: CGFloat, size: CGFloat = 10,
-                   weight: NSFont.Weight = .medium, colour: NSColor, align: NSTextAlignment = .left,
-                   parent: NSView? = nil) -> NSTextField {
+        let left: CGFloat = 14, right = style.width - left
+        let headline = style.teHeadlineBaseline
+        let header = headline / 2 + 2
+        let medium = font(10, .medium)
+        let numbers: [NSFontDescriptor.FeatureKey: Int] = [
+            .type: Int(kNumberSpacingType), .selector: Int(kMonospacedNumbersSelector)
+        ]
+        let descriptor = medium.fontDescriptor.addingAttributes([.featureSettings: [numbers]])
+        let small = NSFont(descriptor: descriptor, size: 10) ?? medium
+        let bold = font(14, .bold)
+        func field(_ id: String, _ text: String, x: CGFloat, baseline: CGFloat, width: CGFloat,
+                   large: Bool = false, colour: NSColor, align: NSTextAlignment = .left,
+                   wraps: Bool = false, sign: Bool = false) -> NSTextField {
             let view = NSTextField(labelWithString: text)
-            view.font = font(size, weight)
+            let face = sign ? font(10, .bold) : large ? bold : small
+            view.font = face
             view.textColor = colour
             view.alignment = align
-            setWraps(view, false)
-            view.frame = CGRect(x: x, y: y, width: width, height: ceil(view.fittingSize.height))
+            setWraps(view, wraps)
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = align
+            paragraph.lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
+            let string = NSAttributedString(string: text, attributes: [
+                .font: face, .foregroundColor: colour, .paragraphStyle: paragraph,
+                .kern: large ? -0.14 : 0
+            ])
+            view.attributedStringValue = string
+            // Measure the actual fallback runs, including descenders, before setting the baseline.
+            let measured = string.boundingRect(with: CGSize(width: wraps ? width : 10000, height: 10000),
+                                               options: [.usesLineFragmentOrigin, .usesFontLeading])
+            let cell = view.cell?.cellSize(forBounds: CGRect(x: 0, y: 0, width: width + 4, height: 10000))
+            let height = ceil(max(measured.height, cell?.height ?? 0)) + 2
+            view.frame = CGRect(x: x - 2, y: 0, width: width + 4, height: height)
+            view.frame.origin.y = baseline - view.firstBaselineOffsetFromTop
             view.setAccessibilityIdentifier("dock.card.text." + id)
             if id == "source" { view.setAccessibilityLabel(text) }
-            (parent ?? self).addSubview(view)
+            addSubview(view)
             labels[id] = view
             return view
         }
-        func line(_ y: CGFloat) {
-            let rule = NSView(frame: CGRect(x: 16, y: y, width: style.width - 32, height: 1))
+        func solid(_ rect: CGRect, _ ink: NSColor, radius: CGFloat = 0) -> NSView {
+            let rule = NSView(frame: rect)
             rule.wantsLayer = true
-            rule.layer?.backgroundColor = NSColor(srgbRed: 34 / 255, green: 34 / 255, blue: 33 / 255, alpha: 1).cgColor
+            rule.layer?.backgroundColor = ink.cgColor
+            rule.layer?.cornerRadius = radius
             rule.setAccessibilityElement(false)
             addSubview(rule)
+            return rule
         }
-        func wrap(_ label: NSTextField) {
-            let width = label.frame.width
-            guard label.intrinsicContentSize.width > width else { return }
-            setWraps(label, true)
-            label.preferredMaxLayoutWidth = width
-            label.frame.size.height = ceil(label.cell?.cellSize(forBounds:
-                CGRect(x: 0, y: 0, width: width, height: 500)).height ?? label.frame.height)
+        func width(_ text: String, _ face: NSFont) -> CGFloat {
+            ceil((text as NSString).size(withAttributes: [.font: face]).width)
         }
-        func singleLineWidth(_ text: String) -> CGFloat {
-            ceil((text as NSString).size(withAttributes: [.font: font(10, .medium)]).width) + 6
+        let nameWidth = min(120, width(value.name, bold))
+        _ = field("name", value.name, x: left, baseline: header, width: nameWidth, large: true, colour: style.ink)
+        let arrow = CGMutablePath()
+        arrow.move(to: CGPoint(x: 0, y: 0))
+        arrow.addLine(to: CGPoint(x: 3.5, y: 3.5))
+        arrow.addLine(to: CGPoint(x: 0, y: 7))
+        let chevron = CAShapeLayer()
+        chevron.path = arrow
+        chevron.strokeColor = style.ink.cgColor
+        chevron.fillColor = nil
+        chevron.lineWidth = 1.4
+        let mark = NSView(frame: CGRect(x: left + nameWidth + 5, y: header - 8, width: 5, height: 8))
+        mark.wantsLayer = true
+        mark.layer?.addSublayer(chevron)
+        mark.setAccessibilityElement(false)
+        addSubview(mark)
+        var planEnd = right
+        if !value.stateLabel.isEmpty {
+            let x = right - width(value.stateLabel, small)
+            _ = solid(CGRect(x: x - 8, y: header - 6, width: 3, height: 3), style.ink, radius: 1.5)
+            _ = field("running", value.stateLabel, x: x, baseline: header, width: right - x, colour: style.ink)
+            planEnd = x - 14
         }
-        var titleX = left
-        if let brandImage {
-            let mark = NSImageView(image: brandImage)
-            mark.frame = CGRect(x: left, y: 25, width: 12, height: 12)
-            mark.imageScaling = .scaleProportionallyDown
-            mark.setAccessibilityElement(false)
-            brandView = mark
-            addSubview(mark)
-            titleX += 22
-        }
-        let name = field("name", value.name, x: titleX, y: 24, width: right - titleX, size: 14, weight: .bold, colour: style.ink)
         if !value.plan.isEmpty {
-            let plan = field("plan", value.plan, x: right - 76, y: 27, width: 76, colour: style.muted)
-            let room = value.planKeepsWidth ? max(76, ceil(plan.fittingSize.width)) : 76
-            let fitted = min(right - room, titleX + ceil(name.fittingSize.width) + 8)
-            let planX = value.planKeepsWidth ? max(titleX + 40, fitted) : fitted
-            name.frame.size.width = planX - titleX - 6
-            plan.frame = CGRect(x: planX, y: plan.frame.minY, width: right - planX, height: plan.frame.height)
+            let x = left + nameWidth + 18
+            _ = field("plan", value.plan, x: x, baseline: header, width: planEnd - x, colour: style.muted)
         }
-        line(48)
-        var y: CGFloat = 55
-        let basis = value.rows.first { $0.id == "te.basis" }?.value
-        for (id, size, weight, colour) in [("te.conclusion", CGFloat(14), NSFont.Weight.bold, style.ink),
-                                           ("te.basis", CGFloat(10), NSFont.Weight.medium, style.muted)] {
-            if let text = value.rows.first(where: { $0.id == id })?.value, !text.isEmpty {
-                let fieldID = text == value.sourceAndAge ? "source" : id
-                let label = field(fieldID, text, x: left, y: y, width: right - left, size: size, weight: weight, colour: colour)
-                wrap(label)
-                y += label.frame.height + 2
+        var x = left
+        if let sentence = value.rows.first(where: { $0.id == "te.conclusion" })?.value {
+            let badge = sentence.hasPrefix("! ") || sentence.hasPrefix("? ")
+            if badge {
+                _ = solid(CGRect(x: left, y: headline - 10.5, width: 10, height: 12), style.ink)
+                _ = field("sign", String(sentence.prefix(1)), x: left, baseline: headline, width: 10,
+                          colour: .black, align: .center, sign: true)
+                x += 15
             }
+            _ = field("te.conclusion", badge ? String(sentence.dropFirst(2)) : sentence, x: x,
+                      baseline: headline, width: right - x, large: true, colour: style.ink)
         }
-        y += 4
-        let readingRows = value.rows.filter { $0.kind == .quota || $0.kind == .extraQuota }
-        for row in readingRows {
-            let rowID = "row." + row.id
-            let group = DockCardRowView(frame: CGRect(x: left, y: y, width: right - left, height: 16))
-            rowViews[rowID] = group
-            addSubview(group)
-            group.setAccessibilityElement(true)
-            group.setAccessibilityRole(.group)
-            group.setAccessibilityLabel([row.label, row.value, row.detail].filter { !$0.isEmpty }.joined(separator: " · "))
-            let ink = row.emphasised && row.tone != .unknown ? style.ink : style.muted
-            let roundedValue = row.value.hasSuffix("%") && row.value.count > 4
-                ? Double(row.value.dropLast()).map { "\(Int($0.rounded()))%" } ?? row.value : row.value
-            _ = field(rowID + ".label", row.label, x: 0, y: 0, width: 34, colour: ink, parent: group)
-            _ = field(rowID + ".value", roundedValue, x: 34, y: 0, width: 32, colour: ink, parent: group)
-            let bar = DockCardBar(row: row, on: ink, track: style.track)
+        var y = headline + 30
+        if let basis = value.rows.first(where: { $0.id == "te.basis" })?.value {
+            let line = field("te.basis", basis, x: left, baseline: headline + 18, width: right - left,
+                             colour: style.muted, wraps: value.teWrapBasis)
+            if value.teWrapBasis { y = max(y, line.frame.maxY + 6) }
+        }
+        func drawBar(_ row: DockCardRow, main: Bool, baseline: CGFloat) {
+            let rect = main ? CGRect(x: left, y: baseline, width: 212, height: 7)
+                : CGRect(x: 82, y: baseline - 6, width: 62, height: 4)
+            let bar = DockCardBar(row: row, on: main && !value.teDimmed ? style.ink : style.muted, track: style.track)
+            bar.fraction = row.remainingFraction
             bar.segments = 12
-            bar.gap = 1
-            bar.frame = CGRect(x: 66, y: 6, width: 40, height: 4)
-            bar.setAccessibilityElement(false)
-            group.addSubview(bar)
+            bar.gap = main ? 2 : 1
+            bar.frame = rect
+            bar.setAccessibilityValue(row.remainingFraction.map { NSNumber(value: $0 * 100) })
+            addSubview(bar)
             if let time = row.timeLeftFraction {
-                let marker = NSView(frame: CGRect(x: bar.frame.minX + (bar.frame.width * CGFloat(time)).rounded() - 0.75,
-                                                  y: 4, width: 1.5, height: 8))
-                marker.wantsLayer = true
-                marker.layer?.backgroundColor = style.ink.cgColor
-                marker.setAccessibilityIdentifier("dock.card.reset." + row.id)
-                group.addSubview(marker)
+                let position = CGFloat(time) * rect.width
+                bar.timeMarker = position
+                let thickness: CGFloat = main ? 2 : 1.5
+                let extensionHeight: CGFloat = main ? 3 : 2
+                let tick = solid(CGRect(x: rect.minX + position - thickness / 2, y: rect.minY - extensionHeight,
+                                        width: thickness, height: rect.height + 2 * extensionHeight), style.ink)
+                tick.setAccessibilityIdentifier("dock.card.reset." + row.id)
             }
-            // The full paid-overage line is already visible directly under the conclusion.
-            let detail = basis == row.detail && row.value == "0%"
-                ? String(row.detail.components(separatedBy: " · ").last ?? row.detail) : row.detail
-            let unit = field(rowID + ".detail", detail, x: 112, y: 0, width: right - left - 112,
-                             colour: ink, align: .right, parent: group)
-            wrap(unit)
-            group.frame.size.height = max(16, unit.frame.height)
-            for child in group.subviews { child.setAccessibilityElement(false) }
-            y += group.frame.height
         }
-        if !value.sourceAndAge.isEmpty, labels["source"] == nil {
-            let age = field("source", value.sourceAndAge, x: left, y: y + 2, width: right - left,
-                            size: 9, colour: style.muted, align: .right)
-            wrap(age)
-            y += age.frame.height + 4
+        if let legend = value.teLegend, let main = value.rows.first(where: { $0.id == value.teMainRowID }) {
+            drawBar(main, main: true, baseline: y + 1)
+            let ink = value.teDimmed ? style.muted : style.ink
+            let baseline = y + 23
+            _ = solid(CGRect(x: left, y: baseline - 7, width: 6, height: 6), ink)
+            _ = field("legend.quota", legend.quota, x: 25, baseline: baseline, width: 96, colour: ink)
+            if let time = legend.time {
+                _ = solid(CGRect(x: 126, y: baseline - 9, width: 2, height: 11), style.ink)
+                _ = field("legend.time", time, x: 134, baseline: baseline, width: 92, colour: style.ink)
+            }
+            y = baseline + 12
         }
-        for row in value.rows where row.kind == .reserve || row.kind == .notice {
+        let otherRows = value.rows.filter { $0.id != value.teMainRowID &&
+            ($0.kind == .quota || $0.kind == .extraQuota || $0.kind == .reserve || $0.kind == .notice) }
+        if !otherRows.isEmpty {
+            _ = solid(CGRect(x: left, y: y, width: 212, height: 1),
+                      NSColor(srgbRed: 34/255, green: 34/255, blue: 33/255, alpha: 1))
+        }
+        for row in otherRows {
+            y += 18
             let rowID = "row." + row.id
-            let width = right - left
-            let group = DockCardRowView(frame: CGRect(x: left, y: y + 3, width: width, height: 0))
-            rowViews[rowID] = group
-            addSubview(group)
-            let state = row.pill
-            group.setAccessibilityElement(true)
-            group.setAccessibilityRole(.group)
-            group.setAccessibilityLabel([row.label, state, row.value, row.detail].filter { !$0.isEmpty }.joined(separator: " · "))
-            let title = field(rowID + ".label", row.label, x: 0, y: 0, width: width, colour: style.ink, parent: group)
-            let valueX: CGFloat = row.kind == .reserve ? min(70, ceil(title.intrinsicContentSize.width) + 8) : 0
-            if row.kind == .reserve { title.frame.size.width = valueX - 4 }
-            wrap(title)
-            let valueY = row.kind == .reserve ? 0 : title.frame.maxY + 1
-            let body = field(rowID + ".value", row.value, x: valueX, y: valueY, width: width - valueX,
-                             colour: style.ink, parent: group)
-            let bodyWidth = max(singleLineWidth(row.value), ceil(body.intrinsicContentSize.width) + 4)
-            // Issue #2088: "Reserve 1 · expires in 16d 23h" reads as one line, so the expiry follows a dot.
-            let dotWidth = singleLineWidth("·")
-            let inlineExpiry = row.kind == .reserve && !row.detail.isEmpty &&
-                bodyWidth + dotWidth + 4 + singleLineWidth(row.detail) <= body.frame.width
-            if inlineExpiry {
-                body.frame.size.width = bodyWidth
-                _ = field(rowID + ".separator", "·", x: body.frame.maxX, y: valueY, width: dotWidth,
-                          colour: style.muted, parent: group)
-                let expiryX = body.frame.maxX + dotWidth + 4
-                _ = field(rowID + ".detail", row.detail, x: expiryX, y: valueY, width: width - expiryX,
-                          colour: style.muted, parent: group)
+            if row.kind == .quota || row.kind == .extraQuota {
+                _ = field(rowID + ".label", row.label, x: left, baseline: y, width: 34, colour: style.muted)
+                let amount = row.remainingFraction.map { "\(Int(($0 * 100).rounded()))%" }
+                _ = field(rowID + ".value", row.value.hasSuffix("%") ? amount ?? row.value : row.value,
+                          x: 48, baseline: y, width: 34, colour: style.muted)
+                drawBar(row, main: false, baseline: y)
+                _ = field(rowID + ".detail", row.detail, x: 148, baseline: y, width: 78, colour: style.muted, align: .right)
+            } else if row.kind == .notice {
+                if let notice = row.teNotice {
+                    _ = field(rowID + ".value", notice, x: left, baseline: y, width: 212, colour: style.muted)
+                    continue
+                }
+                let parts = [("label", row.label), ("value", row.value), ("detail", row.detail), ("pill", row.pill)]
+                let present = parts.filter { !$0.1.isEmpty }
+                for (index, part) in present.enumerated() {
+                    if index > 0 { y += 18 }
+                    _ = field(rowID + "." + part.0, part.1, x: left, baseline: y, width: 212, colour: style.muted)
+                }
+            } else {
+                let group = DockCardRowView(frame: CGRect(x: left, y: y - 13, width: 212, height: 18))
+                rowViews[rowID] = group
+                addSubview(group)
+                group.setAccessibilityElement(true)
+                group.setAccessibilityRole(.group)
+                group.setAccessibilityLabel([row.label, row.value, row.detail].filter { !$0.isEmpty }.joined(separator: " · "))
+                let titleWidth = min(56, width(row.label, small))
+                _ = field(rowID + ".label", row.label, x: left, baseline: y, width: titleWidth, colour: style.muted)
+                let detailWidth = row.detail.isEmpty ? 0 : min(116, width(row.detail, small))
+                let valueEnd = right - detailWidth - (row.detail.isEmpty ? 0 : 12)
+                let start = left + titleWidth + 4
+                _ = field(rowID + ".value", row.value, x: start, baseline: y, width: valueEnd - start,
+                          colour: style.muted, align: .right)
+                if !row.detail.isEmpty {
+                    _ = field(rowID + ".separator", "·", x: valueEnd, baseline: y, width: 12, colour: style.muted, align: .center)
+                    _ = field(rowID + ".detail", row.detail, x: right - detailWidth, baseline: y,
+                              width: detailWidth, colour: style.muted, align: .right)
+                }
+                for (key, label) in labels where key.hasPrefix(rowID + ".") {
+                    label.frame = group.convert(label.frame, from: self)
+                    label.removeFromSuperview()
+                    group.addSubview(label)
+                    label.setAccessibilityElement(false)
+                }
             }
-            wrap(body)
-            var height = max(title.frame.maxY, body.frame.maxY)
-            for (id, text) in [("detail", inlineExpiry ? "" : row.detail), ("pill", state)] where !text.isEmpty {
-                let note = field(rowID + "." + id, text, x: valueX, y: height + 1, width: width - valueX,
-                                 colour: style.muted, parent: group)
-                wrap(note)
-                height = note.frame.maxY
-            }
-            group.frame.size.height = height
-            group.subviews.forEach { $0.setAccessibilityElement(false) }
-            y = group.frame.maxY
         }
+        if !otherRows.isEmpty { y += 11 }
         var linkX = left, linkHeight: CGFloat = 0
         for (index, link) in value.links.enumerated() {
             let button = DockCardButton(link.label) { [weak self] in
@@ -766,38 +816,7 @@ import CryptoKit
             addSubview(button)
         }
         y += linkHeight
-        if !value.actionLabel.isEmpty {
-            let button = DockCardButton(value.actionLabel) { [weak self] in
-                guard let self, self.current(value, token: token) else { return }
-                self.onAction?(value.subscriptionID)
-            }
-            button.focusChanged = { [weak self] in self?.onFocusChange?() }
-            button.frame = CGRect(x: left, y: y + 2, width: right - left, height: 22)
-            buttons["action"] = button
-            addSubview(button)
-            y += 26
-        }
-        if let primaryModel = value.rows.first(where: { $0.id == "te.primaryModel" }) {
-            line(y + 3)
-            y += 9
-            let title = field(primaryModel.id + ".label", primaryModel.label, x: left, y: y, width: right - left,
-                              colour: style.muted)
-            let width = min(right - left - ceil(title.intrinsicContentSize.width) - 8, singleLineWidth(primaryModel.value))
-            title.frame.size.width = right - left - width - 4
-            let model = field(primaryModel.id, primaryModel.value, x: right - width, y: y, width: width,
-                              colour: style.ink, align: .right)
-            let star = (primaryModel.value as NSString).range(of: "★")
-            if star.location != NSNotFound {
-                let text = NSMutableAttributedString(attributedString: model.attributedStringValue)
-                text.addAttribute(.foregroundColor, value: accent, range: star)
-                model.attributedStringValue = text
-            }
-            model.setAccessibilityLabel([primaryModel.label, primaryModel.value].filter { !$0.isEmpty }.joined(separator: " · "))
-            y += 15
-        }
-        frame.size = CGSize(width: style.width, height: max(40, y + 17))
-        // The prototype's card gasket is full-bleed with its 1.5 pt inset clip.
-        windowRect = bounds.insetBy(dx: 1.5, dy: 1.5)
+        frame.size = CGSize(width: style.width, height: y)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel(value.name)
@@ -846,9 +865,7 @@ import CryptoKit
             let edge=NSBezierPath(roundedRect:bounds.insetBy(dx:0.5,dy:0.5),xRadius:max(0,style.plateRadius-0.5),yRadius:max(0,style.plateRadius-0.5))
             edge.lineWidth=1;edge.stroke()
         }
-        // #3048: the TE card's glass is a full-bleed gasket, so it follows the plate while the card's height moves.
-        let glass=style.teFont == nil ? windowRect : windowRect.map{_ in bounds.insetBy(dx:1.5,dy:1.5)}
-        for rect in [glass,noticeRect].compactMap({$0}){
+        for rect in [windowRect,noticeRect].compactMap({$0}){
             guard let fill=style.window else{break}
             fill.setFill();NSBezierPath(roundedRect:rect,xRadius:style.windowRadius,yRadius:style.windowRadius).fill()
             if let seam=style.windowSeam{

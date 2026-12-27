@@ -210,11 +210,11 @@ private enum CardMovementPlace { case right, left, floating }
         XCTAssertEqual(fade.duration, row.seconds, accuracy: 1e-9)
     }
 
-    /// The screen frame of a cell's card ring; its top is where the card's top rests.
+    /// The card starts six points above the tile.
     private func cellFrame(_ id: String, _ shown: Shown) throws -> CGRect {
         let window = try XCTUnwrap(shown.view.window)
         let anchor = try XCTUnwrap(shown.view.cardRingAnchor(id))
-        return window.convertToScreen(shown.view.convert(anchor, to: nil))
+        return window.convertToScreen(shown.view.convert(anchor, to: nil)).offsetBy(dx: 0, dy: 6)
     }
 
     /// The plate fills the card's window, and the shadow panel lies around that window, so the shadow is the plate's.

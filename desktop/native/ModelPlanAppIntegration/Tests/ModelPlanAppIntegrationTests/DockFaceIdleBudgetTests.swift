@@ -195,8 +195,8 @@ import ModelPlanWire
                 XCTAssertEqual(view.presentedReadingsForChecks[id]?.widgetRunOutAt, now.addingTimeInterval(Double(minutes) * 60))
                 let card = try XCTUnwrap(dock.cardContent(for: id))
                 XCTAssertEqual(card.rows.first?.value, "! Weekly out ~2 days early")
-                XCTAssertEqual(card.rows.first { $0.id == "te.basis" }?.value,
-                               "Week: \(percent) left, \(timeLeft)% of the time left")
+                XCTAssertEqual(card.teLegend?.quota, "quota left \(percent)")
+                XCTAssertEqual(card.teLegend?.time, "time left \(timeLeft)%")
                 XCTAssertEqual(card.rows.first { $0.id == "quota:" + WP15Rows.weekly }?.value, percent)
                 XCTAssertFalse(card.rows.contains { $0.id == "te.availability" }, "no seven-day strip")
             }
@@ -280,7 +280,7 @@ import ModelPlanWire
         XCTAssertEqual(quota.value, "0%")
         XCTAssertEqual(quota.fillFraction, 0)
         XCTAssertEqual(quota.detail, copy)
-        XCTAssertEqual(card.rows.first { $0.id == "te.conclusion" }?.value, "现在能用：合成账户（按量）")
+        XCTAssertEqual(card.rows.first { $0.id == "te.conclusion" }?.value, copy)
     }
 
     private func checkTEReadStates(size: SettingsSize, side: Int) async throws {

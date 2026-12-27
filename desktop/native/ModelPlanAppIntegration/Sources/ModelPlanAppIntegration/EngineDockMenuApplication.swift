@@ -570,6 +570,7 @@ struct StatusNoticePresentation {
             self?.openDeckEntry(display: self?.teDisplay(at: point), point: point)
         }
         composition.dock.teCardAllowed = { [weak self] id in self?.teEntry.opensCard(id) ?? false }
+        composition.dock.teDeckFrame = { [weak self] in self?.console.deckFrame }
         composition.dock.teWidgetEntryRequested = { [weak self] id, point in
             self?.teWidgetEntry(subscriptionID: id, at: point) ?? false
         }

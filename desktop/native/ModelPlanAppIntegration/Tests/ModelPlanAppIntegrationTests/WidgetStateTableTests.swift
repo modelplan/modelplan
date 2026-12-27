@@ -17,7 +17,7 @@ import ModelPlanWire
 /// name (desktop/tests/shared/glance-scenes.json). Headless: no window.
 /// Reference: Pulse (qunqin24/Pulse) for the ring, the hover card and the auto-hide strip.
 @MainActor final class WidgetStateTableTests: XCTestCase {
-    /// Wednesday 2037-12-23 10:40 local time, so the table's clock texts and weekdays are true.
+    /// Wednesday 2037-12-23 10:40 local time, so the last successful read is at 09:20.
     private let now: Date = {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current
@@ -43,7 +43,7 @@ import ModelPlanWire
     ]
 
     private static let leftOut: [String: String] = [
-        "card-paid-api": "no wire field brings today's spend to the native widget",
+        "card-paid-api": "the cost history is supplied by the cockpit, exercised in WP15WidgetCardStateTests",
         "tile-peak": "pixels only; the table gives no words",
         "tile-announced-reset": "the row asks for no words",
         "tile-refill": "motion only",
@@ -51,8 +51,8 @@ import ModelPlanWire
         "tile-orange-line": "pixels only, with the Deck open",
         "key-unread": "lamp colour only",
         "card-peak": "peak facts come from a publication this fixture does not load",
-        "card-permission-system": "the sentence is the engine's reason text; a fixture would feed the words it checks",
-        "card-permission-keychain": "the sentence is the engine's reason text; a fixture would feed the words it checks",
+        "card-permission-system": "the fixture has no file permission failure",
+        "card-permission-keychain": "the fixture has no Keychain permission failure",
         "card-announced-reset": "needs a publication-backed reset event",
         "card-confirmed-reset": "the table gives a time placeholder",
         "card-long-names": "truncation is pixels; the table gives a name placeholder",
@@ -196,12 +196,12 @@ import ModelPlanWire
 
     func testCardsOfCurrentReadings() async throws {
         for language in languages {
-            let current = try await launch([Sub(name: "Codex", windows: [.init(.week, left: 34, resetIn: 367_200)])],
+            let current = try await launch([Sub(name: "Codex", windows: [.init(.week, left: 34, resetIn: 367_200)], lasting: true)],
                                            language: language)
             let currentCard = try card(current, 0)
             XCTAssertTrue(currentCard.rows.contains { $0.value == "34%" })
             check("card-current", language,
-                  try contains(text(currentCard), "card-current", language))
+                  try contains(text(currentCard), "card-current", language, clock: now.addingTimeInterval(367_200)))
 
             let several = try await launch([Sub(name: "Codex", windows: [
                 .init(.fiveHour, left: 0, resetIn: 7_200), .init(.week, left: 40, resetIn: 367_200),
@@ -224,16 +224,16 @@ import ModelPlanWire
             check("card-reserve", language, try contains(
                 reserve.label + "\n" + reserve.value + " · " + reserve.detail, "card-reserve", language))
 
-            let early = try await launch([Sub(name: "Codex", windows: [.init(.week, left: 30, resetIn: 366_600)],
+            let early = try await launch([Sub(name: "Codex", windows: [.init(.week, left: 30, resetIn: 370_800)],
                                               runOutIn: 190_200)], language: language)
             XCTAssertNotNil(try reading(early, 0).widgetRunOutAt)
             check("card-run-out", language,
                   try contains(text(try card(early, 0)), "card-run-out", language))
 
-            let monthly = try await launch([Sub(name: "Codex", windows: [.init(.month, left: 60, resetIn: 1_036_800)])],
+            let monthly = try await launch([Sub(name: "Codex", windows: [.init(.month, left: 60, resetIn: 1_036_800)], lasting: true)],
                                            language: language)
             check("card-monthly-only", language,
-                  try contains(text(try card(monthly, 0)), "card-monthly-only", language))
+                  try contains(text(try card(monthly, 0)), "card-monthly-only", language, clock: now.addingTimeInterval(1_036_800)))
         }
     }
 
@@ -256,7 +256,7 @@ import ModelPlanWire
             ])], language: language)
             let overCard = try card(over, 0)
             XCTAssertTrue(try contains(text(overCard), "card-overage", language))
-            // The design has no advice line; main's first line says what is available now.
+            // The overage line stands on its own.
             let headline = overCard.rows.first?.value ?? ""
             check("card-overage", language,
                   try parts("card-overage", language).joined().contains(headline))
@@ -293,7 +293,10 @@ import ModelPlanWire
                                         readBefore: [healthy, Sub(name: "Gemini", windows: healthy.windows)])
             XCTAssertNotNil(try gone.app.composition.dock.cardContent(for: ref(0), at: now))
             let missing = try gone.app.composition.dock.cardContent(for: ref(1), at: now)
-            check("card-failed-must-act-no-reading", language, missing != nil)
+            let lost = try XCTUnwrap(missing)
+            XCTAssertTrue(lost.rows.first?.value.hasPrefix("? ") == true)
+            XCTAssertFalse(lost.rows.contains { $0.kind == .quota || $0.kind == .extraQuota })
+            check("card-failed-must-act-no-reading", language, try contains(text(lost), "card-failed-must-act-no-reading", language))
         }
     }
 
@@ -401,10 +404,18 @@ import ModelPlanWire
     }
 
     /// Every part is in one line or field of the text, by one of its alternatives.
-    private func contains(_ haystack: String, _ id: String, _ language: SettingsLanguage) throws -> Bool {
+    private func contains(_ haystack: String, _ id: String, _ language: SettingsLanguage, clock: Date? = nil) throws -> Bool {
         let pieces = haystack.components(separatedBy: "\n").map { plain($0) }
+        if let clock {
+            let parts = Calendar.current.dateComponents([.hour, .minute], from: clock)
+            let time = String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+            XCTAssertTrue(pieces.contains { $0.hasSuffix(time) })
+        }
         return try parts(id, language).allSatisfy { alternatives in
-            alternatives.contains { word in pieces.contains { $0.contains(plain(word)) } }
+            alternatives.contains { word in
+                let expected = clock == nil ? word : word.components(separatedBy: " · ").first ?? word
+                return pieces.contains { $0.contains(plain(expected)) }
+            }
         }
     }
 
@@ -449,7 +460,7 @@ import ModelPlanWire
     }
 
     private func text(_ card: DockCardContent) -> String {
-        ([card.name, card.plan, card.sourceAndAge, card.stateLabel, card.actionLabel]
+        ([card.name, card.plan, card.sourceAndAge, card.stateLabel, card.actionLabel, card.teLegend?.quota ?? "", card.teLegend?.time ?? ""]
             + card.rows.flatMap { [$0.label, $0.value, $0.detail] }).joined(separator: "\n")
     }
 
@@ -485,6 +496,7 @@ import ModelPlanWire
         var consent = "allowed"
         /// The estimate for the first window.
         var runOutIn: TimeInterval? = nil
+        var lasting = false
         var running = 0
         var reserveIn: TimeInterval? = nil
         /// A prepaid API account's wallet, in yuan.
@@ -619,6 +631,12 @@ import ModelPlanWire
                 forecasts.append(["source": rowID, "subscriptionRef": ref(index), "windowId": windowID(first.period),
                                   "runsOutAt": stamp(runOutIn), "pace": "tight", "basis": "recent-rate",
                                   "observedAt": stamp(observed)])
+            }
+            if sub.lasting {
+                for window in sub.windows {
+                    forecasts.append(["source": rowID, "subscriptionRef": ref(index), "windowId": windowID(window.period),
+                                      "runsOutAt": NSNull(), "pace": "on_track", "basis": "none", "observedAt": stamp(observed)])
+                }
             }
         }
         if unread > 0, let row = rows.first, let first = subs.first?.windows.first {

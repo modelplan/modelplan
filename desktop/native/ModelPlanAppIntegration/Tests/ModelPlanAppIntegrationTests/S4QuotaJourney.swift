@@ -835,10 +835,10 @@ actor S4RowsClient: EngineClient {
                 try require(!prose.unicodeScalars.contains{(65...90).contains(Int($0.value)) || (97...122).contains(Int($0.value))},"Chinese projection must not leak raw English unit or fallback text: "+prose)
                 try require(!visible.joined().contains("观测"),"reading age must use user-facing glossary copy")
                 try require(content.snapshot.inputs.map(\.name).prefix(2) == ["合成工具","合成工具 · 2"],"duplicate member copy is numbered the same way in Chinese")
-                try require(cards.allSatisfy{$0.rows.first(where:{$0.kind == .quota})?.label == "5时"},"the short quota row must use the glossary label")
+                try require(cards.allSatisfy{$0.rows.first(where:{$0.kind == .quota})?.label == "5时额"},"the short quota row must use the glossary label")
             } else {
                 try require(!visible.joined().unicodeScalars.contains{(0x3400...0x9FFF).contains(Int($0.value))},"English projection must not retain Chinese strings after language change")
-                try require(cards.allSatisfy{$0.rows.first(where:{$0.kind == .quota})?.label == "5h"},"English quota row must use the glossary label")
+                try require(cards.allSatisfy{$0.rows.first(where:{$0.kind == .quota})?.label == "5-hour"},"English quota row must use the glossary label")
             }
         }
         await entry.composition.stop()

@@ -288,10 +288,16 @@ public struct EngineMenuRefreshResult {
             guard let sum = CockpitCostTotals.subscription(store?.snapshot.cockpit, ref: ref, range: .today, now: clock.now()) else { return nil }
             return (sum.tokens, sum.estimatedUSD.flatMap(CockpitCostTotals.text))
         }
-        dock.tePrimaryModel = { [weak store] ref, now in
-            guard let data = store?.snapshot.cockpit, data.subscriptions.contains(where: { $0.subscriptionRef == ref }),
-                  let model = data.details?.subscriptions.first(where: { $0.subscriptionRef == ref })?.mainModel else { return nil }
-            return Self.primaryModel(model, now: now)
+        adapter.cardSpend = { [weak store] ref, now in
+            let data = store?.snapshot.cockpit
+            func amount(_ range: CockpitRange) -> String? {
+                guard let sum = CockpitCostTotals.subscription(data, ref: ref, range: range, now: now),
+                      sum.tokens > 0, let usd = sum.estimatedUSD, usd.isFinite, usd >= 0 else { return nil }
+                if usd > 0 && usd < 0.01 { return "<$0.01" }
+                let format = range == .today || usd.rounded() != usd ? "$%.2f" : "$%.0f"
+                return String(format: format, locale: Locale(identifier: "en_US_POSIX"), usd)
+            }
+            return (amount(.today), amount(.sevenDays))
         }
         dock.newsClock = adapter.newsClock
         _ = pairedProjection

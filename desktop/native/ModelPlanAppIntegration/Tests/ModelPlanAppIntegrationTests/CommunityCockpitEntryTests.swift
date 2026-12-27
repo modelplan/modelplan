@@ -432,7 +432,8 @@ final class CommunityCockpitEntryTests:XCTestCase {
             var oldCard: DockCardContent?
             for _ in 0..<300 {
                 if let member = app.composition.accountMembers.members.first(where: { $0.rowID == "codex" }),
-                   let card = try app.composition.dock.cardContent(for: member.id), card.plan.contains("last ") {
+                   let card = try app.composition.dock.cardContent(for: member.id),
+                   card.rows.contains(where: { $0.id == "te.basis" && $0.value.contains("last ") }) {
                     memberID = member.id; oldCard = card; break
                 }
                 try await Task.sleep(for: .milliseconds(50))
@@ -455,11 +456,9 @@ final class CommunityCockpitEntryTests:XCTestCase {
                 return try XCTUnwrap(dock.detachedCardForChecks)
             }
             let openedCard = try hoveredCard()
-            let weekly = try XCTUnwrap(before.rows.first { $0.label == "Week" && $0.value == "20%" })
-            XCTAssertEqual(dockCardText("row." + weekly.id + ".value", in: openedCard), "20%")
-            // WP-15 (DOCK-3.8-50, DOCK-3.2-50): the header says the age, no stale badge, and the kept weekly reading
-            // stays (dim after an hour) until its window resets.
-            XCTAssertTrue(before.plan.contains("last "), before.plan)
+            let weekly = try XCTUnwrap(before.rows.first { $0.label == "Weekly" && $0.value == "20%" })
+            XCTAssertEqual(dockCardText("legend.quota", in: openedCard), "quota left 20%")
+            XCTAssertTrue(dockCardText("te.basis", in: openedCard)?.contains("last ") == true)
             XCTAssertEqual(before.sourceAndAge, "")
             XCTAssertEqual(before.stateLabel, "")
             XCTAssertTrue(before.rows.contains { $0.id == weekly.id && $0.value == "20%" && $0.tone == .unknown }, "the retained card keeps its dim weekly reading")
@@ -470,7 +469,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
             try file.close()
             var recovered: DockCardContent?
             for _ in 0..<300 {
-                if let card = try app.composition.dock.cardContent(for: id), card.stateLabel.isEmpty,
+                if let card = try app.composition.dock.cardContent(for: id), !card.teDimmed,
                    card.rows.contains(where: { $0.id == weekly.id && $0.value == "70%" && $0.tone != .unknown }) {
                     recovered = card; break
                 }
@@ -478,7 +477,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
             }
             let after = try XCTUnwrap(recovered, "new local observation did not automatically recover the card")
             XCTAssertEqual(after.sourceAndAge, "Updated just now")
-            XCTAssertEqual(dockCardText("row." + weekly.id + ".value", in: try hoveredCard()), "70%")
+            XCTAssertEqual(dockCardText("legend.quota", in: try hoveredCard()), "quota left 70%")
             let observed = try XCTUnwrap(app.composition.presentedContent.snapshot.presentationRows[id]?.originalObservedAt)
             XCTAssertLessThan(abs(observed.timeIntervalSince(updatedAt)), 2)
             // R-01: two more real local observations show 4% then 3% on the
@@ -491,7 +490,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
                 try writer.close()
                 var current: DockCardContent?
                 for _ in 0..<300 {
-                    if let card = try app.composition.dock.cardContent(for: id), card.stateLabel.isEmpty,
+                    if let card = try app.composition.dock.cardContent(for: id), !card.teDimmed,
                        card.rows.contains(where: { $0.id == weekly.id && $0.value == expected }) {
                         current = card; break
                     }
@@ -499,7 +498,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
                 }
                 let card = try XCTUnwrap(current, "subscribed card did not deliver \(expected)")
                 XCTAssertEqual(card.sourceAndAge, "Updated just now")
-                XCTAssertEqual(dockCardText("row." + weekly.id + ".value", in: try hoveredCard()), expected)
+                XCTAssertEqual(dockCardText("legend.quota", in: try hoveredCard()), "quota left " + expected)
                 let actual = try XCTUnwrap(app.composition.presentedContent.snapshot.presentationRows[id]?.originalObservedAt)
                 XCTAssertLessThan(abs(actual.timeIntervalSince(nextAt)), 2)
             }

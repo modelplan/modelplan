@@ -196,10 +196,8 @@ import XCTest
         XCTAssertEqual(window.remainingPercent, 20)
         XCTAssertEqual(window.observedAt?.rawValue, old)
         XCTAssertEqual(window.source, .runtime)
-        let weekly = "row.quota:" + window.id
-        XCTAssertEqual(dockCardText(weekly + ".value", in: card), "20%", "A retained reading whose producer-stated reset has not passed stays on the card (macrevb-1051-1)")
-        // DOCK-3.8-50: the header names no source. Issue #2088: an old reading says its age once, after the plan name.
-        XCTAssertTrue(dockCardText("plan", in: card)?.contains("last ") == true, "Retained window header carries the age, never a source")
+        XCTAssertEqual(dockCardText("legend.quota", in: card), "quota left 20%", "A retained reading whose producer-stated reset has not passed stays on the card (macrevb-1051-1)")
+        XCTAssertTrue(dockCardText("te.basis", in: card)?.contains("last ") == true)
         XCTAssertNil(dockCardText("source", in: card))
         try await wait { FileManager.default.fileExists(atPath: requested.path) }
         XCTAssertTrue(FileManager.default.fileExists(atPath: requested.path), "The normal session started the runtime RPC")
@@ -217,8 +215,8 @@ import XCTest
         let currentCard: DockCardView
         if let displayed = dock.detachedCardForChecks { currentCard = displayed }
         else { currentCard = try openCard() }
-        XCTAssertEqual(dockCardText(weekly + ".value", in: currentCard), "70%")
-        XCTAssertEqual(dockCardText("source", in: currentCard), "Updated just now")
+        XCTAssertEqual(dockCardText("legend.quota", in: currentCard), "quota left 70%")
+        XCTAssertEqual(try dock.cardContent(for: ref)?.sourceAndAge, "Updated just now")
 
         let deny = try WireConsentGrantParams(requestId: UUID().uuidString.lowercased(),
             expectStoreEpoch: delivery.floor.storeEpoch, expectGeneration: delivery.floor.generation,
@@ -228,7 +226,7 @@ import XCTest
         _ = try await app.composition.client.grant(deny, userAction: .init(id: UUID()), timeout: nil)
         HostedRunnerTiming.enforce("Consent withdrawal must not creep toward the 30 s limit (s)", measured: Double(revokeStarted.duration(to: .now) / .seconds(1)), atMost: 20)
         XCTAssertNil(dock.detachedCardForChecks, "Consent withdrawal must close the card before the grant returns")
-        XCTAssertNil(dockCardText(weekly + ".value", in: currentCard))
+        XCTAssertNil(dockCardText("legend.quota", in: currentCard))
         _ = try await app.composition.client.subscribeRows(timeout: Self.requestWait)
         XCTAssertNil(account(in: app), "A revoked subscription must not reappear on the next real rows reply")
         XCTAssertNil(try dock.cardContent(for: ref))
@@ -327,8 +325,8 @@ import XCTest
         }
         if initialState == .current {
             let initialCard = try openLocalCard()
-            XCTAssertEqual(dockCardText("row.quota:" + firstWindow.id + ".value", in: initialCard), "\(initialRemaining)%")
-            XCTAssertEqual(dockCardText("source", in: initialCard), "Updated 2 min ago")
+            XCTAssertEqual(dockCardText("legend.quota", in: initialCard), "quota left \(initialRemaining)%")
+            XCTAssertEqual(try dock.cardContent(for: member)?.sourceAndAge, "Updated 2 min ago")
         }
 
         func appendReading(used: Int, at observed: Date) throws {
@@ -360,8 +358,8 @@ import XCTest
         XCTAssertEqual(currentWindow.observedAt?.rawValue, iso.string(from: fresh))
         XCTAssertNil(current.subscriptionRef, "Local history must not be linked to a runtime account")
         let card = try openLocalCard()
-        XCTAssertEqual(dockCardText("row.quota:" + currentWindow.id + ".value", in: card), "\(updatedRemaining)%")
-        XCTAssertEqual(dockCardText("source", in: card), "Updated just now")
+        XCTAssertEqual(dockCardText("legend.quota", in: card), "quota left \(updatedRemaining)%")
+        XCTAssertEqual(try dock.cardContent(for: member)?.sourceAndAge, "Updated just now")
 
         // Commit the denial from the same synthetic profile while the read-only
         // App stays subscribed. The consent event must withdraw the actual card.
@@ -375,7 +373,7 @@ import XCTest
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertNil(dock.detachedCardForChecks)
-        XCTAssertNil(dockCardText("row.quota:" + currentWindow.id + ".value", in: card))
+        XCTAssertNil(dockCardText("legend.quota", in: card))
         try appendReading(used: 10, at: Date())
         try await Task.sleep(for: .milliseconds(1_250))
         XCTAssertNil(localAccount())

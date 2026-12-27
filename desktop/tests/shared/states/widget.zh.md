@@ -351,7 +351,6 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…". Card header: name up to 120 pt, "运行中" keeps its place at the right, the plan gets the rest and is cut first.
 - 出处：design v5
 - 引擎场景：normal
-- 代码与设计不同处：main: "周额够用到恢复" (without that judgement "当前额度可用"), "时间剩 61%", a 7-day availability band, a "主力型号" row and an open-Deck footer. [differs: native]
 
 ## 30. card-all-windows
 
@@ -364,7 +363,6 @@
 - 放不下时：Card window row (212 pt): label 34 pt, value 34 pt, bar 62 pt, reset right-aligned; drawn in that order. Every window is listed; the card grows 18 pt per row.
 - 出处：design v5
 - 引擎场景：one
-- 代码与设计不同处：main labels windows "5时 / 周" and "5h / Wk". [differs: native]
 
 ## 31. card-reserve
 
@@ -392,14 +390,14 @@
 
 ## 33. card-run-out
 
-- 中文字样：! 周额度预计早用完约 2 天；周额度剩 30%，本周期时间还剩 61%
-- 英文字样：! Weekly out ~2 days early; Week: 30% left, 61% of the time left
+- 中文字样：! 周额度预计早用完约 2 天；4天7时后恢复；额度剩 30%；本周期时间剩 61%
+- 英文字样：! Weekly out ~2 days early; Back in 4d 7h; quota left 30%; time left 61%
 - 情形：Fresh window runs out early
-- 要看到："!" and the window's own name; how much earlier than the reset; quota left and time left
+- 要看到："!" and the window's own name; how much earlier than the reset; return time; quota left and time left in the legend
 - 操作：Click: Deck on it
 - 不能出现："够用到恢复"
-- 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…". The en second line is the longest; cut at the end, so the reset time goes first.
-- 出处：ruling on items 5 and 8 of #2088, recorded in PR #2864 (2026-12-24 14:42 UTC)
+- 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
+- 出处：ruling on items 5 and 8 of #2088, recorded in PR #2864 (2026-12-24 14:42 UTC); return time ruling in #3779
 - 引擎场景：normal
 
 ## 34. card-used-up
@@ -449,7 +447,6 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24) for line 3; line 2 design v5
 - 引擎场景：network_kept
-- 代码与设计不同处：v5: "读不到新的 · 读不到 · 上次成功"; main shows the error reason and "读不到 · 时间". It has no "周额上次剩 34%" sentence. [differs: native]
 
 ## 38. card-failed-must-act-kept
 
@@ -462,7 +459,6 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24); second line design v5
 - 引擎场景：login_kept
-- 代码与设计不同处：v5 shows "周额上次剩" for a kept failure and no "?"; main: "读不到 · 时间" plus reason · next step and a "重新读取" action. [differs: native]
 
 ## 39. card-failed-must-act-no-reading
 
@@ -475,7 +471,7 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24); layout design v5
 - 引擎场景：login_lost
-- 代码与设计不同处：main appends engine reason and next step. [differs: native]
+- 代码与设计不同处：#3779: last successful date needs an observation on the failed account. [differs: native]
 
 ## 40. card-permission-system
 
@@ -512,7 +508,6 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：design v5
 - 引擎场景：spent_today
-- 代码与设计不同处：main has no spend card; it shows "还没有额度读数".
 
 ## 43. card-overage
 
@@ -525,7 +520,6 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24)
 - 引擎场景：overage
-- 代码与设计不同处：main adds "现在能用：X（按量）", which is advice the design excludes. [differs: native]
 
 ## 44. card-prepaid
 
@@ -538,7 +532,6 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24)
 - 引擎场景：wallet_only
-- 代码与设计不同处：main shows a "余额 / Balance" row with the amount under the plan line "API · 按量付费 / API · Pay as you go"; it writes no "钱包余额 / Wallet balance" and no "没有重置 / No reset". [differs: native]
 
 ## 45. card-monthly-only
 
@@ -551,7 +544,6 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：design v5
 - 引擎场景：monthly_only
-- 代码与设计不同处：main writes "月额够用到恢复". [differs: native]
 
 ## 46. card-announced-reset
 
@@ -590,7 +582,6 @@
 - 放不下时：Card header: name up to 120 pt, "运行中" keeps its place at the right, the plan gets the rest and is cut first. Card grows downward and is kept inside the screen.
 - 出处：design v5
 - 引擎场景：run_out_long_name
-- 代码与设计不同处：main uses its own card layout; not compared pixel by pixel.
 
 ## 49. card-suppressed
 
@@ -603,7 +594,7 @@
 - 放不下时：None.
 - 出处：design v5
 - 引擎场景：empty
-- 代码与设计不同处：main shows a reason card on the empty ring. [differs: native]
+- 代码与设计不同处：#2645: main shows a reason card on the empty ring. [differs: native]
 
 ## 50. strip-rest
 

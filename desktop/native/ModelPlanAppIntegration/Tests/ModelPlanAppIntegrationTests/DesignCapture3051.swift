@@ -124,7 +124,17 @@ import ModelPlanWire
                     shots.append(Shot(file: name, take: { out in
                         try await self.withApp(scene, appearance: finish.appearance, size: .medium, language: language) { app in
                             let host = app.composition.dock
+                            if scene.name == "lasts" {
+                                let id = Self.ref(0)
+                                try host.setWorkingSignals([.init(subscriptionID: id, bindingVerified: true, fresh: true,
+                                                                  observedOutput: true, expiresAt: self.wall.addingTimeInterval(240))])
+                            }
                             try presentSyntheticHostCard(host, id: Self.ref(0))
+                            if scene.name == "lasts" {
+                                let fields = host.card.subviews.compactMap { $0 as? NSTextField }
+                                XCTAssertTrue(fields.contains { $0.stringValue == (language == .english ? "running" : "运行中") })
+                                XCTAssertTrue(fields.contains { $0.stringValue == (language == .english ? "quota left 34%" : "额度剩 34%") })
+                            }
                             try self.write(try self.draw(card: host.card), to: out.appendingPathComponent(name))
                         }
                     }))
@@ -669,7 +679,6 @@ import ModelPlanWire
         let name: String
         let row: DockContentRow
         var subscription: SettingsSubscription? = nil
-        var model: String? = nil
     }
 
     /// Consent, pay as you go with today's spend, a confirmed peak and a reading in progress, built from a supplied
@@ -680,7 +689,8 @@ import ModelPlanWire
         paidInput.dataState = .fresh
         var paidRow = DockContentRow(input: paidInput, reason: "", nextStep: "")
         paidRow.payAsYouGo = true
-        paidRow.paidToday = "≈$3.4"
+        paidRow.paidToday = "$3.40"
+        paidRow.paidWeek = "$21"
 
         let peakWindow = DockQuotaWindowInput(id: "week", period: .week, label: "Week", remainingPercent: 34,
             resetsAt: wall.addingTimeInterval(100 * 3600), durationSeconds: 604_800)
@@ -698,7 +708,7 @@ import ModelPlanWire
             SuppliedScene(name: "consent", row: DockContentRow(input: asks, reason: "Reading permission required", nextStep: ""),
                           subscription: SettingsSubscription(id: "asks", name: .init("Codex", "Codex"), source: .denied)),
             SuppliedScene(name: "pay-as-you-go", row: paidRow),
-            SuppliedScene(name: "peak", row: peakRow, model: "Sol 6.2 ★H"),
+            SuppliedScene(name: "peak", row: peakRow),
             SuppliedScene(name: "reading", row: loadingRow),
         ]
     }
@@ -713,7 +723,6 @@ import ModelPlanWire
         let host = StaticDockPreviewHost(currentDate: { now }, createsNativePanels: false, contentProvider: content,
                                          usesTEWidget: true)
         defer { host.close() }
-        if let model = scene.model { host.tePrimaryModel = { _, _ in (value: model, partial: false) } }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("design-3051-card-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try SettingsStore(url: root.appendingPathComponent("settings.json"))
@@ -760,6 +769,19 @@ import ModelPlanWire
     private func draw(card: NSView) throws -> CGImage {
         card.layoutSubtreeIfNeeded()
         let size = card.bounds.size
+        if card.subviews.contains(where: { $0.accessibilityIdentifier() == "dock.card.text.te.conclusion" }) {
+            // #3364: measure the actual text, including fallback runs, at each backing scale.
+            for field in card.subviews.flatMap({ [$0] + $0.subviews }).compactMap({ $0 as? NSTextField }) where !field.stringValue.isEmpty {
+                let rect = field.attributedStringValue.boundingRect(
+                    with: CGSize(width: field.usesSingleLineMode ? 10000 : field.bounds.width - 4, height: 10000),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading])
+                let visible = card.bounds.intersection(card.convert(field.bounds, from: field))
+                for scale: CGFloat in [1, 2] {
+                    XCTAssertGreaterThanOrEqual(floor(visible.height * scale), ceil(rect.height * scale),
+                                                "\(field.stringValue) at \(scale)x")
+                }
+            }
+        }
         XCTAssertGreaterThan(size.height, 1, "The card was not laid out")
         let pixels = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2),
             pixelsHigh: Int(size.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,

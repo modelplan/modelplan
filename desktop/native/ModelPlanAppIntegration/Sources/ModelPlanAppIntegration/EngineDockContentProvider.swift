@@ -190,6 +190,7 @@ public enum EngineDeadlineFacts {
     /// Master spec §2.1 / DOCK-3.8-51 (D474, C23): a verified subscription's today figures from `cost.daily` (total tokens,
     /// priced + unpriced, and the ≈$ text when any usage is priced); nil without a cost section. Keyed by subscription ref.
     public var todayFigures: ((String) -> (tokens: Int64, cost: String?)?)?
+    var cardSpend: ((String, Date) -> (today: String?, week: String?))?
     /// Consumers must discard session placement and scope for these members on every refresh.
     public private(set) var memberInstability:[String:Bool] = [:]
     public var language="en"
@@ -445,13 +446,21 @@ public enum EngineDeadlineFacts {
                     arrival: event.arrival(for: member.account),
                     rose: event.isResetCredit && event.status == "confirmed" && Self.reserveRose(reserveReadings[member.id] ?? [], confirmedAt: event.confirmedAt ?? event.publishedAt),
                     credit: event.isResetCredit, now: context.now)
-                reserve.append(.init(id: "reset-event:" + event.id + ":" + event.status, kind: .notice,
+                var notice = DockCardRow(id: "reset-event:" + event.id + ":" + event.status, kind: .notice,
                     label: wording.label(event), value: wording.title(event, arrivedAt: arrivedAt, now: context.now),
                     detail: arrivedAt != nil && reading != .observed ? "" : wording.detail(event, reading: reading, now: context.now),
                     // D466: the state is a dot and a word: hollow = announced, solid = confirmed (one rule on every surface).
                     pill: event.status == "confirmed" ? (english ? (isNews ? "● Confirmed" : "Confirmed") : (isNews ? "● 已确认" : "已确认"))
                         : pending ? (english ? "Pending" : "待确认")
-                        : (english ? (isNews ? "○ Announced" : "Announced") : (isNews ? "○ 已公告" : "已公告"))))
+                        : (english ? (isNews ? "○ Announced" : "Announced") : (isNews ? "○ 已公告" : "已公告")))
+                if arrivedAt == nil, event.status == "confirmed" {
+                    let clock = TEWidgetCardWords.resetClock(event.confirmedAt ?? event.publishedAt, now: context.now, chinese: !english)
+                    notice.teNotice = english ? "extra reset \(clock) (confirmed)" : "\(clock) 额外重置（已确认）"
+                } else if arrivedAt == nil, let date = event.scheduledFrom, date == event.scheduledThrough, !pending {
+                    let clock = TEWidgetCardWords.resetClock(date, now: context.now, chinese: !english)
+                    notice.teNotice = english ? "announced reset \(clock) (unconfirmed)" : "官宣 \(clock) 重置（待确认）"
+                }
+                reserve.append(notice)
             }
             if let today { reserve.append(today) }
             let resetCount = resetCountRow(member, now: context.now)
@@ -586,9 +595,18 @@ public enum EngineDeadlineFacts {
             presentation.mayRunOverWindowIDs = Set(account.windows.filter { $0.full == true }.map(\.id))
             presentation.lastingWindowIDs = lastingWindowIDs(member, forecasts: value.forecasts, now: context.now)
             presentation.payAsYouGo = account.kind == .api
-            if account.kind == .api, member.isStable, let ref = member.subscriptionRef, member.id == ref,
-               let figures = todayFigures?(ref), figures.tokens > 0 {
-                presentation.paidToday = figures.cost
+            if cardState == .error || cardState == .errorLastGood {
+                let code = needsKeychain ? "keychain_unset" : account.lastFailure?.code.rawValue ?? message.0.code.rawValue
+                presentation.cardFailureCode = ReaderCauseTable.canonical(code)
+                presentation.cardToolName = member.name(english: english)
+            }
+            if account.kind == .api, member.isStable, let ref = member.subscriptionRef, member.id == ref {
+                let spend = cardSpend?(ref, context.now)
+                presentation.paidToday = spend?.today
+                presentation.paidWeek = spend?.week
+                if spend == nil, let figures = todayFigures?(ref), figures.tokens > 0 {
+                    presentation.paidToday = figures.cost
+                }
             }
             if account.valueState == .current, let refill = account.widgetRefill, let at = date(refill.at) {
                 presentation.widgetRefill = TEWidgetRefillFact(windowID: refill.windowId, at: at, fromEmpty: refill.fromEmpty ?? false)

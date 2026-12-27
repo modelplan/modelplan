@@ -119,19 +119,23 @@ import ModelPlanWire
         let fields = host.card.subviews.flatMap { [$0] + $0.subviews }.compactMap { $0 as? NSTextField }
         let title = try XCTUnwrap(fields.first { $0.stringValue == content.name })
         XCTAssertTrue(title.font?.familyName?.hasPrefix("DM Sans") == true)
-        let actualMark = try XCTUnwrap(host.card.subviews.compactMap { ($0 as? NSImageView)?.image }.first)
-        let expectedMark = try XCTUnwrap(StaticDockPreviewHost.teVendorMark("openai", zaiMarkEnabled: false))
-        XCTAssertEqual(try XCTUnwrap(actualMark.tiffRepresentation), try XCTUnwrap(expectedMark.tiffRepresentation))
+        XCTAssertFalse(host.card.subviews.contains { $0 is NSImageView })
         let quotas = content.rows.filter { $0.kind == .quota || $0.kind == .extraQuota }
         XCTAssertFalse(quotas.isEmpty)
         XCTAssertTrue(quotas.contains { $0.detail.contains("时") })
         XCTAssertFalse(quotas.contains { $0.detail.contains("h00") })
-        let windowViews = host.card.subviews.flatMap(\.subviews)
+        let windowViews = host.card.subviews
         let resetMarker = try XCTUnwrap(windowViews.first {
             $0.accessibilityIdentifier() == "dock.card.reset.quota:" + WP15Rows.session
         })
-        XCTAssertEqual(resetMarker.frame.width, 1.5)
-        XCTAssertEqual(resetMarker.frame.height, 8)
+        XCTAssertEqual(resetMarker.frame.width, 2)
+        XCTAssertEqual(resetMarker.frame.height, 13)
+        XCTAssertEqual(resetMarker.frame.midX, 14 + 212 * 0.4, accuracy: 0.01)
+        XCTAssertNil(dockCardText("row.quota:" + WP15Rows.session + ".value", in: host.card))
+        XCTAssertEqual(dockCardText("legend.quota", in: host.card), "额度剩 9%")
+        XCTAssertEqual(dockCardText("legend.time", in: host.card), "本周期时间剩 40%")
+        XCTAssertTrue(windowViews.contains { $0.frame == CGRect(x: 82, y: 125, width: 62, height: 4) })
+        XCTAssertEqual(host.card.bounds.height, 160)
         XCTAssertFalse(content.rows.contains { $0.value.contains("接下来") || $0.label.contains("接下来") })
     }
 
@@ -141,12 +145,42 @@ import ModelPlanWire
             let host = app.composition.dock
             try presentSyntheticHostCard(host, id: WP15Rows.Member.tight.ref)
             let fields = host.card.subviews.flatMap { [$0] + $0.subviews }.compactMap { $0 as? NSTextField }
-            for id in ["te.conclusion", "te.basis", "row.reserve.value", "row.reserve.detail"] {
+            for id in ["te.conclusion", "te.basis", "legend.quota", "legend.time", "row.reserve.value", "row.reserve.detail"] {
                 let label = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text." + id }, id)
                 let font = try XCTUnwrap(label.font)
                 let textWidth = ceil((label.stringValue as NSString).size(withAttributes: [.font: font]).width)
                 XCTAssertFalse(label.cell?.wraps ?? true, id)
                 XCTAssertGreaterThanOrEqual(label.frame.width, textWidth + 4, id)
+            }
+        }
+    }
+
+    func testTECardBaselinesAndFallbackTextAtEverySizeAndFinish() async throws {
+        for language in [SettingsLanguage.chinese, .english] {
+            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                for (size, baseline) in [(SettingsSize.small, CGFloat(41)), (.medium, 48), (.large, 55)] {
+                    let (app, _) = try await launch([.tight], language: language, size: size, appearance: NSAppearance(named: appearance))
+                    let host = app.composition.dock
+                    try presentSyntheticHostCard(host, id: WP15Rows.Member.tight.ref)
+                    let card = host.card
+                    let fields = card.subviews.flatMap { [$0] + $0.subviews }.compactMap { $0 as? NSTextField }
+                    let positions = ["name": baseline / 2 + 2, "te.conclusion": baseline, "te.basis": baseline + 18,
+                                     "legend.quota": baseline + 53, "legend.time": baseline + 53]
+                    for (key, expected) in positions {
+                        let label = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text." + key })
+                        XCTAssertEqual(label.frame.minY + label.firstBaselineOffsetFromTop, expected, accuracy: 0.01)
+                    }
+                    XCTAssertTrue(card.subviews.contains { $0.frame == CGRect(x: 14, y: baseline + 31, width: 212, height: 7) })
+                    for field in fields where !field.stringValue.isEmpty {
+                        let needed = field.attributedStringValue.boundingRect(with: CGSize(width: 10000, height: 10000),
+                            options: [.usesLineFragmentOrigin, .usesFontLeading])
+                        let visible = card.convert(field.bounds, from: field).intersection(card.bounds)
+                        for scale: CGFloat in [1, 2] {
+                            XCTAssertGreaterThanOrEqual(floor(visible.height * scale), ceil(needed.height * scale),
+                                                        "\(field.stringValue) at \(scale)x")
+                        }
+                    }
+                }
             }
         }
     }
@@ -438,7 +472,6 @@ import ModelPlanWire
                                            size: size, appearance: appearance, overage: overage)
         let host = app.composition.dock
         let id = WP15Rows.Member.tight.ref
-        host.tePrimaryModel = { ref, _ in ref == id ? (value: "GLM-5.4 ★H", partial: false) : nil }
         try host.setWorkingSignals([.init(subscriptionID: id, bindingVerified: true, fresh: true,
                                           observedOutput: true, expiresAt: base.addingTimeInterval(240))])
         XCTAssertEqual(view.presentedReadingsForChecks[id]?.isWorking, true)
@@ -447,7 +480,7 @@ import ModelPlanWire
         let english = language == .english
         let paidCopy = english ? "Overage · resets in 1h" : "超额按量 · 1时后恢复"
         if overage {
-            XCTAssertTrue(content.rows.first { $0.id == "te.conclusion" }?.value.hasSuffix(english ? "(PAYG)" : "（按量）") == true)
+            XCTAssertEqual(content.rows.first { $0.id == "te.conclusion" }?.value, paidCopy)
             XCTAssertEqual(content.rows.first { $0.kind == .quota }?.detail, paidCopy)
         } else {
             XCTAssertEqual(content.rows.first { $0.kind == .quota }?.detail, english ? "in 2h" : "2时后")

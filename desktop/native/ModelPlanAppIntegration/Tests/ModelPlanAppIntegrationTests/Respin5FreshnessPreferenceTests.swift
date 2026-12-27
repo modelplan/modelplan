@@ -60,9 +60,8 @@ import ModelPlanShell
             host.render(snapshot:snapshot,diagnostics:ready); host.setPresentationAllowed(true)
             let id = try XCTUnwrap(CommunityDockSnapshot(snapshot:snapshot,diagnostics:ready,now:now).inputs.first?.id)
             try presentSyntheticHostCard(host, id: id)
-            // A bound current account has the neutral card with its age line; an unbound one is a presented row whose
-            // old reading says its age beside the plan name (#2088).
-            let identifier = bound ? "dock.card.text.source" : "dock.card.text.plan"
+            // The unbound reading has the TE card's age below the headline.
+            let identifier = bound ? "dock.card.text.source" : "dock.card.text.te.basis"
             let field = try XCTUnwrap(descendants(host.card).compactMap{$0 as? NSTextField}.first{$0.accessibilityIdentifier()==identifier})
             XCTAssertFalse(field.isHidden)
             if bound {
