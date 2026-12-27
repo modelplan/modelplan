@@ -75,17 +75,18 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
   const keptLine = !keptWindow ? '' : narrow ? joined(label, readWords()) : joined(label, words.noNewReading);
   const unknownReset = !Number.isFinite(window.reset);
   const unit = /^\d+$/.test(number) ? '%' : '';
+  const basis = c.showUsed && unit ? words.usedPercent : '';
   const gap = !c.tapeOffset && gapStart(window, row, now) !== null;
   const recoveredOverage = !row.stale && window.full && window.remaining === 0 && remaining === 100;
   const reading = `<b${unit ? '' : ' class="te-used-up"'}><span data-role="reading-number">${html(number)}<sup>${unit}</sup></span></b>`;
   const readingButton = gap ? `<button type="button" class="te-gap-reading" data-act="quota-gap"
     data-gap-row="${html(row.id)}" data-gap-window="${html(window.wire.id)}"
-    aria-label="${html(teEdgeWords[c.appearance.locale].inspect + ' · ' + c.local(row.row.name) + ' · ' + c.local(window.wire.label) + ' · ' + number + unit)}"
+    aria-label="${html(teEdgeWords[c.appearance.locale].inspect + ' · ' + c.local(row.row.name) + ' · ' + c.local(window.wire.label) + ' · ' + number + unit + (basis ? ' ' + basis : ''))}"
     aria-pressed="${c.gap?.row === row.id && c.gap.window === window.wire.id}">${reading}</button>` : reading;
   return `<span class="te-value${(emphasized || recoveredOverage) && !stale ? '' : ' te-secondary'}${keptWindow ? ' te-muted' : ''}" data-role="quota-value" data-reading="${html(row.id + ':' + window.wire.id)}"
       ${!stale && !row.failed ? `data-reading-value="${Math.round(amount)}" ${unit ? 'data-reading-unit="%"' : ''}` : ''}
       data-remaining="${remaining}" data-reset="${window.reset}" data-reading-owner="${html(row.id)}">
-      <span class="te-reading-clip">${readingButton}${compactWindow ? `<small class="te-window-name" title="${html(compactWindow)}">${html(compactWindow)}</small>` : ''}
+      <span class="te-reading-clip">${readingButton}${basis ? `<span class="te-used-percent">${html(basis)}</span>` : ''}${compactWindow ? `<small class="te-window-name" title="${html(compactWindow)}">${html(compactWindow)}</small>` : ''}
       ${window.runOut && !c.tapeOffset ? '<i class="te-badge te-warning">!</i>' : ''}</span>
       ${bar(remaining, 12, needle)}
       ${failedDetail ? (overage ? `<small class="te-overage-reset">${html(description)}</small>` : '') :

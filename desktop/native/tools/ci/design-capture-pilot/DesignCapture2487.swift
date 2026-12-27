@@ -81,6 +81,7 @@ extension G1SettingsJourneys {
     func testHostedDesignCaptureHeldPreview() async throws { try await edgeCaptures("held-preview") }
     #endif
     func testHostedDesignCapture3576() async throws { try await edgeCaptures("quota-status") }
+    func testHostedDesignCapture3229() async throws { try await edgeCaptures("quota-counted-used") }
     func testHostedDesignCapture3582() async throws { try await edgeCaptures("quota-rows") }
     func testHostedDesignCapture3593() async throws { try await edgeCaptures("kiro-format") }
     func testHostedDesignCapture3028() async throws { try await edgeCaptures("mcp") }
@@ -272,8 +273,9 @@ extension G1SettingsJourneys {
       const data = teEdgeFixture('deck', clock);
       const rows = data.projection.rows;
       const held = scene === 'held-preview';
+      const countedUsed = scene === 'quota-counted-used';
       const single = scene.startsWith('rows-') || held;
-      rows.length = single ? 1 : scene === 'quota-all-named-countdown' ? 2 : scene === 'quota-all-spare-resets' ? 3 : 4;
+      rows.length = single ? 1 : scene === 'quota-all-named-countdown' ? 2 : countedUsed || scene === 'quota-all-spare-resets' ? 3 : 4;
       const plans = ['Pro', 'Pro 200', 'Pro 200 Extended Research and Development Subscription'];
       const reserve = !held && (single || scene === 'quota-all-spare-resets');
       data.details.subscriptions = [];
@@ -291,7 +293,7 @@ extension G1SettingsJourneys {
         for (const key of ['activity', 'today', 'credits', 'widgetRefill', 'refreshNotBefore', 'resetCards']) delete account[key];
         account.plan = { id: 'plan-' + index, name: { en: plan, zh: plan } };
         const failed = scene === 'rows-failed' || scene === 'quota-all-failed' && index < 3;
-        const kept = failed || scene === 'rows-old';
+        const kept = failed || scene === 'rows-old' || countedUsed && index === 2;
         const age = scene === 'quota-all-failed' ? [20, 1440, 4320, 1][index] : kept ? 80 : 1;
         const observed = at(-age);
         const code = index === 2 ? 'login_expired' : 'network';
@@ -302,7 +304,7 @@ extension G1SettingsJourneys {
           row.reason = { code: failed ? code : 'stale_reading', text: { en: 'Showing the last reading', zh: '显示的是上次读到的数' } };
         }
         const windows = account.windows.slice(0, 2);
-        if (!held && (single || scene === 'quota-all-named-countdown')) {
+        if (!held && (single || scene === 'quota-all-named-countdown' || countedUsed && index === 0)) {
           const third = { ...windows[0], id: 'extra', poolKey: 'models', label: { en: 'Extra model', zh: '专项型号' } };
           if (index === 1) {
             Object.assign(row, { id: vendor, vendorKey: vendor, name: title });
@@ -317,6 +319,13 @@ extension G1SettingsJourneys {
           Object.assign(window, { remainingPercent: extra && !single ? 0 : [75, 60, 35][position],
             observedAt: observed, current: !kept, resetsAt: reset, validUntil: reset, displayUntil: reset });
           delete window.expiresAt;
+        }
+        if (countedUsed) {
+          account.credits = null;
+          // The first subscription has a full bar, an empty extra bar and 80% left in five hours.
+          const remaining = [[80, 100, 0], [62, 48], [75, 60]][index];
+          windows.forEach((window, position) => { window.remainingPercent = remaining[position]; });
+          windows[0].resetsAt = windows[0].validUntil = windows[0].displayUntil = at(60);
         }
         account.windows = windows;
         if (held) {
@@ -337,6 +346,14 @@ extension G1SettingsJourneys {
             windows.slice(0, 2).map(w => ({ windowId: w.id })),
           windows: windows.map(w => ({ id: w.id, state: kept ? 'stale' : w.remainingPercent === 0 ? 'used_up' : 'normal' })) });
         account.quotaDisplay = [display];
+        if (countedUsed && kept) Object.assign(display, { available: false, readingUsable: false });
+        if (countedUsed && index === 1) {
+          const forecast = { source: row.id, subscriptionRef: account.subscriptionRef, windowId: limiting,
+            observedAt: observed, runsOutAt: at(180), pace: 'tight', basis: 'recent-rate' };
+          data.details.forecasts = data.projection.forecasts = [forecast];
+          display.state = 'runs_out';
+          Object.assign(display.windows[1], { state: 'runs_out', runsOutAt: forecast.runsOutAt });
+        }
         if (reserve) {
           const expiry = at(7 * 1440);
           const cards = { state: 'complete', count: 1, earliestExpiresAt: expiry, truncated: false,
@@ -513,7 +530,7 @@ extension G1SettingsJourneys {
         let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread",
                      "quota-counts": "local-counts", "mixed-counts": "local-counts-mixed", "deck-light": "deck"][area] ?? area
         let quota = area.hasPrefix("kiro-") || area.hasPrefix("mcp-") || area.hasPrefix("unread-")
-        let review = area.hasPrefix("quota-all-") || area.hasPrefix("rows-") || area == "held-preview"
+        let review = area.hasPrefix("quota-all-") || area.hasPrefix("rows-") || area == "held-preview" || area == "quota-counted-used"
         var fixture: WireCockpitData
         if review { fixture = try reviewFixture(area, clock: clock) }
         else if quota { fixture = try quotaFixture(area, clock: clock) }
@@ -527,7 +544,8 @@ extension G1SettingsJourneys {
         let owner = CockpitConsoleOwner(bundle: root, settingsStore: app.settingsHost.application.editor.store)
         owner.verifiedBundle = bundle
         owner.appearance = .init(theme: dark ? .night : .day, locale: locale == "en-US" ? .en : .zhCN,
-                                 profile: .full, reduceMotion: true, size: .percent100, skin: dark ? .teBlack : .teSilver,
+                                 profile: .full, reduceMotion: true, showUsedPercent: area == "quota-counted-used",
+                                 size: .percent100, skin: dark ? .teBlack : .teSilver,
                                  teCanUpdate: app.updateService != nil)
         owner.hasSubscriptions = { true }
         /// Where the menu-bar icon stands, and with it the opening place under it (`deck-light` alone).
@@ -643,6 +661,13 @@ extension G1SettingsJourneys {
                 return try XCTUnwrap(canvas.makeImage())
             }
         #endif
+        case "quota-counted-used":
+            try await waitDOM("document.querySelectorAll('.te-quota-home-row .te-used-percent').length === 7")
+            try await waitDOM("!!document.querySelector('.te-home-usage-value .te-used-percent') && !!document.querySelector('.te-warning') && !!document.querySelector('.te-reading.stale')")
+            images.append(try await image("quota-counted-used-all"))
+            try await press("key-sub-1")
+            try await waitDOM("document.querySelectorAll('.te-home-window-row .te-used-percent').length === 3")
+            images.append(try await image("quota-counted-used-single"))
         case "quota-all-named-countdown", "quota-all-failed", "quota-all-spare-resets":
             let count = fixture.projection.rows.count
             try await waitDOM("document.querySelectorAll('.te-quota-home-row').length === \(count)")

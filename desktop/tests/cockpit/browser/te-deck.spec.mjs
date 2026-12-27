@@ -1321,29 +1321,45 @@ test('TE-04: an app-owned Quota Gauges selection supersedes a local consent sele
 });
 
 for (const locale of ['en', 'zh-CN']) {
-  test(`TE-05: only the quota number follows the percentage basis on load and live (${locale})`, async ({ page }, testInfo) => {
+  test(`TE-05: label used percentages and keep the quota bar and tick on what is left (${locale})`, async ({ page }, testInfo) => {
     const deckAppearance = { ...appearance, locale, theme: 'day' };
     const { receive } = await open(page, 'day', { appearance: deckAppearance, showUsedPercent: true });
     const data = readings();
     const [codex] = data.projection.rows;
-    const [session, week] = codex.accounts[0].windows;
+    const [session, week, extra] = codex.accounts[0].windows;
     session.remainingPercent = 80;
-    codex.accounts[0].windows = [session, week];
+    codex.accounts[0].windows = [session, week, extra];
     data.projection.rows = [codex];
     expect(await receive('display', { data })).toBe(true);
-    const fiveHours = page.getByRole('row').filter({ hasText: 'Codex' }).locator('[data-role=quota-value]').first();
+    const values = page.locator('[data-role=quota-value]');
+    const fiveHours = values.first();
     const assertBasis = async (amount, basis) => {
       await expect(fiveHours.locator('b')).toHaveText(amount + '%');
       await expect(fiveHours.locator('.te-bar .lit')).toHaveCount(10);
       // One hour left in a five-hour window puts the tick on the third cell.
       await expect(fiveHours.locator('.te-bar i:nth-child(3).needle')).toHaveCount(1);
+      await expect(values).toHaveCount(3);
+      const labels = values.locator('.te-used-percent');
+      if (amount === 20) {
+        await expect(labels).toHaveText(Array(3).fill(locale === 'en' ? 'used' : '已用'));
+        await expect(values.filter({ hasText: '100%' }).locator('.te-bar .lit')).toHaveCount(0);
+      } else {
+        await expect(labels).toHaveCount(0);
+        await expect(values.locator('.te-used-up')).toHaveText(locale === 'en' ? 'Used' : '用完');
+      }
       if (basis) await page.screenshot({ path: testInfo.outputPath(`quota-${locale}-${basis}.png`), animations: 'disabled' });
     };
+    await expect(page.getByRole('row').filter({ hasText: 'Codex' }).locator('[data-role=quota-value]')).toHaveCount(3);
     await assertBasis(20, 'used');
     expect(await receive('appearance', { ...deckAppearance, showUsedPercent: false })).toBe(true);
     await assertBasis(80, 'remaining');
     expect(await receive('appearance', { ...deckAppearance, showUsedPercent: true })).toBe(true);
     await assertBasis(20);
+    await page.locator('[data-role=te-subscription]').first().click();
+    await expect(page.locator('.te-home-window-row [data-role=quota-value]')).toHaveCount(3);
+    await assertBasis(20);
+    expect(await receive('appearance', { ...deckAppearance, showUsedPercent: false })).toBe(true);
+    await assertBasis(80);
   });
 }
 
