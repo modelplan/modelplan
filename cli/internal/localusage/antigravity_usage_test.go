@@ -354,6 +354,62 @@ func TestAntigravityStepsBesideGenerations(t *testing.T) {
 			steps: map[int64][]byte{7: agPutBytes(agStepBlob("", &agFix{input: 100, response: "a"}, agBase()), 28,
 				agRetry(agFix{input: 3, response: "c"}))},
 		}, 106},
+		// A generation and its step that share an identity merge: the larger counter wins.
+		{"larger linked step", agDB{
+			gens:  map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &answer, agBase(), nil, []uint64{7})},
+			steps: map[int64][]byte{7: agStepBlob("", &agFix{input: 150}, agBase())},
+		}, 150},
+		{"larger linked response", agDB{
+			gens:  map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &agFix{input: 100, response: "a"}, agBase(), nil, []uint64{7})},
+			steps: map[int64][]byte{7: agStepBlob("", &agFix{input: 150, response: "a"}, agBase())},
+		}, 150},
+		{"larger unlinked response", agDB{
+			gens:  map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &agFix{input: 100, response: "a"}, agBase(), nil, nil)},
+			steps: map[int64][]byte{7: agStepBlob("", &agFix{input: 150, response: "a"}, agBase())},
+		}, 150},
+		{"larger retry response", agDB{
+			gens: map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &agFix{input: 100, response: "a"}, agBase(),
+				[]agFix{{input: 3, response: "c"}}, nil)},
+			steps: map[int64][]byte{7: agPutBytes(agStepBlob("", &agFix{input: 100, response: "a"}, agBase()), 28,
+				agRetry(agFix{input: 5, response: "c"}))},
+		}, 105},
+		// A generation without primary usage still covers the retries it kept.
+		{"linked retry without primary", agDB{
+			gens:  map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", nil, agBase(), []agFix{{input: 5}}, []uint64{7})},
+			steps: map[int64][]byte{7: agPutBytes(agStepBlob("", nil, agBase()), 28, agRetry(agFix{input: 5}))},
+		}, 5},
+		{"linked retry beside the step's own answer", agDB{
+			gens:  map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", nil, agBase(), []agFix{{input: 5}}, []uint64{7})},
+			steps: map[int64][]byte{7: agPutBytes(agStepBlob("", &answer, agBase()), 28, agRetry(agFix{input: 5}))},
+		}, 105},
+		{"linked retry kept as the step's primary", agDB{
+			gens:  map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", nil, agBase(), []agFix{{input: 5}}, []uint64{7})},
+			steps: map[int64][]byte{7: agPutBytes(agStepBlob("", &agFix{input: 5}, agBase()), 28, agRetry(agFix{input: 5}))},
+		}, 5},
+		{"unlinked retry without primary", agDB{
+			gens:  map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", nil, agBase(), []agFix{{input: 5}}, nil)},
+			steps: map[int64][]byte{7: agPutBytes(agStepBlob("", nil, agBase()), 28, agRetry(agFix{input: 5}))},
+		}, 5},
+		{"unlinked retry kept as the step's primary", agDB{
+			gens:  map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", nil, agBase(), []agFix{{input: 5}}, nil)},
+			steps: map[int64][]byte{7: agStepBlob("", &agFix{input: 5}, agBase())},
+		}, 5},
+		{"unlinked retry of an answered generation", agDB{
+			gens:  map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &answer, agBase(), []agFix{{input: 5}}, nil)},
+			steps: map[int64][]byte{7: agPutBytes(agStepBlob("", nil, agBase()), 28, agRetry(agFix{input: 5}))},
+		}, 105},
+		// A retry with an ID that no generation has is a call of its own, linked or not.
+		{"linked retry with its own response", agDB{
+			gens: map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &agFix{input: 100, response: "a"}, agBase(), nil, []uint64{7})},
+			steps: map[int64][]byte{7: agPutBytes(agStepBlob("", &agFix{input: 100, response: "a"}, agBase()), 28,
+				agRetry(agFix{input: 3, response: "c"}))},
+		}, 103},
+		// The step's own primary is covered, and so is its repeat under the same ID.
+		{"repeated covered response", agDB{
+			gens: map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &answer, agBase(), nil, []uint64{7})},
+			steps: map[int64][]byte{7: agPutBytes(agPutBytes(agStepBlob("", &agFix{input: 100, response: "b"}, agBase()), 28,
+				agRetry(agFix{input: 100, response: "b"})), 28, agRetry(agFix{input: 100, response: "b"}))},
+		}, 100},
 		{"one generation covers one step", agDB{
 			gens: map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &answer, agBase(), nil, nil)},
 			steps: map[int64][]byte{
@@ -375,6 +431,24 @@ func TestAntigravityStepsBesideGenerations(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAntigravityIdentityMatchKeepsTheModel(t *testing.T) {
+	a := agAccess(t)
+	path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", "named.db")
+	agWriteDB(t, path, agDB{
+		gens:  map[int64][]byte{1: agGenBlob("", &agFix{input: 100, response: "a"}, agBase(), nil, nil)},
+		steps: map[int64][]byte{7: agStepBlob("Gemini 2.5 Pro", &agFix{input: 150, response: "a"}, agBase())},
+	})
+	for _, typed := range []bool{false, true} {
+		if typed {
+			agTypeSteps(t, path)
+		}
+		r := agRead(t, a, path)
+		if row := agFindRow(r, "gemini-2.5-pro"); row == nil || n64(row.Input) != 150 || len(r.Rows) != 1 {
+			t.Errorf("typed %t, want 150 input for Gemini 2.5 Pro, got %+v", typed, r.Rows)
+		}
 	}
 }
 
