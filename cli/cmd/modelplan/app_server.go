@@ -17,6 +17,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/digest"
+	"github.com/modelplan/modelplan/cli/internal/history"
 	"github.com/modelplan/modelplan/cli/internal/logindex"
 	"github.com/modelplan/modelplan/cli/internal/netproxy"
 	"github.com/modelplan/modelplan/cli/internal/publication"
@@ -109,9 +110,12 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 	if sources.ResetPublication != nil {
 		loadResetPublication = sources.ResetPublication(loadResetPublication)
 	}
+	var scheduler *appserver.RefreshScheduler
 	reported := func(report quota.Report, now time.Time) {
 		if !options.ReadOnly {
-			observeQuotaHistory(st, report, now)
+			reportWrite(report, func() error {
+				return history.ObserveVisible(st.Dir, report, now, scheduler.HiddenMember)
+			})
 		}
 	}
 	if sources.Reported != nil {
@@ -120,7 +124,6 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 	broker := &appserver.CredentialBroker{PathsFor: rawPaths, Offline: options.Offline, ReadOnly: options.ReadOnly}
 	paths := broker.Paths
 	var importer *appserver.ImportController
-	var scheduler *appserver.RefreshScheduler
 	// D559: while the publication is stale or its last sync failed, reset events reported by the
 	// AIhot API are added (anonymous GET, at most every 15 minutes, never offline or read-only).
 	aihot := aihotfallback.New("modelplan-cli/" + version)

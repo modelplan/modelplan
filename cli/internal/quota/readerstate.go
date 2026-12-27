@@ -1437,6 +1437,9 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 		}
 		if e.Account != nil && captureAllowed(p, provider, e.Admission, false) {
 			a := *e.Account
+			if e.Admission != nil {
+				a.percentScope = e.Admission.Scope
+			}
 			a.Beta = true
 			// macrevb-1356-5: after a failed read the account shows its last good reading, marked retained (stale).
 			a.retained = managedReadingRetained(e)

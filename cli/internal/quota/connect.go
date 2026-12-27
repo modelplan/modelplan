@@ -541,7 +541,7 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 		}
 		return nil
 	}
-	locks := []string{"native.lock", "codexbar.lock", "cycles.lock", "pace.lock"}
+	locks := []string{"native.lock", "codexbar.lock", "cycles.lock", "pace.lock", PercentLedgerLock}
 	if tool == "codex" {
 		locks = append(locks, "codex-account.lock")
 	}
@@ -648,6 +648,15 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 	}
 	files := []string{}
 	quotaOnly := strings.HasSuffix(scope, ".local_history"+consent.QuotaOnlySuffix)
+	if history || identity || quotaOnly {
+		target := scope
+		if history || quotaOnly {
+			target = ""
+		}
+		if err := erasePercentHistory(observed, tool, target); err != nil {
+			return err
+		}
+	}
 	if tool == "claude" && (history || quotaOnly) {
 		files = append(files, "claude-code.json")
 	}

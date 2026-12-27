@@ -24,13 +24,19 @@ var errUnreadableQuotaLedger = errors.New("quota history unreadable; retry clean
 // (lastKey) when there is one, which survives an older build's rewrite, else the row's own feeds;
 // malformed when those are not a list of names.
 func filterQuotaHistoryRows(path, lastKey string, drop func(row map[string]json.RawMessage, lastKey string, feeds []string, malformed bool) bool) error {
-	sidecar := LedgerFeedsPath(path)
-	entries, sideStatus := LoadLedgerFeeds(sidecar)
+	sidecar, sideStatus := LedgerFeedsPath(path), "missing"
+	var entries []LedgerFeed
+	if lastKey != "" { // percentage history has only inline provenance
+		entries, sideStatus = LoadLedgerFeeds(sidecar)
+	}
 	if sideStatus == "unreadable" {
 		return errUnreadableQuotaLedger
 	}
 	b, status := readHistoryLedger(path, 4<<20)
 	if status == "missing" {
+		if lastKey == "" {
+			return nil
+		}
 		return WriteLedgerFeeds(sidecar, nil) // an orphan: its rows are gone
 	}
 	if status == "unreadable" {
@@ -44,8 +50,14 @@ func filterQuotaHistoryRows(path, lastKey string, drop func(row map[string]json.
 	var rows []map[string]json.RawMessage
 	if status != "" || json.Unmarshal(b, &doc) != nil || json.Unmarshal(doc["schemaVersion"], &version) != nil || version != 1 ||
 		(doc["cycles"] != nil && string(doc["cycles"]) != "null" && json.Unmarshal(doc["cycles"], &rows) != nil) {
+		if lastKey == "" && version > 1 {
+			return errUnreadableQuotaLedger // leave a newer ledger and its cleanup pending
+		}
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
+		}
+		if lastKey == "" {
+			return nil
 		}
 		return WriteLedgerFeeds(sidecar, nil)
 	}
@@ -53,7 +65,9 @@ func filterQuotaHistoryRows(path, lastKey string, drop func(row map[string]json.
 	var keptFeeds []LedgerFeed
 	ids, readable := make([]LedgerFeed, len(rows)), make([]bool, len(rows))
 	for i, row := range rows {
-		ids[i], readable[i] = ledgerRowFeed(row, lastKey)
+		if lastKey != "" {
+			ids[i], readable[i] = ledgerRowFeed(row, lastKey)
+		}
 	}
 	for i, row := range rows {
 		id, ok := ids[i], readable[i]

@@ -46,8 +46,8 @@ func (s *RefreshScheduler) exclude(list wire.ReadExclusions) (before, after map[
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	before = s.excluded
-	s.excluded = after
+	before = s.excludedMembers()
+	s.excluded.Store(&after)
 	s.excludedRevision++
 	return before, after
 }
@@ -148,7 +148,14 @@ func (s *RefreshScheduler) served(scope string, want shownAccount) {
 func (s *RefreshScheduler) exclusions() (map[string]bool, uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.excluded, s.excludedRevision
+	return s.excludedMembers(), s.excludedRevision
+}
+
+func (s *RefreshScheduler) excludedMembers() map[string]bool {
+	if p := s.excluded.Load(); p != nil {
+		return *p
+	}
+	return nil
 }
 
 // withHiddenAccounts lets the reader stop once it knows whose login it reads. The rows cannot tell on
@@ -160,9 +167,12 @@ func (s *RefreshScheduler) withHiddenAccounts(ctx context.Context, paths quota.P
 	})
 }
 
-func (s *RefreshScheduler) hiddenMember(id string) bool {
-	excluded, _ := s.exclusions()
-	return excluded[id]
+// HiddenMember checks the live session exclusion list for a subscription.
+func (s *RefreshScheduler) HiddenMember(id string) bool {
+	if s == nil {
+		return false
+	}
+	return s.excludedMembers()[id]
 }
 
 // scopeAccounts lists the accounts that a read of scope refreshes, with the ids the app knows them

@@ -5,7 +5,8 @@
 // harness's model and effort, which the quota snapshot already holds.
 //
 // The ledger is <cache>/observed/cycles.json; the pace ledger, pace.json (pace.go), is kept from
-// the same readings beside it. MODELPLAN_HISTORY=off stops both; deleting a file clears it.
+// the same readings beside it. percentages.json holds verified meter histories.
+// MODELPLAN_HISTORY=off stops all three; deleting a file clears it.
 package history
 
 import (
@@ -134,10 +135,16 @@ func load(cache string) (Ledger, error) {
 // another process holds the ledger the reading is skipped: the next one counts the same rise,
 // since it starts from LastUsed.
 func Observe(cache string, r quota.Report, now time.Time) error {
+	return ObserveVisible(cache, r, now, nil)
+}
+
+// ObserveVisible checks the app's live exclusions before persisting a
+// subscription's readings. CLI observations have no exclusion list.
+func ObserveVisible(cache string, r quota.Report, now time.Time, hidden func(string) bool) error {
 	if Off() {
 		return nil
 	}
-	return errors.Join(observe(cache, r, now), observePace(cache, r, now))
+	return errors.Join(observe(cache, r, now), observePace(cache, r, now), capturePercent(cache, r, now, hidden))
 }
 
 func observe(cache string, r quota.Report, now time.Time) error {

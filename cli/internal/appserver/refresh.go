@@ -102,8 +102,10 @@ type RefreshScheduler struct {
 	networkLostAt time.Time        // zero while there is a route
 	asked         map[string]Stamp // consent stamp of a user request made during a read
 	parked        func(idle bool)  // tests: the worker is about to wait
-	// The do-not-read list (read_exclusions.go), guarded by mu; replaced as a whole, never changed.
-	excluded         map[string]bool
+	// The list and revision change together under mu. A history writer
+	// holding consent.Publish can read the immutable list without taking
+	// mu in the reverse order of beginRead.
+	excluded         atomic.Pointer[map[string]bool]
 	excludedRevision uint64
 	// unlockEnds: sources whose pace came from a temporary Keychain failure, so an unlock ends it.
 	unlockEnds map[string]bool

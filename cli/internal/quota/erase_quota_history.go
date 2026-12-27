@@ -26,6 +26,24 @@ var mixedCodexWindowsSince = time.Date(2026, 12, 10, 15, 23, 54, 0, time.UTC)
 
 const historyLockWait = 3 * time.Second
 
+// Percentage history uses exact scope names from its first version, so it
+// needs neither a provenance sidecar nor the old ledgers' inference rules.
+const (
+	PercentLedgerFile = "percentages.json"
+	PercentLedgerLock = "percentages.lock"
+)
+
+// Caller holds PercentLedgerLock. An empty scope forgets the whole tool.
+func erasePercentHistory(observed, tool, scope string) error {
+	return filterQuotaHistoryRows(filepath.Join(observed, PercentLedgerFile), "", func(row map[string]json.RawMessage, _ string, feeds []string, malformed bool) bool {
+		var source string
+		if json.Unmarshal(row["source"], &source) != nil {
+			return true
+		}
+		return toolid.Canonical(source) == tool && (scope == "" || malformed || len(feeds) != 1 || feeds[0] == scope)
+	})
+}
+
 // quotaHistoryLedgers: the derived quota-history ledgers, their writers' lock files and the key of
 // a row's last reading.
 var quotaHistoryLedgers = []struct{ name, lock, last string }{
@@ -33,11 +51,14 @@ var quotaHistoryLedgers = []struct{ name, lock, last string }{
 	{"pace.json", "pace.lock", "lastObservedAt"},
 }
 
-// lockQuotaHistoryForCleanup takes both quota-history locks before either ledger or its
+// lockQuotaHistoryForCleanup takes all quota-history locks before any ledger or its
 // source capture changes. Claude local history also erases the speed and perf ledgers.
 func lockQuotaHistoryForCleanup(cache string, includeSpeed bool) (func(), bool) {
 	observed := filepath.Join(cache, "observed")
 	locks := make([]func() (func(), bool), 0, len(quotaHistoryLedgers)+1)
+	locks = append(locks, func() (func(), bool) {
+		return consent.TryCacheLock(filepath.Join(observed, PercentLedgerLock))
+	})
 	for _, ledger := range quotaHistoryLedgers {
 		path := filepath.Join(observed, ledger.lock)
 		locks = append(locks, func() (func(), bool) {

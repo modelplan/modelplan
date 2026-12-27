@@ -1,0 +1,1 @@
+ModelPlan keeps percentage readings for verified quota windows on this device, alongside pace history. Turning history off stops recording. Withdrawing permission hides the readings, and Forget erases them.

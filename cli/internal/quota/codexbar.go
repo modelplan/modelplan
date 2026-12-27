@@ -935,6 +935,9 @@ func applyCodexBar(r *Report, p Paths, now time.Time) {
 			Windows: e.Windows, Via: "codexbar", Subscription: e.binding("codexbar"), retained: e.Status != "ok",
 			expiredQuotaReading: expired}
 		if ok && len(e.Windows) != 0 && !e.ObservedAt.After(now.Add(5*time.Minute)) {
+			if e.Admission != nil {
+				account.percentScope = e.Admission.Scope
+			}
 			r.Accounts = append(r.Accounts, account)
 		} else if expired && s.Status == "ok" {
 			r.expiredAccounts = append(r.expiredAccounts, account)

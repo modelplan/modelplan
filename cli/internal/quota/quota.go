@@ -16,6 +16,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/logindex"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"math"
 	"os"
 	"regexp"
@@ -280,6 +281,8 @@ type Account struct {
 	retained bool
 	// sourceDetail: the finer lane of the route for the label ("cli": the tool's own CLI answered); never identity.
 	sourceDetail string
+	// Grant of the admitted provider capture. In memory only, for percentage history.
+	percentScope string
 	// Expiry evidence for rows survives pruning and is internal to the report.
 	expiredQuotaReading bool
 	// signedInAs: the account a status-line reading names, as the saved-login reader keys it.
@@ -1086,6 +1089,26 @@ func (w Window) Provenance() string {
 		return w.Origin
 	}
 	return ProvenanceOther
+}
+
+// PercentSource preserves the grant of this reading, even when an account
+// combines local and runtime windows or a status line stands in for a login.
+func (a Account) PercentSource(w Window) (scope, pool string, disputed bool) {
+	scope = a.percentScope
+	switch w.Provenance() {
+	case ProvenanceSavedLogin:
+		scope = consent.ScopeCodexAccountUsageSavedLogin
+	case ProvenanceCodexRuntime:
+		scope = consent.ScopeCodexRuntimeUsage
+	case "local_history":
+		switch a.Source {
+		case toolid.Codex:
+			scope = consent.ScopeCodexLocalHistory
+		case toolid.ClaudeCodeSource:
+			scope = consent.ScopeClaudeLocalHistory
+		}
+	}
+	return scope, windowPool(a.Pool, w), w.disputed
 }
 
 const (

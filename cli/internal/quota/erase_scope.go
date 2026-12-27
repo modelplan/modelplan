@@ -119,6 +119,9 @@ func EraseScopeGuarded(p Paths, scope string, forget bool, guard consent.EraseGu
 		if err := forgetCodexSavedLoginReading(p.Cache); err != nil {
 			return err
 		}
+		if err := erasePercentHistory(observed, tool, scope); err != nil {
+			return err
+		}
 		return eraseCodexHistory(observed, scope)
 	}
 	if known && d.Requires != "" {
@@ -177,6 +180,11 @@ func forgetLocalHistory(p Paths, tool string) error {
 	}
 	if err := forgetLocalSpeedLedgers(p, tool); err != nil {
 		return err
+	}
+	if tool == toolid.Claude || tool == toolid.Codex {
+		if err := erasePercentHistory(observed, tool, tool+".local_history"); err != nil {
+			return err
+		}
 	}
 	// Retired adapters can leave captures in the established cache namespace.
 	// Remove those by validated tool ID even when no current parser owns them.
