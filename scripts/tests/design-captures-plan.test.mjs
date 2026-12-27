@@ -10,7 +10,7 @@ const registry = readCaptures();
 const sceneFiles = new URL("../../" + SCENE_DIR + "/", import.meta.url);
 
 test("the scenes and surface assignments on main before #3787 still produce the same plans", () => {
-  // Captured on ea9c0e92c. New scenes can join a surface without changing this fixture.
+  // Captured on 3dddfe643. New scenes can join a surface without changing this fixture.
   const baseline = JSON.parse(fs.readFileSync(new URL("fixtures/design-captures-3787.json", import.meta.url)));
   assert.equal(plan("", registry).scenarios[0].id, baseline.default);
   for (const [id, digest] of Object.entries(baseline.plans)) {
@@ -311,7 +311,7 @@ test("the widget state scenario names a test of its trusted harness, and every p
   const emptyCards = widgets.filter((m) => m[2].includes("emptyCard: true")).map((m) => m[1]);
   // The card of an empty widget is named after its scene, like every other card.
   assert.equal(harness.split('"card-states-\\(scene.name)-\\(finish.name)-\\(locale).png"').length - 1, 3);
-  assert.deepEqual([widgets.length, cards.length, emptyCards.length], [11, 21, 6]);
+  assert.deepEqual([widgets.length, cards.length, emptyCards.length], [11, 22, 6]);
   const of = (first, ...lists) => lists.reduce((names, list) => names.flatMap((name) => list.map((part) => `${name}-${part}`)), [first]).map((name) => `${name}.png`);
   const finishes = ["silver", "black"], locales = ["en-US", "zh-CN"];
   assert.deepEqual([...s.outputs].sort(), [

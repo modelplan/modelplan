@@ -248,6 +248,10 @@
     "card-states-kept-balance-silver-zh-CN.png",
     "card-states-kept-balance-black-en-US.png",
     "card-states-kept-balance-black-zh-CN.png",
+    "card-states-reset-on-account-silver-en-US.png",
+    "card-states-reset-on-account-silver-zh-CN.png",
+    "card-states-reset-on-account-black-en-US.png",
+    "card-states-reset-on-account-black-zh-CN.png",
     "states.json"
   ],
   "verifier": null

@@ -58,6 +58,18 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.24"
+      - name: Record CLI upgrade check
+        working-directory: cli
+        shell: bash
+        run: |
+          set -eu -o pipefail
+          echo "CLI upgrade at $SHA"
+          cases='TestUpgradeFixtureMatchesPinnedRelease|TestUpgradeReadsStateOfTheLastRelease|TestUpgradeKeepsStateOfTheLastReleaseWhenWriting'
+          go test -count=1 -v -run "^($cases)$" ./cmd/modelplan | tee "$RUNNER_TEMP/upgrade.log"
+          # Go succeeds even when a selected test is missing or skipped.
+          for name in ${cases//|/ }; do
+            grep -F -- "--- PASS: $name (" "$RUNNER_TEMP/upgrade.log" > /dev/null
+          done
       - name: Test
         working-directory: cli
         run: go test ./...

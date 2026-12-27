@@ -21,6 +21,7 @@
       "3576-te-quota-status",
       "3582-te-quota-rows",
       "3593-te-kiro-format",
+      "3664-te-alerts-keychain-busy",
       "3691-te-no-usage-source",
       "te-widget-held-preview"
     ],
@@ -32,6 +33,7 @@
       "3576-te-quota-status",
       "3582-te-quota-rows",
       "3593-te-kiro-format",
+      "3664-te-alerts-keychain-busy",
       "3691-te-no-usage-source",
       "te-widget-held-preview"
     ],
@@ -47,6 +49,7 @@
       "3576-te-quota-status",
       "3582-te-quota-rows",
       "3593-te-kiro-format",
+      "3664-te-alerts-keychain-busy",
       "3691-te-no-usage-source",
       "te-widget-held-preview"
     ]
@@ -75,7 +78,7 @@
     "2976-te-first-run": "d6b9beee5b20f4a0b3f215aabf6d27eaef2c6ad55bdfa6b6c882233bd719cdc7",
     "3028-te-mcp-allowance": "724f62995b3a2faeefad217bdac53231351c59591718ba5d5699e8e6759e2b42",
     "3048-te-card-slide": "015f48bf23d42c43e48c35a5dfe0a1e7b3529724350dc6facf53096801161414",
-    "3051-te-widget-states": "70050d243055a291bfd4eb55a20af9a0cb7ae930ef6c266c1d2e5ec7cbf54853",
+    "3051-te-widget-states": "c9e98703d40b4e66b1b69b3634d55fcdd55288a35ab44f8a3cb3f2c87bcef3fb",
     "3151-te-settings-window": "1914452abdc54faf7d5cc316a58e7f4ece915597beb540de244580b20192b7b9",
     "3313-te-cause-words": "368161a2bb1719fed1e37559f55cc0a5ca6e0508c58e673a81e4642f00d1c59f",
     "3515-te-reset-arrival-card": "bf2c7c2bc94717ebca68e17b9efac6bdfa63be0654007929da19294a6dce73bc",
@@ -84,6 +87,7 @@
     "3582-te-quota-rows": "b9a1f3b8dadc02d02637388f1c7c428b4ec0e5a4eb2309125d0e539919215170",
     "3593-te-kiro-format": "5dc315c75974b9c50ceaa387ec75b74d4c8be045257a08d1c3c2021324f3a662",
     "3621-te-remove-subscription": "93998ff6c104c3e11ee720dac3d6cc99320aa483a12e2a116a21cb3cee0fedcb",
+    "3664-te-alerts-keychain-busy": "e9daece5b9c83d3e4d02ee8b7c5158a868ead7dfcff53618cd7dec648da62eda",
     "3691-te-no-usage-source": "da2a44fbfea62d173829ce298f720008e259dcf232e67ea2e15da6964e352bab",
     "glance-face": "89f5e06fb163c0b172d1bd1ca92712116ecae0617ab15a94528d81a54ce88707",
     "settings-about-native": "2e7b795298f44fb1ddadb4ca9f260134c55d7a9e5960e41d4822112b82dfcf0d",
