@@ -410,8 +410,6 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
 function checkFigure(facts, { scenario, view }, add) {
   if (!scenario.endsWith('-production-quota-only') || view.page !== 0) return;
   const balance = scenario === 'provider-deepseek-production-quota-only';
-  // A pay-as-you-go balance is drawn on Quota's All page; its selected page draws none.
-  if (balance && view.scope !== 'all') return;
   if (!facts.figures.some(text => balance ? text.endsWith('$60.00') : text === '60%')) add('provider-field-regression', 'Quota figure');
 }
 

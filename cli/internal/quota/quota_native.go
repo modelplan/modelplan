@@ -59,6 +59,9 @@ type nativeReader struct {
 	Managed    func(context.Context, *http.Client, readerContext) readerOutcome
 	Profiles   func() []ReaderProfile
 	BudgetPath func(string) string
+	// AttemptRecorded: a failed read keeps the earlier reading with its time, so only the attempt
+	// record says that a call read. Without it the first automatic failure is not withheld (D202).
+	AttemptRecorded bool
 	// LoginFiles: the profile's sign-in files besides its AccountFile, stamped (never opened) so
 	// a new sign-in can end a failure back-off (G3-103). They are not part of the profile key.
 	LoginFiles func(ReaderProfile) []string

@@ -275,6 +275,21 @@ async function openWhere(page, data, instant = now) {
   };
 }
 
+test('#3165 Where keeps the selected plan visible when the language changes', async ({ page }) => {
+  const { receive } = await openWhere(page, usageData());
+  await page.keyboard.press('1');
+  const column = page.locator('.te-where-labels .te-last-column');
+  const plan = column.locator('.te-column-plan');
+  for (const [locale, name] of [['en', 'Synthetic plan'], ['zh-CN', '模拟方案'], ['en', 'Synthetic plan']]) {
+    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+    await expect(plan).toHaveText(name);
+    await expect(plan).toHaveAttribute('title', name);
+    await expect(plan).toBeInViewport({ ratio: 1 });
+    await expect(plan).toHaveCSS('text-overflow', 'ellipsis');
+    await expect(column.locator('small').first()).toBeInViewport({ ratio: 1 });
+  }
+});
+
 test('MP-07 and D698: capped subscriptions retain project totals, model order and observed effort', async ({ page }) => {
   const data = usageData();
   const ref1 = data.subscriptions[0].subscriptionRef;

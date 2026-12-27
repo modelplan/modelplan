@@ -216,8 +216,7 @@ export function decide(pr, { sw, required, now = Date.now(), force = false, repo
   const rank = priority(pr);
   if (!notReady && rank > 3) notReady = "priority-unset";
   if (!notReady && rank >= 2 && rank <= 3) {
-    if (pr.mergeStateStatus !== "CLEAN") notReady = "not clean";
-    else if (higherWaiting !== false) notReady = "waits-for-higher-priority";
+    if (higherWaiting !== false) notReady = "waits-for-higher-priority";
   }
   if (notReady) return armed ? { action: "disarm", why: `armed but ${notReady}` } : none(notReady);
   if (pr.queueRemovalIncomplete && !force) return none("incomplete queue removal evidence");
