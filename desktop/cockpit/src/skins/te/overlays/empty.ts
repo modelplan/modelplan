@@ -34,8 +34,8 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
   const action = savedKey || keychain || privacy || linked || (format && !c.appearance.teCanUpdate) ? 'subscriptions' : permission ? 'permission' : format ? 'update' : 'retry';
   const hint = savedKey ? words.savedKeyHint : keychain ? words.keychainHint : privacy ? words.subscriptionPermissionsHint : linked ? words.linkedFile : denied ? words.providerDenied : permission ? words.permissionHint :
     format ? (c.appearance.teCanUpdate ? words.updateHint : teEdgeWords[c.appearance.locale].formatSettings) : signIn || keychainBusy ? '' : words.networkHint;
-  // #2592: only where the page draws kept numbers; a wallet has no window, and its balance is not on this page.
-  const kept = selected.windows.some(window => window.remaining !== null);
+  // #2592: only where the page draws kept numbers: a window's, or the wallet balance (#3289).
+  const kept = !!selected.display.balance || selected.windows.some(window => window.remaining !== null);
   const note = kept ? words.greyedUntilRead : signIn ? words.expiredUntilSignIn : '';
   return `<h2><span class="te-badge">?</span> ${label}${last}</h2>
       ${note ? `<p class="te-muted">${note}</p>` : ''}
