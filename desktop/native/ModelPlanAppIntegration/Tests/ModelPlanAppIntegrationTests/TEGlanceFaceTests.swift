@@ -187,7 +187,7 @@ import XCTest
             ("five", try fiveSubscriptions()),
             ("eight", try shows("prepaid-balance").0),
             ("kept", try shows("failed-reading-user-must-act").0),
-            ("kept-earlier-day", try shows("failed-reading-earlier-day").0),
+            ("kept-earlier-day", try glance("failed_earlier_day").0),
             // With five or more rows the mark and read time share the line with the name.
             ("dense-must-act", try denseMustAct(glance("eight").0, rows: 2)),
             // Read on earlier days, from the engine's own rows.
@@ -484,7 +484,7 @@ import XCTest
     }
 
     func testEarlierDayFitsBesideTheResetTimeInBothLanguages() throws {
-        let (surface, now) = try Self.shows("failed-reading-earlier-day")
+        let (surface, now) = try Self.glance("failed_earlier_day")
         XCTAssertEqual(surface.rows.count, 2)
         for chinese in [true, false] {
             let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "kept-earlier-day")

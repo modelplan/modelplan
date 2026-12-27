@@ -263,6 +263,8 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 	months, mixed := words("monthly-column-only", ""), words("second-column-mixed", "")
 	old, keptDense := words("old", "")[0], words("kept-dense-old", "")[0]
 	failedKept, failedTip := words("failed-reading-no-action", "")[0], words("failed-reading-no-action", "tooltip")[0]
+	earlier := words("failed-reading-earlier-day", "")[0]
+	earlierTip := words("failed-reading-earlier-day", "tooltip")[0]
 	mustAct := text(strings.TrimPrefix(words("failed-reading-user-must-act", "")[0].ZH, "? "),
 		strings.TrimPrefix(words("failed-reading-user-must-act", "")[0].EN, "? "))
 	lost := words("failed-no-valid-reading-must-act", "", "12/18", "{t}")
@@ -353,7 +355,7 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 		},
 		"lanes-rest": {
 			fact("three lanes", func(s scene) bool { return len(stripLanes(s)) == 3 }),
-			fact("one of the three lines about the rest", func(s scene) bool {
+			fact("a line about the rest", func(s scene) bool {
 				line := glance(s).LanesRest
 				return line != nil && slices.ContainsFunc(rest, func(w rows.Text) bool { return reads(*line, w) })
 			}),
@@ -388,9 +390,16 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 			said("the full cause sentence", failedTip),
 		},
 		"failed-reading-earlier-day": {
-			anyRow("the short date without a question mark and the full time in the tooltip", func(r wire.SurfaceRow) bool {
-				return r.Mark == wire.SurfaceMarkNone && r.Plan == words("failed-reading-earlier-day", "")[0] &&
-					r.Tooltip != nil && *r.Tooltip == words("failed-reading-earlier-day", "tooltip")[0]
+			anyRow("the earlier date beside the last-read label", func(r wire.SurfaceRow) bool {
+				return r.Plan == earlier
+			}),
+			anyRow("the full timestamp in the tooltip", func(r wire.SurfaceRow) bool {
+				return r.Tooltip != nil && *r.Tooltip == earlierTip
+			}),
+			anyRow("the reset time without a warning", func(r wire.SurfaceRow) bool {
+				return r.Plan != (rows.Text{}) && r.Mark == wire.SurfaceMarkNone && slices.ContainsFunc(cells(r), func(c wire.SurfaceCell) bool {
+					return c.Detail != (rows.Text{}) && c.Mark != wire.SurfaceMarkWarning
+				})
 			}),
 		},
 		"failed-reading-user-must-act": {
@@ -425,8 +434,8 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 				return len(listed(s)) > 0 && !slices.ContainsFunc(listed(s), func(r wire.SurfaceRow) bool { return r.Emphasis != wire.SurfaceEmphasisNone || len(cells(r)) == 0 })
 			}),
 		},
-		"one-readable-rest-last":    {conclusion(tableText(t, "one-readable-rest-last", ""))},
 		"some-unreadable-rest-last": {conclusion(words("some-unreadable-rest-last", "")[0])},
+		"one-readable-rest-last":    {conclusion(wholeCell(t, "one-readable-rest-last"))},
 		"conclusion-calm":           {conclusion(pace(choice(calm, 0)), choice(calm, 1))},
 		"conclusion-run-out": {
 			conclusion(words("conclusion-run-out", "", when...)[0]),
@@ -468,6 +477,7 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 			}),
 			said("the full label", words("prepaid-balance", "tooltip")[0]),
 		},
+		"tight-announced-reset": {conclusion(words("tight-announced-reset", "")[0])},
 		"announced-reset": {
 			fact("a mark on the lane", func(s scene) bool {
 				return slices.ContainsFunc(listed(s), func(r wire.SurfaceRow) bool { return r.Lane != nil && len(r.Lane.Announced) > 0 }) &&

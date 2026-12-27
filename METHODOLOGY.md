@@ -11,7 +11,7 @@ How ModelPlan scores models, estimates cost and time, picks the ★ recommended 
 | **Ability** | Each benchmark is put on one scale and averaged by weight. 50 is the origin and 10 points is about one standard deviation. Missing benchmarks never count as zero. |
 | **Cost** | API dollars to finish the same reference coding task. Across models we compare dollars; between one model's efforts, ratios. |
 | **Time** | Real task runtime by source priority, divided by a reference time. Token speed is not task time. ≈ marks an estimate. |
-| **★ Effort** | Among one model's efforts, the displayed ability is weighed against dollar cost and task time. The pick is the effort with the smallest worst-case regret across the preferences the owner recorded. It is the best-value effort, not the top one. With one measured effort, that effort is the pick. An unlabelled configuration is assumed to be the top setting. |
+| **★ Effort** | ★ marks the best-value effort among those that meet the model's native AA score threshold. Low and lower efforts count only if no higher effort qualifies. With one measured effort, that effort is the pick. An unlabelled configuration is assumed to be the top setting. |
 
 ## Ability index
 
@@ -61,17 +61,11 @@ Runtime is taken by source priority: AA Coding Agent wall time, then Terminal-Be
 
 ## Recommended effort (★)
 
-The pick uses the numbers the site shows: ability `A`, USD per reference task `C`, and the same-model task time `T`. It chooses the effort with the smallest worst-case regret across nonnegative weights `a`, `b`, `t`, constrained by the owner's recorded choices:
+The ★ goes to the best-value effort among those that reach 70% of the model's best native AA score. Low and everything below it count only if no other effort reaches that line. If several are nearly tied, the cheapest wins. A ★ moves only after two data updates agree, and only to an effort with a coding test result of its own.
 
-```
-U       = A − a·C − b·log2(C / C_ref) − t·log2(T)     C_ref = $1 per task
-Q_guard = max(f·Q_max, Q_min + 0.1·(Q_max − Q_min))  on the native AA score Q
-```
+Low is a last resort because most makers describe it as meant for quick, simple or closely supervised work, and our benchmarks do not count the rework and checking a cheaper attempt can cost.
 
-- Efforts below `Q_guard` are not picked. The guard reads the native AA Intelligence score, which is bounded, so a fraction of the best is meaningful; the ability index is an interval scale, where it is not.
-- `f` is calibrated per AA protocol: 0.7 on v5.0 (0.8 on v4.3). v5.0 scores are lower with wider effort spreads, and 0.7 reproduces the v4.3 admission sets on the models scored in both.
-- Time enters only as a ratio between one model's own efforts. An unknown time spans the model's observed range, and an estimate is its p10–p90 interval. Both are read at the slow end for the effort being judged.
-- The choices: three on GPT-5.6 Sol (High over Max, Medium over High, Medium over Low; price only, made without time on screen), plus Luna XHigh over Max and Haiku 5.5 XHigh over High (with time). They are recorded in the producer's `balanced-coding-v5` calibration; see ADR 0045.
+[Full rule](https://modelplan.ai/methodology)
 
 - **Single configuration.** When only one effort was measured, that effort is the pick, with no trade-off claimed. The same holds when the current AA protocol has scored only one of a model's efforts; the reason names the efforts still awaiting a score, and the comparison resumes once AA scores a second one.
 - **Assumed top.** When a benchmark publishes one configuration without an effort label, it is assumed to be the top setting and shown as `★ Max (est.)`, or `On` for thinking toggles. A reviewed mapping replaces the assumption as soon as one exists.

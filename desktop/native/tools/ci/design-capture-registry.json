@@ -27,6 +27,7 @@
         "3582-te-quota-rows",
         "3515-te-reset-arrival-card",
         "3515-te-reset-arrival-deck",
+        "3664-te-alerts-keychain-busy",
         "3691-te-no-usage-source"
       ]
     },
@@ -41,6 +42,7 @@
         "3576-te-quota-status",
         "3582-te-quota-rows",
         "3515-te-reset-arrival-deck",
+        "3664-te-alerts-keychain-busy",
         "3691-te-no-usage-source"
       ]
     },
@@ -59,6 +61,7 @@
         "3576-te-quota-status",
         "3582-te-quota-rows",
         "3515-te-reset-arrival-deck",
+        "3664-te-alerts-keychain-busy",
         "3691-te-no-usage-source"
       ]
     }
@@ -120,7 +123,23 @@
         "where-other-sessions-silver-en-US.png",
         "where-other-sessions-silver-zh-CN.png",
         "where-other-sessions-black-en-US.png",
-        "where-other-sessions-black-zh-CN.png"
+        "where-other-sessions-black-zh-CN.png",
+        "where-unconfirmed-only-silver-en-US.png",
+        "where-unconfirmed-only-silver-zh-CN.png",
+        "where-unconfirmed-only-black-en-US.png",
+        "where-unconfirmed-only-black-zh-CN.png",
+        "where-unconfirmed-mixed-silver-en-US.png",
+        "where-unconfirmed-mixed-silver-zh-CN.png",
+        "where-unconfirmed-mixed-black-en-US.png",
+        "where-unconfirmed-mixed-black-zh-CN.png",
+        "where-unconfirmed-full-sessions-silver-en-US.png",
+        "where-unconfirmed-full-sessions-silver-zh-CN.png",
+        "where-unconfirmed-full-sessions-black-en-US.png",
+        "where-unconfirmed-full-sessions-black-zh-CN.png",
+        "where-unconfirmed-full-records-silver-en-US.png",
+        "where-unconfirmed-full-records-silver-zh-CN.png",
+        "where-unconfirmed-full-records-black-en-US.png",
+        "where-unconfirmed-full-records-black-zh-CN.png"
       ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
     },
@@ -141,7 +160,19 @@
         "usage-unpublished-silver-en-US.png",
         "usage-unpublished-silver-zh-CN.png",
         "usage-unpublished-black-en-US.png",
-        "usage-unpublished-black-zh-CN.png"
+        "usage-unpublished-black-zh-CN.png",
+        "usage-unconfirmed-mixed-silver-en-US.png",
+        "usage-unconfirmed-mixed-silver-zh-CN.png",
+        "usage-unconfirmed-mixed-black-en-US.png",
+        "usage-unconfirmed-mixed-black-zh-CN.png",
+        "usage-unconfirmed-only-silver-en-US.png",
+        "usage-unconfirmed-only-silver-zh-CN.png",
+        "usage-unconfirmed-only-black-en-US.png",
+        "usage-unconfirmed-only-black-zh-CN.png",
+        "usage-unconfirmed-all-silver-en-US.png",
+        "usage-unconfirmed-all-silver-zh-CN.png",
+        "usage-unconfirmed-all-black-en-US.png",
+        "usage-unconfirmed-all-black-zh-CN.png"
       ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
     },
@@ -199,6 +230,27 @@
         "diagnostics-single-refresh-silver-zh-CN.png",
         "diagnostics-single-refresh-black-en-US.png",
         "diagnostics-single-refresh-black-zh-CN.png"
+      ],
+      "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+    },
+    "3664-te-alerts-keychain-busy": {
+      "filter": "G1SettingsJourneys/testHostedDesignCapture3664Alerts",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture3664.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_TEST_ONLY_SPI"
+      ],
+      "npmBuild": true,
+      "outputs": [
+        "manifest.json",
+        "contact-sheet.html",
+        "alerts-keychain-busy-silver-en-US.png",
+        "alerts-keychain-busy-silver-zh-CN.png",
+        "alerts-keychain-busy-black-en-US.png",
+        "alerts-keychain-busy-black-zh-CN.png"
       ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
     },
@@ -275,6 +327,34 @@
         "deck-keyboard-help-black-zh-CN.png"
       ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+    },
+    "3561-te-knob-focus": {
+      "filter": "G1SettingsJourneys/testHostedDesignCapture3561KnobFocus",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture3561.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_TEST_ONLY_SPI"
+      ],
+      "npmBuild": true,
+      "outputs": [
+        "manifest.json",
+        "deck-knob-keyboard-preview-silver-en-US.png",
+        "deck-knob-keyboard-preview-silver-zh-CN.png",
+        "deck-knob-keyboard-preview-black-en-US.png",
+        "deck-knob-keyboard-preview-black-zh-CN.png",
+        "deck-knob-keyboard-left-silver-en-US.png",
+        "deck-knob-keyboard-left-silver-zh-CN.png",
+        "deck-knob-keyboard-left-black-en-US.png",
+        "deck-knob-keyboard-left-black-zh-CN.png",
+        "deck-knob-pointer-preview-silver-en-US.png",
+        "deck-knob-pointer-preview-silver-zh-CN.png",
+        "deck-knob-pointer-preview-black-en-US.png",
+        "deck-knob-pointer-preview-black-zh-CN.png"
+      ],
+      "verifier": null
     },
     "2083-te-deck-light": {
       "filter": "G1SettingsJourneys/testHostedDesignCapture2083DeckLight",
@@ -1463,6 +1543,10 @@
         "card-states-kept-balance-silver-zh-CN.png",
         "card-states-kept-balance-black-en-US.png",
         "card-states-kept-balance-black-zh-CN.png",
+        "card-states-reset-on-account-silver-en-US.png",
+        "card-states-reset-on-account-silver-zh-CN.png",
+        "card-states-reset-on-account-black-en-US.png",
+        "card-states-reset-on-account-black-zh-CN.png",
         "states.json"
       ],
       "verifier": null
@@ -1596,7 +1680,11 @@
         "settings-subs-wallet-silver-en-US.png",
         "settings-subs-wallet-silver-zh-CN.png",
         "settings-subs-wallet-black-en-US.png",
-        "settings-subs-wallet-black-zh-CN.png"
+        "settings-subs-wallet-black-zh-CN.png",
+        "settings-diag-unconfirmed-silver-en-US.png",
+        "settings-diag-unconfirmed-silver-zh-CN.png",
+        "settings-diag-unconfirmed-black-en-US.png",
+        "settings-diag-unconfirmed-black-zh-CN.png"
       ],
       "verifier": null
     },
@@ -1610,8 +1698,7 @@
         "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SettingsWindowCaptureTests.swift"
       ],
       "swiftFlags": [
-        "-DMODELPLAN_TEST_ONLY_SPI",
-        "-DMODELPLAN_CAUSE_HELPERS"
+        "-DMODELPLAN_TEST_ONLY_SPI"
       ],
       "npmBuild": true,
       "outputs": [
@@ -1701,8 +1788,7 @@
         "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SettingsWindowCaptureTests.swift"
       ],
       "swiftFlags": [
-        "-DMODELPLAN_TEST_ONLY_SPI",
-        "-DMODELPLAN_CAUSE_HELPERS"
+        "-DMODELPLAN_TEST_ONLY_SPI"
       ],
       "npmBuild": true,
       "outputs": [
