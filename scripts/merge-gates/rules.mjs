@@ -222,7 +222,6 @@ export const MAC_READS = Object.freeze([
   "desktop/tests/cockpit/te-edge-fixture.mjs",
   "desktop/tests/shared/alert-sentences.json",
   "desktop/tests/shared/deck-quota-figures.js",
-  "desktop/tests/shared/direct-reset-restart.json",
   "desktop/tests/shared/glance-scenes.json",
   "desktop/tests/shared/provider-surfaces.json",
   "desktop/tests/shared/reader-causes.json",
@@ -1539,8 +1538,10 @@ export function prPolicyRuns(runs, paths, { dataSync = false, base = "main", str
 
 export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex, admission = null, designMode = "shadow", filesComplete = true, claudeWait = null, reviews = [], macBuild = null, macBase }) {
   const head = pr.head.sha;
-  const connectorScope = connectorReviewScope(localScope, files);
-  const highRisk = !connectorScope && codexAutoReview && highRiskLabel(pr.labels);
+  const labelled = codexAutoReview && highRiskLabel(pr.labels);
+  // A labelled mirror needs both reviews even where the connector would decide alone.
+  const connectorScope = connectorReviewScope(localScope, files) && !(labelled && dataSyncRunId(pr));
+  const highRisk = labelled && !connectorScope;
   const gpt = gptLabelled(pr);
   if (gpt) glmTiers = [];
   const stack = admission?.state === SUCCESS ? admission.stack : null;
@@ -2099,6 +2100,11 @@ export function macCoverState(cover, { workflow, groupSha = null, runId = null, 
   if (s.state !== SUCCESS) return no(`run ${r.id}: ${s.why}`);
   return { state: SUCCESS, why: `macOS legs of ${workflow} covered by #${queuePrOf(r.head_branch)} merge_group run ${r.id}` };
 }
+export function verifiedMacCover(groupSha, repo) {
+  return (jobs, run) => macCovered(jobs)
+    && macCoverState(run.macCover, { workflow: run.path, groupSha, runId: run.id, repo }).state === SUCCESS;
+}
+
 // Every deferred run of one queue commit must have a verified cover (run.macCover, read by evaluate.mjs).
 export function macCoversState(queueRuns, { groupSha = null, repo = REPO } = {}) {
   for (const r of latestRuns(queueRuns, queueRunScope(repo))) {
@@ -2138,8 +2144,10 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
   if (shared && shared.state !== SUCCESS && ci.state !== FAILURE) ci = shared;
   // Every actual group has a SHA. Legacy callers without one retain their whole-run
   // contract; an exact group requires readable family scope and job evidence in both modes.
-  if (ci.state === SUCCESS && !train && (sharedScope || groupSha)) {
-    const evidence = queueRequiredEvidence(selected, sharedScope, { train: trainMode, hasMacCover: macCovered });
+  if (ci.state === SUCCESS && (sharedScope || (!train && groupSha))) {
+    const evidence = queueRequiredEvidence(selected, sharedScope, {
+      train: trainMode, hasMacCover: trainMode ? verifiedMacCover(groupSha, repo) : macCovered,
+    });
     if (evidence.unexpected.length) ci = { state: FAILURE, why: evidence.unexpected.join(", ") };
     else if (evidence.missing.length) ci = { state: PENDING, why: evidence.missing.join(", ") };
   }
@@ -2177,14 +2185,23 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
 // queue base, which may already contain an earlier entry's visual change.
 // The native Linux checks are required on each group SHA. In train mode the
 // desktop native smoke is the only pre-merge Mac job; its scope and job evidence
-// still come from the exact group, independently of the Linux result.
+// still come from the exact group, along with the shared run's required results.
 export function queueNativeSmoke({ queueRuns, queueStatuses, groupSha, repo = REPO, now = Date.now() }) {
   const status = ciState([], queueStatuses, { required: [] });
   if (status.state === FAILURE) return status;
   const selected = latestRuns(queueRuns, queueRunScope(repo), { keepCancelled: true });
   const layout = queueSmokeLayout(selected, groupSha, now);
   if (layout.state !== SUCCESS) return layout;
-  const evidence = queueRequiredEvidence(layout.runs, layout.decisions, { train: true, exactJobs: true });
+  const evidence = queueRequiredEvidence(layout.runs, layout.decisions, { train: true, exactJobs: true, hasMacCover: verifiedMacCover(groupSha, repo) });
+  const shared = layout.runs.find((run) => run.path === ANCHOR_WORKFLOW && run.sharedRun);
+  if (shared) {
+    for (const name of Object.values(resultNames)) {
+      const jobs = shared.jobs.filter((job) => job.name === name);
+      if (jobs.length > 1) evidence.unexpected.push(`multiple ${name} jobs`);
+      else if (!jobs.length || jobs[0].status !== "completed") evidence.missing.push(`waiting for ${name}`);
+      else if (jobs[0].conclusion !== "success") evidence.unexpected.push(`${name} must succeed`);
+    }
+  }
   if (evidence.unexpected.length) return { state: FAILURE, why: evidence.unexpected.join(", ") };
   if (layout.smokeRetry) return layout.smokeRetry;
   const desktop = layout.runs.find((run) => run.path === DESKTOP_WORKFLOW);

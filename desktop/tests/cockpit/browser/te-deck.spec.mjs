@@ -462,7 +462,7 @@ test('F08: Deck share counts only subscriptions with measured usage', async ({ p
   await expect(detail).toContainText('100% of all subscriptions');
 });
 
-test('Single Quota names the top model and effort of each usage row\'s own range, whatever the lever says', async ({ page }) => {
+test('Single Quota ranks each usage row by its own range and shows effort only for Today', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true } });
   const data = quotaHomeDesignFixture();
   const { subscriptionRef } = data.history.subscriptions[0];
@@ -492,14 +492,14 @@ test('Single Quota names the top model and effort of each usage row\'s own range
   await page.locator('[data-role=te-subscription]').first().press('Enter');
   const top = id => page.locator(`[data-role=quota-home-single-usage][data-range="${id}"] .te-home-usage-detail .te-home-line-one`);
   const leading = page.locator('[data-role=te-model-key]').first();
-  for (const [shown, today, week] of [[data, 'Top model Alpha', 'Top model Bravo'], [ranked, 'Top model Alpha ★M', 'Top model Bravo ★H']]) {
+  for (const [shown, today] of [[data, 'Top model Alpha'], [ranked, 'Top model Alpha ★M']]) {
     expect(await receive('display', { data: shown })).toBe(true);
     for (const [lever, key] of [[0, 'Alpha'], [1, 'Bravo'], [2, 'Alpha']]) {
       await page.locator('[data-role=te-range-key]').nth(lever).press('Enter');
       // The model keys follow the lever; the two rows keep the range they name.
       await expect(leading).toHaveAttribute('title', key);
       await expect.soft(top('today')).toHaveText(new RegExp('^' + today + '\\s*$'));
-      await expect.soft(top('7d')).toHaveText(new RegExp('^' + week + '\\s*$'));
+      await expect.soft(top('7d')).toHaveText('Top model Bravo');
     }
   }
 });
@@ -3165,7 +3165,7 @@ test.describe('#2087 Deck page details', () => {
     });
   }
 
-  for (const [locale, none, unreported] of [['zh-CN', '没有记录', '这家不给用量'], ['en', 'No record', 'Not reported']]) test(`no history distinguishes a vendor without usage from a supported subscription (${locale})`, async ({ page }) => {
+  for (const [locale, none, unreported] of [['zh-CN', '没有记录', '不提供用量'], ['en', 'No record', 'Not reported']]) test(`no history distinguishes a vendor without usage from a supported subscription (${locale})`, async ({ page }) => {
     const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
     const name = row => row.name[locale === 'en' ? 'en' : 'zh'];
     // #2501: both sentences are whole where they stand.

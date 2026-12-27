@@ -5,8 +5,8 @@
 //
 // A target counts as run when a `swift test --package-path <dir>` in a workflow or a composite action reaches its source
 // directory (the package's own manifest, or another manifest that declares the same directory: the root desktop/native
-// manifest runs most lane packages that way) and leaves at least one of its XCTestCase classes in. `swift test list` and
-// a `--filter` run do not count. `--skip` takes classes out, and so does the `preexistingSkip` of
+// manifest runs most lane packages that way) and leaves at least one XCTest case in. `swift test list` and
+// a `--filter` run do not count. `--skip` takes tests out, and so does the `preexistingSkip` of
 // native-test-partition.json for a run whose arguments come from a shell array: the native test partition builds those
 // arrays and verifies that its legs ran the rest of the package.
 //
@@ -112,7 +112,13 @@ export function swiftTestRuns(text) {
       const named = values("--package-path")[0]?.replace(/^\$\{?(\w+)\}?$/, (all, variable) => variables[variable] ?? all);
       if (!named) continue;
       const array = words.some((w) => /^\$\{\w+\[@\]\}$/.test(w));
-      runs.push({ dir: posix.normalize(named).replace(/\/$/, ""), filtered: values("--filter").length > 0, skip: values("--skip"), array });
+      const swiftFlags = values("-Xswiftc");
+      const defines = swiftFlags.flatMap((flag, i) => {
+        if (flag === "-D") return [swiftFlags[i + 1]];
+        return flag.startsWith("-D") ? [flag.slice(2)] : [];
+      });
+      if ((values("--configuration")[0] ?? values("-c")[0] ?? "debug") === "debug") defines.push("DEBUG");
+      runs.push({ dir: posix.normalize(named).replace(/\/$/, ""), filtered: values("--filter").length > 0, skip: values("--skip"), array, defines });
     }
   }
   return runs;
@@ -141,6 +147,54 @@ export function automaticFiles(files) {
   return reached;
 }
 
+// Only branches known to be active on the Mac for this run can prove coverage.
+function activeSwift(source, defines) {
+  const code = source.replace(SWIFT_COMMENTS, " ");
+  const branches = [];
+  let active = true;
+  return code.split("\n").filter((line) => {
+    const directive = /^\s*#(if|elseif|else|endif)\b(.*)/.exec(line);
+    if (!directive) return active;
+    const [, kind, condition] = directive;
+    if (kind === "if") branches.push({ parent: active, taken: false });
+    const branch = branches.at(-1);
+    if (kind === "endif") {
+      active = branches.pop().parent;
+    } else {
+      const flag = condition.trim();
+      const matches = kind === "else" || defines.has(flag);
+      active = branch.parent && !branch.taken && matches;
+      // Only a missing named flag proves that the next branch is eligible.
+      branch.taken ||= matches || !/^\w+$/.test(flag);
+    }
+    return false;
+  }).join("\n");
+}
+
+// Collect direct members of each class and its extensions, including extensions in other files.
+function testMethods(sources) {
+  const methods = new Map();
+  for (const code of sources) {
+    const scopes = [];
+    const tokens = /\b(?:class|extension)\s+(\w+)\s*(?::[\w., \t]+)?\s*\{|((?:\b(?:private|fileprivate|static|class|final|override|nonisolated|public|internal|open)\s+)*)\bfunc\s+(test\w*)\s*\(\s*\)|[{}]/g;
+    const signature = /\s*(?:async\s*)?(?:throws\s*)?(?:->\s*(?:Void|\(\s*\))\s*)?\{/y;
+    for (const match of code.matchAll(tokens)) {
+      const [token, owner, modifiers, method] = match;
+      if (token === "}") scopes.pop();
+      else if (method) {
+        const name = scopes.at(-1);
+        if (!name) continue;
+        if (/\b(?:private|fileprivate|static|class)\b/.test(modifiers)) continue;
+        signature.lastIndex = match.index + token.length;
+        if (!signature.test(code)) continue;
+        if (!methods.has(name)) methods.set(name, []);
+        methods.get(name).push(method);
+      } else scopes.push(owner);
+    }
+  }
+  return methods;
+}
+
 // files: Map of repository path to text, for the Swift files and the partition manifest below NATIVE and the workflow and
 // action files.
 export function checkSwiftTestTargets(files, optIn = OPT_IN, frozen = FROZEN) {
@@ -154,7 +208,8 @@ export function checkSwiftTestTargets(files, optIn = OPT_IN, frozen = FROZEN) {
   }
   for (const target of targets) {
     const inside = [...files].filter(([file]) => file.startsWith(`${target.sources}/`) && file.endsWith(".swift"));
-    target.classes = inside.flatMap(([, text]) => testClasses(text));
+    target.inside = inside.map(([, text]) => text);
+    target.classes = target.inside.flatMap(testClasses);
   }
   const partition = files.has(PARTITION) ? JSON.parse(files.get(PARTITION)).packages : {};
   const preexisting = new Map(Object.values(partition).map((p) => [p.packagePath, p.preexistingSkip ?? []]));
@@ -166,9 +221,16 @@ export function checkSwiftTestTargets(files, optIn = OPT_IN, frozen = FROZEN) {
       if (run.filtered) continue;
       // Both lists are regular expressions that swift test matches against <module>.<class>/<test>.
       const skips = [...run.skip, ...(run.array ? preexisting.get(run.dir) ?? [] : [])].map((pattern) => new RegExp(pattern));
+      const defines = new Set(run.defines);
       for (const target of targets) {
         if (target.dir !== run.dir) continue;
-        if (!target.classes.some((c) => !skips.some((skip) => skip.test(`${target.name}.${c}/`)))) continue;
+        const sources = target.inside.map((source) => activeSwift(source, defines));
+        const methods = testMethods(sources);
+        const included = sources.flatMap(testClasses).some((c) => {
+          const prefix = `${target.name}.${c}/`;
+          return methods.get(c)?.some((method) => !skips.some((skip) => skip.test(prefix + method)));
+        });
+        if (!included) continue;
         if (!runners.has(target.sources)) runners.set(target.sources, new Set());
         runners.get(target.sources).add(file);
       }
@@ -188,7 +250,7 @@ export function checkSwiftTestTargets(files, optIn = OPT_IN, frozen = FROZEN) {
     } else if (!target.classes.length) {
       problems.push(`${label}: no XCTestCase class found in its sources, so nothing shows that it runs`);
     } else if (!by.length) {
-      problems.push(`${label}: no workflow runs it (no job names its package, or every run skips all its classes); add it to a job, or list it in FROZEN with its reason`);
+      problems.push(`${label}: no workflow runs it (no job names its package, or every run skips all its tests); add it to a job, or list it in FROZEN with its reason`);
     } else if (by.some((f) => automatic.has(f))) {
       run.push({ id: target.id, by: by.filter((f) => automatic.has(f)) });
       if (reason !== undefined) problems.push(`${label}: listed in OPT_IN, but ${run.at(-1).by[0]} runs it on its own; remove the entry`);

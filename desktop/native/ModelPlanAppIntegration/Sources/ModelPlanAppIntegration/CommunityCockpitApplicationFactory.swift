@@ -133,6 +133,10 @@ import ModelPlanTEWindowLayout
         // The package selects the Deck independently of the old Settings skin. Its mark uses the same decision.
         application.usesPackagedTEDeck = owner.usesTE
         // CKP-SHELL-50 / MENU-52: the page reads and requests the same app-owned range as the menu bar, before its load.
+        owner.coordinator?.onHistoryBindings = { [weak application] bindings in
+            application?.updateHistoryDiagnostics(bindings)
+        }
+        application.settingsHost.onDiagnosticsShown = { [weak owner] in owner?.coordinator?.refreshHistoryDiagnostics() }
         owner.coordinator?.rangeState = application.cockpitRange
         application.selectTEDeckScope = { [weak owner] scope in
             switch scope {
@@ -163,7 +167,12 @@ import ModelPlanTEWindowLayout
             // b8-owner-55 (D549): the empty cockpit names what the engine detected, even before any subscription exists.
             application.cockpitDetection = CockpitDetectionBridge(coordinator: coordinator, controller: application.scopeConsentEntry.controller)
             application.mountNativeGlance(reviewConsent: { [weak coordinator] in coordinator?.requestConsentReview($0) },
-                                          addSubscription: { [weak owner] in owner?.settingsSubscriptions?() })
+                                          addSubscription: { [weak owner] in owner?.settingsSubscriptions?() },
+                                          deckPlace: { [weak owner] frame in
+                guard let owner else { return nil }
+                return owner.currentPage?.deckPlace(fromGlance: frame)
+                    ?? owner.shell.deckPlace(fromGlance: frame, size: owner.appearance.size, anchor: owner.anchor?())
+            })
             // Sol G1 (D695): a Deck that finishes opening late closes a Glance on its display.
             let openedForGlance = coordinator.onOpened
             coordinator.onOpened = { [weak application] in
@@ -175,6 +184,10 @@ import ModelPlanTEWindowLayout
         owner.presence = application.dockPresence
         application.currentCockpitPage = { [weak owner] in owner?.currentPage }
         owner.deckTape = { [weak application] date in application?.composition.dock.setTETapePreview(date) }
+        application.composition.teSurfaces.onPreviewFailure = { [weak owner] at in
+            owner?.deckTape?(nil)
+            owner?.currentPage?.endFailedPreview(at: at)
+        }
         owner.anchor = { [weak application] in application?.cockpitAnchor }
         owner.statusScreen = { [weak application] in application?.cockpitStatusScreen }
         owner.takesDisplay = { [weak application] in application?.deckTookDisplay($0) }

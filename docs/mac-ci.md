@@ -885,8 +885,8 @@ queue. The queue's full GUI leg and the nightly stay as they are.
 
 A pull request head gets one hosted Mac job per comparison base, `mac-compile-pr.yml` (run title `mac pr #N @ <sha>`), with one checkout
 and one build. Branches of this repository only; a fork never reaches it. It runs on the `pull_request` event, so it
-runs the pull request's own definition, with no secret and no self-hosted runner. The scripts, the capture registry,
-the harness files and the verifier it runs are `main`'s.
+runs the pull request's own definition, with no secret and no self-hosted runner. The scripts come from
+`main`. The capture registry, harness and verifier always come from the pull request's head (docs/design-captures.md).
 
 1. **`plan`** (Linux) decides whether a Mac is needed, with the same function as the merge gate (`needsMac` in
    `scripts/merge-gates/rules.mjs`). It is not needed only when every changed file is provably unaffected
@@ -915,7 +915,7 @@ the harness files and the verifier it runs are `main`'s.
 2. **`mac / build`** (`macos-15` with the image's default Xcode, Swift 6.1, named in the run summary; only the main train, after
    the merge, judges the newest Xcode) checks again that the head is
    current and the pull request is open, and not back in draft unless the label `pictures` or a hand start asks for it.
-   It builds once, runs the headless leg, the GUI classes that name a changed type (below) and the `desktop/native` checks
+   It plans requested captures before the build. It builds once, runs the headless leg, the GUI classes that name a changed type (below) and the `desktop/native` checks
    and the tests of the touched packages, and then
    makes the [design captures](design-captures.md) when the pull request needs them. Compile, contract checks and tests
    block. Captures are a report: none of their steps fails this job, and they have 35 minutes of their own on top of the
@@ -1011,7 +1011,7 @@ end (a lost runner, a failed checkout), no status is posted.
 
 ## Pull request Mac lanes (#3032)
 
-Two hosted Mac jobs of pull requests share four lanes, so at most four of those run at once. Merge groups,
+Three hosted Mac jobs of pull requests share four lanes, so at most four of those run at once. Merge groups,
 the train and `main` runs never wait for a lane. Other Mac jobs of pull requests are not in the lanes. The lanes are
 the concurrency groups `mac-pr-lane-0-3`, `mac-pr-lane-2-3`, `mac-pr-lane-4-6` and `mac-pr-lane-7-9`.
 
@@ -1024,7 +1024,8 @@ otherwise: that is what happens while `main`'s `plan` script gives none, as on t
 summary says which lane it took and why. A run that waits in a lane does not move to one that becomes free later. Two
 runs planned at the same moment can pick the same lane; then one waits.
 
-A hand-started `native-headless` keeps the lane of the last digit, and so does `plan` when it cannot read the lanes:
+A hand-started `native-headless` and the updater compile keep the lane of the last digit, and so does `plan` when it
+cannot read the lanes:
 
 | Last digit | Concurrency group |
 |---|---|
@@ -1037,20 +1038,21 @@ The key `mac-pr-lane-0-3` keeps its old name on purpose, although the table give
 1. A head with older workflow files still puts the numbers ending in 0 to 3 in that group, so old and new files share
 that one place and together never hold more places than meant.
 
-The fourth lane is a trial. Its Mac waits are measured for 24 hours after the merge. Go back to three lanes if any of
-these happens (remove `mac-pr-lane-2-3` from the `mac` group and from `plan`'s list in `scripts/mac-compile/pr.mjs`, and
-let the numbers ending in 0 to 3 share `mac-pr-lane-0-3` again in the digit rule of both):
+The updater compile is in the lanes since #3737: on 2026-12-26 it took a third of a Mac on average outside them, and one
+merge-group Mac job waited 46 minutes. This is a trial, measured on 2026-12-27. Go back to three lanes, with the updater
+compile inside, if any of these happens (remove `mac-pr-lane-2-3` from the `mac` group and from `plan`'s list in `scripts/mac-compile/pr.mjs`, and
+let the numbers ending in 0 to 3 share `mac-pr-lane-0-3` again in the digit rules):
 
 - the median wait of merge-group Mac jobs is over 10 minutes;
 - one merge-group Mac job waits over 30 minutes;
 - a Mac job of the main train waits over 30 minutes.
 
-The jobs are `mac` (`mac-compile-pr.yml`, the job above) and a hand-started run of `native-headless`
-(`desktop.yml`, a dispatch with `pr=`). Each uses `queue: max` without `cancel-in-progress`: GitHub keeps up to 100
+The jobs are `mac` (`mac-compile-pr.yml`, the job above), `compile` (`macos-updater-compile.yml`, only for pull requests
+that touch the updater's files) and a hand-started run of `native-headless` (`desktop.yml`, a dispatch with `pr=`). Each uses `queue: max` without `cancel-in-progress`: GitHub keeps up to 100
 waiting jobs in a group and cancels further ones, and it does not guarantee their order. Every other run of these jobs
 gets its own group. A lane cancels nothing.
 
-A pull request labelled `priority:P0` takes no lane: its `mac` job starts as soon as GitHub has a free Mac. `plan` reads
+A pull request labelled `priority:P0` takes no lane: its `mac` and `compile` jobs start as soon as GitHub has a free Mac. `plan` reads
 the label when it runs, so set it before the push; for a run that already waits, cancel it and re-run all jobs. A
 hand-started `native-headless` keeps its lane.
 
