@@ -240,6 +240,7 @@
                   "limitKey": "synthetic",
                   "poolKey": "synthetic",
                   "resetMode": "fixed",
+                  "mcpRemaining": 1,
                   "remainingPercent": 42.5,
                   "resetsAt": "2026-10-29T12:00:00.123456789Z",
                   "expiresAt": "2026-10-29T12:00:00.123456789Z",

@@ -620,7 +620,15 @@ export async function buildCheck({ gh, git, sha, walkthroughRun }) {
     if (again.run_attempt !== walk.run_attempt || again.status !== "completed" || again.conclusion !== "success")
       problems.push("walkthrough run " + walkthroughRun + " changed after it was read (attempt " + again.run_attempt + ", " + again.status + ", " + again.conclusion + ")");
   }
-  return { ok: !problems.length, problems, owed: owedEvidence(e.train), train: e, green, walkthrough: walk && { id: walk.id, title: walk.display_title, conclusion: walk.conclusion } };
+  return { ok: !problems.length, problems, owed: owedEvidence(e.train), train: e, green, walkthrough: walk && { id: walk.id, attempt: walk.run_attempt, title: walk.display_title, conclusion: walk.conclusion } };
+}
+
+// #3059 and #2584: signing rechecks the exact attempts that passed before approval.
+export function releaseProofOutputs(result) {
+  if (!result.ok) return "";
+  const { train, walkthrough } = result;
+  const proof = "train=" + train.train.run + "/" + train.train.attempt + "\n";
+  return walkthrough ? proof + "walkthrough=" + walkthrough.id + "/" + walkthrough.attempt + "\n" : proof;
 }
 
 const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
@@ -637,24 +645,27 @@ async function main() {
     const publisher = { run: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT, url: env.GITHUB_RUN_ID ? "https://github.com/" + repo + "/actions/runs/" + env.GITHUB_RUN_ID : null };
     const r = await publish({ gh, app, git, dryRun: process.argv.includes("--dry-run"), say, summary, publisher });
     if (env.TRAIN_EVIDENCE) writeFileSync(env.TRAIN_EVIDENCE, JSON.stringify(r, null, 1));
-  } else if (cmd === "verify") {
+  } else if (cmd === "verify" || cmd === "build-check") {
     const allowOwed = process.argv.includes("--allow-owed");
-    const result = await verify({ gh, git, sha: arg("--sha"), allowOwed });
+    const sha = arg("--sha");
+    const result = cmd === "verify"
+      ? await verify({ gh, git, sha, allowOwed })
+      : await buildCheck({ gh, git, sha, walkthroughRun: arg("--walkthrough-run") });
     say(result);
-    // #3059: macos-release.yml hands the judged run and attempt to its signing jobs, which refuse anything newer.
-    if (result.ok && env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, "train=" + result.train.train.run + "/" + result.train.train.attempt + "\n");
-    if (result.owed.length) {
-      const text = owedText(result, { allowOwed, sha: arg("--sha") });
+    // Standalone build-check only reports its verdict. The owner release also hands off the judged train.
+    if (cmd === "build-check" && !allowOwed) {
+      process.exitCode = result.ok ? 0 : 1;
+      return;
+    }
+    if (result.ok && env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, releaseProofOutputs(result));
+    if (result.owed?.length) {
+      const text = owedText(result, { allowOwed, sha });
       console.log(text);
       if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, text + "\n");
     }
     process.exitCode = result.ok ? 0 : 1;
-  } else if (cmd === "build-check") {
-    const r = await buildCheck({ gh, git, sha: arg("--sha"), walkthroughRun: arg("--walkthrough-run") });
-    say(r);
-    process.exitCode = r.ok ? 0 : 1;
   } else {
-    console.error("usage: train.mjs publish [--dry-run] | verify --sha <sha> [--allow-owed] | build-check --sha <sha> --walkthrough-run <id>");
+    console.error("usage: train.mjs publish [--dry-run] | verify --sha <sha> [--allow-owed] | build-check --sha <sha> --walkthrough-run <id> [--allow-owed]");
     process.exitCode = 2;
   }
 }

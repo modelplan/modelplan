@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { POLICY, runnerOk, trainVerdict, hostedLegs, nextGreen, statusFor, confirmNewest, GATES_APP_ID,
-  allLegs, latestPerSha, publish, buildCheck, parseExternal, WALKTHROUGH_JOBS } from "../train/train.mjs";
+  allLegs, latestPerSha, publish, buildCheck, releaseProofOutputs, parseExternal, WALKTHROUGH_JOBS } from "../train/train.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_WORKFLOWS } from "../merge-gates/hosted.mjs";
 import { requeuePlan, reserveCandidate, runRequeue, MAX_ATTEMPTS } from "../train/requeue.mjs";
@@ -709,6 +709,31 @@ test("canary: a build needs a passing train at exactly its commit, green at or p
   assert.equal((await check({}, A, undefined)).ok, false, "no walkthrough");
   assert.equal((await check({ green: G0 }, A, "77")).ok, false, "green has not reached it");
   assert.equal((await check({}, "main", "77")).ok, false, "a branch name is not a commit");
+});
+
+test("#2584: even a green train cannot authorize an owner test with missing or failed walkthrough evidence", async () => {
+  const train = run(A);
+  const walk = { ...walkOf(A), run_attempt: 3 };
+  const check = (walkthroughRun, conclusion) => buildCheck({
+    gh: fakeGitHub({
+      trainRuns: [train], green: A,
+      jobsByRun: { [train.id]: jobs(train), [walk.id]: walkJobs(walk) },
+      runsById: { [walk.id]: { ...walk, conclusion } },
+    }),
+    git: lineGit([A, G0]), sha: A, walkthroughRun,
+  });
+  const missing = await check("", "success");
+  assert.equal(missing.ok, false);
+  assert.match(missing.problems.join(" "), /--walkthrough-run is required/);
+  const failed = await check("77", "failure");
+  assert.equal(failed.ok, false);
+  assert.match(failed.problems.join(" "), /not a green main dispatch or scheduled run/);
+  const passed = await check("77", "success");
+  assert.equal(passed.ok, true);
+  assert.equal(passed.train.train.run, train.id);
+  assert.equal(releaseProofOutputs(passed), `train=${train.id}/1\nwalkthrough=77/3\n`);
+  assert.equal(releaseProofOutputs(failed), "");
+  assert.equal(releaseProofOutputs({ ok: true, train: passed.train }), `train=${train.id}/1\n`);
 });
 
 test("TG-05: a scheduled walkthrough of B cannot release A; A's own scheduled or manual green can", async () => {
