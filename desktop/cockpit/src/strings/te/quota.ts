@@ -24,6 +24,10 @@ export const teEdgeWords = {
     busy: '正在读取额度…', busyNote: 'ModelPlan 会自动重试' },
 } as const;
 
+export function teMCPRemaining(locale: keyof typeof teCopy, count: number): string {
+  return locale === 'zh-CN' ? `MCP 剩 ${count} 次` : `MCP: ${count} left`;
+}
+
 export function teWindowPeriod(locale: keyof typeof teCopy, seconds: number | null, label?: string): string {
   if (seconds === 18_000 && label === (locale === 'zh-CN' ? '5 小时' : '5 hours')) return '';
   if (!seconds || seconds < 0) return '';
@@ -302,7 +306,7 @@ export const teHomeQuotaWords = {
     reserve: 'Spare resets', reserveUnit: '×', reserveExpires: 'Expires in {when}', windows: 'Quota windows',
   },
   'zh-CN': {
-    noUsageSource: '这家不给用量', noUsageSourceTitle: '{tool} 不提供用量数据', unusedRange: '本机未用', unusedRangeTitle: '本机在此范围内未用',
+    noUsageSource: '不提供用量', noUsageSourceTitle: '{tool} 不提供用量数据', unusedRange: '本机未用', unusedRangeTitle: '本机在此范围内未用',
     unassignedHistory: '记录未归到账号',
     allowInSettings: '在设置里允许', readEmpty: '近 30 天没有记录', recordsExist: '本机有记录', historyNotFound: '没找到历史', formatUnknown: '格式不支持',
     mainModel: '主力', shareOf: (percent: number) => `占全部订阅的 ${percent}%`, seeUsage: '看「{page}」页',

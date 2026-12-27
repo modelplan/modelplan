@@ -200,7 +200,7 @@ test('#2592 the usage column describes usage only: a failed ZCode read is neithe
   const timedOut = { ...row, account: { ...row.account, lastFailure: { code: 'timeout' } } };
   const firstFailure = { ...row, account: undefined, failed: true };
   for (const [locale, noRecord, notReported, cannotRead] of [
-    ['en', 'No record', 'Not reported', "Can't read"], ['zh-CN', '没有记录', '这家不给用量', '读不到'],
+    ['en', 'No record', 'Not reported', "Can't read"], ['zh-CN', '没有记录', '不提供用量', '读不到'],
   ]) {
     const { column, detailRows } = renderHomeUsage({ appearance: { locale }, range: 'today', rows: [row] }, true, now, now);
     const detailRow = item => detailRows(item).join('');

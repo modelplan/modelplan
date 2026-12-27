@@ -9,6 +9,9 @@
   "deny": [
     "synthetic"
   ],
+  "stopHistory": [
+    "synthetic"
+  ],
   "forget": [
     "synthetic"
   ],

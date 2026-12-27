@@ -533,26 +533,60 @@ func TestGeminiHistoryKeepsSessionKeys(t *testing.T) {
 	}
 }
 
+func TestQwenHistoryManySharedResponses(t *testing.T) {
+	root, cache, a := t.TempDir(), t.TempDir(), historyTestAccess(t)
+	var body strings.Builder
+	for i := 0; i < 1000; i++ {
+		body.WriteString(qwenHistoryLine(fmt.Sprintf("00000000-0000-4000-8000-%012d", i), 1))
+	}
+	dir := filepath.Join(root, "projects", "p", "chats")
+	for i := 0; i < 130; i++ {
+		fixtureFile(t, filepath.Join(dir, fmt.Sprintf("session-%03d.jsonl", i)), body.String())
+	}
+	r := RefreshHistory(context.Background(), "qwen", root, cache, a, testNow)
+	s := historyReadState(cache, "qwen", a)
+	if len(s.Files) != 130 || len(s.Entries) != 1000 {
+		t.Fatalf("saved %d files and %d entries after refresh (%s)", len(s.Files), len(s.Entries), r.Availability)
+	}
+	for _, entry := range s.Entries {
+		if len(entry.QwenCopies) != 129 {
+			t.Fatalf("restored %d copies, want 129", len(entry.QwenCopies))
+		}
+	}
+	if len(r.Rows) != 1 || r.Rows[0].Input == nil || *r.Rows[0].Input != 1000 {
+		t.Fatal(r.Rows)
+	}
+}
+
 func TestQwenHistorySharedSnapshotRewrite(t *testing.T) {
 	root, cache, a := t.TempDir(), t.TempDir(), historyTestAccess(t)
 	dir := filepath.Join(root, "projects", "p", "chats")
-	first, second := filepath.Join(dir, "session-a.json"), filepath.Join(dir, "session-b.json")
-	fixtureFile(t, first, sessionJSON(messageOne))
-	fixtureFile(t, second, sessionJSON(messageOne))
+	paths := []string{"session-a.json", "session-b.json", "session-c.json"}
+	for _, name := range paths {
+		fixtureFile(t, filepath.Join(dir, name), sessionJSON(messageOne))
+	}
 	r := RefreshHistory(context.Background(), "qwen", root, cache, a, testNow)
 	if len(r.Rows) != 1 || r.Rows[0].Input == nil || *r.Rows[0].Input != 100 {
 		t.Fatal(r.Rows)
 	}
-	// Rewrite the snapshot listed on the stored row, leaving the other untouched.
+	// Rewrite the snapshot listed on the stored row, leaving the others untouched.
 	for _, entry := range historyReadState(cache, "qwen", a).Entries {
-		path := first
-		if entry.File == historyHash(a.Key, "history/path/"+a.ProfileRef+"/qwen", filepath.Join("projects", "p", "chats", "session-b.json")) {
-			path = second
+		for _, name := range paths {
+			rel := filepath.Join("projects", "p", "chats", name)
+			if entry.File == historyHash(a.Key, "history/path/"+a.ProfileRef+"/qwen", rel) {
+				fixtureFile(t, filepath.Join(dir, name), sessionJSON(""))
+			}
 		}
-		fixtureFile(t, path, sessionJSON(""))
 	}
 	r = RefreshHistory(context.Background(), "qwen", root, cache, a, testNow.Add(time.Hour))
 	if len(r.Rows) != 1 || r.Rows[0].Input == nil || *r.Rows[0].Input != 100 {
+		t.Fatal(r.Rows)
+	}
+	for _, name := range paths {
+		fixtureFile(t, filepath.Join(dir, name), sessionJSON(""))
+	}
+	r = RefreshHistory(context.Background(), "qwen", root, cache, a, testNow.Add(2*time.Hour))
+	if len(r.Rows) != 0 {
 		t.Fatal(r.Rows)
 	}
 }
