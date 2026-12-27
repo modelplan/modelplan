@@ -3407,14 +3407,14 @@ for (const locale of ['en', 'zh-CN']) {
     await expect(rows.first()).toHaveAttribute('data-model-id', fable.id);
     const winner = rows.last();
     await expect(winner).toHaveAttribute('data-model-id', sonnet.id);
-    await expect(winner.locator('.te-entry-figure')).toHaveText(zh ? ['−17%', '×0.5其中最强', '×2.0最快'] :
-      ['−17%', '×0.5strongest', '×2.0fastest']);
-    for (const why of await winner.locator('[data-role=te-answer-why]').all()) await expect(why).toBeVisible();
+    await expect(winner.locator('.te-entry-figure')).toHaveText(zh ? ['−17%', '×0.5更省里最强', '×2.0最快'] :
+      ['−17%', '×0.5Strongest cheaper', '×2.0fastest']);
+    await expect(winner.locator('[data-role=te-answer-why][data-column="2"]')).toBeVisible();
     await expect(winner).toHaveAccessibleName(zh ? /更省里最强 · 最快 · Claude Sonnet 5.6/ : /Strongest cheaper · Fastest · Claude Sonnet 5.6/);
 
     await openEntry(page, entryNamed('all-subscriptions'), locale);
     await expect(rows).toHaveCount(1);
-    await expect(rows.locator('[data-role=te-answer-why]')).toHaveText(zh ? '其中最省' : 'cheapest');
+    await expect(rows.locator('[data-role=te-answer-why]')).toHaveText(zh ? '更强里最便宜' : 'Cheapest stronger');
     await expect(rows).toHaveAccessibleName(zh ? /^更强里最便宜 · Model 2/ : /^Cheapest stronger · Model 2/);
   });
 
@@ -3920,6 +3920,7 @@ for (const [name, unscored] of [['one-unscored', 1], ['ten-unscored', 10]]) {
 for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
   for (const locale of ['en', 'zh-CN']) {
     test(`TE display visual evidence: Models entry combined reasons #3529 ${finish} ${locale}`, async ({ page }) => {
+      await page.setViewportSize({ width: 580, height: 528 });
       const data = publishedFive(models => {
         Object.assign(models[1].efforts[1], { ability: 20, cost: .5, time: 15 });
       });
@@ -3932,15 +3933,17 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await expect(row).toHaveAttribute('data-model-id', 'comparison-1');
       const cells = row.locator('.te-entry-figure');
       await expect(cells.locator('strong')).toHaveText(['+100%', '×0.5', '×2.0']);
-      const reasons = locale === 'en' ? ['cheapest', 'strongest', 'fastest'] : ['其中最省', '其中最强', '最快'];
+      const reasons = locale === 'en' ? ['Cheapest stronger', 'Strongest cheaper', 'fastest'] : ['更强里最便宜', '更省里最强', '最快'];
       await expect(row.locator('[data-role=te-answer-why]')).toHaveCount(reasons.length);
       for (const [column, reason] of reasons.entries()) {
         const cell = cells.nth(column);
         const why = cell.locator('[data-role=te-answer-why]');
         await expect(why).toHaveText(reason);
-        await expect(why).toBeVisible({ timeout: 1000 });
+        if (column === 2) await expect(why).toBeVisible();
+        if (await why.isHidden()) continue;
         const box = await cell.boundingBox(), label = await why.boundingBox();
-        expect(label.x).toBeGreaterThanOrEqual(box.x);
+        const figure = await cell.locator('strong').boundingBox();
+        expect(label.x).toBeGreaterThanOrEqual(figure.x + figure.width);
         expect(label.x + label.width).toBeLessThanOrEqual(box.x + box.width);
         expect(label.y).toBeGreaterThanOrEqual(box.y);
         expect(label.y + label.height).toBeLessThanOrEqual(box.y + box.height);
@@ -3995,7 +3998,7 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
         await capture(`knob-${level}`);
         await endPreview(page);
       }
-      // A gain too wide for "cheapest" beside it, in either language.
+      // A wide gain that competes with the cheapest stronger label.
       await open('subscription-own', ownAt(30));
       await capture('subscription-own-200');
       // At rest again, with published values the entry cases do not carry.
@@ -4140,29 +4143,42 @@ test('#2855 third review R2: the hint offers 3D if and only if a press on Models
   }
 });
 
-test('#2855 third review R3: "cheapest" stays, beside the cost where the ability has no room for it', async ({ page }) => {
+test('#2855 third review R3 and #3998: the cheapest stronger label uses the first cell with room', async ({ page }) => {
+  await page.setViewportSize({ width: 580, height: 528 });
   const row = page.locator('[data-role=te-answer][data-answer=cheapestStronger]');
   const why = row.locator('[data-role=te-answer-why][data-column="0"]');
-  const place = () => why.evaluate(node => {
+  const checkPlacement = () => why.evaluate(node => {
     const cells = [...node.closest('.te-entry-row').querySelectorAll('.te-entry-figure')];
-    const at = cells.indexOf(node.parentElement);
-    return { at, clear: node.getBoundingClientRect().right < cells[at + 1].getBoundingClientRect().left };
+    const actual = node.hidden ? -1 : cells.indexOf(node.parentElement);
+    const label = node.cloneNode(true);
+    node.hidden = true;
+    label.hidden = false;
+    const expected = cells.slice(0, 2).findIndex(cell => {
+      cell.append(label);
+      const bounds = cell.getBoundingClientRect();
+      const figure = cell.querySelector('strong').getBoundingClientRect();
+      const word = label.getBoundingClientRect();
+      label.remove();
+      return word.left >= figure.right && word.right <= bounds.right &&
+        word.top >= bounds.top && word.bottom <= bounds.bottom;
+    });
+    node.hidden = actual === -1;
+    return { actual, expected };
   });
   for (const [ability, gain] of [[20, '+100%'], [30, '+200%']]) {
-    for (const [locale, word] of [['en', 'cheapest'], ['zh-CN', '其中最省']]) {
+    for (const [locale, word] of [['en', 'Cheapest stronger'], ['zh-CN', '更强里最便宜']]) {
       await openEntry(page, entryNamed('subscription-own'), locale, ownAt(ability));
       await expect(row.locator('strong').first()).toHaveText(gain);
-      await expect(why, `${locale} ${gain}`).toBeVisible();
       await expect(why).toHaveText(word);
-      const { at, clear } = await place();
-      expect(clear, `${locale} ${gain}`).toBe(true);
-      if (locale === 'en') expect(at, gain).toBe(1);
+      const { actual, expected } = await checkPlacement();
+      expect(actual, `${locale} ${gain}`).toBe(expected);
     }
   }
-  // With room it stays beside the ability, the figure it is about.
+  // A shorter gain leaves more room beside the ability.
   await openEntry(page, entryNamed('all-subscriptions'));
-  await expect(why).toHaveText('cheapest');
-  expect((await place()).at).toBe(0);
+  await expect(why).toHaveText('Cheapest stronger');
+  const { actual, expected } = await checkPlacement();
+  expect(actual).toBe(expected);
 });
 
 test('#2855 third review R4: with a ring drawn the count over the chart says that it counts the used', async ({ page }) => {
