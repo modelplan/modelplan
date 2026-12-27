@@ -114,20 +114,16 @@ extension G1SettingsJourneys {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
                 } else if area == "kiro-format" {
-                    #if MODELPLAN_CAUSE_HELPERS
                     let states = try [("none", causeRows("schema_changed", kept: false)),
                                       ("old", causeRows("schema_changed", kept: true))]
                     try await SettingsWindowCaptureTests(selector: NSSelectorFromString("testCaptureSettingsWindowWhenRequested"))
                         .drawKiroSettings(states, tool: try DesignCapture3051.providerID(for: "schema_changed"),
                                           into: capture.output, dark: dark, locale: locale)
-                    #endif
                     for variant in ["kiro-format-update", "kiro-format-no-updater"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
                 } else if area == "cause-words" {
-                    #if MODELPLAN_CAUSE_HELPERS
                     try await DesignCapture3051(selector: NSSelectorFromString("testHostedDesignCapture3051WidgetStates")).drawCauseCards(into: capture.output, dark: dark, locale: locale)
-                    #endif
                     for variant in ["unread-retired", "unread-retired-kept", "unread-keychain", "unread-network"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
@@ -313,7 +309,7 @@ extension G1SettingsJourneys {
     }
 
     // The subject's existing Deck fixture supplies the wire envelope and its history. Keep the
-    // review data in the trusted harness and exercise it independently in the plan test.
+    // review data in the harness and exercise it independently in the plan test.
     private static let reviewScenes = """
     function reviewScene(teEdgeFixture, scene, clock, vendor, title) {
       const now = Date.parse(clock);
@@ -478,15 +474,8 @@ extension G1SettingsJourneys {
         return result
     }
 
-    // MODELPLAN_CAUSE_HELPERS marks the scenarios that stage DesignCapture3051.swift and SettingsWindowCaptureTests.swift.
-    // Without it this file compiles against a subject head that has neither file's helpers, and a failure cause is an error.
     private func causeRows(_ code: String, kept: Bool) throws -> WireRowsSnapshot {
-        #if MODELPLAN_CAUSE_HELPERS
-        return try DesignCapture3051(selector: NSSelectorFromString("testHostedDesignCapture3051WidgetStates")).failureRows(code, kept: kept)
-        #else
-        XCTFail("\(code): this scenario does not set MODELPLAN_CAUSE_HELPERS")
-        throw CocoaError(.featureUnsupported)
-        #endif
+        try DesignCapture3051(selector: NSSelectorFromString("testHostedDesignCapture3051WidgetStates")).failureRows(code, kept: kept)
     }
 
     // Keep the wire fixture in the harness. Older decoders ignore the optional call count.
@@ -636,10 +625,10 @@ extension G1SettingsJourneys {
         var icon: CGRect?
         if area == "deck-light" {
             // The stored setting by its name, so that this file also builds with an app that does not have it.
-            UserDefaults.standard.set(true, forKey: "experimentalDeckLightFollows")
+            UserDefaults.standard.set(true, forKey: CockpitConsoleOwner.deckLightFollowsKey)
             owner.anchor = { icon }
         }
-        defer { if area == "deck-light" { UserDefaults.standard.removeObject(forKey: "experimentalDeckLightFollows") } }
+        defer { if area == "deck-light" { UserDefaults.standard.removeObject(forKey: CockpitConsoleOwner.deckLightFollowsKey) } }
         let coordinator = EngineCockpitCoordinator { [weak owner] context in
             guard let owner else { throw CockpitBridgeError.unavailable }
             let page = owner.makePage(context: context, verified: bundle)
@@ -805,11 +794,9 @@ extension G1SettingsJourneys {
             try await press("key-sub-1")
             try await waitDOM("!!document.querySelector('[data-role=te-screen] h2') && !!document.querySelector('[data-primary]')")
             images.append(try await image("deck-" + area))
-            #if MODELPLAN_CAUSE_HELPERS
             if area == "kiro-format-update" {
                 try await captureManager(app, bundle: bundle, capture: capture, suffix: suffix, locale: locale, dark: dark)
             }
-            #endif
         case let name where name.hasPrefix("mcp-"):
             if name.hasPrefix("mcp-single") {
                 try await press("key-sub-1")
@@ -1148,7 +1135,6 @@ extension G1SettingsJourneys {
         return images
     }
 
-    #if MODELPLAN_CAUSE_HELPERS
     private func captureManager(_ app: EngineDockMenuApplication, bundle: VerifiedCockpitBundle,
                                 capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool) async throws {
         let url = try XCTUnwrap(TEWindowLayoutResource.url)
@@ -1176,7 +1162,6 @@ extension G1SettingsJourneys {
         }
         _ = try await capture.capture(window, scenario: "subscriptions-manager-kiro-format-" + suffix, locale: locale, scale: 1)
     }
-    #endif
 
     private func edgeWaitCounts(_ state: String, in web: WKWebView) async throws {
         let names = try JSONSerialization.jsonObject(with: edgeOutput(["count-tools"]))
